@@ -20,19 +20,18 @@ Before a release, and whenever `Cargo.lock` changes, run `packaging/licenses.sh`
 The version stands in one place: `version` below `[workspace.package]` in `Cargo.toml`. The programs, `Info.plist`, the details of the Windows program and the names of all packages take it from there.
 
 1. Change it, and run `cargo update --workspace`, because the scripts want a `Cargo.lock` that fits. Give the add-on the same version, in `crates/messaging/claude-mod/.claude-plugin/plugin.json`; a test fails until you do.
-2. Build the packages with the scripts above, on their systems. Besides what a person installs, `build.sh` and `on-mac.sh` make `AgentMind-<version>-<system>-<processor>.tar.gz`. That is what a running AgentMind downloads. `build.ps1` does not make one yet.
-3. Make the signed list. The address is the folder on the server where the packages will lie:
-   `cargo run --release -p agentmind-desktop --example release -- <key file> <version> <address> <packages for updates> > versions`
-4. Put the packages on the server first, and `versions` last. A running AgentMind looks 20 seconds after it starts and then every 6 hours.
+2. Build the packages with the scripts above, on their systems. Besides what a person installs, `build.sh` and `on-mac.sh` make `AgentMind-<version>-<system>-<processor>.tar.gz`. That is what a running AgentMind downloads. `build.ps1` does not make one yet, so the Windows package of a release comes from `on-mac.sh`.
+3. Push `main`, put the packages of all systems into one folder, and run `packaging/release.sh <key file> <that folder>`. It signs the list and makes a draft of a release on GitHub, which only the maintainers see.
+4. Look at the draft, then make it public with the command that the script prints. The packages and the list appear in the same moment. A running AgentMind looks 20 seconds after it starts and then every 6 hours.
 
 A computer takes a version only when it is newer. So a bad release is repaired with a higher number, never by going back.
 
 ### Before the first release with updates
 
-`LIST` and `KEY` in `crates/desktop/src/update.rs` are empty, so AgentMind asks nobody. Two steps switch it on:
+`KEY` in `crates/desktop/src/update.rs` is empty, so AgentMind asks nobody. Two steps switch it on:
 
-1. Make the key on a computer that is safe: `head -c 32 /dev/urandom > agentmind.key`. Never put it into the repository or on the server. Keep a second copy elsewhere: without it, no update can be sent any more. `cargo run --example release -p agentmind-desktop -- agentmind.key` prints the public half. Put that into `KEY`.
-2. Put the https address of `versions` into `LIST`.
+1. Make the key on a computer that is safe: `head -c 32 /dev/urandom > agentmind.key`. Never put it into the repository or on GitHub, also not as a secret of an action. Keep a second copy elsewhere: without it, no update can be sent any more. `cargo run --example release -p agentmind-desktop -- agentmind.key` prints the public half. Put that into `KEY`.
+2. Make the repository public. The releases of a private one can be read only by people who are signed in, so a running AgentMind does not find them.
 
 People who have an AgentMind from before that install one more package by hand.
 

@@ -7,6 +7,7 @@ use super::{Page, Settings, card, choice, heading, line, row};
 use crate::theme;
 use agentmind_desktop::layout::{Look, Tell};
 use agentmind_desktop::settings::CLOSING;
+use agentmind_desktop::update::RELEASES;
 use gpui_kit::component::button::{Toggle, ToggleGroup};
 use gpui_kit::component::switch::Switch;
 use gpui_kit::component::v_flex;
@@ -139,7 +140,10 @@ fn versions(shared: Shared, cx: &App) -> Div {
                     .on_click(move |_, _, cx| all.update(cx, |all, cx| all.look(false, cx))),
             )
         }
-        State::Found(new) if !new.by_hand() => {
+        State::Found(new) if new.by_hand() => {
+            Some(parts::small(parts::normal("download", "Download")).on_click(|_, _, cx| cx.open_url(RELEASES)))
+        }
+        State::Found(new) => {
             let (all, new) = (all.clone(), new.clone());
             Some(
                 parts::small(parts::main("update", "Update"))

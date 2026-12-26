@@ -11,11 +11,12 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 use std::time::{Duration, Instant, SystemTime};
 
-/// Where the signed list of versions is, as https. Empty until the project has a public place: then nothing goes to the
-/// network, and a newer version comes as a package.
-const LIST: &str = "";
+/// Where people get AgentMind by hand.
+pub const RELEASES: &str = "https://github.com/nabinkhair42/agent-mind/releases/latest";
+/// Where the signed list of versions is: a file of the newest release.
+const LIST: &str = "https://github.com/nabinkhair42/agent-mind/releases/latest/download/versions";
 /// The public half of the key that signs the list and the packages, as 64 hex digits. packaging/README.md says how to
-/// make one.
+/// make one. While it is empty nothing goes to the network, and a newer version comes as a package.
 const KEY: &str = "";
 
 /// The largest list that is read, in bytes.
@@ -88,7 +89,7 @@ impl Source {
 
     fn new(list: &str, key: &str) -> Option<Self> {
         let key = VerifyingKey::from_bytes(&bytes(key)?.try_into().ok()?).ok()?;
-        (!list.is_empty()).then(|| Self { list: list.into(), key })
+        Some(Self { list: list.into(), key })
     }
 
     /// The newest version, when that is newer than this one.

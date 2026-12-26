@@ -1,6 +1,6 @@
 # AgentMind updates itself, from a list and packages that we sign
 
-A running AgentMind looks for a newer version, downloads it in the background and puts it in its own place when it ends. It trusts one ed25519 key, whose public half is in the program. The list of versions and every package are signed with it, so whoever controls the server or the network cannot hand out a program. The list has one address, a constant in `crates/desktop/src/update.rs`. It is empty until the project has a public place: until then the window says that a newer version comes as a new package, and nothing goes to the network.
+A running AgentMind looks for a newer version, downloads it in the background and puts it in its own place when it ends. It trusts one ed25519 key, whose public half is in the program. The list of versions and every package are signed with it, so whoever controls the server or the network cannot hand out a program. The list has one address, a constant in `crates/desktop/src/update.rs`: a file of the newest release on GitHub, where the owner decided on 27 December 2026 to publish. The key beside it is empty until the owner has made it: until then the window says that there is no public release, and nothing goes to the network.
 
 Codex for the Mac uses Sparkle, with the same kind of key. Its behavior is the model: look now and then, download quietly, install at a restart that the person chooses.
 

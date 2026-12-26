@@ -30,7 +30,7 @@ People run several agents at once, on several computers. They lose track of whic
 | The sidebar and the side panel keep the width they were dragged to, and two clicks on the edge give them their first one | Built; tried on macOS with the test driver |
 | Projects without an open session behind one row at the end of the sidebar | Built |
 | Pin a project, so it stays first in the sidebar | Built; looked at on macOS |
-| A menu of this computer at the foot of the sidebar, with buttons for Settings and new versions beside it | Built; looked at on macOS. New versions have no public place yet, so that button only opens General |
+| A menu of this computer at the foot of the sidebar, with buttons for Settings and new versions beside it | Built; looked at on macOS. New versions are not public yet, so that button only opens General |
 | A card beside a session in the sidebar while the pointer rests on it: whole title, last message or what it needs, project, computer and agent | Built |
 | Pin a session to the top of the sidebar, and archive one until something happens in it; both on this computer only | Built on macOS |
 | Sessions in worktrees, also those that Claude Code and Codex make, stand under their project with a mark and the branch, also when the worktree is gone. The mark and the branch of sessions on other computers too, as they were when that computer was last online; it needs this version as well | Built; tested with made-up computers |
@@ -38,7 +38,7 @@ People run several agents at once, on several computers. They lose track of whic
 | Menus of the app: the menu bar of a Mac, and File, Edit, View and Help in the top row on Windows | Built |
 | The version, in About, Settings and beside a connected computer that has an older one | Built on macOS |
 | A newer AgentMind takes the place of the one that runs | Built; tried on macOS. Version 0.1.0 from before 25 December 2026 does not know this and has to be quit by hand |
-| Finds, downloads and installs new versions by itself, signed | Built and tried on macOS with a local server and a key made for the test. Switched off until there is a public address and a key. Not built for Windows yet |
+| Finds, downloads and installs new versions by itself, signed | Built and tried on macOS with a local server and a key made for the test, not yet on a Windows PC. New versions come from the releases of the project on GitHub. Switched off until the owner has made the key and the repository is public |
 | One menu for a session, from its title, its row and its card: pin, rename, copy, mark as unread, fork, show its folder or open it in VS Code, archive | Built on macOS; fork was tried with stand-in agents only |
 | One look for every menu, select and right-click menu: a card on a tray, and a light that slides from row to row | Built; looked at on macOS |
 | A blue dot on a session that finished while the person looked elsewhere, until it is opened; on this computer only | Built |

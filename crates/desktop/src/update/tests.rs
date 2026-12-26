@@ -132,9 +132,6 @@ fn an_app_that_cannot_be_replaced_stays_whole() {
 
 #[test]
 fn without_a_public_place_nothing_is_asked() {
-    assert!(Source::new("", &public(&SECRET)).is_none());
-    assert!(
-        LIST.is_empty() || Source::new(LIST, KEY).is_some_and(|source| source.list.starts_with("https://")),
-        "a list needs a key and https"
-    );
+    assert!(LIST.starts_with("https://") && Source::new(LIST, "").is_none(), "without a key nobody is asked");
+    assert!(KEY.is_empty() || Source::new(LIST, KEY).is_some());
 }
