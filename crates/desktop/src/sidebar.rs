@@ -4,7 +4,7 @@ use crate::board::Column;
 use crate::graph::{Session, State};
 use crate::kept::project_pin;
 use std::cmp::Reverse;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 
 #[derive(Clone, PartialEq, Debug)]
@@ -92,11 +92,26 @@ pub fn lines(sessions: &[Arc<Session>], pinned: &[String], current: Option<&str>
     lines
 }
 
-/// Brings the sessions up to date where they stand, without moving a row. Says no while there is no row to keep, and when
-/// the first open session is known: at launch each one counts as finished until its agent was asked.
-pub fn hold(lines: &mut [Line], sessions: &[Arc<Session>]) -> bool {
+/// Takes away what stands below a folded project, except the session on screen.
+pub fn fold(lines: &mut Vec<Line>, folded: &BTreeSet<String>, current: Option<&str>) {
+    let mut below = false;
+    lines.retain(|line| match line {
+        Line::Project { name, .. } => {
+            below = folded.contains(name);
+            true
+        }
+        Line::Session(session) => !below || current == Some(&session.id),
+        Line::Rest { .. } => !below,
+        Line::Pinned | Line::More { .. } => true,
+    });
+}
+
+/// Brings the sessions up to date where they stand, without moving a row. `before` are those that the rows were made of.
+/// Says no while there is no row to keep, and when the first open session is known: at launch each one counts as finished
+/// until its agent was asked.
+pub fn hold(lines: &mut [Line], before: &[Arc<Session>], sessions: &[Arc<Session>]) -> bool {
     let open = |s: &Session| !matches!(s.state, State::Finished | State::Elsewhere);
-    let known = lines.iter().any(|line| matches!(line, Line::Session(s) if open(s)));
+    let known = before.iter().any(|s| open(s));
     for line in lines.iter_mut() {
         if let Line::Session(session) = line
             && let Some(now) = sessions.iter().find(|s| s.id == session.id)
@@ -147,16 +162,16 @@ mod tests {
     fn rows_are_held_unless_the_first_open_session_is_missing() {
         let before = [session("a", "shop", 9, State::Working), session("b", "shop", 1, State::Working)];
         let after = [session("a", "shop", 1, State::Working), session("b", "shop", 9, State::Finished)];
-        assert!(!hold(&mut [], &after));
+        assert!(!hold(&mut [], &before, &after));
         // At launch, also with a pin or a follow-up that failed.
         let unknown = [session("a", "shop", 9, State::Finished)];
-        assert!(!hold(&mut lines(&unknown, &[], None, None, &Unfolded::default()), &after));
-        assert!(!hold(&mut lines(&unknown, &["a".into()], None, None, &Unfolded::default()), &after));
+        assert!(!hold(&mut lines(&unknown, &[], None, None, &Unfolded::default()), &unknown, &after));
+        assert!(!hold(&mut lines(&unknown, &["a".into()], None, None, &Unfolded::default()), &unknown, &after));
         let failed = [Arc::new(Session { failed: Some("no".into()), ..(*unknown[0]).clone() })];
-        assert!(!hold(&mut lines(&failed, &[], None, None, &Unfolded::default()), &after));
-        assert!(hold(&mut lines(&unknown, &[], None, None, &Unfolded::default()), &unknown));
+        assert!(!hold(&mut lines(&failed, &[], None, None, &Unfolded::default()), &failed, &after));
+        assert!(hold(&mut lines(&unknown, &[], None, None, &Unfolded::default()), &unknown, &unknown));
         let mut held = lines(&before, &[], None, None, &Unfolded::default());
-        assert!(hold(&mut held, &after));
+        assert!(hold(&mut held, &before, &after));
         assert_eq!(held[1..], [Line::Session(after[0].clone()), Line::Session(after[1].clone())]);
     }
 
@@ -199,6 +214,19 @@ mod tests {
         assert_eq!(read(lines(&sessions, &[], None, None, &unfolded)), "shop:6 w6 w5 w4 w3 w2 w1 rest:false");
         unfolded.sessions.insert("shop".into());
         assert_eq!(read(lines(&sessions, &[], None, None, &unfolded)), "shop:6 w6 w5 w4 w3 w2 w1 f7 f6 f5 f4 f3 f2 f1 rest:true");
+    }
+
+    #[test]
+    fn a_folded_project_lists_only_the_session_on_screen() {
+        let mut sessions: Vec<_> = (1..=7).map(|at| session(&format!("f{at}"), "shop", at, State::Finished)).collect();
+        sessions.push(session("ready", "api", 8, State::Ready));
+        let rows = |pinned: &[String], current| {
+            let mut lines = lines(&sessions, pinned, current, None, &Unfolded::default());
+            fold(&mut lines, &["shop".into()].into(), current);
+            read(lines)
+        };
+        assert_eq!(rows(&[], None), "api:1 ready shop:0");
+        assert_eq!(rows(&["f2".into()], Some("f1")), "Pinned f2 api:1 ready shop:0 f1");
     }
 
     #[test]

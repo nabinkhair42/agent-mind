@@ -1,4 +1,4 @@
-//! What the person did with single sessions: pinned, named, archived, and left unread, and the projects they pinned. Kept on this computer only, never in the
+//! What the person did with single sessions: pinned, named, archived, and left unread, and the projects they pinned or folded. Kept on this computer only, never in the
 //! files of an agent.
 
 use crate::app::hide;
@@ -26,6 +26,8 @@ pub struct Kept {
     pub archived: BTreeMap<String, i64>,
     /// None of these works or needs the person: that has a sign of its own.
     pub unread: BTreeSet<String>,
+    /// The projects, by name, whose sessions the sidebar does not list.
+    pub folded: BTreeSet<String>,
     /// The one on the page, when it finished while the person was in another app. Coming back is as good as opening it.
     #[serde(skip)]
     missed: Option<String>,
@@ -122,6 +124,13 @@ impl Kept {
             self.pinned.retain(|pinned| pinned != id);
         } else {
             self.pinned.push(id.into());
+        }
+    }
+
+    /// Folds a project in the sidebar, or opens it again.
+    pub fn fold(&mut self, project: &str) {
+        if !self.folded.remove(project) {
+            self.folded.insert(project.into());
         }
     }
 
