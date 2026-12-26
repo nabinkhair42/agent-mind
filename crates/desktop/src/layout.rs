@@ -56,6 +56,8 @@ pub struct Layout {
     pub file_list: bool,
     /// AgentMind looks for new versions by itself.
     pub updates: bool,
+    /// The page Usage shows what the tokens would cost.
+    pub cost: bool,
     /// None until the window was moved or got another size.
     pub window: Option<Place>,
 }
@@ -71,6 +73,7 @@ impl Default for Layout {
             wrap: false,
             file_list: true,
             updates: true,
+            cost: false,
             window: None,
         }
     }

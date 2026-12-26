@@ -1,6 +1,7 @@
 //! Picks the numbers of tokens out of the rows of a transcript, for each agent as it writes them.
 
-use super::Tokens;
+use super::limits::{self, Limit};
+use super::{Mode, Tokens};
 use crate::ingest::{Agent, open};
 use crate::live;
 use crate::models::{Choice, is_id};
@@ -12,8 +13,16 @@ use std::io::BufRead;
 use std::path::{Path, PathBuf};
 
 enum Found {
-    Answer { key: String, session: String, at: i64, model: String, tokens: Tokens },
+    Answer { key: String, session: String, at: i64, model: String, tokens: Tokens, priced: Priced },
     Window { at: i64, used: Option<i64>, size: Option<i64> },
+}
+
+/// What the price of an answer depends on beside its tokens, see `PRICED`.
+#[derive(Clone, Copy, Default)]
+struct Priced {
+    hour: i64,
+    mode: Mode,
+    cost: i64,
 }
 
 /// Reads the numbers in the rows of one transcript.
@@ -29,6 +38,8 @@ pub(crate) struct Meter {
     begun: Option<(String, bool)>,
     /// Copilot's last record: its call, and what stood in the window after it.
     call: (String, i64),
+    /// What is left of the subscription, by the last row that says it.
+    limits: Vec<Limit>,
     found: Vec<Found>,
 }
 
@@ -36,7 +47,7 @@ impl Meter {
     pub fn new(conn: &Connection, agent: Agent, path: &Path, session: &str, helper: bool) -> Result<Self> {
         let recorded = "SELECT EXISTS (SELECT 1 FROM usage WHERE session = 'session:' || ?1 AND key GLOB 'record/*')";
         let recorded = conn.prepare_cached(recorded)?.query_row([session], |r| r.get(0))?;
-        Ok(Self { agent, path: path.into(), session: session.into(), helper, recorded, begun: None, call: Default::default(), found: Vec::new() })
+        Ok(Self { agent, path: path.into(), session: session.into(), helper, recorded, begun: None, call: Default::default(), limits: Vec::new(), found: Vec::new() })
     }
 
     /// `used` is what the session used last, for rows that name no model.
@@ -52,10 +63,14 @@ impl Meter {
                 self.recorded = true;
                 let thread = p["thread_id"].as_str().unwrap_or(&self.session).to_string();
                 if let Some(id) = p["response_id"].as_str() {
-                    self.answer(format!("record/codex/{id}"), &thread, at(), p["model"].as_str(), codex(&p["usage"]));
+                    self.answer(format!("record/codex/{id}"), &thread, at(), p["model"].as_str(), codex(&p["usage"]), Priced::default());
                 }
             }
             (Agent::Codex, Some("event_msg")) if row["payload"]["type"] == "token_count" => {
+                let told = limits::codex(&row["payload"]["rate_limits"], at());
+                if !told.is_empty() {
+                    self.limits = told;
+                }
                 let info = &row["payload"]["info"];
                 let (last, total) = (&info["last_token_usage"], count(&info["total_token_usage"]["total_tokens"]));
                 if last.is_null() {
@@ -67,7 +82,7 @@ impl Meter {
                     if alone {
                         // The same total twice is the same answer, also in a fork, which begins with a copy.
                         // shortcut: a fork of a fork from before Codex 0.153 counts what the first one did twice, follow the chain if that matters.
-                        self.answer(format!("total/codex/{thread}/{total}"), &self.session.clone(), at(), used.model.as_deref(), codex(last));
+                        self.answer(format!("total/codex/{thread}/{total}"), &self.session.clone(), at(), used.model.as_deref(), codex(last), Priced::default());
                     }
                 }
             }
@@ -82,7 +97,7 @@ impl Meter {
                 };
                 let tokens = copilot(u);
                 self.call = (u["apiCallId"].as_str().unwrap_or_default().into(), tokens.total());
-                self.answer(key, &owner, at(), u["model"].as_str(), tokens);
+                self.answer(key, &owner, at(), u["model"].as_str(), tokens, Priced::default());
             }
             // The record of a sub-agent does not say that it is one, but its message does.
             (Agent::Copilot, Some("assistant.message")) if !row["agentId"].is_string() => {
@@ -95,7 +110,7 @@ impl Meter {
                 self.window(at(), d["currentTokens"].as_i64(), None);
                 // The totals of the whole session, so that the next ones take their place.
                 for (model, about) in d["modelMetrics"].as_object().into_iter().flatten().filter(|_| !self.recorded).collect::<Vec<_>>() {
-                    self.answer(format!("total/copilot/{}/{model}", self.session), &self.session.clone(), at(), Some(model), copilot(&about["usage"]));
+                    self.answer(format!("total/copilot/{}/{model}", self.session), &self.session.clone(), at(), Some(model), copilot(&about["usage"]), Priced { mode: Mode::Sum, ..Priced::default() });
                 }
             }
             _ => {}
@@ -121,9 +136,9 @@ impl Meter {
         // An adviser is another model, which the numbers of the answer leave out.
         let advice = u["iterations"].as_array().into_iter().flatten().filter(|i| i["type"] == "advisor_message");
         for (i, advice) in advice.enumerate() {
-            self.answer(format!("{key}/advice.{i}"), &owner, at, advice["model"].as_str(), anthropic(advice));
+            self.answer(format!("{key}/advice.{i}"), &owner, at, advice["model"].as_str(), anthropic(advice), priced(advice));
         }
-        self.answer(key, &owner, at, message["model"].as_str(), all);
+        self.answer(key, &owner, at, message["model"].as_str(), all, priced(u));
     }
 
     /// One message of OpenCode, whose rows are in a database.
@@ -147,14 +162,14 @@ impl Meter {
             // A fork copies messages under new ids, but with their times.
             let key = format!("opencode/{}-{}", time["created"].as_i64().unwrap_or(created), ended.unwrap_or_default());
             let model = data["model"]["id"].as_str().or(data["modelID"].as_str());
-            self.answer(key, &self.session.clone(), created / 1000, model, tokens);
+            self.answer(key, &self.session.clone(), created / 1000, model, tokens, Priced { cost: dollars(&data["cost"]), ..Priced::default() });
         }
     }
 
-    fn answer(&mut self, key: String, session: &str, at: i64, model: Option<&str>, tokens: Tokens) {
+    fn answer(&mut self, key: String, session: &str, at: i64, model: Option<&str>, tokens: Tokens, priced: Priced) {
         if tokens.total() > 0 {
             let model = model.filter(|id| is_id(id)).map(clean).unwrap_or_default().to_string();
-            self.found.push(Found::Answer { key, session: format!("session:{session}"), at, model, tokens });
+            self.found.push(Found::Answer { key, session: format!("session:{session}"), at, model, tokens, priced });
         }
     }
 
@@ -170,12 +185,14 @@ impl Meter {
         let own = format!("session:{}", self.session);
         let mut changed = BTreeSet::new();
         let mut put = tx.prepare_cached(
-            "INSERT INTO usage VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
+            "INSERT INTO usage(key, session, agent, at, model, fresh, cached, written, output, reasoning, hour, mode, cost)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)
              ON CONFLICT(key) DO UPDATE SET at = coalesce(min(nullif(at, 0), nullif(excluded.at, 0)), max(at, excluded.at)),
                model = iif(model = '', excluded.model, model), fresh = max(fresh, excluded.fresh), cached = max(cached, excluded.cached),
-               written = max(written, excluded.written), output = max(output, excluded.output), reasoning = max(reasoning, excluded.reasoning)
+               written = max(written, excluded.written), output = max(output, excluded.output), reasoning = max(reasoning, excluded.reasoning),
+               hour = max(hour, excluded.hour), mode = max(mode, excluded.mode), cost = max(cost, excluded.cost)
              WHERE excluded.fresh > fresh OR excluded.cached > cached OR excluded.written > written OR excluded.output > output
-               OR excluded.reasoning > reasoning OR excluded.at BETWEEN 1 AND at - 1",
+               OR excluded.reasoning > reasoning OR excluded.hour > hour OR excluded.mode > mode OR excluded.cost > cost OR excluded.at BETWEEN 1 AND at - 1",
         )?;
         let mut fill = tx.prepare_cached(
             "INSERT INTO context VALUES (?1, ?2, ?3, ?4)
@@ -184,9 +201,9 @@ impl Meter {
         )?;
         for found in self.found {
             match found {
-                Found::Answer { key, session, at, model, tokens: t } => {
+                Found::Answer { key, session, at, model, tokens: t, priced: p } => {
                     let at = if at > now { 0 } else { at };
-                    if put.execute(params![key, session, self.agent.name(), at, model, t.fresh, t.cached, t.written, t.output, t.reasoning])? > 0 {
+                    if put.execute(params![key, session, self.agent.name(), at, model, t.fresh, t.cached, t.written, t.output, t.reasoning, p.hour, p.mode as i64, p.cost])? > 0 {
                         changed.insert(session);
                     }
                 }
@@ -197,6 +214,9 @@ impl Meter {
                     }
                 }
             }
+        }
+        if self.limits.first().is_some_and(|limit| limit.at <= now) {
+            limits::keep(tx, &self.limits)?;
         }
         // Teammates ask for sessions that changed.
         let mut touch = tx.prepare_cached("UPDATE node SET at = at WHERE id = ?1")?;
@@ -221,6 +241,17 @@ pub(super) fn anthropic(u: &Value) -> Tokens {
         output: count(&u["output_tokens"]),
         reasoning: count(&u["output_tokens_details"]["thinking_tokens"]),
     }
+}
+
+/// The same in what an answer or an adviser of Claude used.
+fn priced(u: &Value) -> Priced {
+    let mode = if u["speed"] == "fast" { Mode::Fast } else { Mode::Plain };
+    Priced { hour: count(&u["cache_creation"]["ephemeral_1h_input_tokens"]), mode, cost: 0 }
+}
+
+/// In millionths. 0 when the agent knows no price, and also when a subscription pays.
+fn dollars(value: &Value) -> i64 {
+    sane((value.as_f64().unwrap_or_default() * 1e6).round() as i64)
 }
 
 pub(super) fn opencode(t: &Value) -> Tokens {

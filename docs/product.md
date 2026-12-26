@@ -51,7 +51,8 @@ People run several agents at once, on several computers. They lose track of whic
 | A calmer look, with Codex as the reference | Built on macOS; the owner still judges the details |
 | The window opens where it was and as large as it was, also when its screen is gone | Built; tried on macOS with one screen. On Linux with Wayland the desktop chooses the place |
 | Settings: the team's computers, the agents, the look, what was imported, and where the data is | Built |
-| Usage in Settings: the tokens of the past 24 hours, 7, 30 and 90 days, as a chart by hour or day, by type, agent and model, for one agent or one device of the team | Built. Looked at on macOS with made-up numbers |
+| Usage in Settings: the tokens of the past 24 hours, 7, 30 and 90 days, as a chart by hour or day, by type, agent and model, for one agent or one device of the team, or what they would cost at API prices | Built. Looked at on macOS with made-up numbers |
+| What is left of a subscription, in Settings > Usage and in the card of the ring | Built for Claude Code, through the add-on, and for Codex, from its transcripts. The add-on was tested with the real Claude Code and a stand-in for its server, Codex with made-up transcripts; never with a real subscription |
 
 ### Session view
 
@@ -187,6 +188,8 @@ The app is for macOS, Windows and Linux. On Linux, everything builds and all tes
 - **Sub-agents that Codex starts show as sessions of their own.**
 - **A new worktree has only what git keeps.** Files that git ignores, such as `.env`, are not copied, `.worktreeinclude` is not read, no setup script runs, and files of Git LFS are their short stand-ins.
 - **New tasks start in Claude Code or Codex only.**
+- **Costs are API prices, not a bill.** The table of prices is part of the program, so a new model has no price until an update. A teammate's tokens have none until that computer has this version too.
+- **What is left is as old as the last answer** on this device. Use on another device or in the browser shows only after the next answer here.
 - **Tokens are only what the agents write down.** Antigravity, Kiro and Cursor show none, and nothing is estimated. Only the tab Context shares a true total among its parts by the length of their texts. A teammate's session tells the hours of its last day and before that whole days, at most 200 lines. [Working with the agents](agents.md#tokens) has the rest.
 - **A Claude Code task started from AgentMind can stop at a permission question** until someone opens that session.
 
@@ -218,7 +221,6 @@ Search does not meet a target yet. A rare word takes about 20 ms, and a word tha
 - Storing logins or passwords for any agent.
 - A server that the team or the project has to run.
 - Editing code. The agent does that, or the person's editor.
-- Prices and costs. They differ by plan and change, and the agents do not write them down.
 
 ## Decisions
 

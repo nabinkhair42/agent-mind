@@ -79,6 +79,71 @@ fn an_answer_of_claude_code_counts_once_wherever_it_stands() {
     assert_eq!((made.of("s1").total, made.of("s1").window), (usage.total, None), "nobody knows how full it is until the next answer");
 }
 
+#[test]
+fn a_message_has_its_price_once() {
+    let mut made = Made::new("price");
+    let mut long = said("m1", [1000, 100_000, 2000, 500]);
+    long["message"]["usage"]["cache_creation"] = json!({"ephemeral_5m_input_tokens":500,"ephemeral_1h_input_tokens":1500});
+    let mut fast = said("m2", [1000, 0, 0, 100]);
+    fast["message"]["usage"]["speed"] = json!("fast");
+    let mut unknown = said("m3", [7, 0, 0, 1]);
+    unknown["message"]["model"] = json!("claude-opus-9");
+    // The same message again, in this transcript and in a copy of it.
+    for name in ["s1.jsonl", "s2.jsonl"] {
+        made.read(Agent::Claude, name, &[long.clone(), long.clone(), fast.clone(), unknown.clone()]);
+    }
+    let sums = |store: &Store| used(&store.conn, Past::Days(100_000), |_| false).unwrap().sums(None, None);
+    let ours = sums(&made.1);
+    // $4 for a million new ones and $20 of output, which the fast one pays twice.
+    let want = Cost { fresh: 4000 + 8000, cached: 20_000, written: 2500 + 12_000, output: 10_000 + 4000, whole: 0, unpriced: 8 };
+    assert_eq!((ours.total.cost, ours.sessions), (want, 1));
+    assert_eq!(ours.models[1].1.cost, Cost { unpriced: 8, ..Cost::default() });
+
+    // A graph from before prices is counted once more.
+    made.1.conn.execute_batch("UPDATE usage SET hour = 0, mode = 0; UPDATE source SET counted = 0").unwrap();
+    assert_ne!(sums(&made.1).total.cost, want);
+    assert!(!fill(&mut made.1, Duration::from_secs(60), &mut HashSet::new()).unwrap());
+    assert_eq!(sums(&made.1), ours);
+
+    let mut theirs = Store::open(Path::new(":memory:")).unwrap();
+    theirs.update_team(&["a".into()], &[]).unwrap();
+    let mut batch = made.1.changes(0).unwrap();
+    theirs.apply("a", &batch).unwrap();
+    assert_eq!(sums(&theirs).total, ours.total);
+    // An older AgentMind says no costs.
+    let row = batch.rows.iter_mut().find(|(id, ..)| id == "session:s1").unwrap();
+    let body = &mut row.1.as_mut().unwrap()[1];
+    *body = body.lines().map(|line| line.split(' ').take(8).collect::<Vec<_>>().join(" ")).collect::<Vec<_>>().join("\n");
+    theirs.apply("a", &batch).unwrap();
+    assert_eq!(sums(&theirs).total, Spent { tokens: ours.total.tokens, cost: Cost { unpriced: ours.total.tokens.total(), ..Cost::default() } });
+}
+
+#[test]
+fn a_graph_from_before_prices_gets_them() {
+    let mut made = Made::new("before");
+    made.read(Agent::Claude, "s1.jsonl", &[said("m1", [10, 0, 0, 1])]);
+    let path = made.0.join("t.db");
+    let columns = ["hour", "mode", "cost", "cost_fresh", "cost_cached", "cost_written", "cost_output", "unpriced"];
+    made.1.conn.execute_batch(&format!("DROP INDEX usage_time; {}", columns.map(|name| format!("ALTER TABLE usage DROP COLUMN {name};")).concat())).unwrap();
+    let mut store = Store::open(&path).unwrap();
+    assert!(waits(&store.conn).unwrap() && !fill(&mut store, Duration::from_secs(60), &mut HashSet::new()).unwrap());
+    assert_eq!(used(&store.conn, Past::Days(100_000), |_| false).unwrap().sums(None, None).total.cost.total(), 60);
+}
+
+#[test]
+fn codex_writes_down_what_is_left_of_the_subscription() {
+    let mut made = Made::new("limits");
+    let row = |at: &str, id: Option<&str>, used: f64| {
+        let window = |used: f64, minutes: i64| json!({"used_percent":used,"window_minutes":minutes,"resets_at":1_767_370_000 + minutes});
+        json!({"type":"event_msg","timestamp":at,"payload":{"type":"token_count","info":null,"rate_limits":{"limit_id":id,"primary":window(used, 300),"secondary":window(9., 10_080)}}})
+    };
+    let file = |n: &str| format!("rollout-2026-01-02T12-00-00-{}-1111-7111-1111-111111111111.jsonl", n.repeat(8));
+    made.read(Agent::Codex, &file("1"), &[&began("0.153.0", None)[..], &[row("2026-01-02T13:00:00Z", None, 20.), row("2026-01-02T13:10:00Z", Some("codex"), 24.5), row("2026-01-02T13:11:00Z", Some("codex_other"), 99.)]].concat());
+    made.read(Agent::Codex, &file("2"), &[&began("0.153.0", None)[..], &[row("2026-01-02T12:30:00Z", None, 3.)]].concat());
+    let found: Vec<_> = limits(&made.1.conn).unwrap().into_iter().map(|l| (l.agent, l.minutes, l.used, l.until)).collect();
+    assert_eq!(found, [("codex".into(), 300, 24.5, Some(1_767_370_300)), ("codex".into(), 10_080, 9., Some(1_767_380_080))], "the newest of the subscription itself");
+}
+
 fn counted(total: i64, last: [i64; 4]) -> Value {
     let [input, cached, output, reasoning] = last;
     let last = json!({"input_tokens":input,"cached_input_tokens":cached,"output_tokens":output,"reasoning_output_tokens":reasoning,"total_tokens":input + output});
@@ -150,6 +215,13 @@ fn a_message_of_opencode_counts_when_it_ended() {
     let usage = |session| of(&store.conn, session).unwrap().unwrap();
     assert_eq!((usage("session:a").total, usage("session:fork").total), (tokens([5, 7, 1, 5, 3]), Tokens::default()));
     assert_eq!(usage("session:fork").window.unwrap().used, 18);
+    data["cost"] = json!(0.0123);
+    let mut meter = Meter::new(&store.conn, Agent::OpenCode, &made.0, "a", false).unwrap();
+    meter.opencode("assistant", &data, 1_798_000_000_000);
+    let tx = store.conn.transaction().unwrap();
+    meter.save(&tx).unwrap();
+    tx.commit().unwrap();
+    assert_eq!(used(&store.conn, Past::Days(100_000), |_| false).unwrap().sums(None, None).total.cost, Cost { whole: 12_300, ..Cost::default() });
 }
 
 #[test]
@@ -205,7 +277,7 @@ fn what_a_session_used_goes_to_teammates() {
     made.read(Agent::Claude, "s1.jsonl", &rows);
     let sums = |store: &Store, apart: &dyn Fn(i64) -> bool| used(&store.conn, Past::Hours(24), apart).unwrap().sums(None, None);
     let ours = sums(&made.1, &|_| false);
-    assert_eq!((ours.total, ours.times.iter().filter(|hour| hour.total() > 0).count()), (tokens([30, 0, 0, 2, 0]), 2));
+    assert_eq!((ours.total.tokens, ours.times.iter().filter(|hour| hour.tokens.total() > 0).count()), (tokens([30, 0, 0, 2, 0]), 2));
 
     let mut theirs = Store::open(Path::new(":memory:")).unwrap();
     theirs.update_team(&["a".into()], &[]).unwrap();
@@ -217,7 +289,7 @@ fn what_a_session_used_goes_to_teammates() {
     let body: String = theirs.conn.query_row("SELECT body FROM node WHERE id = 'session:@1/s1'", [], |r| r.get(0)).unwrap();
     assert_eq!(body, "claude-opus-5-5\n\nclaude", "the numbers are no text to search");
     assert_eq!(sums(&theirs, &|_| false), ours, "with its hours");
-    assert_eq!(sums(&theirs, &|n| n == 1).total, Tokens::default());
+    assert_eq!(sums(&theirs, &|n| n == 1).total.tokens, Tokens::default());
 
     // A teammate can write anything.
     let mut batch = made.1.changes(0).unwrap();

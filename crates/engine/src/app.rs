@@ -4,10 +4,12 @@
 mod begin;
 mod devices;
 mod queue;
+mod subscriptions;
 mod talk;
 mod work;
 
 use devices::too_old;
+pub use subscriptions::{Allowance, Span};
 pub(crate) use talk::{no_steps, note_old_work};
 pub use work::{GONE, shown_path, whole};
 pub(crate) use work::{changed_files, folder};
@@ -26,7 +28,7 @@ pub use agentmind::team::sent_by;
 pub use crate::agents::sender;
 use agentmind::turns;
 use agentmind::usage;
-pub use agentmind::usage::{Bar, Breakdown, Part, Tokens, Usage, Window};
+pub use agentmind::usage::{Bar, Breakdown, Cost, Part, Spent, Tokens, Usage, Window};
 use agentmind::usage_by_time;
 pub use agentmind::usage_by_time::{Past, Used, Sums};
 use agentmind::worktree;
@@ -122,6 +124,8 @@ pub struct Detail {
     pub queue: Vec<Followup>,
     /// None when its agent writes down no tokens, or not yet.
     pub usage: Option<Usage>,
+    /// What is left of the subscriptions on its computer. Empty for a teammate's.
+    pub left: Vec<Allowance>,
     /// The id of the teammate's computer it is on. None for this one.
     pub computer: Option<String>,
 }
@@ -380,6 +384,7 @@ impl App {
             files: graph::files(&store.conn, session).map_err(text)?,
             queue: self.agents.queue(&store, session).map_err(text)?,
             usage: usage::of(&store.conn, session).map_err(text)?,
+            left: self.subscriptions_on(&store.conn, computer.as_deref())?,
             computer,
         })
     }

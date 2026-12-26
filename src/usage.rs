@@ -1,9 +1,11 @@
-//! How many tokens the agents used, as they write it down themselves: never estimated, and without prices. Only `context`
-//! shares a real number among several texts.
+//! How many tokens the agents used, as they write it down themselves: never estimated. Only `context` shares a real number
+//! among several texts, and `price` says what the tokens would cost.
 //! `docs/agents.md` says where each agent keeps the numbers and what must not be counted twice.
 
 mod context;
+mod limits;
 mod meter;
+mod price;
 
 use crate::ingest::{Agent, last_used, open, parent_session, session_id};
 use crate::models::{Choice, is_id};
@@ -11,12 +13,15 @@ use crate::secrets::clean;
 use crate::store::Store;
 use crate::{live, steps};
 pub use context::{Bar, Breakdown, Part, Written, sized, written};
+pub use limits::{Limit, claude as claude_limits, limits};
 pub(crate) use meter::Meter;
 use meter::sane;
+pub use price::Cost;
+use price::{Mode, STEP};
 use regex::bytes::Regex;
 use rusqlite::{Connection, OptionalExtension, Result, Row, Transaction, TransactionBehavior, params};
 use serde_json::Value;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::io::{self, BufRead, Read};
 use std::ops::AddAssign;
 use std::path::Path;
@@ -27,16 +32,37 @@ type Res<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
 /// One row for each answer of a model, under a key that the answer also has in a copy of it. So what is read again,
 /// resumed or forked counts once.
-pub(crate) const SCHEMA: &str = "
+pub(crate) fn prepare(conn: &Connection) -> Result<()> {
+    conn.execute_batch(SCHEMA)?;
+    conn.execute_batch(limits::SCHEMA)
+}
+
+const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS usage(
   key TEXT PRIMARY KEY, session TEXT NOT NULL, agent TEXT NOT NULL, at INTEGER NOT NULL, model TEXT NOT NULL,
   fresh INTEGER NOT NULL, cached INTEGER NOT NULL, written INTEGER NOT NULL, output INTEGER NOT NULL, reasoning INTEGER NOT NULL) WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS usage_session ON usage(session);
--- All that `usage_by_time` reads, so that the sums of 90 days need no look at the rows themselves.
-CREATE INDEX IF NOT EXISTS usage_time ON usage(at, session, agent, model, fresh, cached, written, output, reasoning);
-DROP INDEX IF EXISTS usage_at;
 -- How full the context window of a session was at its last answer. `used` is NULL after a compaction that did not say it.
 CREATE TABLE IF NOT EXISTS context(session TEXT PRIMARY KEY, at INTEGER NOT NULL, used INTEGER, size INTEGER) WITHOUT ROWID;
+";
+
+/// What the price of an answer depends on beside its tokens. `hour` of the written ones stay in the cache for an hour, `mode`
+/// is a `Mode`, and `cost` what the agent itself wrote down, in millionths of a dollar. A teammate tells the finished
+/// costs, which are the others.
+pub(crate) const PRICED: &str = "
+ALTER TABLE usage ADD COLUMN hour INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE usage ADD COLUMN mode INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE usage ADD COLUMN cost INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE usage ADD COLUMN cost_fresh INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE usage ADD COLUMN cost_cached INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE usage ADD COLUMN cost_written INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE usage ADD COLUMN cost_output INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE usage ADD COLUMN unpriced INTEGER NOT NULL DEFAULT 0;
+DROP INDEX IF EXISTS usage_at;
+DROP INDEX IF EXISTS usage_time;
+-- All that `usage_by_time` reads, so that the sums of 90 days need no look at the rows themselves.
+CREATE INDEX usage_time ON usage(at, session, agent, model, fresh, cached, written, output, reasoning, hour, mode, cost,
+  cost_fresh, cost_cached, cost_written, cost_output, unpriced);
 ";
 
 /// No kind is part of another one, except `reasoning`.
@@ -77,6 +103,42 @@ impl AddAssign for Tokens {
         self.written += more.written;
         self.output += more.output;
         self.reasoning += more.reasoning;
+    }
+}
+
+/// Tokens, and what they would cost.
+#[derive(Clone, Copy, PartialEq, Debug, Default)]
+pub struct Spent {
+    pub tokens: Tokens,
+    pub cost: Cost,
+}
+
+impl AddAssign for Spent {
+    fn add_assign(&mut self, more: Self) {
+        self.tokens += more.tokens;
+        self.cost += more.cost;
+    }
+}
+
+/// The sums that `Spent::of` reads, and by what else than the model they have to be grouped.
+pub(crate) static SPENT: LazyLock<String> = LazyLock::new(|| {
+    format!("{SUMS}, sum(cost_fresh), sum(cost_cached), sum(cost_written), sum(cost_output), sum(cost), sum(unpriced), sum(hour), mode, {} AS step", *STEP)
+});
+pub(crate) const APART: &str = "mode, step, cost > 0";
+
+impl Spent {
+    /// From the columns of `SPENT`, which begin at `from`. `told` are those of a teammate, who added up several answers and
+    /// so has to say the costs as well.
+    pub(crate) fn of(row: &Row, from: usize, model: &str, told: bool) -> Result<Self> {
+        let n = |ix: usize| row.get::<_, i64>(from + ix);
+        let tokens = Tokens::of(row, from)?;
+        let cost = Cost { fresh: n(5)?, cached: n(6)?, written: n(7)?, output: n(8)?, whole: n(9)?, unpriced: n(10)? };
+        if told || cost.whole > 0 {
+            return Ok(Self { tokens, cost });
+        }
+        let mode = [Mode::Plain, Mode::Fast, Mode::Sum].into_iter().find(|mode| *mode as i64 == n(12).unwrap_or_default()).unwrap_or_default();
+        let cost = price::cost(model, &tokens, n(11)?, mode, n(13)?).unwrap_or(Cost { unpriced: tokens.total(), ..Cost::default() });
+        Ok(Self { tokens, cost })
     }
 }
 
@@ -179,19 +241,31 @@ const TOLD: usize = 200;
 /// For so many seconds teammates see the hours, which is a little more than the shortest time on the page Usage.
 const HOURS: i64 = 26 * 3600;
 
-/// What a session tells teammates about its tokens, as lines of numbers. See `hear`.
+/// What a session tells teammates about its tokens and their costs, as lines of numbers. See `hear`.
 // shortcut: older days than fit are left out, about half a year of daily use, add them to the oldest line if somebody has such a session.
 pub(crate) fn tell(conn: &Connection, session: &str) -> Result<Vec<String>> {
-    let mut lines: Vec<String> = conn
-        .prepare_cached(&format!(
-            "SELECT max(at), model, {SUMS} FROM usage WHERE session = ?1
-             GROUP BY strftime(iif(at >= ?2, '%Y-%m-%d %H', '%Y-%m-%d'), at, 'unixepoch', 'localtime'), model ORDER BY 1 DESC LIMIT {TOLD}"
-        ))?
-        .query_map(params![session, live::now() - HOURS], |r| {
-            let (at, model, t): (i64, String, _) = (r.get(0)?, r.get(1)?, Tokens::of(r, 2)?);
-            Ok(format!("usage {at} {} {} {} {} {} {model}", t.fresh, t.cached, t.written, t.output, t.reasoning))
-        })?
-        .collect::<Result<_>>()?;
+    let mut rows = conn.prepare_cached(&format!(
+        "SELECT max(at), strftime(iif(at >= ?2, '%Y-%m-%d %H', '%Y-%m-%d'), at, 'unixepoch', 'localtime') AS time, model, {}
+         FROM usage WHERE session = ?1 GROUP BY time, model, {APART}",
+        *SPENT
+    ))?;
+    let mut rows = rows.query(params![session, live::now() - HOURS])?;
+    let mut sums = HashMap::<(Option<String>, String), (i64, Spent)>::new();
+    while let Some(r) = rows.next()? {
+        let (at, model): (i64, String) = (r.get(0)?, r.get(2)?);
+        let spent = Spent::of(r, 3, &model, false)?;
+        let sum = sums.entry((r.get(1)?, model)).or_default();
+        sum.0 = sum.0.max(at);
+        sum.1 += spent;
+    }
+    let mut sums: Vec<_> = sums.into_iter().map(|((_, model), (at, spent))| (at, model, spent)).collect();
+    sums.sort_by(|a, b| (b.0, &a.1).cmp(&(a.0, &b.1)));
+    let line = |(at, model, Spent { tokens: t, cost: c }): (i64, String, Spent)| {
+        let tokens = format!("usage {at} {} {} {} {} {} {model}", t.fresh, t.cached, t.written, t.output, t.reasoning);
+        // An older AgentMind reads no further than the model.
+        format!("{tokens} {} {} {} {} {} {}", c.fresh, c.cached, c.written, c.output, c.whole, c.unpriced)
+    };
+    let mut lines: Vec<String> = sums.into_iter().take(TOLD).map(line).collect();
     let window = "SELECT at, used, coalesce(size, 0) FROM context WHERE session = ?1 AND used > 0";
     let window = conn.prepare_cached(window)?.query_row([session], |r| Ok(format!("window {} {} {}", r.get::<_, i64>(0)?, r.get::<_, i64>(1)?, r.get::<_, i64>(2)?)));
     lines.extend(window.optional()?);
@@ -213,9 +287,16 @@ pub(crate) fn hear<'a>(tx: &Transaction, session: &str, agent: Option<Agent>, li
                 let (Some(fresh), Some(cached), Some(written), Some(output), Some(reasoning)) = (number(), number(), number(), number(), number()) else { continue };
                 let model = words.next().filter(|id| is_id(id)).map(clean).unwrap_or_default().to_string();
                 let agent = agent.map_or("", Agent::name);
+                let costs: Vec<i64> = words.map_while(|n| n.parse().ok()).map(sane).collect();
+                // An older AgentMind tells no costs, and what cannot be known from sums is not made up here.
+                let costs: [i64; 6] = costs.try_into().unwrap_or([0, 0, 0, 0, 0, fresh + cached + written + output]);
+                let [cost_fresh, cost_cached, cost_written, cost_output, cost, unpriced] = costs;
                 new += tx
-                    .prepare_cached("INSERT OR REPLACE INTO usage VALUES (?1 || '/' || ?2 || '/' || ?4, ?1, ?3, ?2, ?4, ?5, ?6, ?7, ?8, ?9)")?
-                    .execute(params![session, at, agent, model, fresh, cached, written, output, reasoning])? as i64;
+                    .prepare_cached(
+                        "INSERT OR REPLACE INTO usage(key, session, agent, at, model, fresh, cached, written, output, reasoning, cost_fresh, cost_cached, cost_written, cost_output, cost, unpriced)
+                         VALUES (?1 || '/' || ?2 || '/' || ?4, ?1, ?3, ?2, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)",
+                    )?
+                    .execute(params![session, at, agent, model, fresh, cached, written, output, reasoning, cost_fresh, cost_cached, cost_written, cost_output, cost, unpriced])? as i64;
             }
             Some("window") => {
                 let (Some(used), size) = (number(), number()) else { continue };

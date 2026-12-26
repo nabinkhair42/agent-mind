@@ -1,0 +1,60 @@
+//! Money, and what is left of a subscription.
+
+use super::{ago, count, number, time, tokens};
+use crate::app::{Allowance, Span};
+
+/// How old the numbers of a subscription can be before they say so, in seconds.
+const FRESH: i64 = 15 * 60;
+const DAY: i64 = 86_400;
+
+/// Millionths of a dollar as "$1,204.50", and "<$0.01" for what would round to nothing.
+pub fn money(n: i64) -> String {
+    let cents = (n.max(0) + 5000) / 10_000;
+    if n > 0 && cents == 0 { "<$0.01".into() } else { format!("${}.{:02}", number(cents as usize / 100), cents % 100) }
+}
+
+/// The same for the lines of a chart, which are round: "$0.025", "$250", "$2.5k".
+pub fn money_short(n: i64) -> String {
+    let dollars = n.max(0) as f64 / 1e6;
+    match n {
+        1_000_000_000.. => format!("${}", tokens(dollars as i64)),
+        _ if n % 1_000_000 == 0 => format!("${dollars}"),
+        _ if n % 10_000 == 0 => format!("${dollars:.2}"),
+        _ => format!("${dollars}"),
+    }
+}
+
+/// The name of a window: "5 hours", "Week".
+pub fn span(minutes: i64) -> String {
+    match minutes {
+        0 => "Spending limit".into(),
+        10_080 => "Week".into(),
+        m if m % 1440 == 0 => count((m / 1440) as usize, "day"),
+        m if m % 60 == 0 => count((m / 60) as usize, "hour"),
+        m => format!("{m} min"),
+    }
+}
+
+/// "62% used, new at 14:05", "31% used, new on Friday".
+pub fn used(span: &Span, now: i64) -> String {
+    let Some(used) = span.used else { return "Began anew, not known yet".into() };
+    let new = span.until.as_ref().map(|(until, at)| match until - now {
+        // The clock is enough: it does not come twice before that.
+        0..DAY => format!(", new at {}", at.split_once(' ').map_or("", |(_, clock)| clock)),
+        left if left < 6 * DAY => format!(", new on {}", super::moment(at).split(',').next().unwrap_or_default()),
+        _ => format!(", new on {}", time(at.split(' ').next().unwrap_or_default(), "")),
+    });
+    format!("{used}% used{}", new.unwrap_or_default())
+}
+
+/// "3 h ago". None while the numbers are fresh.
+pub fn told(left: &Allowance, now: i64) -> Option<String> {
+    (now - left.at >= FRESH).then(|| format!("{} ago", ago(left.at, now)))
+}
+
+/// All windows in one line: "5 hours 62%, week 31% used · 3 h ago". None when nothing is known now.
+pub fn left(left: &Allowance, now: i64) -> Option<String> {
+    let known = left.windows.iter().filter_map(|window| Some(format!("{} {}%", span(window.minutes), window.used?)));
+    let known = known.enumerate().map(|(ix, one)| if ix > 0 { one.to_lowercase() } else { one }).collect::<Vec<_>>().join(", ");
+    (!known.is_empty()).then(|| [Some(format!("{known} used")), told(left, now)].into_iter().flatten().collect::<Vec<_>>().join(" · "))
+}

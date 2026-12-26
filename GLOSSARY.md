@@ -229,7 +229,15 @@ _Avoid_: Memory, limit
 
 **Usage**:
 The tokens that sessions used in a time, by hour or day, by type, by agent and by model.
-_Avoid_: Cost, spending, consumption
+_Avoid_: Spending, consumption
+
+**Cost**:
+What the tokens of a usage would cost at the public prices of the provider's API. It is no bill: a subscription is not billed by token.
+_Avoid_: Spending, bill, credits
+
+**Allowance**:
+How much of a subscription is used in each of its windows, such as five hours or a week, and when each begins anew. The window calls it what is left.
+_Avoid_: Quota, credits, rate limit
 
 **Knowledge graph**:
 What the team's sessions said, changed and committed, and how those things connect.
