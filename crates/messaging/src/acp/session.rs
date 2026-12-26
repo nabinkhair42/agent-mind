@@ -26,6 +26,9 @@ const STOPS: Duration = Duration::from_secs(6);
 /// How long the commands may take to come after a session began.
 const LISTS: Duration = Duration::from_secs(2);
 
+/// What happened, and when.
+type Timed = (Did, i64);
+
 pub struct Session {
     pub provider: &'static Provider,
     link: Link,
@@ -219,7 +222,7 @@ impl Session {
     }
 
     /// What the turn did so far, and then each new thing.
-    pub fn join(&self) -> (Vec<(Did, i64)>, Receiver<(Did, i64)>) {
+    pub fn join(&self) -> (Vec<Timed>, Receiver<Timed>) {
         let (tell, told) = channel();
         let mut now = held(&self.now);
         now.pages.push(tell);
