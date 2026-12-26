@@ -1,0 +1,317 @@
+//! What this computer does and answers when another one of the team asks.
+
+use crate::agents::{Agents, Folders};
+use crate::app::{self, Reply, text};
+use crate::files;
+use crate::graph;
+use crate::states::Works;
+use agentmind::attached::{self, Attached};
+use agentmind::models::{Choice, Model};
+use agentmind::modes::Modes;
+use agentmind::pictures;
+use agentmind::secrets::clean;
+use agentmind::store::{Store, held};
+use agentmind::team::Peer;
+use agentmind::steps::{Output, Step, record, stretch};
+use agentmind::usage::{self, Breakdown};
+use agentmind_changes::{self as changes, Diff, FileChange, Scope};
+use agentmind_messaging::{self as messaging, Agent};
+use agentmind_sync::{self as sync, Changed, Fate, Handler, Live, Opened, Work};
+use std::collections::BTreeMap;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant, SystemTime};
+use tokio::sync::{Semaphore, watch};
+
+/// This computer, as teammates reach it. What they name is checked against what is really here.
+pub(super) struct Here {
+    pub(super) folders: Folders,
+    pub(super) store: Arc<Mutex<Store>>,
+    pub(super) agents: Arc<Agents>,
+    pub(super) offer: Mutex<Option<Offer>>,
+    pub(super) works: Works,
+    pub(super) answering: Semaphore,
+}
+
+/// Where a new task could start and with which agents, as it was after the last change of this computer's own rows.
+/// Finding that out reads every session, and every teammate asks.
+pub(super) struct Offer {
+    at: Instant,
+    change: i64,
+    folders: Vec<String>,
+    /// The project of each folder.
+    projects: Vec<String>,
+    agents: Vec<String>,
+    /// See `messaging::again`.
+    again: Vec<(Agent, bool, String)>,
+    stuck: BTreeMap<String, Vec<String>>,
+    worktrees: BTreeMap<String, Option<String>>,
+}
+
+/// A folder can be removed without a change in the graph. Until this is over, a task there fails with a message.
+const OFFER: Duration = Duration::from_secs(10 * 60);
+
+impl Handler for Here {
+    fn trusts(&self, peer: &Peer) -> bool {
+        held(&self.store).is_mine(&peer.id).unwrap_or(false)
+    }
+
+    fn follow_up(&self, session: &str, text: &str, choice: &Choice, sender: &Peer) -> Reply<String> {
+        let store = held(&self.store);
+        let sources = graph::sources(&store.conn).map_err(app::text)?;
+        let (agent, _) = sources.get(&own(session)).ok_or("that session is not on this computer")?;
+        if let Err(why) = self.agents.goes_on(*agent)
+            && !self.agents.live().contains_key(&own(session))
+        {
+            return Err(why.to_string());
+        }
+        let text = attached::unpack(&self.folders.data, &sender.id, text).map_err(app::text)?;
+        let id = messaging::enqueue_from(&store, session, sender, &text, choice).map_err(app::text)?;
+        self.agents.wake();
+        Ok(id.to_string())
+    }
+
+    fn new_task(&self, agent: &str, folder: &str, text: &str, choice: &Choice, sender: &Peer) -> Reply<String> {
+        let agent = Agent::named(agent).ok_or("that agent is not known on this computer")?;
+        let text = attached::unpack(&self.folders.data, &sender.id, text).map_err(app::text)?;
+        // Its own connection, because the agent can take half a minute.
+        let store = Store::open(&self.folders.graph()).map_err(app::text)?;
+        let id = messaging::start_from(&store, &self.folders.homes(), agent, folder, sender, &text, choice).map_err(app::text)?;
+        self.agents.wake();
+        Ok(id)
+    }
+
+    fn models(&self, agent: &str) -> Reply<Vec<Model>> {
+        messaging::task_models(&self.folders.homes(), known(agent)?).map_err(text)
+    }
+
+    fn task_modes(&self, agent: &str) -> Reply<Modes> {
+        Ok(Modes { now: None, all: messaging::task_modes(&self.folders.homes(), known(agent)?).map_err(text)?, ..Modes::default() })
+    }
+
+    fn session_models(&self, session: &str) -> Reply<Vec<Model>> {
+        session_models(&self.folders, session)
+    }
+
+    fn session_modes(&self, session: &str) -> Reply<Modes> {
+        session_modes(&self.folders, session)
+    }
+
+    fn stop(&self, session: &str, turn: &str) -> Reply<()> {
+        stop(&self.folders, session, turn)?;
+        self.agents.wake();
+        Ok(())
+    }
+
+    fn permit(&self, session: &str, id: &str, yes: bool) -> Reply<()> {
+        permit(&self.folders, session, id, yes)?;
+        self.agents.wake();
+        Ok(())
+    }
+
+    fn live(&self) -> Live {
+        let live = self.agents.live();
+        let mut works = self.works.of(&self.store, live.keys());
+        let store = held(&self.store);
+        let paused = self.agents.paused(&store, &live).unwrap_or_default();
+        let pause = |id: &str| paused.get(id).map(|pause| sync::Paused { why: pause.why.name().into(), until: pause.until });
+        let mut sessions: Vec<_> = live.into_iter().map(|(id, session)| sync::LiveSession { paused: pause(&id), does: works.remove(&id).unwrap_or_default(), ..session }).collect();
+        sessions.sort_by(|a, b| a.session.cmp(&b.session));
+        let change = store.conn.query_row("SELECT coalesce(max(seq), 0) FROM change", [], |r| r.get(0)).unwrap_or_default();
+        let mut offer = held(&self.offer);
+        if !offer.as_ref().is_some_and(|o| o.change == change && o.at.elapsed() < OFFER) {
+            let (projects, folders) = graph::folders(&store.conn).unwrap_or_default().into_iter().map(|f| (f.project, f.path)).unzip();
+            // An agent that has worked here is installed here.
+            let sources = graph::sources(&store.conn).unwrap_or_default();
+            let worktrees = graph::worktrees(&sources);
+            let mut agents: Vec<_> = sources.into_values().map(|s| s.0.name().into()).collect();
+            agents.sort();
+            agents.dedup();
+            let again = messaging::again(&store).unwrap_or_default();
+            let stuck = messaging::stuck(&store).unwrap_or_default();
+            *offer = Some(Offer { at: Instant::now(), change, folders, projects, agents, again, stuck, worktrees });
+        }
+        let (folders, projects, agents, again, stuck, worktrees) = offer.as_ref().map(|o| (o.folders.clone(), o.projects.clone(), o.agents.clone(), o.again.clone(), o.stuck.clone(), o.worktrees.clone())).unwrap_or_default();
+        let goes_on = [Agent::Claude, Agent::Codex].into_iter().filter(|agent| self.agents.goes_on(*agent) == Ok(true)).map(|agent| agent.name().into());
+        let starts = self.agents.starts();
+        // One of OpenCode needs only the program with which tasks start.
+        let here = |agent: Agent, vscode: bool| if vscode { self.agents.vscode_runs() } else { agent == Agent::OpenCode && starts.contains(&agent) || self.agents.goes_on(agent) == Ok(true) };
+        let again = again.into_iter().filter(|(agent, vscode, _)| here(*agent, *vscode)).map(|(.., session)| session).collect();
+        let starts = starts.iter().filter(|agent| !matches!(agent, Agent::Claude | Agent::Codex)).map(|agent| agent.name().into()).collect();
+        Live { sessions, folders, projects, agents, again, stuck, worktrees, starts, goes_on: goes_on.collect(), refuses: messaging::refuses(&store).unwrap_or_default(), chooses: true, switches: true, modes: true, takes_files: true, limits: agentmind::usage::limits(&store.conn).unwrap_or_default(), version: crate::start::VERSION.into(), ..Default::default() }
+    }
+
+    fn follow(&self, id: &str) -> Reply<watch::Receiver<agentmind::live::Live>> {
+        row(&held(&self.store), id, ["session", "subagent"])?;
+        Ok(crate::live::follow_here(self.agents.clone(), self.folders.clone(), self.store.clone(), id))
+    }
+
+    fn steps(&self, message: &str) -> Reply<Option<Vec<Step>>> {
+        let stretch = {
+            let store = held(&self.store);
+            stretch(&store.conn, row(&store, message, ["message", "submessage"])?).map_err(text)?
+        };
+        stretch.map_or(Ok(None), |stretch| stretch.steps().map_err(text))
+    }
+
+    fn wants(&self, file: &Attached, sender: &Peer) -> Reply<bool> {
+        attached::wants(&self.folders.data, &sender.id, file).map_err(text)
+    }
+
+    fn take(&self, file: &Attached, bytes: &[u8], sender: &Peer) -> Reply<()> {
+        attached::take(&self.folders.data, &sender.id, file, bytes).map_err(text)
+    }
+
+    fn pictures(&self, message: &str) -> Reply<Vec<Option<Vec<u8>>>> {
+        let place = {
+            let store = held(&self.store);
+            pictures::place(&store.conn, row(&store, message, ["message", "submessage"])?).map_err(text)?
+        };
+        let pictures = place.map(|place| place.read()).transpose().map_err(text)?;
+        Ok(attached::sendable(pictures.unwrap_or_default()))
+    }
+
+    fn output(&self, id: &str, step: &str) -> Reply<Option<Output>> {
+        let record = {
+            let store = held(&self.store);
+            row(&store, id, ["session", "subagent"])?;
+            record(&store.conn, id).map_err(text)?
+        };
+        record.map_or(Ok(None), |record| record.output(step).map_err(text))
+    }
+
+    fn context(&self, session: &str) -> Reply<Option<Breakdown>> {
+        let written = {
+            let store = held(&self.store);
+            row(&store, session, ["session", "session"])?;
+            usage::written(&store.conn, session).map_err(text)?
+        };
+        written.map_or(Ok(None), |written| written.read().map_err(text))
+    }
+
+    fn answer(&self, session: &str, question: &str) -> Reply<String> {
+        let _place = self.answering.try_acquire().map_err(|_| "Its computer already answers other questions. Ask again in a minute.")?;
+        // Its own connection, because the agent can take long.
+        messaging::answer(&Store::open(&self.folders.graph()).map_err(text)?, &self.folders.homes(), session, question, messaging::ANSWER_TIME)
+    }
+
+    fn work(&self, id: &str, from: &str) -> Reply<Vec<Work>> {
+        let from = {
+            let store = held(&self.store);
+            row(&store, id, ["session", "subagent"])?;
+            row(&store, from, ["message", "submessage"])?
+        };
+        app::note_old_work(&self.store, id).map_err(text)?;
+        let store = held(&self.store);
+        let page = graph::messages(&store.conn, id, graph::Place::From(from)).map_err(text)?;
+        let work = |message: graph::Message| {
+            Ok(Work {
+                message: graph::node_id(&store.conn, message.key).map_err(text)?,
+                worked: message.worked,
+                thought: message.thought.map(|thought| (thought.title, thought.ms, thought.text)),
+                ended: message.ended.is_some(),
+                seconds: message.ended.and_then(|ended| ended.seconds),
+            })
+        };
+        page.messages.into_iter().map(work).collect()
+    }
+
+    fn fate(&self, queued: &str, sender: &Peer) -> Fate {
+        let status = queued.parse().ok().map(|id| messaging::status_for(&held(&self.store), id, &sender.id));
+        match status {
+            Some(Ok(Some(status))) if status == "sent" => Fate::Sent,
+            Some(Ok(Some(status))) => match status.strip_prefix("failed: ") {
+                Some(why) => Fate::Failed(why.into()),
+                None => Fate::Waits,
+            },
+            // It could not be read now. The teammate asks again.
+            Some(Err(_)) => Fate::Waits,
+            _ => Fate::Gone,
+        }
+    }
+
+    fn files(&self, folder: &str) -> Reply<Vec<String>> {
+        changes::files(folder.as_ref()).map_err(text)
+    }
+
+    fn session_files(&self, session: &str) -> Reply<Vec<String>> {
+        let folder = app::folder(&self.store, &own(session))?;
+        if folder.is_dir() { changes::files(&folder).map_err(text) } else { Err(app::GONE.into()) }
+    }
+
+    fn find_file(&self, session: &str, from: &str, path: &str) -> Reply<Option<String>> {
+        Ok(files::find_from(&app::folder(&self.store, &own(session))?, from, path))
+    }
+
+    fn open_file(&self, session: &str, path: &str, known: Option<(SystemTime, u64)>) -> Reply<Opened> {
+        Ok(files::opened(&app::folder(&self.store, &own(session))?, path, known))
+    }
+
+    fn move_follow_up(&self, queued: &str, before: Option<&str>, sender: &Peer) -> Reply<()> {
+        let id = |queued: &str| queued.parse().map_err(|_| "it does not know this follow-up".to_string());
+        messaging::move_from(&held(&self.store), id(queued)?, before.map(id).transpose()?, &sender.id).map_err(text)
+    }
+
+    fn unanswered(&self, computer: &str) -> Vec<String> {
+        messaging::unanswered(&held(&self.store), computer).unwrap_or_default()
+    }
+
+    fn ended(&self, computer: &str, request: &str, fate: Fate) {
+        let status = match fate {
+            Fate::Waits => return,
+            Fate::Sent => "sent".into(),
+            Fate::Failed(why) => format!("failed: {why}"),
+            Fate::Gone => "failed: It was removed on that computer before its agent took it.".into(),
+        };
+        if let Err(e) = messaging::ended(&held(&self.store), computer, request, &status) {
+            eprintln!("agentmind: the end of a follow-up was not saved: {e}");
+        }
+    }
+
+    fn changed_files(&self, session: &str, scope: &Scope) -> Reply<Changed> {
+        app::changed_files(&self.store, &own(session), scope)
+    }
+
+    fn diff(&self, changed: &Changed, file: &FileChange) -> Reply<Diff> {
+        changes::diff(&changed.folder, &changed.scope, file).map_err(text)
+    }
+}
+
+/// With its own connection, because the agent can take ten seconds. What it printed can stand in the error.
+pub(crate) fn session_models(folders: &Folders, session: &str) -> Reply<Vec<Model>> {
+    let store = Store::open(&folders.graph()).map_err(app::text)?;
+    messaging::session_models(&store, &folders.homes(), session).map_err(|e| clean(&app::text(e)))
+}
+
+/// The same for its modes.
+pub(crate) fn session_modes(folders: &Folders, session: &str) -> Reply<Modes> {
+    let store = Store::open(&folders.graph()).map_err(app::text)?;
+    messaging::session_modes(&store, &folders.homes(), session).map_err(|e| clean(&app::text(e)))
+}
+
+/// The same for a stop, which an agent can also take seconds to answer.
+pub(crate) fn stop(folders: &Folders, session: &str, turn: &str) -> Reply<()> {
+    let store = Store::open(&folders.graph()).map_err(app::text)?;
+    messaging::stop(&store, &folders.homes(), session, turn).map_err(|e| clean(&app::text(e)))
+}
+
+/// The same for an answer to what an agent asks.
+pub(crate) fn permit(folders: &Folders, session: &str, id: &str, yes: bool) -> Reply<()> {
+    let store = Store::open(&folders.graph()).map_err(app::text)?;
+    messaging::permit(&store, &folders.homes(), session, id, yes).map_err(|e| clean(&app::text(e)))
+}
+
+fn known(agent: &str) -> Reply<Agent> {
+    Agent::named(agent).ok_or_else(|| "that agent is not known on this computer".into())
+}
+
+/// The graph's id for one of this computer's sessions. A teammate's session is never found by it, because only this
+/// computer's own have a transcript here.
+pub(super) fn own(session: &str) -> String {
+    format!("session:{session}")
+}
+
+/// The row of something that a teammate named. What this computer got from others is never found.
+fn row(store: &Store, id: &str, kinds: [&str; 2]) -> Reply<i64> {
+    let found = store.conn.query_row("SELECT rowid FROM node WHERE id = ?1 AND kind IN (?2, ?3)", [id, kinds[0], kinds[1]], |r| r.get(0));
+    found.ok().filter(|_| !id.contains(":@")).ok_or_else(|| "that is not on this computer".into())
+}

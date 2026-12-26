@@ -9,6 +9,8 @@ mod exchange;
 mod files;
 mod hello;
 mod invites;
+mod key;
+mod name;
 mod nearby;
 mod questions;
 
@@ -17,19 +19,21 @@ pub use invites::{INVITE_LIFE, Invited, only_nearby};
 pub use nearby::{Found, Looking, Nearby, Over, Step, Why, shown_name};
 pub use questions::{Changed, Delivery, Fate, Handler, Live, LiveSession, ONLY_MINE, Paused, RETRY, Work};
 
+use key::machine_key;
+pub use key::{lock, random_id};
+use name::clean_name;
+pub use name::{first_name, name, set_name};
 use agentmind::store::{Store, held};
 use agentmind::team::{Apart, Peer};
-use data_encoding::HEXLOWER;
 use exchange::Told;
 use invites::Made;
 use iroh::endpoint::{Builder, QuicTransportConfig, VarInt, WeakConnectionHandle, default_relay_mode, presets};
-use iroh::{Endpoint, RelayMode, SecretKey, Watcher};
+use iroh::{Endpoint, RelayMode, Watcher};
 use std::collections::HashMap;
-use std::fs::{File, OpenOptions, TryLockError};
-use std::io::{Read, Seek, Write};
+use std::fs::File;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, OnceLock};
-use std::time::{Duration, Instant};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
 use tokio::sync::{Notify, Semaphore, watch};
 
 pub type Error = Box<dyn std::error::Error + Send + Sync>;
@@ -441,112 +445,11 @@ impl Team {
     }
 }
 
-/// The name teammates see for this computer. `first` is `first_name()`, asked before the graph is held.
-pub fn name(store: &Store, first: &str) -> Res<String> {
-    Ok(clean_name(&store.my_name()?.unwrap_or_else(|| first.into())))
-}
-
-pub fn set_name(store: &Store, name: &str) -> Res<()> {
-    let name = visible(name);
-    if name.is_empty() {
-        return Err("Write a name that can be seen, so that your team can tell the devices apart.".into());
-    }
-    Ok(store.set_my_name(&name)?)
-}
-
-/// The name until the person picks one. The first call asks a program, for two seconds at most.
-pub fn first_name() -> &'static str {
-    static FIRST: OnceLock<String> = OnceLock::new();
-    FIRST.get_or_init(find_name)
-}
-
-/// The account alone would name all computers of one person the same.
-fn find_name() -> String {
-    let user = std::env::var("USER").or_else(|_| std::env::var("USERNAME")).unwrap_or_default();
-    let computer = if cfg!(target_os = "macos") {
-        let said = agentmind::ingest::output(std::process::Command::new("/usr/sbin/scutil").args(["--get", "ComputerName"]), Duration::from_secs(2));
-        // Already names the person, as in "Ana's MacBook Pro".
-        match said.map(|said| String::from_utf8_lossy(&said.stdout).trim().to_string()) {
-            Ok(name) if !name.is_empty() => return name,
-            _ => String::new(),
-        }
-    } else {
-        std::env::var("COMPUTERNAME").or_else(|_| std::fs::read_to_string("/proc/sys/kernel/hostname")).unwrap_or_default()
-    };
-    [user.trim(), computer.trim()].into_iter().filter(|part| !part.is_empty()).collect::<Vec<_>>().join(" on ")
-}
-
 fn log_once(last: &mut String, error: String) {
     if *last != error {
         eprintln!("agentmind: {error}");
         *last = error;
     }
-}
-
-/// 256 random bits, for invites and request ids.
-pub fn random_id() -> String {
-    // iroh already brings the system's secure random source.
-    HEXLOWER.encode(&SecretKey::generate().to_bytes())
-}
-
-fn clean_name(name: &str) -> String {
-    Some(visible(name)).filter(|name| !name.is_empty()).unwrap_or("Unnamed computer".into())
-}
-
-/// A name without what nobody can see, and nothing when that is all there is.
-fn visible(name: &str) -> String {
-    let hidden = |c: char| {
-        matches!(c, '\u{ad}' | '\u{34f}' | '\u{61c}' | '\u{115f}' | '\u{1160}' | '\u{17b4}' | '\u{17b5}' | '\u{180b}'..='\u{180f}' | '\u{200b}'
-            | '\u{200e}' | '\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2060}'..='\u{206f}' | '\u{2800}' | '\u{3164}' | '\u{fe00}'..='\u{fe0f}'
-            | '\u{feff}' | '\u{ffa0}' | '\u{fff0}'..='\u{fffb}' | '\u{e0000}'..='\u{e0fff}')
-    };
-    let name: String = name.chars().filter(|c| !c.is_control() && !hidden(*c)).take(MAX_NAME).collect();
-    // These two join letters in some languages, and are nothing alone.
-    let joiner = |c: char| c.is_whitespace() || matches!(c, '\u{200c}' | '\u{200d}');
-    name.trim_matches(joiner).into()
-}
-
-/// Locks a file that only one AgentMind can have. A program that is just being started holds a copy of every open file
-/// for a moment, so the lock can outlast the AgentMind that had it.
-pub fn lock(file: &File) -> Result<(), TryLockError> {
-    let begun = Instant::now();
-    loop {
-        match file.try_lock() {
-            Err(TryLockError::WouldBlock) if begun.elapsed() < Duration::from_secs(2) => std::thread::sleep(Duration::from_millis(20)),
-            done => return done,
-        }
-    }
-}
-
-/// Reads this computer's key, or makes one the first time.
-fn machine_key(path: &Path) -> Res<(SecretKey, File)> {
-    let mut options = OpenOptions::new();
-    options.read(true).write(true).create(true).truncate(false);
-    // On Windows the user's profile folder already keeps other users out.
-    #[cfg(unix)]
-    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-    let mut file = options.open(path)?;
-    #[cfg(unix)]
-    file.set_permissions(std::os::unix::fs::PermissionsExt::from_mode(0o600))?;
-    // Some network drives have no file locks; sync still works there.
-    if let Err(TryLockError::WouldBlock) = lock(&file) {
-        return Err("AgentMind is already running on this device.".into());
-    }
-    let mut bytes = Vec::new();
-    file.read_to_end(&mut bytes)?;
-    if bytes.is_empty() {
-        let key = SecretKey::generate();
-        write_key(&mut file, &key)?;
-        return Ok((key, file));
-    }
-    let bytes: [u8; 32] = bytes.try_into().map_err(|_| "The file machine.key is damaged. Delete it and join your team again.")?;
-    Ok((SecretKey::from_bytes(&bytes), file))
-}
-
-fn write_key(file: &mut File, key: &SecretKey) -> std::io::Result<()> {
-    file.rewind()?;
-    file.write_all(&key.to_bytes())?;
-    file.sync_all()
 }
 
 #[cfg(test)]

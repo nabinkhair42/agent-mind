@@ -1,8 +1,9 @@
 //! Invites, and how a computer joins the team with one.
 
+use crate::key::write_key;
 use crate::contact::{address, closed_with, keep_address, other_version, possible, receive, send};
 use crate::questions::{Ask, News, question};
-use crate::{ASK, CONNECT_WAIT, DISCONNECTED, Error, HELLO_WAIT, JOIN, MAX_ADDRESSES, MAX_SHORT, OTHER_VERSION, MESSAGE_WAIT, RAN_OUT, REFUSED, REMOVED, Res, TWO_TEAMS, Team, USED, clean_name, random_id, write_key};
+use crate::{ASK, CONNECT_WAIT, DISCONNECTED, Error, HELLO_WAIT, JOIN, MAX_ADDRESSES, MAX_SHORT, OTHER_VERSION, MESSAGE_WAIT, RAN_OUT, REFUSED, REMOVED, Res, TWO_TEAMS, Team, USED, clean_name, random_id};
 use agentmind::store::held;
 use agentmind::team::Peer;
 use data_encoding::BASE64URL_NOPAD;

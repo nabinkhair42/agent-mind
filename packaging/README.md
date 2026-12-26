@@ -58,7 +58,7 @@ The Claude Code mod and MCP settings store the full path of `agentmind`, so it m
 
 On macOS the path is right only after the app is moved to Applications, and on Windows only for an app that the installer put there, with `uninstall.exe` beside it. AgentMind offers the add-on in no other place.
 
-When Claude Code has the add-on of an AgentMind in another folder, or of an older version, the installed AgentMind moves it to itself when it starts (`move_mod` in `crates/messaging/src/agents.rs`). That covers a folder that was only unpacked and then deleted. It never adds the add-on for someone who does not have it. A session that AgentMind started in the background keeps the path it was started with.
+When Claude Code has the add-on of an AgentMind in another folder, or of an older version, the installed AgentMind moves it to itself when it starts (`move_mod` in `crates/messaging/src/agents/add_on.rs`). That covers a folder that was only unpacked and then deleted. It never adds the add-on for someone who does not have it. A session that AgentMind started in the background keeps the path it was started with.
 
 ## Why these formats
 

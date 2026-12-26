@@ -2,6 +2,8 @@ use super::*;
 use super::commits::folders;
 use super::files::{UNPACKED, Unpacked};
 use super::project::{ASK_AGAIN, from_git_bash, join, normalize_remote, parse_ssh_hosts, tidy};
+use crate::secrets::clean;
+use crate::store::{clip, put_edge};
 use crate::team::{BELOW, NOT_TYPED, SIGNED};
 use crate::turns::Rights;
 use ruzstd::decoding::StreamingDecoder;

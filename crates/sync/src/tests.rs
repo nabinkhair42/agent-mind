@@ -16,13 +16,13 @@ use agentmind_changes::{Diff, FileChange, Hunk, Kind, Line, LineKind, Scope};
 use iroh::address_lookup::MemoryLookup;
 use iroh::endpoint::PortmapperConfig;
 use iroh::tls::CaTlsConfig;
-use iroh::{EndpointAddr, TransportAddr};
+use iroh::{EndpointAddr, SecretKey, TransportAddr};
 use serde_json::Value;
 use std::collections::HashSet;
 use std::collections::hash_map::Entry;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::time::SystemTime;
+use std::time::{Instant, SystemTime};
 use tokio::task::{JoinHandle, JoinSet};
 use tokio::time::{sleep, timeout};
 

@@ -4,12 +4,17 @@
 mod begin;
 mod delete;
 mod devices;
+mod files;
+mod overview;
 mod queue;
 mod subscriptions;
 mod talk;
 mod work;
 mod wrote;
 
+pub(crate) use files::there;
+use overview::apart;
+pub use overview::Overview;
 use devices::too_old;
 pub use subscriptions::{Allowance, Span};
 pub(crate) use talk::{no_steps, note_old_work};
@@ -18,11 +23,10 @@ pub(crate) use work::{changed_files, folder};
 
 use crate::agents::{Agents, Folders};
 use crate::import::{self, Import};
-use crate::graph::{self, Agent, Commit, Folder, Graph, LiveMap, Paused, Session, State, SubAgent, SubAgentState, Worktree};
+use crate::graph::{self, Commit, Graph, LiveMap, SubAgent, SubAgentState};
 pub use agentmind::secrets::clean as hide;
 pub use agentmind_changes::is_full;
-use crate::states::note_blocked;
-use crate::team::{Others, last_open_on, worktrees_on};
+use crate::team::Others;
 use agentmind::pictures::{self, Picture};
 pub use agentmind::mcp::QUOTES;
 pub use agentmind::steps::Output;
@@ -30,28 +34,22 @@ pub use agentmind::store::{FILLERS, GOES_ON, QUOTED, clip, own_words};
 pub use agentmind::team::from_computer;
 pub use agentmind::team::sent_by;
 pub use crate::agents::sender;
-use agentmind::turns;
 use agentmind::usage;
 pub use agentmind::usage::{Bar, Breakdown, Cost, Part, Spent, Tokens, Usage, Window};
 use agentmind::usage_by_time;
 pub use agentmind::usage_by_time::{Past, Used, Sums};
-use agentmind::worktree;
-use agentmind_changes as changes;
 /// Which changes to show. `Session` leaves only the files this session edited, also after a push or a merge.
 pub use agentmind_changes::Scope as Compare;
 pub use agentmind_changes::{FileChange, Kind};
 pub use agentmind::models::{Choice, Model};
 pub use agentmind::modes::{Mode, Modes, unchecked};
-use agentmind_messaging as messaging;
 pub use agentmind_messaging::{ANSWERS, COPY, ADD_ON_MISSING, ADD_ON_OFF, ADD_ON_RELOAD, ADD_ON_STARTING, AgentState, Blocked, CLAUDE_NEEDED, CLAUDE_SILENT, Command, FollowUps, Given, MAX_BYTES, REFUSED, RUNNING, VSCODE_OFF, loads_alone, program, unsure};
 use agentmind_sync::{self as sync, Near, Network};
 pub use agentmind_sync::{Opened, What};
 pub use agentmind_sync::{Found, INVITE_LIFE, Invited, Link, Looking, MAX_NAME, Nearby, Over, Reach, Step, Why, only_nearby};
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::fs::{File, TryLockError};
-use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
-use std::time::SystemTime;
 
 pub type Reply<T> = Result<T, String>;
 
@@ -71,17 +69,6 @@ pub struct App {
     task_modes: Mutex<HashMap<(String, &'static str), Vec<Mode>>>,
     /// The system frees it when the program ends, also after a crash.
     _lock: File,
-}
-
-#[derive(Clone, PartialEq, Debug, Default)]
-pub struct Overview {
-    /// Latest activity first.
-    pub sessions: Vec<Arc<Session>>,
-    /// Sessions of computers that this one is not connected to any more. No list has them, but one can be open on the page.
-    pub apart: Vec<Arc<Session>>,
-    pub projects: Vec<String>,
-    /// The local date, to leave it out of today's times.
-    pub today: String,
 }
 
 #[derive(Clone, PartialEq, Debug)]
@@ -270,109 +257,6 @@ impl App {
         Ok((live, near))
     }
 
-    pub fn overview(&self) -> Reply<Overview> {
-        let graph = self.graph()?;
-        let silent = self.agents.silent();
-        let (live, near) = self.live()?;
-        let mut sessions = graph.sessions(&live).map_err(text)?;
-        let store = graph.list();
-        let agents_working = graph::agents_working(&store.conn, &live).map_err(text)?;
-        let computers = store.computers().map_err(text)?;
-        let mut queues = self.agents.queues(&store).map_err(text)?;
-        let rights = turns::rights(&store.conn).map_err(text)?;
-        let (paused, resumes) = (self.agents.paused(&store, &live).map_err(text)?, self.agents.resumes());
-        let (removed, mut last_open) = (store.removed().map_err(text)?, HashMap::new());
-        let mut worktrees = HashMap::new();
-        // Many sessions share a few folders.
-        let mut there: HashMap<PathBuf, bool> = HashMap::new();
-        let homes = self.folders.homes();
-        for session in &mut sessions {
-            if let Some(tree) = &mut session.worktree {
-                tree.ours = self.made(&tree.root);
-            }
-            let theirs = live.get(&session.id).and_then(|open| open.paused.as_ref()).and_then(|p| Some((turns::Why::named(&p.why)?, p.until)));
-            let pause = paused.get(&session.id).map(|p| (p.why, p.until)).or(theirs);
-            session.paused = pause.map(|(why, until)| Paused::new(&store.conn, why, until)).transpose().map_err(text)?;
-            session.resumes = resumes.contains_key(session.id.trim_start_matches("session:"));
-            session.agents_working = agents_working.get(&session.id).copied().unwrap_or(0);
-            if let Some((computer, name)) = from_computer(&session.id).and_then(|n| computers.get(&n)) {
-                let near = near.iter().find(|near| near.peer.id == *computer);
-                let link = near.map(|near| &near.link);
-                let own = session.id.split_once('/').map_or("", |(_, there)| there);
-                let branch = worktrees.entry(computer).or_insert_with(|| worktrees_on(&store, computer)).get(own);
-                session.worktree = branch.map(|branch| Worktree { root: PathBuf::new(), main: None, branch: branch.as_deref().map(shown_path), ours: false });
-                if session.state == State::Elsewhere && link.is_some_and(Link::online) {
-                    session.state = State::Finished;
-                    let agent = session.agent.or(numbered(&session.id));
-                    session.goes_on = near.zip(agent).is_some_and(|(near, agent)| near.live.goes_on.iter().any(|name| name == agent.name()));
-                    if session.goes_on && near.is_some_and(|near| near.live.refuses.iter().any(|refused| refused == own)) {
-                        (session.goes_on, session.blocked) = (false, Some(messaging::REFUSED.into()));
-                    }
-                    let stuck = near.and_then(|near| near.live.stuck.iter().find(|(_, stuck)| stuck.iter().any(|stuck| stuck == own)));
-                    if let Some(why) = stuck.and_then(|(why, _)| Blocked::named(why)).filter(|_| session.goes_on) {
-                        (session.goes_on, session.blocked) = (false, Some(why.to_string()));
-                    }
-                    session.goes_on |= near.is_some_and(|near| near.mine && near.live.again.iter().any(|again| again == own));
-                } else if session.state == State::Elsewhere {
-                    session.blocked = match link {
-                        _ if removed.contains(computer) => Some(format!("{name} is no longer in the team.")),
-                        Some(link) if link.apart() || matches!(link, Link::Stopped(_)) => link.problem(name),
-                        // What is not known does not keep anybody from writing.
-                        _ => match last_open.entry(computer).or_insert_with(|| last_open_on(&store, computer)) {
-                            None => None,
-                            Some(open) => open.get(own).cloned().unwrap_or_else(|| {
-                                Some(format!("Closed there. This session was finished when {name} was last online. Open it again there to send a follow-up."))
-                            }),
-                        },
-                    };
-                }
-                session.computer = Some(name.clone());
-            } else if session.state == State::Finished
-                && let Some(last) = session.agent.and_then(|agent| silent.get(agent.name()))
-            {
-                session.state = if last.is_some() { State::Unknown } else { State::Looking };
-                session.was_open = last.as_ref().is_some_and(|last| last.contains_key(&session.id));
-            } else if let (State::Finished, Some(agent)) = (session.state, session.agent) {
-                let id = session.id.trim_start_matches("session:");
-                let itself = messaging::runs_itself(&store, id).map_err(text)?;
-                if !itself && !matches!(agent, Agent::Claude | Agent::Codex) {
-                    session.goes_on = messaging::starts_again(&store, id).map_err(text)?;
-                    session.needs_app = session.goes_on && agent == Agent::Copilot && !self.agents.vscode_runs();
-                } else {
-                    match self.agents.goes_on(agent) {
-                        Ok(true) if session.folder.as_ref().is_some_and(|folder| !*there.entry(folder.clone()).or_insert_with(|| folder.is_dir())) => {
-                            session.blocked = Some(Blocked::FolderGone.to_string());
-                        }
-                        Ok(true) if agent == Agent::Claude && !messaging::has_transcript(&store, id).map_err(text)? => {
-                            session.blocked = Some(Blocked::TranscriptGone.to_string());
-                        }
-                        Ok(goes_on) => session.goes_on = goes_on,
-                        Err(why) => session.blocked = Some(why.to_string()),
-                    }
-                    session.rights = rights.get(id).copied().filter(|_| session.goes_on);
-                }
-            }
-            if session.computer.is_none() && let Some(agent) = session.agent.filter(|agent| !matches!(agent, Agent::Claude | Agent::Codex | Agent::OpenCode)) {
-                let open = live.contains_key(&session.id);
-                session.copies = messaging::copies(&store, &homes, agent, session.id.trim_start_matches("session:"), open).map_err(text)?;
-            }
-            let queue = queues.remove(&session.id).unwrap_or_default();
-            session.queued = queue.iter().filter(|q| q.failed.is_none()).count();
-            session.failed = queue.last().and_then(|q| q.failed.clone());
-            let shown = if session.failed.is_some() { queue.last() } else { queue.iter().find(|q| q.failed.is_none()) };
-            session.followup = shown.map(|q| pictures::words(&pictures::noted(&q.text)).into());
-        }
-        if let Err(e) = note_blocked(&store, &sessions) {
-            eprintln!("agentmind: why sessions cannot go on was not noted: {e}");
-        }
-        let sessions = graph.chats(&store.conn, sessions).map_err(text)?;
-        let projects = graph::projects(&store.conn).map_err(text)?;
-        let today = graph::today(&store.conn).map_err(text)?;
-        let apart = apart(&computers, &removed, &near);
-        let (apart, sessions) = sessions.into_iter().map(Arc::new).partition(|s| from_computer(&s.id).is_some_and(|n| apart.contains(&n)));
-        Ok(Overview { sessions, apart, projects, today })
-    }
-
     /// The agents that the sessions of a chat started, also those of a teammate's. `messages` and `detail` take their ids too.
     pub fn sub_agents(&self, session: &str) -> Reply<SubAgents> {
         // Asked before the list, which would else miss what was read between the two.
@@ -466,57 +350,6 @@ impl App {
         graph.search(query, &apart).map_err(text)
     }
 
-    /// Where a new task can run on a computer.
-    pub fn folders(&self, computer: &str) -> Reply<Vec<Folder>> {
-        if computer == HERE {
-            let mut folders = graph::folders(&self.graph()?.list().conn).map_err(text)?;
-            for folder in &mut folders {
-                // Agents worked only in worktrees of it, which are there for one piece of work.
-                if let Some(main) = worktree::of(Path::new(&folder.path)).and_then(|tree| tree.main) {
-                    folder.path = main.to_string_lossy().into_owned();
-                }
-            }
-            return Ok(folders);
-        }
-        let live = self.team.ask(computer, async |team| team.live(computer).await)?;
-        Ok(their_folders(live))
-    }
-
-    /// The files in a project's folder on a computer, for the list after `@`: paths relative to it, with `/`. `folder` is
-    /// a path that `folders` gave for that computer. Not more than 50,000.
-    pub fn files(&self, computer: &str, folder: &str) -> Reply<Vec<String>> {
-        if computer == HERE {
-            return changes::files(Path::new(folder)).map(showable).map_err(text);
-        }
-        self.newer(computer)?;
-        self.team.ask(computer, async |team| team.files(computer, folder).await).map(showable)
-    }
-
-    /// The files below the folder of a session, which can be on another computer of the same person. Like `files`.
-    pub fn session_files(&self, session: &str) -> Reply<Vec<String>> {
-        match self.elsewhere(session)? {
-            Some((computer, there)) => {
-                self.takes_files(&computer)?;
-                self.team.ask(&computer, async |team| team.session_files(&computer, &there).await).map(showable).map_err(|why| self.only_mine(&computer, why))
-            }
-            None => self.files(HERE, &folder(&self.graph()?.main, session)?.to_string_lossy()),
-        }
-    }
-
-    /// What a text in the file `from` of a session on another computer names, as the path of a file below its folder.
-    pub fn find_file(&self, session: &str, from: &str, path: &str) -> Reply<Option<String>> {
-        let (computer, there) = self.elsewhere(session)?.ok_or("That session is on this computer.")?;
-        self.takes_files(&computer)?;
-        self.team.ask(&computer, async |team| team.find_file(&computer, &there, from, path).await).map_err(|why| self.only_mine(&computer, why))
-    }
-
-    /// A file below the folder of a session on another computer. `known` is the stamp of what is here already.
-    pub fn open_file(&self, session: &str, path: &str, known: Option<(SystemTime, u64)>) -> Reply<Opened> {
-        let (computer, there) = self.elsewhere(session)?.ok_or("That session is on this computer.")?;
-        self.takes_files(&computer)?;
-        self.team.ask(&computer, async |team| team.open_file(&computer, &there, path, known).await).map_err(|why| self.only_mine(&computer, why))
-    }
-
     /// A teammate's device gives only what a session changed. The words say what a person can do when it is their own.
     fn only_mine(&self, computer: &str, why: String) -> String {
         if !why.contains(sync::ONLY_MINE) {
@@ -530,52 +363,12 @@ impl App {
     fn newer(&self, computer: &str) -> Reply<()> {
         self.team.near().iter().find(|near| near.peer.id == computer).and_then(too_old).map_or(Ok(()), Err)
     }
-
 }
 
 impl Drop for App {
     fn drop(&mut self) {
         self.stop();
     }
-}
-
-pub(crate) fn there(folder: &str) -> Reply<&Path> {
-    Some(Path::new(folder)).filter(|folder| folder.is_dir()).ok_or("That folder is no longer there. Choose another one.".into())
-}
-
-/// The numbers of the computers that were removed or disconnected, here or there.
-fn apart(computers: &HashMap<i64, (String, String)>, removed: &[String], near: &[Near]) -> HashSet<i64> {
-    let apart = |id: &String| removed.contains(id) || near.iter().any(|near| near.peer.id == *id && near.link.apart());
-    computers.iter().filter(|(_, (id, _))| apart(id)).map(|(n, _)| *n).collect()
-}
-
-/// The agent of a teammate's finished session, which its computer does not name: only Codex numbers its sessions by time.
-// shortcut: this tells Codex from all others and no more, have the computers send the agent when others go on too.
-fn numbered(session: &str) -> Option<Agent> {
-    let id = session.rsplit('/').next().unwrap_or_default().as_bytes();
-    (id.len() == 36 && id[14] == b'7').then_some(Agent::Codex)
-}
-
-/// The names of the projects come from the other computer, so they are only shown, and never long.
-fn their_folders(live: sync::Live) -> Vec<Folder> {
-    let known = live.projects.len() == live.folders.len();
-    let names = live.projects.into_iter().filter(|_| known).map(Some).chain(std::iter::repeat(None));
-    let folder = |(path, name): (String, Option<String>)| {
-        let name: String = name.map(|name| shown_path(name.trim())).unwrap_or_default().chars().take(100).collect();
-        let last = path.rsplit(['/', '\\']).find(|part| !part.is_empty()).unwrap_or(&path);
-        Folder { project: if name.is_empty() { last.to_string() } else { name }, path }
-    };
-    live.folders.into_iter().zip(names).map(folder).collect()
-}
-
-/// Names of files that stay in their folder and can be shown as they are. They may come from another computer.
-fn showable(mut files: Vec<String>) -> Vec<String> {
-    files.retain(|path| changes::is_inside(path) && changes::visible(path) == *path);
-    // All at once, because the filter is slow for each of 50,000.
-    if hide(&files.join("\n")) != files.join("\n") {
-        files.retain(|path| hide(path) == *path);
-    }
-    files
 }
 
 pub(crate) fn text(e: impl std::fmt::Display) -> String {

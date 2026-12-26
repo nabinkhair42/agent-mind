@@ -1,5 +1,6 @@
 use super::*;
 use crate::ui::updates::Updates;
+use crate::ui::icons;
 use agentmind_desktop::app::App as Backend;
 use agentmind_desktop::graph::{Kind, Latest};
 use gpui_kit::test::TestWindowExt as _;

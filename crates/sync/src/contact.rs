@@ -1,12 +1,15 @@
 //! Contact with the other computers: who is online, where they are, who may talk to this one, and how messages travel.
 
+mod address;
+
+pub(crate) use address::{ADDRESS, HINT, address, address_at, keep_address, possible};
 use crate::invites::KNOCK_WAIT;
 use crate::questions::{Ask, Fate, Live, News, question, said};
-use crate::{ASK, CONNECT_WAIT, DISCONNECTED, Error, HELLO_WAIT, JOIN, Link, MAX_ADDRESSES, MAX_OPEN, MESSAGE_WAIT, NOT_READY, OTHER_VERSION, GONE, REFUSED, Res, SILENCE, SYNC, Team, log_once};
+use crate::{ASK, CONNECT_WAIT, DISCONNECTED, Error, HELLO_WAIT, JOIN, Link, MAX_OPEN, MESSAGE_WAIT, NOT_READY, OTHER_VERSION, GONE, REFUSED, Res, SILENCE, SYNC, Team, log_once};
 use agentmind::store::{Store, held};
 use agentmind::team::{Apart, Peer};
 use iroh::endpoint::{ConnectError, Connection, ConnectionError, Incoming, RecvStream, SendStream, VarInt};
-use iroh::{Endpoint, EndpointAddr, EndpointId, RelayUrl, TransportAddr};
+use iroh::{Endpoint, EndpointAddr, EndpointId, RelayUrl};
 use serde::{Serialize, de::DeserializeOwned};
 use std::collections::HashSet;
 use std::sync::Arc;
@@ -442,58 +445,6 @@ pub(crate) fn other_version(e: &ConnectError) -> bool {
     };
     // TLS alert 120, no_application_protocol.
     matches!(source, ConnectionError::ConnectionClosed(close) if u64::from(close.error_code) == 0x178)
-}
-
-/// Where this computer can be reached now.
-pub(crate) fn address(endpoint: &Endpoint) -> EndpointAddr {
-    let addr = endpoint.addr();
-    EndpointAddr::from_parts(addr.id, best_first(addr).take(MAX_ADDRESSES))
-}
-
-/// The relay, then the address that the internet sees, then those in the networks of the computer itself.
-fn best_first(addr: EndpointAddr) -> impl Iterator<Item = TransportAddr> {
-    let mut all: Vec<_> = addr.addrs.into_iter().collect();
-    all.sort_by_key(|addr| match addr {
-        TransportAddr::Ip(std::net::SocketAddr::V4(at)) if at.ip().is_private() || at.ip().is_loopback() || at.ip().is_link_local() => 2,
-        TransportAddr::Ip(std::net::SocketAddr::V4(_)) => 1,
-        TransportAddr::Ip(_) => 3,
-        _ => 0,
-    });
-    all.into_iter()
-}
-
-/// What may be called of an address that comes from another computer, whether it is its own or somebody else's.
-pub(crate) fn possible(addr: EndpointAddr, relays: &HashSet<RelayUrl>, most: usize) -> EndpointAddr {
-    let id = addr.id;
-    let allowed = |addr: &TransportAddr| match addr {
-        TransportAddr::Relay(url) => relays.contains(url),
-        TransportAddr::Ip(at) => {
-            let ip = at.ip();
-            let one = !ip.is_multicast() && !ip.is_unspecified() && ip != std::net::Ipv4Addr::BROADCAST;
-            one && at.port() >= 1024 // Below are the well-known services, which could be made to answer.
-        }
-        _ => false,
-    };
-    EndpointAddr::from_parts(id, best_first(addr).filter(allowed).take(most))
-}
-
-/// Where a computer said it was, and where another one saw it.
-pub(crate) const ADDRESS: &str = "address";
-pub(crate) const HINT: &str = "hint";
-
-pub(crate) fn address_at(store: &Store, kind: &str, id: &str, relays: &HashSet<RelayUrl>) -> Option<EndpointAddr> {
-    let saved = store.meta(&format!("{kind}:{id}")).ok()??;
-    // Checked again, because an older AgentMind kept whatever it was told.
-    Some(possible(serde_json::from_str(&saved).ok()?, relays, MAX_ADDRESSES))
-}
-
-/// Only helps to find the computer again, so a failure here stops nothing.
-pub(crate) fn keep_address(store: &Store, id: &str, addr: &EndpointAddr) {
-    if let Ok(addr) = serde_json::to_string(addr)
-        && let Err(e) = store.set_meta(&format!("{ADDRESS}:{id}"), &addr)
-    {
-        eprintln!("agentmind: the address of a teammate was not saved: {e}");
-    }
 }
 
 pub(crate) async fn send(tx: &mut SendStream, message: &impl Serialize) -> Res<()> {

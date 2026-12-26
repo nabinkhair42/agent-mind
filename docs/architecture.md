@@ -36,10 +36,12 @@ The first line of every source file says what it holds. A large part is one file
 
 | File | Its folder has |
 |---|---|
-| `src/ingest.rs`, the reader | where transcripts are, the project of a folder, commits, and what the rows of each agent say |
+| `src/ingest.rs`, the reader | where transcripts are, the project of a folder, commits, one pass over a transcript (`pass.rs`), and what the rows of each agent say |
 | `src/store.rs`, the graph | the upgrade of an older graph |
 | `crates/messaging/src/lib.rs` | `queue.rs` for what waits, `delivery.rs` for how it reaches the agent, `outgoing.rs` for other computers, `begin.rs` for new tasks and forks, and one file for each agent |
-| `crates/engine/src/app.rs`, all that the window can ask | changes, conversations, follow-ups, devices, and new tasks |
+| `crates/engine/src/app.rs`, all that the window can ask | changes, files, conversations, follow-ups, devices, and new tasks |
+| `crates/engine/src/agents.rs`, the work in the background | `read.rs` reads the transcripts, `rounds.rs` sends what waits |
+| `crates/engine/src/team.rs`, the other computers | `here.rs` answers what they ask this one |
 | `crates/sync/src/questions.rs` | what a computer can ask another, and what it answers |
 | `crates/desktop/src/ui/` | one file for each page and shared part; `popup/` is every menu, `parts/` the buttons, badges and toasts, `panel.rs` the cards. What a large page draws stands in its folder, mostly in `drawn.rs` |
 

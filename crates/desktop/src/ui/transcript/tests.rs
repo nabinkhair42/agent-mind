@@ -1,7 +1,7 @@
-use super::rows::{came_back, copied};
+use super::rows::{came_back, copied, opened, renewed, rows, under};
 use super::*;
-use agentmind_desktop::app::Output;
-use agentmind_desktop::graph::{Doing, Kind, Step};
+use agentmind_desktop::app::{Output, Steps};
+use agentmind_desktop::graph::{Doing, Kind, Page, Step};
 use agentmind_desktop::live::{Live, Now};
 use gpui_kit::test::TestWindowExt as _;
 // The kit has a `test` of its own.

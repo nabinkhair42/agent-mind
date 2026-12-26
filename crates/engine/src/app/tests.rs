@@ -1,10 +1,11 @@
 use super::begin::their_models;
 use super::devices::older;
+use super::files::{showable, their_folders};
 use super::queue::{MAX_ABOUT, offered};
 use super::work::{as_text, hide_lines};
 use super::*;
 use crate::start::VERSION;
-use changes::{Hunk, Line, LineKind};
+use agentmind_changes::{self as changes, Hunk, Line, LineKind};
 
 #[test]
 fn a_diff_keeps_line_numbers_on_both_sides_and_hides_secrets() {
