@@ -79,6 +79,12 @@ const LONGEST: i64 = 7 * 86_400_000;
 /// The transcript of a session or a sub-agent as `source` names it, when it was read on this computer, and whether it is
 /// that of a sub-agent. For OpenCode it is `<its database>#<the session>`.
 pub fn transcript(conn: &Connection, owner: &str) -> Result<(Option<String>, bool)> {
+    let (paths, sub) = transcripts(conn, owner)?;
+    Ok((paths.into_iter().next(), sub))
+}
+
+/// All of them, the newest first. A session that went on in another folder can have one in each.
+pub(crate) fn transcripts(conn: &Connection, owner: &str) -> Result<(Vec<String>, bool)> {
     // A sub-agent is `<its session>/<its own id>`.
     let (lead, own) = match owner.strip_prefix("subagent:").and_then(|id| id.split_once('/')) {
         Some(ids) => ids,
@@ -90,8 +96,8 @@ pub fn transcript(conn: &Connection, owner: &str) -> Result<(Option<String>, boo
         .prepare_cached("SELECT path FROM source WHERE session IN (?1, ?2) ORDER BY modified DESC")?
         .query_map([own, short], |r| r.get(0))?
         .collect::<Result<_>>()?;
-    let path = paths.into_iter().find(|path| path.contains(lead) || path.ends_with(&format!("#{own}")));
-    Ok((path, !lead.is_empty()))
+    let own = format!("#{own}");
+    Ok((paths.into_iter().filter(|path| path.contains(lead) || path.ends_with(&own)).collect(), !lead.is_empty()))
 }
 
 /// The file of a transcript. Codex compresses old ones.

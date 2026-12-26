@@ -19,6 +19,7 @@ mod new_task;
 pub mod panel;
 pub mod parts;
 mod picker;
+pub mod picture;
 pub mod popup;
 mod preview;
 mod results;

@@ -3,7 +3,7 @@
 use super::agents::Agents;
 use super::commits::Commits;
 use super::composer::{Composer, Did};
-use super::files::{Files, ShowChanged, ShowFile};
+use super::files::{ShowChanged, ShowFile};
 use super::icons::{self, mark};
 use super::in_context::InContext;
 use super::links::Rich;
@@ -13,7 +13,7 @@ use super::popup::Opens;
 use super::session_menu::{self, Asked};
 use super::transcript::{Edited, OpenFile, Transcript};
 use super::{OpenSession, Shared, ToggleChanges, folded, header, header_side, in_bar, now, secret, still, window_buttons};
-use crate::changes_view::{Arranged, Changes, Place, ShowCommits, Source, note};
+use crate::changes_view::{Arranged, Changes, Place, ShowCommits, Source, Unchanged, note};
 use crate::files_view::FilesView;
 use crate::theme;
 use agentmind_desktop::files::Root;
@@ -108,14 +108,19 @@ impl SessionView {
             cx.subscribe(&changes, keep),
             cx.subscribe(&of_commit, keep),
             cx.subscribe_in(&changes, window, Self::show_commits),
-            cx.subscribe_in(&transcript, window, |this, _, OpenFile(path), window, cx| this.show_file(path, window, cx)),
+            cx.subscribe_in(&changes, window, |this, _, Unchanged(path, line), window, cx| {
+                if this.tab == Tab::Changes && this.files.read(cx).here() {
+                    this.read_file(&ShowFile { path: path.clone(), line: *line }, window, cx);
+                }
+            }),
+            cx.subscribe_in(&transcript, window, |this, _, OpenFile(path), window, cx| this.show_file(path, None, window, cx)),
             cx.subscribe(&transcript, |_, _, open: &OpenSession, cx| cx.emit(open.clone())),
             cx.subscribe(&transcript, |_, _, asked: &Asked, cx| cx.emit(asked.clone())),
             cx.subscribe_in(&transcript, window, |this, _, _: &Edited, window, cx| this.focus(window, cx)),
-            cx.subscribe_in(&of_agent, window, |this, _, OpenFile(path), window, cx| this.show_file(path, window, cx)),
-            cx.subscribe_in(&rich.files, window, |this, _, ShowChanged(path), window, cx| this.show_file(path, window, cx)),
-            cx.subscribe_in(&rich.files, window, Self::read_file),
-            cx.subscribe_in(&of_file, window, Self::read_file),
+            cx.subscribe_in(&of_agent, window, |this, _, OpenFile(path), window, cx| this.show_file(path, None, window, cx)),
+            cx.subscribe_in(&rich.files, window, |this, _, ShowChanged(path, line), window, cx| this.show_file(path, *line, window, cx)),
+            cx.subscribe_in(&rich.files, window, |this, _, file: &ShowFile, window, cx| this.read_file(file, window, cx)),
+            cx.subscribe_in(&of_file, window, |this, _, file: &ShowFile, window, cx| this.read_file(file, window, cx)),
             // Files can change without the session saying so, for example in the person's editor.
             cx.observe_window_activation(window, |this, window, cx| {
                 if window.is_window_active() {
@@ -161,17 +166,17 @@ impl SessionView {
         }
     }
 
-    fn show_file(&mut self, path: &str, window: &mut Window, cx: &mut Context<Self>) {
+    fn show_file(&mut self, path: &str, line: Option<u32>, window: &mut Window, cx: &mut Context<Self>) {
         if !self.changes_seen(window) {
             self.toggle_changes(window, cx);
         }
         self.tab = Tab::Changes;
-        self.changes.update(cx, |changes, cx| changes.show_file(path.into(), window, cx));
+        self.changes.update(cx, |changes, cx| changes.show_file(path.into(), line, window, cx));
         cx.notify();
     }
 
     /// A file below the folder that the session did not change.
-    fn read_file(&mut self, _: &Entity<Files>, ShowFile { path, line }: &ShowFile, window: &mut Window, cx: &mut Context<Self>) {
+    fn read_file(&mut self, ShowFile { path, line }: &ShowFile, window: &mut Window, cx: &mut Context<Self>) {
         self.tab = Tab::Files;
         self.files.update(cx, |files, cx| files.open(path.clone(), *line, window, cx));
         if self.changes_seen(window) { self.show_changes(window, cx) } else { self.toggle_changes(window, cx) }
@@ -182,7 +187,7 @@ impl SessionView {
         let Some(hit) = self.wanted.take() else { return };
         let name = hit.text.replace(['\u{2}', '\u{3}'], "");
         if hit.kind == "file" {
-            return self.show_file(&name, window, cx);
+            return self.show_file(&name, None, window, cx);
         }
         if !self.changes_seen(window) {
             self.toggle_changes(window, cx);
@@ -573,7 +578,6 @@ impl SessionView {
             .gap(theme::TIGHT)
             .child(tab(Tab::Changes, "Changes", assets::IconName::FileDiff, self.changes.read(cx).count(), cx))
             .child(tab(Tab::Commits, "Commits", assets::IconName::GitCommitHorizontal, self.commits.read(cx).count(), cx))
-            // The files of another computer are not here.
             .children(files.then(|| tab(Tab::Files, "Files", assets::IconName::Folder, 0, cx)))
             // Only for a session that has any, or may have some while older ones are still read.
             .children(agents.map(|count| tab(Tab::Agents, "Agents", assets::IconName::Bot, count, cx)))

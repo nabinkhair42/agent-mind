@@ -148,6 +148,10 @@ impl App {
         }
         self.takes_files(&computer)?;
         let found = attached::received(self.team.ask(&computer, async |team| team.pictures(&computer, &there).await)?);
+        if found.iter().any(|one| matches!(one, Picture::Gone)) {
+            // It may be there the next time.
+            return Ok(Some(found));
+        }
         let mut shown = held(&self.shown);
         shown.push((message, found.clone()));
         let size = |shown: &[(i64, Vec<Picture>)]| shown.iter().flat_map(|(_, all)| all).map(|one| if let Picture::Bytes(bytes) = one { bytes.len() as u64 } else { 0 }).sum::<u64>();

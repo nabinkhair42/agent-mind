@@ -286,38 +286,56 @@ pub enum Picture {
 /// Where the pictures of one message are.
 pub struct Place {
     agent: Agent,
-    path: String,
+    /// The newest first. Which of them has the message is only known by a look.
+    paths: Vec<String>,
     key: String,
+    /// How many pictures the message has.
+    count: usize,
     /// The data folder, for our own copies.
     data: PathBuf,
 }
 
 /// By the row number of a message. None when it was not read on this computer.
 pub fn place(conn: &Connection, message: i64) -> rusqlite::Result<Option<Place>> {
-    let found: Option<(String, String)> = conn
-        .prepare_cached("SELECT n.id, e.dst FROM node n JOIN edge e ON e.src = n.id AND e.rel = 'said_in' WHERE n.rowid = ?1")?
-        .query_row(params![message], |r| Ok((r.get(0)?, r.get(1)?)))
+    let found: Option<(String, String, usize)> = conn
+        .prepare_cached("SELECT n.id, e.dst, n.body FROM node n JOIN edge e ON e.src = n.id AND e.rel = 'said_in' WHERE n.rowid = ?1")?
+        .query_row(params![message], |r| Ok((r.get(0)?, r.get(1)?, split(&r.get::<_, String>(2)?).0)))
         .optional()?;
-    let Some((id, owner)) = found else { return Ok(None) };
+    let Some((id, owner, count)) = found else { return Ok(None) };
     let key = id.rsplit(':').next().unwrap_or_default().to_string();
     let data = conn.path().and_then(|graph| Path::new(graph).parent()).unwrap_or(Path::new("")).to_path_buf();
-    Ok(steps::transcript(conn, &owner)?.0.map(|path| Place { agent: Agent::of_source(&path), path, key, data }))
+    let paths = steps::transcripts(conn, &owner)?.0;
+    Ok(paths.first().map(|path| Agent::of_source(path)).map(|agent| Place { agent, paths, key, count, data }))
 }
 
 impl Place {
     /// Reads them, which can take a while. One row can hold many MB, and nothing of it is kept.
     pub fn read(&self) -> Res<Vec<Picture>> {
-        if self.agent == Agent::OpenCode {
-            let Some((db, _)) = self.path.rsplit_once('#') else { return Ok(Vec::new()) };
-            let (files, row) = opencode::files(Path::new(db), &self.key)?;
-            return Ok(named(self.agent, &files).into_iter().map(|one| self.picture(one, 0)).chain(self.copies(row.as_bytes())).collect());
+        let mut best = Ok(Vec::new());
+        for path in &self.paths {
+            let found = self.read_from(path);
+            if found.as_ref().is_ok_and(|found| found.len() == self.count) {
+                return found;
+            }
+            if best.as_ref().is_ok_and(Vec::is_empty) {
+                best = found;
+            }
         }
-        let (Some(path), Some(start)) = (steps::file(&self.path), self.key.split_once('.').and_then(|(row, _)| row.parse().ok())) else { return Ok(Vec::new()) };
+        best
+    }
+
+    fn read_from(&self, path: &str) -> Res<Vec<Picture>> {
+        if self.agent == Agent::OpenCode {
+            let Some((db, _)) = path.rsplit_once('#') else { return Ok(Vec::new()) };
+            let (files, row) = opencode::files(Path::new(db), &self.key)?;
+            return Ok(named(self.agent, &files).into_iter().map(|one| self.picture(one, Path::new(db), 0)).chain(self.copies(row.as_bytes())).collect());
+        }
+        let (Some(path), Some(start)) = (steps::file(path), self.key.split_once('.').and_then(|(row, _)| row.parse().ok())) else { return Ok(Vec::new()) };
         let mut line = Vec::new();
         open(&path, start)?.take(ROW).read_until(b'\n', &mut line)?;
         let (row, copies): (Value, _) = (serde_json::from_slice(&line)?, self.copies(&line));
         drop(line);
-        Ok(named(self.agent, &row).into_iter().map(|one| self.picture(one, start)).chain(copies).collect())
+        Ok(named(self.agent, &row).into_iter().map(|one| self.picture(one, &path, start)).chain(copies).collect())
     }
 
     /// Our copies that a row names. Copilot has the text of a message twice in its row.
@@ -333,33 +351,32 @@ impl Place {
         names.iter().map(|name| copy(&self.data, name).map_or(Picture::Gone, Picture::File)).collect()
     }
 
-    fn picture(&self, one: Named, start: u64) -> Picture {
+    fn picture(&self, one: Named, transcript: &Path, start: u64) -> Picture {
         let bytes = |text: &str| data_encoding::BASE64.decode(text.split_once(";base64,").map_or(text, |(_, data)| data).as_bytes()).ok();
         let found = match one {
             Named::Here(text) => bytes(text).map(Picture::Bytes),
             Named::File(path) => local(path).map(Picture::File),
-            Named::Asset(id) => self.asset(id, start).ok().flatten().and_then(|row| bytes(row["data"]["data"].as_str()?)).map(Picture::Bytes),
+            Named::Asset(id) => asset(transcript, id, start).ok().flatten().and_then(|row| bytes(row["data"]["data"].as_str()?)).map(Picture::Bytes),
             Named::Away => None,
         };
         found.unwrap_or(Picture::Gone)
     }
+}
 
-    /// Copilot writes the bytes once, before the first message that has them.
-    fn asset(&self, id: &str, before: u64) -> Res<Option<Value>> {
-        let asset = Regex::new(r#""type":"session\.binary_asset""#)?;
-        let Some(path) = steps::file(&self.path) else { return Ok(None) };
-        let (mut rows, mut line) = (open(&path, 0)?.take(before), Vec::new());
-        while rows.read_until(b'\n', &mut line)? > 0 {
-            if asset.is_match(&line) {
-                let row: Value = serde_json::from_slice(&line).unwrap_or_default();
-                if row["data"]["assetId"] == id {
-                    return Ok(Some(row));
-                }
+/// Copilot writes the bytes once, before the first message that has them.
+fn asset(transcript: &Path, id: &str, before: u64) -> Res<Option<Value>> {
+    let asset = Regex::new(r#""type":"session\.binary_asset""#)?;
+    let (mut rows, mut line) = (open(transcript, 0)?.take(before), Vec::new());
+    while rows.read_until(b'\n', &mut line)? > 0 {
+        if asset.is_match(&line) {
+            let row: Value = serde_json::from_slice(&line).unwrap_or_default();
+            if row["data"]["assetId"] == id {
+                return Ok(Some(row));
             }
-            line.clear();
         }
-        Ok(None)
+        line.clear();
     }
+    Ok(None)
 }
 
 /// A file of this computer. The name of another one would have Windows log in there.
@@ -514,6 +531,26 @@ mod tests {
         assert_eq!(sent(&store), expected);
         assert!(steps::unnoted(&store.conn, &owner).unwrap().is_none());
         drop(store); // Windows does not delete an open file.
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_session_with_two_transcripts_has_its_pictures_from_both() {
+        let user = |data: &str| json!({"type":"user","message":{"content":[{"type":"text","text":"Look"},{"type":"image","source":{"type":"base64","data":data}}]}});
+        let (mut store, dir, _) = read(Agent::Claude, "twice", &[user("b25l")]);
+        // It went on in another folder, below a row that is longer.
+        let path = dir.join(".claude").join("projects").join("shop-worktree").join(format!("{ID}.jsonl"));
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let rows = [json!({"type":"system","content":"a".repeat(300)}), user("dHdv")];
+        std::fs::write(&path, rows.map(|mut row| {
+            row["timestamp"] = json!("2026-01-31T11:00:00.000Z");
+            format!("{row}\n")
+        }).concat()).unwrap();
+        std::fs::File::options().write(true).open(&path).unwrap().set_modified(std::time::SystemTime::now() + Duration::from_secs(60)).unwrap();
+        Ingester::new().file(&mut store, Agent::Claude, &path).unwrap();
+        let pictures: Vec<_> = sent(&store).into_iter().map(|(_, pictures)| pictures).collect();
+        assert_eq!(pictures, [vec![Some(b"one".to_vec())], vec![Some(b"two".to_vec())]]);
+        drop(store);
         std::fs::remove_dir_all(dir).unwrap();
     }
 

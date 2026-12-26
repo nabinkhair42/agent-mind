@@ -443,7 +443,7 @@ impl App {
         match self.elsewhere(session)? {
             Some((computer, there)) => {
                 self.takes_files(&computer)?;
-                self.team.ask(&computer, async |team| team.session_files(&computer, &there).await).map(showable)
+                self.team.ask(&computer, async |team| team.session_files(&computer, &there).await).map(showable).map_err(|why| self.only_mine(&computer, why))
             }
             None => self.files(HERE, &folder(&self.graph()?.main, session)?.to_string_lossy()),
         }
@@ -453,14 +453,23 @@ impl App {
     pub fn find_file(&self, session: &str, from: &str, path: &str) -> Reply<Option<String>> {
         let (computer, there) = self.elsewhere(session)?.ok_or("That session is on this computer.")?;
         self.takes_files(&computer)?;
-        self.team.ask(&computer, async |team| team.find_file(&computer, &there, from, path).await)
+        self.team.ask(&computer, async |team| team.find_file(&computer, &there, from, path).await).map_err(|why| self.only_mine(&computer, why))
     }
 
     /// A file below the folder of a session on another computer. `known` is the stamp of what is here already.
     pub fn open_file(&self, session: &str, path: &str, known: Option<(SystemTime, u64)>) -> Reply<Opened> {
         let (computer, there) = self.elsewhere(session)?.ok_or("That session is on this computer.")?;
         self.takes_files(&computer)?;
-        self.team.ask(&computer, async |team| team.open_file(&computer, &there, path, known).await)
+        self.team.ask(&computer, async |team| team.open_file(&computer, &there, path, known).await).map_err(|why| self.only_mine(&computer, why))
+    }
+
+    /// A teammate's device gives only what a session changed. The words say what a person can do when it is their own.
+    fn only_mine(&self, computer: &str, why: String) -> String {
+        if !why.contains(sync::ONLY_MINE) {
+            return why;
+        }
+        let name = self.team.near().into_iter().find(|near| near.peer.id == computer).map_or("this".into(), |near| near.peer.name);
+        format!("Only the files that this session changed open here. If {name} is your own device, choose “My device” for this one there, in Settings under Devices.")
     }
 
     /// Refuses at once what an older AgentMind on a teammate's computer does not know, and would only hang up on.

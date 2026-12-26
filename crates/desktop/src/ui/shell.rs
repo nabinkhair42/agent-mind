@@ -552,6 +552,7 @@ impl Render for Shell {
                 }
             })
             .child(h_flex().absolute().top_0().left_0().occlude().children(at_left))
+            .child(super::picture::place(cx))
             .child(div().absolute().top((theme::HEADER - theme::TOGGLE) / 2.).left(toggle_at(window, cx)).occlude().child(toggle).children(dot))
     }
 }

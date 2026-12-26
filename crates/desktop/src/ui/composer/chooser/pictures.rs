@@ -3,12 +3,11 @@
 
 use super::{Chooser, Target, token};
 use crate::theme;
-use crate::ui::files::enlarge;
+use crate::ui::picture::Shot;
 use agentmind_desktop::app::App as Backend;
 use agentmind_desktop::drafts::Named;
-use agentmind_desktop::files::LONGEST;
 use agentmind_desktop::mention;
-use agentmind_desktop::pictures::{self, MOST, taken, with};
+use agentmind_desktop::pictures::{self, MOST, Sent, taken, with};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{InputContent, InputEvent};
 use gpui_kit::component::{ActiveTheme as _, Icon, IconName, Sizable as _, h_flex};
@@ -248,17 +247,9 @@ impl Chooser {
         });
     }
 
-    /// Reads it again, because only a small one is kept.
-    fn enlarge(&self, ix: usize, name: SharedString, window: &Window, cx: &mut Context<Self>) {
-        let Some(held) = self.pictures.held.get(ix) else { return };
+    fn shot(&self, held: &Held, name: SharedString) -> Shot {
         let (backend, text) = (self.shared.backend.clone(), with("", std::slice::from_ref(&held.path)));
-        let read = cx.background_spawn(async move { pictures::read(&backend.copies(&text).pop()?.1?, LONGEST) });
-        cx.spawn_in(window, async move |_, cx| {
-            if let Some(image) = read.await {
-                let _ = cx.update(|window, cx| enlarge(image, name, window, cx));
-            }
-        })
-        .detach();
+        Shot::new(name, false, move || Ok(backend.copies(&text).pop().and_then(|(_, copy)| copy).map_or(Sent::Gone, Sent::File)))
     }
 
     fn take_out(&mut self, ix: usize, window: &mut Window, cx: &mut Context<Self>) {
@@ -336,9 +327,12 @@ pub fn row(chooser: &Entity<Chooser>, open: bool, window: &Window, cx: &App) -> 
     let (theme, count, hidden) = (cx.theme(), held.len(), !window.last_input_was_keyboard());
     let tile = |(ix, held): (usize, &Held)| {
         let (name, group) = (if count == 1 { "picture".into() } else { format!("picture {} of {count}", ix + 1) }, SharedString::from(format!("held-{ix}")));
-        let (label, whole) = (SharedString::from(format!("P{}", &name[1..])), chooser.clone());
+        let label = SharedString::from(format!("P{}", &name[1..]));
+        let shot = chooser.read(cx).shot(held, label.clone());
+        let larger = shot.clone();
         let picture = div().id("picture").role(Role::Button).aria_label(label.clone()).test_support().tab_index(0).cursor_pointer().size_full().flex().items_center().justify_center().rounded(theme::SURFACE_RADIUS).overflow_hidden().bg(theme::idle(theme));
-        let picture = picture.focus_visible(|s| s.shadow(vec![crate::ui::composer::outline(cx)])).on_click(move |_, window, cx| whole.update(cx, |chooser, cx| chooser.enlarge(ix, label.clone(), window, cx)));
+        let picture = picture.focus_visible(|s| s.shadow(vec![crate::ui::composer::outline(cx)])).on_click(move |_, window, cx| larger.enlarge(window, cx));
+        let picture = shot.menu(picture, None);
         let picture = match &held.image {
             Some(image) => picture.child(img(image.clone()).size_full().object_fit(ObjectFit::Cover).rounded(theme::SURFACE_RADIUS)),
             None => picture.child(Icon::new(assets::IconName::Image).with_size(theme::SMALL_ICON).text_color(theme.muted_foreground)),
