@@ -7,7 +7,7 @@ use crate::models::Choice;
 use crate::pictures;
 use crate::secrets::clean;
 use crate::steps::{end_turn, put_thought, put_worked, thought};
-use crate::store::{Source, Store, clip, index_later, index_now, load_source, put_node, save_source};
+use crate::store::{Source, Store, clip, index_later, index_now, is_deleted, load_source, put_node, save_source};
 use crate::subagents::Subagent;
 use crate::turns::{Turn, Why};
 use crate::usage::Meter;
@@ -139,10 +139,15 @@ impl Database {
             Some(agent) => !agent.load(&store.conn)?,
             None => false,
         };
-        if known == Some(session.updated) && !unknown {
+        let lead = top.unwrap_or(&session.id);
+        if known == Some(session.updated) && !unknown || is_deleted(&store.conn, lead)? {
             return Ok(false);
         }
         let tx = store.conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        // Once more, because it can have happened since.
+        if is_deleted(&tx, lead)? {
+            return Ok(false);
+        }
         index_later(&tx)?;
         let mut src = if unknown { Source::default() } else { load_source(&tx, &key(&session.id))? };
         (src.session, src.cwd) = (session.id.clone(), session.directory.clone());

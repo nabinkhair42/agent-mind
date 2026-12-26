@@ -5,7 +5,7 @@ use super::drawn::message;
 use crate::theme;
 use crate::ui::live::Following;
 use crate::ui::{Backend, secret};
-use agentmind_desktop::app::{Output, Steps, sender, sent_by, shown_path};
+use agentmind_desktop::app::{Output, Steps, own_words, sender, sent_by, shown_path};
 use agentmind_desktop::drafts::plain;
 use agentmind_desktop::graph::{Kind, Page, Step};
 use agentmind_desktop::live::Now;
@@ -23,6 +23,8 @@ use std::sync::Arc;
 pub struct Row {
     pub key: i64,
     pub(super) you: bool,
+    /// The agent of its session, when another one goes on with the conversation.
+    pub(super) agent: Option<&'static str>,
     /// The teammate or the agent session that wrote it, when that was not the person here.
     pub(super) from: Option<SharedString>,
     pub(super) time: String,
@@ -131,11 +133,18 @@ pub(super) fn rows(page: Page) -> Rows {
         let sent = ["Follow-up", "Task"].into_iter().filter(|_| you).find_map(|what| sent_by(what, &m.body));
         let (from, body) = sent.map_or((None, m.body.as_str()), |(name, words)| (Some(sender(name).into()), words));
         let (pictures, words) = if you { split(body) } else { (0, body) };
+        let agent = words::agent(m.agent);
+        // Not the sentence with which it goes on: the line above it says that.
+        let own = if m.goes_on { own_words(words) } else { words };
+        rows.extend(m.goes_on.then(|| {
+            let label = format!("{} goes on", words::speaker(m.agent)).into();
+            row(m.key, usize::MAX, 0, What::Line { label, thought: false }, Vec::new())
+        }));
         // Not the quotes that AgentMind put below it.
-        let copy: Option<SharedString> = Some(if you { mention::sentence(words) } else { words }).filter(|words| !words.is_empty()).map(|words| words.to_string().into());
+        let copy: Option<SharedString> = Some(if you { mention::sentence(own) } else { words }).filter(|words| !words.is_empty()).map(|words| words.to_string().into());
         let plain = you.then(|| plain(words));
         let asked = (you && m.body.chars().count() <= BODY && !copy.as_ref().is_some_and(|words| secret::any(words))).then(|| words.to_string().into());
-        let body = if you { shown(words) } else { secret::markdown(&m.body).into() };
+        let body = if you { shown(own) } else { secret::markdown(&m.body).into() };
         let (files, commits) = (m.files.len(), m.commits.len());
         let worked = words::worked(m.after.filter(|_| !you), files, commits, m.worked).map(|label| (label, m.worked || files + commits > 0, false));
         let line = worked.or_else(|| {
@@ -149,7 +158,7 @@ pub(super) fn rows(page: Page) -> Rows {
         }));
         let moment = words::moment(m.ended.as_ref().map_or(&m.at, |ended| &ended.at)).into();
         let ended = m.ended.map(|ended| words::ended(&ended, &page.today).into());
-        rows.push(Row { key: m.key, you, from, time: words::clock(&m.at, &page.today), moment, body, pictures, copy, at: m.id, asked, plain, ended, done: None });
+        rows.push(Row { key: m.key, you, agent, from, time: words::clock(&m.at, &page.today), moment, body, pictures, copy, at: m.id, asked, plain, ended, done: None });
     }
     (rows, page.older, page.newer)
 }

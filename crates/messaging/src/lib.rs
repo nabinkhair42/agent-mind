@@ -29,7 +29,7 @@ pub use modes::session_modes;
 use outgoing::insert_to;
 pub use outgoing::{awaited, ended, enqueue_to, fail_old, from_teammates, move_there, next_for, status_for, tried, unanswered};
 use queue::{check, check_session, insert, offered, signed};
-pub use queue::{all_queued, claude_ended, claude_window, command, commands, enqueue, enqueue_command, enqueue_from, enqueue_with, go_on, hold, move_from, move_to, queued, remove, reword, send_again, send_now, tend};
+pub use queue::{all_queued, claude_ended, claude_window, command, commands, enqueue, enqueue_command, enqueue_from, enqueue_with, forget, go_on, hold, move_from, move_to, queued, remove, reword, send_again, send_now, tend};
 pub use tell::{UNKNOWN, tell};
 
 use agentmind::live::Did;
@@ -261,8 +261,8 @@ pub fn unsure(why: &str) -> bool {
     ["may have arrived", "can still arrive", "may not have finished"].iter().any(|words| why.contains(words))
 }
 
-/// Longest message in bytes: Windows allows about 32,000 characters in one command.
-pub const MAX_BYTES: usize = 30_000;
+/// Longest message in bytes.
+pub const MAX_BYTES: usize = agentmind::store::LONGEST_TASK;
 
 const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS follow_up(

@@ -100,6 +100,11 @@ impl App {
         }
     }
 
+    /// The agents that have worked on another computer, so they are installed there.
+    pub fn agents_at(&self, computer: &str) -> Vec<Agent> {
+        self.team.near().iter().filter(|near| near.peer.id == computer).flat_map(|near| near.live.agents.iter().filter_map(|name| Agent::named(name))).collect()
+    }
+
     /// Adds AgentMind's add-on to Claude Code, or switches it on. Only after the person's click, because it changes their
     /// settings. `place` is as in `messaging::add_mod`. Returns when the open sessions have it, or after 15 seconds.
     pub fn add_claude_mod(&self, place: Option<(&Path, &Path)>) -> Reply<()> {

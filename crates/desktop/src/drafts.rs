@@ -305,6 +305,26 @@ impl Drafts {
         }
     }
 
+    /// What waits in the box of one session goes into that of another.
+    pub fn move_text(&mut self, from: &str, to: &str) {
+        if let Some(text) = self.texts.remove(from) {
+            self.give_back(to, &text);
+        }
+    }
+
+    /// Nothing is kept for sessions that the person deleted.
+    pub fn drop_all(&mut self, ids: &[String]) {
+        for id in ids {
+            self.texts.remove(id);
+            self.chosen.remove(id);
+            self.modes.remove(id);
+            self.others.remove(id);
+            self.edits.remove(id);
+            self.sent.remove(id);
+            self.problems.remove(id);
+        }
+    }
+
     /// Puts a text back into the box, before what was typed since.
     pub fn give_back(&mut self, key: &str, text: &str) {
         let both = joined([text, self.text(key)]);

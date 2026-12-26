@@ -85,7 +85,7 @@ pub struct Composer {
     opener: Entity<Opener>,
     /// The models of the other agents, as far as they said them.
     others: Vec<(Agent, Reply<Vec<Model>>)>,
-    asking_others: Task<()>,
+    asking_other: Task<()>,
     /// The session whose text starts another agent now.
     starting: Option<(String, Agent)>,
     /// The mode of this session, and those that it can go on with. None until its agent has said it.
@@ -159,7 +159,7 @@ impl Composer {
             asking: Task::ready(()),
             opener: cx.new(Opener::new),
             others: Vec::new(),
-            asking_others: Task::ready(()),
+            asking_other: Task::ready(()),
             starting: None,
             modes: None,
             asking_modes: Task::ready(()),
@@ -200,7 +200,7 @@ impl Composer {
         }
         if ask {
             self.ask_models(cx);
-            self.ask_others(cx);
+            self.ask_other(cx);
         }
         if moved {
             self.ask_modes(cx);

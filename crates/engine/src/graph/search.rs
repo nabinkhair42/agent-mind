@@ -39,7 +39,23 @@ impl Graph {
         if turn != *held(&self.latest_search) {
             return Ok(Vec::new());
         }
-        search(&finder.conn, query, apart)
+        let mut found: Vec<Found> = Vec::new();
+        for mut new in search(&finder.conn, query, apart)? {
+            // What an earlier session of a chat has belongs to the chat.
+            if let Some(newest) = held(&self.chats).get(&new.session) {
+                new.session = newest.clone();
+            }
+            match found.iter_mut().find(|known| known.session == new.session) {
+                None => found.push(new),
+                Some(known) => {
+                    known.hits.extend(new.hits);
+                    let cut = known.hits.len().saturating_sub(LINES);
+                    known.hits.truncate(LINES);
+                    known.more = known.more.zip(new.more).map(|(a, b)| a + b + cut);
+                }
+            }
+        }
+        Ok(found)
     }
 
     /// The number of a new search. Nobody gets the next one before `stop` is done, so it never stops a newer search.

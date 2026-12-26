@@ -43,7 +43,9 @@ People run several agents at once, on several computers. They lose track of whic
 | A blue dot on a session that finished while the person looked elsewhere, until it is opened; on this computer only | Built |
 | Fork a session of this computer: a new one goes on from it, for Claude Code, Codex and OpenCode | Built; tried with stand-in agents only |
 | Branch from one answer, and edit something the person wrote: both go on in a new session that ends there, for Claude Code, Codex and OpenCode, on this computer only | The engine is built; tried on macOS with the real programs, invented sessions and a stand-in for the model. Not tried on Windows. The window is built and was looked at on macOS with made-up sessions. In it, only an edit of the first message was sent, with a stand-in for Claude Code |
-| Continue in another agent: a new task in the same folder, with what the person asked, the last messages, the edited files and the commits of the session. From the session menu, and from a card that is out of credit | Built; looked at on macOS with made-up sessions, tried with stand-in agents only |
+| Continue in another agent: a new task in the same folder, with the conversation as far as it fits, the edited files and the commits of the session. From the session menu, and from a card that is out of credit | Built; looked at on macOS with made-up sessions, tried with stand-in agents only |
+| [One chat](adr/0020-one-chat.md): a conversation that goes on with another provider in the prompt box stays one row in every list, with the whole conversation on its page | Built; looked at on macOS with made-up sessions, tried with stand-in agents only |
+| [Delete a session](adr/0021-delete-a-session.md) from AgentMind, here and for the team. The provider keeps its transcript | Built; looked at on macOS with made-up sessions |
 | Change the agent inside the prompt box of a session of this device: the next message goes to Claude Code or Codex, the page goes on there, and the old conversation stands above | Built; looked at on macOS with made-up sessions, tried with stand-in agents only |
 | Show the agents a session started: their task, state, conversation and edited files | Built on macOS for Claude Code and OpenCode |
 | Search sessions, messages, commits and files from every page | Built: each session once with its three best lines, and commands such as New task |
@@ -242,3 +244,5 @@ Search does not meet a target yet. A rare word takes about 20 ms, and a word tha
 - [Only the person of a computer chooses the mode of an agent](adr/0016-modes.md)
 - [A person says which other computers are theirs](adr/0017-my-other-computer.md)
 - [Another agent goes on in a new session that shows the old one above it](adr/0018-another-agent-goes-on.md)
+- [A conversation that went on with another agent is one chat](adr/0020-one-chat.md)
+- [Delete takes a session out of AgentMind and not from its agent](adr/0021-delete-a-session.md)

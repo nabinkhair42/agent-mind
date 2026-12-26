@@ -2,6 +2,7 @@
 //! so never make them on the window's thread.
 
 mod begin;
+mod delete;
 mod devices;
 mod queue;
 mod subscriptions;
@@ -22,7 +23,7 @@ pub use agentmind_changes::is_full;
 use crate::team::{Others, last_open_on};
 use agentmind::pictures::{self, Picture};
 pub use agentmind::steps::Output;
-pub use agentmind::store::{GOES_ON, QUOTED, clip};
+pub use agentmind::store::{GOES_ON, QUOTED, clip, own_words};
 pub use agentmind::team::from_computer;
 pub use agentmind::team::sent_by;
 pub use crate::agents::sender;
@@ -337,6 +338,7 @@ impl App {
             let shown = if session.failed.is_some() { queue.last() } else { queue.iter().find(|q| q.failed.is_none()) };
             session.followup = shown.map(|q| pictures::words(&pictures::noted(&q.text)).into());
         }
+        let sessions = graph.chats(&store.conn, sessions).map_err(text)?;
         let projects = graph::projects(&store.conn).map_err(text)?;
         let today = graph::today(&store.conn).map_err(text)?;
         let apart = apart(&computers, &removed, &near);

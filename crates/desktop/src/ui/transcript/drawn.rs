@@ -206,7 +206,7 @@ impl MarkdownPlugin for InSession {
         let id = node.data::<String>()?;
         // The message has the id from the session's own computer. Here one of a teammate has the computer before it.
         let theirs = id.strip_prefix("session:").map(|id| format!("/{id}"));
-        let here = |s: &&Arc<Session>| s.id == *id || s.id.starts_with("session:@") && theirs.as_ref().is_some_and(|end| s.id.ends_with(end.as_str()));
+        let here = |s: &&Arc<Session>| s.is(id) || s.id.starts_with("session:@") && theirs.as_ref().is_some_and(|end| s.id.ends_with(end.as_str()));
         let session = self.0.read(cx).shared.sessions.borrow().iter().find(here).cloned();
         let title = SharedString::from(node.as_text().to_string());
         let chip = chip("session", icons::agent(session.as_ref().and_then(|s| s.agent)), cx).font_family(cx.theme().font_family.clone()).text_size(theme::BODY);
@@ -284,7 +284,7 @@ pub(super) fn message(rows: &[Row], ix: usize, names: (&'static str, Option<&'st
         let pictures = (row.pictures > 0).then(|| sent_pictures(&this.rich.files, &this.shared.backend, row.key, row.pictures, cx));
         return div().w_full().flex().justify_center().child(v_flex().w_full().max_w(theme::MEASURE).pb(below).items_end().gap(theme::CLOSE).children(pictures).child(edit)).into_any_element();
     }
-    let name: SharedString = if row.you { row.from.clone().unwrap_or(lead.unwrap_or("You").into()) } else { agent.into() };
+    let name: SharedString = if row.you { row.from.clone().unwrap_or(lead.unwrap_or("You").into()) } else { row.agent.unwrap_or(agent).into() };
     let text = text_of(row, view, cx);
     let text = div().min_w_0().text_size(theme::READING).line_height(relative(theme::READING_LINES)).child(text);
     let text = match row.you {

@@ -209,6 +209,11 @@ impl SessionView {
     }
 
     pub fn open(&mut self, session: Arc<Session>, hit: Option<Hit>, window: &mut Window, cx: &mut Context<Self>) {
+        self.turn_to(session, hit, window, cx);
+        self.focus(window, cx);
+    }
+
+    fn turn_to(&mut self, session: Arc<Session>, hit: Option<Hit>, window: &mut Window, cx: &mut Context<Self>) {
         self.session = session.clone();
         let message = hit.as_ref().and_then(|hit| hit.message);
         (self.wanted, self.failed) = (hit.filter(|_| message.is_none()), None);
@@ -228,7 +233,6 @@ impl SessionView {
         self.composer.update(cx, |c, cx| c.show(session, window, cx));
         self.follow(cx);
         self.read(window, cx);
-        self.focus(window, cx);
         cx.notify();
     }
 
@@ -277,7 +281,13 @@ impl SessionView {
 
     /// Something changed on this computer. Only what belongs to this session is read again.
     pub fn update(&mut self, sessions: &[Arc<Session>], window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(now) = sessions.iter().find(|s| s.id == self.session.id).filter(|s| **s != self.session).cloned() {
+        let known = sessions.iter().find(|s| s.id == self.session.id);
+        // Another agent goes on with it, and the page with that one.
+        if let (None, Some(chat)) = (known, sessions.iter().find(|s| s.is(&self.session.id))) {
+            self.shared.drafts().move_text(&self.session.id, &chat.id);
+            return self.turn_to(chat.clone(), None, window, cx);
+        }
+        if let Some(now) = known.filter(|s| **s != self.session).cloned() {
             let spoke = now.at != self.session.at || now.latest != self.session.latest;
             self.session = now.clone();
             let closed = !self.composer.read(cx).open();
@@ -399,18 +409,21 @@ impl SessionView {
     }
 
     /// The state beside the title. Where the title needs the room, only the agent's icon, and the words under the pointer.
-    fn state(&self, window: &Window, cx: &App) -> AnyElement {
-        let (session, theme) = (&self.session, cx.theme());
+    fn state(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
+        // What an earlier session asks can only be answered on its own page.
+        let earlier = self.session.earlier_one();
+        let show = earlier.clone().map(|earlier| parts::small(parts::quiet("show-earlier", words::earlier(&earlier))).on_click(cx.listener(move |this, _, window, cx| this.open(earlier.clone(), None, window, cx))));
+        let (session, theme) = (earlier.as_ref().unwrap_or(&self.session), cx.theme());
         let beside = self.changes_seen(window) && !self.narrow(window) && !self.whole && !buttons_at_right(window, cx);
         let changes = px(if beside { self.shared.layout.get().changes_width } else { 0. });
         let room = (self.page_width(window) - changes).max(theme::SMALLEST_CONVERSATION) - header_side(&self.shared, window, cx) - theme::NEAR;
         let (tone, beside) = (Tone::of(session), h_flex().flex_none().gap(theme::CLOSE).text_color(theme.muted_foreground));
         if room >= theme::WITH_STATE {
-            return beside.child(mark(session.agent, cx)).child(parts::badge(tone, words::state(session), cx)).into_any_element();
+            return beside.child(mark(session.agent, cx)).child(parts::badge(tone, words::state(session), cx)).children(show).into_any_element();
         }
         let words = SharedString::from(format!("{} · {}", words::agent(session.agent).unwrap_or("Unknown agent"), words::state(session)));
         let beside = beside.h(theme::SMALL_BUTTON).id("state").role(Role::Image).aria_label(words.clone()).child(icons::agent(session.agent).with_size(theme::MARK));
-        beside.child(parts::sign(tone, cx)).tooltip(move |window, cx| Tooltip::new(words.clone()).build(window, cx)).into_any_element()
+        h_flex().flex_none().child(beside.child(parts::sign(tone, cx)).tooltip(move |window, cx| Tooltip::new(words.clone()).build(window, cx))).children(show).into_any_element()
     }
 
     /// The branch of a worktree, whose name is cut before the title.

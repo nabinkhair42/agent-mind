@@ -1,10 +1,10 @@
 //! The list of sessions, with the state and the latest line of each, and the projects and folders they work in.
 
-use super::{Agent, Graph, Rights, Worktree};
+use super::{Agent, Graph, Known, Rights, Worktree};
 use agentmind::models::{self, Choice};
 use agentmind::pictures;
 use agentmind::secrets::clean;
-use agentmind::store::{Store, clip, held};
+use agentmind::store::{self, Store, clip, held};
 use agentmind::team::told_agent;
 use agentmind::turns::Why;
 use agentmind::worktree;
@@ -12,7 +12,7 @@ use agentmind_sync::LiveSession;
 use rusqlite::{Connection, OptionalExtension, Result};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum State {
@@ -97,6 +97,37 @@ pub struct Session {
     pub paused: Option<Paused>,
     /// What it goes on with, the same as before. Only with `goes_on`, and only when it is known.
     pub rights: Option<Rights>,
+    /// The sessions of other agents that this one goes on with, the latest first. The window shows all of them as one chat.
+    pub earlier: Vec<String>,
+    /// Set when the state is that of an earlier session, because it still works, waits for the person or has follow-ups, and
+    /// the newest one does not.
+    pub speaks: Option<Arc<Speaks>>,
+}
+
+/// The two sessions behind a chat whose state is that of an earlier one.
+#[derive(Clone, PartialEq, Debug)]
+pub struct Speaks {
+    pub newest: Session,
+    pub earlier: Arc<Session>,
+}
+
+impl Session {
+    /// Whether this id is one of the chat.
+    pub fn is(&self, id: &str) -> bool {
+        self.id == id || self.earlier.iter().any(|earlier| earlier == id)
+    }
+
+    /// The earlier session that the chat has its state from. Only on its own page can the person answer it or stop it.
+    pub fn earlier_one(&self) -> Option<Arc<Self>> {
+        self.speaks.as_ref().map(|speaks| Arc::new(Self { title: self.title.clone(), ..Self::clone(&speaks.earlier) }))
+    }
+
+    /// The newest session of the chat with its own state. Follow-ups go to that one.
+    pub fn itself(self: &Arc<Self>) -> Arc<Self> {
+        self.speaks.as_ref().map_or_else(|| self.clone(), |speaks| {
+            Arc::new(Self { title: self.title.clone(), earlier: self.earlier.clone(), speaks: self.speaks.clone(), ..speaks.newest.clone() })
+        })
+    }
 }
 
 /// What a session did last, as far as the graph knows.
@@ -150,10 +181,10 @@ impl Graph {
             let used = Choice::from_body(&body);
             let Some(in_projects) = projects.get(&id) else { continue };
             let latest = match known.get(&id) {
-                Some((read, latest)) if *read == exact => latest.clone(),
+                Some(known) if known.at == exact => known.latest.clone(),
                 _ => {
-                    let latest = latest(&store.conn, &id)?;
-                    known.insert(id.clone(), (exact, latest.clone()));
+                    let (latest, before) = (latest(&store.conn, &id)?, store::named_before(&store.conn, &id)?);
+                    known.insert(id.clone(), Known { at: exact, latest: latest.clone(), before });
                     latest
                 }
             };
@@ -191,6 +222,8 @@ impl Graph {
                     joinable: open.is_some_and(|o| o.joins && o.can_send && o.busy == Some(true) && o.needs_you.is_none()),
                     paused: None,
                     rights: None,
+                    earlier: Vec::new(),
+                    speaks: None,
                 });
             }
         }
@@ -254,7 +287,7 @@ fn latest(conn: &Connection, session: &str) -> Result<Latest> {
     let (files, file, edited): (usize, String, String) = newest("edited")?;
     let (commits, _, _): (usize, String, String) = newest("committed")?;
     Ok(Latest {
-        line: clip(&lines(if who == "user" { pictures::words(&start) } else { &start }).next().unwrap_or_default(), 200),
+        line: clip(&lines(if who == "user" { pictures::words(store::own_words(&start)) } else { &start }).next().unwrap_or_default(), 200),
         ask: lines(&end).last().filter(|_| who == "assistant").map(|line| clip(&ending(line), 200)),
         file: (files > 0 && edited >= said).then_some(file),
         files,

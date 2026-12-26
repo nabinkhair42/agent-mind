@@ -31,6 +31,8 @@ pub enum What {
     BringBack,
     /// Removes its worktree.
     Remove,
+    /// Takes it out of AgentMind.
+    Delete,
 }
 
 /// What the person chose for a session. The shell does it.
@@ -58,6 +60,7 @@ pub fn face(what: What, id: &str, shared: &Shared) -> (&'static str, Icon) {
         What::Archive => ("Archive", IconName::Archive),
         What::BringBack => ("Bring work back", IconName::FolderDown),
         What::Remove => ("Remove worktree", IconName::Trash),
+        What::Delete => ("Delete", IconName::Trash),
     };
     (name, Icon::new(icon))
 }
@@ -88,7 +91,7 @@ pub fn rows<T: EventEmitter<Asked>>(from: &Entity<T>, session: &Session, shared:
     let (archived, next) = (shared.kept().archived.contains_key(&session.id), shared.next_agent(session));
     let item = |what: What, letter: Option<&'static str>, why: Option<&'static str>| {
         let (from, id, (name, icon)) = (from.clone(), session.id.clone(), face(what, &session.id, shared));
-        Row::Item(Item { letter, note: why.map(Into::into), off: why.is_some(), loses: what == What::Remove, ..Item::new(name, icon, move |_, cx| ask(&from, &id, what, cx)) })
+        Row::Item(Item { letter, note: why.map(Into::into), off: why.is_some(), loses: matches!(what, What::Remove | What::Delete), ..Item::new(name, icon, move |_, cx| ask(&from, &id, what, cx)) })
     };
     let texts = [("Title", Some(hide(&session.title))), ("Folder", session.folder.as_ref().map(|f| shown_path(&f.to_string_lossy()))), ("Session ID", Some(hide(&session.id)))];
     let copy = texts.into_iter().filter_map(|(name, text)| {
@@ -125,6 +128,12 @@ pub fn rows<T: EventEmitter<Asked>>(from: &Entity<T>, session: &Session, shared:
         rows.extend(tree.ours.then(|| item(What::Remove, None, open.then_some("It is open"))));
     }
     rows.extend([Row::Rule, item(What::Archive, Some("A"), stays(session).filter(|_| !archived))]);
+    // A teammate's session is theirs to delete.
+    if session.computer.is_none() {
+        let works = |session: &Session| session.state == State::Working || session.needs_you.is_some() || session.agents_working > 0;
+        let works = works(session) || session.earlier_one().is_some_and(|earlier| works(&earlier));
+        rows.extend([Row::Rule, item(What::Delete, None, works.then_some("Stop it first"))]);
+    }
     rows
 }
 

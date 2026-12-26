@@ -164,7 +164,7 @@ fn draft(session: &str, at: &str) -> String {
 }
 
 fn known(shared: &Shared, id: &str) -> bool {
-    shared.sessions.borrow().iter().any(|session| session.id == id)
+    shared.sessions.borrow().iter().any(|session| session.is(id))
 }
 
 impl Render for EditBox {
