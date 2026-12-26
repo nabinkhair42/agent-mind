@@ -238,7 +238,6 @@ fn rows(this: &Entity<Picker>, cx: &mut App) -> Vec<Row> {
 pub struct Looks {
     pub bright: bool,
     pub small: bool,
-    /// The menu is open.
     pub open: bool,
     pub disabled: bool,
 }
