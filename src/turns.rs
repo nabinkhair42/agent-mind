@@ -23,9 +23,7 @@ CREATE TABLE IF NOT EXISTS turn(
 pub enum Why {
     /// The person stopped the agent.
     Stopped,
-    /// The last turn ended with an error.
     Error,
-    /// The account has no credit left.
     Credit,
 }
 

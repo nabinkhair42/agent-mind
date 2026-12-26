@@ -14,7 +14,6 @@ use std::process::{Command, Output, Stdio};
 use std::sync::LazyLock;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-/// One commit of a repository.
 struct Commit {
     /// In seconds since 1970.
     at: i64,
