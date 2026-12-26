@@ -3,6 +3,7 @@
 use super::{Composer, Did, hint, refused, shelf, small_button};
 use crate::theme;
 use crate::ui::{MoveEarlier, MoveLater, SendNow, parts, secret};
+use agentmind_desktop::app::Followup;
 use agentmind_desktop::graph::State;
 use agentmind_desktop::words::Notice;
 use agentmind_desktop::{pictures, queue, words};
@@ -49,61 +50,102 @@ impl Render for Lifted {
     }
 }
 
+/// A follow-up on the tray while it is drawn once.
+struct Row<'a> {
+    followup: &'a Followup,
+    /// It is in the box now, to be changed.
+    edited: bool,
+    /// All of its text shows.
+    open: bool,
+    can_move: bool,
+    lifted: bool,
+    /// What it waits for.
+    waits: String,
+    /// That, or that it failed.
+    says: String,
+    /// Why the person here cannot change it, and whether it can be removed all the same.
+    fixed: Option<(String, bool)>,
+}
+
+impl Row<'_> {
+    /// What the pointer is over, for the mark that becomes a handle.
+    fn group(&self) -> SharedString {
+        format!("followup-{}", self.followup.id).into()
+    }
+}
+
 impl Composer {
-    /// One line of the queue: a mark that says what happens to it, its text, and what the person can do.
-    fn followup(&self, ix: usize, count: usize, held: Option<Notice>, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let (followup, place) = (&self.queue[ix], format!("{} of {count}", ix + 1));
-        let (row, lift) = (&self.rows[&followup.id], self.lift.as_ref());
-        let lifted = lift.is_some_and(|lift| lift.id == followup.id);
-        // The others make room for the lifted one. Nothing moves in its place, so the row under the pointer stays the same.
-        let top = match lift {
-            Some(lift) if lifted => lift.by,
-            Some(lift) => px(transition(SharedString::from(format!("room-{}", followup.id)), lift.room(ix), Transition::new(theme::MOVE), window, cx)),
-            None => px(0.),
-        };
-        let can_move = queue::movable(followup) && self.queue.iter().filter(|f| queue::movable(f)).count() > 1 && !self.is_busy();
-        let step = held.as_ref().and_then(|held| held.step).zip(self.session.as_ref()).and_then(|(step, session)| self.step_button(step, session, cx));
-        let theme = cx.theme();
-        let id = followup.id;
-        let quiet = cx.theme().muted_foreground;
-        let (editable, edited) = (followup.editable, self.edited() == Some(id));
-        let open = !editable && self.unfolded.contains(&id);
-        let state = self.session.as_ref().map_or(State::Ready, |s| s.state);
+    fn row(&self, ix: usize) -> Row<'_> {
+        let followup = &self.queue[ix];
+        let (id, edited) = (followup.id, self.edited() == Some(followup.id));
         let waits = match &self.session {
             _ if edited => "Not sent while you edit it".to_string(),
             Some(session) => words::waits(followup, session, &self.today),
             None => String::new(),
         };
-        let (says, icon) = match &followup.failed {
-            Some(_) => (if followup.unsure { "May not have arrived" } else { "Not delivered" }.to_string(), Icon::new(IconName::CircleAlert).text_color(theme::danger(theme)).into_any_element()),
-            // What may have reached an offline computer can stay like that for days.
-            None if followup.sending && (state != State::Elsewhere || followup.to.is_none()) => (waits.clone(), parts::spinner(theme::SMALL_ICON, quiet).into_any_element()),
-            None => (waits.clone(), Icon::new(assets::IconName::ListEnd).text_color(quiet).into_any_element()),
+        let says = match &followup.failed {
+            Some(_) if followup.unsure => "May not have arrived".to_string(),
+            Some(_) => "Not delivered".to_string(),
+            None => waits.clone(),
         };
-        let group = SharedString::from(format!("followup-{id}"));
-        // Under the pointer the mark becomes a handle, but the whole row can be dragged.
-        let icon = div().size_full().when(can_move, |d| d.group_hover(group.clone(), |d| d.invisible())).when(lifted, |d| d.invisible()).child(icon);
+        Row {
+            followup,
+            edited,
+            open: !followup.editable && self.unfolded.contains(&id),
+            can_move: queue::movable(followup) && self.queue.iter().filter(|f| queue::movable(f)).count() > 1 && !self.is_busy(),
+            lifted: self.lift.as_ref().is_some_and(|lift| lift.id == id),
+            waits,
+            says,
+            fixed: words::fixed(followup),
+        }
+    }
+
+    /// The mark that says what happens to it. Under the pointer it becomes a handle, but the whole row can be dragged.
+    fn mark(&self, row: &Row, cx: &App) -> Stateful<Div> {
+        let Row { followup, can_move, lifted, .. } = *row;
+        let theme = cx.theme();
+        let quiet = theme.muted_foreground;
+        let state = self.session.as_ref().map_or(State::Ready, |s| s.state);
+        let icon = match &followup.failed {
+            Some(_) => Icon::new(IconName::CircleAlert).text_color(theme::danger(theme)).into_any_element(),
+            // What may have reached an offline computer can stay like that for days.
+            None if followup.sending && (state != State::Elsewhere || followup.to.is_none()) => parts::spinner(theme::SMALL_ICON, quiet).into_any_element(),
+            None => Icon::new(assets::IconName::ListEnd).text_color(quiet).into_any_element(),
+        };
+        let icon = div().size_full().when(can_move, |d| d.group_hover(row.group(), |d| d.invisible())).when(lifted, |d| d.invisible()).child(icon);
         let handle = can_move.then(|| {
             let grip = Icon::new(assets::IconName::GripVertical).with_size(theme::SMALL_ICON).text_color(quiet);
-            div().absolute().inset_0().when(!lifted, |d| d.invisible().group_hover(group.clone(), |d| d.visible())).child(grip)
+            div().absolute().inset_0().when(!lifted, |d| d.invisible().group_hover(row.group(), |d| d.visible())).child(grip)
         });
-        let about = SharedString::from(if can_move { format!("{says}. Drag it to another place, or press") } else { says.clone() });
+        let about = SharedString::from(if can_move { format!("{}. Drag it to another place, or press", row.says) } else { row.says.clone() });
         let about = move |window: &mut Window, cx: &mut App| {
             let about = about.clone();
             let keys = move |cx: &App| can_move.then(|| h_flex().gap(theme::TIGHT).children([&MoveEarlier as &dyn Action, &MoveLater].into_iter().filter_map(|to| Some(parts::caps(&parts::keys(to, cx)?, cx)))));
             Tooltip::element(move |_, cx| h_flex().gap(theme::CLOSE).child(div().min_w_0().child(about.clone())).children(keys(cx))).max_w(theme::DIALOG_WIDTH).build(window, cx)
         };
-        let icon = div().id("state").relative().flex_none().size(theme::SMALL_ICON).text_size(theme::SMALL_ICON).child(icon).children(handle).tooltip(about);
+        div().id("state").relative().flex_none().size(theme::SMALL_ICON).text_size(theme::SMALL_ICON).child(icon).children(handle).tooltip(about)
+    }
+
+    /// Its text, and why it failed. A click opens it in the box, or unfolds it.
+    fn words(&self, row: &Row, place: String, cx: &Context<Self>) -> Button {
+        let Row { followup, open, .. } = *row;
+        let theme = cx.theme();
+        let quiet = theme.muted_foreground;
+        let (id, editable) = (followup.id, followup.editable);
         let sender = followup.from.as_ref().map(|name| div().flex_none().text_color(quiet).child(format!("From {name}")));
         let said = pictures::noted(&followup.text);
         let (picture, said) = (pictures::split(&said).0 > 0, pictures::words(&said));
         let text = if open { secret::whole("followup", said, cx) } else { secret::line("followup", &said.split_whitespace().collect::<Vec<_>>().join(" "), cx) };
-        let picture = picture.then(|| h_flex().flex_none().h(theme::CODE_LINE).child(Icon::new(assets::IconName::Image).with_size(theme::SMALL_ICON).text_color(quiet)));
-        let from = followup.from.as_ref().map_or(String::new(), |name| format!(" from {name}"));
-        let fixed = words::fixed(followup);
+        let icon = picture.then(|| h_flex().flex_none().h(theme::CODE_LINE).child(Icon::new(assets::IconName::Image).with_size(theme::SMALL_ICON).text_color(quiet)));
         let refusal = followup.failed.as_deref().map(words::refusal);
+        let label = {
+            let from = followup.from.as_ref().map_or(String::new(), |name| format!(" from {name}"));
+            let with = if picture && said != "Picture" { "Picture, " } else { "" };
+            let why = refusal.as_deref().or(row.fixed.as_ref().map(|(why, _)| why.as_str())).unwrap_or_default();
+            format!("{}{from}, {place}: {with}{said} {why}", row.says)
+        };
         let below = |color, words: String| div().w_full().whitespace_normal().text_left().text_size(theme::SMALL).text_color(color).child(words);
-        let words = Button::new("text")
+        Button::new("text")
             .text()
             .h_auto()
             .flex_1()
@@ -112,18 +154,18 @@ impl Composer {
             .px(theme::TIGHT)
             // One that can be changed opens in the box. The others unfold.
             .when(!editable, |button| button.aria_expanded(open))
-            .accessibility_label(format!("{says}{from}, {place}: {}{said} {}", if picture.is_some() && said != "Picture" { "Picture, " } else { "" }, refusal.as_deref().or(fixed.as_ref().map(|(why, _)| why.as_str())).unwrap_or_default()))
+            .accessibility_label(label)
             .child(
                 v_flex()
                     .w_full()
                     .min_w_0()
                     .text_size(theme::BODY)
                     .line_height(theme::CODE_LINE)
-                    .child(h_flex().w_full().min_w_0().items_start().gap(theme::CLOSE).children(sender).children(picture).child(div().flex_1().min_w_0().whitespace_normal().text_left().child(text)))
+                    .child(h_flex().w_full().min_w_0().items_start().gap(theme::CLOSE).children(sender).children(icon).child(div().flex_1().min_w_0().whitespace_normal().text_left().child(text)))
                     // A long reason would push the other rows out of the tray, so all of it comes with the text.
                     .children(refusal.map(|why| below(theme::danger(theme), why).when(!open, |d| d.line_clamp(2).text_ellipsis())))
                     // The mark says it too.
-                    .children((open && followup.failed.is_none()).then(|| below(quiet, format!("{waits}.")))),
+                    .children((open && followup.failed.is_none()).then(|| below(quiet, format!("{}.", row.waits)))),
             )
             .on_click(cx.listener(move |this, _, window, cx| {
                 if editable {
@@ -134,52 +176,84 @@ impl Composer {
                     None => this.unfolded.push(id),
                 }
                 cx.notify();
-            }));
-        let act = |name: &'static str, icon: assets::IconName, words: &'static str| {
-            Button::new(name).ghost().size(theme::WIDE).p_0().icon(Icon::new(icon).with_size(theme::SMALL_ICON).text_color(quiet)).accessibility_label(words).tooltip(words)
-        };
-        let again = followup.failed.is_some().then(|| {
-            parts::starts(small_button("again", "Send again", cx), assets::IconName::RefreshCw, self.runs(id)).disabled(self.is_busy() && !self.runs(id)).on_click(cx.listener(move |this, _, window, cx| this.send_again(id, window, cx)))
-        });
-        let joins = self.session.as_ref().is_some_and(|s| s.joinable) && queue::joins(followup);
-        let first = self.queue.iter().find(|f| queue::joins(f)).is_some_and(|f| f.id == id);
-        let join = joins.then(|| {
-            let button = parts::starts(small_button("send-now", "Send now", cx), IconName::ArrowUp, self.runs(id)).disabled(self.is_busy() && !self.runs(id));
-            let button = button.on_click(cx.listener(move |this, _, window, cx| this.send_now(id, window, cx)));
-            let words = "The agent reads it after this step";
-            if first { parts::keyed(button, words, &SendNow, cx).into_any_element() } else { button.tooltip(words).into_any_element() }
-        });
-        // What keeps it, and the one thing that can be done about that. Without room for the words, the mark says them too.
+            }))
+    }
+
+    /// What the person can do with it, and before that what keeps it.
+    fn actions(&self, row: &Row, held: Option<Notice>, cx: &mut Context<Self>) -> Div {
+        // While it is edited the place of its buttons stays free, so its text does not move.
+        let actions = h_flex().flex_none().justify_end().gap(theme::TIGHT).min_w(theme::WIDE * 2. + theme::TIGHT);
+        if row.edited {
+            return actions;
+        }
+        let followup = row.followup;
+        let id = followup.id;
+        let step = held.as_ref().and_then(|held| held.step).zip(self.session.as_ref()).and_then(|(step, session)| self.step_button(step, session, cx));
+        let quiet = cx.theme().muted_foreground;
+        // Without room for the words, the mark says them too.
         let held = held.map(|held| {
             let words = (!self.narrow).then(|| {
                 div().id("held").role(Role::Status).flex_none().text_size(theme::SMALL).text_color(quiet).child(held.short).tooltip(hint(held.whole.into()))
             });
             h_flex().flex_none().gap(theme::CLOSE).children(words).children(step)
         });
+        let act = |name: &'static str, icon: assets::IconName, words: &'static str| {
+            Button::new(name).ghost().size(theme::WIDE).p_0().icon(Icon::new(icon).with_size(theme::SMALL_ICON).text_color(quiet)).accessibility_label(words).tooltip(words)
+        };
+        let again = followup.failed.is_some().then(|| {
+            parts::starts(small_button("again", "Send again", cx), assets::IconName::RefreshCw, self.runs(id)).disabled(self.is_busy() && !self.runs(id)).on_click(cx.listener(move |this, _, window, cx| this.send_again(id, window, cx)))
+        });
         let dimmed = |id: &'static str, icon: assets::IconName| {
-            let (why, _) = fixed.as_ref()?;
+            let (why, _) = row.fixed.as_ref()?;
             let icon = Icon::new(icon).with_size(theme::SMALL_ICON).text_color(quiet.opacity(0.4));
             Some(div().id(id).size(theme::WIDE).flex().items_center().justify_center().child(icon).tooltip(hint(why.into())))
         };
-        let removable = fixed.as_ref().map_or(!followup.sending, |(_, removable)| *removable);
+        let removable = row.fixed.as_ref().map_or(!followup.sending, |(_, removable)| *removable);
         let (no_edit, no_remove) = (dimmed("no-edit", assets::IconName::Pencil), dimmed("no-remove", assets::IconName::Trash).filter(|_| !removable));
-        let edit = editable.then(|| {
+        let edit = followup.editable.then(|| {
             act("edit", assets::IconName::Pencil, "Edit the follow-up").on_click(cx.listener(move |this, _, window, cx| this.start_editing(id, window, cx)))
         });
         let remove = removable.then(|| {
             act("remove", assets::IconName::Trash, "Remove the follow-up").on_click(cx.listener(move |this, _, window, cx| this.ask_to_remove(id, window, cx)))
         });
-        // While it is edited the place of its buttons stays free, so its text does not move.
-        let actions = h_flex().flex_none().justify_end().gap(theme::TIGHT).min_w(theme::WIDE * 2. + theme::TIGHT);
-        let actions = actions.when(!edited, |d| d.children(held).children(again).children(join).children(no_edit).children(edit).children(no_remove).children(remove));
+        actions.children(held).children(again).children(self.join(followup, cx)).children(no_edit).children(edit).children(no_remove).children(remove)
+    }
+
+    /// Gives it to the agent while that works, when the agent can take it.
+    fn join(&self, followup: &Followup, cx: &Context<Self>) -> Option<AnyElement> {
+        if !self.session.as_ref().is_some_and(|s| s.joinable) || !queue::joins(followup) {
+            return None;
+        }
+        let id = followup.id;
+        let first = self.queue.iter().find(|f| queue::joins(f)).is_some_and(|f| f.id == id);
+        let button = parts::starts(small_button("send-now", "Send now", cx), IconName::ArrowUp, self.runs(id)).disabled(self.is_busy() && !self.runs(id));
+        let button = button.on_click(cx.listener(move |this, _, window, cx| this.send_now(id, window, cx)));
+        let words = "The agent reads it after this step";
+        Some(if first { parts::keyed(button, words, &SendNow, cx).into_any_element() } else { button.tooltip(words).into_any_element() })
+    }
+
+    /// One line of the queue: a mark that says what happens to it, its text, and what the person can do.
+    fn followup(&self, ix: usize, count: usize, held: Option<Notice>, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let row = self.row(ix);
+        let (id, lift) = (row.followup.id, self.lift.as_ref());
+        // The others make room for the lifted one. Nothing moves in its place, so the row under the pointer stays the same.
+        let top = match lift {
+            Some(lift) if row.lifted => lift.by,
+            Some(lift) => px(transition(SharedString::from(format!("room-{id}")), lift.room(ix), Transition::new(theme::MOVE), window, cx)),
+            None => px(0.),
+        };
+        let icon = self.mark(&row, cx);
+        let words = self.words(&row, format!("{} of {count}", ix + 1), cx);
+        let actions = self.actions(&row, held, cx);
+        let theme = cx.theme();
         // Everything stands on the first line, also when the row has more.
         let first = |d: Div| d.h(theme::QUEUE_ROW).flex().flex_none().items_center();
         let lifted_look = |d: Stateful<Div>| d.bg(theme::composer(theme)).when(!theme.is_dark(), |d| d.bg(theme.popover)).shadow_md();
         let slot = h_flex()
             .id(("followup", id as u64))
-            .group(group)
+            .group(row.group())
             .role(Role::ListItem)
-            .track_focus(row)
+            .track_focus(&self.rows[&id])
             // The cursor stays in the text when somebody drags. The keyboard still comes here.
             .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
             .key_context("Followup")
@@ -196,21 +270,21 @@ impl Composer {
             .pr(theme::TIGHT)
             .rounded(theme::NEAR)
             .when(lift.is_none(), |d| d.hover(|d| d.bg(theme.list_hover)))
-            .when(edited, |d| d.bg(theme.list_active))
-            .when(lifted, lifted_look)
+            .when(row.edited, |d| d.bg(theme.list_active))
+            .when(row.lifted, lifted_look)
             .child(first(div()).child(icon))
             // The text stands in line with the others, and the ring of the keyboard around it has some air.
             .child(div().flex_1().min_w_0().flex().mx(-theme::TIGHT).py(theme::ROW_SIDE).child(words))
             .child(first(div()).child(actions));
         let this = cx.entity();
-        let slot = slot.when(can_move, |d| {
+        let slot = slot.when(row.can_move, |d| {
             d.on_drag(Lifted, move |_, at, _, cx| {
                 this.update(cx, |this, cx| this.lift(id, at.y, cx));
                 cx.new(|_| Lifted)
             })
         });
         // On top of the others while it is lifted.
-        let slot = if lifted { deferred(slot).into_any_element() } else { slot.into_any_element() };
+        let slot = if row.lifted { deferred(slot).into_any_element() } else { slot.into_any_element() };
         div().w_full().flex_none().child(slot).on_prepaint({
             let this = cx.entity().downgrade();
             move |bounds, _, cx| drop(this.update(cx, |this, _| this.places.get_mut(ix).map(|place| *place = bounds)))
