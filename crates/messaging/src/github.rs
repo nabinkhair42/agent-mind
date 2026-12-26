@@ -76,12 +76,17 @@ pub fn ask(address: &Address) -> Result<Item, Refused> {
     ask_with("gh", address)
 }
 
+/// What it means for the other questions that `gh` gave no answer to one.
+fn silent(e: Error) -> Refused {
+    if matches!(e, Error::NoCommand(_)) { Refused::All } else { Refused::This }
+}
+
 fn ask_with(gh: &str, address: &Address) -> Result<Item, Refused> {
     let (kind, fields) = if address.pull { ("pr", "title,author,createdAt,state,additions,deletions,changedFiles,isDraft") } else { ("issue", "title,author,createdAt,state") };
     let args = [kind, "view", &address.to_string(), "--json", fields, "--jq", ".createdAt |= fromdate"];
     // Not in the folder of a project, whose settings for Git are nobody's here.
     let env = [("GH_PROMPT_DISABLED", "1"), ("GH_NO_UPDATE_NOTIFIER", "1"), ("NO_COLOR", "1")];
-    let said = run_with(gh, &args, Some(&std::env::temp_dir()), &env, QUICK).map_err(|e| if matches!(e, Error::NoCommand(_)) { Refused::All } else { Refused::This })?;
+    let said = run_with(gh, &args, Some(&std::env::temp_dir()), &env, QUICK).map_err(silent)?;
     if !said.ok {
         return Err(if said.err.contains("gh auth login") { Refused::All } else { Refused::This });
     }
@@ -139,8 +144,8 @@ mod tests {
 
     #[test]
     fn without_gh_nothing_else_is_asked() {
-        let pull = Address::parse("https://github.com/acme/shop/pull/7").unwrap();
-        assert_eq!(ask_with("no-such-gh", &pull), Err(Refused::All));
+        assert_eq!(silent(Error::NoCommand("gh".into())), Refused::All);
+        assert_eq!(silent("no answer in time".into()), Refused::This);
     }
 
     #[test]
