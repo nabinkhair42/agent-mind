@@ -78,6 +78,10 @@ impl AgentMenu {
         Choice { mode: self.mode().map(|mode| mode.id), ..self.picked().choice() }
     }
 
+    fn starts(&self, agent: Agent) -> bool {
+        self.shared.backend.can_start(&self.computer, agent)
+    }
+
     /// Those that a task can begin in there.
     fn modes(&self) -> Vec<Mode> {
         self.shared.backend.modes(&self.computer, self.agent)
@@ -154,7 +158,8 @@ fn mode_rows(this: &Entity<AgentMenu>, cx: &mut App) -> Vec<Row> {
 fn rows(this: &Entity<AgentMenu>, cx: &mut App) -> Vec<Row> {
     let (agent, picked, list) = (this.read(cx).agent, this.read(cx).picked(), this.read(cx).list().cloned());
     let speaker = words::speaker(Some(agent));
-    let agents = STARTS.into_iter().map(|each| {
+    let offered = STARTS.into_iter().filter(|each| *each == agent || this.read(cx).starts(*each)).collect::<Vec<_>>();
+    let agents = offered.into_iter().map(|each| {
         let this = this.clone();
         let take = move |_: &mut Window, cx: &mut App| this.update(cx, |this, cx| this.change(each, cx));
         Row::Item(Item { name: words::agent(Some(each)).unwrap_or_default().into(), icon: Some(Box::new(icons::agent(Some(each)))), now: each == agent, take: Some(Rc::new(take)), ..Item::default() })

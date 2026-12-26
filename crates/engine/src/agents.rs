@@ -115,6 +115,8 @@ impl Agents {
         while threads.iter().any(|t| !t.is_finished()) && begun.elapsed() < LONGEST_STOP {
             sleep(Duration::from_millis(10));
         }
+        // After the last follow-up went, which can start one.
+        messaging::end_ours();
         threads.iter().all(JoinHandle::is_finished)
     }
 
@@ -553,7 +555,7 @@ fn watch(agent: Agent, folders: &Folders, agents: &Agents, changed: &impl Fn(), 
         let asked = Instant::now();
         let answer = safely(|| messaging::live_sessions(&store, &folders.homes(), agent));
         if agent == Agent::Copilot {
-            let runs = answer.as_ref().map_or(true, |open| !open.is_empty()) || messaging::vscode_runs(&folders.homes());
+            let runs = messaging::vscode_runs(&folders.homes());
             if agents.vscode.swap(runs, Ordering::Relaxed) != runs {
                 changed();
             }

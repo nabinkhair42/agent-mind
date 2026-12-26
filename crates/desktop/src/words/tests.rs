@@ -82,7 +82,7 @@ fn waiting() -> Followup {
 fn a_reason_is_a_few_words_long() {
     let short = |why: Blocked| brief(&why.to_string());
     assert_eq!([short(Blocked::UpdateClaude), short(Blocked::FolderGone)], ["Update Claude Code first", "Its folder is gone"]);
-    assert_eq!([brief(KIRO_ONLY_READ), brief("Ben is offline."), brief(REFUSED)], ["Kiro takes no follow-ups yet", "Ben is offline", "Only possible at that device"]);
+    assert_eq!([brief("Ben is offline."), brief(REFUSED)], ["Ben is offline", "Only possible at that device"]);
 }
 
 #[test]
@@ -124,7 +124,8 @@ fn the_box_says_only_what_changes_what_happens_to_a_message() {
     let app = Session { needs_app: true, ..on.clone() };
     assert_eq!(notice(&app).map(|n| (n.short, n.step)), Some(("Needs VS Code".into(), Some(Step::OpenCode))));
     let copilot = Session { agent: Some(Agent::Copilot), ..session(State::Finished) };
-    assert!(sending(&copilot).unwrap_err().contains("only while the session is open in VS Code"));
+    assert!(sending(&copilot).unwrap_err().contains("copilot command is not on this device"));
+    assert!(sending(&Session { computer: Some("Ben".into()), ..copilot }).unwrap_err().contains("only while the session is open in VS Code"));
     assert_eq!(sending(&session(State::Finished)).unwrap_err(), "This session is closed. Open it in Claude Code to send a follow-up.");
 
     let commits = ["1a2b3c4d5e", "9f8e7d6c5b"].map(|hash| Commit { hash: hash.into(), message: "Add the coupon".into(), at: String::new() });
@@ -162,10 +163,6 @@ fn an_offline_session_takes_follow_ups_unless_the_reason_is_known() {
     assert_eq!([notice(&offline).unwrap().short.as_str(), state(&offline)], ["Waits until it is online", "Offline"]);
     let closed = Session { blocked: Some("It was finished.".into()), ..offline.clone() };
     assert_eq!((sending(&closed), state(&closed)), (Err("It was finished.".into()), "Finished"));
-    for (agent, why) in [(Agent::Kiro, KIRO_ONLY_READ), (Agent::Cursor, CURSOR_ONLY_READ)] {
-        let takes = |state| sending(&Session { agent: Some(agent), ..crate::kept::tests::session("a", 0, state) });
-        assert_eq!([takes(State::Finished), takes(State::Elsewhere)], [Err(why.into()), Err(why.into())]);
-    }
     let failed = |why: &str| Session { failed: Some(why.into()), ..offline.clone() };
     assert_eq!([asks(&failed("no")), asks(&failed("It may have arrived."))], [Some("Follow-up not delivered"), Some("Follow-up may not have arrived")]);
 }

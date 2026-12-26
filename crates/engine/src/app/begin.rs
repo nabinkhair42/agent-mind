@@ -6,7 +6,7 @@ use crate::graph::Agent;
 use crate::team::give;
 use agentmind::models::is_id;
 use agentmind::store::Store;
-use agentmind::{modes, steps};
+use agentmind::steps;
 use agentmind_sync::{Delivery, self as sync};
 
 impl App {
@@ -14,7 +14,7 @@ impl App {
     /// the first time, and 10 at most here.
     pub fn models(&self, computer: &str, agent: Agent) -> Reply<Vec<Model>> {
         if computer == HERE {
-            return agentmind_messaging::models(agent).map_err(|e| hide(&text(e)));
+            return agentmind_messaging::models(&self.folders.homes(), agent).map_err(|e| hide(&text(e)));
         }
         Ok(their_models(self.team.ask(computer, async |team| team.models(computer, agent.name()).await)?))
     }
@@ -23,7 +23,17 @@ impl App {
     /// memory, so the window's thread can call it.
     pub fn modes(&self, computer: &str, agent: Agent) -> Vec<Mode> {
         let takes = computer == HERE || self.team.near().iter().any(|near| near.peer.id == computer && near.live.modes);
-        if takes { modes::offered(agent) } else { Vec::new() }
+        if takes { agentmind_messaging::start_modes(agent) } else { Vec::new() }
+    }
+
+    /// Whether a new task can start with an agent on a computer: one of ADR 0022 has to be installed there, and
+    /// only the person of that computer starts it. Only looks at what is in memory, like `modes`.
+    pub fn can_start(&self, computer: &str, agent: Agent) -> bool {
+        match agent {
+            Agent::Claude | Agent::Codex => true,
+            _ if computer == HERE => agentmind_messaging::over_acp(agent) && self.agents.goes_on(agent) == Ok(true),
+            _ => self.team.near().iter().any(|near| near.peer.id == computer && near.mine && near.live.starts.iter().any(|name| name == agent.name())),
+        }
     }
 
     /// The mode that a session is in, and those that a follow-up can choose. Can take ten seconds.

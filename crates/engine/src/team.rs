@@ -408,7 +408,7 @@ impl Handler for Here {
     }
 
     fn models(&self, agent: &str) -> Reply<Vec<Model>> {
-        messaging::models(Agent::named(agent).ok_or("that agent is not known on this computer")?).map_err(text)
+        messaging::models(&self.folders.homes(), Agent::named(agent).ok_or("that agent is not known on this computer")?).map_err(text)
     }
 
     fn session_models(&self, session: &str) -> Reply<Vec<Model>> {
@@ -450,7 +450,9 @@ impl Handler for Here {
         }
         let (folders, projects, agents) = offer.as_ref().map(|o| (o.folders.clone(), o.projects.clone(), o.agents.clone())).unwrap_or_default();
         let goes_on = [Agent::Claude, Agent::Codex].into_iter().filter(|agent| self.agents.goes_on(*agent) == Ok(true)).map(|agent| agent.name().into());
-        Live { sessions, folders, projects, agents, goes_on: goes_on.collect(), refuses: messaging::refuses(&store).unwrap_or_default(), chooses: true, switches: true, modes: true, takes_files: true, version: crate::start::VERSION.into(), ..Default::default() }
+        let starts = messaging::ASKED.into_iter().filter(|agent| messaging::over_acp(*agent) && self.agents.goes_on(*agent) == Ok(true));
+        let starts = starts.map(|agent| agent.name().into()).collect();
+        Live { sessions, folders, projects, agents, starts, goes_on: goes_on.collect(), refuses: messaging::refuses(&store).unwrap_or_default(), chooses: true, switches: true, modes: true, takes_files: true, version: crate::start::VERSION.into(), ..Default::default() }
     }
 
     fn follow(&self, id: &str) -> Reply<watch::Receiver<agentmind::live::Live>> {
