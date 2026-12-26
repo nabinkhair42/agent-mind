@@ -2,7 +2,7 @@
 
 use super::limits::{self, Limit};
 use super::{Mode, Tokens};
-use crate::ingest::{Agent, open};
+use crate::ingest::{Agent, copilot_helper, open};
 use crate::live;
 use crate::models::{Choice, is_id};
 use crate::secrets::clean;
@@ -46,7 +46,8 @@ pub(crate) struct Meter {
 impl Meter {
     pub fn new(conn: &Connection, agent: Agent, path: &Path, session: &str, helper: bool) -> Result<Self> {
         let recorded = "SELECT EXISTS (SELECT 1 FROM usage WHERE session = 'session:' || ?1 AND key GLOB 'record/*')";
-        let recorded = conn.prepare_cached(recorded)?.query_row([session], |r| r.get(0))?;
+        // A sub-agent of Codex has records of its own, or none.
+        let recorded = !(helper && agent == Agent::Codex) && conn.prepare_cached(recorded)?.query_row([session], |r| r.get(0))?;
         Ok(Self { agent, path: path.into(), session: session.into(), helper, recorded, begun: None, call: Default::default(), limits: Vec::new(), found: Vec::new() })
     }
 
@@ -61,7 +62,7 @@ impl Meter {
             (Agent::Codex, Some("token_usage_record")) => {
                 let p = &row["payload"];
                 self.recorded = true;
-                let thread = p["thread_id"].as_str().unwrap_or(&self.session).to_string();
+                let thread = p["thread_id"].as_str().filter(|_| !self.helper).unwrap_or(&self.session).to_string();
                 if let Some(id) = p["response_id"].as_str() {
                     self.answer(format!("record/codex/{id}"), &thread, at(), p["model"].as_str(), codex(&p["usage"]), Priced::default());
                 }
@@ -76,7 +77,9 @@ impl Meter {
                 if last.is_null() {
                     return; // It only says how much of the subscription is left.
                 }
-                self.window(at(), Some(count(&last["total_tokens"])), info["model_context_window"].as_i64());
+                if !self.helper {
+                    self.window(at(), Some(count(&last["total_tokens"])), info["model_context_window"].as_i64());
+                }
                 if !self.recorded {
                     let (thread, alone) = self.begun.get_or_insert_with(|| begun(&self.path, &self.session)).clone();
                     if alone {
@@ -100,7 +103,7 @@ impl Meter {
                 self.answer(key, &owner, at(), u["model"].as_str(), tokens, Priced::default());
             }
             // The record of a sub-agent does not say that it is one, but its message does.
-            (Agent::Copilot, Some("assistant.message")) if !row["agentId"].is_string() => {
+            (Agent::Copilot, Some("assistant.message")) if copilot_helper(row).is_none() => {
                 if !self.call.0.is_empty() && row["data"]["apiCallId"] == *self.call.0 {
                     self.window(at(), Some(self.call.1), None);
                 }

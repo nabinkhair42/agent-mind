@@ -21,7 +21,7 @@ The goal is one row of "yes" for every feature. "no" means not built yet, "impos
 | Fork | yes | yes | yes | yes⁸ | impossible⁸ | impossible⁸ | yes⁸ | impossible⁸ |
 | Edit a message, branch at an answer | yes | yes | yes | yes⁸ | impossible⁸ | impossible⁸ | impossible⁸ | impossible⁸ |
 | Its steps open | yes | yes | yes | yes | yes | yes | no² | no² |
-| Its sub-agents | yes | no | yes | no | no | no | no | no |
+| Its sub-agents | yes | yes | yes | yes | yes | yes¹⁰ | no¹⁰ | yes¹⁰ |
 | Tokens | yes | yes | yes | yes | yes | impossible³ | no³ | impossible³ |
 | How full its context window is, in percent | yes | yes | yes⁵ | yes⁵ | yes⁵ | yes⁵ | yes⁵ | yes⁵ |
 | A copy of the session answers another agent | yes | yes | yes | impossible⁶ | impossible⁶ | impossible⁶ | impossible⁶ | impossible⁶ |
@@ -44,3 +44,4 @@ The notes in the table:
 - ⁷ Its skills, and `/compact` and `/review` for a session in its shared server. The rest is impossible: only the terminal reads the other commands, and Codex lists neither them nor the old prompts to another program. [More](agents.md#commands)
 - ⁸ VS Code makes the copy while the session is open there, and Antigravity's server only of a whole session. The other three have no public way: Copilot's `/fork` works only inside its terminal, and the servers of Cursor and Kiro name none. [More](agents.md#forking-a-session)
 - ⁹ OpenCode has no such mode: the person's own rules say what its agents may do. For Cursor nothing public says how to set it for its server.
+- ¹⁰ From what other programs say about the files of Cursor and Kiro, never tried with a real one. Cursor names no type of a sub-agent, and its files do not say what came back from a tool. Sub-agents of version 2 of Kiro are not known to be written down, and nothing is known about those of Antigravity.

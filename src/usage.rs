@@ -11,7 +11,7 @@ use crate::ingest::{Agent, last_used, open, parent_session, session_id};
 use crate::models::{Choice, is_id};
 use crate::secrets::clean;
 use crate::store::Store;
-use crate::{live, steps};
+use crate::{live, rollout, steps};
 pub use context::{Bar, Breakdown, Part, Written, sized, written};
 pub use limits::{Limit, claude as claude_limits, limits};
 pub(crate) use meter::Meter;
@@ -173,9 +173,13 @@ pub fn fill(store: &mut Store, time: Duration, unread: &mut HashSet<String>) -> 
     while begun.elapsed() < time {
         let Some((path, offset)) = next(&store.conn, unread)? else { return Ok(false) };
         let (agent, plain) = (Agent::of_source(&path), Path::new(&path));
-        let parent = parent_session(plain).filter(|_| agent == Agent::Claude);
-        let session = parent.clone().unwrap_or_else(|| session_id(agent, plain));
         let file = steps::file(&path).filter(|_| matches!(agent, Agent::Claude | Agent::Codex | Agent::Copilot));
+        let parent = match agent {
+            Agent::Claude => parent_session(plain),
+            Agent::Codex => file.as_deref().and_then(|file| rollout::helper(file).ok()?).map(|helper| helper.lead),
+            _ => None,
+        };
+        let session = parent.clone().unwrap_or_else(|| session_id(agent, plain));
         let mut meter = Meter::new(&store.conn, agent, file.as_deref().unwrap_or(plain), &session, parent.is_some())?;
         let mut read = |file: &Path| -> io::Result<()> {
             let (mut text, mut line, mut used) = (open(file, 0)?.take(offset as u64), Vec::new(), Choice::default());

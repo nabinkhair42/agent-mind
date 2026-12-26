@@ -1,10 +1,11 @@
 //! Kiro's sessions, which its editor and its command line write in two forms. Neither is documented, and the reader was
 //! never tried with a real Kiro: it knows what `docs/agents.md` lists, and leaves out everything else.
 
-use crate::ingest::{Agent, Event, Pass, calls, iso, returned, said, texts};
+use crate::ingest::{Agent, Event, Pass, calls, iso, returned, said, said_in, texts};
 use crate::secrets::clean;
 use crate::steps::thought;
 use crate::store::clip;
+use crate::subagents::Subagent;
 use regex::bytes::Regex;
 use rusqlite::{OptionalExtension, Result, Transaction};
 use serde_json::Value;
@@ -15,6 +16,10 @@ use std::sync::LazyLock;
 const LOG: &str = "messages.jsonl";
 /// Beside it, a transcript for each sub-agent.
 const HELPERS: &str = "sub-executions";
+/// The key of a sub-agent's first message, which is not in its own transcript.
+pub(crate) const PROMPT: &str = "prompt";
+/// The tool with which a sub-agent gives its answer.
+pub(crate) const ANSWER: &str = "subagent_response";
 /// The folder of version 2, the older engine of the command line, with `<id>.jsonl` and `<id>.json` for each session.
 const CLI: &str = "cli";
 
@@ -91,7 +96,8 @@ impl Beside {
     }
 
     pub fn of(tx: &Transaction, about: &Value, modified: i64, pass: &mut Pass) -> Result<Self> {
-        let title = clean(about["title"].as_str().unwrap_or_default());
+        // It is about the session, also beside the transcript of a sub-agent.
+        let title = clean(about["title"].as_str().filter(|_| !pass.subagent).unwrap_or_default());
         if let Some(line) = title.lines().map(str::trim).find(|line| !line.is_empty()) {
             pass.src.title = clip(line, 80);
         }
@@ -99,15 +105,15 @@ impl Beside {
             pass.src.cwd = about["workspacePaths"][0].as_str().or(about["cwd"].as_str()).unwrap_or_default().into();
         }
         let turns = &about["session_state"]["conversation_metadata"]["user_turn_metadatas"];
-        // What is already read of a sub-agent cannot be told from the session's own words.
-        let said = if pass.src.offset == 0 || pass.subagent {
+        let said = if pass.src.offset == 0 {
             String::new()
         } else {
-            tx.query_row("SELECT coalesce(max(at), '') FROM edge WHERE dst = ?1 AND rel = 'said_in'", [&pass.session], |r| r.get(0))?
+            tx.query_row("SELECT coalesce(max(at), '') FROM edge WHERE dst = ?1 AND rel = 'said_in'", [pass.owner()], |r| r.get(0))?
         };
+        let created = if pass.subagent { &Value::Null } else { about.get("createdAt").unwrap_or(&about["created_at"]) };
         Ok(Self {
             said,
-            created: iso(tx, about.get("createdAt").unwrap_or(&about["created_at"]))?,
+            created: iso(tx, created)?,
             updated: iso(tx, &about["updated_at"])?,
             ends: turns.as_array().into_iter().flatten().map(|turn| iso(tx, &turn["end_timestamp"])).collect::<Result<_>>()?,
             changed: iso(tx, &Value::from(modified / 1_000_000))?,
@@ -152,9 +158,28 @@ impl Beside {
 /// Cheap check, as for the other agents.
 pub(crate) fn wanted(line: &[u8]) -> bool {
     static ROWS: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(r#""type"\s*:\s*"(?:user|assistant|tool_call|tool_result)"|"kind"\s*:\s*"(?:Prompt|AssistantMessage|ToolResults)""#).unwrap()
+        Regex::new(r#""type"\s*:\s*"(?:user|assistant|tool_call|tool_result|sub_agent_start|sub_agent_complete)"|"kind"\s*:\s*"(?:Prompt|AssistantMessage|ToolResults)""#).unwrap()
     });
     ROWS.is_match(line)
+}
+
+/// A row in the transcript of a session that starts one of its sub-agents, or says that it is over. The transcript of the
+/// sub-agent itself lacks its prompt.
+pub(crate) fn starts(tx: &Transaction, pass: &mut Pass, row: &Value) -> Result<()> {
+    let p = &row["payload"];
+    let (Some(kind @ ("sub_agent_start" | "sub_agent_complete")), Some(id)) = (p["type"].as_str(), p["subSessionId"].as_str().filter(|id| !id.contains(['/', ':']))) else { return Ok(()) };
+    let at = iso(tx, &row["timestamp"])?;
+    pass.turns_to(tx, Some(id.into()))?;
+    let new = Subagent::new(pass.lead(), id, None);
+    let agent = pass.agent.get_or_insert(new);
+    agent.seen(&at);
+    agent.running = (kind == "sub_agent_start").then_some(0);
+    if kind == "sub_agent_start" {
+        agent.role = p["subAgentName"].as_str().unwrap_or_default().into();
+        // No place in the transcript of the sub-agent, so its first steps are those from the beginning on.
+        said_in(tx, pass, "user", p["prompt"].as_str().unwrap_or_default().trim(), &at, PROMPT)?;
+    }
+    pass.turns_to(tx, None)
 }
 
 /// `{"timestamp", "payload": {"type", …}}` rows, and `{"kind", "data"}` rows from version 2.
@@ -171,6 +196,7 @@ pub(crate) fn events(row: &Value) -> Vec<Event> {
         Some("tool_call") => match p["toolName"].as_str() {
             Some("fs_write" | "fs_append" | "str_replace") => out.extend(edited(&p["args"]["path"])),
             Some("delete_file") => out.extend(edited(&p["args"]["targetFile"])),
+            Some(ANSWER) => out.extend(p["args"]["response"].as_str().and_then(|text| said("assistant", text, false))),
             _ => {}
         },
         Some("tool_result") => out.extend(returned(&p["toolCallId"], &p["content"])),
@@ -206,7 +232,8 @@ fn parts<'a>(row: &'a Value, kind: &'static str) -> impl Iterator<Item = &'a Val
 /// The tools that one row says were used, with their input.
 pub(crate) fn tools(row: &Value) -> impl Iterator<Item = (&str, &Value)> {
     let p = &row["payload"];
-    let one = p["toolName"].as_str().filter(|_| p["type"] == "tool_call").map(|name| (name, &p["args"]));
+    let one = p["toolName"].as_str().filter(|name| p["type"] == "tool_call" && *name != ANSWER).map(|name| (name, &p["args"]));
+    let one = one.or_else(|| (p["type"] == "sub_agent_start").then_some(("subagent", p)));
     one.into_iter().chain(parts(row, "toolUse").filter_map(|tool| Some((tool["name"].as_str()?, &tool["input"]))))
 }
 
@@ -221,6 +248,7 @@ pub(crate) fn commands(row: &Value) -> impl Iterator<Item = (&str, &str)> {
 mod tests {
     use super::*;
     use crate::ingest::{Ingester, transcripts};
+    use crate::steps;
     use crate::store::Store;
     use serde_json::json;
     use std::process::Command;
@@ -263,6 +291,7 @@ mod tests {
             tool(7, "2", "str_replace", json!({"path":"/none/shop/src/coupon.rs"})),
             tool(8, "3", "delete_file", json!({"targetFile":"src/old.rs"})),
             tool(9, "4", "read_file", json!({"path":"src/only_read.rs"})),
+            row(9, json!({"type":"sub_agent_start","subSessionId":"b","subAgentName":"reviewer","prompt":"Review the cart.\nAll of it.","explanation":"As asked."})),
             tool(10, "5", "execute_bash", json!({"command":"git commit -m x","cwd":"/none/shop"})),
             row(10, json!({"type":"tool_result","toolCallId":"5","content":"[main 1a2b3c4] Add coupons"})),
             row(11, json!({"type":"assistant","operationType":"Summary","content":"hidden summary"})),
@@ -271,6 +300,9 @@ mod tests {
         write(&helper, &[
             row(6, json!({"type":"assistant","operationType":"Say","content":"words of a helper"})),
             tool(7, "1", "fs_append", json!({"path":"src/helped.rs"})),
+            row(7, json!({"type":"tool_result","toolCallId":"1","content":"ok"})),
+            tool(8, "2", ANSWER, json!({"response":"One bug."})),
+            row(8, json!({"type":"tool_result","toolCallId":"2","content":"Response recorded."})),
         ]);
         for other in [".index/sess_a/messages.jsonl", "0a1b/sess_a/snapshots/messages.jsonl", "0a1b/sess_a/.history", "0a1b/other/messages.jsonl"] {
             write(&dir.join("sessions").join(other), &[]);
@@ -288,7 +320,20 @@ mod tests {
         assert_eq!(column(&store, SAID), [format!("user 2026-01-02T03:04:02.000Z {asked}"), "assistant 2026-01-02T03:04:05.000Z Working on it".into()]);
         assert_eq!(column(&store, SESSIONS), [format!("session:sess_a {asked} local/shop")]);
         let did = ["committed 1a2b3c4 Add coupons", "edited src/cart.rs", "edited src/coupon.rs", "edited src/helped.rs", "edited src/old.rs"];
-        assert_eq!(column(&store, DID), did.map(|did| format!("session:sess_a {did}")));
+        let did: Vec<String> = did.iter().map(|did| format!("session:sess_a {did}")).chain(["subagent:sess_a/b edited src/helped.rs".into()]).collect();
+        assert_eq!(column(&store, DID), did);
+        const AGENTS: &str = "SELECT id || ' ' || label || ' ' || replace(body, char(10), ' ') FROM node WHERE kind = 'subagent'";
+        assert_eq!(column(&store, AGENTS), ["subagent:sess_a/b Review the cart. ended reviewer"]);
+        let words = column(&store, &SAID.replace("'message'", "'submessage'"));
+        assert_eq!(words.iter().map(|said| said.replace(" 2026-01-02T03:04:", " ")).collect::<Vec<_>>(), ["assistant 06.000Z words of a helper", "assistant 08.000Z One bug.", "user 09.000Z Review the cart.\nAll of it."]);
+        let steps = |body: &str| {
+            let message = store.conn.query_row("SELECT rowid FROM node WHERE body = ?1", [body], |r| r.get(0)).unwrap();
+            steps::stretch(&store.conn, message).unwrap().unwrap().steps().unwrap().unwrap().len()
+        };
+        assert_eq!((steps("words of a helper"), steps("One bug.")), (0, 1));
+        write(&helper, &[tool(8, "2", ANSWER, json!({"response":"No bug."}))]);
+        assert!(ingester.file(&mut store, Agent::Kiro, &helper).unwrap());
+        assert_eq!(column(&store, "SELECT body FROM node WHERE kind = 'submessage' ORDER BY body"), ["No bug.", "Review the cart.\nAll of it."], "its prompt stands elsewhere");
 
         assert!(!ingester.file(&mut store, Agent::Kiro, &log).unwrap());
         titled("Coupons with password=zebrafish1");

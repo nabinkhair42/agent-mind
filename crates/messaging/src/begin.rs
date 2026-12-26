@@ -11,6 +11,7 @@ use agentmind::team::Peer;
 use agentmind::turns;
 use agentmind::turns::Rights;
 use rusqlite::OptionalExtension;
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 /// What a teammate gets for a finished session that only its person may start again.
@@ -39,6 +40,33 @@ pub fn refuses(store: &Store) -> Res<Vec<String>> {
     let all = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<Result<Vec<(String, String)>, _>>()?;
     let refused = all.into_iter().filter(|(session, path)| Agent::of_source(path) == Agent::Codex && !held_back(rights.get(session)));
     Ok(refused.map(|(session, _)| session).take(200).collect())
+}
+
+/// The sessions of Claude Code and Codex that cannot go on, under the sentence that says why.
+// shortcut: only the newest 200, for the same reason as in `refuses`.
+pub fn stuck(store: &Store) -> Res<BTreeMap<String, Vec<String>>> {
+    let mut stmt = store.conn.prepare_cached("SELECT session, path, cwd FROM source WHERE cwd <> '' ORDER BY modified DESC")?;
+    let all = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?.collect::<Result<Vec<(String, String, String)>, _>>()?;
+    let (mut there, mut found, mut stuck) = (HashMap::new(), HashSet::new(), BTreeMap::<_, Vec<_>>::new());
+    for (session, path, cwd) in all {
+        let agent = Agent::of_source(&path);
+        // The transcripts of helpers lie in folders of their own. Of two of one session the newest counts.
+        if !matches!(agent, Agent::Claude | Agent::Codex) || Path::new(&path).components().any(|part| part.as_os_str() == "subagents") || !found.insert(session.clone()) {
+            continue;
+        }
+        let why = if !*there.entry(cwd).or_insert_with_key(|cwd| Path::new(cwd).is_dir()) {
+            Blocked::FolderGone
+        } else if agent == Agent::Claude && !Path::new(&path).exists() {
+            Blocked::TranscriptGone
+        } else {
+            continue;
+        };
+        stuck.entry(why.to_string()).or_default().push(session);
+        if stuck.values().map(Vec::len).sum::<usize>() == 200 {
+            break;
+        }
+    }
+    Ok(stuck)
 }
 
 /// Starts a new session on this computer and returns its id. `cwd` must be a project the graph already

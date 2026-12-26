@@ -2,6 +2,7 @@
 //! It never contacts an agent, so it costs no credit and interrupts nothing.
 
 mod commits;
+mod copilot;
 mod files;
 mod project;
 mod rows;
@@ -9,11 +10,12 @@ mod rows;
 use commits::{Log, seconds};
 pub use commits::output;
 pub(crate) use commits::{Run, can_commit};
+pub use copilot::helper as copilot_helper;
 pub use files::{ANTIGRAVITY, Agent, open, transcripts};
 pub(crate) use files::{open_alone, packed, parent_session, plain, session_id};
 pub use project::main_of_removed;
 pub(crate) use project::Project;
-use rows::{antigravity_events, claude_events, codex_events, codex_turns, copilot_events, imported, named, wanted};
+use rows::{antigravity_events, claude_events, codex_events, codex_turns, copilot_events, imported, named, running, wanted};
 pub(crate) use rows::{Event, calls, claude_running, last_used, patched, returned, said, texts, unescape_patch};
 
 use crate::cursor;
@@ -63,6 +65,13 @@ pub(crate) struct Pass {
     worked: bool,
     /// Where Claude Code was at the last row that says it.
     now_in: Option<String>,
+    /// Whose row it is now, in a transcript of Copilot: the id of a sub-agent, or empty for the session.
+    whose: String,
+    /// The others of the same transcript.
+    aside: HashMap<String, copilot::Aside>,
+    /// The call that starts the sub-agent of this row, and the first words of each, which Copilot can write twice.
+    asked: Value,
+    prompts: HashMap<String, String>,
     /// Set for Kiro and Cursor, whose rows do not say everything.
     beside: Option<kiro::Beside>,
 }
@@ -154,8 +163,12 @@ impl Ingester {
         // A session without `used`, or one of Codex without `rights`, is from a graph that did not look for them.
         let same = "SELECT EXISTS (SELECT 1 FROM source s WHERE path = ?1 AND size = ?2 AND modified = ?3 AND (used IS NOT NULL OR ?4)
             AND (?5 OR EXISTS (SELECT 1 FROM turn WHERE session = s.session AND rights IS NOT NULL)))";
-        let helper = agent == Agent::Claude && parent_session(path).is_some();
-        if store.conn.prepare_cached(same)?.query_row((&key, state.0 as i64, state.1, helper, agent != Agent::Codex), |r| r.get(0))? {
+        let helper = match agent {
+            Agent::Claude => parent_session(path).is_some(),
+            Agent::Codex => rollout::is_helper(path),
+            _ => false,
+        };
+        if store.conn.prepare_cached(same)?.query_row((&key, state.0 as i64, state.1, helper, agent != Agent::Codex || helper), |r| r.get(0))? {
             self.seen.insert(path.into(), found);
             return Ok(false);
         }
@@ -169,13 +182,21 @@ impl Ingester {
     fn read(&mut self, store: &mut Store, agent: Agent, path: &Path, plain: &Path, state: (u64, i64), found: (u64, i64)) -> Res<bool> {
         let key = plain.to_string_lossy();
         let tx = store.conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let mut started = if agent == Agent::Codex { rollout::helper(path)? } else { None };
+        if let Some(helper) = &mut started {
+            // The file name is what the rest of the graph goes by.
+            helper.id = session_id(agent, plain);
+            helper.no_session(&tx)?;
+        }
+        let gone = started.as_ref().is_some_and(|helper| is_deleted(&tx, &helper.id).unwrap_or_default());
         let parent = match agent {
             Agent::Claude => parent_session(path),
+            Agent::Codex => started.as_ref().map(|helper| helper.lead.clone()),
             Agent::Kiro => kiro::parent(path),
             Agent::Cursor => cursor::parent(path),
             _ => None,
         };
-        if is_deleted(&tx, &parent.clone().unwrap_or_else(|| session_id(agent, plain)))? {
+        if gone || is_deleted(&tx, &parent.clone().unwrap_or_else(|| session_id(agent, plain)))? {
             self.seen.insert(path.into(), found);
             return Ok(false);
         }
@@ -186,7 +207,11 @@ impl Ingester {
         let from = src.offset.saturating_sub(TAIL as u64);
         let mut reader = open(path, from)?;
         reader.by_ref().take(src.offset - from).read_to_end(&mut tail)?;
-        let mut subagent = parent.as_ref().filter(|_| agent == Agent::Claude).and_then(|session| Subagent::claude(plain, session));
+        let mut subagent = match agent {
+            Agent::Claude => parent.as_ref().and_then(|session| Subagent::claude(plain, session)),
+            Agent::Kiro | Agent::Cursor => parent.as_ref().map(|session| Subagent::new(session, &session_id(agent, plain), None)),
+            _ => started.and_then(Subagent::codex),
+        };
         let unknown = match &mut subagent {
             Some(agent) => !agent.load(&tx)?,
             None => false,
@@ -201,7 +226,7 @@ impl Ingester {
             tail.clear();
             reader = open(path, 0)?;
         }
-        let (start, homeless) = (src.offset, src.cwd.is_empty());
+        let (start, before) = (src.offset, src.cwd.clone());
         if src.session.is_empty() {
             src.session = session_id(agent, plain);
         }
@@ -213,13 +238,16 @@ impl Ingester {
         }
         // The session keeps a subagent's old edits, because it cannot tell them from its own.
         if let Some(owner) = pass.owner().filter(|_| rewritten) {
-            for owner in std::iter::once(owner).chain(wrong) {
+            let mut within = tx.prepare("SELECT src FROM edge WHERE dst = ?1 AND rel = 'part_of'")?;
+            let within = within.query_map([&owner], |r| r.get::<_, String>(0))?.collect::<Result<Vec<_>, _>>()?;
+            for owner in std::iter::once(owner).chain(wrong).chain(within.into_iter().filter(|_| agent == Agent::Copilot)) {
                 steps::forget(&tx, &owner)?;
                 let stale = tx
                     .prepare("SELECT src, rel, dst FROM edge WHERE (src = ?1 AND rel IN ('in', 'edited', 'committed')) OR (dst = ?1 AND rel = 'said_in')")?
                     .query_map([owner], |r| Ok([r.get(0)?, r.get(1)?, r.get(2)?]))?
-                    .collect::<Result<Vec<_>, _>>()?;
-                pass.stale.extend(stale);
+                    .collect::<Result<Vec<[String; 3]>, _>>()?;
+                // The first message of a sub-agent of Kiro comes from the transcript of its session.
+                pass.stale.extend(stale.into_iter().filter(|[said, ..]| !said.ends_with(&format!(":{}", kiro::PROMPT))));
             }
         }
         if rewritten && !pass.subagent {
@@ -231,6 +259,10 @@ impl Ingester {
             };
             let below = format!("{}{}", below.to_string_lossy(), std::path::MAIN_SEPARATOR);
             tx.execute("DELETE FROM source WHERE substr(path, 1, length(?1)) = ?1", [below])?;
+            if agent == Agent::Codex {
+                let all = "DELETE FROM source WHERE session IN (SELECT substr(src, instr(src, '/') + 1) FROM edge WHERE dst = ?1 AND rel = 'part_of')";
+                tx.execute(all, [&pass.session])?;
+            }
             self.seen.clear();
         }
         let mut used = pass.src.used.take().unwrap_or_else(|| {
@@ -249,6 +281,10 @@ impl Ingester {
             rows.for_each(|line| named(&serde_json::from_slice(line).unwrap_or_default(), &mut pass));
         }
         if agent == Agent::Kiro {
+            // Only the transcript of the session says what one is for.
+            if let Some(helper) = &pass.agent {
+                pass.src.title = helper.known.clone();
+            }
             pass.beside = Some(kiro::Beside::read(&tx, plain, state.1, &mut pass)?);
         }
         if agent == Agent::Cursor {
@@ -262,7 +298,7 @@ impl Ingester {
         let mut meter = if pass.src.counted { Some(Meter::new(&tx, agent, path, lead, pass.subagent)?) } else { None };
         index_later(&tx)?;
         let (mut line, mut last_at) = (Vec::new(), String::new());
-        let mut rows = HashMap::new(); // The commands of `calls` that this pass read itself.
+        let mut rows: HashMap<u64, Vec<u8>> = HashMap::new(); // The commands of `calls` that this pass read itself.
         loop {
             line.clear();
             reader.read_until(b'\n', &mut line)?;
@@ -283,12 +319,17 @@ impl Ingester {
                 cursor::complete(&tx, &mut row)?;
             }
             pass.key = None;
-            if let Some(agent) = &mut pass.agent {
-                let at = row["timestamp"].as_str().unwrap_or_default();
-                agent.running = claude_running(&row, agent.running);
-                agent.seen(at);
-                let turn = self.turns.entry(agent.id.clone()).or_default();
-                live::told(Agent::Claude, &row, true).into_iter().for_each(|did| turn.take(did, live::seconds(at).unwrap_or_default()));
+            if agent == Agent::Copilot {
+                pass.turns_to(&tx, copilot_helper(&row))?;
+                if row["type"] == "subagent.started"
+                    && let Some((_, offset)) = pass.src.calls.iter().find(|call| row["data"]["toolCallId"] == *call.0)
+                {
+                    let asked = match rows.get(offset) {
+                        Some(asked) => asked.clone(),
+                        None => row_at(path, *offset)?,
+                    };
+                    pass.asked = serde_json::from_slice(&asked).unwrap_or_default();
+                }
             }
             last_used(agent, &row, &mut used);
             if let Some(meter) = &mut meter {
@@ -304,6 +345,16 @@ impl Ingester {
                 Agent::Cursor => cursor::events(&row, &pass.src.calls),
                 Agent::OpenCode => Vec::new(),
             };
+            if agent == Agent::Kiro && !pass.subagent {
+                kiro::starts(&tx, &mut pass, &row)?;
+            }
+            if let Some(helper) = &mut pass.agent {
+                let at = row["timestamp"].as_str().unwrap_or_default();
+                helper.running = running(agent, &row, helper.running);
+                helper.seen(at);
+                let turn = self.turns.entry(helper.id.clone()).or_default();
+                live::told(agent, &row, true).into_iter().for_each(|did| turn.take(did, live::seconds(at).unwrap_or_default()));
+            }
             if events.is_empty() {
                 continue;
             }
@@ -334,11 +385,7 @@ impl Ingester {
                         // From an earlier pass it is read back, so its text never has to be kept in the graph.
                         let row = match rows.remove(&offset) {
                             Some(row) => row,
-                            None => {
-                                let mut row = Vec::new();
-                                open(path, offset)?.read_until(b'\n', &mut row)?;
-                                row
-                            }
+                            None => row_at(path, offset)?,
                         };
                         self.commits(&tx, &mut pass, &row, &id, &output, &at)?;
                     }
@@ -375,8 +422,13 @@ impl Ingester {
                         continue;
                     }
                 }
-                last_at = last_at.max(at.clone());
+                if !pass.subagent {
+                    last_at = last_at.max(at.clone());
+                }
             }
+        }
+        if agent == Agent::Copilot {
+            pass.turns_to(&tx, None)?;
         }
         if let Some(now) = pass.now_in.take() {
             pass.src.worktree = self.moved_into(&pass.src.cwd, &now).unwrap_or_default();
@@ -392,13 +444,25 @@ impl Ingester {
             put_node(&tx, &project_id, "project", &project.label, "", &last_at)?;
             put_node(&tx, &session, "session", title, &used.body(), &last_at)?;
             pass.link(&tx, &session, "in", &project_id, &last_at)?;
-            if homeless && !pass.src.cwd.is_empty() {
-                // It was filed under an unknown project until it told its folder.
-                tx.execute("DELETE FROM edge WHERE src = ?1 AND rel = 'in' AND dst <> ?2", [&session, &project_id])?;
+            if before != pass.src.cwd {
+                // It was filed under an unknown project until it told its folder, or under that of the folder it left.
+                let left = tx
+                    .prepare_cached("DELETE FROM edge WHERE src = ?1 AND rel = 'in' AND dst <> ?2 RETURNING dst")?
+                    .query_map([&session, &project_id], |r| r.get(0))?
+                    .collect::<rusqlite::Result<Vec<String>>>()?;
+                for project in left {
+                    tx.execute("DELETE FROM node WHERE id = ?1 AND NOT EXISTS (SELECT 1 FROM edge WHERE dst = ?1)", [project])?;
+                }
             }
         }
-        if let Some(agent) = &pass.agent {
+        if let Some(agent) = &mut pass.agent {
+            if let Some(beside) = &pass.beside {
+                agent.seen(&beside.changed); // Rows of Cursor have no time.
+            }
             agent.save(&tx, &pass.src.title)?;
+        }
+        for aside in pass.aside.values() {
+            aside.agent.iter().try_for_each(|agent| agent.save(&tx, &aside.title))?;
         }
         if !pass.subagent {
             tx.execute("UPDATE node SET body = ?2 WHERE id = ?1 AND body <> ?2", [&pass.session, &used.body()])?;
@@ -413,7 +477,7 @@ impl Ingester {
         if let Some(meter) = meter {
             meter.save(&tx)?;
         }
-        if agent == Agent::Codex && pass.last.rights.is_none() {
+        if agent == Agent::Codex && !pass.subagent && pass.last.rights.is_none() {
             if start > 0 {
                 pass.last = codex_turns(path, pass.src.offset)?;
             }
@@ -429,6 +493,16 @@ impl Ingester {
         self.tail = tail;
         (pass.src.size, pass.src.modified) = state;
         save_source(&tx, &key, &pass.src)?;
+        if start == 0 && agent == Agent::Claude && !pass.subagent {
+            // Where the transcript lay before the session moved to another folder.
+            let others = tx
+                .prepare_cached("SELECT path FROM source WHERE session = ?1 AND path <> ?2")?
+                .query_map([pass.src.session.as_str(), &*key], |r| r.get(0))?
+                .collect::<rusqlite::Result<Vec<String>>>()?;
+            for gone in others.iter().filter(|path| !Path::new(path).exists()) {
+                tx.execute("DELETE FROM source WHERE path = ?1", [gone])?;
+            }
+        }
         tx.commit()?;
         Ok(changed)
     }
@@ -444,8 +518,14 @@ impl Pass {
 
     pub(crate) fn new(src: Source, parent: Option<&str>) -> Self {
         let session = format!("session:{}", parent.unwrap_or(&src.session));
-        Self { subagent: parent.is_some(), agent: None, session, imported: None, turn: None, last: Turn::default(), names: Vec::new(), stale: HashSet::new(), key: None, worked: false, now_in: None, beside: None, src }
+        Self { subagent: parent.is_some(), agent: None, session, imported: None, turn: None, last: Turn::default(), names: Vec::new(), stale: HashSet::new(), key: None, worked: false, now_in: None, whose: String::new(), aside: HashMap::new(), asked: Value::Null, prompts: HashMap::new(), beside: None, src }
     }
+}
+
+fn row_at(path: &Path, offset: u64) -> std::io::Result<Vec<u8>> {
+    let mut row = Vec::new();
+    open(path, offset)?.read_until(b'\n', &mut row)?;
+    Ok(row)
 }
 
 /// Removes what a rewritten transcript no longer says, with the nodes that nothing else mentions.

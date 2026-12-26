@@ -1,6 +1,7 @@
 //! The agents a session started. Each is a node of its own kind, and so are its messages, which keeps them out of
 //! everything that is about sessions.
 
+use crate::rollout::Helper;
 use crate::secrets::clean;
 use crate::store::{clip, put_edge, put_node};
 use rusqlite::{Connection, OptionalExtension, Result, Transaction};
@@ -8,6 +9,9 @@ use serde_json::Value;
 use std::fs::File;
 use std::io::Read;
 use std::path::Path;
+
+/// The name of one whose task is not known.
+const UNTITLED: &str = "Untitled sub-agent";
 
 /// A sub-agent while its transcript is read.
 pub(crate) struct Subagent {
@@ -24,6 +28,8 @@ pub(crate) struct Subagent {
     pub running: Option<u32>,
     /// Claude Code says so in the file beside the transcript.
     ended: bool,
+    /// What the graph calls it. Empty when it has no name there.
+    pub known: String,
     started: String,
     last: String,
 }
@@ -39,6 +45,7 @@ impl Subagent {
             parent: parent.map(node),
             running: Some(0),
             ended: false,
+            known: String::new(),
             started: String::new(),
             last: String::new(),
         }
@@ -71,18 +78,25 @@ impl Subagent {
         Some(agent)
     }
 
+    /// From what the transcript of a sub-agent of Codex begins with. None for one that nobody started.
+    pub fn codex(about: Helper) -> Option<Self> {
+        let agent = Self::new(&about.lead, &about.id, about.parent.as_deref());
+        about.listed.then_some(Self { task: about.task, role: about.role, ..agent })
+    }
+
     /// Takes over what the graph knows from earlier passes. False when it does not know this agent.
     pub fn load(&mut self, conn: &Connection) -> Result<bool> {
         let known = conn
-            .prepare_cached("SELECT n.body, e.at, n.at FROM node n JOIN edge e ON e.src = n.id AND e.rel = 'part_of' WHERE n.id = ?1")?
-            .query_row([&self.id], |r| Ok((r.get::<_, String>(0)?, r.get(1)?, r.get(2)?)))
+            .prepare_cached("SELECT n.body, e.at, n.at, n.label FROM node n JOIN edge e ON e.src = n.id AND e.rel = 'part_of' WHERE n.id = ?1")?
+            .query_row([&self.id], |r| Ok((r.get::<_, String>(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))
             .optional()?;
-        let Some((body, started, last)) = known else { return Ok(false) };
+        let Some((body, started, last, label)) = known else { return Ok(false) };
         let (running, role) = state(&body);
         if self.role.is_empty() {
             self.role = role.into();
         }
         (self.running, self.started, self.last) = (running, started, last);
+        self.known = if label == UNTITLED { String::new() } else { label };
         Ok(true)
     }
 
@@ -99,7 +113,7 @@ impl Subagent {
     /// `title` stands in for a task that is not known.
     pub fn save(&self, tx: &Transaction, title: &str) -> Result<()> {
         let line = |text: &str, max| clip(&clean(text).split_whitespace().collect::<Vec<_>>().join(" "), max);
-        let task = [&self.task, title, "Untitled sub-agent"].into_iter().map(|text| line(text, 200)).find(|text| !text.is_empty());
+        let task = [&self.task, title, UNTITLED].into_iter().map(|text| line(text, 200)).find(|text| !text.is_empty());
         let running = self.running.filter(|_| !self.ended).map_or("ended".into(), |n| n.to_string());
         put_node(tx, &self.id, "subagent", &task.unwrap_or_default(), &format!("{running}\n{}", line(&self.role, 80)), &self.last)?;
         put_edge(tx, &self.id, "part_of", &self.session, &self.started)?;

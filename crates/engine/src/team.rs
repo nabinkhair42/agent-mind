@@ -407,6 +407,7 @@ struct Offer {
     agents: Vec<String>,
     /// See `messaging::again`.
     again: Vec<(Agent, bool, String)>,
+    stuck: BTreeMap<String, Vec<String>>,
 }
 
 /// A folder can be removed without a change in the graph. Until this is over, a task there fails with a message.
@@ -486,16 +487,17 @@ impl Handler for Here {
             agents.sort();
             agents.dedup();
             let again = messaging::again(&store).unwrap_or_default();
-            *offer = Some(Offer { at: Instant::now(), change, folders, projects, agents, again });
+            let stuck = messaging::stuck(&store).unwrap_or_default();
+            *offer = Some(Offer { at: Instant::now(), change, folders, projects, agents, again, stuck });
         }
-        let (folders, projects, agents, again) = offer.as_ref().map(|o| (o.folders.clone(), o.projects.clone(), o.agents.clone(), o.again.clone())).unwrap_or_default();
+        let (folders, projects, agents, again, stuck) = offer.as_ref().map(|o| (o.folders.clone(), o.projects.clone(), o.agents.clone(), o.again.clone(), o.stuck.clone())).unwrap_or_default();
         let goes_on = [Agent::Claude, Agent::Codex].into_iter().filter(|agent| self.agents.goes_on(*agent) == Ok(true)).map(|agent| agent.name().into());
         let starts = self.agents.starts();
         // One of OpenCode needs only the program with which tasks start.
         let here = |agent: Agent, vscode: bool| if vscode { self.agents.vscode_runs() } else { agent == Agent::OpenCode && starts.contains(&agent) || self.agents.goes_on(agent) == Ok(true) };
         let again = again.into_iter().filter(|(agent, vscode, _)| here(*agent, *vscode)).map(|(.., session)| session).collect();
         let starts = starts.iter().filter(|agent| !matches!(agent, Agent::Claude | Agent::Codex)).map(|agent| agent.name().into()).collect();
-        Live { sessions, folders, projects, agents, again, starts, goes_on: goes_on.collect(), refuses: messaging::refuses(&store).unwrap_or_default(), chooses: true, switches: true, modes: true, takes_files: true, limits: agentmind::usage::limits(&store.conn).unwrap_or_default(), version: crate::start::VERSION.into(), ..Default::default() }
+        Live { sessions, folders, projects, agents, again, stuck, starts, goes_on: goes_on.collect(), refuses: messaging::refuses(&store).unwrap_or_default(), chooses: true, switches: true, modes: true, takes_files: true, limits: agentmind::usage::limits(&store.conn).unwrap_or_default(), version: crate::start::VERSION.into(), ..Default::default() }
     }
 
     fn follow(&self, id: &str) -> Reply<watch::Receiver<agentmind::live::Live>> {

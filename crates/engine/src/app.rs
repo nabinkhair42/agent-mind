@@ -303,6 +303,10 @@ impl App {
                     if session.goes_on && near.is_some_and(|near| near.live.refuses.iter().any(|refused| refused == there)) {
                         (session.goes_on, session.blocked) = (false, Some(messaging::REFUSED.into()));
                     }
+                    let stuck = near.and_then(|near| near.live.stuck.iter().find(|(_, stuck)| stuck.iter().any(|stuck| stuck == there)));
+                    if let Some(why) = stuck.and_then(|(why, _)| Blocked::named(why)).filter(|_| session.goes_on) {
+                        (session.goes_on, session.blocked) = (false, Some(why.to_string()));
+                    }
                     session.goes_on |= near.is_some_and(|near| near.mine && near.live.again.iter().any(|again| again == there));
                 } else if session.state == State::Elsewhere {
                     session.blocked = match link {
@@ -361,13 +365,17 @@ impl App {
         Ok(Overview { sessions, apart, projects, today })
     }
 
-    /// The agents a session started, also those of a teammate's session. `messages` and `detail` take their ids too.
+    /// The agents that the sessions of a chat started, also those of a teammate's. `messages` and `detail` take their ids too.
     pub fn sub_agents(&self, session: &str) -> Reply<SubAgents> {
         // Asked before the list, which would else miss what was read between the two.
         let complete = from_computer(session).is_some() || self.agents.caught_up();
         let (live, _) = self.live()?;
         let store = self.graph()?.store();
-        let mut agents = graph::sub_agents(&store.conn, session, live.get(session)).map_err(text)?;
+        let mut agents = Vec::new();
+        for session in graph::chain(&store.conn, session).map_err(text)? {
+            agents.extend(graph::sub_agents(&store.conn, &session, live.get(&session)).map_err(text)?);
+        }
+        agents.sort_by_key(|agent| agent.state != SubAgentState::Working);
         for agent in agents.iter_mut().filter(|agent| agent.state == SubAgentState::Working) {
             agent.doing = self.agents.doing(&agent.id);
         }

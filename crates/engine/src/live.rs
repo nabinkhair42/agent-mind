@@ -5,7 +5,7 @@ use crate::agents::{Agents, Folders};
 use crate::app::{App, no_steps};
 use crate::graph::{SILENT, SubAgentState, agent_state};
 use crate::team::Theirs;
-use agentmind::ingest::Agent;
+use agentmind::ingest::{Agent, copilot_helper};
 use agentmind::live::{Did, Turn, now, seconds, told};
 pub use agentmind::live::{Doing, Live, Now};
 use agentmind::secrets::clean;
@@ -279,7 +279,12 @@ impl Page {
         if anew {
             self.file = Turn::since(self.began);
         }
+        let own = self.id.split_once('/').filter(|_| tail.helper).map(|(_, own)| own);
         for row in rows {
+            // Copilot has them all in one file.
+            if *agent == Agent::Copilot && copilot_helper(&row).as_deref() != own {
+                continue;
+            }
             let at = time(&row).unwrap_or_else(now);
             told(*agent, &row, tail.helper).into_iter().for_each(|did| self.file.take(did, at));
         }
@@ -303,6 +308,9 @@ impl Page {
             self.said = self.said();
         }
         let Some(Source { agent, .. }) = self.source.as_ref().filter(|_| open && self.ask_again <= Instant::now()) else { return };
+        if matches!(agent, Agent::Copilot | Agent::Kiro | Agent::Cursor) && self.helper() {
+            return; // Its stream is that of the session.
+        }
         let (tell, stream) = channel();
         let (agent, homes) = (*agent, folders.homes());
         let own = self.id.rsplit(['/', ':']).next().unwrap_or_default().to_string();

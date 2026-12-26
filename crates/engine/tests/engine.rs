@@ -618,6 +618,18 @@ fn sessions_here_and_on_another_computer_take_follow_ups() {
     until(40, &|find| find(&theirs).is_some_and(|s| s.state == State::Finished && !s.goes_on && s.blocked.as_deref() == Some(refused)));
     note("workspace-write");
     until(40, &|find| find(&theirs).is_some_and(|s| s.goes_on && s.blocked.is_none()));
+    // Nor does ana write in vain where the folder is gone.
+    let speaks = |at: &str| {
+        let row = format!(r#"{{"type":"response_item","timestamp":"2026-01-02T{at}Z","payload":{{"type":"message","role":"assistant","content":[{{"type":"output_text","text":"Three apples."}}]}}}}"#);
+        fs::write(&theirs_file, fs::read_to_string(&theirs_file).unwrap() + &row + "\n").unwrap();
+    };
+    let away = blog.with_extension("away");
+    fs::rename(&blog, &away).unwrap();
+    speaks("03:20:01");
+    until(40, &|find| find(&theirs).is_some_and(|s| !s.goes_on && s.blocked.as_deref().and_then(Blocked::named) == Some(Blocked::FolderGone)));
+    fs::rename(&away, &blog).unwrap();
+    speaks("03:20:02");
+    until(40, &|find| find(&theirs).is_some_and(|s| s.goes_on && s.blocked.is_none()));
     their_lock.lock().unwrap();
     until(40, &|find| find(&theirs).is_some_and(|s| is_open(&s) && !s.goes_on));
     let mine = format!("@1/{OPEN}");

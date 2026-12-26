@@ -267,7 +267,10 @@ mod tests {
         let sessions = column(&store, SESSIONS);
         assert_eq!(sessions[0], "session:a Coupons local/shop 2026-01-02T03:05:30.000Z composer-9");
         assert!(sessions.len() == 2 && sessions[1].starts_with("session:c An older one local/unknown"), "{sessions:?}");
-        let did = column(&store, DID);
+        const AGENTS: &str = "SELECT n.id || ' ' || n.label || ' ' || replace(n.body, char(10), ' ') || (SELECT group_concat(s.body, '|') FROM edge e JOIN node s ON s.id = e.src WHERE e.dst = n.id AND e.rel = 'said_in') FROM node n WHERE kind = 'subagent'";
+        assert_eq!(column(&store, AGENTS), ["subagent:a/b words for a helper 1 words for a helper"]);
+        let mut did = column(&store, DID);
+        assert_eq!(did.pop().as_deref(), Some("subagent:a/b edited src/helped.rs"));
         assert!(did[0].starts_with("session:a committed ") && did[0].ends_with(" Add the big coupon"), "{did:?}");
         assert_eq!(did[1..], ["src/cart.rs", "src/coupon.rs", "src/helped.rs", "src/old.rs"].map(|file| format!("session:a edited {file}")));
         assert!(!std::fs::read(dir.join("t.db")).unwrap().windows(13).any(|part| part == b"quokka-key-77"));

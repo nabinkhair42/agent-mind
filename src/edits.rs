@@ -47,7 +47,7 @@ pub fn wrote(conn: &Connection, sessions: &[String]) -> Result<Wrote> {
         let mut agents = conn.prepare_cached("SELECT id FROM node WHERE kind = 'subagent' AND substr(id, 1, length(?1)) = ?1 ORDER BY at")?;
         let agents = agents.query_map(params![format!("subagent:{id}/")], |r| r.get::<_, String>(0))?.collect::<Result<Vec<_>>>()?;
         for agent in agents {
-            paths.extend(transcripts(conn, &agent)?.0.into_iter().next());
+            paths.extend(transcripts(conn, &agent)?.0.into_iter().next().filter(|path| !paths.contains(path)));
         }
     }
     Ok(Wrote(paths))

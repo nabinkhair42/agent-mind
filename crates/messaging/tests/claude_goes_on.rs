@@ -404,9 +404,12 @@ fn a_finished_session_goes_on_once_as_itself() {
     enqueue(&store, IDS[3], "gone").unwrap();
     deliver(&store, &homes, Agent::Claude).unwrap();
     assert_eq!((why(&store, IDS[3]), started()), (Some(Blocked::TranscriptGone), None));
-    // One of two is enough.
-    reader.file(&mut store, Agent::Claude, &old).unwrap();
+    let stuck = |store: &Store, why: Blocked| agentmind_messaging::stuck(store).unwrap().get(&why.to_string()).is_some_and(|all| all.iter().any(|id| id == IDS[3]));
+    assert!(stuck(&store, Blocked::TranscriptGone));
+    // It is where the reader finds it.
     fs::rename(&old, transcript(IDS[3])).unwrap();
+    reader.file(&mut store, Agent::Claude, &transcript(IDS[3])).unwrap();
+    assert!(!stuck(&store, Blocked::TranscriptGone));
     enqueue(&store, IDS[3], "moved").unwrap();
     assert_eq!(deliver(&store, &homes, Agent::Claude).unwrap(), 1);
     reader.file(&mut store, Agent::Claude, &transcript(IDS[3])).unwrap();
@@ -415,6 +418,7 @@ fn a_finished_session_goes_on_once_as_itself() {
     enqueue(&store, IDS[3], "two").unwrap();
     deliver(&store, &homes, Agent::Claude).unwrap();
     assert_eq!((why(&store, IDS[3]), started()), (Some(Blocked::FolderGone), None));
+    assert!(stuck(&store, Blocked::FolderGone));
     drop(store); // Windows does not delete an open file.
     fs::remove_dir_all(&root).unwrap();
 }

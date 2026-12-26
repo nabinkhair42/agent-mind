@@ -2,13 +2,13 @@
 
 use super::commits::can_commit;
 use super::files::{Agent, open};
-use super::{Pass, Res};
+use super::{Pass, Res, copilot_helper};
 use crate::models::Choice;
 use crate::secrets::clean;
 use crate::steps::{thought, thought_id};
-use crate::store::Source;
+use crate::store::{Source, clean_body};
 use crate::turns::{Rights, Turn, Why};
-use crate::{kiro, pictures};
+use crate::{cursor, kiro, pictures};
 use regex::{Regex, bytes};
 use serde_json::Value;
 use std::io::{BufRead, Read};
@@ -34,11 +34,11 @@ pub(crate) enum Event {
 /// Cheap check that avoids parsing the large bookkeeping rows that make up most of a transcript.
 pub(super) fn wanted(agent: Agent, line: &[u8]) -> bool {
     static CLAUDE: LazyLock<bytes::Regex> =
-        LazyLock::new(|| bytes::Regex::new(r#""type":"(?:user|assistant|ai-title|custom-title|agent-name|queued_command|permission-mode)"|"subtype":"(?:turn_duration|compact_boundary)""#).unwrap());
+        LazyLock::new(|| bytes::Regex::new(r#""type":"(?:user|assistant|ai-title|custom-title|agent-name|queued_command|permission-mode|relocated)"|"subtype":"(?:turn_duration|compact_boundary)""#).unwrap());
     static CODEX: LazyLock<bytes::Regex> =
         LazyLock::new(|| bytes::Regex::new(r#""(?:response_item|session_meta|turn_context|(?:task|turn)_(?:started|complete)|turn_aborted|token_count|token_usage_record)"|"type":"Reasoning""#).unwrap());
     static COPILOT: LazyLock<bytes::Regex> = LazyLock::new(|| {
-        bytes::Regex::new(r#""type":"(?:session\.start|session\.context_changed|session\.resume|session\.model_change|user\.message|assistant\.message|tool\.execution_start|tool\.execution_complete|session\.error|session\.usage_record|session\.shutdown|abort)""#).unwrap()
+        bytes::Regex::new(r#""type":"(?:session\.start|session\.context_changed|session\.resume|session\.model_change|user\.message|assistant\.message|tool\.execution_start|tool\.execution_complete|session\.error|session\.usage_record|session\.shutdown|abort|subagent\.(?:started|completed|failed))""#).unwrap()
     });
     match agent {
         Agent::Claude => CLAUDE.is_match(line),
@@ -87,6 +87,12 @@ pub(super) fn claude_events(row: &Value, pass: &mut Pass) -> Vec<Event> {
     }
     match row["type"].as_str() {
         Some("custom-title" | "agent-name" | "ai-title") => named(row, pass),
+        // Claude Code moved the transcript along, and resumes the session only from there.
+        Some("relocated") if !pass.subagent => {
+            if let Some(now) = row["relocatedCwd"].as_str().filter(|now| !now.is_empty()) {
+                pass.src.cwd = now.into();
+            }
+        }
         // Written while the agent was busy.
         Some("attachment") => {
             let queued = &row["attachment"];
@@ -179,6 +185,41 @@ pub(crate) fn claude_running(row: &Value, before: Option<u32>) -> Option<u32> {
     }
 }
 
+/// The same for a sub-agent of any agent that has transcripts of them.
+pub(crate) fn running(agent: Agent, row: &Value, before: Option<u32>) -> Option<u32> {
+    match agent {
+        Agent::Codex => match row["payload"]["type"].as_str() {
+            Some("task_started" | "turn_started") => Some(0),
+            Some("task_complete" | "turn_complete" | "turn_aborted") => None,
+            Some("function_call" | "custom_tool_call") => Some(before.unwrap_or(0) + 1),
+            Some("function_call_output" | "custom_tool_call_output") => before.map(|n| n.saturating_sub(1)),
+            _ => before,
+        },
+        Agent::Copilot => match row["type"].as_str() {
+            Some("subagent.started" | "user.message") => Some(0),
+            Some("subagent.completed" | "subagent.failed" | "abort") => None,
+            Some("tool.execution_start") => Some(before.unwrap_or(0) + 1),
+            Some("tool.execution_complete") => before.map(|n| n.saturating_sub(1)),
+            _ => before,
+        },
+        // The transcript of the session can say before that it is over.
+        Agent::Kiro => match row["payload"]["type"].as_str() {
+            Some("tool_call") if row["payload"]["toolName"] == kiro::ANSWER => None,
+            Some("tool_call") => before.map(|n| n + 1),
+            Some("tool_result") => before.map(|n| n.saturating_sub(1)),
+            _ => before,
+        },
+        // It does not say when a tool ends. The next row is written then.
+        Agent::Cursor => match row["role"].as_str() {
+            Some("user") => Some(0),
+            Some("assistant") => Some(cursor::tools(row).count() as u32).filter(|tools| *tools > 0),
+            _ if row["type"] == "turn_ended" => None,
+            _ => before,
+        },
+        _ => claude_running(row, before),
+    }
+}
+
 pub(super) fn codex_events(row: &Value, pass: &mut Pass) -> Vec<Event> {
     let (mut out, p) = (Vec::new(), &row["payload"]);
     match row["type"].as_str() {
@@ -237,6 +278,10 @@ pub(super) fn codex_events(row: &Value, pass: &mut Pass) -> Vec<Event> {
                     }
                 }
             }
+            // What another agent wrote to this one. Codex can encrypt it.
+            Some("agent_message") if pass.subagent => {
+                out.extend(texts(&p["content"]).filter_map(|text| said("user", text, false)));
+            }
             Some("custom_tool_call" | "function_call") => {
                 out.push(Event::Worked);
                 let input = p["input"].as_str().or(p["arguments"].as_str()).unwrap_or_default();
@@ -284,32 +329,33 @@ pub(super) fn imported(path: &Path, thread: &str) -> Option<bool> {
 pub(super) fn copilot_events(row: &Value, pass: &mut Pass) -> Vec<Event> {
     let (mut out, d) = (Vec::new(), &row["data"]);
     let at = row["timestamp"].as_str().unwrap_or_default();
-    let helper = row["agentId"].is_string(); // Its edits and commits belong to the session, its words do not.
     match row["type"].as_str() {
         Some("session.start" | "session.context_changed") if pass.src.cwd.is_empty() => {
             pass.src.cwd = d["context"]["cwd"].as_str().or(d["cwd"].as_str()).unwrap_or_default().to_string();
         }
+        Some("subagent.started") => out.extend(pass.begins(row)),
         // A `source` names the agent or automation that wrote it; a person's message has none, or `user`.
-        Some("user.message") if !helper => {
-            let typed = matches!(d["source"].as_str(), None | Some("user")) && d["agentAuthored"] != true && d["isAutopilotContinuation"] != true;
-            if typed {
+        Some("user.message") => {
+            let typed = matches!(d["source"].as_str(), None | Some("user")) && d["isAutopilotContinuation"] != true;
+            let again = pass.subagent && pass.prompts.remove(&pass.whose).is_some_and(|prompt| d["content"].as_str().is_some_and(|text| clean_body(text.trim()) == prompt.trim()));
+            if typed && !again && (pass.subagent || d["agentAuthored"] != true) {
                 out.extend(d["content"].as_str().and_then(|text| said("user", text, true)));
                 with_pictures(&mut out, Agent::Copilot, row);
             }
         }
-        Some("session.error") if !helper => {
+        Some("session.error") => {
             let kind = (d["errorType"].as_str(), d["errorCode"].as_str());
             let credit = matches!(kind, (Some("quota"), _) | (Some("rate_limit"), Some("user_weekly_rate_limited")));
             pass.last.stops(at, if credit { Why::Credit } else { Why::Error }, None);
         }
-        Some("abort") if !helper => {
+        Some("abort") => {
             out.push(Event::Ended(None));
             match d["reason"].as_str() {
                 Some("user_initiated" | "remote_command" | "user_abort") => pass.last.stops(at, Why::Stopped, None),
                 _ => pass.last.stops(at, Why::Error, None),
             }
         }
-        Some("assistant.message") if !helper => {
+        Some("assistant.message") => {
             pass.last.answers(at);
             out.extend(d["content"].as_str().and_then(|text| said("assistant", text, false)));
             out.extend(thought(Agent::Copilot, row).map(|(text, ms)| Event::Thought(text, ms)));
@@ -319,8 +365,10 @@ pub(super) fn copilot_events(row: &Value, pass: &mut Pass) -> Vec<Event> {
             }
         }
         Some("tool.execution_start") => {
-            out.extend(calls(row).map(|(id, _)| Event::Called(id.to_string())));
-            out.extend((!helper).then_some(Event::Worked));
+            // The row of the last one says what a sub-agent is for.
+            let starts = d["toolCallId"].as_str().filter(|_| d["toolName"] == "task");
+            out.extend(calls(row).map(|(id, _)| id).chain(starts).map(|id| Event::Called(id.to_string())));
+            out.push(Event::Worked);
         }
         Some("tool.execution_complete") => {
             out.extend(d["fileEdits"].as_array().into_iter().flatten().filter_map(|e| Some(Event::Edited(e["path"].as_str()?.to_string()))));
@@ -424,7 +472,7 @@ pub(crate) fn last_used(agent: Agent, row: &Value, used: &mut Choice) {
         (Agent::Copilot, Some("session.start" | "session.resume")) => (&d["selectedModel"], &d["reasoningEffort"]),
         (Agent::Copilot, Some("session.model_change")) => (&d["newModel"], &d["reasoningEffort"]),
         // It names the model that answered, also when Copilot chose it, but no effort.
-        (Agent::Copilot, Some("assistant.message")) if !row["agentId"].is_string() => (&d["model"], &Value::Null),
+        (Agent::Copilot, Some("assistant.message")) if copilot_helper(row).is_none() => (&d["model"], &Value::Null),
         _ => return,
     };
     let now = Choice::new(model.as_str(), effort.as_str());
