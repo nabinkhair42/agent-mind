@@ -2,6 +2,7 @@
 //! It never contacts an agent, so it costs no credit and interrupts nothing.
 
 mod commits;
+mod copilot;
 mod files;
 mod project;
 mod rows;
@@ -9,6 +10,7 @@ mod rows;
 use commits::{Log, seconds};
 pub use commits::output;
 pub(crate) use commits::{Run, can_commit};
+pub use copilot::helper as copilot_helper;
 pub use files::{ANTIGRAVITY, Agent, open, transcripts};
 pub(crate) use files::{open_alone, packed, parent_session, plain, session_id};
 pub use project::main_of_removed;
@@ -61,6 +63,13 @@ pub(crate) struct Pass {
     worked: bool,
     /// Where Claude Code was at the last row that says it.
     now_in: Option<String>,
+    /// Whose row it is now, in a transcript of Copilot: the id of a sub-agent, or empty for the session.
+    whose: String,
+    /// The others of the same transcript.
+    aside: HashMap<String, copilot::Aside>,
+    /// The call that starts the sub-agent of this row, and the first words of each, which Copilot can write twice.
+    asked: Value,
+    prompts: HashMap<String, String>,
     /// Set for Kiro and Cursor, whose rows do not say everything.
     beside: Option<kiro::Beside>,
 }
@@ -226,7 +235,9 @@ impl Ingester {
         }
         // The session keeps a subagent's old edits, because it cannot tell them from its own.
         if let Some(owner) = pass.owner().filter(|_| rewritten) {
-            for owner in std::iter::once(owner).chain(wrong) {
+            let mut within = tx.prepare("SELECT src FROM edge WHERE dst = ?1 AND rel = 'part_of'")?;
+            let within = within.query_map([&owner], |r| r.get::<_, String>(0))?.collect::<Result<Vec<_>, _>>()?;
+            for owner in std::iter::once(owner).chain(wrong).chain(within.into_iter().filter(|_| agent == Agent::Copilot)) {
                 steps::forget(&tx, &owner)?;
                 let stale = tx
                     .prepare("SELECT src, rel, dst FROM edge WHERE (src = ?1 AND rel IN ('in', 'edited', 'committed')) OR (dst = ?1 AND rel = 'said_in')")?
@@ -274,7 +285,7 @@ impl Ingester {
         let mut meter = if pass.src.counted { Some(Meter::new(&tx, agent, path, lead, pass.subagent)?) } else { None };
         index_later(&tx)?;
         let (mut line, mut last_at) = (Vec::new(), String::new());
-        let mut rows = HashMap::new(); // The commands of `calls` that this pass read itself.
+        let mut rows: HashMap<u64, Vec<u8>> = HashMap::new(); // The commands of `calls` that this pass read itself.
         loop {
             line.clear();
             reader.read_until(b'\n', &mut line)?;
@@ -295,12 +306,17 @@ impl Ingester {
                 cursor::complete(&tx, &mut row)?;
             }
             pass.key = None;
-            if let Some(helper) = &mut pass.agent {
-                let at = row["timestamp"].as_str().unwrap_or_default();
-                helper.running = running(agent, &row, helper.running);
-                helper.seen(at);
-                let turn = self.turns.entry(helper.id.clone()).or_default();
-                live::told(agent, &row, true).into_iter().for_each(|did| turn.take(did, live::seconds(at).unwrap_or_default()));
+            if agent == Agent::Copilot {
+                pass.turns_to(&tx, copilot_helper(&row))?;
+                if row["type"] == "subagent.started"
+                    && let Some((_, offset)) = pass.src.calls.iter().find(|call| row["data"]["toolCallId"] == *call.0)
+                {
+                    let asked = match rows.get(offset) {
+                        Some(asked) => asked.clone(),
+                        None => row_at(path, *offset)?,
+                    };
+                    pass.asked = serde_json::from_slice(&asked).unwrap_or_default();
+                }
             }
             last_used(agent, &row, &mut used);
             if let Some(meter) = &mut meter {
@@ -316,6 +332,13 @@ impl Ingester {
                 Agent::Cursor => cursor::events(&row, &pass.src.calls),
                 Agent::OpenCode => Vec::new(),
             };
+            if let Some(helper) = &mut pass.agent {
+                let at = row["timestamp"].as_str().unwrap_or_default();
+                helper.running = running(agent, &row, helper.running);
+                helper.seen(at);
+                let turn = self.turns.entry(helper.id.clone()).or_default();
+                live::told(agent, &row, true).into_iter().for_each(|did| turn.take(did, live::seconds(at).unwrap_or_default()));
+            }
             if events.is_empty() {
                 continue;
             }
@@ -346,11 +369,7 @@ impl Ingester {
                         // From an earlier pass it is read back, so its text never has to be kept in the graph.
                         let row = match rows.remove(&offset) {
                             Some(row) => row,
-                            None => {
-                                let mut row = Vec::new();
-                                open(path, offset)?.read_until(b'\n', &mut row)?;
-                                row
-                            }
+                            None => row_at(path, offset)?,
                         };
                         self.commits(&tx, &mut pass, &row, &id, &output, &at)?;
                     }
@@ -387,8 +406,13 @@ impl Ingester {
                         continue;
                     }
                 }
-                last_at = last_at.max(at.clone());
+                if !pass.subagent {
+                    last_at = last_at.max(at.clone());
+                }
             }
+        }
+        if agent == Agent::Copilot {
+            pass.turns_to(&tx, None)?;
         }
         if let Some(now) = pass.now_in.take() {
             pass.src.worktree = self.moved_into(&pass.src.cwd, &now).unwrap_or_default();
@@ -411,6 +435,9 @@ impl Ingester {
         }
         if let Some(agent) = &pass.agent {
             agent.save(&tx, &pass.src.title)?;
+        }
+        for aside in pass.aside.values() {
+            aside.agent.iter().try_for_each(|agent| agent.save(&tx, &aside.title))?;
         }
         if !pass.subagent {
             tx.execute("UPDATE node SET body = ?2 WHERE id = ?1 AND body <> ?2", [&pass.session, &used.body()])?;
@@ -451,8 +478,14 @@ impl Pass {
 
     pub(crate) fn new(src: Source, parent: Option<&str>) -> Self {
         let session = format!("session:{}", parent.unwrap_or(&src.session));
-        Self { subagent: parent.is_some(), agent: None, session, imported: None, turn: None, last: Turn::default(), stale: HashSet::new(), key: None, worked: false, now_in: None, beside: None, src }
+        Self { subagent: parent.is_some(), agent: None, session, imported: None, turn: None, last: Turn::default(), stale: HashSet::new(), key: None, worked: false, now_in: None, whose: String::new(), aside: HashMap::new(), asked: Value::Null, prompts: HashMap::new(), beside: None, src }
     }
+}
+
+fn row_at(path: &Path, offset: u64) -> std::io::Result<Vec<u8>> {
+    let mut row = Vec::new();
+    open(path, offset)?.read_until(b'\n', &mut row)?;
+    Ok(row)
 }
 
 /// Removes what a rewritten transcript no longer says, with the nodes that nothing else mentions.

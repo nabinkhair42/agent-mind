@@ -99,7 +99,13 @@ pub(crate) fn transcripts(conn: &Connection, owner: &str) -> Result<(Vec<String>
     let own = format!("#{own}");
     // The ids of Codex and OpenCode are the only ones, those of Claude Code can come again in another session.
     let its = |path: &String| path.contains(lead) || path.ends_with(&own) || Agent::of_source(path) == Agent::Codex;
-    Ok((paths.into_iter().filter(its).collect(), !lead.is_empty()))
+    let paths: Vec<String> = paths.into_iter().filter(its).collect();
+    if paths.is_empty() && !lead.is_empty() {
+        // Copilot writes them into the transcript of their session.
+        let (all, _) = transcripts(conn, &format!("session:{lead}"))?;
+        return Ok((all.into_iter().filter(|path| Agent::of_source(path) == Agent::Copilot).collect(), true));
+    }
+    Ok((paths, !lead.is_empty()))
 }
 
 /// The file of a transcript. Codex compresses old ones.

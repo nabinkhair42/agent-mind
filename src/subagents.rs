@@ -25,6 +25,8 @@ pub(crate) struct Subagent {
     pub running: Option<u32>,
     /// Claude Code says so in the file beside the transcript.
     ended: bool,
+    /// What the graph calls it.
+    pub known: String,
     started: String,
     last: String,
 }
@@ -40,6 +42,7 @@ impl Subagent {
             parent: parent.map(node),
             running: Some(0),
             ended: false,
+            known: String::new(),
             started: String::new(),
             last: String::new(),
         }
@@ -81,15 +84,15 @@ impl Subagent {
     /// Takes over what the graph knows from earlier passes. False when it does not know this agent.
     pub fn load(&mut self, conn: &Connection) -> Result<bool> {
         let known = conn
-            .prepare_cached("SELECT n.body, e.at, n.at FROM node n JOIN edge e ON e.src = n.id AND e.rel = 'part_of' WHERE n.id = ?1")?
-            .query_row([&self.id], |r| Ok((r.get::<_, String>(0)?, r.get(1)?, r.get(2)?)))
+            .prepare_cached("SELECT n.body, e.at, n.at, n.label FROM node n JOIN edge e ON e.src = n.id AND e.rel = 'part_of' WHERE n.id = ?1")?
+            .query_row([&self.id], |r| Ok((r.get::<_, String>(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))
             .optional()?;
-        let Some((body, started, last)) = known else { return Ok(false) };
+        let Some((body, started, last, label)) = known else { return Ok(false) };
         let (running, role) = state(&body);
         if self.role.is_empty() {
             self.role = role.into();
         }
-        (self.running, self.started, self.last) = (running, started, last);
+        (self.running, self.started, self.last, self.known) = (running, started, last, label);
         Ok(true)
     }
 

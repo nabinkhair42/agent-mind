@@ -2,7 +2,7 @@
 
 use super::limits::{self, Limit};
 use super::{Mode, Tokens};
-use crate::ingest::{Agent, open};
+use crate::ingest::{Agent, copilot_helper, open};
 use crate::live;
 use crate::models::{Choice, is_id};
 use crate::secrets::clean;
@@ -103,7 +103,7 @@ impl Meter {
                 self.answer(key, &owner, at(), u["model"].as_str(), tokens, Priced::default());
             }
             // The record of a sub-agent does not say that it is one, but its message does.
-            (Agent::Copilot, Some("assistant.message")) if !row["agentId"].is_string() => {
+            (Agent::Copilot, Some("assistant.message")) if copilot_helper(row).is_none() => {
                 if !self.call.0.is_empty() && row["data"]["apiCallId"] == *self.call.0 {
                     self.window(at(), Some(self.call.1), None);
                 }
