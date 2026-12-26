@@ -212,6 +212,7 @@ pub const USAGE_TOTAL: Pixels = px(260.);
 pub const TOTAL: Pixels = px(40.);
 pub const TOTAL_LINE: Pixels = px(48.);
 pub const SUM: Pixels = px(18.);
+pub const SUM_LINE: Pixels = px(28.);
 pub const CHART: Pixels = px(240.);
 pub const LEAST_CHART: Pixels = px(360.);
 pub const CHART_NAMES: Pixels = px(40.);
@@ -219,7 +220,6 @@ pub const CHART_NAME: Pixels = px(80.);
 /// Its bar by type, the least that a part of it is wide, and the columns of its table.
 pub const KINDS: Pixels = px(10.);
 pub const LEAST_KIND: Pixels = px(3.);
-pub const KIND: Pixels = px(120.);
 pub const PLACE: Pixels = px(24.);
 pub const NUMBER: Pixels = px(56.);
 /// The same for money.

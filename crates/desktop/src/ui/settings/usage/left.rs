@@ -1,6 +1,7 @@
 //! What is left of each subscription, above the numbers of the page Usage.
 
 use super::super::super::panel;
+use super::super::named;
 use super::sign;
 use crate::theme;
 use agentmind_desktop::app::{Allowance, Span};
@@ -8,26 +9,25 @@ use agentmind_desktop::words;
 use gpui_kit::component::{ActiveTheme as _, h_flex, v_flex};
 use gpui_kit::*;
 
-/// One card for each agent that says it.
+/// One panel for each agent that says it.
 pub fn cards(all: Vec<&Allowance>, now: i64, cx: &App) -> Vec<impl IntoElement + use<>> {
     all.into_iter().map(|left| card(left, now, cx)).collect()
 }
 
 fn card(left: &Allowance, now: i64, cx: &App) -> impl IntoElement + use<> {
-    let quiet = cx.theme().muted_foreground;
     let name = words::agent(Some(left.agent)).unwrap_or_default();
-    let told = words::told(left, now).map(|told| div().flex_none().text_size(theme::SMALL).text_color(quiet).child(told));
-    let title = h_flex().min_w_0().gap(theme::CLOSE).child(sign(Some(left.agent), cx)).child(div().truncate().font_weight(FontWeight::MEDIUM).child(name));
-    panel::card(cx)
+    let told = words::told(left, now).map(|told| div().flex_none().child(told).into_any_element());
+    let title = h_flex().min_w_0().gap(theme::CLOSE).child(sign(Some(left.agent), cx)).child(div().truncate().child(name));
+    let rows = left.windows.iter().map(|window| row(window, now, cx));
+    panel::tray(cx)
         .id(SharedString::from(format!("left-{}", left.agent.name())))
         .role(Role::Group)
         .aria_label(format!("What is left of {name}"))
         .flex_1()
         .min_w(theme::LEFT_CARD)
-        .p(theme::APART)
-        .gap(theme::NEAR)
-        .child(h_flex().justify_between().gap(theme::NEAR).child(title).children(told))
-        .children(left.windows.iter().map(|window| row(window, now, cx)))
+        .child(named(title, told, cx))
+        // Beside a panel with more rows it is as high as that one.
+        .child(panel::surface(cx).flex_1().p(theme::NEAR).gap(theme::NEAR).children(rows))
         .test_support()
 }
 

@@ -5,7 +5,7 @@ mod chart;
 mod left;
 
 use super::super::picker::{Chosen, Picker};
-use super::super::{Shared, icons, now, parts};
+use super::super::{Shared, icons, now, panel, parts};
 use super::archived::offer;
 use super::{Page, choice, heading, say, still_loading};
 use crate::theme;
@@ -246,16 +246,21 @@ impl Usage {
         if matches!(TIMES[self.shown].1, Past::Hours(_)) { "hour" } else { "day" }
     }
 
-    fn sums(&self, cx: &App) -> Div {
+    /// One card with a tile for each sum, as the KPI cards of Tallwatch: the number, and what it is below it.
+    fn sums(&self, window: &Window, cx: &App) -> impl IntoElement + use<> {
+        let (line, wide) = (cx.theme().sidebar_accent, window.viewport_size().width >= theme::NARROW + self.shared.sidebar());
         let [fresh, cached, _, output, _] = self.by_kind();
         let columns = [(if self.cost() { "Total" } else { "Processed" }, self.n(&self.sums.total)), ("Cached input", cached), ("Uncached input", fresh), ("Output", output)].map(|(name, n)| {
-            let n = self.number(name, n).text_size(theme::SUM).font_weight(FontWeight::MEDIUM);
-            v_flex().flex_1().min_w(theme::KIND).gap(px(2.)).child(div().text_color(cx.theme().muted_foreground).child(name)).child(h_flex().child(n))
+            let n = self.number(name, n).text_size(theme::SUM).line_height(theme::SUM_LINE).font_weight(FontWeight::SEMIBOLD);
+            let name = div().truncate().text_color(cx.theme().muted_foreground).child(name);
+            v_flex().flex_1().min_w_0().px(theme::APART).py(px(14.)).gap(theme::TIGHT).child(h_flex().child(n)).child(name).border_color(line)
         });
-        // Two pairs, so that a narrow window has two and two.
         let [one, two, three, four] = columns;
-        let pairs = [[one, two], [three, four]].map(|pair| h_flex().flex_1().min_w(theme::KIND * 2. + theme::APART).gap(theme::APART).children(pair));
-        section(title("totals-title", "Totals"), h_flex().flex_wrap().gap(theme::APART).children(pairs))
+        // A narrow window has two and two.
+        let pairs = [[one, two.border_l_1()], [three.when(wide, |d| d.border_l_1()), four.border_l_1()]];
+        let [first, second] = pairs.map(|pair| h_flex().flex_1().min_w_0().items_stretch().children(pair));
+        let card = panel::card(cx).id("totals").role(Role::Group).aria_label("Totals").when(wide, |d| d.flex_row());
+        card.child(first).child(second.when(!wide, |d| d.border_t_1().border_color(line))).test_support()
     }
 
     /// New input, cache read, cache write, output, and the costs that an agent wrote down as one sum.
@@ -364,6 +369,6 @@ impl Render for Usage {
             let counting = if used.complete { "No tokens in this time." } else { "Still counting older sessions" };
             return page.child(content.child(div().id("usage-state").role(Role::Status).child(counting)).child(missing));
         }
-        page.child(content.child(self.total(used, cx)).child(self.sums(cx)).child(self.kinds(cx)).child(self.table(used, cx)).child(missing))
+        page.child(content.child(self.total(used, cx)).child(self.sums(window, cx)).child(self.kinds(cx)).child(self.table(used, cx)).child(missing))
     }
 }
