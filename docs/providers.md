@@ -15,7 +15,7 @@ The goal is one row of "yes" for every feature. "no" means not built yet, "impos
 | Choose model and strength | yes | yes | yes | yes | yes | yes | yes | yes |
 | Choose the mode | yes | yes | yes | yes | yes | yes | yes | yes |
 | Allow or deny what it asks | yes | [in its shared server](agents.md#answering-a-question) | yes | yes | yes | yes | yes | yes |
-| Its own `/commands` | yes | no | yes | yes | yes | yes | yes | yes |
+| Its own `/commands` | yes | yes⁷ | yes | yes | yes | yes | yes | yes |
 | Pictures and files | yes | yes | yes | yes | yes | yes | yes | yes |
 | Fork | yes | yes | yes | no | no | no | no | no |
 | Edit a message, branch at an answer | yes | yes | yes | no | no | no | no | no |
@@ -40,3 +40,4 @@ The notes in the table:
 - ⁴ A new task for Copilot goes to its program `copilot`, which needs no open window. Where that is not installed, VS Code takes it, and has to run.
 - ⁵ OpenCode and VS Code tell the size of the window only while the session is open there. Of the other four, AgentMind hears it in sessions that it runs, where the provider's server says it.
 - ⁶ Such a copy must use no tool and leave nothing behind. These save every chat, and none can be told over a public way to use no tools. The knowledge graph answers instead. [More](agents.md#one-session-asks-another)
+- ⁷ Its skills, and `/compact` and `/review` for a session in its shared server. The rest is impossible: only the terminal reads the other commands, and Codex lists neither them nor the old prompts to another program. [More](agents.md#commands)
