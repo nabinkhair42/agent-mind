@@ -7,6 +7,11 @@ pub fn movable(followup: &Followup) -> bool {
     followup.failed.is_none() && !followup.sending && followup.to.as_ref().is_none_or(|(_, way)| *way == Way::Here)
 }
 
+/// Whether it can go into the running turn. A teammate's always waits, and a command is a turn of its own.
+pub fn joins(followup: &Followup) -> bool {
+    movable(followup) && followup.from.is_none() && followup.to.is_none() && !followup.text.trim_start().starts_with('/')
+}
+
 /// The waiting follow-up that this one stands before, once it moves to another row. None inside when that is the end.
 /// None when nothing would change for the agent.
 pub fn before(queue: &[Followup], from: usize, to: usize) -> Option<Option<i64>> {
@@ -36,5 +41,7 @@ mod tests {
         assert_eq!([before(&queue, 1, 1), before(&queue, 1, 2), before(&queue, 0, 3), before(&queue, 2, 0)], [None; 4], "nothing changes, or it cannot move");
         assert_eq!([step(&queue, 1, true), step(&queue, 3, false), step(&queue, 1, false), step(&queue, 4, true)], [Some(3), Some(1), None, None]);
         assert!(!movable(&row(6, false, None, Some(("Ben".into(), Way::Leaving)))));
+        let command = Followup { text: "/compact".into(), ..row(7, false, None, None) };
+        assert_eq!(queue.iter().chain([&command]).map(joins).collect::<Vec<_>>(), [false, true, false, true, false, false], "sending, failed, for Ben, a command");
     }
 }

@@ -14,11 +14,6 @@ use std::sync::Mutex;
 
 impl App {
     pub fn messages(&self, session: &str, place: Place) -> Reply<Page> {
-        if matches!(place, Place::Latest | Place::Around(_))
-            && let Err(e) = note_old_work(&self.graph()?.main, session)
-        {
-            eprintln!("agentmind: could not look for thoughts and steps in an old transcript: {e}");
-        }
         let mut page = graph::messages(&self.graph()?.store().conn, session, place).map_err(text)?;
         self.add_work(&mut page);
         Ok(page)
@@ -35,10 +30,35 @@ impl App {
         }
     }
 
-    /// The same page with what only the computer of a teammate knows: which messages have steps to open. It is asked about
-    /// each message once, and about the last one again when its turn is over. None when there is nothing to add.
-    pub fn work_there(&self, session: &str, mut page: Page) -> Reply<Option<Page>> {
-        let Some((computer, there)) = self.graph()?.store().origin(session).map_err(text)? else { return Ok(None) };
+    /// Reads a long transcript for seconds, so the conversation stands there first.
+    // shortcut: a message that was only a picture shows when the session is opened again, add rows to the page if that is
+    // missed.
+    fn old_work(&self, session: &str, page: &Page) -> Reply<Option<Page>> {
+        let Some(first) = page.messages.first() else { return Ok(None) };
+        if !note_old_work(&self.graph()?.main, session).map_err(text)? {
+            return Ok(None);
+        }
+        let read = |place| graph::messages(&self.graph()?.store().conn, session, place).map_err(text);
+        let mut now = read(Place::From(first.key))?;
+        // Around a message there are more than one reading brings.
+        while let Some(last) = now.messages.last().filter(|_| now.newer && now.messages.len() < page.messages.len()) {
+            let next = read(Place::After(last.key))?;
+            if next.messages.is_empty() {
+                break;
+            }
+            now.newer = next.newer;
+            now.messages.extend(next.messages);
+        }
+        self.add_work(&mut now);
+        Ok(Some(now))
+    }
+
+    /// The same page with what takes longer to find out: which messages have steps to open. Only the computer of a teammate
+    /// knows that of its sessions. It is asked about each message once, and about the last one again when its turn is over.
+    /// None when there is nothing to add.
+    pub fn late_work(&self, session: &str, mut page: Page) -> Reply<Option<Page>> {
+        let origin = self.graph()?.store().origin(session).map_err(text)?;
+        let Some((computer, there)) = origin else { return self.old_work(session, &page) };
         let Some(near) = self.team.near().into_iter().find(|near| near.peer.id == computer && near.link.online() && no_steps(near).is_none()) else { return Ok(None) };
         let lead = crate::live::lead(&there);
         let busy = near.live.sessions.iter().any(|open| lead.strip_prefix("session:") == Some(&open.session) && open.busy == Some(true));
@@ -174,14 +194,15 @@ pub(crate) fn no_steps(near: &Near) -> Option<String> {
     old.then(|| format!("{} has an older AgentMind that cannot show the steps here. Update it there.", near.peer.name))
 }
 
-/// A session from before the graph noted thoughts, steps and turns gets them once, when somebody opens it. The graph is
+/// A session from before the graph noted thoughts, steps and turns gets them once, when somebody opens it. Says whether
+/// it was one. The graph is
 /// free for others while its transcript is read.
-pub(crate) fn note_old_work(store: &Mutex<Store>, session: &str) -> crate::agents::Res<()> {
-    let old = steps::unnoted(&held(store).conn, session)?;
-    if let Some(notes) = old.map(|old| old.read()).transpose()?.flatten() {
+pub(crate) fn note_old_work(store: &Mutex<Store>, session: &str) -> crate::agents::Res<bool> {
+    let Some(old) = steps::unnoted(&held(store).conn, session)? else { return Ok(false) };
+    if let Some(notes) = old.read()? {
         notes.save(&mut held(store))?;
     }
-    Ok(())
+    Ok(true)
 }
 
 /// What is told of messages comes from the other computer, so it is short and believable.

@@ -4,7 +4,7 @@ use super::{Composer, Did};
 use crate::ui::{Shared, now, parts};
 use agentmind_desktop::app::{Choice, from_computer};
 use agentmind_desktop::drafts::{Edit, Sessions, whole};
-use agentmind_desktop::words;
+use agentmind_desktop::{queue, words};
 use gpui_kit::*;
 use gpui_kit::component::WindowExt as _;
 use std::time::Duration;
@@ -98,6 +98,17 @@ impl Composer {
         cx.notify();
         if first {
             self.bring(id, window, cx);
+        }
+    }
+
+    /// The text in the box goes into the running turn. From an empty box it is the first follow-up that waits.
+    pub(super) fn send_at_once(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.chooser.read(cx).whole(cx).trim().is_empty() {
+            return self.send(true, window, cx);
+        }
+        let next = self.queue.iter().find(|f| queue::joins(f)).map(|f| f.id).filter(|_| !self.is_busy());
+        if let Some(next) = next {
+            self.send_now(next, window, cx);
         }
     }
 

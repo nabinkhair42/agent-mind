@@ -549,7 +549,7 @@ impl Render for Composer {
         });
         let both = v_flex()
             .key_context("Prompt")
-            .when(joins, |d| d.on_action(cx.listener(|this, _: &SendNow, window, cx| this.send(true, window, cx))))
+            .when(joins, |d| d.on_action(cx.listener(|this, _: &SendNow, window, cx| this.send_at_once(window, cx))))
             .w_full()
             .max_w(theme::MEASURE)
             .on_prepaint(|bounds, window, cx| parts::keep_clear(Some(bounds), window, cx))

@@ -323,15 +323,16 @@ impl Transcript {
         let (Some(session), backend) = (self.session.clone(), self.shared.backend.clone()) else { return };
         self.task = Some(cx.spawn(async move |this, cx| {
             let (engine, id) = (backend.clone(), session.clone());
-            let (page, theirs, fixed) = cx.background_spawn(async move {
+            let (page, early, fixed) = cx.background_spawn(async move {
                 let (page, fixed) = (engine.messages(&id, place), engine.keeps_messages(&id));
-                let theirs = page.as_ref().ok().filter(|_| id.contains(":@")).cloned();
-                (page.map(rows), theirs, fixed)
+                let opened = matches!(place, Place::Latest | Place::Around(_));
+                let early = page.as_ref().ok().filter(|_| opened || id.contains(":@")).cloned();
+                (page.map(rows), early, fixed)
             }).await;
             let _ = this.update(cx, |this, cx| {
                 (this.task, this.fixed) = (None, fixed);
-                if let Some(page) = theirs {
-                    this.ask_there(session, page, cx);
+                if let Some(page) = early {
+                    this.add_work(session, page, cx);
                 }
                 match page {
                     Ok((rows, older, newer)) => this.add(place, rows, older, newer, cx),
@@ -348,12 +349,13 @@ impl Transcript {
         }));
     }
 
-    /// Asks a teammate's computer which of these messages have steps to open. The conversation is there meanwhile.
-    fn ask_there(&self, session: String, page: Page, cx: &mut Context<Self>) {
+    /// Finds out which of these messages have steps to open, where that takes longer: on a teammate's computer, and in a
+    /// transcript that an older AgentMind read. The conversation is there meanwhile.
+    fn add_work(&self, session: String, page: Page, cx: &mut Context<Self>) {
         let (backend, id) = (self.shared.backend.clone(), session.clone());
         cx.spawn(async move |this, cx| {
             // A problem is told when somebody opens a line, and by the live part.
-            let found = cx.background_spawn(async move { backend.work_there(&id, page).ok().flatten().map(|page| rows(page).0) }).await;
+            let found = cx.background_spawn(async move { backend.late_work(&id, page).ok().flatten().map(|page| rows(page).0) }).await;
             let _ = this.update(cx, |this, cx| {
                 if let Some(rows) = found.filter(|_| this.session == Some(session)) {
                     this.renew(rows, cx);

@@ -139,13 +139,13 @@ impl Composer {
         let again = followup.failed.is_some().then(|| {
             parts::starts(small_button("again", "Send again", cx), assets::IconName::RefreshCw, self.runs(id)).disabled(self.is_busy() && !self.runs(id)).on_click(cx.listener(move |this, _, window, cx| this.send_again(id, window, cx)))
         });
-        // Into the running turn. A teammate's always waits, and a command is a turn of its own.
-        let own = followup.from.is_none() && followup.to.is_none() && !followup.text.trim_start().starts_with('/');
-        let joins = self.session.as_ref().is_some_and(|s| s.joinable) && queue::movable(followup) && own;
+        let joins = self.session.as_ref().is_some_and(|s| s.joinable) && queue::joins(followup);
+        let first = self.queue.iter().find(|f| queue::joins(f)).is_some_and(|f| f.id == id);
         let join = joins.then(|| {
             let button = parts::starts(small_button("send-now", "Send now", cx), IconName::ArrowUp, self.runs(id)).disabled(self.is_busy() && !self.runs(id));
             let button = button.on_click(cx.listener(move |this, _, window, cx| this.send_now(id, window, cx)));
-            parts::keyed(button, "The agent reads it after this step. For the text in the box:", &SendNow, cx)
+            let words = "The agent reads it after this step";
+            if first { parts::keyed(button, words, &SendNow, cx).into_any_element() } else { button.tooltip(words).into_any_element() }
         });
         // What keeps it, and the one thing that can be done about that. Without room for the words, the mark says them too.
         let held = held.map(|held| {
