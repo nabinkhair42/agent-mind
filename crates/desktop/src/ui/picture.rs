@@ -49,7 +49,7 @@ impl Shot {
 
     pub fn enlarge(&self, window: &Window, cx: &App) {
         let shot = self.clone();
-        let read = |sent| pictures::load(&sent, LONGEST).ok_or_else(|| GONE.into());
+        let read = |sent| pictures::load(&sent, [LONGEST; 2]).ok_or_else(|| GONE.into());
         self.then("The picture cannot be shown", read, async move |image, cx| {
             let _ = cx.update(|window, cx| enlarge(image, shot, window, cx));
             Ok(())

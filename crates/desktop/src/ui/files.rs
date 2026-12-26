@@ -6,7 +6,7 @@ use super::popup::{Item, Row};
 use super::secret;
 use crate::theme;
 use agentmind_desktop::app::{App as Backend, shown_path};
-use agentmind_desktop::files::{self, Kind, LONGEST, Named, Root};
+use agentmind_desktop::files::{self, Kind, Named, Root};
 use agentmind_desktop::pictures::{self, Sent};
 use gpui_kit::component::text::{InlineElement, InlineRenderContext, MarkdownNode, MarkdownParseContext, MarkdownPlugin, markdown_ast::Node};
 use gpui_kit::component::{ActiveTheme as _, Icon, IconName, Sizable as _, h_flex, tooltip::Tooltip, v_flex};
@@ -17,7 +17,9 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 /// So many pictures stay in memory, and more only while they are on the screen.
-const KEPT: usize = 12;
+const KEPT: usize = 6;
+/// The room of one, `theme::MEASURE` by `theme::PICTURE`, on a sharp screen. The large view reads it anew.
+const ROOM: [u32; 2] = [1400, 720];
 /// What is on the screen was drawn within this time of anything new.
 const DRAWN: Duration = Duration::from_secs(1);
 /// The longest side in memory of a small one, which fills `theme::SENT` on a sharp screen also when it is not square.
@@ -193,7 +195,7 @@ impl Files {
         self.failed.remove(&url);
         cx.spawn(async move |this, cx| {
             let of = at.clone();
-            let image = cx.background_spawn(async move { pictures::load(&of.picture(&from, &named.path).ok()?, LONGEST) }).await;
+            let image = cx.background_spawn(async move { pictures::load(&of.picture(&from, &named.path).ok()?, ROOM) }).await;
             let _ = this.update(cx, |this, cx| {
                 if this.at != Some(at) {
                     return;
@@ -212,14 +214,13 @@ impl Files {
         .detach();
     }
 
-    /// Lets go of the picture that was not drawn for the longest time, when there are too many.
+    /// Lets go of the pictures that were not drawn for the longest time, when there are too many.
     fn forget(&mut self, now: Instant, cx: &mut Context<Self>) {
         let mut held: Vec<&mut Picture> = self.pictures.values_mut().flatten().filter(|picture| picture.image.is_some()).collect();
-        if held.len() > KEPT
-            && let Some(oldest) = held.iter_mut().min_by_key(|picture| picture.drawn).filter(|oldest| oldest.drawn + DRAWN < now)
-            && let Some(image) = oldest.image.take()
-        {
-            cx.drop_image(image, None);
+        held.sort_by_key(|picture| picture.drawn);
+        let many = held.len().saturating_sub(KEPT);
+        for picture in held.into_iter().take(many).filter(|picture| picture.drawn + DRAWN < now) {
+            picture.image.take().into_iter().for_each(|image| cx.drop_image(image, None));
         }
     }
 
@@ -247,7 +248,7 @@ impl Files {
         (small.reading, small.asked) = (true, Some(now));
         self.asking |= there;
         cx.spawn(async move |this, cx| {
-            let read = async move { find().map(|found| found.iter().map(|picture| pictures::load(picture, SMALL)).collect::<Vec<_>>()) };
+            let read = async move { find().map(|found| found.iter().map(|picture| pictures::load(picture, [SMALL; 2])).collect::<Vec<_>>()) };
             let read = cx.background_spawn(read).await;
             let _ = this.update(cx, |this, cx| {
                 // Another session may be here.
@@ -508,14 +509,17 @@ impl PictureNode {
         let fits = fit(size, Size { width: theme::MEASURE, height: theme::PICTURE });
         let name = SharedString::from(self.name());
         let place = div().id(ElementId::Name(self.url.clone().into())).role(Role::Image).aria_label(name.clone()).rounded(theme::SURFACE_RADIUS).test_support();
-        // It keeps its shape where the text is narrower.
-        let place = place.w_full().max_w(fits.width).aspect_ratio(size.width / size.height);
-        let Some(image) = image else { return place.bg(cx.theme().muted).into_any_element() };
-        let Some(shot) = files.read(cx).shot(&self.url, name) else { return place.into_any_element() };
+        let Some(image) = image else { return frame(fits, place.bg(cx.theme().muted)) };
+        let Some(shot) = files.read(cx).shot(&self.url, name) else { return frame(fits, place) };
         let larger = shot.clone();
         let place = shot.menu(place.cursor_pointer().on_click(move |_, window, cx| larger.enlarge(window, cx)), None);
-        place.child(img(image).size_full().rounded(theme::SURFACE_RADIUS)).into_any_element()
+        frame(fits, place.child(img(image).size_full().rounded(theme::SURFACE_RADIUS)))
     }
+}
+
+/// As large as the picture, and in its shape where the text is narrower. In one box alone, the height would be that of the full width.
+fn frame(fits: Size<Pixels>, place: impl Styled + IntoElement) -> AnyElement {
+    div().w_full().max_w(fits.width).child(place.w_full().aspect_ratio(fits.width / fits.height)).into_any_element()
 }
 
 impl MarkdownPlugin for InPicture {
@@ -633,6 +637,17 @@ mod tests {
         image::RgbaImage::new(40, 20).save(&file).unwrap();
         assert_eq!([look(false), look(true)], [(false, false), (true, true)], "not at every drawing");
         std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[gpui_kit::test]
+    fn a_picture_leaves_no_empty_place_below_it(cx: &mut TestAppContext) {
+        let cx = cx.add_empty_window();
+        for (wide, height) in [(700., 300.), (400., 240.)] {
+            cx.draw(Point::default(), size(px(wide), px(900.)), |_, _| {
+                v_flex().w_full().child(v_flex().w_full().items_start().child(frame(size(px(500.), px(300.)), div()))).child(div().debug_selector(|| "below".into()).h(px(10.)))
+            });
+            assert_eq!(cx.debug_bounds("below").unwrap().top(), px(height), "{wide}");
+        }
     }
 
     #[gpui_kit::test]

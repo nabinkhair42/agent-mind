@@ -44,7 +44,7 @@ pub use agentmind_sync::{Opened, What};
 pub use agentmind_sync::{Found, INVITE_LIFE, Invited, Link, Looking, MAX_NAME, Nearby, Over, Reach, Step, Why, only_nearby};
 use std::collections::{HashMap, HashSet};
 use std::fs::{File, TryLockError};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::SystemTime;
 
@@ -273,6 +273,8 @@ impl App {
         let rights = turns::rights(&store.conn).map_err(text)?;
         let paused = self.agents.paused(&store, &live).map_err(text)?;
         let (removed, mut last_open) = (store.removed().map_err(text)?, HashMap::new());
+        // Many sessions share a few folders.
+        let mut there: HashMap<PathBuf, bool> = HashMap::new();
         for session in &mut sessions {
             if let Some(tree) = &mut session.worktree {
                 tree.ours = self.made(&tree.root);
@@ -318,7 +320,7 @@ impl App {
                     session.needs_app = session.goes_on && agent == Agent::Copilot && !self.agents.vscode_runs();
                 } else {
                     match self.agents.goes_on(agent) {
-                        Ok(true) if session.folder.as_ref().is_some_and(|folder| !folder.is_dir()) => {
+                        Ok(true) if session.folder.as_ref().is_some_and(|folder| !*there.entry(folder.clone()).or_insert_with(|| folder.is_dir())) => {
                             session.blocked = Some(Blocked::FolderGone.to_string());
                         }
                         Ok(true) if agent == Agent::Claude && !messaging::has_transcript(&store, id).map_err(text)? => {

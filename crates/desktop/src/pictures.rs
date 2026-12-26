@@ -17,16 +17,28 @@ pub fn read(path: &Path, longest: u32) -> Option<Arc<RenderImage>> {
     decode(&file(path)?, longest)
 }
 
+/// Like `decode`, but not larger than `most` in width and height.
+fn within(bytes: &[u8], most: [u32; 2]) -> Option<Arc<RenderImage>> {
+    let mut picture = open(bytes)?;
+    if picture.width() > most[0] || picture.height() > most[1] {
+        picture = picture.thumbnail(most[0], most[1]);
+    }
+    let mut pixels = picture.into_rgba8();
+    // The window wants blue first.
+    pixels.pixels_mut().for_each(|pixel| pixel.0.swap(0, 2));
+    Some(Arc::new(RenderImage::new(vec![Frame::new(pixels)])))
+}
+
 fn file(path: &Path) -> Option<Vec<u8>> {
     let mut bytes = Vec::new();
     std::fs::File::open(path).ok()?.take(FILE_BYTES + 1).read_to_end(&mut bytes).ok()?;
     (bytes.len() as u64 <= FILE_BYTES).then_some(bytes)
 }
 
-pub fn load(picture: &Sent, longest: u32) -> Option<Arc<RenderImage>> {
+pub fn load(picture: &Sent, most: [u32; 2]) -> Option<Arc<RenderImage>> {
     match picture {
-        Sent::Bytes(bytes) => decode(bytes, longest),
-        Sent::File(path) => read(path, longest),
+        Sent::Bytes(bytes) => within(bytes, most),
+        Sent::File(path) => within(&file(path)?, most),
         Sent::Gone => None,
     }
 }
@@ -61,14 +73,7 @@ pub fn png(bytes: &[u8]) -> Option<Vec<u8>> {
 
 /// Made smaller when it is longer than `longest`. Of one that moves, only the first picture.
 pub fn decode(bytes: &[u8], longest: u32) -> Option<Arc<RenderImage>> {
-    let mut picture = open(bytes)?;
-    if picture.width().max(picture.height()) > longest {
-        picture = picture.thumbnail(longest, longest);
-    }
-    let mut pixels = picture.into_rgba8();
-    // The window wants blue first.
-    pixels.pixels_mut().for_each(|pixel| pixel.0.swap(0, 2));
-    Some(Arc::new(RenderImage::new(vec![Frame::new(pixels)])))
+    within(bytes, [longest; 2])
 }
 
 fn open(bytes: &[u8]) -> Option<DynamicImage> {
@@ -97,6 +102,8 @@ mod tests {
         let small = decode(&png(400, 100), 200).unwrap();
         assert_eq!((small.size(0).width.0, small.size(0).height.0), (200, 50));
         assert_eq!(small.as_bytes(0).unwrap()[..4], [0, 100, 200, 255]);
+        let low = load(&Sent::Bytes(png(400, 100)), [400, 50]).unwrap();
+        assert_eq!((low.size(0).width.0, low.size(0).height.0), (200, 50));
         assert!(decode(&png(LONGEST + 1, 1), 200).is_none());
         // Its first part says that it is 11,000 by 11,000, which would be 480 MB.
         let mut bomb = png(1, 1);

@@ -9,7 +9,7 @@ use agentmind_changes::{Diff, FileChange, Hunk, Kind, Line, LineKind, is_inside,
 use std::collections::HashMap;
 use std::sync::Mutex;
 
-const NOTE: &str = "Taken from the conversation, so the numbers of the lines are not those of the file. What a command changed is not here.";
+const NOTE: &str = "Taken from the conversation. The line numbers are not those of the file, and what a command changed is not here.";
 /// The most lines of one file. The rest is cut.
 const LINES: usize = 20_000;
 
@@ -41,6 +41,12 @@ pub(super) fn wrote(store: &Mutex<Store>, session: &str) -> Reply<(Vec<FileChang
     found.sort_by(|a: &FileChange, b| a.path.cmp(&b.path));
     // The same file can be named in two ways.
     found.dedup_by(|a, b| a.path == b.path);
+    for (n, file) in found.iter().enumerate() {
+        // Once is enough. A file without lines says nothing else.
+        if let Some(diff) = diffs.get_mut(&file.path).filter(|diff| n == 0 || diff.hunks.is_empty()) {
+            diff.hunks.insert(0, Hunk { heading: NOTE.into(), lines: Vec::new() });
+        }
+    }
     Ok((found, diffs))
 }
 
@@ -50,7 +56,7 @@ fn slashed(path: &str) -> String {
 }
 
 fn diff(what: &What) -> Diff {
-    let (mut hunks, mut cut) = (vec![Hunk { heading: NOTE.into(), lines: Vec::new() }], false);
+    let (mut hunks, mut cut) = (Vec::new(), false);
     let (mut old_at, mut new_at, mut room) = (1, 1, LINES);
     let parts = match what {
         What::Whole(text) => &[(String::new(), text.clone())][..],
@@ -94,7 +100,7 @@ mod tests {
         let two = |old: &str, new: &str| (old.to_string(), new.to_string());
         let shown = |what| {
             let diff = diff(&what);
-            diff.hunks[1..].iter().flat_map(|hunk| std::iter::once(hunk.heading.clone()).chain(hunk.lines.iter().map(|line| {
+            diff.hunks.iter().flat_map(|hunk| std::iter::once(hunk.heading.clone()).chain(hunk.lines.iter().map(|line| {
                 let sign = match line.kind {
                     LineKind::Same => ' ',
                     LineKind::Added => '+',
