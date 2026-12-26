@@ -1,6 +1,7 @@
 //! The knowledge graph: nodes and edges in SQLite, with full-text search.
 
 mod delete;
+mod facts;
 mod find;
 mod goes_on;
 mod names;
@@ -243,6 +244,10 @@ impl Store {
     /// The last `limit` messages of one session, oldest first, or as many of them as fit in an answer.
     pub fn session(&self, id: &str, limit: u32) -> Result<String> {
         let Some((id, title, project)) = self.about(id)? else { return Ok(NOTHING.into()) };
+        Ok(self.record(&id, &title, &project, "")? + &self.messages(&id, limit)?)
+    }
+
+    fn messages(&self, id: &str, limit: u32) -> Result<String> {
         let mut stmt = self.conn.prepare(&format!(
             "SELECT {at}, n.label, n.body FROM edge e JOIN node n ON n.id = e.src
              WHERE e.dst = ?1 AND e.rel = 'said_in' ORDER BY {at} DESC, n.rowid DESC LIMIT ?2",
@@ -260,7 +265,6 @@ impl Store {
             }
             messages.push(message);
         }
-        messages.push(self.record(&id, &title, &project, "")?);
         messages.reverse();
         Ok(messages.concat())
     }

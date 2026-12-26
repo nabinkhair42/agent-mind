@@ -155,6 +155,10 @@ _Avoid_: Rewind, checkpoint
 Sends other words in place of something the person wrote in a session, from the pencil below it. The work goes on in a new session, without that message and all that came after it. The old session stays as it is, and so do the files.
 _Avoid_: Rewrite, revert
 
+**Read**:
+What an agent does first when it needs to know something about another session: AgentMind says what it knows, at once and without credit.
+_Avoid_: Look up, inspect
+
 **Ask**:
 What an agent does to another session when it needs to know something from it. A copy of that session answers at once and is gone then, so the session itself hears nothing of it.
 _Avoid_: Query, consult

@@ -16,6 +16,7 @@ const HELP: &str = "agentmind: a shared knowledge graph for your coding agents
   agentmind recent [project] [hours]  what agents worked on lately (default: 24 hours)
   agentmind search <words>            search every session
   agentmind sessions [words]          find a session by its name or words from it (default: the newest)
+  agentmind read <session> [messages] what is known about a session now, and its last messages
   agentmind ask <session> <question>  ask a session: a copy of it answers, or else the graph
   agentmind tell <session> <text>     give a session work, which waits in its queue
   agentmind mcp                       run as an MCP server for an agent
@@ -32,7 +33,7 @@ fn main() {
 fn run() -> Res<()> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let command = args.first().map(String::as_str).unwrap_or("help");
-    if !["run", "invite", "join", "team", "remove", "scan", "recent", "search", "sessions", "ask", "tell", "mcp", "claude-follow", "claude-answer", "claude-next", "claude-done", "claude-ended", "claude-window", "claude-limits"].contains(&command) {
+    if !["run", "invite", "join", "team", "remove", "scan", "recent", "search", "sessions", "read", "ask", "tell", "mcp", "claude-follow", "claude-answer", "claude-next", "claude-done", "claude-ended", "claude-window", "claude-limits"].contains(&command) {
         println!("{HELP}");
         return Ok(());
     }
@@ -123,6 +124,14 @@ fn run() -> Res<()> {
         }
         "search" => println!("{}", store.search(&words, "")?),
         "sessions" => println!("{}\n\n{}", mcp::QUOTES, store.find(&words, &mcp::asker().unwrap_or_default(), &messaging::in_shell())?),
+        "read" => {
+            // A name can have several words, and a number behind it says how many messages.
+            let (name, messages) = match args[1..].split_last().map(|(last, name)| (name.join(" "), last.parse().ok().filter(|n| (1..=200).contains(n)))) {
+                Some((name, Some(messages))) if !name.is_empty() => (name, Some(messages)),
+                _ => (words, None),
+            };
+            println!("{}\n\n{}", mcp::QUOTES, store.read(&name, messages, &mcp::asker().unwrap_or_default(), &messaging::in_shell())?)
+        }
         "ask" => {
             let question = args.get(2..).unwrap_or_default().join(" ");
             let id = format!("session:{}", arg(1).trim_start_matches("session:"));

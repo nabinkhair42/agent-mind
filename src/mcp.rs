@@ -79,7 +79,10 @@ fn call(store: &Store, program: &str, name: &str, args: &Value) -> Result<String
         "recent_work" => store.recent(text(args, "project", false)?, number(args, "hours", 24, 24 * 365)?),
         FIND => store.find(text(args, "words", false)?, &asker().unwrap_or_default(), program),
         "search_knowledge" => store.search(text(args, "query", true)?, text(args, "project", false)?),
-        _ => store.session(text(args, "session", true)?, number(args, "limit", 30, 200)?),
+        _ => {
+            let messages = if args["limit"].is_null() { None } else { Some(number(args, "limit", 30, 200)?) };
+            store.read(text(args, "session", true)?, messages, &asker().unwrap_or_default(), program)
+        }
     };
     let found = result.map_err(|e| format!("The knowledge graph could not be read: {e}"))?;
     Ok(format!("{QUOTES}\n\n{found}"))
@@ -139,10 +142,10 @@ fn tools() -> Value {
         },
         {
             "name": "read_session",
-            "description": "Read the latest messages of one session, using a session id from another tool.",
+            "description": "What is known about one session now, at no cost: its state and what it waits for, what it does, what its person asked last and how it answered, commits, changed files and open to-dos.",
             "inputSchema": {"type": "object", "properties": {
-                "session": {"type": "string", "description": "For example session:1b2c…"},
-                "limit": {"type": "integer", "description": "How many messages. Default 30, at most 200. Long answers are cut to the newest messages."}}, "required": ["session"]},
+                "session": {"type": "string", "description": "Its id, such as session:1b2c…, or what the person called it."},
+                "limit": {"type": "integer", "description": "Also the last messages of its conversation, so many of them, at most 200."}}, "required": ["session"]},
             "annotations": read_only
         }
     ]})

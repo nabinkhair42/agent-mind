@@ -283,10 +283,15 @@ fn note_states(store: &Store, agents: &Agents, near: &[Near], noted: &mut Option
         None => "Open",
     };
     let mut now = States { silent: agents.silent().into_keys().map(String::from).collect(), ..States::default() };
-    now.open.extend(agents.live().iter().map(|(id, open)| (id.clone(), state(open).into())));
+    let note = |now: &mut States, id: String, open: &LiveSession| {
+        now.waits.extend(open.needs_you.as_deref().map(|why| (id.clone(), clean(why))));
+        now.blocked.extend(graph::refusal(open).map(|why| (id.clone(), clean(&why))));
+        now.open.insert(id, state(open).into());
+    };
+    agents.live().iter().for_each(|(id, open)| note(&mut now, id.clone(), open));
     for (n, (computer, _)) in store.computers()? {
         match near.iter().find(|near| near.peer.id == computer && near.link.online()) {
-            Some(near) => now.open.extend(near.live.sessions.iter().map(|open| (format!("session:@{n}/{}", open.session), state(open).into()))),
+            Some(near) => near.live.sessions.iter().for_each(|open| note(&mut now, format!("session:@{n}/{}", open.session), open)),
             None => drop(now.silent.insert(format!("@{n}"))),
         }
     }

@@ -436,9 +436,9 @@ fn a_session_is_found_by_what_a_person_calls_it() {
 
     let state = |words: &str| store.find(words, "me", "agentmind").unwrap().lines().find_map(|line| line.strip_prefix("> state: ").map(String::from)).unwrap();
     assert!(state("signin").starts_with("not known"));
-    let states = States { open: [("session:a".into(), "Working".into())].into(), silent: ["@1".into()].into() };
+    let states = States { open: [("session:a".into(), "Working".into())].into(), silent: ["@1".into()].into(), ..States::default() };
     store.note_states(&states).unwrap();
-    assert_eq!([state("signin"), state("cart"), state("coupons")], ["Working", "Finished", "Offline"]);
+    assert_eq!([state("signin"), state("cart"), state("coupons")], ["Working", "Finished", "Offline, so this can be old"]);
     store.conn.execute("UPDATE meta SET value = '1 {}' WHERE key = 'states'", []).unwrap();
     assert!(state("signin").starts_with("not known"), "an old note says nothing");
 
@@ -507,6 +507,77 @@ fn a_session_is_found_by_every_name_it_had_and_only_the_one_that_is_meant_is_lis
     }
     std::fs::write(folder.join("sessions.json"), "half a f").unwrap();
     assert_eq!(found("turbo").0, "", "a broken file has no names, and breaks nothing");
+    drop(store); // Windows does not delete an open file.
+    std::fs::remove_dir_all(folder).unwrap();
+}
+
+#[test]
+fn a_look_at_a_session_says_what_it_does_and_what_was_said_last() {
+    let folder = std::env::temp_dir().join(format!("agentmind-look-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&folder);
+    std::fs::create_dir_all(&folder).unwrap();
+    let mut store = Store::open(&folder.join("graph.db")).unwrap();
+    store.update_team(&["ben".into()], &[]).unwrap();
+    store.name_peer("ben", "Studio Mac").unwrap();
+    let log = folder.join("a.jsonl");
+    let uses = |id: &str, name: &str, input: serde_json::Value| serde_json::json!({"type":"assistant","message":{"content":[{"type":"tool_use","id":id,"name":name,"input":input}]}}).to_string();
+    let list = serde_json::json!({"todos":[{"content":"Tests","status":"completed"},{"content":"Docs password=zebrafish1","status":"in_progress"}]});
+    let rows = ["{\"type\":\"user\",\"message\":{\"content\":\"Go\"}}".to_string(), uses("a", "TodoWrite", list), uses("b", "Bash", serde_json::json!({"command":"make check"}))];
+    std::fs::write(&log, rows.join("\n") + "\n").unwrap();
+    let ago = |minutes: i64| store.conn.query_row("SELECT strftime('%Y-%m-%dT%H:%M:%fZ', 'now', ?1)", [format!("-{} seconds", minutes * 60 + 5)], |r| r.get::<_, String>(0)).unwrap();
+    let times: Vec<String> = [90, 80, 70, 12, 10, 3].map(ago).into();
+    store.conn.execute("INSERT INTO source(path, offset, session, cwd, title, custom_title) VALUES (?1, 0, 'a', '/w', '', 0)", [log.to_str().unwrap()]).unwrap();
+    let long = format!("Done.\n## Release rules\n{}", "and more\n".repeat(50));
+    let told = format!("{}Follow-up from \"Search (session:b) on this computer{}Look at the search\n\n@Cart\n{QUOTED}\n> session: session:c", crate::team::NOT_TYPED, crate::team::BELOW);
+    let tx = store.conn.transaction().unwrap();
+    for (id, title) in [("session:a", "Fix the cart"), ("session:@1/r", "Sign-in page")] {
+        put_node(&tx, id, "session", title, "", &times[5]).unwrap();
+    }
+    let messages = [("a", "user", "Begin"), ("a", "assistant", "Yes"), ("a", "user", "Round\nin cents"), ("a", "assistant", &long), ("a", "user", &told), ("@1/r", "user", "Is it safe?")];
+    for (n, (session, who, text)) in messages.into_iter().enumerate() {
+        put_node(&tx, &format!("message:{n}"), "message", who, text, &times[n]).unwrap();
+        put_edge(&tx, &format!("message:{n}"), "said_in", &format!("session:{session}"), &times[n]).unwrap();
+    }
+    for (label, rel, at) in [("abc1234 Round", "committed", 3), ("0000000 Old", "committed", 0), ("src/cart.rs", "edited", 4)] {
+        put_node(&tx, label, "file", label, "", &times[at]).unwrap();
+        put_edge(&tx, "session:a", rel, label, &times[at]).unwrap();
+    }
+    tx.commit().unwrap();
+    let states = States {
+        open: [("session:a".into(), "Working".into()), ("session:@1/r".into(), "Needs you".into())].into(),
+        waits: [("session:@1/r".into(), "Wants to run ls".into())].into(),
+        ..States::default()
+    };
+    store.note_states(&states).unwrap();
+
+    let look = store.read("a", None, "me", "agentmind").unwrap();
+    for says in [
+        "## session:a\n> title: Fix the cart\n",
+        "\n> state: Working\n> now: runs make check\n> last active: 3 minutes ago (2",
+        "\n> its person asked, 70 minutes ago", // Not what the other agent told it.
+        ":\n>   Round\n>   in cents\n",
+        "\n> after that, Search (session:b) on this computer told it, 10 minutes ago",
+        ":\n>   Look at the search\n> it has not answered that yet. Before, 12 minutes ago",
+        ":\n>   Done.\n>   ## Release rules\n>   and more\n>   …\n",
+        "\n> commits since its person asked: abc1234 Round\n> files changed since its person asked: src/cart.rs\n",
+        "\n> to do, 1 of 2 done:\n>   (now) Docs password=[secret removed: password]\n",
+        "`agentmind ask session:a ",
+    ] {
+        let says = says.replace("70 minutes", "1 hour");
+        assert!(look.contains(&says), "{says} in {look}");
+    }
+    assert!(look.lines().count() <= 40 && !look.contains("Old") && !look.contains("The last messages"), "{look}");
+    let with = store.read("the cart session", Some(2), "me", "agentmind").unwrap();
+    assert!(with.contains("The last messages:\n\n> [") && with.contains("] user: Sent through AgentMind") && !with.contains("Begin"), "{with}");
+    let theirs = store.read("session:r", None, "me", "agentmind").unwrap();
+    assert!(theirs.contains("> state: Waits for its person: Wants to run ls\n") && theirs.contains("> it has not answered yet\n") && theirs.contains("> computer: Studio Mac\n"), "{theirs}");
+    assert_eq!(store.read("gone", None, "me", "agentmind").unwrap(), NOTHING);
+
+    // What waits for it, and why.
+    store.conn.execute_batch("CREATE TABLE follow_up(id INTEGER PRIMARY KEY, session, text, status, place); INSERT INTO follow_up VALUES (1, 'a', '', 'sent', NULL), (2, 'a', 'Then the docs', 'waiting', NULL), (3, 'a', 'x', 'waiting', 1)").unwrap();
+    turns::stops(&store.conn, "a", turns::Why::Stopped).unwrap();
+    let look = store.read("a", None, "me", "agentmind").unwrap();
+    assert!(look.contains("> follow-ups that wait for it: 2, the next one: x\n") && look.contains("> its person stopped it, so"), "{look}");
     drop(store); // Windows does not delete an open file.
     std::fs::remove_dir_all(folder).unwrap();
 }

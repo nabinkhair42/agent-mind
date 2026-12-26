@@ -23,18 +23,10 @@ pub struct States {
     pub open: BTreeMap<String, String>,
     /// The agents that did not answer, by name, and the computers that are offline, as `@2`.
     pub silent: BTreeSet<String>,
-}
-
-impl States {
-    fn of(&self, session: &str, agent: Option<Agent>) -> &str {
-        let there = from_computer(session).map(|n| format!("@{n}"));
-        match self.open.get(session) {
-            Some(state) => state,
-            None if there.as_ref().is_some_and(|there| self.silent.contains(there)) => "Offline",
-            None if there.is_none() && agent.is_some_and(|agent| self.silent.contains(agent.name())) => "not known, its agent does not answer",
-            None => "Finished",
-        }
-    }
+    /// What those that need their person wait for.
+    pub waits: BTreeMap<String, String>,
+    /// Why an open session takes no follow-up, as a sentence.
+    pub blocked: BTreeMap<String, String>,
 }
 
 /// The words of a name in small letters. Dashes, dots and the like only separate them.
@@ -112,7 +104,7 @@ impl Store {
     }
 
     /// None when no engine runs that could know.
-    fn states(&self) -> Result<Option<States>> {
+    pub(super) fn states(&self) -> Result<Option<States>> {
         let note = self.meta("states")?;
         let Some((at, states)) = note.as_deref().and_then(|note| note.split_once(' ')) else { return Ok(None) };
         let age: i64 = self.conn.query_row("SELECT unixepoch() - ?1", [at.parse::<i64>().unwrap_or_default()], |r| r.get(0))?;
@@ -124,7 +116,7 @@ impl Store {
     /// command in its shell.
     pub fn find(&self, text: &str, me: &str, program: &str) -> Result<String> {
         let (says, mut found) = match self.look(text, me)? {
-            Found::One(one) => ("", vec![one]),
+            Found::One(one) => return self.look_at(&one.id, one.name.as_deref(), None, program),
             Found::Several(all) => ("Several sessions fit. Ask the person which one is meant.\n\n", all),
             Found::Close(all) if all.is_empty() => return Ok(NOTHING.into()),
             Found::Close(all) => ("No session has that name. These come closest. Ask the person if none is clearly meant.\n\n", all),
@@ -136,7 +128,7 @@ impl Store {
         let states = self.states()?;
         let mut out = String::from(says);
         for one in found {
-            let state = states.as_ref().map_or("not known, AgentMind does not run", |states| states.of(&one.id, one.agent));
+            let state = states.as_ref().map_or("not known, AgentMind does not run".into(), |states| states.of(&one.id, one.agent));
             let mut about = one.name.map_or(String::new(), |name| format!("also called: {}\n", line(&name, 120)));
             about += &format!("provider: {}\nstate: {state}\nlast active: {}\n", one.agent.map_or("unknown", provider), when(&one.at));
             if let Some(says) = one.says {
@@ -148,6 +140,14 @@ impl Store {
             out += &format!("{more} more fit. One more word, such as the project, leaves fewer.\n");
         }
         Ok(format!("{out}\nTo learn more from one, {}", how("<session>", program)))
+    }
+
+    /// The one session that these words mean, if that is clear.
+    pub(super) fn clear(&self, text: &str, me: &str) -> Result<Option<String>> {
+        Ok(match self.look(text, me)? {
+            Found::One(one) => Some(one.id),
+            _ => None,
+        })
     }
 
     /// Which sessions of the whole team these words mean, by all the names they ever had. A chat that went on in another
@@ -266,7 +266,7 @@ impl Store {
 }
 
 /// As people call it.
-fn provider(agent: Agent) -> &'static str {
+pub(super) fn provider(agent: Agent) -> &'static str {
     match agent {
         Agent::Claude => "Claude Code",
         Agent::Codex => "Codex",

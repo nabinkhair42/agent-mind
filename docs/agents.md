@@ -397,7 +397,18 @@ After 100 seconds the copy is ended together with all that it started, because C
 
 `agentmind tell <session> <text>` needs to know who tells. Claude Code gives its commands `CLAUDE_CODE_SESSION_ID` ([documented](https://code.claude.com/docs/en/env-vars)), and Codex `CODEX_THREAD_ID` ([source](https://github.com/openai/codex/blob/rust-v0.178.0/codex-rs/protocol/src/shell_environment.rs)). For another agent the text only says "an agent session", with the folder it runs in.
 
-**How an agent finds a session** that its person only speaks of, as in "ask the sign-in session": `agentmind sessions "<words>"`, or `find_session` of our MCP server. The answer says how to ask one of them or give it work, so nothing else has to be explained before.
+**How an agent finds a session** that its person only speaks of, as in "ask the sign-in session": `agentmind sessions "<words>"`, or `find_session` of our MCP server. All [names of a session](#names-of-a-session) count, with one mistake in a word. When exactly one session fits best and every word was found, the answer is that one alone, with all that is known about it. When several fit equally well, it lists those, from the project of the asking session first, and says to ask the person. When none has all the words, it lists at most four that come close and says so. A chat that went on with another agent is found by all its parts and counts as its newest one.
+
+**What an agent gets for free** about one session: `agentmind read <session> [messages]`, or `read_session`, by id or by name (`src/store/facts.rs`). Nothing is started, and no credit is used. The state comes from the note that the engine writes each second, so it is missing when AgentMind does not run. What the session does now and what it still has to do are read from the end of its transcript on this device only (`src/live/told.rs`, `src/todo.rs`):
+
+| Agent | Its list of things to do |
+|---|---|
+| Claude Code | `TodoWrite` with the whole list, or `TaskCreate` and `TaskUpdate`. The number of a new task stands only in what comes back, `Task #3 created …`; this form is from memory and was not seen in a real transcript |
+| Codex | `update_plan`. Not found when a script calls it |
+| Copilot | `update_todo` with Markdown, `manage_todo_list` with a list; from memory as well |
+| Cursor | `TodoWrite`, with `merge` for a part of the list; from memory as well |
+| OpenCode | the table `todo` of its database |
+| Antigravity, Kiro | none known |
 
 - Claude Code learns of the command from a skill in the add-on, `claude-mod/skills/sessions`. Only its description, one sentence, is always in the context; the rest is read when it is used. `${user_config.program}` in it becomes the path of the command ([documented](https://code.claude.com/docs/en/plugins-reference)). Not tried with a real session yet.
 - The others learn of it from the description of the MCP tool, when the person set the server up, or from the text behind a `#`. Nothing is added to any prompt.
