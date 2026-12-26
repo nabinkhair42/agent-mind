@@ -236,10 +236,14 @@ impl Team {
 type Next = (usize, Picture);
 
 /// Of which session and scope the diffs were asked last, and what was found.
-type Listed = Option<(String, Scope, Changed)>;
+struct Listed {
+    session: String,
+    scope: Scope,
+    changed: Changed,
+}
 
 /// Answers what only reads. Nothing here needs to be remembered for a retry. `listed` lives as long as the connection.
-fn look_up(handler: &dyn Handler, store: &Mutex<Store>, peer: &Peer, ask: Ask, listed: &mut Listed) -> Result<Value, String> {
+fn look_up(handler: &dyn Handler, store: &Mutex<Store>, peer: &Peer, ask: Ask, listed: &mut Option<Listed>) -> Result<Value, String> {
     let answer = match ask {
         Ask::Live { about } => {
             let last = last_change(&held(store));
@@ -269,10 +273,10 @@ fn look_up(handler: &dyn Handler, store: &Mutex<Store>, peer: &Peer, ask: Ask, l
         Ask::ChangedFiles { session, scope } => serde_json::to_value(handler.changed_files(&session, &scope)?.files),
         Ask::Diff { session, scope, path } => {
             let changed = match listed.take() {
-                Some((of, within, changed)) if of == session && within == scope => changed,
+                Some(last) if last.session == session && last.scope == scope => last.changed,
                 _ => handler.changed_files(&session, &scope)?,
             };
-            let (.., changed) = listed.insert((session, scope, changed));
+            let Listed { changed, .. } = listed.insert(Listed { session, scope, changed });
             let file = changed.files.iter().find(|f| f.path == path).ok_or("that file has no changes in this session")?;
             serde_json::to_value(shorten(handler.diff(changed, file)?))
         }
