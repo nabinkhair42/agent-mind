@@ -13,7 +13,7 @@ use serde_json::json;
 use std::path::Path;
 use std::time::Instant;
 
-pub const OFF: &str = "VS Code is not running, and Copilot starts tasks only there. Open VS Code, then start the task again.";
+pub const OFF: &str = "VS Code is not running, and Copilot starts tasks only there. Open VS Code, then try again.";
 const SIGNED_OUT: &str = "Copilot offers no model in VS Code. Sign in to it there first.";
 
 /// An editor that can start a session, and its models. One without a model is a server of its own that nobody signed in to.
