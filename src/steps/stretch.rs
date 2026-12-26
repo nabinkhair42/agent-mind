@@ -1,6 +1,6 @@
 //! Reads the steps between two messages from the agent's transcript.
 
-use super::{Kind, Res, Step, codex_item, copilot_end, exits_badly, file, inside, nothing, shown, texts, thought, thought_id, tool, transcript};
+use super::{Item, Kind, Res, Step, codex_item, copilot_end, exits_badly, file, inside, nothing, shown, texts, thought, thought_id, tool, transcript};
 use crate::cursor;
 use crate::ingest::{Agent, copilot_helper, open};
 use crate::kiro;
@@ -181,7 +181,7 @@ impl Found {
             }
             // Only the rows that AgentMind wrote for it have ids, and say what came back.
             Agent::Cursor => {
-                for (id, name, input) in cursor::tools(row) {
+                for cursor::Tool { id, name, input } in cursor::tools(row) {
                     self.begin(&Value::from(Some(id).filter(|id| !id.is_empty())), at, Some(name), input);
                 }
                 if let Some((failed, output)) = cursor::ended(row)
@@ -221,14 +221,14 @@ impl Found {
             // Newer sessions have a row for each finished step, with its times.
             (Some("event_msg"), Some("item_completed")) => {
                 let id = &item["id"];
-                let Some((kind, text, output)) = codex_item(item) else { return };
+                let Some(Item { kind, about, output }) = codex_item(item) else { return };
                 self.unpacked |= item["type"] == "CommandExecution";
                 let range = match id.as_str().and_then(|id| self.known.get(id)) {
                     Some((range, _)) => range.clone(),
-                    None => self.push(id, at, kind, &text),
+                    None => self.push(id, at, kind, &about),
                 };
                 if let [step] = &mut self.steps[range.clone()] {
-                    (step.kind, step.text) = (kind, text);
+                    (step.kind, step.text) = (kind, about);
                 }
                 let ms = p["completed_at_ms"].as_i64().zip(p["started_at_ms"].as_i64()).map(|(to, from)| to - from);
                 self.finish(range, matches!(item["status"].as_str(), Some("failed" | "declined")), output.into(), ms);

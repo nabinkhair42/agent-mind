@@ -292,7 +292,7 @@ impl Ingester {
         let Reading { pass, commands, .. } = reading;
         let at = &row.at;
         match event {
-            Event::Called(_) | Event::Returned(..) | Event::Edited(_) | Event::Ran(..) if self.only_notes => {}
+            Event::Called(_) | Event::Returned { .. } | Event::Edited(_) | Event::Ran { .. } if self.only_notes => {}
             Event::Called(id) => {
                 commands.insert(row.start, row.line.to_vec());
                 pass.src.calls.push((id, row.start));
@@ -300,7 +300,7 @@ impl Ingester {
                     commands.remove(&pass.src.calls.remove(0).1); // Interrupted commands never end.
                 }
             }
-            Event::Returned(id, output) => {
+            Event::Returned { id, output } => {
                 let Some(call) = pass.src.calls.iter().position(|c| c.0 == id) else { return Ok(false) };
                 let (_, offset) = pass.src.calls.remove(call);
                 // From an earlier pass it is read back, so its text never has to be kept in the graph.
@@ -311,7 +311,7 @@ impl Ingester {
                 self.commits(tx, pass, &asked, &id, &output, at)?;
             }
             Event::Edited(file) => self.edited(tx, pass, &file, at)?,
-            Event::Ran(command, cwd, output) => {
+            Event::Ran { command, cwd, output } => {
                 let cwd = if cwd.is_empty() { pass.src.cwd.clone() } else { cwd };
                 self.commits_of(tx, pass, Run { command: &command, cwd: &cwd, from: seconds(tx, at)?, output: &output }, at)?;
             }

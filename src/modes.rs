@@ -35,50 +35,56 @@ pub struct Modes {
     pub note: String,
 }
 
-type Row = (Agent, &'static str, &'static str, &'static str);
+/// A mode of one agent, with the words of `Mode`.
+struct Row {
+    agent: Agent,
+    id: &'static str,
+    name: &'static str,
+    about: &'static str,
+}
 
 /// Those of OpenCode are the person's own agents, so its server lists them.
 const OFFERED: [Row; 22] = [
-    (Claude, "default", "Manual", "Asks before each change"),
-    (Claude, "acceptEdits", "Accept edits", "Edits files without asking"),
-    (Claude, "plan", "Plan", "Looks around and writes a plan"),
-    (Claude, "auto", "Auto", "Asks only for what looks risky"),
-    (Codex, "read-only", "Read only", "Changes nothing"),
-    (Codex, "workspace", "Workspace", "Edits files in the project"),
-    (Codex, "approve-for-me", "Approve for me", "A review allows it to do more"),
-    (Copilot, "interactive", "Interactive", "Works step by step with you"),
-    (Copilot, "plan", "Plan", "Plans first, then does it"),
-    (Copilot, "autopilot", "Autopilot", "Goes on until it is done"),
-    (Cursor, "agent", "Agent", "Asks before it runs commands"),
-    (Cursor, "plan", "Plan", "Looks around and writes a plan"),
-    (Cursor, "ask", "Ask", "Answers and changes nothing"),
-    (Antigravity, "default", "Default", "Asks before each change"),
-    (Antigravity, "accept-edits", "Accept edits", "Edits files without asking"),
-    (Antigravity, "auto", "Auto", "Asks only for what looks risky"),
-    (Antigravity, "plan", "Plan", "Looks around and writes a plan"),
-    (Kiro, "vibe", "Default", "Works step by step with you"),
-    (Kiro, "spec", "Spec", "Writes a specification first"),
-    (Kiro, "quick-spec", "Quick spec", "A shorter specification first"),
-    (Kiro, "bug-fix", "Bug fix", "Finds the cause before the fix"),
-    (Kiro, "plan", "Plan", "Looks around and writes a plan"),
+    Row { agent: Claude, id: "default", name: "Manual", about: "Asks before each change" },
+    Row { agent: Claude, id: "acceptEdits", name: "Accept edits", about: "Edits files without asking" },
+    Row { agent: Claude, id: "plan", name: "Plan", about: "Looks around and writes a plan" },
+    Row { agent: Claude, id: "auto", name: "Auto", about: "Asks only for what looks risky" },
+    Row { agent: Codex, id: "read-only", name: "Read only", about: "Changes nothing" },
+    Row { agent: Codex, id: "workspace", name: "Workspace", about: "Edits files in the project" },
+    Row { agent: Codex, id: "approve-for-me", name: "Approve for me", about: "A review allows it to do more" },
+    Row { agent: Copilot, id: "interactive", name: "Interactive", about: "Works step by step with you" },
+    Row { agent: Copilot, id: "plan", name: "Plan", about: "Plans first, then does it" },
+    Row { agent: Copilot, id: "autopilot", name: "Autopilot", about: "Goes on until it is done" },
+    Row { agent: Cursor, id: "agent", name: "Agent", about: "Asks before it runs commands" },
+    Row { agent: Cursor, id: "plan", name: "Plan", about: "Looks around and writes a plan" },
+    Row { agent: Cursor, id: "ask", name: "Ask", about: "Answers and changes nothing" },
+    Row { agent: Antigravity, id: "default", name: "Default", about: "Asks before each change" },
+    Row { agent: Antigravity, id: "accept-edits", name: "Accept edits", about: "Edits files without asking" },
+    Row { agent: Antigravity, id: "auto", name: "Auto", about: "Asks only for what looks risky" },
+    Row { agent: Antigravity, id: "plan", name: "Plan", about: "Looks around and writes a plan" },
+    Row { agent: Kiro, id: "vibe", name: "Default", about: "Works step by step with you" },
+    Row { agent: Kiro, id: "spec", name: "Spec", about: "Writes a specification first" },
+    Row { agent: Kiro, id: "quick-spec", name: "Quick spec", about: "A shorter specification first" },
+    Row { agent: Kiro, id: "bug-fix", name: "Bug fix", about: "Finds the cause before the fix" },
+    Row { agent: Kiro, id: "plan", name: "Plan", about: "Looks around and writes a plan" },
 ];
 
 /// Those in which nobody stops a mistake. Only the person turns one on, after a question, and only for that session or task
 /// (ADR 0016). Cursor documents none for its protocol.
 const UNCHECKED: [Row; 5] = [
-    (Claude, BYPASS, "Bypass permissions", ASKS_NOTHING),
-    (Codex, "full-access", "Full access", ASKS_NOTHING),
-    (Copilot, "allow-all", "Allow all", ASKS_NOTHING),
-    (Antigravity, "always-proceed", "Always proceed", ASKS_NOTHING),
-    (Kiro, "allow-all", "Allow all", ASKS_NOTHING),
+    Row { agent: Claude, id: BYPASS, name: "Bypass permissions", about: ASKS_NOTHING },
+    Row { agent: Codex, id: "full-access", name: "Full access", about: ASKS_NOTHING },
+    Row { agent: Copilot, id: "allow-all", name: "Allow all", about: ASKS_NOTHING },
+    Row { agent: Antigravity, id: "always-proceed", name: "Always proceed", about: ASKS_NOTHING },
+    Row { agent: Kiro, id: "allow-all", name: "Allow all", about: ASKS_NOTHING },
 ];
 const ASKS_NOTHING: &str = "Does everything without asking";
 pub const BYPASS: &str = "bypassPermissions";
 
 /// Known, so that a session can show it, and never offered: it works only with rules that the person wrote for it.
-const SHOWN: Row = (Claude, "dontAsk", "Don't ask", "");
+const SHOWN: Row = Row { agent: Claude, id: "dontAsk", name: "Don't ask", about: "" };
 
-fn mode(&(_, id, name, about): &Row) -> Mode {
+fn mode(&Row { id, name, about, .. }: &Row) -> Mode {
     Mode { id: id.into(), name: name.into(), about: about.into() }
 }
 
@@ -89,24 +95,24 @@ fn all() -> impl Iterator<Item = &'static Row> {
 /// The modes that AgentMind can give this agent, the one without checks last. Whether one session takes them is for
 /// `session_modes` of the messaging.
 pub fn offered(agent: Agent) -> Vec<Mode> {
-    all().filter(|row| row.0 == agent).map(mode).collect()
+    all().filter(|row| row.agent == agent).map(mode).collect()
 }
 
 /// Whether nothing is asked in the mode with this id.
 pub fn unchecked(id: &str) -> bool {
-    UNCHECKED.iter().any(|row| row.1 == id)
+    UNCHECKED.iter().any(|row| row.id == id)
 }
 
 /// The mode with this id, also one that is not offered.
 pub fn known(agent: Agent, id: &str) -> Option<Mode> {
-    all().chain([&SHOWN]).find(|row| row.0 == agent && row.1 == id).map(mode)
+    all().chain([&SHOWN]).find(|row| row.agent == agent && row.id == id).map(mode)
 }
 
 pub const REFUSED: &str = "AgentMind does not offer this mode, so nothing was sent.";
 
 /// Refuses a mode that this agent is not offered. It can come from another computer.
 pub fn check(agent: Agent, id: Option<&str>) -> Result<(), String> {
-    if id.is_none_or(|id| all().any(|row| row.0 == agent && row.1 == id)) { Ok(()) } else { Err(REFUSED.into()) }
+    if id.is_none_or(|id| all().any(|row| row.agent == agent && row.id == id)) { Ok(()) } else { Err(REFUSED.into()) }
 }
 
 impl Modes {

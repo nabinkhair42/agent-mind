@@ -23,7 +23,7 @@ pub use stretch::{Stretch, stretch};
 pub(crate) use thoughts::thought_id;
 pub use thoughts::{thought, titled};
 pub use tools::tool;
-pub(crate) use tools::{codex_item, copilot_end, exits_badly, texts};
+pub(crate) use tools::{Item, codex_item, copilot_end, exits_badly, texts};
 
 #[derive(Clone, Copy, PartialEq, Debug, Serialize, Deserialize)]
 pub enum Kind {

@@ -22,9 +22,9 @@ pub(crate) enum Event {
     Edited(String),
     /// A command that can commit was started, and later ended with this output.
     Called(String),
-    Returned(String, String),
+    Returned { id: String, output: String },
     /// A command, the folder it ran in, and its output, all in one row.
-    Ran(String, String, String),
+    Ran { command: String, cwd: String, output: String },
     /// What the agent thought, and for how many milliseconds, see `steps::thought`.
     Thought(String, Option<i64>),
     /// The agent used a tool.
@@ -303,7 +303,7 @@ pub(super) fn antigravity_events(row: &Value, pass: &mut Pass) -> Vec<Event> {
             if pass.src.cwd.is_empty() {
                 pass.src.cwd = cwd.to_string(); // No row names the session's folder.
             }
-            out.push(Event::Ran(command.to_string(), cwd.to_string(), output));
+            out.push(Event::Ran { command: command.to_string(), cwd: cwd.to_string(), output });
         }
     }
     out
@@ -325,7 +325,7 @@ pub(crate) fn texts(content: &Value) -> impl Iterator<Item = &str> {
 }
 
 pub(crate) fn returned(id: &Value, output: &Value) -> Option<Event> {
-    Some(Event::Returned(id.as_str()?.to_string(), texts(output).collect::<Vec<_>>().join("\n")))
+    Some(Event::Returned { id: id.as_str()?.to_string(), output: texts(output).collect::<Vec<_>>().join("\n") })
 }
 
 /// Drops text the tools put into the conversation. `typed` is true when the row says a person wrote it.

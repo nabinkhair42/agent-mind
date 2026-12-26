@@ -134,6 +134,22 @@ impl Written {
     }
 }
 
+/// One answer, with the letters that it read.
+struct Answer {
+    id: String,
+    tokens: Tokens,
+    read: Each,
+}
+
+/// What one answer changed.
+struct Grew {
+    by: Each,
+    /// All that stood in the window then.
+    used: i64,
+    /// How much of it came from the cache, of a hundred.
+    cached: i64,
+}
+
 #[derive(Default)]
 struct Tally {
     size: Option<i64>,
@@ -144,10 +160,10 @@ struct Tally {
     wrote: Each,
     /// The present answer thought, and does not always say how much.
     thought: bool,
-    /// The present answer, with the letters that it read.
-    answer: Option<(String, Tokens, Each)>,
-    /// What each answer changed, all that stood there then, and how much came from the cache.
-    grew: Vec<(Each, i64, i64)>,
+    /// The present answer.
+    answer: Option<Answer>,
+    /// One for each answer before it.
+    grew: Vec<Grew>,
     /// What each tool call is, by its id.
     calls: HashMap<String, Part>,
     /// Copilot's last record, until its message says that it is not that of a sub-agent.
@@ -160,19 +176,19 @@ impl Tally {
         if tokens.total() == 0 {
             return;
         }
-        if let Some((_, now, _)) = self.answer.as_mut().filter(|(same, ..)| same == id) {
-            if tokens.total() >= now.total() {
-                *now = tokens;
+        if let Some(answer) = self.answer.as_mut().filter(|answer| answer.id == id) {
+            if tokens.total() >= answer.tokens.total() {
+                answer.tokens = tokens;
             }
             return;
         }
         self.settle();
-        self.answer = Some((id.into(), tokens, std::mem::take(&mut self.read)));
+        self.answer = Some(Answer { id: id.into(), tokens, read: std::mem::take(&mut self.read) });
     }
 
     /// Puts the present answer into the window.
     fn settle(&mut self) {
-        let Some((_, tokens, read)) = self.answer.take() else { return };
+        let Some(Answer { tokens, read, .. }) = self.answer.take() else { return };
         let (before, held) = (self.now, self.now.iter().sum::<i64>());
         let input = tokens.total() - tokens.output;
         let add = |to: &mut Each, n: i64, letters: &Each, most: i64, rest: Part| {
@@ -200,8 +216,8 @@ impl Tally {
         self.thought = false;
         self.now[Part::Thinking as usize] += thought;
         add(&mut self.now, tokens.output - thought, &wrote, i64::MAX >> 40, Part::Messages);
-        let grew = std::array::from_fn(|ix| self.now[ix] - before[ix]);
-        self.grew.push((grew, tokens.total(), if input > 0 { tokens.cached * 100 / input } else { 0 }));
+        let by = std::array::from_fn(|ix| self.now[ix] - before[ix]);
+        self.grew.push(Grew { by, used: tokens.total(), cached: if input > 0 { tokens.cached * 100 / input } else { 0 } });
     }
 
     /// The session was made shorter, and begins again with what stands after this.
@@ -387,8 +403,8 @@ impl Tally {
         self.settle();
         let several = self.grew.len().div_ceil(BARS).max(1);
         let bars = self.grew.chunks(several).enumerate().filter_map(|(ix, answers)| {
-            let (_, used, cached) = *answers.last()?;
-            let grew: Each = std::array::from_fn(|part| answers.iter().map(|(grew, ..)| grew[part]).sum());
+            let &Grew { used, cached, .. } = answers.last()?;
+            let grew: Each = std::array::from_fn(|part| answers.iter().map(|one| one.by[part]).sum());
             let part = Part::ALL.into_iter().max_by_key(|part| grew[*part as usize])?;
             Some(Bar { answer: ix * several + answers.len(), part, added: grew.iter().sum::<i64>().max(0), used, cached })
         });

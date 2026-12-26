@@ -14,8 +14,21 @@ use std::process::{Command, Output, Stdio};
 use std::sync::LazyLock;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-/// One commit of a repository: when, its hash and its first line.
-type Commit = (i64, String, String);
+/// One commit of a repository.
+struct Commit {
+    /// In seconds since 1970.
+    at: i64,
+    hash: String,
+    /// Its first line.
+    subject: String,
+}
+
+/// A commit that a command made, in the repository `root`.
+struct Made {
+    root: String,
+    hash: String,
+    subject: String,
+}
 
 /// The commits of one repository since a time, as they were when git was asked.
 pub(super) struct Log {
@@ -70,7 +83,7 @@ impl Ingester {
 
         let mut printed: Vec<(String, String)> =
             PRINTED.captures_iter(output).map(|c| (c[1].to_string(), c[2].trim().to_string())).collect();
-        let mut found: Vec<(String, String, String)> = Vec::new(); // Repository, hash, first line.
+        let mut found = Vec::new();
         let squeezed = squeeze(command);
         let mut roots = Vec::new();
         for folder in std::iter::once(cwd.clone()).chain(folders(command).map(|folder| join(&cwd, folder))) {
@@ -81,18 +94,18 @@ impl Ingester {
             }
         }
         for root in &roots {
-            for (_, hash, subject) in self.log(root, from, to)?.iter().filter(|(time, _, _)| (from..=to).contains(time)) {
+            for Commit { hash, subject, .. } in self.log(root, from, to)?.iter().filter(|commit| (from..=to).contains(&commit.at)) {
                 let known = printed.iter().position(|(short, _)| hash.starts_with(short));
                 let words = squeeze(subject);
                 if known.is_some() || (words.len() >= 8 && squeezed.contains(&words)) {
                     known.map(|i| printed.remove(i));
-                    found.push((root.clone(), hash.clone(), subject.clone()));
+                    found.push(Made { root: root.clone(), hash: hash.clone(), subject: subject.clone() });
                 }
             }
         }
         let home = roots.last().unwrap_or(&cwd).clone();
-        found.extend(printed.into_iter().map(|(hash, subject)| (home.clone(), hash, subject))); // Gone from the repository.
-        for (root, hash, subject) in found {
+        found.extend(printed.into_iter().map(|(hash, subject)| Made { root: home.clone(), hash, subject })); // Gone from the repository.
+        for Made { root, hash, subject } in found {
             let id = format!("commit:{}:{hash}", self.project(tx, &root)?.id);
             put_node(tx, &id, "commit", &format!("{} {subject}", &hash[..7]), "", at)?;
             pass.did(tx, "committed", &id, at)?;
@@ -111,7 +124,7 @@ impl Ingester {
             let out = self.git(root, &["log", "--all", "--reflog", "--no-show-signature", "--format=%ct %H %s", &since_arg])?;
             let commit = |line: &str| {
                 let mut parts = line.splitn(3, ' ');
-                Some((parts.next()?.parse().ok()?, parts.next()?.to_string(), parts.next()?.to_string()))
+                Some(Commit { at: parts.next()?.parse().ok()?, hash: parts.next()?.to_string(), subject: parts.next()?.to_string() })
             };
             let commits = out.unwrap_or_default().lines().filter_map(commit).collect();
             self.logs.insert(repository.clone(), Log { since, asked, commits });

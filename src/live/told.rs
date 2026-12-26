@@ -99,7 +99,7 @@ fn codex(row: &Value) -> Vec<Did> {
         _ => {
             out.extend(thinks(Agent::Codex, row));
             // Its own row says better what a step was, and names each command of a script.
-            if let Some((kind, about, output)) = steps::codex_item(item).filter(|_| p["type"] == "item_completed") {
+            if let Some(steps::Item { kind, about, output }) = steps::codex_item(item).filter(|_| p["type"] == "item_completed") {
                 let failed = matches!(item["status"].as_str(), Some("failed" | "declined"));
                 out.extend([Did::Uses { id: text(&item["id"]), kind, about }, ends(&item["id"], failed, output.into())]);
             }
