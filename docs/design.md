@@ -4,7 +4,7 @@ Calm and almost without color, with Codex as the reference: soft greys, small te
 
 This page says how the window should be. What is not built yet stands under "Decided, not built yet", with its issue in `.scratch/first-release/issues/`.
 
-All values live in `crates/desktop/src/theme.rs`. Change them there and nowhere else.
+All values live in `crates/desktop/src/theme/`: `sizes.rs` and `colors.rs`. Change them there and nowhere else.
 
 ## Rules
 
@@ -269,4 +269,4 @@ GPUI names its styles much like Tailwind, so most of a component reads the same.
 
 ## Contrast
 
-Quiet text and the bright blue of the dark look are the ones to watch, because cards and the composer put them on a lighter grey. The test `text_can_be_read_wherever_it_stands` in `theme.rs` computes every pair, also on hovered and selected rows and on the fills of a diff, so add new pairs there. Two colors differ from Codex because of it: quiet text outside the sidebar is `#a3a6a8`, and placeholders are as light as that. In shadcn and Tallwatch, "accent" means the grey behind a hovered item. In AgentMind it means blue.
+Quiet text and the bright blue of the dark look are the ones to watch, because cards and the composer put them on a lighter grey. The test `text_can_be_read_wherever_it_stands` in `theme/colors/tests.rs` computes every pair, also on hovered and selected rows and on the fills of a diff, so add new pairs there. Two colors differ from Codex because of it: quiet text outside the sidebar is `#a3a6a8`, and placeholders are as light as that. In shadcn and Tallwatch, "accent" means the grey behind a hovered item. In AgentMind it means blue.

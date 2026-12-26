@@ -13,7 +13,7 @@ mod panel;
 mod parts;
 #[path = "../src/ui/secret.rs"]
 mod secret;
-#[path = "../src/theme.rs"]
+#[path = "../src/theme/mod.rs"]
 mod theme;
 #[path = "../src/ui/icons.rs"]
 mod icons;
