@@ -6,7 +6,7 @@ A native app, in Rust, that shows every coding agent session on a team's compute
 
 | Path | Holds |
 |---|---|
-| `src/` | Knowledge graph: reads transcripts, stores them, answers agents over MCP |
+| `crates/graph/` | Knowledge graph: reads transcripts, stores them, answers agents over MCP |
 | `crates/messaging/` | Follow-ups, the queue, live session states, and the Claude Code mod |
 | `crates/changes/` | Changed files and diffs, read from git |
 | `crates/sync/` | Sharing between the computers of a team |

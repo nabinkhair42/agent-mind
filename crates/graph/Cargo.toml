@@ -1,0 +1,18 @@
+[package]
+name = "agentmind"
+version.workspace = true
+edition = "2024"
+license = "MIT"
+description = "A shared knowledge graph for your coding agents"
+
+[lints]
+workspace = true
+
+[dependencies]
+data-encoding.workspace = true
+regex = "1.13"
+rusqlite.workspace = true
+ruzstd.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true

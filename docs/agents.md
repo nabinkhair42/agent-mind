@@ -23,9 +23,9 @@ AgentMind depends on how other companies' programs behave, and those can change 
 Things that surprised us in real history:
 
 - Codex compresses a transcript to `rollout-….jsonl.zst` once it has not changed for seven days, and removes the plain file. When the session goes on, Codex unpacks the whole file again and appends to it. For a moment both files exist, and Codex reads the plain one. The text is the same in both, so the graph knows a transcript by its plain name. Open transcripts with `ingest::open`, which reads either.
-- A fork of Codex can hold only its new rows. The first row then has `history_base`: the id at the end of another file's name, and how many bytes of that file come before (`end_byte_offset`, which counts that file alone, also when it goes on from a third one). After an edit in Codex itself the same thread goes on in a new file, `…-<thread>_<segment>.jsonl`, that points back in the same way, or nowhere when the first message was edited. Older threads are copied whole. `src/rollout.rs` joins them, so `ingest::open` gives the whole conversation, and a file that was replaced is not read any more. Tried with 0.178.0.
+- A fork of Codex can hold only its new rows. The first row then has `history_base`: the id at the end of another file's name, and how many bytes of that file come before (`end_byte_offset`, which counts that file alone, also when it goes on from a third one). After an edit in Codex itself the same thread goes on in a new file, `…-<thread>_<segment>.jsonl`, that points back in the same way, or nowhere when the first message was edited. Older threads are copied whole. `crates/graph/src/rollout.rs` joins them, so `ingest::open` gives the whole conversation, and a file that was replaced is not read any more. Tried with 0.178.0.
 - One session can have more than one transcript, as after an edit in Codex. What is read back from the file, such as a picture, can be in either: try all (`steps::transcripts`).
-- The changes of a session can be read from its edits when git no longer tells them (`src/edits.rs`): `Edit`, `MultiEdit` and `Write` in Claude Code, patches in Codex, and the edit tools of Copilot. They have no line numbers of the file, and what a command changed is not in them.
+- The changes of a session can be read from its edits when git no longer tells them (`crates/graph/src/edits.rs`): `Edit`, `MultiEdit` and `Write` in Claude Code, patches in Codex, and the edit tools of Copilot. They have no line numbers of the file, and what a command changed is not in them.
 - Codex can import Claude Code history. Those copies carry the import date and made up about 80% of all messages. `~/.codex/external_agent_session_imports.json` lists many of them.
 - Not every "user" row was typed by a person: summaries, interruptions and tool output use the same row type.
 - Prompts written while an agent is busy are stored as another row type (`queued_command`).
@@ -42,7 +42,7 @@ Sub-agents of Claude Code. None of this is documented: it was read in the progra
 Sub-agents of Codex, from the source of 0.178.0 and from transcripts that this version wrote with a stand-in model:
 
 - Each is a transcript of its own beside the others. Its first row, `session_meta`, has `source.subagent.thread_spawn` with `parent_thread_id`, `depth`, `agent_nickname`, `agent_role` and `agent_path`, whose last part names the task. `session_id` is the thread at the top. Older versions lack it, so AgentMind goes up from one `parent_thread_id` to the next.
-- One that was started with the conversation so far begins with a copy of it, and `src/rollout.rs` reads the transcript without that copy. Rows whose `ordinal` is below `subagent_history_start_ordinal` are the copy. In a file without that number, its own rows begin with the first `task_started` whose `turn_id` is higher than its own id: ids of Codex grow with the time. In a file whose turns have no id either, the copy cannot be told from the rest, and shows.
+- One that was started with the conversation so far begins with a copy of it, and `crates/graph/src/rollout.rs` reads the transcript without that copy. Rows whose `ordinal` is below `subagent_history_start_ordinal` are the copy. In a file without that number, its own rows begin with the first `task_started` whose `turn_id` is higher than its own id: ids of Codex grow with the time. In a file whose turns have no id either, the copy cannot be told from the rest, and shows.
 - The task can also come as a `response_item` of the type `agent_message`, which Codex can encrypt. Then the page has no task on top, only its name.
 - `source.subagent` is a word such as `review`, or `{"other": "guardian"}`, for Codex's own helpers. Codex lists these nowhere, so AgentMind does not either. Their edits and tokens count for the session.
 - It ends with `task_complete` or `turn_aborted`, and goes on with another `task_started`.
@@ -63,7 +63,7 @@ OpenCode:
 
 GitHub Copilot:
 
-- A message that an agent or an automation wrote has a `source`. A helper agent's rows have an `agentId`. In the [public types](https://github.com/github/copilot-sdk/blob/main/nodejs/src/generated/session-events.ts) `subagent.started` ties that id to the `toolCallId` of the tool that started it, whose arguments hold the task, and `subagent.completed` or `subagent.failed` ends it. Older versions had no `agentId` and named that call as `parentToolCallId` in each row. So one file holds the session and all of its sub-agents, and `src/ingest/copilot.rs` reads each row for the one it belongs to. The first prompt can stand there twice, in the call and as a message, and is kept once. Tried with test files of VS Code's source and made-up ones, not with a real sub-agent. Copilot's own "go on" has `isAutopilotContinuation`. None of these counts as typed.
+- A message that an agent or an automation wrote has a `source`. A helper agent's rows have an `agentId`. In the [public types](https://github.com/github/copilot-sdk/blob/main/nodejs/src/generated/session-events.ts) `subagent.started` ties that id to the `toolCallId` of the tool that started it, whose arguments hold the task, and `subagent.completed` or `subagent.failed` ends it. Older versions had no `agentId` and named that call as `parentToolCallId` in each row. So one file holds the session and all of its sub-agents, and `crates/graph/src/ingest/copilot.rs` reads each row for the one it belongs to. The first prompt can stand there twice, in the call and as a message, and is kept once. Tried with test files of VS Code's source and made-up ones, not with a real sub-agent. Copilot's own "go on" has `isAutopilotContinuation`. None of these counts as typed.
 - Text that a hook adds at the end of a turn is stored exactly like typed text. AgentMind cannot tell them apart.
 - `tool.execution_complete` names the edited files.
 
@@ -74,7 +74,7 @@ Antigravity:
 - No row names the session's folder. AgentMind takes it from the first command the agent runs. Until then the project is "unknown".
 - Only rows of type `PLANNER_RESPONSE` count as the agent's words. That name was not checked on a real file. If the agent's side of a conversation is missing, look there first.
 
-Thoughts, steps and turns. AgentMind keeps only that there was a thought, its title and length, that a tool was used, and when a turn ended. The rest is read from the transcript when somebody opens the line, by `src/steps.rs`. "Tried" means with a stand-in model.
+Thoughts, steps and turns. AgentMind keeps only that there was a thought, its title and length, that a tool was used, and when a turn ended. The rest is read from the transcript when somebody opens the line, by `crates/graph/src/steps.rs`. "Tried" means with a stand-in model.
 
 | Agent | A thought | A step and its failure | The end of a turn |
 |---|---|---|---|
@@ -119,7 +119,7 @@ Cursor, **not tried with a real Cursor**. Its maker documents no format, but say
 
 ### Names of a session
 
-A session has more than one name, and a person speaks of it by the one they remember. The graph shows the name that the provider's own list shows, and the private table `called` keeps every other one: what the title was before, and what a transcript said in passing (`src/store/names.rs`). The name that a person gives a session in AgentMind stays in `sessions.json` beside the graph, and the search for a session reads it there.
+A session has more than one name, and a person speaks of it by the one they remember. The graph shows the name that the provider's own list shows, and the private table `called` keeps every other one: what the title was before, and what a transcript said in passing (`crates/graph/src/store/names.rs`). The name that a person gives a session in AgentMind stays in `sessions.json` beside the graph, and the search for a session reads it there.
 
 | Agent | Its names |
 |---|---|
@@ -142,7 +142,7 @@ Known of `agent-name`: `claude -n <name> -p …` of version 2.1.352, run with a 
 
 ### The open page
 
-The page on screen, and nothing else, also follows what its agent does at this moment. It stays in memory: `src/live.rs` has the few things that every source tells, `crates/engine/src/live.rs` chooses the source.
+The page on screen, and nothing else, also follows what its agent does at this moment. It stays in memory: `crates/graph/src/live.rs` has the few things that every source tells, `crates/engine/src/live.rs` chooses the source.
 
 | Agent | Source | Thinking | Words while they are written | Steps |
 |---|---|---|---|---|
@@ -160,7 +160,7 @@ The page on screen, and nothing else, also follows what its agent does at this m
 - **OpenCode:** nothing is sent again after a lost connection, so the stream is opened first and the messages are read after that. For a thought that began before, the text is empty there until it ends, so only "Thinking" shows until then. Words that began before are read again once a second.
 - **Claude Code writes the rows of one answer together,** when that answer is done: its thought, its text and its tools. The result of each tool follows when the tool ends. So without the add-on a long thought shows nothing new until it is over, and the page says only that it works.
 - **A stream can be there and say little.** The add-on does not say how a tool ended, or what was done before the page opened. That comes from the transcript, by the id of the tool. When the transcript is more than five seconds ahead of the stream, the page shows the transcript.
-- **A call begins without its input.** Claude Code's add-on, VS Code and OpenCode first tell only the name of the tool, and the command or file when all of it is written, which takes a while for a long one. Until then a step has a kind and no text (`tool` in `src/steps/tools.rs`). When the second message is lost, the transcript fills it in, by the id of the call.
+- **A call begins without its input.** Claude Code's add-on, VS Code and OpenCode first tell only the name of the tool, and the command or file when all of it is written, which takes a while for a long one. Until then a step has a kind and no text (`tool` in `crates/graph/src/steps/tools.rs`). When the second message is lost, the transcript fills it in, by the id of the call.
 - **After a lost stream** AgentMind connects anew and starts with all that runs. VS Code's `reconnect` is not needed for that.
 - **A secret can be cut in two by any piece.** So each text is kept whole, cleaned as a whole each time, and its unfinished end is held back. A piece whose beginning was missed is dropped.
 - **A list of 28 sub-agents reads no more files.** The reader reads their new rows anyway and remembers the last step of each, in memory. After a start it is known from their next step on.
@@ -262,13 +262,13 @@ That an agent took a message does not say that it will read it. A follow-up is "
 
 ### After a stop, an error or used-up credit
 
-The queue of the session pauses, so that no follow-up is lost to the same error. The agent's own rows say why a turn ended, and `src/turns.rs` keeps it. A named time of new credit lets the queue go on by itself a minute later. Else the person does, with "Continue" or, after a stop or an error, by writing something new. "Continue" also works before the named time: a person who signed in to another account with the agent's own program goes on in the same session. With "Continue after a limit resets" in Settings, a session with nothing in its queue gets the word "Continue" at the named time, once for each time that the credit ran out (`crates/messaging/src/resets.rs`). AgentMind never touches a login, and cannot see that the account is another one. In VS Code both also repeat a failed turn, because nothing else moves its queue.
+The queue of the session pauses, so that no follow-up is lost to the same error. The agent's own rows say why a turn ended, and `crates/graph/src/turns.rs` keeps it. A named time of new credit lets the queue go on by itself a minute later. Else the person does, with "Continue" or, after a stop or an error, by writing something new. "Continue" also works before the named time: a person who signed in to another account with the agent's own program goes on in the same session. With "Continue after a limit resets" in Settings, a session with nothing in its queue gets the word "Continue" at the named time, once for each time that the credit ran out (`crates/messaging/src/resets.rs`). AgentMind never touches a login, and cannot see that the account is another one. In VS Code both also repeat a failed turn, because nothing else moves its queue.
 
 | Agent | Out of credit | Time of new credit | Stopped by the person |
 |---|---|---|---|
 | Claude Code | a row with `isApiErrorMessage` and the error `billing_error`, or `rate_limit` with `quotaLimits.status` `rejected`. `rate_limit` alone is a server that is busy for a moment | `quotaLimits.resetsAt` | a row that begins with `[Request interrupted`. The mod knows it earlier: `agentmind claude-ended` |
 | Codex | the turn's error is `usage_limit_exceeded` or ends with `_spend_limit_exceeded` | `resets_at` of the full limit in the last `token_count` | `turn_aborted` with the reason `interrupted` |
-| OpenCode, version 2 | an `idle` message with one of seven error types (`NO_CREDIT` in `src/opencode.rs`) | `retryAfterMs` | `idle` with the outcome `interrupted` |
+| OpenCode, version 2 | an `idle` message with one of seven error types (`NO_CREDIT` in `crates/graph/src/opencode.rs`) | `retryAfterMs` | `idle` with the outcome `interrupted` |
 | Copilot | `session.error` of the type `quota`, or the code `user_weekly_rate_limited` | none | `abort` with the reason `user_initiated`, `remote_command` or `user_abort` |
 
 **Copilot in the terminal, while a person has it open:** nothing goes there. Both routes were tried in a real terminal session with a stand-in model:
@@ -358,7 +358,7 @@ AgentMind copies each picture into its data folder ([decision 0011](adr/0011-pic
 - **Claude Code and files outside of its folder:** it reads without a question only [in its working folder and those that were added](https://code.claude.com/docs/en/permissions). In the mode that asks, it asks once; a background session would wait for that answer. Sessions that AgentMind starts or continues therefore get the rules `Read(//<data folder>/pictures/**)` and `Read(//<data folder>/files/**)` through `--settings`. One that a teammate starts gets them only for the folders of what that teammate sent. Two slashes begin a path from the root, and Windows writes `//c/Users/…`. A session that the person opened asks. Other files outside of the folder are not allowed ahead for any session, because a pasted text could name one.
 - **OpenCode** allows other folders by default. A person can have it ask with `external_directory`.
 
-Where each agent keeps a picture that a person sent, which `src/pictures.rs` reads again when the message is shown. Learnt from their public source and never tried with a real session, except that the form of Claude Code is its API's:
+Where each agent keeps a picture that a person sent, which `crates/graph/src/pictures.rs` reads again when the message is shown. Learnt from their public source and never tried with a real session, except that the form of Claude Code is its API's:
 
 | Agent | Where the picture is |
 |---|---|
@@ -405,7 +405,7 @@ After 100 seconds the copy is ended together with all that it started, because C
 
 `agentmind tell <session> <text>` needs to know who tells. Claude Code gives its commands `CLAUDE_CODE_SESSION_ID` ([documented](https://code.claude.com/docs/en/env-vars)), and Codex `CODEX_THREAD_ID` ([source](https://github.com/openai/codex/blob/rust-v0.178.0/codex-rs/protocol/src/shell_environment.rs)). For another agent the text only says "an agent session", with the folder it runs in.
 
-**How far such work is** says `agentmind read tell:<number>` (`src/store/tells.rs`). Until its agent has it, that comes from the queue. After that the message with the number in its first line is looked for in the conversation, and these say how its turn ended, the first that is there:
+**How far such work is** says `agentmind read tell:<number>` (`crates/graph/src/store/tells.rs`). Until its agent has it, that comes from the queue. After that the message with the number in its first line is looked for in the conversation, and these say how its turn ended, the first that is there:
 
 1. A stop, an error or used-up credit after it (`turn`). The engine notes that on the follow-up at once, because it is forgotten when the session goes on.
 2. The end of the turn as the agent wrote it down (`turn_time.exact`). A session on another device does not send that.
@@ -416,7 +416,7 @@ The commits and files are those that its transcript shows in that time. They are
 
 **How an agent finds a session** that its person only speaks of, as in "ask the sign-in session": `agentmind sessions "<words>"`, or `find_session` of our MCP server. All [names of a session](#names-of-a-session) count, with one mistake in a word. When exactly one session fits best and every word was found, the answer is that one alone, with all that is known about it. When several fit equally well, it lists those, from the project of the asking session first, and says to ask the person. When none has all the words, it lists at most four that come close and says so. A chat that went on with another agent is found by all its parts and counts as its newest one.
 
-**What an agent gets for free** about one session: `agentmind read <session> [messages]`, or `read_session`, by id or by name (`src/store/facts.rs`). Nothing is started, and no credit is used. The state comes from a note that the engine brings up to date each second, so it is missing when AgentMind does not run. Why a finished session takes no work comes from the board (`App::overview`), so it is as new as the last time a window showed it (`crates/engine/src/states.rs`). What the session does now and what it still has to do are read from the end of its transcript (`src/live/told.rs`, `src/todo.rs`). Another device sends both along with its open sessions, at most ten seconds old:
+**What an agent gets for free** about one session: `agentmind read <session> [messages]`, or `read_session`, by id or by name (`crates/graph/src/store/facts.rs`). Nothing is started, and no credit is used. The state comes from a note that the engine brings up to date each second, so it is missing when AgentMind does not run. Why a finished session takes no work comes from the board (`App::overview`), so it is as new as the last time a window showed it (`crates/engine/src/states.rs`). What the session does now and what it still has to do are read from the end of its transcript (`crates/graph/src/live/told.rs`, `crates/graph/src/todo.rs`). Another device sends both along with its open sessions, at most ten seconds old:
 
 | Agent | Its list of things to do |
 |---|---|
@@ -551,7 +551,7 @@ What surprised:
 
 ## Tokens
 
-`src/usage.rs` reads the tokens in the same pass as everything else, and keeps one row for each answer in the private table `usage`. The key of a row is an id that a copy of the answer has too, so an answer counts once however often it is read, resumed or forked. Nothing is estimated. Everything here comes from public source and was tested with made-up rows, never with a real session.
+`crates/graph/src/usage.rs` reads the tokens in the same pass as everything else, and keeps one row for each answer in the private table `usage`. The key of a row is an id that a copy of the answer has too, so an answer counts once however often it is read, resumed or forked. Nothing is estimated. Everything here comes from public source and was tested with made-up rows, never with a real session.
 
 "New input" never includes the cache. "Output" always includes the thinking, which is also kept apart where the agent says it.
 
@@ -573,7 +573,7 @@ What would be counted wrongly:
 - **The sums of Copilot are for the whole session.** They count only while there is no record of an answer. A session of an older version that never ended shows nothing.
 - **OpenCode's fork copies messages under new ids** but with their times, which are the key. Its provider `claude-agent` runs Claude Code, whose transcript has the same numbers, so it is left out.
 
-**What they cost.** `src/usage/price.rs` has one table with the public API prices of Anthropic and OpenAI, with its date and its sources. AgentMind works the cost out when somebody asks, so a new price needs no new count. A model that is not in the table has no price, and a total says how many tokens it leaves out.
+**What they cost.** `crates/graph/src/usage/price.rs` has one table with the public API prices of Anthropic and OpenAI, with its date and its sources. AgentMind works the cost out when somebody asks, so a new price needs no new count. A model that is not in the table has no price, and a total says how many tokens it leaves out.
 
 - Claude Code says in `usage.cache_creation` how much stays in the cache for an hour, which costs more than five minutes, and in `usage.speed` that an answer came in the fast mode.
 - Some models cost more when the prompt is long, Haiku 5.5 from 100,000 tokens and GPT from 272,000. The sums in Copilot's `session.shutdown` do not say how long each prompt was, so a sum beyond that step has no price.
@@ -588,7 +588,7 @@ What would be counted wrongly:
 
 **The context window.** What stands in it is what the last answer read and wrote. Codex names its own number. After a compaction Claude Code has `compactMetadata.postTokens` in one public type, but not surely in the transcript, so without it AgentMind shows nothing until the next answer. A sub-agent has a window of its own, which does not count. Codex writes down the size. Claude Code tells it to its add-ons, `$.session.usage()`, so the mod runs `agentmind claude-window <id> <size>` when it is new or another one; it changes with the model. OpenCode's server lists it with each model (`limit.context`), and so does VS Code (`maxContextWindow`, less when the person chose a smaller `contextSize`), so AgentMind asks these after an answer of an open session (`crates/messaging/src/sizes.rs`; tried with OpenCode 2.6.4 and VS Code 1.151.1). Those of [ADR 0022](adr/0022-agent-client-protocol.md) tell it with their answers, some of them. A session that was closed before AgentMind asked gets no percentage. No agent writes down at which point it will compact.
 
-**What stands in it** is worked out by `src/usage/context.rs` when somebody opens the tab Context. Each answer says how many tokens it read and wrote. What it read beyond the answer before it is shared among the texts in between, by their length, at four letters for a token. The parts therefore always add up to the true number.
+**What stands in it** is worked out by `crates/graph/src/usage/context.rs` when somebody opens the tab Context. Each answer says how many tokens it read and wrote. What it read beyond the answer before it is shared among the texts in between, by their length, at four letters for a token. The parts therefore always add up to the true number.
 
 - What the first answer read beyond the known texts is the system prompt and the tools. No agent writes both down in full.
 - When a later answer read far more than the texts explain, the rest goes to "Notices". When it read less, thoughts go first, because agents leave out those of earlier turns, and then a little of everything.
