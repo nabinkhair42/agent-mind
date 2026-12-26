@@ -39,7 +39,14 @@ Sub-agents of Claude Code. None of this is documented: it was read in the progra
 - Claude Code starts helpers for itself, for example to shorten a session. They have no `.meta.json` and an id such as `a<name>-<16 hex digits>` or `hook-agent-…`. AgentMind does not list them, nor those marked `isObserver`, which Claude Code hides as well. Their edits still count for the session.
 - `subagents/workflows/<id>/journal.jsonl` is not an agent.
 
-Sub-agents of Codex, from the source of 0.178.0: each is a transcript of its own. Its first row, `session_meta`, has `source.subagent.thread_spawn` with `parent_thread_id`, `depth`, `agent_nickname` and `agent_role`, and `session_id` is the thread at the top. One that was started with the conversation so far begins with a copy of it: rows whose `ordinal` is below `subagent_history_start_ordinal` are not its own (seen with 0.178.0 and a stand-in model). AgentMind does not use this yet and shows each as a session.
+Sub-agents of Codex, from the source of 0.178.0 and from transcripts that this version wrote with a stand-in model:
+
+- Each is a transcript of its own beside the others. Its first row, `session_meta`, has `source.subagent.thread_spawn` with `parent_thread_id`, `depth`, `agent_nickname`, `agent_role` and `agent_path`, whose last part names the task. `session_id` is the thread at the top. Older versions lack it, so AgentMind goes up from one `parent_thread_id` to the next.
+- One that was started with the conversation so far begins with a copy of it, and `src/rollout.rs` reads the transcript without that copy. Rows whose `ordinal` is below `subagent_history_start_ordinal` are the copy. In a file without that number, its own rows begin with the first `task_started` whose `turn_id` is higher than its own id: ids of Codex grow with the time. In a file whose turns have no id either, the copy cannot be told from the rest, and shows.
+- The task can also come as a `response_item` of the type `agent_message`, which Codex can encrypt. Then the page has no task on top, only its name.
+- `source.subagent` is a word such as `review`, or `{"other": "guardian"}`, for Codex's own helpers. Codex lists these nowhere, so AgentMind does not either. Their edits and tokens count for the session.
+- It ends with `task_complete` or `turn_aborted`, and goes on with another `task_started`.
+- Up to AgentMind 0.4 each was a session of its own. The reader takes such a session out when it reads the transcript again, which happens once and only for these. One that Codex moved to `archived_sessions` before is taken out when the graph opens, and is not a sub-agent then, because that folder is not read.
 
 OpenCode:
 
@@ -56,7 +63,7 @@ OpenCode:
 
 GitHub Copilot:
 
-- A message that an agent or an automation wrote has a `source`. A helper agent's rows have an `agentId`. In the [public types](https://github.com/github/copilot-sdk/blob/main/nodejs/src/generated/session-events.ts) `subagent.started` ties that id to the `toolCallId` of the tool that started it, whose arguments hold the task, and `subagent.completed` or `subagent.failed` ends it. AgentMind does not show helpers yet. Copilot's own "go on" has `isAutopilotContinuation`. None of these counts as typed.
+- A message that an agent or an automation wrote has a `source`. A helper agent's rows have an `agentId`. In the [public types](https://github.com/github/copilot-sdk/blob/main/nodejs/src/generated/session-events.ts) `subagent.started` ties that id to the `toolCallId` of the tool that started it, whose arguments hold the task, and `subagent.completed` or `subagent.failed` ends it. Older versions had no `agentId` and named that call as `parentToolCallId` in each row. So one file holds the session and all of its sub-agents, and `src/ingest/copilot.rs` reads each row for the one it belongs to. The first prompt can stand there twice, in the call and as a message, and is kept once. Tried with test files of VS Code's source and made-up ones, not with a real sub-agent. Copilot's own "go on" has `isAutopilotContinuation`. None of these counts as typed.
 - Text that a hook adds at the end of a turn is stored exactly like typed text. AgentMind cannot tell them apart.
 - `tool.execution_complete` names the edited files.
 
@@ -90,7 +97,7 @@ Kiro, **not tried with a real Kiro**. Its maker documents no format. This is wha
 - No row names the title or the folder. They are in `session.json` beside `messages.jsonl`, or in `<id>.json` for version 2. Kiro finds the title later, so a change of that file alone is read too.
 - The `id` of a row can repeat, so a message is known by its place in the file.
 - A `tool_call` row is written when the tool has ended. So its commits are looked for from the last message on.
-- What sub-agents say is not shown. Their edits and commits count for the session.
+- A sub-agent has a transcript of its own with the same rows, but without its prompt. That is in the transcript of the session, in a row `sub_agent_start` with `subSessionId`, `subAgentName` and `prompt`, and `sub_agent_complete` ends it. Its answer is what it gives to the tool `subagent_response`. Atuin and AgentsView agree on this, and Atuin has a sample.
 - Kiro can cut a long text in the middle of a word ([report](https://github.com/kirodotdev/Kiro/issues/12763)).
 - Known from one source only, so not used: `denied` and `failed` as the `status` of a `tool_call` (a refused edit therefore counts as an edit), user rows that Kiro wrote itself, `pending_interaction` for a session that waits for its person, and `~/.kiro/session-leases/` for one that is open.
 - Not read: sessions of older editors in `globalStorage/kiro.kiroagent`, those of older command lines in `data.sqlite3`, and those in Kiro's cloud.
@@ -105,7 +112,7 @@ Cursor, **not tried with a real Cursor**. Its maker documents no format, but say
 - **That database can have [97 GB](https://forum.cursor.com/t/state-vscdb-grew-from-3-1-gb-97-gb-macos/166013).** AgentMind only looks up the one row by its key, never searches it, and reads no message from it.
 - **Opening a closed SQLite database can write beside it, also when it is opened read-only:** with a write-ahead log, SQLite makes a new `-wal` and `-shm`. So without a `-shm`, AgentMind opens it as `immutable`, which makes no file and takes no lock.
 - `store.db` also holds a key for encryption. The query picks two fields, so the key is never read into AgentMind.
-- What sub-agents say is not shown. Their edits and commits count for the session.
+- A sub-agent has a transcript of its own with the same rows, which begins with its task. Nothing in it names its type or ties it to the tool `Task` of the session. It counts as finished after an answer without a tool, or after `turn_ended`.
 - Nothing says whether a step failed, so a refused edit counts as an edit.
 - Known from one source only, so not used: notices of sub-agents inside `<user_query>`, which therefore show as the person's words, and `CURSOR_DATA_DIR`, which moves the transcripts. Harness Notes alone says that Cursor writes a transcript anew after it compacts. The graph then forgets what the new one lacks.
 - Not read: chats without a transcript, such as older ones, those that are not of an agent, and those of a person who [switched transcripts off](https://docs.grok.com/build/agents-window/hooks); older transcripts in `.txt`; chats on another machine through SSH, WSL or a container; `acp-sessions/`; and those in Cursor's cloud.
