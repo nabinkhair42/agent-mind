@@ -36,7 +36,7 @@ pub fn talk(kind: Kind, command: &str) -> Option<Talk> {
     if words.first() == Some(&"\0&") {
         words.remove(0);
     }
-    if words.last() == Some(&"\02>&1") {
+    if words.last() == Some(&"\x002>&1") {
         words.pop();
     }
     if words.iter().any(|word| word.starts_with('\0')) {
@@ -102,7 +102,7 @@ fn words(command: &str) -> Option<Vec<String>> {
                 rest = &rest[more..];
             }
             '2' if word.is_none() && rest.starts_with(">&1") => {
-                words.push("\02>&1".into());
+                words.push("\x002>&1".into());
                 rest = &rest[3..];
             }
             c if c.is_whitespace() => words.extend(word.take()),
