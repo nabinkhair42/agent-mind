@@ -20,7 +20,8 @@ mod vscode;
 pub use agents::{CLAUDE_NEEDED, RUNNING, add_mod, agent, loads_alone, models, move_mod, remove_mod};
 pub use ask::{ANSWER_TIME, ANSWERS, Asked, answer, answer_there, answered, questions, told};
 use begin::known_project;
-pub use begin::{REFUSED, fork, has_transcript, refuses, start, start_from, start_in};
+pub use begin::{REFUSED, again, can_start, fork, has_transcript, refuses, start, start_from, start_in, start_modes, task_models, task_modes};
+pub use vscode::OFF as VSCODE_OFF;
 pub use claude::{follow as claude_follow, in_shell, job_turn as claude_turn, wait_for_answer};
 pub use codex::our_turn as codex_turn;
 pub use cut::{edit, fork_at};
@@ -358,9 +359,14 @@ pub fn permit(store: &Store, homes: &Homes, session: &str, id: &str, yes: bool) 
     let (path, _) = source(store, session)?.ok_or("That session is not on this computer.")?;
     match Agent::of_source(&path) {
         Agent::Claude => claude::permit(&homes.data, session, id, yes),
-        _ => Err("AgentMind cannot answer that.".into()),
+        Agent::Codex => codex::permit(&homes.codex, session, id, yes),
+        Agent::OpenCode => opencode::permit(&homes.opencode, session, id, yes),
+        Agent::Copilot => vscode::permit(&homes.vscode, session, id, yes),
+        Agent::Antigravity | Agent::Kiro | Agent::Cursor => Err("AgentMind cannot answer that.".into()),
     }
 }
+
+const ANSWERED: &str = "It does not wait for this answer any more.";
 
 pub type Tell<'a> = dyn FnMut(Option<(Did, i64)>) -> bool + 'a;
 
@@ -371,7 +377,7 @@ pub fn goes_on(agent: Agent) -> Result<bool, Blocked> {
         Agent::Codex => codex::goes_on(),
         Agent::Claude => claude::goes_on(),
         Agent::OpenCode => Ok(false),
-        Agent::Copilot | Agent::Antigravity | Agent::Kiro | Agent::Cursor => Ok(acp::goes_on(agent)),
+        Agent::Copilot | Agent::Antigravity | Agent::Kiro | Agent::Cursor => Ok(agents::is_here(agent)),
     }
 }
 
@@ -410,16 +416,6 @@ pub fn starts_again(store: &Store, session: &str) -> Res<bool> {
 /// Whether AgentMind runs a program for a session itself when it goes on, so no other app has to be open.
 pub fn runs_itself(store: &Store, session: &str) -> Res<bool> {
     Ok(source(store, session)?.is_some_and(|(path, _)| acp::takes(&path)))
-}
-
-/// Whether AgentMind starts the tasks of an agent over the Agent Client Protocol, see ADR 0022.
-pub fn over_acp(agent: Agent) -> bool {
-    acp::speaks(agent)
-}
-
-/// The modes that a new task can begin in.
-pub fn start_modes(agent: Agent) -> Vec<agentmind::modes::Mode> {
-    if acp::speaks(agent) { acp::modes(agent) } else { agentmind::modes::offered(agent) }
 }
 
 /// What a person types in a terminal to run an agent.

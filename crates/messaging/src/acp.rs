@@ -11,7 +11,7 @@ mod told;
 
 use crate::agents::{self, QUICK};
 use crate::delivery::{Claimed, change, set_status, with_pictures};
-use crate::{Agent, AgentState, Blocked, Command, LiveSession, REFUSED, Res, Tell};
+use crate::{Agent, Blocked, Command, LiveSession, REFUSED, Res, Tell};
 use agentmind::live::{Did, now};
 use agentmind::models::{Choice, Model};
 use agentmind::modes::{self, Modes};
@@ -26,7 +26,7 @@ use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::mpsc::RecvTimeoutError;
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant, SystemTime};
+use std::time::{Duration, SystemTime};
 
 /// The sessions whose programs run.
 static OURS: Mutex<BTreeMap<String, Arc<Session>>> = Mutex::new(BTreeMap::new());
@@ -53,20 +53,6 @@ pub fn program(agent: Agent) -> Option<&'static str> {
 /// Asks the program of an agent for its version. None for the others.
 pub fn version(agent: Agent) -> Option<Res<String>> {
     Some(agents::run(&provider(agent)?.place(), &["--version"], None, QUICK).and_then(agents::Output::checked))
-}
-
-/// Whether the program of an agent is here, which its finished sessions need. Kept for some minutes: every look at a
-/// missing one asks the person's shell.
-pub fn goes_on(agent: Agent) -> bool {
-    static LAST: Mutex<BTreeMap<&str, (Instant, bool)>> = Mutex::new(BTreeMap::new());
-    if let Some((at, here)) = held(&LAST).get(agent.name())
-        && at.elapsed() < Duration::from_secs(5 * 60)
-    {
-        return *here;
-    }
-    let here = matches!(agents::agent(agent, false), AgentState::Found { .. });
-    held(&LAST).insert(agent.name(), (Instant::now(), here));
-    here
 }
 
 /// Starts a session with a task and returns its id. `data` is AgentMind's own folder. Can take a minute.
@@ -169,7 +155,7 @@ pub fn finished(store: &Store, agent: Agent, wanted: &[(String, String)]) -> Res
         }
     }
     // Asked last, because it can start a program.
-    found.retain(|_| goes_on(agent));
+    found.retain(|_| agents::is_here(agent));
     Ok(found)
 }
 
@@ -265,4 +251,3 @@ pub fn end() {
     let all = std::mem::take(&mut *held(&OURS));
     std::thread::scope(|scope| all.values().for_each(|session| drop(scope.spawn(|| session.close()))));
 }
-

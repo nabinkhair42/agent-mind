@@ -73,6 +73,8 @@ pub(crate) enum Ask {
     SessionModels { session: String },
     /// Only for a computer that says `modes`.
     SessionModes { session: String },
+    /// The same for a new task.
+    TaskModes { agent: String },
     /// Only for a computer whose `Live` says `lists_and_moves`, like the next one.
     Files { folder: String },
     /// Both are requests of `FollowUp`.
@@ -259,8 +261,10 @@ fn look_up(handler: &dyn Handler, store: &Mutex<Store>, peer: &Peer, ask: Ask, l
         Ask::Models { agent } if !handler.live().agents.contains(&agent) => return Err("that agent is not available there".into()),
         Ask::Models { agent } => serde_json::to_value(handler.models(&agent)?),
         Ask::SessionModels { session } => serde_json::to_value(handler.session_models(&session)?),
-        Ask::SessionModes { .. } if !handler.trusts(peer) => return Err(NOT_ACCEPTED.into()),
+        Ask::SessionModes { .. } | Ask::TaskModes { .. } if !handler.trusts(peer) => return Err(NOT_ACCEPTED.into()),
         Ask::SessionModes { session } => serde_json::to_value(handler.session_modes(&session)?),
+        Ask::TaskModes { agent } if !handler.live().agents.contains(&agent) => return Err("that agent is not available there".into()),
+        Ask::TaskModes { agent } => serde_json::to_value(handler.task_modes(&agent)?),
         Ask::Stop { session, turn } => serde_json::to_value(handler.stop(&session, &turn)?),
         Ask::Permit { .. } if !handler.trusts(peer) => return Err(NOT_ACCEPTED.into()),
         Ask::Permit { session, id, yes } => serde_json::to_value(handler.permit(&session, &id, yes)?),
@@ -350,7 +354,7 @@ pub(crate) fn clean(message: &impl Serialize) -> Res<Value> {
 
 pub(crate) fn check(ask: &Ask) -> Res<()> {
     let (request, text, names) = match ask {
-        Ask::Live { .. } | Ask::Files { .. } | Ask::Move { .. } | Ask::Models { .. } | Ask::SessionModels { .. } | Ask::SessionModes { .. } => return Ok(()),
+        Ask::Live { .. } | Ask::Files { .. } | Ask::Move { .. } | Ask::Models { .. } | Ask::SessionModels { .. } | Ask::SessionModes { .. } | Ask::TaskModes { .. } => return Ok(()),
         Ask::Follow { id } | Ask::Steps { message: id } | Ask::Pictures { message: id } | Ask::Context { session: id } if id.len() <= MAX_ID => return Ok(()),
         Ask::Work { id, from: other } | Ask::Output { id, step: other } | Ask::Stop { session: id, turn: other } | Ask::Permit { session: id, id: other, .. } if id.len() + other.len() <= MAX_ID => return Ok(()),
         Ask::Give { file } if file.id.len() + file.name.len() <= MAX_ID => return Ok(()),

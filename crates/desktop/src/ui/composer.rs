@@ -1,6 +1,6 @@
 //! The composer: the box where a person writes to an agent. The follow-ups that wait or were not delivered stand on a
 //! tray behind its top edge, so the box itself is only for writing. `shelf`, `field`, `writing`,
-//! `problem`, `known`, `send_button` and the `chooser` are shared with the New task page.
+//! `problem`, `refused`, `known`, `send_button` and the `chooser` are shared with the New task page.
 
 mod choice;
 pub mod chooser;
@@ -14,7 +14,7 @@ mod send;
 use choice::mode_rows;
 use chooser::{Chooser, Target};
 use other::rows;
-pub use pieces::{field, known, problem, send_button, shelf, tipped, writing};
+pub use pieces::{field, known, problem, refused, send_button, shelf, tipped, writing};
 use pieces::{hint, outline, outside, ring, small_button};
 use queue::Lift;
 

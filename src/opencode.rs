@@ -6,7 +6,7 @@ use crate::live::{self, uses};
 use crate::models::Choice;
 use crate::pictures;
 use crate::secrets::clean;
-use crate::steps::{end_turn, put_thought, put_worked, thought};
+use crate::steps::{end_turn, put_thought, put_worked, texts, thought};
 use crate::store::{Source, Store, clip, index_later, index_now, is_deleted, load_source, put_node, save_source};
 use crate::subagents::Subagent;
 use crate::turns::{Turn, Why};
@@ -351,6 +351,24 @@ pub(crate) fn each(db: &Path, session: &str, mut take: impl FnMut(&str, &Value, 
         take(&kind, &data, &all_parts(&theirs, &tables, &id, &data)?);
     }
     Ok(())
+}
+
+/// The tool call with this id.
+pub(crate) fn call(db: &Path, session: &str, id: &str) -> Res<Option<Value>> {
+    let mut found = None;
+    each(db, session, |_, _, parts| found = found.take().or_else(|| parts.iter().find(|part| part["type"] == "tool" && call_id(part) == id).cloned()))?;
+    Ok(found)
+}
+
+/// Version 1 has another name for it.
+pub(crate) fn call_id(part: &Value) -> &Value {
+    if part["callID"].is_string() { &part["callID"] } else { &part["id"] }
+}
+
+/// What a tool call gave back, or why it failed.
+pub(crate) fn output(state: &Value) -> String {
+    let output = [&state["error"]["message"], &state["error"], &state["output"]].into_iter().find_map(Value::as_str);
+    output.map_or_else(|| texts(&state["content"]), String::from)
 }
 
 /// The message that comes after another one. None after the last one, and an error when that one is gone.

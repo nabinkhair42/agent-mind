@@ -41,7 +41,7 @@ pub use agentmind_changes::{FileChange, Kind};
 pub use agentmind::models::{Choice, Model};
 pub use agentmind::modes::{Mode, Modes};
 use agentmind_messaging as messaging;
-pub use agentmind_messaging::{ANSWERS, ADD_ON_MISSING, ADD_ON_OFF, ADD_ON_RELOAD, ADD_ON_STARTING, AgentState, Blocked, CLAUDE_NEEDED, CLAUDE_SILENT, Command, FollowUps, Given, MAX_BYTES, REFUSED, RUNNING, loads_alone, program, unsure};
+pub use agentmind_messaging::{ANSWERS, ADD_ON_MISSING, ADD_ON_OFF, ADD_ON_RELOAD, ADD_ON_STARTING, AgentState, Blocked, CLAUDE_NEEDED, CLAUDE_SILENT, Command, FollowUps, Given, MAX_BYTES, REFUSED, RUNNING, VSCODE_OFF, loads_alone, program, unsure};
 use agentmind_sync::{self as sync, Near, Network};
 pub use agentmind_sync::{Opened, What};
 pub use agentmind_sync::{Found, INVITE_LIFE, Invited, Link, Looking, MAX_NAME, Nearby, Over, Reach, Step, Why, only_nearby};
@@ -63,6 +63,8 @@ pub struct App {
     work: Mutex<HashMap<i64, (sync::Work, bool)>>,
     /// The pictures of teammates' messages that were looked at last, by the key here. Also in memory only.
     shown: Mutex<Vec<(i64, Vec<Picture>)>>,
+    /// By the computer and the agent, the modes for a new task of an agent that has to be asked for them.
+    task_modes: Mutex<HashMap<(String, &'static str), Vec<Mode>>>,
     /// The system frees it when the program ends, also after a crash.
     _lock: File,
 }
@@ -222,7 +224,7 @@ impl App {
     }
 
     fn with(folders: Folders, network: Network, lock: File) -> Self {
-        Self { folders, graph: OnceLock::new(), agents: Arc::default(), team: Arc::new(Others::new(network)), work: Mutex::default(), shown: Mutex::default(), _lock: lock }
+        Self { folders, graph: OnceLock::new(), agents: Arc::default(), team: Arc::new(Others::new(network)), work: Mutex::default(), shown: Mutex::default(), task_modes: Mutex::default(), _lock: lock }
     }
 
     /// Starts the background work. `changed` is called from its threads whenever a new `overview` is worth reading.
@@ -295,6 +297,7 @@ impl App {
                     if session.goes_on && near.is_some_and(|near| near.live.refuses.iter().any(|refused| refused == there)) {
                         (session.goes_on, session.blocked) = (false, Some(messaging::REFUSED.into()));
                     }
+                    session.goes_on |= near.is_some_and(|near| near.mine && near.live.again.iter().any(|again| again == there));
                 } else if session.state == State::Elsewhere {
                     session.blocked = match link {
                         _ if removed.contains(computer) => Some(format!("{name} is no longer in the team.")),

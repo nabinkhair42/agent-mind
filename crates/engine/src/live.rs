@@ -186,8 +186,8 @@ impl Page {
         if let Some(stream) = stream.filter(|stream| stream.runs() && !matches!(self.source, Some(Source { agent: Agent::Codex, .. }))) {
             live.steps = stream.steps(Some(&self.file));
         }
-        // `Record::output` does not read the database of the first, and the files of the others do not have it.
-        if matches!(self.source, Some(Source { agent: Agent::OpenCode | Agent::Antigravity | Agent::Kiro, .. })) {
+        // The files of these do not have it.
+        if matches!(self.source, Some(Source { agent: Agent::Antigravity | Agent::Kiro, .. })) {
             live.steps.iter_mut().for_each(|now| now.step.id.clear());
         }
         if self.helper() {

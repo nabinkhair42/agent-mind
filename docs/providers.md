@@ -6,19 +6,20 @@ The goal is one row of "yes" for every feature. "no" means not built yet, "impos
 |---|---|---|---|---|---|---|---|---|
 | Show its sessions | yes | yes | yes | yes | yes | yes | yes | yes |
 | Follow an answer as it is written | yes | yes | yes | yes | yes | yes | yes | yes |
-| Start a task | yes | yes | no | no | yes | yes | yes | yes |
-| Another provider's chat goes on in it | yes | yes | no | no | yes | yes | yes | yes |
+| Start a task | yes | yes | yes | yes⁴ | yes | yes | yes | yes |
+| Another provider's chat goes on in it | yes | yes | yes | yes⁴ | yes | yes | yes | yes |
 | Send a follow-up | yes | yes | yes | yes | yes | yes | yes | yes |
+| Go on with a finished session from "My device" | yes | yes | yes | yes | yes | yes | yes | yes |
 | Send now, into the running turn | yes | yes | yes | yes | yes | impossible¹ | yes | yes |
 | Stop | yes | yes | yes | yes | yes | yes | yes | yes |
 | Choose model and strength | yes | yes | yes | yes | yes | yes | yes | yes |
 | Choose the mode | yes | yes | yes | yes | yes | yes | yes | yes |
-| Allow or deny what it asks | yes | no | no | no | yes | yes | yes | yes |
+| Allow or deny what it asks | yes | [in its shared server](agents.md#answering-a-question) | yes | yes | yes | yes | yes | yes |
 | Its own `/commands` | yes | no | yes | yes | yes | yes | yes | yes |
 | Pictures and files | yes | yes | yes | yes | yes | yes | yes | yes |
 | Fork | yes | yes | yes | no | no | no | no | no |
 | Edit a message, branch at an answer | yes | yes | yes | no | no | no | no | no |
-| Its steps open | yes | yes | no | yes | yes | yes | no² | no² |
+| Its steps open | yes | yes | yes | yes | yes | yes | no² | no² |
 | Its sub-agents | yes | no | yes | no | no | no | no | no |
 | Tokens | yes | yes | yes | yes | yes | impossible³ | no³ | impossible³ |
 | A copy of the session answers another agent | yes | yes | no | no | no | no | no | no |
@@ -35,3 +36,4 @@ The notes in the table:
 - ¹ In Cursor a second message ends the running turn, so it waits instead.
 - ² Their files do not say what came back from a tool, or only one source says so. While AgentMind follows an answer, its steps are shown.
 - ³ Cursor and Antigravity do not write tokens down, and Kiro counts credits. Antigravity's server tells those of a turn, but not of the turns before, so a sum would be wrong.
+- ⁴ A new task for Copilot goes to its program `copilot`, which needs no open window. Where that is not installed, VS Code takes it, and has to run.

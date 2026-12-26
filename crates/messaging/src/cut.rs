@@ -4,6 +4,7 @@
 
 use crate::agents::{ask, client};
 use crate::ask::run;
+use crate::local::uuid;
 use crate::{Agent, Blocked, Homes, Res, check, claude, codex, enqueue_with, goes_on, has_transcript, is_id, known_project, opencode, start_in};
 use agentmind::ingest::{Ingester, open};
 use agentmind::models::Choice;
@@ -99,7 +100,7 @@ fn cut(store: &Store, homes: &Homes, message: &Message, text: &str, choice: &Cho
             match claude_copy(store, message, &folder, without)? {
                 Some((copy, transcript)) => (copy, Some(transcript)),
                 // Nothing was said before it.
-                None => return start_in(&homes.data, agent, &folder, text, choice),
+                None => return start_in(homes, agent, &folder, text, choice),
             }
         }
         Agent::Codex => codex_copy(store, homes, message, without)?,
@@ -164,8 +165,7 @@ fn claude_copy(store: &Store, message: &Message, folder: &Path, without: bool) -
         let next = first(path, start, &own, |row| if row["parentUuid"] == *own { id(&row["uuid"]) } else { None })?;
         (own, next)
     };
-    let new = "SELECT lower(format('%s-%s-4%s-8%s-%s', hex(randomblob(4)), hex(randomblob(2)), substr(hex(randomblob(2)), 2), substr(hex(randomblob(2)), 2), hex(randomblob(6))))";
-    let new: String = store.conn.query_row(new, [], |r| r.get(0))?;
+    let new = uuid()?;
     let at = format!("--resume-session-at={keep}");
     let mut args = vec!["--safe-mode", "-p", "--resume", message.session, &at, "--fork-session", "--session-id", &new];
     // The copy goes on in the mode that its last row names.

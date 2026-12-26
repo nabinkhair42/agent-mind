@@ -7,7 +7,7 @@ use agentmind::models::Choice;
 use agentmind::{steps, usage};
 use agentmind::store::Store;
 use agentmind::team::Peer;
-use agentmind_messaging::{Agent, Homes, commands, deliver, end_ours, enqueue, enqueue_command, enqueue_from, enqueue_with, go_on, listen, live_sessions, models, permit, queued, send_now, session_modes, start, start_from, stop};
+use agentmind_messaging::{Agent, Homes, again, can_start, commands, deliver, end_ours, enqueue, enqueue_command, enqueue_from, enqueue_with, go_on, listen, live_sessions, models, permit, queued, send_now, session_modes, start, start_from, stop, task_models, task_modes};
 use serde_json::{Value, json};
 use std::io::{BufRead, Write};
 use std::path::{Path, PathBuf};
@@ -205,23 +205,29 @@ fn sessions_run_over_the_protocol() {
     let has = |name: &str, row: &str| got(name).iter().filter(|other| *other == row).count();
 
     fs::write(root.join("signed-out"), "").unwrap();
-    let why = start(&store, &root, Agent::Cursor, &cwd, "Add coupons", &none).unwrap_err().to_string();
+    let why = start(&store, &homes, Agent::Cursor, &cwd, "Add coupons", &none).unwrap_err().to_string();
     assert_eq!(why, "Cursor is not signed in on this device. Run cursor-agent login in a terminal, then try again.");
     assert!(live_sessions(&store, &homes, Agent::Cursor).unwrap().is_empty());
     fs::remove_file(root.join("signed-out")).unwrap();
     fs::remove_file(root.join("cursor-agent")).unwrap();
 
     for (agent, name, session, mode, path) in all {
-        let said = start_from(&store, &root, agent, &cwd, &sam, "Add coupons", &none).unwrap_err().to_string();
+        let said = start_from(&store, &homes, agent, &cwd, &sam, "Add coupons", &none).unwrap_err().to_string();
         assert!(said.contains("Only the person at that computer") && got(name).is_empty(), "{said}");
         // A task, with a model and a mode.
-        assert_eq!(start(&store, &root, agent, &cwd, "Add coupons", &choose(mode)).unwrap(), session);
+        assert_eq!(start(&store, &homes, agent, &cwd, "Add coupons", &choose(mode)).unwrap(), session);
         assert_eq!(has(name, "prompt Add coupons"), 1);
         assert!(got(name).iter().any(|row| row.ends_with(" big")), "{:?}", got(name));
         assert_eq!(got(name).iter().any(|row| row.ends_with(" plan")), mode == "plan", "{:?}", got(name));
         assert_eq!(models(&homes, agent).unwrap().iter().map(|model| model.id.as_str()).collect::<Vec<_>>(), ["small", "big"]);
         assert_eq!(runs(name), 1, "the models are known from the session");
         source(path, session);
+        assert!(again(&store).unwrap().contains(&(agent, false, session.to_string())));
+        // Copilot's own program comes before VS Code, and what a task can choose is from it.
+        fs::create_dir_all(root.join("vscode/agent-host")).unwrap();
+        let modes = task_modes(&homes, agent).unwrap();
+        assert!(can_start(&homes, agent) && modes.iter().any(|known| known.id == mode) && modes.iter().all(|mode| mode.id != "autopilot"));
+        assert_eq!(task_models(&homes, agent).unwrap().len(), 2);
 
         // The next words go to the same program, a command too.
         let next = || wait_for("it is free", || live_sessions(&store, &homes, agent).unwrap().into_iter().find(|s| s.busy == Some(false) && s.session == session));

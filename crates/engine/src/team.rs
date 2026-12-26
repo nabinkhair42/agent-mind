@@ -400,6 +400,8 @@ struct Offer {
     /// The project of each folder.
     projects: Vec<String>,
     agents: Vec<String>,
+    /// See `messaging::again`.
+    again: Vec<(Agent, bool, String)>,
 }
 
 /// A folder can be removed without a change in the graph. Until this is over, a task there fails with a message.
@@ -430,13 +432,17 @@ impl Handler for Here {
         let text = attached::unpack(&self.folders.data, &sender.id, text).map_err(app::text)?;
         // Its own connection, because the agent can take half a minute.
         let store = Store::open(&self.folders.graph()).map_err(app::text)?;
-        let id = messaging::start_from(&store, &self.folders.data, agent, folder, sender, &text, choice).map_err(app::text)?;
+        let id = messaging::start_from(&store, &self.folders.homes(), agent, folder, sender, &text, choice).map_err(app::text)?;
         self.agents.wake();
         Ok(id)
     }
 
     fn models(&self, agent: &str) -> Reply<Vec<Model>> {
-        messaging::models(&self.folders.homes(), Agent::named(agent).ok_or("that agent is not known on this computer")?).map_err(text)
+        messaging::task_models(&self.folders.homes(), known(agent)?).map_err(text)
+    }
+
+    fn task_modes(&self, agent: &str) -> Reply<Modes> {
+        Ok(Modes { now: None, all: messaging::task_modes(&self.folders.homes(), known(agent)?).map_err(text)? })
     }
 
     fn session_models(&self, session: &str) -> Reply<Vec<Model>> {
@@ -474,13 +480,17 @@ impl Handler for Here {
             let mut agents: Vec<_> = graph::sources(&store.conn).unwrap_or_default().into_values().map(|s| s.0.name().into()).collect();
             agents.sort();
             agents.dedup();
-            *offer = Some(Offer { at: Instant::now(), change, folders, projects, agents });
+            let again = messaging::again(&store).unwrap_or_default();
+            *offer = Some(Offer { at: Instant::now(), change, folders, projects, agents, again });
         }
-        let (folders, projects, agents) = offer.as_ref().map(|o| (o.folders.clone(), o.projects.clone(), o.agents.clone())).unwrap_or_default();
+        let (folders, projects, agents, again) = offer.as_ref().map(|o| (o.folders.clone(), o.projects.clone(), o.agents.clone(), o.again.clone())).unwrap_or_default();
         let goes_on = [Agent::Claude, Agent::Codex].into_iter().filter(|agent| self.agents.goes_on(*agent) == Ok(true)).map(|agent| agent.name().into());
-        let starts = messaging::ASKED.into_iter().filter(|agent| messaging::over_acp(*agent) && self.agents.goes_on(*agent) == Ok(true));
-        let starts = starts.map(|agent| agent.name().into()).collect();
-        Live { sessions, folders, projects, agents, starts, goes_on: goes_on.collect(), refuses: messaging::refuses(&store).unwrap_or_default(), chooses: true, switches: true, modes: true, takes_files: true, limits: agentmind::usage::limits(&store.conn).unwrap_or_default(), version: crate::start::VERSION.into(), ..Default::default() }
+        let starts = self.agents.starts();
+        // One of OpenCode needs only the program with which tasks start.
+        let here = |agent: Agent, vscode: bool| if vscode { self.agents.vscode_runs() } else { agent == Agent::OpenCode && starts.contains(&agent) || self.agents.goes_on(agent) == Ok(true) };
+        let again = again.into_iter().filter(|(agent, vscode, _)| here(*agent, *vscode)).map(|(.., session)| session).collect();
+        let starts = starts.iter().filter(|agent| !matches!(agent, Agent::Claude | Agent::Codex)).map(|agent| agent.name().into()).collect();
+        Live { sessions, folders, projects, agents, again, starts, goes_on: goes_on.collect(), refuses: messaging::refuses(&store).unwrap_or_default(), chooses: true, switches: true, modes: true, takes_files: true, limits: agentmind::usage::limits(&store.conn).unwrap_or_default(), version: crate::start::VERSION.into(), ..Default::default() }
     }
 
     fn follow(&self, id: &str) -> Reply<watch::Receiver<agentmind::live::Live>> {
@@ -641,6 +651,10 @@ pub(crate) fn stop(folders: &Folders, session: &str, turn: &str) -> Reply<()> {
 pub(crate) fn permit(folders: &Folders, session: &str, id: &str, yes: bool) -> Reply<()> {
     let store = Store::open(&folders.graph()).map_err(app::text)?;
     messaging::permit(&store, &folders.homes(), session, id, yes).map_err(|e| clean(&app::text(e)))
+}
+
+fn known(agent: &str) -> Reply<Agent> {
+    Agent::named(agent).ok_or_else(|| "that agent is not known on this computer".into())
 }
 
 /// The graph's id for one of this computer's sessions. A teammate's session is never found by it, because only this

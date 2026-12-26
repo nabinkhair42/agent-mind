@@ -1,7 +1,7 @@
 //! The New task page: what to do, on which computer, in which project and with which agent.
 
 use super::composer::chooser::{Chooser, Target, add_button, boxed, page, pictures_row, with_list};
-use super::composer::{field, known, problem, send_button, shelf, tipped, writing};
+use super::composer::{field, known, refused, send_button, shelf, tipped, writing};
 use super::agent_menu::AgentMenu;
 use super::parts;
 use super::picker::{Choice, Chosen, Picker};
@@ -17,7 +17,7 @@ use gpui_kit::component::input::{InputEvent, TextareaState};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::component::{ActiveTheme as _, Disableable as _, Icon, IconName, Sizable as _, h_flex, v_flex};
 use gpui_kit::*;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -578,7 +578,11 @@ impl Render for NewTask {
                 let line = h_flex().h(theme::QUEUE_ROW).px(theme::NEAR).text_size(theme::SMALL).text_color(theme.muted_foreground);
                 line.child(known(words::brief(good), good.clone())).into_any_element()
             }
-            Err(why) => problem(why.clone(), cx).into_any_element(),
+            Err(why) => {
+                let here = self.at(cx).is_some_and(|computer| computer.id == HERE);
+                let folder = self.folder(cx).filter(|_| here).map(|folder| PathBuf::from(&folder.path));
+                refused(why.clone(), folder, cx).into_any_element()
+            }
         });
         let line = h_flex()
             .w_full()

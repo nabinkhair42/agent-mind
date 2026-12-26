@@ -79,6 +79,12 @@ impl Team {
         self.ask(computer, &Ask::SessionModes { session: session.into() }).await
     }
 
+    /// The modes that a new task can begin in there, for an agent whose modes are not the same everywhere. An older
+    /// AgentMind hangs up.
+    pub async fn task_modes(&self, computer: &str, agent: &str) -> Res<Modes> {
+        self.ask(computer, &Ask::TaskModes { agent: agent.into() }).await
+    }
+
     /// The models that a session on one computer can go on with. An error also says why there are none.
     pub async fn session_models(&self, computer: &str, session: &str) -> Res<Vec<Model>> {
         if !self.live(computer).await?.switches {
