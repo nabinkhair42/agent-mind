@@ -217,7 +217,7 @@ pub(super) mod tests {
 
     /// A running turn as the stand-in host gives it, and what follows.
     pub fn turn() -> Value {
-        let message = json!({ "text": "Count the apples", "agent": { "uri": "made-up:/reviewer" } });
+        let message = json!({ "text": "Count the apples", "agent": { "uri": "made-up:/reviewer" }, "model": { "id": "glm-6" } });
         json!({ "id": "t", "startedAt": "2026-01-02T03:04:05.000Z", "message": message, "responseParts": [
             { "kind": "markdown", "id": "m1", "content": "I look." },
             { "kind": "toolCall", "toolCall": { "toolCallId": "c1", "toolName": "view", "status": "running", "toolInput": "{\"path\":\"/shop/cart.rs\"}" } },

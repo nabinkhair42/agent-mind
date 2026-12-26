@@ -463,3 +463,33 @@ fn a_task_starts_with_what_its_folder_offers_and_leaves_no_empty_session() {
     assert!(requests[1].starts_with("POST /api/session/ses_new/prompt ") && requests[1].contains("hello"));
     assert_eq!((requests.len(), requests[5].as_str()), (6, "DELETE /api/session/ses_new "), "{requests:?}");
 }
+
+#[test]
+fn a_window_is_as_large_as_that_of_the_last_model() {
+    let lists = Arc::new(Mutex::new(0));
+    let asked = lists.clone();
+    let dir = serve("size", move |line, _| {
+        let model = |provider: &str, size: i64| json!({ "id": "m", "providerID": provider, "limit": { "context": size } });
+        let last = |provider: &str| (200, json!({ "data": [{ "model": { "id": "m", "providerID": provider } }] }));
+        Some(match () {
+            _ if line.starts_with("GET /api/session/ses_a/message?limit=1&order=desc&type=assistant ") => last("one"),
+            _ if line.starts_with("GET /api/session/ses_b/message?") => last("two"),
+            _ if line.starts_with("GET /api/model?location%5Bdirectory%5D=%2Fsize ") => {
+                *asked.lock().unwrap() += 1;
+                (200, json!({ "data": [model("one", 64_000), model("two", 32_000)] }))
+            }
+            _ => (200, json!({ "data": [] })), // One without an answer.
+        })
+    });
+    let wanted = ["ses_a", "ses_b", "ses_new"].map(|id| (id.to_string(), "/size".to_string()));
+    assert_eq!(sizes(&dir, &wanted), [("ses_a".into(), 64_000), ("ses_b".into(), 32_000)]);
+
+    let store = agentmind::store::Store::open(Path::new(":memory:")).unwrap();
+    store.conn.execute("INSERT INTO context VALUES ('session:ses_a', 7, 500, NULL)", []).unwrap();
+    let homes = crate::Homes { data: dir.join("no"), codex: dir.join("no"), opencode: dir.clone(), vscode: dir.join("no") };
+    let open = LiveSession { agent: Agent::OpenCode, session: "ses_a".into(), cwd: "/size".into(), busy: Some(false), started_at: None, needs_you: None, can_send: true, blocked: None, joins: true };
+    crate::note_sizes(&store, &homes, Agent::OpenCode, &[open]).unwrap();
+    let window = agentmind::usage::of(&store.conn, "session:ses_a").unwrap().unwrap().window.unwrap();
+    assert_eq!((window.used, window.size, *lists.lock().unwrap()), (500, Some(64_000), 1), "the long list is read once");
+    std::fs::remove_dir_all(&dir).unwrap();
+}

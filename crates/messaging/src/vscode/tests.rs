@@ -84,7 +84,7 @@ fn host(name: &'static str, calls: Arc<Mutex<Vec<Value>>>) -> u16 {
                         if chat == "ahp-root://" {
                             let effort = json!({ "properties": { EFFORT: { "enum": ["low", "high"], "default": "low" } } });
                             let models = json!([
-                                { "id": "gpt-6-sol", "configSchema": effort }, { "id": "glm-6" }, { "id": "off", "policyState": "disabled" }
+                                { "id": "gpt-6-sol", "configSchema": effort }, { "id": "glm-6", "maxContextWindow": 90_000 }, { "id": "off", "policyState": "disabled" }
                             ]);
                             let agents = json!([{ "provider": "claude", "models": [{ "id": "other" }] }, { "provider": "copilotcli", "models": models }]);
                             write(&mut stream, &json!({ "id": id, "result": { "snapshot": { "state": { "agents": agents } } } }).to_string());
@@ -193,6 +193,7 @@ fn sessions_are_listed_and_follow_ups_queued_through_the_editor() {
     let offered: Vec<_> = models(&dir, "sdk-1").unwrap().into_iter().map(|m| (m.id, m.name, m.efforts.len(), m.effort)).collect();
     assert_eq!(offered, [("gpt-6-sol".into(), "GPT 6 Sol".into(), 2, Some("low".into())), ("glm-6".into(), "GLM 6".into(), 0, None)]);
     assert!(models(&dir, "nope").is_err());
+    assert_eq!(sizes(&dir, ["sdk-1", "nope"].map(|id| (id.into(), String::new())).to_vec()), [("sdk-1".into(), 90_000)]);
     send(&dir, "sdk-6", "k5", "think", false, false, &[], &Choice::new(Some("gpt-6-sol"), Some("high"))).unwrap();
     for odd in [Choice::new(Some("off"), None), Choice::new(Some("glm-6"), Some("high"))] {
         assert!(send(&dir, "sdk-6", "k6", "never", false, false, &[], &odd).unwrap_err().to_string().contains("nothing was sent"));

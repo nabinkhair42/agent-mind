@@ -3,11 +3,13 @@
 
 mod begin;
 mod live;
+mod size;
 #[cfg(test)]
 mod tests;
 
 pub use begin::{OFF, models_here, start};
 pub use live::listen;
+pub use size::sizes;
 
 use crate::local::{LIMIT, Limited, Timed, Until, connect, gone};
 use crate::{Agent, LiveSession, Res, Sent};
@@ -459,11 +461,16 @@ impl Host {
         known.or_else(|| self.sessions(&[]).ok()?.into_iter().find(|(_, id, _)| id == session).map(|(_, _, chat)| chat))
     }
 
-    /// What it offers for Copilot, in its own order.
-    fn models(&mut self) -> Res<Vec<Model>> {
+    /// The models for Copilot, as the editor describes them.
+    fn offers(&mut self) -> Res<Vec<Value>> {
         let root = self.call("subscribe", json!({ "channel": "ahp-root://" }))?;
         let agents = root["snapshot"]["state"]["agents"].as_array().ok_or("VS Code did not list its models in a form AgentMind can read.")?;
         let copilot = agents.iter().find(|agent| agent["provider"] == "copilotcli");
+        Ok(copilot.and_then(|agent| agent["models"].as_array()).cloned().unwrap_or_default())
+    }
+
+    /// What it offers for Copilot, in its own order.
+    fn models(&mut self) -> Res<Vec<Model>> {
         let model = |row: &Value| {
             let id = row["id"].as_str().filter(|id| is_id(id) && row["policyState"] != "disabled")?;
             let effort = &row["configSchema"]["properties"][EFFORT];
@@ -471,7 +478,7 @@ impl Host {
             let usual = effort["default"].as_str().filter(|usual| efforts.iter().any(|known| known == usual)).map(String::from);
             Some(Model { id: id.into(), name: models::name(id), efforts, effort: usual })
         };
-        Ok(copilot.and_then(|agent| agent["models"].as_array()).into_iter().flatten().filter_map(model).collect())
+        Ok(self.offers()?.iter().filter_map(model).collect())
     }
 
     /// The open Copilot sessions: what the host says about each, Copilot's own id for it and its chat. The host lists
