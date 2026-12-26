@@ -8,10 +8,10 @@ use super::provider::{Provider, Steers};
 use crate::agents::{QUICK, SLOW};
 use crate::delivery::{Claimed, Sent, UNSURE};
 use crate::queue::offered;
-use crate::{Command, LiveSession, Res, is_id};
+use crate::{Agent, Command, LiveSession, Res, is_id};
 use agentmind::live::{Did, now};
 use agentmind::models::{Choice, Model};
-use agentmind::modes::Modes;
+use agentmind::modes::{self, Modes};
 use agentmind::store::held;
 use serde_json::{Value, json};
 use std::path::Path;
@@ -29,6 +29,15 @@ const LISTS: Duration = Duration::from_secs(2);
 /// What happened, and when.
 type Timed = (Did, i64);
 
+/// What a program begins with.
+#[derive(Clone, Copy)]
+pub enum Opens<'a> {
+    New,
+    Old(&'a str),
+    /// A new session that knows what this one does.
+    Copy(&'a str),
+}
+
 pub struct Session {
     pub provider: &'static Provider,
     link: Link,
@@ -40,11 +49,11 @@ pub struct Session {
 }
 
 impl Session {
-    /// Starts the program, and in it a new session in `folder`, or the one with the id `old`. Can take a minute.
-    pub fn open(provider: &'static Provider, folder: &Path, old: Option<&str>) -> Res<Arc<Self>> {
-        let (link, output) = Link::open(provider, folder)?;
+    /// Starts the program, and in it a session in `folder`. `free` is for the mode without checks. Can take a minute.
+    pub fn open(provider: &'static Provider, folder: &Path, what: Opens, free: bool) -> Res<Arc<Self>> {
+        let (link, output) = Link::open(provider, if free { provider.freeing() } else { &[] }, folder)?;
         let (cwd, news) = (folder.to_string_lossy().into_owned(), Condvar::new());
-        let session = Arc::new(Self { provider, link, cwd, started_at: now(), now: Mutex::new(Now::new(provider)), news });
+        let session = Arc::new(Self { provider, link, cwd, started_at: now(), now: Mutex::new(Now::new(provider, free)), news });
         let reader = session.clone();
         std::thread::spawn(move || {
             reader.link.read(output, |message| reader.hear(message));
@@ -52,31 +61,44 @@ impl Session {
             now.end(true);
             reader.news.notify_all();
         });
-        session.begin(old).inspect_err(|_| session.link.close())?;
+        session.begin(what).inspect_err(|_| session.link.close())?;
         Ok(session)
     }
 
-    fn begin(&self, old: Option<&str>) -> Res<()> {
-        let what = if old.is_some() { "open this session" } else { "start" };
+    fn begin(&self, opens: Opens) -> Res<()> {
+        let (from, what) = match opens {
+            Opens::New => (None, "start"),
+            Opens::Old(old) => (Some(old), "open this session"),
+            Opens::Copy(old) => (Some(old), "copy this session"),
+        };
+        let old = if let Opens::Old(old) = opens { Some(old) } else { None };
         let why = |failed| self.provider.why(failed, what);
         let hello = self.link.call("initialize", self.provider.hello(), SLOW).map_err(why)?;
         let can = &hello["agentCapabilities"];
         {
             let mut now = held(&self.now);
             now.images = can["promptCapabilities"]["image"] == true;
+            now.copies = can["sessionCapabilities"]["fork"].is_object();
             now.steers = self.provider.steers(hello["agentInfo"]["version"].as_str().unwrap_or_default());
             // `session/load` tells the whole conversation once more, and that is no news.
             (now.id, now.replays) = (old.unwrap_or_default().into(), old.is_some());
         }
-        let method = match old {
-            None => "session/new",
-            Some(_) if can["sessionCapabilities"]["resume"].is_object() => "session/resume",
-            Some(_) if can["loadSession"] == true => "session/load",
-            Some(_) => return Err(format!("This {} cannot go on with a session. Update it, then try again.", self.provider.name).into()),
+        // Kiro forgets it with its program, and takes it only with these two.
+        let preset = held(&self.now).free && self.provider.agent == Agent::Kiro;
+        let method = match opens {
+            Opens::New => "session/new",
+            Opens::Copy(_) if can["sessionCapabilities"]["fork"].is_object() => "session/fork",
+            Opens::Copy(_) => return Err(format!("This {} cannot copy a session.", self.provider.name).into()),
+            Opens::Old(_) if !preset && can["sessionCapabilities"]["resume"].is_object() => "session/resume",
+            Opens::Old(_) if can["loadSession"] == true => "session/load",
+            Opens::Old(_) => return Err(format!("This {} cannot go on with a session. Update it, then try again.", self.provider.name).into()),
         };
         let mut params = json!({"cwd": self.cwd, "mcpServers": []});
-        if let Some(old) = old {
-            params["sessionId"] = old.into();
+        if let Some(from) = from {
+            params["sessionId"] = from.into();
+        }
+        if preset {
+            params["_meta"] = json!({"kiro": {"policyPreset": ["allow-all"]}});
         }
         let opened = self.link.call(method, params, SLOW).map_err(why)?;
         let mut now = held(&self.now);
@@ -117,9 +139,17 @@ impl Session {
         self.news.wait_timeout_while(held(&self.now), limit, |now| !done(now)).unwrap_or_else(|e| e.into_inner()).0
     }
 
-    /// Takes over a model, a strength and a mode, and holds back a session that would do everything unasked.
+    /// Takes over a model, a strength and a mode, and holds back a session that would do everything unasked, unless the person
+    /// chose just that.
     pub fn choose(&self, choice: &Choice) -> Res<()> {
-        for (what, value) in [(What::Model, &choice.model), (What::Effort, &choice.effort), (What::Mode, &choice.mode)] {
+        let before = self.free();
+        held(&self.now).free = choice.mode.as_deref().map_or(before, modes::unchecked);
+        self.change(choice).inspect_err(|_| held(&self.now).free = before)
+    }
+
+    fn change(&self, choice: &Choice) -> Res<()> {
+        let mode = &choice.mode.clone().filter(|mode| !modes::unchecked(mode));
+        for (what, value) in [(What::Model, &choice.model), (What::Effort, &choice.effort), (What::Mode, mode)] {
             if let Some(value) = value {
                 let change = held(&self.now).change(what, value)?;
                 self.set(change)?;
@@ -233,8 +263,18 @@ impl Session {
         held(&self.now).id.clone()
     }
 
+    /// Whether it works without checks, because the person chose that.
+    pub fn free(&self) -> bool {
+        held(&self.now).free
+    }
+
     pub fn takes_pictures(&self) -> bool {
         held(&self.now).images
+    }
+
+    /// Whether its server makes copies of a session.
+    pub fn copies(&self) -> bool {
+        held(&self.now).copies
     }
 
     pub fn commands(&self) -> Vec<Command> {
@@ -297,10 +337,10 @@ fn cancelled() -> Value {
 }
 
 /// Hands over one follow-up.
-pub fn hand_over(session: &Session, text: &str, pictures: &[Sent], followup: &Claimed) -> Res<()> {
+pub fn hand_over(session: &Session, text: &str, pictures: &[Sent], followup: &Claimed, choice: &Choice) -> Res<()> {
     if followup.now && session.steer(text, pictures, &followup.key)? {
         return Ok(());
     }
-    session.choose(&followup.choice)?;
+    session.choose(choice)?;
     session.say(text, pictures, &followup.key)
 }

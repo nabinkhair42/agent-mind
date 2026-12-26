@@ -1,6 +1,6 @@
 {
   "name": "agentmind",
-  "version": "0.4.0",
+  "version": "0.4.1",
   "description": "Hands follow-ups you queue in AgentMind to this session when it is ready",
   "author": { "name": "AgentMind contributors" },
   "license": "MIT",

@@ -210,9 +210,10 @@ fn on_mac(window: &Window) -> bool {
     cfg!(target_os = "macos") && !window.is_fullscreen()
 }
 
-/// A button in a title bar. On Windows a press there moves the window, unless something is in the way.
+/// A button in a title bar, or a row of them. On Windows a press there moves the window, unless something hides the bar from
+/// the pointer completely: `block_mouse_except_scroll` does not.
 fn in_bar(button: impl IntoElement) -> Div {
-    div().flex_none().block_mouse_except_scroll().child(button)
+    div().flex_none().occlude().child(button)
 }
 
 /// The top row of a page. The window can be moved by it, and on Windows and Linux it ends with the window's buttons. Those that a Linux desktop puts at the left are drawn by the shell, in the corner of the window.
@@ -242,4 +243,37 @@ fn still<V: Render>(view: &Entity<V>, window: &Window) -> AnyElement {
         return view.clone().into_any_element();
     }
     AnyView::from(view.clone()).cached(StyleRefinement::default().size_full()).into_any_element()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    // The kit has a `test` of its own.
+    use core::prelude::v1::test;
+
+    /// A bar of 200 px with a row of 50 px in it, and the place of the bar for the pointer.
+    struct Bar(Rc<Cell<Option<HitboxId>>>);
+
+    impl Render for Bar {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            let place = self.0.clone();
+            let bar = canvas(move |bounds, window, _| place.set(Some(window.insert_hitbox(bounds, HitboxBehavior::Normal).id)), |_, _, _, _| ());
+            let row = in_bar(div().id("row").overflow_x_scroll().child(div().size(px(50.))));
+            div().relative().w(px(200.)).h(px(50.)).child(bar.absolute().inset_0()).child(div().absolute().top_0().left_0().child(row))
+        }
+    }
+
+    #[gpui_kit::test]
+    fn a_click_on_a_button_in_a_bar_does_not_reach_the_bar(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        let place = Rc::new(Cell::new(None));
+        let (_, cx) = cx.add_window_view(|_, _| Bar(place.clone()));
+        let mut reaches = |x: f32| {
+            cx.simulate_mouse_move(point(px(x), px(20.)), None, Modifiers::default());
+            cx.run_until_parked();
+            // Windows asks exactly this before it takes a press for one on the bar.
+            cx.update(|window, _| place.get().unwrap().should_handle_scroll(window))
+        };
+        assert_eq!([reaches(20.), reaches(120.)], [false, true]);
+    }
 }

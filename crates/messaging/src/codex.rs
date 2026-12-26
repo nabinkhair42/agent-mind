@@ -1,9 +1,11 @@
 //! Codex's sessions: which are open, which can go on, and the way in for a follow-up to each.
 
+mod commands;
 mod server;
 
+pub use commands::commands;
 use server::switch;
-pub use server::{join, listen, note_joins, permit};
+pub use server::{ELSEWHERE, join, listen, note_joins, permit};
 
 use crate::agents::{self, codex_exec, older};
 use crate::{Agent, AgentState, Blocked, LiveSession, REFUSED, Res};
@@ -159,21 +161,23 @@ pub fn finished(store: &Store, live: &[LiveSession]) -> Res<Vec<LiveSession>> {
 /// `may_start` says whether this follow-up may start a finished session.
 /// With a `choice` an open session changes its model or its mode first, and gets the text only after Codex accepted that.
 pub fn send(home: &Path, session: &LiveSession, text: &str, may_start: bool, choice: &Choice) -> Res<()> {
+    let Some(text) = commands::run(home, &session.session, text, choice)? else { return Ok(()) };
     if !is_open(home, &session.session) {
         if !may_start {
             return Err(REFUSED.into());
         }
-        return go_on(home, goes_on(), session, text, choice);
+        return go_on(home, goes_on(), session, &text, choice);
     }
-    queue(home, session, text, choice)
+    queue(home, session, &text, choice)
 }
 
-/// What a mode is made of: the sandbox, the permission profile that is the same, and who decides about what goes beyond it.
-pub(crate) fn settings(mode: &str) -> Result<[&'static str; 3], &'static str> {
+/// What a mode is made of: the sandbox, the permission profile that is the same, when Codex asks, and who decides then.
+pub(crate) fn settings(mode: &str) -> Result<[&'static str; 4], &'static str> {
     match mode {
-        "read-only" => Ok(["read-only", ":read-only", "user"]),
-        "workspace" => Ok(["workspace-write", ":workspace", "user"]),
-        "approve-for-me" => Ok(["workspace-write", ":workspace", "auto_review"]),
+        "read-only" => Ok(["read-only", ":read-only", "on-request", "user"]),
+        "workspace" => Ok(["workspace-write", ":workspace", "on-request", "user"]),
+        "approve-for-me" => Ok(["workspace-write", ":workspace", "on-request", "auto_review"]),
+        "full-access" => Ok(["danger-full-access", ":danger-full-access", "never", "user"]),
         _ => Err(modes::REFUSED),
     }
 }
@@ -191,6 +195,11 @@ pub(crate) fn present(transcript: &Path) -> Option<&'static str> {
         ("danger-full-access", _) => Some("full-access"),
         _ => None,
     }
+}
+
+/// When the last turn in a transcript began.
+pub(crate) fn last_turn(transcript: &Path) -> Option<String> {
+    Some(crate::modes::last(transcript, "turn_context")?["timestamp"].as_str()?.into())
 }
 
 fn queue(home: &Path, session: &LiveSession, text: &str, choice: &Choice) -> Res<()> {

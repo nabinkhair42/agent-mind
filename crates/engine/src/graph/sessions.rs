@@ -92,6 +92,8 @@ pub struct Session {
     pub goes_on: bool,
     /// The same, but only VS Code can do it, and it is closed. A follow-up waits until it is open.
     pub needs_app: bool,
+    /// A new session can begin as a copy of it. Not said for Claude Code, Codex and OpenCode, and never for a teammate's session.
+    pub copies: bool,
     /// `App::send_now` is possible at this moment. Never for a teammate's session.
     pub joinable: bool,
     pub paused: Option<Paused>,
@@ -219,6 +221,7 @@ impl Graph {
                     was_open: false,
                     goes_on: false,
                     needs_app: false,
+                    copies: false,
                     joinable: open.is_some_and(|o| o.joins && o.can_send && o.busy == Some(true) && o.needs_you.is_none()),
                     paused: None,
                     rights: None,

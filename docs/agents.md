@@ -299,12 +299,13 @@ Claude Code has no stream of its own for a session that is open in a terminal, b
 
 **Going on with a finished Claude Code session** (`crates/messaging/src/claude.rs`, tried with 2.1.352 on macOS with a stand-in model): `claude --resume <full id> --bg --permission-mode <last mode> --plugin-dir <copy of the mod> --settings <where agentmind is> -- "<words>"`, in the session's own folder. It stays the same session with the same model, and the words count as the person's. A leading `/compact` runs as a command.
 
-- **Always give the mode the first time.** It is `permissionMode` on the newest row that has one, of any type: a row `permission-mode` appears when the person chooses a mode without writing. Without it, sessions in Manual and in Accept edits ran in Auto after a stop and a second resume, which is more than the person allowed. AgentMind never passes `bypassPermissions`: such a session, and one whose mode is not known, goes on in `default`, where it asks before each change.
+- **Always give the mode the first time.** It is `permissionMode` on the newest row that has one, of any type: a row `permission-mode` appears when the person chooses a mode without writing. Without it, sessions in Manual and in Accept edits ran in Auto after a stop and a second resume, which is more than the person allowed. AgentMind passes `bypassPermissions` only where the person chose it in AgentMind for this session ([modes](modes.md#without-checks)): any other session that was in it, and one whose mode is not known, goes on in `default`, where it asks before each change.
+- **`--bg` with `bypassPermissions` needs the warning accepted once** (tried). Without that it prints "requires accepting the disclaimer first" and ends with 1. Where the settings have `disableBypassPermissionsMode`, it starts all the same, in another mode and without a word, so AgentMind looks at the mode afterwards. A copy made with `--fork-session` does not take the mode over.
 - **Pass no flags once the session has a row in `claude agents --json --all`**, because flags make a copy. It then gets the mode it was started with, which Claude Code keeps as `respawnFlags` in `jobs/<short id>/state.json` of its folder. That file is not documented. When it allows more than the session had last, or cannot be read, AgentMind does not start the session and says so.
 - An old background session that was started without a mode wakes in today's default mode, not in the one from then (tried: begun in Manual, and in Accept edits after the setting was changed). That is accepted: the person chose this default for their sessions.
 - **Limits given as options of a start are lost for a session from a terminal.** After `--disallowedTools Bash` or `--tools Read`, the session that goes on has Bash again (tried); the mode still decides whether it asks first. AgentMind cannot say so, because the transcript has no documented place for such options. Rules in a settings file stay, and a session that ran in the background keeps its options.
 - For a teammate's follow-up, a session from a terminal goes on in `default` when it was in `acceptEdits` or `auto`, because of those lost limits. `plan` and `dontAsk` stay.
-- A teammate's follow-up starts a finished session only where AgentMind knows that the session then has no full access (`may_start` in `crates/messaging/src/begin.rs`): in Claude Code, because the mode is always given and never `bypassPermissions`, and in Codex with known rights that are not full access. In OpenCode and Copilot nothing tells the rights, so there it never does. The same goes for a Claude Code session that would wake in today's default mode.
+- A teammate's follow-up starts a finished session only where AgentMind knows that the session then has no full access (`may_start` in `crates/messaging/src/begin.rs`): in Claude Code, because the mode is always given and a session that the person set to `bypassPermissions` is refused, and in Codex with known rights that are not full access. In OpenCode and Copilot nothing tells the rights, so there it never does. The same goes for a Claude Code session that would wake in today's default mode.
 - When Claude Code gave the words to a copy and the copy cannot be stopped, the follow-up says that it may have arrived.
 - If the session is open after all, Claude Code sends the words to a copy with another id and still exits with 0. AgentMind compares the id it prints with the session's, and stops the copy.
 - Exit code 0 proves nothing. Of two starts at the same moment both reported success and one message was lost. AgentMind starts one at a time, and a follow-up is sent only when the transcript has its words.
@@ -320,11 +321,12 @@ Whether a follow-up such as `/compact` is run or read as plain text:
 | Agent | What happens to a leading `/` | What AgentMind does |
 |---|---|---|
 | Claude Code | `$.prompt.submit` refuses it. A mod can run it with [`$.command.run`](https://code.claude.com/docs/en/plugins/mods/api.md), "as if the person typed" it, once the session is idle | The mod runs it |
-| Codex 0.178.0 | `codex queue` ["accepts text only"](https://learn.chatgpt.com/docs/developer-commands.md?surface=cli). Only the terminal's own input box reads commands ([source](https://github.com/openai/codex/blob/rust-v0.178.0/codex-rs/cli/src/queue_cmd.rs)) | Offers none |
+| Codex 0.178.0 | `codex queue` ["accepts text only"](https://learn.chatgpt.com/docs/developer-commands.md?surface=cli). Only the terminal's own input box reads commands ([source](https://github.com/openai/codex/blob/rust-v0.178.0/codex-rs/cli/src/queue_cmd.rs)) | Offers its skills, and `/compact` and `/review` for a session in its shared server |
 | OpenCode 2.6.4 | Plain text in a prompt. Commands have [a request of their own](https://github.com/anomalyco/opencode/blob/v2.6.4/packages/protocol/src/groups/session.ts), `POST /api/session/<id>/command` | Uses that request |
 | Copilot in VS Code 1.151.1 | The host reads it and runs commands and skills it knows ([source](https://github.com/microsoft/vscode/blob/1.151.1/src/vs/platform/agentHost/node/copilot/copilotAgentSession.ts)). An unknown name goes to the model as text | Sends it like any follow-up |
 
 - **The list comes from the agent, not from folders.** [Claude Code](https://code.claude.com/docs/en/slash-commands.md) and [OpenCode](https://opencode.ai/docs/commands/) document where a project keeps its commands, but plugins, settings and versions change what a session really has. So AgentMind asks: `$.command.list()`, `GET /api/command`, and the request `completions` of VS Code's host. Project commands are among the answers. Names and descriptions are untrusted text: they pass the secret filter, and a name that could not be shown as it is gets left out.
+- **Codex names its skills, not its commands.** Its app server answers [`skills/list`](https://learn.chatgpt.com/docs/app-server.md) for a folder, and Codex begins a skill that a text names with `$`. So `/<skill>` goes to it as `$<skill>`, in every session. `thread/compact/start` and `review/start` are requests for a session that the server has open; `/review` with words behind it reviews by these. Its other commands belong to the terminal and stand in no list, and neither do the prompts in `~/.codex/prompts`, which Codex calls deprecated. All of this was tried with a stand-in model.
 - The mod writes Claude Code's list to `claude/<id>.commands`, only when it changed. Of Claude Code's own commands only those that give the agent something to do are offered (`BUILT_IN` in `crates/messaging/src/agents.rs`): others open a dialog in the terminal, or change what the agent may do.
 - That Claude Code runs a command this way comes from its documentation. The mod was tried only with the stand-ins of `claude plugin test`, not yet in a session with a stand-in model.
 - An installed mod before 0.2.0 writes no list, so nothing is offered until the person updates it and types `/reload-plugins`.
@@ -371,13 +373,17 @@ The command in the text has its full path, because an app is on nobody's `PATH`.
 
 ### One session asks another
 
-`agentmind ask <session> <question>` starts a copy of the session, which answers ([decision 0012](adr/0012-ask-a-session.md), `crates/messaging/src/ask.rs`). The question goes in on stdin.
+`agentmind ask <session> <question>` lets a copy of the session answer ([decision 0012](adr/0012-ask-a-session.md), `crates/messaging/src/ask.rs`). The question goes in on stdin.
 
 | Agent | Command, in the folder where the session began | Source |
 |---|---|---|
 | Claude Code | `claude --safe-mode -p --resume <id> --fork-session --no-session-persistence --tools "" --disallowedTools "mcp__*" --strict-mcp-config --permission-mode dontAsk --output-format stream-json --verbose` | [command line](https://code.claude.com/docs/en/cli-reference) |
 | Codex | `codex exec --json --ephemeral --ignore-user-config --skip-git-repo-check --sandbox=read-only -c approval_policy="never" -c web_search="disabled" --disable=shell_tool --disable=apps --disable=plugins --disable=hooks --disable=multi_agent fork <id> -` | `codex exec --help`, `codex features list`, [source of 0.178.0](https://github.com/openai/codex/blob/rust-v0.178.0/codex-rs/exec/src/lib.rs) |
-| The others | none, the graph answers | |
+| OpenCode | `POST /api/session/<id>/generate` with `prompt`, to its server. "Generate transient text from the current session context without mutating session history" | its own `/openapi.json`, [source of 2.6.4](https://github.com/anomalyco/opencode/blob/v2.6.4/packages/core/src/session/generate.ts) |
+| Copilot | none, the graph answers. Its `/ask` uses no tools and saves nothing, but opens a dialog of its own terminal, and what needs one [does not run over the protocol](https://docs.github.com/en/copilot/reference/copilot-cli-reference/acp-server). VS Code saves every chat, and a chat cannot be told to use no tools | [side questions](https://docs.github.com/en/copilot/how-tos/copilot-cli/use-copilot-cli/ask-a-side-question), source of VS Code 1.151.1 |
+| Cursor, Antigravity, Kiro | none, the graph answers. The protocol has no request without tools, and what is asked is saved | [protocol](https://agentclientprotocol.com/protocol/schema) |
+
+Tried with OpenCode 2.6.4, a made-up home and a stand-in model that asked for a shell command: with every tool allowed in the configuration, the same words as a prompt made a file, and as a question they made none. The messages of the session stayed the same, also when a turn ran at that moment.
 
 Tried with Claude Code 2.1.352 and Codex 0.178.0 on macOS, in made-up folders with made-up sessions and a stand-in model:
 
@@ -522,8 +528,8 @@ What surprised:
 |---|---|---|
 | Claude Code | `message.usage` of `assistant` rows | `input_tokens` is without the cache. The window size is not in the transcript |
 | Codex | `token_usage_record`, one row for each answer, since 0.153.0. Before that the `token_count` events | `input_tokens` includes both cache numbers, `output_tokens` the reasoning. `model_context_window` is the window size |
-| OpenCode | `tokens` in the data of a message | `input` is without the cache, `output` without the reasoning. No window size |
-| Copilot | `session.usage_record`, one for each answer, in newer command lines. Else only the sums in `session.shutdown` | `inputTokens` includes the cache. The limit of the window is only sent to a running client |
+| OpenCode | `tokens` in the data of a message | `input` is without the cache, `output` without the reasoning. Its server has the window size |
+| Copilot | `session.usage_record`, one for each answer, in newer command lines. Else only the sums in `session.shutdown` | `inputTokens` includes the cache. The size of the window is only sent to a running client |
 | Antigravity | not in the transcripts that AgentMind reads, only in its own database files and its running server | shows no sums. In a session that AgentMind runs, [`usage_update`](https://agentclientprotocol.com/protocol/schema) says how full the window is, for this and any other server that sends it |
 | Kiro | counts credits. One reader names token fields in the files of version 2, and no second source confirms them | shows nothing |
 | Cursor | not in the transcripts. By [CodeBurn](https://github.com/getagentseal/codeburn/tree/2dac5e8a1f37cf90dcdb1bdacf9441045bc7b03b), the numbers in the database of the editor stay 0 | shows nothing |
@@ -549,7 +555,7 @@ What would be counted wrongly:
 - Codex writes `rate_limits` into `token_count`, with `used_percent`, `window_minutes` and `resets_at`. Rows whose `limit_id` names one model only are passed over.
 - No other agent has them in the files that AgentMind reads.
 
-**The context window.** What stands in it is what the last answer read and wrote. Codex names its own number. After a compaction Claude Code has `compactMetadata.postTokens` in one public type, but not surely in the transcript, so without it AgentMind shows nothing until the next answer. A sub-agent has a window of its own, which does not count. Codex writes down the size. Claude Code tells it to its add-ons, `$.session.usage()`, so the mod runs `agentmind claude-window <id> <size>` when it is new or another one; it changes with the model. The other agents get no percentage. No agent writes down at which point it will compact.
+**The context window.** What stands in it is what the last answer read and wrote. Codex names its own number. After a compaction Claude Code has `compactMetadata.postTokens` in one public type, but not surely in the transcript, so without it AgentMind shows nothing until the next answer. A sub-agent has a window of its own, which does not count. Codex writes down the size. Claude Code tells it to its add-ons, `$.session.usage()`, so the mod runs `agentmind claude-window <id> <size>` when it is new or another one; it changes with the model. OpenCode's server lists it with each model (`limit.context`), and so does VS Code (`maxContextWindow`, less when the person chose a smaller `contextSize`), so AgentMind asks these after an answer of an open session (`crates/messaging/src/sizes.rs`; tried with OpenCode 2.6.4 and VS Code 1.151.1). Those of [ADR 0022](adr/0022-agent-client-protocol.md) tell it with their answers, some of them. A session that was closed before AgentMind asked gets no percentage. No agent writes down at which point it will compact.
 
 **What stands in it** is worked out by `src/usage/context.rs` when somebody opens the tab Context. Each answer says how many tokens it read and wrote. What it read beyond the answer before it is shared among the texts in between, by their length, at four letters for a token. The parts therefore always add up to the true number.
 
@@ -570,14 +576,20 @@ A fork is a new session that goes on from another one, which stays as it is. Age
 | Claude Code | `claude --bg --resume <id> --fork-session -- <text>` in the session's folder. Only together with a prompt: `/fork` without one needs a person in the terminal | [command line](https://code.claude.com/docs/en/cli-reference), [background sessions](https://code.claude.com/docs/en/agent-view), [sessions](https://code.claude.com/docs/en/sessions) |
 | Codex | `codex exec --json fork <id> -` in the session's folder, with the text on stdin. `thread.started` names the copy | [command line](https://learn.chatgpt.com/docs/developer-commands.md?surface=cli), [source of 0.178.0](https://github.com/openai/codex/blob/rust-v0.178.0/codex-rs/exec/src/cli.rs) |
 | OpenCode | `POST /api/session/<id>/fork` with `{}` copies the session, and `data.id` is the copy. It asks no model. The text follows through the queue | [server](https://opencode.ai/docs/server/), [source of 2.6.4](https://github.com/anomalyco/opencode/blob/v2.6.4/packages/protocol/src/groups/session.ts) |
-| Copilot | not offered: only `/fork` inside its terminal, and [no option for it](https://docs.github.com/en/copilot/reference/copilot-cli-reference/cli-command-reference) | |
-| Antigravity | not offered: nothing is documented | |
+| Copilot in VS Code | `createChat` with `source: {kind: "fork", chat, turnId}` in the session of that chat, then `moveChat` to a session of its own. The text follows like the first one of a task | [the protocol](https://microsoft.github.io/agent-host-protocol/reference/chat.html), and the program of 1.151.1 |
+| Antigravity | `session/fork` of its ACP server with the id and the folder. The answer names the copy, which takes a prompt at once | [its documentation of ACP](https://antigravity.google/docs/cli/acp), [the request](https://agentclientprotocol.com/protocol/v1/draft/session-fork.md) |
+| Copilot in a terminal | impossible: only `/fork` inside its terminal, and [no option for it](https://docs.github.com/en/copilot/reference/copilot-cli-reference/cli-command-reference) | |
+| Cursor, Kiro | impossible: `cursor-agent acp`, asked on macOS, names no `fork` among what it can do, and Kiro's documentation of its server names none | |
 
 - Codex can also fork without a prompt: `codex exec fork <id>` then ends without asking a model. AgentMind does not use that, because an untouched copy looks exactly like the first session.
 - What a person allowed "for this session" in Claude Code does not go along with `--fork-session`. The limits of a started task hold for a fork too.
 - Claude Code deletes transcripts after 30 days by default. What it does with a missing one in the background is not documented, so AgentMind looks for the file first and refuses. The same goes for a follow-up to a finished session, and the window says so before one is written.
 - Codex puts its question about a trusted folder before a fork as before a task: outside a Git repository it refuses.
 - OpenCode names the copy "… (fork #1)". It is only offered while the session is open, because that shows that the server runs.
+- **VS Code moves a chat only where the person switched that on** (`chatMoves.enabled`, off by itself). Else the copy stays as a second chat of the old session there. AgentMind shows each chat of a session as a session of its own, because Copilot writes a transcript for each.
+- Until its first answer, a copy in VS Code shows the id of the old session on every turn. So it is not listed before that, and AgentMind waits for it as for a new task.
+- VS Code 1.151.1 cannot copy a chat whose last model came from a server of the person's own (`modelsource~…`): it opens the copy without that model and says that it is no longer registered. AgentMind shows that error. So this was tried with VS Code's real agent host, a made-up home and a made-up transcript that names a model of Copilot.
+- AgentMind offers a copy over ACP only for an agent whose server said `sessionCapabilities.fork` when it ran last (`acp/<agent>.copies` in its data folder). Tried with a stand-in only, because Antigravity is not on the computer it was built on.
 
 ### At one message
 
@@ -588,13 +600,16 @@ A branch and an edit begin with a copy that ends at one message (`crates/messagi
 | Claude Code | `claude --safe-mode -p --resume <id> --resume-session-at=<uuid> --fork-session --session-id <new id> --permission-mode <the last one> --input-format stream-json --output-format stream-json --verbose`, with one row on stdin. `uuid` is the last row that stays: that of the answer, or the `parentUuid` of the message that is edited | the types of the Agent SDK 0.3.358, `resumeSessionAt` and `shouldQuery` |
 | Codex | `thread/fork` of `codex app-server`, with `lastTurnId` (stays) or `beforeTurnId` (goes) | what `codex app-server generate-ts --experimental` writes |
 | OpenCode | `POST /api/session/<id>/fork` with `{"before": <message>}`, which leaves that message out too | the server's own description of its interface |
-| Copilot, Antigravity, Kiro, Cursor | no documented way | |
+| Copilot in VS Code | The same `createChat`, with the last turn that stays | as above |
+| Antigravity | impossible for now: its server cuts at a message only for a client with "fork points", which are [a draft](https://agentclientprotocol.com/protocol/v1/draft/session-fork.md#the-fork-point) of the protocol | |
+| Copilot in a terminal, Kiro, Cursor | impossible: no documented way | |
 
 - **`claude --bg` ignores `--resume-session-at`** without a word and copies everything. Only `-p` knows it.
 - Claude Code saves a copy only when something is written into it. A user row with `"shouldQuery": false` and `"isSynthetic": true` does that and asks no model. It is stored with `isMeta`, so the reader leaves it out.
 - When a copy goes on whose last row is not an answer, Claude Code writes an answer of its own first: `No response requested.`, with the model `<synthetic>`. The reader leaves that out too.
 - The copy takes its mode from the row above, so without `--permission-mode` it would go on in `default`.
 - `beforeTurnId` of Codex is experimental: the client has to say `experimentalApi` when it begins. A turn can also be one that the thread itself was forked with. The copy keeps the folder, the model and the rights.
+- **VS Code has names of its own for its turns**, and another one after each start. So AgentMind takes the last turn that began before the row in the transcript, and an edited message must have the same words as that turn. VS Code cuts only between two turns, like Codex. When it does not find the turn, it copies everything, so AgentMind counts the turns of the copy and throws a wrong one away.
 - While the app server that made the copy ends, the copy counts as open. A message would go into a queue that nobody reads, so AgentMind waits for the end.
 - **OpenCode puts a note into each copy** (`<fork-notice>`). A first message with `"delivery": "queue"` waits until the model has answered that note alone. With `"steer"` both go into one turn, so AgentMind sends the first message to a copy that way.
 

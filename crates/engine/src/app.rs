@@ -40,7 +40,7 @@ use agentmind_changes as changes;
 pub use agentmind_changes::Scope as Compare;
 pub use agentmind_changes::{FileChange, Kind};
 pub use agentmind::models::{Choice, Model};
-pub use agentmind::modes::{Mode, Modes};
+pub use agentmind::modes::{Mode, Modes, unchecked};
 use agentmind_messaging as messaging;
 pub use agentmind_messaging::{ANSWERS, ADD_ON_MISSING, ADD_ON_OFF, ADD_ON_RELOAD, ADD_ON_STARTING, AgentState, Blocked, CLAUDE_NEEDED, CLAUDE_SILENT, Command, FollowUps, Given, MAX_BYTES, REFUSED, RUNNING, VSCODE_OFF, loads_alone, program, unsure};
 use agentmind_sync::{self as sync, Near, Network};
@@ -283,6 +283,7 @@ impl App {
         let (removed, mut last_open) = (store.removed().map_err(text)?, HashMap::new());
         // Many sessions share a few folders.
         let mut there: HashMap<PathBuf, bool> = HashMap::new();
+        let homes = self.folders.homes();
         for session in &mut sessions {
             if let Some(tree) = &mut session.worktree {
                 tree.ours = self.made(&tree.root);
@@ -341,6 +342,10 @@ impl App {
                     }
                     session.rights = rights.get(id).copied().filter(|_| session.goes_on);
                 }
+            }
+            if session.computer.is_none() && let Some(agent) = session.agent.filter(|agent| !matches!(agent, Agent::Claude | Agent::Codex | Agent::OpenCode)) {
+                let open = live.contains_key(&session.id);
+                session.copies = messaging::copies(&store, &homes, agent, session.id.trim_start_matches("session:"), open).map_err(text)?;
             }
             let queue = queues.remove(&session.id).unwrap_or_default();
             session.queued = queue.iter().filter(|q| q.failed.is_none()).count();

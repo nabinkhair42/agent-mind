@@ -213,7 +213,9 @@ impl Drafts {
         let texts: BTreeMap<_, _> = keys.map(text).filter(|(_, text)| !text.is_empty()).collect();
         let named = self.named.iter().filter(|(name, _)| texts.values().any(|text| text.contains(name.as_str())));
         let handed = self.handed.clone().filter(|handed| texts.values().any(|text| text.contains(&handed.name)));
-        Self { named: named.map(|(name, what)| (name.clone(), what.clone())).collect(), handed, texts, chosen: self.chosen.clone(), modes: self.modes.clone(), ..Self::default() }
+        // The one without checks holds only while the window that asked about it is there.
+        let modes = self.modes.iter().filter(|(_, chosen)| !chosen.mode.is_unchecked()).map(|(id, chosen)| (id.clone(), chosen.clone())).collect();
+        Self { named: named.map(|(name, what)| (name.clone(), what.clone())).collect(), handed, texts, chosen: self.chosen.clone(), modes, ..Self::default() }
     }
 
     /// The person chose a model. What the session works with already needs no choice, unless something before it changes that.
@@ -642,7 +644,7 @@ mod tests {
     fn a_chosen_mode_holds_until_the_session_is_in_it() {
         let mode = |id: &str| Mode { id: id.into(), ..Mode::default() };
         let (ask, plan, free) = (mode("default"), mode("plan"), session("s", 0, State::Ready));
-        let can = |all: &[&Mode]| Modes { now: Some(ask.clone()), all: all.iter().map(|mode| (*mode).clone()).collect() };
+        let can = |all: &[&Mode]| Modes { now: Some(ask.clone()), all: all.iter().map(|mode| (*mode).clone()).collect(), ..Modes::default() };
         let look = |drafts: &mut Drafts, queue: &[Followup], now| {
             drafts.look(&Look { session: &free, queue, known: drafts.newest("s"), asked: Some(&asked(&[(4, "go on")])), today: "", now });
             drafts.mode("s", Some(&can(&[]))).map(|mode| mode.id)
@@ -671,7 +673,11 @@ mod tests {
         drafts.choose_mode("s", plan.clone(), None);
         leaves(&mut drafts);
         look(&mut drafts, &[Followup { failed: Some("no".into()), ..row(7, "next") }], 2);
-        assert_eq!((drafts.mode("s", Some(&can(&[&plan]))), drafts.mode("s", Some(&can(&[])))), (Some(plan), None));
+        assert_eq!((drafts.mode("s", Some(&can(&[&plan]))), drafts.mode("s", Some(&can(&[])))), (Some(plan.clone()), None));
+        // After a restart the person is asked again before nothing is checked.
+        assert_eq!(drafts.kept().mode("s", None), Some(plan));
+        drafts.choose_mode("s", mode("bypassPermissions"), None);
+        assert!(drafts.mode("s", None).is_some() && drafts.kept().mode("s", None).is_none());
     }
 
     #[test]
