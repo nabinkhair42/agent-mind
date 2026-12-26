@@ -126,7 +126,9 @@ pub fn archived(sessions: &[Arc<Session>], when: &BTreeMap<String, i64>, wanted:
 /// `2026-01-31T14:05:00.000Z` as seconds since 1970. None for a computer that never synced.
 fn seconds(at: &str) -> Option<i64> {
     let part = |from: usize, to: usize| at.get(from..to)?.parse::<i64>().ok();
-    let (year, month, day) = (part(0, 4)?, part(5, 7)?, part(8, 10)?);
+    let year = part(0, 4)?;
+    let month = part(5, 7)?;
+    let day = part(8, 10)?;
     // Years that begin in March, so that the leap day is their last one.
     let (year, month) = if month > 2 { (year, month - 3) } else { (year - 1, month + 9) };
     let days = year * 365 + year / 4 - year / 100 + year / 400 + (month * 153 + 2) / 5 + day - 719_469;
@@ -230,13 +232,13 @@ pub fn absent(agent: Agent, state: &AgentState, sessions: &[Arc<Session>]) -> bo
     *state == AgentState::NotFound && sessions_here(agent, sessions).next().is_none()
 }
 
-/// Whether an agent is on this computer and follow-ups reach it.
 /// A program on Windows keeps the PATH that it was opened with.
 fn install(name: &str) -> String {
     let again = if cfg!(windows) { ", and open AgentMind again" } else { "" };
     format!("Install {name}{again}. It is ready when this command works in a terminal.")
 }
 
+/// Whether an agent is on this computer and follow-ups reach it.
 pub fn standing(agent: Agent, state: &AgentState, sessions: &[Arc<Session>]) -> Standing {
     let (name, program) = (words::agent(Some(agent)).unwrap_or_default(), program(agent));
     let open = || sessions_here(agent, sessions).filter(|s| !matches!(s.state, State::Finished | State::Elsewhere | State::Looking | State::Unknown));
@@ -280,13 +282,12 @@ pub fn standing(agent: Agent, state: &AgentState, sessions: &[Arc<Session>]) -> 
             match agent {
                 Agent::Claude if all == can => Standing { line, add_on: Some(AddOn::Remove), ..Standing::default() },
                 Agent::Claude => {
-                    let (needs, how, command) = match loads_alone(version) {
-                        true => ("Add-on not started", "Sessions that were already open start the add-on by themselves within seconds. Restart one that does not.", None),
-                        false => ("Restart needed", "Type this in each session that was open before the add-on was there, or restart the session.", Some("/reload-plugins")),
+                    let restart = match loads_alone(version) {
+                        true => step("Add-on not started", &line, "Sessions that were already open start the add-on by themselves within seconds. Restart one that does not.", None),
+                        false => step("Restart needed", &line, "Type this in each session that was open before the add-on was there, or restart the session.", Some("/reload-plugins")),
                     };
-                    Standing { add_on: Some(AddOn::Remove), ..step(needs, &line, how, command) }
+                    Standing { add_on: Some(AddOn::Remove), ..restart }
                 }
-                _ if all == can => Standing { line, ..Standing::default() },
                 _ => Standing { line, ..Standing::default() },
             }
         }

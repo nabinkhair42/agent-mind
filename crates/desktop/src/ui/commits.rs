@@ -1,6 +1,7 @@
 //! The commits of a session. Opening one shows its changes in the same place, with a way back.
 
-use super::{Back, Down, Open, Up, parts, secret, still};
+use super::parts::{self, Lit};
+use super::{Back, Down, Open, Up, secret, still};
 use crate::changes_view::{Changes, Place, Source, note};
 use crate::theme;
 use agentmind_desktop::app::shown_path;
@@ -42,7 +43,10 @@ impl Commits {
 
     /// Another session: nothing of the one before stays.
     pub fn clear(&mut self, cx: &mut Context<Self>) {
-        (self.list, self.open, self.selected, self.scroll) = (None, None, 0, UniformListScrollHandle::new());
+        self.list = None;
+        self.open = None;
+        self.selected = 0;
+        self.scroll = UniformListScrollHandle::new();
         cx.notify();
     }
 
@@ -50,7 +54,10 @@ impl Commits {
         // A new commit comes first, so the selected one moves down.
         let chosen = self.list.as_ref().and_then(|old| old.get(self.selected)).map(|c| c.hash.clone());
         self.selected = list.iter().position(|c| Some(&c.hash) == chosen.as_ref()).unwrap_or(0);
-        (self.session, self.place, self.list, self.today) = (session, place, Some(list), today);
+        self.session = session;
+        self.place = place;
+        self.list = Some(list);
+        self.today = today;
         cx.notify();
     }
 
@@ -92,10 +99,13 @@ impl Commits {
         words::clock(&commit.at, &self.today)
     }
 
-    fn row(&self, ix: usize, lit: bool, ringed: bool, cx: &mut Context<Self>) -> Option<AnyElement> {
+    fn row(&self, ix: usize, lit: Lit, cx: &mut Context<Self>) -> Option<AnyElement> {
         let commit = self.list.as_ref()?.get(ix)?;
-        let (message, when, theme) = (first_line(commit), self.when(commit), cx.theme());
-        let (quiet, lit) = (theme.muted_foreground, lit && ix == self.selected);
+        let message = first_line(commit);
+        let when = self.when(commit);
+        let theme = cx.theme();
+        let ringed = lit == Lit::Ringed;
+        let (quiet, lit) = (theme.muted_foreground, lit != Lit::No && ix == self.selected);
         let whole = SharedString::from(whole(commit));
         let facts = h_flex().flex_none().gap(theme::NEAR).text_size(theme::SMALL).text_color(quiet);
         let facts = facts.child(div().font_family(theme.mono_font_family.clone()).child(short(commit))).child(div().font_features(theme::numbers()).child(when.clone()));
@@ -181,8 +191,8 @@ impl Render for Commits {
             return page.child(note(Some("No commits"), "This session has not committed anything.", cx)).into_any_element();
         }
         let ringed = self.focus.is_focused(window) && window.last_input_was_keyboard();
-        let lit = self.pointed || ringed;
-        let rows = cx.processor(move |this, range: std::ops::Range<usize>, _, cx| range.filter_map(|ix| this.row(ix, lit, ringed, cx)).collect::<Vec<_>>());
+        let lit = if ringed { Lit::Ringed } else if self.pointed { Lit::Pointed } else { Lit::No };
+        let rows = cx.processor(move |this, range: std::ops::Range<usize>, _, cx| range.filter_map(|ix| this.row(ix, lit, cx)).collect::<Vec<_>>());
         page.role(Role::ListBox)
             .aria_label("Commits")
             .on_hover(cx.listener(|this, over: &bool, _, cx| {

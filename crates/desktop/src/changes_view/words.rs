@@ -84,12 +84,19 @@ pub fn kind(kind: Kind) -> &'static str {
     }
 }
 
-/// The choices of the menu: what is compared, its name, and what it holds.
-pub fn scopes() -> [(Compare, &'static str, &'static str); 3] {
+/// A choice of the menu.
+pub struct Scope {
+    pub compare: Compare,
+    pub title: &'static str,
+    /// What it holds.
+    pub about: &'static str,
+}
+
+pub fn scopes() -> [Scope; 3] {
     [
-        (Compare::Session, "This session", "Files it edited, with later work in them"),
-        (Compare::Uncommitted, "Uncommitted", "All since the last commit"),
-        (Compare::Branch, "Whole branch", "Since the default branch"),
+        Scope { compare: Compare::Session, title: "This session", about: "Files it edited, with later work in them" },
+        Scope { compare: Compare::Uncommitted, title: "Uncommitted", about: "All since the last commit" },
+        Scope { compare: Compare::Branch, title: "Whole branch", about: "Since the default branch" },
     ]
 }
 
@@ -145,8 +152,16 @@ pub fn near(group: &Group, (old, line): (bool, usize)) -> bool {
     line + 3 >= start && line < start + count + 3
 }
 
-/// The lines of a diff: "+", "-" or " ", the text, and the number it has or would have in the old and the new file.
-pub fn lines(diff: &str) -> impl Iterator<Item = (&str, &str, usize, usize)> {
+/// A line of a diff, with the number that it has or would have in the old and the new file.
+pub struct Line<'a> {
+    /// "+", "-" or " ".
+    pub mark: &'a str,
+    pub text: &'a str,
+    pub old: usize,
+    pub new: usize,
+}
+
+pub fn lines(diff: &str) -> impl Iterator<Item = Line<'_>> {
     let (mut old, mut new) = (0, 0);
     diff.lines().skip(2).filter_map(move |line| {
         if let Some(numbers) = line.strip_prefix("@@ -") {
@@ -160,10 +175,10 @@ pub fn lines(diff: &str) -> impl Iterator<Item = (&str, &str, usize, usize)> {
         if mark == "\\" {
             return None;
         }
-        let at = (old, new);
+        let line = Line { mark, text: line.get(1..).unwrap_or_default(), old, new };
         old += (mark != "+") as usize;
         new += (mark != "-") as usize;
-        Some((mark, line.get(1..).unwrap_or_default(), at.0, at.1))
+        Some(line)
     })
 }
 
@@ -181,14 +196,14 @@ pub fn changed(diff: &str) -> Vec<Changed> {
         let start = line.as_ptr() as usize - diff.as_ptr() as usize;
         start..start + line.len()
     };
-    let changed = lines(diff).filter(|(mark, ..)| *mark != " ");
-    changed.map(|(mark, line, old, new)| Changed { added: mark == "+", old, new, text: place(line) }).collect()
+    let changed = lines(diff).filter(|line| line.mark != " ");
+    changed.map(|line| Changed { added: line.mark == "+", old: line.old, new: line.new, text: place(line.text) }).collect()
 }
 
 pub fn groups(diff: &str) -> Vec<Group> {
     let mut groups: Vec<Group> = Vec::new();
     let mut inside = false;
-    for (mark, _, old, new) in lines(diff) {
+    for Line { mark, old, new, .. } in lines(diff) {
         if mark != " " {
             if !inside {
                 groups.push(Group { old, new, removed: 0, added: 0 });
@@ -203,13 +218,20 @@ pub fn groups(diff: &str) -> Vec<Group> {
     groups
 }
 
-/// What to say when git lists no files. `edited` and `committed` are what is known of the session itself.
-pub fn no_files(compare: &Compare, edited: bool, committed: bool) -> (&'static str, &'static str) {
+/// What is known of the session itself.
+#[derive(Clone, Copy)]
+pub struct Did {
+    pub edited: bool,
+    pub committed: bool,
+}
+
+/// What to say when git lists no files.
+pub fn no_files(compare: &Compare, did: Did) -> (&'static str, &'static str) {
     let words = match compare {
-        Compare::Session if committed => {
+        Compare::Session if did.committed => {
             return ("No changes found", "AgentMind found no changes in the files this session edited. Its commits show what it did.");
         }
-        Compare::Session if edited => return ("No changes found", "This session edited files, but AgentMind found no changes in them."),
+        Compare::Session if did.edited => return ("No changes found", "This session edited files, but AgentMind found no changes in them."),
         Compare::Session | Compare::Between { .. } | Compare::Known(_) => "This session has not changed any files.",
         Compare::Uncommitted => "Everything is committed.",
         Compare::Branch => "This branch has not changed any files.",
@@ -292,7 +314,7 @@ mod tests {
 
     #[test]
     fn a_session_that_edited_or_committed_is_never_said_to_have_changed_nothing() {
-        let says = |edited, committed| no_files(&Compare::Session, edited, committed).1;
+        let says = |edited, committed| no_files(&Compare::Session, Did { edited, committed }).1;
         assert!(says(false, false).contains("has not changed any files"));
         for (edited, committed) in [(true, false), (false, true), (true, true)] {
             assert!(!says(edited, committed).contains("has not changed"));

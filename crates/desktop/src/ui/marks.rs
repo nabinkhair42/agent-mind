@@ -2,7 +2,7 @@
 
 use super::transcript::{Moved, Transcript};
 use super::{Down, Open, Shared, Up, secret};
-use crate::theme;
+use crate::theme::{self, Mark};
 use agentmind_desktop::graph::Question;
 use agentmind_desktop::marks;
 use gpui_kit::base::ElementExt as _;
@@ -66,7 +66,11 @@ impl Marks {
     pub fn open(&mut self, session: String, cx: &mut Context<Self>) {
         self.session = Some(session);
         self.questions.clear();
-        (self.here, self.passed, self.scroll, self.pointer, self.cursor) = (None, false, 0., None, None);
+        self.here = None;
+        self.passed = false;
+        self.scroll = 0.;
+        self.pointer = None;
+        self.cursor = None;
         self.refresh(cx);
         cx.notify();
     }
@@ -163,7 +167,7 @@ impl Marks {
         let away = active.map_or(rest, |active| active.abs_diff(ix).min(rest));
         let length = transition(ElementId::from(("mark", question.key as u64)), theme::MARK_LENGTHS[away], Transition::new(MOTION), window, cx);
         let (pointed, here) = (active == Some(ix), self.here == Some(ix));
-        let color = theme::mark(cx.theme(), pointed, here);
+        let color = theme::mark(cx.theme(), if pointed { Mark::Pointed } else if here { Mark::Here } else { Mark::Other });
         div()
             .id(("question", question.key as u64))
             .role(Role::ListBoxOption)

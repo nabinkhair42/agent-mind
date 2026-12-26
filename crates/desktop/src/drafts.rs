@@ -43,13 +43,20 @@ pub struct Handed {
     pub about: Option<String>,
 }
 
-/// The sessions that a text names: the words in the sentence, the id, and what is sent about it when that is known.
-pub type Sessions = Vec<(String, String, Option<String>)>;
+/// A session that a text names.
+#[derive(Clone, PartialEq, Debug)]
+pub struct Mentioned {
+    /// The words in the sentence.
+    pub name: String,
+    pub id: String,
+    /// What is sent about it, when that is known.
+    pub about: Option<String>,
+}
 
 /// The text as the agent gets it: what the sessions in it are stands below the sentence. `ask` says it for the agent that
 /// gets this text. What is known was said for another one, perhaps on another computer, so it only fills in.
-pub fn whole(text: &str, named: &Sessions, ask: impl Fn(&str) -> Reply<String>) -> Reply<String> {
-    named.iter().try_fold(text.to_string(), |text, (name, id, about)| {
+pub fn whole(text: &str, named: &[Mentioned], ask: impl Fn(&str) -> Reply<String>) -> Reply<String> {
+    named.iter().try_fold(text.to_string(), |text, Mentioned { name, id, about }| {
         let about = ask(id).or_else(|why| about.clone().ok_or(why))?;
         Ok(text + &below(name, &about))
     })
@@ -109,7 +116,7 @@ struct Sent {
     /// None until it is in the queue.
     id: Option<i64>,
     text: String,
-    named: Sessions,
+    named: Vec<Mentioned>,
     /// All of it as it may be shown, and its `plain` words.
     shown: String,
     plain: Arc<str>,
@@ -126,6 +133,15 @@ struct Sent {
     seen: bool,
     /// Since when the queue no longer has it.
     gone: Option<i64>,
+}
+
+/// The next text for the queue.
+pub struct Next {
+    pub text: String,
+    pub named: Vec<Mentioned>,
+    /// It goes into the running turn.
+    pub now: bool,
+    pub choice: Choice,
 }
 
 /// What `Drafts::look` goes by.
@@ -285,7 +301,7 @@ impl Drafts {
 
     /// The text leaves the box, with the model that stood there. True when nobody brings the texts of this session to the
     /// queue yet.
-    pub fn leave(&mut self, key: &str, text: String, named: Sessions, now: bool, choice: Choice, at: i64) -> bool {
+    pub fn leave(&mut self, key: &str, text: String, named: Vec<Mentioned>, now: bool, choice: Choice, at: i64) -> bool {
         let first = self.unsaved(key).next().is_none();
         self.texts.remove(key);
         self.problems.remove(key);
@@ -296,9 +312,8 @@ impl Drafts {
         first
     }
 
-    /// The next text for the queue: its words, the sessions it names, whether it goes into the running turn, and its model.
-    pub fn next(&self, key: &str) -> Option<(String, Sessions, bool, Choice)> {
-        self.unsaved(key).next().map(|s| (s.text.clone(), s.named.clone(), s.now, s.choice.clone()))
+    pub fn next(&self, key: &str) -> Option<Next> {
+        self.unsaved(key).next().map(|s| Next { text: s.text.clone(), named: s.named.clone(), now: s.now, choice: s.choice.clone() })
     }
 
     /// The text that was `next` is in the queue, with all that the agent gets.
@@ -411,7 +426,9 @@ impl Drafts {
         let sending = format!("Sending to {}", words::speaker(session.agent));
         let pending = |s: &Sent, says: String| Pending { key: -s.nr, text: s.shown.clone(), says };
         let mut said: Vec<Pending> = list.iter().filter(|s| s.gone.is_some()).map(|s| pending(s, String::new())).collect();
-        let (free, mut waits, mut tray) = (free(session), false, Vec::new());
+        let free = free(session);
+        let mut waits = false;
+        let mut tray = Vec::new();
         for q in queue {
             let Some(sent) = list.iter_mut().find(|s| s.id == Some(q.id)) else {
                 // The rest is a text that was just saved, which stands below as a new one.

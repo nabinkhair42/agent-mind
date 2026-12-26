@@ -14,24 +14,28 @@ impl NewTask {
         let Some(agent) = self.with(cx) else { return };
         let text = self.chooser.read(cx).whole(cx);
         type Begin = Box<dyn FnOnce(&Backend, &str) -> Reply<String> + Send>;
-        let (project, begin): (String, Begin) = match (&self.from.now, self.at(cx), self.folder(cx)) {
-            (Some(task::Source { session, at }), ..) => {
+        let (project, begin): (String, Begin) = match &self.from.now {
+            Some(task::Source { session, at }) => {
                 let (id, at) = (session.id.clone(), at.clone());
                 (session.project.clone(), Box::new(move |backend, task| backend.fork(agent, &id, at.as_deref(), task)))
             }
-            (None, Some(computer), Some(folder)) => {
-                let (computer, folder, choice) = (computer.id.clone(), folder.clone(), self.agent.read(cx).choice());
+            None => {
+                let (Some(computer), Some(folder)) = (self.at(cx), self.folder(cx)) else { return };
+                let computer = computer.id.clone();
+                let folder = folder.clone();
+                let choice = self.agent.read(cx).choice();
                 let start = self.starts_at(cx).cloned();
                 (folder.project, Box::new(move |backend, task| match start {
                     Some(start) => backend.start_in_worktree(agent, &folder.path, &start, task, &choice),
                     None => backend.start_task(&computer, agent, &folder.path, task, &choice),
                 }))
             }
-            _ => return,
         };
         (self.stage, self.told) = (Stage::Starting, None);
         cx.notify();
-        let (shared, named, here) = (self.shared.clone(), self.chooser.read(cx).named(cx), !self.chooser.read(cx).away());
+        let shared = self.shared.clone();
+        let named = self.chooser.read(cx).named(cx);
+        let here = !self.chooser.read(cx).away();
         let handed = shared.drafts().handed.as_ref().map(|handed| handed.id.clone());
         // Not in the drafts while it starts, or a window that is closed and opened again would offer it a second time.
         shared.drafts().write(DRAFT, String::new());

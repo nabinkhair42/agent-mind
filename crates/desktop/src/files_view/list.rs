@@ -136,7 +136,9 @@ impl ListDelegate for Rows {
     fn render_item(&mut self, at: IndexPath, window: &mut Window, cx: &mut Context<ListState<Self>>) -> Option<ListItem> {
         let node = self.tree.nodes.get(*self.rows.get(at.row)?)?;
         let ((within, name), theme) = (node.parts(), cx.theme());
-        let (label, quiet, flat) = (SharedString::from(node.path.clone()), theme.muted_foreground, !self.query.is_empty());
+        let label = SharedString::from(node.path.clone());
+        let quiet = theme.muted_foreground;
+        let flat = !self.query.is_empty();
         let icon = if !node.folder() {
             files::icon(kind(name))
         } else if self.open.contains(&node.path) {

@@ -3,6 +3,7 @@
 use super::chips::icon;
 use super::{Add, Chooser, Line, Open, Row};
 use crate::theme;
+use crate::ui::command::Says;
 use crate::ui::composer::tipped;
 use crate::ui::{command, panel};
 use agentmind_desktop::mention::Asks;
@@ -63,7 +64,7 @@ impl Chooser {
         let Some(row) = self.rows.get(ix) else { return div().into_any_element() };
         let words = if let Some(Open::Fitting(_, _, words)) = &self.open { words.as_str() } else { "" };
         let plain = |words: String| words.into_any_element();
-        let (icon, name, beside, label) = match row {
+        let Says { icon, name, beside, label } = match row {
             Row::Add(what, why) => {
                 let (icon, key) = match what {
                     Add::Picture => (Lucide::Paperclip, ""),
@@ -72,12 +73,17 @@ impl Chooser {
                     Add::Command => (Lucide::SquareSlash, "/"),
                 };
                 let beside = why.clone().unwrap_or(key.into());
-                (Icon::new(icon), command::name(what.name(), Vec::new(), cx), Some((beside.clone().into_any_element(), String::new())), [what.name(), &beside].join(", ").trim_end_matches(", ").to_string())
+                Says {
+                    icon: Icon::new(icon),
+                    name: command::name(what.name(), Vec::new(), cx),
+                    label: [what.name(), &beside].join(", ").trim_end_matches(", ").to_string(),
+                    beside: Some((beside.into_any_element(), String::new())),
+                }
             }
             Row::Session(session, _) => {
                 let (place, ago) = command::about(session, &self.shared.kept());
                 let label = [&session.title, words::agent(session.agent).unwrap_or_default(), &place, &ago].join(", ");
-                (command::agent(session, cx), command::name(&session.title, mention::marks(&session.title, words), cx), Some((plain(place), ago)), label)
+                Says { icon: command::agent(session, cx), name: command::name(&session.title, mention::marks(&session.title, words), cx), beside: Some((plain(place), ago)), label }
             }
             Row::File(file) => {
                 let ((name, folder), words) = (file.parts(), words.trim_end_matches('/'));
@@ -85,12 +91,12 @@ impl Chooser {
                 let marks = mention::marks(name, words.rsplit('/').next().unwrap_or_default());
                 let place = if marks.is_empty() || words.contains('/') { mention::marks(folder, words.rsplit_once('/').map_or(words, |(folder, _)| folder)) } else { Vec::new() };
                 let beside = (!folder.is_empty()).then(|| (command::name(folder, place, cx), String::new()));
-                (icon(&file.path), command::name(name, marks, cx), beside, file.path.clone())
+                Says { icon: icon(&file.path), name: command::name(name, marks, cx), beside, label: file.path.clone() }
             }
             Row::Command(command) => {
                 let (name, about) = (format!("/{}", command.name), command.about.split_whitespace().collect::<Vec<_>>().join(" "));
                 let marks = mention::marks(&name, words);
-                (Icon::new(Lucide::SquareSlash), command::name(&name, marks, cx), Some((plain(about.clone()), String::new())), format!("{name}, {about}"))
+                Says { icon: Icon::new(Lucide::SquareSlash), name: command::name(&name, marks, cx), label: format!("{name}, {about}"), beside: Some((plain(about), String::new())) }
             }
         };
         let off = row.off();

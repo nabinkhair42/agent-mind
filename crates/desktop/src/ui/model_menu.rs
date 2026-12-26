@@ -2,7 +2,8 @@
 //! prompt box of a session share them.
 
 use super::popup::{Item, Opener, Opens, Row, Take};
-use super::{icons, parts, picker};
+use super::picker::{self, Looks};
+use super::{icons, parts};
 use crate::theme;
 use agentmind_desktop::app::{Mode, Model};
 use agentmind_desktop::task::{self, Picked};
@@ -47,12 +48,16 @@ pub fn models(all: &[Model], now: &Picked, pick: Pick) -> Vec<Row> {
 /// so few.
 pub fn modes(all: &[Mode], now: Option<&str>, free: Option<String>, risk: &str, note: &str, pick: PickMode) -> Vec<Row> {
     let row = |mode: Option<&Mode>, name: &str, about: &str| {
-        let (pick, picked, id) = (pick.clone(), mode.cloned(), mode.map(|mode| mode.id.as_str()));
+        let pick = pick.clone();
+        let picked = mode.cloned();
+        let id = mode.map(|mode| mode.id.as_str());
         let (asks, risk) = (mode.filter(|mode| mode.is_unchecked() && id != now).map(|mode| format!("Turn on {}?", mode.name)), risk.to_string());
         let loses = mode.is_some_and(Mode::is_unchecked);
         let take = move |window: &mut Window, cx: &mut App| {
             let Some(asks) = asks.clone() else { return pick(picked.clone(), cx) };
-            let (pick, picked, risk) = (pick.clone(), picked.clone(), risk.clone());
+            let pick = pick.clone();
+            let picked = picked.clone();
+            let risk = risk.clone();
             window.open_alert_dialog(cx, move |alert, _, cx| {
                 let (pick, picked) = (pick.clone(), picked.clone());
                 parts::asking_to_lose(alert, asks.clone(), risk.clone(), "Turn on", cx).on_ok(move |_, _, cx| {
@@ -87,12 +92,23 @@ pub fn label(model: impl Into<SharedString>, effort: Option<String>, cx: &App) -
         .child(Icon::new(IconName::ChevronDown).with_size(px(12.)).text_color(quiet).flex_none().ml(theme::TIGHT))
 }
 
-/// The button of a mode, which stands before the send button. In a narrow box only its icon is left.
-#[expect(clippy::too_many_arguments, reason = "each says one thing about how it looks")]
-pub fn mode_button<T: 'static>(opener: &Entity<Opener>, owner: &Entity<T>, rows: fn(&Entity<T>, &mut App) -> Vec<Row>, id: Option<&str>, name: String, narrow: bool, disabled: bool, cx: &App) -> Div {
+/// What the button of a mode shows.
+pub struct Shown<'a> {
+    /// None for the agent's own.
+    pub id: Option<&'a str>,
+    pub name: String,
+    /// Only its icon is left.
+    pub narrow: bool,
+    pub disabled: bool,
+}
+
+/// The button of a mode, which stands before the send button.
+pub fn mode_button<T: 'static>(opener: &Entity<Opener>, owner: &Entity<T>, rows: fn(&Entity<T>, &mut App) -> Vec<Row>, shown: Shown, cx: &App) -> Div {
+    let Shown { id, name, narrow, disabled } = shown;
     let said = format!("Mode: {name}");
     let words = label(if narrow { String::new() } else { name }, None, cx);
-    let button = picker::button("Mode", icons::mode(id), words, false, true, opener.read(cx).is_open(), disabled, cx).when(narrow, |b| b.tooltip(said.clone()));
+    let looks = Looks { small: true, open: opener.read(cx).is_open(), disabled, ..Looks::default() };
+    let button = picker::button("Mode", icons::mode(id), words, looks, cx).when(narrow, |b| b.tooltip(said.clone()));
     let opens = Opens::new("mode", "Mode", owner, rows, button.accessibility_label(said)).opener(opener).anchor(Anchor::BottomRight).aside();
     div().flex_none().max_w(theme::BRANCH).child(opens)
 }

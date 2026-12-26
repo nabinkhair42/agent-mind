@@ -1,4 +1,4 @@
-use super::rows::{came_back, copied, opened, renewed, rows, under};
+use super::rows::{Rows, came_back, copied, opened, renewed, rows, under};
 use super::*;
 use agentmind_desktop::app::{Output, Steps};
 use agentmind_desktop::graph::{Doing, Kind, Page, Step};
@@ -67,7 +67,7 @@ fn a_teammates_words_stand_without_the_note_for_the_agent() {
 }
 
 pub(super) fn page(messages: Vec<agentmind_desktop::graph::Message>) -> Vec<Row> {
-    rows(Page { messages, older: false, newer: false, today: "2026-01-31".into() }).0
+    rows(Page { messages, older: false, newer: false, today: "2026-01-31".into() }).rows
 }
 
 /// Each row as it reads, with a sign for one that opens.
@@ -258,7 +258,7 @@ pub(super) fn window<'a>(name: &str, live: Live, cx: &'a mut TestAppContext) -> 
     let said = |key: i64| message(key, if key % 2 == 0 { "agent" } else { "user" }, &format!("Message {key} about the cart."));
     view.update(cx, |view, cx| {
         view.session = Some("session:a".into());
-        view.add(Place::Latest, page((1..=9).map(said).collect()), false, false, cx);
+        view.add(Place::Latest, Rows { rows: page((1..=9).map(said).collect()), ..Rows::default() }, cx);
         view.live = Some(Following::fixed(live));
         view.settle(cx);
     });
@@ -312,7 +312,7 @@ fn the_message_takes_the_place_of_the_live_words(cx: &mut TestAppContext) {
         let mut answer = message(10, "agent", &words[0]);
         answer.worked = true;
         answer.ended = over.then(|| agentmind_desktop::graph::Ended { at: "2026-01-31 14:05".into(), seconds: Some(250) });
-        view.update(cx, |view, cx| view.add(Place::From(9), page(vec![message(9, "user", "Message 9 about the cart."), answer]), false, false, cx));
+        view.update(cx, |view, cx| view.add(Place::From(9), Rows { rows: page(vec![message(9, "user", "Message 9 about the cart."), answer]), ..Rows::default() }, cx));
         for frame in ["first", "last"] {
             let (live, said) = words_at(cx);
             // At the end of the list the next line of the agent, which goes on, stands below the words.
@@ -325,7 +325,7 @@ fn the_message_takes_the_place_of_the_live_words(cx: &mut TestAppContext) {
             // The same message again, with more in it.
             let mut answer = message(10, "agent", &format!("{}\n\nAnd in one more place.", words[0]));
             answer.worked = !open; // The line of work can lose what it opens to, and is as high as before.
-            view.add(Place::From(10), page(vec![answer]), false, false, cx);
+            view.add(Place::From(10), Rows { rows: page(vec![answer]), ..Rows::default() }, cx);
         });
         for frame in ["first", "last"] {
             let said = words_at(cx).1;
@@ -350,7 +350,7 @@ fn what_the_agent_does_stands_between_the_messages_it_has_and_those_that_wait(cx
 fn earlier_messages_are_read_when_somebody_scrolls_near_them(cx: &mut TestAppContext) {
     let (view, cx) = window("earlier", Live::default(), cx);
     let said = |key: i64| message(key, if key % 2 == 0 { "agent" } else { "user" }, "The cart counts in cents now.");
-    view.update(cx, |view, cx| view.add(Place::Latest, page((1..=60).map(said).collect()), true, false, cx));
+    view.update(cx, |view, cx| view.add(Place::Latest, Rows { rows: page((1..=60).map(said).collect()), older: true, newer: false }, cx));
     let mut older = Vec::new();
     for _ in 0..80 {
         words_at(cx);
@@ -369,7 +369,7 @@ fn an_answer_of_any_length_comes_back_into_view_without_a_jump(cx: &mut TestAppC
     // The kit reads a text of more than 4 KB in the background, and until then it has no height.
     let long = "The cart counts in cents now.\n\n".repeat(200);
     let said = |key: i64| if key % 2 == 0 { message(key, "agent", &long) } else { message(key, "user", "And the coupon?") };
-    view.update(cx, |view, cx| view.add(Place::Latest, page((1..=60).map(said).collect()), false, false, cx));
+    view.update(cx, |view, cx| view.add(Place::Latest, Rows { rows: page((1..=60).map(said).collect()), ..Rows::default() }, cx));
     cx.run_until_parked();
     words_at(cx);
     for step in 0..150 {

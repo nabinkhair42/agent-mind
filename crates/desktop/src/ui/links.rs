@@ -220,21 +220,24 @@ impl LinkCard {
                 .child(dot())
                 .child(words::count(files as usize, "file"))
         });
-        let (name, icon, color) = match item.state {
-            State::Open if address.pull => ("Open", Icon::new(assets::IconName::GitPullRequest), theme::added(theme)),
-            State::Open => ("Open", Icon::new(assets::IconName::CircleDot), theme::added(theme)),
-            State::Draft => ("Draft", Icon::new(assets::IconName::GitPullRequestDraft), theme.muted_foreground),
-            State::Merged => ("Merged", Icon::new(assets::IconName::GitMerge), theme::merged(theme)),
-            State::Closed if address.pull => ("Closed", Icon::new(assets::IconName::GitPullRequestClosed), theme::danger(theme)),
-            State::Closed => ("Closed", Icon::new(IconName::CircleCheck), theme::merged(theme)),
+        let badge = |name: &'static str, icon: Icon, color: Hsla| {
+            let badge = h_flex().flex_none().h(theme::LINK_STATE).px(theme::CLOSE).gap(theme::TIGHT).rounded_full().bg(color.opacity(0.14)).text_size(theme::SMALL).text_color(color);
+            badge.child(icon.with_size(theme::MARK)).child(name)
         };
-        let state = h_flex().flex_none().h(theme::LINK_STATE).px(theme::CLOSE).gap(theme::TIGHT).rounded_full().bg(color.opacity(0.14)).text_size(theme::SMALL).text_color(color);
+        let state = match item.state {
+            State::Open if address.pull => badge("Open", Icon::new(assets::IconName::GitPullRequest), theme::added(theme)),
+            State::Open => badge("Open", Icon::new(assets::IconName::CircleDot), theme::added(theme)),
+            State::Draft => badge("Draft", Icon::new(assets::IconName::GitPullRequestDraft), theme.muted_foreground),
+            State::Merged => badge("Merged", Icon::new(assets::IconName::GitMerge), theme::merged(theme)),
+            State::Closed if address.pull => badge("Closed", Icon::new(assets::IconName::GitPullRequestClosed), theme::danger(theme)),
+            State::Closed => badge("Closed", Icon::new(IconName::CircleCheck), theme::merged(theme)),
+        };
         let line = h_flex().w_full().gap(theme::TIGHT).font_features(theme::numbers()).child(face).child(div().min_w_0().truncate().child(item.author.clone()));
         card.text_color(theme.muted_foreground)
             .child(div().text_size(theme::READING).text_color(theme.foreground).line_clamp(2).text_ellipsis().child(item.title.clone()))
             .child(div().truncate().child(format!("{}/{} #{}", address.owner, address.repo, address.number)))
             .child(line.when(!item.author.is_empty(), |d| d.child(dot())).child(div().flex_none().child(when)).children(changes))
-            .child(h_flex().child(state.child(icon.with_size(theme::MARK)).child(name)))
+            .child(h_flex().child(state))
     }
 }
 

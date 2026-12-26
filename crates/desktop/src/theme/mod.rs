@@ -29,7 +29,9 @@ pub fn apply(cx: &mut App) {
         theme.light_theme = Rc::new(config(&LIGHT, ThemeMode::Light));
         theme.dark_theme = Rc::new(config(&DARK, ThemeMode::Dark));
         let toasts = &mut theme.notification;
-        (toasts.placement, toasts.max_items, toasts.width) = (Anchor::BottomRight, 3, TOAST);
+        toasts.placement = Anchor::BottomRight;
+        toasts.max_items = 3;
+        toasts.width = TOAST;
         toasts.margins = Edges::all(TOAST_EDGE);
     });
 }

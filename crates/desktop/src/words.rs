@@ -446,17 +446,24 @@ pub fn bare(kind: Kind, text: &str, running: bool) -> Option<&'static str> {
     Some(if running { now } else { done })
 }
 
-/// Many files read and searches in one line, in three parts: "Read", "6 files", "and searched twice".
-pub fn looked(files: usize, searches: usize, running: bool) -> (&'static str, String, String) {
+/// Many steps in one line: "Read", "6 files", "and searched twice".
+pub struct Many {
+    pub verb: &'static str,
+    pub what: String,
+    pub rest: String,
+}
+
+/// Many files read and searches in one line.
+pub fn looked(files: usize, searches: usize, running: bool) -> Many {
     let times = match searches {
         1 => "once".into(),
         2 => "twice".into(),
         n => format!("{} times", number(n)),
     };
     match (files, searches) {
-        (0, _) => (if running { "Searching" } else { "Searched" }, times, String::new()),
-        (files, 0) => (step(Kind::Read, running), count(files, "file"), String::new()),
-        (files, _) => (step(Kind::Read, running), count(files, "file"), format!("and searched {times}")),
+        (0, _) => Many { verb: if running { "Searching" } else { "Searched" }, what: times, rest: String::new() },
+        (files, 0) => Many { verb: step(Kind::Read, running), what: count(files, "file"), rest: String::new() },
+        (files, _) => Many { verb: step(Kind::Read, running), what: count(files, "file"), rest: format!("and searched {times}") },
     }
 }
 

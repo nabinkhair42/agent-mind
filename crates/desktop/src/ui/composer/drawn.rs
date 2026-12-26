@@ -5,14 +5,16 @@ use super::choice::mode_rows;
 use super::other::rows;
 use super::pieces::{field, known, send_button, tipped, writing};
 use super::pieces::{outside, ring, small_button};
-use crate::ui::model_menu;
+use crate::ui::model_menu::{self, Shown};
+use crate::ui::picker::{self, Looks};
 use crate::ui::popup::Opens;
 use crate::ui::parts::{self, Tone};
-use crate::ui::{SendNow, StopEditing, folder, icons, picker, session_menu};
+use crate::ui::{SendNow, StopEditing, folder, icons, session_menu};
 use crate::theme;
-use agentmind_desktop::graph::{Session, State};
+use agentmind_desktop::app::Mode;
+use agentmind_desktop::graph::{Agent, Session, State};
 use agentmind_desktop::task::Picked;
-use agentmind_desktop::words::{self, AddOn, Step};
+use agentmind_desktop::words::{self, AddOn, Notice, Step};
 use gpui_kit::component::{ActiveTheme as _, Disableable as _, ElementExt as _, Icon, IconName, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -44,24 +46,193 @@ pub(super) fn add_on(session: &Session) -> String {
     format!("{} {}", session.id, session.blocked.as_deref().unwrap_or_default())
 }
 
+/// The box as it is while it is drawn once.
+struct Now {
+    session: Arc<Session>,
+    /// The agent that goes on with the text in place of the one of the session.
+    other: Option<(Agent, Picked)>,
+    /// The session of that agent is about to start.
+    starting: bool,
+    mode: Option<Mode>,
+    /// A waiting follow-up is in the box.
+    editing: bool,
+    open: bool,
+    /// There is no text.
+    empty: bool,
+    /// What became of a picture.
+    note: Option<SharedString>,
+    /// Good to know before sending, or why the session takes nothing.
+    sentence: Option<String>,
+    takes: bool,
+}
+
+fn chip() -> Div {
+    h_flex().min_w_0().gap(px(6.))
+}
+
+/// The computer that receives the text, when it is not this one.
+fn computer(session: &Session) -> Option<Div> {
+    let name = SharedString::from(words::computer(session)?.to_string());
+    let long = name.chars().count() > 20;
+    let words = div().id("computer").min_w_0().truncate().child(name.clone()).when(long, |d| outside(d, name)).max_w(theme::COMPUTER);
+    // Where there is no room for all, this name gives way first, then that of the model, and the line after them last.
+    Some(chip().flex_shrink(1000.).child(icons::computer(false).with_size(theme::SMALL_ICON).flex_none()).child(words))
+}
+
+impl Composer {
+    fn is_stopping(&self) -> bool {
+        self.turn.is_some() && self.stopping == self.turn
+    }
+
+    /// A few words below the text, all of it for the pointer, and what can be done about it.
+    fn line(&self, now: &Now, notice: Option<Notice>, cx: &mut Context<Self>) -> Option<Div> {
+        let Notice { short, whole, step } = match notice {
+            _ if let Some(note) = &now.note => Notice { short: note.to_string(), whole: note.to_string(), step: None },
+            _ if self.is_stopping() => Notice { short: "Stopping".into(), whole: "Stopping".into(), step: None },
+            _ if now.editing => Notice { short: "Editing a waiting follow-up".into(), whole: "It is not sent while you edit it. Enter saves the change. Escape leaves the follow-up as it was.".into(), step: None },
+            Some(notice) => notice,
+            // Where the reason would stand is a text that was typed before.
+            None => now.sentence.clone().filter(|_| !now.takes && !now.empty).map(|why| Notice { short: words::brief(&why), whole: why, step: None })?,
+        };
+        let step = step.and_then(|step| self.step_button(step, &now.session, cx));
+        let words = match self.narrow && now.note.is_none() {
+            // Cut words would say less than none.
+            true => {
+                let dot = div().flex_none().child(parts::sign(Tone::Calm, cx));
+                outside(dot.id("known").role(Role::Status).aria_label(whole.clone()), whole.into()).into_any_element()
+            }
+            false => known(short, whole).into_any_element(),
+        };
+        Some(h_flex().min_w_0().gap(theme::CLOSE).child(words).children(step))
+    }
+
+    /// Who receives the text: a menu, or only words where nothing can be chosen.
+    fn doer(&self, now: &Now, cx: &Context<Self>) -> Option<AnyElement> {
+        let some = matches!(&self.models, Some(Ok(models)) if now.open && !models.is_empty()) || !self.others().is_empty();
+        if some && !now.editing && !now.starting {
+            return Some(self.model(now, cx));
+        }
+        let session = &now.session;
+        let shown = self.picked().map_or_else(|| session.clone(), |picked| Arc::new(Session { model: picked.model.map(|model| model.name), effort: picked.effort, ..(**session).clone() }));
+        // Nobody knows the agent of some sessions of a teammate.
+        let doer = Some(words::doer(&shown)).filter(|doer| !doer.is_empty())?;
+        let why = self.models.as_ref().filter(|_| now.open && !now.editing).and_then(|models| models.as_ref().err());
+        // The name is said again only where the box cuts it.
+        let cut = doer.chars().count() > 30;
+        let whole = [cut.then(|| doer.clone()), why.map(|why| words::plainly(why))].into_iter().flatten().collect::<Vec<_>>().join(". ");
+        let more = !whole.is_empty();
+        let doer = div().id("doer").min_w_0().truncate().child(doer).when(more, |d| outside(d, whole.into()));
+        Some(chip().flex_shrink(30.).child(icons::agent(session.agent).with_size(theme::MARK).flex_none()).child(doer).into_any_element())
+    }
+
+    /// The menu of the models and of the other agents.
+    fn model(&self, now: &Now, cx: &Context<Self>) -> AnyElement {
+        let session = &now.session;
+        let agent = now.other.as_ref().map(|(agent, _)| *agent);
+        let own = || self.picked().unwrap_or_else(|| Picked { effort: session.effort.clone(), ..Picked::default() });
+        let shown = now.other.as_ref().map_or_else(own, |(_, picked)| picked.clone());
+        let name = shown.model.map(|model| model.name).or_else(|| session.model.clone().filter(|_| agent.is_none()));
+        // Without a model the agent decides.
+        let name = name.as_deref().map(words::model).or(words::agent(agent.or(session.agent))).unwrap_or("Model").to_string();
+        let effort = shown.effort.as_deref().map(words::effort);
+        let label = format!("Model: {name}{}", effort.as_ref().map(|effort| format!(", effort: {effort}")).unwrap_or_default());
+        let words = model_menu::label(name, effort, cx);
+        let looks = Looks { small: true, open: self.opener.read(cx).is_open(), ..Looks::default() };
+        let button = picker::button("Model", icons::agent(agent.or(session.agent)), words, looks, cx).accessibility_label(label);
+        div().min_w_0().flex_shrink(30.).ml(-theme::CLOSE).child(Opens::new("model", "Model", &cx.entity(), rows, button).opener(&self.opener).anchor(Anchor::BottomLeft).aside()).into_any_element()
+    }
+
+    /// What the agent may do: a menu, or only words where nothing can be chosen.
+    fn rights(&self, now: &Now, cx: &Context<Self>) -> Option<AnyElement> {
+        if now.other.is_some() {
+            return None;
+        }
+        let can = now.open && !now.editing && self.modes.as_ref().is_some_and(|modes| !modes.all.is_empty());
+        let (id, name) = match &now.mode {
+            Some(mode) => (Some(mode.id.as_str()), mode.name.clone()),
+            None if can => (None, "Mode".to_string()),
+            None => return None,
+        };
+        if can {
+            return Some(model_menu::mode_button(&self.mode_opener, &cx.entity(), mode_rows, Shown { id, name, narrow: self.narrow, disabled: false }, cx).into_any_element());
+        }
+        let whole = SharedString::from(format!("Mode: {name}"));
+        let words = div().min_w_0().truncate().child(name);
+        let quiet = chip().id("mode").flex_none().max_w(theme::BRANCH).text_size(theme::SMALL).text_color(cx.theme().muted_foreground).role(Role::Status).aria_label(whole.clone());
+        let quiet = quiet.child(icons::mode(id).with_size(theme::SMALL_ICON).flex_none());
+        Some(if self.narrow { outside(quiet, whole).into_any_element() } else { quiet.child(words).into_any_element() })
+    }
+
+    /// Where the person writes, or why nobody can.
+    fn text(&self, now: &Now, cx: &App) -> AnyElement {
+        // Whoever comes here with a screen reader hears at once what the line below says.
+        let label = match &now.sentence {
+            _ if now.editing => "Edit the waiting follow-up".to_string(),
+            Some(sentence) => format!("Follow-up. {sentence}"),
+            None => "Follow-up".to_string(),
+        };
+        if now.open || !now.empty {
+            return writing(&self.input, &self.chooser, now.open).aria_label(label).readonly(!now.open).into_any_element();
+        }
+        // Nobody can write here now, so the reason stands where one would write.
+        let why = div().id("closed").min_h(theme::CLOSED).px(theme::ROW_SIDE).py(theme::TIGHT);
+        let why = why.text_size(theme::READING).line_height(relative(theme::READING_LINES)).text_color(cx.theme().muted_foreground);
+        why.children(now.sentence.clone().map(|why| known(words::brief(&why), why))).into_any_element()
+    }
+
+    /// The button at the end, which sends the text, saves it or stops the agent.
+    fn sends(&self, now: &Now, cx: &Context<Self>) -> impl IntoElement + use<> {
+        let Now { session, other, editing, open, empty, .. } = now;
+        let (editing, open, empty) = (*editing, *open, *empty);
+        let stops = self.turn.is_some() && empty && !editing;
+        // It works, and nobody can stop it from here.
+        let kept = !stops && empty && open && !editing && other.is_none() && (session.state == State::Working || session.needs_you.is_some());
+        let sends: SharedString = match other {
+            _ if stops => "Stop the agent".into(),
+            _ if kept => words::stop_there(session).into(),
+            _ if editing => "Save the follow-up".into(),
+            Some((agent, _)) => format!("Go on with {}", words::agent(Some(*agent)).unwrap_or_default()).into(),
+            None => "Send the follow-up".into(),
+        };
+        let can = if stops { !self.is_stopping() } else { open && !empty && !self.chooser.read(cx).adding() };
+        let send = send_button(sends.clone(), can, cx)
+            .when(editing, |b| b.icon(IconName::Check))
+            .when(stops || kept, |b| b.icon(Icon::empty().path("stop.svg")))
+            .on_click(cx.listener(move |this, _, window, cx| if stops { this.stop(cx) } else { this.send(false, window, cx) }));
+        tipped(sends, send)
+    }
+
+    /// Finds out whether the box has room for all its words.
+    fn measure(this: &Entity<Self>, bounds: Bounds<Pixels>, cx: &mut App) {
+        let narrow = bounds.size.width < theme::NARROW_BOX;
+        // Later, because a page is drawn at this moment.
+        if this.read(cx).narrow != narrow {
+            let this = this.clone();
+            cx.defer(move |cx| this.update(cx, |this, cx| {
+                this.narrow = narrow;
+                cx.notify();
+            }));
+        }
+    }
+}
+
 impl Render for Composer {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let Some(session) = self.session.clone() else { return div().into_any_element() };
         let mode = self.mode().or_else(|| self.modes.as_ref()?.now.clone());
         // The mode says what the session may do, also when the person has just chosen another.
         let session = if mode.is_some() && session.rights.is_some() { Arc::new(Session { rights: None, ..(*session).clone() }) } else { session };
-        let (sentence, takes) = match words::sending(&session) {
-            Ok(hint) => (hint, true),
-            Err(why) => (Some(why), false),
-        };
         let (editing, open) = (self.edited().is_some(), self.open());
-        let starting = self.starting.as_ref().filter(|(id, _)| *id == session.id).map(|(_, agent)| format!("Starting {}", words::agent(Some(*agent)).unwrap_or_default()));
+        let starting = self.starting.as_ref().filter(|(id, _)| *id == session.id).map(|(_, agent)| *agent);
         let other = self.other().filter(|_| !editing);
-        // What the present agent waits for or cannot do does not matter to the next one.
-        let (sentence, takes) = match &starting {
-            Some(starting) => (Some(starting.clone()), false),
+        let (sentence, takes) = match starting {
+            Some(agent) => (Some(format!("Starting {}", words::agent(Some(agent)).unwrap_or_default())), false),
+            // What the present agent waits for or cannot do does not matter to the next one.
             None if other.is_some() => (None, true),
-            None => (sentence, takes),
+            None => match words::sending(&session) {
+                Ok(hint) => (hint, true),
+                Err(why) => (Some(why), false),
+            },
         };
         let held = words::held(&session, &self.queue, &self.today);
         // Nothing is said twice.
@@ -79,80 +250,8 @@ impl Render for Composer {
             (self.focused, self.ringed) = (focused, focused && window.last_input_was_keyboard());
         }
         let (empty, note) = (self.chooser.read(cx).whole(cx).trim().is_empty(), self.chooser.read(cx).note());
-        let stopping = self.turn.is_some() && self.stopping == self.turn;
-        // A few words in the line below the text, all of it for the pointer, and what can be done about it.
-        let line = match notice {
-            _ if note.is_some() => note.clone().map(|note| (note.to_string(), note.to_string(), None)),
-            _ if stopping => Some(("Stopping".to_string(), "Stopping".to_string(), None)),
-            _ if editing => Some(("Editing a waiting follow-up".to_string(), "It is not sent while you edit it. Enter saves the change. Escape leaves the follow-up as it was.".to_string(), None)),
-            Some(notice) => Some((notice.short, notice.whole, notice.step)),
-            // Where the reason would stand is a text that was typed before.
-            None => sentence.clone().filter(|_| !takes && !empty).map(|why| (words::brief(&why), why, None)),
-        };
-        let step = line.as_ref().and_then(|(.., step)| *step).and_then(|step| self.step_button(step, &session, cx));
-        let theme = cx.theme();
-        // Who receives the text, and on which computer when it is not this one.
-        let chip = || h_flex().min_w_0().gap(px(6.));
-        let named = |id: &'static str, whole: SharedString, long: usize| {
-            div().id(id).min_w_0().truncate().child(whole.clone()).when(whole.chars().count() > long, |d| outside(d, whole))
-        };
-        let computer = words::computer(&session).map(|name| {
-            let name = named("computer", name.to_string().into(), 20).max_w(theme::COMPUTER);
-            // Where there is no room for all, this name gives way first, then that of the model, and the line after them last.
-            chip().flex_shrink(1000.).child(icons::computer(false).with_size(theme::SMALL_ICON).flex_none()).child(name)
-        });
-        let picked = self.picked();
-        let some = matches!(&self.models, Some(Ok(models)) if open && !models.is_empty()) || !self.others().is_empty();
-        let doer = match &self.models {
-            _ if some && !editing && starting.is_none() => {
-                let (agent, own) = (other.as_ref().map(|(agent, _)| *agent), || picked.unwrap_or_else(|| Picked { effort: session.effort.clone(), ..Picked::default() }));
-                let shown = other.as_ref().map_or_else(own, |(_, picked)| picked.clone());
-                let name = shown.model.map(|model| model.name).or_else(|| session.model.clone().filter(|_| agent.is_none()));
-                // Without a model the agent decides.
-                let name = name.as_deref().map(words::model).or(words::agent(agent.or(session.agent))).unwrap_or("Model").to_string();
-                let effort = shown.effort.as_deref().map(words::effort);
-                let label = format!("Model: {name}{}", effort.as_ref().map(|effort| format!(", effort: {effort}")).unwrap_or_default());
-                let words = model_menu::label(name, effort, cx);
-                let button = picker::button("Model", icons::agent(agent.or(session.agent)), words, false, true, self.opener.read(cx).is_open(), false, cx).accessibility_label(label);
-                Some(div().min_w_0().flex_shrink(30.).ml(-theme::CLOSE).child(Opens::new("model", "Model", &cx.entity(), rows, button).opener(&self.opener).anchor(Anchor::BottomLeft).aside()).into_any_element())
-            }
-            models => {
-                let shown = picked.map_or_else(|| session.clone(), |picked| Arc::new(Session { model: picked.model.map(|model| model.name), effort: picked.effort, ..(*session).clone() }));
-                // Nobody knows the agent of some sessions of a teammate.
-                Some(words::doer(&shown)).filter(|doer| !doer.is_empty()).map(|doer| {
-                    let why = models.as_ref().filter(|_| open && !editing).and_then(|models| models.as_ref().err());
-                    // The name is said again only where the box cuts it.
-                    let cut = doer.chars().count() > 30;
-                    let whole = [cut.then(|| doer.clone()), why.map(|why| words::plainly(why))].into_iter().flatten().collect::<Vec<_>>().join(". ");
-                    let more = !whole.is_empty();
-                    let doer = div().id("doer").min_w_0().truncate().child(doer).when(more, |d| outside(d, whole.into()));
-                    chip().flex_shrink(30.).child(icons::agent(session.agent).with_size(theme::MARK).flex_none()).child(doer).into_any_element()
-                })
-            }
-        };
-        let can = open && !editing && other.is_none() && self.modes.as_ref().is_some_and(|modes| !modes.all.is_empty());
-        let mode = (other.is_none() && (can || mode.is_some())).then(|| {
-            let (id, name) = mode.map_or((None, "Mode".to_string()), |mode| (Some(mode.id), mode.name));
-            if can {
-                return model_menu::mode_button(&self.mode_opener, &cx.entity(), mode_rows, id.as_deref(), name, self.narrow, false, cx).into_any_element();
-            }
-            let whole = SharedString::from(format!("Mode: {name}"));
-            let words = div().min_w_0().truncate().child(name);
-            let quiet = chip().id("mode").flex_none().max_w(theme::BRANCH).text_size(theme::SMALL).text_color(theme.muted_foreground).role(Role::Status).aria_label(whole.clone());
-            let quiet = quiet.child(icons::mode(id.as_deref()).with_size(theme::SMALL_ICON).flex_none());
-            if self.narrow { outside(quiet, whole).into_any_element() } else { quiet.child(words).into_any_element() }
-        });
-        let line = line.map(|(short, whole, _)| {
-            let words = match self.narrow && note.is_none() {
-                // Cut words would say less than none.
-                true => {
-                    let dot = div().flex_none().child(parts::sign(Tone::Calm, cx));
-                    outside(dot.id("known").role(Role::Status).aria_label(whole.clone()), whole.into()).into_any_element()
-                }
-                false => known(short, whole).into_any_element(),
-            };
-            h_flex().min_w_0().gap(theme::CLOSE).child(words).children(step)
-        });
+        let now = Now { session, other, starting: starting.is_some(), mode, editing, open, empty, note, sentence, takes };
+        let line = self.line(&now, notice, cx);
         let receiver = h_flex()
             .flex_1()
             .min_w_0()
@@ -162,58 +261,22 @@ impl Render for Composer {
             .pl(theme::CLOSE)
             .gap(theme::APART)
             .text_size(theme::SMALL)
-            .text_color(theme.muted_foreground)
-            // Nobody knows the agent of some sessions of a teammate.
-            .children(doer)
-            .children(computer)
+            .text_color(cx.theme().muted_foreground)
+            .children(self.doer(&now, cx))
+            .children(computer(&now.session))
             .children(line);
-        // Whoever comes here with a screen reader hears at once what the line below says.
-        let label = match &sentence {
-            _ if editing => "Edit the waiting follow-up".to_string(),
-            Some(sentence) => format!("Follow-up. {sentence}"),
-            None => "Follow-up".to_string(),
-        };
-        let text = if open || !empty {
-            writing(&self.input, &self.chooser, open).aria_label(label).readonly(!open).into_any_element()
-        } else {
-            // Nobody can write here now, so the reason stands where one would write.
-            let why = div().id("closed").min_h(theme::CLOSED).px(theme::ROW_SIDE).py(theme::TIGHT);
-            why.text_size(theme::READING).line_height(relative(theme::READING_LINES)).text_color(theme.muted_foreground).children(sentence.map(|why| known(words::brief(&why), why))).into_any_element()
-        };
-        let (adding, stops) = (self.chooser.read(cx).adding(), self.turn.is_some() && empty && !editing);
-        // It works, and nobody can stop it from here.
-        let kept = !stops && empty && open && !editing && other.is_none() && (session.state == State::Working || session.needs_you.is_some());
-        let sends: SharedString = match &other {
-            _ if stops => "Stop the agent".into(),
-            _ if kept => words::stop_there(&session).into(),
-            _ if editing => "Save the follow-up".into(),
-            Some((agent, _)) => format!("Go on with {}", words::agent(Some(*agent)).unwrap_or_default()).into(),
-            None => "Send the follow-up".into(),
-        };
-        let send = send_button(sends.clone(), if stops { !stopping } else { open && !empty && !adding }, cx)
-            .when(editing, |b| b.icon(IconName::Check))
-            .when(stops || kept, |b| b.icon(Icon::empty().path("stop.svg")))
-            .on_click(cx.listener(move |this, _, window, cx| if stops { this.stop(cx) } else { this.send(false, window, cx) }));
+        let usage = self.usage.as_ref().map(|usage| ring(usage, &now.session, self.inside.as_ref(), self.left.as_ref(), cx.listener(|_, _, _, cx| cx.emit(Did::Asked)), cx));
         let cancel = editing.then(|| small_button("stop-editing", "Cancel", cx).on_click(cx.listener(|this, _, window, cx| this.stop_editing(window, cx))));
+        let below = h_flex().w_full().pt(theme::ROW_SIDE).gap(theme::CLOSE).child(add).child(receiver).children(usage).children(cancel).children(self.rights(&now, cx)).child(self.sends(&now, cx));
+        let this = cx.entity();
         let field = chooser::boxed(&self.chooser, open, field(self.ringed, cx), cx)
             .children(chooser::pictures_row(&self.chooser, open, window, cx))
-            .child(text)
-            .child(h_flex().w_full().pt(theme::ROW_SIDE).gap(theme::CLOSE).child(add).child(receiver).children(self.usage.as_ref().map(|usage| ring(usage, &session, self.inside.as_ref(), self.left.as_ref(), cx.listener(|_, _, _, cx| cx.emit(Did::Asked)), cx))).children(cancel).children(mode).child(tipped(sends, send)));
-        let (joins, this) = (session.joinable && !editing, cx.entity());
-        let field = field.on_prepaint(move |bounds, _, cx| {
-            let narrow = bounds.size.width < theme::NARROW_BOX;
-            // Later, because a page is drawn at this moment.
-            if this.read(cx).narrow != narrow {
-                let this = this.clone();
-                cx.defer(move |cx| this.update(cx, |this, cx| {
-                    this.narrow = narrow;
-                    cx.notify();
-                }));
-            }
-        });
+            .child(self.text(&now, cx))
+            .child(below)
+            .on_prepaint(move |bounds, _, cx| Self::measure(&this, bounds, cx));
         let both = v_flex()
             .key_context("Prompt")
-            .when(joins, |d| d.on_action(cx.listener(|this, _: &SendNow, window, cx| this.send_at_once(window, cx))))
+            .when(now.session.joinable && !editing, |d| d.on_action(cx.listener(|this, _: &SendNow, window, cx| this.send_at_once(window, cx))))
             .w_full()
             .max_w(theme::MEASURE)
             .on_prepaint(|bounds, window, cx| parts::keep_clear(Some(bounds), window, cx))

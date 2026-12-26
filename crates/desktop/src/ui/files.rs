@@ -190,7 +190,8 @@ impl Files {
 
     fn read(&mut self, url: &str, cx: &mut Context<Self>) {
         let named = files::linked(url).filter(|named| named.kind == Kind::Picture);
-        let (Some(at), Some(named), from) = (self.at.clone(), named, self.from.clone()) else { return };
+        let (Some(at), Some(named)) = (self.at.clone(), named) else { return };
+        let from = self.from.clone();
         let (url, asked) = (url.to_string(), Instant::now());
         self.pictures.entry(url.clone()).or_default();
         self.failed.remove(&url);
@@ -286,24 +287,27 @@ impl Files {
 
     /// A picture that an agent wrote into its text.
     fn shot(&self, url: &str, name: SharedString) -> Option<Shot> {
-        let (at, named, from) = (self.at.clone()?, files::linked(url)?, self.from.clone());
+        let at = self.at.clone()?;
+        let named = files::linked(url)?;
+        let from = self.from.clone();
         Some(Shot::new(name, at.folder().is_some(), move || at.picture(&from, &named.path)))
     }
 
     /// The size of a picture that can be shown, and itself once it was read.
     fn picture(&mut self, url: &str, cx: &mut Context<Self>) -> Option<(Size<Pixels>, Option<Arc<RenderImage>>)> {
+        let mut away = false;
         let known = self.pictures.get_mut(url).map(|picture| {
             picture.as_mut().map(|picture| {
-                let away = picture.image.is_none() && picture.drawn + DRAWN < Instant::now();
+                away = picture.image.is_none() && picture.drawn + DRAWN < Instant::now();
                 picture.drawn = Instant::now();
-                (picture.size, picture.image.clone(), away)
+                (picture.size, picture.image.clone())
             })
         });
         let failed = self.failed.get(url);
-        if known.is_none() || failed.is_some_and(|at| at.elapsed() > AGAIN) || failed.is_none() && matches!(known, Some(Some((_, _, true)))) {
+        if known.is_none() || failed.is_some_and(|at| at.elapsed() > AGAIN) || failed.is_none() && away {
             self.read(url, cx);
         }
-        known.flatten().map(|(size, image, _)| (size, image))
+        known.flatten()
     }
 }
 
@@ -382,8 +386,12 @@ fn tip(whole: String, says: impl Fn(&App) -> String + 'static) -> impl Fn(&mut W
 pub fn leads(files: &Entity<Files>, path: String, line: Option<u32>, on: Stateful<Div>) -> Stateful<Div> {
     let shown = shown_path(&path);
     let whole = line.map_or(shown.clone(), |line| format!("{shown}:{line}"));
-    let (look, says, go) = (files.clone(), files.clone(), files.clone());
-    let (hovered, asked, copied) = (path.clone(), path.clone(), (files.clone(), path.clone()));
+    let look = files.clone();
+    let says = files.clone();
+    let go = files.clone();
+    let hovered = path.clone();
+    let asked = path.clone();
+    let copied = (files.clone(), path.clone());
     let on = with_menu(on, "File", None, move || {
         let (files, path) = copied.clone();
         vec![Row::Item(Item::new("Copy path", IconName::Copy, move |_, cx| {

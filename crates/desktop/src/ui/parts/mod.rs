@@ -179,6 +179,16 @@ pub fn spinner(size: Pixels, color: Hsla) -> Spinner {
     turning(IconName::LoaderCircle.into()).with_size(size).color(color)
 }
 
+/// How the chosen row of a list looks.
+#[derive(Clone, Copy, PartialEq)]
+pub enum Lit {
+    /// Like the others, while nobody is in the list.
+    No,
+    Pointed,
+    /// With a ring, for the keyboard.
+    Ringed,
+}
+
 /// What a state means for the person. Each has one color, and that color means nothing else.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Tone {

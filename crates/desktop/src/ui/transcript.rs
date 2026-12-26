@@ -9,7 +9,7 @@ pub mod todos;
 
 pub use actions::Edited;
 use read::{READ_AT, Ready};
-use actions::EditBox;
+use actions::Editing;
 pub use drawn::prose;
 use drawn::{message, shape, tail};
 pub use rows::{Done, Row, Shown, What, row, steps};
@@ -147,8 +147,8 @@ pub struct Transcript {
     now: Option<Arc<Session>>,
     /// Why the person's messages cannot be edited now.
     fixed: Option<&'static str>,
-    /// The key of the message with the box in its place.
-    editing: Option<(i64, Entity<EditBox>, Subscription)>,
+    /// The message with the box in its place.
+    editing: Option<Editing>,
     /// The key of the answer whose menu is open.
     menu: Option<i64>,
     _watch: [Subscription; 3],
@@ -200,10 +200,16 @@ impl Transcript {
 
     pub fn open(&mut self, session: String, agent: &'static str, message: Option<i64>, cx: &mut Context<Self>) {
         self.live = Some(Following::new(&self.shared, session.clone(), cx));
-        (self.session, self.agent, self.lives) = (Some(session), agent, false);
-        (self.rows, self.answer, self.again) = (Rc::default(), None, false);
+        self.session = Some(session);
+        self.agent = agent;
+        self.lives = false;
+        self.rows = Rc::default();
+        self.answer = None;
+        self.again = false;
         (self.older, self.newer) = (false, false);
-        (self.fixed, self.editing, self.menu) = (None, None, None);
+        self.fixed = None;
+        self.editing = None;
+        self.menu = None;
         self.texts.clear();
         self.unfolded.clear();
         (self.tail, self.pending) = (Rc::default(), Vec::new());
@@ -414,7 +420,10 @@ impl Render for Transcript {
         }
         self.now = self.shared.sessions.borrow().iter().find(|session| Some(&session.id) == self.session.as_ref()).cloned();
         self.prepare(cx);
-        let (rows, view, agent, partial) = (self.rows.clone(), cx.entity(), self.agent, self.newer);
+        let rows = self.rows.clone();
+        let view = cx.entity();
+        let agent = self.agent;
+        let partial = self.newer;
         // With only a part of the conversation, this is not its end.
         let (lead, end) = (self.lead, if partial { Rc::default() } else { self.tail.clone() });
         // The composer lies over the end of a session's conversation.
@@ -423,8 +432,12 @@ impl Render for Transcript {
         now.rows.clear();
         (now.live, now.words) = (None, None);
         drop(now);
-        let (drawn, place, all) = (self.drawn.clone(), self.drawn.clone(), self.drawn.clone());
-        let (seen_rows, scroller, this) = (self.rows.clone(), self.scroller.clone(), cx.entity());
+        let drawn = self.drawn.clone();
+        let place = self.drawn.clone();
+        let all = self.drawn.clone();
+        let seen_rows = self.rows.clone();
+        let scroller = self.scroller.clone();
+        let this = cx.entity();
         div()
             .relative()
             .size_full()

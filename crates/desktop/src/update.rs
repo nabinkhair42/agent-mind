@@ -284,12 +284,20 @@ fn finish(command: &mut Command, limit: Duration, meanwhile: impl Fn()) -> Res<O
     if status.success() { Ok(Output { status, stdout, stderr: Vec::new() }) } else { Err(status.to_string()) }
 }
 
-/// Makes the list for a release: a line with its signature, then the version and the packages, each as its name in the
-/// list, its address and its bytes. `examples/release.rs` calls it.
-pub fn list(key: &[u8; 32], version: &str, packages: &[(String, String, Vec<u8>)]) -> String {
+/// A package for a release.
+pub struct Built {
+    /// Its name in the list.
+    pub name: String,
+    pub url: String,
+    pub bytes: Vec<u8>,
+}
+
+/// Makes the list for a release: a line with its signature, then the version and the packages. `examples/release.rs`
+/// calls it.
+pub fn list(key: &[u8; 32], version: &str, packages: &[Built]) -> String {
     let key = SigningKey::from_bytes(key);
     let sign = |what: &[u8]| hex(&key.sign(what).to_bytes());
-    let package = |(name, url, bytes): &(String, String, Vec<u8>)| (name.clone(), Package { url: url.clone(), size: bytes.len() as u64, signature: sign(bytes) });
+    let package = |Built { name, url, bytes }: &Built| (name.clone(), Package { url: url.clone(), size: bytes.len() as u64, signature: sign(bytes) });
     let list = List { version: version.into(), packages: packages.iter().map(package).collect() };
     let list = serde_json::to_string_pretty(&list).expect("only text and numbers");
     format!("{}\n{list}", sign(list.as_bytes()))
@@ -372,7 +380,7 @@ mod tests {
         let put = |path: &str, bytes: Vec<u8>| drop(pages.lock().unwrap().insert(path.to_string(), bytes));
         let release = |key: &[u8; 32], version: &str, package: &[u8]| {
             put("/package", package.to_vec());
-            put("/list", list(key, version, &[(system(), format!("{address}/package"), package.to_vec())]).into());
+            put("/list", list(key, version, &[Built { name: system(), url: format!("{address}/package"), bytes: package.to_vec() }]).into());
         };
         let look = || source.look_as("0.1.0");
         let nothing_changed = || says(&installed).contains("0.1.0");

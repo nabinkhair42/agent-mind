@@ -87,19 +87,26 @@ pub fn sessions(query: &str, all: &[Arc<Session>]) -> Vec<Arc<Session>> {
 /// Which letters of a name the query found: each word where it stands, at best where a word begins, or else its letters in
 /// their order.
 pub fn marks(name: &str, query: &str) -> Vec<Range<usize>> {
-    let (words, letters) = (wanted(query), name.char_indices().map(|(ix, c)| (ix, ix + c.len_utf8(), c.to_lowercase().next().unwrap_or(c))).collect::<Vec<_>>());
+    /// Where a letter stands in the name, and what it is in lower case.
+    struct Letter {
+        from: usize,
+        to: usize,
+        lower: char,
+    }
+    let words = wanted(query);
+    let letters: Vec<_> = name.char_indices().map(|(ix, c)| Letter { from: ix, to: ix + c.len_utf8(), lower: c.to_lowercase().next().unwrap_or(c) }).collect();
     let mut found: Vec<Range<usize>> = Vec::new();
     for word in &words {
         let word: Vec<char> = word.chars().collect();
-        let at = |ix: &usize| letters[*ix..].iter().map(|(.., c)| c).take(word.len()).eq(&word);
+        let at = |ix: &usize| letters[*ix..].iter().map(|letter| &letter.lower).take(word.len()).eq(&word);
         let mut places = (0..letters.len()).filter(at);
         let first = places.next();
-        let begins = first.into_iter().chain(places).find(|ix| *ix == 0 || !letters[ix - 1].2.is_alphanumeric());
-        found.extend(begins.or(first).map(|ix| letters[ix].0..letters[ix + word.len() - 1].1));
+        let begins = first.into_iter().chain(places).find(|ix| *ix == 0 || !letters[ix - 1].lower.is_alphanumeric());
+        found.extend(begins.or(first).map(|ix| letters[ix].from..letters[ix + word.len() - 1].to));
     }
     if let ([], [word]) = (&found[..], &words[..]) {
         let mut left = letters.iter();
-        found = word.chars().map_while(|wanted| left.find(|(.., c)| *c == wanted)).map(|(from, to, _)| *from..*to).collect();
+        found = word.chars().map_while(|wanted| left.find(|letter| letter.lower == wanted)).map(|letter| letter.from..letter.to).collect();
         found.truncate(if found.len() == word.chars().count() { found.len() } else { 0 });
     }
     found.sort_by_key(|range| range.start);
@@ -166,7 +173,9 @@ pub fn sentence(text: &str) -> &str {
 /// A sent text as the window shows it, in Markdown: the files and sessions that it names stand out as in the box, and the
 /// quotes below it, which tell the agent about those sessions, are left out.
 pub fn told(text: &str) -> String {
-    let (mut end, mut from, mut sessions) = (text.len(), 0, Vec::new());
+    let mut end = text.len();
+    let mut from = 0;
+    let mut sessions = Vec::new();
     while let Some(at) = text[from..].find(&format!("\n{QUOTED}")).map(|ix| from + ix) {
         let start = text[..at].rfind("\n\n").unwrap_or(at);
         (end, from) = (end.min(start), at + 1);
@@ -284,14 +293,14 @@ impl Files {
     /// The best ones for what was typed. Of two that fit equally well, the one with the shorter path.
     pub fn find(&self, query: &str) -> Vec<&File> {
         let query = query.trim_start_matches(['"', '/']).trim_start_matches("./").trim_end_matches('/').to_lowercase();
-        let mut found: Vec<_> = self.0.iter().filter_map(|file| Some((file.fits(&query)?, file.path.len(), file.path.as_str(), file))).collect();
-        let order = |a: &(u8, usize, &str, &File), b: &(u8, usize, &str, &File)| (a.0, a.1, a.2).cmp(&(b.0, b.1, b.2));
+        let mut found: Vec<_> = self.0.iter().filter_map(|file| Some((file.fits(&query)?, file))).collect();
+        let order = |(fits, a): &(u8, &File), (other, b): &(u8, &File)| (fits, a.path.len(), &a.path).cmp(&(other, b.path.len(), &b.path));
         if found.len() > MOST {
             found.select_nth_unstable_by(MOST, order);
             found.truncate(MOST);
         }
         found.sort_unstable_by(order);
-        found.into_iter().map(|found| found.3).collect()
+        found.into_iter().map(|(_, file)| file).collect()
     }
 }
 

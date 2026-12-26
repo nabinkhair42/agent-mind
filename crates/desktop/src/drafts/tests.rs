@@ -58,7 +58,7 @@ fn a_chosen_model_holds_until_the_record_shows_it() {
 
     // Once a text left with it, the next ones follow, whatever can be chosen then.
     drafts.leave("s", "next".into(), Vec::new(), false, picked("new").choice(), 0);
-    assert_eq!(drafts.next("s").unwrap().3, picked("new").choice());
+    assert_eq!(drafts.next("s").unwrap().choice, picked("new").choice());
     drafts.queued("s", 7, "next");
     assert_eq!(look(&mut drafts, &old, &[row(7, "next")], 300).as_deref(), Some("new"));
     drafts.choose(&old, picked("old"));
@@ -93,7 +93,9 @@ fn a_chosen_model_holds_until_the_record_shows_it() {
 #[test]
 fn a_chosen_mode_holds_until_the_session_is_in_it() {
     let mode = |id: &str| Mode { id: id.into(), ..Mode::default() };
-    let (ask, plan, free) = (mode("default"), mode("plan"), session("s", 0, State::Ready));
+    let ask = mode("default");
+    let plan = mode("plan");
+    let free = session("s", 0, State::Ready);
     let can = |all: &[&Mode]| Modes { now: Some(ask.clone()), all: all.iter().map(|mode| (*mode).clone()).collect(), ..Modes::default() };
     let look = |drafts: &mut Drafts, queue: &[Followup], now| {
         drafts.look(&Look { session: &free, queue, known: drafts.newest("s"), asked: Some(&asked(&[(4, "go on")])), today: "", now });
@@ -192,7 +194,7 @@ fn it_waits_on_the_tray_while_the_agent_is_busy_or_nobody_takes_it() {
 fn one_for_now_goes_to_the_conversation_and_an_edited_one_stays_on_the_tray() {
     let mut drafts = Drafts::default();
     drafts.leave("s", "now".into(), Vec::new(), true, Choice::default(), 0);
-    assert_eq!((drafts.next("s").unwrap().2, at(&mut drafts, State::Working, &[], &[], 0)), (true, texts(&[], &["now"])));
+    assert_eq!((drafts.next("s").unwrap().now, at(&mut drafts, State::Working, &[], &[], 0)), (true, texts(&[], &["now"])));
     drafts.edits.insert("e".into(), Edit { followup: 4, whole: "old".into(), was: "old".into(), now: "new".into() });
     assert!(!drafts.overtaken("e", &[row(4, "old")]));
     assert!(drafts.overtaken("e", &[]) && drafts.edits.is_empty());
@@ -232,7 +234,7 @@ fn a_restart_keeps_the_texts_and_their_chips_but_no_secret() {
 
 #[test]
 fn the_agent_reads_below_the_sentence_what_a_session_is() {
-    let named: Sessions = vec![("@Fix".into(), "session:x".into(), None), ("@\"a b\"".into(), "session:y".into(), None)];
+    let named = [("@Fix", "session:x"), ("@\"a b\"", "session:y")].map(|(name, id)| Mentioned { name: name.into(), id: id.into(), about: None });
     let about = |id: &str| Ok(format!("{QUOTED} More:\n> session: {id}\n> title: a\n\nb"));
     let whole = whole("As in @Fix\n\nand @\"a b\"", &named, about).unwrap();
     assert!(whole.starts_with("As in @Fix\n\nand @\"a b\"\n\n@Fix\nAnother agent session"));

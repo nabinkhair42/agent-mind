@@ -210,9 +210,21 @@ pub fn bubble(theme: &Theme) -> Hsla {
     theme.chart_4
 }
 
-/// A mark beside the conversation: under the pointer, for the question in view, or any other.
-pub fn mark(theme: &Theme, pointed: bool, here: bool) -> Hsla {
-    theme.foreground.opacity(if pointed { 1. } else if here { 0.6 } else { 0.2 })
+/// A mark beside the conversation.
+pub enum Mark {
+    /// Under the pointer.
+    Pointed,
+    /// For the question in view.
+    Here,
+    Other,
+}
+
+pub fn mark(theme: &Theme, mark: Mark) -> Hsla {
+    theme.foreground.opacity(match mark {
+        Mark::Pointed => 1.,
+        Mark::Here => 0.6,
+        Mark::Other => 0.2,
+    })
 }
 
 /// Labels and icons in the sidebar.
@@ -239,8 +251,13 @@ pub(super) fn config(c: &Colors, mode: ThemeMode) -> ThemeConfig {
         // The kit's own are too pale on a changed line, or red, which is kept for errors and removed lines.
         let syntax = &mut code.syntax;
         let grey = serde_json::from_value(serde_json::json!({ "color": "#4d4d4d" })).ok();
-        (syntax.comment, syntax.comment_doc, syntax.link_uri) = (grey, grey, grey);
-        (syntax.attribute, syntax.boolean, syntax.constant, syntax.variable_special) = (syntax.type_, syntax.type_, syntax.type_, syntax.type_);
+        syntax.comment = grey;
+        syntax.comment_doc = grey;
+        syntax.link_uri = grey;
+        syntax.attribute = syntax.type_;
+        syntax.boolean = syntax.type_;
+        syntax.constant = syntax.type_;
+        syntax.variable_special = syntax.type_;
         (syntax.string_special, syntax.string_special_symbol) = (syntax.string, syntax.string);
     }
     config.highlight = Some(code);

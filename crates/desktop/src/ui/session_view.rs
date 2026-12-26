@@ -190,7 +190,10 @@ impl SessionView {
         self.session = session.clone();
         let message = hit.as_ref().and_then(|hit| hit.message);
         (self.wanted, self.failed) = (hit.filter(|_| message.is_none()), None);
-        (self.detail, self.tab, self.whole, self.with_context) = (None, Tab::Changes, false, false);
+        self.detail = None;
+        self.tab = Tab::Changes;
+        self.whole = false;
+        self.with_context = false;
         self.commits.update(cx, |commits, cx| commits.clear(cx));
         let agent = words::speaker(session.agent);
         let at = match &session.computer {
@@ -353,7 +356,9 @@ impl Focusable for SessionView {
 
 impl Render for SessionView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let (layout, narrow, seen) = (self.shared.layout.get(), self.narrow(window), self.changes_seen(window));
+        let layout = self.shared.layout.get();
+        let narrow = self.narrow(window);
+        let seen = self.changes_seen(window);
         if seen && self.unread {
             // The window became wide enough for them.
             cx.on_next_frame(window, |this, window, cx| this.show_changes(window, cx));

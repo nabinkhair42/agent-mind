@@ -126,7 +126,11 @@ fn read(file: &mut File, diff: Result<Diff, String>) {
         Some(lines) => (file.diff, file.body) = (lines, Body::Lines),
         None => return file.body = Body::Failed("AgentMind does not understand what git said about this file.".into()),
     }
-    (file.about, file.cut, file.groups) = (about.map(Into::into), diff.cut, words::groups(&text));
-    file.last = words::lines(&text).map(|(mark, _, old, new)| if mark == "-" { old } else if mark == "+" { new } else { old.max(new) }).max().unwrap_or(0);
-    (file.changed, file.covers, file.text) = (words::changed(&text), covers, text);
+    file.about = about.map(Into::into);
+    file.cut = diff.cut;
+    file.groups = words::groups(&text);
+    file.last = words::lines(&text).map(|line| if line.mark == "-" { line.old } else if line.mark == "+" { line.new } else { line.old.max(line.new) }).max().unwrap_or(0);
+    file.changed = words::changed(&text);
+    file.covers = covers;
+    file.text = text;
 }

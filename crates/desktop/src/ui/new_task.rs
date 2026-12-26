@@ -53,6 +53,13 @@ enum Stage {
 /// A task started, or did not. `NewTask::told` says why there is no session to open.
 pub struct Ended;
 
+/// The branches of a project. There are none for one without git.
+struct Branches {
+    folder: String,
+    read: Instant,
+    names: Vec<String>,
+}
+
 /// Lives as long as the window, so leaving the page keeps what was typed and what is starting.
 pub struct NewTask {
     shared: Shared,
@@ -69,8 +76,8 @@ pub struct NewTask {
     place: Entity<Picker>,
     /// The branch that a new worktree begins on.
     start: Entity<Picker>,
-    /// The project whose branches were read last, and when. There are none for one without git.
-    branches: Option<(String, Instant, Vec<String>)>,
+    /// Of the project that was looked at last.
+    branches: Option<Branches>,
     looking: Task<()>,
     agent: Entity<AgentMenu>,
     /// The session that the task goes on from, as a copy. Its folder and its agent take the place of the menus.
@@ -94,9 +101,9 @@ impl NewTask {
         let agent = cx.new(|cx| AgentMenu::new(shared.clone(), cx));
         let computer = cx.new(|cx| Picker::new("Device", None, Vec::new(), None, window, cx));
         let project = cx.new(|cx| Picker::new("Project", Some("Find a project"), Vec::new(), None, window, cx));
-        let places = [(FOLDER, "This folder", IconName::Folder.into()), (WORKTREE, "New worktree", Icon::new(assets::IconName::FolderGit2))];
-        let places = places.map(|(id, name, icon)| Choice { id: id.into(), name: name.into(), note: None, icon, disabled: false });
-        let place = cx.new(|cx| Picker::new("Work in", None, places.to_vec(), Some(FOLDER.into()), window, cx));
+        let place = |id: &str, name: &'static str, icon| Choice { id: id.into(), name: name.into(), note: None, icon, disabled: false };
+        let places = vec![place(FOLDER, "This folder", IconName::Folder.into()), place(WORKTREE, "New worktree", Icon::new(assets::IconName::FolderGit2))];
+        let place = cx.new(|cx| Picker::new("Work in", None, places, Some(FOLDER.into()), window, cx));
         let start = cx.new(|cx| Picker::new("Begin at branch", Some("Find a branch"), Vec::new(), None, window, cx));
         let draft = shared.drafts().text(DRAFT).to_string();
         let text = cx.new(|cx| {
@@ -311,11 +318,11 @@ impl NewTask {
 impl Render for NewTask {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let from = self.from.now.clone().map(|from| self.origin(&from, cx));
+        let target = |computer: String, project: &str, folder: String| Target::Task { computer, project: words::project(project).into(), folder };
         let target = match &self.from.now {
-            Some(task::Source { session, .. }) => session.folder.as_ref().map(|folder| (HERE.to_string(), &session.project, folder.to_string_lossy().to_string())),
-            None => self.computer.read(cx).chosen(cx).cloned().zip(self.folder(cx)).map(|(computer, folder)| (computer, &folder.project, folder.path.clone())),
+            Some(task::Source { session, .. }) => session.folder.as_ref().map(|folder| target(HERE.into(), &session.project, folder.to_string_lossy().to_string())),
+            None => self.computer.read(cx).chosen(cx).cloned().zip(self.folder(cx)).map(|(computer, folder)| target(computer, &folder.project, folder.path.clone())),
         };
-        let target = target.map(|(computer, project, folder)| Target::Task { computer, project: words::project(project).into(), folder });
         self.chooser.update(cx, |chooser, cx| chooser.aim(target, window, cx));
         let theme = cx.theme();
         let empty = match &self.folders {

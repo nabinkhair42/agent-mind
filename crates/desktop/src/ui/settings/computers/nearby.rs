@@ -47,7 +47,9 @@ pub struct Finder {
 
 impl Finder {
     pub fn new(shared: Shared, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let (focus, showing, button) = (cx.focus_handle(), cx.focus_handle(), cx.focus_handle());
+        let focus = cx.focus_handle();
+        let showing = cx.focus_handle();
+        let button = cx.focus_handle();
         let code = cx.new(|cx| OtpState::new(6, window, cx));
         let typed = cx.subscribe_in(&code, window, |this, code, event: &OtpEvent, window, cx| {
             if matches!(event, OtpEvent::Complete) {
@@ -108,7 +110,9 @@ impl Finder {
 
     /// Hides this computer, and ends an attempt before the code was right.
     pub fn stop(&mut self, cx: &mut Context<Self>) {
-        (self.look, self.failed, self.now) = (Look::Off, None, Nearby::default());
+        self.look = Look::Off;
+        self.failed = None;
+        self.now = Nearby::default();
         cx.notify();
     }
 
@@ -228,7 +232,12 @@ impl Finder {
     /// The code to type on the other computer, the field for the one that it shows, or that it connects.
     fn attempt(&self, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme();
-        let (title, middle, note) = match &self.now.step {
+        let title = match &self.now.step {
+            Step::Showing { .. } => "Type this code on the other device",
+            Step::Typing { .. } => "Type the code that the other device shows",
+            _ => "Connecting",
+        };
+        let (middle, note) = match &self.now.step {
             Step::Showing { code, here, there, removed } => {
                 let (drawn, read) = digits(code);
                 let number = div()
@@ -241,13 +250,13 @@ impl Finder {
                     .text_size(DIGITS)
                     .line_height(relative(1.25))
                     .child(drawn);
-                ("Type this code on the other device", number.into_any_element(), Ok(sharing(*here, *there, *removed)))
+                (number.into_any_element(), Ok(sharing(*here, *there, *removed)))
             }
             Step::Typing { here, there, removed, wrong } => {
                 let note = if *wrong == 0 { Ok(sharing(*here, *there, *removed)) } else { Err("That is not the code. Type it once more.".into()) };
-                ("Type the code that the other device shows", OtpInput::new(&self.code).with_size(Size::Large).into_any_element(), note)
+                (OtpInput::new(&self.code).with_size(Size::Large).into_any_element(), note)
             }
-            step => ("Connecting", parts::spinner(theme::ICON, theme.muted_foreground).into_any_element(), outcome(step).unwrap_or(Ok(String::new()))),
+            step => (parts::spinner(theme::ICON, theme.muted_foreground).into_any_element(), outcome(step).unwrap_or(Ok(String::new()))),
         };
         let cancel = (self.now.step != Step::Connecting).then(|| self.cancel("cancel-code", cx));
         let note = note.map(SharedString::from).map_err(SharedString::from);

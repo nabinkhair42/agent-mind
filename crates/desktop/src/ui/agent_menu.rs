@@ -1,8 +1,8 @@
 //! Which agent does a new task, with which model and how hard that thinks: one quiet button and its menu. A second one is
 //! for the mode that it works in.
 
-use super::picker::{self, Chosen};
-use super::model_menu::{self, Pick, PickMode};
+use super::picker::{self, Chosen, Looks};
+use super::model_menu::{self, Pick, PickMode, Shown};
 use super::popup::{Item, Opener, Opens, Row};
 use super::{Shared, icons};
 use agentmind_desktop::app::{Choice, HERE, Mode, Model, Reply, unchecked};
@@ -58,7 +58,9 @@ impl AgentMenu {
 
     /// Asks a program or another computer. What it said the last time stands there until then.
     fn read(&mut self, cx: &mut Context<Self>) {
-        let (backend, key, agent) = (self.shared.backend.clone(), self.key(), self.agent);
+        let backend = self.shared.backend.clone();
+        let key = self.key();
+        let agent = self.agent;
         self.reading = cx.spawn(async move |this, cx| {
             let computer = key.0.clone();
             let list = cx.background_spawn(async move { backend.models(&computer, agent) }).await;
@@ -146,7 +148,8 @@ impl AgentMenu {
         let label = [Some(format!("Agent: {agent}")), model.as_ref().map(|name| format!("model: {name}")), effort.as_ref().map(|effort| format!("effort: {effort}"))];
         // Without a model the agent decides.
         let words = model_menu::label(model.unwrap_or(agent.into()), effort, cx);
-        let button = picker::button("Agent", icons::agent(Some(menu.agent)), words, true, true, menu.opener.read(cx).is_open(), disabled, cx)
+        let looks = Looks { bright: true, small: true, open: menu.opener.read(cx).is_open(), disabled };
+        let button = picker::button("Agent", icons::agent(Some(menu.agent)), words, looks, cx)
             .accessibility_label(label.into_iter().flatten().collect::<Vec<_>>().join(", "));
         Opens::new("agent", "Agent", this, rows, button).opener(&menu.opener).anchor(Anchor::BottomLeft).aside()
     }
@@ -159,7 +162,8 @@ impl AgentMenu {
         }
         let mode = menu.mode();
         let name = mode.as_ref().map_or("Default mode", |mode| &mode.name).to_string();
-        Some(model_menu::mode_button(&menu.modes, this, mode_rows, mode.as_ref().map(|mode| mode.id.as_str()), name, false, disabled, cx))
+        let shown = Shown { id: mode.as_ref().map(|mode| mode.id.as_str()), name, narrow: false, disabled };
+        Some(model_menu::mode_button(&menu.modes, this, mode_rows, shown, cx))
     }
 }
 
@@ -173,7 +177,9 @@ fn mode_rows(this: &Entity<AgentMenu>, cx: &mut App) -> Vec<Row> {
 
 fn rows(this: &Entity<AgentMenu>, cx: &mut App) -> Vec<Row> {
     let menu = this.read(cx);
-    let (agent, picked, list) = (menu.agent, menu.picked(), menu.list().cloned());
+    let agent = menu.agent;
+    let picked = menu.picked();
+    let list = menu.list().cloned();
     let speaker = words::speaker(Some(agent));
     let agents = menu.agents().into_iter().map(|each| {
         let this = this.clone();

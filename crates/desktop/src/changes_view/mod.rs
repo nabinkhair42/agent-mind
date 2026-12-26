@@ -12,7 +12,7 @@ pub use drawn::{folder, leave_files, note, strip};
 use drawn::counts;
 use files::Files;
 use read::{File, Shown};
-pub use words::lines;
+pub use words::{Line, lines};
 
 use crate::theme;
 use crate::ui::parts;
@@ -216,8 +216,15 @@ impl Changes {
         }
         self.compare = source.commit.clone().map_or(Compare::Session, Compare::Commit);
         (self.source, self.reconnecting) = (Some(source), None);
-        (self.shown, self.next, self.failed, self.wanted, self.jump, self.finder) = (None, None, None, None, None, None);
-        (self.counts, self.branches, self.list) = ([None, None, None], None, None);
+        self.shown = None;
+        self.next = None;
+        self.failed = None;
+        self.wanted = None;
+        self.jump = None;
+        self.finder = None;
+        self.counts = [None, None, None];
+        self.branches = None;
+        self.list = None;
         self.outdated = true;
         self.read(window, cx);
     }
@@ -275,7 +282,7 @@ impl Changes {
     }
 
     fn reads(&self, ix: usize) -> Reads {
-        if self.compare != words::scopes()[ix].0 || self.outdated {
+        if self.compare != words::scopes()[ix].compare || self.outdated {
             return self.counts[ix].clone();
         }
         self.shown.as_ref().map(|shown| shown.as_ref().map(|shown| shown.files.len()).map_err(Clone::clone))

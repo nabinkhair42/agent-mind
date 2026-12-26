@@ -35,6 +35,13 @@ enum Invite {
     Waiting { code: String, made: SystemTime, copied: bool },
 }
 
+/// What is being done with which computer, or why that failed.
+struct Doing {
+    id: String,
+    act: Act,
+    failed: Option<String>,
+}
+
 pub struct Computers {
     shared: Shared,
     /// The name of this computer. None until it was read.
@@ -48,8 +55,7 @@ pub struct Computers {
     /// The button for the invite, which gets it when Cancel goes away.
     inviting: FocusHandle,
     team: Vec<Computer>,
-    /// What is being done with which computer, or why that failed.
-    doing: Option<(String, Act, Option<String>)>,
+    doing: Option<Doing>,
     /// The two ways to connect are shown. Always so without a team.
     connecting: bool,
     /// Connecting to one on the same network.
@@ -314,7 +320,9 @@ impl Computers {
     }
 
     fn ask_to_remove(&mut self, computer: &Computer, window: &mut Window, cx: &mut Context<Self>) {
-        let (this, id, name) = (cx.entity().downgrade(), computer.id.clone(), computer.name.clone());
+        let this = cx.entity().downgrade();
+        let id = computer.id.clone();
+        let name = computer.name.clone();
         window.open_alert_dialog(cx, move |alert, _, cx| {
             let (this, id) = (this.clone(), id.clone());
             let about = "It leaves the whole team for good, and keeps what it already has.";
@@ -327,7 +335,9 @@ impl Computers {
 
     /// Agents then do what comes from there without a second thought, so the person says so on purpose.
     fn ask_if_mine(&mut self, computer: &Computer, window: &mut Window, cx: &mut Context<Self>) {
-        let (this, id, name) = (cx.entity().downgrade(), computer.id.clone(), computer.name.clone());
+        let this = cx.entity().downgrade();
+        let id = computer.id.clone();
+        let name = computer.name.clone();
         window.open_alert_dialog(cx, move |alert, _, cx| {
             let (this, id) = (this.clone(), id.clone());
             let about = "Agents here then take its prompts as if you typed them on this device, and the files of their sessions open there. Do the same on the other device, so that it works both ways.";
@@ -340,7 +350,7 @@ impl Computers {
 
     fn act(&mut self, id: String, act: Act, window: &mut Window, cx: &mut Context<Self>) {
         let backend = self.shared.backend.clone();
-        self.doing = Some((id.clone(), act, None));
+        self.doing = Some(Doing { id: id.clone(), act, failed: None });
         cx.notify();
         cx.spawn_in(window, async move |this, cx| {
             let asked = id.clone();
@@ -361,8 +371,8 @@ impl Computers {
             let failed = done.await.err().map(|e| format!("{not} {e}"));
             finish(&this, failed.clone(), cx, |this, _, cx| {
                 // The person may have begun something with another one since.
-                if this.doing.as_ref().is_some_and(|(now, ..)| *now == id) {
-                    this.doing = failed.map(|why| (id, act, Some(why)));
+                if this.doing.as_ref().is_some_and(|now| now.id == id) {
+                    this.doing = failed.map(|why| Doing { id, act, failed: Some(why) });
                 }
                 this.look(cx);
             });

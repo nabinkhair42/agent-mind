@@ -5,7 +5,7 @@ use super::{Composer, Did};
 use crate::ui::popup::{Item, Row};
 use crate::ui::{icons, model_menu};
 use agentmind_desktop::app::{HERE, Model, RUNNING, Reply, hide};
-use agentmind_desktop::drafts::{Sessions, whole};
+use agentmind_desktop::drafts::{Mentioned, whole};
 use agentmind_desktop::graph::Agent;
 use agentmind_desktop::mention;
 use agentmind_desktop::task::{self, Picked, works_with};
@@ -57,14 +57,14 @@ impl Composer {
     }
 
     /// Starts the other agent with this text. The text comes back when it does not start.
-    pub(super) fn send_to_other(&mut self, (agent, picked): (Agent, Picked), text: String, mut named: Sessions, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn send_to_other(&mut self, (agent, picked): (Agent, Picked), text: String, mut named: Vec<Mentioned>, window: &mut Window, cx: &mut Context<Self>) {
         let Some(session) = self.session.clone() else { return };
         let Some(folder) = session.folder.as_ref().map(|folder| folder.to_string_lossy().into_owned()) else { return };
         let (id, name) = (session.id.clone(), mention::mention(&hide(&mention::title(&session.title))));
         let task = task::go_on_with(&name, &text, None);
-        named.retain(|(_, known, _)| *known != id);
+        named.retain(|known| known.id != id);
         // First, because the chat is known by the first session that a message names.
-        named.insert(0, (name, id.clone(), None));
+        named.insert(0, Mentioned { name, id: id.clone(), about: None });
         self.starting = Some((id.clone(), agent));
         {
             let mut drafts = self.shared.drafts();

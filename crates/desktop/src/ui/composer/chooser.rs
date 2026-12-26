@@ -14,7 +14,7 @@ pub use pictures::{boxed, page, pasted, row as pictures_row};
 use super::looks;
 use crate::ui::Shared;
 use agentmind_desktop::app::{App as Backend, Command, HERE, Reply, hide};
-use agentmind_desktop::drafts::{Drafts, Handed, Named, Sessions};
+use agentmind_desktop::drafts::{Drafts, Handed, Mentioned, Named};
 use agentmind_desktop::graph::{Found, Hit, Session};
 use agentmind_desktop::mention::{self, Asks, File, Files};
 use agentmind_desktop::pictures::shown;
@@ -221,7 +221,9 @@ impl Chooser {
         if self.target == target {
             return;
         }
-        (self.target, self.files, self.commands) = (target, None, None);
+        self.target = target;
+        self.files = None;
+        self.commands = None;
         self.close(cx);
         let Some(Target::Task { computer, folder, .. }) = &self.target else { return };
         let from = Some((computer.clone(), folder.clone()));
@@ -263,14 +265,14 @@ impl Chooser {
     }
 
     /// The sessions that the text names now, each once.
-    pub fn named(&self, cx: &App) -> Sessions {
-        let (mut found, drafts) = (Sessions::new(), self.shared.drafts());
+    pub fn named(&self, cx: &App) -> Vec<Mentioned> {
+        let (mut found, drafts) = (Vec::<Mentioned>::new(), self.shared.drafts());
         for token in self.text.read(cx).tokens() {
             let name = token.token().id();
             if let Some(Named::Session { id, about }) = drafts.named.get(name.as_ref())
-                && !found.iter().any(|(_, known, _)| known == id)
+                && !found.iter().any(|known| known.id == *id)
             {
-                found.push((name.to_string(), id.clone(), self.told(&drafts, id, about)));
+                found.push(Mentioned { name: name.to_string(), id: id.clone(), about: self.told(&drafts, id, about) });
             }
         }
         found
@@ -315,7 +317,10 @@ impl Chooser {
         let name = names.find(|name| !taken(name)).unwrap_or_default();
         drafts.named.insert(name.clone(), Named::Session { id: session.id.clone(), about: None });
         drop(drafts);
-        let (backend, id, key, here) = (self.shared.backend.clone(), session.id.clone(), name.clone(), !self.away());
+        let backend = self.shared.backend.clone();
+        let id = session.id.clone();
+        let key = name.clone();
+        let here = !self.away();
         cx.spawn(async move |this, cx| {
             // Without an answer it is asked again when the text is sent, and an error is told there.
             let Ok(says) = cx.background_spawn(async move { backend.mention(&id, here) }).await else { return };
@@ -332,7 +337,9 @@ impl Chooser {
 
     fn close(&mut self, cx: &mut Context<Self>) -> bool {
         let was = self.open.take().is_some();
-        (self.search, self.searching, self.said) = (Task::ready(()), false, Ok(Vec::new()));
+        self.search = Task::ready(());
+        self.searching = false;
+        self.said = Ok(Vec::new());
         (self.rows, self.lines) = (Vec::new(), Vec::new());
         if was {
             cx.notify();

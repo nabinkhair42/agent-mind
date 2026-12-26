@@ -55,7 +55,9 @@ pub fn draw(times: &[String], values: &[i64], cost: bool, cx: &App) -> Div {
     let least = if cost { 10_000 * LINES } else { 0 };
     let step = chart::step(most.as_ref().map_or(0, |(_, n)| *n).max(least), LINES);
     type Say = fn(i64) -> String;
-    let (unit, whole, short): (_, Say, Say) = if cost { ("Cost", words::money, words::money_short) } else { ("Tokens", |n| words::number(n as usize), words::tokens) };
+    let unit = if cost { "Cost" } else { "Tokens" };
+    let whole: Say = if cost { words::money } else { |n| words::number(n as usize) };
+    let short: Say = if cost { words::money_short } else { words::tokens };
     let area = |points: Vec<Point>| {
         let area = AreaChart::new(points).x(|(name, _)| name.clone()).y(|(_, n)| *n).stroke(theme.link).fill(theme.link.opacity(0.1)).linear().name(unit);
         area.x_axis(false).y_domain(0., (step * LINES) as f64).y_padding(0., 0.).grid_dashed(false).tooltip_value(move |_, _, n| whole(n as i64).into())

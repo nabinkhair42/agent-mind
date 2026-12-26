@@ -11,6 +11,7 @@ use agentmind_desktop::graph::{Kind, Page, Step};
 use agentmind_desktop::live::{Now, Todo, todo};
 use agentmind_desktop::pictures::split;
 use agentmind_desktop::talk::{Verb, printed as unquoted, talk, teller};
+use agentmind_desktop::words::Many;
 use agentmind_desktop::{BODY, mention, words};
 use gpui_kit::*;
 use gpui_kit::base::ElementExt as _;
@@ -149,7 +150,13 @@ pub(super) fn live(rows: &[Row], live: &Following, names: (&'static str, Option<
     (v_flex().w_full().children(above).children(todos).children(line).children(steps).child(below).on_prepaint(move |bounds, _, _| place.borrow_mut().live = Some(bounds.top())).into_any_element(), space)
 }
 
-type Rows = (Vec<Row>, bool, bool);
+/// A part of a conversation, and whether there are messages before and after it.
+#[derive(Default)]
+pub(super) struct Rows {
+    pub(super) rows: Vec<Row>,
+    pub(super) older: bool,
+    pub(super) newer: bool,
+}
 
 /// Runs in the background.
 pub(super) fn rows(page: Page) -> Rows {
@@ -177,21 +184,21 @@ pub(super) fn rows(page: Page) -> Rows {
         let asked = (you && m.body.chars().count() <= BODY && !copy.as_ref().is_some_and(|words| secret::any(words))).then(|| words.to_string().into());
         let body = if you { shown(own) } else { secret::markdown(&m.body).into() };
         let (files, commits) = (m.files.len(), m.commits.len());
-        let worked = words::worked(m.after.filter(|_| !you), files, commits, m.worked).map(|label| (label, m.worked || files + commits > 0, false));
+        let worked = words::worked(m.after.filter(|_| !you), files, commits, m.worked).map(|label| (What::Line { label: label.into(), thought: false }, m.worked || files + commits > 0));
         let line = worked.or_else(|| {
             let thought = m.thought?;
             let label = [words::thinking(false, thought.ms), shown_path(&thought.title)].into_iter().filter(|part| !part.is_empty());
-            Some((label.collect::<Vec<_>>().join(" · "), thought.text, true))
+            Some((What::Line { label: label.collect::<Vec<_>>().join(" · ").into(), thought: true }, thought.text))
         });
-        rows.extend(line.map(|(label, opens, thought)| {
-            let done = Done { n: 0, depth: 0, what: What::Line { label: label.into(), thought }, open: opens.then_some(false), inner: Vec::new() };
+        rows.extend(line.map(|(what, opens)| {
+            let done = Done { n: 0, depth: 0, what, open: opens.then_some(false), inner: Vec::new() };
             Row { key: m.key, done: Some(done), ..Row::default() }
         }));
         let moment = words::moment(m.ended.as_ref().map_or(&m.at, |ended| &ended.at)).into();
         let ended = m.ended.map(|ended| words::ended(&ended, &page.today).into());
         rows.push(Row { key: m.key, you, agent, from, told, time: words::clock(&m.at, &page.today), moment, body, pictures, copy, at: m.id, asked, plain, ended, done: None });
     }
-    (rows, page.older, page.newer)
+    Rows { rows, older: page.older, newer: page.newer }
 }
 
 /// What a person wrote.
@@ -229,7 +236,9 @@ pub(super) fn renewed(old: &[Row], mut new: Vec<Row>) -> Vec<Row> {
 /// The rows below an opened line. `thought` says that the line is itself a thought, so that one opens at once.
 /// Runs in the background.
 pub(super) fn opened(key: i64, thought: bool, read: Steps) -> Vec<Row> {
-    if let ([step], None, true) = (&read.steps[..], &read.note, thought)
+    if thought
+        && read.note.is_none()
+        && let [step] = &read.steps[..]
         && step.kind == Kind::Thought
         && !step.more.is_empty()
     {
@@ -299,16 +308,16 @@ pub fn steps(key: i64, steps: &[Now]) -> Vec<Row> {
         };
         let runs = run.iter().any(|now| now.runs);
         let names = |kind: Kind| run.iter().filter(|now| now.step.kind == kind).map(|now| now.step.text.as_str()).collect::<HashSet<_>>().len();
-        let (kind, (verb, text, rest)) = if changes(&run[0]) {
+        let (kind, Many { verb, what, rest }) = if changes(&run[0]) {
             let more = names(Kind::Changed) - 1;
             let rest = if more > 0 { format!("and {}", words::count(more, "more file")) } else { String::new() };
-            (Kind::Changed, (words::step(Kind::Changed, runs), name_of(&first.text).0, rest))
+            (Kind::Changed, Many { verb: words::step(Kind::Changed, runs), what: name_of(&first.text).0, rest })
         } else {
             let searches = run.iter().filter(|now| now.step.kind == Kind::Searched).count();
             (Kind::Looked, words::looked(names(Kind::Read), searches, runs))
         };
         // Agents do these at the same time, so nobody knows how long they took together.
-        let shown = Shown { kind, verb: verb.into(), text: text.into(), rest: rest.into(), ..in_words(&Step::new(kind, ""), runs) };
+        let shown = Shown { kind, verb: verb.into(), text: what.into(), rest: rest.into(), ..in_words(&Step::new(kind, ""), runs) };
         rows.push(row(key, 3 * all.start + 1, 1, What::Step(shown), all.map(|ix| one(2, ix)).collect()));
     }
     rows

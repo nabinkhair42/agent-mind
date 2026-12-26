@@ -27,11 +27,12 @@ pub fn card(id: impl Into<ElementId>, all: &[Todo], cx: &App) -> Stateful<Div> {
     let last = shown.end - 1;
     let row = |ix: usize| {
         let (text, state) = (shown_path(&all[ix].text), all[ix].state);
-        let (icon, mark, says) = match state {
-            State::Done => (Icon::new(IconName::CircleCheck), theme.muted_foreground, "Done"),
-            State::Now => (Icon::new(assets::IconName::CircleDot), theme.link, "Now"),
-            State::Open => (Icon::new(assets::IconName::CircleDashed), theme.muted_foreground, "Open"),
+        let (icon, says) = match state {
+            State::Done => (Icon::new(IconName::CircleCheck), "Done"),
+            State::Now => (Icon::new(assets::IconName::CircleDot), "Now"),
+            State::Open => (Icon::new(assets::IconName::CircleDashed), "Open"),
         };
+        let mark = if state == State::Now { theme.link } else { theme.muted_foreground };
         // The line joins the marks, as in Tallwatch's timeline.
         let joined = |on: bool| div().w(px(1.)).when(on, |d| d.bg(theme.muted_foreground.opacity(0.35)));
         let marks = v_flex().flex_none().items_center().gap(px(2.)).child(joined(ix > shown.start).h(px(1.))).child(icon.with_size(theme::SMALL_ICON).text_color(mark)).child(joined(ix < last || rest > 0).flex_1());

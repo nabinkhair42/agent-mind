@@ -196,7 +196,9 @@ impl Chooser {
         if let Some(ix) = self.pictures.adding.iter().position(|of| *of == to) {
             self.pictures.adding.remove(ix);
         }
-        let (mut held, mut files, mut why) = (Vec::new(), Vec::new(), None);
+        let mut held = Vec::new();
+        let mut files = Vec::new();
+        let mut why = None;
         for one in added {
             match one {
                 Ok(Added::Picture(picture)) => held.push(picture),
@@ -324,7 +326,9 @@ fn dropped(chooser: &Entity<Chooser>, place: Div) -> Div {
 /// The pictures in the box, above the text.
 pub fn row(chooser: &Entity<Chooser>, open: bool, window: &Window, cx: &App) -> Option<Div> {
     let held = &chooser.read(cx).pictures.held;
-    let (theme, count, hidden) = (cx.theme(), held.len(), !window.last_input_was_keyboard());
+    let theme = cx.theme();
+    let count = held.len();
+    let hidden = !window.last_input_was_keyboard();
     let tile = |(ix, held): (usize, &Held)| {
         let (name, group) = (if count == 1 { "picture".into() } else { format!("picture {} of {count}", ix + 1) }, SharedString::from(format!("held-{ix}")));
         let label = SharedString::from(format!("P{}", &name[1..]));

@@ -27,7 +27,9 @@ impl Composer {
         shared.drafts().forgive(&session);
         cx.notify();
         cx.spawn(async move |this, cx| {
-            let (backend, to, id) = (shared.backend.clone(), session.clone(), asked.clone());
+            let backend = shared.backend.clone();
+            let to = session.clone();
+            let id = asked.clone();
             if let Err(why) = cx.background_spawn(async move { backend.permit(&to, &id, yes) }).await {
                 shared.drafts().trouble(&session, format!("Your answer did not arrive. {}", words::plainly(&why)));
                 let _ = this.update(cx, |this, cx| {

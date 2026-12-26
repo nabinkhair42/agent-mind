@@ -189,7 +189,10 @@ impl Composer {
         self.chooser.update(cx, |chooser, cx| chooser.aim(Some(Target::session(&session)), window, cx));
         self.session = Some(session);
         if other {
-            (self.all, self.queue, self.unfolded, self.lift) = (Vec::new(), Vec::new(), Vec::new(), None);
+            self.all = Vec::new();
+            self.queue = Vec::new();
+            self.unfolded = Vec::new();
+            self.lift = None;
             (self.usage, self.left) = (None, None);
             self.scroll = ScrollHandle::new();
             self.fill(window, cx);
@@ -222,7 +225,9 @@ impl Composer {
         shared.drafts().forgive(&id);
         cx.notify();
         cx.spawn(async move |this, cx| {
-            let (backend, session, name) = (shared.backend.clone(), id.clone(), turn.clone());
+            let backend = shared.backend.clone();
+            let session = id.clone();
+            let name = turn.clone();
             match cx.background_spawn(async move { backend.stop_turn(&session, &name) }).await {
                 Ok(()) => cx.background_executor().timer(STOPS).await,
                 Err(why) => shared.drafts().trouble(&id, format!("It still works. {}", words::plainly(&why))),
@@ -261,7 +266,9 @@ impl Composer {
 
     /// `known` is what `Drafts::newest` said before the queue was read.
     pub fn show_queue(&mut self, queue: Vec<Followup>, known: i64, today: &str, window: &mut Window, cx: &mut Context<Self>) {
-        (self.all, self.known, self.today) = (queue, known, today.into());
+        self.all = queue;
+        self.known = known;
+        self.today = today.into();
         let late = self.id().is_some_and(|id| self.shared.drafts().overtaken(&id, &self.all));
         if late {
             self.hold(cx);
