@@ -25,7 +25,7 @@ enum Source<'a> {
 pub(super) fn read(folders: &Folders, agents: &Agents, worked: &impl Fn(&[Agent]), changed: &impl Fn(), woken: &Receiver<()>) -> Res<()> {
     let mut store = Store::open(&folders.graph())?;
     let (mut ingester, mut new) = (folders.reader(), HashSet::new());
-    if let Err(e) = safely(|| ingester.move_quiet(&mut store)) {
+    if let Err(e) = safely(|| Ok(ingester.move_quiet(&mut store)?)) {
         eprintln!("agentmind: sessions stay under the old names of their projects until the next start: {e}");
         ingester = folders.reader();
     }
@@ -46,7 +46,7 @@ pub(super) fn read(folders: &Folders, agents: &Agents, worked: &impl Fn(&[Agent]
         let (mut opencode, db) = (None, folders.opencode.join("opencode.db"));
         if ask_opencode <= last {
             // Version 1 has no quick way to say what changed: with 3,000 sessions it takes a fifth of a second.
-            let rest = match safely(|| Database::open(&db)) {
+            let rest = match safely(|| Ok(Database::open(&db)?)) {
                 Ok(open) => {
                     let there: HashSet<PathBuf> = open.iter().flat_map(|open| &open.sessions).map(|s| db.join(&s.id)).collect();
                     held(&agents.reading).failed.retain(|path, _| there.contains(path) || !path.starts_with(&db));
@@ -108,7 +108,7 @@ pub(super) fn read(folders: &Folders, agents: &Agents, worked: &impl Fn(&[Agent]
             if done.is_err() {
                 ingester = folders.reader(); // It may be left half changed by the panic.
             }
-            match done.and_then(|done| done) {
+            match done.and_then(|done| Ok(done?)) {
                 Ok(some) => {
                     held(&agents.reading).failed.remove(&path);
                     if some {
@@ -163,7 +163,7 @@ pub(super) fn read(folders: &Folders, agents: &Agents, worked: &impl Fn(&[Agent]
         // After all else, and a little each time, so that what happens now is still read at once.
         let due = |at: Option<Instant>| at.is_some_and(|at| at <= Instant::now());
         if !more && due(count_at) {
-            count_at = match safely(|| usage::fill(&mut store, Duration::from_secs(1), &mut unread)) {
+            count_at = match safely(|| Ok(usage::fill(&mut store, Duration::from_secs(1), &mut unread)?)) {
                 Ok(true) => count_at,
                 Ok(false) if unread.is_empty() => None,
                 Ok(false) => {
