@@ -1,10 +1,9 @@
 //! The pages of a conversation: its messages, with what the agent did before each, and the questions of the person.
 
 use super::Commit;
-use super::sessions::lines;
+use super::sessions::{lines, typed};
 use super::work::commit;
 use agentmind::ingest::Agent;
-use agentmind::pictures;
 use agentmind::steps;
 use agentmind::store::{self, clip};
 use agentmind::team::told_agent;
@@ -304,7 +303,7 @@ fn asked_in(conn: &Connection, session: &str, from: Option<i64>) -> Result<Vec<Q
     asked
         .map(|(ix, &(key, _))| {
             let ask = body(key)?;
-            let ask = pictures::words(store::own_words(&ask));
+            let ask = typed(&ask);
             let answer = said.get(ix + 1).filter(|(_, you)| !you).map_or(Ok(String::new()), |&(key, _)| body(key))?;
             Ok(Question {
                 key,

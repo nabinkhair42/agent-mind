@@ -5,7 +5,7 @@ use agentmind::models::{self, Choice};
 use agentmind::pictures;
 use agentmind::secrets::clean;
 use agentmind::store::{self, Store, clip, held};
-use agentmind::team::told_agent;
+use agentmind::team::{sent_by, told_agent};
 use agentmind::turns::Why;
 use agentmind::worktree;
 use agentmind_sync::LiveSession;
@@ -287,12 +287,18 @@ fn latest(conn: &Connection, session: &str) -> Result<Latest> {
     let (files, file, edited): (usize, String, String) = newest("edited")?;
     let (commits, _, _): (usize, String, String) = newest("committed")?;
     Ok(Latest {
-        line: clip(&lines(if who == "user" { pictures::words(store::own_words(&start)) } else { &start }).next().unwrap_or_default(), 200),
+        line: clip(&lines(if who == "user" { typed(&start) } else { &start }).next().unwrap_or_default(), 200),
         ask: lines(&end).last().filter(|_| who == "assistant").map(|line| clip(&ending(line), 200)),
         file: (files > 0 && edited >= said).then_some(file),
         files,
         commits,
     })
+}
+
+/// What a person wrote, without what AgentMind put around it.
+pub(super) fn typed(body: &str) -> &str {
+    let words = ["Follow-up", "Task"].into_iter().find_map(|what| sent_by(what, body)).map_or(body, |(_, words)| words);
+    pictures::words(store::own_words(words))
 }
 
 /// The last sentence of a line too long for a card, so that a question is not cut off.

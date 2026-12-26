@@ -148,10 +148,11 @@ fn sessions_are_newest_first_with_their_state_and_latest_line() {
     assert_eq!(projects(&graph.store().conn).unwrap(), ["me/new", "me/old", "me/empty"]);
 
     // The second one comes within the same second.
-    for (at, line) in [("2026-02-02T10:00:00.100Z", "Newer"), ("2026-02-02T10:00:00.900Z", "Newest")] {
+    let theirs = format!("{}Follow-up from \"ana{}Newest", agentmind::team::NOT_TYPED, agentmind::team::BELOW);
+    for (at, body, line) in [("2026-02-02T10:00:00.100Z", "## Newer", "Newer"), ("2026-02-02T10:00:00.900Z", &theirs, "Newest")] {
         let mut store = graph.store();
         let tx = store.conn.transaction().unwrap();
-        put_node(&tx, &format!("message:a:{line}"), "message", "user", &format!("## {line}"), at).unwrap();
+        put_node(&tx, &format!("message:a:{line}"), "message", "user", body, at).unwrap();
         put_edge(&tx, &format!("message:a:{line}"), "said_in", "session:a", at).unwrap();
         put_node(&tx, "session:a", "session", "Title a", "", at).unwrap();
         tx.commit().unwrap();
