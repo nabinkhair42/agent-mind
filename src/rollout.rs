@@ -439,7 +439,7 @@ mod tests {
         all(&store);
 
         store.delete(&[LEAD.into()]).unwrap();
-        assert_eq!(rows(&store, "SELECT id FROM node"), [String::new(); 0]);
+        assert_eq!(rows(&store, "SELECT id FROM node"), Vec::<String>::new());
         assert_eq!((read(&mut store), read(&mut store)), (0, 0), "and they do not come back");
         std::fs::remove_dir_all(home).unwrap();
     }

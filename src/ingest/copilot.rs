@@ -163,7 +163,7 @@ mod tests {
             ]);
             assert_eq!(rows(&store, "SELECT label FROM node WHERE kind = 'session'"), ["Build it"]);
             assert_eq!(rows(&store, "SELECT substr(src, 1, 10) FROM edge WHERE rel = 'edited' ORDER BY src"), ["session:c1", "subagent:c"]);
-            assert_eq!(rows(&store, "SELECT why FROM turn WHERE why IS NOT NULL"), [String::new(); 0], "the error was not the session's");
+            assert_eq!(rows(&store, "SELECT why FROM turn WHERE why IS NOT NULL"), Vec::<String>::new(), "the error was not the session's");
 
             // Each page has the steps of its own.
             let steps = |answer: &str| {
@@ -183,7 +183,7 @@ mod tests {
             assert!(ingester.file(&mut store, Agent::Copilot, &path).unwrap());
             assert_eq!(rows(&store, words).len(), 3);
             store.delete(&["c1".into()]).unwrap();
-            assert_eq!(rows(&store, "SELECT id FROM node UNION ALL SELECT path FROM source"), [String::new(); 0]);
+            assert_eq!(rows(&store, "SELECT id FROM node UNION ALL SELECT path FROM source"), Vec::<String>::new());
             assert!(!Ingester::new().file(&mut store, Agent::Copilot, &path).unwrap());
         }
         std::fs::remove_dir_all(dir).unwrap();
