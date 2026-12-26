@@ -167,7 +167,7 @@ Nothing at the moment.
 
 ## The shared parts
 
-They live in `crates/desktop/src/ui/parts.rs`. Use them on every page, and do not style the kit's button again. Sizes, paddings, corners and states are Tallwatch's, the colors are ours.
+They live in `crates/desktop/src/ui/parts/`. Use them on every page, and do not style the kit's button again. Sizes, paddings, corners and states are Tallwatch's, the colors are ours.
 
 **Buttons.** 32 px high, or 28 px in a row, a sentence or a toast, with 10 px beside the words. A button with only an icon is 32 px wide and high, its icon 16 px; beside words an icon is 14 px. A pressed button moves down by 1 px, the focus ring is blue, and a disabled one is half as strong.
 
@@ -183,9 +183,9 @@ They live in `crates/desktop/src/ui/parts.rs`. Use them on every page, and do no
 - The result shows where the person looks: the row changes, or the reason stands beside the button. Only when neither can be seen, a toast says it.
 - Some buttons are shapes of their own: the round send button and `+`, the title of a session, the icons in a row, and the menus above a prompt box.
 
-**Keys.** A shortcut is one small cap for each key, `caps` in `parts.rs`, wherever it is shown: in rows, menus, tooltips, the search and the list of the keys. On a Mac the caps have the signs of its keys, elsewhere the words, such as Ctrl. The keys come from the shortcut itself and are never written a second time.
+**Keys.** A shortcut is one small cap for each key, `caps` in `parts/mod.rs`, wherever it is shown: in rows, menus, tooltips, the search and the list of the keys. On a Mac the caps have the signs of its keys, elsewhere the words, such as Ctrl. The keys come from the shortcut itself and are never written a second time.
 
-**Marks and badges.** One meaning has one color, everywhere. `Tone` in `parts.rs` holds this table. A mark is a dot of 7 px or the mark of AgentMind. A badge is a mark and its word on a soft tint of the same color, 20 px high.
+**Marks and badges.** One meaning has one color, everywhere. `Tone` in `parts/mod.rs` holds this table. A mark is a dot of 7 px or the mark of AgentMind. A badge is a mark and its word on a soft tint of the same color, 20 px high.
 
 | Meaning | Mark | Said for |
 |---|---|---|

@@ -1,0 +1,144 @@
+//! What the add-on in an open session is asked for: a stop, an answer, and the words that wait.
+
+use super::{JOB, live};
+use crate::agents::{QUICK, claude_rows, run};
+use crate::{Res, mod_is_new, plugin_alive, signal};
+use agentmind::models::is_id;
+use agentmind::store::held;
+use std::collections::BTreeMap;
+use std::io::{BufRead, Write};
+use std::path::Path;
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
+
+/// How long the mod has to take a stop or an answer. It looks five times a second.
+const STOPS: Duration = Duration::from_secs(3);
+const SILENT: &str = "Claude Code did not answer.";
+
+/// Runs beside one open session for as long as the mod in it holds it, and tells the mod when to do something: `beat`
+/// every ten seconds, `look` when its follow-ups changed, and `again` every two seconds while one waits.
+/// `live` and `quiet` say whether a page follows the session, see [`listen`], and `stop` names a turn to end, see [`stop`].
+// shortcut: it looks at one small file five times a second, use the system's file watching when many open sessions make
+// that felt.
+pub fn follow(data: &Path, session: &str, out: impl Write) -> Res<()> {
+    let page = live::Page::new(signal(data, session, "live"));
+    let to = page.clone();
+    std::thread::spawn(move || {
+        for told in std::io::stdin().lock().split(b'\n').map_while(Result::ok) {
+            to.pass(&told);
+        }
+        // Claude Code is gone, also when it was killed.
+        std::process::exit(0);
+    });
+    says(&signal(data, session, "waiting"), out, |pause| {
+        std::thread::sleep(pause);
+        Some(page.look())
+    })
+}
+
+/// Hands the name of a turn to the mod, which stops it if it still runs. The child of the mod takes the file away, so
+/// one that nobody took is gone again and stops nothing later.
+///
+/// True when no mod says how the turn ended: then the session itself was put down, see [`job_turn`].
+pub fn stop(data: &Path, session: &str, turn: &str) -> Res<bool> {
+    let Some(pid) = turn.strip_prefix(JOB) else { return hand(data, session, "stop", turn).map(|()| false) };
+    let rows = claude_rows(&[])?;
+    let row = rows.iter().find(|row| row["sessionId"] == session && row["kind"] == "background" && row["pid"].as_u64() == pid.parse().ok());
+    let Some(short) = row.and_then(|row| row["id"].as_str()).filter(|id| session.starts_with(id) && !id.is_empty()) else { return Ok(false) };
+    run("claude", &["stop", short], None, QUICK)?.checked().map(|_| true)
+}
+
+/// The name of the turn that runs in a session of the background, for [`stop`], when its mod is an old one that tells none.
+/// It can wait for an answer that nobody sees there, and then it never gets the new mod. Nobody has a window of it that
+/// would close, and it goes on with the next follow-up.
+pub fn job_turn(data: &Path, session: &str) -> Option<String> {
+    held(&JOBS).get(session).filter(|_| !mod_is_new(data, session)).map(|pid| format!("{JOB}{pid}"))
+}
+
+/// The sessions of the background with their programs, as Claude Code listed them last.
+static JOBS: Mutex<BTreeMap<String, u64>> = Mutex::new(BTreeMap::new());
+
+pub(crate) fn note_job(session: &str, pid: Option<u64>) {
+    let mut jobs = held(&JOBS);
+    match pid {
+        Some(pid) => jobs.insert(session.into(), pid),
+        None => jobs.remove(session),
+    };
+}
+
+/// Answers a question of Claude Code, see `Permission`. Nothing happens when it was answered there meanwhile.
+pub fn permit(data: &Path, session: &str, id: &str, yes: bool) -> Res<()> {
+    hand(data, session, "answer", &format!("{id} {}", if yes { "allow" } else { "deny" }))
+}
+
+/// Runs beside one question for as long as the mod waits for its answer, and prints that.
+pub fn wait_for_answer(data: &Path, session: &str, id: &str) -> Res<()> {
+    std::thread::spawn(|| {
+        let _ = std::io::copy(&mut std::io::stdin().lock(), &mut std::io::sink());
+        // Claude Code is gone, also when it was killed.
+        std::process::exit(0);
+    });
+    println!("{}", answered(&signal(data, session, "answer"), id));
+    Ok(())
+}
+
+pub(super) fn answered(file: &Path, id: &str) -> &'static str {
+    loop {
+        let said = std::fs::read_to_string(file).unwrap_or_default();
+        for answer in ["allow", "deny"] {
+            if said.strip_prefix(id) == Some(&format!(" {answer}")) && std::fs::remove_file(file).is_ok() {
+                return answer;
+            }
+        }
+        std::thread::sleep(Duration::from_millis(200));
+    }
+}
+
+/// Leaves something for a child of the mod, which takes the file away.
+fn hand(data: &Path, session: &str, name: &str, text: &str) -> Res<()> {
+    if !plugin_alive(data, session) {
+        return Err(SILENT.into());
+    }
+    let file = signal(data, session, name);
+    std::fs::write(&file, text)?;
+    let began = Instant::now();
+    while began.elapsed() < STOPS {
+        if !file.exists() {
+            return Ok(());
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    // Without a file it was taken in this moment.
+    if std::fs::remove_file(&file).is_ok() { Err(SILENT.into()) } else { Ok(()) }
+}
+
+/// `rest` waits, and gives what there is to say besides. None ends it.
+pub(super) fn says(waiting: &Path, mut out: impl Write, mut rest: impl FnMut(Duration) -> Option<Option<&'static str>>) -> Res<()> {
+    let (mut turn, mut last, stop) = (0, None, waiting.with_extension("stop"));
+    loop {
+        if turn % 50 == 0 {
+            writeln!(out, "beat")?;
+        }
+        // The file is written anew with each change to the queue.
+        let now = waiting.metadata().and_then(|file| file.modified()).ok();
+        if now.is_some() && now != last {
+            writeln!(out, "look")?;
+        } else if now.is_some() && turn % 10 == 0 {
+            writeln!(out, "again")?;
+        }
+        if let Ok(name) = std::fs::read_to_string(&stop)
+            && !name.is_empty() // It is being written.
+            && std::fs::remove_file(&stop).is_ok()
+            && is_id(&name)
+        {
+            writeln!(out, "stop {name}")?;
+        }
+        out.flush()?;
+        (turn, last) = (turn + 1, now);
+        match rest(Duration::from_millis(200)) {
+            None => return Ok(()),
+            Some(None) => {}
+            Some(Some(more)) => writeln!(out, "{more}")?,
+        }
+    }
+}

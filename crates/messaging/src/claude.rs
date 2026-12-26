@@ -5,31 +5,35 @@
 //! follow-up counts as arrived only when the session's transcript shows it.
 
 mod live;
+mod mode;
+mod open;
+mod settings;
 
 pub use live::listen;
 
+use mode::{keeps, mode, modes};
+pub(crate) use mode::{last_mode, present};
+pub use settings::in_shell;
+pub(crate) use settings::{renew_copy, server, with_mod};
+pub use open::{follow, job_turn, permit, stop, wait_for_answer};
+pub(crate) use open::note_job;
 use crate::agents::{BUILT_IN, NotFound, QUICK, SLOW, agent, claude_choice, claude_rows, run, signed_in};
 use crate::modes::NOT_YOURS;
-use crate::{Agent, AgentState, Blocked, CLAUDE_KEEPS, Command, FollowUps, Homes, REFUSED, Res, UNSURE, caught_up, claim, command, free, mod_is_new, next_mode, offered, plugin_alive, set_status, signal};
-use agentmind::ingest;
-use agentmind::models::{Choice, is_id};
+use crate::{Agent, AgentState, Blocked, CLAUDE_KEEPS, Command, FollowUps, Homes, REFUSED, Res, UNSURE, caught_up, claim, command, free, mod_is_new, next_mode, offered, plugin_alive, set_status};
+use agentmind::models::Choice;
 use agentmind::modes::BYPASS;
-use agentmind::{attached, modes, pictures};
+use agentmind::modes;
 use agentmind::store::{Store, held};
 use agentmind::team::NOT_TYPED;
 use agentmind::turns::PAUSED;
-use serde_json::{Value, json};
-use std::collections::{BTreeMap, HashMap};
-use std::io::{BufRead, Write};
+use serde_json::Value;
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 /// How long a follow-up for a session that is open, but cannot take it, waits before Claude Code is asked again.
 const REST: Duration = Duration::from_secs(15);
-/// How long the mod has to take a stop or an answer. It looks five times a second.
-const STOPS: Duration = Duration::from_secs(3);
-const SILENT: &str = "Claude Code did not answer.";
 /// Claude Code's name for the mode in which it asks before it changes anything.
 const ASKS: &str = "default";
 /// The one mode that the mod can turn on in a session that is open.
@@ -339,49 +343,6 @@ pub fn refused(err: &str) -> Option<Blocked> {
     }
 }
 
-/// The mode of a session at one moment, and whether it ran in the background then.
-struct Mode {
-    name: String,
-    background: bool,
-    /// The row is a prompt, so the mode was used.
-    prompt: bool,
-    at: i64,
-}
-
-/// Every mode that a transcript names, in order. It also notes one that was chosen and never used.
-fn modes(transcript: &Path) -> Res<Vec<Mode>> {
-    let mut modes = Vec::new();
-    for line in ingest::open(transcript, 0)?.split(b'\n') {
-        let line = line?;
-        if !line.windows(16).any(|part| part == b"\"permissionMode\"") {
-            continue;
-        }
-        let row: Value = serde_json::from_slice(&line).unwrap_or_default();
-        // A helper can have a mode of its own.
-        if let Some(name) = row["permissionMode"].as_str().filter(|_| row["isSidechain"] != true) {
-            modes.push(Mode { name: name.into(), background: row["sessionKind"] == "bg", prompt: row["type"] == "user", at: row["timestamp"].as_str().and_then(agentmind::live::seconds).unwrap_or(0) });
-        }
-    }
-    Ok(modes)
-}
-
-/// The mode that a session is in, as its transcript says it.
-pub(crate) fn present(transcript: &Path) -> Option<String> {
-    modes(transcript).ok()?.pop().map(|mode| mode.name)
-}
-
-/// The mode to go on in: the last one. Where that is not known, and instead of the one that allows everything, it asks
-/// before each change. `plan` is stricter, but there nothing could be done. `freed` says that the person turned that one on
-/// for this session in AgentMind, and that these are their words.
-fn mode(modes: &[Mode], freed: bool) -> &str {
-    const KNOWN: [&str; 5] = [ASKS, "acceptEdits", "plan", "auto", "dontAsk"];
-    modes.last().map(|mode| mode.name.as_str()).filter(|name| KNOWN.contains(name) || freed && *name == BYPASS).unwrap_or(ASKS)
-}
-
-pub(crate) fn last_mode(transcript: &Path) -> Res<String> {
-    Ok(mode(&modes(transcript)?, false).into())
-}
-
 /// What Claude Code notes of a session in the background (tried with 2.1.352).
 // shortcut: that file is not documented. When it changes, such a session has to be opened in Claude Code.
 fn job(transcript: &Path, row: &Value) -> Option<Value> {
@@ -395,365 +356,7 @@ fn flags(job: &Value) -> Option<Vec<String>> {
     Some(job["respawnFlags"].as_array()?.iter().filter_map(Value::as_str).map(String::from).collect())
 }
 
-/// Whether a background session that is started again without any option has no more rights than it had last. That holds
-/// for the mode in the options it was started with. Without one it gets the mode of new sessions, which it had from the
-/// start if it always ran in the background and never changed.
-fn keeps(kept: &[String], modes: &[Mode], mode: &str) -> bool {
-    if kept.iter().any(|flag| flag.contains("skip-permissions")) {
-        return false;
-    }
-    match kept.iter().position(|flag| flag == MODE) {
-        Some(at) => kept.get(at + 1).is_some_and(|kept| [mode, ASKS, "manual"].contains(&kept.as_str())),
-        None => modes.iter().filter(|m| m.prompt).all(|m| m.background && m.name == mode) && modes.iter().any(|m| m.prompt),
-    }
-}
-
-/// Runs beside one open session for as long as the mod in it holds it, and tells the mod when to do something: `beat`
-/// every ten seconds, `look` when its follow-ups changed, and `again` every two seconds while one waits.
-/// `live` and `quiet` say whether a page follows the session, see [`listen`], and `stop` names a turn to end, see [`stop`].
-// shortcut: it looks at one small file five times a second, use the system's file watching when many open sessions make
-// that felt.
-pub fn follow(data: &Path, session: &str, out: impl Write) -> Res<()> {
-    let page = live::Page::new(signal(data, session, "live"));
-    let to = page.clone();
-    std::thread::spawn(move || {
-        for told in std::io::stdin().lock().split(b'\n').map_while(Result::ok) {
-            to.pass(&told);
-        }
-        // Claude Code is gone, also when it was killed.
-        std::process::exit(0);
-    });
-    says(&signal(data, session, "waiting"), out, |pause| {
-        std::thread::sleep(pause);
-        Some(page.look())
-    })
-}
-
-/// Hands the name of a turn to the mod, which stops it if it still runs. The child of the mod takes the file away, so
-/// one that nobody took is gone again and stops nothing later.
-///
-/// True when no mod says how the turn ended: then the session itself was put down, see [`job_turn`].
-pub fn stop(data: &Path, session: &str, turn: &str) -> Res<bool> {
-    let Some(pid) = turn.strip_prefix(JOB) else { return hand(data, session, "stop", turn).map(|()| false) };
-    let rows = claude_rows(&[])?;
-    let row = rows.iter().find(|row| row["sessionId"] == session && row["kind"] == "background" && row["pid"].as_u64() == pid.parse().ok());
-    let Some(short) = row.and_then(|row| row["id"].as_str()).filter(|id| session.starts_with(id) && !id.is_empty()) else { return Ok(false) };
-    run("claude", &["stop", short], None, QUICK)?.checked().map(|_| true)
-}
-
 const JOB: &str = "job-";
 
-/// The name of the turn that runs in a session of the background, for [`stop`], when its mod is an old one that tells none.
-/// It can wait for an answer that nobody sees there, and then it never gets the new mod. Nobody has a window of it that
-/// would close, and it goes on with the next follow-up.
-pub fn job_turn(data: &Path, session: &str) -> Option<String> {
-    held(&JOBS).get(session).filter(|_| !mod_is_new(data, session)).map(|pid| format!("{JOB}{pid}"))
-}
-
-/// The sessions of the background with their programs, as Claude Code listed them last.
-static JOBS: Mutex<BTreeMap<String, u64>> = Mutex::new(BTreeMap::new());
-
-pub(crate) fn note_job(session: &str, pid: Option<u64>) {
-    let mut jobs = held(&JOBS);
-    match pid {
-        Some(pid) => jobs.insert(session.into(), pid),
-        None => jobs.remove(session),
-    };
-}
-
-/// Answers a question of Claude Code, see `Permission`. Nothing happens when it was answered there meanwhile.
-pub fn permit(data: &Path, session: &str, id: &str, yes: bool) -> Res<()> {
-    hand(data, session, "answer", &format!("{id} {}", if yes { "allow" } else { "deny" }))
-}
-
-/// Runs beside one question for as long as the mod waits for its answer, and prints that.
-pub fn wait_for_answer(data: &Path, session: &str, id: &str) -> Res<()> {
-    std::thread::spawn(|| {
-        let _ = std::io::copy(&mut std::io::stdin().lock(), &mut std::io::sink());
-        // Claude Code is gone, also when it was killed.
-        std::process::exit(0);
-    });
-    println!("{}", answered(&signal(data, session, "answer"), id));
-    Ok(())
-}
-
-fn answered(file: &Path, id: &str) -> &'static str {
-    loop {
-        let said = std::fs::read_to_string(file).unwrap_or_default();
-        for answer in ["allow", "deny"] {
-            if said.strip_prefix(id) == Some(&format!(" {answer}")) && std::fs::remove_file(file).is_ok() {
-                return answer;
-            }
-        }
-        std::thread::sleep(Duration::from_millis(200));
-    }
-}
-
-/// Leaves something for a child of the mod, which takes the file away.
-fn hand(data: &Path, session: &str, name: &str, text: &str) -> Res<()> {
-    if !plugin_alive(data, session) {
-        return Err(SILENT.into());
-    }
-    let file = signal(data, session, name);
-    std::fs::write(&file, text)?;
-    let began = Instant::now();
-    while began.elapsed() < STOPS {
-        if !file.exists() {
-            return Ok(());
-        }
-        std::thread::sleep(Duration::from_millis(50));
-    }
-    // Without a file it was taken in this moment.
-    if std::fs::remove_file(&file).is_ok() { Err(SILENT.into()) } else { Ok(()) }
-}
-
-/// `rest` waits, and gives what there is to say besides. None ends it.
-fn says(waiting: &Path, mut out: impl Write, mut rest: impl FnMut(Duration) -> Option<Option<&'static str>>) -> Res<()> {
-    let (mut turn, mut last, stop) = (0, None, waiting.with_extension("stop"));
-    loop {
-        if turn % 50 == 0 {
-            writeln!(out, "beat")?;
-        }
-        // The file is written anew with each change to the queue.
-        let now = waiting.metadata().and_then(|file| file.modified()).ok();
-        if now.is_some() && now != last {
-            writeln!(out, "look")?;
-        } else if now.is_some() && turn % 10 == 0 {
-            writeln!(out, "again")?;
-        }
-        if let Ok(name) = std::fs::read_to_string(&stop)
-            && !name.is_empty() // It is being written.
-            && std::fs::remove_file(&stop).is_ok()
-            && is_id(&name)
-        {
-            writeln!(out, "stop {name}")?;
-        }
-        out.flush()?;
-        (turn, last) = (turn + 1, now);
-        match rest(Duration::from_millis(200)) {
-            None => return Ok(()),
-            Some(None) => {}
-            Some(Some(more)) => writeln!(out, "{more}")?,
-        }
-    }
-}
-
-/// The options that give a new session the mod, also where it is not installed.
-pub(crate) fn with_mod(data: &Path, sender: Option<&str>) -> Res<[String; 4]> {
-    Ok(["--plugin-dir".into(), mod_copy(data)?, "--settings".into(), settings(data, sender)])
-}
-
-/// The same after an update, for sessions that run with the one from before.
-pub(crate) fn renew_copy(data: &Path) -> Res<()> {
-    if data.join("claude-mod").exists() { mod_copy(data).map(drop) } else { Ok(()) }
-}
-
-/// A copy of the mod for sessions that AgentMind starts. Claude Code writes files of its own beside a mod that is given
-/// this way, so it cannot be the one inside the app.
-fn mod_copy(data: &Path) -> Res<String> {
-    let folder = data.join("claude-mod");
-    for (name, text) in [
-        (".claude-plugin/plugin.json", include_str!("../claude-mod/.claude-plugin/plugin.json")),
-        ("hooks/hooks.json", include_str!("../claude-mod/hooks/hooks.json")),
-        ("hooks/register.js", include_str!("../claude-mod/hooks/register.js")),
-        ("skills/sessions/SKILL.md", include_str!("../claude-mod/skills/sessions/SKILL.md")),
-    ] {
-        let file = folder.join(name);
-        if std::fs::read(&file).is_ok_and(|there| there == text.as_bytes()) {
-            continue;
-        }
-        std::fs::create_dir_all(file.with_file_name(""))?;
-        std::fs::write(file, text)?;
-    }
-    Ok(folder.to_str().ok_or("AgentMind's folder has a name that Claude Code cannot read.")?.into())
-}
-
-/// Where the `agentmind` command is: beside this program, in an app that is installed.
-fn program() -> PathBuf {
-    let beside = std::env::current_exe().map(|me| me.with_file_name(format!("agentmind{}", std::env::consts::EXE_SUFFIX)));
-    beside.ok().filter(|program| program.is_file()).unwrap_or("agentmind".into())
-}
-
-/// The same for an agent that starts it as its MCP server. None when it is not installed beside this program, because such a
-/// server needs a full path.
-pub(crate) fn server() -> Option<String> {
-    Some(program()).filter(|program| program.is_absolute())?.into_os_string().into_string().ok()
-}
-
-/// The same as an agent on this computer writes it, in sh and in PowerShell alike. Git Bash on Windows would take each
-/// `\` away. In quotes PowerShell needs an `&` before it.
-pub fn in_shell() -> String {
-    let path = program().to_string_lossy().into_owned();
-    quoted(if cfg!(windows) { path.replace('\\', "/") } else { path })
-}
-
-fn quoted(path: String) -> String {
-    match () {
-        _ if path.chars().all(|c| c.is_alphanumeric() || "/._-:".contains(c)) => path,
-        // The two shells do not agree on how to write one.
-        _ if path.contains(|c: char| c == '\'' || c.is_control()) => "agentmind".into(),
-        _ => format!("'{path}'"),
-    }
-}
-
-/// Tells the copy of the mod where the `agentmind` command is. The session may also read the pictures and files that go with
-/// messages, which are outside of its folder. One that a teammate starts reads only what the same one sent.
-fn settings(data: &Path, sender: Option<&str>) -> String {
-    let mut settings = json!({ "pluginConfigs": { "agentmind@inline": { "options": { "program": program().to_string_lossy() } } } });
-    let folders = [pictures::folder(data), attached::folder(data)].map(|folder| sender.map_or(folder.clone(), |sender| attached::theirs(&folder, sender)));
-    settings["permissions"] = json!({ "allow": folders.map(|folder| reads(&folder.to_string_lossy())) });
-    settings.to_string()
-}
-
-/// The rule that lets Claude Code read a folder without a question. Two slashes begin a path from the root, and a drive of
-/// Windows is written like a folder.
-fn reads(folder: &str) -> String {
-    let folder = folder.replace('\\', "/");
-    let folder = match folder.split_once(":/") {
-        Some((drive, rest)) if drive.len() == 1 => format!("{}/{rest}", drive.to_lowercase()),
-        _ => folder.trim_start_matches('/').into(),
-    };
-    format!("Read(//{folder}/**)")
-}
-
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn read(rows: &[Value]) -> Vec<Mode> {
-        let file = std::env::temp_dir().join(format!("agentmind-modes-{}-{:?}.jsonl", std::process::id(), std::thread::current().id()));
-        std::fs::write(&file, rows.iter().map(|row| format!("{row}\n")).collect::<String>()).unwrap();
-        let modes = modes(&file).unwrap();
-        std::fs::remove_file(file).unwrap();
-        modes
-    }
-
-    fn prompt(mode: &str, kind: Option<&str>) -> Value {
-        json!({ "type": "user", "permissionMode": mode, "sessionKind": kind, "message": { "content": "made up" } })
-    }
-
-    #[test]
-    fn an_answer_reaches_only_the_question_it_is_for() {
-        let data = std::env::temp_dir().join(format!("agentmind-answers-{}", std::process::id()));
-        std::fs::create_dir_all(data.join("claude")).unwrap();
-        assert!(permit(&data, "s", "q1", true).is_err(), "nobody is there");
-        std::fs::write(signal(&data, "s", "alive"), "joins 2").unwrap();
-        let file = signal(&data, "s", "answer");
-        let (one, two) = (file.clone(), file.clone());
-        std::thread::spawn(move || answered(&one, "q")); // The beginning of the name of another one.
-        let waits = std::thread::spawn(move || answered(&two, "q1"));
-        permit(&data, "s", "q1", false).unwrap();
-        assert_eq!(waits.join().unwrap(), "deny");
-        assert!(permit(&data, "s", "q2", true).is_err() && !file.exists(), "a late answer stays for nobody");
-
-        // Only an old mod in the background is stopped as a whole.
-        note_job("s", Some(7));
-        assert_eq!(job_turn(&data, "s"), None);
-        std::fs::write(signal(&data, "s", "alive"), "joins").unwrap();
-        assert_eq!(job_turn(&data, "s").as_deref(), Some("job-7"));
-        note_job("s", None);
-        assert_eq!(job_turn(&data, "s"), None);
-        std::fs::remove_dir_all(data).unwrap();
-    }
-
-    #[test]
-    fn it_goes_on_in_the_last_mode_and_never_without_any_check() {
-        let mode = |modes: &[Mode]| super::mode(modes, false).to_string();
-        assert_eq!(mode(&[]), "default");
-        assert_eq!(mode(&read(&[prompt("auto", None), prompt("acceptEdits", None)])), "acceptEdits");
-        // Chosen after the last prompt. What a person writes about modes is not one.
-        let chosen = json!({ "type": "permission-mode", "permissionMode": "plan" });
-        let said = json!({ "type": "assistant", "message": { "content": r#"{"permissionMode":"auto"}"# } });
-        let mut helper = prompt("auto", None);
-        helper["isSidechain"] = json!(true);
-        assert_eq!(mode(&read(&[prompt("auto", None), chosen, said, helper])), "plan");
-        for other in ["bypassPermissions", "somethingNew"] {
-            assert_eq!(mode(&read(&[prompt("auto", None), prompt(other, None)])), "default");
-        }
-        assert_eq!(super::mode(&read(&[prompt(BYPASS, None)]), true), BYPASS, "only after a yes of the person");
-    }
-
-    #[test]
-    fn a_session_may_read_the_files_of_who_started_it() {
-        assert_eq!([reads("/home/me/.agentmind/pictures"), reads(r"C:\Users\me\pictures")], ["Read(//home/me/.agentmind/pictures/**)", "Read(//c/Users/me/pictures/**)"]);
-        let rules = |sender| serde_json::from_str::<Value>(&settings(Path::new("/data"), sender)).unwrap()["permissions"]["allow"].take();
-        assert_eq!(rules(None), json!(["Read(//data/pictures/**)", "Read(//data/files/**)"]));
-        let ana = "00112233445566778899aabbccddeeff";
-        assert_eq!(rules(Some(&format!("{ana}0011"))), json!([format!("Read(//data/pictures/from-{ana}/**)"), format!("Read(//data/files/from-{ana}/**)")]));
-    }
-
-    #[test]
-    fn an_agent_can_run_the_command_wherever_it_is() {
-        let quoted = |path: &str| quoted(path.into());
-        assert_eq!([quoted("/opt/agentmind"), quoted("C:/Müller/agentmind.exe")], ["/opt/agentmind", "C:/Müller/agentmind.exe"]);
-        assert_eq!([quoted("/My Apps/$x/agentmind"), quoted("/it's/agentmind")], ["'/My Apps/$x/agentmind'", "agentmind"]);
-    }
-
-    #[test]
-    fn the_mod_hears_at_once_when_the_queue_changes() {
-        let file = std::env::temp_dir().join(format!("agentmind-says-{}.waiting", std::process::id()));
-        let (mut out, mut turn) = (Vec::new(), 0);
-        let written = |seconds| {
-            let file = std::fs::File::create(&file).unwrap();
-            file.set_modified(std::time::UNIX_EPOCH + Duration::from_secs(seconds)).unwrap();
-        };
-        says(&file, &mut out, |_| {
-            turn += 1;
-            match turn {
-                3 => written(1),
-                5 => written(2),
-                7 => std::fs::write(file.with_extension("stop"), "turn-1").unwrap(),
-                8 => std::fs::write(file.with_extension("stop"), "turn-1\nlook").unwrap(),
-                12 => std::fs::remove_file(&file).unwrap(),
-                _ => {}
-            }
-            (turn < 51).then_some((turn == 1).then_some("live"))
-        })
-        .unwrap();
-        assert_eq!(String::from_utf8(out).unwrap(), "beat\nlive\nlook\nlook\nstop turn-1\nagain\nbeat\n");
-        assert!(!file.with_extension("stop").exists());
-    }
-
-    #[test]
-    fn a_stop_that_nobody_takes_is_gone() {
-        let data = std::env::temp_dir().join(format!("agentmind-claude-stop-{}", std::process::id()));
-        std::fs::create_dir_all(data.join("claude")).unwrap();
-        let file = signal(&data, "s", "stop");
-        assert!(stop(&data, "s", "t").is_err() && !file.exists(), "there is no add-on");
-        std::fs::write(signal(&data, "s", "alive"), "").unwrap();
-        assert!(stop(&data, "s", "t").is_err() && !file.exists());
-        let taken = file.clone();
-        let child = std::thread::spawn(move || while std::fs::remove_file(&taken).is_err() {});
-        stop(&data, "s", "t").unwrap();
-        child.join().unwrap();
-        std::fs::remove_dir_all(&data).unwrap();
-    }
-
-    #[test]
-    fn a_background_session_is_not_woken_with_more_rights() {
-        let home = std::env::temp_dir().join(format!("agentmind-jobs-{}", std::process::id()));
-        std::fs::create_dir_all(home.join("jobs/short")).unwrap();
-        let (transcript, row) = (home.join("projects/w/id.jsonl"), json!({ "id": "short" }));
-        let wakes = |flags: Value, rows: &[Value]| {
-            std::fs::write(home.join("jobs/short/state.json"), json!({ "respawnFlags": flags }).to_string()).unwrap();
-            let modes = read(rows);
-            keeps(&job(&transcript, &row).and_then(|job| super::flags(&job)).unwrap(), &modes, mode(&modes, false))
-        };
-        let (bg, saved) = (Some("bg"), |mode: &str| json!(["--permission-mode", mode]));
-        assert!(wakes(saved("acceptEdits"), &[prompt("acceptEdits", bg)]));
-        assert!(wakes(saved("default"), &[prompt("auto", bg)]), "it gets fewer");
-        assert!(!wakes(saved("auto"), &[prompt("default", bg)]) && !wakes(saved("bypassPermissions"), &[prompt("bypassPermissions", bg)]));
-        assert!(!wakes(json!(["--dangerously-skip-permissions"]), &[prompt("default", bg)]));
-        // Without a saved mode it gets that of new sessions, which is what it had only if it began this way.
-        assert!(wakes(json!([]), &[prompt("auto", bg), prompt("auto", bg)]));
-        assert!(!wakes(json!([]), &[prompt("default", None), prompt("default", bg)]));
-        assert!(!wakes(json!([]), &[prompt("auto", bg), prompt("default", bg)]) && !wakes(json!([]), &[]));
-        for text in ["{", "{}"] {
-            std::fs::write(home.join("jobs/short/state.json"), text).unwrap();
-            assert!(job(&transcript, &row).and_then(|job| flags(&job)).is_none(), "what cannot be read says nothing");
-        }
-        std::fs::remove_file(home.join("jobs/short/state.json")).unwrap();
-        assert!(job(&transcript, &row).and_then(|job| flags(&job)).is_none());
-        std::fs::remove_dir_all(home).unwrap();
-    }
-}
+mod tests;
