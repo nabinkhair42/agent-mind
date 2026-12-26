@@ -9,6 +9,7 @@ pub use folders::Folders;
 
 use crate::app::{Followup, Way};
 use crate::awake;
+use crate::error::Res;
 use crate::graph::{Agent, LiveMap};
 use crate::import::{self, Reading};
 use crate::team::Others;
@@ -22,7 +23,6 @@ use agentmind_sync::LiveSession;
 use read::read;
 use rounds::{deliver, tend, watch};
 use std::collections::{BTreeMap, HashMap, HashSet};
-use std::error::Error;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -30,8 +30,6 @@ use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::sync::{Arc, Mutex};
 use std::thread::{JoinHandle, sleep, spawn};
 use std::time::{Duration, Instant};
-
-pub type Res<T> = Result<T, Box<dyn Error>>;
 
 pub const PAUSE: Duration = Duration::from_secs(3);
 /// Between two looks at the transcripts. The team wants to see a new message within 2 seconds.

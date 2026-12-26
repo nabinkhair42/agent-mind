@@ -3,6 +3,7 @@
 mod agents;
 pub mod app;
 mod awake;
+mod error;
 pub mod files;
 pub mod graph;
 pub mod import;
@@ -18,3 +19,4 @@ pub use agentmind::{attached, pictures};
 pub use agentmind_messaging::github;
 pub use agentmind_sync::Network;
 pub use agents::Folders;
+pub use error::{Error, Res};

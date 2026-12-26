@@ -16,6 +16,7 @@ agentmind-sync.workspace = true
 rusqlite.workspace = true
 tokio = { workspace = true, features = ["macros", "rt-multi-thread", "sync", "time"] }
 serde_json.workspace = true
+thiserror.workspace = true
 
 [dev-dependencies]
 # With a relay that runs inside the test.

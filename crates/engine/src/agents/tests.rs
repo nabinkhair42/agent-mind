@@ -247,7 +247,7 @@ fn a_panic_ends_only_the_work_that_caused_it() {
     let tried = std::sync::atomic::AtomicBool::new(false);
     let (wake, thread) = keep("a test", move |woken| {
         assert!(tried.swap(true, std::sync::atomic::Ordering::SeqCst), "made up");
-        told.send(())?;
+        told.send(()).unwrap();
         while wait(woken, PAUSE) {}
         Ok(())
     });

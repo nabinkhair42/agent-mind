@@ -1,12 +1,11 @@
 //! What was imported from each agent here, how far the reading is, and what could not be read.
 
-use crate::agents::Res;
 use crate::app::shown_path;
+use crate::error::{Error, Res};
 use crate::graph::Agent;
 use rusqlite::Connection;
 use std::collections::{BTreeMap, HashSet};
-use std::error::Error;
-use std::io::{self, ErrorKind};
+use std::io::ErrorKind;
 use std::path::{MAIN_SEPARATOR, Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime};
 
@@ -93,18 +92,17 @@ const DAMAGED: &str = "It is damaged.";
 
 /// In plain words, and never the words of the error, which can repeat what is in the file. None for a file that was
 /// deleted before its turn came.
-pub fn why(error: &(dyn Error + 'static)) -> Option<&'static str> {
-    let error = match error.downcast_ref::<agentmind::Error>() {
-        Some(agentmind::Error::GitSilent) => return Some("Git did not answer in its project."),
-        Some(agentmind::Error::Io(error)) => error,
-        _ => error,
+pub fn why(error: &Error) -> Option<&'static str> {
+    let error = match error {
+        Error::Graph(agentmind::Error::GitSilent) => return Some("Git did not answer in its project."),
+        Error::Graph(agentmind::Error::Io(error)) | Error::Io(error) => error,
+        _ => return Some("AgentMind had a problem with it."),
     };
-    Some(match error.downcast_ref::<io::Error>().map(io::Error::kind) {
-        Some(ErrorKind::NotFound) => return None,
-        Some(ErrorKind::PermissionDenied) => "AgentMind is not allowed to open it.",
-        Some(ErrorKind::InvalidData) => DAMAGED,
-        Some(_) => "It could not be opened.",
-        None => "AgentMind had a problem with it.",
+    Some(match error.kind() {
+        ErrorKind::NotFound => return None,
+        ErrorKind::PermissionDenied => "AgentMind is not allowed to open it.",
+        ErrorKind::InvalidData => DAMAGED,
+        _ => "It could not be opened.",
     })
 }
 
@@ -162,19 +160,17 @@ pub fn forget_looks(conn: &Connection) -> Res<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::io;
 
     #[test]
     fn what_cannot_be_read_is_told_in_plain_words_and_by_folder() {
-        let why = |kind| super::why(&*Box::<dyn Error>::from(io::Error::new(kind, "made-up words of a file")));
+        let why = |kind| super::why(&io::Error::new(kind, "made-up words of a file").into());
         assert_eq!(
             [ErrorKind::NotFound, ErrorKind::PermissionDenied, ErrorKind::InvalidData].map(why),
             [None, Some("AgentMind is not allowed to open it."), Some(DAMAGED)]
         );
-        assert_eq!(
-            super::why(&*Box::<dyn Error>::from("made-up words of a file")),
-            Some("AgentMind had a problem with it.")
-        );
-        let graph = |error: agentmind::Error| super::why(&*Box::<dyn Error>::from(error));
+        assert_eq!(super::why(&"made-up words of a file".into()), Some("AgentMind had a problem with it."));
+        let graph = |error: agentmind::Error| super::why(&error.into());
         assert_eq!(graph(io::Error::from(ErrorKind::InvalidData).into()), Some(DAMAGED));
         assert_eq!(graph(agentmind::Error::GitSilent), Some("Git did not answer in its project."));
         assert_eq!(graph("made-up words of a file".into()), Some("AgentMind had a problem with it."));

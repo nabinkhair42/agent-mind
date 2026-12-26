@@ -2,8 +2,9 @@
 
 mod here;
 
-use crate::agents::{Agents, Folders, PAUSE, Res, wait};
+use crate::agents::{Agents, Folders, PAUSE, wait};
 use crate::app::{self, Reply, text};
+use crate::error::Res;
 use crate::graph;
 use crate::states::{Works, note_states};
 use agentmind::attached::{self};

@@ -1,7 +1,8 @@
 //! Reads what is new in the transcripts, again and again.
 
 use super::folders::Folders;
-use super::{Agents, LONG, LOOK, PAUSE, Res, SOON, safely, wait};
+use super::{Agents, LONG, LOOK, PAUSE, SOON, safely, wait};
+use crate::error::Res;
 use crate::graph::Agent;
 use crate::import::{self, Failed, RETRY};
 use agentmind::ingest::Ingester;
@@ -242,7 +243,7 @@ impl<'a> Reader<'a> {
             }
             Err(e) => {
                 eprintln!("agentmind: skipped {:?}: {e}", path.file_name().unwrap_or_default());
-                if let Some(why) = import::why(&*e) {
+                if let Some(why) = import::why(&e) {
                     let failed = Failed::new(path, why);
                     held(&self.agents.reading).failed.insert(path.into(), failed);
                 }

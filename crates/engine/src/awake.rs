@@ -1,6 +1,7 @@
 //! Keeps this computer from going to sleep by itself while an agent works, when the person wants that.
 
-use crate::agents::{Agents, Res, wait};
+use crate::agents::{Agents, wait};
+use crate::error::Res;
 use std::sync::mpsc::Receiver;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 

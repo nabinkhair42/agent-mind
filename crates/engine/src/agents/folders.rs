@@ -1,6 +1,7 @@
 //! Where the agents and AgentMind keep their files.
 
-use super::{Res, create_private};
+use super::create_private;
+use crate::error::Res;
 use crate::graph::Agent;
 use agentmind::ingest::{Ingester, transcripts};
 use agentmind_messaging as messaging;

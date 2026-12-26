@@ -1,6 +1,7 @@
 //! What the commands of agents, which are programs of their own, get to know from the engine: the graph has a note of it.
 
-use crate::agents::{Agents, Res};
+use crate::agents::Agents;
+use crate::error::Res;
 use crate::graph::{self, Session};
 use agentmind::ingest::Agent;
 use agentmind::secrets::clean;

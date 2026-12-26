@@ -1,7 +1,8 @@
 //! The rounds of the other parts: which sessions are open, what is delivered to them, and what goes on by itself.
 
 use super::folders::Folders;
-use super::{Agents, PAUSE, Part, QUICK, Res, safely, wait};
+use super::{Agents, PAUSE, Part, QUICK, safely, wait};
+use crate::error::Res;
 use crate::graph::{Agent, LiveMap};
 use crate::live::wants;
 use agentmind::store::{Store, held};
