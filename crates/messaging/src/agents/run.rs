@@ -3,7 +3,7 @@
 #[cfg(unix)]
 use super::QUICK;
 use super::SLOW;
-use crate::Res;
+use crate::{Error, Res};
 use std::io::{ErrorKind, Read};
 use std::path::Path;
 use std::process::{Child, Command, Stdio};
@@ -79,22 +79,11 @@ pub(crate) fn collect(pipe: Receiver<Vec<u8>>) -> String {
     String::from_utf8_lossy(&bytes).into_owned()
 }
 
-#[derive(Debug)]
-pub(crate) struct NotFound(String);
-
-impl std::error::Error for NotFound {}
-
-impl std::fmt::Display for NotFound {
-    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
-        write!(f, "The {} command was not found on this computer.", self.0)
-    }
-}
-
 pub type Setup<'a> = &'a dyn Fn(&mut Command) -> std::io::Result<()>;
 
 pub fn launch(program: &str, setup: Setup) -> Res<Child> {
     find(program, setup).map_err(|e| match e.kind() {
-        ErrorKind::NotFound => NotFound(program.into()).into(),
+        ErrorKind::NotFound => Error::NoCommand(program.into()),
         _ => format!("Could not run {program}: {e}").into(),
     })
 }

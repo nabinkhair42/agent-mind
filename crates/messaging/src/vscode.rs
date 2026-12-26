@@ -16,7 +16,7 @@ pub use size::sizes;
 
 pub use host::Host;
 use crate::local::{LIMIT, gone};
-use crate::{Agent, LiveSession, Res, Sent};
+use crate::{Agent, Error, LiveSession, Res, Sent};
 use agentmind::live::{now, seconds};
 use agentmind::models::{Choice, Model};
 use agentmind::modes::{self, Modes};
@@ -78,7 +78,7 @@ pub fn wrote(transcript: &Path) -> bool {
 
 /// Whether an editor runs that can take a follow-up, also one that does not answer now.
 pub fn runs(user_data: &Path) -> bool {
-    ask(user_data, Instant::now() + LIMIT, |host| (!host.is_err_and(|e| gone(&*e))).then_some(())).next().is_some()
+    ask(user_data, Instant::now() + LIMIT, |host| (!host.is_err_and(|e| gone(&e))).then_some(())).next().is_some()
 }
 
 /// The Copilot sessions every running editor lists, with what they are doing. An error when none of those that run answers.
@@ -88,7 +88,7 @@ pub fn sessions(user_data: &Path, finished: &[(String, String)]) -> Res<Vec<Live
     let (hosts, finished) = (endpoints(user_data).len(), finished.to_vec());
     let answers: Vec<_> = ask(user_data, Instant::now() + LIMIT, move |host| match host {
         Ok(mut host) => Some(host.sessions(&finished).ok()),
-        Err(e) => Some(gone(&*e).then(Vec::new)),
+        Err(e) => Some(gone(&e).then(Vec::new)),
     })
     .collect();
     if hosts > 0 && !answers.iter().flatten().any(|listed| !listed.is_empty()) && answers.iter().flatten().count() < hosts {
@@ -190,19 +190,6 @@ pub fn modes(user_data: &Path, session: &str) -> Res<Modes> {
     Ok(Modes { now: Some(now), all, note: if frees { String::new() } else { "VS Code does not offer Allow all here.".into() } })
 }
 
-/// The last turn of the chat ended with an error that VS Code can repeat, such as used-up credit. Until somebody does
-/// that, it starts nothing that waits there, so nothing was sent.
-#[derive(Debug)]
-pub struct Failed;
-
-impl std::error::Error for Failed {}
-
-impl std::fmt::Display for Failed {
-    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
-        f.write_str("The last turn ended with an error.")
-    }
-}
-
 /// The editor would quietly keep its model instead of one that it does not know.
 fn fits(models: &[Model], choice: &Choice) -> Res<()> {
     let fits = |model: &Model| choice.model.as_ref().is_none_or(|id| model.id == *id) && choice.effort.as_ref().is_none_or(|effort| model.efforts.contains(effort));
@@ -279,7 +266,7 @@ pub fn send(user_data: &Path, session: &str, key: &str, text: &str, now: bool, g
     };
     match ask(user_data, Instant::now() + LIMIT, hand_over).next() {
         Some(Ok(true)) => Ok(()),
-        Some(Ok(false)) => Err(Failed.into()),
+        Some(Ok(false)) => Err(Error::LastTurnFailed),
         Some(Err(why)) => Err(why.into()),
         None if !sent.load(Ordering::SeqCst) => Err("VS Code is not running this session now. Open it there to send a follow-up.".into()),
         None if has(user_data, session, key, text) => Ok(()),

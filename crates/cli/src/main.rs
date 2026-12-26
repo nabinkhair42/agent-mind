@@ -75,10 +75,10 @@ fn run() -> Res<()> {
     let arg = |i: usize| args.get(i).map(String::as_str).unwrap_or_default();
     // One runs beside each open Claude Code session, so it opens no graph.
     if command == "claude-follow" {
-        return messaging::claude_follow(&folders.data, arg(1), std::io::stdout().lock());
+        return Ok(messaging::claude_follow(&folders.data, arg(1), std::io::stdout().lock())?);
     }
     if command == "claude-answer" {
-        return messaging::wait_for_answer(&folders.data, arg(1), arg(2));
+        return Ok(messaging::wait_for_answer(&folders.data, arg(1), arg(2))?);
     }
     let mut store = store::Store::open(&folders.graph())?;
 

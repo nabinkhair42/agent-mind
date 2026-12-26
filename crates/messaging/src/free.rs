@@ -2,7 +2,7 @@
 //! in it with the words of that person. What a teammate or another agent writes never runs there, and a copy asks again.
 
 use crate::delivery::{Claimed, source};
-use crate::{Agent, Blocked, Homes, Res, acp, claude, codex, vscode};
+use crate::{Agent, Error, Homes, Res, acp, claude, codex, vscode};
 use agentmind::live::seconds;
 use agentmind::models::Choice;
 use agentmind::modes::unchecked;
@@ -45,7 +45,7 @@ pub(crate) fn around<T>(data: &Path, session: &str, choice: &Choice, give: impl 
     }
     let done = give();
     // Only then is it certain that the session does not work in it.
-    if !before && done.as_ref().is_err_and(|e| e.is::<Blocked>()) {
+    if !before && matches!(done, Err(Error::Blocked(_))) {
         note(data, session, false)?;
     }
     let done = done?;

@@ -17,9 +17,9 @@ pub use settings::in_shell;
 pub(crate) use settings::{renew_copy, server, with_mod};
 pub use open::{follow, job_turn, permit, stop, wait_for_answer};
 pub(crate) use open::note_job;
-use crate::agents::{BUILT_IN, NotFound, QUICK, SLOW, agent, claude_choice, claude_rows, run, signed_in};
+use crate::agents::{BUILT_IN, QUICK, SLOW, agent, claude_choice, claude_rows, run, signed_in};
 use crate::modes::NOT_YOURS;
-use crate::{Agent, AgentState, Blocked, CLAUDE_KEEPS, Command, FollowUps, Homes, REFUSED, Res, UNSURE, caught_up, claim, command, free, mod_is_new, next_mode, offered, plugin_alive, set_status};
+use crate::{Agent, AgentState, Blocked, CLAUDE_KEEPS, Command, Error, FollowUps, Homes, REFUSED, Res, UNSURE, caught_up, claim, command, free, mod_is_new, next_mode, offered, plugin_alive, set_status};
 use agentmind::models::Choice;
 use agentmind::modes::BYPASS;
 use agentmind::modes;
@@ -55,7 +55,7 @@ pub fn goes_on() -> Result<bool, Blocked> {
         AgentState::Found { follow_ups: FollowUps::UpdateNeeded, .. } => Err(Blocked::UpdateClaude), // It would start a copy.
         AgentState::NotFound => Ok(false),
         // That it did not answer just now says nothing about the next time.
-        _ => claude_rows(&["--all"]).err().and_then(|e| e.downcast_ref().copied()).map_or(Ok(true), Err),
+        _ => if let Err(Error::Blocked(why)) = claude_rows(&["--all"]) { Err(why) } else { Ok(true) },
     };
     *last = Some((Instant::now(), now));
     now
@@ -81,7 +81,7 @@ pub fn deliver(store: &Store, homes: &Homes) -> Res<usize> {
     let rows = match claude_rows(&["--all"]) {
         Ok(rows) => rows,
         // It says so each time, so nothing would ever arrive.
-        Err(e) if e.is::<Blocked>() || e.is::<NotFound>() => {
+        Err(e @ (Error::Blocked(_) | Error::NoCommand(_))) => {
             for Quiet { session, .. } in &quiet {
                 while let Some(followup) = claim(store, session)? {
                     set_status(store, session, followup.id, &format!("failed: {e}"))?;

@@ -1,7 +1,8 @@
 //! Asks GitHub about one pull request or issue, with the person's own login in `gh`. An agent wrote the address, so only
 //! what parses here may start a program, and it is built again from its parts.
 
-use crate::agents::{NotFound, QUICK, run_with};
+use crate::Error;
+use crate::agents::{QUICK, run_with};
 use serde_json::Value;
 use std::fmt;
 use std::process::Command;
@@ -80,7 +81,7 @@ fn ask_with(gh: &str, address: &Address) -> Result<Item, Refused> {
     let args = [kind, "view", &address.to_string(), "--json", fields, "--jq", ".createdAt |= fromdate"];
     // Not in the folder of a project, whose settings for Git are nobody's here.
     let env = [("GH_PROMPT_DISABLED", "1"), ("GH_NO_UPDATE_NOTIFIER", "1"), ("NO_COLOR", "1")];
-    let said = run_with(gh, &args, Some(&std::env::temp_dir()), &env, QUICK).map_err(|e| if e.is::<NotFound>() { Refused::All } else { Refused::This })?;
+    let said = run_with(gh, &args, Some(&std::env::temp_dir()), &env, QUICK).map_err(|e| if matches!(e, Error::NoCommand(_)) { Refused::All } else { Refused::This })?;
     if !said.ok {
         return Err(if said.err.contains("gh auth login") { Refused::All } else { Refused::This });
     }

@@ -2,10 +2,12 @@
 //!
 //! Only `worktrees` writes. The repository is untrusted, so every program its settings can name is switched off (see `Repo`).
 
+mod error;
 mod parse;
 mod repo;
 mod run;
 
+pub use error::{Error, Res};
 use parse::{is_id, measure, os_path, parse_list, tidy};
 pub use parse::{visible, whole};
 use repo::{COMMAND_CHARS, Repo, owned};
@@ -20,8 +22,6 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 pub mod worktrees;
-
-pub type Res<T> = Result<T, Box<dyn std::error::Error + Send + Sync>>;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum Scope {

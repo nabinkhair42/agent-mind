@@ -12,7 +12,7 @@ pub use live::listen;
 pub use size::sizes;
 
 use crate::local::{LIMIT, Timed, coded, connect, gone};
-use crate::{Agent, LiveSession, Res, Sent};
+use crate::{Agent, Error, LiveSession, Res, Sent};
 use agentmind::models::{self, Choice, Model, is_id};
 use agentmind::modes::{Mode, Modes};
 use agentmind::secrets::clean;
@@ -69,7 +69,7 @@ pub fn sessions(state: &Path, finished: &[(String, String)]) -> Res<Vec<LiveSess
     let idle = || Ok(finished.iter().map(|(id, cwd)| session(id, cwd, Some(false), None)).collect());
     let Some(server) = server(state) else { return idle() };
     let mut listed = match server.get("/api/session?limit=50&archived=false") {
-        Err(e) if gone(&*e) => return idle(),
+        Err(e) if gone(&e) => return idle(),
         listed => listed?,
     };
     if let Some(rows) = listed["data"].as_array_mut() {
@@ -118,18 +118,6 @@ pub fn sessions(state: &Path, finished: &[(String, String)]) -> Res<Vec<LiveSess
         })
         .collect();
     Ok(open)
-}
-
-/// OpenCode knows this message id from another session. It took nothing, and only another id can help.
-#[derive(Debug)]
-pub struct IdTaken;
-
-impl std::error::Error for IdTaken {}
-
-impl std::fmt::Display for IdTaken {
-    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
-        f.write_str("OpenCode refused the follow-up (409). Send it again.")
-    }
 }
 
 /// What the server runs in the folder of a session, the project's own commands included.
@@ -231,7 +219,7 @@ fn model(choice: &Choice) -> Res<Value> {
 /// Hands something to the server. When none runs, `start` starts one, which opens no window. An outer error says that
 /// nothing was sent, and an inner one that it may have arrived.
 fn post(state: &Path, path: &str, body: Value, start: impl FnOnce() -> Res<()>) -> Res<Res<(u16, Value)>> {
-    let post = || server(state).map(|server| server.request("POST", path, Some(&body.to_string()))).filter(|answer| !answer.as_ref().is_err_and(|e| gone(&**e)));
+    let post = || server(state).map(|server| server.request("POST", path, Some(&body.to_string()))).filter(|answer| !answer.as_ref().is_err_and(gone));
     if let Some(answer) = post() {
         return Ok(answer);
     }
@@ -277,7 +265,7 @@ pub fn send(state: &Path, session: &str, key: &str, text: &str, now: bool, pictu
         .map_err(|e| format!("OpenCode did not answer: {e}. This may have arrived. You can send it again, it does not arrive twice."))?;
     match status {
         200 => Ok(()),
-        409 => Err(IdTaken.into()),
+        409 => Err(Error::IdTaken),
         404 => Err("OpenCode does not know this session on this computer. Open it in OpenCode first.".into()),
         _ => Err(format!("OpenCode refused the follow-up ({status}): {}", answer["message"].as_str().unwrap_or_default()).into()),
     }

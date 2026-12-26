@@ -6,7 +6,7 @@ pub use add_on::{CLAUDE_KEEPS, claude_done, claude_next, renew_mods, signs};
 pub(crate) use add_on::{let_go, mod_is_new, plugin_alive, signal};
 use super::begin::{REFUSED, may_start};
 use super::queue::{chosen, command, commands, offered};
-use super::{Agent, Homes, LiveSession, Res, SCHEMA, acp, claude, codex, data_folder, free, live_sessions, modes, opencode, runs_itself, unsure, vscode};
+use super::{Agent, Error, Homes, LiveSession, Res, SCHEMA, acp, claude, codex, data_folder, free, live_sessions, modes, opencode, runs_itself, unsure, vscode};
 use crate::queue::THEIRS;
 use agentmind::ingest::Ingester;
 use agentmind::models::Choice;
@@ -106,7 +106,7 @@ pub(super) fn with_pictures(data: &Path, text: &str, sender: Option<&str>) -> Re
     let foreign = |path: &String| sender.is_some_and(|sender| pictures::copy(data, path).is_some_and(|copy| !copy.starts_with(attached::theirs(&pictures::folder(data), sender))));
     let taken = if command(text).is_some() { None } else { Some(pictures::taken(text)).filter(|(_, copies)| !copies.iter().any(foreign)) };
     let (words, copies) = taken.unwrap_or_else(|| (text.into(), Vec::new()));
-    let sent = copies.iter().map(|path| pictures::encoded(data, path)).collect::<Res<Vec<_>>>()?;
+    let sent = copies.iter().map(|path| Ok(pictures::encoded(data, path)?)).collect::<Res<Vec<_>>>()?;
     // An agent takes no empty text. The graph leaves this out again.
     Ok((if words.trim().is_empty() && !sent.is_empty() { "[Image #1]".into() } else { words }, sent))
 }
@@ -183,13 +183,13 @@ pub(super) fn deliver_to(store: &Store, live: &[LiveSession], send: impl Fn(&Liv
             Ok(()) if followup.sender.is_none() && command(&followup.text).is_some() => "sent".to_string(),
             Ok(()) => "given".into(),
             // Nothing was sent. The person says when it goes on.
-            Err(e) if e.is::<vscode::Failed>() => {
+            Err(Error::LastTurnFailed) => {
                 change(store, &session.session, |db| turns::stops(db, &session.session, Why::Error))?;
                 "waiting".into()
             }
             Err(e) => format!("failed: {e}"),
         };
-        if result.as_ref().is_err_and(|e| e.is::<opencode::IdTaken>()) {
+        if matches!(result, Err(Error::IdTaken)) {
             store.conn.execute("UPDATE follow_up SET key = NULL WHERE id = ?1", [followup.id])?;
         }
         set_status(store, &session.session, followup.id, &status)?;

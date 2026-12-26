@@ -134,7 +134,7 @@ pub fn bring_back(root: &Path, main: &Path) -> Res<usize> {
     let shared = from.git(&["rev-parse", "--quiet", "--verify", SHARED], LIST_BYTES)?;
     let (begin, shared) = ((begin.code == Some(0)).then(|| line(&begin.out)), (shared.code == Some(0)).then(|| line(&shared.out)));
     // Only what is new since the last time. When that does not fit, somebody may have dropped it there or merged here.
-    let mut failed: Option<Box<dyn std::error::Error + Send + Sync>> = None;
+    let mut failed: Option<Error> = None;
     for base in [shared, begin].into_iter().flatten() {
         let patch = from.patch(&base, &now)?;
         if patch.is_empty() {
@@ -226,14 +226,14 @@ impl Drop for Passing {
     }
 }
 
-fn refusal(err: &[u8]) -> Box<dyn std::error::Error + Send + Sync> {
+fn refusal(err: &[u8]) -> Error {
     let err = String::from_utf8_lossy(err);
     let reason = err.lines().find_map(|l| l.strip_prefix("fatal: ").or(l.strip_prefix("error: ")));
     format!("Git refused: {}", visible(reason.unwrap_or("it gave no reason."))).into()
 }
 
 /// Names the files that kept a patch out.
-fn in_the_way(err: &[u8]) -> Box<dyn std::error::Error + Send + Sync> {
+fn in_the_way(err: &[u8]) -> Error {
     let text = String::from_utf8_lossy(err);
     let ends = [": patch does not apply", ": already exists in working directory", ": No such file or directory", ": wrong type"];
     let named: BTreeSet<&str> = text.lines().filter_map(|l| l.strip_prefix("error: ")).filter_map(|l| ends.iter().find_map(|end| l.strip_suffix(end))).collect();

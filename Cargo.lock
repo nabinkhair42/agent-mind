@@ -246,6 +246,7 @@ version = "0.5.2"
 dependencies = [
  "serde",
  "serde_json",
+ "thiserror 2.0.24",
 ]
 
 [[package]]
@@ -300,6 +301,7 @@ dependencies = [
  "rusqlite",
  "ruzstd",
  "serde_json",
+ "thiserror 2.0.24",
 ]
 
 [[package]]

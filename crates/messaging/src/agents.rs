@@ -13,10 +13,10 @@ use add_on::{claude_mod, no_plugin};
 pub use add_on::{add_mod, loads_alone, move_mod, remove_mod};
 #[cfg(unix)]
 use run::SHELL_PATH;
-pub(crate) use run::{NotFound, Output, collect, end_all, run, run_with};
+pub(crate) use run::{Output, collect, end_all, run, run_with};
 pub use run::{launch, read};
 use crate::claude;
-use crate::{Agent, AgentState, Blocked, FollowUps, LiveSession, Res};
+use crate::{Agent, AgentState, Blocked, Error, FollowUps, LiveSession, Res};
 use crate::acp;
 use agentmind::store::held;
 use serde_json::Value;
@@ -32,7 +32,10 @@ const KEPT: Duration = Duration::from_secs(5);
 pub const CLAUDE_NEEDED: &str = "2.1.333";
 
 pub fn claude_sessions(data: &Path) -> Res<Vec<LiveSession>> {
-    let rows = claude_rows(&[]).or_else(|e| if e.is::<NotFound>() { Ok(Vec::new()) } else { Err(e) })?;
+    let rows = match claude_rows(&[]) {
+        Err(Error::NoCommand(_)) => Vec::new(),
+        rows => rows?,
+    };
     let mut found = rows.iter().filter_map(claude_session).collect::<Vec<_>>();
     for session in &mut found {
         session.can_send = crate::plugin_alive(data, &session.session);
@@ -85,7 +88,7 @@ pub fn agent(agent: Agent, restart: bool) -> AgentState {
             SHELL_PATH.lock().unwrap_or_else(|e| e.into_inner()).take_if(|(at, _)| at.elapsed() > KEPT);
         }
         *last = None;
-        let state = ask_agent(agent).unwrap_or_else(|e| if e.is::<NotFound>() { AgentState::NotFound } else { AgentState::Failed(e.to_string()) });
+        let state = ask_agent(agent).unwrap_or_else(|e| if matches!(e, Error::NoCommand(_)) { AgentState::NotFound } else { AgentState::Failed(e.to_string()) });
         *last = Some((Instant::now(), state));
     }
     match last.as_ref().expect("it was just set").1.clone() {

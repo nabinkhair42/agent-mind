@@ -174,7 +174,7 @@ fn a_copy_goes_on_from_one_message() {
     // Nothing is asked for any of these.
     fs::remove_file(root.join("codex-asked")).unwrap();
     let there = files();
-    let refused = |done: Result<String, Box<dyn std::error::Error>>| done.unwrap_err().to_string();
+    let refused = |done: Result<String, agentmind_messaging::Error>| done.unwrap_err().to_string();
     assert!(refused(edit(&store, &homes, CODEX, &key(CODEX, "And this"), "Better", &none)).contains("a turn that was running"));
     assert!(refused(fork_at(&store, &homes, CODEX, &key(CODEX, "Two"), "Go on")).contains("after an answer"));
     assert!(refused(edit(&store, &homes, CLAUDE, &key(CLAUDE, "First."), "Better", &none)).contains("Only a message of yours"));

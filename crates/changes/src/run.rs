@@ -1,6 +1,6 @@
 //! Runs git with a limit for its time and for what it says.
 
-use super::Res;
+use super::{Error, Res};
 use super::parse::visible;
 use std::io::Read;
 use std::process::{Command, Stdio};
@@ -56,7 +56,7 @@ pub(super) fn run(mut cmd: Command, limit: usize, timeout: Duration) -> Res<Out>
     Ok(Out { code, out, err: errors.join().unwrap_or_default(), cut })
 }
 
-pub(super) fn explain(err: &[u8]) -> Box<dyn std::error::Error + Send + Sync> {
+pub(super) fn explain(err: &[u8]) -> Error {
     let err = String::from_utf8_lossy(err);
     if err.contains("not a git repository") {
         return "This folder is not in a git repository, so there are no changes to show.".into();

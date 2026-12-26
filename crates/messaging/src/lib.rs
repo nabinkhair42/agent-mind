@@ -8,6 +8,7 @@ mod claude;
 mod codex;
 mod cut;
 mod delivery;
+mod error;
 mod free;
 pub mod github;
 mod local;
@@ -37,6 +38,7 @@ pub use outgoing::{awaited, ended, enqueue_to, fail_old, from_teammates, move_th
 use queue::{check, check_session, insert, offered, signed};
 pub use queue::{all_queued, claude_ended, claude_window, command, commands, enqueue, enqueue_command, enqueue_from, enqueue_with, forget, go_on, hold, move_from, move_to, queued, remove, reword, send_again, send_now, tend};
 pub use resets::go_on_after_reset;
+pub use error::{Error, Res};
 pub use sizes::note_sizes;
 pub use tell::tell;
 
@@ -46,8 +48,6 @@ use agentmind::store::Store;
 use agentmind::team::sent_by;
 use agentmind::turns::{self, Why};
 use std::path::{Path, PathBuf};
-
-pub type Res<T> = Result<T, Box<dyn std::error::Error>>;
 
 pub use agentmind::ingest::Agent;
 
