@@ -21,6 +21,7 @@ A native app, in Rust, that shows every coding agent session on a team's compute
 - Test one part: `cargo test -p agentmind-messaging`
 - Test everything: `cargo test --workspace`
 - Lint: `cargo clippy --workspace --all-targets`
+- Format: `cargo fmt --all`
 
 ## Rules
 

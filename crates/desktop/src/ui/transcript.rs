@@ -3,14 +3,15 @@
 mod actions;
 mod drawn;
 mod open;
+mod prose;
 mod read;
 mod rows;
 pub mod todos;
 
 pub use actions::Edited;
 use actions::Editing;
-pub use drawn::prose;
 use drawn::{message, shape, tail};
+pub use prose::prose;
 use read::{READ_AT, Ready};
 use rows::shown;
 pub use rows::{Done, Row, Shown, What, row, steps};
