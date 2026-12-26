@@ -1,6 +1,9 @@
 //! The parts that every page shares: buttons, the sign of a state, toasts, and the shapes of what still loads. Their
 //! sizes and states are those of Tallwatch, on top of the kit's controls. What each color means stands in docs/design.md.
 
+mod toast;
+
+pub use toast::{Toast, keep_clear};
 use super::{Back, icons, secret};
 use crate::theme;
 use agentmind_desktop::app::Tokens;
@@ -11,16 +14,13 @@ use gpui_kit::base::ElementExt as _;
 use gpui_kit::component::button::{Button, ButtonVariant, ButtonVariants as _};
 use gpui_kit::component::dialog::{AlertDialog, DialogEntrance};
 use gpui_kit::component::kbd::Kbd;
-use gpui_kit::component::live_region::LiveRegion;
-use gpui_kit::component::notification::Notification;
 use gpui_kit::component::skeleton::Skeleton;
 use gpui_kit::component::spinner::Spinner;
 use gpui_kit::component::tooltip::Tooltip;
-use gpui_kit::component::{ActiveTheme as _, Icon, IconName, Sizable as _, Theme, WindowExt as _, h_flex, v_flex};
+use gpui_kit::component::{ActiveTheme as _, Icon, IconName, Sizable as _, Theme, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use std::cell::Cell;
-use std::collections::HashMap;
 use std::rc::Rc;
 use std::time::Duration;
 
@@ -265,173 +265,6 @@ pub fn badge(tone: Tone, word: impl Into<SharedString>, cx: &App) -> Div {
         .child(div().min_w_0().truncate().child(word.into()))
 }
 
-/// How long a toast stays that says that something worked.
-const STAYS: Duration = Duration::from_secs(5);
-const STEP: Duration = Duration::from_millis(250);
-
-type Act = Rc<dyn Fn(&mut Window, &mut App)>;
-
-/// A short message at the bottom right, for a result that the page does not show. Showing one with the same key changes the
-/// one that is there. It goes away by itself only when it says that something worked, and never under the pointer or the
-/// keyboard.
-pub struct Toast {
-    key: SharedString,
-    /// Busy, Good or Bad.
-    tone: Tone,
-    title: SharedString,
-    about: SharedString,
-    act: Option<(&'static str, Act)>,
-    focus: Option<FocusHandle>,
-    leaving: Task<()>,
-}
-
-/// Those on the screen, and whether the pointer is on one of them.
-#[derive(Default)]
-struct Toasts {
-    all: HashMap<SharedString, WeakEntity<Toast>>,
-    pointed: bool,
-}
-
-impl Global for Toasts {}
-
-impl Toast {
-    pub fn new(key: impl Into<SharedString>, tone: Tone, title: impl Into<SharedString>) -> Self {
-        Self { key: key.into(), tone, title: title.into(), about: SharedString::default(), act: None, focus: None, leaving: Task::ready(()) }
-    }
-
-    /// What it is about, or why it failed.
-    pub fn about(mut self, words: impl Into<SharedString>) -> Self {
-        self.about = words.into();
-        self
-    }
-
-    /// The one thing that can be done about it. It also closes the toast.
-    pub fn act(mut self, verb: &'static str, act: impl Fn(&mut Window, &mut App) + 'static) -> Self {
-        self.act = Some((verb, Rc::new(act)));
-        self
-    }
-
-    pub fn show(mut self, window: &mut Window, cx: &mut App) {
-        let key = self.key.clone();
-        if let Some(there) = cx.default_global::<Toasts>().all.get(&key).and_then(WeakEntity::upgrade) {
-            return there.update(cx, |toast, cx| {
-                self.focus = toast.focus.take();
-                *toast = self;
-                toast.wait(window, cx);
-                cx.notify();
-            });
-        }
-        let toast = cx.new(|cx| {
-            self.focus = Some(cx.focus_handle());
-            self.wait(window, cx);
-            self
-        });
-        cx.default_global::<Toasts>().all.insert(key.clone(), toast.downgrade());
-        // The kit stacks them, moves them and tells a screen reader that this is an alert. It would close them by a clock of
-        // its own, which cannot be started later.
-        let note = Notification::new().id1::<Toast>(ElementId::Name(key)).autohide(false).closable(false).p_0().rounded(theme::RADIUS);
-        window.push_notification(note.content(move |_, _, _| toast.clone().into_any_element()), cx);
-    }
-
-    /// Takes away the one with this key, when what it says is no longer true.
-    pub fn close(key: &SharedString, window: &mut Window, cx: &mut App) {
-        let toasts = cx.default_global::<Toasts>();
-        toasts.pointed = false;
-        if toasts.all.remove(key).is_some() {
-            window.remove_notification1::<Self>(ElementId::Name(key.clone()), cx);
-        }
-    }
-
-    fn wait(&mut self, window: &Window, cx: &mut Context<Self>) {
-        if self.tone != Tone::Good {
-            return self.leaving = Task::ready(());
-        }
-        self.leaving = cx.spawn_in(window, async move |this, cx| {
-            let mut left = STAYS;
-            while !left.is_zero() {
-                cx.background_executor().timer(STEP).await;
-                let held = this.update_in(cx, |this, window, cx| {
-                    let focused = this.focus.as_ref().is_some_and(|focus| focus.contains_focused(window, cx));
-                    // Behind another app nobody has read it.
-                    focused || cx.default_global::<Toasts>().pointed || !window.is_window_active()
-                });
-                match held {
-                    Ok(true) => {}
-                    Ok(false) => left = left.saturating_sub(STEP),
-                    Err(_) => return,
-                }
-            }
-            let _ = this.update_in(cx, |this, window, cx| {
-                let key = this.key.clone();
-                window.defer(cx, move |window, cx| Self::close(&key, window, cx));
-            });
-        });
-    }
-}
-
-impl Render for Toast {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let (theme, key) = (cx.theme(), self.key.clone());
-        let color = self.tone.color(theme);
-        let face = match self.tone {
-            Tone::Bad => Icon::new(IconName::CircleX).with_size(theme::ICON).text_color(color).into_any_element(),
-            Tone::Good => Icon::new(IconName::CircleCheck).with_size(theme::ICON).text_color(color).into_any_element(),
-            _ => spinner(theme::ICON, color).into_any_element(),
-        };
-        let line = px(18.);
-        // In a pile of toasts a higher one would stand out behind the others, so only a reason has more lines.
-        let about = if self.tone == Tone::Bad { secret::lines("about", &self.about, 5, cx) } else { secret::line("about", &self.about, cx) };
-        let said = LiveRegion::new("said", format!("{}. {}", self.title, self.about));
-        let said = if self.tone == Tone::Bad { said.assertive() } else { said };
-        let words = v_flex()
-            .flex_1()
-            .min_w_0()
-            .gap(px(2.))
-            .line_height(line)
-            .child(div().font_weight(FontWeight::MEDIUM).child(self.title.clone()))
-            .when(!self.about.is_empty(), |d| d.child(div().text_color(theme.muted_foreground).child(about)));
-        let act = self.act.clone().map(|(verb, act)| {
-            let key = key.clone();
-            small(normal("act", verb)).on_click(move |_, window, cx| {
-                Self::close(&key, window, cx);
-                act(window, cx);
-            })
-        });
-        let cross = Icon::new(IconName::Close).text_color(theme.muted_foreground);
-        let close = icon("close", cross, "Close").size(theme::SMALL_BUTTON).mr(-theme::ROW_SIDE).on_click(move |_, window, cx| Self::close(&key, window, cx));
-        h_flex()
-            .id("toast")
-            .when_some(self.focus.as_ref(), |d, focus| d.track_focus(focus))
-            .on_hover(|on, _, cx| cx.default_global::<Toasts>().pointed = *on)
-            .items_start()
-            .w_full()
-            .px(theme::APART)
-            .py(px(14.))
-            .gap(px(10.))
-            .text_size(theme::BODY)
-            .text_color(theme.foreground)
-            .child(h_flex().flex_none().h(line).child(face))
-            .child(words)
-            // As high as the first line, so that one line of words stands in the middle of the toast.
-            .child(h_flex().flex_none().h(line).gap(theme::TIGHT).children(act).child(close))
-            .child(said.absolute().size_0().overflow_hidden())
-    }
-}
-
-/// Keeps the toasts above a prompt box that they would cover. None while the page has none.
-pub fn keep_clear(of: Option<Bounds<Pixels>>, window: &Window, cx: &mut App) {
-    let page = window.viewport_size();
-    let below = of.filter(|prompt| prompt.right() > page.width - theme::TOAST - theme::TOAST_EDGE * 2.);
-    let bottom = below.map_or(theme::TOAST_EDGE, |prompt| page.height - prompt.top() + theme::CLOSE);
-    if cx.theme().notification.margins.bottom != bottom {
-        // Later, because the page is drawn at this moment.
-        cx.defer(move |cx| {
-            Theme::global_mut(cx).notification.margins.bottom = bottom;
-            cx.refresh_windows();
-        });
-    }
-}
-
 /// A wait shorter than this shows nothing, because a shape that only flashes by is worse than none.
 const MOMENT: Duration = Duration::from_millis(150);
 
@@ -463,81 +296,4 @@ pub fn block(height: Pixels, corners: Pixels, cx: &App) -> Skeleton {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    // The kit has a `test` of its own.
-    use core::prelude::v1::test;
-
-    struct Page;
-
-    impl Render for Page {
-        fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-            shape("shape", window, cx, |_| div().debug_selector(|| "shape".into()).size_full().into_any_element())
-        }
-    }
-
-    fn window(cx: &mut TestAppContext) -> &mut VisualTestContext {
-        cx.update(gpui_kit::init);
-        let (_, cx) = cx.add_window_view(|window, cx| {
-            let page = cx.new(|_| Page);
-            gpui_kit::base::Root::new(page, window, cx)
-        });
-        cx
-    }
-
-    #[test]
-    fn each_key_of_a_shortcut_has_a_cap() {
-        let mac = cfg!(target_os = "macos");
-        let of = |keys| faces(&Keystroke::parse(keys).unwrap());
-        assert_eq!(of(if mac { "cmd-shift-b" } else { "ctrl-shift-b" }), if mac { ["⇧", "⌘", "B"] } else { ["Ctrl", "Shift", "B"] });
-        assert_eq!(of(if mac { "cmd-," } else { "ctrl-," }), if mac { ["⌘", ","] } else { ["Ctrl", ","] });
-        assert_eq!(of("alt-pageup"), [if mac { "⌥" } else { "Alt" }, "Page Up"]);
-        assert_eq!(of("escape"), ["Esc"]);
-    }
-
-    #[gpui_kit::test]
-    fn a_toast_changes_in_place_and_leaves_only_when_it_worked(cx: &mut TestAppContext) {
-        let cx = window(cx);
-        let count = |cx: &mut VisualTestContext| cx.update(|window, cx| window.notifications(cx).len());
-        let pass = |cx: &mut VisualTestContext, seconds| {
-            for _ in 0..seconds * 10 {
-                cx.executor().advance_clock(Duration::from_millis(100));
-                cx.run_until_parked();
-            }
-        };
-        cx.update(|window, cx| {
-            window.activate_window();
-            Toast::new("task", Tone::Busy, "Starting").show(window, cx);
-            Toast::new("open", Tone::Bad, "Not opened").show(window, cx);
-        });
-        pass(cx, 20);
-        assert_eq!(count(cx), 2, "what runs and what failed stays");
-        cx.update(|window, cx| Toast::new("task", Tone::Good, "Started").show(window, cx));
-        assert_eq!(count(cx), 2, "it is the same one");
-        cx.update(|_, cx| cx.default_global::<Toasts>().pointed = true);
-        pass(cx, 20);
-        assert_eq!(count(cx), 2, "the pointer holds it");
-        cx.update(|_, cx| cx.default_global::<Toasts>().pointed = false);
-        pass(cx, 7);
-        assert_eq!(count(cx), 1);
-        cx.update(|window, cx| Toast::close(&"open".into(), window, cx));
-        pass(cx, 1);
-        assert_eq!(count(cx), 0);
-    }
-
-    #[gpui_kit::test]
-    fn a_short_wait_shows_no_shape(cx: &mut TestAppContext) {
-        let cx = window(cx);
-        let seen = |cx: &mut VisualTestContext| {
-            cx.update(|window, cx| window.draw(cx).clear(cx));
-            cx.debug_bounds("shape").is_some()
-        };
-        assert!(!seen(cx));
-        cx.executor().advance_clock(Duration::from_millis(100));
-        cx.run_until_parked();
-        assert!(!seen(cx));
-        cx.executor().advance_clock(Duration::from_millis(100));
-        cx.run_until_parked();
-        assert!(seen(cx));
-    }
-}
+mod tests;

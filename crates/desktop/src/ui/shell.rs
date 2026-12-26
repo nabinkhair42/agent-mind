@@ -1,11 +1,12 @@
 //! The window's frame: the sidebar, and the page beside it.
 
 mod asked;
+mod drawn;
 mod pages;
 mod window_buttons;
 
 use super::board::Board;
-use super::menu::{self, ShowBoard};
+use super::menu::{self};
 use super::new_task::{Ended, NewTask as TaskPage};
 use super::parts::{self, Toast, Tone};
 use super::results::{self, Results};
@@ -13,22 +14,17 @@ use super::session_menu::Asked;
 use super::session_view::SessionView;
 use super::settings::{Page, Settings};
 use super::sidebar::{Go, Sidebar};
-use super::{Back, NewTask, NextQuestion, NextSession, OpenSession, OpenSettings, PreviousQuestion, PreviousSession, Search, Shared, ToggleChanges, ToggleSidebar, folded, header, in_bar, now, still, toggle_at};
+use super::{OpenSession, Shared, folded, now};
 use crate::theme;
 use agentmind_desktop::app::Overview;
 use agentmind_desktop::board::Column;
 use agentmind_desktop::graph::Session;
 use agentmind_desktop::import::Import;
 use agentmind_desktop::layout::{Look, Place};
-use agentmind_desktop::settings::look;
 use agentmind_desktop::task::STARTS;
-use agentmind_desktop::words;
 use gpui_kit::component::dialog::DialogEntrance;
-use gpui_kit::component::empty::{Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyTitle};
 use gpui_kit::component::input::{InputEvent, InputState};
-use gpui_kit::component::resizable::resize_handle;
-use gpui_kit::component::{ActiveTheme as _, InteractiveElementExt as _, Icon, IconName, Sizable as _, WindowExt as _, h_flex, v_flex};
-use gpui_kit::prelude::FluentBuilder as _;
+use gpui_kit::component::{ActiveTheme as _, WindowExt as _};
 use gpui_kit::*;
 use std::cell::Cell;
 use std::sync::Arc;
@@ -46,15 +42,6 @@ const FILLS: Duration = Duration::from_secs(1);
 
 /// How long the window stays where it is before its place is kept.
 const RESTS: Duration = Duration::from_millis(500);
-
-/// The edge of the sidebar is dragged.
-struct Edge;
-
-impl Render for Edge {
-    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        Empty
-    }
-}
 
 pub struct Shell {
     shared: Shared,
@@ -448,163 +435,5 @@ impl Shell {
         if self.sidebar.focus_handle(cx).contains_focused(window, cx) {
             self.toggle.focus(window, cx);
         }
-    }
-
-    /// The board's name and how many sessions are open.
-    fn title(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let of = |project: &Option<String>| project.as_deref().map_or("Board", words::project).to_string();
-        let open = self.overview.as_ref().and_then(|o| o.as_ref().ok()).map(|_| {
-            let mine = self.listed.iter().filter(|s| self.project.as_ref().is_none_or(|p| *p == s.project));
-            mine.filter(|s| Column::of(s) != Column::Finished).count()
-        });
-        let quiet = cx.theme().muted_foreground;
-        let content = h_flex()
-            .min_w_0()
-            .gap(px(10.))
-            .child(div().min_w_0().truncate().text_size(theme::READING).font_weight(FontWeight::MEDIUM).child(of(&self.project)))
-            .children(open.map(|n| div().flex_none().text_size(theme::SMALL).text_color(quiet).font_features(theme::numbers()).child(format!("{n} open"))))
-            .children(self.project.is_some().then(|| {
-                in_bar(parts::icon("all-projects", IconName::Close, "Show all projects").on_click(cx.listener(|this, _, window, cx| this.show_board(None, window, cx))))
-            }));
-        header(content, &self.shared, window, cx).into_any_element()
-    }
-
-    fn body(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        let message = |title: &str, text: String| {
-            let header = EmptyHeader::new()
-                .title(EmptyTitle::new().child(title.to_string()))
-                .description(EmptyDescription::new().font_features(theme::numbers()).child(text));
-            Empty::new().h_full().header(header)
-        };
-        match &self.overview {
-            None => super::board::loading(&self.shared, window, cx),
-            Some(Err(e)) => {
-                message("AgentMind cannot read its data", e.clone()).content(EmptyContent::new().child(self.try_again("retry", cx))).into_any_element()
-            }
-            Some(Ok(overview)) if overview.sessions.is_empty() => match &self.import {
-                Some(import) => {
-                    let far = import.progress.filter(|(_, all)| *all > 0).and_then(|_| look(import, false)).unwrap_or_default();
-                    div().id("reading").role(Role::Status).size_full().child(message("Reading your sessions", far)).into_any_element()
-                }
-                None => {
-                    let start = parts::main("first-task", "New task").on_click(cx.listener(|this, _, window, cx| this.go(Go::NewTask, window, cx)));
-                    message("No sessions yet", "Start an agent in a project.".into()).content(EmptyContent::new().child(start)).into_any_element()
-                }
-            },
-            Some(Ok(_)) => self.board.clone().into_any_element(),
-        }
-    }
-}
-
-impl Render for Shell {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        if self.settings.is_some() || !self.writing && self.session.is_none() {
-            parts::keep_clear(None, window, cx);
-        }
-        let now = self.menu(window, cx);
-        let bar = self.sidebar.read(cx).menu.clone();
-        cx.defer(move |cx| {
-            if menu::show(now, cx)
-                && let Some(bar) = bar
-            {
-                bar.update(cx, |bar, cx| bar.reload(cx));
-            }
-        });
-        let page = match (&self.settings, &self.session) {
-            (Some(settings), _) => settings.clone().into_any_element(),
-            _ if self.writing => self.task.clone().into_any_element(),
-            (None, Some(session)) => session.clone().into_any_element(),
-            (None, None) => {
-                let empty = !matches!(&self.overview, Some(Ok(overview)) if !overview.sessions.is_empty());
-                // The shortcuts need a focus also while no board is drawn.
-                let focus = self.board.focus_handle(cx);
-                let body = div().flex_1().min_h_0().when(empty, |d| d.track_focus(&focus)).child(self.body(window, cx));
-                v_flex().size_full().child(self.title(window, cx)).child(body).into_any_element()
-            }
-        };
-        let stale = self.stale.as_ref().map(|why| {
-            h_flex()
-                .id("stale")
-                .role(Role::Status)
-                .flex_none()
-                .px(theme::PAGE)
-                .py(theme::CLOSE)
-                .gap(theme::CLOSE)
-                .text_size(theme::BODY)
-                .border_t_1()
-                .border_color(cx.theme().border)
-                .child(Icon::new(IconName::CircleAlert).small().text_color(theme::danger(cx.theme())))
-                .child(div().flex_1().min_w_0().truncate().child(format!("This is not up to date. {why}")))
-                .child(self.try_again("again", cx))
-        });
-        let (beside, over) = (!folded(&self.shared, window), self.over);
-        let sidebar = div().flex_none().w(self.shared.sidebar()).h_full().child(still(&self.sidebar, window));
-        let words = if beside || over { "Hide the sidebar" } else { "Show the sidebar" };
-        let waiting = if beside || over { 0 } else { self.waiting_elsewhere(cx) };
-        let label = match waiting {
-            0 => words.to_string(),
-            1 => format!("{words}. 1 other session needs you"),
-            n => format!("{words}. {n} other sessions need you"),
-        };
-        let dot = (waiting > 0).then(|| div().absolute().top(px(6.)).right(px(5.)).child(parts::sign(Tone::You, cx)));
-        // First for the keyboard, although it is drawn last, over the top row of the sidebar or of the page.
-        let toggle = parts::untold("sidebar-toggle", Icon::new(IconName::PanelLeft).text_color(theme::label(cx.theme())), words)
-            .size(theme::TOGGLE)
-            .track_focus(&self.toggle)
-            .tab_index(-1)
-            .accessibility_label(label)
-            .aria_expanded(beside || over)
-            .on_click(cx.listener(|this, _, window, cx| this.fold(window, cx)));
-        let toggle = parts::keyed(toggle, words, &ToggleSidebar, cx);
-        let close = cx.listener(|this, _: &MouseDownEvent, window, cx| this.fold(window, cx));
-        let [at_left, _] = window_buttons(window, cx);
-        let at_left = at_left.into_iter().map(|button| window_button(button, window, cx)).collect::<Vec<_>>();
-        div()
-            .id("shell")
-            .key_context("Shell")
-            // An item of the menu is dimmed when nothing takes its action.
-            .when(now.back, |d| d.on_action(cx.listener(|this, _: &Back, window, cx| this.back(window, cx))))
-            .on_action(cx.listener(|this, _: &ShowBoard, window, cx| this.go(Go::Board, window, cx)))
-            .on_action(cx.listener(|this, _: &Search, window, cx| this.search(window, cx)))
-            .on_action(cx.listener(|this, _: &NewTask, window, cx| this.go(Go::NewTask, window, cx)))
-            .on_action(cx.listener(|this, _: &OpenSettings, window, cx| this.open_settings(Page::General, window, cx)))
-            .when(now.previous, |d| d.on_action(cx.listener(|this, _: &PreviousSession, window, cx| this.step(-1, window, cx))))
-            .when(now.next, |d| d.on_action(cx.listener(|this, _: &NextSession, window, cx| this.step(1, window, cx))))
-            .on_action(cx.listener(|this, _: &PreviousQuestion, window, cx| this.step_question(-1, window, cx)))
-            .on_action(cx.listener(|this, _: &NextQuestion, window, cx| this.step_question(1, window, cx)))
-            .on_action(cx.listener(|this, _: &ToggleSidebar, window, cx| this.fold(window, cx)))
-            .when(now.changes.is_some(), |d| {
-                d.on_action(cx.listener(|this, _: &ToggleChanges, window, cx| {
-                    if let Some(session) = this.session.as_ref().filter(|_| !this.writing && this.settings.is_none()) {
-                        session.update(cx, |session, cx| session.toggle_changes(window, cx));
-                    }
-                }))
-            })
-            .on_drag_move(cx.listener(|this, moved: &DragMoveEvent<Edge>, window, cx| this.widen(moved.event.position.x + px(1.), window, cx)))
-            .relative()
-            .flex()
-            .size_full()
-            .bg(cx.theme().title_bar)
-            .text_color(cx.theme().foreground)
-            .map(|d| {
-                let page = v_flex().flex_1().min_w_0().h_full().child(div().flex_1().min_h_0().child(page)).children(stale);
-                match (beside, over) {
-                    (true, _) => d.child(sidebar).child(page),
-                    (false, true) => d
-                        .child(page)
-                        // Below the header, because the window's own buttons are there.
-                        .child(div().absolute().inset_0().top(theme::HEADER).occlude().on_mouse_down(MouseButton::Left, close))
-                        .child(sidebar.absolute().top_0().left_0().occlude().shadow_lg()),
-                    (false, false) => d.child(page),
-                }
-            })
-            .when(beside || over, |d| {
-                let handle = resize_handle("sidebar-edge", Axis::Horizontal).on_drag(Edge, |_, _, _, cx| cx.new(|_| Edge));
-                let handle = handle.on_double_click(cx.listener(|this, _, window, cx| this.widen(theme::SIDEBAR, window, cx)));
-                d.child(div().absolute().top_0().left(self.shared.sidebar() - px(1.)).h_full().w_0().child(handle))
-            })
-            .child(h_flex().absolute().top_0().left_0().occlude().children(at_left))
-            .child(super::picture::place(cx))
-            .child(div().absolute().top((theme::HEADER - theme::TOGGLE) / 2.).left(toggle_at(window, cx)).occlude().child(toggle).children(dot))
     }
 }

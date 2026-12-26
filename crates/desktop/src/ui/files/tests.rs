@@ -1,3 +1,4 @@
+use super::in_text::frame;
 use super::*;
 // The kit has a `test` of its own.
 use core::prelude::v1::test;

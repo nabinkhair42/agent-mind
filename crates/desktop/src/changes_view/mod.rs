@@ -2,13 +2,14 @@
 
 mod drawn;
 mod files;
+mod load;
 mod read;
 mod shown;
 mod walk;
 mod words;
 
 pub use drawn::{folder, leave_files, note, strip};
-use drawn::{counts, number};
+use drawn::counts;
 use files::Files;
 use read::{File, Shown};
 pub use words::lines;
@@ -25,19 +26,8 @@ use gpui_kit::component::list::ListState;
 use gpui_kit::component::{ActiveTheme as _, IconName, h_flex, v_flex};
 use gpui_kit::*;
 use std::cell::RefCell;
-use std::collections::HashSet;
 use std::rc::Rc;
 use std::sync::Arc;
-use std::time::Duration;
-
-/// Old content stays this long while new content is read, so quick answers never flicker.
-const PATIENCE: Duration = Duration::from_millis(200);
-
-/// A diff waits this long for its colors, so that a short one does not flash black first.
-const COLORING: Duration = Duration::from_millis(80);
-
-/// So many files are shown before the others are read.
-const SOON: usize = 20;
 
 actions!(changes, [PreviousFile, NextFile, PreviousChange, NextChange, FoldFile, FoldAll, FindFile, Wrap, SideBySide, LeaveFiles]);
 
@@ -284,193 +274,6 @@ impl Changes {
         self.content().map_or(&[], |shown| &shown.files)
     }
 
-    /// A new task replaces the one before, so a late answer to an old question is never shown.
-    fn read(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(session) = self.session() else { return cx.notify() };
-        let (backend, compare, first) = (self.backend.clone(), self.compare.clone(), self.outdated);
-        let diff = self.diff.read(cx);
-        let open = |f: &&File| !first && f.closed.is_some() && !diff.is_file_collapsed(f.diff.path());
-        let open: HashSet<String> = self.files().iter().filter(open).map(|f| f.row.file.path.clone()).collect();
-        (self.reading, self.again) = (true, false);
-        self.wait(cx);
-        self.read_task = cx.spawn_in(window, async move |this, cx| {
-            let ask = (backend.clone(), session.clone(), compare.clone());
-            let list = cx.background_spawn(async move { read::list(&ask.0, &ask.1, &ask.2, &open) }).await;
-            let (mut shown, wanted) = match list {
-                Ok(list) => list,
-                Err(why) => return drop(this.update_in(cx, |this, window, cx| this.fail(why, window, cx))),
-            };
-            let soon = if first { wanted.len().min(SOON) } else { wanted.len() };
-            for (part, last) in [(wanted[..soon].to_vec(), soon == wanted.len()), (wanted[soon..].to_vec(), true)] {
-                let ask = (backend.clone(), session.clone(), compare.clone());
-                let filled = cx.background_spawn(async move {
-                    read::fill(&mut shown, &part, &ask.0, &ask.1, &ask.2)?;
-                    Ok::<_, String>((shown.clone(), shown))
-                });
-                let ready = match filled.await {
-                    Ok((ready, rest)) => {
-                        shown = rest;
-                        ready
-                    }
-                    Err(why) => return drop(this.update_in(cx, |this, window, cx| this.fail(why, window, cx))),
-                };
-                if this.update_in(cx, |this, window, cx| this.prepare(ready, last, window, cx)).is_err() || last {
-                    return;
-                }
-            }
-        });
-        cx.notify();
-    }
-
-    fn wait(&mut self, cx: &mut Context<Self>) {
-        self.slow = false;
-        self.slow_task = cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(PATIENCE).await;
-            let _ = this.update(cx, |this, cx| {
-                this.slow = true;
-                cx.notify();
-            });
-        });
-    }
-
-    fn fail(&mut self, why: String, window: &mut Window, cx: &mut Context<Self>) {
-        self.reading = false;
-        if !self.outdated && self.content().is_some() {
-            self.failed = Some(why.into());
-        } else {
-            let focused = self.diff.focus_handle(cx).is_focused(window);
-            (self.shown, self.next, self.failed, self.outdated) = (Some(Err(why.into())), None, None, false);
-            if focused {
-                self.focus.focus(window, cx);
-            }
-        }
-        self.read_counts(cx);
-        self.unchanged(cx);
-        cx.notify();
-    }
-
-    fn unchanged(&mut self, cx: &mut Context<Self>) {
-        if let Some((path, line)) = self.wanted.take() {
-            cx.emit(Unchanged(path, line));
-        }
-    }
-
-    /// Gives new lines their colors before they are seen.
-    fn prepare(&mut self, new: Shown, last: bool, window: &mut Window, cx: &mut Context<Self>) {
-        if last {
-            self.reading = false;
-            self.read_counts(cx);
-        }
-        let before = self.content().filter(|_| !self.outdated).cloned();
-        if self.next.is_none() && before.as_ref().is_some_and(|before| before.same(&new)) {
-            self.settle(window, cx);
-        } else {
-            let old = self.diff.read(cx);
-            let is_closed = |f: &&File| match &before {
-                Some(before) if before.file(f.diff.path()).is_some() => old.is_file_collapsed(f.diff.path()),
-                _ => f.closed.is_some(),
-            };
-            let (closed, open): (Vec<_>, Vec<_>) = new.files.iter().partition(is_closed);
-            let paths = |files: Vec<&File>| files.iter().map(|f| f.diff.path().clone()).collect::<Vec<_>>();
-            let (closed, open) = (paths(closed), paths(open));
-            let place = before.and_then(|before| self.place(&before, &new, cx));
-            // Closing files moves the first header out of sight, so the top has to be asked for too.
-            let place = place.or_else(|| Some(Err(new.files.first()?.diff.path().clone())));
-            let mode = self.mode();
-            self.next_diff.update(cx, |diff, cx| {
-                diff.set_files(new.files.iter().map(|f| f.diff.clone()), cx);
-                diff.set_files_collapsed(open, false, cx);
-                diff.set_files_collapsed(closed, true, cx);
-                diff.set_mode(mode, cx);
-                match place {
-                    Some(Ok(line)) => diff.scroll_to_line(line, cx),
-                    Some(Err(file)) => diff.scroll_to_file(&file, cx),
-                    None => {}
-                }
-            });
-            self.next = Some(Rc::new(new));
-            // The kit says so when the colors are there. Deferred, because it has just said that the files are.
-            self.colored = None;
-            cx.defer_in(window, |this, window, cx| {
-                this.colored = Some(cx.observe_in(&this.next_diff, window, |this, _, window, cx| this.arrive(window, cx)));
-            });
-            self.next_task = cx.spawn_in(window, async move |this, cx| {
-                cx.background_executor().timer(COLORING).await;
-                let _ = this.update_in(cx, |this, window, cx| this.arrive(window, cx));
-            });
-        }
-        if last && self.again {
-            self.read(window, cx);
-        }
-    }
-
-    fn arrive(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(next) = self.next.take() else { return };
-        let focused = self.focus.is_focused(window) || self.diff.focus_handle(cx).is_focused(window);
-        std::mem::swap(&mut self.diff, &mut self.next_diff);
-        (self.shown, self.jump) = (Some(Ok(next)), None);
-        // The old lines would only take memory.
-        self.next_diff.update(cx, |diff, cx| diff.set_files([], cx));
-        if focused {
-            self.focus_handle(cx).focus(window, cx);
-        }
-        self.settle(window, cx);
-    }
-
-    fn settle(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        (self.colored, self.next_task) = (None, Task::ready(()));
-        (self.failed, self.outdated, self.slow, self.slow_task) = (None, false, false, Task::ready(()));
-        self.show_wanted(window, cx);
-        if !self.reading {
-            self.unchanged(cx);
-        }
-        cx.notify();
-    }
-
-    /// Where the new lines have to be so that nothing moves: a line, or the header of a file.
-    fn place(&self, old: &Shown, new: &Shown, cx: &App) -> Option<Result<DiffLinePosition, SharedString>> {
-        let state = self.diff.read(cx);
-        // A deleted file has no new lines, so follow its old ones.
-        let top = [DiffSide::Modified, DiffSide::Original].into_iter().find_map(|s| state.top_visible_line(s))?;
-        let lines = |file: &File| file.diff.source_lines().map(|(at, text)| (at, text.clone())).collect::<Vec<_>>();
-        let before = lines(old.file(top.path())?);
-        let ix = before.iter().position(|(at, _)| at.side() == top.side() && at.line() == top.line())?;
-        let shown = |(at, _): &&(DiffLinePosition, SharedString)| old.file(top.path()).is_some_and(|f| f.groups.iter().any(|g| words::near(g, number(at))));
-        // Nothing of this file is above the first line, so its header is what has to stay.
-        if !before[..ix].iter().any(|line| shown(&line)) {
-            return Some(Err(top.path().clone()));
-        }
-        // The kit puts a line below the header that stays at the top. The one below it now is about two lines further.
-        let file = new.file(top.path())?;
-        let (at, text) = before[ix..].iter().take(3).rfind(shown).unwrap_or(&before[ix]);
-        let after = lines(file);
-        let numbered = after.iter().filter(|(other, _)| other.side() == at.side()).map(|(other, text)| (other.line(), text.as_ref()));
-        let line = words::same_line(at.line(), text, numbered)?;
-        Some(Ok(DiffLinePosition::new(top.path().clone(), at.side(), line)))
-    }
-
-    /// Asks for the numbers in the menu, so that they are there before it opens.
-    fn read_counts(&mut self, cx: &mut Context<Self>) {
-        let Some(session) = self.session().filter(|_| !matches!(self.compare, Compare::Commit(_))) else { return };
-        let (backend, now) = (self.backend.clone(), self.compare.clone());
-        self.counts_task = cx.spawn(async move |this, cx| {
-            let ask = (backend.clone(), session.clone());
-            let branches = cx.background_spawn(async move { ask.0.branches(&ask.1) }).await;
-            let _ = this.update(cx, |this, cx| {
-                this.branches = branches.ok().flatten();
-                cx.notify();
-            });
-            for (ix, (compare, ..)) in words::scopes().into_iter().enumerate().filter(|(_, (compare, ..))| *compare != now) {
-                let (backend, session) = (backend.clone(), session.clone());
-                let read = cx.background_spawn(async move { backend.changed_files(&session, &compare).map(|files| files.len()) }).await;
-                let _ = this.update(cx, |this, cx| {
-                    this.counts[ix] = Some(read.map_err(Into::into));
-                    cx.notify();
-                });
-            }
-        });
-    }
-
     fn reads(&self, ix: usize) -> Reads {
         if self.compare != words::scopes()[ix].0 || self.outdated {
             return self.counts[ix].clone();
@@ -526,7 +329,6 @@ impl Changes {
     fn late(&self) -> bool {
         self.outdated && self.slow
     }
-
 }
 
 impl Render for Changes {

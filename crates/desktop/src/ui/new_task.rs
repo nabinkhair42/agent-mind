@@ -1,5 +1,8 @@
 //! The New task page: what to do, on which computer, in which project and with which agent.
 
+mod place;
+mod start;
+
 use super::composer::chooser::{Chooser, Target, add_button, boxed, page, pictures_row, with_list};
 use super::composer::{field, known, refused, send_button, shelf, tipped, writing};
 use super::agent_menu::AgentMenu;
@@ -8,8 +11,7 @@ use super::picker::{Choice, Chosen, Picker};
 use super::session_menu::{self, What};
 use super::{Shared, header, icons, secret};
 use crate::theme;
-use agentmind_desktop::app::{App as Backend, Computer, HERE, RUNNING, Reply};
-use agentmind_desktop::drafts::whole;
+use agentmind_desktop::app::{Computer, HERE, Reply};
 use agentmind_desktop::graph::{Agent, Folder, Session};
 use agentmind_desktop::{task, words};
 use gpui_kit::base::ElementExt as _;
@@ -17,7 +19,7 @@ use gpui_kit::component::input::{InputEvent, TextareaState};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::component::{ActiveTheme as _, Disableable as _, Icon, IconName, Sizable as _, h_flex, v_flex};
 use gpui_kit::*;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -258,131 +260,6 @@ impl NewTask {
         }
     }
 
-    fn read_folders(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(computer) = self.computer.read(cx).chosen(cx).cloned() else { return };
-        self.agent.update(cx, |agent, cx| agent.aim(computer.clone(), cx));
-        let backend = self.shared.backend.clone();
-        // This drops an earlier reading, which may be of another computer.
-        self.reading = cx.spawn_in(window, async move |this, cx| {
-            let asked = computer.clone();
-            let folders = cx.background_spawn(async move { backend.folders(&asked) }).await;
-            let _ = this.update(cx, |this, cx| {
-                let folders = if computer == HERE { folders.map(|all| task::with_opened(all, &this.opened)) } else { folders };
-                if this.folders.as_ref() == Some(&folders) {
-                    return this.read_branches(cx);
-                }
-                this.offer(&computer, folders, cx);
-                cx.notify();
-            });
-        });
-    }
-
-    /// Fills the menu of projects. The choice stays, or it is the last one.
-    fn offer(&mut self, computer: &str, folders: Reply<Vec<Folder>>, cx: &mut Context<Self>) {
-        let found = folders.as_deref().unwrap_or_default();
-        let name = |f: &Folder| words::project(&f.project).to_string();
-        let rows = found.iter().map(|f| {
-            let alone = found.iter().filter(|other| name(other) == name(f)).count() == 1;
-            Choice { id: f.path.clone(), name: name(f).into(), note: (!alone).then(|| f.path.clone().into()), icon: Icon::new(IconName::Folder), disabled: false }
-        });
-        let open = Choice { id: OPEN.into(), name: "Open folder…".into(), note: None, icon: Icon::new(IconName::FolderOpen), disabled: false };
-        let rows = rows.chain((computer == HERE && folders.is_ok()).then_some(open)).collect::<Vec<_>>();
-        let kept = self.folder(cx).map(|f| (f.project.clone(), f.path.clone()));
-        let last = kept.or_else(|| self.shared.last.borrow().folders.get(computer).cloned());
-        let chosen = task::recall(found, last.as_ref()).map(|f| f.path.clone());
-        self.project.update(cx, |menu, cx| menu.offer(rows, chosen, cx));
-        self.folders = Some(folders);
-        self.read_branches(cx);
-    }
-
-    /// Lets the person choose any folder of this computer, with the dialog of the system.
-    fn open_folder(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        // The row is no project, so the one before stays chosen meanwhile.
-        if let Some(folders) = self.folders.clone() {
-            self.offer(HERE, folders, cx);
-        }
-        let asked = cx.prompt_for_paths(PathPromptOptions { files: false, directories: true, multiple: false, prompt: Some("Open".into()) });
-        self.opening = cx.spawn_in(window, async move |this, cx| {
-            let Ok(answer) = asked.await else { return };
-            let _ = this.update_in(cx, |this, window, cx| {
-                match answer {
-                    Ok(paths) => {
-                        let Some(path) = paths.and_then(|paths| paths.into_iter().next()) else { return this.focus(window, cx) };
-                        this.take_folder(&path, cx);
-                        this.chose(window, cx);
-                    }
-                    Err(why) => this.told = Some(Err(format!("The dialog for a folder did not open. {why:#}"))),
-                }
-                cx.notify();
-            });
-        });
-    }
-
-    fn take_folder(&mut self, path: &Path, cx: &mut Context<Self>) {
-        // Another computer can have been chosen while the dialog was open.
-        let here = self.computer.read(cx).chosen(cx).is_some_and(|id| id == HERE);
-        let Some(Ok(folders)) = self.folders.clone().filter(|_| here) else { return };
-        let project = path.file_name().unwrap_or(path.as_os_str()).to_string_lossy().into_owned();
-        self.opened.push(Folder { project, path: path.to_string_lossy().into_owned() });
-        let folders = task::with_opened(folders, &self.opened);
-        let Some(folder) = folders.iter().find(|f| Path::new(&f.path) == path).cloned() else { return };
-        self.shared.last.borrow_mut().folders.insert(HERE.into(), (folder.project, folder.path));
-        // Not the one that was chosen before.
-        self.project.update(cx, |menu, cx| menu.offer(Vec::new(), None, cx));
-        self.offer(HERE, Ok(folders), cx);
-    }
-
-    /// Asks git which branches the chosen project has, when it is on this computer.
-    fn read_branches(&mut self, cx: &mut Context<Self>) {
-        let folder = self.folder(cx).filter(|_| self.computer.read(cx).chosen(cx).is_some_and(|id| id == HERE)).map(|f| f.path.clone());
-        let Some(folder) = folder else {
-            (self.branches, self.looking) = (None, Task::ready(()));
-            return;
-        };
-        let same = self.branches.as_ref().filter(|(of, ..)| *of == folder);
-        if same.is_some_and(|(_, at, _)| at.elapsed() < SAME) {
-            return;
-        }
-        if same.is_none() {
-            self.branches = None;
-        }
-        let backend = self.shared.backend.clone();
-        self.looking = cx.spawn(async move |this, cx| {
-            let asked = folder.clone();
-            let found = cx.background_spawn(async move { backend.starts(&asked) }).await.unwrap_or_default();
-            let _ = this.update(cx, |this, cx| {
-                let again = this.branches.as_ref().is_some_and(|(of, ..)| *of == folder);
-                let kept = this.start.read(cx).chosen(cx).filter(|name| again && found.contains(name)).cloned();
-                let row = |(ix, name): (usize, &String)| Choice {
-                    id: name.clone(),
-                    name: words::branch(name).into(),
-                    note: (ix == 0).then(|| "checked out".into()),
-                    icon: Icon::new(assets::IconName::GitBranch),
-                    disabled: false,
-                };
-                let (rows, chosen) = (found.iter().enumerate().map(row).collect(), kept.or_else(|| found.first().cloned()));
-                this.start.update(cx, |menu, cx| menu.offer(rows, chosen, cx));
-                this.branches = Some((folder, Instant::now(), found));
-                cx.notify();
-            });
-        });
-    }
-
-    /// The branch that the task's own worktree begins on. None when it runs in the project's folder.
-    fn starts_at<'a>(&self, cx: &'a App) -> Option<&'a String> {
-        let apart = self.place.read(cx).chosen(cx).is_some_and(|place| place == WORKTREE) && self.has_branches();
-        self.start.read(cx).chosen(cx).filter(|_| apart)
-    }
-
-    fn has_branches(&self) -> bool {
-        self.branches.as_ref().is_some_and(|(_, _, found)| !found.is_empty())
-    }
-
-    fn folder(&self, cx: &App) -> Option<&Folder> {
-        let chosen = self.project.read(cx).chosen(cx)?;
-        self.folders.as_ref()?.as_ref().ok()?.iter().find(|f| f.path == *chosen)
-    }
-
     fn at(&self, cx: &App) -> Option<&Computer> {
         let chosen = self.computer.read(cx).chosen(cx)?;
         self.computers.iter().find(|c| c.id == *chosen)
@@ -404,117 +281,6 @@ impl NewTask {
         let chooser = self.chooser.read(cx);
         let written = !chooser.whole(cx).trim().is_empty() && !chooser.adding();
         self.stage == Stage::Writing && written && (self.forks() || self.folder(cx).is_some()) && self.obstacle(cx).is_none()
-    }
-
-    fn start(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.ready(cx) {
-            return;
-        }
-        let Some(agent) = self.with(cx) else { return };
-        let text = self.chooser.read(cx).whole(cx);
-        type Begin = Box<dyn FnOnce(&Backend, &str) -> Reply<String> + Send>;
-        let (project, begin): (String, Begin) = match (&self.from.now, self.at(cx), self.folder(cx)) {
-            (Some(task::Source { session, at }), ..) => {
-                let (id, at) = (session.id.clone(), at.clone());
-                (session.project.clone(), Box::new(move |backend, task| backend.fork(agent, &id, at.as_deref(), task)))
-            }
-            (None, Some(computer), Some(folder)) => {
-                let (computer, folder, choice) = (computer.id.clone(), folder.clone(), self.agent.read(cx).choice());
-                let start = self.starts_at(cx).cloned();
-                (folder.project, Box::new(move |backend, task| match start {
-                    Some(start) => backend.start_in_worktree(agent, &folder.path, &start, task, &choice),
-                    None => backend.start_task(&computer, agent, &folder.path, task, &choice),
-                }))
-            }
-            _ => return,
-        };
-        (self.stage, self.told) = (Stage::Starting, None);
-        cx.notify();
-        let (shared, named, here) = (self.shared.clone(), self.chooser.read(cx).named(cx), !self.chooser.read(cx).away());
-        let handed = shared.drafts().handed.as_ref().map(|handed| handed.id.clone());
-        // Not in the drafts while it starts, or a window that is closed and opened again would offer it a second time.
-        shared.drafts().write(DRAFT, String::new());
-        shared.save_drafts(cx);
-        cx.spawn_in(window, async move |this, cx| {
-            let (backend, task) = (shared.backend.clone(), text.clone());
-            let started = cx.background_spawn(async move { begin(&backend, &whole(&task, &named, |id| if handed.as_deref() == Some(id) { backend.hand_over(id, task.len()) } else { backend.mention(id, here) })?) }).await;
-            let runs = started.as_ref().map_or_else(|e| e.contains(RUNNING), |_| true);
-            if runs {
-                shared.drafts().handed = None;
-            } else {
-                shared.drafts().write(DRAFT, text);
-                let _ = cx.update(|_, cx| shared.save_drafts(cx));
-            }
-            let stage = started.as_ref().map_or(Stage::Writing, |id| Stage::Started(id.clone()));
-            let ended = this.update_in(cx, |this, window, cx| {
-                if runs {
-                    this.agent.update(cx, |menu, cx| menu.started(cx));
-                }
-                match started {
-                    Ok(_) => this.stage = stage,
-                    Err(e) if runs => this.finish(Some(Ok(e)), window, cx),
-                    Err(e) => {
-                        (this.stage, this.told) = (stage, Some(Err(e)));
-                        this.from.ended(false);
-                        // The text that did not go out stays as it is.
-                        this.over = None;
-                    }
-                }
-                cx.emit(Ended);
-                cx.notify();
-                this.session().map(String::from)
-            });
-            let Ok(Some(id)) = ended else { return };
-            cx.background_executor().timer(PATIENCE).await;
-            let _ = this.update_in(cx, |this, window, cx| {
-                if this.session() == Some(&id) {
-                    let (name, project) = (words::agent(Some(agent)).unwrap_or_default(), words::project(&project));
-                    let told = format!("{name} started in {project}. The session comes to the board as soon as it says something.");
-                    this.finish(Some(Ok(told)), window, cx);
-                    cx.emit(Ended);
-                }
-            });
-        })
-        .detach();
-    }
-
-    pub fn starts(&self) -> bool {
-        self.stage != Stage::Writing
-    }
-
-    /// The session of the task that just started.
-    pub fn session(&self) -> Option<&str> {
-        if let Stage::Started(id) = &self.stage { Some(id) } else { None }
-    }
-
-    pub fn told(&self) -> Option<&Reply<String>> {
-        self.told.as_ref()
-    }
-
-    /// The task runs and no longer belongs to this page.
-    pub fn finish(&mut self, told: Option<Reply<String>>, window: &mut Window, cx: &mut Context<Self>) {
-        (self.stage, self.told) = (Stage::Writing, told);
-        self.from.ended(true);
-        self.chooser.update(cx, |chooser, cx| chooser.show("", cx));
-        self.text.update(cx, |text, cx| text.set_value("", window, cx));
-        if let Some((session, agent)) = self.over.take() {
-            self.hand_over(session, agent, window, cx);
-        }
-        cx.notify();
-    }
-
-    /// What the person should know now, in the line of the agent.
-    fn known(&self, cx: &App) -> Option<String> {
-        let agent = words::agent(self.with(cx)).unwrap_or_default();
-        let next = self.next().unwrap_or_default();
-        match &self.stage {
-            Stage::Writing => self.chooser.read(cx).note().map(String::from).or_else(|| self.obstacle(cx)),
-            Stage::Starting => {
-                let there = self.at(cx).filter(|c| c.id != HERE && !self.forks()).map(|c| format!(" on {}", c.name)).unwrap_or_default();
-                Some(format!("Starting {agent}{there}. This can take half a minute.{next}"))
-            }
-            Stage::Started(_) => Some(format!("{agent} started. Its session {}.{next}", if next.is_empty() { "opens in a moment" } else { "comes to the board" })),
-        }
     }
 
     /// In place of the menus: the session that this one goes on from, and a way to start anew.

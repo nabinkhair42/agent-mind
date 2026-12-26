@@ -3,13 +3,13 @@
 //! `cargo run -p agentmind-desktop --example changes [project|huge|empty|lost|no-git|gone|elsewhere] [still]`
 
 #![expect(clippy::unwrap_used, reason = "it is only for trying things out")]
-#![expect(dead_code, reason = "the panel needs only a part of each file")]
+#![expect(dead_code, unused_imports, reason = "the panel needs only a part of each file")]
 
 #[path = "../src/changes_view/mod.rs"]
 mod changes_view;
 #[path = "../src/ui/panel.rs"]
 mod panel;
-#[path = "../src/ui/parts.rs"]
+#[path = "../src/ui/parts/mod.rs"]
 mod parts;
 #[path = "../src/ui/secret.rs"]
 mod secret;
@@ -17,7 +17,7 @@ mod secret;
 mod theme;
 #[path = "../src/ui/icons.rs"]
 mod icons;
-#[path = "../src/ui/popup.rs"]
+#[path = "../src/ui/popup/mod.rs"]
 mod popup;
 mod ui {
     pub(crate) use crate::{panel, parts, popup, secret};

@@ -41,7 +41,7 @@ The first line of every source file says what it holds. A large part is one file
 | `crates/messaging/src/lib.rs` | `queue.rs` for what waits, `delivery.rs` for how it reaches the agent, `outgoing.rs` for other computers, `begin.rs` for new tasks and forks, and one file for each agent |
 | `crates/engine/src/app.rs`, all that the window can ask | changes, conversations, follow-ups, devices, and new tasks |
 | `crates/sync/src/questions.rs` | what a computer can ask another, and what it answers |
-| `crates/desktop/src/ui/` | one file for each page and shared part; `popup.rs` is every menu, `parts.rs` the buttons and badges, `panel.rs` the cards |
+| `crates/desktop/src/ui/` | one file for each page and shared part; `popup/` is every menu, `parts/` the buttons, badges and toasts, `panel.rs` the cards. What a large page draws stands in its folder, mostly in `drawn.rs` |
 
 The library in `src/` must not depend on the other parts. The command line is a separate crate for that reason: it needs both the graph and the follow-ups.
 

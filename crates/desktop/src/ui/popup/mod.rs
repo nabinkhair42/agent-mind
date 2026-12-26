@@ -2,15 +2,16 @@
 //! row. The kit's own menu cannot look like that. It can also neither choose nor mark a row that opens another menu, and
 //! closes that menu when the pointer crosses the next row on its way to it.
 
+mod opens;
+
+pub use opens::{At, Opener, Opens};
 use super::{icons, panel, parts};
 use crate::theme;
 use gpui_kit::accesskit::Toggled;
 use gpui_kit::base::actions::{Cancel, Confirm, SelectDown, SelectLeft, SelectRight, SelectUp};
 use gpui_kit::base::{POPUP_PRIORITY, layer_priority};
 use gpui_kit::base::motion::{Transition, transition};
-use gpui_kit::component::button::Button;
 use gpui_kit::component::kbd::Kbd;
-use gpui_kit::component::popover::Popover;
 use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::{ActiveTheme as _, ElementExt as _, Icon, IconName, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
@@ -30,7 +31,6 @@ pub const ROW_RADIUS: Pixels = px(5.);
 
 pub type Take = Rc<dyn Fn(&mut Window, &mut App)>;
 type Rows<T> = Rc<dyn Fn(&Entity<T>, &mut App) -> Vec<Row>>;
-type Told = Rc<dyn Fn(bool, &mut Window, &mut App)>;
 
 #[derive(Clone)]
 pub enum Row {
@@ -439,243 +439,5 @@ fn heads_for(was: Point<Pixels>, now: Point<Pixels>, menu: Bounds<Pixels>) -> bo
     (edge(menu.top())..=edge(menu.bottom())).contains(&now.y)
 }
 
-/// Whether the menu of a button is open.
-pub struct Opener {
-    button: FocusHandle,
-    open: Option<(Entity<Menu>, Subscription)>,
-}
-
-impl Opener {
-    pub fn new(cx: &mut Context<Self>) -> Self {
-        Self { button: cx.focus_handle(), open: None }
-    }
-
-    pub fn is_open(&self) -> bool {
-        self.open.is_some()
-    }
-
-    fn show(this: &Entity<Self>, menu: Option<Entity<Menu>>, told: Option<Told>, window: &mut Window, cx: &mut App) {
-        if let Some(told) = &told {
-            told(menu.is_some(), window, cx);
-        }
-        this.update(cx, |this, cx| {
-            this.open = menu.map(|menu| {
-                let closes = cx.subscribe_in(&menu, window, move |this, _, _: &DismissEvent, window, cx| {
-                    this.open = None;
-                    this.button.focus(window, cx);
-                    if let Some(told) = &told {
-                        told(false, window, cx);
-                    }
-                    cx.notify();
-                });
-                (menu, closes)
-            });
-            cx.notify();
-        });
-    }
-}
-
-/// A button with a menu.
-#[derive(IntoElement)]
-pub struct Opens<T: 'static> {
-    id: ElementId,
-    name: &'static str,
-    owner: Entity<T>,
-    rows: Rows<T>,
-    button: Button,
-    opener: Option<Entity<Opener>>,
-    focus: Option<FocusHandle>,
-    anchor: Anchor,
-    aside: Pixels,
-    wide: [Pixels; 2],
-    told: Option<Told>,
-}
-
-impl<T: 'static> Opens<T> {
-    pub fn new(id: impl Into<ElementId>, name: &'static str, owner: &Entity<T>, rows: impl Fn(&Entity<T>, &mut App) -> Vec<Row> + 'static, button: Button) -> Self {
-        Self { id: id.into(), name, owner: owner.clone(), rows: Rc::new(rows), button, opener: None, focus: None, anchor: Anchor::TopLeft, aside: px(0.), wide: [theme::SMALL_MENU, theme::MENU], told: None }
-    }
-
-    /// Somebody else asks whether it is open.
-    pub fn opener(self, opener: &Entity<Opener>) -> Self {
-        Self { opener: Some(opener.clone()), ..self }
-    }
-
-    /// The button's own, for somebody who gives it the keyboard.
-    pub fn focus(self, focus: &FocusHandle) -> Self {
-        Self { focus: Some(focus.clone()), ..self }
-    }
-
-    /// The corner that the menu shares with the button. Without it, it stands below and begins where the button does.
-    pub fn anchor(self, anchor: Anchor) -> Self {
-        Self { anchor, ..self }
-    }
-
-    /// The icons in the menu stand in one line with the one on the button.
-    pub fn aside(self) -> Self {
-        Self { aside: INSET, ..self }
-    }
-
-    pub fn wide(self, least: Pixels, most: Pixels) -> Self {
-        Self { wide: [least, most], ..self }
-    }
-
-    pub fn on_open_change(self, told: impl Fn(bool, &mut Window, &mut App) + 'static) -> Self {
-        Self { told: Some(Rc::new(told)), ..self }
-    }
-}
-
-impl<T: 'static> RenderOnce for Opens<T> {
-    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let Self { id, name, owner, rows, button, opener, focus, anchor, aside, wide, told } = self;
-        let opener = opener.unwrap_or_else(|| window.use_keyed_state(id.clone(), cx, |_, cx| Opener { button: focus.unwrap_or_else(|| cx.focus_handle()), open: None }));
-        let (menu, focus) = (opener.read(cx).open.as_ref().map(|(menu, _)| menu.clone()), opener.read(cx).button.clone());
-        let right = matches!(anchor, Anchor::TopRight | Anchor::BottomRight);
-        Popover::new(id)
-            .anchor(anchor)
-            .offset(theme::TIGHT)
-            .appearance(false)
-            // The menu closes itself, and knows which others belong to it.
-            .overlay_closable(false)
-            .open(menu.is_some())
-            .on_open_change(move |open, window, cx| {
-                let menu = open.then(|| Menu::new(name, wide, &owner, rows.clone(), window, cx));
-                Opener::show(&opener, menu, told.clone(), window, cx);
-            })
-            .trigger(button.track_focus(&focus))
-            .content(move |_, _, _| div().map(|d| if right { d.mr(-aside) } else { d.ml(-aside) }).children(menu.clone()))
-    }
-}
-
-/// A menu at a place of the window: where the pointer is, or at what the keyboard has chosen.
-#[derive(Default)]
-pub struct At(Option<Placed>);
-
-struct Placed {
-    menu: Entity<Menu>,
-    at: Point<Pixels>,
-    /// What had the keyboard before.
-    back: Option<FocusHandle>,
-    _closes: Subscription,
-}
-
-impl At {
-    pub fn show<T: 'static>(this: &Entity<Self>, at: Point<Pixels>, name: &'static str, owner: &Entity<T>, rows: impl Fn(&Entity<T>, &mut App) -> Vec<Row> + 'static, window: &mut Window, cx: &mut App) {
-        let back = this.read(cx).0.as_ref().map_or_else(|| window.focused(cx), |open| open.back.clone());
-        let menu = Menu::new(name, [theme::SESSION_MENU, theme::MENU], owner, Rc::new(rows), window, cx);
-        this.update(cx, |this, cx| {
-            let closes = cx.subscribe_in(&menu, window, |this, _, _: &DismissEvent, window, cx| {
-                if let Some(back) = this.0.take().and_then(|open| open.back) {
-                    back.focus(window, cx);
-                }
-                cx.notify();
-            });
-            this.0 = Some(Placed { menu, at, back, _closes: closes });
-            cx.notify();
-        });
-    }
-}
-
-impl Render for At {
-    fn render(&mut self, window: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        let layer = |child: Anchored| deferred(child).with_priority(layer_priority(POPUP_PRIORITY + 1));
-        let menu = self.0.as_ref().map(|open| {
-            // What is behind does not scroll away from it.
-            let still = div().w(window.viewport_size().width).h(window.viewport_size().height).on_scroll(|_, _, cx| cx.stop_propagation());
-            [layer(anchored().position(Point::default()).child(still)), layer(anchored().position(open.at).snap_to_window_with_margin(theme::CLOSE).child(open.menu.clone()))]
-        });
-        div().absolute().children(menu.into_iter().flatten())
-    }
-}
-
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use core::prelude::v1::test;
-    use gpui_kit::{Bounds, point, px, size};
-    use std::cell::RefCell;
-
-    #[test]
-    fn the_menu_beside_stays_open_while_the_pointer_moves_to_it() {
-        let menu = |x: f32| Bounds::new(point(px(x), px(100.)), size(px(100.), px(200.)));
-        let at = |x: f32, y: f32| point(px(x), px(y));
-        assert!(heads_for(at(100., 110.), at(120., 130.), menu(200.)), "across the rows below");
-        assert!(heads_for(at(300., 110.), at(280., 130.), menu(50.)), "also to the other side");
-        assert!(!heads_for(at(100., 110.), at(101., 130.), menu(200.)), "down the list");
-        assert!(!heads_for(at(100., 110.), at(100., 140.), menu(200.)) && !heads_for(at(120., 110.), at(100., 112.), menu(200.)));
-    }
-
-    #[gpui_kit::test]
-    fn the_keyboard_passes_what_is_not_possible_and_a_letter_takes_its_row(cx: &mut TestAppContext) {
-        cx.update(|cx| {
-            gpui_kit::init(cx);
-            crate::theme::apply(cx);
-        });
-        let took = Rc::new(RefCell::new(Vec::new()));
-        let log = took.clone();
-        let rows = move |_: &Entity<()>, _: &mut App| {
-            let item = |name: &'static str| {
-                let log = log.clone();
-                Item::new(name, IconName::Check, move |_, _| log.borrow_mut().push(name))
-            };
-            let copy = Item { take: None, beside: vec![Row::Item(item("Title"))], ..item("Copy") };
-            vec![Row::Item(Item { off: true, letter: Some("P"), ..item("Pin") }), Row::Rule, Row::Item(copy), Row::Item(Item { letter: Some("A"), loses: true, ..item("Archive") })]
-        };
-        let (at, cx) = cx.add_window_view(|_, _| At::default());
-        let show = |cx: &mut VisualTestContext| {
-            cx.update(|window, cx| {
-                let owner = cx.new(|_| ());
-                At::show(&at, point(px(20.), px(20.)), "Session", &owner, rows.clone(), window, cx);
-            });
-            cx.run_until_parked();
-        };
-        let lit = |cx: &mut VisualTestContext| at.read_with(cx, |at, cx| at.0.as_ref().map(|open| open.menu.read(cx).lit.clone()));
-        show(cx);
-        cx.simulate_keystrokes("down");
-        assert_eq!(lit(cx), Some(vec![Some(2)]), "past what is off and the rule");
-        cx.simulate_keystrokes("right");
-        assert_eq!(lit(cx), Some(vec![Some(2), Some(0)]));
-        cx.simulate_keystrokes("left p");
-        assert_eq!((lit(cx), took.borrow().len()), (Some(vec![Some(2)]), 0), "a letter does not get around that either");
-        cx.simulate_keystrokes("up up a");
-        assert_eq!((lit(cx), took.borrow().as_slice()), (None, &["Archive"][..]));
-        show(cx);
-        cx.simulate_keystrokes("down right enter");
-        assert_eq!((lit(cx), took.borrow().as_slice()), (None, &["Archive", "Title"][..]));
-        show(cx);
-        cx.simulate_keystrokes("escape");
-        assert_eq!(lit(cx), None);
-    }
-
-    #[gpui_kit::test]
-    fn a_menu_stays_open_after_the_agent_and_goes_on_with_its_models(cx: &mut TestAppContext) {
-        cx.update(|cx| {
-            gpui_kit::init(cx);
-            crate::theme::apply(cx);
-        });
-        let rows = |owner: &Entity<Vec<&'static str>>, cx: &mut App| {
-            let (chosen, item) = (owner.read(cx).clone(), |name: &'static str| {
-                let owner = owner.clone();
-                Item::new(name, IconName::Check, move |_, cx| owner.update(cx, |all, cx| {
-                    all.push(name);
-                    cx.notify();
-                }))
-            });
-            let agents = ["Claude Code", "Codex"].map(|name| Row::Item(Item { stays: true, now: chosen.last() == Some(&name), ..item(name) }));
-            let below = if chosen.is_empty() { Row::Soon("Looking for models".into()) } else { Row::Item(item("GPT")) };
-            agents.into_iter().chain([Row::Rule, below]).collect()
-        };
-        let (at, cx) = cx.add_window_view(|_, _| At::default());
-        let owner = cx.update(|window, cx| {
-            let owner = cx.new(|_| Vec::new());
-            At::show(&at, point(px(20.), px(20.)), "Agent", &owner, rows, window, cx);
-            owner
-        });
-        cx.run_until_parked();
-        cx.simulate_keystrokes("down down enter");
-        assert_eq!(at.read_with(cx, |at, cx| at.0.as_ref().map(|open| open.menu.read(cx).lit.clone())), Some(vec![Some(1)]), "open, and where it was");
-        cx.simulate_keystrokes("down enter");
-        assert_eq!(owner.read_with(cx, |all, _| all.clone()), ["Codex", "GPT"]);
-        assert!(at.read_with(cx, |at, _| at.0.is_none()), "the model closes it");
-    }
-}
+mod tests;

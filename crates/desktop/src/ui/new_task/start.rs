@@ -1,0 +1,120 @@
+//! Starts the task, and waits until its session is known.
+
+use super::{DRAFT, Ended, NewTask, PATIENCE, Stage};
+use agentmind_desktop::app::{App as Backend, HERE, RUNNING, Reply};
+use agentmind_desktop::drafts::whole;
+use agentmind_desktop::{task, words};
+use gpui_kit::*;
+
+impl NewTask {
+    pub(super) fn start(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.ready(cx) {
+            return;
+        }
+        let Some(agent) = self.with(cx) else { return };
+        let text = self.chooser.read(cx).whole(cx);
+        type Begin = Box<dyn FnOnce(&Backend, &str) -> Reply<String> + Send>;
+        let (project, begin): (String, Begin) = match (&self.from.now, self.at(cx), self.folder(cx)) {
+            (Some(task::Source { session, at }), ..) => {
+                let (id, at) = (session.id.clone(), at.clone());
+                (session.project.clone(), Box::new(move |backend, task| backend.fork(agent, &id, at.as_deref(), task)))
+            }
+            (None, Some(computer), Some(folder)) => {
+                let (computer, folder, choice) = (computer.id.clone(), folder.clone(), self.agent.read(cx).choice());
+                let start = self.starts_at(cx).cloned();
+                (folder.project, Box::new(move |backend, task| match start {
+                    Some(start) => backend.start_in_worktree(agent, &folder.path, &start, task, &choice),
+                    None => backend.start_task(&computer, agent, &folder.path, task, &choice),
+                }))
+            }
+            _ => return,
+        };
+        (self.stage, self.told) = (Stage::Starting, None);
+        cx.notify();
+        let (shared, named, here) = (self.shared.clone(), self.chooser.read(cx).named(cx), !self.chooser.read(cx).away());
+        let handed = shared.drafts().handed.as_ref().map(|handed| handed.id.clone());
+        // Not in the drafts while it starts, or a window that is closed and opened again would offer it a second time.
+        shared.drafts().write(DRAFT, String::new());
+        shared.save_drafts(cx);
+        cx.spawn_in(window, async move |this, cx| {
+            let (backend, task) = (shared.backend.clone(), text.clone());
+            let started = cx.background_spawn(async move { begin(&backend, &whole(&task, &named, |id| if handed.as_deref() == Some(id) { backend.hand_over(id, task.len()) } else { backend.mention(id, here) })?) }).await;
+            let runs = started.as_ref().map_or_else(|e| e.contains(RUNNING), |_| true);
+            if runs {
+                shared.drafts().handed = None;
+            } else {
+                shared.drafts().write(DRAFT, text);
+                let _ = cx.update(|_, cx| shared.save_drafts(cx));
+            }
+            let stage = started.as_ref().map_or(Stage::Writing, |id| Stage::Started(id.clone()));
+            let ended = this.update_in(cx, |this, window, cx| {
+                if runs {
+                    this.agent.update(cx, |menu, cx| menu.started(cx));
+                }
+                match started {
+                    Ok(_) => this.stage = stage,
+                    Err(e) if runs => this.finish(Some(Ok(e)), window, cx),
+                    Err(e) => {
+                        (this.stage, this.told) = (stage, Some(Err(e)));
+                        this.from.ended(false);
+                        // The text that did not go out stays as it is.
+                        this.over = None;
+                    }
+                }
+                cx.emit(Ended);
+                cx.notify();
+                this.session().map(String::from)
+            });
+            let Ok(Some(id)) = ended else { return };
+            cx.background_executor().timer(PATIENCE).await;
+            let _ = this.update_in(cx, |this, window, cx| {
+                if this.session() == Some(&id) {
+                    let (name, project) = (words::agent(Some(agent)).unwrap_or_default(), words::project(&project));
+                    let told = format!("{name} started in {project}. The session comes to the board as soon as it says something.");
+                    this.finish(Some(Ok(told)), window, cx);
+                    cx.emit(Ended);
+                }
+            });
+        })
+        .detach();
+    }
+
+    pub fn starts(&self) -> bool {
+        self.stage != Stage::Writing
+    }
+
+    /// The session of the task that just started.
+    pub fn session(&self) -> Option<&str> {
+        if let Stage::Started(id) = &self.stage { Some(id) } else { None }
+    }
+
+    pub fn told(&self) -> Option<&Reply<String>> {
+        self.told.as_ref()
+    }
+
+    /// The task runs and no longer belongs to this page.
+    pub fn finish(&mut self, told: Option<Reply<String>>, window: &mut Window, cx: &mut Context<Self>) {
+        (self.stage, self.told) = (Stage::Writing, told);
+        self.from.ended(true);
+        self.chooser.update(cx, |chooser, cx| chooser.show("", cx));
+        self.text.update(cx, |text, cx| text.set_value("", window, cx));
+        if let Some((session, agent)) = self.over.take() {
+            self.hand_over(session, agent, window, cx);
+        }
+        cx.notify();
+    }
+
+    /// What the person should know now, in the line of the agent.
+    pub(super) fn known(&self, cx: &App) -> Option<String> {
+        let agent = words::agent(self.with(cx)).unwrap_or_default();
+        let next = self.next().unwrap_or_default();
+        match &self.stage {
+            Stage::Writing => self.chooser.read(cx).note().map(String::from).or_else(|| self.obstacle(cx)),
+            Stage::Starting => {
+                let there = self.at(cx).filter(|c| c.id != HERE && !self.forks()).map(|c| format!(" on {}", c.name)).unwrap_or_default();
+                Some(format!("Starting {agent}{there}. This can take half a minute.{next}"))
+            }
+            Stage::Started(_) => Some(format!("{agent} started. Its session {}.{next}", if next.is_empty() { "opens in a moment" } else { "comes to the board" })),
+        }
+    }
+}

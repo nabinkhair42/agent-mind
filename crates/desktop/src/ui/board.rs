@@ -1,19 +1,19 @@
 //! The first screen: every session as a panel, in one column for each state.
 
-use super::icons::{self, mark};
-use super::parts::{self, Tone, sign};
-use super::preview::here;
-use super::session_menu::{self, Asked, Menus, What};
-use super::{Down, Left, Open, OpenSession, Right, Shared, Up, folded, now, panel, secret};
+mod card;
+
+use card::finished;
+use super::parts::{self};
+use super::session_menu::{Asked, Menus};
+use super::{Down, Left, Open, OpenSession, Right, Shared, Up, folded, now, panel};
 use crate::theme;
 use agentmind_desktop::app::Size as Changed;
 use agentmind_desktop::board::{COLUMNS, Column, columns, difference, keep_place, older};
-use agentmind_desktop::graph::{Session, State};
+use agentmind_desktop::graph::Session;
 use agentmind_desktop::words;
 use gpui_kit::component::menu::ShowContextMenu;
 use gpui_kit::component::scroll::Scrollbar;
-use gpui_kit::component::{ActiveTheme as _, Icon, Sizable as _, h_flex, tooltip::Tooltip, v_flex};
-use gpui_kit::prelude::FluentBuilder as _;
+use gpui_kit::component::{ActiveTheme as _, h_flex, v_flex};
 use gpui_kit::*;
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -175,20 +175,6 @@ impl Board {
         }
     }
 
-    /// The computer of a session, and whether it is this one.
-    fn device(&self, session: &Session) -> Option<(bool, SharedString)> {
-        match words::computer(session) {
-            Some(name) => Some((false, name.to_string().into())),
-            None => self.several.then(|| (true, here(&self.shared).into())),
-        }
-    }
-
-    /// What a card says beside the agent's mark. On the board of one project its name would be on every card.
-    fn place_name(&self, session: &Session) -> String {
-        let agent = words::agent(session.agent).filter(|_| self.project.is_some());
-        agent.unwrap_or_else(|| words::project(&session.project)).into()
-    }
-
     /// Asks Git about the cards that were drawn, one after the other, away from the window's thread.
     // shortcut: asks again only after the session did something, watch the folder if edits by hand must count at once.
     fn measure(&mut self, session: &Arc<Session>, cx: &mut Context<Self>) {
@@ -279,230 +265,6 @@ impl Board {
         let card = self.card(&session, COLUMNS[column], unread, selected, cx).on_click(click);
         div().w_full().pb(theme::NEAR).child(self.with_menu(card, &session, selected, cx)).into_any_element()
     }
-
-    fn card(&self, session: &Session, column: Column, unread: bool, selected: bool, cx: &mut Context<Self>) -> Stateful<Div> {
-        let size = self.sizes.get(&session.id).and_then(|(_, size)| *size);
-        let credit = words::out_of_credit(session, &self.today);
-        let next = credit.as_ref().and_then(|_| self.shared.next_agent(session)).map(|_| self.hand_over(session, cx));
-        let theme = cx.theme();
-        let quiet = theme.muted_foreground;
-        let latest = &session.latest;
-        let followup = session.followup.as_deref().unwrap_or_default();
-        let small = || h_flex().px(theme::NEAR).gap(theme::CLOSE).text_size(theme::SMALL).line_height(px(16.)).text_color(quiet);
-
-        let (said, lines, color) = match column {
-            Column::NeedsYou if session.needs_you.is_none() => (followup, 3, theme.foreground),
-            Column::NeedsYou => (latest.ask.as_deref().unwrap_or(&latest.line), 3, theme.foreground),
-            _ => (latest.line.as_str(), 2, quiet),
-        };
-        // The session itself waits, and only its agents work.
-        let waits = column == Column::Working && session.state != State::Working;
-        let doing = latest.file.as_deref().filter(|_| column == Column::Working && !waits).map(words::short_path);
-        let ring = || sign(Tone::Busy, cx);
-        let agents = words::agents_working(session);
-        let broke = words::broke(session).then_some(words::BROKE);
-        let line = agents.clone().map(|agents| {
-            let icon = Icon::new(assets::IconName::Bot).with_size(theme::SMALL).text_color(quiet);
-            let icon = if waits { ring() } else { div().flex_none().child(icon).into_any_element() };
-            h_flex().mt(theme::TIGHT).gap(theme::CLOSE).text_color(quiet).child(icon).child(div().min_w_0().truncate().child(agents))
-        });
-        let body = if column == Column::Working && !waits {
-            let what = match &doing {
-                Some(file) => h_flex()
-                    .min_w_0()
-                    .gap(theme::TIGHT)
-                    .child(div().flex_none().text_color(quiet).child("Edited"))
-                    .child(
-                        div()
-                            .min_w_0()
-                            .truncate()
-                            .font_family(theme.mono_font_family.clone())
-                            .text_size(theme::SMALL)
-                            .child(agentmind_desktop::app::shown_path(file)),
-                    )
-                    .into_any_element(),
-                None => div().min_w_0().flex_1().text_color(quiet).child(secret::line("doing", said, cx)).into_any_element(),
-            };
-            h_flex().mt(theme::CLOSE).gap(theme::CLOSE).child(ring()).child(what).into_any_element()
-        } else {
-            div().mt(theme::TIGHT).text_color(color).child(secret::lines("said", said, lines, cx)).into_any_element()
-        };
-
-        let footer = match column {
-            Column::NeedsYou => words::asks(session).map(|asks| {
-                let tone = Tone::of(session);
-                small().child(sign(tone, cx)).child(div().min_w_0().truncate().text_color(tone.color(theme)).child(asks.to_string()))
-            }),
-            _ if let Some(why) = credit.as_deref().or(broke) => {
-                let count = (session.queued > 0).then(|| div().flex_none().child(waiting(session)));
-                let words = div().min_w_0().flex_1().truncate().child(why.to_string());
-                Some(small().children(broke.map(|_| sign(Tone::Bad, cx))).child(words.when(broke.is_some(), |d| d.text_color(theme::danger(theme)))).children(count))
-            }
-            _ if !followup.is_empty() => Some(
-                small()
-                    .child(Icon::new(assets::IconName::CornerDownRight).with_size(theme::SMALL_ICON).flex_none())
-                    .child(div().min_w_0().flex_1().child(secret::line("followup", followup, cx)))
-                    .when(session.queued > 1, |d| d.child(div().flex_none().font_features(theme::numbers()).child(format!("+{}", session.queued - 1)))),
-            ),
-            // The number of files is known at once. The lines join it later, in the same row.
-            Column::Ready if latest.files > 0 => {
-                let size = size.unwrap_or(Changed { files: latest.files, added: 0, removed: 0 });
-                Some(small().child(panel::size(size.files, size.added, size.removed, cx)))
-            }
-            _ => None,
-        };
-
-        let title = SharedString::from(session.title.clone());
-        // Inside the card, because the column cuts off what is beside it.
-        let ring = || div().absolute().inset_0().rounded(theme::TRAY_RADIUS).border_2().border_color(theme.ring);
-        let asks = words::asks(session).unwrap_or_default();
-        let device = self.device(session);
-        pressable(session, &[doing.as_deref().unwrap_or(said), &agents.unwrap_or_default(), asks, credit.as_deref().or(broke).unwrap_or_default(), if unread { "Unread" } else { "" }]).child(
-            panel::tray(cx)
-                .relative()
-                .group_hover("card", |d| d.bg(theme.muted.blend(theme.list_hover)))
-                .child(
-                    small()
-                        .pt(px(5.))
-                        .pb(px(7.))
-                        .child(mark(session.agent, cx))
-                        .child(
-                            h_flex()
-                                .flex_1()
-                                .min_w_0()
-                                .gap(px(6.))
-                                .child(name_of(self.place_name(session), device.is_some()))
-                                .children(icons::worktree(session, cx))
-                                .children(device.map(|device| computer(device, cx))),
-                        )
-                        .children(unread.then(|| new(cx)))
-                        .child(div().flex_none().font_features(theme::numbers()).child(words::ago(session.at, now()))),
-                )
-                .child(
-                    panel::surface(cx)
-                        .group_hover("card", |d| d.bg(theme.popover.blend(theme.list_hover)))
-                        .p(theme::NEAR)
-                        .text_size(theme::BODY)
-                        .line_height(px(20.))
-                        .child(
-                            div()
-                                .id("title")
-                                .font_weight(FontWeight::MEDIUM)
-                                .tooltip(move |window, cx| Tooltip::new(title.clone()).build(window, cx))
-                                .child(secret::lines("title", &session.title, 2, cx)),
-                        )
-                        .child(body)
-                        .children(line),
-                )
-                .children(footer.map(|f| f.pt(px(7.)).pb(theme::TIGHT)))
-                .children(next)
-                .when(selected, |d| d.child(ring())),
-        )
-    }
-
-    /// The way out of used-up credit, in words as quiet as those above it. The menu of the card has it too.
-    fn hand_over(&self, session: &Session, cx: &mut Context<Self>) -> AnyElement {
-        let (id, quiet) = (session.id.clone(), cx.theme().muted_foreground);
-        let (name, _) = session_menu::face(What::HandOver, &id, &self.shared);
-        let button = parts::quiet("hand-over", name).xsmall().h(px(20.)).px(theme::TIGHT).rounded(theme::MENU_ROW_RADIUS).text_color(quiet);
-        let button = button.on_click(cx.listener(move |_, _, _, cx| cx.emit(Asked { id: id.clone(), what: What::HandOver, at: None })));
-        // A click here is not one on the card.
-        let button = div().on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation()).child(button);
-        // Its words begin where those above them do. A line of its own, because a card has no room for both in one.
-        h_flex().px(theme::NEAR - theme::TIGHT).pb(theme::TIGHT).child(button).into_any_element()
-    }
-
-    fn with_menu(&self, card: Stateful<Div>, session: &Arc<Session>, selected: bool, cx: &mut Context<Self>) -> AnyElement {
-        self.menus.of(card, &cx.entity(), session, selected, &self.shared).test_support().into_any_element()
-    }
-}
-
-/// What both kinds of card share: the name for screen readers, and that it can be clicked.
-fn pressable(session: &Session, more: &[&str]) -> Stateful<Div> {
-    let ago = words::ago(session.at, now());
-    let mut label = vec![session.title.as_str(), words::project(&session.project), &ago];
-    label.extend(words::agent(session.agent));
-    label.extend(words::computer(session));
-    let worktree = words::worktree(session);
-    label.extend(worktree.as_deref());
-    label.extend(more);
-    label.retain(|part| !part.is_empty());
-    div()
-        .id(ElementId::Name(session.id.clone().into()))
-        .role(Role::Button)
-        .aria_label(label.join(", "))
-        .w_full()
-        .group("card")
-        .cursor_pointer()
-}
-
-/// The project keeps its room; the computer beside it is cut first.
-fn name_of(place: String, shares: bool) -> Div {
-    div().min_w_0().when(shares, |d| d.flex_none().max_w(relative(0.7))).truncate().child(place)
-}
-
-fn computer((here, name): (bool, SharedString), cx: &App) -> impl IntoElement + use<> {
-    let icon = icons::computer(here).with_size(px(13.)).text_color(cx.theme().muted_foreground);
-    h_flex().min_w_0().gap(theme::TIGHT).child(icon.flex_none()).child(div().min_w_0().truncate().child(name))
-}
-
-fn finished(session: &Session, (place, device): (String, Option<(bool, SharedString)>), unread: bool, selected: bool, first: bool, last: bool, cx: &App) -> Stateful<Div> {
-    let theme = cx.theme();
-    let commits = match session.latest.commits {
-        // Nobody else says that it waits for a session that is closed or offline.
-        _ if session.queued > 0 => waiting(session),
-        _ if words::broke(session) => words::BROKE.into(),
-        0 => String::new(),
-        n => words::count(n, "commit"),
-    };
-    let follow_ups = if session.queued > 0 { "Follow-ups" } else { "" };
-    pressable(session, &[follow_ups, &commits, if unread { "Unread" } else { "" }])
-        .h(theme::FINISHED_ROW)
-        .relative()
-        .px(theme::NEAR)
-        .flex()
-        .pt(px(9.))
-        .gap(theme::CLOSE)
-        // The first and the last row follow the corners of the surface, which does not cut them off.
-        .when(first, |d| d.rounded_t(theme::SURFACE_RADIUS))
-        .when(last, |d| d.rounded_b(theme::SURFACE_RADIUS))
-        .when(!last, |d| d.border_b_1().border_color(theme.sidebar_accent))
-        .hover(|d| d.bg(theme.list_hover))
-        .when(selected, |d| d.child(div().absolute().inset_0().rounded(theme::SURFACE_RADIUS).border_2().border_color(theme.ring)))
-        .child(div().pt(theme::TIGHT).child(mark(session.agent, cx)))
-        .child(
-            v_flex()
-                .flex_1()
-                .min_w_0()
-                .child(
-                    h_flex()
-                        .gap(theme::CLOSE)
-                        .text_size(theme::BODY)
-                        .line_height(px(20.))
-                        .child(div().flex_1().min_w_0().child(secret::line("title", &session.title, cx)))
-                        .children(unread.then(|| new(cx)))
-                        .child(quiet(words::ago(session.at, now()), cx)),
-                )
-                .child(
-                    h_flex()
-                        .gap(px(6.))
-                        .text_size(theme::SMALL)
-                        .line_height(px(16.))
-                        .text_color(theme.muted_foreground)
-                        // Together they take what the commits leave, so a long name is cut and nothing goes past the edge.
-                        .child(h_flex().flex_1().min_w_0().gap(px(6.)).child(name_of(place, device.is_some())).children(icons::worktree(session, cx)).children(device.map(|device| computer(device, cx))))
-                        .child(quiet(commits, cx).when(words::broke(session), |d| d.text_color(theme::danger(theme)))),
-                ),
-        )
-}
-
-fn waiting(session: &Session) -> String {
-    format!("{} waiting", words::number(session.queued))
-}
-
-/// The dot has its word beside it only under the pointer; a card has no room for more.
-fn new(cx: &App) -> Stateful<Div> {
-    div().flex_none().id("unread").child(sign(Tone::You, cx)).tooltip(|window, cx| Tooltip::new("Unread").build(window, cx))
 }
 
 fn quiet(text: String, cx: &App) -> Div {
