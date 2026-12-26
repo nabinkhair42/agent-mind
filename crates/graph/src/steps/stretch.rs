@@ -169,7 +169,7 @@ impl Found {
                 let d = &row["data"];
                 match row["type"].as_str() {
                     Some("tool.execution_start") => {
-                        drop(self.begin(&d["toolCallId"], at, d["toolName"].as_str(), &d["arguments"]))
+                        self.begin(&d["toolCallId"], at, d["toolName"].as_str(), &d["arguments"]);
                     }
                     Some("tool.execution_complete") => {
                         let (failed, output) = copilot_end(d);
