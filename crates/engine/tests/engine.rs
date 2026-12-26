@@ -146,7 +146,8 @@ fn sessions_here_and_on_another_computer_take_follow_ups() {
     }
     // The stand-in shell keeps a missing program from leading to a real agent.
     let shell = format!("#!/bin/sh\nprintf '\\n%s' '{}:/usr/bin:/bin'\n", bin.display());
-    for (name, script) in [("claude", CLAUDE), ("codex", CODEX), ("shell", &shell)] {
+    let opencode = "#!/bin/sh\n[ \"$1\" = --version ] && echo 2.6.4\n";
+    for (name, script) in [("claude", CLAUDE), ("codex", CODEX), ("opencode", opencode), ("shell", &shell)] {
         fs::write(bin.join(name), script).unwrap();
         fs::set_permissions(bin.join(name), fs::Permissions::from_mode(0o755)).unwrap();
     }
@@ -621,6 +622,16 @@ fn sessions_here_and_on_another_computer_take_follow_ups() {
     until(40, &|find| find(&theirs).is_some_and(|s| is_open(&s) && !s.goes_on));
     let mine = format!("@1/{OPEN}");
     wait_for(&other, &their_changes, 40, &|find| find(&mine).is_some_and(|s| is_open(&s) && s.latest.line == "Go on alone"));
+    // One of the other agents goes on only from the person's own device, and so does a new task with it.
+    let ana = other.computers()[1].id.clone();
+    let goes_on = |goes: bool| wait_for(&other, &their_changes, 40, &|find| find("@1/ses_made_up").is_some_and(|s| s.state == State::Finished && s.goes_on == goes));
+    goes_on(false);
+    assert!(other.can_start(&ana, Agent::Codex) && !other.can_start(&ana, Agent::OpenCode));
+    other.set_mine(&ana, true).unwrap();
+    goes_on(true);
+    assert!(other.can_start(&ana, Agent::OpenCode) && !other.can_start(&ana, Agent::Cursor));
+    other.set_mine(&ana, false).unwrap();
+    goes_on(false);
     // The agents of a teammate's session, while it is open and after it is closed.
     let shared = format!("@1/{ASKS}");
     wait_for(&other, &their_changes, 40, &|find| find(&shared).is_some_and(|s| s.agents_working == 1));

@@ -99,6 +99,8 @@ impl Turn {
             }
             Did::Wants(permission) => {
                 self.goes(at);
+                // The same again says it better.
+                self.asks.retain(|asked| asked.id != permission.id);
                 self.asks.push(permission.checked());
             }
             Did::Fails { id, output } => {

@@ -57,9 +57,9 @@ impl Choice {
 }
 
 /// Whether a text can be the id of a model, an effort or a mode. It ends up on a command line and can come from another computer,
-/// so it can neither be an option nor end the quotes around it.
+/// so it can neither be an option nor end the quotes around it. VS Code puts a `~` into the id of a model of the person's own.
 pub fn is_id(id: &str) -> bool {
-    (1..=100).contains(&id.len()) && !id.starts_with('-') && id.bytes().all(|b| b.is_ascii_alphanumeric() || b".-_:/[]@".contains(&b))
+    (1..=100).contains(&id.len()) && !id.starts_with('-') && id.bytes().all(|b| b.is_ascii_alphanumeric() || b".-_:/[]@~".contains(&b))
 }
 
 /// A readable name for an id: `claude-opus-5-5` is Claude Opus 5.5, and `gpt-6-sol` is GPT 6 Sol. A date in it is left

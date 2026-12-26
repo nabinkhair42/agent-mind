@@ -43,13 +43,9 @@ impl AgentMenu {
         self.opener.read(cx).is_open()
     }
 
-    /// Those that are installed there, as far as that is known, and the one that is chosen.
+    /// Those that can start there, and the one that is chosen.
     fn agents(&self) -> Vec<Agent> {
-        let there = if self.computer == HERE { self.shared.starters.borrow().clone() } else { self.shared.backend.agents_at(&self.computer) };
-        let unknown = !STARTS.iter().any(|agent| there.contains(agent));
-        // The others are only known by whether they can start there.
-        let found = |agent: &Agent| unknown || there.contains(agent) || !matches!(agent, Agent::Claude | Agent::Codex);
-        STARTS.into_iter().filter(|agent| *agent == self.agent || found(agent) && self.shared.backend.can_start(&self.computer, *agent)).collect()
+        STARTS.into_iter().filter(|agent| *agent == self.agent || self.shared.backend.can_start(&self.computer, *agent)).collect()
     }
 
     /// Reads the models again, also when it is the same computer: a program can have been updated.

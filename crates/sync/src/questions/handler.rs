@@ -38,6 +38,9 @@ pub struct Live {
     /// Finished sessions of these agents that only the person there can go on with.
     #[serde(default)]
     pub refuses: Vec<String>,
+    /// Finished sessions of the other agents that a computer of the same person can go on with.
+    #[serde(default)]
+    pub again: Vec<String>,
     /// The agents with which a computer of the same person can start a task there, beside Claude Code and Codex. An older
     /// AgentMind starts only these two.
     #[serde(default)]
@@ -149,6 +152,10 @@ pub trait Handler: Send + Sync + 'static {
     }
     /// The mode of one session, and those that a follow-up can choose. Only asked for a computer that this one `trusts`.
     fn session_modes(&self, _session: &str) -> Result<Modes, String> {
+        Err(NOT_ACCEPTED.into())
+    }
+    /// The modes that a new task of an agent can begin in, for an agent whose modes are not the same everywhere.
+    fn task_modes(&self, _agent: &str) -> Result<Modes, String> {
         Err(NOT_ACCEPTED.into())
     }
     /// Ends one turn, by the name that a picture from `follow` gave it, and never another one.

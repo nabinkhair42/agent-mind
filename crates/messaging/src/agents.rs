@@ -4,6 +4,7 @@ use crate::claude::{self, MODE};
 use crate::{Agent, AgentState, Blocked, FollowUps, Homes, LiveSession, Res};
 use crate::{acp, codex, delivery};
 use agentmind::models::{self, Choice, Model, is_id};
+use agentmind::store::held;
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::fs::{File, OpenOptions};
@@ -95,6 +96,19 @@ pub fn agent(agent: Agent, restart: bool) -> AgentState {
         AgentState::Found { version, follow_ups: FollowUps::Ready } if restart => AgentState::Found { version, follow_ups: FollowUps::RestartNeeded },
         state => state,
     }
+}
+
+/// Whether the program of an agent is here. Kept for some minutes: every look at a missing one asks the person's shell.
+pub fn is_here(agent: Agent) -> bool {
+    static LAST: Mutex<BTreeMap<&str, (Instant, bool)>> = Mutex::new(BTreeMap::new());
+    if let Some((at, here)) = held(&LAST).get(agent.name())
+        && at.elapsed() < Duration::from_secs(5 * 60)
+    {
+        return *here;
+    }
+    let here = matches!(self::agent(agent, false), AgentState::Found { .. });
+    held(&LAST).insert(agent.name(), (Instant::now(), here));
+    here
 }
 
 fn ask_agent(agent: Agent) -> Res<AgentState> {

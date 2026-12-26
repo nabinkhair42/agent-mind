@@ -5,42 +5,71 @@ use super::{App, Choice, HERE, Mode, Model, Modes, Reply, hide, text, there};
 use crate::graph::Agent;
 use crate::team::give;
 use agentmind::models::is_id;
-use agentmind::store::Store;
 use agentmind::steps;
+use agentmind::store::{Store, held};
+use agentmind_messaging as messaging;
 use agentmind_sync::{Delivery, self as sync};
 
 impl App {
     /// The models that an agent on a computer offers for a new task. Empty means that the agent decides. Takes a few seconds
-    /// the first time, and 10 at most here.
+    /// the first time, and 10 at most here. After it `modes` knows those of this agent too.
     pub fn models(&self, computer: &str, agent: Agent) -> Reply<Vec<Model>> {
-        if computer == HERE {
-            return agentmind_messaging::models(&self.folders.homes(), agent).map_err(|e| hide(&text(e)));
+        let homes = self.folders.homes();
+        let models = match computer {
+            HERE => messaging::task_models(&homes, agent).map_err(|e| hide(&text(e))),
+            _ => self.team.ask(computer, async |team| team.models(computer, agent.name()).await).map(their_models),
+        };
+        if !matches!(agent, Agent::Claude | Agent::Codex) && models.is_ok() {
+            // An older AgentMind there says none.
+            let found = match computer {
+                HERE => messaging::task_modes(&homes, agent).unwrap_or_default(),
+                _ => self.team.ask(computer, async |team| team.task_modes(computer, agent.name()).await).map_or(Vec::new(), |modes| their_modes(modes).all),
+            };
+            held(&self.task_modes).insert((computer.into(), agent.name()), found);
         }
-        Ok(their_models(self.team.ask(computer, async |team| team.models(computer, agent.name()).await)?))
+        models
+    }
+
+    /// Asks whether a new task can start with this agent on this computer, for `can_start`. Can take ten seconds.
+    pub fn look_for(&self, agent: Agent) -> bool {
+        let starts = messaging::can_start(&self.folders.homes(), agent);
+        self.agents.note_start(agent, starts);
+        starts
     }
 
     /// The modes that a new task can begin in. None on a computer that takes no mode from here. Only looks at what is in
     /// memory, so the window's thread can call it.
     pub fn modes(&self, computer: &str, agent: Agent) -> Vec<Mode> {
         let takes = computer == HERE || self.team.near().iter().any(|near| near.peer.id == computer && near.live.modes);
-        if takes { agentmind_messaging::start_modes(agent) } else { Vec::new() }
+        if !takes {
+            return Vec::new();
+        }
+        let asked = held(&self.task_modes).get(&(computer.into(), agent.name())).cloned();
+        asked.unwrap_or_else(|| messaging::start_modes(agent))
     }
 
-    /// Whether a new task can start with an agent on a computer: one of ADR 0022 has to be installed there, and
-    /// only the person of that computer starts it. Only looks at what is in memory, like `modes`.
+    /// Whether a new task can start with an agent on a computer. With the others than Claude Code and Codex only its person
+    /// can. Only looks at what is in memory, like `modes`, and names those two where nothing is known.
     pub fn can_start(&self, computer: &str, agent: Agent) -> bool {
-        match agent {
-            Agent::Claude | Agent::Codex => true,
-            _ if computer == HERE => agentmind_messaging::over_acp(agent) && self.agents.goes_on(agent) == Ok(true),
-            _ => self.team.near().iter().any(|near| near.peer.id == computer && near.mine && near.live.starts.iter().any(|name| name == agent.name())),
-        }
+        const FIRST: [Agent; 2] = [Agent::Claude, Agent::Codex];
+        let starts: Vec<Agent> = match computer {
+            HERE => self.agents.starts(),
+            _ => match self.team.near().iter().find(|near| near.peer.id == computer) {
+                Some(near) => {
+                    let beside = near.live.starts.iter().filter(|_| near.mine);
+                    near.live.agents.iter().filter(|name| FIRST.iter().any(|agent| agent.name() == *name)).chain(beside).filter_map(|name| Agent::named(name)).collect()
+                }
+                None => Vec::new(),
+            },
+        };
+        starts.contains(&agent) || starts.is_empty() && FIRST.contains(&agent)
     }
 
     /// The mode that a session is in, and those that a follow-up can choose. Can take ten seconds.
     pub fn session_modes(&self, session: &str) -> Reply<Modes> {
         if let Some((computer, there)) = self.elsewhere(session)? {
             let modes = self.team.ask(&computer, async |team| team.session_modes(&computer, &there).await)?;
-            return Ok(modes.from_there(|text| shown_path(text.trim()).chars().take(100).collect()));
+            return Ok(their_modes(modes));
         }
         crate::team::session_modes(&self.folders, session.trim_start_matches("session:"))
     }
@@ -114,6 +143,10 @@ impl App {
             }
         }
     }
+}
+
+fn their_modes(modes: Modes) -> Modes {
+    modes.from_there(|text| shown_path(text.trim()).chars().take(100).collect())
 }
 
 /// The names come from the other computer, like those of `their_folders`, and so do the ids.

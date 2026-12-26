@@ -6,9 +6,11 @@ use crate::agents::{launch, read};
 use crate::local::{LIMIT, Until, wait};
 use crate::vscode::Host;
 use crate::{LiveSession, Res, Tell};
-use agentmind::live::{Did, now, uses};
+use agentmind::live::{Did, Permission, now, permission, uses};
 use agentmind::models::Choice;
+use agentmind::steps::Kind;
 use serde_json::{Value, json};
+use std::collections::HashMap;
 use std::io::{ErrorKind, Read, Write};
 use std::path::Path;
 use std::process::{Child, ChildStdin, Stdio};
@@ -167,14 +169,48 @@ pub fn stop(home: &Path, session: &str, turn: &str) -> Res<bool> {
     if last["id"] == turn && last["status"] == "inProgress" { host.result("turn/interrupt", answer).map(|_| true) } else { Ok(false) }
 }
 
+/// Joins the session on this connection, and gives what is known of it with its last turn.
+fn joins(host: &mut Host, session: &str) -> Res<(Told, Value)> {
+    let turns = json!({ "limit": 1, "sortDirection": "desc", "itemsView": "full" });
+    let mut got = host.call("thread/resume", json!({ "threadId": session, "excludeTurns": true, "initialTurnsPage": turns }))?;
+    let told = Told { cwd: got["cwd"].as_str().unwrap_or_default().into(), ..Told::default() };
+    Ok((told, got["initialTurnsPage"]["data"][0].take()))
+}
+
+/// Answers what the session asks, only this once. Codex sends an open question to every client that joins the session, and
+/// takes the first answer (`replay_requests_to_connection` and `notify_client_response` of its app server).
+pub fn permit(home: &Path, session: &str, id: &str, yes: bool) -> Res<()> {
+    let mut host = with(home, session)?.ok_or("This session is open in a program that AgentMind cannot reach. Answer there.")?;
+    let (mut told, last) = joins(&mut host, session)?;
+    told.joined(&last);
+    let mut answered = None;
+    // It does not say that nothing waits, so the end of the time says it.
+    host.stream.get_mut().until(Instant::now() + Duration::from_secs(3));
+    let done = loop {
+        let Ok(message) = host.read() else { break answered.is_some() };
+        if message["params"]["threadId"] != session {
+            continue;
+        }
+        if answered.is_some() && message["method"] == "serverRequest/resolved" && answered.as_ref() == Some(&message["params"]["requestId"]) {
+            break true;
+        }
+        let asks = |(did, _): &(Did, i64)| matches!(did, Did::Wants(asked) if asked.id == id && asked.open);
+        if answered.is_none() && told.message(&message).iter().any(asks) {
+            host.write(&json!({ "id": message["id"], "result": { "decision": if yes { "accept" } else { "decline" } } }).to_string())?;
+            answered = Some(message["id"].clone());
+        }
+    };
+    host.stream.get_mut().until(Instant::now() + LIMIT);
+    let _ = host.call("thread/unsubscribe", json!({ "threadId": session }));
+    if done { Ok(()) } else { Err(crate::ANSWERED.into()) }
+}
+
 /// Only the page on screen may listen: for as long as somebody does, the server keeps the session open, and no other program
 /// can go on with it.
 pub fn listen(home: &Path, session: &str, tell: &mut Tell) -> Res<bool> {
     let Some(mut host) = with(home, session)? else { return Ok(false) };
-    let turns = json!({ "limit": 1, "sortDirection": "desc", "itemsView": "full" });
-    let got = host.call("thread/resume", json!({ "threadId": session, "excludeTurns": true, "initialTurnsPage": turns }))?;
-    let mut told = Told::default();
-    let (mut new, mut text) = (told.joined(&got["initialTurnsPage"]["data"][0]), Vec::new());
+    let (mut told, last) = joins(&mut host, session)?;
+    let (mut new, mut text) = (told.joined(&last), Vec::new());
     loop {
         // Not all that comes tells something, so it asks after that too.
         let on = if new.is_empty() { tell(None) } else { new.drain(..).all(|did| tell(Some(did))) };
@@ -199,6 +235,12 @@ struct Told {
     /// The thought or the words it writes. When a follow-up joins, Codex cuts them off and does not say so: the next thing
     /// ends them.
     writes: Option<String>,
+    /// What each change of files would do, by its id. The question about one only names it.
+    changes: HashMap<String, Value>,
+    /// The questions that are open, by the id of the request.
+    asks: HashMap<String, String>,
+    /// The folder of the session.
+    cwd: String,
 }
 
 impl Told {
@@ -226,7 +268,7 @@ impl Told {
         let did = match message["method"].as_str().unwrap_or_default() {
             "turn/started" => [vec![Did::Began], named(&params["turn"])].concat(),
             "turn/completed" => {
-                *self = Self::default();
+                *self = Self { cwd: std::mem::take(&mut self.cwd), ..Self::default() };
                 vec![Did::Over]
             }
             "item/started" => self.began(&params["item"]),
@@ -239,7 +281,16 @@ impl Told {
                 out
             }
             "item/reasoning/summaryTextDelta" => vec![Did::Thinks { id: part, text: text("delta"), more: true }],
-            "serverRequest/resolved" => vec![Did::Ends(format!("ask/{}", params["requestId"]))],
+            "serverRequest/resolved" => {
+                let id = params["requestId"].to_string();
+                vec![Did::Ends(self.asks.remove(&id).unwrap_or(format!("ask/{id}")))]
+            }
+            "item/commandExecution/requestApproval" | "item/fileChange/requestApproval" | "item/tool/requestUserInput" => {
+                // The server counts its requests anew when it starts, so the name holds the item too.
+                let asked = self.wants(format!("ask/{}/{id}", message["id"]), params, message["method"] == "item/commandExecution/requestApproval");
+                self.asks.insert(message["id"].to_string(), asked.id.clone());
+                vec![Did::Wants(asked)]
+            }
             // The terminal answers these. Somebody who joins later gets them again.
             method if ["/requestApproval", "/requestUserInput", "/elicitation/request"].iter().any(|end| method.ends_with(end)) => {
                 vec![Did::Asks(format!("ask/{}", message["id"]))]
@@ -247,6 +298,34 @@ impl Told {
             _ => Vec::new(),
         };
         at(did, &message["emittedAtMs"])
+    }
+
+    /// What it asks, with all that would happen after a yes. No answer from here where a yes would hold for longer.
+    fn wants(&self, id: String, params: &Value, command: bool) -> Permission {
+        if params["questions"].is_array() {
+            return permission(&id, "request_user_input", params);
+        }
+        const KNOWN: [&str; 13] = [
+            "threadId", "turnId", "itemId", "startedAtMs", "approvalId", "environmentId", "kind", "command", "commandActions", "proposedExecpolicyAmendment",
+            "proposedNetworkPolicyAmendments", "availableDecisions", "cwd",
+        ];
+        let line = params["command"].as_str();
+        let rest = params.as_object().into_iter().flatten().filter(|(name, value)| !value.is_null() && !KNOWN.contains(&name.as_str()));
+        let rest = rest.map(|(name, value)| format!("{name}: {}", value.as_str().map_or_else(|| value.to_string(), String::from)));
+        if command {
+            let text = line.map(String::from).into_iter().chain(rest).chain(params["cwd"].as_str().filter(|cwd| *cwd != self.cwd).map(|cwd| format!("cwd: {cwd}"))).collect::<Vec<_>>().join("\n");
+            let once = params["availableDecisions"].as_array().is_none_or(|all| all.iter().any(|one| one == "accept"));
+            let plain = matches!(params["kind"].as_str(), None | Some("command")) && (line.is_some() || !params["networkApprovalContext"].is_null());
+            return Permission { id, open: once && plain, question: false, kind: Kind::Ran, about: line.unwrap_or_default().into(), text };
+        }
+        let files = self.changes.get(params["itemId"].as_str().unwrap_or_default()).and_then(Value::as_array).map(Vec::as_slice).unwrap_or_default();
+        let paths: Vec<&str> = files.iter().filter_map(|file| file["path"].as_str()).collect();
+        let shown = files.iter().map(|file| {
+            let to = file["kind"]["move_path"].as_str().or(file["kind"]["movePath"].as_str()).map_or(String::new(), |to| format!(" to {to}"));
+            format!("{} {}{to}\n{}", file["kind"]["type"].as_str().unwrap_or_default(), file["path"].as_str().unwrap_or_default(), file["diff"].as_str().unwrap_or_default())
+        });
+        let text = shown.chain(rest).collect::<Vec<_>>().join("\n");
+        Permission { id, open: !files.is_empty() && params["grantRoot"].is_null(), question: false, kind: Kind::Changed, about: paths.join(", "), text }
     }
 
     fn began(&mut self, item: &Value) -> Vec<Did> {
@@ -261,7 +340,10 @@ impl Told {
                 let parts: Vec<&str> = item["commandActions"].as_array().into_iter().flatten().filter_map(|part| part["command"].as_str()).collect();
                 Some(("exec_command".into(), json!({ "cmd": if parts.is_empty() { text("command").into() } else { parts.join(" && ") } })))
             }
-            "fileChange" => Some(("edit_file".into(), json!({ "path": item["changes"][0]["path"] }))),
+            "fileChange" => {
+                self.changes.insert(id.into(), item["changes"].clone());
+                Some(("edit_file".into(), json!({ "path": item["changes"][0]["path"] })))
+            }
             "mcpToolCall" => Some((format!("mcp__{}__{}", text("server"), text("tool")), item["arguments"].clone())),
             "dynamicToolCall" => Some((text("tool").into(), item["arguments"].clone())),
             "collabAgentToolCall" => Some((text("tool").into(), json!({ "message": item["prompt"] }))),
@@ -323,7 +405,6 @@ fn at(did: Vec<Did>, ms: &Value) -> Vec<(Did, i64)> {
 mod tests {
     use super::*;
     use agentmind::live::{Doing, Turn};
-    use agentmind::steps::Kind;
 
     fn event(method: &str, params: Value) -> Value {
         json!({ "method": method, "params": params, "emittedAtMs": 20_000 })
@@ -366,14 +447,31 @@ mod tests {
     #[test]
     fn a_question_waits_until_the_terminal_answered_it() {
         let (mut told, mut turn) = (Told::default(), Turn::default());
-        let ask = json!({ "id": 0, "method": "item/commandExecution/requestApproval", "params": {}, "emittedAtMs": 20_000 });
+        let ask = |params: Value| json!({ "id": 0, "method": "item/commandExecution/requestApproval", "params": params, "emittedAtMs": 20_000 });
+        let command = ask(json!({ "itemId": "c", "command": "/bin/zsh -lc 'rm cart.rs'", "cwd": "/shop", "reason": "It is old", "availableDecisions": ["accept", "cancel"] }));
         for (message, doing) in [
             (event("turn/started", json!({})), Doing::Works),
-            (ask, Doing::Asks),
+            (command, Doing::Asks),
             (event("serverRequest/resolved", json!({ "requestId": 0 })), Doing::Works),
         ] {
             told.message(&message).into_iter().for_each(|(did, at)| turn.take(did, at));
             assert_eq!(turn.live(20).doing, Some(doing));
         }
+        let mut asks = |method: &str, params: Value| {
+            let told = told.message(&json!({ "id": 7, "method": method, "params": params })).pop().unwrap().0;
+            let Did::Wants(asked) = told else { panic!("{told:?}") };
+            (asked.id, asked.open, asked.text)
+        };
+        let run = "item/commandExecution/requestApproval";
+        let all = json!({ "itemId": "c", "command": "rm cart.rs", "cwd": "/shop", "additionalPermissions": { "network": { "enabled": true } } });
+        assert_eq!(asks(run, all), ("ask/7/c".into(), true, "rm cart.rs\nadditionalPermissions: {\"network\":{\"enabled\":true}}\ncwd: /shop".into()));
+        assert!(!asks(run, json!({ "command": "ls", "availableDecisions": ["acceptForSession"] })).1, "a yes would hold for longer");
+        assert!(!asks(run, json!({ "command": "ls", "kind": "writeStdin" })).1);
+        let change = "item/fileChange/requestApproval";
+        assert!(!asks(change, json!({ "itemId": "f" })).1, "nobody knows what it changes");
+        let file = json!([{ "path": "cart.rs", "kind": { "type": "update" }, "diff": "-one\n+two" }]);
+        told.began(&json!({ "type": "fileChange", "id": "f", "changes": file }));
+        let Did::Wants(asked) = told.message(&json!({ "id": 8, "method": change, "params": { "itemId": "f" } })).pop().unwrap().0 else { panic!() };
+        assert_eq!((asked.open, asked.about, asked.text), (true, "cart.rs".into(), "update cart.rs\n-one\n+two".into()));
     }
 }

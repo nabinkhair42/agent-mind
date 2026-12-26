@@ -78,7 +78,7 @@ fn thoughts_steps_and_turns_are_known_while_a_message_grows() {
         theirs.execute("INSERT OR REPLACE INTO session_v2 VALUES ('ses_1', 'p', NULL, '/none/shop', 'Cents', ?1, ?2)", (start, start + at + seq)).unwrap();
     };
     let thinking = |ended: Option<i64>| json!({"type":"reasoning","text":"**Counting**\n\nIn cents.","time":{"created":start + 1000,"completed":ended.map(|ms| start + ms)}});
-    let failed = json!({"type":"tool","name":"bash","state":{"status":"error","input":{"command":"cargo test"},"error":{"message":"left: 1049"}},"time":{"created":start + 4000,"ran":start + 4000,"completed":start + 9000}});
+    let failed = json!({"type":"tool","id":"call_1","name":"bash","state":{"status":"error","input":{"command":"cargo test"},"error":{"message":"left: 1049"}},"time":{"created":start + 4000,"ran":start + 4000,"completed":start + 9000}});
     let mut store = Store::open(&dir.join("graph.db")).unwrap();
     let mut ingester = Ingester::new();
     put("m1", "user", 1, 0, json!({"text":"Count in cents"}));
@@ -96,6 +96,11 @@ fn thoughts_steps_and_turns_are_known_while_a_message_grows() {
     let steps = stretch(&store.conn, answer).unwrap().unwrap().steps().unwrap().unwrap();
     let seen: Vec<_> = steps.iter().map(|step| (step.kind, step.text.as_str(), step.more.as_str(), step.ms, step.failed)).collect();
     assert_eq!(seen, [(Kind::Thought, "Counting", "In cents.", Some(2000), false), (Kind::Ran, "cargo test", "left: 1049", Some(5000), true)]);
+
+    let record = crate::steps::record(&store.conn, "session:ses_1").unwrap().unwrap();
+    let opened = record.output(&steps[1].id).unwrap().unwrap();
+    assert_eq!((opened.asked.as_str(), opened.text.as_deref()), ("cargo test", Some("left: 1049")));
+    assert!(record.output("call_2").unwrap().is_none() && record.output("").unwrap().is_none());
 
     // A graph from before it noted these gets them when somebody opens the session.
     store.conn.execute_batch("DELETE FROM thought; DELETE FROM worked; UPDATE source SET noted = 0").unwrap();

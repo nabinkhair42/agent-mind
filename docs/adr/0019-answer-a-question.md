@@ -14,6 +14,7 @@ Allowing is a right, like choosing a mode ([decision 0016](0016-modes.md)). Only
 
 ## Consequences
 
-- It works for Claude Code with the add-on of AgentMind 0.3.2 or later. For the other agents the page still says where to answer.
+- It works for Claude Code with the add-on of AgentMind 0.3.2 or later, for Codex in its shared server, for OpenCode, and for Copilot in VS Code. For the other agents the page still says where to answer.
+- Where an agent offers only a yes that holds for longer, there are no buttons, and the page says where to answer.
 - What does not fit into 8,000 characters has no buttons, because the person would not see all of it. A secret in it is hidden, as everywhere.
 - A question that was open before the add-on was there cannot be answered here. The turn can be stopped.
