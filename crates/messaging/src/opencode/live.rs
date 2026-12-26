@@ -3,7 +3,7 @@
 use super::{LARGEST, Server, server};
 use crate::local::{LIMIT, Timed, wait};
 use crate::{Res, Tell};
-use agentmind::live::{Did, now, uses};
+use agentmind::live::{Did, Permission, now, permission, uses};
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
 use std::io::{BufRead, BufReader, Read};
@@ -44,7 +44,8 @@ pub fn listen(state: &Path, session: &str, tell: &mut Tell) -> Res<bool> {
 #[derive(Default)]
 struct Session {
     id: String,
-    tools: HashMap<String, String>,
+    /// The name and the input of each tool that runs.
+    tools: HashMap<String, (String, Value)>,
     /// The texts whose beginning was before the stream. Their pieces have no place, so the server is asked for all of
     /// them again: at most once a second for words, and when it ends for a thought, which is empty there until then.
     joined: HashSet<String>,
@@ -72,7 +73,7 @@ impl Session {
                 Some("reasoning") if part["time"]["completed"].is_null() => out.push((Did::Thinks { id: id.clone(), text, more: false }, now())),
                 Some("tool") if matches!(part["state"]["status"].as_str(), Some("streaming" | "running")) => {
                     let name = part["name"].as_str().unwrap_or_default();
-                    self.tools.insert(id.clone(), name.into());
+                    self.tools.insert(id.clone(), (name.into(), part["state"]["input"].clone()));
                     out.push((uses(&id, name, &part["state"]["input"]), now()));
                     continue;
                 }
@@ -80,16 +81,34 @@ impl Session {
             }
             self.joined.insert(id);
         }
-        for what in ["permission", "form"] {
-            let asks = server.get(&format!("/api/session/{}/{what}", self.id))?;
-            out.extend(asks["data"].as_array().into_iter().flatten().filter_map(|ask| Some((Did::Asks(ask["id"].as_str()?.into()), now()))));
-        }
+        let asks = |what: &str| server.get(&format!("/api/session/{}/{what}", self.id));
+        out.extend(asks("permission")?["data"].as_array().into_iter().flatten().map(|ask| (Did::Wants(self.wants(ask)), now())));
+        out.extend(asks("form")?["data"].as_array().into_iter().flatten().filter_map(|ask| Some((Did::Asks(ask["id"].as_str()?.into()), now()))));
         Ok(out)
     }
 
     /// Nothing from an OpenCode that does not say it: then the turn cannot be stopped here.
     fn named(&self, server: &Server) -> Option<(Did, i64)> {
         Some((Did::Turn(server.turn(&self.id).ok()?), now()))
+    }
+
+    /// What it asks before it uses a tool. That can reach further than the input of the tool says, such as into another folder.
+    fn wants(&self, ask: &Value) -> Permission {
+        let text = |name: &str| ask[name].as_str().unwrap_or_default();
+        let (id, action, more) = (text("id"), text("action"), &ask["metadata"]);
+        let tool = self.tools.get(ask["source"]["id"].as_str().unwrap_or_default()).filter(|(_, input)| input.is_object());
+        let mut asked = tool.map_or_else(|| permission(id, action, more), |(name, input)| permission(id, name, input));
+        // Without the input nobody sees all of it.
+        asked.open &= tool.is_some() || ask["source"].is_null();
+        let on: Vec<&str> = ask["resources"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
+        let said = |on: &&str| !on.contains('*') && asked.text.contains(on);
+        if !tool.is_some_and(|(name, _)| name == action || !on.is_empty() && on.iter().all(said)) {
+            asked.text += &format!("\n{action}: {}", on.join(", "));
+            let more = more.as_object().filter(|_| tool.is_some()).into_iter().flatten();
+            asked.text.extend(more.map(|(name, value)| format!("\n{name}: {}", value.as_str().map_or_else(|| value.to_string(), String::from))));
+        }
+        asked.text = [asked.text.trim(), text("message")].join("\n").trim().into();
+        asked
     }
 
     /// All of the words whose beginning was missed.
@@ -141,16 +160,22 @@ impl Session {
                 vec![Did::Says { id: part("text"), text: text("text"), more: false }, Did::Ends(part("text"))]
             }
             "session.tool.input.started" => {
-                self.tools.insert(id.clone(), text("name"));
+                self.tools.insert(id.clone(), (text("name"), Value::Null));
                 vec![uses(&id, &text("name"), &Value::Null)]
             }
-            "session.tool.called" => self.tools.get(&id).map(|name| uses(&id, name, &data["input"])).into_iter().collect(),
+            "session.tool.called" => {
+                let called = self.tools.get_mut(&id).map(|(name, input)| {
+                    *input = data["input"].clone();
+                    uses(&id, name, input)
+                });
+                called.into_iter().collect()
+            }
             "session.tool.success" | "session.tool.failed" => {
                 self.tools.remove(&id);
                 let output = data["error"]["message"].as_str().unwrap_or_default().into();
                 vec![if kind.ends_with("failed") { Did::Fails { id, output } } else { Did::Ends(id) }]
             }
-            "permission.asked" => vec![Did::Asks(id)],
+            "permission.asked" => vec![Did::Wants(self.wants(data))],
             "permission.replied" => vec![Did::Ends(text("requestID"))],
             "form.created" => vec![Did::Asks(data["form"]["id"].as_str().unwrap_or_default().into())],
             "form.replied" | "form.cancelled" => vec![Did::Ends(id)],
@@ -352,7 +377,7 @@ mod tests {
             (event("session.text.ended", part("text", "There are three.")), Some(Doing::Works), "There are three."),
             (event("session.tool.input.started", json!({ "id": "c", "name": "bash" })), Some(Doing::Uses(Kind::Ran, String::new())), "There are three."),
             (event("session.tool.called", json!({ "id": "c", "input": { "command": "ls" } })), Some(Doing::Uses(Kind::Ran, "ls".into())), "There are three."),
-            (event("permission.asked", json!({ "id": "p" })), Some(Doing::Asks), "There are three."),
+            (event("permission.asked", json!({ "id": "p", "action": "external_directory", "resources": ["/other/*"], "source": { "type": "tool", "id": "c" } })), Some(Doing::Asks), "There are three."),
             (event("permission.replied", json!({ "requestID": "p" })), Some(Doing::Uses(Kind::Ran, "ls".into())), "There are three."),
             (event("session.tool.success", json!({ "id": "c" })), Some(Doing::Works), "There are three."),
             (event("form.created", json!({ "form": { "id": "f", "sessionID": "ses_a" } })), Some(Doing::Asks), "There are three."),
@@ -363,6 +388,8 @@ mod tests {
             told.event(&event).into_iter().for_each(|(did, at)| turn.take(did, at));
             let live = turn.live(now());
             assert_eq!((live.doing, live.words.concat().as_str()), (doing, words), "{event}");
+            let wants = live.permission.map(|asked| (asked.open, asked.kind, asked.text));
+            assert_eq!(wants, (event["type"] == "permission.asked").then(|| (true, Kind::Ran, "ls\nexternal_directory: /other/*".into())), "all that it may do then");
         }
     }
 }

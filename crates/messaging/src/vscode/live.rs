@@ -3,9 +3,11 @@
 use super::find;
 use crate::local::wait;
 use crate::{Res, Tell};
-use agentmind::live::{Did, now, seconds, uses};
+use agentmind::live::{Did, Permission, now, permission, seconds, uses};
 use serde_json::{Value, json};
 use std::collections::HashMap;
+use std::collections::hash_map::DefaultHasher;
+use std::hash::{Hash as _, Hasher as _};
 use std::path::Path;
 use std::time::Duration;
 
@@ -35,6 +37,8 @@ pub fn listen(user_data: &Path, session: &str, tell: &mut Tell) -> Res<bool> {
 struct Chat {
     /// The names of the tools that run, by the id of the call: only its start holds it.
     tools: HashMap<String, String>,
+    /// The questions that are open, by the id of the call.
+    asks: HashMap<String, String>,
     /// The part it writes. The host does not say when one ends: the next thing it does ends it.
     writes: Option<String>,
 }
@@ -72,15 +76,16 @@ impl Chat {
                 out.push(uses(&id, &text("toolName"), &Value::Null));
             }
             // Without `confirmed` it waits for the person to allow it.
-            "chat/toolCallReady" => self.tool(&id, &action["toolInput"], action["confirmed"].is_null(), &mut out),
+            "chat/toolCallReady" => self.tool(&id, action, &action["toolInput"], action["confirmed"].is_null(), &mut out),
             "chat/toolCallAuthRequired" => out.push(Did::Asks(ask)),
             "chat/toolCallAuthResolved" | "chat/toolCallResultConfirmed" => out.push(Did::Ends(ask)),
             "chat/toolCallConfirmed" => {
-                out.push(Did::Ends(ask));
+                out.push(Did::Ends(self.asks.remove(&id).unwrap_or(ask)));
                 out.extend((action["approved"] == false).then_some(Did::Ends(id)));
             }
             "chat/toolCallComplete" => {
                 self.tools.remove(&id);
+                out.extend(self.asks.remove(&id).map(Did::Ends));
                 let output = action["result"]["error"]["message"].as_str().unwrap_or_default().into();
                 let over = if action["result"]["success"] == false { Did::Fails { id, output } } else { Did::Ends(id) };
                 out.extend([over, if action["requiresResultConfirmation"] == true { Did::Asks(ask) } else { Did::Ends(ask) }]);
@@ -120,7 +125,8 @@ impl Chat {
                     self.tools.insert(id.into(), call["toolName"].as_str().unwrap_or_default().into());
                     // Half of an input could show the beginning of a secret.
                     let input = if status == "streaming" { &Value::Null } else { &call["toolInput"] };
-                    self.tool(id, input, matches!(status, "pending-confirmation" | "auth-required"), out);
+                    self.tool(id, call, input, status == "pending-confirmation", out);
+                    out.extend((status == "auth-required").then(|| Did::Asks(format!("ask/{id}"))));
                 } else if status == "pending-result-confirmation" {
                     out.push(Did::Asks(format!("ask/{id}")));
                 }
@@ -131,17 +137,49 @@ impl Chat {
     }
 
     /// A shell command comes as it is, and every other input as a text with JSON in it.
-    fn tool(&mut self, id: &str, input: &Value, asks: bool, out: &mut Vec<Did>) {
+    fn tool(&mut self, id: &str, call: &Value, input: &Value, asks: bool, out: &mut Vec<Did>) {
         let Some(name) = self.tools.get(id) else { return };
-        let text = input.as_str().unwrap_or_default();
-        let fields = serde_json::from_str(text).ok().filter(Value::is_object).unwrap_or_else(|| json!({ "command": text }));
-        out.push(uses(id, name, &fields));
-        out.extend(asks.then(|| Did::Asks(format!("ask/{id}"))));
+        out.push(uses(id, name, &fields(input)));
+        if asks {
+            let asked = wants(id, name, call);
+            self.asks.insert(id.into(), asked.id.clone());
+            out.push(Did::Wants(asked));
+        }
     }
 
     fn wrote(&mut self, out: &mut Vec<Did>) {
         out.extend(self.writes.take().map(Did::Ends));
     }
+}
+
+fn fields(input: &Value) -> Value {
+    let text = input.as_str().unwrap_or_default();
+    serde_json::from_str(text).ok().filter(Value::is_object).unwrap_or_else(|| json!({ "command": text }))
+}
+
+/// What a call asks before it runs. One call can ask twice, so the name of the question holds what it is about.
+pub(super) fn wants(id: &str, name: &str, call: &Value) -> Permission {
+    let words = |name: &str| call[name].as_str().or(call[name]["markdown"].as_str()).unwrap_or_default();
+    let mut hash = DefaultHasher::new();
+    ["toolInput", "confirmationTitle", "invocationMessage", "options"].map(|name| call[name].to_string()).hash(&mut hash);
+    let mut asked = permission(&format!("ask/{id}/{:x}", hash.finish()), name, &fields(&call["toolInput"]));
+    // A long input is only named. And a yes that holds for longer is given in VS Code.
+    asked.open &= call["toolInput"].is_string() && option(call, "approve").is_some();
+    // They say when the call wants more than its input shows, such as to run outside of the sandbox.
+    for said in [words("confirmationTitle"), words("invocationMessage")] {
+        if !said.is_empty() && !asked.text.contains(said) {
+            asked.text = format!("{said}\n{}", asked.text);
+        }
+    }
+    asked
+}
+
+/// The choice that VS Code offers for a yes or a no that counts once: `group` stands at those that hold for longer. Null when
+/// it offers none at all, which means the same.
+pub(super) fn option(call: &Value, kind: &str) -> Option<Value> {
+    let Some(all) = call["options"].as_array().filter(|all| !all.is_empty()) else { return Some(Value::Null) };
+    let fits = |one: &&Value| one["kind"] == kind && (kind == "deny" || one["group"].is_null());
+    all.iter().find(fits).map(|one| one["id"].clone())
 }
 
 fn began(turn: &Value) -> Vec<Did> {
@@ -158,6 +196,24 @@ pub(super) mod tests {
     use super::*;
     use agentmind::live::{Doing, Turn};
     use agentmind::steps::Kind;
+
+    #[test]
+    fn a_question_is_shown_whole_and_only_a_yes_for_once_is_given_from_here() {
+        let options = |first: &str, group: Value| json!([{ "id": first, "kind": "approve", "group": group }, { "id": "skip", "kind": "deny", "group": 2 }]);
+        let ask = |options: Value| json!({ "type": "chat/toolCallReady", "toolCallId": "a", "toolInput": "rm cart.rs", "confirmationTitle": "Run outside of the sandbox", "invocationMessage": { "markdown": "Clean up" }, "options": options });
+        let (once, longer) = (ask(options("allow-once", Value::Null)), ask(options("allow-session", 1.into())));
+        let asked = wants("a", "bash", &once);
+        assert_eq!((asked.open, asked.text.as_str()), (true, "Clean up\nRun outside of the sandbox\nrm cart.rs"));
+        assert_eq!([option(&once, "approve"), option(&once, "deny")], [Some("allow-once".into()), Some("skip".into())]);
+        assert!(!wants("a", "bash", &longer).open && wants("a", "bash", &ask(Value::Null)).open);
+        assert_ne!(asked.id, wants("a", "bash", &longer).id, "one call can ask twice");
+        assert!(!wants("a", "bash", &json!({ "toolInput": { "uri": "made-up:/long" } })).open, "nobody sees all of it");
+        let (mut told, mut turn) = (Chat::default(), Turn::default());
+        for (action, open) in [(json!({ "type": "chat/toolCallStart", "toolCallId": "a", "toolName": "bash" }), None), (once, Some(true)), (json!({ "type": "chat/toolCallConfirmed", "toolCallId": "a", "approved": true }), None)] {
+            told.action(&action).into_iter().for_each(|(did, at)| turn.take(did, at));
+            assert_eq!(turn.live(now()).permission.map(|asked| asked.open), open, "{action}");
+        }
+    }
 
     /// A running turn as the stand-in host gives it, and what follows.
     pub fn turn() -> Value {

@@ -347,11 +347,17 @@ pub fn stop(store: &Store, homes: &Homes, session: &str, turn: &str) -> Res<()> 
 pub fn permit(store: &Store, homes: &Homes, session: &str, id: &str, yes: bool) -> Res<()> {
     check_session(session)?;
     let (path, _) = source(store, session)?.ok_or("That session is not on this computer.")?;
-    if Agent::of_source(&path) != Agent::Claude || !agentmind::models::is_id(id) {
-        return Err("AgentMind cannot answer that.".into());
+    match Agent::of_source(&path) {
+        _ if !agentmind::models::is_id(id) => Err("AgentMind cannot answer that.".into()),
+        Agent::Claude => claude::permit(&homes.data, session, id, yes),
+        Agent::Codex => codex::permit(&homes.codex, session, id, yes),
+        Agent::OpenCode => opencode::permit(&homes.opencode, session, id, yes),
+        Agent::Copilot => vscode::permit(&homes.vscode, session, id, yes),
+        Agent::Antigravity | Agent::Kiro | Agent::Cursor => Err("AgentMind cannot answer that.".into()),
     }
-    claude::permit(&homes.data, session, id, yes)
 }
+
+const ANSWERED: &str = "It does not wait for this answer any more.";
 
 pub type Tell<'a> = dyn FnMut(Option<(Did, i64)>) -> bool + 'a;
 

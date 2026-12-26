@@ -296,6 +296,49 @@ pub fn stop(user_data: &Path, session: &str, turn: &str) -> Res<bool> {
     Ok(last?)
 }
 
+/// Answers what the session asks before it uses a tool, only this once.
+pub fn permit(user_data: &Path, session: &str, id: &str, yes: bool) -> Res<()> {
+    let (wanted, id) = (session.to_string(), id.to_string());
+    let answer = move |host: Res<Host>| {
+        let mut host = host.ok()?;
+        let chat = host.chat(&wanted)?;
+        let mut answer = || -> Res<()> {
+            let view = json!({ "channel": chat, "view": { "turns": 1 } });
+            let waits = |state: &Value| {
+                let calls = state["activeTurn"]["responseParts"].as_array().into_iter().flatten().map(|part| &part["toolCall"]);
+                let asks = |call: &&Value| {
+                    let text = |name: &str| call[name].as_str().unwrap_or_default();
+                    let asked = live::wants(text("toolCallId"), text("toolName"), call);
+                    call["status"] == "pending-confirmation" && asked.id == id && asked.open
+                };
+                calls.into_iter().find(asks).cloned()
+            };
+            let state = host.call("subscribe", view.clone())?["snapshot"]["state"].take();
+            let call = waits(&state).ok_or(crate::ANSWERED)?;
+            let mut action = json!({ "type": "chat/toolCallConfirmed", "turnId": state["activeTurn"]["id"], "toolCallId": call["toolCallId"], "approved": yes });
+            let said = if yes { ("confirmed", "user-action") } else { ("reason", "denied") };
+            action[said.0] = said.1.into();
+            if let Some(option) = live::option(&call, if yes { "approve" } else { "deny" }).filter(|option| !option.is_null()) {
+                action["selectedOptionId"] = option;
+            }
+            host.call("dispatchAction", json!({ "channel": chat, "clientSeq": 1, "action": action }))?;
+            // It answers also when it refused, so the chat itself has to show it.
+            let state = host.call("subscribe", view)?["snapshot"]["state"].take();
+            if waits(&state).is_some() { Err("VS Code did not take it. Answer there.".into()) } else { Ok(()) }
+        };
+        Some(answer().map_err(|e| e.to_string()))
+    };
+    let mut last = Err("VS Code is not running this session now. Answer there.".to_string());
+    // Two hosts can list the same session, and only one of them runs it.
+    for answer in ask(user_data, Instant::now() + LIMIT, answer) {
+        last = answer;
+        if last.is_ok() {
+            break;
+        }
+    }
+    Ok(last?)
+}
+
 /// Whether a follow-up waits in the session's chat, or is what it works on now.
 fn has(user_data: &Path, session: &str, key: &str, text: &str) -> bool {
     let (wanted, id, words) = (session.to_string(), format!("agentmind-{key}"), text.to_string());

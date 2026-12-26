@@ -377,6 +377,15 @@ Claude Code also ends a turn that waits for a permission (tried with 2.1.352).
 
 ## Answering a question
 
+| Agent | What it asks | The answer | Not from here |
+|---|---|---|---|
+| Claude Code | the add-on, see below | the add-on | questions in words, plans |
+| Codex, in its shared server | `item/commandExecution/requestApproval` and `item/fileChange/requestApproval`. A client that joins the session with `thread/resume` gets the open ones again | the result `accept` or `decline` to that request. The [server](https://github.com/openai/codex/blob/rust-v0.178.0/codex-rs/app-server/src/outgoing_message.rs) takes the first answer of any client and tells the others with `serverRequest/resolved` | a session in a program of its own, tools of MCP servers, wider rights for a whole turn, input for a running command |
+| OpenCode | `permission.asked`, and `GET /api/session/<id>/permission` for a page that opens later | `POST …/permission/<request>/reply` with `once` or `reject`. A `reject` without a message ends the turn, so AgentMind sends one | what a helper agent asks |
+| Copilot in VS Code | a tool call with the status `pending-confirmation` | `chat/toolCallConfirmed` with the first option for a yes that has no `group`, or the first for a no | a call with an input that is only named, or for which VS Code offers no yes for once |
+
+Tried with Codex 0.178.0, OpenCode 2.6.4 and VS Code 1.151.1, a made-up home and a stand-in model: a yes, a no, and a second answer, which comes too late and is refused. The buttons stand only where all of it is shown: for a change of Codex that is the diff of its item, because the question itself only names it.
+
 Claude Code raises `classic.PermissionRequest` for a mod when it asks for a permission, with `tool_name` and `tool_input`. It shows its own question at the same time, and takes back that one when the mod answers `{ decision: { behavior: "allow" } }` or `deny` with a `message`. A hook has ten seconds of its own time, but the time in which it reads from a child does not count. So the mod starts `agentmind claude-answer <session> <question>` for each question, and reads from it until there is an answer. When the person answers in Claude Code, `session.state` leaves `waiting`, and the mod ends the child. Tried with 2.1.352 as VS Code starts it: allow, deny, and an answer there.
 
 **A session keeps the add-on it started with**, also after an update of it. One from before AgentMind 0.3.0 names no turn, so nothing could be stopped there. The add-on writes `joins 2` into its `.alive` file when it does. Tried with 2.1.352, 2.1.358 and a stand-in model:

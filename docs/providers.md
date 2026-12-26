@@ -13,7 +13,7 @@ The goal is one row of "yes" for every feature. "no" means not built yet, "impos
 | Stop | yes | yes | yes | yes | no | no | no | no |
 | Choose model and strength | yes | yes | yes | yes | no | no | no | no |
 | Choose the mode | yes | yes | yes | yes | no | no | no | no |
-| Allow or deny what it asks | yes | no | no | no | no | no | no | no |
+| Allow or deny what it asks | yes | [in its shared server](agents.md#answering-a-question) | yes | yes | no | no | no | no |
 | Its own `/commands` | yes | no | yes | yes | no | no | no | no |
 | Pictures and files | yes | yes | yes | yes | no | no | no | no |
 | Fork | yes | yes | yes | no | no | no | no | no |

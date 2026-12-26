@@ -296,6 +296,23 @@ pub fn stop(state: &Path, session: &str, turn: &str) -> Res<bool> {
     }
 }
 
+/// Answers what the session asks, only this once. After a no it goes on without it.
+pub fn permit(state: &Path, session: &str, id: &str, yes: bool) -> Res<()> {
+    let server = server(state).ok_or("OpenCode's background server is not running on this computer.")?;
+    let asks = server.get(&format!("/api/session/{session}/permission"))?;
+    if !asks["data"].as_array().into_iter().flatten().any(|ask| ask["id"] == id) {
+        return Err(crate::ANSWERED.into());
+    }
+    // Without a message a no would end the turn.
+    let answer = if yes { json!({ "decision": "once" }) } else { json!({ "decision": "reject", "message": "The user denied this." }) };
+    let (status, answer) = server.request("POST", &format!("/api/session/{session}/permission/{id}/reply"), Some(&answer.to_string()))?;
+    match status {
+        200..=299 => Ok(()),
+        404 => Err(crate::ANSWERED.into()),
+        _ => Err(format!("OpenCode did not take it ({status}): {}", answer["message"].as_str().unwrap_or_default()).into()),
+    }
+}
+
 /// Copies a session with all it holds, or with all that stands before one message, and returns the copy's id. No model is
 /// asked.
 pub fn fork(state: &Path, session: &str, before: Option<&str>) -> Res<String> {
