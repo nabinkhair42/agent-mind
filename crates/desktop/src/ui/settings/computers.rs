@@ -314,7 +314,9 @@ impl Computers {
     }
 
     fn ask_to_remove(&mut self, computer: &Computer, window: &mut Window, cx: &mut Context<Self>) {
-        let (this, id, name) = (cx.entity().downgrade(), computer.id.clone(), computer.name.clone());
+        let this = cx.entity().downgrade();
+        let id = computer.id.clone();
+        let name = computer.name.clone();
         window.open_alert_dialog(cx, move |alert, _, cx| {
             let (this, id) = (this.clone(), id.clone());
             let about = "It leaves the whole team for good, and keeps what it already has.";
@@ -327,7 +329,9 @@ impl Computers {
 
     /// Agents then do what comes from there without a second thought, so the person says so on purpose.
     fn ask_if_mine(&mut self, computer: &Computer, window: &mut Window, cx: &mut Context<Self>) {
-        let (this, id, name) = (cx.entity().downgrade(), computer.id.clone(), computer.name.clone());
+        let this = cx.entity().downgrade();
+        let id = computer.id.clone();
+        let name = computer.name.clone();
         window.open_alert_dialog(cx, move |alert, _, cx| {
             let (this, id) = (this.clone(), id.clone());
             let about = "Agents here then take its prompts as if you typed them on this device, and the files of their sessions open there. Do the same on the other device, so that it works both ways.";

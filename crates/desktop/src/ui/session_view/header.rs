@@ -69,7 +69,9 @@ impl SessionView {
 
     /// The title, which opens the menu of the session.
     fn title(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let (view, session, shared) = (cx.entity(), self.session.clone(), self.shared.clone());
+        let view = cx.entity();
+        let session = self.session.clone();
+        let shared = self.shared.clone();
         let title = SharedString::from(session.title.clone());
         let gap = px(6.);
         let name = h_flex()

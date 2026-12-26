@@ -239,8 +239,13 @@ pub(super) fn config(c: &Colors, mode: ThemeMode) -> ThemeConfig {
         // The kit's own are too pale on a changed line, or red, which is kept for errors and removed lines.
         let syntax = &mut code.syntax;
         let grey = serde_json::from_value(serde_json::json!({ "color": "#4d4d4d" })).ok();
-        (syntax.comment, syntax.comment_doc, syntax.link_uri) = (grey, grey, grey);
-        (syntax.attribute, syntax.boolean, syntax.constant, syntax.variable_special) = (syntax.type_, syntax.type_, syntax.type_, syntax.type_);
+        syntax.comment = grey;
+        syntax.comment_doc = grey;
+        syntax.link_uri = grey;
+        syntax.attribute = syntax.type_;
+        syntax.boolean = syntax.type_;
+        syntax.constant = syntax.type_;
+        syntax.variable_special = syntax.type_;
         (syntax.string_special, syntax.string_special_symbol) = (syntax.string, syntax.string);
     }
     config.highlight = Some(code);

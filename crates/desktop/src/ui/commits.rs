@@ -42,7 +42,10 @@ impl Commits {
 
     /// Another session: nothing of the one before stays.
     pub fn clear(&mut self, cx: &mut Context<Self>) {
-        (self.list, self.open, self.selected, self.scroll) = (None, None, 0, UniformListScrollHandle::new());
+        self.list = None;
+        self.open = None;
+        self.selected = 0;
+        self.scroll = UniformListScrollHandle::new();
         cx.notify();
     }
 
@@ -50,7 +53,10 @@ impl Commits {
         // A new commit comes first, so the selected one moves down.
         let chosen = self.list.as_ref().and_then(|old| old.get(self.selected)).map(|c| c.hash.clone());
         self.selected = list.iter().position(|c| Some(&c.hash) == chosen.as_ref()).unwrap_or(0);
-        (self.session, self.place, self.list, self.today) = (session, place, Some(list), today);
+        self.session = session;
+        self.place = place;
+        self.list = Some(list);
+        self.today = today;
         cx.notify();
     }
 
@@ -94,7 +100,9 @@ impl Commits {
 
     fn row(&self, ix: usize, lit: bool, ringed: bool, cx: &mut Context<Self>) -> Option<AnyElement> {
         let commit = self.list.as_ref()?.get(ix)?;
-        let (message, when, theme) = (first_line(commit), self.when(commit), cx.theme());
+        let message = first_line(commit);
+        let when = self.when(commit);
+        let theme = cx.theme();
         let (quiet, lit) = (theme.muted_foreground, lit && ix == self.selected);
         let whole = SharedString::from(whole(commit));
         let facts = h_flex().flex_none().gap(theme::NEAR).text_size(theme::SMALL).text_color(quiet);

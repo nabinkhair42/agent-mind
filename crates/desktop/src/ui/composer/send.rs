@@ -163,7 +163,10 @@ impl Composer {
             shown.text = edit.now.clone();
         }
         cx.emit(Did::Read);
-        let (backend, to, new, back) = (self.shared.backend.clone(), id.clone(), edit.now.clone(), edit.clone());
+        let backend = self.shared.backend.clone();
+        let to = id.clone();
+        let new = edit.now.clone();
+        let back = edit.clone();
         let ask = move || {
             backend.reword(&to, edit.followup, &edit.whole, &whole(&new, &named, |id| backend.mention(id, from_computer(&to).is_none()))?)?;
             // Without this answer it ends a little later.

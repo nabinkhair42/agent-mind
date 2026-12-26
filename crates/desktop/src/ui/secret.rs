@@ -139,7 +139,10 @@ pub fn markdown(body: &str) -> String {
 /// The kit takes the text between two dollar signs for a formula, which breaks `**$5**`. A backslash keeps them plain;
 /// in code it would show, so code stays as it is.
 fn plain_dollars(body: &str) -> String {
-    let (mut out, mut fenced, mut code, mut before) = (String::with_capacity(body.len()), false, 0, ' ');
+    let mut out = String::with_capacity(body.len());
+    let mut fenced = false;
+    let mut code = 0;
+    let mut before = ' ';
     for line in body.split_inclusive('\n') {
         let start = line.trim_start();
         if start.starts_with("```") || start.starts_with("~~~") {
@@ -265,7 +268,9 @@ pub fn in_diff(path: &str, diff: &str) -> (String, Vec<Cover>) {
         if found.is_empty() {
             continue;
         }
-        let (mut short, mut from, mut secrets) = (String::new(), 0, Vec::new());
+        let mut short = String::new();
+        let mut from = 0;
+        let mut secrets = Vec::new();
         for (at, name) in found {
             short += &line[from..at.start];
             secrets.push((short.len()..short.len() + IN_CODE.len(), as_drawn(&short).len(), describe(name).into()));

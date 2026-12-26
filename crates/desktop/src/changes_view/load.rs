@@ -25,7 +25,9 @@ impl Changes {
     /// A new task replaces the one before, so a late answer to an old question is never shown.
     pub(super) fn read(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(session) = self.session() else { return cx.notify() };
-        let (backend, compare, first) = (self.backend.clone(), self.compare.clone(), self.outdated);
+        let backend = self.backend.clone();
+        let compare = self.compare.clone();
+        let first = self.outdated;
         let diff = self.diff.read(cx);
         let open = |f: &&File| !first && f.closed.is_some() && !diff.is_file_collapsed(f.diff.path());
         let open: HashSet<String> = self.files().iter().filter(open).map(|f| f.row.file.path.clone()).collect();
@@ -77,7 +79,10 @@ impl Changes {
             self.failed = Some(why.into());
         } else {
             let focused = self.diff.focus_handle(cx).is_focused(window);
-            (self.shown, self.next, self.failed, self.outdated) = (Some(Err(why.into())), None, None, false);
+            self.shown = Some(Err(why.into()));
+            self.next = None;
+            self.failed = None;
+            self.outdated = false;
             if focused {
                 self.focus.focus(window, cx);
             }
@@ -157,7 +162,10 @@ impl Changes {
 
     fn settle(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         (self.colored, self.next_task) = (None, Task::ready(()));
-        (self.failed, self.outdated, self.slow, self.slow_task) = (None, false, false, Task::ready(()));
+        self.failed = None;
+        self.outdated = false;
+        self.slow = false;
+        self.slow_task = Task::ready(());
         self.show_wanted(window, cx);
         if !self.reading {
             self.unchanged(cx);

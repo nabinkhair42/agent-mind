@@ -126,7 +126,9 @@ impl Sidebar {
     }
 
     pub fn turn_to(&mut self, page: Go, cx: &mut Context<Self>) {
-        (self.page, self.cursor, self.button) = (page.clone(), page, None);
+        self.page = page.clone();
+        self.cursor = page;
+        self.button = None;
         self.put_away(cx);
         if !self.pointed {
             self.arrange(cx);

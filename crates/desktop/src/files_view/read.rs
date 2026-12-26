@@ -129,7 +129,9 @@ impl FilesView {
     }
 
     pub(super) fn put(&mut self, shown: Option<Shown>, cx: &mut Context<Self>) {
-        (self.next, self.colored, self.next_task) = (None, None, Task::ready(()));
+        self.next = None;
+        self.colored = None;
+        self.next_task = Task::ready(());
         if let Some(Shown { body: Body::Picture(picture), .. }) = std::mem::replace(&mut self.shown, shown) {
             cx.drop_image(picture, None);
         }

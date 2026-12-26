@@ -93,7 +93,9 @@ fn a_chosen_model_holds_until_the_record_shows_it() {
 #[test]
 fn a_chosen_mode_holds_until_the_session_is_in_it() {
     let mode = |id: &str| Mode { id: id.into(), ..Mode::default() };
-    let (ask, plan, free) = (mode("default"), mode("plan"), session("s", 0, State::Ready));
+    let ask = mode("default");
+    let plan = mode("plan");
+    let free = session("s", 0, State::Ready);
     let can = |all: &[&Mode]| Modes { now: Some(ask.clone()), all: all.iter().map(|mode| (*mode).clone()).collect(), ..Modes::default() };
     let look = |drafts: &mut Drafts, queue: &[Followup], now| {
         drafts.look(&Look { session: &free, queue, known: drafts.newest("s"), asked: Some(&asked(&[(4, "go on")])), today: "", now });

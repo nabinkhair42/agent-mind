@@ -166,7 +166,9 @@ pub fn sentence(text: &str) -> &str {
 /// A sent text as the window shows it, in Markdown: the files and sessions that it names stand out as in the box, and the
 /// quotes below it, which tell the agent about those sessions, are left out.
 pub fn told(text: &str) -> String {
-    let (mut end, mut from, mut sessions) = (text.len(), 0, Vec::new());
+    let mut end = text.len();
+    let mut from = 0;
+    let mut sessions = Vec::new();
     while let Some(at) = text[from..].find(&format!("\n{QUOTED}")).map(|ix| from + ix) {
         let start = text[..at].rfind("\n\n").unwrap_or(at);
         (end, from) = (end.min(start), at + 1);

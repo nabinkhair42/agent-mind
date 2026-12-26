@@ -74,8 +74,12 @@ impl Agents {
     pub fn show(&mut self, session: &Session, cx: &mut Context<Self>) {
         if self.session != session.id {
             (self.session, self.speaker) = (session.id.clone(), words::speaker(session.agent));
-            (self.found, self.lines, self.folds) = (unread(), Vec::new(), HashMap::new());
-            (self.selected, self.open, self.scroll) = (0, None, UniformListScrollHandle::new());
+            self.found = unread();
+            self.lines = Vec::new();
+            self.folds = HashMap::new();
+            self.selected = 0;
+            self.open = None;
+            self.scroll = UniformListScrollHandle::new();
             self.watch(false, cx);
             cx.notify();
         }
@@ -174,7 +178,9 @@ impl Agents {
     }
 
     fn row(&self, ix: usize, lit: bool, ringed: bool, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let (line, theme, no_end) = (self.lines.get(ix)?, cx.theme(), self.no_end);
+        let line = self.lines.get(ix)?;
+        let theme = cx.theme();
+        let no_end = self.no_end;
         let quiet = theme.muted_foreground;
         let row = h_flex().id(("agent", ix)).w_full().h(theme::AGENT_ROW).px(px(10.)).gap(theme::PALETTE_ICON_GAP).rounded(theme::ROW_RADIUS).text_size(theme::BODY);
         let side = |row: AnyElement| Some(div().w_full().px(theme::ROW_SIDE).child(row).into_any_element());

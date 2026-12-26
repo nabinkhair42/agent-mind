@@ -411,7 +411,9 @@ impl Drafts {
         let sending = format!("Sending to {}", words::speaker(session.agent));
         let pending = |s: &Sent, says: String| Pending { key: -s.nr, text: s.shown.clone(), says };
         let mut said: Vec<Pending> = list.iter().filter(|s| s.gone.is_some()).map(|s| pending(s, String::new())).collect();
-        let (free, mut waits, mut tray) = (free(session), false, Vec::new());
+        let free = free(session);
+        let mut waits = false;
+        let mut tray = Vec::new();
         for q in queue {
             let Some(sent) = list.iter_mut().find(|s| s.id == Some(q.id)) else {
                 // The rest is a text that was just saved, which stands below as a new one.

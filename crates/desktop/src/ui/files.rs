@@ -286,7 +286,9 @@ impl Files {
 
     /// A picture that an agent wrote into its text.
     fn shot(&self, url: &str, name: SharedString) -> Option<Shot> {
-        let (at, named, from) = (self.at.clone()?, files::linked(url)?, self.from.clone());
+        let at = self.at.clone()?;
+        let named = files::linked(url)?;
+        let from = self.from.clone();
         Some(Shot::new(name, at.folder().is_some(), move || at.picture(&from, &named.path)))
     }
 
@@ -382,8 +384,12 @@ fn tip(whole: String, says: impl Fn(&App) -> String + 'static) -> impl Fn(&mut W
 pub fn leads(files: &Entity<Files>, path: String, line: Option<u32>, on: Stateful<Div>) -> Stateful<Div> {
     let shown = shown_path(&path);
     let whole = line.map_or(shown.clone(), |line| format!("{shown}:{line}"));
-    let (look, says, go) = (files.clone(), files.clone(), files.clone());
-    let (hovered, asked, copied) = (path.clone(), path.clone(), (files.clone(), path.clone()));
+    let look = files.clone();
+    let says = files.clone();
+    let go = files.clone();
+    let hovered = path.clone();
+    let asked = path.clone();
+    let copied = (files.clone(), path.clone());
     let on = with_menu(on, "File", None, move || {
         let (files, path) = copied.clone();
         vec![Row::Item(Item::new("Copy path", IconName::Copy, move |_, cx| {

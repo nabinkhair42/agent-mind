@@ -22,8 +22,12 @@ use std::sync::Arc;
 
 /// One of the rows before a message, with all of them.
 pub(super) fn done(rows: &[Row], ix: usize, done: &Done, view: &Entity<Transcript>, cx: &App) -> AnyElement {
-    let (row, next, (above, below)) = (&rows[ix], rows.get(ix + 1), joined(rows, ix));
-    let (key, n, quiet) = (row.key, done.n, cx.theme().muted_foreground);
+    let row = &rows[ix];
+    let next = rows.get(ix + 1);
+    let (above, below) = joined(rows, ix);
+    let key = row.key;
+    let n = done.n;
+    let quiet = cx.theme().muted_foreground;
     let last = next.is_none_or(|next| next.done.is_none());
     let side = (theme::SMALL_ICON + theme::CLOSE) * done.depth.saturating_sub(1) as f32;
     let place = div().w_full().max_w(theme::MEASURE).pl(side).when(last, |d| d.pb(theme::CLOSE)).text_size(theme::BODY).text_color(quiet);
@@ -149,7 +153,9 @@ fn to_session(session: Option<Arc<agentmind_desktop::graph::Session>>, title: Sh
 
 /// A message of another agent session: one quiet line, which opens to all of it.
 fn letter(rows: &[Row], ix: usize, told: &Told, view: &Entity<Transcript>, cx: &App) -> AnyElement {
-    let (row, quiet, open) = (&rows[ix], cx.theme().muted_foreground, view.read(cx).unfolded.contains(&rows[ix].key));
+    let row = &rows[ix];
+    let quiet = cx.theme().muted_foreground;
+    let open = view.read(cx).unfolded.contains(&rows[ix].key);
     let (name, title) = match &told.by {
         Some(by) => {
             let session = talk::find(&view.read(cx).shared.sessions.borrow(), by);
@@ -326,7 +332,9 @@ pub(super) fn tail(tail: &Tail, rows: &[Row], names: (&'static str, Option<&'sta
 
 /// `names` are the agent's, and that of who leads a sub-agent.
 pub(super) fn message(rows: &[Row], ix: usize, names: (&'static str, Option<&'static str>), view: &Entity<Transcript>, window: &Window, cx: &App) -> AnyElement {
-    let (row, theme, (agent, lead)) = (&rows[ix], cx.theme(), names);
+    let row = &rows[ix];
+    let theme = cx.theme();
+    let (agent, lead) = names;
     if let Some(before) = &row.done {
         return done(rows, ix, before, view, cx);
     }

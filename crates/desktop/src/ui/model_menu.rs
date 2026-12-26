@@ -47,12 +47,16 @@ pub fn models(all: &[Model], now: &Picked, pick: Pick) -> Vec<Row> {
 /// so few.
 pub fn modes(all: &[Mode], now: Option<&str>, free: Option<String>, risk: &str, note: &str, pick: PickMode) -> Vec<Row> {
     let row = |mode: Option<&Mode>, name: &str, about: &str| {
-        let (pick, picked, id) = (pick.clone(), mode.cloned(), mode.map(|mode| mode.id.as_str()));
+        let pick = pick.clone();
+        let picked = mode.cloned();
+        let id = mode.map(|mode| mode.id.as_str());
         let (asks, risk) = (mode.filter(|mode| mode.is_unchecked() && id != now).map(|mode| format!("Turn on {}?", mode.name)), risk.to_string());
         let loses = mode.is_some_and(Mode::is_unchecked);
         let take = move |window: &mut Window, cx: &mut App| {
             let Some(asks) = asks.clone() else { return pick(picked.clone(), cx) };
-            let (pick, picked, risk) = (pick.clone(), picked.clone(), risk.clone());
+            let pick = pick.clone();
+            let picked = picked.clone();
+            let risk = risk.clone();
             window.open_alert_dialog(cx, move |alert, _, cx| {
                 let (pick, picked) = (pick.clone(), picked.clone());
                 parts::asking_to_lose(alert, asks.clone(), risk.clone(), "Turn on", cx).on_ok(move |_, _, cx| {

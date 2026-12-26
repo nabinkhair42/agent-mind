@@ -123,7 +123,9 @@ impl Usage {
                 if self.shown == ix && self.failed.is_none() && self.read[ix].as_ref() == Some(&read) {
                     return;
                 }
-                (self.read[ix], self.shown, self.failed) = (Some(read), ix, None);
+                self.read[ix] = Some(read);
+                self.shown = ix;
+                self.failed = None;
             }
             // What is there already stays.
             Err(why) => self.failed = Some(why),
@@ -215,7 +217,9 @@ impl Usage {
     fn total(&self, used: &Used, cx: &App) -> Div {
         let (sums, quiet) = (&self.sums, cx.theme().muted_foreground);
         let counting = (!used.complete).then(|| div().id("usage-state").role(Role::Status).child("Still counting older sessions"));
-        let (cost, all, sessions) = (self.cost(), self.n(&sums.total), words::count(sums.sessions, "session"));
+        let cost = self.cost();
+        let all = self.n(&sums.total);
+        let sessions = words::count(sums.sessions, "session");
         let unpriced = sums.total.cost.unpriced;
         let without = (unpriced > 0).then(|| format!("{} tokens are left out: they have no known price.", words::tokens(unpriced)));
         let notes = ["At API prices. Your subscription is not billed by token.".into()].into_iter().chain(without);

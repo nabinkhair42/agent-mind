@@ -116,9 +116,16 @@ impl FilesView {
     /// Another session: nothing of the one before stays.
     pub fn show(&mut self, at: Option<Root>, window: &mut Window, cx: &mut Context<Self>) {
         self.put(None, cx);
-        (self.at, self.asked, self.list, self.listed) = (at, None, Self::new_list(window, cx), None);
-        (self.list_task, self.listing, self.list_again) = (Task::ready(()), false, false);
-        (self.wanted, self.browsing, self.source) = (None, false, false);
+        self.at = at;
+        self.asked = None;
+        self.list = Self::new_list(window, cx);
+        self.listed = None;
+        self.list_task = Task::ready(());
+        self.listing = false;
+        self.list_again = false;
+        self.wanted = None;
+        self.browsing = false;
+        self.source = false;
         (self.file_task, self.reading) = (Task::ready(()), None);
         cx.notify();
     }
@@ -289,7 +296,9 @@ impl FilesView {
 
     fn lines(&self, lines: &Lines, window: &Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let focused = lines.diff.focus_handle(cx).is_focused(window) && window.last_input_was_keyboard();
-        let (size, rem, wrap) = (cx.theme().mono_font_size, window.rem_size(), self.shared.layout.get().wrap);
+        let size = cx.theme().mono_font_size;
+        let rem = window.rem_size();
+        let wrap = self.shared.layout.get().wrap;
         let width = if self.beside() { self.width - theme::FILE_LIST } else { self.width };
         // What the kit leaves for the text beside the numbers, the lane for the bars and the edges.
         let room = width - (size * 0.7 * lines.digits as f32 + rem) - size * 1.6 - rem * 1.5;

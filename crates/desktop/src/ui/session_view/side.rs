@@ -83,7 +83,9 @@ impl SessionView {
             }
             _ => Place::Here,
         };
-        let (session, list, today) = (self.session.id.clone(), detail.commits.clone(), detail.today.clone());
+        let session = self.session.id.clone();
+        let list = detail.commits.clone();
+        let today = detail.today.clone();
         let (edited, committed) = (detail.files.clone(), !list.is_empty());
         self.commits.update(cx, |commits, cx| commits.show(session.clone(), place.clone(), list, today, cx));
         self.changes.update(cx, |changes, cx| {

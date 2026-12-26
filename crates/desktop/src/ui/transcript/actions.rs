@@ -119,9 +119,13 @@ impl EditBox {
         }
         self.busy = true;
         let choice = self.shared.drafts().chosen(&self.session, None).unwrap_or_default().choice();
-        let (shared, session, at) = (self.shared.clone(), self.session.clone(), self.at.clone());
+        let shared = self.shared.clone();
+        let session = self.session.clone();
+        let at = self.at.clone();
         cx.spawn_in(window, async move |this, cx| {
-            let (backend, id, message) = (shared.backend.clone(), session.clone(), at.clone());
+            let backend = shared.backend.clone();
+            let id = session.clone();
+            let message = at.clone();
             let answer = cx.background_spawn(async move { backend.edit(&id, &message, &whole(&text, &named, |id| backend.mention(id, true))?, &choice) }).await;
             match answer {
                 Ok(now) => {

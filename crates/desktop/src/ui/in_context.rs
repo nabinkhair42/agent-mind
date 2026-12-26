@@ -54,7 +54,9 @@ impl InContext {
     /// Reads it, or once more after it was read.
     pub fn show(&mut self, session: &Session, cx: &mut Context<Self>) {
         if self.session != session.id {
-            (self.session, self.found, self.reading) = (session.id.clone(), None, None);
+            self.session = session.id.clone();
+            self.found = None;
+            self.reading = None;
             cx.notify();
         }
         self.again = true;
@@ -64,7 +66,9 @@ impl InContext {
         let (backend, id) = (self.shared.backend.clone(), session.id.clone());
         self.reading = Some(cx.spawn(async move |this, cx| {
             while this.update(cx, |this, _| std::mem::take(&mut this.again)).unwrap_or_default() {
-                let (backend, id, begun) = (backend.clone(), id.clone(), Instant::now());
+                let backend = backend.clone();
+                let id = id.clone();
+                let begun = Instant::now();
                 let found = cx.background_spawn(async move { backend.context(&id) }).await;
                 let _ = this.update(cx, |this, cx| {
                     // What is there already stays when it cannot be read now.
@@ -118,7 +122,9 @@ impl InContext {
 
     /// Each kind as large as its share.
     fn map(&self, found: &Breakdown, cx: &App) -> Div {
-        let (theme, used, width) = (cx.theme(), found.used().max(1), self.width);
+        let theme = cx.theme();
+        let used = found.used().max(1);
+        let width = self.width;
         let columns = chart::columns(&found.parts, |(_, n)| *n).into_iter().map(|column| {
             let all = column.iter().map(|(_, n)| n).sum::<i64>();
             let wide = width * (all as f32 / used as f32);

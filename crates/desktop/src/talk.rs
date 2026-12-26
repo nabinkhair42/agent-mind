@@ -68,7 +68,9 @@ pub fn talk(kind: Kind, command: &str) -> Option<Talk> {
 /// put in something else, or when a quote does not end.
 fn words(command: &str) -> Option<Vec<String>> {
     let cut = command.ends_with('…');
-    let (mut words, mut word, mut rest) = (Vec::new(), None::<String>, command.trim());
+    let mut words = Vec::new();
+    let mut word = None::<String>;
+    let mut rest = command.trim();
     while let Some(c) = rest.chars().next() {
         rest = &rest[c.len_utf8()..];
         match c {

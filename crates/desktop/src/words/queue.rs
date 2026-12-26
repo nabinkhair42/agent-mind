@@ -7,7 +7,9 @@ use crate::graph::{Agent, Kind, Paused, Permission, Rights, Session, State};
 
 /// Why a finished session takes no follow-up.
 fn closed(session: &Session) -> String {
-    let (who, there, here) = (program(session), there(session), session.computer.is_none());
+    let who = program(session);
+    let there = there(session);
+    let here = session.computer.is_none();
     match session.agent {
         _ if session.blocked.is_some() => session.blocked.clone().unwrap_or_default(),
         // Each keeps some of its sessions to itself.

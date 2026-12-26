@@ -95,7 +95,9 @@ impl Shell {
                     name.select_all(window, cx);
                 });
             }
-            let (this, session, written) = (this.clone(), session.clone(), name.clone());
+            let this = this.clone();
+            let session = session.clone();
+            let written = name.clone();
             let alert = parts::asking(alert, "Rename session", "Only on this device. Without a name, it has the title from its agent.", "Rename", cx);
             alert.child(Input::new(&name).aria_label("Name")).on_ok(move |_, window, cx| {
                 let name = written.read(cx).value();
@@ -152,10 +154,14 @@ impl Shell {
         let Some(main) = session.worktree.as_ref().and_then(|tree| tree.main.as_ref()) else { return };
         let (backend, name) = (self.shared.backend.clone(), shown_path(&main.to_string_lossy()));
         window.open_alert_dialog(cx, move |alert, _, cx| {
-            let (backend, session, name) = (backend.clone(), session.clone(), name.clone());
+            let backend = backend.clone();
+            let session = session.clone();
+            let name = name.clone();
             let what = format!("All work of this worktree goes into {name}, where you can look at it and commit it. If you changed the same places there, nothing happens.");
             parts::asking(alert, "Bring work back?", what, "Bring back", cx).on_ok(move |_, window, cx| {
-                let (backend, id, name) = (backend.clone(), session.id.clone(), name.clone());
+                let backend = backend.clone();
+                let id = session.id.clone();
+                let name = name.clone();
                 let work = move || backend.bring_back(&id).map(|files| format!("{} changed in {name}.", words::count(files, "file")));
                 report(work, ["Bringing work back", "Work brought back", "The work was not brought back"], window, cx);
                 true
@@ -176,9 +182,13 @@ impl Shell {
                 };
                 let backend = this.shared.backend.clone();
                 window.open_alert_dialog(cx, move |alert, _, cx| {
-                    let (backend, id, left) = (backend.clone(), session.id.clone(), left.clone());
+                    let backend = backend.clone();
+                    let id = session.id.clone();
+                    let left = left.clone();
                     parts::asking_to_lose(alert, "Remove worktree?", words::removing(&left), "Remove", cx).on_ok(move |_, window, cx| {
-                        let (backend, id, left) = (backend.clone(), id.clone(), left.clone());
+                        let backend = backend.clone();
+                        let id = id.clone();
+                        let left = left.clone();
                         let work = move || backend.remove_worktree(&id, &left).map(|_| "Its session is still here.".into());
                         report(work, ["Removing the worktree", "Worktree removed", "The worktree was not removed"], window, cx);
                         true

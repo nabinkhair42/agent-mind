@@ -66,7 +66,11 @@ impl Marks {
     pub fn open(&mut self, session: String, cx: &mut Context<Self>) {
         self.session = Some(session);
         self.questions.clear();
-        (self.here, self.passed, self.scroll, self.pointer, self.cursor) = (None, false, 0., None, None);
+        self.here = None;
+        self.passed = false;
+        self.scroll = 0.;
+        self.pointer = None;
+        self.cursor = None;
         self.refresh(cx);
         cx.notify();
     }

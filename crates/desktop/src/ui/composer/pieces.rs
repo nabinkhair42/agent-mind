@@ -55,7 +55,9 @@ pub fn field(ringed: bool, cx: &App) -> Div {
 /// The text itself, as high as the words that stand there when nobody can write. It takes pictures and files while it is
 /// `open`.
 pub fn writing(text: &Entity<TextareaState>, chooser: &Entity<Chooser>, open: bool) -> Textarea {
-    let (field, to, into) = (chooser::with_chips(Textarea::new(text), chooser), chooser.clone(), text.clone());
+    let field = chooser::with_chips(Textarea::new(text), chooser);
+    let to = chooser.clone();
+    let into = text.clone();
     let field = field.on_paste(move |item, window, cx| {
         let sources = if open { chooser::pasted(item) } else { Vec::new() };
         if sources.is_empty() {
@@ -128,14 +130,18 @@ pub(super) fn ring<F: Fn(&ClickEvent, &mut Window, &mut App) + 'static>(usage: &
     let left = left.and_then(|left| words::left(left, crate::ui::now()));
     let label = says.iter().map(|says| says.to_string()).chain(used).chain(left.clone()).collect::<Vec<_>>().join(". ");
     let button = Button::new("context-window").ghost().size(theme::CHIP).p_0().rounded(theme::MENU_ROW_RADIUS).accessibility_label(label).child(ring).on_click(open);
-    let (asks, reads, session) = (inside.cloned(), inside.cloned(), session.clone());
+    let asks = inside.cloned();
+    let reads = inside.cloned();
+    let session = session.clone();
     let ring = div().id("usage").flex_none().child(button).on_hover(move |on, _, cx| {
         if let Some(inside) = asks.as_ref().filter(|_| *on) {
             inside.update(cx, |inside, cx| inside.show(&session, cx));
         }
     });
     parts::above(ring, move || {
-        let (says, reads, left) = (says.clone(), reads.clone(), left.clone());
+        let says = says.clone();
+        let reads = reads.clone();
+        let left = left.clone();
         Tooltip::element(move |_, cx| {
             let quiet = cx.theme().muted_foreground;
             let parts = reads.as_ref().and_then(|inside| inside.read(cx).largest(cx));

@@ -14,7 +14,9 @@ const LONGEST: usize = 100_000;
 /// Colors the text again, in the background. Until then the old colors move along with the letters. Dropping the task
 /// ends it.
 pub fn color(text: &Entity<TextareaState>, cx: &mut App) -> Task<()> {
-    let (words, theme, text) = (text.read(cx).value(), cx.theme().highlight_theme.clone(), text.downgrade());
+    let words = text.read(cx).value();
+    let theme = cx.theme().highlight_theme.clone();
+    let text = text.downgrade();
     // Most messages have no sign of Markdown.
     if words.len() > LONGEST || !words.contains(['#', '*', '_', '`', '~', '>', '[', '<', '-']) {
         let _ = text.update(cx, |text, cx| text.set_decorations(Vec::new(), cx));

@@ -63,7 +63,9 @@ impl Composer {
         };
         let can_move = queue::movable(followup) && self.queue.iter().filter(|f| queue::movable(f)).count() > 1 && !self.is_busy();
         let step = held.as_ref().and_then(|held| held.step).zip(self.session.as_ref()).and_then(|(step, session)| self.step_button(step, session, cx));
-        let (theme, id, quiet) = (cx.theme(), followup.id, cx.theme().muted_foreground);
+        let theme = cx.theme();
+        let id = followup.id;
+        let quiet = cx.theme().muted_foreground;
         let (editable, edited) = (followup.editable, self.edited() == Some(id));
         let open = !editable && self.unfolded.contains(&id);
         let state = self.session.as_ref().map_or(State::Ready, |s| s.state);

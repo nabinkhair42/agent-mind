@@ -34,7 +34,9 @@ pub fn smooth(values: &[f64], between: usize) -> Vec<f64> {
     };
     let mut line = Vec::with_capacity(values.len() * between);
     for (ix, rise) in rises.iter().enumerate() {
-        let (from, out, into) = (values[ix], slope(ix), slope(ix + 1));
+        let from = values[ix];
+        let out = slope(ix);
+        let into = slope(ix + 1);
         line.extend((0..between).map(|n| {
             let t = n as f64 / between as f64;
             from + rise * t * t * (3. - 2. * t) + out * t * (1. - t) * (1. - t) - into * t * t * (1. - t)

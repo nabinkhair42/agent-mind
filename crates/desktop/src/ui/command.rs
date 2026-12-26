@@ -79,7 +79,9 @@ pub fn name(name: &str, marks: Vec<Range<usize>>, cx: &App) -> AnyElement {
 
 /// The words that matched arrive between \u{2} and \u{3}.
 pub fn found(text: &str, cx: &App) -> AnyElement {
-    let (mut plain, mut marks, mut start) = (String::new(), Vec::new(), 0);
+    let mut plain = String::new();
+    let mut marks = Vec::new();
+    let mut start = 0;
     for c in text.chars() {
         match c {
             '\u{2}' => start = plain.len(),

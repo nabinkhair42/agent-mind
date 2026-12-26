@@ -48,7 +48,9 @@ pub(super) fn compares(this: &Entity<Changes>, cx: &mut App) -> Vec<popup::Row> 
 /// The header of a file. The kit draws the arrow before it and the lines around it.
 pub(super) fn head(file: &File, below_closed: bool, heads: &Rc<RefCell<Vec<(Pixels, SharedString)>>>, view: &Entity<Changes>, cx: &App) -> Div {
     let theme = cx.theme();
-    let (path, heads, view) = (file.diff.path().clone(), heads.clone(), view.clone());
+    let path = file.diff.path().clone();
+    let heads = heads.clone();
+    let view = view.clone();
     let (label, place) = (SharedString::from(file.row.label()), path.clone());
     // What the kit leaves free around this content, so that the grey under the pointer fills the whole header.
     let (around, side) = (rems(-0.25), px(-60.));

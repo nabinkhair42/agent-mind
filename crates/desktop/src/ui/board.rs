@@ -84,7 +84,9 @@ impl Board {
             }
         }
         self.several = sessions.iter().any(|s| s.computer.is_some());
-        (self.sessions, self.project, self.today) = (sessions, project, today);
+        self.sessions = sessions;
+        self.project = project;
+        self.today = today;
         if !self.pressed {
             self.arrange(cx);
         }
@@ -93,7 +95,9 @@ impl Board {
     fn arrange(&mut self, cx: &mut Context<Self>) {
         let new = columns(&self.sessions, self.project.as_deref(), self.all, now());
         for (ix, list) in self.lists.iter().enumerate().filter(|(ix, _)| new[*ix] != self.columns[*ix]) {
-            let (old, new, top) = (&self.columns[ix], &new[ix], list.logical_scroll_top());
+            let old = &self.columns[ix];
+            let new = &new[ix];
+            let top = list.logical_scroll_top();
             let (range, count) = difference(old, new);
             list.splice(range, count);
             // Keeps the size of every card already drawn, and guesses the others for the scrollbar.
@@ -202,7 +206,9 @@ impl Board {
     }
 
     fn column(&self, ix: usize, width: Pixels, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let (column, count, older) = (COLUMNS[ix], self.columns[ix].len(), ix == FINISHED && older(&self.sessions, self.project.as_deref(), now()));
+        let column = COLUMNS[ix];
+        let count = self.columns[ix].len();
+        let older = ix == FINISHED && older(&self.sessions, self.project.as_deref(), now());
         let theme = cx.theme();
         let cards = list(self.lists[ix].clone(), cx.processor(move |this, row, window, cx| this.row(ix, row, window, cx))).size_full();
         let scrolled = div().relative().size_full().child(cards).child(Scrollbar::vertical(&self.lists[ix]));

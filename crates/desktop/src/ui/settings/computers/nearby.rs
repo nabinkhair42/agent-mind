@@ -47,7 +47,9 @@ pub struct Finder {
 
 impl Finder {
     pub fn new(shared: Shared, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let (focus, showing, button) = (cx.focus_handle(), cx.focus_handle(), cx.focus_handle());
+        let focus = cx.focus_handle();
+        let showing = cx.focus_handle();
+        let button = cx.focus_handle();
         let code = cx.new(|cx| OtpState::new(6, window, cx));
         let typed = cx.subscribe_in(&code, window, |this, code, event: &OtpEvent, window, cx| {
             if matches!(event, OtpEvent::Complete) {
@@ -108,7 +110,9 @@ impl Finder {
 
     /// Hides this computer, and ends an attempt before the code was right.
     pub fn stop(&mut self, cx: &mut Context<Self>) {
-        (self.look, self.failed, self.now) = (Look::Off, None, Nearby::default());
+        self.look = Look::Off;
+        self.failed = None;
+        self.now = Nearby::default();
         cx.notify();
     }
 

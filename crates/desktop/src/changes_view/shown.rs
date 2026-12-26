@@ -160,7 +160,9 @@ impl Changes {
 
     pub(super) fn lines(&self, shown: &Rc<Shown>, window: &Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let focused = self.diff.focus_handle(cx).is_focused(window) && window.last_input_was_keyboard();
-        let (ring, canvas, line) = (cx.theme().ring, cx.theme().title_bar, cx.theme().border);
+        let ring = cx.theme().ring;
+        let canvas = cx.theme().title_bar;
+        let line = cx.theme().border;
         let state = self.diff.read(cx);
         let closed: HashSet<SharedString> = shown.files.iter().map(|f| f.diff.path()).filter(|path| state.is_file_collapsed(path)).cloned().collect();
         // Side by side there is too little room for long lines, so they always wrap there.
@@ -189,8 +191,13 @@ impl Changes {
                 window.on_next_frame(move |window, cx| view.update(cx, |this, cx| this.mark(window, cx)));
             }
         };
-        let (for_head, for_note, for_notice, for_marker) = (shown.clone(), shown.clone(), shown.clone(), shown.clone());
-        let (retry, width, reading) = (cx.entity(), self.room(), self.reading);
+        let for_head = shown.clone();
+        let for_note = shown.clone();
+        let for_notice = shown.clone();
+        let for_marker = shown.clone();
+        let retry = cx.entity();
+        let width = self.room();
+        let reading = self.reading;
         let diff = Diff::new(&self.diff)
             .hunk_separator(DiffHunkSeparator::Simple)
             // The signs stand in the lane, together with the colored edge.

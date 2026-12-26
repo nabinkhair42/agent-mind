@@ -38,7 +38,9 @@ impl Shell {
     pub(super) fn show_board(&mut self, project: Option<String>, window: &mut Window, cx: &mut Context<Self>) {
         let page = project.clone().map_or(Go::Board, Go::Project);
         self.close_settings();
-        (self.session, self.project, self.writing) = (None, project, false);
+        self.session = None;
+        self.project = project;
+        self.writing = false;
         self.sidebar.update(cx, |sidebar, cx| sidebar.turn_to(page, cx));
         self.arrange(cx);
         self.board.focus_handle(cx).focus(window, cx);

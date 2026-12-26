@@ -82,7 +82,9 @@ fn open(bytes: &[u8]) -> Option<DynamicImage> {
         return None;
     }
     let mut limits = Limits::default();
-    (limits.max_image_width, limits.max_image_height, limits.max_alloc) = (Some(LONGEST), Some(LONGEST), Some(MEMORY));
+    limits.max_image_width = Some(LONGEST);
+    limits.max_image_height = Some(LONGEST);
+    limits.max_alloc = Some(MEMORY);
     reader.limits(limits);
     reader.decode().ok()
 }

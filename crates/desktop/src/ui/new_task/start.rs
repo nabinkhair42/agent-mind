@@ -20,7 +20,9 @@ impl NewTask {
                 (session.project.clone(), Box::new(move |backend, task| backend.fork(agent, &id, at.as_deref(), task)))
             }
             (None, Some(computer), Some(folder)) => {
-                let (computer, folder, choice) = (computer.id.clone(), folder.clone(), self.agent.read(cx).choice());
+                let computer = computer.id.clone();
+                let folder = folder.clone();
+                let choice = self.agent.read(cx).choice();
                 let start = self.starts_at(cx).cloned();
                 (folder.project, Box::new(move |backend, task| match start {
                     Some(start) => backend.start_in_worktree(agent, &folder.path, &start, task, &choice),
@@ -31,7 +33,9 @@ impl NewTask {
         };
         (self.stage, self.told) = (Stage::Starting, None);
         cx.notify();
-        let (shared, named, here) = (self.shared.clone(), self.chooser.read(cx).named(cx), !self.chooser.read(cx).away());
+        let shared = self.shared.clone();
+        let named = self.chooser.read(cx).named(cx);
+        let here = !self.chooser.read(cx).away();
         let handed = shared.drafts().handed.as_ref().map(|handed| handed.id.clone());
         // Not in the drafts while it starts, or a window that is closed and opened again would offer it a second time.
         shared.drafts().write(DRAFT, String::new());

@@ -72,7 +72,9 @@ fn ask<T: EventEmitter<Asked>>(from: &Entity<T>, id: &str, what: What, cx: &mut 
 /// Whether a folder is still there. That is read in the background, so until then it is taken to be, and `from` is told when
 /// it is not so.
 fn is_there<T: 'static>(from: &Entity<T>, path: &Path, shared: &Shared, cx: &mut App) -> bool {
-    let (gone, from, path) = (shared.gone.clone(), from.downgrade(), path.to_path_buf());
+    let gone = shared.gone.clone();
+    let from = from.downgrade();
+    let path = path.to_path_buf();
     let known = !gone.borrow().contains(&path);
     cx.spawn(async move |cx| {
         let asked = path.clone();
@@ -90,7 +92,9 @@ pub fn rows<T: EventEmitter<Asked>>(from: &Entity<T>, session: &Session, shared:
     let there = session.folder.as_ref().is_none_or(|path| is_there(from, path, shared, cx));
     let (archived, next) = (shared.kept().archived.contains_key(&session.id), shared.next_agent(session));
     let item = |what: What, letter: Option<&'static str>, why: Option<&'static str>| {
-        let (from, id, (name, icon)) = (from.clone(), session.id.clone(), face(what, &session.id, shared));
+        let from = from.clone();
+        let id = session.id.clone();
+        let (name, icon) = face(what, &session.id, shared);
         Row::Item(Item { letter, note: why.map(Into::into), off: why.is_some(), loses: matches!(what, What::Remove | What::Delete), ..Item::new(name, icon, move |_, cx| ask(&from, &id, what, cx)) })
     };
     let texts = [("Title", Some(hide(&session.title))), ("Folder", session.folder.as_ref().map(|f| shown_path(&f.to_string_lossy()))), ("Session ID", Some(hide(&session.id)))];
@@ -170,7 +174,10 @@ impl Menus {
             let (chosen, session) = (self.chosen.clone(), session.clone());
             row.on_prepaint(move |bounds, _, _| drop(chosen.replace(Some((session, bounds.bottom_left())))))
         });
-        let (at, from, session, shared) = (self.at.clone(), from.clone(), session.clone(), shared.clone());
+        let at = self.at.clone();
+        let from = from.clone();
+        let session = session.clone();
+        let shared = shared.clone();
         row.on_mouse_down(MouseButton::Right, move |event, window, cx| {
             // The list behind would take the keyboard back.
             window.prevent_default();

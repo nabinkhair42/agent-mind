@@ -58,7 +58,9 @@ impl AgentMenu {
 
     /// Asks a program or another computer. What it said the last time stands there until then.
     fn read(&mut self, cx: &mut Context<Self>) {
-        let (backend, key, agent) = (self.shared.backend.clone(), self.key(), self.agent);
+        let backend = self.shared.backend.clone();
+        let key = self.key();
+        let agent = self.agent;
         self.reading = cx.spawn(async move |this, cx| {
             let computer = key.0.clone();
             let list = cx.background_spawn(async move { backend.models(&computer, agent) }).await;
@@ -173,7 +175,9 @@ fn mode_rows(this: &Entity<AgentMenu>, cx: &mut App) -> Vec<Row> {
 
 fn rows(this: &Entity<AgentMenu>, cx: &mut App) -> Vec<Row> {
     let menu = this.read(cx);
-    let (agent, picked, list) = (menu.agent, menu.picked(), menu.list().cloned());
+    let agent = menu.agent;
+    let picked = menu.picked();
+    let list = menu.list().cloned();
     let speaker = words::speaker(Some(agent));
     let agents = menu.agents().into_iter().map(|each| {
         let this = this.clone();

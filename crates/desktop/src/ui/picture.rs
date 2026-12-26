@@ -122,7 +122,9 @@ pub fn with_menu<E: InteractiveElement>(on: E, name: &'static str, at: Option<En
     on.on_mouse_down(MouseButton::Right, move |event, window, cx| {
         window.prevent_default();
         cx.stop_propagation();
-        let (at, owner, rows) = (at.clone().unwrap_or_else(|| place(cx)), cx.new(|_| ()), rows());
+        let at = at.clone().unwrap_or_else(|| place(cx));
+        let owner = cx.new(|_| ());
+        let rows = rows();
         At::show(&at, event.position, name, &owner, move |_, _| rows.clone(), window, cx);
     })
 }

@@ -180,7 +180,9 @@ impl Picker {
     /// `empty` stands on the button while nothing is chosen, and `whole` is for the pointer.
     pub fn draw(this: &Entity<Self>, empty: &'static str, icon: Icon, whole: Option<SharedString>, disabled: bool, cx: &App) -> AnyElement {
         let picker = this.read(cx);
-        let (list, search, top) = (picker.list.clone(), picker.search, picker.top);
+        let list = picker.list.clone();
+        let search = picker.search;
+        let top = picker.top;
         let open = picker.open || picker.opener.read(cx).is_open();
         let choices = list.read(cx).delegate();
         let chosen = choices.all.iter().find(|choice| Some(&choice.id) == choices.chosen.as_ref()).map(|choice| choice.name.clone());

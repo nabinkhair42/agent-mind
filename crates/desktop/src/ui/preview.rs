@@ -102,7 +102,9 @@ pub fn on_rest(name: Stateful<Div>, session: Arc<Session>, shared: Shared, above
     let place = Rc::new(Cell::new(Bounds::default()));
     let now = place.clone();
     name.on_prepaint(move |bounds, _, _| now.set(bounds)).tooltip(move |_, cx| {
-        let (session, shared, of) = (session.clone(), shared.clone(), place.get());
+        let session = session.clone();
+        let shared = shared.clone();
+        let of = place.get();
         cx.new(|_| Preview { session, shared, of, above }).into()
     })
 }

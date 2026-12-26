@@ -186,7 +186,9 @@ impl Sidebar {
         let theme = cx.theme();
         let (quiet, ring) = (theme::label(theme), theme.ring);
         let button = |what: &What| {
-            let (what, id, (name, icon)) = (*what, id.to_string(), session_menu::face(*what, id, &self.shared));
+            let what = *what;
+            let (name, icon) = session_menu::face(what, id, &self.shared);
+            let id = id.to_string();
             Button::new(name)
                 .ghost()
                 .size(BUTTON)

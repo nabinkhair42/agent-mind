@@ -126,7 +126,9 @@ pub fn archived(sessions: &[Arc<Session>], when: &BTreeMap<String, i64>, wanted:
 /// `2026-01-31T14:05:00.000Z` as seconds since 1970. None for a computer that never synced.
 fn seconds(at: &str) -> Option<i64> {
     let part = |from: usize, to: usize| at.get(from..to)?.parse::<i64>().ok();
-    let (year, month, day) = (part(0, 4)?, part(5, 7)?, part(8, 10)?);
+    let year = part(0, 4)?;
+    let month = part(5, 7)?;
+    let day = part(8, 10)?;
     // Years that begin in March, so that the leap day is their last one.
     let (year, month) = if month > 2 { (year, month - 3) } else { (year - 1, month + 9) };
     let days = year * 365 + year / 4 - year / 100 + year / 400 + (month * 153 + 2) / 5 + day - 719_469;
