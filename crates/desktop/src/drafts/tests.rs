@@ -1,5 +1,6 @@
 use super::*;
-use crate::app::{Given, Mode, Model, Modes};
+use crate::app::{Choice, Given, Mode, Model, Modes};
+use crate::graph::{Session, State};
 use crate::kept::tests::session;
 
 #[test]

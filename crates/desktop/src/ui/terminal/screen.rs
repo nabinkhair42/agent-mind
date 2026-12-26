@@ -179,6 +179,14 @@ impl Look {
     }
 }
 
+/// The cell under the pointer.
+pub struct Under {
+    pub line: usize,
+    pub column: usize,
+    /// Which half of it.
+    pub side: Direction,
+}
+
 /// The letters of a terminal: all as wide as the widest one of the font, and lines without a gap, so that frames are whole.
 #[derive(Clone)]
 pub struct Letters {
@@ -208,12 +216,12 @@ impl Letters {
         }
     }
 
-    /// The cell at a place in the window, and which half of it.
-    pub fn at(&self, corner: Point<Pixels>, at: Point<Pixels>, size: Size) -> (usize, usize, Direction) {
+    /// The cell at a place in the window.
+    pub fn at(&self, corner: Point<Pixels>, at: Point<Pixels>, size: Size) -> Under {
         let (x, y) = ((at.x - corner.x) / self.cell.width, (at.y - corner.y) / self.cell.height);
         let column = (x.max(0.) as usize).min(usize::from(size.columns) - 1);
         let side = if x - column as f32 >= 0.5 { Direction::Right } else { Direction::Left };
-        ((y.max(0.) as usize).min(usize::from(size.lines) - 1), column, side)
+        Under { line: (y.max(0.) as usize).min(usize::from(size.lines) - 1), column, side }
     }
 
     pub fn place(&self, corner: Point<Pixels>, line: usize, column: usize, columns: usize) -> Bounds<Pixels> {

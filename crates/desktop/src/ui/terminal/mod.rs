@@ -12,14 +12,13 @@ use super::popup::{Item, Row};
 use crate::changes_view::note;
 use crate::theme;
 use alacritty_terminal::grid::Scroll;
-use alacritty_terminal::index::Direction;
 use alacritty_terminal::selection::{Selection, SelectionType};
 use alacritty_terminal::term::TermMode;
 use gpui_kit::component::input::{Copy, Paste};
 use gpui_kit::component::{ActiveTheme as _, Icon, IconName};
 use gpui_kit::*;
 use input::Typing;
-use screen::{AROUND, Letters, Paint};
+use screen::{AROUND, Letters, Paint, Under};
 use shell::{Shell, Size, Told};
 use std::path::PathBuf;
 
@@ -236,8 +235,7 @@ impl Terminal {
         }
     }
 
-    /// The line, the column and the half of the cell under the pointer.
-    fn at(&self, at: Point<Pixels>) -> Option<(usize, usize, Direction)> {
+    fn at(&self, at: Point<Pixels>) -> Option<Under> {
         let (corner, letters) = self.drawn.as_ref()?;
         Some(letters.at(*corner, at, self.size?))
     }
@@ -249,7 +247,7 @@ impl Terminal {
 
     fn press(&mut self, event: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         self.focus.focus(window, cx);
-        let Some((line, column, side)) = self.at(event.position) else { return };
+        let Some(Under { line, column, side }) = self.at(event.position) else { return };
         if self.takes_mouse(event.modifiers) {
             self.held = Some(Held::Program(0, (column, line)));
             return self.program_hears(0, event.modifiers, (column, line), true);
@@ -278,7 +276,7 @@ impl Terminal {
     }
 
     fn drag(&mut self, event: &MouseMoveEvent, _: &mut Window, cx: &mut Context<Self>) {
-        let Some((line, column, side)) = self.at(event.position) else { return };
+        let Some(Under { line, column, side }) = self.at(event.position) else { return };
         match self.held {
             // It was let go where nobody told us.
             Some(_) if event.pressed_button.is_none() => self.held = None,
@@ -304,7 +302,7 @@ impl Terminal {
     fn release(&mut self, event: &MouseUpEvent, _: &mut Window, cx: &mut Context<Self>) {
         match self.held.take() {
             Some(Held::Program(button, last)) => {
-                let at = self.at(event.position).map_or(last, |(line, column, _)| (column, line));
+                let at = self.at(event.position).map_or(last, |Under { line, column, .. }| (column, line));
                 self.program_hears(button, event.modifiers, at, false);
             }
             Some(Held::Selecting) => self.select(
@@ -326,7 +324,9 @@ impl Terminal {
     }
 
     fn scroll(&mut self, event: &ScrollEvent, _: &mut Window, cx: &mut Context<Self>) {
-        let (Some((_, letters)), Some((line, column, _))) = (&self.drawn, self.at(event.position)) else { return };
+        let (Some((_, letters)), Some(Under { line, column, .. })) = (&self.drawn, self.at(event.position)) else {
+            return;
+        };
         if event.touch_phase == TouchPhase::Started {
             self.wheel = 0.;
         }
