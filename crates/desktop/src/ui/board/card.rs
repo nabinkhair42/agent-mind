@@ -16,12 +16,30 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use std::sync::Arc;
 
+/// The computer of a session, and whether it is this one.
+pub(super) struct Device {
+    here: bool,
+    name: SharedString,
+}
+
+/// What a card shows that is not of the session itself.
+#[derive(Clone, Copy)]
+pub(super) struct Marks {
+    pub(super) unread: bool,
+    pub(super) selected: bool,
+}
+
+/// Whether a row is at an end of its column.
+pub(super) struct Ends {
+    pub(super) first: bool,
+    pub(super) last: bool,
+}
+
 impl Board {
-    /// The computer of a session, and whether it is this one.
-    pub(super) fn device(&self, session: &Session) -> Option<(bool, SharedString)> {
+    pub(super) fn device(&self, session: &Session) -> Option<Device> {
         match words::computer(session) {
-            Some(name) => Some((false, name.to_string().into())),
-            None => self.several.then(|| (true, here(&self.shared).into())),
+            Some(name) => Some(Device { here: false, name: name.to_string().into() }),
+            None => self.several.then(|| Device { here: true, name: here(&self.shared).into() }),
         }
     }
 
@@ -31,7 +49,7 @@ impl Board {
         agent.unwrap_or_else(|| words::project(&session.project)).into()
     }
 
-    pub(super) fn card(&self, session: &Session, column: Column, unread: bool, selected: bool, cx: &mut Context<Self>) -> Stateful<Div> {
+    pub(super) fn card(&self, session: &Session, column: Column, Marks { unread, selected }: Marks, cx: &mut Context<Self>) -> Stateful<Div> {
         let size = self.sizes.get(&session.id).and_then(|(_, size)| *size);
         let credit = words::out_of_credit(session, &self.today);
         let next = credit.as_ref().and_then(|_| self.shared.next_agent(session)).map(|_| self.hand_over(session, cx));
@@ -41,10 +59,11 @@ impl Board {
         let followup = session.followup.as_deref().unwrap_or_default();
         let small = || h_flex().px(theme::NEAR).gap(theme::CLOSE).text_size(theme::SMALL).line_height(px(16.)).text_color(quiet);
 
-        let (said, lines, color) = match column {
-            Column::NeedsYou if session.needs_you.is_none() => (followup, 3, theme.foreground),
-            Column::NeedsYou => (latest.ask.as_deref().unwrap_or(&latest.line), 3, theme.foreground),
-            _ => (latest.line.as_str(), 2, quiet),
+        let (lines, color) = if column == Column::NeedsYou { (3, theme.foreground) } else { (2, quiet) };
+        let said = match column {
+            Column::NeedsYou if session.needs_you.is_none() => followup,
+            Column::NeedsYou => latest.ask.as_deref().unwrap_or(&latest.line),
+            _ => &latest.line,
         };
         // The session itself waits, and only its agents work.
         let waits = column == Column::Working && session.state != State::Working;
@@ -192,12 +211,12 @@ fn name_of(place: String, shares: bool) -> Div {
     div().min_w_0().when(shares, |d| d.flex_none().max_w(relative(0.7))).truncate().child(place)
 }
 
-pub(super) fn computer((here, name): (bool, SharedString), cx: &App) -> impl IntoElement + use<> {
+pub(super) fn computer(Device { here, name }: Device, cx: &App) -> impl IntoElement + use<> {
     let icon = icons::computer(here).with_size(px(13.)).text_color(cx.theme().muted_foreground);
     h_flex().min_w_0().gap(theme::TIGHT).child(icon.flex_none()).child(div().min_w_0().truncate().child(name))
 }
 
-pub(super) fn finished(session: &Session, (place, device): (String, Option<(bool, SharedString)>), unread: bool, selected: bool, first: bool, last: bool, cx: &App) -> Stateful<Div> {
+pub(super) fn finished(session: &Session, place: String, device: Option<Device>, Marks { unread, selected }: Marks, Ends { first, last }: Ends, cx: &App) -> Stateful<Div> {
     let theme = cx.theme();
     let commits = match session.latest.commits {
         // Nobody else says that it waits for a session that is closed or offline.

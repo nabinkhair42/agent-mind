@@ -1,7 +1,8 @@
 //! The agents a session started. Opening one shows its conversation in the same place, with a way back.
 
 use super::transcript::Transcript;
-use super::{Back, Down, Open, Shared, Up, icons, now, parts, secret, still};
+use super::parts::{self, Lit};
+use super::{Back, Down, Open, Shared, Up, icons, now, secret, still};
 use crate::changes_view::note;
 use crate::theme;
 use agentmind_desktop::agents::{Line, lines};
@@ -177,14 +178,15 @@ impl Agents {
         }
     }
 
-    fn row(&self, ix: usize, lit: bool, ringed: bool, cx: &mut Context<Self>) -> Option<AnyElement> {
+    fn row(&self, ix: usize, lit: Lit, cx: &mut Context<Self>) -> Option<AnyElement> {
         let line = self.lines.get(ix)?;
         let theme = cx.theme();
         let no_end = self.no_end;
         let quiet = theme.muted_foreground;
         let row = h_flex().id(("agent", ix)).w_full().h(theme::AGENT_ROW).px(px(10.)).gap(theme::PALETTE_ICON_GAP).rounded(theme::ROW_RADIUS).text_size(theme::BODY);
         let side = |row: AnyElement| Some(div().w_full().px(theme::ROW_SIDE).child(row).into_any_element());
-        let lit = lit && ix == self.selected;
+        let ringed = lit == Lit::Ringed;
+        let lit = lit != Lit::No && ix == self.selected;
         let button = |row: Stateful<Div>, label: String, cx: &mut Context<Self>| {
             row.test_support()
                 .role(Role::Button)
@@ -310,8 +312,8 @@ impl Render for Agents {
             return page.child(note(None, "The session's agents are being read.", cx)).into_any_element();
         }
         let ringed = self.focus.is_focused(window) && window.last_input_was_keyboard();
-        let lit = self.pointed || ringed;
-        let rows = cx.processor(move |this, range: std::ops::Range<usize>, _, cx| range.filter_map(|ix| this.row(ix, lit, ringed, cx)).collect::<Vec<_>>());
+        let lit = if ringed { Lit::Ringed } else if self.pointed { Lit::Pointed } else { Lit::No };
+        let rows = cx.processor(move |this, range: std::ops::Range<usize>, _, cx| range.filter_map(|ix| this.row(ix, lit, cx)).collect::<Vec<_>>());
         let list = div().relative().flex_1().min_h_0().child(uniform_list("rows", self.lines.len(), rows).track_scroll(&self.scroll).size_full().py(theme::ROW_SIDE));
         let more = (!self.found.complete).then(|| {
             let more = div().id("more-agents").role(Role::Status).flex_none().px(theme::APART).py(px(10.)).text_size(theme::SMALL).text_color(cx.theme().muted_foreground);

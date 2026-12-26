@@ -17,6 +17,16 @@ pub fn heading(words: impl Into<SharedString>, cx: &App) -> Div {
     heading.text_size(theme::SMALL).text_color(cx.theme().muted_foreground).child(div().min_w_0().truncate().child(words.into()))
 }
 
+/// What a row says.
+pub struct Says {
+    pub icon: Icon,
+    pub name: AnyElement,
+    /// Quiet details, and after them how long ago it was.
+    pub beside: Option<(AnyElement, String)>,
+    /// All of it for a screen reader.
+    pub label: String,
+}
+
 /// One row: its icon, its words, and quiet details at the right end. Of these the first is cut when it is long, never the
 /// last one.
 pub fn row(id: (&'static str, usize), lit: bool, icon: AnyElement, words: AnyElement, beside: Option<(AnyElement, String)>, cx: &App) -> Stateful<Div> {

@@ -1,8 +1,8 @@
 //! Which agent does a new task, with which model and how hard that thinks: one quiet button and its menu. A second one is
 //! for the mode that it works in.
 
-use super::picker::{self, Chosen};
-use super::model_menu::{self, Pick, PickMode};
+use super::picker::{self, Chosen, Looks};
+use super::model_menu::{self, Pick, PickMode, Shown};
 use super::popup::{Item, Opener, Opens, Row};
 use super::{Shared, icons};
 use agentmind_desktop::app::{Choice, HERE, Mode, Model, Reply, unchecked};
@@ -148,7 +148,8 @@ impl AgentMenu {
         let label = [Some(format!("Agent: {agent}")), model.as_ref().map(|name| format!("model: {name}")), effort.as_ref().map(|effort| format!("effort: {effort}"))];
         // Without a model the agent decides.
         let words = model_menu::label(model.unwrap_or(agent.into()), effort, cx);
-        let button = picker::button("Agent", icons::agent(Some(menu.agent)), words, true, true, menu.opener.read(cx).is_open(), disabled, cx)
+        let looks = Looks { bright: true, small: true, open: menu.opener.read(cx).is_open(), disabled };
+        let button = picker::button("Agent", icons::agent(Some(menu.agent)), words, looks, cx)
             .accessibility_label(label.into_iter().flatten().collect::<Vec<_>>().join(", "));
         Opens::new("agent", "Agent", this, rows, button).opener(&menu.opener).anchor(Anchor::BottomLeft).aside()
     }
@@ -161,7 +162,8 @@ impl AgentMenu {
         }
         let mode = menu.mode();
         let name = mode.as_ref().map_or("Default mode", |mode| &mode.name).to_string();
-        Some(model_menu::mode_button(&menu.modes, this, mode_rows, mode.as_ref().map(|mode| mode.id.as_str()), name, false, disabled, cx))
+        let shown = Shown { id: mode.as_ref().map(|mode| mode.id.as_str()), name, narrow: false, disabled };
+        Some(model_menu::mode_button(&menu.modes, this, mode_rows, shown, cx))
     }
 }
 

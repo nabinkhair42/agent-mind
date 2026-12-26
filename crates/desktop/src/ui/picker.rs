@@ -190,7 +190,7 @@ impl Picker {
         let name = chosen.unwrap_or(empty.into());
         let words = h_flex().min_w_0().gap(px(6.)).child(div().min_w_0().truncate().child(name.clone()));
         let words = words.when(top, |d| d.child(Icon::new(IconName::ChevronDown).with_size(theme::MARK).flex_none().text_color(cx.theme().muted_foreground)));
-        let button = button(picker.name, icon, words, bright, false, open, disabled, cx)
+        let button = button(picker.name, icon, words, Looks { bright, small: false, open, disabled }, cx)
             .when(top && !open, |b| b.bg(theme::idle(cx.theme())))
             .accessibility_label(format!("{}: {name}", picker.name))
             .when_some(whole.filter(|_| !open), |b, whole| b.tooltip(whole));
@@ -233,9 +233,18 @@ fn rows(this: &Entity<Picker>, cx: &mut App) -> Vec<Row> {
     choices.all.iter().map(row).collect()
 }
 
+/// How the button of a menu looks.
+#[derive(Clone, Copy, Default)]
+pub struct Looks {
+    pub bright: bool,
+    pub small: bool,
+    /// The menu is open.
+    pub open: bool,
+    pub disabled: bool,
+}
+
 /// The quiet button that a menu opens from.
-#[expect(clippy::too_many_arguments, reason = "each says one thing about how it looks")]
-pub fn button(name: &'static str, icon: Icon, words: Div, bright: bool, small: bool, open: bool, disabled: bool, cx: &App) -> Button {
+pub fn button(name: &'static str, icon: Icon, words: Div, Looks { bright, small, open, disabled }: Looks, cx: &App) -> Button {
     let theme = cx.theme();
     let color = if bright && !disabled { theme.foreground } else { theme.muted_foreground };
     let content = h_flex().min_w_0().gap(px(6.)).text_size(if small { theme::SMALL } else { theme::BODY }).text_color(color);

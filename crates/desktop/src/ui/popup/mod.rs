@@ -92,6 +92,16 @@ impl Row {
     }
 }
 
+/// What the rows of one open list have in common.
+#[derive(Clone, Copy)]
+struct List {
+    level: usize,
+    /// One of them opens a list beside it, so the others leave room for its arrow.
+    chevrons: bool,
+    /// The light is known to stand behind the lit one.
+    lamp: bool,
+}
+
 pub struct Menu {
     name: &'static str,
     rows: Vec<Row>,
@@ -263,8 +273,7 @@ impl Menu {
         (lamp.top(top).left(theme::TIGHT).right(theme::TIGHT).h(high).rounded(ROW_RADIUS).bg(light(loses, cx)), true)
     }
 
-    #[expect(clippy::too_many_arguments, reason = "drawn in one place only")]
-    fn row(&self, level: usize, ix: usize, row: &Row, chevrons: bool, lamp: bool, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+    fn row(&self, List { level, chevrons, lamp }: List, ix: usize, row: &Row, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme();
         let quiet = theme.muted_foreground;
         let item = match row {
@@ -294,10 +303,10 @@ impl Menu {
             (true, false) => format!("{}, not possible: {label}", item.name),
             (false, false) => format!("{}, {label}", item.name),
         };
-        let note = match (&item.note, &item.keys, item.letter) {
-            (Some(note), ..) => Some(div().flex_none().text_size(theme::SMALL).text_color(quiet).child(note.clone())),
-            (None, Some(keys), _) => Some(parts::caps(keys, cx)),
-            (None, None, letter) => letter.map(|letter| parts::cap(letter, cx)),
+        let note = match (&item.note, &item.keys) {
+            (Some(note), _) => Some(div().flex_none().text_size(theme::SMALL).text_color(quiet).child(note.clone())),
+            (None, Some(keys)) => Some(parts::caps(keys, cx)),
+            (None, None) => item.letter.map(|letter| parts::cap(letter, cx)),
         };
         let end = match item.beside.is_empty() {
             false => Some(icon(IconName::ChevronRight).text_color(quiet).into_any_element()),
@@ -360,7 +369,8 @@ impl Menu {
         let scroll = self.scrolls.get(level).cloned().unwrap_or_default();
         let high = theme::MODELS_MENU.min(window.viewport_size().height * theme::MENU_SHARE);
         let (lamp, known) = self.lamp(level, &scroll, window, cx);
-        let drawn: Vec<AnyElement> = rows.iter().enumerate().map(|(ix, row)| self.row(level, ix, row, chevrons, known, window, cx)).collect();
+        let list = List { level, chevrons, lamp: known };
+        let drawn: Vec<AnyElement> = rows.iter().enumerate().map(|(ix, row)| self.row(list, ix, row, window, cx)).collect();
         let [least, most] = if level == 0 { self.wide } else { [theme::STRENGTHS_MENU, theme::MENU] };
         let this = cx.entity();
         let list = v_flex().id(("choices", level)).p(theme::TIGHT).max_h(high).when(level == 0, |d| d.min_h(self.high)).overflow_y_scroll().track_scroll(&scroll).child(lamp).children(drawn);

@@ -1,5 +1,6 @@
 //! The search, as Tallwatch's command palette: a field and a list on one tray. Without a query, the latest sessions.
 
+use super::command::Says;
 use super::settings::Page;
 use super::sidebar::Go;
 use super::{OpenSession, Shared, command, icons, now, panel, parts};
@@ -237,24 +238,24 @@ impl Results {
         let theme = cx.theme();
         let kept = self.shared.kept();
         let mut chosen = false;
-        let (icon, text, beside, label) = match &self.rows[ix] {
+        let Says { icon, name, beside, label } = match &self.rows[ix] {
             Row::Heading(name) => return command::heading(*name, cx).into_any_element(),
             Row::Session(s) => {
                 let (place, ago) = command::about(s, &kept);
                 let label = [&s.title, words::state(s), &words::facts(s), &place, &ago].join(", ");
-                (icons::agent(s.agent), command::name(&s.title, mention::marks(&s.title, &self.query), cx), Some((place, ago)), label)
+                Says { icon: icons::agent(s.agent), name: command::name(&s.title, mention::marks(&s.title, &self.query), cx), beside: Some((place.into_any_element(), ago)), label }
             }
             Row::Hit(hit, s) => {
                 let from = command::from(hit, s);
                 let ago = words::ago(hit.at, now());
                 let label = [from, &hit.text.replace(['\u{2}', '\u{3}'], ""), &s.title, words::project(&s.project), &ago].join(", ");
                 // No icon: the one of the session above counts for it.
-                (Icon::empty(), command::found(&hit.text, cx), Some((from.to_string(), ago)), label)
+                Says { icon: Icon::empty(), name: command::found(&hit.text, cx), beside: Some((from.to_string().into_any_element(), ago)), label }
             }
             Row::More(count, s) => {
                 let text = count.map_or("More in this session".into(), |n| format!("{n} more in this session"));
                 let label = format!("{text}, {}", s.title);
-                (Icon::empty(), div().truncate().text_size(theme::SMALL).child(text).into_any_element(), None, label)
+                Says { icon: Icon::empty(), name: div().truncate().text_size(theme::SMALL).child(text).into_any_element(), beside: None, label }
             }
             Row::Command(command) => {
                 let icon = match command.does {
@@ -266,11 +267,11 @@ impl Results {
                 };
                 chosen = command.does == Does::Look(self.shared.layout.get().look);
                 let label = format!("{}{}", command.name, if chosen { ", chosen" } else { "" });
-                (icon, div().truncate().child(command.name).into_any_element(), None, label)
+                Says { icon, name: div().truncate().child(command.name).into_any_element(), beside: None, label }
             }
             Row::Failed(why) => {
                 let text = "Messages, commits and files could not be searched. Select to try again.";
-                (Icon::new(IconName::CircleAlert), div().truncate().child(text).into_any_element(), None, format!("{text} {why}"))
+                Says { icon: Icon::new(IconName::CircleAlert), name: div().truncate().child(text).into_any_element(), beside: None, label: format!("{text} {why}") }
             }
         };
         let icon = command::icon(icon, cx);
@@ -278,7 +279,7 @@ impl Results {
             Row::Session(s) => icons::named(s.agent, icon).into_any_element(),
             _ => icon.into_any_element(),
         };
-        command::row(("result", ix), ix == self.selected, icon, text, beside.map(|(place, ago)| (place.into_any_element(), ago)), cx)
+        command::row(("result", ix), ix == self.selected, icon, name, beside, cx)
             .test_support()
             .role(Role::Button)
             .aria_label(label)

@@ -210,9 +210,21 @@ pub fn bubble(theme: &Theme) -> Hsla {
     theme.chart_4
 }
 
-/// A mark beside the conversation: under the pointer, for the question in view, or any other.
-pub fn mark(theme: &Theme, pointed: bool, here: bool) -> Hsla {
-    theme.foreground.opacity(if pointed { 1. } else if here { 0.6 } else { 0.2 })
+/// A mark beside the conversation.
+pub enum Mark {
+    /// Under the pointer.
+    Pointed,
+    /// For the question in view.
+    Here,
+    Other,
+}
+
+pub fn mark(theme: &Theme, mark: Mark) -> Hsla {
+    theme.foreground.opacity(match mark {
+        Mark::Pointed => 1.,
+        Mark::Here => 0.6,
+        Mark::Other => 0.2,
+    })
 }
 
 /// Labels and icons in the sidebar.

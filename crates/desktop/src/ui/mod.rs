@@ -60,39 +60,39 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 actions!(agentmind, [Up, Down, Left, Right, Open, Back, Search, NewTask, ToggleSidebar, ToggleChanges, PreviousSession, NextSession, OpenSettings, PreviousQuestion, NextQuestion, StopEditing, MoveEarlier, MoveLater, SendNow, Quit]);
 
 pub fn bind_keys(cx: &mut App) {
-    let keys: [(&str, Box<dyn Action>, Option<&str>); 24] = [
-        ("up", Box::new(Up), Some("Cards")),
-        ("down", Box::new(Down), Some("Cards")),
-        ("left", Box::new(Left), Some("Cards")),
-        ("right", Box::new(Right), Some("Cards")),
-        ("enter", Box::new(Open), Some("Cards")),
-        ("escape", Box::new(StopEditing), Some("Editing")),
-        ("alt-up", Box::new(MoveEarlier), Some("Followup")),
-        ("alt-down", Box::new(MoveLater), Some("Followup")),
-        // "secondary" is Cmd on a Mac and Ctrl elsewhere.
-        ("secondary-shift-enter", Box::new(SendNow), Some("Prompt")),
-        // Before Escape, because the menu shows the first one.
-        ("secondary-[", Box::new(Back), Some("Shell")),
-        ("escape", Box::new(Back), Some("Shell")),
-        ("secondary-k", Box::new(Search), Some("Shell")),
-        ("secondary-n", Box::new(NewTask), Some("Shell")),
-        ("secondary-b", Box::new(ToggleSidebar), Some("Shell")),
-        ("secondary-shift-b", Box::new(ToggleChanges), Some("Shell")),
-        ("ctrl-pageup", Box::new(PreviousSession), Some("Shell")),
-        ("ctrl-pagedown", Box::new(NextSession), Some("Shell")),
-        ("secondary-,", Box::new(OpenSettings), Some("Shell")),
-        ("alt-pageup", Box::new(PreviousQuestion), Some("Shell")),
-        ("alt-pagedown", Box::new(NextQuestion), Some("Shell")),
-        // The menu of the chosen session. The kit has Shift+F10 for it; these are the key of a PC and what a Mac uses.
-        ("menu", Box::new(ShowContextMenu), Some("Cards")),
-        ("ctrl-enter", Box::new(ShowContextMenu), Some("Cards")),
-        ("secondary-/", Box::new(menu::Shortcuts), None),
-        ("secondary-q", Box::new(Quit), None),
-    ];
-    let keys = keys.map(|(key, action, context)| {
+    let key = |keys: &str, action: Box<dyn Action>, context: Option<&str>| {
         let context = context.map(|c| KeyBindingContextPredicate::parse(c).expect("a valid context").into());
-        KeyBinding::load(key, action, context, true, None, cx).expect("a valid shortcut")
-    });
+        KeyBinding::load(keys, action, context, true, None, cx).expect("a valid shortcut")
+    };
+    let keys = [
+        key("up", Box::new(Up), Some("Cards")),
+        key("down", Box::new(Down), Some("Cards")),
+        key("left", Box::new(Left), Some("Cards")),
+        key("right", Box::new(Right), Some("Cards")),
+        key("enter", Box::new(Open), Some("Cards")),
+        key("escape", Box::new(StopEditing), Some("Editing")),
+        key("alt-up", Box::new(MoveEarlier), Some("Followup")),
+        key("alt-down", Box::new(MoveLater), Some("Followup")),
+        // "secondary" is Cmd on a Mac and Ctrl elsewhere.
+        key("secondary-shift-enter", Box::new(SendNow), Some("Prompt")),
+        // Before Escape, because the menu shows the first one.
+        key("secondary-[", Box::new(Back), Some("Shell")),
+        key("escape", Box::new(Back), Some("Shell")),
+        key("secondary-k", Box::new(Search), Some("Shell")),
+        key("secondary-n", Box::new(NewTask), Some("Shell")),
+        key("secondary-b", Box::new(ToggleSidebar), Some("Shell")),
+        key("secondary-shift-b", Box::new(ToggleChanges), Some("Shell")),
+        key("ctrl-pageup", Box::new(PreviousSession), Some("Shell")),
+        key("ctrl-pagedown", Box::new(NextSession), Some("Shell")),
+        key("secondary-,", Box::new(OpenSettings), Some("Shell")),
+        key("alt-pageup", Box::new(PreviousQuestion), Some("Shell")),
+        key("alt-pagedown", Box::new(NextQuestion), Some("Shell")),
+        // The menu of the chosen session. The kit has Shift+F10 for it; these are the key of a PC and what a Mac uses.
+        key("menu", Box::new(ShowContextMenu), Some("Cards")),
+        key("ctrl-enter", Box::new(ShowContextMenu), Some("Cards")),
+        key("secondary-/", Box::new(menu::Shortcuts), None),
+        key("secondary-q", Box::new(Quit), None),
+    ];
     cx.bind_keys(keys);
     menu::bind_keys(cx);
 }

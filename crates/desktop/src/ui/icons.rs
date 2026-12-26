@@ -61,7 +61,7 @@ pub fn runs(cx: &App) -> impl IntoElement + use<> {
 /// The sign of an agent that works: the mark of AgentMind, in which a light goes from one tile to the other and back.
 pub fn works(size: Pixels, color: Hsla) -> impl IntoElement + use<> {
     let part = |name: &'static str| svg().path(name).absolute().inset_0().size(size).text_color(color);
-    let tiles = [("works/first.svg", 1., DIM), ("works/second.svg", DIM, 1.)].map(|(name, from, to)| part(name).with_timed_transformation(fades(from, to)));
+    let tiles = [part("works/first.svg").with_timed_transformation(fades(1., DIM)), part("works/second.svg").with_timed_transformation(fades(DIM, 1.))];
     div().relative().flex_none().size(size).children(tiles).child(part("works/dot.svg"))
 }
 

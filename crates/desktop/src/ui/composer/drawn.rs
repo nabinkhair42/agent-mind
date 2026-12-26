@@ -5,14 +5,15 @@ use super::choice::mode_rows;
 use super::other::rows;
 use super::pieces::{field, known, send_button, tipped, writing};
 use super::pieces::{outside, ring, small_button};
-use crate::ui::model_menu;
+use crate::ui::model_menu::{self, Shown};
+use crate::ui::picker::{self, Looks};
 use crate::ui::popup::Opens;
 use crate::ui::parts::{self, Tone};
-use crate::ui::{SendNow, StopEditing, folder, icons, picker, session_menu};
+use crate::ui::{SendNow, StopEditing, folder, icons, session_menu};
 use crate::theme;
 use agentmind_desktop::graph::{Session, State};
 use agentmind_desktop::task::Picked;
-use agentmind_desktop::words::{self, AddOn, Step};
+use agentmind_desktop::words::{self, AddOn, Notice, Step};
 use gpui_kit::component::{ActiveTheme as _, Disableable as _, ElementExt as _, Icon, IconName, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -82,14 +83,14 @@ impl Render for Composer {
         let stopping = self.turn.is_some() && self.stopping == self.turn;
         // A few words in the line below the text, all of it for the pointer, and what can be done about it.
         let line = match notice {
-            _ if note.is_some() => note.clone().map(|note| (note.to_string(), note.to_string(), None)),
-            _ if stopping => Some(("Stopping".to_string(), "Stopping".to_string(), None)),
-            _ if editing => Some(("Editing a waiting follow-up".to_string(), "It is not sent while you edit it. Enter saves the change. Escape leaves the follow-up as it was.".to_string(), None)),
-            Some(notice) => Some((notice.short, notice.whole, notice.step)),
+            _ if note.is_some() => note.clone().map(|note| Notice { short: note.to_string(), whole: note.to_string(), step: None }),
+            _ if stopping => Some(Notice { short: "Stopping".into(), whole: "Stopping".into(), step: None }),
+            _ if editing => Some(Notice { short: "Editing a waiting follow-up".into(), whole: "It is not sent while you edit it. Enter saves the change. Escape leaves the follow-up as it was.".into(), step: None }),
+            Some(notice) => Some(notice),
             // Where the reason would stand is a text that was typed before.
-            None => sentence.clone().filter(|_| !takes && !empty).map(|why| (words::brief(&why), why, None)),
+            None => sentence.clone().filter(|_| !takes && !empty).map(|why| Notice { short: words::brief(&why), whole: why, step: None }),
         };
-        let step = line.as_ref().and_then(|(.., step)| *step).and_then(|step| self.step_button(step, &session, cx));
+        let step = line.as_ref().and_then(|line| line.step).and_then(|step| self.step_button(step, &session, cx));
         let theme = cx.theme();
         // Who receives the text, and on which computer when it is not this one.
         let chip = || h_flex().min_w_0().gap(px(6.));
@@ -113,7 +114,8 @@ impl Render for Composer {
                 let effort = shown.effort.as_deref().map(words::effort);
                 let label = format!("Model: {name}{}", effort.as_ref().map(|effort| format!(", effort: {effort}")).unwrap_or_default());
                 let words = model_menu::label(name, effort, cx);
-                let button = picker::button("Model", icons::agent(agent.or(session.agent)), words, false, true, self.opener.read(cx).is_open(), false, cx).accessibility_label(label);
+                let looks = Looks { small: true, open: self.opener.read(cx).is_open(), ..Looks::default() };
+                let button = picker::button("Model", icons::agent(agent.or(session.agent)), words, looks, cx).accessibility_label(label);
                 Some(div().min_w_0().flex_shrink(30.).ml(-theme::CLOSE).child(Opens::new("model", "Model", &cx.entity(), rows, button).opener(&self.opener).anchor(Anchor::BottomLeft).aside()).into_any_element())
             }
             models => {
@@ -134,7 +136,7 @@ impl Render for Composer {
         let mode = (other.is_none() && (can || mode.is_some())).then(|| {
             let (id, name) = mode.map_or((None, "Mode".to_string()), |mode| (Some(mode.id), mode.name));
             if can {
-                return model_menu::mode_button(&self.mode_opener, &cx.entity(), mode_rows, id.as_deref(), name, self.narrow, false, cx).into_any_element();
+                return model_menu::mode_button(&self.mode_opener, &cx.entity(), mode_rows, Shown { id: id.as_deref(), name, narrow: self.narrow, disabled: false }, cx).into_any_element();
             }
             let whole = SharedString::from(format!("Mode: {name}"));
             let words = div().min_w_0().truncate().child(name);
@@ -142,7 +144,7 @@ impl Render for Composer {
             let quiet = quiet.child(icons::mode(id.as_deref()).with_size(theme::SMALL_ICON).flex_none());
             if self.narrow { outside(quiet, whole).into_any_element() } else { quiet.child(words).into_any_element() }
         });
-        let line = line.map(|(short, whole, _)| {
+        let line = line.map(|Notice { short, whole, .. }| {
             let words = match self.narrow && note.is_none() {
                 // Cut words would say less than none.
                 true => {

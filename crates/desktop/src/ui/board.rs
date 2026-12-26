@@ -2,7 +2,7 @@
 
 mod card;
 
-use card::finished;
+use card::{Ends, Marks, finished};
 use super::parts::{self};
 use super::session_menu::{Asked, Menus};
 use super::{Down, Left, Open, OpenSession, Right, Shared, Up, folded, now, panel};
@@ -254,21 +254,21 @@ impl Board {
     fn row(&mut self, column: usize, row: usize, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let session = self.columns[column][row].clone();
         let selected = self.selected.as_ref() == Some(&session.id) && self.focus.is_focused(window);
-        let unread = self.shared.kept().unread.contains(&session.id);
+        let marks = Marks { unread: self.shared.kept().unread.contains(&session.id), selected };
         let id = session.id.clone();
         let click = cx.listener(move |this, _: &ClickEvent, _, cx| {
             this.selected = Some(id.clone());
             cx.emit(OpenSession { id: id.clone(), hit: None });
         });
         if column == FINISHED {
-            let (first, last) = (row == 0, row + 1 == self.columns[column].len());
-            let row = finished(&session, (self.place_name(&session), self.device(&session)), unread, selected, first, last, cx).on_click(click);
+            let ends = Ends { first: row == 0, last: row + 1 == self.columns[column].len() };
+            let row = finished(&session, self.place_name(&session), self.device(&session), marks, ends, cx).on_click(click);
             return self.with_menu(row, &session, selected, cx);
         }
         if COLUMNS[column] == Column::Ready && session.latest.files > 0 {
             self.measure(&session, cx);
         }
-        let card = self.card(&session, COLUMNS[column], unread, selected, cx).on_click(click);
+        let card = self.card(&session, COLUMNS[column], marks, cx).on_click(click);
         div().w_full().pb(theme::NEAR).child(self.with_menu(card, &session, selected, cx)).into_any_element()
     }
 }
