@@ -21,7 +21,7 @@ pub enum Error {
     LastTurnFailed,
     /// From the knowledge graph.
     #[error(transparent)]
-    Graph(#[from] Box<dyn std::error::Error>),
+    Graph(#[from] agentmind::Error),
     #[error(transparent)]
     Io(#[from] std::io::Error),
     #[error(transparent)]

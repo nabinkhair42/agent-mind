@@ -244,6 +244,8 @@ fn sessions_here_and_on_another_computer_take_follow_ups() {
         let lead = (id(1), "Fix the rounding".into(), "Explore".into(), state, None, 1);
         [lead, (id(2), "Test the rounding".into(), String::new(), SubAgentState::Finished, Some(id(1)), 0)]
     };
+    // Each sub-agent is a file of its own, and the second can be read a moment later.
+    assert!(until_true(10, &|| agents(&app, &asks).len() == 2));
     assert_eq!(agents(&app, &asks), listed("", SubAgentState::Working));
     let words = |app: &App, agent: &str| app.messages(agent, Place::Latest).unwrap().messages.into_iter().map(|m| m.body).collect::<Vec<_>>();
     assert_eq!(words(&app, &listed("", SubAgentState::Working)[0].0), ["Round once, password=[secret removed: password]"]);

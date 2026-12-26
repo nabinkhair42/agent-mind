@@ -177,7 +177,8 @@ impl Team {
         let (addr, secret) = read_invite(invite)?;
         let id = addr.id.to_string();
         self.did_not_remove(&addr, they, nearby).await?;
-        let together = self.touch(&id, |t| t.link.online());
+        // Just after a person disconnected it, the old connection can still look alive.
+        let together = self.touch(&id, |t| t.link.online()) && !self.is_disconnected(&id).await?;
         let met = self.peer(&id).await?.is_some_and(|peer| !peer.synced_at.is_empty());
         let mut renewed = false;
         let mut was_alone = false;

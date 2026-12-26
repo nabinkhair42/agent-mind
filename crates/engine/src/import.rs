@@ -85,12 +85,16 @@ const DAMAGED: &str = "It is damaged.";
 /// In plain words, and never the words of the error, which can repeat what is in the file. None for a file that was
 /// deleted before its turn came.
 pub fn why(error: &(dyn Error + 'static)) -> Option<&'static str> {
+    let error = match error.downcast_ref::<agentmind::Error>() {
+        Some(agentmind::Error::GitSilent) => return Some("Git did not answer in its project."),
+        Some(agentmind::Error::Io(error)) => error,
+        _ => error,
+    };
     Some(match error.downcast_ref::<io::Error>().map(io::Error::kind) {
         Some(ErrorKind::NotFound) => return None,
         Some(ErrorKind::PermissionDenied) => "AgentMind is not allowed to open it.",
         Some(ErrorKind::InvalidData) => DAMAGED,
         Some(_) => "It could not be opened.",
-        None if error.to_string().starts_with("git ") => "Git did not answer in its project.",
         None => "AgentMind had a problem with it.",
     })
 }
@@ -155,6 +159,10 @@ mod tests {
         let why = |kind| super::why(&*Box::<dyn Error>::from(io::Error::new(kind, "made-up words of a file")));
         assert_eq!([ErrorKind::NotFound, ErrorKind::PermissionDenied, ErrorKind::InvalidData].map(why), [None, Some("AgentMind is not allowed to open it."), Some(DAMAGED)]);
         assert_eq!(super::why(&*Box::<dyn Error>::from("made-up words of a file")), Some("AgentMind had a problem with it."));
+        let graph = |error: agentmind::Error| super::why(&*Box::<dyn Error>::from(error));
+        assert_eq!(graph(io::Error::from(ErrorKind::InvalidData).into()), Some(DAMAGED));
+        assert_eq!(graph(agentmind::Error::GitSilent), Some("Git did not answer in its project."));
+        assert_eq!(graph("made-up words of a file".into()), Some("AgentMind had a problem with it."));
 
         let folder = std::env::home_dir().unwrap().join("made-up-agent");
         let failed = ["a", "b", "c"].map(|name| (folder.join(name), Failed::new(&folder.join(name), if name == "c" { DAMAGED } else { "It could not be opened." })));
