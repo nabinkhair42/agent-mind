@@ -1,6 +1,11 @@
-//! The follow-ups on the tray behind the box: what each one waits for, and changing, removing and moving them.
+//! The follow-ups on the tray behind the box: what each one waits for, and changing and removing them.
 
-use super::{Composer, Did, hint, refused, shelf, small_button};
+mod moving;
+
+pub use moving::Lift;
+use moving::Lifted;
+
+use super::{Composer, hint, refused, shelf, small_button};
 use crate::theme;
 use crate::ui::{MoveEarlier, MoveLater, SendNow, parts, secret};
 use agentmind_desktop::app::Followup;
@@ -16,41 +21,6 @@ use gpui_kit::component::{
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-
-/// A follow-up on its way to another place, by the pointer.
-pub struct Lift {
-    id: i64,
-    /// Its row in the queue, and the row it would have now.
-    from: usize,
-    to: usize,
-    /// Where in the row the pointer holds it, and how far it is from its row.
-    grab: Pixels,
-    by: Pixels,
-    height: Pixels,
-}
-
-impl Lift {
-    /// How far another row steps aside.
-    fn room(&self, ix: usize) -> f32 {
-        let height = f32::from(self.height);
-        if ix > self.from && ix <= self.to {
-            -height
-        } else if ix < self.from && ix >= self.to {
-            height
-        } else {
-            0.
-        }
-    }
-}
-
-/// What the pointer carries. The row itself moves on the tray, so nothing is drawn beside the pointer.
-struct Lifted;
-
-impl Render for Lifted {
-    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        Empty
-    }
-}
 
 /// A follow-up on the tray while it is drawn once.
 struct Row<'a> {
@@ -411,68 +381,6 @@ impl Composer {
             let this = cx.entity().downgrade();
             move |bounds, _, cx| drop(this.update(cx, |this, _| this.places.get_mut(ix).map(|place| *place = bounds)))
         })
-    }
-
-    fn lift(&mut self, id: i64, grab: Pixels, cx: &mut Context<Self>) {
-        let Some(from) = self.queue.iter().position(|f| f.id == id) else { return };
-        self.lift = Some(Lift { id, from, to: from, grab, by: px(0.), height: self.places[from].size.height });
-        cx.notify();
-    }
-
-    /// The lifted row follows the pointer, and stays on the tray.
-    fn drag(&mut self, y: Pixels, cx: &mut Context<Self>) {
-        let Some(lift) = &mut self.lift else { return };
-        let (Some(first), Some(last)) = (self.places.first(), self.places.last()) else { return };
-        let Some(home) = self.places.get(lift.from) else { return };
-        lift.by = (y - lift.grab).clamp(first.top(), (last.bottom() - lift.height).max(first.top())) - home.top();
-        let middle = home.top() + lift.by + lift.height / 2.;
-        // It passes a row when its middle does.
-        lift.to =
-            self.places.iter().enumerate().filter(|(ix, place)| *ix != lift.from && place.center().y < middle).count();
-        // The next row in that direction comes into view, so the way goes on in a long queue.
-        let ahead = if lift.to < lift.from { lift.to.saturating_sub(1) } else { lift.to + 1 };
-        self.scroll.scroll_to_item(ahead.min(self.places.len() - 1));
-        cx.notify();
-    }
-
-    fn drop_lifted(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(lift) = self.lift.take() else { return };
-        cx.notify();
-        if self.queue.get(lift.from).is_some_and(|f| f.id == lift.id) {
-            self.place(lift.from, lift.to, window, cx);
-        }
-    }
-
-    fn step(&mut self, id: i64, down: bool, window: &mut Window, cx: &mut Context<Self>) {
-        let from = self.queue.iter().position(|f| f.id == id).filter(|_| !self.is_busy());
-        if let Some((from, to)) = from.and_then(|from| Some((from, queue::step(&self.queue, from, down)?))) {
-            self.place(from, to, window, cx);
-            self.said = format!("Now {} of {}", to + 1, self.queue.len()).into();
-        }
-    }
-
-    fn place(&mut self, from: usize, to: usize, window: &mut Window, cx: &mut Context<Self>) {
-        let (Some(session), Some(before)) =
-            (self.session.as_ref().map(|s| s.id.clone()), queue::before(&self.queue, from, to))
-        else {
-            return;
-        };
-        let backend = self.shared.backend.clone();
-        let row = self.queue.remove(from);
-        let id = row.id;
-        self.queue.insert(to, row.clone());
-        self.all.retain(|f| f.id != id);
-        let place = before.and_then(|before| self.all.iter().position(|f| f.id == before)).unwrap_or(self.all.len());
-        self.all.insert(place, row);
-        self.hand_over(
-            "The follow-up was not moved.",
-            window,
-            cx,
-            move || backend.move_followup(&session, id, before),
-            |_, _, _| {},
-            |_| {},
-        );
-        cx.emit(Did::Read);
     }
 
     pub(super) fn tray(
