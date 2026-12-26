@@ -1,6 +1,6 @@
 //! What the page shows: this computer, the others of the team, and how to connect one.
 
-use super::{Act, CONNECTED, Computers, Invite};
+use super::{Act, CONNECTED, Computers, Doing, Invite};
 use crate::ui::parts::{self, Tone};
 use crate::ui::popup::{Item, Opens, Row};
 use crate::ui::{Back, now};
@@ -25,8 +25,9 @@ impl Computers {
             // Escape gives up the new name first, and leaves Settings the next time.
             return computer(row("here", field, note, done, cx), assets::IconName::Laptop, true, cx).on_action(cx.listener(|this, _: &Back, window, cx| this.stop_renaming(window, cx)));
         }
-        let (name, note, control) = match &self.name {
-            None => (THIS_COMPUTER, Ok("Reading its name.".into()), None),
+        let shown = |name: &str, note: Result<SharedString, SharedString>, control: Option<AnyElement>| row("here", div().truncate().child(name.to_string()), note, h_flex().children(control), cx);
+        let row = match &self.name {
+            None => shown(THIS_COMPUTER, Ok("Reading its name.".into()), None),
             Some(Ok(name)) => {
                 let rows = |this: &Entity<Self>, _: &mut App| {
                     let this = this.clone();
@@ -34,14 +35,14 @@ impl Computers {
                 };
                 let rename = Opens::new("more-here", "This device", &cx.entity(), rows, more("more-here", name, cx)).focus(&self.rename).anchor(Anchor::TopRight);
                 let note = if self.team.is_empty() { "Your team will see this name." } else { THIS_COMPUTER };
-                (name.as_str(), Ok(note.into()), Some(rename.into_any_element()))
+                shown(name, Ok(note.into()), Some(rename.into_any_element()))
             }
             Some(Err(why)) => {
                 let again = parts::small(quiet_button("again", "Try again", cx)).on_click(cx.listener(|this, _, _, cx| this.read_name(cx)));
-                (THIS_COMPUTER, Err(format!("Its name cannot be read. {why}").into()), Some(again.into_any_element()))
+                shown(THIS_COMPUTER, Err(format!("Its name cannot be read. {why}").into()), Some(again.into_any_element()))
             }
         };
-        computer(row("here", div().truncate().child(name.to_string()), note, h_flex().children(control), cx), assets::IconName::Laptop, true, cx)
+        computer(row, assets::IconName::Laptop, true, cx)
     }
 
     pub(super) fn list(&self, cx: &mut Context<Self>) -> Div {
@@ -49,7 +50,7 @@ impl Computers {
         let mut rows = vec![self.here(cx).into_any_element()];
         for (ix, other) in self.team.iter().enumerate() {
             let (busy, failed) = match &self.doing {
-                Some((id, act, why)) if *id == other.id => (why.is_none().then_some(*act), why.clone()),
+                Some(Doing { id, act, failed }) if *id == other.id => (failed.is_none().then_some(*act), failed.clone()),
                 _ => (None, None),
             };
             let link = self.shared.backend.link(&other.id);

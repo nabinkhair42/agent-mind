@@ -35,6 +35,13 @@ enum Invite {
     Waiting { code: String, made: SystemTime, copied: bool },
 }
 
+/// What is being done with which computer, or why that failed.
+struct Doing {
+    id: String,
+    act: Act,
+    failed: Option<String>,
+}
+
 pub struct Computers {
     shared: Shared,
     /// The name of this computer. None until it was read.
@@ -48,8 +55,7 @@ pub struct Computers {
     /// The button for the invite, which gets it when Cancel goes away.
     inviting: FocusHandle,
     team: Vec<Computer>,
-    /// What is being done with which computer, or why that failed.
-    doing: Option<(String, Act, Option<String>)>,
+    doing: Option<Doing>,
     /// The two ways to connect are shown. Always so without a team.
     connecting: bool,
     /// Connecting to one on the same network.
@@ -344,7 +350,7 @@ impl Computers {
 
     fn act(&mut self, id: String, act: Act, window: &mut Window, cx: &mut Context<Self>) {
         let backend = self.shared.backend.clone();
-        self.doing = Some((id.clone(), act, None));
+        self.doing = Some(Doing { id: id.clone(), act, failed: None });
         cx.notify();
         cx.spawn_in(window, async move |this, cx| {
             let asked = id.clone();
@@ -365,8 +371,8 @@ impl Computers {
             let failed = done.await.err().map(|e| format!("{not} {e}"));
             finish(&this, failed.clone(), cx, |this, _, cx| {
                 // The person may have begun something with another one since.
-                if this.doing.as_ref().is_some_and(|(now, ..)| *now == id) {
-                    this.doing = failed.map(|why| (id, act, Some(why)));
+                if this.doing.as_ref().is_some_and(|now| now.id == id) {
+                    this.doing = failed.map(|why| Doing { id, act, failed: Some(why) });
                 }
                 this.look(cx);
             });

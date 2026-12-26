@@ -1,6 +1,6 @@
 //! Where the task works: the folders and branches of the chosen computer.
 
-use super::{NewTask, OPEN, SAME, WORKTREE};
+use super::{Branches, NewTask, OPEN, SAME, WORKTREE};
 use crate::ui::picker::Choice;
 use agentmind_desktop::app::{HERE, Reply};
 use agentmind_desktop::graph::Folder;
@@ -92,8 +92,8 @@ impl NewTask {
             (self.branches, self.looking) = (None, Task::ready(()));
             return;
         };
-        let same = self.branches.as_ref().filter(|(of, ..)| *of == folder);
-        if same.is_some_and(|(_, at, _)| at.elapsed() < SAME) {
+        let same = self.branches.as_ref().filter(|read| read.folder == folder);
+        if same.is_some_and(|same| same.read.elapsed() < SAME) {
             return;
         }
         if same.is_none() {
@@ -104,7 +104,7 @@ impl NewTask {
             let asked = folder.clone();
             let found = cx.background_spawn(async move { backend.starts(&asked) }).await.unwrap_or_default();
             let _ = this.update(cx, |this, cx| {
-                let again = this.branches.as_ref().is_some_and(|(of, ..)| *of == folder);
+                let again = this.branches.as_ref().is_some_and(|read| read.folder == folder);
                 let kept = this.start.read(cx).chosen(cx).filter(|name| again && found.contains(name)).cloned();
                 let row = |(ix, name): (usize, &String)| Choice {
                     id: name.clone(),
@@ -115,7 +115,7 @@ impl NewTask {
                 };
                 let (rows, chosen) = (found.iter().enumerate().map(row).collect(), kept.or_else(|| found.first().cloned()));
                 this.start.update(cx, |menu, cx| menu.offer(rows, chosen, cx));
-                this.branches = Some((folder, Instant::now(), found));
+                this.branches = Some(Branches { folder, read: Instant::now(), names: found });
                 cx.notify();
             });
         });
@@ -128,7 +128,7 @@ impl NewTask {
     }
 
     pub(super) fn has_branches(&self) -> bool {
-        self.branches.as_ref().is_some_and(|(_, _, found)| !found.is_empty())
+        self.branches.as_ref().is_some_and(|branches| !branches.names.is_empty())
     }
 
     pub(super) fn folder(&self, cx: &App) -> Option<&Folder> {

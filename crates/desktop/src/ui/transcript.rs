@@ -9,7 +9,7 @@ pub mod todos;
 
 pub use actions::Edited;
 use read::{READ_AT, Ready};
-use actions::EditBox;
+use actions::Editing;
 pub use drawn::prose;
 use drawn::{message, shape, tail};
 pub use rows::{Done, Row, Shown, What, row, steps};
@@ -147,8 +147,8 @@ pub struct Transcript {
     now: Option<Arc<Session>>,
     /// Why the person's messages cannot be edited now.
     fixed: Option<&'static str>,
-    /// The key of the message with the box in its place.
-    editing: Option<(i64, Entity<EditBox>, Subscription)>,
+    /// The message with the box in its place.
+    editing: Option<Editing>,
     /// The key of the answer whose menu is open.
     menu: Option<i64>,
     _watch: [Subscription; 3],

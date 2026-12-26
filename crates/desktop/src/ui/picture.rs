@@ -26,6 +26,13 @@ pub struct Shot {
 
 const GONE: &str = "It is no longer there, or is of a kind that AgentMind cannot read.";
 
+/// A picture on its way to a file, and what the dialog offers for it.
+struct Save {
+    name: String,
+    folder: PathBuf,
+    bytes: Vec<u8>,
+}
+
 impl Shot {
     pub fn new(name: impl Into<SharedString>, here: bool, fetch: impl Fn() -> Result<Sent, String> + Send + Sync + 'static) -> Self {
         Self { name: name.into(), here, fetch: Arc::new(fetch) }
@@ -74,9 +81,9 @@ impl Shot {
             let bytes = pictures::bytes(sent).ok_or(GONE)?;
             let home = std::env::home_dir().unwrap_or_default();
             let folder = Some(home.join("Downloads")).filter(|folder| folder.is_dir()).unwrap_or(home);
-            Ok((file_name(&name, &bytes), folder, bytes))
+            Ok(Save { name: file_name(&name, &bytes), folder, bytes })
         };
-        self.then("The picture cannot be saved", read, async |(name, folder, bytes): (String, PathBuf, Vec<u8>), cx| {
+        self.then("The picture cannot be saved", read, async |Save { name, folder, bytes }, cx| {
             let Ok(chosen) = cx.update(|_, cx| cx.prompt_for_new_path(&folder, Some(&name))) else { return Ok(()) };
             match chosen.await {
                 Ok(Ok(Some(path))) => cx.background_spawn(async move { std::fs::write(path, bytes).map_err(|e| e.to_string()) }).await,

@@ -179,13 +179,13 @@ impl Shell {
 
     pub(super) fn ended(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.arrive(window, cx);
-        let (tone, title, about) = match self.task.read(cx).told().cloned() {
-            None => return,
-            Some(_) if self.writing && self.settings.is_none() => return self.task.update(cx, |task, cx| task.focus(window, cx)),
-            Some(Ok(good)) => (Tone::Good, "Task started", good),
-            Some(Err(why)) => (Tone::Bad, "The task did not start", why),
-        };
-        self.tell(tone, title, about, ("Show", Go::Task), window, cx);
+        let show = ("Show", Go::Task);
+        match self.task.read(cx).told().cloned() {
+            None => {}
+            Some(_) if self.writing && self.settings.is_none() => self.task.update(cx, |task, cx| task.focus(window, cx)),
+            Some(Ok(good)) => self.tell(Tone::Good, "Task started", good, show, window, cx),
+            Some(Err(why)) => self.tell(Tone::Bad, "The task did not start", why, show, window, cx),
+        }
     }
 
     fn tell(&self, tone: Tone, title: &'static str, about: impl Into<SharedString>, (verb, go): (&'static str, Go), window: &mut Window, cx: &mut Context<Self>) {

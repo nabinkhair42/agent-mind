@@ -35,36 +35,45 @@ fn named(room: Pixels, named: &[Pixels], bare: Pixels, open: usize) -> Named {
     }
 }
 
+struct Head {
+    tab: Tab,
+    name: &'static str,
+    icon: assets::IconName,
+    /// How many things its page lists. Zero is not shown.
+    count: usize,
+}
+
 impl SessionView {
-    fn tab_list(&self, cx: &App) -> Vec<(Tab, &'static str, assets::IconName, usize)> {
+    fn tab_list(&self, cx: &App) -> Vec<Head> {
         use assets::IconName::*;
         let agents = self.agents.read(cx).count();
-        let mut tabs = vec![(Tab::Changes, "Changes", FileDiff, self.changes.read(cx).count()), (Tab::Commits, "Commits", GitCommitHorizontal, self.commits.read(cx).count())];
-        tabs.extend(self.files.read(cx).here().then_some((Tab::Files, "Files", Folder, 0)));
+        let head = |tab, name, icon, count| Head { tab, name, icon, count };
+        let mut tabs = vec![head(Tab::Changes, "Changes", FileDiff, self.changes.read(cx).count()), head(Tab::Commits, "Commits", GitCommitHorizontal, self.commits.read(cx).count())];
+        tabs.extend(self.files.read(cx).here().then(|| head(Tab::Files, "Files", Folder, 0)));
         // Only for a session that has any, or may have some while older ones are still read.
-        tabs.extend(agents.map(|count| (Tab::Agents, "Agents", Bot, count)));
-        tabs.extend(self.with_context.then_some((Tab::Context, "Context", Gauge, 0)));
+        tabs.extend(agents.map(|count| head(Tab::Agents, "Agents", Bot, count)));
+        tabs.extend(self.with_context.then(|| head(Tab::Context, "Context", Gauge, 0)));
         tabs
     }
 
     /// The tabs of the panel, and at the end the buttons that widen and close it.
     pub(super) fn tabs(&self, window: &Window, cx: &mut Context<Self>) -> Div {
         let list = self.tab_list(cx);
-        let open = list.iter().position(|(tab, ..)| *tab == self.tab).unwrap_or(0);
+        let open = list.iter().position(|head| head.tab == self.tab).unwrap_or(0);
         let long = |text: SharedString| {
             let run = TextRun { len: text.len(), font: font(cx.theme().font_family.clone()), color: cx.theme().foreground, background_color: None, underline: None, strikethrough: None };
             window.text_system().shape_line(text, theme::BODY, &[run], None).width().ceil()
         };
         // Each with the space after it.
         let bare = SIDE * 2. + theme::SMALL_ICON + theme::TIGHT;
-        let wide: Vec<_> = list.iter().map(|(_, name, _, count)| bare + GAP + long((*name).into()) + if *count > 0 { GAP + long(words::number(*count).into()) } else { px(0.) }).collect();
+        let wide: Vec<_> = list.iter().map(|head| bare + GAP + long(head.name.into()) + if head.count > 0 { GAP + long(words::number(head.count).into()) } else { px(0.) }).collect();
         let (room, more) = self.room;
         // Nobody knows the room before the tabs were drawn once.
         let names = if room == px(0.) { Named::Open } else { named(room, &wide, bare, open) };
         if self.reached.replace((Some(self.tab), room)) != (Some(self.tab), room) {
             self.tab_scroll.scroll_to_item(open);
         }
-        let tabs = list.into_iter().map(|(tab, name, icon, count)| self.tab(tab, name, icon, count, names, cx)).collect::<Vec<_>>();
+        let tabs = list.into_iter().map(|head| self.tab(head, names, cx)).collect::<Vec<_>>();
         let row = h_flex().id("tabs").role(Role::TabList).aria_label("Changes, commits, files, agents and context").min_w_0().gap(theme::TIGHT).p(theme::TIGHT);
         let row = row.overflow_x_scroll().track_scroll(&self.tab_scroll).children(tabs);
         let (canvas, gone) = (cx.theme().title_bar, -self.tab_scroll.offset().x);
@@ -99,7 +108,7 @@ impl SessionView {
             .child(in_bar(self.toggle(window, cx)))
     }
 
-    fn tab(&self, tab: Tab, name: &'static str, icon: assets::IconName, count: usize, names: Named, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+    fn tab(&self, Head { tab, name, icon, count }: Head, names: Named, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let (here, theme) = (self.tab == tab, cx.theme());
         let quiet = theme.muted_foreground;
         let says = SharedString::from(if count > 0 { format!("{name}, {}", words::number(count)) } else { name.into() });

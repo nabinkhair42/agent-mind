@@ -225,7 +225,8 @@ impl Composer {
 
     /// The lifted row follows the pointer, and stays on the tray.
     fn drag(&mut self, y: Pixels, cx: &mut Context<Self>) {
-        let (Some(lift), Some(first), Some(last)) = (&mut self.lift, self.places.first(), self.places.last()) else { return };
+        let Some(lift) = &mut self.lift else { return };
+        let (Some(first), Some(last)) = (self.places.first(), self.places.last()) else { return };
         let Some(home) = self.places.get(lift.from) else { return };
         lift.by = (y - lift.grab).clamp(first.top(), (last.bottom() - lift.height).max(first.top())) - home.top();
         let middle = home.top() + lift.by + lift.height / 2.;

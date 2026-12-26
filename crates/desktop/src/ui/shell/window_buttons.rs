@@ -32,10 +32,10 @@ pub fn window_button(button: WindowButton, window: &Window, cx: &App) -> impl In
         WindowButton::Close => ("Close", IconName::WindowClose),
     };
     let theme = cx.theme();
-    let (words, hovered, pressed) = match button {
-        WindowButton::Close => (theme.danger_foreground, theme.danger, theme.danger_active),
-        _ => (theme.secondary_foreground, theme.secondary_hover, theme.secondary_active),
-    };
+    let closes = matches!(button, WindowButton::Close);
+    let words = if closes { theme.danger_foreground } else { theme.secondary_foreground };
+    let hovered = if closes { theme.danger } else { theme.secondary_hover };
+    let pressed = if closes { theme.danger_active } else { theme.secondary_active };
     div()
         .id(name)
         .role(Role::Button)

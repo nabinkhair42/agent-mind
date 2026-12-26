@@ -190,15 +190,22 @@ impl Render for EditBox {
     }
 }
 
+/// A message that is edited in its place.
+pub(super) struct Editing {
+    key: i64,
+    edit: Entity<EditBox>,
+    _watch: Subscription,
+}
+
 impl Transcript {
     /// The box that stands in place of this row.
     pub(super) fn edit_of(&self, row: &Row) -> Option<Entity<EditBox>> {
-        self.editing.as_ref().filter(|(key, ..)| *key == row.key).map(|(_, edit, _)| edit.clone())
+        self.editing.as_ref().filter(|editing| editing.key == row.key).map(|editing| editing.edit.clone())
     }
 
     fn edit(&mut self, key: i64, window: &mut Window, cx: &mut Context<Self>) {
         // One that is on its way stays, to say how it ended.
-        if self.editing.as_ref().is_some_and(|(_, edit, _)| edit.read(cx).busy) {
+        if self.editing.as_ref().is_some_and(|editing| editing.edit.read(cx).busy) {
             return;
         }
         let row = self.rows.iter().find(|row| row.key == key && row.done.is_none());
@@ -207,7 +214,7 @@ impl Transcript {
         let edit = cx.new(|cx| EditBox::new(shared, &session, at, &asked, window, cx));
         let watch = cx.subscribe_in(&edit, window, |this, _, Left(now), window, cx| this.edited(now.clone(), window, cx));
         self.put_away(cx);
-        self.editing = Some((key, edit, watch));
+        self.editing = Some(Editing { key, edit, _watch: watch });
         self.hold(key, cx);
         // At an edge the box would open out of view.
         let ix = self.rows.iter().position(|row| row.key == key && row.done.is_none());
@@ -217,7 +224,7 @@ impl Transcript {
     }
 
     fn put_away(&mut self, cx: &mut Context<Self>) {
-        if let Some((key, ..)) = self.editing.take() {
+        if let Some(Editing { key, .. }) = self.editing.take() {
             self.hold(key, cx);
         }
     }
@@ -287,6 +294,7 @@ pub fn more(row: &Row, view: &Entity<Transcript>, cx: &App) -> Option<(AnyElemen
 
 #[cfg(test)]
 mod tests {
+    use super::super::rows::Rows;
     use super::super::tests::{message, page, window};
     use super::*;
     use crate::ui::results::tests::session;
@@ -302,13 +310,13 @@ mod tests {
         let open = |view: &Entity<Transcript>, cx: &mut VisualTestContext| {
             cx.update(|window, cx| view.update(cx, |view, cx| view.edit(1, window, cx)));
             cx.run_until_parked();
-            view.read_with(cx, |view, _| view.editing.as_ref().map(|(_, edit, _)| edit.clone())).expect("a box")
+            view.read_with(cx, |view, _| view.editing.as_ref().map(|editing| editing.edit.clone())).expect("a box")
         };
         let words = |edit: &Entity<EditBox>, cx: &mut VisualTestContext| edit.read_with(cx, |edit, cx| edit.text.read(cx).value().to_string());
         view.update(cx, |view, cx| {
             view.shared.sessions.replace(vec![session("session:a", "Cart")]);
             view.now = Some(session("session:a", "Cart"));
-            view.add(Place::Latest, rows, false, false, cx);
+            view.add(Place::Latest, Rows { rows, ..Rows::default() }, cx);
         });
         // The graph has only the beginning of a long one, and not what the filter took out, so that would be lost.
         for key in [2, 3] {

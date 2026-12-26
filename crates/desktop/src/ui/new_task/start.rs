@@ -14,12 +14,13 @@ impl NewTask {
         let Some(agent) = self.with(cx) else { return };
         let text = self.chooser.read(cx).whole(cx);
         type Begin = Box<dyn FnOnce(&Backend, &str) -> Reply<String> + Send>;
-        let (project, begin): (String, Begin) = match (&self.from.now, self.at(cx), self.folder(cx)) {
-            (Some(task::Source { session, at }), ..) => {
+        let (project, begin): (String, Begin) = match &self.from.now {
+            Some(task::Source { session, at }) => {
                 let (id, at) = (session.id.clone(), at.clone());
                 (session.project.clone(), Box::new(move |backend, task| backend.fork(agent, &id, at.as_deref(), task)))
             }
-            (None, Some(computer), Some(folder)) => {
+            None => {
+                let (Some(computer), Some(folder)) = (self.at(cx), self.folder(cx)) else { return };
                 let computer = computer.id.clone();
                 let folder = folder.clone();
                 let choice = self.agent.read(cx).choice();
@@ -29,7 +30,6 @@ impl NewTask {
                     None => backend.start_task(&computer, agent, &folder.path, task, &choice),
                 }))
             }
-            _ => return,
         };
         (self.stage, self.told) = (Stage::Starting, None);
         cx.notify();

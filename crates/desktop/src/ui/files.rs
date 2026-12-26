@@ -190,7 +190,8 @@ impl Files {
 
     fn read(&mut self, url: &str, cx: &mut Context<Self>) {
         let named = files::linked(url).filter(|named| named.kind == Kind::Picture);
-        let (Some(at), Some(named), from) = (self.at.clone(), named, self.from.clone()) else { return };
+        let (Some(at), Some(named)) = (self.at.clone(), named) else { return };
+        let from = self.from.clone();
         let (url, asked) = (url.to_string(), Instant::now());
         self.pictures.entry(url.clone()).or_default();
         self.failed.remove(&url);
@@ -294,18 +295,19 @@ impl Files {
 
     /// The size of a picture that can be shown, and itself once it was read.
     fn picture(&mut self, url: &str, cx: &mut Context<Self>) -> Option<(Size<Pixels>, Option<Arc<RenderImage>>)> {
+        let mut away = false;
         let known = self.pictures.get_mut(url).map(|picture| {
             picture.as_mut().map(|picture| {
-                let away = picture.image.is_none() && picture.drawn + DRAWN < Instant::now();
+                away = picture.image.is_none() && picture.drawn + DRAWN < Instant::now();
                 picture.drawn = Instant::now();
-                (picture.size, picture.image.clone(), away)
+                (picture.size, picture.image.clone())
             })
         });
         let failed = self.failed.get(url);
-        if known.is_none() || failed.is_some_and(|at| at.elapsed() > AGAIN) || failed.is_none() && matches!(known, Some(Some((_, _, true)))) {
+        if known.is_none() || failed.is_some_and(|at| at.elapsed() > AGAIN) || failed.is_none() && away {
             self.read(url, cx);
         }
-        known.flatten().map(|(size, image, _)| (size, image))
+        known.flatten()
     }
 }
 

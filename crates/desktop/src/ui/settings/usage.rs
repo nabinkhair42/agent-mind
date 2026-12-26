@@ -139,11 +139,11 @@ impl Usage {
             let chosen = self.agent.read(cx).chosen(cx).filter(|name| !name.is_empty()).cloned();
             let all = used.sums(None, None).agents;
             let agent = offer(&self.agent, "All providers", all.iter().map(|(name, ..)| name.as_str()).chain(chosen.as_deref()), agent_row, cx);
-            let ids: Vec<_> = computers.iter().enumerate().map(|(ix, (n, name))| (if ix == 0 { HERE.into() } else { n.to_string() }, *n, name)).collect();
-            let find = |id: &str| ids.iter().find(|(one, ..)| one == id);
-            let row = |id: &str| (find(id).map(|(.., name)| (*name).clone()).unwrap_or_default().into(), icons::computer(id == HERE));
-            let computer = offer(&self.computer, "All devices", ids.iter().map(|(id, ..)| id.as_str()), row, cx);
-            self.on = computer.and_then(|id| find(&id).map(|(_, n, _)| *n));
+            let ids: Vec<String> = computers.iter().enumerate().map(|(ix, (n, _))| if ix == 0 { HERE.into() } else { n.to_string() }).collect();
+            let find = |id: &str| ids.iter().position(|one| one == id).map(|ix| &computers[ix]);
+            let row = |id: &str| (find(id).map(|(_, name)| name.clone()).unwrap_or_default().into(), icons::computer(id == HERE));
+            let computer = offer(&self.computer, "All devices", ids.iter().map(String::as_str), row, cx);
+            self.on = computer.and_then(|id| find(&id).map(|(n, _)| *n));
             self.sums = used.sums(agent.as_deref(), self.on);
             if self.cost() {
                 self.sums.agents.sort_by_key(|(_, spent, _)| -spent.cost.total());
@@ -303,20 +303,26 @@ impl Usage {
             }));
         let (cost, all) = (self.cost(), self.n(&self.sums.total));
         let (unit, wide) = if cost { ("Cost", theme::MONEY) } else { ("Tokens", theme::NUMBER) };
-        let rows: Vec<(Option<Option<Agent>>, String, &Spent)> = if by_time {
+        struct Line<'a> {
+            /// For a model, and None when its agent is unknown.
+            agent: Option<Option<Agent>>,
+            name: String,
+            spent: &'a Spent,
+        }
+        let rows: Vec<Line> = if by_time {
             let today = used.times.last().and_then(|last| last.split(' ').next()).unwrap_or_default();
             let times = used.times.iter().zip(&self.sums.times).rev().filter(|(_, spent)| spent.tokens.total() > 0);
-            times.map(|(time, spent)| (None, words::time(time, today), spent)).collect()
+            times.map(|(time, spent)| Line { agent: None, name: words::time(time, today), spent }).collect()
         } else {
             let name = |id: &str| if id.is_empty() { "Unknown model".into() } else { models::name(id) };
-            self.sums.models.iter().map(|((agent, model), spent)| (Some(Agent::named(agent)), name(model), spent)).collect()
+            self.sums.models.iter().map(|((agent, model), spent)| Line { agent: Some(Agent::named(agent)), name: name(model), spent }).collect()
         };
         let quiet = cx.theme().muted_foreground;
         let head = TableRow::new()
             .child(TableHead::new().w(theme::PLACE).min_w(theme::PLACE).px_0().child("#"))
             .child(TableHead::new().px_0().child(if by_time { second } else { "Model" }))
             .children([("Share", theme::NUMBER), (unit, wide)].map(|(name, width)| TableHead::new().w(width).min_w(width).px_0().text_right().child(name)));
-        let rows = rows.into_iter().enumerate().map(|(ix, (agent, name, spent))| {
+        let rows = rows.into_iter().enumerate().map(|(ix, Line { agent, name, spent })| {
             let n = self.n(spent);
             let no_price = cost && n == 0 && spent.cost.unpriced > 0;
             let tokens = no_price.then(|| div().flex_none().text_color(quiet).child(format!("{} tokens", words::tokens(spent.cost.unpriced))));
