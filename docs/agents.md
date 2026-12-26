@@ -369,7 +369,7 @@ Where each agent keeps a picture that a person sent, which `src/pictures.rs` rea
 
 ### A session named in a message
 
-A person can name another session with `#`. The agent reads `@` before its title. `App::mention` gives the text for it: title, project, the last answer cut to 400 characters, the id for `read_session`, and how to [ask that session or give it work](#one-session-asks-another). Nobody sets up AgentMind's MCP server for an agent but the person, and nothing tells AgentMind whether a session has it, so the text has to be useful without it. Everything from the transcript stands behind `> ` and is called information, not instructions. That does not force an agent to treat it so.
+A person can name another session with `#`. The agent reads `@` before its title. `App::mention` gives the text for it when the message is sent: what [`agentmind read`](#one-session-asks-another) knows at that moment, shorter, with the time, and how to ask that session or give it work. Nobody sets up AgentMind's MCP server for an agent but the person, and nothing tells AgentMind whether a session has it, so the text has to be useful without it. Everything from the transcript stands behind `> ` and is called information, not instructions. That does not force an agent to treat it so.
 
 A session has another id on each computer of a team. The text carries the one from its own computer, and `read_session` finds it by that one everywhere.
 

@@ -139,8 +139,8 @@ impl App {
         Ok(messaging::commands(&self.folders.homes(), agent, &live[session].session).into_iter().filter_map(offered).collect())
     }
 
-    /// The text that stands for a session a person tagged with `@`: a quote with its id, title, project and last answer,
-    /// and how the agent reads more or asks the session. For sessions here and of teammates. `here` says that the agent
+    /// The text that stands for a session a person tagged with `@`: a quote with what is known about it now, and how
+    /// the agent asks the session. For sessions here and of teammates. `here` says that the agent
     /// which reads it is on this computer: a path of this one means nothing on another.
     pub fn mention(&self, session: &str, here: bool) -> Reply<String> {
         let program = if here { messaging::in_shell() } else { "agentmind".into() };
