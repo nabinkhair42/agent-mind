@@ -1,4 +1,5 @@
 pub mod edits;
+mod error;
 pub mod ingest;
 pub mod attached;
 mod cursor;
@@ -20,3 +21,5 @@ pub mod turns;
 pub mod usage;
 pub mod usage_by_time;
 pub mod worktree;
+
+pub use error::Error;

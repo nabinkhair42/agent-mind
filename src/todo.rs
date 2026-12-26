@@ -170,7 +170,7 @@ impl List {
             Agent::Copilot if row["type"] == "tool.execution_start" && !row["agentId"].is_string() => {
                 self.tool(row["data"]["toolName"].as_str().unwrap_or_default(), "", &row["data"]["arguments"]);
             }
-            Agent::Cursor => cursor::tools(row).for_each(|(id, name, input)| self.tool(name, id, input)),
+            Agent::Cursor => cursor::tools(row).for_each(|tool| self.tool(tool.name, tool.id, tool.input)),
             _ => {}
         }
     }

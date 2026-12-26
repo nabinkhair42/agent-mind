@@ -5,6 +5,7 @@
 //! path, see [`pack`]. The other computer writes the files into folders for this sender and puts its own paths there.
 //! Everything that comes from another computer is checked here, and nothing of it is ever a path.
 
+use crate::error::Res;
 use crate::pictures::{self, LARGEST, LINE, MOST, OURS, Picture, copy, end, random, save};
 use regex::{Captures, Regex};
 use serde::{Deserialize, Serialize};
@@ -12,8 +13,6 @@ use std::borrow::Cow;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
-
-type Res<T> = Result<T, Box<dyn std::error::Error>>;
 
 /// How large a file that is no picture can be, and all that go with one message.
 pub const LARGEST_FILE: u64 = 50_000_000;

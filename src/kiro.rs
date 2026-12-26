@@ -214,7 +214,7 @@ pub(crate) fn events(row: &Value) -> Vec<Event> {
             for result in parts(row, "toolResult") {
                 let printed = result["content"].as_array().into_iter().flatten().map(|part| &part["data"]);
                 let printed: Vec<&str> = printed.filter_map(|data| data.as_str().or(data["stdout"].as_str())).collect();
-                out.extend(result["toolUseId"].as_str().map(|id| Event::Returned(id.into(), printed.join("\n"))));
+                out.extend(result["toolUseId"].as_str().map(|id| Event::Returned { id: id.into(), output: printed.join("\n") }));
             }
         }
         _ => {}

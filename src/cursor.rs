@@ -123,7 +123,7 @@ const QUERY: &str = "<user_query>";
 /// `{"role", "message": {"content": […]}}` rows, after `complete`. `waiting` are the commands that have not ended.
 pub(crate) fn events(row: &Value, waiting: &[(String, u64)]) -> Vec<Event> {
     // No row says that a command ended, but the next one is only written then.
-    let mut out: Vec<Event> = waiting.iter().map(|(id, _)| Event::Returned(id.clone(), String::new())).collect();
+    let mut out: Vec<Event> = waiting.iter().map(|(id, _)| Event::Returned { id: id.clone(), output: String::new() }).collect();
     let content = &row["message"]["content"];
     match row["role"].as_str() {
         Some("user") => {
@@ -137,7 +137,7 @@ pub(crate) fn events(row: &Value, waiting: &[(String, u64)]) -> Vec<Event> {
             // It stands for a thought that the maker of the model keeps to itself.
             let shown = |text: &str| text.lines().filter(|line| line.trim() != "[REDACTED]").collect::<Vec<_>>().join("\n");
             out.extend(texts(content).filter_map(|text| said("assistant", &shown(text), false)));
-            for (id, name, input) in tools(row) {
+            for Tool { id, name, input } in tools(row) {
                 out.push(Event::Worked);
                 if let (Kind::Changed, files) = tool(name, input) {
                     out.extend(files.split(", ").filter(|file| !file.is_empty()).map(|file| Event::Edited(file.into())));
@@ -150,10 +150,18 @@ pub(crate) fn events(row: &Value, waiting: &[(String, u64)]) -> Vec<Event> {
     out
 }
 
-/// The tools that one row says were used, with their id and input.
-pub(crate) fn tools(row: &Value) -> impl Iterator<Item = (&str, &str, &Value)> {
+/// One use of a tool.
+pub(crate) struct Tool<'a> {
+    /// Empty when the row has none.
+    pub id: &'a str,
+    pub name: &'a str,
+    pub input: &'a Value,
+}
+
+/// The tools that one row says were used.
+pub(crate) fn tools(row: &Value) -> impl Iterator<Item = Tool<'_>> {
     let parts = row["message"]["content"].as_array().into_iter().flatten().filter(|part| part["type"] == "tool_use");
-    parts.filter_map(|part| Some((part["id"].as_str().unwrap_or_default(), part["name"].as_str()?, &part["input"])))
+    parts.filter_map(|part| Some(Tool { id: part["id"].as_str().unwrap_or_default(), name: part["name"].as_str()?, input: &part["input"] }))
 }
 
 /// How a tool ended, and what it printed, in a row that AgentMind wrote for a session it runs. Cursor has none.
@@ -163,7 +171,7 @@ pub(crate) fn ended(row: &Value) -> Option<(bool, &str)> {
 
 /// The folder that one command ran in, when it names one.
 pub(crate) fn folder<'a>(row: &'a Value, id: &str) -> Option<&'a str> {
-    tools(row).find(|(tool, ..)| *tool == id)?.2["working_directory"].as_str()
+    tools(row).find(|tool| tool.id == id)?.input["working_directory"].as_str()
 }
 
 #[cfg(test)]

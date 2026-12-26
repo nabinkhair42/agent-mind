@@ -50,16 +50,22 @@ impl Store {
     /// Every computer that is or was in the team, by its number: its id and its name. A name that does not tell a
     /// computer from the others gets the start of its id, which nobody can choose.
     pub fn computers(&self) -> Result<HashMap<i64, (String, String)>> {
-        let mut all: Vec<(i64, String, String, bool)> = self
+        struct Computer {
+            n: i64,
+            id: String,
+            name: String,
+            removed: bool,
+        }
+        let mut all: Vec<Computer> = self
             .conn
             .prepare_cached("SELECT c.n, c.id, coalesce(t.label, (SELECT value FROM meta WHERE key = 'name:' || c.id), ?1), c.removed FROM computer c LEFT JOIN node t ON t.id = 'teammate:@' || c.n")?
-            .query_map([UNNAMED], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?
+            .query_map([UNNAMED], |r| Ok(Computer { n: r.get(0)?, id: r.get(1)?, name: r.get(2)?, removed: r.get(3)? }))?
             .collect::<Result<_>>()?;
         let mut taken: HashMap<String, usize> = HashMap::new();
-        for name in all.iter().filter(|(.., removed)| !removed).map(|(_, _, name, _)| alike(name)).chain(self.my_name()?.map(|name| alike(&name))).chain(HERE.map(alike)) {
+        for name in all.iter().filter(|computer| !computer.removed).map(|computer| alike(&computer.name)).chain(self.my_name()?.map(|name| alike(&name))).chain(HERE.map(alike)) {
             *taken.entry(name).or_default() += 1;
         }
-        for (_, id, name, removed) in &mut all {
+        for Computer { id, name, removed, .. } in &mut all {
             let others = taken.get(&alike(name)).copied().unwrap_or(0) - usize::from(!*removed);
             // Something in brackets could pass for the id of another computer.
             if others > 0 || name.contains(['(', ')', '[', ']', '{', '}', '（', '）', '［', '］']) {
@@ -68,7 +74,7 @@ impl Store {
                 *name = format!("{name} ({})", start.chunks(4).map(String::from_iter).collect::<Vec<_>>().join(" "));
             }
         }
-        Ok(all.into_iter().map(|(n, id, name, _)| (n, (id, name))).collect())
+        Ok(all.into_iter().map(|computer| (computer.n, (computer.id, computer.name))).collect())
     }
 
     /// The other way round: the id a teammate's session has here.

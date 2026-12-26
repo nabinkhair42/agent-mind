@@ -1,5 +1,6 @@
 //! The rows that go to a teammate, and those that come from one.
 
+use crate::error::Res;
 use super::computers::number;
 use crate::ingest::Agent;
 use crate::models::Choice;
@@ -91,7 +92,7 @@ impl Store {
 
     /// Stores a batch of a peer's own rows together with how far we got, so a cut connection loses nothing.
     /// `peer` must come from the connection, because it decides whose rows these are.
-    pub fn apply(&mut self, peer: &str, batch: &Batch) -> std::result::Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    pub fn apply(&mut self, peer: &str, batch: &Batch) -> Res<()> {
         let tx = self.conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let n = number(&tx, peer)?;
         let (now, limit): (String, String) =

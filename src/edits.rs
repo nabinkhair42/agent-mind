@@ -1,6 +1,7 @@
 //! What a session wrote into its files, taken from its transcript: for a session whose folder is gone, or whose changes git
 //! no longer tells apart. It knows only what went through the agent's own tools, not what a command changed.
 
+use crate::error::Res;
 use crate::ingest::{Agent, open, unescape_patch};
 use crate::steps::{copilot_end, exits_badly, file, texts, transcripts};
 use regex::bytes::Regex;
@@ -9,8 +10,6 @@ use serde_json::Value;
 use std::collections::HashSet;
 use std::io::BufRead;
 use std::sync::LazyLock;
-
-type Res<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
 /// The most text that is kept of all files together.
 const MOST: usize = 32 << 20;
@@ -60,6 +59,14 @@ enum Act {
     Delete,
 }
 
+/// One change of a file, by one use of a tool.
+struct Use {
+    /// Of the use, which can turn out to have failed.
+    id: String,
+    path: String,
+    act: Act,
+}
+
 impl Wrote {
     /// Reads the transcripts, which can take a while. Without what the agent tried and failed to change. Claude Code, Codex
     /// and Copilot say it; the others name only the file.
@@ -81,20 +88,20 @@ impl Wrote {
                 // Half a row is still being written.
                 let row: Value = serde_json::from_slice(&line).unwrap_or_default();
                 failures(agent, &row, &mut failed);
-                for (id, path, act) in acts_of(agent, &row) {
-                    let size = match &act {
+                for one in acts_of(agent, &row) {
+                    let size = match &one.act {
                         Act::Write(text) => text.len(),
                         Act::Change { old, new, .. } => old.len() + new.len(),
                         Act::Delete => 0,
                     };
                     if size <= room {
                         room -= size;
-                        acts.push((id, path, act));
+                        acts.push(one);
                     }
                 }
                 line.clear();
             }
-            for (_, path, act) in acts.into_iter().filter(|(id, ..)| !failed.contains(id)) {
+            for Use { path, act, .. } in acts.into_iter().filter(|one| !failed.contains(&one.id)) {
                 match files.iter_mut().find(|known| known.path == path) {
                     Some(known) => known.what.take(act),
                     None => {
@@ -152,7 +159,7 @@ fn failures(agent: Agent, row: &Value, failed: &mut HashSet<String>) {
     }
 }
 
-fn acts_of(agent: Agent, row: &Value) -> Vec<(String, String, Act)> {
+fn acts_of(agent: Agent, row: &Value) -> Vec<Use> {
     let mut out = Vec::new();
     match agent {
         Agent::Claude => {
@@ -178,7 +185,7 @@ fn acts_of(agent: Agent, row: &Value) -> Vec<(String, String, Act)> {
 }
 
 /// The tools of Claude Code and Copilot, which name the same things in two ways.
-fn named(tool: Option<&str>, id: Option<&str>, input: &Value, out: &mut Vec<(String, String, Act)>) {
+fn named(tool: Option<&str>, id: Option<&str>, input: &Value, out: &mut Vec<Use>) {
     let field = |of: &Value, names: &[&str]| names.iter().find_map(|name| of[*name].as_str()).map(String::from);
     let id = id.unwrap_or_default().to_string();
     if let Some(text) = input.as_str().or(input["input"].as_str()).filter(|text| text.contains("*** Begin Patch")) {
@@ -186,24 +193,24 @@ fn named(tool: Option<&str>, id: Option<&str>, input: &Value, out: &mut Vec<(Str
     }
     let Some(path) = field(input, &["file_path", "path"]) else { return };
     match tool.unwrap_or_default().to_ascii_lowercase().replace('_', "").as_str() {
-        "write" | "create" => out.extend(field(input, &["content", "file_text"]).map(|text| (id, path, Act::Write(text)))),
+        "write" | "create" => out.extend(field(input, &["content", "file_text"]).map(|text| Use { id, path, act: Act::Write(text) })),
         "edit" | "multiedit" | "strreplace" => {
             let one = |of: &Value| Some(Act::Change { old: field(of, &["old_string", "old_str"])?, new: field(of, &["new_string", "new_str"])?, all: of["replace_all"] == true });
             let many = input["edits"].as_array().into_iter().flatten();
-            out.extend(one(input).into_iter().chain(many.filter_map(one)).map(|act| (id.clone(), path.clone(), act)));
+            out.extend(one(input).into_iter().chain(many.filter_map(one)).map(|act| Use { id: id.clone(), path: path.clone(), act }));
         }
         _ => {}
     }
 }
 
 /// A patch in Codex's format.
-fn patch(text: &str, id: &str, out: &mut Vec<(String, String, Act)>) {
+fn patch(text: &str, id: &str, out: &mut Vec<Use>) {
     let Some((_, text)) = text.split_once("*** Begin Patch") else { return };
     let text = text.split("*** End Patch").next().unwrap_or_default();
     for part in text.split("\n*** ").skip(1) {
         let (head, body) = part.split_once('\n').unwrap_or((part, ""));
         let Some((kind, path)) = head.split_once(" File: ") else { continue };
-        let mut put = |act| out.push((id.to_string(), path.trim().to_string(), act));
+        let mut put = |act| out.push(Use { id: id.to_string(), path: path.trim().to_string(), act });
         let side = |lines: &str, skip: char| lines.lines().filter(|line| !line.starts_with(skip)).map(|line| line.get(1..).unwrap_or_default()).collect::<Vec<_>>().join("\n");
         match kind {
             "Add" => put(Act::Write(side(body, '-') + "\n")),

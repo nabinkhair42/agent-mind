@@ -94,7 +94,7 @@ fn a_commit_is_not_lost_when_git_does_not_answer() {
     write(&path, &[bash(&at, "c1", &repo, "git commit -m x"), result(&at, "c1", "[main 1a2b3c4] Add coupons")]);
     let mut ingester = Ingester::new();
     ingester.stuck.insert(tidy(&repo.to_string_lossy()), Instant::now());
-    assert!(ingester.file(&mut store, Agent::Claude, &path).is_err());
+    assert!(matches!(ingester.file(&mut store, Agent::Claude, &path), Err(Error::GitSilent)));
     assert!(!store.recent("", 24).unwrap().contains("1a2b3c4"));
     ingester.stuck.clear();
     assert!(ingester.file(&mut store, Agent::Claude, &path).unwrap(), "it is read again");

@@ -1,24 +1,24 @@
 //! Reads OpenCode's sessions from its own database. Only the session tables are opened, read-only: the same file
 //! holds login tokens in `account`, `credential` and `control_account`, which are never read.
 
-use crate::ingest::{Agent, Ingester, Pass, Run, can_commit, iso, patched, said_in};
-use crate::live::{self, uses};
-use crate::models::Choice;
-use crate::pictures;
+mod messages;
+
+use crate::error::Res;
+use crate::ingest::{Agent, Ingester, Pass, iso};
+use crate::live;
 use crate::secrets::clean;
-use crate::steps::{end_turn, put_thought, put_worked, texts, thought};
-use crate::store::{Source, Store, clip, index_later, index_now, is_deleted, load_source, put_node, save_source};
+use crate::steps::texts;
+use crate::store::{Source, Store, clip, index_later, index_now, is_deleted, load_source, save_source};
 use crate::subagents::Subagent;
-use crate::turns::{Turn, Why};
+use crate::turns::Turn;
 use crate::usage::Meter;
-use rusqlite::{Connection, OpenFlags, OptionalExtension, Row, Transaction, TransactionBehavior};
+use messages::Reading;
+use rusqlite::{Connection, OpenFlags, OptionalExtension, Row, TransactionBehavior};
 use serde_json::Value;
 use std::collections::HashMap;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::Path;
 use std::time::Duration;
-
-type Res<T> = Result<T, Box<dyn std::error::Error>>;
 
 /// Where one version of OpenCode keeps things, as queries with the same columns. Version 2 copies what version 1
 /// wrote into its own tables when it first starts, so only one of the two is ever read. A message from after the year
@@ -54,12 +54,6 @@ const V1: Tables = Tables {
     message: "SELECT data FROM message WHERE id = ?1",
     parts: "SELECT iif(json_valid(data), json_extract(data, '$.type'), ''), data FROM part WHERE message_id = ?1 ORDER BY id",
 };
-
-/// OpenCode's names for the errors that say that no credit is left.
-const NO_CREDIT: [&str; 7] = [
-    "provider.quota", "provider.go-limit", "provider.free-limit", "provider.budget-limit", "provider.model-budget-limit", "provider.chatgpt-limit",
-    "provider.chatgpt-workspace-limit",
-];
 
 /// One row of the session table.
 pub struct Session {
@@ -122,17 +116,16 @@ impl Database {
     }
 
     fn session(&self, ingester: &mut Ingester, store: &mut Store, session: &Session) -> Res<bool> {
-        let Self { theirs, tables, parents, .. } = self;
-        let key = |id: &str| format!("{}#{id}", self.path);
+        let key = format!("{}#{}", self.path, session.id);
         // The session at the top leads them all. The limit is for a circle, which nothing rules out.
-        let above = std::iter::successors(session.parent.as_ref(), |id| parents.get(*id)).take(64);
+        let above = std::iter::successors(session.parent.as_ref(), |id| self.parents.get(*id)).take(64);
         let top = above.last();
         let mut agent = top.map(|top| Subagent::new(top, &session.id, session.parent.as_deref().filter(|p| p != top)));
         // A session without `used` is from a graph that knew no models, and one that is not counted from before tokens.
         let known: Option<i64> = store
             .conn
             .prepare_cached("SELECT iif(used IS NULL AND ?2 OR counted = 0, -1, modified) FROM source WHERE path = ?1")?
-            .query_row((key(&session.id), top.is_none()), |r| r.get(0))
+            .query_row((&key, top.is_none()), |r| r.get(0))
             .optional()?;
         // A graph from before sub-agents reads them again.
         let unknown = match &mut agent {
@@ -149,7 +142,7 @@ impl Database {
             return Ok(false);
         }
         index_later(&tx)?;
-        let mut src = if unknown { Source::default() } else { load_source(&tx, &key(&session.id))? };
+        let mut src = if unknown { Source::default() } else { load_source(&tx, &key)? };
         (src.session, src.cwd) = (session.id.clone(), session.directory.clone());
         if !session.title.is_empty() {
             src.title = clip(&clean(&session.title), 80);
@@ -158,132 +151,15 @@ impl Database {
         pass.agent = agent;
         let before = if pass.subagent { Turn::default() } else { Turn::load(&tx, &session.id)? };
         pass.last = before.clone();
-        // A message that was still being written last time has a newer `time_updated` now and is read again.
-        let mut rows = theirs.prepare_cached(tables.messages)?;
-        let from = pass.src.offset as i64;
-        let (mut used, all) = (pass.src.used.clone().unwrap_or_default(), (pass.src.used.is_none() && !pass.subagent) || !pass.src.counted);
-        let mut meter = Meter::new(&tx, Agent::OpenCode, Path::new(&self.path), pass.session.trim_start_matches("session:"), pass.subagent)?;
-        let mut rows = rows.query((&session.id, if all { 0 } else { from }))?;
-        let (mut last_at, first, mut turn) = (String::new(), pass.src.modified == 0, live::Turn::default());
-        while let Some(row) = rows.next()? {
-            let columns = || -> rusqlite::Result<(String, String, i64, String, i64)> { Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(5)?)) };
-            let Ok((id, kind, created, data, updated)) = columns() else { continue };
-            let data: Value = serde_json::from_str(&data).unwrap_or_default();
-            if kind == "assistant" {
-                // Version 1 has the names beside each other. What it calls a variant is the effort.
-                let model = data["model"]["id"].as_str().or(data["modelID"].as_str());
-                let now = Choice::new(model, data["model"]["variant"].as_str().or(data["variant"].as_str()));
-                used = if now.model.is_some() { now } else { used };
-            }
-            meter.opencode(&kind, &data, created);
-            if updated <= from {
-                continue; // Read before, and only looked at for its model and its tokens.
-            }
-            let at = iso(&tx, &Value::from(created))?;
-            // Version 1 has no row for the end of a turn: its last answer tells how it finished, or failed.
-            let finish = data["finish"].as_str().is_some_and(|f| f != "tool-calls" && f != "unknown") || data["error"].is_object();
-            let last = kind == "assistant" && data["role"] == "assistant" && finish;
-            if let Some(agent) = &mut pass.agent {
-                agent.seen(&at);
-                match kind.as_str() {
-                    "assistant" if last => agent.running = None,
-                    "user" | "assistant" => agent.running = Some(0),
-                    "idle" => agent.running = None, // Written when a turn ends, however it ends.
-                    _ => {}
-                }
-                if let Some(role) = data["agent"].as_str() {
-                    agent.role = role.into();
-                }
-            }
-            match kind.as_str() {
-                "user" => {
-                    let mut text = data["text"].as_str().unwrap_or_default().to_string();
-                    let mut files = data["files"].clone();
-                    if text.is_empty() && files.is_null() {
-                        // Version 1. OpenCode adds parts of its own, which it marks.
-                        let parts = parts(theirs, tables, &id)?;
-                        let typed = parts.iter().filter(|p| p["type"] == "text" && p["synthetic"] != true && p["ignored"] != true);
-                        text = typed.filter_map(|p| p["text"].as_str()).collect::<Vec<_>>().join("\n\n");
-                        files = Value::from(parts);
-                    }
-                    text = pictures::signed(pictures::count(Agent::OpenCode, &files), &text);
-                    if !text.trim().is_empty() {
-                        said_in(&tx, &mut pass, "user", text.trim(), &at, &id)?;
-                    }
-                }
-                "assistant" => {
-                    turn = live::Turn::default(); // The tools of the answer before this one are over.
-                    let parts = all_parts(theirs, tables, &id, &data)?;
-                    // Until then what has no end is still running.
-                    let (completed, over) = (&data["time"]["completed"], data["time"]["completed"].is_number() || data["error"].is_object());
-                    let mut text = Vec::new();
-                    for (ix, part) in parts.iter().enumerate() {
-                        match part["type"].as_str() {
-                            Some("text") => text.extend(part["text"].as_str().map(str::trim).filter(|t| !t.is_empty())),
-                            Some("tool") => {
-                                let runs = part["state"]["status"] == "running";
-                                if let Some(tools) = pass.agent.as_mut().and_then(|agent| agent.running.as_mut()).filter(|_| runs) {
-                                    *tools += 1;
-                                    let name = part["name"].as_str().or(part["tool"].as_str()).unwrap_or_default();
-                                    turn.take(uses(&format!("{id}.{ix}"), name, &part["state"]["input"]), updated / 1000);
-                                }
-                                if let Some(owner) = pass.owner() {
-                                    put_worked(&tx, &owner, &at)?;
-                                }
-                                if !ingester.only_notes {
-                                    tool(ingester, &tx, &mut pass, part, &at)?
-                                }
-                            }
-                            Some("reasoning") => {
-                                if let (Some((text, ms)), Some(owner)) = (thought(Agent::OpenCode, part), pass.owner())
-                                    && (ms.is_some() || over)
-                                {
-                                    // With the time of its message, or it would count for the next one.
-                                    put_thought(&tx, &owner, &format!("{id}.{ix}"), &at, (text.as_str(), ms))?;
-                                }
-                            }
-                            _ => {}
-                        }
-                    }
-                    if !text.is_empty() {
-                        said_in(&tx, &mut pass, "assistant", &text.join("\n\n"), &at, &id)?;
-                    }
-                    last_at = last_at.max(iso(&tx, completed)?); // Its words are whole now, and the time of the message stays.
-                    if let Some(owner) = pass.owner().filter(|_| last && completed.is_number()) {
-                        end_turn(&tx, &owner, &iso(&tx, completed)?, None)?;
-                    }
-                }
-                // Version 2 writes one when a turn ends, but not when OpenCode itself is closed.
-                "idle" => {
-                    if let Some(owner) = pass.owner() {
-                        end_turn(&tx, &owner, &at, None)?;
-                    }
-                    match data["outcome"].as_str() {
-                        Some("succeeded") => pass.last.answers(&at),
-                        Some("interrupted") => pass.last.stops(&at, Why::Stopped, None),
-                        _ => {
-                            let error = &data["error"];
-                            let credit = error["type"].as_str().is_some_and(|kind| NO_CREDIT.contains(&kind));
-                            let until = error["retryAfterMs"].as_i64().filter(|_| credit).map(|ms| (created.saturating_add(ms)) / 1000);
-                            pass.last.stops(&at, if credit { Why::Credit } else { Why::Error }, until)
-                        }
-                    }
-                }
-                _ => {}
-            }
-            pass.src.offset = pass.src.offset.max(updated as u64);
-            last_at = last_at.max(at);
-        }
-        drop(rows);
+        let used = pass.src.used.clone().unwrap_or_default();
+        let meter = Meter::new(&tx, Agent::OpenCode, Path::new(&self.path), pass.lead(), pass.subagent)?;
+        let first = pass.src.modified == 0;
+        let mut reading = Reading { pass, used, meter, last_at: String::new(), turn: live::Turn::default() };
+        self.messages(ingester, &tx, &session.id, &mut reading)?;
+        let Reading { mut pass, used, meter, last_at, turn } = reading;
         if !pass.subagent && !ingester.only_notes && (!last_at.is_empty() || first) {
             let at = if last_at.is_empty() { iso(&tx, &Value::from(session.updated))? } else { last_at.clone() };
-            let project = ingester.project(&tx, &pass.src.cwd)?;
-            let title = if pass.src.title.is_empty() { "Untitled session" } else { &pass.src.title };
-            let project_id = format!("project:{}", project.id);
-            put_node(&tx, &project_id, "project", &project.label, "", &at)?;
-            put_node(&tx, &pass.session, "session", title, &used.body(), &at)?;
-            let session_node = pass.session.clone();
-            pass.link(&tx, &session_node, "in", &project_id, &at)?;
+            ingester.put_session(&tx, &mut pass, &used, &at)?;
         }
         let writes = tx.total_changes();
         if let Some(agent) = &pass.agent {
@@ -302,7 +178,7 @@ impl Database {
         pass.src.modified = session.updated;
         pass.src.noted |= first;
         pass.src.counted = true;
-        save_source(&tx, &key(&session.id), &pass.src)?;
+        save_source(&tx, &key, &pass.src)?;
         index_now(&tx)?;
         tx.commit()?;
         Ok(changed)
@@ -432,36 +308,6 @@ fn parts(theirs: &Connection, tables: &Tables, message: &str) -> rusqlite::Resul
         })?
         .filter_map(Result::transpose)
         .collect()
-}
-
-/// A tool call that edited a file, applied a patch or ran a command.
-fn tool(ingester: &mut Ingester, tx: &Transaction, pass: &mut Pass, part: &Value, at: &str) -> Res<()> {
-    let (input, state) = (&part["state"]["input"], &part["state"]);
-    match part["name"].as_str().or(part["tool"].as_str()) {
-        Some("edit" | "write") => {
-            if let Some(path) = input["path"].as_str().or(input["filePath"].as_str()) {
-                ingester.edited(tx, pass, path, at)?;
-            }
-        }
-        Some("patch" | "apply_patch") => {
-            for file in patched(input["patchText"].as_str().unwrap_or_default()).collect::<Vec<_>>() {
-                ingester.edited(tx, pass, &file, at)?;
-            }
-        }
-        Some("shell" | "bash") if state["status"] == "completed" => {
-            let Some(command) = input["command"].as_str().filter(|c| can_commit(c)) else { return Ok(()) };
-            let cwd = input["workdir"].as_str().unwrap_or(&pass.src.cwd).to_string();
-            let output: Vec<&str> = state["content"].as_array().into_iter().flatten().filter_map(|c| c["text"].as_str()).collect();
-            let output = state["output"].as_str().map_or_else(|| output.join("\n"), str::to_string);
-            let from = part["time"]["created"].as_f64().or(state["time"]["start"].as_f64()).map_or(0, |ms| (ms / 1000.) as i64);
-            // The message can be much older than what the command did.
-            let end = [&part["time"]["completed"], &state["time"]["end"]].into_iter().find(|end| end.is_number());
-            let end = end.map(|end| iso(tx, end)).transpose()?.filter(|end| !end.is_empty());
-            ingester.commits_of(tx, pass, Run { command, cwd: &cwd, from, output: &output }, end.as_deref().unwrap_or(at))?;
-        }
-        _ => {}
-    }
-    Ok(())
 }
 
 #[cfg(test)]

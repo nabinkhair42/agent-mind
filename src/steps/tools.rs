@@ -50,8 +50,16 @@ pub fn tool(name: &str, input: &Value) -> (Kind, String) {
     if text.is_empty() && kind == Kind::Used { (kind, name.trim_start_matches("mcp__").replace("__", " ")) } else { (kind, text) }
 }
 
-/// What one finished item of Codex was, with what, and what it printed.
-pub(crate) fn codex_item(item: &Value) -> Option<(Kind, String, &str)> {
+/// One finished step of Codex.
+pub(crate) struct Item<'a> {
+    pub kind: Kind,
+    /// The command, the files or the words that it was about.
+    pub about: String,
+    /// What it printed.
+    pub output: &'a str,
+}
+
+pub(crate) fn codex_item(item: &Value) -> Option<Item<'_>> {
     let list = |value: &Value| value.as_array().cloned().unwrap_or_default();
     Some(match item["type"].as_str() {
         Some("CommandExecution") => {
@@ -62,19 +70,19 @@ pub(crate) fn codex_item(item: &Value) -> Option<(Kind, String, &str)> {
                 [one] if one["type"] == "search" => tool("search", one),
                 _ => tool("shell", item),
             };
-            let command = if text.is_empty() { tool("shell", item) } else { (kind, text) };
-            (command.0, command.1, item["aggregated_output"].as_str().unwrap_or_default())
+            let (kind, about) = if text.is_empty() { tool("shell", item) } else { (kind, text) };
+            Item { kind, about, output: item["aggregated_output"].as_str().unwrap_or_default() }
         }
-        Some("WebSearch") => (Kind::Searched, item["query"].as_str().unwrap_or_default().into(), ""),
+        Some("WebSearch") => Item { kind: Kind::Searched, about: item["query"].as_str().unwrap_or_default().into(), output: "" },
         Some("McpToolCall") => {
             let name = [&item["server"], &item["tool"]].map(|name| name.as_str().unwrap_or_default()).join(" ");
-            let (kind, text) = tool(&name, &item["arguments"]);
-            (kind, text, item["error"]["message"].as_str().unwrap_or_default())
+            let (kind, about) = tool(&name, &item["arguments"]);
+            Item { kind, about, output: item["error"]["message"].as_str().unwrap_or_default() }
         }
-        Some("CollabAgentToolCall") if item["tool"] == "spawn_agent" => (Kind::Asked, tool("spawn_agent", item).1, ""),
+        Some("CollabAgentToolCall") if item["tool"] == "spawn_agent" => Item { kind: Kind::Asked, about: tool("spawn_agent", item).1, output: "" },
         Some("FileChange") => {
             let files = item["changes"].as_object().into_iter().flat_map(|files| files.keys().cloned()).collect::<Vec<_>>();
-            (Kind::Changed, files.join(", "), item["stderr"].as_str().unwrap_or_default())
+            Item { kind: Kind::Changed, about: files.join(", "), output: item["stderr"].as_str().unwrap_or_default() }
         }
         _ => return None,
     })

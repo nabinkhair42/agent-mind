@@ -1,6 +1,6 @@
 //! What came back from one step, looked up in the agent's transcript, and how much of it is shown.
 
-use super::{Kind, Res, codex_item, copilot_end, file, returns, texts, tool, transcript};
+use super::{Item, Kind, Res, codex_item, copilot_end, file, returns, texts, tool, transcript};
 use crate::cursor;
 use crate::ingest::{Agent, open};
 use crate::opencode;
@@ -89,9 +89,9 @@ impl Record {
                         Some("function_call_output" | "custom_tool_call_output") if p["call_id"] == id => back = Some(without_head(&texts(&p["output"])).into()),
                         // It says better what the step was.
                         Some("item_completed") if item["id"] == id => {
-                            let Some((kind, text, printed)) = codex_item(item) else { continue };
+                            let Some(Item { kind, about, output: printed }) = codex_item(item) else { continue };
                             let command = item["type"] == "CommandExecution";
-                            asked = Some((kind, if command { tool("shell", item).1 } else { text }));
+                            asked = Some((kind, if command { tool("shell", item).1 } else { about }));
                             let answer = texts(&item["result"]["content"]);
                             let printed = if printed.is_empty() { answer } else { printed.into() };
                             back = Some(printed).filter(|printed| command || !printed.is_empty()).or(back);
@@ -109,7 +109,7 @@ impl Record {
                     }
                 }
                 Agent::Cursor => {
-                    if let Some((_, name, input)) = cursor::tools(&row).find(|(tool, ..)| *tool == id) {
+                    if let Some(cursor::Tool { name, input, .. }) = cursor::tools(&row).find(|tool| tool.id == id) {
                         asked = Some(tool(name, input));
                     } else if let Some((_, output)) = cursor::ended(&row).filter(|_| row["id"] == id) {
                         (back, over) = (Some(output.into()), true);
