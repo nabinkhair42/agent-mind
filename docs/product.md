@@ -1,6 +1,6 @@
 # AgentMind product
 
-AgentMind puts every coding agent session of a team on one board, whichever computer it runs on. People can open a session, read its changes and send the next instruction. Agents can ask what other sessions already did. The words used here are defined in the [glossary](../GLOSSARY.md).
+AgentMind puts every coding agent session of a team on one board, whichever computer it runs on. People can open a session, read its changes and send the next instruction. Agents can ask what other sessions already did. AgentMind is no harness: it runs no model and no agent of its own, and only organizes the sessions of the agents that people already use. The words used here are defined in the [glossary](../GLOSSARY.md).
 
 ## Problem
 
@@ -44,7 +44,9 @@ People run several agents at once, on several computers. They lose track of whic
 | A blue dot on a session that finished while the person looked elsewhere, until it is opened; on this computer only | Built |
 | Fork a session of this computer: a new one goes on from it, for Claude Code, Codex and OpenCode | Built; tried with stand-in agents only |
 | Branch from one answer, and edit something the person wrote: both go on in a new session that ends there, for Claude Code, Codex and OpenCode, on this computer only | The engine is built; tried on macOS with the real programs, invented sessions and a stand-in for the model. Not tried on Windows. The window is built and was looked at on macOS with made-up sessions. In it, only an edit of the first message was sent, with a stand-in for Claude Code |
-| Continue in another agent: a new task in the same folder, with what the person asked, the last messages, the edited files and the commits of the session. From the session menu, and from a card that is out of credit | Built; looked at on macOS with made-up sessions, tried with stand-in agents only |
+| Continue in another agent: a new task in the same folder, with the conversation as far as it fits, the edited files and the commits of the session. From the session menu, and from a card that is out of credit | Built; looked at on macOS with made-up sessions, tried with stand-in agents only |
+| [One chat](adr/0020-one-chat.md): a conversation that goes on with another provider in the prompt box stays one row in every list, with the whole conversation on its page | Built; looked at on macOS with made-up sessions, tried with stand-in agents only |
+| [Delete a session](adr/0021-delete-a-session.md) from AgentMind, here and for the team. The provider keeps its transcript | Built; looked at on macOS with made-up sessions |
 | Change the agent inside the prompt box of a session of this device: the next message goes to Claude Code or Codex, the page goes on there, and the old conversation stands above | Built; looked at on macOS with made-up sessions, tried with stand-in agents only |
 | Show the agents a session started: their task, state, conversation and edited files | Built on macOS for Claude Code and OpenCode |
 | Search sessions, messages, commits and files from every page | Built: each session once with its three best lines, and commands such as New task |
@@ -52,7 +54,8 @@ People run several agents at once, on several computers. They lose track of whic
 | A calmer look, with Codex as the reference | Built on macOS; the owner still judges the details |
 | The window opens where it was and as large as it was, also when its screen is gone | Built; tried on macOS with one screen. On Linux with Wayland the desktop chooses the place |
 | Settings: the team's computers, the agents, the look, what was imported, and where the data is | Built |
-| Usage in Settings: the tokens of the past 24 hours, 7, 30 and 90 days, as a chart by hour or day, by type, agent and model, for one agent or one device of the team | Built. Looked at on macOS with made-up numbers |
+| Usage in Settings: the tokens of the past 24 hours, 7, 30 and 90 days, as a chart by hour or day, by type, agent and model, for one agent or one device of the team, or what they would cost at API prices | Built. Looked at on macOS with made-up numbers |
+| What is left of a subscription, in Settings > Usage and in the card of the ring | Built for Claude Code, through the add-on, and for Codex, from its transcripts. The add-on was tested with the real Claude Code and a stand-in for its server, Codex with made-up transcripts; never with a real subscription |
 
 ### Session view
 
@@ -63,7 +66,7 @@ People run several agents at once, on several computers. They lose track of whic
 | A mark for every question at the left of the conversation, with a card, a click and shortcuts to go there | Built on macOS |
 | Between two messages, how long the agent worked, which files it edited and what it committed | Built on macOS |
 | That line opens to thoughts, commands, files read, searches, started agents, files and commits in their order, with failed steps in red; also for a sub-agent | Built. Tested with made-up transcripts of all seven agents, and seen in the window with made-up sessions of Claude Code and Codex |
-| A step opens to the whole command and the last lines of what came back, also while the agent goes on, and for a teammate's session. It is read from the agent's transcript at that moment and never stored | Built for Claude Code, Codex and Copilot; tested with made-up transcripts. Steps of OpenCode, Antigravity, Kiro and Cursor do not open |
+| A step opens to the whole command and the last lines of what came back, also while the agent goes on, and for a teammate's session. It is read from the agent's transcript at that moment and never stored | Built for Claude Code, Codex and Copilot; tested with made-up transcripts. So do steps of Cursor sessions that AgentMind runs. Those of OpenCode, Antigravity, Kiro and Cursor's own windows do not open |
 | The time and length of each finished turn, and the time of a person's message | Built and seen in the window with made-up sessions |
 | While the agent works: its thought or step, the time, and its unfinished answer at the end of the conversation; also for an open sub-agent, and the step in the list of agents | Built. Seen in the window: a session with a stand-in for OpenCode, and a sub-agent of a made-up Claude Code session. Word by word only for OpenCode and for Copilot in VS Code; the others write whole blocks. A teammate's session and its sub-agents show the same, read on the computer where the agent runs; tested with two engines on one Mac, not yet between two computers |
 | Open the thoughts and steps of a teammate's finished message. They are asked from that computer at that moment and never stored here. When it is offline or has an AgentMind up to 0.2.0, one sentence says so | Built; tested with two engines on one Mac |
@@ -113,10 +116,13 @@ The session view is for reading. It does not edit, stage or undo changes. Only "
 | Name files and folders of the project with `@`, here and on another computer | Built |
 | Name another session with `#` in a follow-up or a task, with a search in all titles, projects, computers, agents and messages: the agent gets its title, project and last answer as a quote, and its id for `read_session` | Built |
 | Ask such a session: the agent runs `agentmind ask <session> "<question>"`, and [a copy of that session answers](adr/0012-ask-a-session.md), which can change nothing and is saved nowhere. For Claude Code and Codex, here and on another computer of the team. Out of credit, without an answer in time or for another agent, the graph answers and says why | Built; tried with stand-in agents, and on macOS with Claude Code 2.1.352, Codex 0.178.0 and a stand-in model |
+| Find a session by what a person calls it: the agent runs `agentmind sessions "<words>"`, or `find_session` through MCP, and picks among at most ten. A Claude Code session with the add-on knows of it by itself; another agent needs the MCP server or a `#` | Built; tested with made-up sessions, not yet with a real agent |
+| The conversation shows what sessions say to each other: whom the agent asked, told or looked for, and a message from another agent as one line that opens | Built; looked at on macOS with made-up sessions |
 | Give such a session work: the agent runs `agentmind tell <session> "<text>"`. It waits in that session's queue like a follow-up, says which session it is from, and a person can remove it. One session can do that ten times in an hour | Built; tried with stand-in agents only |
-| Send pictures and files, with a follow-up or a new task | Built. [OpenCode and Copilot get a picture itself, Claude Code and Codex its path](agents.md#pictures). Tried only with stand-ins |
+| Send pictures and files, with a follow-up or a new task | Built. [OpenCode, Copilot, Cursor, Antigravity and Kiro get a picture itself, Claude Code and Codex its path](agents.md#pictures). Tried only with stand-ins |
 | Send pictures and files to a session or a new task on another computer. They wait with the message while it is offline | Built. [Tested between two made-up computers](adr/0013-files-between-computers.md), not yet between a Mac and a Windows PC |
-| Send to a GitHub Copilot session in a terminal | Planned, once Copilot's extensions are no longer experimental |
+| Start tasks with Cursor, Antigravity, Kiro and Copilot's command line, send follow-ups to those sessions, also finished ones, follow the answer, stop it, and allow or deny what they ask. [Which sessions go on](providers.md) | Built [over the Agent Client Protocol](adr/0022-agent-client-protocol.md); tested with stand-ins. Only the first messages of `cursor-agent` were tried with the real program, without a login |
+| Send to a GitHub Copilot session that is open in a terminal | Planned, once Copilot's extensions are no longer experimental |
 | Say why a session cannot receive follow-ups, and what it waits for | Built |
 | Choose the model and the effort of a new task, and see what a session last used | Built, also for teammates' sessions; tried with stand-in agents |
 | Choose another model and effort for what is sent next to a session that exists, also on a teammate's computer: a Claude Code session, open with the add-on or finished; a Codex session that is finished or open in Codex's shared server; an OpenCode session; Copilot in VS Code | Built; tried with stand-in agents only |
@@ -141,7 +147,7 @@ Sending was tested with stand-in agents, and with the real Claude Code, OpenCode
 | Reads Codex sessions that Codex has compressed | Built |
 | Says how much was imported from each agent and which files could not be read, and looks at all of them again when asked | Built |
 | Shows a removed secret as a grey bar in conversations and diffs; the real value is not kept in the graph and cannot be revealed | Built on macOS |
-| Agents ask it questions through MCP: recent work, search, and reading one session | Built |
+| Agents ask it questions through MCP: recent work, finding a session, search, and reading one session | Built |
 | Updates by itself while the app runs | Built |
 | Keeps working on a computer without a screen, with `agentmind run` | Built, tried on macOS and Linux, not on a real Windows computer |
 | Keeps working when the window is closed, until the person quits | Built on macOS and on Windows, there with an icon beside the clock that nobody has tried yet. On Linux, closing the window quits |
@@ -182,12 +188,15 @@ The app is for macOS, Windows and Linux. On Linux, everything builds and all tes
 - **An invite made without internet only works for a computer on the same network.** AgentMind first tries for up to 10 seconds, and then says so beside the invite.
 - **Without internet, a team works on one network, with one gap.** When two computers both got a new network address while they were closed, they find each other only through a third one that is on, or with a new invite.
 - **Two computers that are never on at the same time never get each other's sessions.** Each computer sends only its own, and no third computer passes them on, however many are in the team.
-- **Copilot sessions in a terminal, and Antigravity, Kiro and Cursor sessions, are read only.** They always show as Finished.
+- **Copilot sessions in a terminal, and Antigravity, Kiro and Cursor sessions, show as Finished while they are open in a window of their own.** Nothing goes into them there. Cursor's own sessions, those of Antigravity's App and editor and those of Kiro 2 are read only.
+- **Quitting AgentMind ends the turns that it runs** for Cursor, Antigravity, Kiro and Copilot's command line. The sessions stay, and go on with the next follow-up.
 - **An OpenCode or VS Code session counts as open for a day** after it last changed, because those programs never close one.
 - **A sub-agent that never wrote how it ended shows as "unfinished".** Older versions of Claude Code did not write it.
 - **Sub-agents that Codex starts show as sessions of their own.**
 - **A new worktree has only what git keeps.** Files that git ignores, such as `.env`, are not copied, `.worktreeinclude` is not read, no setup script runs, and files of Git LFS are their short stand-ins.
 - **New tasks start in Claude Code or Codex only.**
+- **Costs are API prices, not a bill.** The table of prices is part of the program, so a new model has no price until an update. A teammate's tokens have none until that computer has this version too.
+- **What is left is as old as the last answer** on this device. Use on another device or in the browser shows only after the next answer here.
 - **Tokens are only what the agents write down.** Antigravity, Kiro and Cursor show none, and nothing is estimated. Only the tab Context shares a true total among its parts by the length of their texts. A teammate's session tells the hours of its last day and before that whole days, at most 200 lines. [Working with the agents](agents.md#tokens) has the rest.
 - **A Claude Code task started from AgentMind can stop at a permission question** until someone opens that session.
 
@@ -219,7 +228,6 @@ Search does not meet a target yet. A rare word takes about 20 ms, and a word tha
 - Storing logins or passwords for any agent.
 - A server that the team or the project has to run.
 - Editing code. The agent does that, or the person's editor.
-- Prices and costs. They differ by plan and change, and the agents do not write them down.
 
 ## Decisions
 
@@ -241,3 +249,5 @@ Search does not meet a target yet. A rare word takes about 20 ms, and a word tha
 - [Only the person of a computer chooses the mode of an agent](adr/0016-modes.md)
 - [A person says which other computers are theirs](adr/0017-my-other-computer.md)
 - [Another agent goes on in a new session that shows the old one above it](adr/0018-another-agent-goes-on.md)
+- [A conversation that went on with another agent is one chat](adr/0020-one-chat.md)
+- [Delete takes a session out of AgentMind and not from its agent](adr/0021-delete-a-session.md)

@@ -242,6 +242,11 @@ pub fn short(id: impl Into<ElementId>, n: i64) -> Stateful<Div> {
     div().id(id).role(Role::Image).aria_label(words::all_tokens(n)).flex_none().font_features(theme::numbers()).child(words::tokens(n))
 }
 
+/// Millionths of a dollar.
+pub fn money(id: impl Into<ElementId>, n: i64) -> Stateful<Div> {
+    div().id(id).flex_none().font_features(theme::numbers()).child(words::money(n))
+}
+
 /// The sign and its word on a soft tint, as wide as they are.
 pub fn badge(tone: Tone, word: impl Into<SharedString>, cx: &App) -> Div {
     let (theme, color) = (cx.theme(), tone.color(cx.theme()));

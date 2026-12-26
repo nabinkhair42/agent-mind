@@ -28,7 +28,7 @@ pub fn with_chips(text: Textarea, chooser: &Entity<Chooser>) -> Textarea {
         let (icon, whole, session) = match drafts.named.get(name.as_ref()) {
             Some(Named::File(path)) => (icon(path), shown(path).unwrap_or(path).to_string().into(), None),
             Some(Named::Session { id, .. }) => {
-                let session = shared.sessions.borrow().iter().find(|session| session.id == *id).cloned();
+                let session = shared.sessions.borrow().iter().find(|session| session.is(id)).cloned();
                 let icon = icons::agent(session.as_ref().and_then(|session| session.agent));
                 // The task goes on with this one, so the pointer shows what its agent gets.
                 match chooser.told(&drafts, id, &None) {

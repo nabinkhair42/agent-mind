@@ -175,7 +175,7 @@ pub const LINK_CARD: Pixels = px(124.);
 pub const LINK_STATE: Pixels = px(24.);
 /// The icon of a site on the card of a link.
 pub const SITE_ICON: Pixels = px(16.);
-/// In the light and the dark look, like the amber of a context window that fills up.
+/// In the light and the dark look, like the amber of a context window that fills up and of a subscription that runs out.
 const AMBER: [u32; 2] = [0xb26a00, 0xe0a030];
 const MERGED: [u32; 2] = [0x7a3fd1, 0xb795f5];
 /// The most height of a picture in a conversation.
@@ -222,6 +222,10 @@ pub const LEAST_KIND: Pixels = px(3.);
 pub const KIND: Pixels = px(120.);
 pub const PLACE: Pixels = px(24.);
 pub const NUMBER: Pixels = px(56.);
+/// The same for money.
+pub const MONEY: Pixels = px(88.);
+/// The least width of the card about one subscription.
+pub const LEFT_CARD: Pixels = px(260.);
 /// Input, cache read, cache write and output, in the light and the dark look. Greys, so that nobody has to tell colors
 /// apart, and those beside each other differ the most.
 const KIND_GREYS: [[u32; 4]; 2] = [[0x6a6a6a, 0x929292, 0x474747, 0x1c1c1c], [0x8e8e8e, 0x676767, 0xb9b9b9, 0xededed]];
@@ -509,9 +513,19 @@ pub fn merged(theme: &Theme) -> Hsla {
 
 /// A context window that is so many percent full.
 pub fn fullness(full: i64, theme: &Theme) -> Hsla {
+    fills(full, FILLS_UP, theme)
+}
+
+/// The bar for how much of a subscription is used, in percent.
+pub fn filling(used: i64, theme: &Theme) -> Hsla {
+    fills(used, 75, theme)
+}
+
+/// Amber once there is not much room left, and red at the end.
+fn fills(full: i64, from: i64, theme: &Theme) -> Hsla {
     match full {
-        ALMOST_FULL.. => danger(theme),
-        FILLS_UP.. => gpui_kit::rgb(AMBER[theme.is_dark() as usize]).into(),
+        _ if full >= ALMOST_FULL => danger(theme),
+        _ if full >= from => gpui_kit::rgb(AMBER[theme.is_dark() as usize]).into(),
         _ => theme.link,
     }
 }
@@ -654,83 +668,4 @@ fn config(c: &Colors, mode: ThemeMode) -> ThemeConfig {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    // The kit has a `test` of its own.
-    use core::prelude::v1::test;
-
-    /// Red, green, blue and how much covers what is below, each from 0 to 1.
-    fn parse(color: &str) -> [f32; 4] {
-        let part = |ix: usize| color.get(ix..ix + 2).map_or(1., |hex| u8::from_str_radix(hex, 16).unwrap() as f32 / 255.);
-        [part(1), part(3), part(5), part(7)]
-    }
-
-    fn over(top: [f32; 4], below: [f32; 4]) -> [f32; 4] {
-        std::array::from_fn(|ix| if ix == 3 { 1. } else { top[ix] * top[3] + below[ix] * (1. - top[3]) })
-    }
-
-    fn contrast(text: [f32; 4], below: [f32; 4]) -> f32 {
-        let light = |c: [f32; 4]| {
-            let part = |v: f32| if v <= 0.04045 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) };
-            0.2126 * part(c[0]) + 0.7152 * part(c[1]) + 0.0722 * part(c[2]) + 0.05
-        };
-        let (a, b) = (light(over(text, below)), light(below));
-        a.max(b) / a.min(b)
-    }
-
-    #[test]
-    fn text_can_be_read_wherever_it_stands() {
-        for (look, c) in [("light", &LIGHT), ("dark", &DARK)] {
-            let clear = "#00000000";
-            let mut pairs = vec![(c.ink, c.bubble, clear), (c.quiet, c.composer, clear)];
-            pairs.extend([c.filled, c.filled_top, c.filled_hover, c.filled_hover_top, c.danger_fill, c.danger_hover].map(|below| (c.on_filled, below, clear)));
-            for state in [clear, c.hover] {
-                pairs.push((c.label, c.side, state));
-                pairs.extend([c.quiet, c.danger, c.added].map(|text| (text, c.raised, state)));
-            }
-            for state in [clear, c.hover, c.selected] {
-                pairs.extend([(c.title, c.side, state), (c.title, c.canvas, state)]);
-                pairs.extend([c.canvas, c.tray].iter().flat_map(|below| [c.ink, c.quiet, c.danger, c.added].map(|text| (text, *below, state))));
-            }
-            pairs.extend([c.canvas, c.side, c.tray, c.raised, c.composer].map(|below| (c.accent, below, clear)));
-            pairs.extend([(c.danger, c.composer, clear), (c.ink, c.composer, clear), (c.ink, c.raised, c.selected)]);
-            let merged = format!("#{:06x}", MERGED[(look == "dark") as usize]);
-            // A red row of a menu, and its light.
-            let light = format!("{}{:02x}", c.danger, (RED_LIGHT * 255.).round() as u8);
-            pairs.extend([(&*merged, c.raised, clear), (c.danger, c.raised, &light)]);
-            for (text, below, state) in pairs {
-                let found = contrast(parse(text), over(parse(state), parse(below)));
-                assert!(found >= 4.5, "{look}: {text} on {below} with {state} is {found:.2}");
-            }
-            let amber = parse(&format!("#{:06x}", AMBER[(look == "dark") as usize]));
-            assert!([c.canvas, c.composer, c.raised].iter().all(|below| contrast(amber, parse(below)) >= 3.), "{look}: the amber ring");
-            // The parts of the bar by type, against the page and against each other.
-            let greys = KIND_GREYS[(look == "dark") as usize].map(|grey| parse(&format!("#{grey:06x}")));
-            for (ix, grey) in greys.iter().enumerate() {
-                assert!(contrast(*grey, parse(c.canvas)) >= 3., "{look}: part {ix} on the page");
-                assert!(greys[..ix].iter().all(|other| contrast(*grey, *other) >= 1.6), "{look}: part {ix} beside another");
-            }
-            // The word for a state, on its tint.
-            for (color, below) in [c.accent, c.added, c.danger, c.quiet].iter().flat_map(|color| [c.canvas, c.side, c.tray, c.raised, c.composer].map(|below| (*color, below))) {
-                let strong = |color: &str, strength: f32| {
-                    let [r, g, b, _] = parse(color);
-                    [r, g, b, strength]
-                };
-                let found = contrast(over(strong(c.ink, CLOSER), parse(color)), over(strong(color, TINT), parse(below)));
-                assert!(found >= 4.5, "{look}: {color} on its tint on {below} is {found:.2}");
-            }
-            // The kit's own strengths: 0.12 for a changed line, 0.3 more for a changed word.
-            for tint in [c.removed_tint, c.added_tint] {
-                let fill = |strength: f32| {
-                    let [r, g, b, a] = parse(tint);
-                    [r, g, b, a * strength]
-                };
-                let line = over(fill(0.12), parse(c.canvas));
-                for (text, below) in [(tint, line), (c.quiet, line), (c.ink, over(fill(0.3), line))] {
-                    let found = contrast(parse(text), below);
-                    assert!(found >= 4.5, "{look}: {text} on a changed line of {tint} is {found:.2}");
-                }
-            }
-        }
-    }
-}
+mod tests;

@@ -2,7 +2,7 @@
 
 use super::begin::{REFUSED, may_start};
 use super::queue::{chosen, command, commands, offered};
-use super::{Agent, Homes, LiveSession, Res, SCHEMA, claude, codex, data_folder, live_sessions, modes, opencode, unsure, vscode};
+use super::{Agent, Homes, LiveSession, Res, SCHEMA, acp, claude, codex, data_folder, live_sessions, modes, opencode, runs_itself, unsure, vscode};
 use crate::queue::THEIRS;
 use agentmind::ingest::Ingester;
 use agentmind::models::Choice;
@@ -38,7 +38,8 @@ pub fn deliver(store: &Store, homes: &Homes, agent: Agent) -> Res<usize> {
         let start: Vec<_> = wanted.iter().filter(|one| !refused.contains(one)).cloned().collect();
         let listed = match agent {
             Agent::OpenCode => opencode::sessions(&homes.opencode, &start),
-            Agent::Copilot => vscode::sessions(&homes.vscode, &start),
+            Agent::Copilot => vscode::sessions(&homes.vscode, &start).and_then(|open| Ok([open, over_acp(store, agent, &start)?].concat())),
+            Agent::Antigravity | Agent::Kiro | Agent::Cursor => over_acp(store, agent, &start),
             _ => live_sessions(store, homes, agent),
         };
         // Without an answer nothing can be sent, and nothing is late.
@@ -71,6 +72,7 @@ pub fn deliver(store: &Store, homes: &Homes, agent: Agent) -> Res<usize> {
         _ if followup.sender.is_some() && choice.mode.is_some() => Err(modes::NOT_YOURS.into()),
         Agent::Codex if *now && codex::join(&homes.codex, &session.session, key, text)? => Ok(()),
         Agent::Codex => codex::send(&homes.codex, session, text, followup.sender.is_none() || may_start(store, Agent::Codex, &session.session)?, choice),
+        _ if runs_itself(store, &session.session)? => acp::send(store, &homes.data, session, followup, followup.sender.is_none()),
         Agent::OpenCode | Agent::Copilot => {
             offered(text, || commands(homes, session.agent, &session.session))?;
             let (text, pictures) = with_pictures(&homes.data, text, followup.sender.as_deref())?;
@@ -81,6 +83,11 @@ pub fn deliver(store: &Store, homes: &Homes, agent: Agent) -> Res<usize> {
         }
         Agent::Claude | Agent::Antigravity | Agent::Kiro | Agent::Cursor => Err("AgentMind cannot send follow-ups to this agent.".into()),
     })
+}
+
+/// The sessions whose programs AgentMind runs, and the finished ones of `start` that it can run again.
+fn over_acp(store: &Store, agent: Agent, start: &[(String, String)]) -> Res<Vec<LiveSession>> {
+    Ok([acp::sessions(store, agent)?, acp::finished(store, agent, start)?].concat())
 }
 
 /// A picture for an agent that takes it itself: its kind and its bytes in base64.

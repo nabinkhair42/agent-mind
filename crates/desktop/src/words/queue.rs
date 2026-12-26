@@ -5,18 +5,16 @@ use super::{asks, computer, folder, program, shown_path, speaker, there, who};
 use crate::app::{ADD_ON_MISSING, ADD_ON_OFF, ADD_ON_RELOAD, ADD_ON_STARTING, Blocked, CLAUDE_SILENT, Followup, Given, REFUSED, Way, unsure};
 use crate::graph::{Agent, Kind, Paused, Permission, Rights, Session, State};
 
-/// Why no session of Kiro takes a follow-up, open or not.
-pub const KIRO_ONLY_READ: &str = "Kiro takes no follow-ups yet. It lets only one program use a session.";
-
-/// The same for Cursor.
-pub const CURSOR_ONLY_READ: &str = "Cursor takes no follow-ups from here yet.";
-
 /// Why a finished session takes no follow-up.
 fn closed(session: &Session) -> String {
-    let (who, there) = (program(session), there(session));
+    let (who, there, here) = (program(session), there(session), session.computer.is_none());
     match session.agent {
         _ if session.blocked.is_some() => session.blocked.clone().unwrap_or_default(),
-        Some(Agent::Antigravity) => "Antigravity takes no messages from here. Type it there.".into(),
+        // Each keeps some of its sessions to itself.
+        Some(Agent::Cursor) if here => "Only Cursor sessions that began in AgentMind go on here, with its cursor-agent command.".into(),
+        Some(Agent::Antigravity) if here => "Only sessions of Antigravity's agy command go on here. Type it in Antigravity.".into(),
+        Some(Agent::Kiro) if here => "Only sessions of Kiro 3 go on here, with its kiro-cli command. Type it in Kiro.".into(),
+        Some(Agent::Copilot) if here => "Its copilot command is not on this device, so this session cannot go on here.".into(),
         Some(Agent::Copilot) => format!("Open it in VS Code first. GitHub Copilot takes follow-ups only while the session is open in VS Code{there}."),
         _ => format!("This session is closed. Open it in {who}{there} to send a follow-up."),
     }
@@ -86,12 +84,6 @@ pub fn wants(asked: &Permission, session: &Session) -> String {
 /// What will happen to a follow-up, or why it cannot be sent.
 pub fn sending(session: &Session) -> Result<Option<String>, String> {
     let who = who(session);
-    if session.agent == Some(Agent::Kiro) {
-        return Err(KIRO_ONLY_READ.into());
-    }
-    if session.agent == Some(Agent::Cursor) {
-        return Err(CURSOR_ONLY_READ.into());
-    }
     Ok(Some(match (session.state, &session.blocked) {
         (State::Finished, _) if session.needs_app => "It goes on in VS Code. Your follow-up waits until VS Code is open.".into(),
         (State::Finished, _) if session.goes_on => {

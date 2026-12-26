@@ -149,10 +149,11 @@ impl App {
     }
 
     /// The text with which another agent goes on with the work of a session of this computer. Asks git for the branch.
-    pub fn hand_over(&self, session: &str) -> Reply<String> {
+    /// `beside` is how many bytes the task has without it, so that the two fit into one.
+    pub fn hand_over(&self, session: &str, beside: usize) -> Reply<String> {
         let place = folder(&self.graph()?.main, session).map(|folder| folder.to_string_lossy().into_owned()).unwrap_or_default();
         let branch = self.branches(session).ok().flatten().map(|(branch, _)| branch).unwrap_or_default();
-        let text = self.graph()?.store().hand_over(session, &place, &branch).map_err(text)?.ok_or("AgentMind does not know this session.")?;
+        let text = self.graph()?.store().hand_over(session, &place, &branch, beside).map_err(text)?.ok_or("AgentMind does not know this session.")?;
         Ok(hide(&text).lines().map(changes::visible).collect::<Vec<_>>().join("\n"))
     }
 

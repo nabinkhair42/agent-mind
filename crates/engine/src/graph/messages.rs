@@ -6,7 +6,8 @@ use super::work::commit;
 use agentmind::ingest::Agent;
 use agentmind::pictures;
 use agentmind::steps;
-use agentmind::store::{GOES_ON, clip};
+use agentmind::store::{self, clip};
+use agentmind::team::told_agent;
 use rusqlite::{Connection, OptionalExtension, Result, params};
 
 pub(crate) const PAGE: usize = 60;
@@ -32,6 +33,10 @@ pub struct Message {
     pub ended: Option<Ended>,
     /// What `App::fork` and `App::edit` call `at`. None when the agent has no id for it, and for a teammate's session.
     pub id: Option<String>,
+    /// Whose session it is from: a chat can have gone through several agents.
+    pub agent: Option<Agent>,
+    /// The first message of a session that goes on with the one above it.
+    pub goes_on: bool,
 }
 
 /// All that an agent thought before one message.
@@ -89,45 +94,60 @@ pub fn today(conn: &Connection) -> Result<String> {
     conn.query_row("SELECT date('now', 'localtime')", [], |r| r.get(0))
 }
 
-/// The session of the same computer whose work this one goes on with, as its first message says. It began earlier, so
-/// nothing goes round in a circle.
+/// The session of the same computer whose work this one goes on with.
 pub fn before(conn: &Connection, session: &str) -> Result<Option<String>> {
-    let first = "SELECT n.body, n.at FROM edge e JOIN node n ON n.id = e.src WHERE e.dst = ?1 AND e.rel = 'said_in' AND n.label = 'user' ORDER BY e.at, n.rowid LIMIT 1";
-    let Some((said, at)) = conn.prepare_cached(first)?.query_row([session], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))).optional()? else { return Ok(None) };
-    let named = pictures::words(&said).trim_start().strip_prefix(GOES_ON).and_then(|said| said.lines().find_map(|line| line.strip_prefix("> session: session:")));
-    let Some(named) = named else { return Ok(None) };
-    let id = match session.strip_prefix("session:@").and_then(|id| id.split_once('/')) {
-        Some((computer, _)) => format!("session:@{computer}/{}", named.trim()),
-        None => format!("session:{}", named.trim()),
-    };
-    let earlier = "SELECT 1 FROM edge WHERE dst = ?1 AND rel = 'said_in' AND at < ?2 LIMIT 1";
-    Ok(conn.prepare_cached(earlier)?.exists([&id, &at])?.then_some(id))
+    Ok(store::before(conn, session)?.map(|(id, _)| id))
 }
 
-/// One page of a session, oldest message first. Above its own messages stand those of the session `before` it.
-pub fn messages(conn: &Connection, session: &str, place: Place) -> Result<Page> {
-    if let Place::Before(key) = place {
-        let from = owner(conn, key)?;
-        let own = if from.is_empty() || from == session { page(conn, session, place)? } else { earlier(page(conn, &from, place)?) };
-        if own.messages.is_empty()
-            && let Some(last) = before(conn, if from.is_empty() { session } else { &from })?
-        {
-            let last_page = page(conn, &last, Place::Latest)?;
-            let older = last_page.older || before(conn, &last)?.is_some();
-            return Ok(earlier(Page { older, newer: true, ..last_page }));
-        }
-        let from = if from.is_empty() { session } else { &from };
-        return Ok(Page { older: own.older || before(conn, from)?.is_some(), ..own });
+/// A session with those before it, the latest first.
+pub fn chain(conn: &Connection, session: &str) -> Result<Vec<String>> {
+    let mut all = vec![session.to_string()];
+    while let Some(earlier) = before(conn, &all[all.len() - 1])? {
+        all.push(earlier);
     }
-    let own = page(conn, session, place)?;
-    // Without a message nobody could ask for what stands before it.
-    Ok(Page { older: own.older || !own.messages.is_empty() && before(conn, session)?.is_some(), ..own })
+    Ok(all)
 }
 
-/// Nothing of an earlier session can be edited, or branched from, in the one that goes on.
-fn earlier(mut page: Page) -> Page {
-    page.messages.iter_mut().for_each(|message| message.id = None);
-    page
+/// One page of a session, oldest message first. Above its own messages stand those of the sessions before it, as one
+/// conversation.
+pub fn messages(conn: &Connection, session: &str, place: Place) -> Result<Page> {
+    let chain = chain(conn, session)?;
+    let key = match place {
+        Place::Latest => None,
+        Place::Before(key) | Place::After(key) | Place::From(key) | Place::Around(key) => Some(key),
+    };
+    let owner = key.map(|key| owner(conn, key)).transpose()?;
+    let at = owner.and_then(|owner| chain.iter().position(|id| *id == owner)).unwrap_or(0);
+    let own = page(conn, &chain[at], place)?;
+    // At the end of one session its neighbour goes on. The others say with `older` and `newer` that there is more.
+    let (at, own) = match place {
+        Place::Before(_) if own.messages.is_empty() && at + 1 < chain.len() => (at + 1, Page { newer: true, ..page(conn, &chain[at + 1], Place::Latest)? }),
+        Place::After(_) if own.messages.is_empty() && at > 0 => (at - 1, begin(conn, &chain[at - 1])?),
+        _ => (at, own),
+    };
+    // Without a message nobody could ask for what stands before it.
+    let older = own.older || !own.messages.is_empty() && at + 1 < chain.len();
+    let mut page = Page { older, newer: own.newer || at > 0, ..own };
+    if at > 0 {
+        // Nothing of an earlier session can be edited, or branched from, in the one that goes on.
+        page.messages.iter_mut().for_each(|message| message.id = None);
+    }
+    if at + 1 < chain.len() {
+        let first = first(conn, &chain[at])?;
+        page.messages.iter_mut().for_each(|message| message.goes_on = Some(message.key) == first);
+    }
+    Ok(page)
+}
+
+fn first(conn: &Connection, session: &str) -> Result<Option<i64>> {
+    let sql = "SELECT n.rowid FROM edge e JOIN node n ON n.id = e.src WHERE e.dst = ?1 AND e.rel = 'said_in' AND n.label = 'user' ORDER BY e.at, n.rowid LIMIT 1";
+    conn.prepare_cached(sql)?.query_row([session], |r| r.get(0)).optional()
+}
+
+/// The first page of a session.
+fn begin(conn: &Connection, session: &str) -> Result<Page> {
+    let Some(first) = first(conn, session)? else { return page(conn, session, Place::Latest) };
+    page(conn, session, Place::From(first))
 }
 
 fn page(conn: &Connection, session: &str, place: Place) -> Result<Page> {
@@ -157,20 +177,24 @@ fn page(conn: &Connection, session: &str, place: Place) -> Result<Page> {
         }
     };
     let mut messages = with_work(conn, session, read)?;
-    let agent = cuts(conn, session)?;
+    let of = agent(conn, session)?;
+    messages.iter_mut().for_each(|message| message.agent = of);
+    // A teammate's id has `:@` in it.
+    let here = session.starts_with("session:") && !session.contains(":@");
+    let agent = of.filter(|agent| here && matches!(agent, Agent::Claude | Agent::Codex | Agent::OpenCode));
     // Codex cuts only between two turns.
     let inside = |message: &Message| agent == Some(Agent::Codex) && message.who != "user" && message.ended.is_none();
     messages.iter_mut().filter(|message| agent.is_none() || inside(message)).for_each(|message| message.id = None);
     Ok(Page { today, messages, older, newer })
 }
 
-/// The agent of a session here, when it can go on from one message. A teammate's id has `:@` in it.
-fn cuts(conn: &Connection, session: &str) -> Result<Option<Agent>> {
-    if !session.starts_with("session:") || session.contains(":@") {
-        return Ok(None);
+/// The agent of a session or a sub-agent, as far as that is known.
+fn agent(conn: &Connection, session: &str) -> Result<Option<Agent>> {
+    if let Some(path) = steps::transcript(conn, session)?.0 {
+        return Ok(Some(Agent::of_source(&path)));
     }
-    let agent = steps::transcript(conn, session)?.0.map(|path| Agent::of_source(&path));
-    Ok(agent.filter(|agent| matches!(agent, Agent::Claude | Agent::Codex | Agent::OpenCode)))
+    let body = conn.prepare_cached("SELECT body FROM node WHERE id = ?1 AND kind = 'session'")?.query_row([session], |r| r.get::<_, String>(0)).optional()?;
+    Ok(body.as_deref().and_then(told_agent))
 }
 
 /// A message with its exact time and that of the message before it.
@@ -249,8 +273,20 @@ pub fn node_id(conn: &Connection, row: i64) -> Result<String> {
     conn.prepare_cached("SELECT id FROM node WHERE rowid = ?1")?.query_row([row], |r| r.get(0))
 }
 
-/// What the person asked in a session, oldest first: everything, or from one question on.
+/// What the person asked in a session and in those before it, oldest first: everything, or from one question on.
 pub fn questions(conn: &Connection, session: &str, from: Option<i64>) -> Result<Vec<Question>> {
+    let mut chain = chain(conn, session)?;
+    let owner = from.map(|key| owner(conn, key)).transpose()?;
+    let known = owner.and_then(|owner| chain.iter().position(|id| *id == owner));
+    chain.truncate(known.map_or(chain.len(), |at| at + 1));
+    let mut all = Vec::new();
+    for (n, id) in chain.iter().rev().enumerate() {
+        all.extend(asked_in(conn, id, from.filter(|_| n == 0 && known.is_some()))?);
+    }
+    Ok(all)
+}
+
+fn asked_in(conn: &Connection, session: &str, from: Option<i64>) -> Result<Vec<Question>> {
     // Who spoke first, without the texts: most messages are neither a question nor the start of an answer.
     // The time alone comes first, because only that is in the index: the messages before it are never looked at.
     let said: Vec<(i64, bool)> = conn
@@ -262,17 +298,13 @@ pub fn questions(conn: &Connection, session: &str, from: Option<i64>) -> Result<
         )?
         .query_map(params![session, from], |r| Ok((r.get(0)?, r.get(1)?)))?
         .collect::<Result<_>>()?;
-    if said.is_empty() && from.is_some() {
-        // That question is gone.
-        return questions(conn, session, None);
-    }
     let mut body = conn.prepare_cached("SELECT substr(body, 1, 600) FROM node WHERE rowid = ?1")?;
     let mut body = |key: i64| body.query_row([key], |r| r.get::<_, String>(0));
     let asked = said.iter().enumerate().filter(|(_, (_, you))| *you);
     asked
         .map(|(ix, &(key, _))| {
             let ask = body(key)?;
-            let ask = pictures::words(&ask);
+            let ask = pictures::words(store::own_words(&ask));
             let answer = said.get(ix + 1).filter(|(_, you)| !you).map_or(Ok(String::new()), |&(key, _)| body(key))?;
             Ok(Question {
                 key,
@@ -308,7 +340,8 @@ fn read(conn: &Connection, session: &str, from: &str, key: Option<i64>) -> Resul
             let (files, commits, worked, thought, ended) = (Vec::new(), Vec::new(), false, None, None);
             // `message:<session>:<its own id>`
             let id = r.get::<_, String>(7)?.rsplit(':').next().map(String::from);
-            let message = Message { key: r.get(0)?, who: r.get(1)?, body: r.get(2)?, at: r.get(3)?, after: r.get(4)?, files, commits, worked, thought, ended, id };
+            let (key, who, body, at, after) = (r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?);
+            let message = Message { key, who, body, at, after, files, commits, worked, thought, ended, id, agent: None, goes_on: false };
             Ok((message, r.get(5)?, r.get(6)?))
         })?
         .collect::<Result<Vec<_>>>()?;

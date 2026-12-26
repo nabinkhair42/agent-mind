@@ -24,7 +24,7 @@ use super::popup::{Opener, Opens};
 use super::parts::{self, Tone};
 use super::{SendNow, Shared, StopEditing, folder, icons, now, picker, session_menu};
 use crate::theme;
-use agentmind_desktop::app::{Followup, Model, Modes, Reply, Usage};
+use agentmind_desktop::app::{Allowance, Followup, Model, Modes, Reply, Usage};
 use agentmind_desktop::drafts::{Look, Pending};
 use agentmind_desktop::graph::{Agent, Permission, Session, State};
 use agentmind_desktop::settings::change_add_on;
@@ -67,6 +67,8 @@ pub struct Composer {
     pub usage: Option<Usage>,
     /// What stands in its context window, for the card of that ring.
     pub inside: Option<Entity<InContext>>,
+    /// What is left of the subscription that the session uses.
+    pub left: Option<Allowance>,
     /// The local date, to leave it out of today's times.
     today: String,
     /// The follow-ups in the queue that show all of their text.
@@ -86,7 +88,7 @@ pub struct Composer {
     opener: Entity<Opener>,
     /// The models of the other agents, as far as they said them.
     others: Vec<(Agent, Reply<Vec<Model>>)>,
-    asking_others: Task<()>,
+    asking_other: Task<()>,
     /// The session whose text starts another agent now.
     starting: Option<(String, Agent)>,
     /// The mode of this session, and those that it can go on with. None until its agent has said it.
@@ -147,6 +149,7 @@ impl Composer {
             queue: Vec::new(),
             usage: None,
             inside: None,
+            left: None,
             today: String::new(),
             unfolded: Vec::new(),
             scroll: ScrollHandle::new(),
@@ -160,7 +163,7 @@ impl Composer {
             asking: Task::ready(()),
             opener: cx.new(Opener::new),
             others: Vec::new(),
-            asking_others: Task::ready(()),
+            asking_other: Task::ready(()),
             starting: None,
             modes: None,
             asking_modes: Task::ready(()),
@@ -193,7 +196,7 @@ impl Composer {
         self.session = Some(session);
         if other {
             (self.all, self.queue, self.unfolded, self.lift) = (Vec::new(), Vec::new(), Vec::new(), None);
-            self.usage = None;
+            (self.usage, self.left) = (None, None);
             self.scroll = ScrollHandle::new();
             self.fill(window, cx);
             self.hold(cx);
@@ -201,7 +204,7 @@ impl Composer {
         }
         if ask {
             self.ask_models(cx);
-            self.ask_others(cx);
+            self.ask_other(cx);
         }
         if moved {
             self.ask_modes(cx);
@@ -531,7 +534,7 @@ impl Render for Composer {
         let field = chooser::boxed(&self.chooser, open, field(self.ringed, cx), cx)
             .children(chooser::pictures_row(&self.chooser, open, window, cx))
             .child(text)
-            .child(h_flex().w_full().pt(theme::ROW_SIDE).gap(theme::CLOSE).child(add).child(receiver).children(self.usage.as_ref().map(|usage| ring(usage, &session, self.inside.as_ref(), cx.listener(|_, _, _, cx| cx.emit(Did::Asked)), cx))).children(cancel).children(mode).child(tipped(sends, send)));
+            .child(h_flex().w_full().pt(theme::ROW_SIDE).gap(theme::CLOSE).child(add).child(receiver).children(self.usage.as_ref().map(|usage| ring(usage, &session, self.inside.as_ref(), self.left.as_ref(), cx.listener(|_, _, _, cx| cx.emit(Did::Asked)), cx))).children(cancel).children(mode).child(tipped(sends, send)));
         let (joins, this) = (session.joinable && !editing, cx.entity());
         let field = field.on_prepaint(move |bounds, _, cx| {
             let narrow = bounds.size.width < theme::NARROW_BOX;

@@ -5,7 +5,7 @@ use super::{chooser, looks};
 use crate::theme;
 use crate::ui::in_context::InContext;
 use crate::ui::parts;
-use agentmind_desktop::app::Usage;
+use agentmind_desktop::app::{Allowance, Usage};
 use agentmind_desktop::graph::Session;
 use agentmind_desktop::words;
 use gpui_kit::*;
@@ -107,7 +107,7 @@ pub(super) fn outside(part: Stateful<Div>, words: SharedString) -> Stateful<Div>
 /// A ring that fills with the context window of a session, and all else in its card: the parts that fill it, and what the
 /// session used in all. While nobody knows the size of the window it is the icon of the page about it, because an empty ring
 /// would say that there is room. A click opens that page. `inside` knows the parts, and is asked when the pointer comes.
-pub(super) fn ring<F: Fn(&ClickEvent, &mut Window, &mut App) + 'static>(usage: &Usage, session: &Arc<Session>, inside: Option<&Entity<InContext>>, open: F, cx: &App) -> impl IntoElement + use<F> {
+pub(super) fn ring<F: Fn(&ClickEvent, &mut Window, &mut App) + 'static>(usage: &Usage, session: &Arc<Session>, inside: Option<&Entity<InContext>>, left: Option<&Allowance>, open: F, cx: &App) -> impl IntoElement + use<F> {
     let (theme, full) = (cx.theme(), usage.window.as_ref().and_then(words::full));
     let color = full.map_or(theme.muted_foreground, |full| theme::fullness(full, theme));
     let ring = match full {
@@ -117,7 +117,8 @@ pub(super) fn ring<F: Fn(&ClickEvent, &mut Window, &mut App) + 'static>(usage: &
     };
     let (says, total) = (usage.window.as_ref().map(|window| SharedString::from(words::window(window))), usage.total);
     let used = (total.total() > 0).then(|| format!("This session: {}", words::all_tokens(total.total())));
-    let label = says.iter().map(|says| says.to_string()).chain(used).collect::<Vec<_>>().join(". ");
+    let left = left.and_then(|left| words::left(left, crate::ui::now()));
+    let label = says.iter().map(|says| says.to_string()).chain(used).chain(left.clone()).collect::<Vec<_>>().join(". ");
     let button = Button::new("context-window").ghost().size(theme::CHIP).p_0().rounded(theme::MENU_ROW_RADIUS).accessibility_label(label).child(ring).on_click(open);
     let (asks, reads, session) = (inside.cloned(), inside.cloned(), session.clone());
     let ring = div().id("usage").flex_none().child(button).on_hover(move |on, _, cx| {
@@ -126,7 +127,7 @@ pub(super) fn ring<F: Fn(&ClickEvent, &mut Window, &mut App) + 'static>(usage: &
         }
     });
     parts::above(ring, move || {
-        let (says, reads) = (says.clone(), reads.clone());
+        let (says, reads, left) = (says.clone(), reads.clone(), left.clone());
         Tooltip::element(move |_, cx| {
             let quiet = cx.theme().muted_foreground;
             let parts = reads.as_ref().and_then(|inside| inside.read(cx).largest(cx));
@@ -140,10 +141,15 @@ pub(super) fn ring<F: Fn(&ClickEvent, &mut Window, &mut App) + 'static>(usage: &
                 }
             });
             let used = (total.total() > 0).then(|| parts::tokens("This session", &total, cx));
-            v_flex().py(theme::TIGHT).gap(theme::NEAR).font_features(theme::numbers()).children(window).children(used)
+            v_flex().py(theme::TIGHT).gap(theme::NEAR).font_features(theme::numbers()).children(window).children(used).children(left.clone().map(|left| subscription(left, cx)))
         })
     })
     .test_support()
+}
+
+/// The last line of the card: how much of the subscription is used.
+fn subscription(left: String, cx: &App) -> Div {
+    div().text_size(theme::SMALL).text_color(cx.theme().muted_foreground).child(left)
 }
 
 /// A button of the box that is only an icon, with its words above it.

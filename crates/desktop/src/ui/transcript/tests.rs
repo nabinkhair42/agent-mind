@@ -49,6 +49,8 @@ pub(super) fn message(key: i64, who: &str, body: &str) -> agentmind_desktop::gra
         thought: None,
         ended: None,
         id: None,
+        agent: None,
+        goes_on: false,
     }
 }
 
@@ -59,6 +61,9 @@ fn a_teammates_words_stand_without_the_note_for_the_agent() {
     let seen: Vec<_> = rows.iter().map(|row| (row.from.as_deref(), row.body.as_ref())).collect();
     assert_eq!(seen[..3], [(Some("Debian"), "Run it again"), (Some("Fix it (session)"), "Run it again"), (None, "Mine")]);
     assert_eq!((rows[0].copy.as_deref(), seen[3].0), (Some("Run it again"), None));
+    // Only one of an agent is a quiet line.
+    let told: Vec<_> = rows.iter().map(|row| row.told.as_ref().map(|told| (told.title.as_ref(), told.by.as_deref(), told.words.as_ref()))).collect();
+    assert_eq!(told[..4], [None, Some(("Fix it", Some("a"), "Run it again")), None, None]);
 }
 
 pub(super) fn page(messages: Vec<agentmind_desktop::graph::Message>) -> Vec<Row> {
@@ -75,7 +80,7 @@ fn read(rows: &[Row]) -> Vec<String> {
                 What::Step(step) => [&step.verb, &step.text, &step.rest].map(|part| part.as_str()).join(" ").trim().into(),
                 What::Text => row.body.to_string(),
                 What::Note(note) => note.to_string(),
-                What::Printed { asked, quiet, text } => format!("{asked} | {quiet} | {text}"),
+                What::Printed { asked, quiet, text, .. } => format!("{asked} | {quiet} | {text}"),
             };
             format!("{}{what}{}", "  ".repeat(done.depth), if done.open.is_some() { " >" } else { "" })
         }
@@ -96,6 +101,16 @@ fn work_and_thoughts_have_a_line_that_opens_only_to_something() {
     let rows = page(vec![message(1, "user", "Count"), worked, thought(3, "Counting", true), thought(4, "", false)]);
     assert_eq!(read(&rows), ["Count", "Worked for 4 min · 2 files >", "Done.", "Thought for 3 s · Counting >", "Yes.", "Thought for 3 s", "Yes."]);
     assert_eq!(rows[2].ended.as_deref(), Some("14:05 · 4 min"));
+}
+
+#[test]
+fn one_quiet_line_says_who_goes_on_and_the_message_has_only_the_words_of_the_person() {
+    use agentmind_desktop::graph::Agent;
+    let body = "Continue the work of @\"Add coupons\"\n\nNow the tests";
+    let goes_on = agentmind_desktop::graph::Message { agent: Some(Agent::Codex), goes_on: true, ..message(2, "user", body) };
+    let rows = page(vec![message(1, "assistant", "Done."), goes_on]);
+    assert_eq!(read(&rows), ["Worked for 4 min", "Done.", "Codex goes on", "Now the tests"]);
+    assert_eq!(rows[3].copy.as_deref(), Some("Now the tests"));
 }
 
 #[test]
@@ -127,6 +142,28 @@ fn a_step_opens_to_what_came_back_when_it_is_over() {
     assert_eq!(read(&following.steps(&[])).len(), 7);
     assert!(matches!(output(None, 0), What::Printed { quiet, .. } if quiet.contains("does not say")));
     assert!(matches!(came_back(Err("ben is offline.".into())), What::Note(why) if *why == *"ben is offline."));
+}
+
+#[test]
+fn what_sessions_say_to_each_other_reads_as_that() {
+    use agentmind_desktop::app::{ANSWERS, QUOTES};
+    let now = |runs, failed, text: &str| Now { step: Step { id: "a".into(), failed, ..Step::new(Kind::Ran, text) }, runs };
+    let list = [
+        now(false, false, "agentmind sessions 'sign in'"),
+        now(false, false, "agentmind ask session:b 'Why cents?'"),
+        now(false, true, "agentmind tell session:b 'Do it'"),
+        now(false, false, "agentmind ask session:b x | tee y"),
+        now(true, false, "agentmind ask session:b 'Why cents?'"),
+    ];
+    let rows = steps(NOW, &list);
+    let to: Vec<_> = rows.iter().map(|row| match &row.done.as_ref().unwrap().what { What::Step(step) => step.to.as_deref(), _ => None }).collect();
+    // The title of the session stands behind these words.
+    assert_eq!(read(&rows), ["  Looked for a session: sign in >", "  Asked >", "  Failed telling >", "  Ran agentmind ask session:b x | tee y >", "  Asking"]);
+    assert_eq!(to, [None, Some("session:b"), Some("session:b"), None, Some("session:b")]);
+    let output = |asked: &str, text: String| came_back(Ok(Some(Output { asked: asked.into(), text: Some(text), cut: 0 })));
+    let What::Printed { asked, text, said: true, .. } = output("agentmind ask session:b 'Why cents?'", format!("{QUOTES}\n\n{ANSWERS}\n> To round once.")) else { panic!() };
+    assert_eq!([&*asked, &*text], ["Why cents?", "To round once."]);
+    assert!(matches!(output("make", "> a".into()), What::Printed { text, said: false, .. } if *text == *"> a"));
 }
 
 #[test]

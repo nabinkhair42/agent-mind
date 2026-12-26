@@ -2,12 +2,15 @@
 //! so never make them on the window's thread.
 
 mod begin;
+mod delete;
 mod devices;
 mod queue;
+mod subscriptions;
 mod talk;
 mod work;
 
 use devices::too_old;
+pub use subscriptions::{Allowance, Span};
 pub(crate) use talk::{no_steps, note_old_work};
 pub use work::{GONE, shown_path, whole};
 pub(crate) use work::{changed_files, folder};
@@ -19,14 +22,15 @@ pub use agentmind::secrets::clean as hide;
 pub use agentmind_changes::is_full;
 use crate::team::{Others, last_open_on};
 use agentmind::pictures::{self, Picture};
+pub use agentmind::mcp::QUOTES;
 pub use agentmind::steps::Output;
-pub use agentmind::store::{GOES_ON, QUOTED, clip};
+pub use agentmind::store::{GOES_ON, QUOTED, clip, own_words};
 pub use agentmind::team::from_computer;
 pub use agentmind::team::sent_by;
 pub use crate::agents::sender;
 use agentmind::turns;
 use agentmind::usage;
-pub use agentmind::usage::{Bar, Breakdown, Part, Tokens, Usage, Window};
+pub use agentmind::usage::{Bar, Breakdown, Cost, Part, Spent, Tokens, Usage, Window};
 use agentmind::usage_by_time;
 pub use agentmind::usage_by_time::{Past, Used, Sums};
 use agentmind::worktree;
@@ -37,7 +41,7 @@ pub use agentmind_changes::{FileChange, Kind};
 pub use agentmind::models::{Choice, Model};
 pub use agentmind::modes::{Mode, Modes};
 use agentmind_messaging as messaging;
-pub use agentmind_messaging::{ADD_ON_MISSING, ADD_ON_OFF, ADD_ON_RELOAD, ADD_ON_STARTING, AgentState, Blocked, CLAUDE_NEEDED, CLAUDE_SILENT, Command, FollowUps, Given, MAX_BYTES, REFUSED, RUNNING, loads_alone, unsure};
+pub use agentmind_messaging::{ANSWERS, ADD_ON_MISSING, ADD_ON_OFF, ADD_ON_RELOAD, ADD_ON_STARTING, AgentState, Blocked, CLAUDE_NEEDED, CLAUDE_SILENT, Command, FollowUps, Given, MAX_BYTES, REFUSED, RUNNING, loads_alone, program, unsure};
 use agentmind_sync::{self as sync, Near, Network};
 pub use agentmind_sync::{Opened, What};
 pub use agentmind_sync::{Found, INVITE_LIFE, Invited, Link, Looking, MAX_NAME, Nearby, Over, Reach, Step, Why, only_nearby};
@@ -122,6 +126,8 @@ pub struct Detail {
     pub queue: Vec<Followup>,
     /// None when its agent writes down no tokens, or not yet.
     pub usage: Option<Usage>,
+    /// What is left of the subscriptions on its computer. Empty for a teammate's.
+    pub left: Vec<Allowance>,
     /// The id of the teammate's computer it is on. None for this one.
     pub computer: Option<String>,
 }
@@ -310,7 +316,8 @@ impl App {
                 session.was_open = last.as_ref().is_some_and(|last| last.contains_key(&session.id));
             } else if let (State::Finished, Some(agent)) = (session.state, session.agent) {
                 let id = session.id.trim_start_matches("session:");
-                if matches!(agent, Agent::OpenCode | Agent::Copilot) {
+                let itself = messaging::runs_itself(&store, id).map_err(text)?;
+                if !itself && !matches!(agent, Agent::Claude | Agent::Codex) {
                     session.goes_on = messaging::starts_again(&store, id).map_err(text)?;
                     session.needs_app = session.goes_on && agent == Agent::Copilot && !self.agents.vscode_runs();
                 } else {
@@ -333,6 +340,7 @@ impl App {
             let shown = if session.failed.is_some() { queue.last() } else { queue.iter().find(|q| q.failed.is_none()) };
             session.followup = shown.map(|q| pictures::words(&pictures::noted(&q.text)).into());
         }
+        let sessions = graph.chats(&store.conn, sessions).map_err(text)?;
         let projects = graph::projects(&store.conn).map_err(text)?;
         let today = graph::today(&store.conn).map_err(text)?;
         let apart = apart(&computers, &removed, &near);
@@ -380,6 +388,7 @@ impl App {
             files: graph::files(&store.conn, session).map_err(text)?,
             queue: self.agents.queue(&store, session).map_err(text)?,
             usage: usage::of(&store.conn, session).map_err(text)?,
+            left: self.subscriptions_on(&store.conn, computer.as_deref())?,
             computer,
         })
     }

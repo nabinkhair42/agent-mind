@@ -2,7 +2,7 @@
 
 use super::delivery::{change, confirm, fail_abandoned, goes, signal, waiting};
 use super::outgoing::fail_old;
-use super::{Agent, Command, Given, Homes, MAX_BYTES, Queued, Res, SCHEMA, agents, data_folder, is_id, modes, opencode, vscode};
+use super::{Agent, Command, Given, Homes, MAX_BYTES, Queued, Res, SCHEMA, acp, agents, data_folder, is_id, modes, opencode, vscode};
 use crate::outgoing::LONGEST;
 use agentmind::models::Choice;
 use agentmind::store::Store;
@@ -75,6 +75,7 @@ pub fn enqueue_command(store: &Store, session: &str, text: &str, choice: &Choice
 /// itself. Empty for an agent that reads them as text, or that cannot be asked now. Can take ten seconds.
 pub fn commands(homes: &Homes, agent: Agent, session: &str) -> Vec<Command> {
     match agent {
+        _ if acp::has(session) => acp::commands(session),
         Agent::Claude => agents::claude_commands(&homes.data, session),
         Agent::OpenCode => opencode::commands(&homes.opencode, session).unwrap_or_default(),
         Agent::Copilot => vscode::commands(&homes.vscode, session),
@@ -210,6 +211,13 @@ pub fn remove(store: &Store, session: &str, id: i64) -> Res<()> {
         Ok(removed.is_some())
     })?;
     if removed { Ok(()) } else { Err(TOO_LATE.into()) }
+}
+
+/// Takes everything of a session out of the queue, for one that the person deletes. Returns the texts.
+pub fn forget(store: &Store, session: &str) -> Res<Vec<String>> {
+    store.conn.execute_batch(SCHEMA)?;
+    let mut stmt = store.conn.prepare("DELETE FROM follow_up WHERE session = ?1 AND computer IS NULL RETURNING text")?;
+    Ok(stmt.query_map([session], |r| r.get(0))?.collect::<Result<_, _>>()?)
 }
 
 /// `send_again` leaves the failed row behind the new one, so it has to go with it. `?1` is the one that was sent again.

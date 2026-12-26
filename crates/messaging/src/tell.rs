@@ -1,7 +1,7 @@
 //! One agent session gives another one work. It goes through the queue in which the follow-ups of a person wait, and says
 //! that no person wrote it.
 
-use crate::{ASKED, Res, SCHEMA, insert, insert_to, signed, source};
+use crate::{Res, SCHEMA, insert, insert_to, signed, source, starts_again};
 use agentmind::models::Choice;
 use agentmind::secrets;
 use agentmind::store::{Store, clip};
@@ -38,7 +38,7 @@ pub fn tell(store: &Store, teller: Option<&str>, folder: &str, to: &str, text: &
             return Err(format!("This computer is not connected to {name} any more.").into());
         }
         insert_to(store, bare, &text, &Choice::default(), Some(&id))?;
-    } else if source(store, bare)?.is_some_and(|(path, _)| ASKED.contains(&Agent::of_source(&path))) {
+    } else if source(store, bare)?.is_some_and(|(path, _)| matches!(Agent::of_source(&path), Agent::Claude | Agent::Codex) || starts_again(store, bare).unwrap_or(false)) {
         insert(store, bare, &text, None, Some(&id), &Choice::default())?;
     } else {
         return Err("The agent of that session takes no messages.".into());

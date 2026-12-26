@@ -1,5 +1,6 @@
 //! Finds running agent sessions, delivers queued follow-ups to them and starts new ones.
 
+mod acp;
 mod agents;
 mod ask;
 mod begin;
@@ -17,7 +18,7 @@ mod tell;
 mod vscode;
 
 pub use agents::{CLAUDE_NEEDED, RUNNING, add_mod, agent, loads_alone, models, move_mod, remove_mod};
-pub use ask::{ANSWER_TIME, Asked, answer, answer_there, answered, questions, told};
+pub use ask::{ANSWER_TIME, ANSWERS, Asked, answer, answer_there, answered, questions, told};
 use begin::known_project;
 pub use begin::{REFUSED, fork, has_transcript, refuses, start, start_from, start_in};
 pub use claude::{follow as claude_follow, in_shell, job_turn as claude_turn, wait_for_answer};
@@ -29,7 +30,7 @@ pub use modes::session_modes;
 use outgoing::insert_to;
 pub use outgoing::{awaited, ended, enqueue_to, fail_old, from_teammates, move_there, next_for, status_for, tried, unanswered};
 use queue::{check, check_session, insert, offered, signed};
-pub use queue::{all_queued, claude_ended, claude_window, command, commands, enqueue, enqueue_command, enqueue_from, enqueue_with, go_on, hold, move_from, move_to, queued, remove, reword, send_again, send_now, tend};
+pub use queue::{all_queued, claude_ended, claude_window, command, commands, enqueue, enqueue_command, enqueue_from, enqueue_with, forget, go_on, hold, move_from, move_to, queued, remove, reword, send_again, send_now, tend};
 pub use tell::{UNKNOWN, tell};
 
 use agentmind::live::Did;
@@ -261,8 +262,8 @@ pub fn unsure(why: &str) -> bool {
     ["may have arrived", "can still arrive", "may not have finished"].iter().any(|words| why.contains(words))
 }
 
-/// Longest message in bytes: Windows allows about 32,000 characters in one command.
-pub const MAX_BYTES: usize = 30_000;
+/// Longest message in bytes.
+pub const MAX_BYTES: usize = agentmind::store::LONGEST_TASK;
 
 const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS follow_up(
@@ -308,6 +309,7 @@ END;
 /// gives false, and then this is Ok(true). Ok(false) means that there is no stream, and an error that the stream ended.
 pub fn listen(homes: &Homes, agent: Agent, session: &str, tell: &mut Tell) -> Res<bool> {
     match agent {
+        _ if acp::has(session) => acp::listen(session, tell),
         Agent::Claude => claude::listen(&homes.data, session, tell),
         Agent::Copilot => vscode::listen(&homes.vscode, session, tell),
         Agent::Codex => codex::listen(&homes.codex, session, tell),
@@ -325,14 +327,16 @@ pub fn stop(store: &Store, homes: &Homes, session: &str, turn: &str) -> Res<()> 
         return Err("That turn does not exist.".into());
     }
     // Only this computer's own sessions have one.
-    let (path, _) = source(store, session)?.ok_or("That session is not on this computer.")?;
-    let stopped = match Agent::of_source(&path) {
+    let stopped = match source(store, session)?.map(|(path, _)| Agent::of_source(&path)) {
+        // It can be too new for the graph.
+        _ if acp::has(session) => acp::stop(session, turn),
         // Its mod says how a turn ended that it stopped, see `claude_ended`.
-        Agent::Claude => claude::stop(&homes.data, session, turn)?,
-        Agent::Codex => codex::stop(&homes.codex, session, turn)?,
-        Agent::OpenCode => opencode::stop(&homes.opencode, session, turn)?,
-        Agent::Copilot => vscode::stop(&homes.vscode, session, turn)?,
-        Agent::Antigravity | Agent::Kiro | Agent::Cursor => return Err("AgentMind cannot stop this agent.".into()),
+        Some(Agent::Claude) => claude::stop(&homes.data, session, turn)?,
+        Some(Agent::Codex) => codex::stop(&homes.codex, session, turn)?,
+        Some(Agent::OpenCode) => opencode::stop(&homes.opencode, session, turn)?,
+        Some(Agent::Copilot) => vscode::stop(&homes.vscode, session, turn)?,
+        Some(Agent::Antigravity | Agent::Kiro | Agent::Cursor) => return Err("AgentMind does not run this session, so it cannot stop it.".into()),
+        None => return Err("That session is not on this computer.".into()),
     };
     if stopped {
         store.conn.execute_batch(SCHEMA)?;
@@ -345,28 +349,35 @@ pub fn stop(store: &Store, homes: &Homes, session: &str, turn: &str) -> Res<()> 
 /// computer. Can take three seconds.
 pub fn permit(store: &Store, homes: &Homes, session: &str, id: &str, yes: bool) -> Res<()> {
     check_session(session)?;
-    let (path, _) = source(store, session)?.ok_or("That session is not on this computer.")?;
-    if Agent::of_source(&path) != Agent::Claude || !agentmind::models::is_id(id) {
+    if !agentmind::models::is_id(id) {
         return Err("AgentMind cannot answer that.".into());
     }
-    claude::permit(&homes.data, session, id, yes)
+    if acp::has(session) {
+        return acp::permit(session, id, yes);
+    }
+    let (path, _) = source(store, session)?.ok_or("That session is not on this computer.")?;
+    match Agent::of_source(&path) {
+        Agent::Claude => claude::permit(&homes.data, session, id, yes),
+        _ => Err("AgentMind cannot answer that.".into()),
+    }
 }
 
 pub type Tell<'a> = dyn FnMut(Option<(Did, i64)>) -> bool + 'a;
 
 /// Whether a finished session of an agent on this computer goes on with a follow-up, or why the agent cannot do that yet.
-/// Can take ten seconds, and is kept for half a minute.
+/// Can take ten seconds, and is kept for half a minute or longer. Of Copilot, it is about the sessions of the terminal.
 pub fn goes_on(agent: Agent) -> Result<bool, Blocked> {
     match agent {
         Agent::Codex => codex::goes_on(),
         Agent::Claude => claude::goes_on(),
-        _ => Ok(false),
+        Agent::OpenCode => Ok(false),
+        Agent::Copilot | Agent::Antigravity | Agent::Kiro | Agent::Cursor => Ok(acp::goes_on(agent)),
     }
 }
 
 /// The agents that can say what their sessions do. Ask each one in a thread of its own, so that one that is slow or
 /// silent holds up no other.
-pub const ASKED: [Agent; 4] = [Agent::Claude, Agent::Codex, Agent::OpenCode, Agent::Copilot];
+pub const ASKED: [Agent; 7] = [Agent::Claude, Agent::Codex, Agent::OpenCode, Agent::Copilot, Agent::Antigravity, Agent::Kiro, Agent::Cursor];
 
 /// The open sessions of one agent, and none when it is not installed or does not run. An error says that it did not
 /// answer, so nobody knows what its sessions do. Takes about a quarter of a second, and at most ten, or thirty for Claude
@@ -381,18 +392,50 @@ pub fn live_sessions(store: &Store, homes: &Homes, agent: Agent) -> Res<Vec<Live
             Ok(live)
         }
         Agent::OpenCode => opencode::sessions(&homes.opencode, &[]),
-        Agent::Copilot => vscode::sessions(&homes.vscode, &[]),
-        Agent::Antigravity | Agent::Kiro | Agent::Cursor => Ok(Vec::new()),
+        Agent::Copilot => Ok([vscode::sessions(&homes.vscode, &[])?, acp::sessions(store, agent)?].concat()),
+        Agent::Antigravity | Agent::Kiro | Agent::Cursor => acp::sessions(store, agent),
     }
 }
 
-/// Whether a follow-up starts a finished session of OpenCode or Copilot again. Copilot's own in the terminal stay finished.
+/// Whether a follow-up starts a finished session of the agents other than Claude Code and Codex again. Antigravity, Kiro and
+/// Cursor have some that only they can go on with.
 pub fn starts_again(store: &Store, session: &str) -> Res<bool> {
     Ok(source(store, session)?.is_some_and(|(path, _)| match Agent::of_source(&path) {
         Agent::OpenCode => true,
-        Agent::Copilot => vscode::wrote(Path::new(&path)),
-        _ => false,
+        Agent::Copilot if vscode::wrote(Path::new(&path)) => true,
+        _ => acp::takes(&path),
     }))
+}
+
+/// Whether AgentMind runs a program for a session itself when it goes on, so no other app has to be open.
+pub fn runs_itself(store: &Store, session: &str) -> Res<bool> {
+    Ok(source(store, session)?.is_some_and(|(path, _)| acp::takes(&path)))
+}
+
+/// Whether AgentMind starts the tasks of an agent over the Agent Client Protocol, see ADR 0022.
+pub fn over_acp(agent: Agent) -> bool {
+    acp::speaks(agent)
+}
+
+/// The modes that a new task can begin in.
+pub fn start_modes(agent: Agent) -> Vec<agentmind::modes::Mode> {
+    if acp::speaks(agent) { acp::modes(agent) } else { agentmind::modes::offered(agent) }
+}
+
+/// What a person types in a terminal to run an agent.
+pub fn program(agent: Agent) -> &'static str {
+    acp::program(agent).unwrap_or(agent.name())
+}
+
+/// Ends the program that AgentMind runs for a session that the person deleted, and removes the transcript that AgentMind wrote
+/// itself. Every other transcript belongs to its agent and stays. Can take four seconds.
+pub fn delete_ours(data: &Path, session: &str) {
+    acp::delete(data, session);
+}
+
+/// Ends the programs that AgentMind runs for sessions, when it ends itself. Can take four seconds.
+pub fn end_ours() {
+    acp::end();
 }
 
 /// Whether VS Code runs. Without it a finished session of Copilot cannot go on. Can take ten seconds.
@@ -415,10 +458,11 @@ fn data_folder(store: &Store) -> Option<&Path> {
 pub fn session_models(store: &Store, homes: &Homes, session: &str) -> Res<Vec<Model>> {
     let Some((path, _)) = source(store, session)? else { return Err("That session is not on this computer.".into()) };
     match Agent::of_source(&path) {
-        Agent::Claude => claude::can_choose(&homes.data, session, Path::new(&path)).and_then(|()| models(Agent::Claude)),
-        Agent::Codex => codex::can_choose(&homes.codex, session).and_then(|()| models(Agent::Codex)),
+        Agent::Claude => claude::can_choose(&homes.data, session, Path::new(&path)).and_then(|()| models(homes, Agent::Claude)),
+        Agent::Codex => codex::can_choose(&homes.codex, session).and_then(|()| models(homes, Agent::Codex)),
         Agent::OpenCode => opencode::models(&homes.opencode, session),
         Agent::Copilot if vscode::wrote(Path::new(&path)) => vscode::models(&homes.vscode, session),
+        agent if acp::takes(&path) => acp::session_models(&homes.data, agent, session),
         _ => Err("The model of this session can only be changed where it runs.".into()),
     }
 }
