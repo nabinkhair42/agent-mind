@@ -43,9 +43,16 @@ struct Message<'a> {
     cwd: String,
 }
 
+/// Where the copy ends: with the message, or right before it.
+#[derive(Clone, Copy, PartialEq)]
+enum Ends {
+    With,
+    Before,
+}
+
 /// Starts a copy that ends with the message `at`, goes on in it with `text`, and returns its id.
 pub fn fork_at(store: &Store, homes: &Homes, session: &str, at: &str, text: &str) -> Res<String> {
-    cut(store, homes, &message(store, session, at)?, text, &Choice::default(), false)
+    cut(store, homes, &message(store, session, at)?, text, &Choice::default(), Ends::With)
 }
 
 /// The same with a copy that ends before the person's message `at`, whose pictures go along with the new `text`.
@@ -67,7 +74,7 @@ pub fn edit(store: &Store, homes: &Homes, session: &str, at: &str, text: &str, c
         };
         copies.push(copy.ok_or("A picture of this message is gone, so it cannot be sent again.")?);
     }
-    cut(store, homes, &message, &pictures::with(text, &copies), choice, true)
+    cut(store, homes, &message, &pictures::with(text, &copies), choice, Ends::Before)
 }
 
 fn message<'a>(store: &Store, session: &'a str, key: &'a str) -> Res<Message<'a>> {
@@ -86,8 +93,7 @@ fn message<'a>(store: &Store, session: &'a str, key: &'a str) -> Res<Message<'a>
     Ok(Message { session, key, node, who, at, path, cwd })
 }
 
-/// `without` leaves the message itself out of the copy.
-fn cut(store: &Store, homes: &Homes, message: &Message, text: &str, choice: &Choice, without: bool) -> Res<String> {
+fn cut(store: &Store, homes: &Homes, message: &Message, text: &str, choice: &Choice, ends: Ends) -> Res<String> {
     check(text)?;
     let agent = Agent::of_source(&message.path);
     let choice = &free::copied(&homes.data, agent, message.session, Path::new(&message.path), choice);
@@ -100,25 +106,25 @@ fn cut(store: &Store, homes: &Homes, message: &Message, text: &str, choice: &Cho
                 return Err(Blocked::TranscriptGone.into());
             }
             let folder = known_project(store, &message.cwd)?;
-            match claude_copy(store, message, &folder, without)? {
+            match claude_copy(store, message, &folder, ends)? {
                 Some((copy, transcript)) => (copy, Some(transcript)),
                 // Nothing was said before it.
                 None => return start_in(homes, agent, &folder, text, choice),
             }
         }
-        Agent::Codex => codex_copy(store, homes, message, without)?,
+        Agent::Codex => codex_copy(store, homes, message, ends)?,
         Agent::OpenCode => {
             let (db, id) = message.path.rsplit_once('#').ok_or(GONE)?;
-            let before = if without { Some(message.key.into()) } else { agentmind::opencode::next(Path::new(db), id, message.key)? };
+            let before = if ends == Ends::Before { Some(message.key.into()) } else { agentmind::opencode::next(Path::new(db), id, message.key)? };
             (opencode::fork(&homes.opencode, message.session, before.as_deref())?, None)
         }
         Agent::Copilot if vscode::wrote(Path::new(&message.path)) => {
-            if !without && message.who == "user" {
+            if ends == Ends::With && message.who == "user" {
                 return Err("VS Code can go on after an answer, not after a question.".into());
             }
             let row = row(message, Path::new(&message.path))?.1;
             let said = Said { at: &message.at, words: row["data"]["content"].as_str() };
-            let keep = if without { Keep::Before(said) } else { Keep::With(said) };
+            let keep = if ends == Ends::Before { Keep::Before(said) } else { Keep::With(said) };
             let (text, pictures) = with_pictures(&homes.data, text, None)?;
             // It has no name before its first answer, so the words cannot wait for it in the queue.
             return vscode::fork(&homes.vscode, message.session, &known_project(store, &message.cwd)?, keep, &text, &pictures, choice);
@@ -166,11 +172,11 @@ fn id(value: &Value) -> Option<String> {
 /// The id of the copy and its transcript. None when there is nothing before the message.
 // shortcut: Claude Code documents the place of the cut only for a run without a window, and says nothing when it is left
 // out. So the copy is made by such a run, looked at, and then goes on like any finished session.
-fn claude_copy(store: &Store, message: &Message, folder: &Path, without: bool) -> Res<Option<(String, PathBuf)>> {
+fn claude_copy(store: &Store, message: &Message, folder: &Path, ends: Ends) -> Res<Option<(String, PathBuf)>> {
     let path = Path::new(&message.path);
     let (start, row) = row(message, path)?;
     let own = id(&row["uuid"]).ok_or(GONE)?;
-    let (keep, gone) = if without {
+    let (keep, gone) = if ends == Ends::Before {
         let before = "SELECT EXISTS (SELECT 1 FROM edge WHERE dst = 'session:' || ?1 AND rel = 'said_in' AND CAST(substr(src, length('message:' || ?1 || ':') + 1) AS INTEGER) < ?2)";
         let before: bool = store.conn.query_row(before, params![message.session, start as i64], |r| r.get(0))?;
         let Some(keep) = id(&row["parentUuid"]).filter(|_| before) else { return Ok(None) };
@@ -200,7 +206,7 @@ fn claude_copy(store: &Store, message: &Message, folder: &Path, without: bool) -
 }
 
 /// Codex cuts only between two turns.
-fn codex_copy(store: &Store, homes: &Homes, message: &Message, without: bool) -> Res<(String, Option<PathBuf>)> {
+fn codex_copy(store: &Store, homes: &Homes, message: &Message, ends: Ends) -> Res<(String, Option<PathBuf>)> {
     let path = &steps::file(&message.path).ok_or(GONE)?;
     let start = row(message, path)?.0;
     let turn_of = |row: &Value| {
@@ -226,14 +232,14 @@ fn codex_copy(store: &Store, homes: &Homes, message: &Message, without: bool) ->
         line.clear();
     }
     let turn = turn.ok_or(GONE)?;
-    if without && asked {
+    if ends == Ends::Before && asked {
         return Err("Codex took this message into a turn that was running, so it cannot be changed alone. Change the one before it.".into());
     }
-    if !without && message.who == "user" {
+    if ends == Ends::With && message.who == "user" {
         return Err("Codex can go on after an answer, not after a question.".into());
     }
     let after = |turn: &String| first(path, start, "\"turn_id\"", |row| turn_of(row).filter(|next| next != turn));
-    let (side, gone) = if without { ("beforeTurnId", Some(turn.clone())) } else { ("lastTurnId", after(&turn)?) };
+    let (side, gone) = if ends == Ends::Before { ("beforeTurnId", Some(turn.clone())) } else { ("lastTurnId", after(&turn)?) };
     let [begin, begun] = client();
     let fork = json!({ "id": 1, "method": "thread/fork", "params": { "threadId": message.session, side: turn, "excludeTurns": true } });
     let answer = ask("codex", &["app-server"], &[begin, begun, fork], LIMIT, |row| row["id"] == 1 && row["method"].is_null())?;

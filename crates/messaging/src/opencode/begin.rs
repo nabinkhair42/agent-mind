@@ -3,7 +3,7 @@
 use super::{NO_MODE, Server, listed_models, listed_modes, model, of_folder, post, send, server};
 use crate::agents::start_opencode;
 use crate::local::{gone, uuid};
-use crate::{Res, Sent};
+use crate::{Res, Sent, Words};
 use agentmind::models::{Choice, Model};
 use agentmind::modes::Mode;
 use agentmind::store::{GOES_ON, clip};
@@ -82,7 +82,7 @@ pub(super) fn start_with(state: &Path, folder: &Path, text: &str, pictures: &[Se
         _ => return Err(format!("OpenCode could not start the task ({status}): {}", answer["message"].as_str().unwrap_or_default()).into()),
     };
     let key = uuid()?;
-    let first = || send(state, id, &key, text, false, pictures, &Choice::default());
+    let first = || send(state, id, &Words { key: &key, text, now: false, pictures, choice: &Choice::default() });
     // With one key the words arrive once, also when only the answer was lost. When nobody knows it after that either, the
     // person sees in the session what became of them.
     match first().or_else(|_| first()) {

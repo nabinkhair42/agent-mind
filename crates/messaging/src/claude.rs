@@ -54,11 +54,15 @@ pub fn goes_on() -> Result<bool, Blocked> {
     let now = match agent(Agent::Claude, false) {
         AgentState::Found { follow_ups: FollowUps::UpdateNeeded, .. } => Err(Blocked::UpdateClaude), // It would start a copy.
         AgentState::NotFound => Ok(false),
-        // That it did not answer just now says nothing about the next time.
-        _ => if let Err(Error::Blocked(why)) = claude_rows(&["--all"]) { Err(why) } else { Ok(true) },
+        _ => allowed(claude_rows(&["--all"])),
     };
     *last = Some((Instant::now(), now));
     now
+}
+
+/// That it did not answer just now says nothing about the next time.
+fn allowed(rows: Res<Vec<Value>>) -> Result<bool, Blocked> {
+    if let Err(Error::Blocked(why)) = rows { Err(why) } else { Ok(true) }
 }
 
 /// A session that has follow-ups and does not answer through the mod.

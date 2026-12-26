@@ -90,3 +90,22 @@ pub(crate) fn copied(data: &Path, agent: Agent, session: &str, transcript: &Path
     let again = agent == Agent::Codex && choice.mode.is_none() && runs(data, agent, session, transcript);
     Choice { mode: if again { Some("workspace".into()) } else { choice.mode.clone() }, ..choice.clone() }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::Blocked;
+
+    #[test]
+    fn a_mode_that_a_session_surely_did_not_get_is_not_remembered() {
+        let data = std::env::temp_dir().join(format!("agentmind-free-{}", std::process::id()));
+        let freed = Choice { mode: Some("bypassPermissions".into()), ..Choice::default() };
+        let after = |session: &str, done: Res<()>| {
+            around(&data, session, &freed, || done).unwrap_err();
+            since(&data, session).is_some()
+        };
+        assert!(!after("a", Err(Blocked::WarningFirst.into())), "it was refused");
+        assert!(after("b", Err("no answer".into())), "it may work in it");
+        std::fs::remove_dir_all(data).unwrap();
+    }
+}

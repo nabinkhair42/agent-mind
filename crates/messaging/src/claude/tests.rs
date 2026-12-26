@@ -141,3 +141,9 @@ fn a_background_session_is_not_woken_with_more_rights() {
     assert!(job(&transcript, &row).and_then(|job| flags(&job)).is_none());
     std::fs::remove_dir_all(home).unwrap();
 }
+
+#[test]
+fn only_a_refusal_keeps_finished_sessions_from_going_on() {
+    assert_eq!(allowed(Err(Blocked::BackgroundOff.into())), Err(Blocked::BackgroundOff));
+    assert_eq!([Err("no answer".into()), Err(Error::NoCommand("claude".into())), Ok(Vec::new())].map(allowed), [Ok(true); 3]);
+}

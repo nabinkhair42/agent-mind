@@ -138,6 +138,12 @@ mod tests {
     use super::*;
 
     #[test]
+    fn without_gh_nothing_else_is_asked() {
+        let pull = Address::parse("https://github.com/acme/shop/pull/7").unwrap();
+        assert_eq!(ask_with("no-such-gh", &pull), Err(Refused::All));
+    }
+
+    #[test]
     fn only_the_plain_address_of_one_pull_request_or_issue_counts() {
         for good in ["https://github.com/acme/shop/pull/297", "https://github.com/a-c-me/.shop_1.x/issues/1"] {
             assert_eq!(Address::parse(good).unwrap().to_string(), good);

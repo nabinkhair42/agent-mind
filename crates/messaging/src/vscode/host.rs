@@ -10,6 +10,15 @@ use std::path::Path;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Instant;
 
+/// One open Copilot session.
+pub struct Listed {
+    /// What the host says about it.
+    pub item: Value,
+    /// Copilot's own id for it.
+    pub id: String,
+    pub chat: String,
+}
+
 /// One JSON-RPC conversation over a WebSocket, after the handshake. Codex's server speaks the same way.
 pub struct Host {
     /// For what goes wrong.
@@ -70,7 +79,7 @@ impl Host {
     /// The chat of a session that `sessions` found, or that is open.
     pub(super) fn chat(&mut self, session: &str) -> Option<String> {
         let known = held(&IDS).iter().find(|(key, id)| key[0] == self.name && *id == session).map(|(key, _)| key[1].clone());
-        known.or_else(|| self.sessions(&[]).ok()?.into_iter().find(|(_, id, _)| id == session).map(|(_, _, chat)| chat))
+        known.or_else(|| self.sessions(&[]).ok()?.into_iter().find(|open| open.id == session).map(|open| open.chat))
     }
 
     /// The session that has a chat.
@@ -108,10 +117,10 @@ impl Host {
         Ok(self.offers()?.iter().filter_map(model).collect())
     }
 
-    /// The open Copilot sessions: what the host says about each, Copilot's own id for it and its chat. The host lists
+    /// The open Copilot sessions. The host lists
     /// every session it ever had, so an idle one counts as open for a day, like in OpenCode. Those in `finished` are
     /// looked for among the older ones of the same folder.
-    pub(super) fn sessions(&mut self, finished: &[(String, String)]) -> Res<Vec<(Value, String, String)>> {
+    pub(super) fn sessions(&mut self, finished: &[(String, String)]) -> Res<Vec<Listed>> {
         let listed = self.call("listSessions", json!({ "channel": "ahp-root://", "limit": 500 }))?;
         let clock = rusqlite::Connection::open_in_memory()?;
         let mut recent = clock.prepare("SELECT coalesce(unixepoch(?1) > unixepoch() - 86400, 0)")?;
@@ -137,7 +146,7 @@ impl Host {
                 if !id.is_empty() && (open || wanted(&id)) {
                     let mut item = item.clone();
                     item["status"] = status.into();
-                    found.push((item, id, chat));
+                    found.push(Listed { item, id, chat });
                 }
             }
         }

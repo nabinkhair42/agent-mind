@@ -1,4 +1,5 @@
-use agentmind::{mcp, store};
+use agentmind::mcp;
+use agentmind::store::{self, Store};
 use agentmind_engine::Folders;
 use agentmind_engine::app::{App, only_nearby};
 use agentmind_messaging as messaging;
@@ -42,35 +43,7 @@ fn run() -> Res<()> {
     let words = args[1..].join(" ");
     // An invite only works while its computer runs, and a new member has everything only after a while.
     if ["run", "invite", "join"].contains(&command) {
-        let (stop, stopped) = std::sync::mpsc::channel();
-        let give_way = stop.clone();
-        ctrlc::set_handler(move || stop.send(()).unwrap_or_default())?;
-        let team = store::Store::open(&folders.graph())?.peers()?;
-        let engine = App::open(folders)?;
-        engine.start(|| {});
-        engine.renew_claude_mods();
-        // It has no window to show, so an AgentMind that is not newer waits.
-        engine.on_start(move |newer| newer && give_way.send(()).is_ok());
-        match command {
-            "invite" => {
-                let invite = engine.invite()?;
-                println!("{invite}");
-                if let Some(limit) = only_nearby(&invite) {
-                    eprintln!("agentmind: {limit}");
-                }
-                eprintln!("agentmind: use this invite on one other computer within ten minutes: agentmind join <invite>");
-            }
-            "join" => match engine.join(&words)? {
-                name if team.iter().any(|peer| peer.name == name) => eprintln!("agentmind: found {name} again, which is in your team already"),
-                name => eprintln!("agentmind: joined the team of {name}"),
-            },
-            _ => {}
-        }
-        eprintln!("agentmind: running. Press Ctrl+C to stop.");
-        stopped.recv()?;
-        eprintln!("agentmind: stopping");
-        engine.stop();
-        return Ok(());
+        return work(folders, command, &words);
     }
     let arg = |i: usize| args.get(i).map(String::as_str).unwrap_or_default();
     // One runs beside each open Claude Code session, so it opens no graph.
@@ -80,74 +53,21 @@ fn run() -> Res<()> {
     if command == "claude-answer" {
         return Ok(messaging::wait_for_answer(&folders.data, arg(1), arg(2))?);
     }
-    let mut store = store::Store::open(&folders.graph())?;
+    let mut store = Store::open(&folders.graph())?;
 
     match command {
-        "scan" => {
-            let (mut ingester, mut updated) = (folders.reader(), 0);
-            let db = folders.opencode.join("opencode.db");
-            match agentmind::opencode::read(&mut ingester, &mut store, &db) {
-                Ok(changed) => updated += changed as u32,
-                Err(e) => eprintln!("agentmind: skipped {}: {e}", db.display()),
-            }
-            for (agent, path) in folders.transcripts() {
-                match ingester.file(&mut store, agent, &path) {
-                    Ok(changed) => updated += changed as u32,
-                    Err(e) => eprintln!("agentmind: skipped {}: {e}", path.display()),
-                }
-            }
-            eprintln!("agentmind: updated {updated} sessions");
-        }
-        "team" => {
-            let peers = store.peers()?;
-            if peers.is_empty() {
-                println!("No other computer is in your team. Start one with: agentmind invite");
-            }
-            for peer in peers {
-                let synced = if peer.synced_at.is_empty() { "never" } else { &peer.synced_at };
-                let refused = if store.refused_by(&peer.id)? { "  no longer knows this computer: ask for a new invite" } else { "" };
-                println!("{}  {}  last synced: {synced}{refused}", &peer.id[..8], peer.name);
-            }
-        }
-        // Works beside a running engine too, which looks at the list again for every connection.
-        "remove" => {
-            let peers = store.peers()?;
-            let mut found = peers.iter().filter(|p| p.name == words || words.len() >= 8 && p.id.starts_with(&words));
-            let (Some(peer), None) = (found.next(), found.next()) else {
-                return Err("name one computer as agentmind team lists it, by its name or its id".into());
-            };
-            store.update_team(&[], std::slice::from_ref(&peer.id))?;
-            eprintln!("agentmind: removed {}. It keeps what it already has.", peer.name);
-        }
+        "scan" => scan(&folders, &mut store)?,
+        "team" => team(&store)?,
+        "remove" => remove(&mut store, &words)?,
         "recent" => {
             let hours = if arg(2).is_empty() { 24 } else { arg(2).parse().map_err(|_| "hours must be a number")? };
             println!("{}", store.recent(arg(1), hours)?)
         }
         "search" => println!("{}", store.search(&words, "")?),
         "sessions" => println!("{}\n\n{}", mcp::QUOTES, store.find(&words, &mcp::asker().unwrap_or_default(), &messaging::in_shell())?),
-        "read" => {
-            // A name can have several words, and a number behind it says how many messages.
-            let (name, messages) = match args[1..].split_last().map(|(last, name)| (name.join(" "), last.parse().ok().filter(|n| (1..=200).contains(n)))) {
-                Some((name, Some(messages))) if !name.is_empty() => (name, Some(messages)),
-                _ => (words, None),
-            };
-            println!("{}\n\n{}", mcp::QUOTES, store.read(&name, messages, &mcp::asker().unwrap_or_default(), &messaging::in_shell())?)
-        }
-        "ask" => {
-            let question = args.get(2..).unwrap_or_default().join(" ");
-            let node = store.meant(arg(1), &mcp::asker().unwrap_or_default())??;
-            let answer = match store.owner(&node)? {
-                Some((computer, _, there)) => messaging::answer_there(&store, &computer, &there, &question),
-                None => messaging::answer(&store, &folders.homes(), node.trim_start_matches("session:"), &question, messaging::ANSWER_TIME),
-            };
-            print!("{}", messaging::answered(&store, &node, answer)?)
-        }
-        "tell" => {
-            let folder = std::env::current_dir()?.file_name().unwrap_or_default().to_string_lossy().into_owned();
-            let (number, node) = messaging::tell(&store, &folders.homes(), mcp::asker().as_deref(), &folder, arg(1), &args.get(2..).unwrap_or_default().join(" "))?;
-            let title = store.about(&node)?.unwrap_or_default().1;
-            println!("{}\n\nTold {node}:\n{}{}", mcp::QUOTES, store::quote(&format!("title: {title}")), store.tell_begins(number, &messaging::in_shell())?);
-        }
+        "read" => read(&store, &args[1..])?,
+        "ask" => ask(&store, &folders, arg(1), &args.get(2..).unwrap_or_default().join(" "))?,
+        "tell" => tell(&store, &folders, arg(1), &args.get(2..).unwrap_or_default().join(" "))?,
         // The Claude Code plugin in crates/messaging/claude-mod calls these five, and the two above.
         "claude-next" => print!("{}", messaging::claude_next(&store, arg(1), arg(2) == "busy")?.unwrap_or_default()),
         "claude-done" => {
@@ -159,5 +79,108 @@ fn run() -> Res<()> {
         "claude-limits" => agentmind::usage::claude_limits(&mut store.conn, &args[1..])?,
         _ => mcp::serve(&store, &messaging::in_shell(), std::io::stdin().lock(), std::io::stdout().lock())?,
     }
+    Ok(())
+}
+
+/// Does the work of the app until somebody stops it.
+fn work(folders: Folders, command: &str, words: &str) -> Res<()> {
+    let (stop, stopped) = std::sync::mpsc::channel();
+    let give_way = stop.clone();
+    ctrlc::set_handler(move || stop.send(()).unwrap_or_default())?;
+    let team = Store::open(&folders.graph())?.peers()?;
+    let engine = App::open(folders)?;
+    engine.start(|| {});
+    engine.renew_claude_mods();
+    // It has no window to show, so an AgentMind that is not newer waits.
+    engine.on_start(move |newer| newer && give_way.send(()).is_ok());
+    match command {
+        "invite" => {
+            let invite = engine.invite()?;
+            println!("{invite}");
+            if let Some(limit) = only_nearby(&invite) {
+                eprintln!("agentmind: {limit}");
+            }
+            eprintln!("agentmind: use this invite on one other computer within ten minutes: agentmind join <invite>");
+        }
+        "join" => match engine.join(words)? {
+            name if team.iter().any(|peer| peer.name == name) => eprintln!("agentmind: found {name} again, which is in your team already"),
+            name => eprintln!("agentmind: joined the team of {name}"),
+        },
+        _ => {}
+    }
+    eprintln!("agentmind: running. Press Ctrl+C to stop.");
+    stopped.recv()?;
+    eprintln!("agentmind: stopping");
+    engine.stop();
+    Ok(())
+}
+
+fn scan(folders: &Folders, store: &mut Store) -> Res<()> {
+    let (mut ingester, mut updated) = (folders.reader(), 0);
+    let db = folders.opencode.join("opencode.db");
+    match agentmind::opencode::read(&mut ingester, store, &db) {
+        Ok(changed) => updated += changed as u32,
+        Err(e) => eprintln!("agentmind: skipped {}: {e}", db.display()),
+    }
+    for (agent, path) in folders.transcripts() {
+        match ingester.file(store, agent, &path) {
+            Ok(changed) => updated += changed as u32,
+            Err(e) => eprintln!("agentmind: skipped {}: {e}", path.display()),
+        }
+    }
+    eprintln!("agentmind: updated {updated} sessions");
+    Ok(())
+}
+
+fn team(store: &Store) -> Res<()> {
+    let peers = store.peers()?;
+    if peers.is_empty() {
+        println!("No other computer is in your team. Start one with: agentmind invite");
+    }
+    for peer in peers {
+        let synced = if peer.synced_at.is_empty() { "never" } else { &peer.synced_at };
+        let refused = if store.refused_by(&peer.id)? { "  no longer knows this computer: ask for a new invite" } else { "" };
+        println!("{}  {}  last synced: {synced}{refused}", &peer.id[..8], peer.name);
+    }
+    Ok(())
+}
+
+/// Works beside a running engine too, which looks at the list again for every connection.
+fn remove(store: &mut Store, name: &str) -> Res<()> {
+    let peers = store.peers()?;
+    let mut found = peers.iter().filter(|p| p.name == name || name.len() >= 8 && p.id.starts_with(name));
+    let (Some(peer), None) = (found.next(), found.next()) else {
+        return Err("name one computer as agentmind team lists it, by its name or its id".into());
+    };
+    store.update_team(&[], std::slice::from_ref(&peer.id))?;
+    eprintln!("agentmind: removed {}. It keeps what it already has.", peer.name);
+    Ok(())
+}
+
+fn read(store: &Store, args: &[String]) -> Res<()> {
+    // A name can have several words, and a number behind it says how many messages.
+    let (name, messages) = match args.split_last().map(|(last, name)| (name.join(" "), last.parse().ok().filter(|n| (1..=200).contains(n)))) {
+        Some((name, Some(messages))) if !name.is_empty() => (name, Some(messages)),
+        _ => (args.join(" "), None),
+    };
+    println!("{}\n\n{}", mcp::QUOTES, store.read(&name, messages, &mcp::asker().unwrap_or_default(), &messaging::in_shell())?);
+    Ok(())
+}
+
+fn ask(store: &Store, folders: &Folders, session: &str, question: &str) -> Res<()> {
+    let node = store.meant(session, &mcp::asker().unwrap_or_default())??;
+    let answer = match store.owner(&node)? {
+        Some((computer, _, there)) => messaging::answer_there(store, &computer, &there, question),
+        None => messaging::answer(store, &folders.homes(), node.trim_start_matches("session:"), question, messaging::ANSWER_TIME),
+    };
+    print!("{}", messaging::answered(store, &node, answer)?);
+    Ok(())
+}
+
+fn tell(store: &Store, folders: &Folders, session: &str, text: &str) -> Res<()> {
+    let folder = std::env::current_dir()?.file_name().unwrap_or_default().to_string_lossy().into_owned();
+    let (number, node) = messaging::tell(store, &folders.homes(), mcp::asker().as_deref(), &folder, session, text)?;
+    let title = store.about(&node)?.unwrap_or_default().1;
+    println!("{}\n\nTold {node}:\n{}{}", mcp::QUOTES, store::quote(&format!("title: {title}")), store.tell_begins(number, &messaging::in_shell())?);
     Ok(())
 }

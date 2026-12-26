@@ -58,7 +58,7 @@ impl Session {
         std::thread::spawn(move || {
             reader.link.read(output, |message| reader.hear(message));
             let mut now = held(&reader.now);
-            now.end(true);
+            now.lost();
             reader.news.notify_all();
         });
         session.begin(what).inspect_err(|_| session.link.close())?;
@@ -199,7 +199,7 @@ impl Session {
         });
         if let Err(failed) = sent {
             now.prompts.remove(&number);
-            now.end(false);
+            now.end();
             return Err(format!("Nothing was sent: {}", self.provider.why(failed, "take this")).into());
         }
         Ok(number)
@@ -339,7 +339,6 @@ fn cancelled() -> Value {
     json!({"outcome": {"outcome": "cancelled"}})
 }
 
-/// Hands over one follow-up.
 pub fn hand_over(session: &Session, text: &str, pictures: &[Sent], followup: &Claimed, choice: &Choice) -> Res<()> {
     if followup.now && session.steer(text, pictures, &followup.key)? {
         return Ok(());

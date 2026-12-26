@@ -12,7 +12,7 @@ pub use live::listen;
 pub use size::sizes;
 
 use crate::local::{LIMIT, Timed, coded, connect, gone};
-use crate::{Agent, Error, LiveSession, Res, Sent};
+use crate::{Agent, Error, LiveSession, Res, Words};
 use agentmind::models::{self, Choice, Model, is_id};
 use agentmind::modes::{Mode, Modes};
 use agentmind::secrets::clean;
@@ -248,7 +248,8 @@ fn run(state: &Path, session: &str, name: &str, args: &str) -> Res<()> {
 /// Queues a follow-up, or with `now` has the running turn read it after its present step; without one, that begins a turn
 /// too. OpenCode takes one message id only once, so the same `key` never arrives twice. Starts the server when none runs.
 /// With a `choice` the session changes its model or its mode first.
-pub fn send(state: &Path, session: &str, key: &str, text: &str, now: bool, pictures: &[Sent], choice: &Choice) -> Res<()> {
+pub fn send(state: &Path, session: &str, words: &Words) -> Res<()> {
+    let Words { key, text, now, pictures, choice } = *words;
     if *choice != Choice::default() {
         switch(state, session, choice)?;
     }

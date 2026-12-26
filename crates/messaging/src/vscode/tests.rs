@@ -3,6 +3,10 @@ use crate::local::Until;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
 
+fn send(folder: &Path, session: &str, key: &str, text: &str, now: bool, pictures: &[Sent], choice: &Choice) -> Res<()> {
+    super::send(folder, session, &Words { key, text, now, pictures, choice }, false)
+}
+
 #[test]
 fn folders_come_out_of_file_uris() {
     assert_eq!(file_path("file:///Users/me/my%20shop"), "/Users/me/my shop");
@@ -210,18 +214,18 @@ fn sessions_are_listed_and_follow_ups_queued_through_the_editor() {
 
     let offered: Vec<_> = commands(&dir, "sdk-1").into_iter().map(|c| (c.name, c.about)).collect();
     assert_eq!(offered, [("compact".into(), "Shorten".into()), ("notes".into(), String::new())]);
-    send(&dir, "sdk-1", "k1", "hello", false, false, &[], &Choice::default()).unwrap();
-    assert!(send(&dir, "nope", "k2", "hello", false, false, &[], &Choice::default()).unwrap_err().to_string().contains("not running"));
-    send(&dir, "sdk-2", "k3", "stop there", true, false, &[], &Choice::default()).unwrap();
-    send(&dir, "sdk-6", "k4", "go on", false, false, &[("image/png", "b25l".into())], &Choice::default()).unwrap();
+    send(&dir, "sdk-1", "k1", "hello", false, &[], &Choice::default()).unwrap();
+    assert!(send(&dir, "nope", "k2", "hello", false, &[], &Choice::default()).unwrap_err().to_string().contains("not running"));
+    send(&dir, "sdk-2", "k3", "stop there", true, &[], &Choice::default()).unwrap();
+    send(&dir, "sdk-6", "k4", "go on", false, &[("image/png", "b25l".into())], &Choice::default()).unwrap();
     // A choice goes with the message, and only one that the editor offers.
     let offered: Vec<_> = models(&dir, "sdk-1").unwrap().into_iter().map(|m| (m.id, m.name, m.efforts.len(), m.effort)).collect();
     assert_eq!(offered, [("gpt-6-sol".into(), "GPT 6 Sol".into(), 2, Some("low".into())), ("glm-6".into(), "GLM 6".into(), 0, None)]);
     assert!(models(&dir, "nope").is_err());
     assert_eq!(sizes(&dir, ["sdk-1", "nope"].map(|id| (id.into(), String::new())).to_vec()), [("sdk-1".into(), 90_000)]);
-    send(&dir, "sdk-6", "k5", "think", false, false, &[], &Choice::new(Some("gpt-6-sol"), Some("high"))).unwrap();
+    send(&dir, "sdk-6", "k5", "think", false, &[], &Choice::new(Some("gpt-6-sol"), Some("high"))).unwrap();
     for odd in [Choice::new(Some("off"), None), Choice::new(Some("glm-6"), Some("high"))] {
-        assert!(send(&dir, "sdk-6", "k6", "never", false, false, &[], &odd).unwrap_err().to_string().contains("nothing was sent"));
+        assert!(send(&dir, "sdk-6", "k6", "never", false, &[], &odd).unwrap_err().to_string().contains("nothing was sent"));
     }
     // Only the turn that was meant.
     calls.lock().unwrap().push(json!({ "jsonrpc": "2.0" }));
@@ -262,7 +266,7 @@ fn a_chat_changes_its_mode_before_it_gets_the_text() {
     std::fs::write(entries.join("sdk.json"), json!({ "schemaVersion": 2, "connectionToken": "quokka-77", "endpoint": endpoint }).to_string()).unwrap();
     let now = || modes(&dir, "sdk-1").map(|modes| (modes.now.unwrap().name, modes.all.len())).unwrap();
     assert_eq!(now(), ("Interactive".into(), 4));
-    let with = |id: &str| send(&dir, "sdk-1", "k", id, false, false, &[], &Choice { mode: Some(id.into()), ..Choice::default() }).map_err(|e| e.to_string());
+    let with = |id: &str| send(&dir, "sdk-1", "k", id, false, &[], &Choice { mode: Some(id.into()), ..Choice::default() }).map_err(|e| e.to_string());
     with("plan").unwrap();
     assert_eq!(now(), ("Plan".into(), 4));
     with("allow-all").unwrap();
@@ -334,12 +338,12 @@ fn a_follow_up_finds_its_host_among_others() {
     let mut found: Vec<_> = sessions(&dir, &[]).unwrap().into_iter().map(|s| s.session).collect();
     found.sort();
     assert_eq!(found, ["one-1", "one-2", "two-1", "two-2"]);
-    send(&dir, "two-1", "k", "hello", false, false, &[], &Choice::default()).unwrap();
+    send(&dir, "two-1", "k", "hello", false, &[], &Choice::default()).unwrap();
     let got = logs.map(|(_, calls)| calls.lock().unwrap().iter().filter(|c| c["method"] == "dispatchAction").count());
     assert_eq!(got, [0, 0, 1]);
-    let error = send(&dir, "two-1", "k", "lost", false, false, &[], &Choice::default()).unwrap_err().to_string();
+    let error = send(&dir, "two-1", "k", "lost", false, &[], &Choice::default()).unwrap_err().to_string();
     assert!(error.contains("may have arrived"), "{error}");
-    send(&dir, "two-1", "k", "lost there", false, false, &[], &Choice::default()).unwrap(); // The chat shows it.
+    send(&dir, "two-1", "k", "lost there", false, &[], &Choice::default()).unwrap(); // The chat shows it.
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
@@ -381,7 +385,7 @@ fn hosts_that_hang_share_one_limit_and_hide_no_other() {
         std::fs::write(entries.join(format!("{n}.json")), json!({ "schemaVersion": 2, "connectionToken": "quokka-77", "endpoint": endpoint }).to_string()).unwrap();
     }
     let began = Instant::now();
-    send(&dir, "sdk-1", "k", "hello", false, false, &[], &Choice::default()).unwrap();
+    send(&dir, "sdk-1", "k", "hello", false, &[], &Choice::default()).unwrap();
     assert!(began.elapsed() < LIMIT, "the host that answers is enough");
     let (began, limit) = (Instant::now(), std::time::Duration::from_secs(2));
     assert_eq!(ask(&dir, began + limit, |host| host.ok()?.sessions(&[]).ok()).flatten().count(), 2);

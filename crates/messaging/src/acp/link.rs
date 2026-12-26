@@ -127,7 +127,6 @@ impl Link {
     }
 }
 
-/// What an answer holds.
 pub fn answer(message: &Value) -> Result<Value, Failed> {
     let error = &message["error"];
     if error.is_null() {

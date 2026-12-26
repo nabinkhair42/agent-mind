@@ -30,7 +30,7 @@ pub use claude::{follow as claude_follow, in_shell, job_turn as claude_turn, wai
 pub use codex::our_turn as codex_turn;
 pub use cut::{edit, fork_at};
 pub use delivery::{CLAUDE_KEEPS, claude_done, claude_next, deliver, renew_mods, signs};
-use delivery::{Sent, UNSURE, caught_up, change, claim, mod_is_new, next_mode, plugin_alive, set_status, signal, source};
+use delivery::{Sent, UNSURE, Words, caught_up, change, claim, mod_is_new, next_mode, plugin_alive, set_status, signal, source};
 pub use free::KEPT;
 pub use modes::session_modes;
 use outgoing::insert_to;

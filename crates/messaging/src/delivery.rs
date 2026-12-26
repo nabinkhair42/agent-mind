@@ -50,14 +50,7 @@ pub fn deliver(store: &Store, homes: &Homes, agent: Agent) -> Res<usize> {
         live = open;
         late.retain(|(_, session)| wanted.iter().any(|(known, _)| known == session) || live.iter().any(|open| open.session == *session));
         give_up(store, &live, &late)?;
-        for (session, _) in refused.iter().filter(|(session, _)| live.iter().all(|open| open.session != *session)) {
-            // What it wrote down since the last reading can name its rights.
-            if !caught_up(store, session) || may_start(store, agent, session)? {
-                continue;
-            }
-            let sql = format!("UPDATE follow_up SET status = ?2 WHERE session = ?1 AND status = 'waiting' AND computer IS NULL AND {THEIRS}");
-            change(store, session, |db| db.execute(&sql, params![session, format!("failed: {REFUSED}")]))?;
-        }
+        refuse(store, agent, refused.iter().map(|(session, _)| session).filter(|session| live.iter().all(|open| open.session != **session)))?;
     }
     if agent == Agent::Claude {
         return claude::deliver(store, homes);
@@ -70,7 +63,26 @@ pub fn deliver(store: &Store, homes: &Homes, agent: Agent) -> Res<usize> {
         live.retain(|s| !turns::stopped(&store.conn, &s.session).unwrap_or(true));
     }
     live.extend(finished.into_iter().filter(|s| caught_up(store, &s.session)));
-    deliver_to(store, &live, |session, followup @ Claimed { key, text, now, choice, .. }| match session.agent {
+    deliver_to(store, &live, |session, followup| hand_over(store, homes, session, followup))
+}
+
+/// Fails what teammates sent to finished sessions of which nobody knows the rights.
+fn refuse<'a>(store: &Store, agent: Agent, refused: impl Iterator<Item = &'a String>) -> Res<()> {
+    for session in refused {
+        // What it wrote down since the last reading can name its rights.
+        if !caught_up(store, session) || may_start(store, agent, session)? {
+            continue;
+        }
+        let sql = format!("UPDATE follow_up SET status = ?2 WHERE session = ?1 AND status = 'waiting' AND computer IS NULL AND {THEIRS}");
+        change(store, session, |db| db.execute(&sql, params![session, format!("failed: {REFUSED}")]))?;
+    }
+    Ok(())
+}
+
+/// Gives a follow-up to its agent, in the way that this one has.
+fn hand_over(store: &Store, homes: &Homes, session: &LiveSession, followup: &Claimed) -> Res<()> {
+    let Claimed { key, text, now, choice, .. } = followup;
+    match session.agent {
         // The person took "My device" back while it waited.
         _ if !followup.by_person() && choice.mode.is_some() => Err(modes::NOT_YOURS.into()),
         agent if let Err(why) = free::check(store, homes, agent, &session.session, followup) => Err(why),
@@ -83,13 +95,14 @@ pub fn deliver(store: &Store, homes: &Homes, agent: Agent) -> Res<usize> {
         Agent::OpenCode | Agent::Copilot => {
             offered(text, || commands(homes, session.agent, &session.session))?;
             let (text, pictures) = with_pictures(&homes.data, text, followup.sender.as_deref())?;
+            let words = Words { key, text: &text, now: *now, pictures: &pictures, choice };
             match session.agent {
-                Agent::OpenCode => opencode::send(&homes.opencode, &session.session, key, &text, *now, &pictures, choice),
-                _ => vscode::send(&homes.vscode, &session.session, key, &text, *now, turns::went_on(&store.conn, &session.session)?, &pictures, choice),
+                Agent::OpenCode => opencode::send(&homes.opencode, &session.session, &words),
+                _ => vscode::send(&homes.vscode, &session.session, &words, turns::went_on(&store.conn, &session.session)?),
             }
         }
         Agent::Claude | Agent::Antigravity | Agent::Kiro | Agent::Cursor => Err("AgentMind cannot send follow-ups to this agent.".into()),
-    })
+    }
 }
 
 /// The sessions whose programs AgentMind runs, and the finished ones of `start` that it can run again.
@@ -99,6 +112,17 @@ fn over_acp(store: &Store, agent: Agent, start: &[(String, String)]) -> Res<Vec<
 
 /// A picture for an agent that takes it itself: its kind and its bytes in base64.
 pub(super) type Sent = (&'static str, String);
+
+/// What a session of OpenCode or VS Code gets.
+pub(super) struct Words<'a> {
+    /// The same one never arrives twice.
+    pub key: &'a str,
+    pub text: &'a str,
+    /// The turn that runs reads it, and it does not wait for the next one.
+    pub now: bool,
+    pub pictures: &'a [Sent],
+    pub choice: &'a Choice,
+}
 
 /// The words of a follow-up and its pictures. A command has no place for them, so there their paths stay in the text.
 /// They also stay when a teammate names a picture that another person sent.

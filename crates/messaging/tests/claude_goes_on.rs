@@ -6,7 +6,7 @@ use agentmind::ingest::Ingester;
 use agentmind::models::Choice;
 use agentmind::store::Store;
 use agentmind::team::Peer;
-use agentmind_messaging::{Agent, Blocked, Homes, KEPT, claude_done, claude_next, deliver, enqueue, enqueue_command, enqueue_from, enqueue_with, queued, session_models, session_modes, tell};
+use agentmind_messaging::{Agent, Blocked, Homes, KEPT, claude_done, claude_next, deliver, enqueue, enqueue_command, enqueue_from, enqueue_with, live_sessions, queued, session_models, session_modes, tell};
 use serde_json::json;
 use std::io::Write;
 use std::path::Path;
@@ -425,6 +425,12 @@ fn a_finished_session_goes_on_once_as_itself() {
     deliver(&store, &homes, Agent::Claude).unwrap();
     assert_eq!((why(&store, IDS[3]), started()), (Some(Blocked::FolderGone), None));
     assert!(stuck(&store, Blocked::FolderGone));
+    // Claude Code was taken off this computer.
+    fs::remove_file(bin.join(format!("claude{}", env::consts::EXE_SUFFIX))).unwrap();
+    assert_eq!(live_sessions(&store, &homes, Agent::Claude).unwrap(), []);
+    enqueue(&store, IDS[3], "three").unwrap();
+    assert_eq!(deliver(&store, &homes, Agent::Claude).unwrap(), 0);
+    assert_eq!(last(&store, IDS[3]).status, "failed: The claude command was not found on this computer.");
     drop(store); // Windows does not delete an open file.
     fs::remove_dir_all(&root).unwrap();
 }

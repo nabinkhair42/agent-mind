@@ -33,6 +33,14 @@ pub struct Prompt {
     pub steers: bool,
 }
 
+/// The words or the thought that the agent tells just now.
+struct Piece {
+    id: String,
+    thought: bool,
+    /// So far.
+    text: String,
+}
+
 pub struct Now {
     provider: &'static Provider,
     pub id: String,
@@ -59,8 +67,7 @@ pub struct Now {
     /// What waits for the person, by our ids: the request, and the answers for yes and no when there are just these.
     asks: HashMap<String, (Value, Option<[String; 2]>)>,
     tools: HashMap<String, Value>,
-    /// The words or the thought that it tells just now: its id, whether it is a thought, and the text so far.
-    piece: Option<(String, bool, String)>,
+    piece: Option<Piece>,
     pieces: u64,
     /// The turn so far, for a page that opens now.
     pub told: Vec<(Did, i64)>,
@@ -346,21 +353,21 @@ impl Now {
     fn piece(&mut self, thought: bool, update: &Value) {
         let Some(text) = update["content"]["text"].as_str().filter(|text| !text.is_empty()) else { return };
         let named = update["messageId"].as_str();
-        let goes_on = self.piece.as_ref().is_some_and(|(id, was, _)| *was == thought && named.is_none_or(|name| id.ends_with(name)));
+        let goes_on = self.piece.as_ref().is_some_and(|last| last.thought == thought && named.is_none_or(|name| last.id.ends_with(name)));
         if !goes_on {
             self.whole();
             self.pieces += 1;
-            self.piece = Some((format!("piece-{}/{}", self.pieces, named.unwrap_or_default()), thought, String::new()));
+            self.piece = Some(Piece { id: format!("piece-{}/{}", self.pieces, named.unwrap_or_default()), thought, text: String::new() });
         }
-        let Some((id, _, all)) = &mut self.piece else { return };
-        all.push_str(text);
-        let (id, text) = (id.clone(), text.to_string());
+        let Some(piece) = &mut self.piece else { return };
+        piece.text.push_str(text);
+        let (id, text) = (piece.id.clone(), text.to_string());
         self.tell(if thought { Did::Thinks { id, text, more: goes_on } } else { Did::Says { id, text, more: goes_on } });
     }
 
     /// The words or the thought are whole.
     fn whole(&mut self) {
-        let Some((id, thought, text)) = self.piece.take() else { return };
+        let Some(Piece { id, thought, text }) = self.piece.take() else { return };
         if let Some(log) = self.log.as_ref().filter(|_| !thought) {
             log.agent(&text);
         }
@@ -451,13 +458,20 @@ impl Now {
             }
         }
         self.prompts.remove(&number);
-        if self.prompts.is_empty() { self.end(false) } else { Vec::new() }
+        if self.prompts.is_empty() { self.end() } else { Vec::new() }
     }
 
-    /// The turn is over, and with `gone` the program too. Returns the requests that nobody answers any more.
-    pub fn end(&mut self, gone: bool) -> Vec<Value> {
-        let cut = gone && self.prompts.values().any(|prompt| prompt.waits.is_none());
+    /// The program is gone, and the turn with it.
+    pub fn lost(&mut self) {
+        let cut = self.prompts.values().any(|prompt| prompt.waits.is_none());
         self.notes.extend(cut.then_some(Note::Stopped(Why::Error)));
+        self.end();
+        self.gone = true;
+        self.pages.clear();
+    }
+
+    /// The turn is over. Returns the requests that nobody answers any more.
+    pub fn end(&mut self) -> Vec<Value> {
         let ran = self.turn.is_some();
         self.whole();
         let open: Vec<_> = self.tools.drain().filter(|(_, call)| call["over"] != true).collect();
@@ -469,10 +483,6 @@ impl Now {
         }
         (self.turn, self.last) = (None, Instant::now());
         self.told.clear();
-        if gone {
-            self.gone = true;
-            self.pages.clear();
-        }
         asks
     }
 

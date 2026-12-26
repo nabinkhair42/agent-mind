@@ -14,9 +14,9 @@ pub use fork::{Keep, Said, fork};
 pub use live::listen;
 pub use size::sizes;
 
-pub use host::Host;
+pub use host::{Host, Listed};
 use crate::local::{LIMIT, gone};
-use crate::{Agent, Error, LiveSession, Res, Sent};
+use crate::{Agent, Error, LiveSession, Res, Sent, Words};
 use agentmind::live::{now, seconds};
 use agentmind::models::{Choice, Model};
 use agentmind::modes::{self, Modes};
@@ -94,7 +94,7 @@ pub fn sessions(user_data: &Path, finished: &[(String, String)]) -> Res<Vec<Live
     if hosts > 0 && !answers.iter().flatten().any(|listed| !listed.is_empty()) && answers.iter().flatten().count() < hosts {
         return Err("VS Code does not answer.".into());
     }
-    let live = answers.into_iter().flatten().flatten().map(|(item, session, _)| {
+    let live = answers.into_iter().flatten().flatten().map(|Listed { item, id: session, .. }| {
         let status = item["status"].as_u64().unwrap_or(0);
         LiveSession {
             agent: Agent::Copilot,
@@ -161,7 +161,6 @@ fn took(values: &Value, setting: &Value) -> bool {
     setting.as_object().into_iter().flatten().all(|(name, wanted)| values[name] == *wanted)
 }
 
-/// The models that the editor with this session offers for it.
 pub fn models(user_data: &Path, session: &str) -> Res<Vec<Model>> {
     let wanted = session.to_string();
     let listed = ask(user_data, Instant::now() + LIMIT, move |host| {
@@ -214,8 +213,8 @@ fn message(text: &str, pictures: &[Sent], choice: &Choice) -> Value {
 /// when the session is idle. With `now` the running turn reads it. The same `key` replaces a message that still waits there.
 /// `go_on` says that the person wants a failed turn repeated, which then goes first. A chosen model belongs to the
 /// message, and the editor changes the one of the chat with the turn that it begins. A chosen mode changes the chat first.
-#[expect(clippy::too_many_arguments, reason = "all that a message can have")]
-pub fn send(user_data: &Path, session: &str, key: &str, text: &str, now: bool, go_on: bool, pictures: &[Sent], choice: &Choice) -> Res<()> {
+pub fn send(user_data: &Path, session: &str, words: &Words, go_on: bool) -> Res<()> {
+    let Words { key, text, now, pictures, choice } = *words;
     modes::check(Agent::Copilot, choice.mode.as_deref())?;
     let (wanted, id, words, choice) = (session.to_string(), format!("agentmind-{key}"), text.to_string(), choice.clone());
     let pictures = pictures.to_vec();

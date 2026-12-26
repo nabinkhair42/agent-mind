@@ -1,9 +1,14 @@
 mod unsure;
 
 use super::*;
+use crate::Sent;
 use std::io::{BufRead, BufReader};
 use std::net::TcpListener;
 use std::sync::Arc;
+
+fn send(folder: &Path, session: &str, key: &str, text: &str, now: bool, pictures: &[Sent], choice: &Choice) -> Res<()> {
+    super::send(folder, session, &Words { key, text, now, pictures, choice })
+}
 
 #[test]
 fn answers_are_read_plain_and_chunked() {

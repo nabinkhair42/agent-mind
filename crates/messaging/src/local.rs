@@ -197,6 +197,15 @@ mod tests {
     }
 
     #[test]
+    fn an_agent_that_has_quit_is_told_from_one_that_is_silent() {
+        let quit = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().to_string();
+        assert!(gone(&connect(&quit, Instant::now() + LIMIT).map(drop).unwrap_err()));
+        assert!(gone(&std::fs::read("/no/such/socket").unwrap_err().into()));
+        let silent = std::io::Error::from(ErrorKind::TimedOut);
+        assert!(!gone(&silent.into()) && !gone(&"no answer".into()));
+    }
+
+    #[test]
     fn a_slow_answer_ends_in_time_and_other_computers_are_refused() {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let address = listener.local_addr().unwrap().to_string();

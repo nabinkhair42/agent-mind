@@ -18,7 +18,6 @@ pub struct Said<'a> {
     pub words: Option<&'a str>,
 }
 
-/// What the copy keeps.
 pub enum Keep<'a> {
     All,
     /// All to the end of the turn with this message.
