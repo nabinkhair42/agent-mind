@@ -68,7 +68,9 @@ fn a_paused_queue_keeps_its_order_until_the_person_lets_it_go_on() {
 
     // The reader finds that the credit is used up, and time passes: nobody writes to the queue meanwhile.
     let until = |until: &str| {
-        let sql = format!("INSERT OR REPLACE INTO turn(session, paused, why, until) VALUES ('a', strftime('%Y-%m-%dT%H:%M:%fZ'), 'credit', unixepoch() + {until})");
+        let sql = format!(
+            "INSERT OR REPLACE INTO turn(session, paused, why, until) VALUES ('a', strftime('%Y-%m-%dT%H:%M:%fZ'), 'credit', unixepoch() + {until})"
+        );
         store.conn.execute(&sql, []).unwrap();
         tend(&store).unwrap();
     };
@@ -161,7 +163,8 @@ fn one_that_is_sent_now_joins_the_running_turn_or_goes_first_as_a_normal_one() {
 fn sending_again_keeps_the_sender() {
     let mut store = memory();
     store.update_team(&["sam".into()], &[]).unwrap();
-    let next = || serde_json::from_str::<serde_json::Value>(&claude_next(&store, "a", false).unwrap().unwrap()).unwrap();
+    let next =
+        || serde_json::from_str::<serde_json::Value>(&claude_next(&store, "a", false).unwrap().unwrap()).unwrap();
     let id = enqueue_from(&store, "a", &sam("Sam"), "tidy up", &Choice::default()).unwrap();
     assert!(send_again(&store, "a", id).is_err(), "it has not failed");
     let first = next();
@@ -188,7 +191,11 @@ fn a_follow_up_moves_among_those_that_wait_and_is_sent_in_that_order() {
     moved(ids[3], Some(ids[2]), "abdc");
     moved(ids[0], None, "bdca");
     moved(ids[0], Some(ids[0]), "bdca");
-    assert!(move_to(&store, "s", other, None).is_err() && move_to(&store, "s", ids[0], Some(other)).is_err() && move_to(&store, "s", 99, None).is_err());
+    assert!(
+        move_to(&store, "s", other, None).is_err()
+            && move_to(&store, "s", ids[0], Some(other)).is_err()
+            && move_to(&store, "s", 99, None).is_err()
+    );
     // An agent takes the first one. Nothing goes before that, also when it is asked for.
     let taken = claim(&store, "s").unwrap().unwrap();
     assert_eq!(taken.text, "b");
@@ -207,10 +214,17 @@ fn a_follow_up_moves_among_those_that_wait_and_is_sent_in_that_order() {
 
     // A teammate's change places only among themselves.
     store.update_team(&["sam".into(), "kim".into()], &[]).unwrap();
-    let from = |sender: &str, text: &str| enqueue_from(&store, "t", &Peer { id: sender.into(), ..sam(sender) }, text, &Choice::default()).unwrap();
-    let (one, _mine, two, kim) = (from("sam", "1"), enqueue(&store, "t", "mine").unwrap(), from("sam", "2"), from("kim", "3"));
+    let from = |sender: &str, text: &str| {
+        enqueue_from(&store, "t", &Peer { id: sender.into(), ..sam(sender) }, text, &Choice::default()).unwrap()
+    };
+    let (one, _mine, two, kim) =
+        (from("sam", "1"), enqueue(&store, "t", "mine").unwrap(), from("sam", "2"), from("kim", "3"));
     move_from(&store, two, Some(one), "sam").unwrap();
-    let shown: Vec<String> = queued(&store, "t").unwrap().iter().map(|q| q.from().map_or(q.text.clone(), |(_, words)| words.into())).collect();
+    let shown: Vec<String> = queued(&store, "t")
+        .unwrap()
+        .iter()
+        .map(|q| q.from().map_or(q.text.clone(), |(_, words)| words.into()))
+        .collect();
     assert_eq!(shown, ["2", "mine", "1", "3"]);
     assert!(move_from(&store, kim, None, "sam").is_err());
     move_from(&store, two, None, "sam").unwrap();
@@ -237,7 +251,11 @@ fn what_waits_for_another_computer_moves_until_it_leaves_and_then_there() {
     // Two of them wait there now. The other computer knows them by their requests.
     let asked = |id, before| move_there(&store, "@1/s", id, before).unwrap().unwrap();
     assert_eq!(asked(two.id, Some(three.id)), (two.request.clone(), Some(three.request.clone())));
-    assert_eq!(asked(three.id, Some(ids[0])), (three.request.clone(), None), "before one that still waits here, so the last there");
+    assert_eq!(
+        asked(three.id, Some(ids[0])),
+        (three.request.clone(), None),
+        "before one that still waits here, so the last there"
+    );
     move_to(&store, "@1/s", two.id, Some(three.id)).unwrap();
     assert_eq!(texts(&store, "@1/s"), ["two", "three", "one", "four"]);
     assert_eq!(next().text, "one");
@@ -276,14 +294,23 @@ fn a_waiting_follow_up_can_be_changed_and_removed_until_it_is_sent() {
     reword(&store, "a", ids[1], "two", "2", false).unwrap();
     assert_eq!(texts(&store), ["one", "2", "three"], "it keeps its place");
     assert!(reword(&store, "a", ids[1], "two", "II", false).is_err(), "it is not the text the person saw");
-    assert!(reword(&store, "a", ids[1], "2", " /clear", false).is_err() && reword(&store, "b", ids[1], "2", "II", false).is_err());
+    assert!(
+        reword(&store, "a", ids[1], "2", " /clear", false).is_err()
+            && reword(&store, "b", ids[1], "2", "II", false).is_err()
+    );
     assert!(remove(&store, "b", ids[1]).is_err());
 
     claim(&store, "a").unwrap().unwrap();
     assert!(queued(&store, "a").unwrap()[0].sending);
-    assert!(reword(&store, "a", ids[0], "one", "1", false).is_err() && remove(&store, "a", ids[0]).is_err(), "it is being sent");
+    assert!(
+        reword(&store, "a", ids[0], "one", "1", false).is_err() && remove(&store, "a", ids[0]).is_err(),
+        "it is being sent"
+    );
     claude_done(&store, ids[0], "sent", "").unwrap();
-    assert!(reword(&store, "a", ids[0], "one", "1", false).is_err() && remove(&store, "a", ids[0]).is_err(), "it was sent");
+    assert!(
+        reword(&store, "a", ids[0], "one", "1", false).is_err() && remove(&store, "a", ids[0]).is_err(),
+        "it was sent"
+    );
     remove(&store, "a", ids[1]).unwrap();
     remove(&store, "a", ids[2]).unwrap();
     assert_eq!(texts(&store), [""], "nobody needs its words any more");
@@ -309,7 +336,11 @@ fn a_removed_failure_takes_its_earlier_tries_along() {
     let third = send_again(&store, "a", second).unwrap();
     fail();
     remove(&store, "a", third).unwrap();
-    assert_eq!(queued(&store, "a").unwrap().iter().map(|q| q.id).collect::<Vec<_>>(), [other], "the same words, but written twice");
+    assert_eq!(
+        queued(&store, "a").unwrap().iter().map(|q| q.id).collect::<Vec<_>>(),
+        [other],
+        "the same words, but written twice"
+    );
     remove(&store, "a", other).unwrap();
     assert!(!claude_done(&store, second, "sent", "").unwrap(), "a late answer for it does no harm");
 
@@ -326,7 +357,8 @@ fn a_change_at_the_moment_of_sending_wins_completely_or_not_at_all() {
     std::fs::create_dir_all(&dir).unwrap();
     let path = dir.join("graph.db");
     let store = Store::open(&path).unwrap();
-    let ids: Vec<(i64, String)> = (0..60).map(|i| (enqueue(&store, "a", &format!("old {i}")).unwrap(), i.to_string())).collect();
+    let ids: Vec<(i64, String)> =
+        (0..60).map(|i| (enqueue(&store, "a", &format!("old {i}")).unwrap(), i.to_string())).collect();
     let (got, mut expected) = (Mutex::new(Vec::new()), Vec::new());
     let together = std::sync::Barrier::new(2);
     std::thread::scope(|scope| {

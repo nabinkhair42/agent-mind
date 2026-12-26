@@ -1,12 +1,12 @@
 //! The side panel: when it opens, and which file, commit or change it shows.
 
-use super::{SessionView, Tab};
 use super::header::buttons_at_right;
+use super::{SessionView, Tab};
+use crate::changes_view::{Changes, Place, ShowCommits, Source, note};
+use crate::theme;
 use crate::ui::files::ShowFile;
 use crate::ui::parts::{self};
 use crate::ui::still;
-use crate::changes_view::{Changes, Place, ShowCommits, Source, note};
-use crate::theme;
 use agentmind_desktop::app::Link;
 use agentmind_desktop::graph::State;
 use agentmind_desktop::layout::Layout;
@@ -26,10 +26,19 @@ impl SessionView {
     }
 
     /// A file below the folder that the session did not change.
-    pub(super) fn read_file(&mut self, ShowFile { path, line }: &ShowFile, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn read_file(
+        &mut self,
+        ShowFile { path, line }: &ShowFile,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self.tab = Tab::Files;
         self.files.update(cx, |files, cx| files.open(path.clone(), *line, window, cx));
-        if self.changes_seen(window) { self.show_changes(window, cx) } else { self.toggle_changes(window, cx) }
+        if self.changes_seen(window) {
+            self.show_changes(window, cx)
+        } else {
+            self.toggle_changes(window, cx)
+        }
         cx.notify();
     }
 
@@ -47,7 +56,13 @@ impl SessionView {
         cx.notify();
     }
 
-    pub(super) fn show_commits(&mut self, _: &Entity<Changes>, _: &ShowCommits, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn show_commits(
+        &mut self,
+        _: &Entity<Changes>,
+        _: &ShowCommits,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self.tab = Tab::Commits;
         self.commits.focus_handle(cx).focus(window, cx);
         cx.notify();
@@ -55,7 +70,11 @@ impl SessionView {
 
     pub(super) fn show_context(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         (self.tab, self.with_context) = (Tab::Context, true);
-        if self.changes_seen(window) { self.show_changes(window, cx) } else { self.toggle_changes(window, cx) }
+        if self.changes_seen(window) {
+            self.show_changes(window, cx)
+        } else {
+            self.toggle_changes(window, cx)
+        }
         cx.notify();
     }
 
@@ -71,12 +90,15 @@ impl SessionView {
         let Some(detail) = self.detail.as_ref().filter(|_| !self.unread) else { return };
         let place = match self.session.state {
             State::Elsewhere => {
-                let (backend, name) = (&self.shared.backend, words::computer(&self.session).unwrap_or("The other device"));
+                let (backend, name) =
+                    (&self.shared.backend, words::computer(&self.session).unwrap_or("The other device"));
                 let id = detail.computer.clone().unwrap_or_default();
                 let link = backend.link(&id);
                 let why = match link.problem(name) {
                     Some(why) => why,
-                    None if backend.computers().iter().any(|computer| computer.id == id) => format!("Connecting to {name}."),
+                    None if backend.computers().iter().any(|computer| computer.id == id) => {
+                        format!("Connecting to {name}.")
+                    }
                     None => format!("{name} is no longer in the team."),
                 };
                 Place::Elsewhere { why, reconnect: (link == Link::Disconnected).then_some(id) }
@@ -119,13 +141,18 @@ impl SessionView {
         let canvas = cx.theme().title_bar;
         let bar = (!self.in_one_row(window)).then(|| {
             // The kit's title bar grows with its content. Taken out of its sizes, the tabs are cut and the buttons always stay.
-            let row = div().relative().flex_1().h_full().child(self.tabs(window, cx).absolute().inset_0().pr(theme::NEAR));
+            let row =
+                div().relative().flex_1().h_full().child(self.tabs(window, cx).absolute().inset_0().pr(theme::NEAR));
             TitleBar::new().window_controls(false).h(theme::HEADER).pl(px(10.)).bg(canvas).border_b_0().child(row)
         });
         let body = match (self.tab, &self.failed) {
             (Tab::Changes | Tab::Commits, Some(why)) if self.detail.is_none() => {
-                let retry = parts::normal("retry", "Try again").icon(assets::IconName::RefreshCw).on_click(cx.listener(|this, _, window, cx| this.read(window, cx)));
-                note(Some("The session cannot be read"), why.clone(), cx).child(retry.mt(theme::CLOSE)).into_any_element()
+                let retry = parts::normal("retry", "Try again")
+                    .icon(assets::IconName::RefreshCw)
+                    .on_click(cx.listener(|this, _, window, cx| this.read(window, cx)));
+                note(Some("The session cannot be read"), why.clone(), cx)
+                    .child(retry.mt(theme::CLOSE))
+                    .into_any_element()
             }
             (Tab::Changes, _) => still(&self.changes, window),
             (Tab::Commits, _) => still(&self.commits, window),
@@ -146,7 +173,9 @@ impl SessionView {
     /// Two clicks on the edge of the side panel give it the width that it has at first, as at the sidebar. The kit's edge
     /// keeps every click from what is below it, so its place is read here.
     pub(super) fn usual_width(&self, x: Pixels, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(edge) = self.panes.read(cx).sizes().get(1).map(|side| window.viewport_size().width - *side) else { return };
+        let Some(edge) = self.panes.read(cx).sizes().get(1).map(|side| window.viewport_size().width - *side) else {
+            return;
+        };
         if (x - edge).abs() <= theme::EDGE {
             let usual = Layout::default().changes_width;
             self.panes.update(cx, |panes, cx| panes.resize_panel(1, px(usual), window, cx));

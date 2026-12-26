@@ -95,7 +95,13 @@ fn a_key_exchange_holds_for_one_code_and_two_keys() {
         shown == typed
     };
     assert!(same("012345", &ben, &ana));
-    assert!(!same("012346", &ben, &ana) && !same("12345", &ben, &ana) && !same("012345", &eve, &ana) && !same("012345", &ben, &eve) && !same("012345", &ana, &ben));
+    assert!(
+        !same("012346", &ben, &ana)
+            && !same("12345", &ben, &ana)
+            && !same("012345", &eve, &ana)
+            && !same("012345", &ben, &eve)
+            && !same("012345", &ana, &ben)
+    );
     // What is sent back is no answer, and neither is nonsense.
     let ((half, mine), (other, _)) = (Half::shown("012345", &ben, &ana), Half::shown("012345", &ben, &ana));
     assert!(half.proofs(&mine).is_none() && other.proofs(&[]).is_none());
@@ -175,7 +181,10 @@ async fn three_guesses_end_the_looking() {
     assert!(codes.len() > 1);
     eventually("looking to end", async || ana.look.now().over == Some(Over::Attempts)).await;
     let late = loopback().await;
-    assert!(!matches!(timeout(Duration::from_secs(2), late.connect(at(&ana.endpoint), NEARBY)).await, Ok(Ok(_))), "nobody can call any more");
+    assert!(
+        !matches!(timeout(Duration::from_secs(2), late.connect(at(&ana.endpoint), NEARBY)).await, Ok(Ok(_))),
+        "nobody can call any more"
+    );
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -199,7 +208,9 @@ async fn either_can_stop_before_the_code_is_right() {
     ana.is(Step::Looking).await;
     call(&ben, &ana).await;
     for one in [&ana, &ben] {
-        assert!(held(&one.team.invites).is_empty() && one.team.reach().await == Reach::Off && one.look.now().over.is_none());
+        assert!(
+            held(&one.team.invites).is_empty() && one.team.reach().await == Reach::Off && one.look.now().over.is_none()
+        );
     }
 }
 

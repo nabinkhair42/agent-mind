@@ -95,17 +95,33 @@ pub fn rows<T: EventEmitter<Asked>>(from: &Entity<T>, session: &Session, shared:
         let from = from.clone();
         let id = session.id.clone();
         let (name, icon) = face(what, &session.id, shared);
-        Row::Item(Item { letter, note: why.map(Into::into), off: why.is_some(), loses: matches!(what, What::Remove | What::Delete), ..Item::new(name, icon, move |_, cx| ask(&from, &id, what, cx)) })
+        Row::Item(Item {
+            letter,
+            note: why.map(Into::into),
+            off: why.is_some(),
+            loses: matches!(what, What::Remove | What::Delete),
+            ..Item::new(name, icon, move |_, cx| ask(&from, &id, what, cx))
+        })
     };
-    let texts = [("Title", Some(hide(&session.title))), ("Folder", session.folder.as_ref().map(|f| shown_path(&f.to_string_lossy()))), ("Session ID", Some(hide(&session.id)))];
+    let texts = [
+        ("Title", Some(hide(&session.title))),
+        ("Folder", session.folder.as_ref().map(|f| shown_path(&f.to_string_lossy()))),
+        ("Session ID", Some(hide(&session.id))),
+    ];
     let copy = texts.into_iter().filter_map(|(name, text)| {
         let text = text?;
         let take: Take = Rc::new(move |_, cx| cx.write_to_clipboard(ClipboardItem::new_string(text.clone())));
         Some(Row::Item(Item { name: name.into(), take: Some(take), ..Item::default() }))
     });
-    let beside = |name: &'static str, icon: IconName, beside: Vec<Row>| Row::Item(Item { name: name.into(), icon: Some(Box::new(icon.into())), beside, ..Item::default() });
+    let beside = |name: &'static str, icon: IconName, beside: Vec<Row>| {
+        Row::Item(Item { name: name.into(), icon: Some(Box::new(icon.into())), beside, ..Item::default() })
+    };
 
-    let mut rows = vec![item(What::Pin, Some("P"), None), item(What::Rename, Some("R"), None), beside("Copy", IconName::Copy, copy.collect())];
+    let mut rows = vec![
+        item(What::Pin, Some("P"), None),
+        item(What::Rename, Some("R"), None),
+        beside("Copy", IconName::Copy, copy.collect()),
+    ];
     rows.extend([Row::Rule, item(What::Mark, Some("U"), stays(session))]);
     match session.folder.as_ref().filter(|_| there) {
         // They stay in the menu, so nobody looks for them on the other computer.
@@ -114,7 +130,16 @@ pub fn rows<T: EventEmitter<Asked>>(from: &Entity<T>, session: &Session, shared:
             if can_fork(session) {
                 rows.extend([Row::Rule, item(What::Fork, None, Some(why))]);
             }
-            rows.extend([Row::Rule, Row::Item(Item { name: "Open in".into(), icon: Some(Box::new(IconName::ArrowUpRight.into())), note: Some(why.into()), off: true, ..Item::default() })]);
+            rows.extend([
+                Row::Rule,
+                Row::Item(Item {
+                    name: "Open in".into(),
+                    icon: Some(Box::new(IconName::ArrowUpRight.into())),
+                    note: Some(why.into()),
+                    off: true,
+                    ..Item::default()
+                }),
+            ]);
         }
         Some(path) => {
             let fork = forks(session).then(|| item(What::Fork, None, None));
@@ -134,7 +159,9 @@ pub fn rows<T: EventEmitter<Asked>>(from: &Entity<T>, session: &Session, shared:
     rows.extend([Row::Rule, item(What::Archive, Some("A"), stays(session).filter(|_| !archived))]);
     // A teammate's session is theirs to delete.
     if session.computer.is_none() {
-        let works = |session: &Session| session.state == State::Working || session.needs_you.is_some() || session.agents_working > 0;
+        let works = |session: &Session| {
+            session.state == State::Working || session.needs_you.is_some() || session.agents_working > 0
+        };
         let works = works(session) || session.earlier_one().is_some_and(|earlier| works(&earlier));
         rows.extend([Row::Rule, item(What::Delete, None, works.then_some("Stop it first"))]);
     }
@@ -144,8 +171,11 @@ pub fn rows<T: EventEmitter<Asked>>(from: &Entity<T>, session: &Session, shared:
 /// Where a folder can be opened.
 pub fn places(path: &Path) -> Vec<Row> {
     let (files, code) = (path.to_path_buf(), path.to_path_buf());
-    let files = Item::new(folder::FILES, IconName::FolderOpen, move |window, cx| folder::show(files.clone(), window, cx));
-    let code = folder::has_code().then(|| Item::new("VS Code", IconName::Code, move |window, cx| folder::open_in_code(code.clone(), window, cx)));
+    let files =
+        Item::new(folder::FILES, IconName::FolderOpen, move |window, cx| folder::show(files.clone(), window, cx));
+    let code = folder::has_code().then(|| {
+        Item::new("VS Code", IconName::Code, move |window, cx| folder::open_in_code(code.clone(), window, cx))
+    });
     std::iter::once(files).chain(code).map(Row::Item).collect()
 }
 
@@ -169,7 +199,14 @@ impl Menus {
     }
 
     /// Gives a row or a card its menu.
-    pub fn of<T: EventEmitter<Asked>>(&self, row: Stateful<Div>, from: &Entity<T>, session: &Session, chosen: bool, shared: &Shared) -> Stateful<Div> {
+    pub fn of<T: EventEmitter<Asked>>(
+        &self,
+        row: Stateful<Div>,
+        from: &Entity<T>,
+        session: &Session,
+        chosen: bool,
+        shared: &Shared,
+    ) -> Stateful<Div> {
         let row = row.when(chosen, |row| {
             let (chosen, session) = (self.chosen.clone(), session.clone());
             row.on_prepaint(move |bounds, _, _| drop(chosen.replace(Some((session, bounds.bottom_left())))))
@@ -194,6 +231,14 @@ impl Menus {
     }
 }
 
-fn show<T: EventEmitter<Asked>>(at: &Entity<At>, place: Point<Pixels>, from: &Entity<T>, session: Session, shared: Shared, window: &mut Window, cx: &mut App) {
+fn show<T: EventEmitter<Asked>>(
+    at: &Entity<At>,
+    place: Point<Pixels>,
+    from: &Entity<T>,
+    session: Session,
+    shared: Shared,
+    window: &mut Window,
+    cx: &mut App,
+) {
     At::show(at, place, "Session", from, move |from, cx| rows(from, &session, &shared, cx), window, cx);
 }

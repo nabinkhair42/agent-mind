@@ -1,12 +1,12 @@
 //! The card of one session.
 
 use super::{Board, quiet};
+use crate::theme;
 use crate::ui::icons::{self, mark};
 use crate::ui::parts::{self, Tone, sign};
 use crate::ui::preview::here;
 use crate::ui::session_menu::{self, Asked, What};
 use crate::ui::{now, panel, secret};
-use crate::theme;
 use agentmind_desktop::app::Size as Changed;
 use agentmind_desktop::board::Column;
 use agentmind_desktop::graph::{Session, State};
@@ -49,7 +49,13 @@ impl Board {
         agent.unwrap_or_else(|| words::project(&session.project)).into()
     }
 
-    pub(super) fn card(&self, session: &Session, column: Column, Marks { unread, selected }: Marks, cx: &mut Context<Self>) -> Stateful<Div> {
+    pub(super) fn card(
+        &self,
+        session: &Session,
+        column: Column,
+        Marks { unread, selected }: Marks,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
         let size = self.sizes.get(&session.id).and_then(|(_, size)| *size);
         let credit = words::out_of_credit(session, &self.today);
         let next = credit.as_ref().and_then(|_| self.shared.next_agent(session)).map(|_| self.hand_over(session, cx));
@@ -81,7 +87,17 @@ impl Board {
         let ring = || div().absolute().inset_0().rounded(theme::TRAY_RADIUS).border_2().border_color(theme.ring);
         let asks = words::asks(session).unwrap_or_default();
         let device = self.device(session);
-        pressable(session, &[doing.as_deref().unwrap_or(said), &agents.unwrap_or_default(), asks, credit.as_deref().or(broke).unwrap_or_default(), if unread { "Unread" } else { "" }]).child(
+        pressable(
+            session,
+            &[
+                doing.as_deref().unwrap_or(said),
+                &agents.unwrap_or_default(),
+                asks,
+                credit.as_deref().or(broke).unwrap_or_default(),
+                if unread { "Unread" } else { "" },
+            ],
+        )
+        .child(
             panel::tray(cx)
                 .relative()
                 .group_hover("card", |d| d.bg(theme.muted.blend(theme.list_hover)))
@@ -128,15 +144,28 @@ impl Board {
     fn hand_over(&self, session: &Session, cx: &mut Context<Self>) -> AnyElement {
         let (id, quiet) = (session.id.clone(), cx.theme().muted_foreground);
         let (name, _) = session_menu::face(What::HandOver, &id, &self.shared);
-        let button = parts::quiet("hand-over", name).xsmall().h(px(20.)).px(theme::TIGHT).rounded(theme::MENU_ROW_RADIUS).text_color(quiet);
-        let button = button.on_click(cx.listener(move |_, _, _, cx| cx.emit(Asked { id: id.clone(), what: What::HandOver, at: None })));
+        let button = parts::quiet("hand-over", name)
+            .xsmall()
+            .h(px(20.))
+            .px(theme::TIGHT)
+            .rounded(theme::MENU_ROW_RADIUS)
+            .text_color(quiet);
+        let button = button.on_click(
+            cx.listener(move |_, _, _, cx| cx.emit(Asked { id: id.clone(), what: What::HandOver, at: None })),
+        );
         // A click here is not one on the card.
         let button = div().on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation()).child(button);
         // Its words begin where those above them do. A line of its own, because a card has no room for both in one.
         h_flex().px(theme::NEAR - theme::TIGHT).pb(theme::TIGHT).child(button).into_any_element()
     }
 
-    pub(super) fn with_menu(&self, card: Stateful<Div>, session: &Arc<Session>, selected: bool, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn with_menu(
+        &self,
+        card: Stateful<Div>,
+        session: &Arc<Session>,
+        selected: bool,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         self.menus.of(card, &cx.entity(), session, selected, &self.shared).test_support().into_any_element()
     }
 }
@@ -170,7 +199,14 @@ pub(super) fn computer(Device { here, name }: Device, cx: &App) -> impl IntoElem
     h_flex().min_w_0().gap(theme::TIGHT).child(icon.flex_none()).child(div().min_w_0().truncate().child(name))
 }
 
-pub(super) fn finished(session: &Session, place: String, device: Option<Device>, Marks { unread, selected }: Marks, Ends { first, last }: Ends, cx: &App) -> Stateful<Div> {
+pub(super) fn finished(
+    session: &Session,
+    place: String,
+    device: Option<Device>,
+    Marks { unread, selected }: Marks,
+    Ends { first, last }: Ends,
+    cx: &App,
+) -> Stateful<Div> {
     let theme = cx.theme();
     let commits = match session.latest.commits {
         // Nobody else says that it waits for a session that is closed or offline.
@@ -192,7 +228,9 @@ pub(super) fn finished(session: &Session, place: String, device: Option<Device>,
         .when(last, |d| d.rounded_b(theme::SURFACE_RADIUS))
         .when(!last, |d| d.border_b_1().border_color(theme.sidebar_accent))
         .hover(|d| d.bg(theme.list_hover))
-        .when(selected, |d| d.child(div().absolute().inset_0().rounded(theme::SURFACE_RADIUS).border_2().border_color(theme.ring)))
+        .when(selected, |d| {
+            d.child(div().absolute().inset_0().rounded(theme::SURFACE_RADIUS).border_2().border_color(theme.ring))
+        })
         .child(div().pt(theme::TIGHT).child(mark(session.agent, cx)))
         .child(
             v_flex()
@@ -214,7 +252,15 @@ pub(super) fn finished(session: &Session, place: String, device: Option<Device>,
                         .line_height(px(16.))
                         .text_color(theme.muted_foreground)
                         // Together they take what the commits leave, so a long name is cut and nothing goes past the edge.
-                        .child(h_flex().flex_1().min_w_0().gap(px(6.)).child(name_of(place, device.is_some())).children(icons::worktree(session, cx)).children(device.map(|device| computer(device, cx))))
+                        .child(
+                            h_flex()
+                                .flex_1()
+                                .min_w_0()
+                                .gap(px(6.))
+                                .child(name_of(place, device.is_some()))
+                                .children(icons::worktree(session, cx))
+                                .children(device.map(|device| computer(device, cx))),
+                        )
                         .child(quiet(commits, cx).when(words::broke(session), |d| d.text_color(theme::danger(theme)))),
                 ),
         )
@@ -222,7 +268,12 @@ pub(super) fn finished(session: &Session, place: String, device: Option<Device>,
 
 /// A row of small words above and below what a card says.
 fn small(cx: &App) -> Div {
-    h_flex().px(theme::NEAR).gap(theme::CLOSE).text_size(theme::SMALL).line_height(px(16.)).text_color(cx.theme().muted_foreground)
+    h_flex()
+        .px(theme::NEAR)
+        .gap(theme::CLOSE)
+        .text_size(theme::SMALL)
+        .line_height(px(16.))
+        .text_color(cx.theme().muted_foreground)
 }
 
 /// The agents that work for the session. Its own mark moves when the session itself `waits` for them.
@@ -230,7 +281,12 @@ fn agents_line(agents: &str, waits: bool, cx: &App) -> Div {
     let quiet = cx.theme().muted_foreground;
     let icon = Icon::new(assets::IconName::Bot).with_size(theme::SMALL).text_color(quiet);
     let icon = if waits { sign(Tone::Busy, cx) } else { div().flex_none().child(icon).into_any_element() };
-    h_flex().mt(theme::TIGHT).gap(theme::CLOSE).text_color(quiet).child(icon).child(div().min_w_0().truncate().child(agents.to_string()))
+    h_flex()
+        .mt(theme::TIGHT)
+        .gap(theme::CLOSE)
+        .text_color(quiet)
+        .child(icon)
+        .child(div().min_w_0().truncate().child(agents.to_string()))
 }
 
 /// What the session does now: the file it edited, or its words.
@@ -263,18 +319,27 @@ fn footer(session: &Session, column: Column, size: Option<Changed>, credit: Opti
     match column {
         Column::NeedsYou => words::asks(session).map(|asks| {
             let tone = Tone::of(session);
-            small(cx).child(sign(tone, cx)).child(div().min_w_0().truncate().text_color(tone.color(theme)).child(asks.to_string()))
+            small(cx)
+                .child(sign(tone, cx))
+                .child(div().min_w_0().truncate().text_color(tone.color(theme)).child(asks.to_string()))
         }),
         _ if let Some(why) = credit.or(broke) => {
             let count = (session.queued > 0).then(|| div().flex_none().child(waiting(session)));
             let words = div().min_w_0().flex_1().truncate().child(why.to_string());
-            Some(small(cx).children(broke.map(|_| sign(Tone::Bad, cx))).child(words.when(broke.is_some(), |d| d.text_color(theme::danger(theme)))).children(count))
+            Some(
+                small(cx)
+                    .children(broke.map(|_| sign(Tone::Bad, cx)))
+                    .child(words.when(broke.is_some(), |d| d.text_color(theme::danger(theme))))
+                    .children(count),
+            )
         }
         _ if !followup.is_empty() => Some(
             small(cx)
                 .child(Icon::new(assets::IconName::CornerDownRight).with_size(theme::SMALL_ICON).flex_none())
                 .child(div().min_w_0().flex_1().child(secret::line("followup", followup, cx)))
-                .when(session.queued > 1, |d| d.child(div().flex_none().font_features(theme::numbers()).child(format!("+{}", session.queued - 1)))),
+                .when(session.queued > 1, |d| {
+                    d.child(div().flex_none().font_features(theme::numbers()).child(format!("+{}", session.queued - 1)))
+                }),
         ),
         // The number of files is known at once. The lines join it later, in the same row.
         Column::Ready if session.latest.files > 0 => {
@@ -291,5 +356,9 @@ fn waiting(session: &Session) -> String {
 
 /// The dot has its word beside it only under the pointer; a card has no room for more.
 pub(super) fn new(cx: &App) -> Stateful<Div> {
-    div().flex_none().id("unread").child(sign(Tone::You, cx)).tooltip(|window, cx| Tooltip::new("Unread").build(window, cx))
+    div()
+        .flex_none()
+        .id("unread")
+        .child(sign(Tone::You, cx))
+        .tooltip(|window, cx| Tooltip::new("Unread").build(window, cx))
 }

@@ -5,8 +5,8 @@ use crate::queue::{chosen, command};
 use crate::{Agent, Res, SCHEMA, claude, data_folder, free};
 use agentmind::models::Choice;
 use agentmind::store::Store;
-use agentmind::turns::Why;
 use agentmind::turns;
+use agentmind::turns::Why;
 use rusqlite::OptionalExtension;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
@@ -17,16 +17,30 @@ pub fn claude_next(store: &Store, session: &str, busy: bool) -> Res<Option<Strin
     store.conn.execute_batch(SCHEMA)?;
     // No row has this id, so what comes of it is not noted.
     if !busy && data_folder(store).is_some_and(|data| std::fs::remove_file(signal(data, session, "renew")).is_ok()) {
-        return Ok(Some(serde_json::json!({ "id": 0, "text": "", "command": "reload-plugins", "args": "" }).to_string()));
+        return Ok(Some(
+            serde_json::json!({ "id": 0, "text": "", "command": "reload-plugins", "args": "" }).to_string(),
+        ));
     }
     change(store, session, |db| {
-        db.execute(&format!("UPDATE follow_up SET status = 'failed: {UNSURE}' WHERE session = ?1 AND status = 'sending'"), [session])?;
+        db.execute(
+            &format!("UPDATE follow_up SET status = 'failed: {UNSURE}' WHERE session = ?1 AND status = 'sending'"),
+            [session],
+        )?;
         // The turn that it went into is over, also when nobody reads the transcripts now.
-        if busy { Ok(0) } else { db.execute("UPDATE follow_up SET status = 'sent' WHERE session = ?1 AND status = 'given' AND now = 1", [session]) }
+        if busy {
+            Ok(0)
+        } else {
+            db.execute(
+                "UPDATE follow_up SET status = 'sent' WHERE session = ?1 AND status = 'given' AND now = 1",
+                [session],
+            )
+        }
     })?;
     let next = loop {
         match if busy { claim_now(store, session)? } else { claim(store, session)? } {
-            Some(c) if !c.by_person() && works_free(store, session)? => set_status(store, session, c.id, &format!("failed: {}", free::KEPT))?,
+            Some(c) if !c.by_person() && works_free(store, session)? => {
+                set_status(store, session, c.id, &format!("failed: {}", free::KEPT))?
+            }
             Some(c) => match holds(store, session, &c.choice)? {
                 Holds::Yes => break Some(c),
                 Holds::Later => {
@@ -70,7 +84,11 @@ fn holds(store: &Store, session: &str, choice: &Choice) -> Res<Holds> {
             return Ok(if claude::in_background(session) { Holds::Later } else { Holds::No });
         }
     }
-    let last = if able || choice.model.is_none() && choice.effort.is_none() { return Ok(Holds::Yes) } else { given_last(store, session)? };
+    let last = if able || choice.model.is_none() && choice.effort.is_none() {
+        return Ok(Holds::Yes);
+    } else {
+        given_last(store, session)?
+    };
     Ok(if (&choice.model, &choice.effort) == (&last.model, &last.effort) { Holds::Yes } else { Holds::No })
 }
 
@@ -162,7 +180,10 @@ fn with_mod(data: &Path) -> Vec<String> {
 /// Claude Code does that only when told, and `move_mod` reaches the others.
 pub fn renew_mods(data: &Path) -> Res<()> {
     claude::renew_copy(data)?;
-    let old: Vec<_> = with_mod(data).into_iter().filter(|session| plugin_alive(data, session) && !mod_is_new(data, session)).collect();
+    let old: Vec<_> = with_mod(data)
+        .into_iter()
+        .filter(|session| plugin_alive(data, session) && !mod_is_new(data, session))
+        .collect();
     let jobs = if old.is_empty() { Vec::new() } else { claude::jobs() };
     // In a window the command would only be refused, and stand in the conversation.
     for session in old.iter().filter(|session| jobs.contains(session)) {

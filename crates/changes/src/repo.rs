@@ -21,7 +21,10 @@ type Own<'a> = (&'a str, Option<&'a str>);
 
 /// Reads what `Repo::known` found.
 pub(super) fn owned(found: &str) -> Vec<Own<'_>> {
-    found.lines().map(|l| l.split_once(' ').map_or((l, None), |(id, parents)| (id, parents.split(' ').next()))).collect()
+    found
+        .lines()
+        .map(|l| l.split_once(' ').map_or((l, None), |(id, parents)| (id, parents.split(' ').next())))
+        .collect()
 }
 
 pub(super) struct Repo {
@@ -108,7 +111,8 @@ impl Repo {
         args.push(NEAR_CHANGES);
 
         if file.kind == Kind::Added && target.is_none() {
-            let untracked = self.need(&["ls-files", "--others", "--exclude-standard", "-z", "--", &only], LIST_BYTES)?;
+            let untracked =
+                self.need(&["ls-files", "--others", "--exclude-standard", "-z", "--", &only], LIST_BYTES)?;
             // Exactly this file: a folder's name would match everything in it.
             if untracked.out.split(|b| *b == 0).any(|name| String::from_utf8_lossy(name) == file.path) {
                 if file.path.ends_with('/') {
@@ -124,7 +128,11 @@ impl Repo {
                 args.extend(["--no-index", "--", "/dev/null", &path]);
                 let out = self.git(&args, DIFF_BYTES)?;
                 // With --no-index, 1 means the files differ.
-                return if out.cut || matches!(out.code, Some(0 | 1)) { Ok(parse_diff(&out, false)) } else { Err(explain(&out.err)) };
+                return if out.cut || matches!(out.code, Some(0 | 1)) {
+                    Ok(parse_diff(&out, false))
+                } else {
+                    Err(explain(&out.err))
+                };
             }
         }
 
@@ -140,8 +148,17 @@ impl Repo {
     }
 
     /// Fills `found` for the files at `which`. Leaves out what it cannot tell apart for sure, or not completely.
-    pub(super) fn together(&self, base: &str, target: Option<&str>, files: &[FileChange], which: &[usize], context: &str, found: &mut [Option<Diff>]) -> Res<()> {
-        let mut args: Vec<String> = DIFF.iter().chain(&["--src-prefix=a/", "--dst-prefix=b/", context, base]).map(|a| a.to_string()).collect();
+    pub(super) fn together(
+        &self,
+        base: &str,
+        target: Option<&str>,
+        files: &[FileChange],
+        which: &[usize],
+        context: &str,
+        found: &mut [Option<Diff>],
+    ) -> Res<()> {
+        let mut args: Vec<String> =
+            DIFF.iter().chain(&["--src-prefix=a/", "--dst-prefix=b/", context, base]).map(|a| a.to_string()).collect();
         args.extend(target.map(String::from));
         args.push("--".into());
         let mut parts = HashMap::new();
@@ -253,7 +270,9 @@ impl Repo {
             Scope::Uncommitted => Ok((self.commit("HEAD")?.map_or_else(|| self.empty(), Ok)?, None)),
             Scope::Branch => Ok((self.branch_start()?.0, None)),
             // Where no branch says where it began, what is not committed yet is still its own.
-            Scope::Session => self.branch_start().map(|(start, _)| (start, None)).or_else(|_| self.range(&Scope::Uncommitted)),
+            Scope::Session => {
+                self.branch_start().map(|(start, _)| (start, None)).or_else(|_| self.range(&Scope::Uncommitted))
+            }
             Scope::Known(_) => Err("Git does not know these changes.".into()),
             Scope::Between { from, to } => Ok((from.clone(), to.clone())),
             Scope::Commit(name) if !is_id(name) => Err(format!("\"{}\" is not a commit id.", visible(name)).into()),
@@ -281,8 +300,10 @@ impl Repo {
         let args = [&["for-each-ref", "--format=%(refname) %(symref)"][..], &patterns].concat();
         let refs = String::from_utf8_lossy(&self.need(&args, LIST_BYTES)?.out).into_owned();
         let refs: Vec<(&str, &str)> = refs.lines().filter_map(|l| l.split_once(' ')).collect();
-        let head = |name: &str| refs.iter().find(|r| r.0.ends_with(name)).map(|r| if r.1.is_empty() { r.0 } else { r.1 });
-        let remote = ["/origin/HEAD", "/HEAD", "/origin/main", "/origin/master", "/main", "/master"].into_iter().find_map(head);
+        let head =
+            |name: &str| refs.iter().find(|r| r.0.ends_with(name)).map(|r| if r.1.is_empty() { r.0 } else { r.1 });
+        let remote =
+            ["/origin/HEAD", "/HEAD", "/origin/main", "/origin/master", "/main", "/master"].into_iter().find_map(head);
 
         let current = line(&self.git(&["symbolic-ref", "--quiet", "HEAD"], LIST_BYTES)?.out);
         let short = remote.and_then(|r| r.splitn(4, '/').nth(3));

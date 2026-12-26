@@ -6,11 +6,11 @@ use super::read::{Body, Shown};
 use super::words::Group;
 use super::{Changes, Jump, leave_files};
 use crate::theme;
-use gpui_kit::*;
 use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::component::diff::{DiffLinePosition, DiffSide};
 use gpui_kit::component::list::{List, ListEvent, ListState};
 use gpui_kit::prelude::FluentBuilder as _;
+use gpui_kit::*;
 use std::rc::Rc;
 
 impl Changes {
@@ -64,7 +64,9 @@ impl Changes {
                 let file = jumped.and_then(|jump| self.content()?.places.get(&jump.file).copied());
                 let after = all.partition_point(|(ix, group)| match (file, at) {
                     (Some(file), _) => *ix < file,
-                    (None, Some((file, (old, line)))) => *ix < file || (*ix == file && if old { group.old <= line } else { group.new <= line }),
+                    (None, Some((file, (old, line)))) => {
+                        *ix < file || (*ix == file && if old { group.old <= line } else { group.new <= line })
+                    }
                     (None, None) => false,
                 });
                 if forward { Some(after) } else { after.checked_sub(1) }
@@ -72,7 +74,8 @@ impl Changes {
         };
         let Some((change, (ix, group))) = target.and_then(|ix| Some((ix, *all.get(ix)?))) else { return };
         let path = self.files()[ix].diff.path().clone();
-        let (side, line) = if group.removed > 0 { (DiffSide::Original, group.old) } else { (DiffSide::Modified, group.new) };
+        let (side, line) =
+            if group.removed > 0 { (DiffSide::Original, group.old) } else { (DiffSide::Modified, group.new) };
         self.diff.update(cx, |diff, cx| diff.scroll_to_line(DiffLinePosition::new(path.clone(), side, line), cx));
         self.jump_to(path, Some(change), window, cx);
     }
@@ -110,7 +113,12 @@ impl Changes {
         let close = !self.all_closed(cx);
         // When only long and generated files are there, the person wants those.
         let some = self.files().iter().any(|f| f.closed.is_none());
-        let paths: Vec<_> = self.files().iter().filter(|f| close || !some || f.closed.is_none()).map(|f| f.diff.path().clone()).collect();
+        let paths: Vec<_> = self
+            .files()
+            .iter()
+            .filter(|f| close || !some || f.closed.is_none())
+            .map(|f| f.diff.path().clone())
+            .collect();
         let current = self.current(cx);
         self.diff.update(cx, |diff, cx| {
             diff.set_files_collapsed(paths, close, cx);
@@ -141,7 +149,12 @@ impl Changes {
         cx.notify();
     }
 
-    fn new_list(&self, row: Pixels, window: &mut Window, cx: &mut Context<Self>) -> Option<(Entity<ListState<Files>>, Subscription)> {
+    fn new_list(
+        &self,
+        row: Pixels,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<(Entity<ListState<Files>>, Subscription)> {
         let shown = self.content().filter(|shown| !shown.files.is_empty())?.clone();
         let list = cx.new(|cx| ListState::new(Files::new(shown, row), window, cx).searchable(true));
         let chosen = cx.subscribe_in(&list, window, |this, list, event: &ListEvent, window, cx| match event {
@@ -177,7 +190,17 @@ impl Changes {
         let list = self.list.as_ref()?.0.clone();
         list.update(cx, |list, _| list.delegate_mut().show(shown));
         let list = List::new(&list).p(theme::ROW_SIDE).search_placeholder("Filter files");
-        Some(div().flex_none().w(theme::FILE_LIST).h_full().map(leave_files).border_l_1().border_t_1().border_color(cx.theme().border).child(list))
+        Some(
+            div()
+                .flex_none()
+                .w(theme::FILE_LIST)
+                .h_full()
+                .map(leave_files)
+                .border_l_1()
+                .border_t_1()
+                .border_color(cx.theme().border)
+                .child(list),
+        )
     }
 
     /// The file that is read changed: the list shows where it is.

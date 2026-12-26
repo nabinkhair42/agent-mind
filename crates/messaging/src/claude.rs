@@ -11,22 +11,25 @@ mod settings;
 
 pub use live::listen;
 
-use mode::{keeps, mode, modes};
-pub(crate) use mode::{last_mode, present};
-pub use settings::in_shell;
-pub(crate) use settings::{renew_copy, server, with_mod};
-pub use open::{follow, job_turn, permit, stop, wait_for_answer};
-pub(crate) use open::note_job;
 use crate::agents::{BUILT_IN, QUICK, SLOW, agent, claude_choice, claude_rows, run, signed_in};
 use crate::modes::NOT_YOURS;
-use crate::{Agent, AgentState, Blocked, CLAUDE_KEEPS, Command, Error, FollowUps, Homes, REFUSED, Res, UNSURE, caught_up, claim, command, free, mod_is_new, next_mode, offered, plugin_alive, set_status};
+use crate::{
+    Agent, AgentState, Blocked, CLAUDE_KEEPS, Command, Error, FollowUps, Homes, REFUSED, Res, UNSURE, caught_up, claim,
+    command, free, mod_is_new, next_mode, offered, plugin_alive, set_status,
+};
 use agentmind::models::Choice;
-use agentmind::modes::BYPASS;
 use agentmind::modes;
+use agentmind::modes::BYPASS;
 use agentmind::store::{Store, held};
 use agentmind::team::NOT_TYPED;
 use agentmind::turns::PAUSED;
+use mode::{keeps, mode, modes};
+pub(crate) use mode::{last_mode, present};
+pub(crate) use open::note_job;
+pub use open::{follow, job_turn, permit, stop, wait_for_answer};
 use serde_json::Value;
+pub use settings::in_shell;
+pub(crate) use settings::{renew_copy, server, with_mod};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -110,10 +113,14 @@ pub fn deliver(store: &Store, homes: &Homes) -> Res<usize> {
         // Before it starts: the mod in the session can ask for the next one while Claude Code is still starting, and it
         // takes one that is "sending" for one that it lost. After that, the transcript has the last word, see `confirm`.
         set_status(store, &quiet.session, followup.id, "given")?;
-        let give = || go_on(&homes.data, &quiet, rows.next(), &followup.text, followup.sender.as_deref(), &followup.choice);
-        let result = free::check(store, homes, Agent::Claude, &quiet.session, &followup).and_then(|()| free::around(&homes.data, &quiet.session, &followup.choice, give));
+        let give =
+            || go_on(&homes.data, &quiet, rows.next(), &followup.text, followup.sender.as_deref(), &followup.choice);
+        let result = free::check(store, homes, Agent::Claude, &quiet.session, &followup)
+            .and_then(|()| free::around(&homes.data, &quiet.session, &followup.choice, give));
         match &result {
-            Ok(()) if followup.sender.is_none() && command(&followup.text).is_some() => set_status(store, &quiet.session, followup.id, "sent")?, // It leaves no words.
+            Ok(()) if followup.sender.is_none() && command(&followup.text).is_some() => {
+                set_status(store, &quiet.session, followup.id, "sent")?
+            } // It leaves no words.
             Ok(()) => {}
             Err(e) => set_status(store, &quiet.session, followup.id, &format!("failed: {e}"))?,
         }
@@ -130,7 +137,13 @@ fn quiet(store: &Store, data: &Path) -> Res<Vec<Quiet>> {
     ))?;
     let rows = stmt.query_map([], |r| {
         let (path, folder): (String, String) = (r.get(1)?, r.get(2)?);
-        Ok(Quiet { session: r.get(0)?, transcript: path.into(), folder: folder.into(), latest: r.get(3)?, other_mode: false })
+        Ok(Quiet {
+            session: r.get(0)?,
+            transcript: path.into(),
+            folder: folder.into(),
+            latest: r.get(3)?,
+            other_mode: false,
+        })
     })?;
     let mut found = rows.collect::<Result<Vec<_>, _>>()?;
     // The transcript of a helper can carry the session's id too.
@@ -183,7 +196,9 @@ fn can_start(data: &Path, session: &str, transcript: &Path) -> Res<()> {
     let rows = claude_rows(&["--all"])?;
     match rows.iter().filter(|row| row["sessionId"] == session).max_by_key(|row| row["pid"].is_u64()) {
         // The start of a session without the mod could not tell whether it is free.
-        Some(row) if row["pid"].is_u64() && !(row["kind"] == "background" && plugin_alive(data, session)) => Err(CLAUDE_KEEPS.into()),
+        Some(row) if row["pid"].is_u64() && !(row["kind"] == "background" && plugin_alive(data, session)) => {
+            Err(CLAUDE_KEEPS.into())
+        }
         Some(row) => carried(data, transcript, row, &Choice::default()).map(drop).ok_or(KEEPS_MODEL.into()),
         None => Ok(()),
     }
@@ -198,8 +213,11 @@ pub fn choices(data: &Path, session: &str, transcript: &Path) -> modes::Modes {
     match can_start(data, session, transcript) {
         Ok(()) => {
             // Without a yes in AgentMind a finished one does not go on in that mode, see `mode`.
-            let now = if now == Some(BYPASS) && given.is_none() && !plugin_alive(data, session) { Some(ASKS) } else { now };
-            let off = given.is_some_and(|since| last.iter().find(|mode| mode.prompt && mode.at >= since).is_some_and(|mode| mode.name != BYPASS));
+            let now =
+                if now == Some(BYPASS) && given.is_none() && !plugin_alive(data, session) { Some(ASKS) } else { now };
+            let off = given.is_some_and(|since| {
+                last.iter().find(|mode| mode.prompt && mode.at >= since).is_some_and(|mode| mode.name != BYPASS)
+            });
             modes::Modes { now: known(now), all, note: if off { SWITCHED_OFF.into() } else { String::new() } }
         }
         Err(why) => {
@@ -207,14 +225,19 @@ pub fn choices(data: &Path, session: &str, transcript: &Path) -> modes::Modes {
             let able = now != Some(PLAN) && mod_is_new(data, session);
             let few = |mode: &modes::Mode| able && mode.id == PLAN || Some(mode.id.as_str()) == now;
             let open = why.to_string() == CLAUDE_KEEPS;
-            modes::Modes { now: known(now), all: if open || able { all.into_iter().filter(few).collect() } else { Vec::new() }, note: if open { OPEN_THERE.into() } else { String::new() } }
+            modes::Modes {
+                now: known(now),
+                all: if open || able { all.into_iter().filter(few).collect() } else { Vec::new() },
+                note: if open { OPEN_THERE.into() } else { String::new() },
+            }
         }
     }
 }
 
 const OPEN_THERE: &str = "Open in Claude Code. Change other modes there with Shift+Tab.";
 /// Claude Code says nothing about it and starts in another mode.
-const SWITCHED_OFF: &str = "Claude Code did not take Bypass permissions. Your settings or your organization switched it off.";
+const SWITCHED_OFF: &str =
+    "Claude Code did not take Bypass permissions. Your settings or your organization switched it off.";
 
 /// Whether an open session runs in the background, where nobody has a window of it that would close. False without an answer.
 pub(crate) fn in_background(session: &str) -> bool {
@@ -224,7 +247,10 @@ pub(crate) fn in_background(session: &str) -> bool {
 /// All of these.
 pub(crate) fn jobs() -> Vec<String> {
     let rows = claude_rows(&[]).unwrap_or_default();
-    rows.iter().filter(|row| row["kind"] == "background").filter_map(|row| Some(row["sessionId"].as_str()?.into())).collect()
+    rows.iter()
+        .filter(|row| row["kind"] == "background")
+        .filter_map(|row| Some(row["sessionId"].as_str()?.into()))
+        .collect()
 }
 
 /// The options that a session from the background was started with and keeps when it goes on with others. None where it would
@@ -237,7 +263,8 @@ fn carried(data: &Path, transcript: &Path, row: &Value, choice: &Choice) -> Opti
         return None;
     }
     while let Some(flag) = flags.next() {
-        let (name, value) = flag.split_once('=').map_or((flag.as_str(), None), |(name, value)| (name, Some(value.to_string())));
+        let (name, value) =
+            flag.split_once('=').map_or((flag.as_str(), None), |(name, value)| (name, Some(value.to_string())));
         if name.contains("skip-permissions") {
             return None;
         }
@@ -268,7 +295,14 @@ fn put_down(session: &str, row: &Value) -> Res<()> {
 }
 
 /// `row` is what Claude Code keeps of a session that ran in the background before. `sender` is the teammate whose follow-up it is.
-fn go_on(data: &Path, quiet: &Quiet, row: Option<&Value>, text: &str, sender: Option<&str>, choice: &Choice) -> Res<()> {
+fn go_on(
+    data: &Path,
+    quiet: &Quiet,
+    row: Option<&Value>,
+    text: &str,
+    sender: Option<&str>,
+    choice: &Choice,
+) -> Res<()> {
     if sender.is_some() && choice.mode.is_some() {
         return Err(NOT_YOURS.into());
     }
@@ -310,10 +344,19 @@ fn go_on(data: &Path, quiet: &Quiet, row: Option<&Value>, text: &str, sender: Op
     match row {
         // Without the mode, a second start would go on in the one of new sessions, which can allow more. The mod comes
         // along for the next follow-up: the only other way in needs a terminal. When it is installed as well, one runs.
-        None => args.extend(carries.iter().map(String::as_str).chain([MODE, mode]).chain(with_mod.iter().chain(&chosen).map(String::as_str))),
+        None => args.extend(
+            carries
+                .iter()
+                .map(String::as_str)
+                .chain([MODE, mode])
+                .chain(with_mod.iter().chain(&chosen).map(String::as_str)),
+        ),
         // With any option it would start a copy, so it has to go on with those it was started with.
         Some(row) => {
-            let kept = job(&quiet.transcript, row).and_then(|job| flags(&job)).filter(|kept| keeps(kept, &modes, mode)).ok_or(Blocked::OtherRights)?;
+            let kept = job(&quiet.transcript, row)
+                .and_then(|job| flags(&job))
+                .filter(|kept| keeps(kept, &modes, mode))
+                .ok_or(Blocked::OtherRights)?;
             // It wakes in the person's present default mode, which can be the one without any check.
             if sender.is_some() && !kept.iter().any(|flag| flag == MODE) {
                 return Err(REFUSED.into());

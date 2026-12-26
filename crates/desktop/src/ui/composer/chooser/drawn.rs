@@ -8,23 +8,29 @@ use crate::ui::composer::tipped;
 use crate::ui::{command, panel};
 use agentmind_desktop::mention::Asks;
 use agentmind_desktop::{mention, words};
-use gpui_kit::*;
 use gpui_kit::assets::IconName as Lucide;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Enter, Escape, IndentInline, MoveDown, MoveUp};
 use gpui_kit::component::live_region::LiveRegion;
-use gpui_kit::component::{ActiveTheme as _, Disableable as _, ElementExt as _, Icon, IconName, Sizable as _, h_flex, v_flex};
+use gpui_kit::component::{
+    ActiveTheme as _, Disableable as _, ElementExt as _, Icon, IconName, Sizable as _, h_flex, v_flex,
+};
 use gpui_kit::prelude::FluentBuilder as _;
+use gpui_kit::*;
 use std::ops::Range;
 
 impl Chooser {
     fn line(&self, at: usize, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme();
         let quiet = theme.muted_foreground;
-        let bar = |width: f32| div().h(theme::SECRET_HEIGHT).w(relative(width)).rounded(theme::SMALL_RADIUS).bg(theme.sidebar_accent);
+        let bar = |width: f32| {
+            div().h(theme::SECRET_HEIGHT).w(relative(width)).rounded(theme::SMALL_RADIUS).bg(theme.sidebar_accent)
+        };
         match self.lines.get(at) {
             None => div().into_any_element(),
-            Some(Line::Heading(words)) => h_flex().h(theme::PALETTE_ROW).items_end().child(command::heading(words.clone(), cx)).into_any_element(),
+            Some(Line::Heading(words)) => {
+                h_flex().h(theme::PALETTE_ROW).items_end().child(command::heading(words.clone(), cx)).into_any_element()
+            }
             Some(Line::Note(words, error)) => {
                 let color = if *error { theme::danger(theme) } else { quiet };
                 let note = h_flex().h(theme::PALETTE_ROW).px(theme::CLOSE).text_size(theme::READING).text_color(color);
@@ -32,13 +38,24 @@ impl Chooser {
             }
             Some(Line::Soon(ix)) => {
                 let row = h_flex().h(theme::PALETTE_ROW).px(theme::CLOSE).gap(theme::PALETTE_ICON_GAP);
-                row.child(div().flex_none().size(theme::ICON).rounded(theme::SMALL_RADIUS).bg(theme.sidebar_accent)).child(bar([0.45, 0.3, 0.38][ix % 3])).into_any_element()
+                row.child(div().flex_none().size(theme::ICON).rounded(theme::SMALL_RADIUS).bg(theme.sidebar_accent))
+                    .child(bar([0.45, 0.3, 0.38][ix % 3]))
+                    .into_any_element()
             }
             Some(Line::Row(ix)) => self.row(*ix, cx),
             Some(Line::Said(ix)) => {
-                let Some(Row::Session(session, Some(hit))) = self.rows.get(*ix) else { return div().into_any_element() };
+                let Some(Row::Session(session, Some(hit))) = self.rows.get(*ix) else {
+                    return div().into_any_element();
+                };
                 let from = command::from(hit, session).to_string();
-                let line = command::row(("said", *ix), *ix == self.selected, command::icon(Icon::empty(), cx).into_any_element(), command::found(&hit.text, cx), Some((from.into_any_element(), String::new())), cx);
+                let line = command::row(
+                    ("said", *ix),
+                    *ix == self.selected,
+                    command::icon(Icon::empty(), cx).into_any_element(),
+                    command::found(&hit.text, cx),
+                    Some((from.into_any_element(), String::new())),
+                    cx,
+                );
                 // The session above says it all to a screen reader.
                 self.choosable(line.text_color(quiet).rounded_t(px(0.)), *ix, cx).into_any_element()
             }
@@ -83,20 +100,35 @@ impl Chooser {
             Row::Session(session, _) => {
                 let (place, ago) = command::about(session, &self.shared.kept());
                 let label = [&session.title, words::agent(session.agent).unwrap_or_default(), &place, &ago].join(", ");
-                Says { icon: command::agent(session, cx), name: command::name(&session.title, mention::marks(&session.title, words), cx), beside: Some((plain(place), ago)), label }
+                Says {
+                    icon: command::agent(session, cx),
+                    name: command::name(&session.title, mention::marks(&session.title, words), cx),
+                    beside: Some((plain(place), ago)),
+                    label,
+                }
             }
             Row::File(file) => {
                 let ((name, folder), words) = (file.parts(), words.trim_end_matches('/'));
                 // What fits in the name is marked there, and else in the folder.
                 let marks = mention::marks(name, words.rsplit('/').next().unwrap_or_default());
-                let place = if marks.is_empty() || words.contains('/') { mention::marks(folder, words.rsplit_once('/').map_or(words, |(folder, _)| folder)) } else { Vec::new() };
+                let place = if marks.is_empty() || words.contains('/') {
+                    mention::marks(folder, words.rsplit_once('/').map_or(words, |(folder, _)| folder))
+                } else {
+                    Vec::new()
+                };
                 let beside = (!folder.is_empty()).then(|| (command::name(folder, place, cx), String::new()));
                 Says { icon: icon(&file.path), name: command::name(name, marks, cx), beside, label: file.path.clone() }
             }
             Row::Command(command) => {
-                let (name, about) = (format!("/{}", command.name), command.about.split_whitespace().collect::<Vec<_>>().join(" "));
+                let (name, about) =
+                    (format!("/{}", command.name), command.about.split_whitespace().collect::<Vec<_>>().join(" "));
                 let marks = mention::marks(&name, words);
-                Says { icon: Icon::new(Lucide::SquareSlash), name: command::name(&name, marks, cx), label: format!("{name}, {about}"), beside: Some((plain(about), String::new())) }
+                Says {
+                    icon: Icon::new(Lucide::SquareSlash),
+                    name: command::name(&name, marks, cx),
+                    label: format!("{name}, {about}"),
+                    beside: Some((plain(about), String::new())),
+                }
             }
         };
         let off = row.off();
@@ -127,7 +159,9 @@ impl Render for Chooser {
         let said = match (self.rows.get(self.selected), self.lines.first()) {
             (Some(Row::File(file)), _) => file.path.clone(),
             (Some(Row::Command(command)), _) => format!("/{}, {}", command.name, command.about),
-            (Some(Row::Session(session, _)), _) => format!("Session {}, {}", session.title, words::project(&session.project)),
+            (Some(Row::Session(session, _)), _) => {
+                format!("Session {}, {}", session.title, words::project(&session.project))
+            }
             (Some(Row::Add(what, _)), _) => what.name().into(),
             (None, Some(Line::Note(words, _))) => words.to_string(),
             (None, _) => String::new(),
@@ -143,10 +177,14 @@ impl Render for Chooser {
         let keys = !menu && rows && room > theme::PALETTE_KEYS + theme::TIGHT + theme::PALETTE_ROW * 3.;
         let room = if keys { room - theme::PALETTE_KEYS - theme::TIGHT } else { room };
         let high = ((room / theme::PALETTE_ROW) as usize).clamp(1, theme::CHOICES).min(self.lines.len());
-        let list = uniform_list("choices", self.lines.len(), cx.processor(|this, range: Range<usize>, _, cx| range.map(|at| this.line(at, cx)).collect()))
-            .w_full()
-            .h(theme::PALETTE_ROW * high as f32)
-            .track_scroll(&self.scroll);
+        let list = uniform_list(
+            "choices",
+            self.lines.len(),
+            cx.processor(|this, range: Range<usize>, _, cx| range.map(|at| this.line(at, cx)).collect()),
+        )
+        .w_full()
+        .h(theme::PALETTE_ROW * high as f32)
+        .track_scroll(&self.scroll);
         let goes_on = (self.searching && !self.rows.is_empty()).then_some("Searching…");
         let floating = v_flex()
             .id("chooser")
@@ -169,7 +207,11 @@ impl Render for Chooser {
                     this.close(cx);
                 }
             }))
-            .child(panel::card(cx).p(theme::TIGHT).child(div().id("list").role(Role::ListBox).aria_label(label).w_full().child(list)))
+            .child(
+                panel::card(cx)
+                    .p(theme::TIGHT)
+                    .child(div().id("list").role(Role::ListBox).aria_label(label).w_full().child(list)),
+            )
             .children(keys.then(|| command::keys(goes_on, cx)))
             .child(LiveRegion::new("chosen", said).absolute().size_0().overflow_hidden());
         deferred(floating).into_any_element()
@@ -178,7 +220,11 @@ impl Render for Chooser {
 
 /// Puts the list above a box and gives it the keys first while it is open.
 pub fn with_list(chooser: &Entity<Chooser>, field: Div) -> Div {
-    fn on<A: Action>(body: Div, chooser: &Entity<Chooser>, does: impl Fn(&mut Chooser, &A, &mut Window, &mut Context<Chooser>) -> bool + 'static) -> Div {
+    fn on<A: Action>(
+        body: Div,
+        chooser: &Entity<Chooser>,
+        does: impl Fn(&mut Chooser, &A, &mut Window, &mut Context<Chooser>) -> bool + 'static,
+    ) -> Div {
         let chooser = chooser.clone();
         body.capture_action(move |action: &A, window, cx| {
             if chooser.update(cx, |chooser, cx| does(chooser, action, window, cx)) {
@@ -195,7 +241,8 @@ pub fn with_list(chooser: &Entity<Chooser>, field: Div) -> Div {
     let place = chooser.clone();
     body.child(field.on_prepaint(move |bounds, _, cx| {
         place.update(cx, |chooser, _| chooser.around = bounds);
-    })).child(chooser.clone())
+    }))
+    .child(chooser.clone())
 }
 
 const ADDS: &str = "Add pictures, files and more";
@@ -209,7 +256,11 @@ pub fn add_button(chooser: &Entity<Chooser>, enabled: bool, cx: &App) -> AnyElem
         .size(theme::SEND)
         .p_0()
         .rounded(theme::SEND / 2.)
-        .icon(Icon::new(IconName::Plus).with_size(theme::ICON).text_color(if enabled { quiet } else { quiet.opacity(0.4) }))
+        .icon(Icon::new(IconName::Plus).with_size(theme::ICON).text_color(if enabled {
+            quiet
+        } else {
+            quiet.opacity(0.4)
+        }))
         .when(open, |b| b.bg(theme::idle(cx.theme())))
         .accessibility_label(ADDS)
         .disabled(!enabled)

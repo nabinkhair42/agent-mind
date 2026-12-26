@@ -86,8 +86,12 @@ impl Rights {
         let writes = || files["entries"].as_array().into_iter().flatten().filter(|entry| entry["access"] == "write");
         let new = match (profile["type"].as_str(), files["type"].as_str()) {
             (Some("disabled"), _) | (Some("managed"), Some("unrestricted")) => Some(Self::Full),
-            (Some("managed"), Some("restricted")) if writes().any(|entry| entry["path"]["value"]["kind"] == "root") => Some(Self::Full),
-            (Some("managed"), Some("restricted")) => Some(if writes().next().is_some() { Self::Write } else { Self::Read }),
+            (Some("managed"), Some("restricted")) if writes().any(|entry| entry["path"]["value"]["kind"] == "root") => {
+                Some(Self::Full)
+            }
+            (Some("managed"), Some("restricted")) => {
+                Some(if writes().next().is_some() { Self::Write } else { Self::Read })
+            }
             _ => None,
         };
         old.max(new)
@@ -122,7 +126,10 @@ impl Turn {
                 rights: rights.as_deref().map(Rights::named),
             })
         };
-        let known = conn.prepare_cached("SELECT started, ended, paused, why, until, full, rights FROM turn WHERE session = ?1")?.query_row([session], row).optional()?;
+        let known = conn
+            .prepare_cached("SELECT started, ended, paused, why, until, full, rights FROM turn WHERE session = ?1")?
+            .query_row([session], row)
+            .optional()?;
         Ok(known.unwrap_or_default())
     }
 
@@ -164,12 +171,15 @@ const RUNS: &str = "t.started > t.ended AND unixepoch() - 3600 < max(unixepoch(t
 /// Whether the transcript of a session shows a turn that has not ended. False for an agent whose rows do not say it: only
 /// Codex's do.
 pub fn runs(conn: &Connection, session: &str) -> Result<bool> {
-    conn.prepare_cached(&format!("SELECT EXISTS (SELECT 1 FROM turn t WHERE t.session = ?1 AND {RUNS})"))?.query_row([session], |r| r.get(0))
+    conn.prepare_cached(&format!("SELECT EXISTS (SELECT 1 FROM turn t WHERE t.session = ?1 AND {RUNS})"))?
+        .query_row([session], |r| r.get(0))
 }
 
 /// The same, but None when its transcript never showed a turn, so that nobody can tell.
 pub fn busy(conn: &Connection, session: &str) -> Result<Option<bool>> {
-    conn.prepare_cached(&format!("SELECT {RUNS} FROM turn t WHERE t.session = ?1 AND t.started <> ''"))?.query_row([session], |r| r.get(0)).optional()
+    conn.prepare_cached(&format!("SELECT {RUNS} FROM turn t WHERE t.session = ?1 AND t.started <> ''"))?
+        .query_row([session], |r| r.get(0))
+        .optional()
 }
 
 /// What every session here may do whose agent says it, by the agent's own id.
@@ -207,12 +217,17 @@ pub fn paused(conn: &Connection) -> Result<HashMap<String, Pause>> {
 
 /// Whether the person stopped the last turn of a session, also when its follow-ups may go on since.
 pub fn stopped(conn: &Connection, session: &str) -> Result<bool> {
-    conn.prepare_cached("SELECT EXISTS (SELECT 1 FROM turn WHERE session = ?1 AND paused IS NOT NULL AND why = 'stopped')")?.query_row([session], |r| r.get(0))
+    conn.prepare_cached(
+        "SELECT EXISTS (SELECT 1 FROM turn WHERE session = ?1 AND paused IS NOT NULL AND why = 'stopped')",
+    )?
+    .query_row([session], |r| r.get(0))
 }
 
 /// Whether the person let a session go on after its last turn stopped, and it has not answered since.
 pub fn went_on(conn: &Connection, session: &str) -> Result<bool> {
-    let sql = format!("SELECT EXISTS (SELECT 1 FROM turn t WHERE t.session = ?1 AND t.paused IS NOT NULL AND NOT ({PAUSED}))");
+    let sql = format!(
+        "SELECT EXISTS (SELECT 1 FROM turn t WHERE t.session = ?1 AND t.paused IS NOT NULL AND NOT ({PAUSED}))"
+    );
     conn.prepare_cached(&sql)?.query_row([session], |r| r.get(0))
 }
 
@@ -259,7 +274,9 @@ mod tests {
     #[test]
     fn follow_ups_wait_until_the_person_or_the_named_time_lets_them_go_on() {
         let store = Store::open(Path::new(":memory:")).unwrap();
-        let at = |ago: &str| -> String { store.conn.query_row("SELECT strftime('%Y-%m-%dT%H:%M:%fZ', 'now', ?1)", [ago], |r| r.get(0)).unwrap() };
+        let at = |ago: &str| -> String {
+            store.conn.query_row("SELECT strftime('%Y-%m-%dT%H:%M:%fZ', 'now', ?1)", [ago], |r| r.get(0)).unwrap()
+        };
         let now: i64 = store.conn.query_row("SELECT unixepoch()", [], |r| r.get(0)).unwrap();
         let mut turn = Turn::load(&store.conn, "s").unwrap();
         assert_eq!((turn.clone(), why(&store)), (Turn::default(), None));
@@ -271,7 +288,11 @@ mod tests {
         go_on(&store.conn, "s").unwrap();
         turn.save(&store.conn, "s").unwrap();
         assert_eq!(why(&store), None, "the reader does not take back what the person said");
-        assert!(went_on(&store.conn, "s").unwrap() && stopped(&store.conn, "s").unwrap() && paused(&store.conn).unwrap()["s"].over);
+        assert!(
+            went_on(&store.conn, "s").unwrap()
+                && stopped(&store.conn, "s").unwrap()
+                && paused(&store.conn).unwrap()["s"].over
+        );
 
         // It stops again in this very second, and the person goes on in the same one.
         stops(&store.conn, "s", Why::Stopped).unwrap();
@@ -299,7 +320,10 @@ mod tests {
     #[test]
     fn used_up_credit_stays_the_reason_whoever_says_first_that_it_stopped() {
         let store = Store::open(Path::new(":memory:")).unwrap();
-        let before: String = store.conn.query_row("SELECT strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-1 seconds')", [], |r| r.get(0)).unwrap();
+        let before: String = store
+            .conn
+            .query_row("SELECT strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-1 seconds')", [], |r| r.get(0))
+            .unwrap();
         stops(&store.conn, "s", Why::Error).unwrap();
         let mut turn = Turn::load(&store.conn, "s").unwrap();
         let since = turn.paused.clone();
@@ -331,7 +355,10 @@ mod tests {
         };
         assert!(!runs(&store.conn, "s").unwrap());
         assert_eq!(busy(&store.conn, "s").unwrap(), None, "nobody can tell");
-        assert_eq!([set("-1 minutes", "-2 minutes"), set("-2 minutes", "-1 minutes"), set("-2 hours", "-3 hours")], [true, false, false]);
+        assert_eq!(
+            [set("-1 minutes", "-2 minutes"), set("-2 minutes", "-1 minutes"), set("-2 hours", "-3 hours")],
+            [true, false, false]
+        );
         store.conn.execute("INSERT INTO node(id, kind, label, body, at) VALUES ('session:s', 'session', '', '', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))", []).unwrap();
         assert!(set("-2 hours", "-3 hours"), "it did something a moment ago");
         assert_eq!(busy(&store.conn, "s").unwrap(), Some(true));
@@ -358,7 +385,11 @@ mod tests {
             (none.clone(), json!({ "type": "external" }), None),
             (none.clone(), none, None),
         ] {
-            assert_eq!(Rights::of_codex(&json!({ "sandbox_policy": old, "permission_profile": new })), want, "{old} {new}");
+            assert_eq!(
+                Rights::of_codex(&json!({ "sandbox_policy": old, "permission_profile": new })),
+                want,
+                "{old} {new}"
+            );
         }
     }
 }

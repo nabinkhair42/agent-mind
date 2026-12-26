@@ -61,8 +61,19 @@ fn two_engines_find_and_join_each_other() {
     unsafe {
         // No agent can be found.
         for name in [
-            "PATH", "SHELL", "HOME", "USERPROFILE", "APPDATA", "AGENTMIND_HOME", "CLAUDE_CONFIG_DIR", "CODEX_HOME", "COPILOT_HOME", "XDG_CONFIG_HOME",
-            "XDG_DATA_HOME", "XDG_STATE_HOME", "KIRO_HOME",
+            "PATH",
+            "SHELL",
+            "HOME",
+            "USERPROFILE",
+            "APPDATA",
+            "AGENTMIND_HOME",
+            "CLAUDE_CONFIG_DIR",
+            "CODEX_HOME",
+            "COPILOT_HOME",
+            "XDG_CONFIG_HOME",
+            "XDG_DATA_HOME",
+            "XDG_STATE_HOME",
+            "KIRO_HOME",
         ] {
             std::env::set_var(name, root.join("home"));
         }
@@ -75,9 +86,13 @@ fn two_engines_find_and_join_each_other() {
     until("one asks for a code", || matches!(at_ana.now().step, Step::Typing { .. }));
     let Step::Showing { code, .. } = at_ben.now().step else { panic!("the other one shows none") };
     at_ana.code(&code);
-    until("both are connected", || matches!((at_ana.now().step, at_ben.now().step), (Step::Connected { .. }, Step::Connected { .. })));
+    until("both are connected", || {
+        matches!((at_ana.now().step, at_ben.now().step), (Step::Connected { .. }, Step::Connected { .. }))
+    });
     let other = |app: &App| app.computers().into_iter().find(|c| c.id != HERE).map(|c| c.name);
-    until("both list each other", || other(&ana).as_deref() == Some("Test ben") && other(&ben).as_deref() == Some("Test ana 2026"));
+    until("both list each other", || {
+        other(&ana).as_deref() == Some("Test ben") && other(&ben).as_deref() == Some("Test ana 2026")
+    });
     drop((ana, at_ben));
     until("it says so when the engine ended", || matches!(at_ana.now().over, Some(Over::Broken(_))));
     drop(ben);

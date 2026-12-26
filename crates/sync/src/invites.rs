@@ -1,9 +1,12 @@
 //! Invites, and how a computer joins the team with one.
 
-use crate::key::write_key;
 use crate::contact::{address, closed_with, keep_address, other_version, possible, receive, send};
+use crate::key::write_key;
 use crate::questions::{Ask, News, question};
-use crate::{ASK, CONNECT_WAIT, DISCONNECTED, Error, HELLO_WAIT, JOIN, MAX_ADDRESSES, MAX_SHORT, OTHER_VERSION, MESSAGE_WAIT, RAN_OUT, REFUSED, REMOVED, Res, TWO_TEAMS, Team, USED, clean_name, random_id};
+use crate::{
+    ASK, CONNECT_WAIT, DISCONNECTED, Error, HELLO_WAIT, JOIN, MAX_ADDRESSES, MAX_SHORT, MESSAGE_WAIT, OTHER_VERSION,
+    RAN_OUT, REFUSED, REMOVED, Res, TWO_TEAMS, Team, USED, clean_name, random_id,
+};
 use agentmind::store::held;
 use agentmind::team::Peer;
 use data_encoding::BASE64URL_NOPAD;
@@ -134,7 +137,8 @@ impl Team {
         let secret = random_id();
         let removed = self.db(|s| Ok(s.removed()?.len())).await?;
         let invite = write_invite(&addr, &secret)?;
-        held(&self.invites).insert(secret, Made { at: SystemTime::now(), begun: Instant::now(), removed, used: false, member: false });
+        held(&self.invites)
+            .insert(secret, Made { at: SystemTime::now(), begun: Instant::now(), removed, used: false, member: false });
         Ok(invite)
     }
 
@@ -235,7 +239,10 @@ impl Team {
             // Two that lost each other, because both moved while they were closed, find each other again this way.
             return match together && known {
                 true if nearby => Err(Error::Whole("Both devices are already in one team.".into())),
-                true => Err(format!("{name} is already in your team. The invite can still be used for another device.").into()),
+                true => {
+                    Err(format!("{name} is already in your team. The invite can still be used for another device.")
+                        .into())
+                }
                 false => Ok(name),
             };
         }
@@ -246,7 +253,8 @@ impl Team {
     async fn did_not_remove(&self, addr: &EndpointAddr, they: &str, nearby: bool) -> Res<()> {
         let id = addr.id.to_string();
         let inviter = id.clone();
-        let look = self.db(move |s| Ok((s.removed()?.contains(&inviter), s.teammates("")? == 0 && !s.refused_by(&inviter)?)));
+        let look =
+            self.db(move |s| Ok((s.removed()?.contains(&inviter), s.teammates("")? == 0 && !s.refused_by(&inviter)?)));
         let (removed, unsure) = look.await?;
         if !removed {
             return Ok(());
@@ -379,7 +387,11 @@ impl Team {
 
 /// A computer answers only where the first word reached it, until the two are connected. When it cannot send there, as
 /// behind some firewalls, whatever comes through the relay is lost too. So the relay is tried alone first.
-async fn reach(endpoint: &Endpoint, addr: &EndpointAddr, protocol: &[u8]) -> Result<Result<Connection, ConnectError>, Elapsed> {
+async fn reach(
+    endpoint: &Endpoint,
+    addr: &EndpointAddr,
+    protocol: &[u8],
+) -> Result<Result<Connection, ConnectError>, Elapsed> {
     let relays = EndpointAddr::from_parts(addr.id, addr.addrs.iter().filter(|addr| addr.is_relay()).cloned());
     if !relays.is_empty()
         && let Ok(Ok(conn)) = timeout(RELAY_FIRST, endpoint.connect(relays, protocol)).await
@@ -404,17 +416,22 @@ pub fn only_nearby(invite: &str) -> Option<&'static str> {
 /// Finds an invite in pasted text. Mail and chat programs break it into lines, and put words and marks around it.
 pub(crate) fn read_invite(text: &str) -> Res<(EndpointAddr, String)> {
     if !text.contains(INVITE_PREFIX) {
-        return Err(format!("There is no invite in this text. An invite starts with {INVITE_PREFIX} and is one long word.").into());
+        return Err(format!(
+            "There is no invite in this text. An invite starts with {INVITE_PREFIX} and is one long word."
+        )
+        .into());
     }
     let read = |(at, _): (usize, &str)| {
-        let code = text[at + INVITE_PREFIX.len()..].chars().filter(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_'));
+        let code =
+            text[at + INVITE_PREFIX.len()..].chars().filter(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_'));
         let mut code: String = code.take(MAX_SHORT).collect();
         // Words that follow become a tail behind the invite, which reading one value leaves out.
         while !code.len().is_multiple_of(4) {
             code.push('A');
         }
         let bytes = BASE64URL_NOPAD.decode(code.as_bytes()).ok()?;
-        let (addr, secret, sum) = serde_json::Deserializer::from_slice(&bytes).into_iter::<(EndpointAddr, String, u32)>().next()?.ok()?;
+        let (addr, secret, sum) =
+            serde_json::Deserializer::from_slice(&bytes).into_iter::<(EndpointAddr, String, u32)>().next()?.ok()?;
         (checksum(&addr, &secret).ok()? == sum).then_some((addr, secret))
     };
     let found = text.match_indices(INVITE_PREFIX).take(10).find_map(read);

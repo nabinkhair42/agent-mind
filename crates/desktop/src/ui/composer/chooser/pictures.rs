@@ -57,7 +57,13 @@ impl Chooser {
     pub fn show(&mut self, text: &str, cx: &mut Context<Self>) -> (InputContent, usize) {
         let (words, paths) = taken(text);
         let mut before = std::mem::take(&mut self.pictures.held);
-        let known = |path: String| before.iter().position(|held| held.path == path).map(|ix| before.swap_remove(ix)).unwrap_or(Held { path, image: None });
+        let known = |path: String| {
+            before
+                .iter()
+                .position(|held| held.path == path)
+                .map(|ix| before.swap_remove(ix))
+                .unwrap_or(Held { path, image: None })
+        };
         self.pictures.held = paths.into_iter().map(known).collect();
         before.into_iter().filter_map(|held| held.image).for_each(|image| cx.drop_image(image, None));
         self.pictures.note = None;
@@ -115,7 +121,13 @@ impl Chooser {
         }
         let (backend, text) = (self.shared.backend.clone(), with("", &self.paths()));
         cx.spawn(async move |this, cx| {
-            let read = async move { backend.copies(&text).into_iter().map(|(path, copy)| (path, copy.map(|copy| pictures::read(&copy, SMALL)))).collect::<Vec<_>>() };
+            let read = async move {
+                backend
+                    .copies(&text)
+                    .into_iter()
+                    .map(|(path, copy)| (path, copy.map(|copy| pictures::read(&copy, SMALL))))
+                    .collect::<Vec<_>>()
+            };
             let read = cx.background_spawn(read).await;
             let _ = this.update(cx, |this, cx| {
                 let mut gone = false;
@@ -151,7 +163,12 @@ impl Chooser {
 
     /// The system's own dialog.
     pub(super) fn browse(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let chosen = cx.prompt_for_paths(PathPromptOptions { files: true, directories: false, multiple: true, prompt: Some("Add".into()) });
+        let chosen = cx.prompt_for_paths(PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: true,
+            prompt: Some("Add".into()),
+        });
         cx.spawn_in(window, async move |this, cx| {
             let answer = chosen.await;
             let _ = this.update_in(cx, |this, window, cx| match answer {
@@ -177,14 +194,21 @@ impl Chooser {
             None => None,
         };
         let (backend, to) = (self.shared.backend.clone(), self.session());
-        let away = self.target.as_ref().filter(|_| self.away()).map(|(Target::Session { id: at, .. } | Target::Task { computer: at, .. })| at.clone());
+        let away = self
+            .target
+            .as_ref()
+            .filter(|_| self.away())
+            .map(|(Target::Session { id: at, .. } | Target::Task { computer: at, .. })| at.clone());
         self.pictures.adding.push(to.clone());
         cx.spawn_in(window, async move |this, cx| {
             let copied = async move {
                 if let Some(Err(why)) = away.as_ref().map(|at| backend.takes_files(at)) {
                     return vec![Err(why)];
                 }
-                sources.into_iter().map(|source| add(&backend, source, folder.as_deref().map(Path::new), away.is_some())).collect::<Vec<_>>()
+                sources
+                    .into_iter()
+                    .map(|source| add(&backend, source, folder.as_deref().map(Path::new), away.is_some()))
+                    .collect::<Vec<_>>()
             };
             let added = cx.background_spawn(copied).await;
             let _ = this.update_in(cx, |this, window, cx| this.added(added, to, window, cx));
@@ -192,7 +216,13 @@ impl Chooser {
         .detach();
     }
 
-    fn added(&mut self, added: Vec<Result<Added, String>>, to: Option<String>, window: &mut Window, cx: &mut Context<Self>) {
+    fn added(
+        &mut self,
+        added: Vec<Result<Added, String>>,
+        to: Option<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if let Some(ix) = self.pictures.adding.iter().position(|of| *of == to) {
             self.pictures.adding.remove(ix);
         }
@@ -251,7 +281,9 @@ impl Chooser {
 
     fn shot(&self, held: &Held, name: SharedString) -> Shot {
         let (backend, text) = (self.shared.backend.clone(), with("", std::slice::from_ref(&held.path)));
-        Shot::new(name, false, move || Ok(backend.copies(&text).pop().and_then(|(_, copy)| copy).map_or(Sent::Gone, Sent::File)))
+        Shot::new(name, false, move || {
+            Ok(backend.copies(&text).pop().and_then(|(_, copy)| copy).map_or(Sent::Gone, Sent::File))
+        })
     }
 
     fn take_out(&mut self, ix: usize, window: &mut Window, cx: &mut Context<Self>) {
@@ -270,7 +302,9 @@ fn add(backend: &Backend, source: Source, folder: Option<&Path>, away: bool) -> 
     let copy = match &source {
         Source::Bytes(bytes) => backend.keep_picture(&bytes[..])?,
         // Opening anything else could wait for ever.
-        Source::Path(path) if path.is_file() => backend.keep_picture(File::open(path).map_err(|_| "This file cannot be opened")?)?,
+        Source::Path(path) if path.is_file() => {
+            backend.keep_picture(File::open(path).map_err(|_| "This file cannot be opened")?)?
+        }
         Source::Path(_) => None,
     };
     match (copy, source) {
@@ -280,9 +314,13 @@ fn add(backend: &Backend, source: Source, folder: Option<&Path>, away: bool) -> 
         // The copy goes along, and the text names it.
         (None, Source::Path(path)) if away && path.is_file() => {
             let copy = backend.keep_file(&path)?;
-            mention::place(Path::new(&copy), None).map(Added::File).ok_or("The name of your home folder cannot be sent".into())
+            mention::place(Path::new(&copy), None)
+                .map(Added::File)
+                .ok_or("The name of your home folder cannot be sent".into())
         }
-        (None, Source::Path(path)) if path.is_file() || path.is_dir() => mention::place(&path, folder).map(Added::File).ok_or("No agent can read the name of this file".into()),
+        (None, Source::Path(path)) if path.is_file() || path.is_dir() => {
+            mention::place(&path, folder).map(Added::File).ok_or("No agent can read the name of this file".into())
+        }
         (None, Source::Path(_)) => Err("This file cannot be opened".into()),
     }
 }
@@ -290,11 +328,22 @@ fn add(backend: &Backend, source: Source, folder: Option<&Path>, away: bool) -> 
 /// What was copied elsewhere, when that is no text. A program that copies text can put a picture of it beside it.
 pub fn pasted(item: &ClipboardItem) -> Vec<Source> {
     let entries = || item.entries().iter();
-    let files: Vec<Source> = entries().filter_map(|entry| if let ClipboardEntry::ExternalPaths(files) = entry { Some(files) } else { None }).flat_map(|files| files.paths()).cloned().map(Source::Path).collect();
-    if !files.is_empty() || entries().any(|entry| matches!(entry, ClipboardEntry::String(text) if !text.text.is_empty())) {
+    let files: Vec<Source> = entries()
+        .filter_map(|entry| if let ClipboardEntry::ExternalPaths(files) = entry { Some(files) } else { None })
+        .flat_map(|files| files.paths())
+        .cloned()
+        .map(Source::Path)
+        .collect();
+    if !files.is_empty()
+        || entries().any(|entry| matches!(entry, ClipboardEntry::String(text) if !text.text.is_empty()))
+    {
         return files;
     }
-    entries().filter_map(|entry| if let ClipboardEntry::Image(image) = entry { Some(Source::Bytes(image.bytes.clone())) } else { None }).collect()
+    entries()
+        .filter_map(|entry| {
+            if let ClipboardEntry::Image(image) = entry { Some(Source::Bytes(image.bytes.clone())) } else { None }
+        })
+        .collect()
 }
 
 /// What holds files over the page and what holds them over the box, which hides the page from the pointer.
@@ -312,7 +361,12 @@ pub fn boxed(chooser: &Entity<Chooser>, open: bool, field: Div, cx: &App) -> Div
     }
     let ring = crate::ui::composer::outline(cx);
     let lit = move |style: StyleRefinement| style.shadow(vec![ring.clone()]);
-    dropped(chooser, field).drag_over::<ExternalPaths>({ let lit = lit.clone(); move |style, _, _, _| lit(style) }).group_drag_over::<ExternalPaths>(PAGE, lit)
+    dropped(chooser, field)
+        .drag_over::<ExternalPaths>({
+            let lit = lit.clone();
+            move |style, _, _, _| lit(style)
+        })
+        .group_drag_over::<ExternalPaths>(PAGE, lit)
 }
 
 fn dropped(chooser: &Entity<Chooser>, place: Div) -> Div {
@@ -330,26 +384,68 @@ pub fn row(chooser: &Entity<Chooser>, open: bool, window: &Window, cx: &App) -> 
     let count = held.len();
     let hidden = !window.last_input_was_keyboard();
     let tile = |(ix, held): (usize, &Held)| {
-        let (name, group) = (if count == 1 { "picture".into() } else { format!("picture {} of {count}", ix + 1) }, SharedString::from(format!("held-{ix}")));
+        let (name, group) = (
+            if count == 1 { "picture".into() } else { format!("picture {} of {count}", ix + 1) },
+            SharedString::from(format!("held-{ix}")),
+        );
         let label = SharedString::from(format!("P{}", &name[1..]));
         let shot = chooser.read(cx).shot(held, label.clone());
         let larger = shot.clone();
-        let picture = div().id("picture").role(Role::Button).aria_label(label.clone()).test_support().tab_index(0).cursor_pointer().size_full().flex().items_center().justify_center().rounded(theme::SURFACE_RADIUS).overflow_hidden().bg(theme::idle(theme));
-        let picture = picture.focus_visible(|s| s.shadow(vec![crate::ui::composer::outline(cx)])).on_click(move |_, window, cx| larger.enlarge(window, cx));
+        let picture = div()
+            .id("picture")
+            .role(Role::Button)
+            .aria_label(label.clone())
+            .test_support()
+            .tab_index(0)
+            .cursor_pointer()
+            .size_full()
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded(theme::SURFACE_RADIUS)
+            .overflow_hidden()
+            .bg(theme::idle(theme));
+        let picture = picture
+            .focus_visible(|s| s.shadow(vec![crate::ui::composer::outline(cx)]))
+            .on_click(move |_, window, cx| larger.enlarge(window, cx));
         let picture = shot.menu(picture, None);
         let picture = match &held.image {
-            Some(image) => picture.child(img(image.clone()).size_full().object_fit(ObjectFit::Cover).rounded(theme::SURFACE_RADIUS)),
-            None => picture.child(Icon::new(assets::IconName::Image).with_size(theme::SMALL_ICON).text_color(theme.muted_foreground)),
+            Some(image) => picture
+                .child(img(image.clone()).size_full().object_fit(ObjectFit::Cover).rounded(theme::SURFACE_RADIUS)),
+            None => picture.child(
+                Icon::new(assets::IconName::Image).with_size(theme::SMALL_ICON).text_color(theme.muted_foreground),
+            ),
         };
         let out = open.then(|| {
             let chooser = chooser.clone();
-            let button = Button::new("take-out").primary().size(theme::CROSS).p_0().rounded(theme::CROSS / 2.).icon(Icon::new(IconName::Close).with_size(theme::MARK)).accessibility_label(format!("Remove {name}"));
-            let button = button.on_click(move |_, window, cx| chooser.update(cx, |chooser, cx| chooser.take_out(ix, window, cx)));
-            div().absolute().top(theme::MARKER).right(theme::MARKER).occlude().child(button).when(hidden, |d| d.opacity(0.).group_hover(group.clone(), |d| d.opacity(1.)))
+            let button = Button::new("take-out")
+                .primary()
+                .size(theme::CROSS)
+                .p_0()
+                .rounded(theme::CROSS / 2.)
+                .icon(Icon::new(IconName::Close).with_size(theme::MARK))
+                .accessibility_label(format!("Remove {name}"));
+            let button = button
+                .on_click(move |_, window, cx| chooser.update(cx, |chooser, cx| chooser.take_out(ix, window, cx)));
+            div()
+                .absolute()
+                .top(theme::MARKER)
+                .right(theme::MARKER)
+                .occlude()
+                .child(button)
+                .when(hidden, |d| d.opacity(0.).group_hover(group.clone(), |d| d.opacity(1.)))
         });
         div().id(("held", ix)).group(group).relative().flex_none().size(theme::HELD).child(picture).children(out)
     };
-    (count > 0).then(|| h_flex().flex_wrap().gap(theme::CLOSE).px(theme::ROW_SIDE).pt(theme::TIGHT).pb(theme::CLOSE).children(held.iter().enumerate().map(tile)))
+    (count > 0).then(|| {
+        h_flex()
+            .flex_wrap()
+            .gap(theme::CLOSE)
+            .px(theme::ROW_SIDE)
+            .pt(theme::TIGHT)
+            .pb(theme::CLOSE)
+            .children(held.iter().enumerate().map(tile))
+    })
 }
 
 #[cfg(test)]
@@ -374,11 +470,33 @@ mod tests {
         let mut png = std::io::Cursor::new(Vec::new());
         image::RgbaImage::new(4, 4).write_to(&mut png, image::ImageFormat::Png).unwrap();
         let png = png.into_inner();
-        let backend = Arc::new(Backend::open(agentmind_engine::Folders { data: root.join("data"), ..Default::default() }).unwrap());
+        let backend = Arc::new(
+            Backend::open(agentmind_engine::Folders { data: root.join("data"), ..Default::default() }).unwrap(),
+        );
         // `saving` keeps the drafts of this test out of the person's own folder.
-        let shared = Shared { backend, drafts: Default::default(), saving: Rc::new(Cell::new(true)), busy: Rc::default(), layout: Rc::default(), listed: Rc::default(), name: Rc::default(), last: Rc::default(), starters: Rc::default(), sessions: Rc::default(), kept: Default::default(), gone: Rc::default(), updates: cx.new(|cx| Updates::new(Rc::default(), cx)) };
+        let shared = Shared {
+            backend,
+            drafts: Default::default(),
+            saving: Rc::new(Cell::new(true)),
+            busy: Rc::default(),
+            layout: Rc::default(),
+            listed: Rc::default(),
+            name: Rc::default(),
+            last: Rc::default(),
+            starters: Rc::default(),
+            sessions: Rc::default(),
+            kept: Default::default(),
+            gone: Rc::default(),
+            updates: cx.new(|cx| Updates::new(Rc::default(), cx)),
+        };
         cx.update(gpui_kit::init);
-        let of = |id: &str, computer: Option<&str>| Target::Session { id: id.into(), agent: "Claude Code", project: "shop".into(), folder: shop.to_str().map(Into::into), computer: computer.map(Into::into) };
+        let of = |id: &str, computer: Option<&str>| Target::Session {
+            id: id.into(),
+            agent: "Claude Code",
+            project: "shop".into(),
+            folder: shop.to_str().map(Into::into),
+            computer: computer.map(Into::into),
+        };
         let (chooser, cx) = cx.add_window_view(|window, cx| {
             let text = cx.new(|cx| TextareaState::new(window, cx));
             Chooser::new(shared.clone(), &text, window, cx)
@@ -391,11 +509,18 @@ mod tests {
         };
         let picture = || Source::Bytes(png.clone());
 
-        add(of("a", None), vec![Source::Path(shop.join("plan.pdf")), picture(), Source::Bytes(b"BM made up".to_vec())], cx);
+        add(
+            of("a", None),
+            vec![Source::Path(shop.join("plan.pdf")), picture(), Source::Bytes(b"BM made up".to_vec())],
+            cx,
+        );
         cx.run_until_parked();
         let whole = chooser.read_with(cx, |chooser, cx| chooser.whole(cx));
         assert_eq!(noted(&whole), "[Picture]\n@plan.pdf");
-        assert_eq!(chooser.read_with(cx, |chooser, _| chooser.note()).unwrap(), "Only PNG, JPEG, GIF and WebP pictures");
+        assert_eq!(
+            chooser.read_with(cx, |chooser, _| chooser.note()).unwrap(),
+            "Only PNG, JPEG, GIF and WebP pictures"
+        );
         let copy = &taken(&whole).1[0];
         assert!(std::fs::read(copy).unwrap() == png && Path::new(copy).starts_with(root.join("data")));
 
@@ -403,7 +528,10 @@ mod tests {
         add(of("b", Some("made-up")), vec![Source::Path(shop.join("plan.pdf")), Source::Path(shop.clone())], cx);
         cx.run_until_parked();
         let sent = chooser.read_with(cx, |chooser, cx| chooser.whole(cx));
-        assert!(sent.contains("data") && noted(&sent).contains("@plan.pdf") && !noted(&sent).contains("agentmind-"), "{sent}");
+        assert!(
+            sent.contains("data") && noted(&sent).contains("@plan.pdf") && !noted(&sent).contains("agentmind-"),
+            "{sent}"
+        );
         assert_eq!(chooser.read_with(cx, |chooser, _| chooser.note()).unwrap(), "Only files, not folders");
         add(of("a", None), (0..=MOST).map(|_| picture()).collect(), cx);
         assert!(!chooser.read_with(cx, |chooser, _| chooser.adding()));
@@ -430,8 +558,17 @@ mod tests {
     fn text_goes_before_a_picture_of_it_and_files_before_their_names() {
         let words = |text: &str| ClipboardEntry::String(ClipboardString::new(text.into()));
         let picture = || ClipboardEntry::Image(Image::from_bytes(ImageFormat::Png, vec![1]));
-        let files = || ClipboardEntry::ExternalPaths(ExternalPaths([PathBuf::from("/made/up.pdf")].into_iter().collect()));
-        let kinds = |entries: Vec<ClipboardEntry>| pasted(&ClipboardItem { entries }).iter().map(|source| matches!(source, Source::Path(_))).collect::<Vec<_>>();
-        assert_eq!([kinds(vec![words("a"), picture()]), kinds(vec![picture()]), kinds(vec![files(), words("up.pdf")])], [vec![], vec![false], vec![true]]);
+        let files =
+            || ClipboardEntry::ExternalPaths(ExternalPaths([PathBuf::from("/made/up.pdf")].into_iter().collect()));
+        let kinds = |entries: Vec<ClipboardEntry>| {
+            pasted(&ClipboardItem { entries })
+                .iter()
+                .map(|source| matches!(source, Source::Path(_)))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            [kinds(vec![words("a"), picture()]), kinds(vec![picture()]), kinds(vec![files(), words("up.pdf")])],
+            [vec![], vec![false], vec![true]]
+        );
     }
 }

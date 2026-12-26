@@ -6,9 +6,9 @@
 //! names the copy on a line of its own, see [`with`]. The path never leaves this computer: [`noted`] makes such a line a
 //! sign. How a copy gets to another computer is in [`crate::attached`].
 
+use crate::attached::{self, THEIRS};
 use crate::error::Res;
 use crate::ingest::{Agent, open};
-use crate::attached::{self, THEIRS};
 use crate::{opencode, steps};
 use regex::bytes::Regex;
 use rusqlite::{Connection, OptionalExtension, params};
@@ -54,7 +54,11 @@ pub fn words(body: &str) -> &str {
 /// The body of a message with so many pictures. Words that only name them, such as `[Image #1]`, are left out.
 pub(crate) fn signed(count: usize, words: &str) -> String {
     let mut rest = words.trim();
-    while let Some((_, more)) = rest.strip_prefix("[Image #").and_then(|rest| rest.split_once(']')).filter(|(n, _)| n.bytes().all(|b| b.is_ascii_digit())) {
+    while let Some((_, more)) = rest
+        .strip_prefix("[Image #")
+        .and_then(|rest| rest.split_once(']'))
+        .filter(|(n, _)| n.bytes().all(|b| b.is_ascii_digit()))
+    {
         rest = more.trim_start();
     }
     let words = if count > 0 && rest.is_empty() { "" } else { words };
@@ -117,7 +121,8 @@ pub(crate) fn save(folder: &Path, name: &str, bytes: &[u8]) -> Res<String> {
 
 /// Whether we gave a picture this name.
 fn given(name: &str) -> bool {
-    static NAME: LazyLock<regex::Regex> = LazyLock::new(|| regex::Regex::new(&format!("^{OURS}$")).expect("a valid pattern"));
+    static NAME: LazyLock<regex::Regex> =
+        LazyLock::new(|| regex::Regex::new(&format!("^{OURS}$")).expect("a valid pattern"));
     NAME.is_match(name)
 }
 
@@ -155,7 +160,9 @@ pub fn clean_up(data: &Path) {
         let theirs = named(&file, attached::is_theirs) && file.file_type().is_ok_and(|kind| kind.is_dir());
         let inside = theirs.then(|| list(file.path())).into_iter().flatten();
         for file in inside.chain([file]) {
-            let old = file.metadata().is_ok_and(|about| about.is_file() && about.modified().is_ok_and(|at| at.elapsed().is_ok_and(|age| age > KEPT)));
+            let old = file.metadata().is_ok_and(|about| {
+                about.is_file() && about.modified().is_ok_and(|at| at.elapsed().is_ok_and(|age| age > KEPT))
+            });
             if old && named(&file, |name| given(name) || attached::shown(name).is_some()) {
                 let _ = std::fs::remove_file(file.path());
             }
@@ -166,14 +173,19 @@ pub fn clean_up(data: &Path) {
 /// The copies of the pictures that a person sent in a session of this computer, read from its transcript.
 pub fn copies_of(conn: &Connection, session: &str) -> Res<Vec<PathBuf>> {
     let sql = "SELECT n.rowid FROM edge e JOIN node n ON n.id = e.src WHERE e.dst = ?1 AND e.rel = 'said_in' AND n.label = 'user' AND n.body LIKE ?2";
-    let sent = conn.prepare(sql)?.query_map([session, &format!("{SIGN}%")], |r| r.get(0))?.collect::<rusqlite::Result<Vec<i64>>>()?;
+    let sent = conn
+        .prepare(sql)?
+        .query_map([session, &format!("{SIGN}%")], |r| r.get(0))?
+        .collect::<rusqlite::Result<Vec<i64>>>()?;
     let mut all = Vec::new();
     for message in sent {
         let Some(place) = place(conn, message)? else { continue };
         // A transcript that is gone names none.
         let read = place.read().unwrap_or_default().into_iter();
         // Never a file of the person's own.
-        all.extend(read.filter_map(|one| if let Picture::File(path) = one { copy(&place.data, path.to_str()?) } else { None }));
+        all.extend(
+            read.filter_map(|one| if let Picture::File(path) = one { copy(&place.data, path.to_str()?) } else { None }),
+        );
     }
     Ok(all)
 }
@@ -189,7 +201,10 @@ pub fn with(words: &str, copies: &[String]) -> String {
 pub fn taken(text: &str) -> (String, Vec<String>) {
     let (mut words, mut copies, mut before) = (Vec::new(), Vec::new(), false);
     for line in text.split('\n') {
-        let copy = line.trim_end().strip_prefix(LINE).filter(|path| path.rsplit_once(['/', '\\']).is_some_and(|(_, name)| given(name)));
+        let copy = line
+            .trim_end()
+            .strip_prefix(LINE)
+            .filter(|path| path.rsplit_once(['/', '\\']).is_some_and(|(_, name)| given(name)));
         if let Some(path) = copy {
             if !before && words.last().is_some_and(|line: &&str| line.trim().is_empty()) {
                 words.pop();
@@ -224,7 +239,8 @@ pub fn cleaned(text: &str) -> String {
 /// Leaves out where our copies are, wherever a text names one, such as the step that reads it.
 // shortcut: a home folder with a space in its name stays up to the space, look for the data folder itself if that matters.
 pub(crate) fn unnamed(text: &str) -> Cow<'_, str> {
-    static PATH: LazyLock<regex::Regex> = LazyLock::new(|| regex::Regex::new(&format!(r#"[^\s"'`(<=]*{OURS}"#)).expect("a valid pattern"));
+    static PATH: LazyLock<regex::Regex> =
+        LazyLock::new(|| regex::Regex::new(&format!(r#"[^\s"'`(<=]*{OURS}"#)).expect("a valid pattern"));
     if !text.contains("agentmind-") {
         return text.into();
     }
@@ -263,24 +279,40 @@ fn named(agent: Agent, row: &Value) -> Vec<Named<'_>> {
     match agent {
         Agent::Claude => {
             // The second is a message that was sent while the agent worked.
-            let content = if row["type"] == "attachment" { &row["attachment"]["prompt"] } else { &row["message"]["content"] };
-            list(content).filter(|part| part["type"] == "image").map(|part| part["source"]["data"].as_str().map_or(Named::Away, Named::Here)).collect()
+            let content =
+                if row["type"] == "attachment" { &row["attachment"]["prompt"] } else { &row["message"]["content"] };
+            list(content)
+                .filter(|part| part["type"] == "image")
+                .map(|part| part["source"]["data"].as_str().map_or(Named::Away, Named::Here))
+                .collect()
         }
-        Agent::Codex => list(&row["payload"]["content"]).filter(|part| part["type"] == "input_image").map(|part| at(part["image_url"].as_str())).collect(),
+        Agent::Codex => list(&row["payload"]["content"])
+            .filter(|part| part["type"] == "input_image")
+            .map(|part| at(part["image_url"].as_str()))
+            .collect(),
         Agent::Copilot => {
             let ends = |path: &str| {
                 let end = path.rsplit_once('.').map(|(_, end)| end.to_ascii_lowercase());
                 matches!(end.as_deref(), Some("png" | "jpg" | "jpeg" | "gif" | "webp"))
             };
-            let one = |part: &Value| is_picture(&part["mimeType"]) || part["type"] == "file" && part["path"].as_str().is_some_and(ends);
+            let one = |part: &Value| {
+                is_picture(&part["mimeType"]) || part["type"] == "file" && part["path"].as_str().is_some_and(ends)
+            };
             fn place(part: &Value) -> Named<'_> {
                 let field = |name| part.get(name).and_then(Value::as_str);
-                field("data").map(Named::Here).or(field("assetId").map(Named::Asset)).or(field("path").map(Named::File)).unwrap_or(Named::Away)
+                field("data")
+                    .map(Named::Here)
+                    .or(field("assetId").map(Named::Asset))
+                    .or(field("path").map(Named::File))
+                    .unwrap_or(Named::Away)
             }
             list(&row["data"]["attachments"]).filter(|part| one(part)).map(place).collect()
         }
         // Version 2 has the bytes in `data`, version 1 an address.
-        Agent::OpenCode => list(row).filter(|file| is_picture(&file["mime"])).map(|file| file["data"].as_str().map_or_else(|| at(file["url"].as_str()), Named::Here)).collect(),
+        Agent::OpenCode => list(row)
+            .filter(|file| is_picture(&file["mime"]))
+            .map(|file| file["data"].as_str().map_or_else(|| at(file["url"].as_str()), Named::Here))
+            .collect(),
         Agent::Antigravity | Agent::Kiro | Agent::Cursor => Vec::new(),
     }
 }
@@ -342,9 +374,17 @@ impl Place {
         if self.agent == Agent::OpenCode {
             let Some((db, _)) = path.rsplit_once('#') else { return Ok(Vec::new()) };
             let (files, row) = opencode::files(Path::new(db), &self.key)?;
-            return Ok(named(self.agent, &files).into_iter().map(|one| self.picture(one, Path::new(db), 0)).chain(self.copies(row.as_bytes())).collect());
+            return Ok(named(self.agent, &files)
+                .into_iter()
+                .map(|one| self.picture(one, Path::new(db), 0))
+                .chain(self.copies(row.as_bytes()))
+                .collect());
         }
-        let (Some(path), Some(start)) = (steps::file(path), self.key.split_once('.').and_then(|(row, _)| row.parse().ok())) else { return Ok(Vec::new()) };
+        let (Some(path), Some(start)) =
+            (steps::file(path), self.key.split_once('.').and_then(|(row, _)| row.parse().ok()))
+        else {
+            return Ok(Vec::new());
+        };
         let mut line = Vec::new();
         open(&path, start)?.take(ROW).read_until(b'\n', &mut line)?;
         let (row, copies): (Value, _) = (serde_json::from_slice(&line)?, self.copies(&line));
@@ -354,7 +394,9 @@ impl Place {
 
     /// Our copies that a row names. Copilot has the text of a message twice in its row.
     fn copies(&self, row: &[u8]) -> Vec<Picture> {
-        static LINES: LazyLock<Regex> = LazyLock::new(|| Regex::new(&format!(r#"{LINE}[^"]*?((?:{THEIRS}[/\\]{{1,2}})?{OURS})"#)).expect("a valid pattern"));
+        static LINES: LazyLock<Regex> = LazyLock::new(|| {
+            Regex::new(&format!(r#"{LINE}[^"]*?((?:{THEIRS}[/\\]{{1,2}})?{OURS})"#)).expect("a valid pattern")
+        });
         let mut names: Vec<String> = Vec::new();
         for found in LINES.captures_iter(row) {
             let name = String::from_utf8_lossy(&found[1]);
@@ -366,11 +408,17 @@ impl Place {
     }
 
     fn picture(&self, one: Named, transcript: &Path, start: u64) -> Picture {
-        let bytes = |text: &str| data_encoding::BASE64.decode(text.split_once(";base64,").map_or(text, |(_, data)| data).as_bytes()).ok();
+        let bytes = |text: &str| {
+            data_encoding::BASE64.decode(text.split_once(";base64,").map_or(text, |(_, data)| data).as_bytes()).ok()
+        };
         let found = match one {
             Named::Here(text) => bytes(text).map(Picture::Bytes),
             Named::File(path) => local(path).map(Picture::File),
-            Named::Asset(id) => asset(transcript, id, start).ok().flatten().and_then(|row| bytes(row["data"]["data"].as_str()?)).map(Picture::Bytes),
+            Named::Asset(id) => asset(transcript, id, start)
+                .ok()
+                .flatten()
+                .and_then(|row| bytes(row["data"]["data"].as_str()?))
+                .map(Picture::Bytes),
             Named::Away => None,
         };
         found.unwrap_or(Picture::Gone)

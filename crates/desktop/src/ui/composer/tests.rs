@@ -1,6 +1,6 @@
 use super::*;
-use crate::ui::updates::Updates;
 use crate::ui::icons;
+use crate::ui::updates::Updates;
 use agentmind_desktop::app::App as Backend;
 use agentmind_desktop::graph::{Kind, Latest};
 use gpui_kit::test::TestWindowExt as _;
@@ -13,14 +13,54 @@ use core::prelude::v1::test;
 fn an_empty_box_stops_the_turn_that_runs_and_one_with_text_sends(cx: &mut TestAppContext) {
     let data = std::env::temp_dir().join(format!("agentmind-stop-{}", std::process::id()));
     std::fs::create_dir_all(&data).unwrap();
-    let backend = Arc::new(Backend::open(agentmind_engine::Folders { data: data.clone(), ..Default::default() }).unwrap());
+    let backend =
+        Arc::new(Backend::open(agentmind_engine::Folders { data: data.clone(), ..Default::default() }).unwrap());
     // `saving` keeps the drafts of this test out of the person's own folder.
-    let shared = Shared { backend, drafts: Default::default(), saving: Rc::new(Cell::new(true)), busy: Rc::default(), layout: Rc::default(), listed: Rc::default(), starters: Rc::default(), name: Rc::default(), last: Rc::default(), sessions: Rc::default(), kept: Default::default(), gone: Rc::default(), updates: cx.new(|cx| Updates::new(Rc::default(), cx)) };
+    let shared = Shared {
+        backend,
+        drafts: Default::default(),
+        saving: Rc::new(Cell::new(true)),
+        busy: Rc::default(),
+        layout: Rc::default(),
+        listed: Rc::default(),
+        starters: Rc::default(),
+        name: Rc::default(),
+        last: Rc::default(),
+        sessions: Rc::default(),
+        kept: Default::default(),
+        gone: Rc::default(),
+        updates: cx.new(|cx| Updates::new(Rc::default(), cx)),
+    };
     cx.update(gpui_kit::init);
     let session = Session {
-        id: "session:a".into(), title: "Count".into(), project: "shop".into(), at: 0, agent: None, computer: None, state: State::Working, needs_you: None,
-        blocked: None, folder: None, worktree: None, resumes: false, latest: Latest::default(), agents_working: 0, queued: 0, failed: None, followup: None, model: None,
-        effort: None, was_open: false, goes_on: false, needs_app: false, copies: false, joinable: false, paused: None, rights: None, earlier: Vec::new(), speaks: None,
+        id: "session:a".into(),
+        title: "Count".into(),
+        project: "shop".into(),
+        at: 0,
+        agent: None,
+        computer: None,
+        state: State::Working,
+        needs_you: None,
+        blocked: None,
+        folder: None,
+        worktree: None,
+        resumes: false,
+        latest: Latest::default(),
+        agents_working: 0,
+        queued: 0,
+        failed: None,
+        followup: None,
+        model: None,
+        effort: None,
+        was_open: false,
+        goes_on: false,
+        needs_app: false,
+        copies: false,
+        joinable: false,
+        paused: None,
+        rights: None,
+        earlier: Vec::new(),
+        speaks: None,
     };
     let (composer, cx) = cx.add_window_view(|window, cx| {
         let mut composer = Composer::new(shared, window, cx);
@@ -35,14 +75,30 @@ fn an_empty_box_stops_the_turn_that_runs_and_one_with_text_sends(cx: &mut TestAp
         cx.run_until_parked();
         cx.update(|window, _| window.find_all("send")[0].label().unwrap().to_string())
     };
-    assert_eq!([button(None, ""), button(Some("t"), ""), button(Some("t"), "And the coupon?")], ["Stop it in its agent", "Stop the agent", "Send the follow-up"]);
+    assert_eq!(
+        [button(None, ""), button(Some("t"), ""), button(Some("t"), "And the coupon?")],
+        ["Stop it in its agent", "Stop the agent", "Send the follow-up"]
+    );
     assert!(icons::Icons.load("stop.svg").unwrap().is_some());
     // What it asks stands above the box, and only who may answer has the buttons.
     let mut asks = |open| {
-        let asked = Permission { id: "p".into(), open, question: false, kind: Kind::Ran, about: "cargo publish".into(), text: "cargo publish".into() };
+        let asked = Permission {
+            id: "p".into(),
+            open,
+            question: false,
+            kind: Kind::Ran,
+            about: "cargo publish".into(),
+            text: "cargo publish".into(),
+        };
         composer.update(cx, |composer, cx| composer.asks(Some(asked), cx));
         cx.run_until_parked();
-        cx.update(|window, _| (window.find_all("permission")[0].label().unwrap().to_string(), window.find_all("allow").len(), window.find_all("deny").len()))
+        cx.update(|window, _| {
+            (
+                window.find_all("permission")[0].label().unwrap().to_string(),
+                window.find_all("allow").len(),
+                window.find_all("deny").len(),
+            )
+        })
     };
     assert_eq!([asks(true), asks(false)], [1, 0].map(|n| ("The agent wants to run this".to_string(), n, n)));
     std::fs::remove_dir_all(data).unwrap();

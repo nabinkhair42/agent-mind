@@ -20,7 +20,9 @@ pub fn lock(file: &File) -> Result<(), TryLockError> {
     let begun = Instant::now();
     loop {
         match file.try_lock() {
-            Err(TryLockError::WouldBlock) if begun.elapsed() < Duration::from_secs(2) => std::thread::sleep(Duration::from_millis(20)),
+            Err(TryLockError::WouldBlock) if begun.elapsed() < Duration::from_secs(2) => {
+                std::thread::sleep(Duration::from_millis(20))
+            }
             done => return done,
         }
     }
@@ -47,7 +49,8 @@ pub(super) fn machine_key(path: &Path) -> Res<(SecretKey, File)> {
         write_key(&mut file, &key)?;
         return Ok((key, file));
     }
-    let bytes: [u8; 32] = bytes.try_into().map_err(|_| "The file machine.key is damaged. Delete it and join your team again.")?;
+    let bytes: [u8; 32] =
+        bytes.try_into().map_err(|_| "The file machine.key is damaged. Delete it and join your team again.")?;
     Ok((SecretKey::from_bytes(&bytes), file))
 }
 

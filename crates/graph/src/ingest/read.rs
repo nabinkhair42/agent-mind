@@ -3,7 +3,10 @@
 use super::commits::{Run, seconds};
 use super::files::{Agent, open, parent_session, session_id};
 use super::pass::{Pass, forget, iso, said_in};
-use super::rows::{Event, antigravity_events, claude_events, codex_events, codex_turns, copilot_events, imported, last_used, named, running, wanted};
+use super::rows::{
+    Event, antigravity_events, claude_events, codex_events, codex_turns, copilot_events, imported, last_used, named,
+    running, wanted,
+};
 use super::{Ingester, Res, copilot_helper};
 use crate::cursor;
 use crate::kiro;
@@ -92,7 +95,8 @@ impl Ingester {
         let used = self.catch_up(&tx, file, &tail, &mut pass)?;
         // One from before tokens were counted waits for `usage::fill`, which begins at its start.
         pass.src.counted |= start == 0;
-        let meter = if pass.src.counted { Some(Meter::new(&tx, agent, file.path, pass.lead(), pass.subagent)?) } else { None };
+        let meter =
+            if pass.src.counted { Some(Meter::new(&tx, agent, file.path, pass.lead(), pass.subagent)?) } else { None };
         index_later(&tx)?;
         let mut reading = Reading { pass, used, meter, last_at: String::new(), commands: HashMap::new() };
         self.rows(&tx, file, reader, &mut tail, &mut reading)?;
@@ -118,7 +122,10 @@ impl Ingester {
             tx.execute("UPDATE node SET body = ?2 WHERE id = ?1 AND body <> ?2", [&pass.session, &used.body()])?;
             if !pass.names.is_empty() && !self.only_notes {
                 // The person can rename a session without a word in it.
-                tx.execute("UPDATE node SET label = ?2 WHERE id = ?1 AND label <> ?2 AND ?2 <> ''", [&pass.session, &pass.src.title])?;
+                tx.execute(
+                    "UPDATE node SET label = ?2 WHERE id = ?1 AND label <> ?2 AND ?2 <> ''",
+                    [&pass.session, &pass.src.title],
+                )?;
                 put_names(&tx, &pass.session, &pass.names)?;
             }
         }
@@ -156,14 +163,17 @@ impl Ingester {
         if let Some(owner) = pass.owner() {
             let mut within = tx.prepare("SELECT src FROM edge WHERE dst = ?1 AND rel = 'part_of'")?;
             let within = within.query_map([&owner], |r| r.get::<_, String>(0))?.collect::<Result<Vec<_>, _>>()?;
-            for owner in std::iter::once(owner).chain(wrong).chain(within.into_iter().filter(|_| file.agent == Agent::Copilot)) {
+            for owner in
+                std::iter::once(owner).chain(wrong).chain(within.into_iter().filter(|_| file.agent == Agent::Copilot))
+            {
                 steps::forget(tx, &owner)?;
                 let stale = tx
                     .prepare("SELECT src, rel, dst FROM edge WHERE (src = ?1 AND rel IN ('in', 'edited', 'committed')) OR (dst = ?1 AND rel = 'said_in')")?
                     .query_map([owner], |r| Ok([r.get(0)?, r.get(1)?, r.get(2)?]))?
                     .collect::<Result<Vec<[String; 3]>, _>>()?;
                 // The first message of a sub-agent of Kiro comes from the transcript of its session.
-                pass.stale.extend(stale.into_iter().filter(|[said, ..]| !said.ends_with(&format!(":{}", kiro::PROMPT))));
+                pass.stale
+                    .extend(stale.into_iter().filter(|[said, ..]| !said.ends_with(&format!(":{}", kiro::PROMPT))));
             }
         }
         if !pass.subagent {
@@ -188,7 +198,11 @@ impl Ingester {
     /// graph does not know it, and what stands beside the transcript.
     fn catch_up(&self, tx: &Transaction, file: &Transcript, tail: &[u8], pass: &mut Pass) -> Res<Choice> {
         let agent = file.agent;
-        let read = || tail.split(|b| *b == b'\n').filter(|line| wanted(agent, line)).map(|line| serde_json::from_slice(line).unwrap_or_default());
+        let read = || {
+            tail.split(|b| *b == b'\n')
+                .filter(|line| wanted(agent, line))
+                .map(|line| serde_json::from_slice(line).unwrap_or_default())
+        };
         let mut used = pass.src.used.take().unwrap_or_else(|| {
             // shortcut: only the part that is compared anyway, read the whole transcript if the models of long turns matter.
             let mut used = Choice::default();
@@ -218,7 +232,14 @@ impl Ingester {
     }
 
     /// Reads up to the end, and keeps the last part of it in `tail`.
-    fn rows(&mut self, tx: &Transaction, file: &Transcript, mut reader: Box<dyn BufRead>, tail: &mut Vec<u8>, reading: &mut Reading) -> Res<()> {
+    fn rows(
+        &mut self,
+        tx: &Transaction,
+        file: &Transcript,
+        mut reader: Box<dyn BufRead>,
+        tail: &mut Vec<u8>,
+        reading: &mut Reading,
+    ) -> Res<()> {
         let mut line = Vec::new();
         loop {
             line.clear();
@@ -272,7 +293,9 @@ impl Ingester {
             helper.running = running(agent, &row, helper.running);
             helper.seen(at);
             let turn = self.turns.entry(helper.id.clone()).or_default();
-            live::told(agent, &row, true).into_iter().for_each(|did| turn.take(did, live::seconds(at).unwrap_or_default()));
+            live::told(agent, &row, true)
+                .into_iter()
+                .for_each(|did| turn.take(did, live::seconds(at).unwrap_or_default()));
         }
         if events.is_empty() {
             return Ok(());
@@ -288,7 +311,15 @@ impl Ingester {
     }
 
     /// Stores one event, the one at the place `nr` of its row. Returns whether the session did something by it.
-    fn event(&mut self, tx: &Transaction, path: &Path, row: &Row, nr: usize, event: Event, reading: &mut Reading) -> Res<bool> {
+    fn event(
+        &mut self,
+        tx: &Transaction,
+        path: &Path,
+        row: &Row,
+        nr: usize,
+        event: Event,
+        reading: &mut Reading,
+    ) -> Res<bool> {
         let Reading { pass, commands, .. } = reading;
         let at = &row.at;
         match event {
@@ -313,14 +344,23 @@ impl Ingester {
             Event::Edited(file) => self.edited(tx, pass, &file, at)?,
             Event::Ran { command, cwd, output } => {
                 let cwd = if cwd.is_empty() { pass.src.cwd.clone() } else { cwd };
-                self.commits_of(tx, pass, Run { command: &command, cwd: &cwd, from: seconds(tx, at)?, output: &output }, at)?;
+                self.commits_of(
+                    tx,
+                    pass,
+                    Run { command: &command, cwd: &cwd, from: seconds(tx, at)?, output: &output },
+                    at,
+                )?;
             }
             Event::Said(..) if pass.subagent && pass.agent.is_none() => {}
             Event::Said(who, text) => {
                 let key = pass.key.clone().unwrap_or_else(|| format!("{}.{nr}", row.start));
                 pass.worked = false;
                 // Of an old message only its pictures are looked for.
-                let text = if self.only_notes && who == "user" { pictures::signed(pictures::split(&text).0, "") } else { text };
+                let text = if self.only_notes && who == "user" {
+                    pictures::signed(pictures::split(&text).0, "")
+                } else {
+                    text
+                };
                 said_in(tx, pass, who, if self.only_notes && who != "user" { "" } else { &text }, at, &key)?;
             }
             // The others say nothing about the session itself.
@@ -371,7 +411,13 @@ fn whose(tx: &Transaction, file: &Transcript) -> Res<Option<Whose>> {
 
 /// Finds the place where the last pass ended, or the beginning of a transcript that was rewritten since. `tail` gets the
 /// end of the part already read, which tells whether that part is still the same.
-fn begin(tx: &Transaction, file: &Transcript, Whose { helper, parent }: Whose, mut src: Source, tail: &mut Vec<u8>) -> Res<Start> {
+fn begin(
+    tx: &Transaction,
+    file: &Transcript,
+    Whose { helper, parent }: Whose,
+    mut src: Source,
+    tail: &mut Vec<u8>,
+) -> Res<Start> {
     let &Transcript { agent, path, plain, .. } = file;
     tail.clear();
     let from = src.offset.saturating_sub(TAIL as u64);
@@ -379,7 +425,9 @@ fn begin(tx: &Transaction, file: &Transcript, Whose { helper, parent }: Whose, m
     reader.by_ref().take(src.offset - from).read_to_end(tail)?;
     let mut subagent = match agent {
         Agent::Claude => parent.as_ref().and_then(|session| Subagent::claude(plain, session)),
-        Agent::Kiro | Agent::Cursor => parent.as_ref().map(|session| Subagent::new(session, &session_id(agent, plain), None)),
+        Agent::Kiro | Agent::Cursor => {
+            parent.as_ref().map(|session| Subagent::new(session, &session_id(agent, plain), None))
+        }
         _ => helper.and_then(Subagent::codex),
     };
     let unknown = match &mut subagent {
@@ -388,7 +436,8 @@ fn begin(tx: &Transaction, file: &Transcript, Whose { helper, parent }: Whose, m
     };
     // Codex goes on in a new file after an edit, without the messages that the edit took away. An older AgentMind took
     // that file for a session of its own.
-    let edited = rollout::edited(plain).filter(|session| agent == Agent::Codex && (src.offset == 0 || src.session != *session));
+    let edited =
+        rollout::edited(plain).filter(|session| agent == Agent::Codex && (src.offset == 0 || src.session != *session));
     let wrong = edited.is_some().then(|| format!("session:{}", src.session));
     let rewritten = edited.is_some() || src.offset > 0 && (unknown || fingerprint(tail) != src.hash);
     if rewritten {

@@ -52,7 +52,8 @@ impl Rng {
     }
 
     fn words(&mut self, n: u64) -> String {
-        const PARTS: [&str; 16] = ["ka", "lo", "mi", "ren", "tu", "va", "sel", "dor", "ni", "pa", "qui", "ros", "tem", "ul", "bri", "cen"];
+        const PARTS: [&str; 16] =
+            ["ka", "lo", "mi", "ren", "tu", "va", "sel", "dor", "ni", "pa", "qui", "ros", "tem", "ul", "bri", "cen"];
         let mut word = || (0..1 + self.below(3)).map(|_| PARTS[self.below(16) as usize]).collect::<String>();
         (0..n).map(|_| word()).collect::<Vec<_>>().join(" ")
     }
@@ -106,10 +107,12 @@ fn folders(root: &Path) -> Folders {
 fn write(root: &Path, session: u64, cwd: &Path, messages: impl Iterator<Item = String>) {
     let folder = folders(root).claude.join("projects").join(cwd.file_name().unwrap());
     fs::create_dir_all(&folder).unwrap();
-    let file = fs::File::options().append(true).create(true).open(folder.join(format!("{}.jsonl", uuid(session)))).unwrap();
+    let file =
+        fs::File::options().append(true).create(true).open(folder.join(format!("{}.jsonl", uuid(session)))).unwrap();
     let mut file = std::io::BufWriter::new(file);
     for text in messages {
-        let row = json!({"type":"user","timestamp":at_now(),"cwd":cwd,"origin":{"kind":"human"},"message":{"content":text}});
+        let row =
+            json!({"type":"user","timestamp":at_now(),"cwd":cwd,"origin":{"kind":"human"},"message":{"content":text}});
         writeln!(file, "{row}").unwrap();
     }
 }
@@ -129,7 +132,8 @@ fn prepare(root: &Path) {
     for n in 0..PROJECTS {
         let folder = project(root, n);
         fs::create_dir_all(&folder).unwrap();
-        let git = |args: &[&str]| assert!(Command::new("git").current_dir(&folder).args(args).status().unwrap().success());
+        let git =
+            |args: &[&str]| assert!(Command::new("git").current_dir(&folder).args(args).status().unwrap().success());
         git(&["init", "-q"]);
         git(&["remote", "add", "origin", &format!("https://example.test/team/p{n}.git")]);
     }
@@ -144,8 +148,12 @@ fn prepare(root: &Path) {
             at += 10 + rng.below(290) as i64;
             let (time, words) = (iso(at), if m % 2 == 0 { 5 + rng.below(35) } else { 30 + rng.below(200) });
             let row = match m % 2 {
-                0 => json!({"type":"user","timestamp":time,"cwd":cwd,"origin":{"kind":"human"},"message":{"content":rng.words(words)}}),
-                _ => json!({"type":"assistant","timestamp":time,"cwd":cwd,"message":{"content":[{"type":"text","text":rng.words(words)}]}}),
+                0 => {
+                    json!({"type":"user","timestamp":time,"cwd":cwd,"origin":{"kind":"human"},"message":{"content":rng.words(words)}})
+                }
+                _ => {
+                    json!({"type":"assistant","timestamp":time,"cwd":cwd,"message":{"content":[{"type":"text","text":rng.words(words)}]}})
+                }
             };
             writeln!(file, "{row}").unwrap();
             if m % 10 == 5 {
@@ -188,7 +196,11 @@ fn prepare(root: &Path) {
 fn stand_in_agents(root: &Path) -> PathBuf {
     let bin = root.join("bin");
     fs::create_dir_all(&bin).unwrap();
-    for (name, script) in [("claude", "#!/bin/sh\necho '[]'\n"), ("codex", "#!/bin/sh\nexit 1\n"), ("shell", "#!/bin/sh\nprintf '\\n%s' \"$PATH\"\n")] {
+    for (name, script) in [
+        ("claude", "#!/bin/sh\necho '[]'\n"),
+        ("codex", "#!/bin/sh\nexit 1\n"),
+        ("shell", "#!/bin/sh\nprintf '\\n%s' \"$PATH\"\n"),
+    ] {
         fs::write(bin.join(name), script).unwrap();
         #[cfg(unix)]
         fs::set_permissions(bin.join(name), std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
@@ -232,10 +244,14 @@ fn make_team(root: &Path, run: &Path, count: usize, new: bool) -> Vec<Member> {
             let known = others.iter().filter(|other| !(new && **other == 0));
             for (n, other) in known.chain(others.iter().filter(|other| new && **other == 0)).enumerate() {
                 let id = keys[*other].public().to_string();
-                store.conn.execute("UPDATE computer SET id = ?1 WHERE id = ?2", [&id, &format!("place {}", n + 1)]).unwrap();
+                store
+                    .conn
+                    .execute("UPDATE computer SET id = ?1 WHERE id = ?2", [&id, &format!("place {}", n + 1)])
+                    .unwrap();
                 store.update_team(std::slice::from_ref(&id), &[]).unwrap();
                 store.name_peer(&id, &format!("Computer {other}")).unwrap();
-                let addr = serde_json::to_string(&EndpointAddr::new(keys[*other].public()).with_ip_addr(addrs[*other])).unwrap();
+                let addr = serde_json::to_string(&EndpointAddr::new(keys[*other].public()).with_ip_addr(addrs[*other]))
+                    .unwrap();
                 store.conn.execute("INSERT INTO meta VALUES (?1, ?2)", [format!("address:{id}"), addr]).unwrap();
             }
             Member { home, port: addrs[me].port(), bin: bin.clone() }
@@ -275,12 +291,19 @@ impl Runs {
         let mut command = Command::new(std::env::current_exe().unwrap());
         command.args(["engine", how, &member.port.to_string()]).arg(&member.home);
         let to = folders(&member.home);
-        command.env("PATH", format!("{}:/usr/bin:/bin", member.bin.display())).env("SHELL", member.bin.join("shell")).env("HOME", &member.home);
+        command
+            .env("PATH", format!("{}:/usr/bin:/bin", member.bin.display()))
+            .env("SHELL", member.bin.join("shell"))
+            .env("HOME", &member.home);
         command.env("AGENTMIND_HOME", to.data).env("CLAUDE_CONFIG_DIR", to.claude).env("CODEX_HOME", to.codex);
-        command.env("COPILOT_HOME", to.copilot).env("KIRO_HOME", to.kiro).env("XDG_DATA_HOME", member.home.join("share"));
+        command
+            .env("COPILOT_HOME", to.copilot)
+            .env("KIRO_HOME", to.kiro)
+            .env("XDG_DATA_HOME", member.home.join("share"));
         command.env("XDG_STATE_HOME", member.home.join("state")).env("XDG_CONFIG_HOME", member.home.join("config"));
         let mut child = command.stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
-        let (ask, lines, say) = (child.stdin.take().unwrap(), BufReader::new(child.stdout.take().unwrap()).lines(), self.say.clone());
+        let (ask, lines, say) =
+            (child.stdin.take().unwrap(), BufReader::new(child.stdout.take().unwrap()).lines(), self.say.clone());
         spawn(move || {
             for line in lines.map_while(Result::ok) {
                 let _ = say.send((me, line.split('\t').map(String::from).collect()));
@@ -365,14 +388,22 @@ fn join(runs: &mut Runs, team: &[Member]) {
     }
     println!("everything from each computer was there after {} s", done.join(", "));
     let new = runs.usage(0);
-    println!("new computer: {:.1} s of processor time, at most {:.0} MB, received {:.0} MB", new[0], new[4] / MB, new[6] / MB);
+    println!(
+        "new computer: {:.1} s of processor time, at most {:.0} MB, received {:.0} MB",
+        new[0],
+        new[4] / MB,
+        new[6] / MB
+    );
     let after: Vec<_> = (1..team.len()).map(|me| runs.usage(me)).collect();
     let most = |ix: usize| after.iter().map(|a| a[ix]).fold(0.0, f64::max);
     let used = after.iter().zip(&before).map(|(a, b)| a[0] - b[0]).fold(0.0, f64::max);
     println!("each of the others: at most {used:.1} s of processor time, {:.0} MB", most(4) / MB);
     runs.ask(0, "board");
     let (_, words) = runs.next(|me, words| me == 0 && words[0] == "board");
-    println!("the board and one session of the new computer: middle {} ms, longest {} ms, read {} times", words[1], words[2], words[3]);
+    println!(
+        "the board and one session of the new computer: middle {} ms, longest {} ms, read {} times",
+        words[1], words[2], words[3]
+    );
 }
 
 /// Everyone runs and is connected.
@@ -401,7 +432,11 @@ fn news(runs: &mut Runs, team: &[Member], root: &Path) {
         for _ in team {
             let (me, words) = runs.next(|_, words| words[0] == "saw" && words[1] == text);
             let took = since(begun, &words);
-            if me == from { own.push(took) } else { all.push(took) }
+            if me == from {
+                own.push(took)
+            } else {
+                all.push(took)
+            }
             slowest = slowest.max(took);
         }
         last.push(slowest);
@@ -421,7 +456,12 @@ fn follow(runs: &mut Runs, team: &[Member]) {
         runs.ask(0, &format!("send\tComputer {to}\tfollow-up {round}"));
         let (_, words) = runs.next(|me, words| me == 0 && words[0] == "sent");
         let there = "SELECT count(*) FROM follow_up WHERE text LIKE '%' || ?1";
-        while stores[to].conn.query_row(there, [format!("follow-up {round}")], |r| r.get::<_, i64>(0)).unwrap_or_default() == 0 {
+        while stores[to]
+            .conn
+            .query_row(there, [format!("follow-up {round}")], |r| r.get::<_, i64>(0))
+            .unwrap_or_default()
+            == 0
+        {
             sleep(Duration::from_millis(1));
         }
         times.push((now() - words[1].parse::<u64>().unwrap()) as f64 / 1e6);
@@ -443,7 +483,13 @@ fn quiet(runs: &mut Runs, team: &[Member], seconds: u64) {
         (all.iter().sum::<f64>() / all.len() as f64, all.iter().copied().fold(0.0, f64::max))
     };
     println!("for {took:.0} s, for each computer, average and most:");
-    println!("  processor {:.2}% {:.2}%, and {:.2}% {:.2}% in programs it started", rate(0).0 * 1e2, rate(0).1 * 1e2, rate(1).0 * 1e2, rate(1).1 * 1e2);
+    println!(
+        "  processor {:.2}% {:.2}%, and {:.2}% {:.2}% in programs it started",
+        rate(0).0 * 1e2,
+        rate(0).1 * 1e2,
+        rate(1).0 * 1e2,
+        rate(1).1 * 1e2
+    );
     println!("  wake-ups each second {:.1} {:.1}", rate(2).0, rate(2).1);
     println!("  sent {:.0} {:.0} bytes a second, received {:.0} {:.0}", rate(5).0, rate(5).1, rate(6).0, rate(6).1);
     println!("  told the window {:.1} times a minute", rate(7).0 * 60.0);
@@ -460,7 +506,12 @@ fn back(runs: &mut Runs, team: &[Member], root: &Path) {
     let mut rng = Rng(77);
     for (me, member) in team.iter().enumerate() {
         for n in 0..50 {
-            let texts: Vec<String> = (0..100).map(|_| { let n = 10 + rng.below(150); rng.words(n) }).collect();
+            let texts: Vec<String> = (0..100)
+                .map(|_| {
+                    let n = 10 + rng.below(150);
+                    rng.words(n)
+                })
+                .collect();
             write(&member.home, 7000 + n, &project(root, n % PROJECTS), texts.into_iter());
         }
         // Read last, because its path is the last one.
@@ -486,7 +537,9 @@ fn back(runs: &mut Runs, team: &[Member], root: &Path) {
         there = there.max(since(begun, &words));
     }
     let used = runs.usage(0);
-    println!("since it started again: it has everything after {here:.1} s, and the others have everything of it after {there:.1} s");
+    println!(
+        "since it started again: it has everything after {here:.1} s, and the others have everything of it after {there:.1} s"
+    );
     println!("it used {:.1} s of processor time and at most {:.0} MB", used[0], used[4] / MB);
 }
 
@@ -505,7 +558,10 @@ fn direct(port: u16, handle: &Handle) -> Network {
     let handle = handle.clone();
     Arc::new(move |_| {
         let builder = Endpoint::builder(presets::Minimal).portmapper_config(PortmapperConfig::Disabled);
-        (builder.clear_ip_transports().bind_addr(("127.0.0.1", port)).unwrap().address_lookup(handle.clone()), RelayMode::Disabled)
+        (
+            builder.clear_ip_transports().bind_addr(("127.0.0.1", port)).unwrap().address_lookup(handle.clone()),
+            RelayMode::Disabled,
+        )
     })
 }
 
@@ -591,7 +647,12 @@ fn engine(how: &str, port: u16, home: &Path) {
         let words: Vec<&str> = line.split('\t').collect();
         match words[0] {
             "usage" => {
-                let traffic = handle.0.lock().unwrap().as_ref().map(|e| (e.metrics().socket.send_ipv4.get(), e.metrics().socket.recv_data_ipv4.get()));
+                let traffic = handle
+                    .0
+                    .lock()
+                    .unwrap()
+                    .as_ref()
+                    .map(|e| (e.metrics().socket.send_ipv4.get(), e.metrics().socket.recv_data_ipv4.get()));
                 let (sent, received) = traffic.unwrap_or_default();
                 let used = usage().map(|n| n.to_string()).join("\t");
                 println!("usage\t{used}\t{sent}\t{received}\t{}", told.load(Ordering::Relaxed));
@@ -599,7 +660,12 @@ fn engine(how: &str, port: u16, home: &Path) {
             "board" => {
                 let mut all = reads.lock().unwrap().clone();
                 all.sort();
-                println!("board\t{}\t{}\t{}", all[all.len() / 2].as_millis(), all[all.len() - 1].as_millis(), all.len());
+                println!(
+                    "board\t{}\t{}\t{}",
+                    all[all.len() / 2].as_millis(),
+                    all[all.len() - 1].as_millis(),
+                    all.len()
+                );
             }
             "send" => {
                 let sessions = app.overview().unwrap().sessions;
@@ -621,7 +687,9 @@ fn main() {
     if let ["engine", how, port, home] = args[..] {
         return engine(how, port.parse().unwrap(), Path::new(home));
     }
-    let [root, count, what, rest @ ..] = &args[..] else { panic!("say a folder, how many computers, and what to measure") };
+    let [root, count, what, rest @ ..] = &args[..] else {
+        panic!("say a folder, how many computers, and what to measure")
+    };
     let (root, count): (PathBuf, usize) = (root.into(), count.parse().unwrap());
     assert!((1..=MOST).contains(&count));
     fs::create_dir_all(&root).unwrap();

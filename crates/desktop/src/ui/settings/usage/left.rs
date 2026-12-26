@@ -17,7 +17,8 @@ pub fn cards(all: Vec<&Allowance>, now: i64, cx: &App) -> Vec<impl IntoElement +
 fn card(left: &Allowance, now: i64, cx: &App) -> impl IntoElement + use<> {
     let name = words::agent(Some(left.agent)).unwrap_or_default();
     let told = words::told(left, now).map(|told| div().flex_none().child(told).into_any_element());
-    let title = h_flex().min_w_0().gap(theme::CLOSE).child(sign(Some(left.agent), cx)).child(div().truncate().child(name));
+    let title =
+        h_flex().min_w_0().gap(theme::CLOSE).child(sign(Some(left.agent), cx)).child(div().truncate().child(name));
     let rows = left.windows.iter().map(|window| row(window, now, cx));
     panel::tray(cx)
         .id(SharedString::from(format!("left-{}", left.agent.name())))
@@ -33,15 +34,13 @@ fn card(left: &Allowance, now: i64, cx: &App) -> impl IntoElement + use<> {
 
 fn row(window: &Span, now: i64, cx: &App) -> Div {
     let theme = cx.theme();
-    let words = h_flex()
-        .flex_wrap()
-        .justify_between()
-        .gap_x(theme::NEAR)
-        .child(words::span(window.minutes))
-        .child(div().text_color(theme.muted_foreground).font_features(theme::numbers()).child(words::used(window, now)));
+    let words = h_flex().flex_wrap().justify_between().gap_x(theme::NEAR).child(words::span(window.minutes)).child(
+        div().text_color(theme.muted_foreground).font_features(theme::numbers()).child(words::used(window, now)),
+    );
     // An empty bar would say that nothing is used.
     let bar = window.used.map(|used| {
-        let used = div().h_full().rounded_full().bg(theme::filling(used, theme)).w(relative(used.min(100) as f32 / 100.));
+        let used =
+            div().h_full().rounded_full().bg(theme::filling(used, theme)).w(relative(used.min(100) as f32 / 100.));
         div().h(theme::TIGHT).rounded_full().bg(theme.muted).child(used)
     });
     v_flex().gap(theme::ROW_SIDE).child(words).children(bar)

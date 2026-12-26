@@ -120,7 +120,8 @@ pub(crate) fn shown(mut step: Step) -> Step {
         let (title, rest) = titled(&more);
         (step.text, step.more) = (clip(title, 80), rest.into());
     } else {
-        (step.text, step.more) = (clip(&clean(&step.text).split_whitespace().collect::<Vec<_>>().join(" "), 300), last_lines(&step.more));
+        (step.text, step.more) =
+            (clip(&clean(&step.text).split_whitespace().collect::<Vec<_>>().join(" "), 300), last_lines(&step.more));
     }
     step.ms = step.ms.filter(|ms| (0..LONGEST).contains(ms));
     step
@@ -140,7 +141,10 @@ pub(crate) fn nothing(step: &Step) -> bool {
 
 /// The path of a file as somebody in the folder of the session names it.
 pub fn inside<'a>(path: &'a str, folder: &str) -> &'a str {
-    path.strip_prefix(folder).and_then(|name| name.strip_prefix(['/', '\\'])).filter(|_| !folder.is_empty()).unwrap_or(path)
+    path.strip_prefix(folder)
+        .and_then(|name| name.strip_prefix(['/', '\\']))
+        .filter(|_| !folder.is_empty())
+        .unwrap_or(path)
 }
 
 /// Puts the files and commits that the graph knows into the steps of a transcript. `files` are all files of the session as
@@ -148,18 +152,26 @@ pub fn inside<'a>(path: &'a str, folder: &str) -> &'a str {
 pub fn merge(mut steps: Vec<Step>, known: Vec<Step>, files: &[String]) -> Vec<Step> {
     for step in steps.iter_mut().filter(|step| step.kind == Kind::Changed) {
         let path = step.text.replace('\\', "/");
-        let same = |file: &&String| path.strip_suffix(file.as_str()).is_some_and(|folder| folder.is_empty() || folder.ends_with('/'));
+        let same = |file: &&String| {
+            path.strip_suffix(file.as_str()).is_some_and(|folder| folder.is_empty() || folder.ends_with('/'))
+        };
         if let Some(file) = files.iter().filter(same).max_by_key(|file| file.len()) {
             step.text = file.clone();
         }
     }
     // One file is often edited many times in a row.
-    steps.dedup_by(|next, step| step.kind == Kind::Changed && !next.failed && !step.failed && (next.kind, &next.text) == (step.kind, &step.text));
+    steps.dedup_by(|next, step| {
+        step.kind == Kind::Changed && !next.failed && !step.failed && (next.kind, &next.text) == (step.kind, &step.text)
+    });
     for step in known {
         if step.kind == Kind::Changed && steps.iter().any(|read| read.kind == Kind::Changed && read.text == step.text) {
             continue;
         }
-        let made = |ix: &usize| steps[*ix].kind == Kind::Ran && can_commit(&steps[*ix].text) && steps.get(ix + 1).is_none_or(|next| next.kind != Kind::Committed);
+        let made = |ix: &usize| {
+            steps[*ix].kind == Kind::Ran
+                && can_commit(&steps[*ix].text)
+                && steps.get(ix + 1).is_none_or(|next| next.kind != Kind::Committed)
+        };
         let place = (0..steps.len()).find(made).filter(|_| step.kind == Kind::Committed);
         steps.insert(place.map_or(steps.len(), |ix| ix + 1), step);
     }

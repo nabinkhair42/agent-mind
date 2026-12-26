@@ -37,7 +37,13 @@ impl Place {
     /// All of it on its screen, which can have become smaller: `at` and `size` are what the menu bar and the Dock leave of it.
     pub fn within(self, at: (f32, f32), size: (f32, f32)) -> Self {
         let (width, height) = (self.width.min(size.0), self.height.min(size.1));
-        Self { x: self.x.min(at.0 + size.0 - width).max(at.0), y: self.y.min(at.1 + size.1 - height).max(at.1), width, height, ..self }
+        Self {
+            x: self.x.min(at.0 + size.0 - width).max(at.0),
+            y: self.y.min(at.1 + size.1 - height).max(at.1),
+            width,
+            height,
+            ..self
+        }
     }
 }
 
@@ -128,7 +134,12 @@ fn load<T: DeserializeOwned + Default>(file: &str) -> T {
 }
 
 fn save(file: &str, what: &impl Serialize) {
-    let write = || Ok::<_, Box<dyn std::error::Error>>(std::fs::write(Folders::find()?.data.join(file), serde_json::to_vec(what)?)?);
+    let write = || {
+        Ok::<_, Box<dyn std::error::Error>>(std::fs::write(
+            Folders::find()?.data.join(file),
+            serde_json::to_vec(what)?,
+        )?)
+    };
     if let Err(e) = write() {
         eprintln!("agentmind: could not save {file}: {e}");
     }
@@ -145,7 +156,10 @@ mod tests {
         assert_eq!(on(was(100., 60., 900., 700.)), was(100., 60., 900., 700.));
         assert_eq!(on(was(2000., -300., 900., 700.)), was(540., 25., 900., 700.), "the screen was larger");
         assert_eq!(on(was(-50., 60., 3000., 2000.)), was(0., 25., 1440., 800.));
-        let kept: Layout = serde_json::from_slice(&serde_json::to_vec(&Layout { window: Some(was(1., 2., 3., 4.)), ..Layout::default() }).unwrap()).unwrap();
+        let kept: Layout = serde_json::from_slice(
+            &serde_json::to_vec(&Layout { window: Some(was(1., 2., 3., 4.)), ..Layout::default() }).unwrap(),
+        )
+        .unwrap();
         assert_eq!(kept.window, Some(was(1., 2., 3., 4.)));
     }
 

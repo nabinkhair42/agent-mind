@@ -20,8 +20,20 @@ fn an_earlier_session_of_a_chat_shows_its_pictures_and_changes_until_it_is_delet
     let [first, next] = [1, 2].map(|n| format!("00000000-0000-4000-8000-{n:012}"));
     let mut store = Store::open(&folders.graph()).unwrap();
     for (n, id, said, file) in [
-        (1, &first, json!([{ "type": "text", "text": "Look" }, { "type": "image", "source": { "type": "base64", "media_type": "image/png", "data": "AQID" } }]), "cart.rs"),
-        (2, &next, json!(format!("Continue the work of @x \n\nGo\n\n@x\nAnother agent session, quoted by AgentMind.\n> session: session:{first}\n> title: x")), "price.rs"),
+        (
+            1,
+            &first,
+            json!([{ "type": "text", "text": "Look" }, { "type": "image", "source": { "type": "base64", "media_type": "image/png", "data": "AQID" } }]),
+            "cart.rs",
+        ),
+        (
+            2,
+            &next,
+            json!(format!(
+                "Continue the work of @x \n\nGo\n\n@x\nAnother agent session, quoted by AgentMind.\n> session: session:{first}\n> title: x"
+            )),
+            "price.rs",
+        ),
     ] {
         let edit = json!([{ "type": "tool_use", "id": "a", "name": "Write", "input": { "file_path": format!("{gone}/{file}"), "content": "x\n" } }]);
         let rows = [("user", said), ("assistant", edit), ("assistant", json!([{ "type": "text", "text": "Done" }]))];
@@ -36,10 +48,19 @@ fn an_earlier_session_of_a_chat_shows_its_pictures_and_changes_until_it_is_delet
 
     let app = App::open(folders).unwrap();
     let [first, next] = [first, next].map(|id| format!("session:{id}"));
-    let shown = |session: &str| app.changed_files(session, &Compare::Session).map(|files| files.into_iter().map(|file| file.path).collect::<Vec<_>>());
+    let shown = |session: &str| {
+        app.changed_files(session, &Compare::Session)
+            .map(|files| files.into_iter().map(|file| file.path).collect::<Vec<_>>())
+    };
     assert_eq!(shown(&next).unwrap(), ["cart.rs", "price.rs"]);
     let files = app.changed_files(&next, &Compare::Session).unwrap();
-    assert!(app.diffs(&next, &Compare::Session, &files).unwrap().iter().all(|diff| diff.as_ref().unwrap().text.contains("+x")));
+    assert!(
+        app.diffs(&next, &Compare::Session, &files).unwrap().iter().all(|diff| diff
+            .as_ref()
+            .unwrap()
+            .text
+            .contains("+x"))
+    );
     let own = app.messages(&next, Place::Latest).unwrap();
     let above = app.messages(&next, Place::Before(own.messages[0].key)).unwrap();
     let asked = above.messages[0].key;
@@ -57,7 +78,12 @@ fn an_earlier_session_of_a_chat_shows_its_pictures_and_changes_until_it_is_delet
 fn the_agents_of_a_chat_belong_to_its_newest_session_until_it_is_deleted() {
     let root = std::env::temp_dir().join(format!("agentmind-chat-agents-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
-    let folders = Folders { data: root.join("data"), codex: root.join("codex"), copilot: root.join("copilot"), ..Folders::default() };
+    let folders = Folders {
+        data: root.join("data"),
+        codex: root.join("codex"),
+        copilot: root.join("copilot"),
+        ..Folders::default()
+    };
     std::fs::create_dir_all(&folders.data).unwrap();
     let [first, helper] = [1, 2].map(|n| format!("0a0a0a0a-0000-7000-8000-{n:012}"));
     let write = |path: std::path::PathBuf, rows: &[Value]| {
@@ -75,21 +101,42 @@ fn the_agents_of_a_chat_belong_to_its_newest_session_until_it_is_deleted() {
         write(folders.codex.join(format!("sessions/2026/03/01/rollout-2026-03-01T00-00-00-{id}.jsonl")), &rows);
     };
     codex(&first, json!("cli"), "Build it");
-    codex(&helper, json!({ "subagent": { "thread_spawn": { "parent_thread_id": first, "depth": 1, "agent_nickname": "Rawls" } } }), "Count the pears");
+    codex(
+        &helper,
+        json!({ "subagent": { "thread_spawn": { "parent_thread_id": first, "depth": 1, "agent_nickname": "Rawls" } } }),
+        "Count the pears",
+    );
     let row = |who: Option<&str>, kind: &str, data: Value| {
         let mut row = json!({ "timestamp": "2026-03-02T00:00:00Z", "type": kind, "data": data });
         row.as_object_mut().unwrap().extend(who.map(|who| ("agentId".into(), who.into())));
         row
     };
-    write(folders.copilot.join("session-state/next/events.jsonl"), &[
-        row(None, "session.start", json!({ "context": { "cwd": "/none/shop" } })),
-        row(None, "user.message", json!({ "content": format!("Continue the work of @x \n\nGo\n\n@x\nAnother agent session, quoted by AgentMind.\n> session: session:{first}\n> title: x") })),
-        row(None, "tool.execution_start", json!({ "toolCallId": "t", "toolName": "task", "arguments": { "description": "Count the apples", "prompt": "Count" } })),
-        row(Some("a"), "subagent.started", json!({ "toolCallId": "t", "agentName": "explore" })),
-        row(Some("a"), "assistant.message", json!({ "content": "Three" })),
-    ]);
+    write(
+        folders.copilot.join("session-state/next/events.jsonl"),
+        &[
+            row(None, "session.start", json!({ "context": { "cwd": "/none/shop" } })),
+            row(
+                None,
+                "user.message",
+                json!({ "content": format!("Continue the work of @x \n\nGo\n\n@x\nAnother agent session, quoted by AgentMind.\n> session: session:{first}\n> title: x") }),
+            ),
+            row(
+                None,
+                "tool.execution_start",
+                json!({ "toolCallId": "t", "toolName": "task", "arguments": { "description": "Count the apples", "prompt": "Count" } }),
+            ),
+            row(Some("a"), "subagent.started", json!({ "toolCallId": "t", "agentName": "explore" })),
+            row(Some("a"), "assistant.message", json!({ "content": "Three" })),
+        ],
+    );
     let mut store = Store::open(&folders.graph()).unwrap();
-    let read = |store: &mut Store| folders.transcripts().into_iter().filter(|(agent, path)| Ingester::new().file(store, *agent, path).unwrap()).count();
+    let read = |store: &mut Store| {
+        folders
+            .transcripts()
+            .into_iter()
+            .filter(|(agent, path)| Ingester::new().file(store, *agent, path).unwrap())
+            .count()
+    };
     assert_eq!(read(&mut store), 3);
     drop(store);
 
@@ -97,7 +144,10 @@ fn the_agents_of_a_chat_belong_to_its_newest_session_until_it_is_deleted() {
     let board = || app.overview().unwrap().sessions.iter().map(|session| session.id.clone()).collect::<Vec<_>>();
     assert_eq!(board(), ["session:next"]);
     let agents = app.sub_agents("session:next").unwrap().agents;
-    assert_eq!(agents.iter().map(|agent| (agent.task.as_str(), agent.role.as_str())).collect::<Vec<_>>(), [("Count the apples", "explore"), ("Count the pears", "Rawls")]);
+    assert_eq!(
+        agents.iter().map(|agent| (agent.task.as_str(), agent.role.as_str())).collect::<Vec<_>>(),
+        [("Count the apples", "explore"), ("Count the pears", "Rawls")]
+    );
     let said = |id: &str| app.messages(id, Place::Latest).unwrap().messages.len();
     assert_eq!(agents.iter().map(|agent| said(&agent.id)).collect::<Vec<_>>(), [2, 1]);
 

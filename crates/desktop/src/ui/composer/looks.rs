@@ -46,7 +46,10 @@ fn colors(text: &str, theme: Arc<HighlightTheme>) -> Vec<TextDecoration> {
     let mut highlighter = SyntaxHighlighter::new("markdown");
     highlighter.update(None, &Rope::from_str(text), None);
     let found = highlighter.styles(&(0..text.len()), &Colors(theme)).into_iter();
-    found.filter(|(range, style)| !range.is_empty() && *style != HighlightStyle::default()).map(|(range, style)| TextDecoration::new(range, style)).collect()
+    found
+        .filter(|(range, style)| !range.is_empty() && *style != HighlightStyle::default())
+        .map(|(range, style)| TextDecoration::new(range, style))
+        .collect()
 }
 
 /// Takes pasted code. Says no to everything else, which the box pastes itself.

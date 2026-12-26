@@ -20,7 +20,9 @@ pub fn go_on_after_reset(store: &Store, since: i64) -> Res<BTreeMap<String, i64>
                  AND t.until > max(?1, unixepoch() - 86400)";
     store.conn.execute_batch(SCHEMA)?;
     let mut stmt = store.conn.prepare_cached(sql)?;
-    let rows = stmt.query_map([since], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?.collect::<Result<Vec<(String, i64, bool)>, _>>()?;
+    let rows = stmt
+        .query_map([since], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
+        .collect::<Result<Vec<(String, i64, bool)>, _>>()?;
     let mut later = BTreeMap::new();
     for (session, until, over) in rows {
         if !store.stands(&format!("session:{session}"))? {
@@ -66,7 +68,14 @@ mod tests {
             let sql = "INSERT OR REPLACE INTO turn(session, paused, why, until) VALUES (?1, strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-2 hours'), ?2, ?3)";
             store.conn.execute(sql, (session, why, until.map(|until| now + until))).unwrap();
         };
-        let texts = |session: &str| queued(&store, session).unwrap().into_iter().map(|f| f.text).filter(|text| !text.is_empty()).collect::<Vec<_>>();
+        let texts = |session: &str| {
+            queued(&store, session)
+                .unwrap()
+                .into_iter()
+                .map(|f| f.text)
+                .filter(|text| !text.is_empty())
+                .collect::<Vec<_>>()
+        };
         stops("back", "credit", Some(-90));
         stops("later", "credit", Some(3000));
         stops("unknown", "credit", None);
@@ -78,10 +87,17 @@ mod tests {
         stops("written", "credit", Some(-90));
         enqueue(&store, "queue", "my own words").unwrap();
         enqueue(&store, "written", "sent already").unwrap();
-        store.conn.execute("UPDATE follow_up SET status = 'sent', claimed_at = unixepoch() WHERE session = 'written'", []).unwrap();
+        store
+            .conn
+            .execute("UPDATE follow_up SET status = 'sent', claimed_at = unixepoch() WHERE session = 'written'", [])
+            .unwrap();
         std::fs::write(dir.join("sessions.json"), r#"{"archived":{"session:archived":5}}"#).unwrap();
 
-        assert_eq!(go_on_after_reset(&store, now).unwrap(), [("later".into(), now + 3000)].into(), "only what comes after the person asked for it");
+        assert_eq!(
+            go_on_after_reset(&store, now).unwrap(),
+            [("later".into(), now + 3000)].into(),
+            "only what comes after the person asked for it"
+        );
         assert!(texts("back").is_empty());
         go_on_after_reset(&store, now - 3600).unwrap();
         assert_eq!(texts("back"), [WORDS]);

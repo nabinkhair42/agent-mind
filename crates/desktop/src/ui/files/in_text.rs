@@ -1,12 +1,14 @@
 //! The files and pictures that the text of an answer names.
 
 use super::{Files, chip, icon, leads, tip};
+use crate::theme;
 use crate::ui::picture::fit;
 use crate::ui::secret;
-use crate::theme;
 use agentmind_desktop::app::shown_path;
 use agentmind_desktop::files::{self, Named};
-use gpui_kit::component::text::{InlineElement, InlineRenderContext, MarkdownNode, MarkdownParseContext, MarkdownPlugin, markdown_ast::Node};
+use gpui_kit::component::text::{
+    InlineElement, InlineRenderContext, MarkdownNode, MarkdownParseContext, MarkdownPlugin, markdown_ast::Node,
+};
 use gpui_kit::component::{ActiveTheme as _, Icon, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -43,14 +45,21 @@ impl MarkdownPlugin for InFile {
         Some(MarkdownNode::new("file", FileNode { named, label }).text(text))
     }
 
-    fn render_inline(&self, node: &MarkdownNode, at: &InlineRenderContext, _: &mut Window, cx: &mut App) -> Option<InlineElement> {
+    fn render_inline(
+        &self,
+        node: &MarkdownNode,
+        at: &InlineRenderContext,
+        _: &mut Window,
+        cx: &mut App,
+    ) -> Option<InlineElement> {
         let FileNode { named, label } = node.data()?;
         let (theme, opens) = (cx.theme(), self.0.read(cx).opens(&named.path));
         let shown = shown_path(&named.path);
         let (folder, name) = shown.split_at(shown.len() - named.parts().1.len().min(shown.len()));
         let name = div().min_w_0().truncate().text_color(theme.foreground).child(label.clone().unwrap_or(name.into()));
         // A long folder is cut before the name of the file.
-        let folder = (label.is_none() && !folder.is_empty()).then(|| div().min_w_0().flex_shrink(1000.).truncate().child(folder.to_string()));
+        let folder = (label.is_none() && !folder.is_empty())
+            .then(|| div().min_w_0().flex_shrink(1000.).truncate().child(folder.to_string()));
         let line = named.line.filter(|_| label.is_none()).map(|line| div().flex_none().child(format!(":{line}")));
         let whole = named.line.map_or(shown.clone(), |line| format!("{shown}:{line}"));
         let chip = chip("file", icon(Some(named.kind)), cx)
@@ -89,14 +98,16 @@ impl PictureNode {
                     let quote = rest.chars().next().filter(|c| "\"'".contains(*c))?;
                     Some(rest[1..].split_once(quote)?.0.to_string())
                 };
-                (!tag.contains('<')).then(|| Self { url: said("src").unwrap_or_default(), alt: said("alt").unwrap_or_default() })
+                (!tag.contains('<'))
+                    .then(|| Self { url: said("src").unwrap_or_default(), alt: said("alt").unwrap_or_default() })
             }
             _ => None,
         }
     }
 
     fn name(&self) -> String {
-        let last = || self.url.split(['?', '#']).next().unwrap_or_default().rsplit(['/', '\\']).next().unwrap_or_default();
+        let last =
+            || self.url.split(['?', '#']).next().unwrap_or_default().rsplit(['/', '\\']).next().unwrap_or_default();
         let name = if self.alt.trim().is_empty() { last() } else { &self.alt };
         if name.is_empty() { "Picture".into() } else { shown_path(name) }
     }
@@ -104,8 +115,16 @@ impl PictureNode {
     /// In place of a picture that is not shown.
     fn chip(&self, cx: &App) -> Stateful<Div> {
         let (url, web) = (self.url.clone(), crate::ui::links::is_web(&self.url));
-        let chip = chip("picture", Icon::new(assets::IconName::Image), cx).role(Role::Image).aria_label(self.name()).child(div().min_w_0().child(secret::line("alt", &self.name(), cx)));
-        let chip = chip.when(!url.is_empty(), |d| d.tooltip(tip(shown_path(&url), move |_| if web { "Not loaded. Open it in the browser" } else { "Not shown: it is not there, or cannot be read" }.into())));
+        let chip = chip("picture", Icon::new(assets::IconName::Image), cx)
+            .role(Role::Image)
+            .aria_label(self.name())
+            .child(div().min_w_0().child(secret::line("alt", &self.name(), cx)));
+        let chip = chip.when(!url.is_empty(), |d| {
+            d.tooltip(tip(shown_path(&url), move |_| {
+                if web { "Not loaded. Open it in the browser" } else { "Not shown: it is not there, or cannot be read" }
+                    .into()
+            }))
+        });
         chip.when(web, |d| d.cursor_pointer().on_click(move |_, _, cx| cx.open_url(&url)))
     }
 
@@ -115,7 +134,12 @@ impl PictureNode {
         };
         let fits = fit(size, Size { width: theme::MEASURE, height: theme::PICTURE });
         let name = SharedString::from(self.name());
-        let place = div().id(ElementId::Name(self.url.clone().into())).role(Role::Image).aria_label(name.clone()).rounded(theme::SURFACE_RADIUS).test_support();
+        let place = div()
+            .id(ElementId::Name(self.url.clone().into()))
+            .role(Role::Image)
+            .aria_label(name.clone())
+            .rounded(theme::SURFACE_RADIUS)
+            .test_support();
         let Some(image) = image else { return frame(fits, place.bg(cx.theme().muted)) };
         let Some(shot) = files.read(cx).shot(&self.url, name) else { return frame(fits, place) };
         let larger = shot.clone();
@@ -141,22 +165,40 @@ impl MarkdownPlugin for InPicture {
     fn parse(&self, node: &Node, cx: &MarkdownParseContext<'_>) -> Option<MarkdownNode> {
         let found = match node {
             Node::Paragraph(paragraph) if self.alone => {
-                let blank = |node: &&Node| matches!(node, Node::Break(_)) || matches!(node, Node::Text(text) if text.value.trim().is_empty());
-                paragraph.children.iter().filter(|node| !blank(node)).map(PictureNode::of).collect::<Option<Vec<_>>>()?
+                let blank = |node: &&Node| {
+                    matches!(node, Node::Break(_)) || matches!(node, Node::Text(text) if text.value.trim().is_empty())
+                };
+                paragraph
+                    .children
+                    .iter()
+                    .filter(|node| !blank(node))
+                    .map(PictureNode::of)
+                    .collect::<Option<Vec<_>>>()?
             }
             node => vec![PictureNode::of(node)?],
         };
         let source = cx.node_source(node).unwrap_or_default().to_string();
         let label = found.iter().map(PictureNode::name).collect::<Vec<_>>().join(", ");
-        (!found.is_empty()).then(|| MarkdownNode::new(self.name().to_string(), found).text(source).accessibility_label(label))
+        (!found.is_empty())
+            .then(|| MarkdownNode::new(self.name().to_string(), found).text(source).accessibility_label(label))
     }
 
     fn render(&self, node: &MarkdownNode, _: &mut Window, cx: &mut App) -> impl IntoElement {
         let found = node.data::<Vec<PictureNode>>().cloned().unwrap_or_default();
-        v_flex().w_full().items_start().gap(theme::CLOSE).children(found.iter().map(|picture| picture.show(&self.files, cx)).collect::<Vec<_>>())
+        v_flex()
+            .w_full()
+            .items_start()
+            .gap(theme::CLOSE)
+            .children(found.iter().map(|picture| picture.show(&self.files, cx)).collect::<Vec<_>>())
     }
 
-    fn render_inline(&self, node: &MarkdownNode, at: &InlineRenderContext, _: &mut Window, cx: &mut App) -> Option<InlineElement> {
+    fn render_inline(
+        &self,
+        node: &MarkdownNode,
+        at: &InlineRenderContext,
+        _: &mut Window,
+        cx: &mut App,
+    ) -> Option<InlineElement> {
         in_line(at, node.data::<Vec<PictureNode>>()?.first()?.chip(cx))
     }
 }

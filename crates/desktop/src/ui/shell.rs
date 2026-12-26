@@ -107,12 +107,15 @@ impl Shell {
 
         let board = cx.new(|cx| Board::new(shared.clone(), cx));
         let results = cx.new(|_| Results::new(shared.clone()));
-        let search = cx.new(|cx| InputState::new(window, cx).placeholder("Search sessions, messages, commits and files…"));
+        let search =
+            cx.new(|cx| InputState::new(window, cx).placeholder("Search sessions, messages, commits and files…"));
         let sidebar = cx.new(|cx| Sidebar::new(shared.clone(), cx));
         let task = cx.new(|cx| TaskPage::new(shared.clone(), window, cx));
         let mut watch = vec![
             cx.subscribe_in(&task, window, |this, _, _: &Ended, window, cx| this.ended(window, cx)),
-            cx.subscribe_in(&board, window, |this, _, open: &OpenSession, window, cx| this.open(open.clone(), window, cx)),
+            cx.subscribe_in(&board, window, |this, _, open: &OpenSession, window, cx| {
+                this.open(open.clone(), window, cx)
+            }),
             cx.subscribe_in(&results, window, |this, _, open: &OpenSession, window, cx| {
                 // First, because closing gives the focus back to where it was.
                 window.close_dialog(cx);
@@ -135,7 +138,32 @@ impl Shell {
         // A Mac and Windows know the look by now; on Linux this and the call above are what reads it.
         theme::show(layout.look, Some(window), cx);
         board.focus_handle(cx).focus(window, cx);
-        let this = Self { shared, overview: None, import: None, sessions: Vec::new(), listed: Vec::new(), stale: None, task, writing: false, project: None, sidebar, over: false, toggle: cx.focus_handle(), board, results, session: None, settings: None, search, changed, told: None, _reading: reading, placing: Task::ready(()), widening: Task::ready(()), trying: false, _watch: watch };
+        let this = Self {
+            shared,
+            overview: None,
+            import: None,
+            sessions: Vec::new(),
+            listed: Vec::new(),
+            stale: None,
+            task,
+            writing: false,
+            project: None,
+            sidebar,
+            over: false,
+            toggle: cx.focus_handle(),
+            board,
+            results,
+            session: None,
+            settings: None,
+            search,
+            changed,
+            told: None,
+            _reading: reading,
+            placing: Task::ready(()),
+            widening: Task::ready(()),
+            trying: false,
+            _watch: watch,
+        };
         this.read_name(cx);
         this.look_for_starters(cx);
         this
@@ -148,7 +176,9 @@ impl Shell {
             loop {
                 let Ok(backend) = this.read_with(cx, |this, _| this.shared.backend.clone()) else { return };
                 // Asked before the sessions, which would else miss what was read between the two.
-                let read = cx.background_spawn(async move { (first.then(|| backend.import().ok()).flatten().filter(|import| import.reading), backend.overview()) });
+                let read = cx.background_spawn(async move {
+                    (first.then(|| backend.import().ok()).flatten().filter(|import| import.reading), backend.overview())
+                });
                 let (import, overview) = read.await;
                 first = import.is_some();
                 let shown = this.update_in(cx, |this, window, cx| {
@@ -212,7 +242,10 @@ impl Shell {
                     let show = move |window: &mut Window, cx: &mut App| {
                         let _ = shell.update(cx, |this, cx| this.go(Go::Settings(Page::General), window, cx));
                     };
-                    Toast::new("update", Tone::You, format!("AgentMind {version} is ready")).about("It starts when AgentMind starts again.").act("Show", show).show(window, cx);
+                    Toast::new("update", Tone::You, format!("AgentMind {version} is ready"))
+                        .about("It starts when AgentMind starts again.")
+                        .act("Show", show)
+                        .show(window, cx);
                 }
                 cx.notify();
             }),
@@ -254,7 +287,14 @@ impl Shell {
         let Bounds { origin, size } = now.get_bounds();
         let screen = window.display(cx).and_then(|screen| screen.uuid().ok()).map(|id| id.into_bytes());
         let maximized = matches!(now, WindowBounds::Maximized(_));
-        let place = Place { screen, x: origin.x.into(), y: origin.y.into(), width: size.width.into(), height: size.height.into(), maximized };
+        let place = Place {
+            screen,
+            x: origin.x.into(),
+            y: origin.y.into(),
+            width: size.width.into(),
+            height: size.height.into(),
+            maximized,
+        };
         self.shared.keep_layout(|layout| layout.window = Some(place), cx);
     }
 
@@ -280,11 +320,13 @@ impl Shell {
     }
 
     fn try_again(&self, id: &'static str, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        parts::starts(parts::normal(id, "Try again"), assets::IconName::RefreshCw, self.trying).on_click(cx.listener(|this, _, _, cx| {
-            this.trying = true;
-            this.refresh();
-            cx.notify();
-        }))
+        parts::starts(parts::normal(id, "Try again"), assets::IconName::RefreshCw, self.trying).on_click(cx.listener(
+            |this, _, _, cx| {
+                this.trying = true;
+                this.refresh();
+                cx.notify();
+            },
+        ))
     }
 
     fn show(&mut self, overview: Result<Overview, String>, window: &mut Window, cx: &mut Context<Self>) {
@@ -295,13 +337,21 @@ impl Shell {
             return cx.notify();
         }
         if let Ok(overview) = &overview {
-            self.shared.busy.borrow_mut().see(&overview.sessions.iter().map(Session::itself).collect::<Vec<_>>(), now());
+            self.shared
+                .busy
+                .borrow_mut()
+                .see(&overview.sessions.iter().map(Session::itself).collect::<Vec<_>>(), now());
             if self.shared.kept().follow(&overview.sessions) {
                 self.shared.save_kept(cx);
             }
         }
         if let (Some(Ok(before)), Ok(now)) = (&self.overview, &overview)
-            && self.shared.kept().notice(&before.sessions, &now.sessions, self.on_screen(cx).as_deref(), window.is_window_active())
+            && self.shared.kept().notice(
+                &before.sessions,
+                &now.sessions,
+                self.on_screen(cx).as_deref(),
+                window.is_window_active(),
+            )
         {
             self.shared.save_kept(cx);
         }
@@ -321,7 +371,10 @@ impl Shell {
 
     /// The session on the page.
     fn on_screen(&self, cx: &App) -> Option<String> {
-        self.session.as_ref().filter(|_| !self.writing && self.settings.is_none()).map(|open| open.read(cx).session().id.clone())
+        self.session
+            .as_ref()
+            .filter(|_| !self.writing && self.settings.is_none())
+            .map(|open| open.read(cx).session().id.clone())
     }
 
     /// Gives every session its own name, and the sidebar and the board all but the archived ones. `now` says that the person
@@ -382,7 +435,11 @@ impl Shell {
                 search.focus_handle(cx).focus(window, cx);
             }
             let moved = results.clone();
-            let dialog = dialog.w(theme::PALETTE).margin_top(theme::PALETTE_TOP).close_button(false).entrance(DialogEntrance::None);
+            let dialog = dialog
+                .w(theme::PALETTE)
+                .margin_top(theme::PALETTE_TOP)
+                .close_button(false)
+                .entrance(DialogEntrance::None);
             dialog.p_0().rounded(theme::TRAY_RADIUS).bg(cx.theme().muted).child(
                 results::palette(&search, &results, window, cx)
                     .id("search")
@@ -427,7 +484,11 @@ impl Shell {
             full: window.is_fullscreen(),
             sidebar: self.over || !folded(&self.shared, window),
             changes: session.map(|session| session.read(cx).changes_seen(window)),
-            back: self.over || self.settings.is_some() || self.writing || self.session.is_some() || self.project.is_some(),
+            back: self.over
+                || self.settings.is_some()
+                || self.writing
+                || self.session.is_some()
+                || self.project.is_some(),
             previous: sidebar.beside(-1).is_some(),
             next: sidebar.beside(1).is_some(),
             update: self.shared.updates.read(cx).waiting().is_some(),

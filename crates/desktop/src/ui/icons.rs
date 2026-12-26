@@ -18,10 +18,76 @@ use std::time::Duration;
 struct Marks;
 
 // Icons of the kit's own set that it does not put into a program by itself.
-gpui_kit::assets::icon_assets!(More, [
-    Archive, ArchiveRestore, ArrowUpRight, BookOpen, Bot, Brain, ChartColumn, CircleArrowDown, CircleDashed, CircleDot, Code, Columns2, Cpu, CornerDownLeft, CornerDownRight, Download, Eye, File, FileDiff, FileBraces, FileCode, FileText, FolderDown, FolderGit2, Forward, Gauge, GitBranch, GripVertical, Hand, Infinity, Keyboard, ListChecks, MessageSquare, FoldVertical, GitCommitHorizontal, GitMerge, GitPullRequest, GitPullRequestClosed, GitPullRequestDraft, Image, Laptop, ListEnd, ListTree, LogIn, Monitor, Paperclip, Pencil, Pin, PinOff, Plug, ScrollText, ShieldCheck, ShieldOff, Split, SquareArrowRight, SquareDot, SquareKanban,
-    SquareMinus, SquarePlus, SquareSlash, TextWrap, Trash, UnfoldVertical, Unplug, Wrench,
-]);
+gpui_kit::assets::icon_assets!(
+    More,
+    [
+        Archive,
+        ArchiveRestore,
+        ArrowUpRight,
+        BookOpen,
+        Bot,
+        Brain,
+        ChartColumn,
+        CircleArrowDown,
+        CircleDashed,
+        CircleDot,
+        Code,
+        Columns2,
+        Cpu,
+        CornerDownLeft,
+        CornerDownRight,
+        Download,
+        Eye,
+        File,
+        FileDiff,
+        FileBraces,
+        FileCode,
+        FileText,
+        FolderDown,
+        FolderGit2,
+        Forward,
+        Gauge,
+        GitBranch,
+        GripVertical,
+        Hand,
+        Infinity,
+        Keyboard,
+        ListChecks,
+        MessageSquare,
+        FoldVertical,
+        GitCommitHorizontal,
+        GitMerge,
+        GitPullRequest,
+        GitPullRequestClosed,
+        GitPullRequestDraft,
+        Image,
+        Laptop,
+        ListEnd,
+        ListTree,
+        LogIn,
+        Monitor,
+        Paperclip,
+        Pencil,
+        Pin,
+        PinOff,
+        Plug,
+        ScrollText,
+        ShieldCheck,
+        ShieldOff,
+        Split,
+        SquareArrowRight,
+        SquareDot,
+        SquareKanban,
+        SquareMinus,
+        SquarePlus,
+        SquareSlash,
+        TextWrap,
+        Trash,
+        UnfoldVertical,
+        Unplug,
+        Wrench,
+    ]
+);
 
 /// How strong the part of a sign is that has no light.
 const DIM: f32 = 0.25;
@@ -50,18 +116,31 @@ pub fn agentmind() -> Icon {
 /// and few frames are enough. It stands at `from` for somebody who wants less motion, and in a window that nobody sees.
 fn fades(from: f32, to: f32) -> TimedTransformation {
     let of = Transformation::alpha;
-    TimedTransformation::new(Duration::from_millis(1800)).from(of(from)).to(of(to)).with_easing(Easing::EaseInOut).alternate().with_max_fps(20.)
+    TimedTransformation::new(Duration::from_millis(1800))
+        .from(of(from))
+        .to(of(to))
+        .with_easing(Easing::EaseInOut)
+        .alternate()
+        .with_max_fps(20.)
 }
 
 /// The sign of one step that runs: a dot that fades and comes back.
 pub fn runs(cx: &App) -> impl IntoElement + use<> {
-    svg().path("works/step.svg").size(theme::SMALL_ICON).flex_none().text_color(cx.theme().foreground).with_timed_transformation(fades(1., DIM))
+    svg()
+        .path("works/step.svg")
+        .size(theme::SMALL_ICON)
+        .flex_none()
+        .text_color(cx.theme().foreground)
+        .with_timed_transformation(fades(1., DIM))
 }
 
 /// The sign of an agent that works: the mark of AgentMind, in which a light goes from one tile to the other and back.
 pub fn works(size: Pixels, color: Hsla) -> impl IntoElement + use<> {
     let part = |name: &'static str| svg().path(name).absolute().inset_0().size(size).text_color(color);
-    let tiles = [part("works/first.svg").with_timed_transformation(fades(1., DIM)), part("works/second.svg").with_timed_transformation(fades(DIM, 1.))];
+    let tiles = [
+        part("works/first.svg").with_timed_transformation(fades(1., DIM)),
+        part("works/second.svg").with_timed_transformation(fades(DIM, 1.)),
+    ];
     div().relative().flex_none().size(size).children(tiles).child(part("works/dot.svg"))
 }
 
@@ -109,7 +188,10 @@ pub fn worktree(session: &Session, cx: &App) -> Option<impl IntoElement + use<>>
     let words = SharedString::from(words::worktree(session)?);
     let icon = Icon::new(assets::IconName::FolderGit2).with_size(theme::MARK).text_color(cx.theme().muted_foreground);
     let mark = div().id("worktree").flex_none().role(Role::Image).aria_label(words.clone());
-    Some(mark.tooltip(move |window, cx| Tooltip::new(words.clone()).max_w(theme::DIALOG_WIDTH).build(window, cx)).child(icon))
+    Some(
+        mark.tooltip(move |window, cx| Tooltip::new(words.clone()).max_w(theme::DIALOG_WIDTH).build(window, cx))
+            .child(icon),
+    )
 }
 
 /// The icon of an agent, which says the agent's name when the pointer rests on it.

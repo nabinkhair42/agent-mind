@@ -2,7 +2,10 @@
 
 use super::delivery::{change, confirm, fail_abandoned, goes, signal, waiting};
 use super::outgoing::fail_old;
-use super::{Agent, Command, Given, Homes, MAX_BYTES, Queued, Res, SCHEMA, acp, agents, codex, data_folder, is_id, modes, opencode, vscode};
+use super::{
+    Agent, Command, Given, Homes, MAX_BYTES, Queued, Res, SCHEMA, acp, agents, codex, data_folder, is_id, modes,
+    opencode, vscode,
+};
 use crate::outgoing::LONGEST;
 use agentmind::models::Choice;
 use agentmind::store::{Store, TELL};
@@ -24,7 +27,8 @@ pub fn enqueue_with(store: &Store, session: &str, text: &str, choice: &Choice) -
 }
 
 /// Whether the `sender` of a follow-up is another computer that this person did not call their own. For SQL.
-pub(super) const THEIRS: &str = "(sender IS NOT NULL AND NOT EXISTS (SELECT 1 FROM meta WHERE key = 'mine:' || sender))";
+pub(super) const THEIRS: &str =
+    "(sender IS NOT NULL AND NOT EXISTS (SELECT 1 FROM meta WHERE key = 'mine:' || sender))";
 
 /// Saves a follow-up from another computer in the team. The agent is told who sent it, and it does not count as the words
 /// of this computer's user, unless that computer is theirs too. It fails if that computer is removed before it is delivered.
@@ -64,7 +68,9 @@ pub fn send_again(store: &Store, session: &str, id: i64) -> Res<i64> {
         turns::speaks(db, session)?;
         Ok(id)
     })?;
-    saved.ok_or_else(|| "This cannot be sent again: it did not fail, or the computer that sent it or takes it left the team.".into())
+    saved.ok_or_else(|| {
+        "This cannot be sent again: it did not fail, or the computer that sent it or takes it left the team.".into()
+    })
 }
 
 /// Saves a command that this computer's user typed for a session here, such as `/compact`. For Claude Code only one that
@@ -91,14 +97,17 @@ pub fn commands(homes: &Homes, agent: Agent, session: &str) -> Vec<Command> {
 /// agent may do. `listed` can take ten seconds and is asked only for a command.
 pub(super) fn offered(text: &str, listed: impl FnOnce() -> Vec<Command>) -> Res<()> {
     match command(text) {
-        Some((name, _)) if !listed().iter().any(|command| command.name == name) => Err(format!("The agent does not offer /{name} here now, so nothing was sent.").into()),
+        Some((name, _)) if !listed().iter().any(|command| command.name == name) => {
+            Err(format!("The agent does not offer /{name} here now, so nothing was sent.").into())
+        }
         _ => Ok(()),
     }
 }
 
 /// The command a follow-up begins with, and what stands behind it.
 pub fn command(text: &str) -> Option<(&str, &str)> {
-    let (name, rest) = text.trim().strip_prefix('/').map(|text| text.split_once(char::is_whitespace).unwrap_or((text, "")))?;
+    let (name, rest) =
+        text.trim().strip_prefix('/').map(|text| text.split_once(char::is_whitespace).unwrap_or((text, "")))?;
     (!name.is_empty()).then(|| (name, rest.trim_start()))
 }
 
@@ -132,7 +141,13 @@ fn arrange(store: &Store, session: &str, id: i64, before: Option<i64>, sender: O
 
 /// The follow-ups that wait where this one waits, in their new order, and the places they share. None when it no longer
 /// waits, or `before` was removed. `before` can be any follow-up of the session, also one that was taken a moment ago.
-pub(super) fn order(db: &Connection, session: &str, id: i64, before: Option<i64>, sender: Option<&str>) -> rusqlite::Result<Option<(Vec<i64>, Vec<i64>)>> {
+pub(super) fn order(
+    db: &Connection,
+    session: &str,
+    id: i64,
+    before: Option<i64>,
+    sender: Option<&str>,
+) -> rusqlite::Result<Option<(Vec<i64>, Vec<i64>)>> {
     let mut stmt = db.prepare_cached(
         "SELECT id, coalesce(place, id) FROM follow_up WHERE session = ?1 AND status IN ('waiting', 'there')
            AND status = (SELECT status FROM follow_up WHERE id = ?2) AND (?3 IS NULL OR sender = ?3) ORDER BY 2",
@@ -143,7 +158,9 @@ pub(super) fn order(db: &Connection, session: &str, id: i64, before: Option<i64>
     let mut end = i64::MAX;
     if let Some(before) = before {
         let sql = "SELECT coalesce(place, id) FROM follow_up WHERE id = ?1 AND session = ?2";
-        let Some(place) = db.query_row(sql, params![before, session], |r| r.get(0)).optional()? else { return Ok(None) };
+        let Some(place) = db.query_row(sql, params![before, session], |r| r.get(0)).optional()? else {
+            return Ok(None);
+        };
         end = place;
     }
     let to = places.iter().enumerate().filter(|(ix, place)| *ix != from && **place < end).count();
@@ -156,7 +173,11 @@ pub(super) fn order(db: &Connection, session: &str, id: i64, before: Option<i64>
 /// what is stored, as with a hidden secret, nothing changes. The words of a teammate or another agent are theirs alone.
 /// `command` says that the new words are one that `commands` names.
 pub fn reword(store: &Store, session: &str, id: i64, was: &str, text: &str, command: bool) -> Res<()> {
-    if command { check_command(text)? } else { check(text)? }
+    if command {
+        check_command(text)?
+    } else {
+        check(text)?
+    }
     let text = if command { text.trim() } else { text };
     store.conn.execute_batch(SCHEMA)?;
     let changed = change(store, session, |db| {
@@ -186,7 +207,10 @@ const TOO_LATE: &str = "It is being sent or was sent already.";
 pub fn send_now(store: &Store, session: &str, id: i64) -> Res<()> {
     store.conn.execute_batch(SCHEMA)?;
     let sql = "SELECT text, status, sender IS NULL AND told IS NULL AND computer IS NULL, choice IS NOT NULL FROM follow_up WHERE id = ?1 AND session = ?2";
-    let row = store.conn.query_row(sql, params![id, session], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))).optional()?;
+    let row = store
+        .conn
+        .query_row(sql, params![id, session], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))
+        .optional()?;
     let (text, status, mine, chosen): (String, String, bool, bool) = row.ok_or("It was removed.")?;
     if !mine {
         return Err("Only what you wrote for a session on this computer can be sent now.".into());
@@ -200,7 +224,9 @@ pub fn send_now(store: &Store, session: &str, id: i64) -> Res<()> {
     if chosen && status == "waiting" {
         return Err("The running turn keeps its model and its mode.".into());
     }
-    change(store, session, |db| db.execute("UPDATE follow_up SET now = 1, held = NULL WHERE id = ?1 AND status = 'waiting'", [id]))?;
+    change(store, session, |db| {
+        db.execute("UPDATE follow_up SET now = 1, held = NULL WHERE id = ?1 AND status = 'waiting'", [id])
+    })?;
     Ok(())
 }
 
@@ -219,7 +245,8 @@ pub fn remove(store: &Store, session: &str, id: i64) -> Res<()> {
 /// Takes everything of a session out of the queue, for one that the person deletes. Returns the texts.
 pub fn forget(store: &Store, session: &str) -> Res<Vec<String>> {
     store.conn.execute_batch(SCHEMA)?;
-    let mut stmt = store.conn.prepare("DELETE FROM follow_up WHERE session = ?1 AND computer IS NULL RETURNING text")?;
+    let mut stmt =
+        store.conn.prepare("DELETE FROM follow_up WHERE session = ?1 AND computer IS NULL RETURNING text")?;
     Ok(stmt.query_map([session], |r| r.get(0))?.collect::<Result<_, _>>()?)
 }
 
@@ -238,14 +265,22 @@ pub(super) fn signed(what: &str, name: &str, text: &str) -> Res<String> {
     Ok(format!("{NOT_TYPED}{what} from \"{}{BELOW}{text}", name.trim()))
 }
 
-pub(super) fn insert(store: &Store, session: &str, text: &str, sender: Option<&str>, told: Option<&str>, choice: &Choice) -> Res<i64> {
+pub(super) fn insert(
+    store: &Store,
+    session: &str,
+    text: &str,
+    sender: Option<&str>,
+    told: Option<&str>,
+    choice: &Choice,
+) -> Res<i64> {
     check_session(session)?;
     let choice = kept(choice)?;
     store.conn.execute_batch(SCHEMA)?;
     let by_person = told.is_none() && sender.map_or(Ok(true), |id| store.is_mine(id))?;
     let saved = change(store, session, |db| {
         // Checked in the same step, because the sender can be removed at this very moment.
-        let sql = "INSERT INTO follow_up(session, text, sender, choice, told, at) SELECT ?1, ?2, ?3, ?4, ?5, unixepoch()
+        let sql =
+            "INSERT INTO follow_up(session, text, sender, choice, told, at) SELECT ?1, ?2, ?3, ?4, ?5, unixepoch()
                    WHERE ?3 IS NULL OR EXISTS (SELECT 1 FROM computer WHERE id = ?3 AND NOT removed) RETURNING id";
         if by_person {
             turns::speaks(db, session)?;
@@ -261,7 +296,10 @@ pub(super) const NUMBER: &str = "tell:?";
 
 /// The text with the number that its row gets, inside the step that saves it.
 pub(super) fn numbered(db: &Connection, text: &str) -> rusqlite::Result<String> {
-    let next: i64 = db.query_row("SELECT coalesce((SELECT seq FROM sqlite_sequence WHERE name = 'follow_up'), 0) + 1", [], |r| r.get(0))?;
+    let next: i64 =
+        db.query_row("SELECT coalesce((SELECT seq FROM sqlite_sequence WHERE name = 'follow_up'), 0) + 1", [], |r| {
+            r.get(0)
+        })?;
     // No name has such a quotation mark in it, see `signed`.
     Ok(text.replacen(&format!("{NUMBER}\""), &format!("{TELL}{next}\""), 1))
 }
@@ -313,7 +351,20 @@ fn select(store: &Store, rest: &str, params: impl rusqlite::Params) -> Res<Vec<Q
         let there = status == "there";
         let sending = status == "sending" || given.is_some();
         let status = if sending || there { "waiting".into() } else { status };
-        Ok(Queued { id: r.get(0)?, session: r.get(1)?, text: r.get(2)?, status, sending, given, theirs: r.get(4)?, computer: r.get(5)?, there, at: r.get(6)?, until: r.get(7)?, again: r.get(8)? })
+        Ok(Queued {
+            id: r.get(0)?,
+            session: r.get(1)?,
+            text: r.get(2)?,
+            status,
+            sending,
+            given,
+            theirs: r.get(4)?,
+            computer: r.get(5)?,
+            there,
+            at: r.get(6)?,
+            until: r.get(7)?,
+            again: r.get(8)?,
+        })
     })?;
     Ok(rows.collect::<Result<_, _>>()?)
 }
@@ -374,7 +425,9 @@ pub(super) fn check(text: &str) -> Res<()> {
         return Err("Write something first.".into());
     }
     if start.starts_with(['/', '!']) {
-        return Err("This cannot start with / or !, because an agent can read that as a command. Put a word before it.".into());
+        return Err(
+            "This cannot start with / or !, because an agent can read that as a command. Put a word before it.".into(),
+        );
     }
     // No program can be started with one in its arguments, and a failed follow-up would pause those behind it.
     if text.contains('\0') {

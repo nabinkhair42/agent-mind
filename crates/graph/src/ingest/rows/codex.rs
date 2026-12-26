@@ -32,7 +32,9 @@ pub(in crate::ingest) fn codex_events(row: &Value, pass: &mut Pass) -> Vec<Event
             // shortcut: a thread imported from Claude Code shows no turns, because the copied ones carry the time of the import.
             let ended = pass.imported.is_none().then(|| Event::Ended(p["duration_ms"].as_i64()));
             match p["type"].as_str() {
-                Some("task_started" | "turn_started") => (pass.turn, pass.last.started) = (p["started_at"].as_i64(), at.into()),
+                Some("task_started" | "turn_started") => {
+                    (pass.turn, pass.last.started) = (p["started_at"].as_i64(), at.into())
+                }
                 Some("task_complete" | "turn_complete") => {
                     pass.last.ended = at.into();
                     out.extend(ended);
@@ -49,7 +51,8 @@ pub(in crate::ingest) fn codex_events(row: &Value, pass: &mut Pass) -> Vec<Event
                 }
                 Some("token_count") if p["rate_limits"].is_object() => {
                     let limits = ["primary", "secondary"].map(|name| &p["rate_limits"][name]);
-                    let full = limits.iter().filter(|limit| limit["used_percent"].as_f64().is_some_and(|used| used >= 100.));
+                    let full =
+                        limits.iter().filter(|limit| limit["used_percent"].as_f64().is_some_and(|used| used >= 100.));
                     pass.last.full = full.filter_map(|limit| limit["resets_at"].as_i64()).max();
                 }
                 _ => {}
@@ -80,7 +83,9 @@ pub(in crate::ingest) fn codex_events(row: &Value, pass: &mut Pass) -> Vec<Event
                 out.extend(patched(&unescape_patch(input)).map(Event::Edited));
                 out.extend(calls(row).map(|(id, _)| Event::Called(id.to_string())));
             }
-            Some("custom_tool_call_output" | "function_call_output") => out.extend(returned(&p["call_id"], &p["output"])),
+            Some("custom_tool_call_output" | "function_call_output") => {
+                out.extend(returned(&p["call_id"], &p["output"]))
+            }
             _ => {}
         },
         _ => {}
@@ -90,8 +95,10 @@ pub(in crate::ingest) fn codex_events(row: &Value, pass: &mut Pass) -> Vec<Event
 
 /// How the last turn went, from the part of a transcript that was read when nobody kept it.
 pub(in crate::ingest) fn codex_turns(path: &Path, end: u64) -> Res<Turn> {
-    static TURNS: LazyLock<bytes::Regex> =
-        LazyLock::new(|| bytes::Regex::new(r#""(?:turn_context|(?:task|turn)_(?:started|complete)|turn_aborted|token_count)""#).expect("a valid pattern"));
+    static TURNS: LazyLock<bytes::Regex> = LazyLock::new(|| {
+        bytes::Regex::new(r#""(?:turn_context|(?:task|turn)_(?:started|complete)|turn_aborted|token_count)""#)
+            .expect("a valid pattern")
+    });
     let (mut pass, mut line, mut rows) = (Pass::new(Source::default(), None), Vec::new(), open(path, 0)?.take(end));
     while rows.read_until(b'\n', &mut line)? > 0 {
         if TURNS.is_match(&line) {
@@ -104,7 +111,9 @@ pub(in crate::ingest) fn codex_turns(path: &Path, end: u64) -> Res<Turn> {
 
 /// A turn of Codex ended with an error. The limit that is used up was named before that.
 fn codex_failed(pass: &mut Pass, at: &str, error: &Value) {
-    let credit = error["codex_error_info"].as_str().is_some_and(|kind| kind == "usage_limit_exceeded" || kind.ends_with("_spend_limit_exceeded"));
+    let credit = error["codex_error_info"]
+        .as_str()
+        .is_some_and(|kind| kind == "usage_limit_exceeded" || kind.ends_with("_spend_limit_exceeded"));
     let until = pass.last.full.filter(|_| credit);
     pass.last.stops(at, if credit { Why::Credit } else { Why::Error }, until);
 }

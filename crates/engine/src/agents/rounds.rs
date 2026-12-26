@@ -1,7 +1,7 @@
 //! The rounds of the other parts: which sessions are open, what is delivered to them, and what goes on by itself.
 
-use super::{Agents, PAUSE, Part, QUICK, Res, safely, wait};
 use super::folders::Folders;
+use super::{Agents, PAUSE, Part, QUICK, Res, safely, wait};
 use crate::graph::{Agent, LiveMap};
 use crate::live::wants;
 use agentmind::store::{Store, held};
@@ -13,13 +13,20 @@ use std::time::Instant;
 
 /// Asks an agent again when one of its sessions did something, or when the mod in one says so. Otherwise it rests a
 /// hundred times as long as the agent took to answer, because a question can start its whole program.
-pub(super) fn watch(agent: Agent, folders: &Folders, agents: &Agents, changed: &impl Fn(), woken: &Receiver<()>) -> Res<()> {
+pub(super) fn watch(
+    agent: Agent,
+    folders: &Folders,
+    agents: &Agents,
+    changed: &impl Fn(),
+    woken: &Receiver<()>,
+) -> Res<()> {
     let store = Store::open(&folders.graph())?;
     loop {
         let asked = Instant::now();
         let answer = safely(|| Ok(messaging::live_sessions(&store, &folders.homes(), agent)?));
         if let Ok(open) = &answer {
-            safely(|| Ok(messaging::note_sizes(&store, &folders.homes(), agent, open)?)).unwrap_or_else(|e| eprintln!("agentmind: no size of a context window: {e}"));
+            safely(|| Ok(messaging::note_sizes(&store, &folders.homes(), agent, open)?))
+                .unwrap_or_else(|e| eprintln!("agentmind: no size of a context window: {e}"));
         }
         if agent == Agent::Copilot {
             let runs = messaging::vscode_runs(&folders.homes());
@@ -49,7 +56,9 @@ pub(super) fn watch(agent: Agent, folders: &Folders, agents: &Agents, changed: &
             changed();
         }
         // These two answer slowly each time, and no other computer asks for them.
-        if !matches!(agent, Agent::Claude | Agent::Codex) && agents.note_start(agent, messaging::can_start(&folders.homes(), agent)) {
+        if !matches!(agent, Agent::Claude | Agent::Codex)
+            && agents.note_start(agent, messaging::can_start(&folders.homes(), agent))
+        {
             changed();
         }
         if !wait(woken, rest.clamp(PAUSE, 10 * PAUSE)) {
@@ -61,7 +70,18 @@ pub(super) fn watch(agent: Agent, folders: &Folders, agents: &Agents, changed: &
 /// In the form that also travels between computers.
 fn shared(s: messaging::LiveSession) -> LiveSession {
     let (agent, blocked) = (s.agent.name().into(), s.blocked.map(|b| b.to_string()));
-    LiveSession { agent, session: s.session, busy: s.busy, started_at: s.started_at, needs_you: s.needs_you, can_send: s.can_send, blocked, paused: None, joins: s.joins, does: Default::default() }
+    LiveSession {
+        agent,
+        session: s.session,
+        busy: s.busy,
+        started_at: s.started_at,
+        needs_you: s.needs_you,
+        can_send: s.can_send,
+        blocked,
+        paused: None,
+        joins: s.joins,
+        does: Default::default(),
+    }
 }
 
 pub(super) fn deliver(agent: Agent, folders: &Folders, agents: &Agents, woken: &Receiver<()>) -> Res<()> {
@@ -79,7 +99,13 @@ pub(super) fn deliver(agent: Agent, folders: &Folders, agents: &Agents, woken: &
 }
 
 /// `answered` says that a teammate who sent a follow-up here can hear more about it.
-pub(super) fn tend(folders: &Folders, agents: &Agents, changed: &impl Fn(), answered: &impl Fn(), woken: &Receiver<()>) -> Res<()> {
+pub(super) fn tend(
+    folders: &Folders,
+    agents: &Agents,
+    changed: &impl Fn(),
+    answered: &impl Fn(),
+    woken: &Receiver<()>,
+) -> Res<()> {
     let store = Store::open(&folders.graph())?;
     let (mut seen, mut theirs, mut queue) = ((0, 0), (0, 0, 0), Vec::new());
     loop {

@@ -1,7 +1,7 @@
 //! The card that says what a session is about: beside its row in the sidebar, and at its name in a text.
 
-use super::{Shared, icons, now, secret};
 use super::parts::{Tone, sign};
+use super::{Shared, icons, now, secret};
 use crate::theme;
 use agentmind_desktop::app;
 use agentmind_desktop::graph::Session;
@@ -34,7 +34,12 @@ pub fn card(session: &Session, shared: &Shared, window: &Window, cx: &App) -> Di
     });
     let fact = |icon: Icon, name: &str| {
         let icon = icon.with_size(theme::SMALL_ICON).flex_none();
-        h_flex().h(px(28.)).min_w_0().gap(theme::CLOSE).child(icon).child(div().min_w_0().truncate().child(name.to_string()))
+        h_flex()
+            .h(px(28.))
+            .min_w_0()
+            .gap(theme::CLOSE)
+            .child(icon)
+            .child(div().min_w_0().truncate().child(name.to_string()))
     };
     let computer = match words::computer(session) {
         Some(theirs) => fact(Icon::new(assets::IconName::Monitor), theirs),
@@ -59,8 +64,20 @@ pub fn card(session: &Session, shared: &Shared, window: &Window, cx: &App) -> Di
                     div()
                         .flex()
                         .gap(theme::NEAR)
-                        .child(div().flex_1().min_w_0().font_weight(FontWeight::MEDIUM).child(secret::lines("whole-title", &session.title, 3, cx)))
-                        .child(div().flex_none().text_size(theme::SMALL).text_color(quiet).font_features(theme::numbers()).child(words::ago(session.at, now()))),
+                        .child(div().flex_1().min_w_0().font_weight(FontWeight::MEDIUM).child(secret::lines(
+                            "whole-title",
+                            &session.title,
+                            3,
+                            cx,
+                        )))
+                        .child(
+                            div()
+                                .flex_none()
+                                .text_size(theme::SMALL)
+                                .text_color(quiet)
+                                .font_features(theme::numbers())
+                                .child(words::ago(session.at, now())),
+                        ),
                 )
                 .children(said),
         )

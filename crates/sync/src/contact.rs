@@ -2,10 +2,13 @@
 
 mod address;
 
-pub(crate) use address::{ADDRESS, HINT, address, address_at, keep_address, possible};
 use crate::invites::KNOCK_WAIT;
 use crate::questions::{Ask, Fate, Live, News, question, said};
-use crate::{ASK, CONNECT_WAIT, DISCONNECTED, Error, HELLO_WAIT, JOIN, Link, MAX_OPEN, MESSAGE_WAIT, NOT_READY, OTHER_VERSION, GONE, REFUSED, Res, SILENCE, SYNC, Team, log_once};
+use crate::{
+    ASK, CONNECT_WAIT, DISCONNECTED, Error, GONE, HELLO_WAIT, JOIN, Link, MAX_OPEN, MESSAGE_WAIT, NOT_READY,
+    OTHER_VERSION, REFUSED, Res, SILENCE, SYNC, Team, log_once,
+};
+pub(crate) use address::{ADDRESS, HINT, address, address_at, keep_address, possible};
 use agentmind::store::{Store, held};
 use agentmind::team::{Apart, Peer};
 use iroh::endpoint::{ConnectError, Connection, ConnectionError, Incoming, RecvStream, SendStream, VarInt};
@@ -118,7 +121,9 @@ impl Team {
             if let Ok((version, removed)) = look.await {
                 seen = Some(version);
                 if let Some(removed) = removed {
-                    let before: HashSet<String> = known.replace(removed.iter().cloned().collect()).unwrap_or_else(|| removed.iter().cloned().collect());
+                    let before: HashSet<String> = known
+                        .replace(removed.iter().cloned().collect())
+                        .unwrap_or_else(|| removed.iter().cloned().collect());
                     self.shut_out(&removed.into_iter().filter(|id| !before.contains(id)).collect::<Vec<_>>());
                 }
             }
@@ -135,7 +140,8 @@ impl Team {
 
     /// Knows at any time whether a computer can be reached and what its sessions do.
     async fn keep_in_touch(&self, id: &str) {
-        let (mut wake, mut moved, called) = (self.wake.subscribe(), self.moved.subscribe(), self.touch(id, |t| t.called.clone()));
+        let (mut wake, mut moved, called) =
+            (self.wake.subscribe(), self.moved.subscribe(), self.touch(id, |t| t.called.clone()));
         let (mut resets, mut pause) = (0, AGAIN);
         while !matches!(self.peer(id).await, Ok(None)) {
             let link = self.follow(id, &called).await;
@@ -194,17 +200,26 @@ impl Team {
                 Err(_) if !std::mem::replace(&mut failed, true) => continue,
                 Err(_) => {
                     conn.close(VarInt::from_u32(0), b"");
-                    return Ok(Link::Stopped(format!("{} is online but does not answer. AgentMind keeps trying.", peer.name)));
+                    return Ok(Link::Stopped(format!(
+                        "{} is online but does not answer. AgentMind keeps trying.",
+                        peer.name
+                    )));
                 }
             };
             failed = false;
             // It decides only about what it was asked, and once.
-            fates.retain(|(request, _)| about.iter().position(|asked| asked == request).map(|at| about.swap_remove(at)).is_some());
+            fates.retain(|(request, _)| {
+                about.iter().position(|asked| asked == request).map(|at| about.swap_remove(at)).is_some()
+            });
             if !fates.is_empty() {
-                let told = |fate| if let Fate::Failed(why) = fate { Fate::Failed(said(&peer.name, &why)) } else { fate };
+                let told =
+                    |fate| if let Fate::Failed(why) = fate { Fate::Failed(said(&peer.name, &why)) } else { fate };
                 let fates: Vec<_> = fates.into_iter().map(|(request, fate)| (request, told(fate))).collect();
                 let (handler, from) = (self.handler.clone(), id.to_string());
-                let _ = tokio::task::spawn_blocking(move || fates.into_iter().for_each(|(request, fate)| handler.ended(&from, &request, fate))).await;
+                let _ = tokio::task::spawn_blocking(move || {
+                    fates.into_iter().for_each(|(request, fate)| handler.ended(&from, &request, fate))
+                })
+                .await;
             }
             let there = id.to_string();
             let look = self.db(move |s| {
@@ -280,7 +295,9 @@ impl Team {
                 Some(peer) => Ok((conn, peer)),
                 None => Err(format!("{} was removed from the team.", peer.name).into()),
             },
-            Ok(Err(e)) if other_version(&e) => Err(cut(Link::Stopped(format!("{} {OTHER_VERSION}", peer.name)), &peer.name)),
+            Ok(Err(e)) if other_version(&e) => {
+                Err(cut(Link::Stopped(format!("{} {OTHER_VERSION}", peer.name)), &peer.name))
+            }
             _ => Err(cut(Link::Offline, &peer.name)),
         }
     }
@@ -341,7 +358,10 @@ impl Team {
             }
             if !self.db(|s| Ok(is_clean(s))).await? {
                 conn.close(NOT_READY, b"");
-                return Err("Nothing is shared until AgentMind has cleaned the history on this device. That happens by itself.".into());
+                return Err(
+                    "Nothing is shared until AgentMind has cleaned the history on this device. That happens by itself."
+                        .into(),
+                );
             }
             conn.set_receive_window(VarInt::from_u32(8 * 1024 * 1024));
         }
@@ -390,7 +410,8 @@ impl Team {
 
 /// Whether the graph was cleaned with the current secret rules. Until then nothing is shared.
 fn is_clean(store: &Store) -> bool {
-    let cleaned: Result<String, _> = store.conn.query_row("SELECT value FROM meta WHERE key = 'secret_rules'", [], |r| r.get(0));
+    let cleaned: Result<String, _> =
+        store.conn.query_row("SELECT value FROM meta WHERE key = 'secret_rules'", [], |r| r.get(0));
     cleaned.is_ok_and(|rules| rules.parse().is_ok_and(|rules: u32| rules >= agentmind::secrets::RULES))
 }
 
@@ -419,19 +440,25 @@ pub(crate) fn why_closed(conn: &Connection, Peer { name, synced_at, .. }: &Peer)
         _ if closed_with(conn, REFUSED) && synced_at.is_empty() => unheard(name),
         _ if closed_with(conn, REFUSED) => Link::Removed,
         _ if closed_with(conn, DISCONNECTED) => Link::DisconnectedThere,
-        _ if closed_with(conn, NOT_READY) => Link::Stopped(format!("{name} is still cleaning its history. It connects by itself when that is done.")),
+        _ if closed_with(conn, NOT_READY) => {
+            Link::Stopped(format!("{name} is still cleaning its history. It connects by itself when that is done."))
+        }
         _ => Link::Offline,
     }
 }
 
 fn unheard(name: &str) -> Link {
-    Link::Stopped(format!("{name} has not heard of this device yet. It connects by itself when another device of the team is online."))
+    Link::Stopped(format!(
+        "{name} has not heard of this device yet. It connects by itself when another device of the team is online."
+    ))
 }
 
 /// The other side speaks none of the protocols, which is what an older or newer AgentMind looks like.
 pub(crate) fn other_version(e: &ConnectError) -> bool {
     use iroh::endpoint::ConnectingError;
-    let (ConnectError::Connection { source, .. } | ConnectError::Connecting { source: ConnectingError::ConnectionError { source, .. }, .. }) = e else {
+    let (ConnectError::Connection { source, .. }
+    | ConnectError::Connecting { source: ConnectingError::ConnectionError { source, .. }, .. }) = e
+    else {
         return false;
     };
     // TLS alert 120, no_application_protocol.

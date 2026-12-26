@@ -23,8 +23,17 @@ pub fn visible(text: &str) -> String {
             '\t' => out.push(c),
             '\0'..='\x1f' => out.extend(char::from_u32(0x2400 + c as u32)),
             '\x7f' => out.push('␡'),
-            '\u{80}'..='\u{9f}' | '\u{ad}' | '\u{61c}' | '\u{180e}' | '\u{200b}' | '\u{200e}' | '\u{200f}'
-            | '\u{2028}'..='\u{202e}' | '\u{2060}'..='\u{206f}' | '\u{feff}' | '\u{fff9}'..='\u{fffb}'
+            '\u{80}'..='\u{9f}'
+            | '\u{ad}'
+            | '\u{61c}'
+            | '\u{180e}'
+            | '\u{200b}'
+            | '\u{200e}'
+            | '\u{200f}'
+            | '\u{2028}'..='\u{202e}'
+            | '\u{2060}'..='\u{206f}'
+            | '\u{feff}'
+            | '\u{fff9}'..='\u{fffb}'
             | '\u{e0000}'..='\u{e007f}' => {
                 let _ = write!(out, "<U+{:04X}>", c as u32);
             }
@@ -164,9 +173,11 @@ pub(super) fn parse_diff(out: &Out, renamed: bool) -> Diff {
         } else if let Some(mode) = text.strip_prefix("old mode ") {
             old_mode = mode.to_string();
         } else if let Some(mode) = text.strip_prefix("new mode ") {
-            diff.hunks.push(Hunk { heading: format!("File mode changed from {old_mode} to {mode}"), lines: Vec::new() });
+            diff.hunks
+                .push(Hunk { heading: format!("File mode changed from {old_mode} to {mode}"), lines: Vec::new() });
         } else if let Some(ranges) = text.strip_prefix("@@ ") {
-            let start = |sign| text.split(' ').find_map(|p| p.strip_prefix(sign)?.split(',').next()?.parse::<u32>().ok());
+            let start =
+                |sign| text.split(' ').find_map(|p| p.strip_prefix(sign)?.split(',').next()?.parse::<u32>().ok());
             (old, new) = (start('-').unwrap_or(0), start('+').unwrap_or(0));
             in_hunk = wanted;
             if in_hunk {

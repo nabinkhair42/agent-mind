@@ -11,12 +11,21 @@ use std::sync::Arc;
 pub enum Line {
     /// The heading of the pinned sessions.
     Pinned,
-    Project { name: String, open: usize },
+    Project {
+        name: String,
+        open: usize,
+    },
     Session(Arc<Session>),
     /// The last row of a project that has more sessions than it shows, or shows them all.
-    Rest { project: String, open: bool },
+    Rest {
+        project: String,
+        open: bool,
+    },
     /// So many projects are not shown. While they are, this is the last row.
-    More { count: usize, open: bool },
+    More {
+        count: usize,
+        open: bool,
+    },
 }
 
 /// What the person opened. Not at a start, and nothing remembers it.
@@ -36,7 +45,13 @@ const FEW: usize = 2;
 /// of the projects. Those with an open session, a pin or the page on screen (`current` is its session, `project` its
 /// project) are always listed, and the others stand behind the last row. Below a project its open sessions and the one on
 /// screen always have a row, and the latest finished ones fill it up.
-pub fn lines(sessions: &[Arc<Session>], pinned: &[String], current: Option<&str>, project: Option<&str>, unfolded: &Unfolded) -> Vec<Line> {
+pub fn lines(
+    sessions: &[Arc<Session>],
+    pinned: &[String],
+    current: Option<&str>,
+    project: Option<&str>,
+    unfolded: &Unfolded,
+) -> Vec<Line> {
     let mut sorted: Vec<&Arc<Session>> = sessions.iter().collect();
     // As on the board: column by column, latest activity first, by the minute.
     sorted.sort_by_key(|s| (Column::of(s) as usize, Reverse(s.at / 60), &s.id));
@@ -53,13 +68,16 @@ pub fn lines(sessions: &[Arc<Session>], pinned: &[String], current: Option<&str>
         pinned.iter().position(|pin| *pin == key).unwrap_or(pinned.len())
     };
     groups.sort_by_cached_key(|group| pin(group));
-    let mut lines: Vec<_> = pinned.iter().filter_map(|id| sessions.iter().find(|s| s.id == *id)).cloned().map(Line::Session).collect();
+    let mut lines: Vec<_> =
+        pinned.iter().filter_map(|id| sessions.iter().find(|s| s.id == *id)).cloned().map(Line::Session).collect();
     if !lines.is_empty() {
         lines.insert(0, Line::Pinned);
     }
     let open = |s: &Session| Column::of(s) != Column::Finished;
     let quiet = |group: &[&Arc<Session>]| {
-        project != Some(group[0].project.as_str()) && pin(group) == pinned.len() && !group.iter().any(|s| open(s) || current == Some(s.id.as_str()) || pinned.contains(&s.id))
+        project != Some(group[0].project.as_str())
+            && pin(group) == pinned.len()
+            && !group.iter().any(|s| open(s) || current == Some(s.id.as_str()) || pinned.contains(&s.id))
     };
     let count = groups.len() - groups.iter().filter(|group| !quiet(group)).count().max(SOME.min(groups.len()));
     if count > FEW && !unfolded.projects {
@@ -215,7 +233,10 @@ mod tests {
         sessions.extend((1..=6).map(|at| session(&format!("w{at}"), "shop", at, State::Working)));
         assert_eq!(read(lines(&sessions, &[], None, None, &unfolded)), "shop:6 w6 w5 w4 w3 w2 w1 rest:false");
         unfolded.sessions.insert("shop".into());
-        assert_eq!(read(lines(&sessions, &[], None, None, &unfolded)), "shop:6 w6 w5 w4 w3 w2 w1 f7 f6 f5 f4 f3 f2 f1 rest:true");
+        assert_eq!(
+            read(lines(&sessions, &[], None, None, &unfolded)),
+            "shop:6 w6 w5 w4 w3 w2 w1 f7 f6 f5 f4 f3 f2 f1 rest:true"
+        );
     }
 
     #[test]
@@ -234,7 +255,11 @@ mod tests {
     #[test]
     fn many_projects_stand_behind_the_last_row() {
         let mut sessions = vec![session("busy", "shop", 1, State::Working)];
-        sessions.extend("abcdefgh".chars().enumerate().map(|(ix, id)| session(&id.to_string(), &id.to_uppercase().to_string(), 20 - ix as i64, State::Finished)));
+        sessions.extend(
+            "abcdefgh".chars().enumerate().map(|(ix, id)| {
+                session(&id.to_string(), &id.to_uppercase().to_string(), 20 - ix as i64, State::Finished)
+            }),
+        );
         let rows = |pinned: &[String], current, project, projects| {
             let rows = lines(&sessions, pinned, current, project, &Unfolded { projects, ..Unfolded::default() });
             read(rows.into_iter().filter(|line| !matches!(line, Line::Session(_))).collect())
@@ -250,6 +275,9 @@ mod tests {
         let pins = ["H", "gone", "B"].map(project_pin);
         assert_eq!(rows(&pins, None, None, false), "H:0 B:0 shop:1 A:0 C:0 more:4:false");
         // For two it is not worth it.
-        assert_eq!(read(lines(&sessions[..7], &[], None, None, &Unfolded::default())), "shop:1 busy A:0 a B:0 b C:0 c D:0 d E:0 e F:0 f");
+        assert_eq!(
+            read(lines(&sessions[..7], &[], None, None, &Unfolded::default())),
+            "shop:1 busy A:0 a B:0 b C:0 c D:0 d E:0 e F:0 f"
+        );
     }
 }

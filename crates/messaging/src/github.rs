@@ -26,7 +26,9 @@ impl Address {
     pub fn parse(url: &str) -> Option<Self> {
         let parts: Vec<&str> = url.strip_prefix("https://github.com/")?.split('/').collect();
         let [owner, repo, kind @ ("pull" | "issues"), number] = parts[..] else { return None };
-        let named = repo.len() <= 100 && repo.bytes().all(|b| b.is_ascii_alphanumeric() || b"-_.".contains(&b)) && !matches!(repo, "" | "." | "..");
+        let named = repo.len() <= 100
+            && repo.bytes().all(|b| b.is_ascii_alphanumeric() || b"-_.".contains(&b))
+            && !matches!(repo, "" | "." | "..");
         let counted = !number.starts_with('0') && number.bytes().all(|b| b.is_ascii_digit());
         (is_login(owner) && named && counted).then_some(())?;
         Some(Self { owner: owner.into(), repo: repo.into(), pull: kind == "pull", number: number.parse().ok()? })
@@ -42,7 +44,10 @@ impl fmt::Display for Address {
 
 /// Whether GitHub allows this name for an account.
 fn is_login(name: &str) -> bool {
-    (1..=39).contains(&name.len()) && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-') && !name.starts_with('-') && !name.ends_with('-')
+    (1..=39).contains(&name.len())
+        && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+        && !name.starts_with('-')
+        && !name.ends_with('-')
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -82,7 +87,11 @@ fn silent(e: Error) -> Refused {
 }
 
 fn ask_with(gh: &str, address: &Address) -> Result<Item, Refused> {
-    let (kind, fields) = if address.pull { ("pr", "title,author,createdAt,state,additions,deletions,changedFiles,isDraft") } else { ("issue", "title,author,createdAt,state") };
+    let (kind, fields) = if address.pull {
+        ("pr", "title,author,createdAt,state,additions,deletions,changedFiles,isDraft")
+    } else {
+        ("issue", "title,author,createdAt,state")
+    };
     let args = [kind, "view", &address.to_string(), "--json", fields, "--jq", ".createdAt |= fromdate"];
     // Not in the folder of a project, whose settings for Git are nobody's here.
     let env = [("GH_PROMPT_DISABLED", "1"), ("GH_NO_UPDATE_NOTIFIER", "1"), ("NO_COLOR", "1")];
@@ -104,7 +113,13 @@ fn item(json: &str) -> Option<Item> {
     };
     let [added, removed, files] = ["additions", "deletions", "changedFiles"].map(|name| row[name].as_u64());
     let changes = added.zip(removed).zip(files).map(|((added, removed), files)| [added, removed, files]);
-    Some(Item { title: row["title"].as_str()?.into(), author: row["author"]["login"].as_str().unwrap_or_default().into(), at: row["createdAt"].as_i64()?, state, changes })
+    Some(Item {
+        title: row["title"].as_str()?.into(),
+        author: row["author"]["login"].as_str().unwrap_or_default().into(),
+        at: row["createdAt"].as_i64()?,
+        state,
+        changes,
+    })
 }
 
 /// The picture of an account, as GitHub gives it to anyone.
@@ -121,10 +136,32 @@ pub fn icon(site: &str) -> Option<Vec<u8>> {
 /// Whether it is a plain name on the internet: no number, no port, and nothing that only a network at home or at work knows.
 fn is_public(site: &str) -> bool {
     let parts: Vec<&str> = site.split('.').collect();
-    let plain = |part: &&str| (1..=63).contains(&part.len()) && !part.starts_with('-') && part.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-');
+    let plain = |part: &&str| {
+        (1..=63).contains(&part.len())
+            && !part.starts_with('-')
+            && part.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+    };
     let last = parts.last().unwrap_or(&"").to_ascii_lowercase();
-    let own = ["local", "localhost", "internal", "intranet", "lan", "home", "corp", "private", "arpa", "test", "example", "invalid", "onion"];
-    parts.len() > 1 && site.len() <= 253 && parts.iter().all(plain) && !last.bytes().all(|b| b.is_ascii_digit()) && !own.contains(&last.as_str())
+    let own = [
+        "local",
+        "localhost",
+        "internal",
+        "intranet",
+        "lan",
+        "home",
+        "corp",
+        "private",
+        "arpa",
+        "test",
+        "example",
+        "invalid",
+        "onion",
+    ];
+    parts.len() > 1
+        && site.len() <= 253
+        && parts.iter().all(plain)
+        && !last.bytes().all(|b| b.is_ascii_digit())
+        && !own.contains(&last.as_str())
 }
 
 fn load(url: &str) -> Option<Vec<u8>> {
@@ -186,7 +223,23 @@ mod tests {
         for good in ["docs.rs", "a-b.docs.example.com", "GitHub.com", "xn--bcher-kva.ch"] {
             assert!(is_public(good), "{good}");
         }
-        for bad in ["", "localhost", "router", "nas.local", "wiki.corp", "10.0.0.1", "0x7f.1", "[::1]", "docs.rs:8080", "docs.rs.", "-a.com", "a b.com", "bücher.ch", "a.com/x", "evil.example"] {
+        for bad in [
+            "",
+            "localhost",
+            "router",
+            "nas.local",
+            "wiki.corp",
+            "10.0.0.1",
+            "0x7f.1",
+            "[::1]",
+            "docs.rs:8080",
+            "docs.rs.",
+            "-a.com",
+            "a b.com",
+            "bücher.ch",
+            "a.com/x",
+            "evil.example",
+        ] {
             assert!(!is_public(bad), "{bad}");
         }
     }
@@ -207,10 +260,17 @@ mod tests {
         let pull = "https://github.com/acme/shop/pull/7";
         let answer = r#"[ "$GH_PROMPT_DISABLED $1 $2 $3" = "1 pr view https://github.com/acme/shop/pull/7" ] || exit 1
 echo '{"additions":59,"author":{"login":"ana"},"changedFiles":5,"createdAt":1798091000,"deletions":1,"isDraft":true,"state":"OPEN","title":"Count in cents"}'"#;
-        let mut item = Item { title: "Count in cents".into(), author: "ana".into(), at: 1798091000, state: State::Draft, changes: Some([59, 1, 5]) };
+        let mut item = Item {
+            title: "Count in cents".into(),
+            author: "ana".into(),
+            at: 1798091000,
+            state: State::Draft,
+            changes: Some([59, 1, 5]),
+        };
         assert_eq!(ask(pull, answer), Ok(item.clone()));
         (item.state, item.changes) = (State::Closed, None);
-        let answer = r#"echo '{"author":{"login":"ana"},"createdAt":1798091000,"state":"CLOSED","title":"Count in cents"}'"#;
+        let answer =
+            r#"echo '{"author":{"login":"ana"},"createdAt":1798091000,"state":"CLOSED","title":"Count in cents"}'"#;
         assert_eq!(ask("https://github.com/acme/shop/issues/7", answer), Ok(item));
         assert_eq!(ask(pull, "echo 'To get started, please run:  gh auth login' >&2; exit 4"), Err(Refused::All));
         assert_eq!(ask(pull, "echo 'Could not resolve to a Repository' >&2; exit 1"), Err(Refused::This));

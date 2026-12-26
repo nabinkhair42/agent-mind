@@ -3,7 +3,6 @@
 
 mod tail;
 
-use tail::Tail;
 use crate::agents::{Agents, Folders};
 use crate::app::{App, no_steps};
 use crate::graph::{SILENT, SubAgentState, agent_state};
@@ -13,9 +12,9 @@ use agentmind::live::{Did, Turn, now, seconds, told};
 pub use agentmind::live::{Doing, Live, Now};
 use agentmind::secrets::clean;
 use agentmind::steps::{Kind, inside, transcript};
-use agentmind::todo::{List, State, UNKNOWN};
-pub use agentmind::todo::{self, Todo};
 use agentmind::store::{Store, clip, held};
+pub use agentmind::todo::{self, Todo};
+use agentmind::todo::{List, State, UNKNOWN};
 use agentmind_messaging as messaging;
 use agentmind_sync::LiveSession;
 use rusqlite::Connection;
@@ -25,6 +24,7 @@ use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, TryRecvError, channel}
 use std::sync::{Arc, Mutex, Weak};
 use std::thread::spawn;
 use std::time::{Duration, Instant};
+use tail::Tail;
 use tokio::sync::watch;
 
 /// Between two looks at a transcript, and at what an agent's own stream told: ten pictures a second are enough.
@@ -82,7 +82,12 @@ impl App {
 }
 
 /// The same for a teammate who looks at something of this computer. Dropping the receiver ends it.
-pub(crate) fn follow_here(agents: Arc<Agents>, folders: Folders, store: Arc<Mutex<Store>>, id: &str) -> watch::Receiver<Live> {
+pub(crate) fn follow_here(
+    agents: Arc<Agents>,
+    folders: Folders,
+    store: Arc<Mutex<Store>>,
+    id: &str,
+) -> watch::Receiver<Live> {
     let (tell, told) = watch::channel(Live::default());
     let mut page = Page::new(id);
     spawn(move || {
@@ -142,14 +147,34 @@ struct Page {
 
 /// The session that a session or a sub-agent belongs to.
 pub(crate) fn lead(id: &str) -> String {
-    id.strip_prefix("subagent:").and_then(|id| id.split_once('/')).map_or(id.into(), |(session, _)| format!("session:{session}"))
+    id.strip_prefix("subagent:")
+        .and_then(|id| id.split_once('/'))
+        .map_or(id.into(), |(session, _)| format!("session:{session}"))
 }
 
 impl Page {
     fn new(id: &str) -> Self {
         let now = Instant::now();
         let (file, source) = (Turn::default(), None);
-        Self { id: id.into(), lead: lead(id), source, look_again: now, began: None, file, stream: None, streamed: None, ask_again: now, asks: false, said: 0, theirs: None, without: Live::default(), ran: false, list: None, todos: Vec::new(), look_at_list: now }
+        Self {
+            id: id.into(),
+            lead: lead(id),
+            source,
+            look_again: now,
+            began: None,
+            file,
+            stream: None,
+            streamed: None,
+            ask_again: now,
+            asks: false,
+            said: 0,
+            theirs: None,
+            without: Live::default(),
+            ran: false,
+            list: None,
+            todos: Vec::new(),
+            look_at_list: now,
+        }
     }
 
     fn helper(&self) -> bool {
@@ -162,7 +187,10 @@ impl Page {
         if self.id.contains(":@") {
             return Some((self.theirs(&app), STREAM));
         }
-        Some(app.graph().map_or_else(|_| (Live::default(), REST), |graph| self.own(&app.agents, &app.folders, &graph.main)))
+        Some(
+            app.graph()
+                .map_or_else(|_| (Live::default(), REST), |graph| self.own(&app.agents, &app.folders, &graph.main)),
+        )
     }
 
     /// The same for one of this computer.
@@ -181,7 +209,8 @@ impl Page {
         }
         self.asks = asks;
         // A stream can be there and say nothing, for example when the agent began without the add-on. The transcript goes on.
-        let late = |stream: &Turn| self.file.runs() && self.file.last > stream.last + if stream.runs() { STUCK } else { 0 };
+        let late =
+            |stream: &Turn| self.file.runs() && self.file.last > stream.last + if stream.runs() { STUCK } else { 0 };
         let stream = self.streamed.as_ref().filter(|stream| !late(stream));
         // What it said is in its transcript now, so the conversation need not wait for the next round.
         let said = self.said();
@@ -190,7 +219,9 @@ impl Page {
         }
         let mut live = stream.unwrap_or(&self.file).live(now);
         // Codex says all of a running turn again to a page that opens, and nobody else does.
-        if let Some(stream) = stream.filter(|stream| stream.runs() && !matches!(self.source, Some(Source { agent: Agent::Codex, .. }))) {
+        if let Some(stream) =
+            stream.filter(|stream| stream.runs() && !matches!(self.source, Some(Source { agent: Agent::Codex, .. })))
+        {
             live.steps = stream.steps(Some(&self.file));
         }
         // The files of these do not have it.
@@ -218,7 +249,11 @@ impl Page {
         if stream.is_some() || works(&self.file, known, open.as_ref(), now) {
             // Nobody saw what it does, only that it is busy.
             let unseen = live.doing.is_none() && stream.is_none();
-            let live = if unseen { Live { doing: Some(if asks { Doing::Asks } else { Doing::Works }), since: self.began, ..live } } else { live };
+            let live = if unseen {
+                Live { doing: Some(if asks { Doing::Asks } else { Doing::Works }), since: self.began, ..live }
+            } else {
+                live
+            };
             return (Live { todos: self.to_do(live.since), ..live }, pause);
         }
         (Live { words: live.words, ..Live::default() }, pause)
@@ -245,7 +280,9 @@ impl Page {
                 live
             }
             // Why it ended can be a refusal, which nothing else would tell.
-            Some(Err(why)) if self.without.doing.is_some() && self.without.note.is_empty() => Live { note: why, ..self.without.clone() },
+            Some(Err(why)) if self.without.doing.is_some() && self.without.note.is_empty() => {
+                Live { note: why, ..self.without.clone() }
+            }
             _ => self.without.clone(),
         }
     }
@@ -271,8 +308,17 @@ impl Page {
         let lead = lead(&there);
         let open = near.live.sessions.iter().find(|open| lead.strip_prefix("session:") == Some(&open.session));
         let store = app.graph().ok()?.store();
-        self.ran = if self.helper() { helper_works(&store.conn, &self.id, open) } else { open.is_some_and(|open| open.busy == Some(true)) };
-        self.ran.then(|| Live { doing: Some(Doing::Works), since: asked(&store.conn, &self.id), note: old.unwrap_or_default(), ..Live::default() })
+        self.ran = if self.helper() {
+            helper_works(&store.conn, &self.id, open)
+        } else {
+            open.is_some_and(|open| open.busy == Some(true))
+        };
+        self.ran.then(|| Live {
+            doing: Some(Doing::Works),
+            since: asked(&store.conn, &self.id),
+            note: old.unwrap_or_default(),
+            ..Live::default()
+        })
     }
 
     fn said(&self) -> u32 {
@@ -295,7 +341,8 @@ impl Page {
         let ours = |source: &&Source| source.agent == Agent::OpenCode;
         if self.source.as_ref().is_some_and(|source| ours(&source)) && !self.streamed.as_ref().is_some_and(Turn::runs) {
             self.todos.clear();
-        } else if let Some((db, session)) = self.source.as_ref().filter(ours).and_then(|source| source.path.rsplit_once('#'))
+        } else if let Some((db, session)) =
+            self.source.as_ref().filter(ours).and_then(|source| source.path.rsplit_once('#'))
             && self.look_at_list <= Instant::now()
         {
             self.look_at_list = Instant::now() + REST;
@@ -347,7 +394,10 @@ impl Page {
             self.ask_again = Instant::now() + if self.streamed.take().is_some() { LOST } else { NONE };
             self.said = self.said();
         }
-        let Some(Source { agent, .. }) = self.source.as_ref().filter(|_| open && self.ask_again <= Instant::now()) else { return };
+        let Some(Source { agent, .. }) = self.source.as_ref().filter(|_| open && self.ask_again <= Instant::now())
+        else {
+            return;
+        };
         if matches!(agent, Agent::Copilot | Agent::Kiro | Agent::Cursor) && self.helper() {
             return; // Its stream is that of the session.
         }
@@ -410,7 +460,9 @@ fn asked(conn: &Connection, id: &str) -> Option<i64> {
 
 /// Whether a sub-agent works, as far as the graph knows.
 fn helper_works(conn: &Connection, id: &str, open: Option<&LiveSession>) -> bool {
-    let known = conn.query_row("SELECT body, coalesce(unixepoch(at), 0) FROM node WHERE id = ?1", [id], |row| Ok((row.get::<_, String>(0)?, row.get(1)?)));
+    let known = conn.query_row("SELECT body, coalesce(unixepoch(at), 0) FROM node WHERE id = ?1", [id], |row| {
+        Ok((row.get::<_, String>(0)?, row.get(1)?))
+    });
     known.is_ok_and(|(body, at)| agent_state(&body, at, now(), open) == SubAgentState::Working)
 }
 

@@ -1,6 +1,6 @@
 //! The rows of the tab Agents: working agents on top, and the others folded.
 
-use crate::graph::{SubAgentState, SubAgent};
+use crate::graph::{SubAgent, SubAgentState};
 use std::collections::HashMap;
 
 /// `ix` is a place in the list of agents.
@@ -8,8 +8,15 @@ use std::collections::HashMap;
 pub enum Line {
     /// How many work.
     Working(usize),
-    Agent { ix: usize, depth: usize },
-    Fold { state: SubAgentState, count: usize, open: bool },
+    Agent {
+        ix: usize,
+        depth: usize,
+    },
+    Fold {
+        state: SubAgentState,
+        count: usize,
+        open: bool,
+    },
 }
 
 /// `folds` says what the person opened or closed. Until then the finished ones are open only when no agent works.
@@ -31,7 +38,8 @@ pub fn lines(agents: &[SubAgent], folds: &HashMap<SubAgentState, bool>) -> Vec<L
         lines.extend(tree(&above, &on_top));
     }
     for state in [SubAgentState::Finished, SubAgentState::Unknown] {
-        let these: Vec<bool> = agents.iter().zip(&on_top).map(|(agent, on_top)| agent.state == state && !on_top).collect();
+        let these: Vec<bool> =
+            agents.iter().zip(&on_top).map(|(agent, on_top)| agent.state == state && !on_top).collect();
         let count = these.iter().filter(|these| **these).count();
         if count > 0 {
             let open = folds.get(&state).copied().unwrap_or(working == 0);
@@ -103,9 +111,19 @@ mod tests {
     #[test]
     fn working_agents_stand_on_top_below_the_ones_that_lead_them() {
         use SubAgentState::{Finished, Unknown, Working};
-        let all = agents(&[("b", "a", Working), ("w", "", Working), ("a", "", Finished), ("d", "c", Finished), ("c", "", Finished), ("lost", "a", Unknown)]);
+        let all = agents(&[
+            ("b", "a", Working),
+            ("w", "", Working),
+            ("a", "", Finished),
+            ("d", "c", Finished),
+            ("c", "", Finished),
+            ("lost", "a", Unknown),
+        ]);
         assert_eq!(shown(&all, &[]), ["2 working", "w", "a", ">b", "2 Finished false", "1 Unknown false"]);
-        assert_eq!(shown(&all, &[(Finished, true), (Unknown, true)])[4..], ["2 Finished true", "c", ">d", "1 Unknown true", "lost"]);
+        assert_eq!(
+            shown(&all, &[(Finished, true), (Unknown, true)])[4..],
+            ["2 Finished true", "c", ">d", "1 Unknown true", "lost"]
+        );
         // When none works, there is nothing to hide the others behind.
         assert_eq!(shown(&all[2..5], &[]), ["3 Finished true", "a", "c", ">d"]);
         assert_eq!(shown(&all[2..5], &[(Finished, false)]), ["3 Finished false"]);

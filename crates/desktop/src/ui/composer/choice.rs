@@ -51,7 +51,10 @@ pub(super) fn mode_rows(this: &Entity<Composer>, cx: &mut App) -> Vec<Row> {
     let composer = this.read(cx);
     let (Some(id), Some(modes)) = (composer.id(), composer.modes.clone()) else { return Vec::new() };
     let now = composer.mode().or(modes.now.clone());
-    let risk = words::without_checks(composer.session.as_ref().and_then(|session| session.agent), from_computer(&id).is_none());
+    let risk = words::without_checks(
+        composer.session.as_ref().and_then(|session| session.agent),
+        from_computer(&id).is_none(),
+    );
     let this = this.clone();
     let pick = move |mode: Option<Mode>, cx: &mut App| {
         this.update(cx, |this, cx| {

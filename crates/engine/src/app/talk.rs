@@ -9,7 +9,7 @@ use agentmind::pictures::Picture;
 use agentmind::store::{Store, held};
 use agentmind::usage::{self, Breakdown};
 use agentmind::{attached, pictures, steps};
-use agentmind_sync::{Near, self as sync};
+use agentmind_sync::{self as sync, Near};
 use std::sync::Mutex;
 
 impl App {
@@ -24,7 +24,8 @@ impl App {
         for message in &mut page.messages {
             let Some((work, _)) = known.get(&message.key) else { continue };
             message.worked |= work.worked;
-            let thought = |(title, ms, text): &(String, _, _)| graph::Thought { title: title.clone(), ms: *ms, text: *text };
+            let thought =
+                |(title, ms, text): &(String, _, _)| graph::Thought { title: title.clone(), ms: *ms, text: *text };
             message.thought = work.thought.as_ref().map(thought);
             message.ended = work.ended.then(|| graph::Ended { at: message.at.clone(), seconds: work.seconds });
         }
@@ -59,9 +60,20 @@ impl App {
     pub fn late_work(&self, session: &str, mut page: Page) -> Reply<Option<Page>> {
         let origin = self.graph()?.store().origin(session).map_err(text)?;
         let Some((computer, there)) = origin else { return self.old_work(session, &page) };
-        let Some(near) = self.team.near().into_iter().find(|near| near.peer.id == computer && near.link.online() && no_steps(near).is_none()) else { return Ok(None) };
+        let Some(near) = self
+            .team
+            .near()
+            .into_iter()
+            .find(|near| near.peer.id == computer && near.link.online() && no_steps(near).is_none())
+        else {
+            return Ok(None);
+        };
         let lead = crate::live::lead(&there);
-        let busy = near.live.sessions.iter().any(|open| lead.strip_prefix("session:") == Some(&open.session) && open.busy == Some(true));
+        let busy = near
+            .live
+            .sessions
+            .iter()
+            .any(|open| lead.strip_prefix("session:") == Some(&open.session) && open.busy == Some(true));
         let last = page.messages.last().filter(|_| !page.newer).map(|message| message.key);
         let whole = |key: i64| Some(key) != last || !busy;
         let mut asked = false;
@@ -73,7 +85,11 @@ impl App {
             }
             let ids: Vec<String> = {
                 let store = self.graph()?.store();
-                let id = |key: &i64| graph::node_id(&store.conn, *key).and_then(|id| store.origin(&id)).map(|origin| origin.unwrap_or_default().1);
+                let id = |key: &i64| {
+                    graph::node_id(&store.conn, *key)
+                        .and_then(|id| store.origin(&id))
+                        .map(|origin| origin.unwrap_or_default().1)
+                };
                 keys.iter().map(id).collect::<Result<_, _>>().map_err(text)?
             };
             let mut found = self.team.ask(&computer, async |team| team.work(&computer, &there, &ids[0]).await)?;
@@ -130,15 +146,33 @@ impl App {
     pub fn steps(&self, message: i64) -> Reply<Steps> {
         let (stretch, known, files, origin) = {
             let store = self.graph()?.store();
-            let origin = graph::node_id(&store.conn, message).ok().map(|id| store.origin(&id)).transpose().map_err(text)?.flatten();
-            let files = graph::owner(&store.conn, message).and_then(|owner| graph::files(&store.conn, &owner)).map_err(text)?;
-            (steps::stretch(&store.conn, message).map_err(text)?, graph::changed(&store.conn, message).map_err(text)?, files, origin)
+            let origin = graph::node_id(&store.conn, message)
+                .ok()
+                .map(|id| store.origin(&id))
+                .transpose()
+                .map_err(text)?
+                .flatten();
+            let files =
+                graph::owner(&store.conn, message).and_then(|owner| graph::files(&store.conn, &owner)).map_err(text)?;
+            (
+                steps::stretch(&store.conn, message).map_err(text)?,
+                graph::changed(&store.conn, message).map_err(text)?,
+                files,
+                origin,
+            )
         };
         let theirs = origin.map(|(computer, there)| self.steps_there(&computer, &there));
-        let (read, note) = match theirs.or(stretch.map(|stretch| stretch.steps().map_err(|e| format!("The rest could not be read: {e}")))) {
-            Some(Ok(Some(steps))) if steps.is_empty() && known.is_empty() => (steps, Some("The transcript says nothing more about this time.".into())),
+        let (read, note) = match theirs
+            .or(stretch.map(|stretch| stretch.steps().map_err(|e| format!("The rest could not be read: {e}"))))
+        {
+            Some(Ok(Some(steps))) if steps.is_empty() && known.is_empty() => {
+                (steps, Some("The transcript says nothing more about this time.".into()))
+            }
             Some(Ok(Some(steps))) => (steps, None),
-            Some(Ok(None)) | None => (Vec::new(), Some("The rest can no longer be read, because the agent's transcript is gone or was rewritten.".into())),
+            Some(Ok(None)) | None => (
+                Vec::new(),
+                Some("The rest can no longer be read, because the agent's transcript is gone or was rewritten.".into()),
+            ),
             Some(Err(why)) => (Vec::new(), Some(why)),
         };
         Ok(Steps { steps: steps::merge(read, known, &files), note })
@@ -160,7 +194,8 @@ impl App {
         let (id, place, origin) = {
             let store = self.graph()?.store();
             let id = graph::node_id(&store.conn, message).map_err(text)?;
-            let (place, origin) = (pictures::place(&store.conn, message).map_err(text)?, store.origin(&id).map_err(text)?);
+            let (place, origin) =
+                (pictures::place(&store.conn, message).map_err(text)?, store.origin(&id).map_err(text)?);
             (id, place, origin)
         };
         let Some((computer, there)) = origin else { return place.map(|place| place.read()).transpose().map_err(text) };
@@ -175,7 +210,13 @@ impl App {
         }
         let mut shown = held(&self.shown);
         shown.push((id, found.clone()));
-        let size = |shown: &[(String, Vec<Picture>)]| shown.iter().flat_map(|(_, all)| all).map(|one| if let Picture::Bytes(bytes) = one { bytes.len() as u64 } else { 0 }).sum::<u64>();
+        let size = |shown: &[(String, Vec<Picture>)]| {
+            shown
+                .iter()
+                .flat_map(|(_, all)| all)
+                .map(|one| if let Picture::Bytes(bytes) = one { bytes.len() as u64 } else { 0 })
+                .sum::<u64>()
+        };
         while shown.len() > 1 && size(&shown) > attached::LARGEST_ALL {
             shown.remove(0);
         }
@@ -210,7 +251,9 @@ fn their_work(mut work: sync::Work) -> sync::Work {
     let believed = |time: &i64, unit: i64| (0..=7 * 86_400 * unit).contains(time);
     work.message.clear();
     work.seconds = work.seconds.filter(|seconds| believed(seconds, 1));
-    work.thought = work.thought.map(|(title, ms, text)| (shown_path(&title).chars().take(80).collect(), ms.filter(|ms| believed(ms, 1000)), text));
+    work.thought = work.thought.map(|(title, ms, text)| {
+        (shown_path(&title).chars().take(80).collect(), ms.filter(|ms| believed(ms, 1000)), text)
+    });
     work
 }
 

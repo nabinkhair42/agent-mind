@@ -10,19 +10,23 @@ pub(crate) struct Half(Spake2<Ed25519Group>);
 
 impl Half {
     pub(crate) fn shown(code: &str, shows: &EndpointId, types: &EndpointId) -> (Self, Vec<u8>) {
-        let (half, message) = Spake2::start_a(&Password::new(code), &Identity::new(shows.as_bytes()), &Identity::new(types.as_bytes()));
+        let (half, message) =
+            Spake2::start_a(&Password::new(code), &Identity::new(shows.as_bytes()), &Identity::new(types.as_bytes()));
         (Self(half), message)
     }
 
     pub(crate) fn typed(code: &str, shows: &EndpointId, types: &EndpointId) -> (Self, Vec<u8>) {
-        let (half, message) = Spake2::start_b(&Password::new(code), &Identity::new(shows.as_bytes()), &Identity::new(types.as_bytes()));
+        let (half, message) =
+            Spake2::start_b(&Password::new(code), &Identity::new(shows.as_bytes()), &Identity::new(types.as_bytes()));
         (Self(half), message)
     }
 
     /// How the computer where the code was typed proves that it has the same key, and how the one that shows it does.
     pub(crate) fn proofs(self, theirs: &[u8]) -> Option<([u8; 32], [u8; 32])> {
         let key = self.0.finish(theirs).ok()?;
-        let proof = |who: &[u8]| Sha256::new().chain_update(b"agentmind/nearby/2 ").chain_update(who).chain_update(&key).finalize().into();
+        let proof = |who: &[u8]| {
+            Sha256::new().chain_update(b"agentmind/nearby/2 ").chain_update(who).chain_update(&key).finalize().into()
+        };
         Some((proof(b"typed"), proof(b"shown")))
     }
 }

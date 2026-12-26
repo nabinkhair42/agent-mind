@@ -1,18 +1,18 @@
 //! Everything the first screen shows at once.
 
-use super::{App, Followup, Reply, text};
 use super::work::shown_path;
+use super::{App, Followup, Reply, text};
 use crate::graph::{self, Agent, Paused, Session, State, Worktree};
 use crate::states::note_blocked;
 use crate::team::{last_open_on, worktrees_on};
 use agentmind::pictures::{self};
-use agentmind::team::from_computer;
 use agentmind::store::Store;
+use agentmind::team::from_computer;
 use agentmind::turns::{self, Rights};
 use agentmind_messaging as messaging;
 use agentmind_messaging::Blocked;
-use agentmind_sync::Near;
 use agentmind_sync::Link;
+use agentmind_sync::Near;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -41,7 +41,14 @@ impl App {
         let rights = turns::rights(&store.conn).map_err(text)?;
         let (paused, resumes) = (self.agents.paused(&store, &live).map_err(text)?, self.agents.resumes());
         let removed = store.removed().map_err(text)?;
-        let mut teammates = Teammates { store: &store, computers: &computers, near: &near, removed: &removed, last_open: HashMap::new(), worktrees: HashMap::new() };
+        let mut teammates = Teammates {
+            store: &store,
+            computers: &computers,
+            near: &near,
+            removed: &removed,
+            last_open: HashMap::new(),
+            worktrees: HashMap::new(),
+        };
         // Many sessions share a few folders.
         let mut there: HashMap<PathBuf, bool> = HashMap::new();
         let homes = self.folders.homes();
@@ -49,9 +56,13 @@ impl App {
             if let Some(tree) = &mut session.worktree {
                 tree.ours = self.made(&tree.root);
             }
-            let theirs = live.get(&session.id).and_then(|open| open.paused.as_ref()).and_then(|p| Some((turns::Why::named(&p.why)?, p.until)));
+            let theirs = live
+                .get(&session.id)
+                .and_then(|open| open.paused.as_ref())
+                .and_then(|p| Some((turns::Why::named(&p.why)?, p.until)));
             let pause = paused.get(&session.id).map(|p| (p.why, p.until)).or(theirs);
-            session.paused = pause.map(|(why, until)| Paused::new(&store.conn, why, until)).transpose().map_err(text)?;
+            session.paused =
+                pause.map(|(why, until)| Paused::new(&store.conn, why, until)).transpose().map_err(text)?;
             session.resumes = resumes.contains_key(session.id.trim_start_matches("session:"));
             session.agents_working = agents_working.get(&session.id).copied().unwrap_or(0);
             if from_computer(&session.id).and_then(|n| computers.get(&n)).is_some() {
@@ -64,9 +75,14 @@ impl App {
             } else if let (State::Finished, Some(agent)) = (session.state, session.agent) {
                 self.finished_here(session, agent, &store, &rights, &mut there)?;
             }
-            if session.computer.is_none() && let Some(agent) = session.agent.filter(|agent| !matches!(agent, Agent::Claude | Agent::Codex | Agent::OpenCode)) {
+            if session.computer.is_none()
+                && let Some(agent) =
+                    session.agent.filter(|agent| !matches!(agent, Agent::Claude | Agent::Codex | Agent::OpenCode))
+            {
                 let open = live.contains_key(&session.id);
-                session.copies = messaging::copies(&store, &homes, agent, session.id.trim_start_matches("session:"), open).map_err(text)?;
+                session.copies =
+                    messaging::copies(&store, &homes, agent, session.id.trim_start_matches("session:"), open)
+                        .map_err(text)?;
             }
             show_queue(session, &queues.remove(&session.id).unwrap_or_default());
         }
@@ -77,13 +93,21 @@ impl App {
         let projects = graph::projects(&store.conn).map_err(text)?;
         let today = graph::today(&store.conn).map_err(text)?;
         let apart = apart(&computers, &removed, &near);
-        let (apart, sessions) = sessions.into_iter().map(Arc::new).partition(|s| from_computer(&s.id).is_some_and(|n| apart.contains(&n)));
+        let (apart, sessions) =
+            sessions.into_iter().map(Arc::new).partition(|s| from_computer(&s.id).is_some_and(|n| apart.contains(&n)));
         Ok(Overview { sessions, apart, projects, today })
     }
 
     /// Whether a finished session of this computer goes on with a follow-up, or why it does not. `there` remembers which
     /// folders exist.
-    fn finished_here(&self, session: &mut Session, agent: Agent, store: &Store, rights: &HashMap<String, Rights>, there: &mut HashMap<PathBuf, bool>) -> Reply<()> {
+    fn finished_here(
+        &self,
+        session: &mut Session,
+        agent: Agent,
+        store: &Store,
+        rights: &HashMap<String, Rights>,
+        there: &mut HashMap<PathBuf, bool>,
+    ) -> Reply<()> {
         let id = session.id.trim_start_matches("session:");
         let itself = messaging::runs_itself(store, id).map_err(text)?;
         if !itself && !matches!(agent, Agent::Claude | Agent::Codex) {
@@ -92,7 +116,12 @@ impl App {
             return Ok(());
         }
         match self.agents.goes_on(agent) {
-            Ok(true) if session.folder.as_ref().is_some_and(|folder| !*there.entry(folder.clone()).or_insert_with(|| folder.is_dir())) => {
+            Ok(true)
+                if session
+                    .folder
+                    .as_ref()
+                    .is_some_and(|folder| !*there.entry(folder.clone()).or_insert_with(|| folder.is_dir())) =>
+            {
                 session.blocked = Some(Blocked::FolderGone.to_string());
             }
             Ok(true) if agent == Agent::Claude && !messaging::has_transcript(store, id).map_err(text)? => {
@@ -131,7 +160,12 @@ impl<'a> Teammates<'a> {
         let near = self.near.iter().find(|near| near.peer.id == *computer);
         let own = own_id(&session.id);
         let branch = self.worktrees.entry(computer).or_insert_with(|| worktrees_on(self.store, computer)).get(own);
-        session.worktree = branch.map(|branch| Worktree { root: PathBuf::new(), main: None, branch: branch.as_deref().map(shown_path), ours: false });
+        session.worktree = branch.map(|branch| Worktree {
+            root: PathBuf::new(),
+            main: None,
+            branch: branch.as_deref().map(shown_path),
+            ours: false,
+        });
         if session.state == State::Elsewhere {
             match near.filter(|near| near.link.online()) {
                 Some(near) => finished_there(session, near),

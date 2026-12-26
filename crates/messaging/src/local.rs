@@ -16,7 +16,13 @@ pub fn uuid() -> Res<String> {
 
 /// Text for a web address. Everything but letters, digits and what is in `plain` is written as its bytes.
 pub fn coded(text: &str, plain: &str) -> String {
-    let byte = |b: u8| if b.is_ascii_alphanumeric() || plain.as_bytes().contains(&b) { char::from(b).to_string() } else { format!("%{b:02X}") };
+    let byte = |b: u8| {
+        if b.is_ascii_alphanumeric() || plain.as_bytes().contains(&b) {
+            char::from(b).to_string()
+        } else {
+            format!("%{b:02X}")
+        }
+    };
     text.bytes().map(byte).collect()
 }
 
@@ -64,12 +70,20 @@ impl Limited for std::fs::File {
         use std::{os::windows::io::AsRawHandle, ptr::null_mut};
         #[link(name = "kernel32")]
         unsafe extern "system" {
-            fn PeekNamedPipe(pipe: *mut std::ffi::c_void, buffer: *mut u8, size: u32, read: *mut u32, available: *mut u32, left: *mut u32) -> i32;
+            fn PeekNamedPipe(
+                pipe: *mut std::ffi::c_void,
+                buffer: *mut u8,
+                size: u32,
+                read: *mut u32,
+                available: *mut u32,
+                left: *mut u32,
+            ) -> i32;
         }
         let (began, mut available) = (Instant::now(), 0);
         loop {
             // SAFETY: the handle is open for as long as `self`, and the only place written to is `available`.
-            let there = unsafe { PeekNamedPipe(self.as_raw_handle(), null_mut(), 0, null_mut(), &mut available, null_mut()) };
+            let there =
+                unsafe { PeekNamedPipe(self.as_raw_handle(), null_mut(), 0, null_mut(), &mut available, null_mut()) };
             if there == 0 || available > 0 {
                 return Ok(()); // After an error the read says what is wrong.
             }
@@ -132,7 +146,11 @@ impl<S: Until + ?Sized> Until for Box<S> {
 
 /// Waits until the other side says something, and then gives it `LIMIT` for all of it. Once a second it asks whether to go
 /// on, and gives false when not.
-pub fn wait<S: Read + Until>(stream: &mut BufReader<S>, silence: Duration, mut go_on: impl FnMut() -> bool) -> Res<bool> {
+pub fn wait<S: Read + Until>(
+    stream: &mut BufReader<S>,
+    silence: Duration,
+    mut go_on: impl FnMut() -> bool,
+) -> Res<bool> {
     let began = Instant::now();
     loop {
         stream.get_mut().until(Instant::now() + Duration::from_secs(1));
@@ -142,7 +160,9 @@ pub fn wait<S: Read + Until>(stream: &mut BufReader<S>, silence: Duration, mut g
                 return Ok(true);
             }
             Ok(false) => return Err("it closed the connection".into()),
-            Err(e) if !matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut | ErrorKind::Interrupted) => return Err(e.into()),
+            Err(e) if !matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut | ErrorKind::Interrupted) => {
+                return Err(e.into());
+            }
             Err(_) if began.elapsed() >= silence => return Err("it says nothing any more".into()),
             Err(_) => {}
         }

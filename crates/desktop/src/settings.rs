@@ -1,6 +1,9 @@
 //! What Settings says about the team and the agents, and what it accepts.
 
-use crate::app::{AgentState, App, CLAUDE_NEEDED, Computer, FollowUps, HERE, INVITE_LIFE, Link, MAX_NAME, Over, Reply, Step, Why, loads_alone, program};
+use crate::app::{
+    AgentState, App, CLAUDE_NEEDED, Computer, FollowUps, HERE, INVITE_LIFE, Link, MAX_NAME, Over, Reply, Step, Why,
+    loads_alone, program,
+};
 use crate::graph::{Agent, Session, State};
 use crate::import::{Import, Imported, Unread};
 use crate::words::{self, AddOn, ago, count};
@@ -75,7 +78,9 @@ pub fn since(what: &str, at: i64, now: i64) -> String {
 /// How far the reading is, or what it found. `seen` says that this page saw it run.
 pub fn look(import: &Import, seen: bool) -> Option<String> {
     match (import.progress, import.found) {
-        (Some((checked, all)), _) if import.reading && all > 0 => Some(format!("{} of {}", words::number(checked), count(all, "file"))),
+        (Some((checked, all)), _) if import.reading && all > 0 => {
+            Some(format!("{} of {}", words::number(checked), count(all, "file")))
+        }
         _ if import.reading => Some("Reading…".into()),
         (_, Some(0)) if seen => Some("Everything was imported already".into()),
         (_, Some(new)) if seen => Some(count(new, "new session")),
@@ -117,8 +122,13 @@ pub fn place(session: &Session) -> &str {
 /// The archived sessions that match, the latest archived first. `when` says by the id of each when it was archived.
 pub fn archived(sessions: &[Arc<Session>], when: &BTreeMap<String, i64>, wanted: &Wanted) -> Vec<(Arc<Session>, i64)> {
     let matches = words::matches(wanted.words);
-    let fits = |s: &Session| wanted.project.is_none_or(|project| project == s.project) && wanted.computer.is_none_or(|computer| computer == place(s)) && matches(s);
-    let mut found: Vec<_> = sessions.iter().filter_map(|s| when.get(&s.id).filter(|_| fits(s)).map(|at| (s.clone(), *at))).collect();
+    let fits = |s: &Session| {
+        wanted.project.is_none_or(|project| project == s.project)
+            && wanted.computer.is_none_or(|computer| computer == place(s))
+            && matches(s)
+    };
+    let mut found: Vec<_> =
+        sessions.iter().filter_map(|s| when.get(&s.id).filter(|_| fits(s)).map(|at| (s.clone(), *at))).collect();
     found.sort_by(|(a, x), (b, y)| (Reverse(x), &a.id).cmp(&(Reverse(y), &b.id)));
     found
 }
@@ -155,7 +165,9 @@ pub fn searching(found: bool, waited: Duration, blocked: bool) -> &'static str {
     match blocked {
         _ if found => "Press Connect. The other device then shows a code to type here.",
         _ if waited < Duration::from_secs(15) => r#"Press "Look for devices" on the other device too."#,
-        true if cfg!(target_os = "macos") => "Allow AgentMind in System Settings > Privacy & Security > Local Network, or use an invite.",
+        true if cfg!(target_os = "macos") => {
+            "Allow AgentMind in System Settings > Privacy & Security > Local Network, or use an invite."
+        }
         true => "Allow AgentMind in Windows Firewall, or use an invite.",
         false => "No device found yet. Use an invite instead.",
     }
@@ -166,11 +178,20 @@ pub fn searching(found: bool, waited: Duration, blocked: bool) -> &'static str {
 pub fn sharing(here: usize, there: usize, removed: usize) -> String {
     let joins = match (here > 1, there > 1) {
         (false, false) => "The two devices will see each other's sessions.".into(),
-        (false, true) => format!("This device joins a team of {}. All of them will see each other's sessions.", words::number(there)),
-        (true, false) => format!("The other device joins your team of {}. All of them will see each other's sessions.", words::number(here)),
+        (false, true) => {
+            format!("This device joins a team of {}. All of them will see each other's sessions.", words::number(there))
+        }
+        (true, false) => format!(
+            "The other device joins your team of {}. All of them will see each other's sessions.",
+            words::number(here)
+        ),
         (true, true) => "Both devices already have a team. Two different teams cannot be connected.".into(),
     };
-    if removed > 0 && there > 1 { format!("{joins} Devices that you removed before will be out of that team.") } else { joins }
+    if removed > 0 && there > 1 {
+        format!("{joins} Devices that you removed before will be out of that team.")
+    } else {
+        joins
+    }
 }
 
 /// The digits of a code: as they are drawn, and as a screen reader says them, one by one.
@@ -187,7 +208,10 @@ pub fn outcome(step: &Step) -> Option<Result<String, String>> {
         Step::Connected { dropped } => Ok(match &dropped[..] {
             [] => "Connected.".into(),
             [one] => format!("Connected. {one} is out of the team, because another device had removed it."),
-            [most @ .., last] => format!("Connected. {} and {last} are out of the team, because another device had removed them.", most.join(", ")),
+            [most @ .., last] => format!(
+                "Connected. {} and {last} are out of the team, because another device had removed them.",
+                most.join(", ")
+            ),
         }),
         Step::Failed(why) => Err(match why {
             Why::WrongCode => "That was not the code. Nothing was shared.".into(),
@@ -241,9 +265,18 @@ fn install(name: &str) -> String {
 /// Whether an agent is on this computer and follow-ups reach it.
 pub fn standing(agent: Agent, state: &AgentState, sessions: &[Arc<Session>]) -> Standing {
     let (name, program) = (words::agent(Some(agent)).unwrap_or_default(), program(agent));
-    let open = || sessions_here(agent, sessions).filter(|s| !matches!(s.state, State::Finished | State::Elsewhere | State::Looking | State::Unknown));
+    let open = || {
+        sessions_here(agent, sessions)
+            .filter(|s| !matches!(s.state, State::Finished | State::Elsewhere | State::Looking | State::Unknown))
+    };
     let (all, can) = (open().count(), open().filter(|s| s.blocked.is_none()).count());
-    let step = |needs, line: &str, step: &str, command: Option<&str>| Standing { needs: Some(needs), line: line.into(), step: Some(step.into()), command: command.map(Into::into), add_on: None };
+    let step = |needs, line: &str, step: &str, command: Option<&str>| Standing {
+        needs: Some(needs),
+        line: line.into(),
+        step: Some(step.into()),
+        command: command.map(Into::into),
+        add_on: None,
+    };
     let (version, follow_ups) = match state {
         // They also run in an editor or an app, without a command.
         AgentState::NotFound if agent == Agent::Copilot => ("", &FollowUps::Ready),
@@ -253,23 +286,43 @@ pub fn standing(agent: Agent, state: &AgentState, sessions: &[Arc<Session>]) -> 
         }
         AgentState::NotFound => {
             let line = format!("The {program} command was not found on this device.");
-            return step("Not found", &line, &install(name), Some(&format!("{program} --version")))
+            return step("Not found", &line, &install(name), Some(&format!("{program} --version")));
         }
-        AgentState::Failed(why) => return Standing { needs: Some("Not working"), line: why.clone(), ..Standing::default() },
+        AgentState::Failed(why) => {
+            return Standing { needs: Some("Not working"), line: why.clone(), ..Standing::default() };
+        }
         AgentState::Found { version, follow_ups } => (version.as_str(), follow_ups),
     };
     match follow_ups {
         FollowUps::UpdateNeeded => {
-            let line = format!("Follow-ups do not reach it, because version {version} is too old. They need version {CLAUDE_NEEDED} or later.");
-            step("Update needed", &line, "Run this command in a terminal to update it. Then restart its open sessions.", Some("claude update"))
+            let line = format!(
+                "Follow-ups do not reach it, because version {version} is too old. They need version {CLAUDE_NEEDED} or later."
+            );
+            step(
+                "Update needed",
+                &line,
+                "Run this command in a terminal to update it. Then restart its open sessions.",
+                Some("claude update"),
+            )
         }
         FollowUps::ModMissing => {
             let line = "Follow-ups do not reach its open sessions, because Claude Code has no AgentMind add-on yet.";
-            Standing { add_on: Some(AddOn::Add), ..step("Add-on missing", line, "Adding it changes your Claude Code settings. You can remove it here again.", None) }
+            Standing {
+                add_on: Some(AddOn::Add),
+                ..step(
+                    "Add-on missing",
+                    line,
+                    "Adding it changes your Claude Code settings. You can remove it here again.",
+                    None,
+                )
+            }
         }
         FollowUps::ModOff => {
             let line = "Follow-ups do not reach its open sessions, because the AgentMind add-on is switched off in Claude Code.";
-            Standing { add_on: Some(AddOn::SwitchOn), ..step("Add-on off", line, "Switching it on changes your Claude Code settings.", None) }
+            Standing {
+                add_on: Some(AddOn::SwitchOn),
+                ..step("Add-on off", line, "Switching it on changes your Claude Code settings.", None)
+            }
         }
         // The sessions tell sooner than the agent's program when one was restarted.
         FollowUps::Ready | FollowUps::RestartNeeded => {
@@ -283,8 +336,18 @@ pub fn standing(agent: Agent, state: &AgentState, sessions: &[Arc<Session>]) -> 
                 Agent::Claude if all == can => Standing { line, add_on: Some(AddOn::Remove), ..Standing::default() },
                 Agent::Claude => {
                     let restart = match loads_alone(version) {
-                        true => step("Add-on not started", &line, "Sessions that were already open start the add-on by themselves within seconds. Restart one that does not.", None),
-                        false => step("Restart needed", &line, "Type this in each session that was open before the add-on was there, or restart the session.", Some("/reload-plugins")),
+                        true => step(
+                            "Add-on not started",
+                            &line,
+                            "Sessions that were already open start the add-on by themselves within seconds. Restart one that does not.",
+                            None,
+                        ),
+                        false => step(
+                            "Restart needed",
+                            &line,
+                            "Type this in each session that was open before the add-on was there, or restart the session.",
+                            Some("/reload-plugins"),
+                        ),
                     };
                     Standing { add_on: Some(AddOn::Remove), ..restart }
                 }

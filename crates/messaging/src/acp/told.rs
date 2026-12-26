@@ -19,11 +19,24 @@ fn field(call: &Value, names: &[&str]) -> Option<String> {
 
 /// The files that a call says it is about, each once.
 fn files(call: &Value) -> Vec<String> {
-    let list = |name: &str| call[name].as_array().into_iter().flatten().filter_map(|part| part["path"].as_str()).map(String::from).collect::<Vec<_>>();
+    let list = |name: &str| {
+        call[name]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|part| part["path"].as_str())
+            .map(String::from)
+            .collect::<Vec<_>>()
+    };
     let mut files = [list("locations"), list("content")].concat();
     files.extend(field(call, &FILE).filter(|_| files.is_empty()));
     let mut seen = Vec::new();
-    files.retain(|file| !seen.contains(file) && { seen.push(file.clone()); true });
+    files.retain(|file| {
+        !seen.contains(file) && {
+            seen.push(file.clone());
+            true
+        }
+    });
     files
 }
 
@@ -37,7 +50,9 @@ pub fn tool(call: &Value) -> (Kind, String) {
         Some("edit" | "delete" | "move") if !files.is_empty() => (Kind::Changed, files),
         Some("search") => (Kind::Searched, field(call, &WORDS).unwrap_or_else(title)),
         // Cursor names a sub-agent only in the input.
-        _ if call["rawInput"]["_toolName"] == "task" => (Kind::Asked, field(call, &["description"]).unwrap_or_else(title)),
+        _ if call["rawInput"]["_toolName"] == "task" => {
+            (Kind::Asked, field(call, &["description"]).unwrap_or_else(title))
+        }
         _ => (Kind::Used, title()),
     }
 }
@@ -47,7 +62,9 @@ pub fn output(call: &Value) -> String {
     let parts = call["content"].as_array().into_iter().flatten().filter_map(|part| part["content"]["text"].as_str());
     let shown = parts.collect::<Vec<_>>().join("\n");
     let raw = &call["rawOutput"];
-    let said = raw.as_str().or_else(|| ["content", "combinedOutput", "stdout", "output"].iter().find_map(|name| raw[*name].as_str()));
+    let said = raw
+        .as_str()
+        .or_else(|| ["content", "combinedOutput", "stdout", "output"].iter().find_map(|name| raw[*name].as_str()));
     if shown.is_empty() { said.unwrap_or_default().into() } else { shown }
 }
 
@@ -55,7 +72,11 @@ pub fn output(call: &Value) -> String {
 /// of Cursor's looks like a permission with several ways to allow it.
 pub fn answers(options: &Value) -> Option<[String; 2]> {
     let one = |kind: &str| {
-        let mut all = options.as_array()?.iter().filter(|option| option["kind"] == kind).filter_map(|option| option["optionId"].as_str());
+        let mut all = options
+            .as_array()?
+            .iter()
+            .filter(|option| option["kind"] == kind)
+            .filter_map(|option| option["optionId"].as_str());
         all.next().filter(|_| all.next().is_none()).map(String::from)
     };
     Some([one("allow_once")?, one("reject_once")?])
@@ -73,14 +94,21 @@ pub fn permission(id: String, call: &Value, options: &Value) -> Permission {
         text.push(title.into());
     }
     // The command stands above, and a description says nothing about what happens.
-    let hidden = |name: &str| kind == Kind::Ran && (COMMAND.contains(&name) || name == "description" || name == "commands");
-    for (name, value) in call["rawInput"].as_object().into_iter().flatten().filter(|(name, value)| !hidden(name) && !value.is_null()) {
+    let hidden =
+        |name: &str| kind == Kind::Ran && (COMMAND.contains(&name) || name == "description" || name == "commands");
+    for (name, value) in
+        call["rawInput"].as_object().into_iter().flatten().filter(|(name, value)| !hidden(name) && !value.is_null())
+    {
         text.push(value.as_str().map_or_else(|| format!("{name}: {value}"), |words| format!("{name}: {words}")));
     }
     for part in call["content"].as_array().into_iter().flatten() {
         match part["type"].as_str() {
             Some("diff") => {
-                let (path, old, new) = (part["path"].as_str().unwrap_or_default(), part["oldText"].as_str(), part["newText"].as_str().unwrap_or_default());
+                let (path, old, new) = (
+                    part["path"].as_str().unwrap_or_default(),
+                    part["oldText"].as_str(),
+                    part["newText"].as_str().unwrap_or_default(),
+                );
                 text.push(path.into());
                 text.extend(old.into_iter().flat_map(str::lines).map(|line| format!("- {line}")));
                 text.extend(new.lines().map(|line| format!("+ {line}")));
@@ -89,7 +117,13 @@ pub fn permission(id: String, call: &Value, options: &Value) -> Permission {
         }
     }
     if !open {
-        text.extend(options.as_array().into_iter().flatten().filter_map(|option| Some(format!("- {}", option["name"].as_str()?))));
+        text.extend(
+            options
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|option| Some(format!("- {}", option["name"].as_str()?))),
+        );
     }
     Permission { id, open, question: !open, kind, about, text: text.join("\n") }
 }
@@ -108,9 +142,15 @@ mod tests {
             (call("execute", "`echo hi`", Value::Null), (Kind::Ran, "echo hi")),
             (call("read", "Read", json!({ "path": "/w/a.rs" })), (Kind::Read, "/w/a.rs")),
             (call("search", "Find", json!({ "pattern": "fn main" })), (Kind::Searched, "fn main")),
-            (call("other", "Task", json!({ "_toolName": "task", "description": "Look around" })), (Kind::Asked, "Look around")),
+            (
+                call("other", "Task", json!({ "_toolName": "task", "description": "Look around" })),
+                (Kind::Asked, "Look around"),
+            ),
             (call("other", "Run a workflow", json!({})), (Kind::Used, "Run a workflow")),
-            (json!({ "kind": "edit", "title": "Edit", "locations": [{ "path": "/w/a.rs", "line": 1 }], "content": [{ "type": "diff", "path": "/w/a.rs" }] }), (Kind::Changed, "/w/a.rs")),
+            (
+                json!({ "kind": "edit", "title": "Edit", "locations": [{ "path": "/w/a.rs", "line": 1 }], "content": [{ "type": "diff", "path": "/w/a.rs" }] }),
+                (Kind::Changed, "/w/a.rs"),
+            ),
         ] {
             assert_eq!(tool(&call), (wanted.0, wanted.1.into()));
         }
@@ -123,7 +163,10 @@ mod tests {
         assert_eq!(answers(&plain), Some(["yes".into(), "no".into()]), "never for always");
         let edit = json!({ "kind": "edit", "title": "Run edit_file?", "content": [{ "type": "diff", "path": "a.txt", "oldText": "one", "newText": "two" }], "rawInput": { "AllowMultiple": false } });
         let asked = permission("x".into(), &edit, &plain);
-        assert_eq!((asked.open, asked.question, asked.kind, asked.about.as_str()), (true, false, Kind::Changed, "a.txt"));
+        assert_eq!(
+            (asked.open, asked.question, asked.kind, asked.about.as_str()),
+            (true, false, Kind::Changed, "a.txt")
+        );
         assert_eq!(asked.text, "Run edit_file?\nAllowMultiple: false\na.txt\n- one\n+ two");
         let run = json!({ "kind": "execute", "title": "List", "rawInput": { "command": "ls", "description": "Harmless", "cwd": "/w" } });
         assert_eq!(permission("x".into(), &run, &plain).text, "ls\ncwd: /w");

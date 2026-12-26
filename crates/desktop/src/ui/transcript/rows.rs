@@ -13,10 +13,10 @@ use agentmind_desktop::pictures::split;
 use agentmind_desktop::talk::{Verb, printed as unquoted, talk, teller};
 use agentmind_desktop::words::Many;
 use agentmind_desktop::{BODY, mention, words};
-use gpui_kit::*;
 use gpui_kit::base::ElementExt as _;
 use gpui_kit::component::v_flex;
 use gpui_kit::prelude::FluentBuilder as _;
+use gpui_kit::*;
 use std::collections::HashSet;
 use std::sync::Arc;
 
@@ -88,13 +88,22 @@ pub struct Done {
 #[derive(Clone, PartialEq)]
 pub enum What {
     /// "Worked for 4 min", or only a thought. Below others it is "12 earlier steps".
-    Line { label: SharedString, thought: bool },
+    Line {
+        label: SharedString,
+        thought: bool,
+    },
     Step(Shown),
     /// What a thought says, which is the body of its row.
     Text,
     /// What came back from a step: the whole command, a quiet line such as "… 120 earlier lines", and the last lines.
     /// `said` means that both are words of agents and nothing of a program. `about` is the session that they are about.
-    Printed { about: Option<String>, asked: SharedString, quiet: SharedString, text: SharedString, said: bool },
+    Printed {
+        about: Option<String>,
+        asked: SharedString,
+        quiet: SharedString,
+        text: SharedString,
+        said: bool,
+    },
     Note(SharedString),
     /// What the agent had to do, and how far it came.
     Todos(Vec<Todo>),
@@ -128,13 +137,25 @@ pub(super) fn said(rows: &[Row]) -> Vec<&str> {
 }
 
 /// What the agent does and says now, as the messages before it look, and the free space at its end.
-pub(super) fn live(rows: &[Row], live: &Following, names: (&'static str, Option<&'static str>), view: &Entity<Transcript>, window: &Window, cx: &App) -> (AnyElement, Pixels) {
+pub(super) fn live(
+    rows: &[Row],
+    live: &Following,
+    names: (&'static str, Option<&'static str>),
+    view: &Entity<Transcript>,
+    window: &Window,
+    cx: &App,
+) -> (AnyElement, Pixels) {
     let (drawn, place) = (view.read(cx).drawn.clone(), view.read(cx).drawn.clone());
     let said = said(rows);
-    let words: Vec<Row> = live.new_words(&said).map(|(key, body)| Row { key, body: body.clone(), ..Row::default() }).collect();
+    let words: Vec<Row> =
+        live.new_words(&said).map(|(key, body)| Row { key, body: body.clone(), ..Row::default() }).collect();
     let steps = live.steps(&said);
-    let line = live.line(!steps.is_empty(), view, cx).map(|line| div().w_full().flex().justify_center().child(line.max_w(theme::MEASURE)));
-    let todos = live.todos(cx).map(|card| div().w_full().flex().justify_center().pt(theme::CLOSE).pb(theme::NEAR).child(card.max_w(theme::MEASURE)));
+    let line = live
+        .line(!steps.is_empty(), view, cx)
+        .map(|line| div().w_full().flex().justify_center().child(line.max_w(theme::MEASURE)));
+    let todos = live.todos(cx).map(|card| {
+        div().w_full().flex().justify_center().pt(theme::CLOSE).pb(theme::NEAR).child(card.max_w(theme::MEASURE))
+    });
     let steps = (0..steps.len()).map(|ix| message(&steps, ix, names, view, window, cx)).collect::<Vec<_>>();
     // The steps led to the last words, or came after all of them.
     let before = if live.picture.told || line.is_none() { words.len().saturating_sub(1) } else { words.len() };
@@ -147,7 +168,18 @@ pub(super) fn live(rows: &[Row], live: &Following, names: (&'static str, Option<
     let space = if before == words.len() { theme::CLOSE } else { theme::COPY };
     let above = texts.by_ref().take(before).collect::<Vec<_>>();
     let below = v_flex().w_full().when(before < words.len(), |d| d.pb(space)).children(texts);
-    (v_flex().w_full().children(above).children(todos).children(line).children(steps).child(below).on_prepaint(move |bounds, _, _| place.borrow_mut().live = Some(bounds.top())).into_any_element(), space)
+    (
+        v_flex()
+            .w_full()
+            .children(above)
+            .children(todos)
+            .children(line)
+            .children(steps)
+            .child(below)
+            .on_prepaint(move |bounds, _, _| place.borrow_mut().live = Some(bounds.top()))
+            .into_any_element(),
+        space,
+    )
 }
 
 /// A part of a conversation, and whether there are messages before and after it.
@@ -167,7 +199,11 @@ pub(super) fn rows(page: Page) -> Rows {
         let told = sent.and_then(|(name, words)| {
             let (title, by) = teller(name)?;
             let words = clip(&words.split_whitespace().collect::<Vec<_>>().join(" "), 200);
-            Some(Told { title: shown_path(&hide(title)).into(), by: by.map(String::from), words: shown_path(&words).into() })
+            Some(Told {
+                title: shown_path(&hide(title)).into(),
+                by: by.map(String::from),
+                words: shown_path(&words).into(),
+            })
         });
         let (from, body) = sent.map_or((None, m.body.as_str()), |(name, words)| (Some(sender(name).into()), words));
         let (pictures, words) = if you { split(body) } else { (0, body) };
@@ -179,15 +215,21 @@ pub(super) fn rows(page: Page) -> Rows {
             row(m.key, usize::MAX, 0, What::Line { label, thought: false }, Vec::new())
         }));
         // Not the quotes that AgentMind put below it.
-        let copy: Option<SharedString> = Some(if you { mention::sentence(own) } else { words }).filter(|words| !words.is_empty()).map(|words| words.to_string().into());
+        let copy: Option<SharedString> = Some(if you { mention::sentence(own) } else { words })
+            .filter(|words| !words.is_empty())
+            .map(|words| words.to_string().into());
         let plain = you.then(|| plain(words));
-        let asked = (you && m.body.chars().count() <= BODY && !copy.as_ref().is_some_and(|words| secret::any(words))).then(|| words.to_string().into());
+        let asked = (you && m.body.chars().count() <= BODY && !copy.as_ref().is_some_and(|words| secret::any(words)))
+            .then(|| words.to_string().into());
         let body = if you { shown(own) } else { secret::markdown(&m.body).into() };
         let (files, commits) = (m.files.len(), m.commits.len());
-        let worked = words::worked(m.after.filter(|_| !you), files, commits, m.worked).map(|label| (What::Line { label: label.into(), thought: false }, m.worked || files + commits > 0));
+        let worked = words::worked(m.after.filter(|_| !you), files, commits, m.worked)
+            .map(|label| (What::Line { label: label.into(), thought: false }, m.worked || files + commits > 0));
         let line = worked.or_else(|| {
             let thought = m.thought?;
-            let label = [words::thinking(false, thought.ms), shown_path(&thought.title)].into_iter().filter(|part| !part.is_empty());
+            let label = [words::thinking(false, thought.ms), shown_path(&thought.title)]
+                .into_iter()
+                .filter(|part| !part.is_empty());
             Some((What::Line { label: label.collect::<Vec<_>>().join(" · ").into(), thought: true }, thought.text))
         });
         rows.extend(line.map(|(what, opens)| {
@@ -196,7 +238,23 @@ pub(super) fn rows(page: Page) -> Rows {
         }));
         let moment = words::moment(m.ended.as_ref().map_or(&m.at, |ended| &ended.at)).into();
         let ended = m.ended.map(|ended| words::ended(&ended, &page.today).into());
-        rows.push(Row { key: m.key, you, agent, from, told, time: words::clock(&m.at, &page.today), moment, body, pictures, copy, at: m.id, asked, plain, ended, done: None });
+        rows.push(Row {
+            key: m.key,
+            you,
+            agent,
+            from,
+            told,
+            time: words::clock(&m.at, &page.today),
+            moment,
+            body,
+            pictures,
+            copy,
+            at: m.id,
+            asked,
+            plain,
+            ended,
+            done: None,
+        });
     }
     Rows { rows, older: page.older, newer: page.newer }
 }
@@ -251,14 +309,23 @@ pub(super) fn opened(key: i64, thought: bool, read: Steps) -> Vec<Row> {
 }
 
 /// Reads what came back from a step, for the row below it. The number after the one of a step is free.
-pub(super) fn printed(key: i64, n: usize, depth: usize, step: String) -> impl FnOnce(&Backend, &str) -> Vec<Row> + Send + 'static {
+pub(super) fn printed(
+    key: i64,
+    n: usize,
+    depth: usize,
+    step: String,
+) -> impl FnOnce(&Backend, &str) -> Vec<Row> + Send + 'static {
     move |backend, owner| vec![row(key, n + 1, depth + 1, came_back(backend.output(owner, &step)), Vec::new())]
 }
 
 pub(super) fn came_back(read: Result<Option<Output>, String>) -> What {
     let output = match read {
         Ok(Some(output)) => output,
-        Ok(None) => return What::Note("It can no longer be read, because the agent's transcript is gone or was rewritten.".into()),
+        Ok(None) => {
+            return What::Note(
+                "It can no longer be read, because the agent's transcript is gone or was rewritten.".into(),
+            );
+        }
         Err(why) => return What::Note(why.into()),
     };
     let quiet = match &output.text {
@@ -271,11 +338,21 @@ pub(super) fn came_back(read: Result<Option<Output>, String>) -> What {
     // The tool of our MCP server has no command.
     let said = talk.is_some() || text.starts_with(QUOTES);
     let (about, text) = if said { unquoted(&text) } else { (None, text) };
-    What::Printed { about, asked: talk.map_or(output.asked, |talk| talk.says).into(), quiet: quiet.into(), text: text.into(), said }
+    What::Printed {
+        about,
+        asked: talk.map_or(output.asked, |talk| talk.says).into(),
+        quiet: quiet.into(),
+        text: text.into(),
+        said,
+    }
 }
 
 pub fn row(key: i64, n: usize, depth: usize, what: What, inner: Vec<Row>) -> Row {
-    Row { key, done: Some(Done { n, depth, what, open: (!inner.is_empty()).then_some(false), inner }), ..Row::default() }
+    Row {
+        key,
+        done: Some(Done { n, depth, what, open: (!inner.is_empty()).then_some(false), inner }),
+        ..Row::default()
+    }
 }
 
 pub(super) fn text(key: i64, n: usize, depth: usize, thought: &Step) -> Row {
@@ -287,8 +364,10 @@ pub(super) fn text(key: i64, n: usize, depth: usize, thought: &Step) -> Row {
 pub fn steps(key: i64, steps: &[Now]) -> Vec<Row> {
     let one = |depth: usize, ix: usize| {
         let Now { step, runs } = &steps[ix];
-        let says = (step.kind == Kind::Thought && !step.more.is_empty()).then(|| text(key, 3 * ix + 3, depth + 1, step));
-        let list = todo::changed(step).then(|| todo::from_text(&step.more)).filter(|list| !step.failed && !list.is_empty());
+        let says =
+            (step.kind == Kind::Thought && !step.more.is_empty()).then(|| text(key, 3 * ix + 3, depth + 1, step));
+        let list =
+            todo::changed(step).then(|| todo::from_text(&step.more)).filter(|list| !step.failed && !list.is_empty());
         let says = says.or(list.map(|list| self::row(key, 3 * ix + 3, depth + 1, What::Todos(list), Vec::new())));
         let mut row = row(key, 3 * ix + 2, depth, What::Step(in_words(step, *runs)), says.into_iter().collect());
         if let Some(Done { what: What::Step(Shown { opens: Some(_), .. }), open, .. }) = &mut row.done {
@@ -307,7 +386,13 @@ pub fn steps(key: i64, steps: &[Now]) -> Vec<Row> {
             continue;
         };
         let runs = run.iter().any(|now| now.runs);
-        let names = |kind: Kind| run.iter().filter(|now| now.step.kind == kind).map(|now| now.step.text.as_str()).collect::<HashSet<_>>().len();
+        let names = |kind: Kind| {
+            run.iter()
+                .filter(|now| now.step.kind == kind)
+                .map(|now| now.step.text.as_str())
+                .collect::<HashSet<_>>()
+                .len()
+        };
         let (kind, Many { verb, what, rest }) = if changes(&run[0]) {
             let more = names(Kind::Changed) - 1;
             let rest = if more > 0 { format!("and {}", words::count(more, "more file")) } else { String::new() };
@@ -317,7 +402,13 @@ pub fn steps(key: i64, steps: &[Now]) -> Vec<Row> {
             (Kind::Looked, words::looked(names(Kind::Read), searches, runs))
         };
         // Agents do these at the same time, so nobody knows how long they took together.
-        let shown = Shown { kind, verb: verb.into(), text: what.into(), rest: rest.into(), ..in_words(&Step::new(kind, ""), runs) };
+        let shown = Shown {
+            kind,
+            verb: verb.into(),
+            text: what.into(),
+            rest: rest.into(),
+            ..in_words(&Step::new(kind, ""), runs)
+        };
         rows.push(row(key, 3 * all.start + 1, 1, What::Step(shown), all.map(|ix| one(2, ix)).collect()));
     }
     rows
@@ -360,7 +451,12 @@ fn in_words(step: &Step, runs: bool) -> Shown {
         took: if thought { String::new() } else { words::took(step.ms) }.into(),
         last: if step.failed { step.more.clone() } else { String::new() }.into(),
         // An agent also "reads" pages on the web.
-        file: (matches!(step.kind, Kind::Read | Kind::Changed) && !step.failed && !runs && !step.text.is_empty() && !step.text.contains("://")).then(|| step.text.clone()),
+        file: (matches!(step.kind, Kind::Read | Kind::Changed)
+            && !step.failed
+            && !runs
+            && !step.text.is_empty()
+            && !step.text.contains("://"))
+        .then(|| step.text.clone()),
         opens: (step.opens() && !runs).then(|| step.id.clone()),
     }
 }
@@ -368,7 +464,9 @@ fn in_words(step: &Step, runs: bool) -> Shown {
 /// The name of a file, and "in" its folder. An address of a page stays whole.
 fn name_of(path: &str) -> (String, String) {
     let path = shown_path(path);
-    let split = path.rsplit_once(['/', '\\']).filter(|(folder, name)| !folder.is_empty() && !name.is_empty() && !path.contains("://"));
+    let split = path
+        .rsplit_once(['/', '\\'])
+        .filter(|(folder, name)| !folder.is_empty() && !name.is_empty() && !path.contains("://"));
     split.map_or((path.clone(), String::new()), |(folder, name)| (name.into(), format!("in {folder}")))
 }
 

@@ -36,7 +36,11 @@ pub fn thinking(running: bool, ms: Option<i64>) -> String {
 /// The end of a turn: "14:05 · 4 min".
 pub fn ended(ended: &Ended, today: &str) -> String {
     let took = ended.seconds.filter(|s| *s > 0).map(lasts);
-    [Some(clock(&ended.at, today)).filter(|at| !at.is_empty()), took].into_iter().flatten().collect::<Vec<_>>().join(" · ")
+    [Some(clock(&ended.at, today)).filter(|at| !at.is_empty()), took]
+        .into_iter()
+        .flatten()
+        .collect::<Vec<_>>()
+        .join(" · ")
 }
 
 /// How long a step took: "1 min 20 s". Empty when nobody knows, and for less than a second.
@@ -57,18 +61,34 @@ pub fn worked(seconds: Option<i64>, files: usize, commits: usize, steps: bool) -
         Some(s) if s >= 60 || (s > 0 && (changed || steps)) => Some(format!("Worked for {}", lasts(s))),
         _ => (steps && !changed).then(|| "Worked".into()),
     };
-    let done = [(files, "file"), (commits, "commit")].into_iter().filter(|(n, _)| *n > 0).map(|(n, thing)| count(n, thing));
+    let done =
+        [(files, "file"), (commits, "commit")].into_iter().filter(|(n, _)| *n > 0).map(|(n, thing)| count(n, thing));
     let all: Vec<String> = time.into_iter().chain(done).collect();
     (!all.is_empty()).then(|| all.join(" · "))
 }
 
 /// `2026-01-31 14:05` in full, for the pointer: `Saturday, 31 January 2026 at 14:05`.
 pub fn moment(at: &str) -> String {
-    const MONTHS: [&str; 12] = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+    const MONTHS: [&str; 12] = [
+        "January",
+        "February",
+        "March",
+        "April",
+        "May",
+        "June",
+        "July",
+        "August",
+        "September",
+        "October",
+        "November",
+        "December",
+    ];
     const DAYS: [&str; 7] = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
     let Some((day, time)) = at.split_once(' ') else { return at.into() };
     let mut parts = day.split('-').filter_map(|p| p.parse::<usize>().ok());
-    let (Some(year @ 1..), Some(month @ 1..=12), Some(date)) = (parts.next(), parts.next(), parts.next()) else { return at.into() };
+    let (Some(year @ 1..), Some(month @ 1..=12), Some(date)) = (parts.next(), parts.next(), parts.next()) else {
+        return at.into();
+    };
     // Sakamoto's way: a year begins in March, so that a leap day is its last one.
     let y = if month < 3 { year - 1 } else { year };
     let weekday = (y + y / 4 - y / 100 + y / 400 + [0, 3, 2, 5, 0, 3, 5, 1, 4, 6, 2, 4][month - 1] + date) % 7;

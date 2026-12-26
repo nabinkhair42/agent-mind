@@ -3,13 +3,13 @@
 mod colors;
 mod sizes;
 
-pub use sizes::*;
-use colors::{DARK, LIGHT, config};
-pub use colors::*;
 use agentmind_desktop::layout::Look;
-use gpui_kit::component::{Theme, ThemeMode};
+pub use colors::*;
+use colors::{DARK, LIGHT, config};
 use gpui_kit::base::Edges;
+use gpui_kit::component::{Theme, ThemeMode};
 use gpui_kit::{Anchor, App, FontFeatures, Window, WindowAppearance};
+pub use sizes::*;
 use std::borrow::Cow;
 use std::rc::Rc;
 use std::sync::Arc;

@@ -11,7 +11,10 @@ pub const RULES: u32 = 2;
 
 /// Formats that are recognizable on their own. The groups inside a pattern must not capture.
 const SHAPES: &[(&str, &str)] = &[
-    ("private key", r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----(?su:.*?)(?:-----END [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----|\z)"),
+    (
+        "private key",
+        r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----(?su:.*?)(?:-----END [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----|\z)",
+    ),
     ("private key", r"AGE-SECRET-KEY-1[A-Z0-9]{20,}"),
     ("Stripe key", r"(?:sk|pk|rk)_(?:live|test)_[A-Za-z0-9]{10,}"),
     ("webhook secret", r"whsec_[A-Za-z0-9+/=_-]{16,}"),
@@ -22,13 +25,19 @@ const SHAPES: &[(&str, &str)] = &[
     ("AWS key", r"\b(?:AKIA|ASIA)[A-Z0-9]{16}\b"),
     ("Google key", r"AIza[\w-]{30,}|GOCSPX-[\w-]{20,}|\bya29\.[\w-]{20,}"),
     ("Slack token", r"xox[a-z](?:\.xox[a-z])?-[\w-]{10,}|xapp-[\w-]{10,}"),
-    ("webhook address", r"hooks\.slack\.com/(?:services|workflows|triggers)/[\w/-]+|discord(?:app)?\.com/api/webhooks/\d+/[\w-]+"),
+    (
+        "webhook address",
+        r"hooks\.slack\.com/(?:services|workflows|triggers)/[\w/-]+|discord(?:app)?\.com/api/webhooks/\d+/[\w-]+",
+    ),
     ("Telegram token", r"\b\d{8,10}:AA[\w-]{30,}"),
     ("login token", r"eyJ[\w-]{8,}\.[\w-]{8,}(?:\.[\w-]*)*|eyJ[\w+/=%.-]{80,}"),
     ("session cookie", r#"(?i:\bcookie["']?:\s*["']?)[\w.%-]+=(?u:[^\r\n"']{6,})"#),
     ("API key", r"\b(?:key|fc)-[0-9a-f]{32}\b"),
     // Kept when it holds no digit and no capital letter: that is a name, such as sk-loading-spinner-large.
-    ("API key", r"\b(?:(?:sk|pk|rk)[-_]|gsk_|xai-|hf_|r8_|ph[cx]_|napi_|sbp_|lin_api_|ntn_|fig[du]_|dop_v1_|shp(?:at|ss|ca)_|dckr_pat_|sntry[su]_|tvly-|pplx-|nvapi-|cf[ua]t_|vc[a-z]_|re_|hvs\.|SG\.|ATATT3)[\w.-]{16,}"),
+    (
+        "API key",
+        r"\b(?:(?:sk|pk|rk)[-_]|gsk_|xai-|hf_|r8_|ph[cx]_|napi_|sbp_|lin_api_|ntn_|fig[du]_|dop_v1_|shp(?:at|ss|ca)_|dckr_pat_|sntry[su]_|tvly-|pplx-|nvapi-|cf[ua]t_|vc[a-z]_|re_|hvs\.|SG\.|ATATT3)[\w.-]{16,}",
+    ),
 ];
 
 /// One character of a value, or a marker left by an earlier rule. Values end at a space or a quote.
@@ -79,7 +88,8 @@ fn shapes(text: &str) -> String {
     });
     replace(&RE, text, |c| {
         let (rule, found) = (1..c.len()).find_map(|i| Some((i - 1, c.get(i)?))).expect("a match is of one rule");
-        let only_words = rule == SHAPES.len() - 1 && !c[0].contains(|x: char| x.is_ascii_digit() || x.is_ascii_uppercase());
+        let only_words =
+            rule == SHAPES.len() - 1 && !c[0].contains(|x: char| x.is_ascii_digit() || x.is_ascii_uppercase());
         if only_words { Err(found.end()) } else { Ok((found.range(), SHAPES[rule].0)) }
     })
 }
@@ -90,7 +100,9 @@ fn key_lines(text: &str) -> String {
     let key = |s: &str| {
         s.len() >= 60
             && s.bytes().all(|b| b.is_ascii_alphanumeric() || b"+/=".contains(&b))
-            && [u8::is_ascii_uppercase, u8::is_ascii_lowercase, u8::is_ascii_digit].iter().all(|class| s.bytes().any(|b| class(&b)))
+            && [u8::is_ascii_uppercase, u8::is_ascii_lowercase, u8::is_ascii_digit]
+                .iter()
+                .all(|class| s.bytes().any(|b| class(&b)))
     };
     let mut out = String::with_capacity(text.len());
     for line in text.split_inclusive('\n') {
@@ -109,7 +121,8 @@ fn key_lines(text: &str) -> String {
 fn urls(text: &str) -> String {
     static RE: LazyLock<Regex> = LazyLock::new(|| {
         // Up to the last `@`, so a password that holds `@` or `/` goes whole.
-        Regex::new(&format!(r#"(?i)(\b[a-z][a-z0-9+.-]*)?://(?:([^\s/:@"'`]*):({CHAR}*@|{CHAR}+)|([\w-]{{20,}})@)"#)).expect("a valid pattern")
+        Regex::new(&format!(r#"(?i)(\b[a-z][a-z0-9+.-]*)?://(?:([^\s/:@"'`]*):({CHAR}*@|{CHAR}+)|([\w-]{{20,}})@)"#))
+            .expect("a valid pattern")
     });
     replace(&RE, text, |c| {
         if let Some(token) = c.get(4) {
@@ -121,9 +134,13 @@ fn urls(text: &str) -> String {
         let digits = value.len() - value.trim_start_matches(|x: char| x.is_ascii_digit()).len();
         let web = ["", "http", "https", "ws", "wss"].contains(&scheme.as_str());
         let host = user.contains('.') || user.eq_ignore_ascii_case("localhost");
-        let port_ends = value[digits..].chars().next().map_or(!login, |x| !x.is_alphanumeric() && !"@%_-+=!~$^:".contains(x));
+        let port_ends =
+            value[digits..].chars().next().map_or(!login, |x| !x.is_alphanumeric() && !"@%_-+=!~$^:".contains(x));
         let port = (1..=5).contains(&digits) && port_ends && (!login || web || host);
-        let placeholder = value.is_empty() || value.starts_with(['<', '{', '*']) || value.starts_with("${") || value.starts_with(MARKER);
+        let placeholder = value.is_empty()
+            || value.starts_with(['<', '{', '*'])
+            || value.starts_with("${")
+            || value.starts_with(MARKER);
         let too_vague = !login && (host || value.len() < 6 || value.to_lowercase().starts_with("port"));
         if port || placeholder || too_vague || user.starts_with('[') {
             return Err(found.start() + digits);
@@ -152,7 +169,9 @@ const NAME: &str = r#"(?-u: # ASCII word boundaries, because Unicode ones are tw
 /// word, and the rest of a line in which a telling name stands. A key block is covered from its first line on.
 // shortcut: text without spaces, such as Chinese, comes line by line, cut it at letters no secret has if that is too slow.
 pub fn unfinished(text: &str) -> String {
-    static OPEN: LazyLock<Regex> = LazyLock::new(|| Regex::new(&format!(r#"(?ix)(?:{NAME}|\bcookie["']?:\s*)([^\n]*)\z"#)).expect("a valid pattern"));
+    static OPEN: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(&format!(r#"(?ix)(?:{NAME}|\bcookie["']?:\s*)([^\n]*)\z"#)).expect("a valid pattern")
+    });
     let word = text.char_indices().rfind(|(_, c)| c.is_whitespace()).map_or(0, |(at, c)| at + c.len_utf8());
     let value = OPEN.captures(text).and_then(|found| found.get(1)).map_or(word, |value| value.start());
     clean(&text[..word.min(value)])
@@ -170,7 +189,11 @@ fn named(text: &str) -> String {
     replace(&RE, text, |c| {
         let found = (2..=5).find_map(|i| c.get(i)).expect("a match has a value");
         let scheme = found.as_str().split_once(' ').map_or("", |(first, _)| first);
-        let skip = if ["bearer", "basic", "token", "bot"].contains(&scheme.to_lowercase().as_str()) { scheme.len() + 1 } else { 0 };
+        let skip = if ["bearer", "basic", "token", "bot"].contains(&scheme.to_lowercase().as_str()) {
+            scheme.len() + 1
+        } else {
+            0
+        };
         let (value, kind) = (&found.as_str()[skip..], kind(&c[1]));
         if harmless(&c[1], value, kind, c.get(5).is_none()) {
             return Err(found.start()); // A second name can hide inside, as in `token=$A&password=b`.
@@ -207,7 +230,8 @@ fn harmless(name: &str, value: &str, kind: &str, quoted: bool) -> bool {
         )
         .expect("a valid pattern")
     });
-    static WORDS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[A-Za-z]?[a-z]+(?:[-_./][A-Za-z]?[a-z]+)*\W*$").expect("a valid pattern"));
+    static WORDS: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"^[A-Za-z]?[a-z]+(?:[-_./][A-Za-z]?[a-z]+)*\W*$").expect("a valid pattern"));
     if let Some((_, rest)) = value.strip_prefix(MARKER).and_then(|v| v.split_once(']')) {
         return rest.starts_with('@') || !rest.contains(char::is_alphanumeric);
     }
@@ -219,7 +243,12 @@ fn harmless(name: &str, value: &str, kind: &str, quoted: bool) -> bool {
     if name.to_lowercase().starts_with("pwd") && value.starts_with(['/', '~', '.']) {
         return true; // The shell's current folder.
     }
-    if !password && value.trim_end_matches(|c: char| !c.is_alphanumeric()).chars().all(|c| c.is_ascii_digit() || "._".contains(c)) {
+    if !password
+        && value
+            .trim_end_matches(|c: char| !c.is_alphanumeric())
+            .chars()
+            .all(|c| c.is_ascii_digit() || "._".contains(c))
+    {
         return kind == "token" || kind == "API key"; // A count, as in max_token=4096.
     }
     if name.ends_with(char::is_whitespace) && name.to_lowercase().contains("password is") {
@@ -256,17 +285,26 @@ mod tests {
             (format!("{}\n{long}", pem("BEGIN")), "[secret removed: private key]"),
             (format!("eyJ{long}.{long}.{long}"), "[secret removed: login token]"),
             (format!("Cookie: a=1; sid={long}"), "[secret removed: session cookie]"),
-            (format!("better-auth.session_data={}", long.repeat(30)), "better-auth.session_data=[secret removed: session cookie]"),
+            (
+                format!("better-auth.session_data={}", long.repeat(30)),
+                "better-auth.session_data=[secret removed: session cookie]",
+            ),
             (format!("VAPID_PRIVATE_KEY={long}"), "VAPID_PRIVATE_KEY=[secret removed: private key]"),
             (format!("Private Key:\n{long}"), "Private Key:\n[secret removed: private key]"),
-            (format!("https://s3.test/a?X-Amz-Date=1&X-Amz-Signature={long}"), "https://s3.test/a?X-Amz-Date=1&X-Amz-Signature=[secret removed: signature]"),
+            (
+                format!("https://s3.test/a?X-Amz-Date=1&X-Amz-Signature={long}"),
+                "https://s3.test/a?X-Amz-Date=1&X-Amz-Signature=[secret removed: signature]",
+            ),
             ("PASSWORD=hunter2hunter2".into(), "PASSWORD=[secret removed: password]"),
             ("PASSWORD=p@ss,w;rd next".into(), "PASSWORD=[secret removed: password] next"),
             ("the password is abc123".into(), "the password is [secret removed: password]"),
             ("password: abc".into(), "password: [secret removed: password]"),
             (r#"{"password": "two words", "a": 1}"#.into(), r#"{"password": "[secret removed: password]", "a": 1}"#),
             (r#"{"api_key": "abcdef123456"}"#.into(), r#"{"api_key": "[secret removed: API key]"}"#),
-            (r#"{\"client_secret\":\"abcdef123456\"}"#.into(), r#"{\"client_secret\":\"[secret removed: secret value]"}"#),
+            (
+                r#"{\"client_secret\":\"abcdef123456\"}"#.into(),
+                r#"{\"client_secret\":\"[secret removed: secret value]"}"#,
+            ),
             ("Authorization: Bearer abcdef123456".into(), "Authorization: Bearer [secret removed: token]"),
             ("-H 'Authorization: Basic abcdef123456'".into(), "-H 'Authorization: Basic [secret removed: token]'"),
             ("deploy --token abcdef123456 now".into(), "deploy --token [secret removed: token] now"),
@@ -280,13 +318,25 @@ mod tests {
     #[test]
     fn passwords_leave_addresses_and_ports_stay() {
         for password in ["hunter2hunter2", "p@ssw0rd", "abc", "1", "12345", "9ab/cd", "9/cd", "a/b@c", "1:2"] {
-            assert_eq!(clean(&format!("postgres://me:{password}@db:5432/x")), "postgres://me:[secret removed: password]@db:5432/x");
+            assert_eq!(
+                clean(&format!("postgres://me:{password}@db:5432/x")),
+                "postgres://me:[secret removed: password]@db:5432/x"
+            );
         }
         assert_eq!(clean("redis://:abc@cache"), "redis://:[secret removed: password]@cache");
-        assert_eq!(clean("http://localhost:3000,postgres://a:b@c"), "http://localhost:3000,postgres://a:[secret removed: password]@c");
+        assert_eq!(
+            clean("http://localhost:3000,postgres://a:b@c"),
+            "http://localhost:3000,postgres://a:[secret removed: password]@c"
+        );
         for same in [
-            "http://localhost:3000", "http://localhost:3000/@scope/app", "see http://10.0.0.1:8080/a?b=c.", "ws://box:9229/x",
-            "http://localhost:3000.", "http://[::1]:3000/abcdef", "postgres://me:${PW}@db", "git@github.com:me/app.git",
+            "http://localhost:3000",
+            "http://localhost:3000/@scope/app",
+            "see http://10.0.0.1:8080/a?b=c.",
+            "ws://box:9229/x",
+            "http://localhost:3000.",
+            "http://[::1]:3000/abcdef",
+            "postgres://me:${PW}@db",
+            "git@github.com:me/app.git",
         ] {
             assert_eq!(clean(same), same);
         }
@@ -295,9 +345,20 @@ mod tests {
     #[test]
     fn code_and_prose_stay() {
         for same in [
-            "the token count is 5", "the password is wrong", "max_token=128000", "password: string;", "token: process.env.TOKEN,", "apiKey: getKey(1)",
-            "const token = await login()", "{ password: password, token: accessToken }", "API_KEY=$KEY", "secret: \"${{ secrets.X }}\"",
-            "sk-loading-spinner-large", "the bearer authentication scheme", "PWD=/home/me", r#""token": "The number of tokens""#,
+            "the token count is 5",
+            "the password is wrong",
+            "max_token=128000",
+            "password: string;",
+            "token: process.env.TOKEN,",
+            "apiKey: getKey(1)",
+            "const token = await login()",
+            "{ password: password, token: accessToken }",
+            "API_KEY=$KEY",
+            "secret: \"${{ secrets.X }}\"",
+            "sk-loading-spinner-large",
+            "the bearer authentication scheme",
+            "PWD=/home/me",
+            r#""token": "The number of tokens""#,
         ] {
             assert_eq!(clean(same), same);
         }
@@ -315,7 +376,15 @@ mod tests {
             (0..length).map(next).collect()
         };
         let marker = "[secret removed: key material]";
-        for (before, after) in [("", ""), ("+", ""), ("-", "\r\n"), (" ", "\n"), ("    ", " "), ("text\n+  ", "\r\nmore text"), ("@@ -1 +1 @@\n-", "\n")] {
+        for (before, after) in [
+            ("", ""),
+            ("+", ""),
+            ("-", "\r\n"),
+            (" ", "\n"),
+            ("    ", " "),
+            ("text\n+  ", "\r\nmore text"),
+            ("@@ -1 +1 @@\n-", "\n"),
+        ] {
             assert_eq!(clean(&format!("{before}{}{after}", key(64))), format!("{before}{marker}{after}"));
         }
         assert_eq!(clean(&format!("+{}\n+{}==\n", key(64), key(60))), format!("+{marker}\n+{marker}\n"));
@@ -349,7 +418,11 @@ mod tests {
         ] {
             let whole = format!("First words. {before}{secret}\nand more words\n");
             // The names and the frame of a key tell nothing.
-            let pieces: Vec<&str> = if secret.contains("-----") { vec![&long[..4]] } else { secret.split([' ', ';']).filter(|piece| !piece.is_empty()).collect() };
+            let pieces: Vec<&str> = if secret.contains("-----") {
+                vec![&long[..4]]
+            } else {
+                secret.split([' ', ';']).filter(|piece| !piece.is_empty()).collect()
+            };
             for at in (0..=whole.len()).filter(|at| whole.is_char_boundary(*at)) {
                 let shown = unfinished(&whole[..at]);
                 let rest = shown.strip_prefix(&format!("First words. {before}")).unwrap_or_default();
@@ -368,8 +441,31 @@ mod tests {
     #[test]
     fn cleaning_twice_changes_nothing() {
         let parts = [
-            "password=", "token: ", "\"secret\": \"", "Bearer ", "://u:", "://", "@", "\"", "'", " ", "/", ":", "&", "]", "\n", "abc", "9ab", "12345",
-            "[secret removed: password]", "[secret removed]", "Cookie: a=", "$X", &fake("ghp_"), &fake("sk-"), &fake(""),
+            "password=",
+            "token: ",
+            "\"secret\": \"",
+            "Bearer ",
+            "://u:",
+            "://",
+            "@",
+            "\"",
+            "'",
+            " ",
+            "/",
+            ":",
+            "&",
+            "]",
+            "\n",
+            "abc",
+            "9ab",
+            "12345",
+            "[secret removed: password]",
+            "[secret removed]",
+            "Cookie: a=",
+            "$X",
+            &fake("ghp_"),
+            &fake("sk-"),
+            &fake(""),
         ];
         for a in parts {
             for b in parts {

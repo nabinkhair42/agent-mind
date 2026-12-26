@@ -50,7 +50,8 @@ pub fn named(text: &str) -> Option<Named> {
     let name = path.rsplit(['/', '\\']).next()?;
     // `process.env` and `console.log` are code.
     let alone = name.len() == path.len();
-    let kind = kind(name).filter(|_| !(alone && [".env", ".log"].iter().any(|end| name.len() > end.len() && name.ends_with(end))))?;
+    let kind = kind(name)
+        .filter(|_| !(alone && [".env", ".log"].iter().any(|end| name.len() > end.len() && name.ends_with(end))))?;
     Some(Named { path: path.into(), line, kind })
 }
 
@@ -65,13 +66,18 @@ pub fn linked(url: &str) -> Option<Named> {
 /// `file:///C:/a.rs` begins with the drive after one more slash.
 fn without_scheme(text: &str) -> &str {
     let path = text.strip_prefix("file://").unwrap_or(text);
-    path.strip_prefix('/').filter(|path| path.as_bytes().first().is_some_and(u8::is_ascii_alphabetic) && path.as_bytes().get(1) == Some(&b':')).unwrap_or(path)
+    path.strip_prefix('/')
+        .filter(|path| {
+            path.as_bytes().first().is_some_and(u8::is_ascii_alphabetic) && path.as_bytes().get(1) == Some(&b':')
+        })
+        .unwrap_or(path)
 }
 
 fn decoded(text: &str) -> String {
     let (mut bytes, mut rest) = (Vec::with_capacity(text.len()), text.as_bytes());
     while let Some((first, more)) = rest.split_first() {
-        let sign = (*first == b'%').then(|| u8::from_str_radix(std::str::from_utf8(more.get(..2)?).ok()?, 16).ok()).flatten();
+        let sign =
+            (*first == b'%').then(|| u8::from_str_radix(std::str::from_utf8(more.get(..2)?).ok()?, 16).ok()).flatten();
         bytes.push(sign.unwrap_or(*first));
         rest = if sign.is_some() { &more[2..] } else { more };
     }
@@ -99,9 +105,12 @@ pub fn kind(name: &str) -> Option<Kind> {
     }
     let (stem, end) = name.rsplit_once('.')?;
     let kind = match end.to_ascii_lowercase().as_str() {
-        "rs" | "ts" | "tsx" | "js" | "jsx" | "mjs" | "cjs" | "py" | "go" | "rb" | "java" | "kt" | "kts" | "swift" | "c" | "h" | "cc" | "cpp" | "hpp" | "cs" | "php" | "sh" | "bash" | "zsh" | "ps1" | "lua" | "dart"
-        | "scala" | "ex" | "exs" | "sql" | "html" | "css" | "scss" | "sass" | "less" | "vue" | "svelte" | "astro" | "graphql" | "proto" | "tf" | "nix" | "zig" => Kind::Code,
-        "json" | "jsonc" | "jsonl" | "yaml" | "yml" | "toml" | "ini" | "env" | "lock" | "xml" | "plist" | "csv" | "conf" => Kind::Data,
+        "rs" | "ts" | "tsx" | "js" | "jsx" | "mjs" | "cjs" | "py" | "go" | "rb" | "java" | "kt" | "kts" | "swift"
+        | "c" | "h" | "cc" | "cpp" | "hpp" | "cs" | "php" | "sh" | "bash" | "zsh" | "ps1" | "lua" | "dart"
+        | "scala" | "ex" | "exs" | "sql" | "html" | "css" | "scss" | "sass" | "less" | "vue" | "svelte" | "astro"
+        | "graphql" | "proto" | "tf" | "nix" | "zig" => Kind::Code,
+        "json" | "jsonc" | "jsonl" | "yaml" | "yml" | "toml" | "ini" | "env" | "lock" | "xml" | "plist" | "csv"
+        | "conf" => Kind::Data,
         "md" | "mdx" | "txt" | "log" | "pdf" => Kind::Text,
         "png" | "jpg" | "jpeg" | "gif" | "webp" | "svg" | "ico" => Kind::Picture,
         _ => return None,
@@ -175,7 +184,8 @@ impl Root {
         let shown = match file.what {
             What::Same => return None,
             What::Nothing(why) => Shown::Nothing(why),
-            What::Picture => pictures::decode(&file.bytes, LONGEST).map_or(Shown::Nothing("This file cannot be shown.".into()), Shown::Picture),
+            What::Picture => pictures::decode(&file.bytes, LONGEST)
+                .map_or(Shown::Nothing("This file cannot be shown.".into()), Shown::Picture),
             What::Text { cut } => Shown::Text(Diff { text: String::from_utf8_lossy(&file.bytes).into_owned(), cut }),
         };
         Some((file.stamp, shown))
@@ -202,15 +212,20 @@ impl Root {
 fn read(folder: &Path, path: &str) -> Shown {
     let named = kind(path.rsplit('/').next().unwrap_or_default()) == Some(Kind::Picture);
     let picture = find(folder, path).filter(|_| named).and_then(|file| pictures::read(&file, LONGEST));
-    picture.map(Shown::Picture).unwrap_or_else(|| text(folder, path).map_or_else(|why| Shown::Nothing(why.into()), Shown::Text))
+    picture
+        .map(Shown::Picture)
+        .unwrap_or_else(|| text(folder, path).map_or_else(|why| Shown::Nothing(why.into()), Shown::Text))
 }
 
 /// The changed file that a text means. A name alone counts when only one file has it.
 pub fn among<'a>(changed: &'a [String], folder: Option<&Path>, path: &str) -> Option<&'a String> {
-    let path = folder.and_then(|folder| Path::new(path).strip_prefix(folder).ok()).map_or(path.into(), |inner| inner.to_string_lossy());
+    let path = folder
+        .and_then(|folder| Path::new(path).strip_prefix(folder).ok())
+        .map_or(path.into(), |inner| inner.to_string_lossy());
     let path = path.replace('\\', "/");
     let path = path.trim_start_matches("./");
-    let ends = |long: &str, short: &str| long.strip_suffix(short).is_some_and(|rest| rest.is_empty() || rest.ends_with('/'));
+    let ends =
+        |long: &str, short: &str| long.strip_suffix(short).is_some_and(|rest| rest.is_empty() || rest.ends_with('/'));
     // The folder of another device is not known, so there a whole path ends with that of the file.
     if folder.is_none() && (path.starts_with('/') || path.contains(':')) {
         return changed.iter().filter(|file| ends(path, &file.replace('\\', "/"))).max_by_key(|file| file.len());
@@ -253,8 +268,23 @@ mod tests {
         assert_eq!(read(r"C:\shop\cart.rs:42"), file(r"C:\shop\cart.rs", Some(42)));
         assert_eq!(read(".env.local"), file(".env.local", None));
         let code = [
-            "main", "feature/cart", "release/1.2", "1a2b3c4", "cart.total()", "process.env", "console.log", "cat src/cart.rs", "https://a.example/cart.rs", "*.rs", ".rs", "$HOME/a.rs", "std::fs", "a.rs:0:",
-            r"\\evil.example\share\a.png", "//evil.example/a.png", "",
+            "main",
+            "feature/cart",
+            "release/1.2",
+            "1a2b3c4",
+            "cart.total()",
+            "process.env",
+            "console.log",
+            "cat src/cart.rs",
+            "https://a.example/cart.rs",
+            "*.rs",
+            ".rs",
+            "$HOME/a.rs",
+            "std::fs",
+            "a.rs:0:",
+            r"\\evil.example\share\a.png",
+            "//evil.example/a.png",
+            "",
         ];
         for text in code {
             assert_eq!(read(text), None, "{text}");
@@ -264,7 +294,10 @@ mod tests {
         assert_eq!(linked("https://a.example/a.png"), None);
         let linked = |url: &str| linked(url).map(|n| (n.path, n.line));
         assert_eq!(linked("file:///C:/My%20shop/k%C3%A4se.rs#L4"), file("C:/My shop/käse.rs", Some(4)));
-        assert_eq!([linked("/C:/shop/cart.rs:7"), linked("file:///work/a%2Cb.png"), linked("100%.rs")], [file("C:/shop/cart.rs", Some(7)), file("/work/a,b.png", None), file("100%.rs", None)]);
+        assert_eq!(
+            [linked("/C:/shop/cart.rs:7"), linked("file:///work/a%2Cb.png"), linked("100%.rs")],
+            [file("C:/shop/cart.rs", Some(7)), file("/work/a,b.png", None), file("100%.rs", None)]
+        );
     }
 
     #[test]
@@ -286,14 +319,23 @@ mod tests {
             Shown::Picture(picture) => format!("{} wide", picture.size(0).width.0),
             Shown::Nothing(why) => why,
         };
-        assert_eq!(text("docs/a b.rs"), "--- a/a_b.rs\n+++ b/a_b.rs\n@@ -1,3 +1,3 @@\n let a = 1;\n password = [secret removed: password]\n <U+202E>b\n");
+        assert_eq!(
+            text("docs/a b.rs"),
+            "--- a/a_b.rs\n+++ b/a_b.rs\n@@ -1,3 +1,3 @@\n let a = 1;\n password = [secret removed: password]\n <U+202E>b\n"
+        );
         assert_eq!(text("logo.svg"), "--- a/logo.svg\n+++ b/logo.svg\n@@ -1,1 +1,1 @@\n <svg/>\n");
-        assert_eq!([text("logo.png"), text("a.bin"), text("bad.png")], ["40 wide", "This file is binary.", "This file is binary."]);
+        assert_eq!(
+            [text("logo.png"), text("a.bin"), text("bad.png")],
+            ["40 wide", "This file is binary.", "This file is binary."]
+        );
         assert_eq!([text("none.txt"), text("large.txt")], ["This file is empty.", "This file is too large to show."]);
         assert_eq!([text("gone.rs"), text("docs")], ["This file is no longer there.", "This file cannot be shown."]);
         // A document names files beside itself, or from the top.
         let named = |path: &str| find_from(&folder, "docs/guide.md", path);
-        assert_eq!([named("a b.rs"), named("../a.bin"), named("a.bin")], [Some("docs/a b.rs".into()), Some("a.bin".into()), Some("a.bin".into())]);
+        assert_eq!(
+            [named("a b.rs"), named("../a.bin"), named("a.bin")],
+            [Some("docs/a b.rs".into()), Some("a.bin".into()), Some("a.bin".into())]
+        );
         assert_eq!([named("none.rs"), named("/a.bin")], [None, None]);
         assert!(named("../../out.rs").unwrap().ends_with("/out.rs"));
         #[cfg(unix)]
@@ -314,7 +356,10 @@ mod tests {
         assert_eq!(among("money.rs"), Some("money.rs"));
         assert_eq!(among("rt.rs"), None);
         let there = |path: &str| super::among(&changed, None, path).map(String::as_str);
-        assert_eq!([there(r"C:\work\shop\src\cart.rs"), there("/work/shop/src/money.rs"), there("/work/shop/other.rs")], [Some("src/cart.rs"), Some("src/money.rs"), None]);
+        assert_eq!(
+            [there(r"C:\work\shop\src\cart.rs"), there("/work/shop/src/money.rs"), there("/work/shop/other.rs")],
+            [Some("src/cart.rs"), Some("src/money.rs"), None]
+        );
     }
 
     #[test]
@@ -323,6 +368,9 @@ mod tests {
         assert_eq!(site("https://github.com@evil.example/acme"), "evil.example");
         assert_eq!(site(r"https://evil.example\@github.com"), "evil.example");
         assert_eq!(site("http://localhost:3000?x=@a"), "localhost:3000");
-        assert_eq!(pictures("a ![x](docs/a.png \"t\") ![](https://a.example/b.png) ![y](c.png)").collect::<Vec<_>>(), ["docs/a.png", "c.png"]);
+        assert_eq!(
+            pictures("a ![x](docs/a.png \"t\") ![](https://a.example/b.png) ![y](c.png)").collect::<Vec<_>>(),
+            ["docs/a.png", "c.png"]
+        );
     }
 }

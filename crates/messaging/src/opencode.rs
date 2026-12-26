@@ -85,7 +85,8 @@ pub fn sessions(state: &Path, finished: &[(String, String)]) -> Res<Vec<LiveSess
         Some(!answer["data"].as_array()?.is_empty())
     };
     let rows = || listed["data"].as_array().into_iter().flatten();
-    let parents: HashMap<&str, &str> = rows().filter_map(|s| Some((s["id"].as_str()?, s["parentID"].as_str()?))).collect();
+    let parents: HashMap<&str, &str> =
+        rows().filter_map(|s| Some((s["id"].as_str()?, s["parentID"].as_str()?))).collect();
     // The limit is for a circle, which nothing rules out.
     let top = |id| std::iter::successors(Some(id), |id| parents.get(id).copied()).take(64).last().unwrap_or(id);
     // Only a running session can wait. What a helper agent asks counts for the session a person started.
@@ -102,14 +103,17 @@ pub fn sessions(state: &Path, finished: &[(String, String)]) -> Res<Vec<LiveSess
         };
         waiting.insert(top(id), what);
     }
-    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0., |d| d.as_secs_f64() * 1000.);
+    let now =
+        std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0., |d| d.as_secs_f64() * 1000.);
     let open = rows()
         .filter_map(|s| {
             let id = s["id"].as_str()?;
             let busy = !running["data"][id].is_null();
             let needs_you = waiting.get(id).map(|what| what.to_string());
             let recent = s["time"]["updated"].as_f64().is_some_and(|ms| now - ms < RECENT.as_millis() as f64);
-            if !(recent || busy || needs_you.is_some() || finished.iter().any(|(wanted, _)| wanted == id)) || s["parentID"].is_string() {
+            if !(recent || busy || needs_you.is_some() || finished.iter().any(|(wanted, _)| wanted == id))
+                || s["parentID"].is_string()
+            {
                 return None;
             }
             // Without an answer it is unknown, and nothing is sent.
@@ -123,7 +127,12 @@ pub fn sessions(state: &Path, finished: &[(String, String)]) -> Res<Vec<LiveSess
 /// What the server runs in the folder of a session, the project's own commands included.
 pub fn commands(state: &Path, session: &str) -> Res<Vec<crate::Command>> {
     let (_, listed) = offers(state, session, "command")?;
-    let command = |row: &Value| Some(crate::Command { name: row["name"].as_str()?.into(), about: row["description"].as_str().unwrap_or_default().into() });
+    let command = |row: &Value| {
+        Some(crate::Command {
+            name: row["name"].as_str()?.into(),
+            about: row["description"].as_str().unwrap_or_default().into(),
+        })
+    };
     Ok(listed["data"].as_array().into_iter().flatten().filter_map(command).collect())
 }
 
@@ -131,7 +140,8 @@ pub fn commands(state: &Path, session: &str) -> Res<Vec<crate::Command>> {
 fn offers(state: &Path, session: &str, what: &str) -> Res<(Value, Value)> {
     let server = server(state).ok_or("OpenCode's background server is not running on this computer.")?;
     let found = server.get(&format!("/api/session/{session}"))?;
-    let folder = found["data"]["location"]["directory"].as_str().ok_or("OpenCode does not say where this session is")?;
+    let folder =
+        found["data"]["location"]["directory"].as_str().ok_or("OpenCode does not say where this session is")?;
     let listed = server.get(&of_folder(what, folder))?;
     Ok((found, listed))
 }
@@ -149,13 +159,29 @@ pub fn models(state: &Path, session: &str) -> Res<Vec<Model>> {
 
 fn listed_models(listed: &Value, own: &str) -> Res<Vec<Model>> {
     let model = |row: &Value| {
-        let (provider, id) = (row["providerID"].as_str()?, format!("{}/{}", row["providerID"].as_str()?, row["id"].as_str()?));
+        let (provider, id) =
+            (row["providerID"].as_str()?, format!("{}/{}", row["providerID"].as_str()?, row["id"].as_str()?));
         let usable = row["enabled"] != false && row["status"] != "deprecated" && is_id(&id) && !provider.contains('/');
-        let efforts: Vec<String> = row["variants"].as_array().into_iter().flatten().filter_map(|variant| variant["id"].as_str()).filter(|id| is_id(id)).map(String::from).collect();
-        let effort = row["experimental"]["defaultVariant"].as_str().filter(|id| efforts.iter().any(|known| known == id)).map(String::from);
+        let efforts: Vec<String> = row["variants"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|variant| variant["id"].as_str())
+            .filter(|id| is_id(id))
+            .map(String::from)
+            .collect();
+        let effort = row["experimental"]["defaultVariant"]
+            .as_str()
+            .filter(|id| efforts.iter().any(|known| known == id))
+            .map(String::from);
         usable.then(|| Model { name: models::name(&id), id, efforts, effort })
     };
-    let mut models: Vec<Model> = listed["data"].as_array().ok_or("OpenCode did not list its models in a form AgentMind can read.")?.iter().filter_map(model).collect();
+    let mut models: Vec<Model> = listed["data"]
+        .as_array()
+        .ok_or("OpenCode did not list its models in a form AgentMind can read.")?
+        .iter()
+        .filter_map(model)
+        .collect();
     let own = format!("{own}/");
     models.sort_by_key(|model| !model.id.starts_with(&own));
     // Two providers can offer the same one.
@@ -170,15 +196,29 @@ fn listed_models(listed: &Value, own: &str) -> Res<Vec<Model>> {
 pub fn modes(state: &Path, session: &str) -> Res<Modes> {
     let (found, listed) = offers(state, session, "agent")?;
     let all = listed_modes(&listed);
-    Ok(Modes { now: all.iter().find(|mode| found["data"]["agent"] == mode.id.as_str()).cloned(), all, ..Modes::default() })
+    Ok(Modes {
+        now: all.iter().find(|mode| found["data"]["agent"] == mode.id.as_str()).cloned(),
+        all,
+        ..Modes::default()
+    })
 }
 
 fn listed_modes(listed: &Value) -> Vec<Mode> {
-    listed["data"].as_array().into_iter().flatten().filter(|row| row["mode"] != "subagent" && row["hidden"] != true).filter_map(|row| {
-        let id = row["id"].as_str().filter(|id| is_id(id))?;
-        let about = row["description"].as_str().unwrap_or_default().split(['.', '\n']).next().unwrap_or_default();
-        Some(Mode { id: id.into(), name: clip(&clean(row["name"].as_str().unwrap_or(id)), 40), about: clip(&clean(about), 80) })
-    }).collect()
+    listed["data"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|row| row["mode"] != "subagent" && row["hidden"] != true)
+        .filter_map(|row| {
+            let id = row["id"].as_str().filter(|id| is_id(id))?;
+            let about = row["description"].as_str().unwrap_or_default().split(['.', '\n']).next().unwrap_or_default();
+            Some(Mode {
+                id: id.into(),
+                name: clip(&clean(row["name"].as_str().unwrap_or(id)), 40),
+                about: clip(&clean(about), 80),
+            })
+        })
+        .collect()
 }
 
 const NO_MODE: &str = "OpenCode does not offer this mode here now, so nothing was sent.";
@@ -186,11 +226,16 @@ const NO_MODE: &str = "OpenCode does not offer this mode here now, so nothing wa
 /// Changes the mode and the model of a session from its next turn on, and waits until the server says so.
 fn switch(state: &Path, session: &str, choice: &Choice) -> Res<()> {
     let change = |what: &str, body: Value| -> Res<()> {
-        let (status, answer) = post(state, &format!("/api/session/{session}/{what}"), body, crate::agents::start_opencode)?
-            .map_err(|e| format!("OpenCode did not say whether it changed the {what}, so nothing was sent: {e}"))?;
+        let (status, answer) =
+            post(state, &format!("/api/session/{session}/{what}"), body, crate::agents::start_opencode)?
+                .map_err(|e| format!("OpenCode did not say whether it changed the {what}, so nothing was sent: {e}"))?;
         match status {
             200..=299 => Ok(()),
-            _ => Err(format!("OpenCode did not change the {what}, so nothing was sent ({status}): {}", answer["message"].as_str().unwrap_or_default()).into()),
+            _ => Err(format!(
+                "OpenCode did not change the {what}, so nothing was sent ({status}): {}",
+                answer["message"].as_str().unwrap_or_default()
+            )
+            .into()),
         }
     };
     if let Some(mode) = &choice.mode {
@@ -208,7 +253,8 @@ fn switch(state: &Path, session: &str, choice: &Choice) -> Res<()> {
 
 /// A chosen model as OpenCode names it.
 fn model(choice: &Choice) -> Res<Value> {
-    let (provider, id) = choice.model.as_deref().and_then(|model| model.split_once('/')).ok_or("That is not the name of a model.")?;
+    let (provider, id) =
+        choice.model.as_deref().and_then(|model| model.split_once('/')).ok_or("That is not the name of a model.")?;
     let mut model = json!({ "id": id, "providerID": provider });
     if let Some(effort) = &choice.effort {
         model["variant"] = effort.as_str().into();
@@ -219,7 +265,11 @@ fn model(choice: &Choice) -> Res<Value> {
 /// Hands something to the server. When none runs, `start` starts one, which opens no window. An outer error says that
 /// nothing was sent, and an inner one that it may have arrived.
 fn post(state: &Path, path: &str, body: Value, start: impl FnOnce() -> Res<()>) -> Res<Res<(u16, Value)>> {
-    let post = || server(state).map(|server| server.request("POST", path, Some(&body.to_string()))).filter(|answer| !answer.as_ref().is_err_and(gone));
+    let post = || {
+        server(state)
+            .map(|server| server.request("POST", path, Some(&body.to_string())))
+            .filter(|answer| !answer.as_ref().is_err_and(gone))
+    };
     if let Some(answer) = post() {
         return Ok(answer);
     }
@@ -238,10 +288,15 @@ fn post(state: &Path, path: &str, body: Value, start: impl FnOnce() -> Res<()>) 
 fn run(state: &Path, session: &str, name: &str, args: &str) -> Res<()> {
     let body = json!({ "name": name, "text": args, "delivery": "queue" });
     let answer = post(state, &format!("/api/session/{session}/command"), body, crate::agents::start_opencode)?;
-    let (status, answer) = answer.map_err(|e| format!("OpenCode did not answer: {e}. This may have arrived. Check the session before you send it again."))?;
+    let (status, answer) = answer.map_err(|e| {
+        format!("OpenCode did not answer: {e}. This may have arrived. Check the session before you send it again.")
+    })?;
     match status {
         200..=299 => Ok(()),
-        _ => Err(format!("OpenCode refused the command ({status}): {}", answer["message"].as_str().unwrap_or_default()).into()),
+        _ => {
+            Err(format!("OpenCode refused the command ({status}): {}", answer["message"].as_str().unwrap_or_default())
+                .into())
+        }
     }
 }
 
@@ -260,15 +315,26 @@ pub fn send(state: &Path, session: &str, words: &Words) -> Res<()> {
     let now = now || held(&COPIES).remove(session);
     let mut body = json!({ "id": format!("msg_{key}"), "text": text, "delivery": if now { "steer" } else { "queue" } });
     if !pictures.is_empty() {
-        body["files"] = pictures.iter().map(|(mime, data)| json!({ "uri": format!("data:{mime};base64,{data}"), "name": "picture" })).collect();
+        body["files"] = pictures
+            .iter()
+            .map(|(mime, data)| json!({ "uri": format!("data:{mime};base64,{data}"), "name": "picture" }))
+            .collect();
     }
     let (status, answer) = post(state, &format!("/api/session/{session}/prompt"), body, crate::agents::start_opencode)?
-        .map_err(|e| format!("OpenCode did not answer: {e}. This may have arrived. You can send it again, it does not arrive twice."))?;
+        .map_err(|e| {
+            format!(
+                "OpenCode did not answer: {e}. This may have arrived. You can send it again, it does not arrive twice."
+            )
+        })?;
     match status {
         200 => Ok(()),
         409 => Err(Error::IdTaken),
         404 => Err("OpenCode does not know this session on this computer. Open it in OpenCode first.".into()),
-        _ => Err(format!("OpenCode refused the follow-up ({status}): {}", answer["message"].as_str().unwrap_or_default()).into()),
+        _ => Err(format!(
+            "OpenCode refused the follow-up ({status}): {}",
+            answer["message"].as_str().unwrap_or_default()
+        )
+        .into()),
     }
 }
 
@@ -283,7 +349,9 @@ pub fn stop(state: &Path, session: &str, turn: &str) -> Res<bool> {
     let (status, answer) = server.request("POST", &format!("/api/session/{session}/interrupt"), Some("{}"))?;
     match status {
         200..=299 => Ok(answer["interrupted"] == true),
-        _ => Err(format!("OpenCode did not stop ({status}): {}", answer["message"].as_str().unwrap_or_default()).into()),
+        _ => {
+            Err(format!("OpenCode did not stop ({status}): {}", answer["message"].as_str().unwrap_or_default()).into())
+        }
     }
 }
 
@@ -295,12 +363,20 @@ pub fn permit(state: &Path, session: &str, id: &str, yes: bool) -> Res<()> {
         return Err(crate::ANSWERED.into());
     }
     // Without a message a no would end the turn.
-    let answer = if yes { json!({ "decision": "once" }) } else { json!({ "decision": "reject", "message": "The user denied this." }) };
-    let (status, answer) = server.request("POST", &format!("/api/session/{session}/permission/{id}/reply"), Some(&answer.to_string()))?;
+    let answer = if yes {
+        json!({ "decision": "once" })
+    } else {
+        json!({ "decision": "reject", "message": "The user denied this." })
+    };
+    let (status, answer) =
+        server.request("POST", &format!("/api/session/{session}/permission/{id}/reply"), Some(&answer.to_string()))?;
     match status {
         200..=299 => Ok(()),
         404 => Err(crate::ANSWERED.into()),
-        _ => Err(format!("OpenCode did not take it ({status}): {}", answer["message"].as_str().unwrap_or_default()).into()),
+        _ => {
+            Err(format!("OpenCode did not take it ({status}): {}", answer["message"].as_str().unwrap_or_default())
+                .into())
+        }
     }
 }
 
@@ -309,16 +385,25 @@ pub fn permit(state: &Path, session: &str, id: &str, yes: bool) -> Res<()> {
 pub fn fork(state: &Path, session: &str, before: Option<&str>) -> Res<String> {
     let body = before.map_or_else(|| json!({}), |message| json!({ "before": message }));
     let (status, answer) = post(state, &format!("/api/session/{session}/fork"), body, crate::agents::start_opencode)?
-        .map_err(|e| format!("OpenCode did not answer: {e}. It may have made the copy all the same, without your text."))?;
+        .map_err(|e| {
+        format!("OpenCode did not answer: {e}. It may have made the copy all the same, without your text.")
+    })?;
     match status {
         200 => {
-            let copy = answer["data"]["id"].as_str().filter(|id| crate::is_id(id)).ok_or("OpenCode did not say which session the copy is.")?;
+            let copy = answer["data"]["id"]
+                .as_str()
+                .filter(|id| crate::is_id(id))
+                .ok_or("OpenCode did not say which session the copy is.")?;
             held(&COPIES).insert(copy.into());
             Ok(copy.into())
         }
         404 if before.is_some() => Err("OpenCode does not know this message any more.".into()),
         404 => Err("OpenCode does not know this session on this computer. Open it in OpenCode first.".into()),
-        _ => Err(format!("OpenCode could not fork the session ({status}): {}", answer["message"].as_str().unwrap_or_default()).into()),
+        _ => Err(format!(
+            "OpenCode could not fork the session ({status}): {}",
+            answer["message"].as_str().unwrap_or_default()
+        )
+        .into()),
     }
 }
 
@@ -327,11 +412,18 @@ pub fn fork(state: &Path, session: &str, before: Option<&str>) -> Res<String> {
 pub fn answer(state: &Path, session: &str, question: &str, limit: Duration) -> Res<String> {
     let ends = Instant::now() + limit;
     let server = Server { ends, ..begin::awake(state, crate::agents::start_opencode)? };
-    let asked = server.request("POST", &format!("/api/session/{session}/generate"), Some(&json!({ "prompt": question }).to_string()));
-    let (status, answer) = asked.map_err(|e| if Instant::now() >= ends { crate::ask::late(limit).into() } else { e })?;
+    let asked = server.request(
+        "POST",
+        &format!("/api/session/{session}/generate"),
+        Some(&json!({ "prompt": question }).to_string()),
+    );
+    let (status, answer) =
+        asked.map_err(|e| if Instant::now() >= ends { crate::ask::late(limit).into() } else { e })?;
     match status {
         200..=299 => Ok(answer["data"]["text"].as_str().unwrap_or_default().into()),
-        404 if answer["_tag"] != "SessionNotFoundError" => Err("This OpenCode cannot answer beside a session. Update it, then try again.".into()),
+        404 if answer["_tag"] != "SessionNotFoundError" => {
+            Err("This OpenCode cannot answer beside a session. Update it, then try again.".into())
+        }
         _ => Err(format!("OpenCode says: {}", answer["message"].as_str().unwrap_or("no reason given")).into()),
     }
 }
@@ -387,7 +479,8 @@ fn parse(answer: &[u8]) -> Option<(u16, Vec<u8>)> {
     if head.lines().any(|l| l.starts_with("transfer-encoding:") && l.contains("chunked")) {
         let (mut rest, mut joined) = (&body[..], Vec::new());
         while let Some(end) = rest.windows(2).position(|w| w == b"\r\n") {
-            let size = usize::from_str_radix(String::from_utf8_lossy(&rest[..end]).trim().split(';').next()?, 16).ok()?;
+            let size =
+                usize::from_str_radix(String::from_utf8_lossy(&rest[..end]).trim().split(';').next()?, 16).ok()?;
             // The size can be any number, so nothing is added to it.
             let Some(chunk) = rest[end + 2..].get(..size).filter(|chunk| !chunk.is_empty()) else { break };
             joined.extend_from_slice(chunk);

@@ -48,8 +48,14 @@ impl Rich {
             .on_link_hover(move |url, window, cx| {
                 let url = url.filter(|url| is_web(url)).cloned();
                 let pointer = window.mouse_position();
-                let place = url.as_ref().and(from.as_ref()).and_then(|(state, source)| place(state.read(cx), source, pointer));
-                hovered.update(cx, |card, cx| card.rest(url.map(|url| (url, place.unwrap_or(Bounds::new(pointer, size(px(0.), theme::APART))))), cx));
+                let place =
+                    url.as_ref().and(from.as_ref()).and_then(|(state, source)| place(state.read(cx), source, pointer));
+                hovered.update(cx, |card, cx| {
+                    card.rest(
+                        url.map(|url| (url, place.unwrap_or(Bounds::new(pointer, size(px(0.), theme::APART))))),
+                        cx,
+                    )
+                });
             })
             .on_link_click(move |url, event, _, cx| {
                 clicked.update(cx, |card, cx| card.put_away(cx));
@@ -99,7 +105,14 @@ pub struct LinkCard {
 
 impl Default for LinkCard {
     fn default() -> Self {
-        Self { open: None, resting: Task::ready(()), known: HashMap::new(), faces: HashMap::new(), icons: HashMap::new(), refused: None }
+        Self {
+            open: None,
+            resting: Task::ready(()),
+            known: HashMap::new(),
+            faces: HashMap::new(),
+            icons: HashMap::new(),
+            refused: None,
+        }
     }
 }
 
@@ -134,13 +147,19 @@ impl LinkCard {
     fn ask(&mut self, address: Address, cx: &mut Context<Self>) {
         let now = Instant::now();
         let fresh = |at: Instant| now.duration_since(at) < FRESH;
-        if self.refused.is_some_and(fresh) || self.known.get(&address).is_some_and(|known| known.asked || fresh(known.at)) {
+        if self.refused.is_some_and(fresh)
+            || self.known.get(&address).is_some_and(|known| known.asked || fresh(known.at))
+        {
             return;
         }
         self.known.entry(address.clone()).or_insert(Known { at: now, asked: true, item: None }).asked = true;
         cx.spawn(async move |this, cx| {
             let of = address.clone();
-            let answer = cx.background_spawn(async move { github::ask(&of).map(|item| Item { title: shown_path(&item.title), ..item }) }).await;
+            let answer = cx
+                .background_spawn(async move {
+                    github::ask(&of).map(|item| Item { title: shown_path(&item.title), ..item })
+                })
+                .await;
             let _ = this.update(cx, |this, cx| {
                 if answer == Err(Refused::All) {
                     this.refused = Some(Instant::now());
@@ -190,18 +209,35 @@ impl LinkCard {
     /// The card of a pull request or an issue. It is as high while it waits, so nothing jumps.
     fn item(&self, address: &Address, item: Option<&Item>, cx: &App) -> Div {
         let theme = cx.theme();
-        let blank = |width: Pixels, height: Pixels| div().w(width).h(height).rounded(theme::SMALL_RADIUS).bg(theme.foreground.opacity(0.08));
+        let blank = |width: Pixels, height: Pixels| {
+            div().w(width).h(height).rounded(theme::SMALL_RADIUS).bg(theme.foreground.opacity(0.08))
+        };
         let card = v_flex().h(theme::LINK_CARD).justify_between();
         let Some(item) = item else {
             let bar = |width: f32| h_flex().h(theme::CARD_LINE).child(blank(px(width), theme::NEAR));
-            return card.child(v_flex().child(bar(300.)).child(bar(190.))).child(bar(150.)).child(bar(240.)).child(blank(px(64.), theme::LINK_STATE).rounded_full());
+            return card
+                .child(v_flex().child(bar(300.)).child(bar(190.)))
+                .child(bar(150.))
+                .child(bar(240.))
+                .child(blank(px(64.), theme::LINK_STATE).rounded_full());
         };
-        let face = div().flex_none().size(theme::CARD_LINE).rounded_full().overflow_hidden().bg(theme.foreground.opacity(0.12));
+        let face = div()
+            .flex_none()
+            .size(theme::CARD_LINE)
+            .rounded_full()
+            .overflow_hidden()
+            .bg(theme.foreground.opacity(0.12));
         let face = match self.faces.get(&item.author).cloned().flatten() {
             Some(picture) => face.child(img(picture).size_full().rounded_full()),
             None => {
-                let letter = item.author.trim_start_matches("app/").chars().next().map(|c| c.to_uppercase().to_string());
-                face.flex().items_center().justify_center().text_size(px(10.)).text_color(theme.foreground).children(letter)
+                let letter =
+                    item.author.trim_start_matches("app/").chars().next().map(|c| c.to_uppercase().to_string());
+                face.flex()
+                    .items_center()
+                    .justify_center()
+                    .text_size(px(10.))
+                    .text_color(theme.foreground)
+                    .children(letter)
             }
         };
         let dot = || div().flex_none().child("·");
@@ -221,22 +257,50 @@ impl LinkCard {
                 .child(words::count(files as usize, "file"))
         });
         let badge = |name: &'static str, icon: Icon, color: Hsla| {
-            let badge = h_flex().flex_none().h(theme::LINK_STATE).px(theme::CLOSE).gap(theme::TIGHT).rounded_full().bg(color.opacity(0.14)).text_size(theme::SMALL).text_color(color);
+            let badge = h_flex()
+                .flex_none()
+                .h(theme::LINK_STATE)
+                .px(theme::CLOSE)
+                .gap(theme::TIGHT)
+                .rounded_full()
+                .bg(color.opacity(0.14))
+                .text_size(theme::SMALL)
+                .text_color(color);
             badge.child(icon.with_size(theme::MARK)).child(name)
         };
         let state = match item.state {
-            State::Open if address.pull => badge("Open", Icon::new(assets::IconName::GitPullRequest), theme::added(theme)),
+            State::Open if address.pull => {
+                badge("Open", Icon::new(assets::IconName::GitPullRequest), theme::added(theme))
+            }
             State::Open => badge("Open", Icon::new(assets::IconName::CircleDot), theme::added(theme)),
             State::Draft => badge("Draft", Icon::new(assets::IconName::GitPullRequestDraft), theme.muted_foreground),
             State::Merged => badge("Merged", Icon::new(assets::IconName::GitMerge), theme::merged(theme)),
-            State::Closed if address.pull => badge("Closed", Icon::new(assets::IconName::GitPullRequestClosed), theme::danger(theme)),
+            State::Closed if address.pull => {
+                badge("Closed", Icon::new(assets::IconName::GitPullRequestClosed), theme::danger(theme))
+            }
             State::Closed => badge("Closed", Icon::new(IconName::CircleCheck), theme::merged(theme)),
         };
-        let line = h_flex().w_full().gap(theme::TIGHT).font_features(theme::numbers()).child(face).child(div().min_w_0().truncate().child(item.author.clone()));
+        let line = h_flex()
+            .w_full()
+            .gap(theme::TIGHT)
+            .font_features(theme::numbers())
+            .child(face)
+            .child(div().min_w_0().truncate().child(item.author.clone()));
         card.text_color(theme.muted_foreground)
-            .child(div().text_size(theme::READING).text_color(theme.foreground).line_clamp(2).text_ellipsis().child(item.title.clone()))
+            .child(
+                div()
+                    .text_size(theme::READING)
+                    .text_color(theme.foreground)
+                    .line_clamp(2)
+                    .text_ellipsis()
+                    .child(item.title.clone()),
+            )
             .child(div().truncate().child(format!("{}/{} #{}", address.owner, address.repo, address.number)))
-            .child(line.when(!item.author.is_empty(), |d| d.child(dot())).child(div().flex_none().child(when)).children(changes))
+            .child(
+                line.when(!item.author.is_empty(), |d| d.child(dot()))
+                    .child(div().flex_none().child(when))
+                    .children(changes),
+            )
             .child(h_flex().child(state))
     }
 }
@@ -264,7 +328,9 @@ fn address(url: &str, icon: Option<Arc<RenderImage>>, cx: &App) -> Div {
 impl Render for LinkCard {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let Some((url, link)) = &self.open else { return div().absolute() };
-        let looked_up = Address::parse(url).and_then(|at| self.known.get(&at).filter(|known| known.asked || known.item.is_some()).map(|known| (at, known)));
+        let looked_up = Address::parse(url).and_then(|at| {
+            self.known.get(&at).filter(|known| known.asked || known.item.is_some()).map(|known| (at, known))
+        });
         let content = match looked_up {
             Some((at, known)) => self.item(&at, known.item.as_ref(), cx),
             None => address(url, self.icons.get(files::site(url)).cloned().flatten(), cx),
@@ -287,7 +353,11 @@ impl Render for LinkCard {
             .test_support();
         // Near the bottom of the window it stands above the link.
         let fits = link.bottom() + theme::LINK_CARD + theme::APART * 3. < window.viewport_size().height;
-        let (corner, y) = if fits { (Anchor::TopLeft, link.bottom() + theme::TIGHT) } else { (Anchor::BottomLeft, link.top() - theme::TIGHT) };
+        let (corner, y) = if fits {
+            (Anchor::TopLeft, link.bottom() + theme::TIGHT)
+        } else {
+            (Anchor::BottomLeft, link.top() - theme::TIGHT)
+        };
         let place = anchored().anchor(corner).position(point(link.left(), y)).snap_to_window_with_margin(theme::CLOSE);
         div().absolute().child(deferred(place.child(card)))
     }
@@ -301,7 +371,8 @@ mod tests {
 
     #[test]
     fn the_start_of_a_link_is_found_in_its_source() {
-        let of = |source: &str, at: &str| start(source, source.find(at).unwrap()).map(|start| source[start..].to_string());
+        let of =
+            |source: &str, at: &str| start(source, source.find(at).unwrap()).map(|start| source[start..].to_string());
         assert!(of("See [the old note](https://a.example) now", "old").unwrap().starts_with("the old"));
         assert!(of("See https://a.example/b now", "example").unwrap().starts_with("https"));
         assert!(of("| [1](https://a.example) | <https://b.example> |", "b.ex").unwrap().starts_with("https://b"));

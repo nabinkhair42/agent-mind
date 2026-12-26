@@ -30,7 +30,9 @@ pub(crate) const MAX_SEEN: usize = 500;
 /// A second endpoint with a key that is never saved, so that strangers learn nothing about the one that the team knows. It
 /// asks no server.
 pub(crate) fn way() -> Res<Builder> {
-    let builder = Endpoint::builder(presets::Minimal).relay_mode(RelayMode::Disabled).portmapper_config(PortmapperConfig::Disabled);
+    let builder = Endpoint::builder(presets::Minimal)
+        .relay_mode(RelayMode::Disabled)
+        .portmapper_config(PortmapperConfig::Disabled);
     Ok(builder.alpns(vec![NEARBY.to_vec()]).transport_config(limits()?))
 }
 
@@ -43,7 +45,9 @@ pub(crate) enum Seen {
     Silent(EndpointId),
     Blocked(bool),
     /// It starts again, so everybody has to be found once more. `crowded` when it knew too many.
-    Nobody { crowded: bool },
+    Nobody {
+        crowded: bool,
+    },
     Broken(String),
 }
 
@@ -63,7 +67,19 @@ pub(super) fn find(endpoint: Endpoint, name: String, log: Log) -> Finder {
     let (at, says, said, notes) = (endpoint.clone(), name.clone(), tell.clone(), log.clone());
     _task.spawn(async move {
         match hello::socket(&notes).await {
-            Ok(socket) => drop(Greeter { endpoint: at, name: says, socket, port: hello::PORT, calling: called, tell: said, log: notes }.run(hello::networks).await),
+            Ok(socket) => drop(
+                Greeter {
+                    endpoint: at,
+                    name: says,
+                    socket,
+                    port: hello::PORT,
+                    calling: called,
+                    tell: said,
+                    log: notes,
+                }
+                .run(hello::networks)
+                .await,
+            ),
             Err(e) => drop(said.send(Seen::Broken(format!("The system does not let it: {e}."))).await),
         }
     });
@@ -81,7 +97,9 @@ async fn announce(endpoint: Endpoint, name: String, tell: mpsc::Sender<Seen>, lo
         let stop = Arc::downgrade(&running);
         let hear = move |id: &str, peer: &Peer| {
             // Stopped from in here, because a task that has to wake up first would leave a flood its time.
-            if !names.hear(id, peer.addrs(), peer.txt_attribute(NAME).flatten().unwrap_or_default()) && let Some(running) = stop.upgrade() {
+            if !names.hear(id, peer.addrs(), peer.txt_attribute(NAME).flatten().unwrap_or_default())
+                && let Some(running) = stop.upgrade()
+            {
                 held(&running).take();
             }
         };
@@ -89,7 +107,9 @@ async fn announce(endpoint: Endpoint, name: String, tell: mpsc::Sender<Seen>, lo
         // A key as it is usually written is too long for a name on the network.
         let me = BASE32_NOPAD.encode(endpoint.id().as_bytes()).to_ascii_lowercase();
         let start = || {
-            let mut finder = Discoverer::new_interactive(SERVICE.into(), me).with_callback(hear).with_txt_attributes([(NAME.into(), Some(name.clone()))])?;
+            let mut finder = Discoverer::new_interactive(SERVICE.into(), me)
+                .with_callback(hear)
+                .with_txt_attributes([(NAME.into(), Some(name.clone()))])?;
             // Otherwise the system chooses one network, which can be the one of a virtual machine.
             finder = finder.with_multicast_interfaces_v4(nets);
             for at in here.ip_addrs() {

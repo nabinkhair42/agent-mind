@@ -128,9 +128,17 @@ impl Session {
 
     /// The newest session of the chat with its own state. Follow-ups go to that one.
     pub fn itself(self: &Arc<Self>) -> Arc<Self> {
-        self.speaks.as_ref().map_or_else(|| self.clone(), |speaks| {
-            Arc::new(Self { title: self.title.clone(), earlier: self.earlier.clone(), speaks: self.speaks.clone(), ..speaks.newest.clone() })
-        })
+        self.speaks.as_ref().map_or_else(
+            || self.clone(),
+            |speaks| {
+                Arc::new(Self {
+                    title: self.title.clone(),
+                    earlier: self.earlier.clone(),
+                    speaks: self.speaks.clone(),
+                    ..speaks.newest.clone()
+                })
+            },
+        )
     }
 }
 
@@ -193,7 +201,8 @@ impl Graph {
                 }
             };
             let folder = source.map(|s| &s.1).filter(|f| !f.as_os_str().is_empty());
-            let worktree = folder.and_then(|folder| worktrees.entry(folder).or_insert_with(|| in_worktree(folder)).clone());
+            let worktree =
+                folder.and_then(|folder| worktrees.entry(folder).or_insert_with(|| in_worktree(folder)).clone());
             for project in in_projects {
                 sessions.push(Session {
                     id: id.clone(),
@@ -201,7 +210,10 @@ impl Graph {
                     project: project.clone(),
                     at,
                     computer: None,
-                    agent: open.and_then(|o| Agent::named(&o.agent)).or(source.map(|s| s.0)).or_else(|| told_agent(&body)),
+                    agent: open
+                        .and_then(|o| Agent::named(&o.agent))
+                        .or(source.map(|s| s.0))
+                        .or_else(|| told_agent(&body)),
                     state: match open.map(|o| o.busy) {
                         Some(Some(true)) => State::Working,
                         Some(Some(false)) => State::Ready,
@@ -224,7 +236,8 @@ impl Graph {
                     goes_on: false,
                     needs_app: false,
                     copies: false,
-                    joinable: open.is_some_and(|o| o.joins && o.can_send && o.busy == Some(true) && o.needs_you.is_none()),
+                    joinable: open
+                        .is_some_and(|o| o.joins && o.can_send && o.busy == Some(true) && o.needs_you.is_none()),
                     paused: None,
                     resumes: false,
                     rights: None,
@@ -253,8 +266,12 @@ pub fn projects(conn: &Connection) -> Result<Vec<String>> {
 /// The sessions here that work in a linked worktree, by their agents' own ids, each with its branch.
 pub fn worktrees(sources: &HashMap<String, (Agent, PathBuf)>) -> BTreeMap<String, Option<String>> {
     let mut known: HashMap<&Path, Option<Worktree>> = HashMap::new();
-    let mut branch = |folder| known.entry(folder).or_insert_with(|| in_worktree(folder)).as_ref().map(|tree| tree.branch.clone());
-    sources.iter().filter_map(|(id, (_, folder))| Some((id.trim_start_matches("session:").into(), branch(folder)?))).collect()
+    let mut branch =
+        |folder| known.entry(folder).or_insert_with(|| in_worktree(folder)).as_ref().map(|tree| tree.branch.clone());
+    sources
+        .iter()
+        .filter_map(|(id, (_, folder))| Some((id.trim_start_matches("session:").into(), branch(folder)?)))
+        .collect()
 }
 
 /// The worktree of a folder, with its branch as it may be shown.
@@ -313,11 +330,18 @@ fn latest(conn: &Connection, session: &str) -> Result<Latest> {
         "SELECT count(*), coalesce(n.label, ''), coalesce(max(n.at), '') FROM edge e JOIN node n ON n.id = e.dst
          WHERE e.src = ?1 AND e.rel = ?2",
     )?;
-    let mut newest = |rel| newest.query_row([session, rel], |r| Ok(Did { count: r.get::<_, i64>(0)? as usize, label: r.get(1)?, at: r.get(2)? }));
+    let mut newest = |rel| {
+        newest.query_row([session, rel], |r| {
+            Ok(Did { count: r.get::<_, i64>(0)? as usize, label: r.get(1)?, at: r.get(2)? })
+        })
+    };
     let edited = newest("edited")?;
     let committed = newest("committed")?;
     Ok(Latest {
-        line: clip(&lines(if said.who == "user" { typed(&said.start) } else { &said.start }).next().unwrap_or_default(), 200),
+        line: clip(
+            &lines(if said.who == "user" { typed(&said.start) } else { &said.start }).next().unwrap_or_default(),
+            200,
+        ),
         ask: lines(&said.end).last().filter(|_| said.who == "assistant").map(|line| clip(&ending(line), 200)),
         file: (edited.count > 0 && edited.at >= said.at).then_some(edited.label),
         files: edited.count,

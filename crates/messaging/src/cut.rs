@@ -4,10 +4,13 @@
 
 use crate::agents::{ask, client};
 use crate::ask::run;
-use crate::local::uuid;
 use crate::delivery::with_pictures;
+use crate::local::uuid;
 use crate::vscode::{self, Keep, Said};
-use crate::{Agent, Blocked, Homes, Res, check, claude, codex, enqueue_with, free, goes_on, has_transcript, is_id, known_project, opencode, start_in};
+use crate::{
+    Agent, Blocked, Homes, Res, check, claude, codex, enqueue_with, free, goes_on, has_transcript, is_id,
+    known_project, opencode, start_in,
+};
 use agentmind::ingest::{Ingester, open};
 use agentmind::models::Choice;
 use agentmind::pictures::{self, Picture};
@@ -79,7 +82,10 @@ pub fn edit(store: &Store, homes: &Homes, session: &str, at: &str, text: &str, c
 
 fn message<'a>(store: &Store, session: &'a str, key: &'a str) -> Res<Message<'a>> {
     let owner = format!("session:{session}");
-    let path = steps::transcript(&store.conn, &owner)?.0.filter(|_| is_id(session)).ok_or("That session is not on this computer.")?;
+    let path = steps::transcript(&store.conn, &owner)?
+        .0
+        .filter(|_| is_id(session))
+        .ok_or("That session is not on this computer.")?;
     let cwd = store.conn.query_row("SELECT cwd FROM source WHERE path = ?1", [&path], |r| r.get(0))?;
     let found = store
         .conn
@@ -98,7 +104,11 @@ fn cut(store: &Store, homes: &Homes, message: &Message, text: &str, choice: &Cho
     let agent = Agent::of_source(&message.path);
     let choice = &free::copied(&homes.data, agent, message.session, Path::new(&message.path), choice);
     if matches!(agent, Agent::Claude | Agent::Codex) && !goes_on(agent)? {
-        return Err(format!("{} is not on this computer.", if agent == Agent::Claude { "Claude Code" } else { "Codex" }).into());
+        return Err(format!(
+            "{} is not on this computer.",
+            if agent == Agent::Claude { "Claude Code" } else { "Codex" }
+        )
+        .into());
     }
     let (copy, transcript) = match agent {
         Agent::Claude => {
@@ -115,7 +125,11 @@ fn cut(store: &Store, homes: &Homes, message: &Message, text: &str, choice: &Cho
         Agent::Codex => codex_copy(store, homes, message, ends)?,
         Agent::OpenCode => {
             let (db, id) = message.path.rsplit_once('#').ok_or(GONE)?;
-            let before = if ends == Ends::Before { Some(message.key.into()) } else { agentmind::opencode::next(Path::new(db), id, message.key)? };
+            let before = if ends == Ends::Before {
+                Some(message.key.into())
+            } else {
+                agentmind::opencode::next(Path::new(db), id, message.key)?
+            };
             (opencode::fork(&homes.opencode, message.session, before.as_deref())?, None)
         }
         Agent::Copilot if vscode::wrote(Path::new(&message.path)) => {
@@ -127,7 +141,15 @@ fn cut(store: &Store, homes: &Homes, message: &Message, text: &str, choice: &Cho
             let keep = if ends == Ends::Before { Keep::Before(said) } else { Keep::With(said) };
             let (text, pictures) = with_pictures(&homes.data, text, None)?;
             // It has no name before its first answer, so the words cannot wait for it in the queue.
-            return vscode::fork(&homes.vscode, message.session, &known_project(store, &message.cwd)?, keep, &text, &pictures, choice);
+            return vscode::fork(
+                &homes.vscode,
+                message.session,
+                &known_project(store, &message.cwd)?,
+                keep,
+                &text,
+                &pictures,
+                choice,
+            );
         }
         _ => return Err("AgentMind cannot do this with a session of this agent.".into()),
     };
@@ -190,12 +212,22 @@ fn claude_copy(store: &Store, message: &Message, folder: &Path, ends: Ends) -> R
     let mut args = vec!["--safe-mode", "-p", "--resume", message.session, &at, "--fork-session", "--session-id", &new];
     // The copy goes on in the mode that its last row names.
     let mode = claude::last_mode(path)?;
-    args.extend(["--permission-mode", &mode, "--input-format", "stream-json", "--output-format", "stream-json", "--verbose"]);
+    args.extend([
+        "--permission-mode",
+        &mode,
+        "--input-format",
+        "stream-json",
+        "--output-format",
+        "stream-json",
+        "--verbose",
+    ]);
     let note = json!({ "type": "user", "parent_tool_use_id": null, "isSynthetic": true, "shouldQuery": false, "message": { "role": "user", "content": NOTE } });
     let (_, err) = run("claude", &args, folder, &format!("{note}\n"), LIMIT)?;
     let copy = path.with_file_name(format!("{new}.jsonl"));
     if !copy.exists() {
-        return Err(format!("Claude Code did not make a copy that ends there. {}", clip(err.trim(), 300)).trim().into());
+        return Err(format!("Claude Code did not make a copy that ends there. {}", clip(err.trim(), 300))
+            .trim()
+            .into());
     }
     let has = |uuid: &str| first(&copy, 0, uuid, |row| (row["uuid"] == *uuid).then_some(()));
     if has(&keep)?.is_none() || gone.map_or(Ok(None), |gone| has(&gone))?.is_some() {
@@ -210,7 +242,8 @@ fn codex_copy(store: &Store, homes: &Homes, message: &Message, ends: Ends) -> Re
     let path = &steps::file(&message.path).ok_or(GONE)?;
     let start = row(message, path)?.0;
     let turn_of = |row: &Value| {
-        let begins = row["type"] == "turn_context" || matches!(row["payload"]["type"].as_str(), Some("task_started" | "turn_started"));
+        let begins = row["type"] == "turn_context"
+            || matches!(row["payload"]["type"].as_str(), Some("task_started" | "turn_started"));
         if begins { id(&row["payload"]["turn_id"]) } else { None }
     };
     let said = |place: u64| {
@@ -239,15 +272,19 @@ fn codex_copy(store: &Store, homes: &Homes, message: &Message, ends: Ends) -> Re
         return Err("Codex can go on after an answer, not after a question.".into());
     }
     let after = |turn: &String| first(path, start, "\"turn_id\"", |row| turn_of(row).filter(|next| next != turn));
-    let (side, gone) = if ends == Ends::Before { ("beforeTurnId", Some(turn.clone())) } else { ("lastTurnId", after(&turn)?) };
+    let (side, gone) =
+        if ends == Ends::Before { ("beforeTurnId", Some(turn.clone())) } else { ("lastTurnId", after(&turn)?) };
     let [begin, begun] = client();
     let fork = json!({ "id": 1, "method": "thread/fork", "params": { "threadId": message.session, side: turn, "excludeTurns": true } });
-    let answer = ask("codex", &["app-server"], &[begin, begun, fork], LIMIT, |row| row["id"] == 1 && row["method"].is_null())?;
+    let answer =
+        ask("codex", &["app-server"], &[begin, begun, fork], LIMIT, |row| row["id"] == 1 && row["method"].is_null())?;
     if let Some(why) = answer["error"]["message"].as_str() {
         return Err(format!("Codex did not make a copy that ends there: {why}").into());
     }
     let thread = &answer["result"]["thread"];
-    let copy = id(&thread["id"]).filter(|copy| copy != message.session).ok_or("Codex did not say which session the copy is.")?;
+    let copy = id(&thread["id"])
+        .filter(|copy| copy != message.session)
+        .ok_or("Codex did not say which session the copy is.")?;
     let transcript = thread["path"].as_str().map(PathBuf::from).filter(|path| path.is_file());
     if let (Some(transcript), Some(gone)) = (&transcript, &gone)
         && first(transcript, 0, gone, |row| (turn_of(row).as_ref() == Some(gone)).then_some(()))?.is_some()

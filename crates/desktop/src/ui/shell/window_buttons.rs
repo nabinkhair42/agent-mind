@@ -71,8 +71,14 @@ mod tests {
     fn window_buttons_keep_their_side_and_only_those_that_work_are_shown() {
         let shown = |setting: &str, can| possible(WindowButtonLayout::parse(setting).unwrap(), can);
         let all = WindowControls::default();
-        assert_eq!(shown("close,minimize:maximize", all), [vec![WindowButton::Close, WindowButton::Minimize], vec![WindowButton::Maximize]]);
+        assert_eq!(
+            shown("close,minimize:maximize", all),
+            [vec![WindowButton::Close, WindowButton::Minimize], vec![WindowButton::Maximize]]
+        );
         assert_eq!(shown("appmenu:close", all), [vec![], vec![WindowButton::Close]]);
-        assert_eq!(shown("close,minimize,maximize:", WindowControls { minimize: false, maximize: false, ..all }), [vec![WindowButton::Close], vec![]]);
+        assert_eq!(
+            shown("close,minimize,maximize:", WindowControls { minimize: false, maximize: false, ..all }),
+            [vec![WindowButton::Close], vec![]]
+        );
     }
 }

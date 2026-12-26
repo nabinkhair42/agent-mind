@@ -6,11 +6,20 @@ use crate::opencode;
 use crate::pictures;
 use crate::secrets::clean;
 use crate::store::{Store, clip, put_edge, put_node};
-use rusqlite::{Connection, OptionalExtension, Result, Transaction, TransactionBehavior, params, params_from_iter, types::Value as SqlValue};
+use rusqlite::{
+    Connection, OptionalExtension, Result, Transaction, TransactionBehavior, params, params_from_iter,
+    types::Value as SqlValue,
+};
 use std::path::Path;
 
 /// Notes that `owner`, a session or a sub-agent, thought. What it thought stays in the transcript, except for the title.
-pub(crate) fn put_thought(tx: &Transaction, owner: &str, key: &str, at: &str, (text, ms): (&str, Option<i64>)) -> Result<()> {
+pub(crate) fn put_thought(
+    tx: &Transaction,
+    owner: &str,
+    key: &str,
+    at: &str,
+    (text, ms): (&str, Option<i64>),
+) -> Result<()> {
     let ms = ms.filter(|ms| (0..LONGEST).contains(ms));
     if text.is_empty() && ms.is_none() {
         return Ok(());
@@ -46,8 +55,9 @@ pub(crate) fn end_turn(tx: &Transaction, owner: &str, at: &str, ms: Option<i64>)
                    AND ended >= coalesce((SELECT e.at {said} AND e.at <= ?2 ORDER BY e.at DESC LIMIT 1), '')"
             ))?
             .execute([owner, at])?;
-            let before: Option<String> =
-                tx.prepare_cached("SELECT max(ended) FROM turn_time WHERE owner = ?1 AND ended < ?2")?.query_row([owner, at], |r| r.get(0))?;
+            let before: Option<String> = tx
+                .prepare_cached("SELECT max(ended) FROM turn_time WHERE owner = ?1 AND ended < ?2")?
+                .query_row([owner, at], |r| r.get(0))?;
             let asked: Vec<i64> = tx
                 .prepare_cached(&format!(
                     "SELECT CAST(round((julianday(?2) - julianday(e.at)) * 86400000) AS INTEGER) {said}
@@ -60,7 +70,8 @@ pub(crate) fn end_turn(tx: &Transaction, owner: &str, at: &str, ms: Option<i64>)
         }
     };
     let ms = ms.filter(|ms| (0..LONGEST).contains(ms));
-    tx.prepare_cached("INSERT OR REPLACE INTO turn_time(owner, ended, ms, exact) VALUES (?1, ?2, ?3, ?4)")?.execute(params![owner, at, ms, exact])?;
+    tx.prepare_cached("INSERT OR REPLACE INTO turn_time(owner, ended, ms, exact) VALUES (?1, ?2, ?3, ?4)")?
+        .execute(params![owner, at, ms, exact])?;
     Ok(())
 }
 
@@ -86,7 +97,8 @@ pub struct Unnoted {
 /// What is missing of a session or a sub-agent. None when nothing is, or when its transcript is not on this computer.
 pub fn unnoted(conn: &Connection, owner: &str) -> Result<Option<Unnoted>> {
     let Some(path) = transcript(conn, owner)?.0 else { return Ok(None) };
-    let old: bool = conn.prepare_cached("SELECT NOT noted FROM source WHERE path = ?1")?.query_row([&path], |r| r.get(0))?;
+    let old: bool =
+        conn.prepare_cached("SELECT NOT noted FROM source WHERE path = ?1")?.query_row([&path], |r| r.get(0))?;
     Ok(old.then(|| Unnoted { path, owner: owner.into() }))
 }
 
@@ -124,10 +136,18 @@ impl Notes {
         let Notes(Unnoted { path, owner }, notes) = self;
         let read: i64 = notes.conn.query_row("SELECT offset FROM source", [], |r| r.get(0))?;
         let tx = store.conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        if tx.execute("UPDATE source SET noted = 1 WHERE path = ?1 AND NOT noted AND offset <= ?2", params![path, read])? == 0 {
+        if tx.execute(
+            "UPDATE source SET noted = 1 WHERE path = ?1 AND NOT noted AND offset <= ?2",
+            params![path, read],
+        )? == 0
+        {
             return Ok(false);
         }
-        for (table, columns) in [("thought", "owner, key, at, title, ms, text"), ("worked", "owner, at"), ("turn_time", "owner, ended, ms, exact")] {
+        for (table, columns) in [
+            ("thought", "owner, key, at, title, ms, text"),
+            ("worked", "owner, at"),
+            ("turn_time", "owner, ended, ms, exact"),
+        ] {
             let count = columns.split(", ").count();
             let marks = vec!["?"; count].join(", ");
             let mut put = tx.prepare(&format!("INSERT OR REPLACE INTO {table}({columns}) VALUES ({marks})"))?;
@@ -141,11 +161,20 @@ impl Notes {
         let mut sent = notes.conn.prepare("SELECT id, kind, label, body, at FROM node WHERE kind IN ('message', 'submessage') AND label = 'user' AND body <> ''")?;
         let mut sent = sent.query([])?;
         while let Some(row) = sent.next()? {
-            let [id, kind, who, body, at] = [row.get::<_, String>(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?];
+            let [id, kind, who, body, at] =
+                [row.get::<_, String>(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?];
             let count = pictures::split(&body).0;
             if count > 0 {
-                let known: Option<String> = tx.query_row("SELECT body FROM node WHERE id = ?1", [&id], |r| r.get(0)).optional()?;
-                put_node(&tx, &id, &kind, &who, &pictures::signed(count, pictures::split(known.as_deref().unwrap_or(&body)).1), &at)?;
+                let known: Option<String> =
+                    tx.query_row("SELECT body FROM node WHERE id = ?1", [&id], |r| r.get(0)).optional()?;
+                put_node(
+                    &tx,
+                    &id,
+                    &kind,
+                    &who,
+                    &pictures::signed(count, pictures::split(known.as_deref().unwrap_or(&body)).1),
+                    &at,
+                )?;
                 put_edge(&tx, &id, "said_in", &owner, &at)?;
             }
         }

@@ -1,13 +1,13 @@
 //! The agents a session started. Opening one shows its conversation in the same place, with a way back.
 
-use super::transcript::Transcript;
 use super::parts::{self, Lit};
+use super::transcript::Transcript;
 use super::{Back, Down, Open, Shared, Up, icons, now, secret, still};
 use crate::changes_view::note;
 use crate::theme;
 use agentmind_desktop::agents::{Line, lines};
 use agentmind_desktop::app::{SubAgents, shown_path};
-use agentmind_desktop::graph::{SubAgentState, Session, State, SubAgent};
+use agentmind_desktop::graph::{Session, State, SubAgent, SubAgentState};
 use agentmind_desktop::words;
 use gpui_kit::base::ElementExt;
 use gpui_kit::component::scroll::Scrollbar;
@@ -107,7 +107,8 @@ impl Agents {
             self.arrange(cx);
         }
         if let Some(chosen) = chosen
-            && let Some(ix) = self.lines.iter().position(|line| self.agent(line).is_some_and(|agent| agent.id == chosen))
+            && let Some(ix) =
+                self.lines.iter().position(|line| self.agent(line).is_some_and(|agent| agent.id == chosen))
         {
             self.selected = ix;
         }
@@ -135,7 +136,10 @@ impl Agents {
     }
 
     fn move_by(&mut self, step: isize, cx: &mut Context<Self>) {
-        let next = self.selected.checked_add_signed(step).filter(|ix| self.lines.get(*ix).is_some_and(|line| !matches!(line, Line::Working(_))));
+        let next = self
+            .selected
+            .checked_add_signed(step)
+            .filter(|ix| self.lines.get(*ix).is_some_and(|line| !matches!(line, Line::Working(_))));
         if let Some(ix) = next {
             self.selected = ix;
             self.scroll.scroll_to_item(if ix == 1 { 0 } else { ix }, ScrollStrategy::Nearest);
@@ -183,7 +187,14 @@ impl Agents {
         let theme = cx.theme();
         let no_end = self.no_end;
         let quiet = theme.muted_foreground;
-        let row = h_flex().id(("agent", ix)).w_full().h(theme::AGENT_ROW).px(px(10.)).gap(theme::PALETTE_ICON_GAP).rounded(theme::ROW_RADIUS).text_size(theme::BODY);
+        let row = h_flex()
+            .id(("agent", ix))
+            .w_full()
+            .h(theme::AGENT_ROW)
+            .px(px(10.))
+            .gap(theme::PALETTE_ICON_GAP)
+            .rounded(theme::ROW_RADIUS)
+            .text_size(theme::BODY);
         let side = |row: AnyElement| Some(div().w_full().px(theme::ROW_SIDE).child(row).into_any_element());
         let ringed = lit == Lit::Ringed;
         let lit = lit != Lit::No && ix == self.selected;
@@ -214,26 +225,58 @@ impl Agents {
             Line::Fold { state, count, open } => {
                 let name = if state == SubAgentState::Finished { "finished" } else { "unfinished" };
                 let text = format!("{} {name}", words::number(count));
-                let icon = Icon::new(if open { IconName::ChevronDown } else { IconName::ChevronRight }).with_size(theme::SMALL_ICON);
-                let label = if state == SubAgentState::Unknown { format!("{text}. {}", self.no_end) } else { text.clone() };
+                let icon = Icon::new(if open { IconName::ChevronDown } else { IconName::ChevronRight })
+                    .with_size(theme::SMALL_ICON);
+                let label =
+                    if state == SubAgentState::Unknown { format!("{text}. {}", self.no_end) } else { text.clone() };
                 let row = button(row, label, cx).aria_expanded(open).text_color(quiet).font_features(theme::numbers());
-                let row = row.when(state == SubAgentState::Unknown, |d| d.tooltip(move |window, cx| Tooltip::new(no_end).max_w(theme::MENU_WIDTH).build(window, cx)));
+                let row = row.when(state == SubAgentState::Unknown, |d| {
+                    d.tooltip(move |window, cx| Tooltip::new(no_end).max_w(theme::MENU_WIDTH).build(window, cx))
+                });
                 side(row.child(text).child(div().flex_1()).child(icon).into_any_element())
             }
             Line::Agent { ix: place, depth } => {
                 let agent = self.found.agents.get(place)?;
                 let time = words::agent_time(agent, &self.found.today, now());
-                let facts = |short| [words::agent_facts(agent, short), time.clone()].into_iter().filter(|part| !part.is_empty()).collect::<Vec<_>>().join(" · ");
-                let lead = agent.parent.as_ref().and_then(|id| self.found.agents.iter().find(|agent| agent.id == *id)).map(|lead| format!("Started by: {}", lead.task));
+                let facts = |short| {
+                    [words::agent_facts(agent, short), time.clone()]
+                        .into_iter()
+                        .filter(|part| !part.is_empty())
+                        .collect::<Vec<_>>()
+                        .join(" · ")
+                };
+                let lead = agent
+                    .parent
+                    .as_ref()
+                    .and_then(|id| self.found.agents.iter().find(|agent| agent.id == *id))
+                    .map(|lead| format!("Started by: {}", lead.task));
                 let doing = agent.doing.as_ref().map(|doing| shown_path(&words::doing(doing)));
-                let whole = [Some(agent.task.clone()), Some(format!("{} · {}", words::agent_state(agent.state), facts(false))), doing.clone(), lead].into_iter().flatten();
+                let whole = [
+                    Some(agent.task.clone()),
+                    Some(format!("{} · {}", words::agent_state(agent.state), facts(false))),
+                    doing.clone(),
+                    lead,
+                ]
+                .into_iter()
+                .flatten();
                 let whole = SharedString::from(whole.collect::<Vec<_>>().join("\n"));
-                let row = button(row, whole.replace('\n', ", ").replace(" · ", ", "), cx).ml(theme::AGENT_INDENT * depth.min(DEEPEST) as f32);
-                let row = row.w_auto().tooltip(move |window, cx| Tooltip::new(whole.clone()).max_w(theme::MENU_WIDTH).build(window, cx));
-                let beside = h_flex().flex_none().max_w(relative(0.5)).gap(theme::TIGHT).text_size(theme::SMALL).text_color(quiet).font_features(theme::numbers());
+                let row = button(row, whole.replace('\n', ", ").replace(" · ", ", "), cx)
+                    .ml(theme::AGENT_INDENT * depth.min(DEEPEST) as f32);
+                let row = row
+                    .w_auto()
+                    .tooltip(move |window, cx| Tooltip::new(whole.clone()).max_w(theme::MENU_WIDTH).build(window, cx));
+                let beside = h_flex()
+                    .flex_none()
+                    .max_w(relative(0.5))
+                    .gap(theme::TIGHT)
+                    .text_size(theme::SMALL)
+                    .text_color(quiet)
+                    .font_features(theme::numbers());
                 // What it does now says more than what it did, and its time is never cut off.
                 let beside = match doing {
-                    Some(doing) => beside.child(div().min_w_0().child(secret::line("doing", &doing, cx))).child(div().flex_none().child(format!("· {time}"))),
+                    Some(doing) => beside
+                        .child(div().min_w_0().child(secret::line("doing", &doing, cx)))
+                        .child(div().flex_none().child(format!("· {time}"))),
                     None => beside.child(div().min_w_0().truncate().child(facts(self.width < theme::WITH_KIND))),
                 };
                 side(
@@ -250,22 +293,55 @@ impl Agents {
         let (quiet, no_end) = (cx.theme().muted_foreground, self.no_end);
         let back = parts::back("Back to the agents", cx.listener(|this, _, window, cx| this.close(window, cx)));
         let (says, time) = (words::agent_state(agent.state), words::agent_time(agent, &self.found.today, now()));
-        let shown = if self.width < theme::WITH_AGENT_STATE && !time.is_empty() { None } else { Some(says.to_string()) };
-        let shown = [shown, Some(time).filter(|time| !time.is_empty())].into_iter().flatten().collect::<Vec<_>>().join(" · ");
-        let doing = h_flex().id("agent-state").role(Role::Status).aria_label(says).gap(px(6.)).text_size(theme::SMALL).text_color(quiet).font_features(theme::numbers());
+        let shown =
+            if self.width < theme::WITH_AGENT_STATE && !time.is_empty() { None } else { Some(says.to_string()) };
+        let shown =
+            [shown, Some(time).filter(|time| !time.is_empty())].into_iter().flatten().collect::<Vec<_>>().join(" · ");
+        let doing = h_flex()
+            .id("agent-state")
+            .role(Role::Status)
+            .aria_label(says)
+            .gap(px(6.))
+            .text_size(theme::SMALL)
+            .text_color(quiet)
+            .font_features(theme::numbers());
         let about = if agent.state == SubAgentState::Unknown { no_end } else { says };
-        let doing = doing.child(state(agent.state, cx)).child(shown).tooltip(move |window, cx| Tooltip::new(about).max_w(theme::MENU_WIDTH).build(window, cx));
-        let started = Some(words::clock(&agent.started_on, &self.found.today)).filter(|at| !at.is_empty()).map(|at| format!("started {at}"));
-        let facts = [Some(words::agent_facts(agent, false)).filter(|facts| !facts.is_empty()), started].into_iter().flatten().collect::<Vec<_>>().join(" · ");
+        let doing = doing
+            .child(state(agent.state, cx))
+            .child(shown)
+            .tooltip(move |window, cx| Tooltip::new(about).max_w(theme::MENU_WIDTH).build(window, cx));
+        let started = Some(words::clock(&agent.started_on, &self.found.today))
+            .filter(|at| !at.is_empty())
+            .map(|at| format!("started {at}"));
+        let facts = [Some(words::agent_facts(agent, false)).filter(|facts| !facts.is_empty()), started]
+            .into_iter()
+            .flatten()
+            .collect::<Vec<_>>()
+            .join(" · ");
         // In one line with the conversation above, which has a column of its own in a wide panel.
-        let small = div().w_full().max_w(theme::MEASURE).py(theme::NEAR).text_size(theme::SMALL).text_color(quiet).child("The session leads this agent, so it takes no follow-ups.");
+        let small = div()
+            .w_full()
+            .max_w(theme::MEASURE)
+            .py(theme::NEAR)
+            .text_size(theme::SMALL)
+            .text_color(quiet)
+            .child("The session leads this agent, so it takes no follow-ups.");
         measured(v_flex(), self.width, cx)
             .size_full()
             .track_focus(&self.focus)
             .on_action(cx.listener(|this, _: &Back, window, cx| this.close(window, cx)))
             .child(parts::opened(back, &agent.task, facts, None, doing, cx))
             .child(div().flex_1().min_h_0().child(still(&self.transcript, window)))
-            .child(h_flex().flex_none().w_full().justify_center().px(theme::BESIDE).border_t_1().border_color(cx.theme().border).child(small))
+            .child(
+                h_flex()
+                    .flex_none()
+                    .w_full()
+                    .justify_center()
+                    .px(theme::BESIDE)
+                    .border_t_1()
+                    .border_color(cx.theme().border)
+                    .child(small),
+            )
             .into_any_element()
     }
 }
@@ -293,7 +369,9 @@ fn unread() -> SubAgents {
 /// The mark while it works, and a quiet mark after that.
 fn state(state: SubAgentState, cx: &App) -> AnyElement {
     let theme = cx.theme();
-    let mark = |icon: Icon| icon.with_size(theme::SMALL_ICON).flex_none().text_color(theme.muted_foreground).into_any_element();
+    let mark = |icon: Icon| {
+        icon.with_size(theme::SMALL_ICON).flex_none().text_color(theme.muted_foreground).into_any_element()
+    };
     match state {
         SubAgentState::Working => icons::works(theme::SMALL_ICON, theme.muted_foreground).into_any_element(),
         SubAgentState::Finished => mark(Icon::new(IconName::Check)),
@@ -303,7 +381,9 @@ fn state(state: SubAgentState, cx: &App) -> AnyElement {
 
 impl Render for Agents {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        if let Some(agent) = self.open.as_ref().and_then(|id| self.found.agents.iter().find(|agent| agent.id == *id)).cloned() {
+        if let Some(agent) =
+            self.open.as_ref().and_then(|id| self.found.agents.iter().find(|agent| agent.id == *id)).cloned()
+        {
             return self.one(&agent, window, cx);
         }
         let page = v_flex().id("agents").key_context("Cards").track_focus(&self.focus).size_full();
@@ -312,11 +392,28 @@ impl Render for Agents {
             return page.child(note(None, "The session's agents are being read.", cx)).into_any_element();
         }
         let ringed = self.focus.is_focused(window) && window.last_input_was_keyboard();
-        let lit = if ringed { Lit::Ringed } else if self.pointed { Lit::Pointed } else { Lit::No };
-        let rows = cx.processor(move |this, range: std::ops::Range<usize>, _, cx| range.filter_map(|ix| this.row(ix, lit, cx)).collect::<Vec<_>>());
-        let list = div().relative().flex_1().min_h_0().child(uniform_list("rows", self.lines.len(), rows).track_scroll(&self.scroll).size_full().py(theme::ROW_SIDE));
+        let lit = if ringed {
+            Lit::Ringed
+        } else if self.pointed {
+            Lit::Pointed
+        } else {
+            Lit::No
+        };
+        let rows = cx.processor(move |this, range: std::ops::Range<usize>, _, cx| {
+            range.filter_map(|ix| this.row(ix, lit, cx)).collect::<Vec<_>>()
+        });
+        let list = div().relative().flex_1().min_h_0().child(
+            uniform_list("rows", self.lines.len(), rows).track_scroll(&self.scroll).size_full().py(theme::ROW_SIDE),
+        );
         let more = (!self.found.complete).then(|| {
-            let more = div().id("more-agents").role(Role::Status).flex_none().px(theme::APART).py(px(10.)).text_size(theme::SMALL).text_color(cx.theme().muted_foreground);
+            let more = div()
+                .id("more-agents")
+                .role(Role::Status)
+                .flex_none()
+                .px(theme::APART)
+                .py(px(10.))
+                .text_size(theme::SMALL)
+                .text_color(cx.theme().muted_foreground);
             more.child("Older agents are still being read, so there may be more.")
         });
         measured(page, self.width, cx)

@@ -1,8 +1,8 @@
 //! Which agent does a new task, with which model and how hard that thinks: one quiet button and its menu. A second one is
 //! for the mode that it works in.
 
-use super::picker::{self, Chosen, Looks};
 use super::model_menu::{self, Pick, PickMode, Shown};
+use super::picker::{self, Chosen, Looks};
 use super::popup::{Item, Opener, Opens, Row};
 use super::{Shared, icons};
 use agentmind_desktop::app::{Choice, HERE, Mode, Model, Reply, unchecked};
@@ -31,8 +31,18 @@ impl EventEmitter<Chosen> for AgentMenu {}
 
 impl AgentMenu {
     pub fn new(shared: Shared, cx: &mut Context<Self>) -> Self {
-        let agent = Agent::named(&shared.last.borrow().agent).filter(|agent| STARTS.contains(agent)).unwrap_or(STARTS[0]);
-        let mut this = Self { shared, agent, computer: HERE.into(), lists: HashMap::new(), reading: Task::ready(()), opener: cx.new(Opener::new), modes: cx.new(Opener::new), free: None };
+        let agent =
+            Agent::named(&shared.last.borrow().agent).filter(|agent| STARTS.contains(agent)).unwrap_or(STARTS[0]);
+        let mut this = Self {
+            shared,
+            agent,
+            computer: HERE.into(),
+            lists: HashMap::new(),
+            reading: Task::ready(()),
+            opener: cx.new(Opener::new),
+            modes: cx.new(Opener::new),
+            free: None,
+        };
         this.read(cx);
         this
     }
@@ -47,7 +57,10 @@ impl AgentMenu {
 
     /// Those that can start there, and the one that is chosen.
     fn agents(&self) -> Vec<Agent> {
-        STARTS.into_iter().filter(|agent| *agent == self.agent || self.shared.backend.can_start(&self.computer, *agent)).collect()
+        STARTS
+            .into_iter()
+            .filter(|agent| *agent == self.agent || self.shared.backend.can_start(&self.computer, *agent))
+            .collect()
     }
 
     /// Reads the models again, also when it is the same computer: a program can have been updated.
@@ -99,7 +112,8 @@ impl AgentMenu {
     /// The one that was chosen last. None leaves it to the agent.
     fn mode(&self) -> Option<Mode> {
         let free = self.free.as_ref().filter(|(key, _)| *key == self.key()).map(|(_, id)| id.clone());
-        let last = free.or_else(|| self.shared.last.borrow().modes.get(self.agent.name()).cloned().filter(|id| !unchecked(id)))?;
+        let last = free
+            .or_else(|| self.shared.last.borrow().modes.get(self.agent.name()).cloned().filter(|id| !unchecked(id)))?;
         self.modes().into_iter().find(|mode| mode.id == last)
     }
 
@@ -145,7 +159,11 @@ impl AgentMenu {
         let (agent, picked) = (words::agent(Some(menu.agent)).unwrap_or_default(), menu.picked());
         let model = picked.model.as_ref().map(|model| words::model(&model.name).to_string());
         let effort = picked.effort.as_deref().map(words::effort);
-        let label = [Some(format!("Agent: {agent}")), model.as_ref().map(|name| format!("model: {name}")), effort.as_ref().map(|effort| format!("effort: {effort}"))];
+        let label = [
+            Some(format!("Agent: {agent}")),
+            model.as_ref().map(|name| format!("model: {name}")),
+            effort.as_ref().map(|effort| format!("effort: {effort}")),
+        ];
         // Without a model the agent decides.
         let words = model_menu::label(model.unwrap_or(agent.into()), effort, cx);
         let looks = Looks { bright: true, small: true, open: menu.opener.read(cx).is_open(), disabled };
@@ -184,7 +202,14 @@ fn rows(this: &Entity<AgentMenu>, cx: &mut App) -> Vec<Row> {
     let agents = menu.agents().into_iter().map(|each| {
         let this = this.clone();
         let take = move |_: &mut Window, cx: &mut App| this.update(cx, |this, cx| this.change(each, cx));
-        Row::Item(Item { name: words::agent(Some(each)).unwrap_or_default().into(), icon: Some(Box::new(icons::agent(Some(each)))), now: each == agent, take: Some(Rc::new(take)), stays: true, ..Item::default() })
+        Row::Item(Item {
+            name: words::agent(Some(each)).unwrap_or_default().into(),
+            icon: Some(Box::new(icons::agent(Some(each)))),
+            now: each == agent,
+            take: Some(Rc::new(take)),
+            stays: true,
+            ..Item::default()
+        })
     });
     let view = this.clone();
     let pick: Pick = Rc::new(move |picked, cx| view.update(cx, |this, cx| this.pick(picked, cx)));
@@ -193,8 +218,17 @@ fn rows(this: &Entity<AgentMenu>, cx: &mut App) -> Vec<Row> {
         Some(Err(why)) => vec![Row::Line(format!("The models cannot be listed. {why}").into())],
         Some(Ok(all)) if all.is_empty() => vec![Row::Line(format!("{speaker} decides which model it uses").into())],
         Some(Ok(all)) => {
-            let any = { let pick = pick.clone(); move |_: &mut Window, cx: &mut App| pick(Picked::default(), cx) };
-            let any = Item { name: "Default".into(), note: Some(format!("{speaker} decides").into()), now: picked.model.is_none(), take: Some(Rc::new(any)), ..Item::default() };
+            let any = {
+                let pick = pick.clone();
+                move |_: &mut Window, cx: &mut App| pick(Picked::default(), cx)
+            };
+            let any = Item {
+                name: "Default".into(),
+                note: Some(format!("{speaker} decides").into()),
+                now: picked.model.is_none(),
+                take: Some(Rc::new(any)),
+                ..Item::default()
+            };
             std::iter::once(Row::Item(any)).chain(model_menu::models(&all, &picked, pick)).collect()
         }
     };

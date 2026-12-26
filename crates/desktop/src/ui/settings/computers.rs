@@ -3,14 +3,14 @@
 mod drawn;
 mod nearby;
 
-use drawn::{computer, drawing};
-use super::super::parts::{self};
 use super::super::Shared;
+use super::super::parts::{self};
 use super::{Note, finish};
 use agentmind_desktop::app::{Computer, HERE, Invited};
 use agentmind_desktop::settings::{name_problem, time_left};
-use gpui_kit::component::input::{InputEvent, InputState};
+use drawn::{computer, drawing};
 use gpui_kit::component::WindowExt as _;
+use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::*;
 use nearby::Finder;
 use std::time::{Duration, SystemTime};
@@ -32,7 +32,11 @@ enum Invite {
     None,
     Making,
     /// Whoever has the code can join, so it is never drawn in full or logged.
-    Waiting { code: String, made: SystemTime, copied: bool },
+    Waiting {
+        code: String,
+        made: SystemTime,
+        copied: bool,
+    },
 }
 
 /// What is being done with which computer, or why that failed.
@@ -326,10 +330,12 @@ impl Computers {
         window.open_alert_dialog(cx, move |alert, _, cx| {
             let (this, id) = (this.clone(), id.clone());
             let about = "It leaves the whole team for good, and keeps what it already has.";
-            parts::asking_to_lose(alert, format!("Remove {name} from the team?"), about, "Remove", cx).on_ok(move |_, window, cx| {
-                let _ = this.update(cx, |this, cx| this.act(id.clone(), Act::Remove, window, cx));
-                true
-            })
+            parts::asking_to_lose(alert, format!("Remove {name} from the team?"), about, "Remove", cx).on_ok(
+                move |_, window, cx| {
+                    let _ = this.update(cx, |this, cx| this.act(id.clone(), Act::Remove, window, cx));
+                    true
+                },
+            )
         });
     }
 

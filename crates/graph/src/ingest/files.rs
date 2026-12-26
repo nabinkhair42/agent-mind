@@ -33,7 +33,9 @@ impl Agent {
     }
 
     pub fn named(name: &str) -> Option<Self> {
-        [Self::Claude, Self::Codex, Self::OpenCode, Self::Copilot, Self::Antigravity, Self::Kiro, Self::Cursor].into_iter().find(|agent| agent.name() == name)
+        [Self::Claude, Self::Codex, Self::OpenCode, Self::Copilot, Self::Antigravity, Self::Kiro, Self::Cursor]
+            .into_iter()
+            .find(|agent| agent.name() == name)
     }
 
     /// The agent whose transcript a `source` row names. Only Codex names its files `rollout-…`, Kiro and Cursor are
@@ -120,7 +122,8 @@ fn wanted_file(agent: Agent, path: &Path, depth: u8) -> bool {
         // `brain/<id>/.system_generated/logs/transcript.jsonl`. The file beside it holds the same rows, uncut.
         Agent::Antigravity => {
             depth == 3
-                && (name == "transcript_full.jsonl" || (name == "transcript.jsonl" && !path.with_file_name("transcript_full.jsonl").exists()))
+                && (name == "transcript_full.jsonl"
+                    || (name == "transcript.jsonl" && !path.with_file_name("transcript_full.jsonl").exists()))
         }
         Agent::Kiro => kiro::wanted_file(path, depth),
         Agent::Cursor => cursor::wanted_file(path, depth),
@@ -188,7 +191,9 @@ pub(crate) fn parent_session(path: &Path) -> Option<String> {
 
 /// The session a transcript belongs to, from its path.
 pub(crate) fn session_id(agent: Agent, plain: &Path) -> String {
-    let folder = |n: usize| plain.ancestors().nth(n).and_then(Path::file_name).unwrap_or_default().to_string_lossy().into_owned();
+    let folder = |n: usize| {
+        plain.ancestors().nth(n).and_then(Path::file_name).unwrap_or_default().to_string_lossy().into_owned()
+    };
     match agent {
         // `session-state/<id>/events.jsonl`
         Agent::Copilot => folder(1),

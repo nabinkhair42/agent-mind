@@ -21,7 +21,12 @@ pub fn of(folder: &Path) -> Option<Worktree> {
     let head = std::fs::read_to_string(own.join("HEAD")).unwrap_or_default();
     let branch = head.trim().strip_prefix("ref: refs/heads/").map(String::from);
     let shared = shared(&own)?;
-    Some(Worktree { root: root.into(), main: checkout(&shared).filter(|main| main.join(".git").exists()), branch, ours: false })
+    Some(Worktree {
+        root: root.into(),
+        main: checkout(&shared).filter(|main| main.join(".git").exists()),
+        branch,
+        ours: false,
+    })
 }
 
 /// What all worktrees of a repository have in common: its main checkout, or else the repository. None in a main checkout.

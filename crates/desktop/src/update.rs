@@ -100,7 +100,8 @@ impl Source {
         let got = self.fetch(&self.list, LIST_BYTES, LIST_TIME, None, |_| {})?;
         let cut = got.iter().position(|byte| *byte == b'\n').ok_or("The list of versions cannot be read.")?;
         let (signature, list) = (&got[..cut], &got[cut + 1..]);
-        self.check(list, &String::from_utf8_lossy(signature)).map_err(|()| "The list of versions is not signed by AgentMind.")?;
+        self.check(list, &String::from_utf8_lossy(signature))
+            .map_err(|()| "The list of versions is not signed by AgentMind.")?;
         let mut list: List = serde_json::from_slice(list).map_err(|_| "The list of versions cannot be read.")?;
         let package = list.packages.remove(&system());
         Ok(newer(&list.version, this).then_some(New { version: list.version, package }))
@@ -132,15 +133,20 @@ impl Source {
 
         let file = ready.stage.join("package.tar.gz");
         let size = package.size.max(1);
-        let got = self.fetch(&package.url, package.size, PACKAGE_TIME, Some(&file), |got| percent((got.min(size) * 100 / size) as u8))?;
-        self.check(&got, &package.signature).map_err(|()| "The new version is not signed by AgentMind, so it was not installed.")?;
+        let got = self.fetch(&package.url, package.size, PACKAGE_TIME, Some(&file), |got| {
+            percent((got.min(size) * 100 / size) as u8)
+        })?;
+        self.check(&got, &package.signature)
+            .map_err(|()| "The new version is not signed by AgentMind, so it was not installed.")?;
         let broken = |_| "The new version cannot be unpacked.".to_string();
         let mut unpack = Command::new(tool("tar"));
         finish(unpack.arg("-xzf").arg(&file).arg("-C").arg(&unpacked), TRY_TIME, || {}).map_err(broken)?;
         // It must start on this computer, and be what the list says.
-        let program = ready.inside().map(|new| if cfg!(target_os = "macos") { new.join("Contents/MacOS") } else { new });
+        let program =
+            ready.inside().map(|new| if cfg!(target_os = "macos") { new.join("Contents/MacOS") } else { new });
         let program = program.ok_or("The new version cannot be unpacked.")?.join(PROGRAM);
-        let said = finish(Command::new(program).arg("--version"), TRY_TIME, || {}).map_err(|_| "The new version does not start on this device.")?;
+        let said = finish(Command::new(program).arg("--version"), TRY_TIME, || {})
+            .map_err(|_| "The new version does not start on this device.")?;
         if String::from_utf8_lossy(&said.stdout).trim() != new.version {
             return Err("The package holds another version than it says.".into());
         }
@@ -152,10 +158,24 @@ impl Source {
         // Only a test has a list without https, on this computer.
         let safe = if self.list.starts_with("https:") { "=https" } else { "=http" };
         let mut curl = Command::new(tool("curl"));
-        curl.args(["--disable", "--fail", "--silent", "--location", "--proto", safe, "--proto-redir", safe, "--connect-timeout", "20"]);
-        curl.arg("--max-filesize").arg(limit.to_string()).args(to.iter().flat_map(|to| [OsStr::new("--output"), to.as_os_str()]));
+        curl.args([
+            "--disable",
+            "--fail",
+            "--silent",
+            "--location",
+            "--proto",
+            safe,
+            "--proto-redir",
+            safe,
+            "--connect-timeout",
+            "20",
+        ]);
+        curl.arg("--max-filesize")
+            .arg(limit.to_string())
+            .args(to.iter().flat_map(|to| [OsStr::new("--output"), to.as_os_str()]));
         curl.arg("--").arg(url);
-        let done = finish(&mut curl, time, || got(to.and_then(|to| fs::metadata(to).ok()).map_or(0, |file| file.len())));
+        let done =
+            finish(&mut curl, time, || got(to.and_then(|to| fs::metadata(to).ok()).map_or(0, |file| file.len())));
         let done = done.map_err(|_| "The new version could not be loaded. Check the connection to the internet.")?;
         to.map_or(Ok(done.stdout), |to| fs::read(to).map_err(|e| e.to_string()))
     }
@@ -171,7 +191,9 @@ const NOT_HERE: &str = if cfg!(target_os = "macos") {
 /// where the system's own package manager does it.
 fn root(program: &Path) -> Option<PathBuf> {
     match std::env::consts::OS {
-        "macos" => program.ancestors().find(|folder| folder.extension() == Some(OsStr::new("app"))).map(Path::to_path_buf),
+        "macos" => {
+            program.ancestors().find(|folder| folder.extension() == Some(OsStr::new("app"))).map(Path::to_path_buf)
+        }
         "windows" => program.parent().map(Path::to_path_buf),
         _ => None,
     }
@@ -192,7 +214,8 @@ pub fn clean() {
 impl Ready {
     /// The one folder in the package.
     fn inside(&self) -> Option<PathBuf> {
-        let mut found = fs::read_dir(self.stage.join("new")).ok()?.flatten().map(|entry| entry.path()).filter(|path| path.is_dir());
+        let mut found =
+            fs::read_dir(self.stage.join("new")).ok()?.flatten().map(|entry| entry.path()).filter(|path| path.is_dir());
         found.next().filter(|_| found.next().is_none())
     }
 
@@ -251,7 +274,9 @@ impl Program {
 /// A program that comes with the system, by its full path where that is known.
 fn tool(name: &str) -> PathBuf {
     match std::env::consts::OS {
-        "windows" => PathBuf::from(std::env::var_os("SystemRoot").unwrap_or(r"C:\Windows".into())).join("System32").join(format!("{name}.exe")),
+        "windows" => PathBuf::from(std::env::var_os("SystemRoot").unwrap_or(r"C:\Windows".into()))
+            .join("System32")
+            .join(format!("{name}.exe")),
         "macos" => Path::new("/usr/bin").join(name),
         _ => name.into(),
     }
@@ -261,7 +286,8 @@ fn tool(name: &str) -> PathBuf {
 fn finish(command: &mut Command, limit: Duration, meanwhile: impl Fn()) -> Res<Output> {
     #[cfg(windows)]
     std::os::windows::process::CommandExt::creation_flags(command, 0x0800_0000); // No console window.
-    let mut child = command.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().map_err(|e| e.to_string())?;
+    let mut child =
+        command.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().map_err(|e| e.to_string())?;
     let mut stdout = child.stdout.take().expect("a pipe");
     let reading = std::thread::spawn(move || {
         let mut said = Vec::new();
@@ -297,7 +323,9 @@ pub struct Built {
 pub fn list(key: &[u8; 32], version: &str, packages: &[Built]) -> String {
     let key = SigningKey::from_bytes(key);
     let sign = |what: &[u8]| hex(&key.sign(what).to_bytes());
-    let package = |Built { name, url, bytes }: &Built| (name.clone(), Package { url: url.clone(), size: bytes.len() as u64, signature: sign(bytes) });
+    let package = |Built { name, url, bytes }: &Built| {
+        (name.clone(), Package { url: url.clone(), size: bytes.len() as u64, signature: sign(bytes) })
+    };
     let list = List { version: version.into(), packages: packages.iter().map(package).collect() };
     let list = serde_json::to_string_pretty(&list).expect("only text and numbers");
     format!("{}\n{list}", sign(list.as_bytes()))
@@ -342,7 +370,8 @@ mod tests {
                 let page = pages.lock().unwrap().get(&path).cloned();
                 let head = if page.is_some() { "200 OK" } else { "404 Not Found" };
                 let page = page.unwrap_or_default();
-                let _ = write!(stream, "HTTP/1.1 {head}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", page.len());
+                let _ =
+                    write!(stream, "HTTP/1.1 {head}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", page.len());
                 let _ = stream.write_all(&page);
             }
         });
@@ -365,7 +394,17 @@ mod tests {
         let from = folder.join(format!("made-{version}"));
         app(&from.join("AgentMind.app"), version);
         let file = folder.join("made.tar.gz");
-        assert!(Command::new("tar").arg("-czf").arg(&file).arg("-C").arg(&from).arg("AgentMind.app").status().unwrap().success());
+        assert!(
+            Command::new("tar")
+                .arg("-czf")
+                .arg(&file)
+                .arg("-C")
+                .arg(&from)
+                .arg("AgentMind.app")
+                .status()
+                .unwrap()
+                .success()
+        );
         fs::read(file).unwrap()
     }
 
@@ -380,7 +419,15 @@ mod tests {
         let put = |path: &str, bytes: Vec<u8>| drop(pages.lock().unwrap().insert(path.to_string(), bytes));
         let release = |key: &[u8; 32], version: &str, package: &[u8]| {
             put("/package", package.to_vec());
-            put("/list", list(key, version, &[Built { name: system(), url: format!("{address}/package"), bytes: package.to_vec() }]).into());
+            put(
+                "/list",
+                list(
+                    key,
+                    version,
+                    &[Built { name: system(), url: format!("{address}/package"), bytes: package.to_vec() }],
+                )
+                .into(),
+            );
         };
         let look = || source.look_as("0.1.0");
         let nothing_changed = || says(&installed).contains("0.1.0");
@@ -409,7 +456,8 @@ mod tests {
 
         release(&SECRET, "0.2.0", &good);
         fs::write(installed.join("own.txt"), "a file of the person").unwrap();
-        let ready = source.download_for(&look().unwrap().unwrap(), &installed, |percent| assert!(percent <= 100)).unwrap();
+        let ready =
+            source.download_for(&look().unwrap().unwrap(), &installed, |percent| assert!(percent <= 100)).unwrap();
         assert!(nothing_changed(), "it only lies ready");
         ready.install().unwrap();
         assert!(says(&installed).contains("0.2.0"));
@@ -442,6 +490,9 @@ mod tests {
     #[test]
     fn without_a_public_place_nothing_is_asked() {
         assert!(Source::new("", &public(&SECRET)).is_none());
-        assert!(LIST.is_empty() || Source::new(LIST, KEY).is_some_and(|source| source.list.starts_with("https://")), "a list needs a key and https");
+        assert!(
+            LIST.is_empty() || Source::new(LIST, KEY).is_some_and(|source| source.list.starts_with("https://")),
+            "a list needs a key and https"
+        );
     }
 }

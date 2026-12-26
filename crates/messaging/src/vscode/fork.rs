@@ -1,7 +1,7 @@
 //! A copy of a Copilot session in VS Code, up to its end or to one of its turns, which goes on with other words.
 
 use super::begin::{first, start};
-use super::{ALL, APPROVES, Host, copilot_id, fits, find, setting, used_by};
+use super::{ALL, APPROVES, Host, copilot_id, find, fits, setting, used_by};
 use crate::agents::SLOW;
 use crate::local::{Until, uuid};
 use crate::{Res, Sent};
@@ -27,7 +27,15 @@ pub enum Keep<'a> {
 }
 
 /// Makes the copy, gives it its first words and returns Copilot's id for it. Like `start` it waits for the first answer.
-pub fn fork(user_data: &Path, session: &str, folder: &Path, keep: Keep, text: &str, pictures: &[Sent], choice: &Choice) -> Res<String> {
+pub fn fork(
+    user_data: &Path,
+    session: &str,
+    folder: &Path,
+    keep: Keep,
+    text: &str,
+    pictures: &[Sent],
+    choice: &Choice,
+) -> Res<String> {
     let (mut host, chat) = find(user_data, session).ok_or("Open this session in VS Code first. It makes the copy.")?;
     // A long chat takes longer to copy than to find.
     host.stream.get_mut().until(Instant::now() + SLOW);
@@ -40,13 +48,17 @@ pub fn fork(user_data: &Path, session: &str, folder: &Path, keep: Keep, text: &s
     // Else the host does not know the session yet.
     host.call("subscribe", json!({ "channel": owner }))?;
     let copy = format!("ahp-chat:/{}", uuid()?);
-    host.call("createChat", json!({ "channel": owner, "chat": copy, "source": { "kind": "fork", "chat": chat, "turnId": turn["id"] } }))?;
+    host.call(
+        "createChat",
+        json!({ "channel": owner, "chat": copy, "source": { "kind": "fork", "chat": chat, "turnId": turn["id"] } }),
+    )?;
     let made = host.call("subscribe", json!({ "channel": copy }))?["snapshot"]["state"].take();
     // It copies everything when it does not find the turn.
     let turns = |state: &Value| state["turns"].as_array().cloned().unwrap_or_default();
     let kept = turns(&state).iter().position(|other| other["id"] == turn["id"]).map(|place| place + 1);
     let right = if Some(turns(&made).len()) == kept { Ok(()) } else { Err(UNFORKED.into()) };
-    let ready = right.and_then(|()| changed(choice, &made["config"]["values"]).map_or(Ok(()), |setting| host.set(&copy, &setting)));
+    let ready = right
+        .and_then(|()| changed(choice, &made["config"]["values"]).map_or(Ok(()), |setting| host.set(&copy, &setting)));
     if ready.is_err() {
         let _ = host.ask("disposeChat", json!({ "channel": copy }));
         ready?;
@@ -58,7 +70,11 @@ pub fn fork(user_data: &Path, session: &str, folder: &Path, keep: Keep, text: &s
 
 /// The settings that a copy with these `values` gets. Without a new yes of the person it asks again (ADR 0016).
 fn changed(choice: &Choice, values: &Value) -> Option<Value> {
-    choice.mode.as_ref().map(|mode| setting(mode, values)).or_else(|| (values[APPROVES] == ALL).then(|| json!({ APPROVES: "default" })))
+    choice
+        .mode
+        .as_ref()
+        .map(|mode| setting(mode, values))
+        .or_else(|| (values[APPROVES] == ALL).then(|| json!({ APPROVES: "default" })))
 }
 
 /// The last turn that the copy keeps. None when there is nothing before the message.
@@ -78,7 +94,10 @@ fn last_kept<'a>(state: &'a Value, keep: &Keep) -> Res<Option<&'a Value>> {
         return Ok(Some(&turns[place]));
     }
     if said.words.map(str::trim) != turns[place]["message"]["text"].as_str().map(str::trim) {
-        return Err("This message did not begin a turn in VS Code, so it cannot be changed alone. Change the one before it.".into());
+        return Err(
+            "This message did not begin a turn in VS Code, so it cannot be changed alone. Change the one before it."
+                .into(),
+        );
     }
     Ok(place.checked_sub(1).map(|before| &turns[before]))
 }
@@ -88,7 +107,9 @@ pub(super) fn own_id(host: &mut Host, chat: &Value) -> Option<String> {
     let (id, origin) = (copilot_id(chat)?, &chat["snapshot"]["state"]["origin"]);
     let Some(old) = origin["chat"].as_str() else { return Some(id) };
     let old = host.call("subscribe", json!({ "channel": old })).unwrap_or_default();
-    let taken = old["snapshot"]["state"]["turns"].as_array().is_some_and(|turns| turns.iter().any(|turn| used_by(&turn["usage"]).as_ref() == Some(&id)));
+    let taken = old["snapshot"]["state"]["turns"]
+        .as_array()
+        .is_some_and(|turns| turns.iter().any(|turn| used_by(&turn["usage"]).as_ref() == Some(&id)));
     (!taken).then_some(id)
 }
 
@@ -96,7 +117,8 @@ pub(super) fn own_id(host: &mut Host, chat: &Value) -> Option<String> {
 /// sub-agents are left out.
 pub(super) fn chats(item: &Value) -> Vec<(String, u64)> {
     let status = |chat: &Value| chat["status"].as_u64().or(item["status"].as_u64()).unwrap_or(0);
-    let all: Vec<_> = item["chats"].as_array().into_iter().flatten().filter(|chat| chat["origin"]["kind"] != "tool").collect();
+    let all: Vec<_> =
+        item["chats"].as_array().into_iter().flatten().filter(|chat| chat["origin"]["kind"] != "tool").collect();
     if all.len() < 2 {
         let only = item["defaultChat"].as_str().or(all.first().and_then(|chat| chat["resource"].as_str()));
         return only.map(|chat| (chat.into(), item["status"].as_u64().unwrap_or(0))).into_iter().collect();
@@ -112,14 +134,23 @@ mod tests {
     fn a_message_is_found_in_its_turn() {
         let turn = |id: &str, at: &str, text: &str| json!({ "id": id, "startedAt": format!("2026-01-02T03:04:{at}Z"), "message": { "text": text } });
         let mut state = json!({ "turns": [turn("a", "01.100", "one"), turn("b", "05.000", "two\n")] });
-        let kept = |state: &Value, keep: Keep| last_kept(state, &keep).map(|turn| turn.map(|turn| turn["id"].as_str().unwrap().to_string())).map_err(|e| e.to_string());
+        let kept = |state: &Value, keep: Keep| {
+            last_kept(state, &keep)
+                .map(|turn| turn.map(|turn| turn["id"].as_str().unwrap().to_string()))
+                .map_err(|e| e.to_string())
+        };
         let said = |at: &'static str, words: &'static str| Said { at, words: Some(words) };
         let answer = |at: &'static str| Said { at, words: None };
         assert_eq!(kept(&state, Keep::All), Ok(Some("b".into())));
         assert_eq!(kept(&state, Keep::With(answer("2026-01-02T03:04:04.999Z"))), Ok(Some("a".into())));
         assert_eq!(kept(&state, Keep::Before(said("2026-01-02T03:04:05.040Z", "two"))), Ok(Some("a".into())));
         assert_eq!(kept(&state, Keep::Before(said("2026-01-02T03:04:01.100Z", "one"))), Ok(None), "nothing before it");
-        assert!(kept(&state, Keep::Before(said("2026-01-02T03:04:06.000Z", "and this"))).unwrap_err().contains("did not begin"), "it joined a turn");
+        assert!(
+            kept(&state, Keep::Before(said("2026-01-02T03:04:06.000Z", "and this")))
+                .unwrap_err()
+                .contains("did not begin"),
+            "it joined a turn"
+        );
         assert!(kept(&state, Keep::With(answer("2026-01-02T03:04:00.000Z"))).is_err(), "older than all of them");
         state["activeTurn"] = turn("c", "09.000", "three");
         assert_eq!(kept(&state, Keep::With(answer("2026-01-02T03:04:07.000Z"))), Ok(Some("b".into())));
@@ -140,7 +171,10 @@ mod tests {
     fn a_session_with_two_chats_is_two_sessions() {
         let mut item = json!({ "status": 8, "defaultChat": "x", "chats": [{ "resource": "x", "status": 1 }, { "resource": "t", "origin": { "kind": "tool" }, "status": 8 }] });
         assert_eq!(chats(&item), [("x".to_string(), 8)]);
-        item["chats"].as_array_mut().unwrap().push(json!({ "resource": "f", "origin": { "kind": "fork" }, "status": 8 }));
+        item["chats"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({ "resource": "f", "origin": { "kind": "fork" }, "status": 8 }));
         assert_eq!(chats(&item), [("x".to_string(), 1), ("f".to_string(), 8)]);
         assert_eq!(chats(&json!({ "defaultChat": "x" })), [("x".to_string(), 0)]);
     }

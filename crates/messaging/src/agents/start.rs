@@ -1,10 +1,10 @@
 //! Starts a new session of Claude Code, OpenCode or Codex.
 
-use super::{OPENCODE_OFF, QUICK, SLOW, claude_rows};
-use super::run::run;
 use super::run::launch;
-use crate::claude::{self, MODE};
+use super::run::run;
+use super::{OPENCODE_OFF, QUICK, SLOW, claude_rows};
 use crate::Res;
+use crate::claude::{self, MODE};
 use crate::{codex, free};
 use agentmind::models::Choice;
 use serde_json::{Value, json};
@@ -20,7 +20,14 @@ pub const RUNNING: &str = "The task is running, so do not start it again.";
 /// Uses a background session: Claude Code itself keeps it running after AgentMind closes. When it needs a
 /// permission it waits, and `claude attach` answers it.
 /// `from` is the session that the new one goes on from, as a copy, and `sender` the teammate who starts it.
-pub fn start_claude(data: &Path, folder: &Path, from: Option<&str>, sender: Option<&str>, text: &str, choice: &Choice) -> Res<String> {
+pub fn start_claude(
+    data: &Path,
+    folder: &Path,
+    from: Option<&str>,
+    sender: Option<&str>,
+    text: &str,
+    choice: &Choice,
+) -> Res<String> {
     signed_in()?;
     // The add-on comes along, so that this session takes follow-ups whether it is installed or not.
     let with_mod = crate::claude::with_mod(data, sender)?;
@@ -49,12 +56,18 @@ pub fn start_claude(data: &Path, folder: &Path, from: Option<&str>, sender: Opti
         }
         std::thread::sleep(Duration::from_millis(250));
     }
-    Err(format!("{RUNNING} Claude Code did not say which session it is; run claude agents on that computer to find it.").into())
+    Err(format!(
+        "{RUNNING} Claude Code did not say which session it is; run claude agents on that computer to find it."
+    )
+    .into())
 }
 
 /// The options with which Claude Code starts a session, new or not, with a chosen model.
 pub(crate) fn claude_choice(choice: &Choice) -> Vec<String> {
-    [("model", &choice.model), ("effort", &choice.effort)].iter().filter_map(|(option, id)| Some(format!("--{option}={}", id.as_ref()?))).collect()
+    [("model", &choice.model), ("effort", &choice.effort)]
+        .iter()
+        .filter_map(|(option, id)| Some(format!("--{option}={}", id.as_ref()?)))
+        .collect()
 }
 
 /// OpenCode's window starts the same server, and uses this one when it is opened later.
@@ -63,7 +76,11 @@ pub fn start_opencode() -> Res<()> {
 }
 
 pub(crate) fn signed_in() -> Res<()> {
-    if run("claude", &["auth", "status"], None, QUICK)?.ok { Ok(()) } else { Err("Claude Code is not signed in on this computer. Run claude there and sign in.".into()) }
+    if run("claude", &["auth", "status"], None, QUICK)?.ok {
+        Ok(())
+    } else {
+        Err("Claude Code is not signed in on this computer. Run claude there and sign in.".into())
+    }
 }
 
 /// The first part of the id of a session that Claude Code just started in the background. Empty when it did not say it.
@@ -91,12 +108,20 @@ pub fn codex_exec(with: Option<(&str, &str)>, folder: &Path, text: &str, choice:
     options.append(true).create_new(true);
     #[cfg(unix)]
     std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-    let id = options.open(&log).map_err(Into::into).and_then(|file| codex_thread(with, folder, text, choice, &log, file));
+    let id =
+        options.open(&log).map_err(Into::into).and_then(|file| codex_thread(with, folder, text, choice, &log, file));
     let _ = std::fs::remove_file(&log); // It holds the agent's answers; Codex can still write to it once removed.
     id
 }
 
-fn codex_thread(with: Option<(&str, &str)>, folder: &Path, text: &str, choice: &Choice, log: &Path, file: File) -> Res<String> {
+fn codex_thread(
+    with: Option<(&str, &str)>,
+    folder: &Path,
+    text: &str,
+    choice: &Choice,
+    log: &Path,
+    file: File,
+) -> Res<String> {
     let (out, err, mode) = (file.try_clone()?, file, choice.mode.as_deref().map(codex::settings).transpose()?);
     let mut child = launch("codex", &|command| {
         command.arg("exec");
@@ -114,13 +139,22 @@ fn codex_thread(with: Option<(&str, &str)>, folder: &Path, text: &str, choice: &
         }
         if let Some([sandbox, _, asks, reviewer]) = mode {
             // `codex exec resume` has no options for them either, and one that is left out would stay as it was.
-            for setting in [format!("sandbox_mode=\"{sandbox}\""), format!("approval_policy=\"{asks}\""), format!("approvals_reviewer=\"{reviewer}\"")] {
+            for setting in [
+                format!("sandbox_mode=\"{sandbox}\""),
+                format!("approval_policy=\"{asks}\""),
+                format!("approvals_reviewer=\"{reviewer}\""),
+            ] {
                 command.args(["-c", &setting]);
             }
         }
         // Only for this run: nothing in the person's settings changes. A string of JSON is one of TOML too.
         if let Some(program) = claude::server() {
-            command.args(["-c", &format!("mcp_servers.agentmind.command={}", json!(program)), "-c", "mcp_servers.agentmind.args=[\"mcp\"]"]);
+            command.args([
+                "-c",
+                &format!("mcp_servers.agentmind.command={}", json!(program)),
+                "-c",
+                "mcp_servers.agentmind.args=[\"mcp\"]",
+            ]);
             if let Ok(home) = std::env::var("AGENTMIND_HOME") {
                 command.args(["-c", &format!("mcp_servers.agentmind.env.AGENTMIND_HOME={}", json!(home))]);
             }
@@ -151,7 +185,8 @@ fn codex_thread(with: Option<(&str, &str)>, folder: &Path, text: &str, choice: &
             return Ok(id);
         }
         if ended {
-            let what = if with.is_some_and(|(what, _)| what == "resume") { "continue this session" } else { "start the task" };
+            let what =
+                if with.is_some_and(|(what, _)| what == "resume") { "continue this session" } else { "start the task" };
             return Err(format!("Codex could not {what}: {}", printed.trim()).into());
         }
         if Instant::now() > deadline {

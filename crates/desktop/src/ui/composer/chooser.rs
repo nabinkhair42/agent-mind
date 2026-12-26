@@ -6,8 +6,8 @@ mod drawn;
 mod find;
 mod pictures;
 
-pub use chips::with_chips;
 use chips::token;
+pub use chips::with_chips;
 pub use drawn::{add_button, with_list};
 pub use pictures::{boxed, page, pasted, row as pictures_row};
 
@@ -19,8 +19,8 @@ use agentmind_desktop::graph::{Found, Hit, Session};
 use agentmind_desktop::mention::{self, Asks, File, Files};
 use agentmind_desktop::pictures::shown;
 use agentmind_desktop::words;
-use gpui_kit::component::input::{InputContent, InputEvent, TextareaState};
 use gpui_kit::component::Theme;
+use gpui_kit::component::input::{InputContent, InputEvent, TextareaState};
 use gpui_kit::*;
 use std::ops::Range;
 use std::path::Path;
@@ -61,7 +61,8 @@ impl Target {
                 same.retain(|computer| computer.name == *name);
                 let [computer] = &same[..] else { return Err(unknown()) };
                 let folders = backend.folders(&computer.id)?;
-                let folder = folders.iter().find(|folder| words::project(&folder.project) == project).ok_or_else(unknown)?;
+                let folder =
+                    folders.iter().find(|folder| words::project(&folder.project) == project).ok_or_else(unknown)?;
                 backend.files(&computer.id, &folder.path)
             }
         };
@@ -261,7 +262,9 @@ impl Chooser {
         let plain = InputContent::new(text.clone());
         let drafts = self.shared.drafts();
         let named = mention::mentions(&text, &drafts.named).into_iter();
-        named.fold(plain, |content, (range, name)| content.clone().with_token(range, token(name, drafts.named.get(name))).unwrap_or(content))
+        named.fold(plain, |content, (range, name)| {
+            content.clone().with_token(range, token(name, drafts.named.get(name))).unwrap_or(content)
+        })
     }
 
     /// The sessions that the text names now, each once.
@@ -280,7 +283,10 @@ impl Chooser {
 
     /// What is sent about a session that the text names. The one that a task goes on with has more to say than `about`.
     fn told(&self, drafts: &Drafts, id: &str, about: &Option<String>) -> Option<String> {
-        let handed = drafts.handed.as_ref().filter(|handed| handed.id == id && !matches!(self.target, Some(Target::Session { .. })));
+        let handed = drafts
+            .handed
+            .as_ref()
+            .filter(|handed| handed.id == id && !matches!(self.target, Some(Target::Session { .. })));
         handed.map_or(about, |handed| &handed.about).clone()
     }
 
@@ -313,7 +319,9 @@ impl Chooser {
             other => other.is_some(),
         };
         // Two sessions can have one title.
-        let mut names = std::iter::once(title.clone()).chain((2..).map(|n| format!("{title} {n}"))).map(|title| mention::mention(&title));
+        let mut names = std::iter::once(title.clone())
+            .chain((2..).map(|n| format!("{title} {n}")))
+            .map(|title| mention::mention(&title));
         let name = names.find(|name| !taken(name)).unwrap_or_default();
         drafts.named.insert(name.clone(), Named::Session { id: session.id.clone(), about: None });
         drop(drafts);
@@ -411,8 +419,10 @@ impl Chooser {
             text.update(cx, |text, cx| {
                 match (row, open) {
                     (Row::File(_) | Row::Session(..), Open::Fitting(_, range, _)) => {
-                        let spaced = text.value().get(range.end..).is_some_and(|rest| rest.starts_with(char::is_whitespace));
-                        let done = token.is_some_and(|token| text.replace_range_with_token(range, token, window, cx).is_ok());
+                        let spaced =
+                            text.value().get(range.end..).is_some_and(|rest| rest.starts_with(char::is_whitespace));
+                        let done =
+                            token.is_some_and(|token| text.replace_range_with_token(range, token, window, cx).is_ok());
                         if done && !spaced {
                             text.replace(" ", window, cx);
                         }

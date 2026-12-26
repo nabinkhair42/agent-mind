@@ -47,8 +47,19 @@ impl Meter {
     pub fn new(conn: &Connection, agent: Agent, path: &Path, session: &str, helper: bool) -> Result<Self> {
         let recorded = "SELECT EXISTS (SELECT 1 FROM usage WHERE session = 'session:' || ?1 AND key GLOB 'record/*')";
         // A sub-agent of Codex has records of its own, or none.
-        let recorded = !(helper && agent == Agent::Codex) && conn.prepare_cached(recorded)?.query_row([session], |r| r.get(0))?;
-        Ok(Self { agent, path: path.into(), session: session.into(), helper, recorded, begun: None, call: Default::default(), limits: Vec::new(), found: Vec::new() })
+        let recorded =
+            !(helper && agent == Agent::Codex) && conn.prepare_cached(recorded)?.query_row([session], |r| r.get(0))?;
+        Ok(Self {
+            agent,
+            path: path.into(),
+            session: session.into(),
+            helper,
+            recorded,
+            begun: None,
+            call: Default::default(),
+            limits: Vec::new(),
+            found: Vec::new(),
+        })
     }
 
     /// `used` is what the session used last, for rows that name no model.
@@ -64,7 +75,14 @@ impl Meter {
                 self.recorded = true;
                 let thread = p["thread_id"].as_str().filter(|_| !self.helper).unwrap_or(&self.session).to_string();
                 if let Some(id) = p["response_id"].as_str() {
-                    self.answer(format!("record/codex/{id}"), &thread, at(), p["model"].as_str(), codex(&p["usage"]), Priced::default());
+                    self.answer(
+                        format!("record/codex/{id}"),
+                        &thread,
+                        at(),
+                        p["model"].as_str(),
+                        codex(&p["usage"]),
+                        Priced::default(),
+                    );
                 }
             }
             (Agent::Codex, Some("event_msg")) if row["payload"]["type"] == "token_count" => {
@@ -85,7 +103,14 @@ impl Meter {
                     if alone {
                         // The same total twice is the same answer, also in a fork, which begins with a copy.
                         // shortcut: a fork of a fork from before Codex 0.153 counts what the first one did twice, follow the chain if that matters.
-                        self.answer(format!("total/codex/{thread}/{total}"), &self.session.clone(), at(), used.model.as_deref(), codex(last), Priced::default());
+                        self.answer(
+                            format!("total/codex/{thread}/{total}"),
+                            &self.session.clone(),
+                            at(),
+                            used.model.as_deref(),
+                            codex(last),
+                            Priced::default(),
+                        );
                     }
                 }
             }
@@ -112,8 +137,17 @@ impl Meter {
                 let d = &row["data"];
                 self.window(at(), d["currentTokens"].as_i64(), None);
                 // The totals of the whole session, so that the next ones take their place.
-                for (model, about) in d["modelMetrics"].as_object().into_iter().flatten().filter(|_| !self.recorded).collect::<Vec<_>>() {
-                    self.answer(format!("total/copilot/{}/{model}", self.session), &self.session.clone(), at(), Some(model), copilot(&about["usage"]), Priced { mode: Mode::Sum, ..Priced::default() });
+                for (model, about) in
+                    d["modelMetrics"].as_object().into_iter().flatten().filter(|_| !self.recorded).collect::<Vec<_>>()
+                {
+                    self.answer(
+                        format!("total/copilot/{}/{model}", self.session),
+                        &self.session.clone(),
+                        at(),
+                        Some(model),
+                        copilot(&about["usage"]),
+                        Priced { mode: Mode::Sum, ..Priced::default() },
+                    );
                 }
             }
             _ => {}
@@ -139,7 +173,14 @@ impl Meter {
         // An adviser is another model, which the numbers of the answer leave out.
         let advice = u["iterations"].as_array().into_iter().flatten().filter(|i| i["type"] == "advisor_message");
         for (i, advice) in advice.enumerate() {
-            self.answer(format!("{key}/advice.{i}"), &owner, at, advice["model"].as_str(), anthropic(advice), priced(advice));
+            self.answer(
+                format!("{key}/advice.{i}"),
+                &owner,
+                at,
+                advice["model"].as_str(),
+                anthropic(advice),
+                priced(advice),
+            );
         }
         self.answer(key, &owner, at, message["model"].as_str(), all, priced(u));
     }
@@ -165,7 +206,14 @@ impl Meter {
             // A fork copies messages under new ids, but with their times.
             let key = format!("opencode/{}-{}", time["created"].as_i64().unwrap_or(created), ended.unwrap_or_default());
             let model = data["model"]["id"].as_str().or(data["modelID"].as_str());
-            self.answer(key, &self.session.clone(), created / 1000, model, tokens, Priced { cost: dollars(&data["cost"]), ..Priced::default() });
+            self.answer(
+                key,
+                &self.session.clone(),
+                created / 1000,
+                model,
+                tokens,
+                Priced { cost: dollars(&data["cost"]), ..Priced::default() },
+            );
         }
     }
 
@@ -206,7 +254,22 @@ impl Meter {
             match found {
                 Found::Answer { key, session, at, model, tokens: t, priced: p } => {
                     let at = if at > now { 0 } else { at };
-                    if put.execute(params![key, session, self.agent.name(), at, model, t.fresh, t.cached, t.written, t.output, t.reasoning, p.hour, p.mode as i64, p.cost])? > 0 {
+                    if put.execute(params![
+                        key,
+                        session,
+                        self.agent.name(),
+                        at,
+                        model,
+                        t.fresh,
+                        t.cached,
+                        t.written,
+                        t.output,
+                        t.reasoning,
+                        p.hour,
+                        p.mode as i64,
+                        p.cost
+                    ])? > 0
+                    {
                         changed.insert(session);
                     }
                 }
@@ -270,13 +333,15 @@ pub(super) fn opencode(t: &Value) -> Tokens {
 
 pub(super) fn codex(u: &Value) -> Tokens {
     let [input, cached, written, output, reasoning] =
-        ["input_tokens", "cached_input_tokens", "cache_write_input_tokens", "output_tokens", "reasoning_output_tokens"].map(|name| count(&u[name]));
+        ["input_tokens", "cached_input_tokens", "cache_write_input_tokens", "output_tokens", "reasoning_output_tokens"]
+            .map(|name| count(&u[name]));
     Tokens::split(input, cached, written, output, reasoning)
 }
 
 pub(super) fn copilot(u: &Value) -> Tokens {
     let [input, cached, written, output, reasoning] =
-        ["inputTokens", "cacheReadTokens", "cacheWriteTokens", "outputTokens", "reasoningTokens"].map(|name| count(&u[name]));
+        ["inputTokens", "cacheReadTokens", "cacheWriteTokens", "outputTokens", "reasoningTokens"]
+            .map(|name| count(&u[name]));
     Tokens::split(input, cached, written, output, reasoning)
 }
 
@@ -288,7 +353,8 @@ fn begun(path: &Path, session: &str) -> (String, bool) {
     let row: Value = serde_json::from_slice(&first).unwrap_or_default();
     let p = &row["payload"];
     let from = p["forked_from_id"].as_str().or(p["source"]["subagent"]["thread_spawn"]["parent_thread_id"].as_str());
-    let mut version = p["cli_version"].as_str().unwrap_or_default().split('.').map(|n| n.parse::<u32>().unwrap_or_default());
+    let mut version =
+        p["cli_version"].as_str().unwrap_or_default().split('.').map(|n| n.parse::<u32>().unwrap_or_default());
     let version = (version.next().unwrap_or_default(), version.next().unwrap_or_default());
     (from.unwrap_or(session).into(), version < (0, 153))
 }

@@ -1,8 +1,8 @@
 //! Tasks that start, and sessions that go on in a copy.
 
-use super::queue::{check, enqueue, may_choose, named};
 use super::delivery::with_pictures;
 use super::modes::NOT_YOURS;
+use super::queue::{check, enqueue, may_choose, named};
 use super::{Agent, AgentState, Blocked, Homes, Res, acp, agents, free, is_id, opencode, runs_itself, vscode};
 use agentmind::models::{Choice, Model};
 use agentmind::modes::{self, Mode};
@@ -38,20 +38,28 @@ pub fn refuses(store: &Store) -> Res<Vec<String>> {
     let rights = turns::rights(&store.conn)?;
     let mut stmt = store.conn.prepare_cached("SELECT session, path FROM source ORDER BY modified DESC")?;
     let all = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<Result<Vec<(String, String)>, _>>()?;
-    let refused = all.into_iter().filter(|(session, path)| Agent::of_source(path) == Agent::Codex && !held_back(rights.get(session)));
+    let refused = all
+        .into_iter()
+        .filter(|(session, path)| Agent::of_source(path) == Agent::Codex && !held_back(rights.get(session)));
     Ok(refused.map(|(session, _)| session).take(200).collect())
 }
 
 /// The sessions of Claude Code and Codex that cannot go on, under the sentence that says why.
 // shortcut: only the newest 200, for the same reason as in `refuses`.
 pub fn stuck(store: &Store) -> Res<BTreeMap<String, Vec<String>>> {
-    let mut stmt = store.conn.prepare_cached("SELECT session, path, cwd FROM source WHERE cwd <> '' ORDER BY modified DESC")?;
-    let all = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?.collect::<Result<Vec<(String, String, String)>, _>>()?;
+    let mut stmt =
+        store.conn.prepare_cached("SELECT session, path, cwd FROM source WHERE cwd <> '' ORDER BY modified DESC")?;
+    let all = stmt
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
+        .collect::<Result<Vec<(String, String, String)>, _>>()?;
     let (mut there, mut found, mut stuck) = (HashMap::new(), HashSet::new(), BTreeMap::<_, Vec<_>>::new());
     for (session, path, cwd) in all {
         let agent = Agent::of_source(&path);
         // The transcripts of helpers lie in folders of their own. Of two of one session the newest counts.
-        if !matches!(agent, Agent::Claude | Agent::Codex) || Path::new(&path).components().any(|part| part.as_os_str() == "subagents") || !found.insert(session.clone()) {
+        if !matches!(agent, Agent::Claude | Agent::Codex)
+            || Path::new(&path).components().any(|part| part.as_os_str() == "subagents")
+            || !found.insert(session.clone())
+        {
             continue;
         }
         let why = if !*there.entry(cwd).or_insert_with_key(|cwd| Path::new(cwd).is_dir()) {
@@ -80,7 +88,14 @@ pub fn start_in(homes: &Homes, agent: Agent, folder: &Path, text: &str, choice: 
     start_for(homes, agent, folder, None, text, choice)
 }
 
-fn start_for(homes: &Homes, agent: Agent, folder: &Path, sender: Option<&str>, text: &str, choice: &Choice) -> Res<String> {
+fn start_for(
+    homes: &Homes,
+    agent: Agent,
+    folder: &Path,
+    sender: Option<&str>,
+    text: &str,
+    choice: &Choice,
+) -> Res<String> {
     check(text)?;
     choice.check()?;
     // The modes of OpenCode are the person's own, so its server knows them.
@@ -93,9 +108,15 @@ fn start_for(homes: &Homes, agent: Agent, folder: &Path, sender: Option<&str>, t
         Agent::Codex => agents::start_codex(folder, None, text, choice),
         // A teammate's task would run with nobody beside it who can answer what the agent asks.
         _ if sender.is_some() => Err("Only the person at that computer can start this agent.".into()),
-        Agent::OpenCode => taken().and_then(|(text, pictures)| opencode::start(&homes.opencode, folder, &text, &pictures, choice)),
-        Agent::Copilot if in_vscode(homes, agent) => taken().and_then(|(text, pictures)| vscode::start(&homes.vscode, folder, &text, &pictures, choice)),
-        Agent::Copilot | Agent::Antigravity | Agent::Kiro | Agent::Cursor => acp::start(&homes.data, agent, folder, None, text, choice),
+        Agent::OpenCode => {
+            taken().and_then(|(text, pictures)| opencode::start(&homes.opencode, folder, &text, &pictures, choice))
+        }
+        Agent::Copilot if in_vscode(homes, agent) => {
+            taken().and_then(|(text, pictures)| vscode::start(&homes.vscode, folder, &text, &pictures, choice))
+        }
+        Agent::Copilot | Agent::Antigravity | Agent::Kiro | Agent::Cursor => {
+            acp::start(&homes.data, agent, folder, None, text, choice)
+        }
     }?;
     if agent != Agent::OpenCode && free::frees(choice) {
         free::note(&homes.data, &session, true)?;
@@ -156,7 +177,15 @@ pub fn again(store: &Store) -> Res<Vec<(Agent, bool, String)>> {
 }
 
 /// Like `start`, for another computer in the team. The agent is told who sent the task.
-pub fn start_from(store: &Store, homes: &Homes, agent: Agent, cwd: &str, sender: &Peer, text: &str, choice: &Choice) -> Res<String> {
+pub fn start_from(
+    store: &Store,
+    homes: &Homes,
+    agent: Agent,
+    cwd: &str,
+    sender: &Peer,
+    text: &str,
+    choice: &Choice,
+) -> Res<String> {
     may_choose(store, sender, choice)?;
     let (text, told) = named(store, "Task", sender, text)?;
     if told && choice.mode.is_some() {
@@ -180,7 +209,9 @@ pub fn fork(store: &Store, homes: &Homes, agent: Agent, session: &str, text: &st
         return Err(Blocked::TranscriptGone.into());
     }
     match agent {
-        Agent::Claude => agents::start_claude(&homes.data, &known_project(store, cwd)?, Some(session), None, text, &choice),
+        Agent::Claude => {
+            agents::start_claude(&homes.data, &known_project(store, cwd)?, Some(session), None, text, &choice)
+        }
         Agent::Codex => agents::start_codex(&known_project(store, cwd)?, Some(session), text, &choice),
         Agent::OpenCode => {
             let copy = opencode::fork(&homes.opencode, session, None)?;
@@ -190,10 +221,20 @@ pub fn fork(store: &Store, homes: &Homes, agent: Agent, session: &str, text: &st
         }
         Agent::Copilot if !runs_itself(store, session)? => {
             let (text, pictures) = with_pictures(&homes.data, text, None)?;
-            vscode::fork(&homes.vscode, session, &known_project(store, cwd)?, vscode::Keep::All, &text, &pictures, &Choice::default())
+            vscode::fork(
+                &homes.vscode,
+                session,
+                &known_project(store, cwd)?,
+                vscode::Keep::All,
+                &text,
+                &pictures,
+                &Choice::default(),
+            )
         }
         _ if !runs_itself(store, session)? => Err("This agent cannot copy this session.".into()),
-        Agent::Copilot | Agent::Antigravity | Agent::Kiro | Agent::Cursor => acp::start(&homes.data, agent, &known_project(store, cwd)?, Some(session), text, &Choice::default()),
+        Agent::Copilot | Agent::Antigravity | Agent::Kiro | Agent::Cursor => {
+            acp::start(&homes.data, agent, &known_project(store, cwd)?, Some(session), text, &Choice::default())
+        }
     }
 }
 
@@ -211,7 +252,8 @@ pub fn has_transcript(store: &Store, session: &str) -> Res<bool> {
 
 pub(super) fn known_project(store: &Store, cwd: &str) -> Res<PathBuf> {
     let folder = Path::new(cwd);
-    let real = folder.canonicalize().ok().filter(|p| p.is_dir()).ok_or("That folder does not exist on this computer.")?;
+    let real =
+        folder.canonicalize().ok().filter(|p| p.is_dir()).ok_or("That folder does not exist on this computer.")?;
     let mut stmt = store.conn.prepare("SELECT DISTINCT cwd FROM source")?;
     for known in stmt.query_map([], |r| r.get::<_, String>(0))? {
         if Path::new(&known?).canonicalize().is_ok_and(|p| p == real) {

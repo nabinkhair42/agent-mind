@@ -151,13 +151,17 @@ mod tests {
         let shop = columns(&sessions, Some("shop"), false, NOW);
         assert_eq!(ids(&shop[3]), ["done-shop-2", "done-shop", "old"], "a chosen project shows older sessions");
         assert!(ids(&columns(&sessions, None, true, NOW)[3]).contains(&"old"));
-        assert_eq!([older(&sessions, None, NOW), older(&sessions, Some("shop"), NOW), older(&sessions[..3], None, NOW)], [true, false, false]);
+        assert_eq!(
+            [older(&sessions, None, NOW), older(&sessions, Some("shop"), NOW), older(&sessions[..3], None, NOW)],
+            [true, false, false]
+        );
         assert_eq!(ids(&shop[0]), ["asked"]);
     }
 
     #[test]
     fn a_new_card_above_the_view_does_not_move_what_is_on_screen() {
-        let cards = |ids: &[&str]| ids.iter().map(|id| Arc::new(session(id, "shop", 1, State::Ready))).collect::<Vec<_>>();
+        let cards =
+            |ids: &[&str]| ids.iter().map(|id| Arc::new(session(id, "shop", 1, State::Ready))).collect::<Vec<_>>();
         let (old, new) = (cards(&["a", "b", "c"]), cards(&["new", "a", "b", "c"]));
         assert_eq!(keep_place(&old, &new, 1), Some(2));
         assert_eq!(keep_place(&old, &cards(&["a", "c"]), 1), Some(1), "`b` is gone, so `c` takes its place");

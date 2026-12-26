@@ -2,7 +2,10 @@ mod claude;
 mod order;
 mod others;
 
-use super::delivery::{Claimed, NOT_STARTED, UNSURE, catch_up, claim, confirm, deliver_to, fail_abandoned, give_up, late, set_status, signal, with_pictures};
+use super::delivery::{
+    Claimed, NOT_STARTED, UNSURE, catch_up, claim, confirm, deliver_to, fail_abandoned, give_up, late, set_status,
+    signal, with_pictures,
+};
 use super::queue::{offered, signed};
 use super::*;
 use agentmind::ingest::Ingester;
@@ -52,7 +55,17 @@ fn sam(name: &str) -> Peer {
 }
 
 fn live(session: &str, busy: Option<bool>) -> LiveSession {
-    LiveSession { agent: Agent::Codex, session: session.into(), cwd: String::new(), busy, started_at: None, needs_you: None, can_send: true, blocked: None, joins: false }
+    LiveSession {
+        agent: Agent::Codex,
+        session: session.into(),
+        cwd: String::new(),
+        busy,
+        started_at: None,
+        needs_you: None,
+        can_send: true,
+        blocked: None,
+        joins: false,
+    }
 }
 
 #[test]
@@ -62,7 +75,9 @@ fn a_transcript_is_read_before_its_follow_up_goes() {
     let mut store = Store::open(&dir.join("graph.db")).unwrap();
     store.conn.execute_batch(SCHEMA).unwrap();
     // Codex compresses an old one, and the graph keeps its plain name.
-    for (id, compressed) in [("22222222-2222-2222-2222-222222222222", false), ("33333333-3333-3333-3333-333333333333", true)] {
+    for (id, compressed) in
+        [("22222222-2222-2222-2222-222222222222", false), ("33333333-3333-3333-3333-333333333333", true)]
+    {
         let file = dir.join(format!("rollout-2026-12-24T01-02-03-{id}.jsonl"));
         let write = |kinds: &[&str]| {
             let row = |kind: &&str| serde_json::json!({ "timestamp": "2099-01-01T00:00:00.000Z", "type": "event_msg", "payload": { "type": kind, "reason": "interrupted" } });
@@ -74,7 +89,10 @@ fn a_transcript_is_read_before_its_follow_up_goes() {
         let mut now = file.clone();
         if compressed {
             now = file.with_extension("jsonl.zst");
-            let packed = ruzstd::encoding::compress_to_vec(&std::fs::read(&file).unwrap()[..], ruzstd::encoding::CompressionLevel::Fastest);
+            let packed = ruzstd::encoding::compress_to_vec(
+                &std::fs::read(&file).unwrap()[..],
+                ruzstd::encoding::CompressionLevel::Fastest,
+            );
             std::fs::write(&now, packed).unwrap();
             std::fs::remove_file(&file).unwrap();
         }
@@ -175,10 +193,17 @@ fn the_next_one_goes_when_the_agent_wrote_the_last_one_down_and_is_free() {
     assert_eq!([round(), round()], [1, 0]);
     assert_eq!((given(), statuses(&store, "a")), (vec![true, false, false], vec!["waiting".into(); 3]));
     let first = queued(&store, "a").unwrap().remove(0);
-    assert!(first.sending && remove(&store, "a", first.id).is_err() && reword(&store, "a", first.id, secret, "x", false).is_err());
+    assert!(
+        first.sending
+            && remove(&store, "a", first.id).is_err()
+            && reword(&store, "a", first.id, secret, "x", false).is_err()
+    );
     // Its turn has begun, so the next one waits for the end. The graph keeps the words without the secret.
     let turn = |started: &str, ended: &str| {
-        store.conn.execute("INSERT OR REPLACE INTO turn(session, started, ended) VALUES ('a', ?1, ?2)", [started, ended]).unwrap();
+        store
+            .conn
+            .execute("INSERT OR REPLACE INTO turn(session, started, ended) VALUES ('a', ?1, ?2)", [started, ended])
+            .unwrap();
     };
     let now: String = store.conn.query_row("SELECT strftime('%Y-%m-%dT%H:%M:%fZ')", [], |r| r.get(0)).unwrap();
     turn(&now, "");
@@ -203,7 +228,10 @@ fn an_agent_that_takes_pictures_gets_them_beside_the_words() {
     assert_eq!([given("Why?"), given("")], [("Why?".into(), sent()), ("[Image #1]".into(), sent())]);
     assert_eq!(given("/review it"), (pictures::with("/review it", &copy), vec![]));
     // A teammate's own go the same way, and nobody else's.
-    let (ana, file) = ("00112233445566778899aabbccddeeff", attached::Attached { id: "7".repeat(32), name: String::new(), size: png.len() as u64 });
+    let (ana, file) = (
+        "00112233445566778899aabbccddeeff",
+        attached::Attached { id: "7".repeat(32), name: String::new(), size: png.len() as u64 },
+    );
     attached::take(&dir, ana, &file, png).unwrap();
     let text = attached::unpack(&dir, ana, &format!("Look\n\nPicture: attached:{}", file.id)).unwrap();
     assert_eq!(with_pictures(&dir, &text, Some(ana)).unwrap(), ("Look".into(), sent()));
@@ -216,7 +244,10 @@ fn an_agent_that_takes_pictures_gets_them_beside_the_words() {
     mine.set_mine(ana, true).unwrap();
     enqueue_from(&mine, "a", &Peer { id: ana.into(), ..sam("PC") }, &text, &Choice::default()).unwrap();
     let claimed = claim(&mine, "a").unwrap().unwrap();
-    assert_eq!((claimed.sender.as_deref(), with_pictures(&dir, &claimed.text, None).unwrap()), (None, ("Look".into(), sent())));
+    assert_eq!(
+        (claimed.sender.as_deref(), with_pictures(&dir, &claimed.text, None).unwrap()),
+        (None, ("Look".into(), sent()))
+    );
     // It is found again by the words, whatever the agent wrote down of the picture.
     let store = memory();
     let id = enqueue(&store, "a", &pictures::with("Why?", &copy)).unwrap();
@@ -291,7 +322,10 @@ fn the_words_go_when_a_follow_up_was_delivered_and_not_before() {
     tend(&store).unwrap();
     assert_eq!(texts(&store, "a"), ["", "the other", "", ""]);
     let all = all_queued(&store).unwrap();
-    assert_eq!(all.iter().map(|q| (q.id, q.again)).collect::<Vec<_>>(), [(first, None), (first + 1, None), (second, Some(first)), (third, Some(second))]);
+    assert_eq!(
+        all.iter().map(|q| (q.id, q.again)).collect::<Vec<_>>(),
+        [(first, None), (first + 1, None), (second, Some(first)), (third, Some(second))]
+    );
     assert!(send_again(&store, "a", first).is_err(), "nothing is left to send");
     // And from now on at once.
     let last = enqueue(&store, "a", "use zebrafish").unwrap();
@@ -323,7 +357,8 @@ fn finished_sessions_go_on_where_their_agent_can() {
     let (store, dir) = (memory(), std::env::temp_dir().join(format!("agentmind-goes-on-{}", std::process::id())));
     let copilot = |id: &str, client: &str| {
         std::fs::create_dir_all(dir.join(id)).unwrap();
-        std::fs::write(dir.join(id).join("workspace.yaml"), format!("id: {id}\nclient_name: {client}\nname: x\n")).unwrap();
+        std::fs::write(dir.join(id).join("workspace.yaml"), format!("id: {id}\nclient_name: {client}\nname: x\n"))
+            .unwrap();
         dir.join(id).join("events.jsonl")
     };
     let read = [
@@ -336,8 +371,13 @@ fn finished_sessions_go_on_where_their_agent_can() {
         let sql = "INSERT INTO source(path, offset, session, cwd, title, custom_title) VALUES (?1, 0, ?2, '/w', '', 0)";
         store.conn.execute(sql, params![path.to_str(), session]).unwrap();
     }
-    let got = ["editor", "terminal", "old", "codex", "never read"].map(|session| (starts_again(&store, session).unwrap(), runs_itself(&store, session).unwrap()));
-    assert_eq!(got, [(true, false), (true, true), (true, true), (false, false), (false, false)], "VS Code needs no program of ours");
+    let got = ["editor", "terminal", "old", "codex", "never read"]
+        .map(|session| (starts_again(&store, session).unwrap(), runs_itself(&store, session).unwrap()));
+    assert_eq!(
+        got,
+        [(true, false), (true, true), (true, true), (false, false), (false, false)],
+        "VS Code needs no program of ours"
+    );
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
@@ -351,7 +391,10 @@ fn a_session_that_waits_for_its_user_or_may_be_busy_gets_nothing() {
     }
     let sessions = [asks, opencode("unknown", None), opencode("free", Some(false))];
     assert_eq!(deliver_to(&store, &sessions, |_, _| Ok(())).unwrap(), 1);
-    assert_eq!(["asks", "unknown", "free"].map(|s| queued(&store, s).unwrap()[0].given), [None, None, Some(Given::NotStarted)]);
+    assert_eq!(
+        ["asks", "unknown", "free"].map(|s| queued(&store, s).unwrap()[0].given),
+        [None, None, Some(Given::NotStarted)]
+    );
 }
 
 #[test]
@@ -398,7 +441,10 @@ fn empty_oversized_and_command_like_text_is_refused() {
         assert!(enqueue(&store, id, "hi").is_err(), "{id:?} would be read as an option or a path");
     }
     for text in ["/clear", " \u{feff}/clear", "\n!ls", "one\0two"] {
-        assert!(enqueue(&store, "a", text).is_err() && enqueue_from(&store, "a", &sam("Sam"), text, &Choice::default()).is_err());
+        assert!(
+            enqueue(&store, "a", text).is_err()
+                && enqueue_from(&store, "a", &sam("Sam"), text, &Choice::default()).is_err()
+        );
     }
     assert!(enqueue(&store, "a", " \n").is_err());
     assert!(enqueue(&store, "a", &"x".repeat(MAX_BYTES + 1)).is_err());

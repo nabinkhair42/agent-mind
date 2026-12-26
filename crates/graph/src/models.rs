@@ -59,7 +59,9 @@ impl Choice {
 /// Whether a text can be the id of a model, an effort or a mode. It ends up on a command line and can come from another computer,
 /// so it can neither be an option nor end the quotes around it. VS Code puts a `~` into the id of a model of the person's own.
 pub fn is_id(id: &str) -> bool {
-    (1..=100).contains(&id.len()) && !id.starts_with('-') && id.bytes().all(|b| b.is_ascii_alphanumeric() || b".-_:/[]@~".contains(&b))
+    (1..=100).contains(&id.len())
+        && !id.starts_with('-')
+        && id.bytes().all(|b| b.is_ascii_alphanumeric() || b".-_:/[]@~".contains(&b))
 }
 
 /// A readable name for an id: `claude-opus-5-5` is Claude Opus 5.5, and `gpt-6-sol` is GPT 6 Sol. A date in it is left
@@ -119,11 +121,27 @@ mod tests {
 
     #[test]
     fn only_a_short_plain_id_is_one() {
-        for good in ["opus", "opus[1m]", "gpt-6.3-astra", "eu.anthropic.claude-v1:0", "projects/x/models/y@1", "xhigh"] {
+        for good in ["opus", "opus[1m]", "gpt-6.3-astra", "eu.anthropic.claude-v1:0", "projects/x/models/y@1", "xhigh"]
+        {
             assert!(is_id(good), "{good}");
         }
         let long = "a".repeat(101);
-        for bad in ["", "-", "--dangerously-skip-permissions", "a b", "a\"b", "a'b", "a=b", "a\\b", "a\nb", "a,b", "$(id)", "é", "<synthetic>", &long] {
+        for bad in [
+            "",
+            "-",
+            "--dangerously-skip-permissions",
+            "a b",
+            "a\"b",
+            "a'b",
+            "a=b",
+            "a\\b",
+            "a\nb",
+            "a,b",
+            "$(id)",
+            "é",
+            "<synthetic>",
+            &long,
+        ] {
             assert!(!is_id(bad), "{bad}");
         }
         let used = Choice::new(Some("gpt-6-sol"), None);

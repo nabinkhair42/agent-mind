@@ -28,7 +28,12 @@ pub(super) fn modes(transcript: &Path) -> Res<Vec<Mode>> {
         let row: Value = serde_json::from_slice(&line).unwrap_or_default();
         // A helper can have a mode of its own.
         if let Some(name) = row["permissionMode"].as_str().filter(|_| row["isSidechain"] != true) {
-            modes.push(Mode { name: name.into(), background: row["sessionKind"] == "bg", prompt: row["type"] == "user", at: row["timestamp"].as_str().and_then(agentmind::live::seconds).unwrap_or(0) });
+            modes.push(Mode {
+                name: name.into(),
+                background: row["sessionKind"] == "bg",
+                prompt: row["type"] == "user",
+                at: row["timestamp"].as_str().and_then(agentmind::live::seconds).unwrap_or(0),
+            });
         }
     }
     Ok(modes)
@@ -44,7 +49,11 @@ pub(crate) fn present(transcript: &Path) -> Option<String> {
 /// for this session in AgentMind, and that these are their words.
 pub(super) fn mode(modes: &[Mode], freed: bool) -> &str {
     const KNOWN: [&str; 5] = [ASKS, "acceptEdits", "plan", "auto", "dontAsk"];
-    modes.last().map(|mode| mode.name.as_str()).filter(|name| KNOWN.contains(name) || freed && *name == BYPASS).unwrap_or(ASKS)
+    modes
+        .last()
+        .map(|mode| mode.name.as_str())
+        .filter(|name| KNOWN.contains(name) || freed && *name == BYPASS)
+        .unwrap_or(ASKS)
 }
 
 pub(crate) fn last_mode(transcript: &Path) -> Res<String> {
@@ -60,6 +69,8 @@ pub(super) fn keeps(kept: &[String], modes: &[Mode], mode: &str) -> bool {
     }
     match kept.iter().position(|flag| flag == MODE) {
         Some(at) => kept.get(at + 1).is_some_and(|kept| [mode, ASKS, "manual"].contains(&kept.as_str())),
-        None => modes.iter().filter(|m| m.prompt).all(|m| m.background && m.name == mode) && modes.iter().any(|m| m.prompt),
+        None => {
+            modes.iter().filter(|m| m.prompt).all(|m| m.background && m.name == mode) && modes.iter().any(|m| m.prompt)
+        }
     }
 }

@@ -19,10 +19,12 @@ pub fn below(folder: &Path, path: &str) -> Option<PathBuf> {
     let path = Path::new(path);
     let real = || folder.canonicalize().ok();
     let inner = path.strip_prefix(folder).map(Path::to_path_buf).ok();
-    let inner = inner.or_else(|| path.has_root().then(real)?.and_then(|real| Some(path.strip_prefix(real).ok()?.to_path_buf())));
+    let inner = inner
+        .or_else(|| path.has_root().then(real)?.and_then(|real| Some(path.strip_prefix(real).ok()?.to_path_buf())));
     let inner = inner.unwrap_or_else(|| path.to_path_buf());
     let plain: PathBuf = inner.components().filter(|part| *part != Component::CurDir).collect();
-    (plain.file_name().is_some() && plain.components().all(|part| matches!(part, Component::Normal(_)))).then_some(plain)
+    (plain.file_name().is_some() && plain.components().all(|part| matches!(part, Component::Normal(_))))
+        .then_some(plain)
 }
 
 /// The file, when it is there and may be read. Reads the disk.
@@ -52,7 +54,9 @@ fn spelled(path: &str) -> Cow<'_, str> {
         return std::env::home_dir().map_or(path.into(), |home| home.join(rest).to_string_lossy().into_owned().into());
     }
     match path.as_bytes() {
-        [b'/', drive, b'/', ..] if cfg!(windows) && drive.is_ascii_alphabetic() => format!("{}:{}", &path[1..2], &path[2..]).into(),
+        [b'/', drive, b'/', ..] if cfg!(windows) && drive.is_ascii_alphabetic() => {
+            format!("{}:{}", &path[1..2], &path[2..]).into()
+        }
         _ => path.into(),
     }
 }
@@ -69,10 +73,28 @@ fn plain(real: PathBuf) -> PathBuf {
 pub(crate) fn has_keys(path: &str) -> bool {
     let name = path.rsplit(['/', '\\']).next().unwrap_or_default().to_lowercase();
     let (stem, end) = name.rsplit_once('.').unwrap_or((&name, ""));
-    matches!(end, "pem" | "key" | "p8" | "p12" | "pfx" | "ppk" | "kdb" | "kdbx" | "jks" | "keystore" | "asc" | "gpg" | "age" | "ovpn" | "keychain" | "keychain-db")
-        || name.starts_with(".env")
+    matches!(
+        end,
+        "pem"
+            | "key"
+            | "p8"
+            | "p12"
+            | "pfx"
+            | "ppk"
+            | "kdb"
+            | "kdbx"
+            | "jks"
+            | "keystore"
+            | "asc"
+            | "gpg"
+            | "age"
+            | "ovpn"
+            | "keychain"
+            | "keychain-db"
+    ) || name.starts_with(".env")
         || ["id_rsa", "id_ed25519", "id_ecdsa", "id_dsa"].iter().any(|key| name.starts_with(key))
-        || matches!(end, "" | "json" | "yaml" | "yml" | "toml" | "ini" | "conf" | "txt" | "env" | "xml") && ["credential", "secret", "token", "password", "auth"].iter().any(|word| stem.contains(word))
+        || matches!(end, "" | "json" | "yaml" | "yml" | "toml" | "ini" | "conf" | "txt" | "env" | "xml")
+            && ["credential", "secret", "token", "password", "auth"].iter().any(|word| stem.contains(word))
 }
 
 /// Whether a file outside of the folder is none that holds keys. What else is in it goes through the filter for secrets.
@@ -87,7 +109,9 @@ fn is_open(folder: &Path, real: &Path) -> bool {
     }
     // Programs keep what they sign in with in hidden folders and in these. A text or a picture there is a plan or a screenshot.
     let harmless = matches!(end.as_str(), "md" | "png" | "jpg" | "jpeg" | "gif" | "webp");
-    let within = |parts: &[&str]| home.as_ref().is_some_and(|home| real.starts_with(parts.iter().fold(home.clone(), |at, part| at.join(part))));
+    let within = |parts: &[&str]| {
+        home.as_ref().is_some_and(|home| real.starts_with(parts.iter().fold(home.clone(), |at, part| at.join(part))))
+    };
     let kept = within(&["Library"]) || within(&["AppData"]) && !within(&["AppData", "Local", "Temp"]);
     harmless || !kept && !real.components().any(|part| part.as_os_str().to_string_lossy().starts_with('.'))
 }
@@ -105,8 +129,12 @@ pub fn find_from(folder: &Path, from: &str, path: &str) -> Option<String> {
     let path = spelled(path);
     let alone = !Path::new(&*path).has_root() && !path.contains(':');
     let places = [beside, Some(folder.to_path_buf())].into_iter().chain([top(folder)].into_iter().filter(|_| alone));
-    let found = places.flatten().find_map(|at| find(folder, if alone { tidy(&at.join(&*path)) } else { path.clone().into_owned() }.as_str()))?;
-    let Some(inner) = below(folder, found.to_str()?) else { return Some(found.to_str()?.replace('\\', if cfg!(windows) { "/" } else { "\\" })) };
+    let found = places
+        .flatten()
+        .find_map(|at| find(folder, if alone { tidy(&at.join(&*path)) } else { path.clone().into_owned() }.as_str()))?;
+    let Some(inner) = below(folder, found.to_str()?) else {
+        return Some(found.to_str()?.replace('\\', if cfg!(windows) { "/" } else { "\\" }));
+    };
     Some(inner.components().map(|part| part.as_os_str().to_str()).collect::<Option<Vec<_>>>()?.join("/"))
 }
 
@@ -135,7 +163,9 @@ pub fn text(folder: &Path, path: &str) -> Result<Diff, &'static str> {
         let there = below(folder, path).is_some_and(|path| folder.join(path).symlink_metadata().is_ok());
         return Err(match () {
             _ if there => "This file cannot be shown.",
-            _ if outside(folder, path).is_some() => "This file is outside of the project and can hold keys, so it does not open here.",
+            _ if outside(folder, path).is_some() => {
+                "This file is outside of the project and can hold keys, so it does not open here."
+            }
             _ => "This file is no longer there.",
         });
     };
@@ -148,7 +178,8 @@ pub fn text(folder: &Path, path: &str) -> Result<Diff, &'static str> {
     }
     // Only its ending says something here, and a diff cannot name every file.
     let name = path.rsplit('/').next().unwrap_or_default();
-    let plain: String = name.chars().map(|c| if c.is_ascii_alphanumeric() || "._-".contains(c) { c } else { '_' }).collect();
+    let plain: String =
+        name.chars().map(|c| if c.is_ascii_alphanumeric() || "._-".contains(c) { c } else { '_' }).collect();
     app::whole(&plain, &bytes).ok_or("This file is binary.")
 }
 
@@ -179,32 +210,73 @@ mod tests {
         let root = std::env::temp_dir().join(format!("agentmind-files-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         let (shop, folder) = (root.join("shop"), root.join("shop").join("web"));
-        for path in ["shop/.git/HEAD", "shop/web/src/cart.rs", "shop/web/docs/guide.md", "shop/money.rs", "shop/web/key.pem", "notes.rs", "key.pem", "auth.json", ".tool/plan.md", ".tool/login.json"] {
+        for path in [
+            "shop/.git/HEAD",
+            "shop/web/src/cart.rs",
+            "shop/web/docs/guide.md",
+            "shop/money.rs",
+            "shop/web/key.pem",
+            "notes.rs",
+            "key.pem",
+            "auth.json",
+            ".tool/plan.md",
+            ".tool/login.json",
+        ] {
             std::fs::create_dir_all(root.join(path).parent().unwrap()).unwrap();
             std::fs::write(root.join(path), "made up").unwrap();
         }
         let whole = |path: &str| root.join(path).to_string_lossy().into_owned();
-        let real = |path: &str| Some(plain(root.join(path).canonicalize().unwrap()).to_string_lossy().replace('\\', "/"));
+        let real =
+            |path: &str| Some(plain(root.join(path).canonicalize().unwrap()).to_string_lossy().replace('\\', "/"));
         let named = |from: &str, path: &str| find_from(&folder, from, path);
         let cart = Some("src/cart.rs".to_string());
-        for path in ["src/cart.rs", "./src/cart.rs", "src/../src/cart.rs", &whole("shop/web/src/cart.rs"), &shop.canonicalize().unwrap().join("web/src/cart.rs").to_string_lossy(), "web/src/cart.rs"] {
+        for path in [
+            "src/cart.rs",
+            "./src/cart.rs",
+            "src/../src/cart.rs",
+            &whole("shop/web/src/cart.rs"),
+            &shop.canonicalize().unwrap().join("web/src/cart.rs").to_string_lossy(),
+            "web/src/cart.rs",
+        ] {
             assert_eq!(named("", path), cart, "{path}");
         }
-        assert_eq!([named("docs/guide.md", "../src/cart.rs"), named("docs/guide.md", "src/cart.rs")], [cart.clone(), cart]);
+        assert_eq!(
+            [named("docs/guide.md", "../src/cart.rs"), named("docs/guide.md", "src/cart.rs")],
+            [cart.clone(), cart]
+        );
         // Outside of the folder it has its whole path.
         assert_eq!([named("", "money.rs"), named("", "../money.rs")], [real("shop/money.rs"), real("shop/money.rs")]);
-        assert_eq!([named("", "../../notes.rs"), named("", &whole("notes.rs")), named("", &whole(".tool/plan.md"))], [real("notes.rs"), real("notes.rs"), real(".tool/plan.md")]);
+        assert_eq!(
+            [named("", "../../notes.rs"), named("", &whole("notes.rs")), named("", &whole(".tool/plan.md"))],
+            [real("notes.rs"), real("notes.rs"), real(".tool/plan.md")]
+        );
         assert_eq!(named("", "key.pem").as_deref(), Some("key.pem"), "the person's own project");
-        for bad in ["../../key.pem", "../../auth.json", &whole(".tool/login.json"), "src", "none.rs", "", "//evil.example/a.rs", r"\\evil.example\a.rs"] {
+        for bad in [
+            "../../key.pem",
+            "../../auth.json",
+            &whole(".tool/login.json"),
+            "src",
+            "none.rs",
+            "",
+            "//evil.example/a.rs",
+            r"\\evil.example\a.rs",
+        ] {
             assert_eq!(named("", bad), None, "{bad}");
         }
-        assert!(text(&folder, &whole("key.pem")).unwrap_err().contains("can hold keys") && text(&folder, &whole("gone.rs")).unwrap_err().contains("no longer there"));
+        assert!(
+            text(&folder, &whole("key.pem")).unwrap_err().contains("can hold keys")
+                && text(&folder, &whole("gone.rs")).unwrap_err().contains("no longer there")
+        );
         assert!(text(&folder, &whole("notes.rs")).unwrap().text.contains("made up"));
         #[cfg(unix)]
         {
             std::os::unix::fs::symlink(root.join("notes.rs"), folder.join("link.rs")).unwrap();
             std::os::unix::fs::symlink(root.join("key.pem"), root.join("shown.rs")).unwrap();
-            assert_eq!([named("", "link.rs"), named("", &whole("shown.rs"))], [None, None], "a link does not say where it leads");
+            assert_eq!(
+                [named("", "link.rs"), named("", &whole("shown.rs"))],
+                [None, None],
+                "a link does not say where it leads"
+            );
         }
         std::fs::remove_dir_all(root).unwrap();
     }

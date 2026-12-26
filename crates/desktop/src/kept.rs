@@ -51,7 +51,9 @@ pub fn stays(session: &Session) -> Option<&'static str> {
 pub(crate) fn read<T: Default + DeserializeOwned>(path: &Path) -> T {
     let read = match fs::read(path) {
         Err(e) if e.kind() == ErrorKind::NotFound => return T::default(),
-        read => read.map_err(|e| e.to_string()).and_then(|bytes| serde_json::from_slice(&bytes).map_err(|e| e.to_string())),
+        read => {
+            read.map_err(|e| e.to_string()).and_then(|bytes| serde_json::from_slice(&bytes).map_err(|e| e.to_string()))
+        }
     };
     read.unwrap_or_else(|e| {
         eprintln!("agentmind: could not read {}: {e}", path.file_name().unwrap_or_default().display());
@@ -92,7 +94,11 @@ impl Kept {
             for old in &session.earlier {
                 let (new, pinned) = (&session.id, self.pinned.contains(&session.id));
                 if let Some(at) = self.pinned.iter().position(|id| id == old) {
-                    if pinned { drop(self.pinned.remove(at)) } else { self.pinned[at].clone_from(new) }
+                    if pinned {
+                        drop(self.pinned.remove(at))
+                    } else {
+                        self.pinned[at].clone_from(new)
+                    }
                     some = true;
                 }
                 if let Some(name) = self.names.remove(old) {
@@ -267,7 +273,11 @@ pub(crate) mod tests {
         let all = [open.clone(), other].map(Arc::new);
         assert!(!kept.wake(&all));
         let listed = kept.listed(&all);
-        assert!(!lines(&listed, &[], None, None, &crate::sidebar::Unfolded::default()).iter().any(|line| matches!(line, Line::Session(s) if s.id == "open")));
+        assert!(
+            !lines(&listed, &[], None, None, &crate::sidebar::Unfolded::default())
+                .iter()
+                .any(|line| matches!(line, Line::Session(s) if s.id == "open"))
+        );
         assert_eq!(columns(&listed, None, false, 300).concat().len(), 1);
 
         let asks = Session { needs_you: Some("permission".into()), ..open.clone() };
@@ -296,8 +306,14 @@ pub(crate) mod tests {
         let at = |state| ["seen", "a", "b"].map(|id| Arc::new(session(id, 1, state)));
         let theirs = |state| [Arc::new(Session { computer: Some("Studio".into()), ..session("theirs", 1, state) })];
         let (busy, free) = (at(State::Working), at(State::Ready));
-        assert!(!kept.notice(&[], &free, None, true) && !kept.notice(&free, &busy, None, true), "only an end of work counts");
-        assert!(!kept.notice(&theirs(State::Working), &theirs(State::Ready), None, true), "a teammate's work is not this person's");
+        assert!(
+            !kept.notice(&[], &free, None, true) && !kept.notice(&free, &busy, None, true),
+            "only an end of work counts"
+        );
+        assert!(
+            !kept.notice(&theirs(State::Working), &theirs(State::Ready), None, true),
+            "a teammate's work is not this person's"
+        );
         assert!(kept.notice(&busy, &free, Some("seen"), true));
         assert_eq!(kept.unread.iter().collect::<Vec<_>>(), ["a", "b"]);
 
@@ -317,7 +333,9 @@ pub(crate) mod tests {
     fn a_session_that_finished_behind_another_app_is_unread_until_the_person_is_back() {
         let at = |state| [Arc::new(session("open", 1, state))];
         let mut kept = Kept::default();
-        assert!(kept.notice(&at(State::Working), &at(State::Ready), Some("open"), false) && kept.unread.contains("open"));
+        assert!(
+            kept.notice(&at(State::Working), &at(State::Ready), Some("open"), false) && kept.unread.contains("open")
+        );
         assert!(kept.back(Some("open")) && kept.unread.is_empty());
 
         kept.mark(&at(State::Ready)[0]);
@@ -366,7 +384,10 @@ pub(crate) mod tests {
         kept.archived.insert("a".into(), 5);
         let chat = [Arc::new(Session { earlier: vec!["b".into(), "a".into()], ..session("c", 9, State::Ready) })];
         assert!(kept.follow(&chat) && !kept.follow(&chat));
-        assert_eq!((kept.pinned.join(" "), kept.names["c"].as_str(), kept.unread.contains("c"), kept.archived.len()), ("x c y".into(), "Coupons", true, 0));
+        assert_eq!(
+            (kept.pinned.join(" "), kept.names["c"].as_str(), kept.unread.contains("c"), kept.archived.len()),
+            ("x c y".into(), "Coupons", true, 0)
+        );
         kept.forget(&["c".into(), "b".into()]);
         assert_eq!(kept, Kept { pinned: ["x", "y"].map(String::from).into(), ..Kept::default() });
     }

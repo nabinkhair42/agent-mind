@@ -3,8 +3,6 @@
 mod list;
 mod read;
 
-use read::{Body, Lines, Shown, go_to};
-use list::Rows;
 use crate::changes_view::{FindFile, Wrap, folder, note, strip};
 use crate::theme;
 use crate::ui::files;
@@ -23,6 +21,8 @@ use gpui_kit::component::text::TextView;
 use gpui_kit::component::{ActiveTheme as _, IconName, Selectable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
+use list::Rows;
+use read::{Body, Lines, Shown, go_to};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -70,7 +70,9 @@ impl Focusable for FilesView {
     fn focus_handle(&self, cx: &App) -> FocusHandle {
         match &self.shown {
             _ if self.in_place() => self.list.0.focus_handle(cx),
-            Some(Shown { body: Body::Lines(lines), .. }) if self.source || lines.prose.is_none() => lines.diff.focus_handle(cx),
+            Some(Shown { body: Body::Lines(lines), .. }) if self.source || lines.prose.is_none() => {
+                lines.diff.focus_handle(cx)
+            }
             _ => self.focus.clone(),
         }
     }
@@ -152,7 +154,10 @@ impl FilesView {
     pub fn refresh(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(at) = self.at.clone() else { return };
         self.read(window, cx);
-        if at.folder().is_none() && self.listed == Some(Ok(())) && self.asked.is_some_and(|asked| asked.elapsed() < AGAIN) {
+        if at.folder().is_none()
+            && self.listed == Some(Ok(()))
+            && self.asked.is_some_and(|asked| asked.elapsed() < AGAIN)
+        {
             return;
         }
         self.asked = Some(Instant::now());
@@ -212,7 +217,9 @@ impl FilesView {
 
     /// The tree stands beside the file. Why there is none, the file says itself.
     fn beside(&self) -> bool {
-        !matches!(self.listed, Some(Err(_))) && self.width >= theme::WITH_FILE_LIST && self.shared.layout.get().file_list
+        !matches!(self.listed, Some(Err(_)))
+            && self.width >= theme::WITH_FILE_LIST
+            && self.shared.layout.get().file_list
     }
 
     fn in_place(&self) -> bool {
@@ -237,37 +244,49 @@ impl FilesView {
         let lines = if let Body::Lines(lines) = &shown.body { Some(lines) } else { None };
         let is_prose = lines.is_some_and(|lines| lines.prose.is_some());
         let source = is_prose.then(|| {
-            parts::icon("source", Lucide::Code, "Show the source").selected(self.source).toggled(self.source).on_click(cx.listener(|this, _, _, cx| {
-                this.source ^= true;
-                cx.notify();
-            }))
+            parts::icon("source", Lucide::Code, "Show the source").selected(self.source).toggled(self.source).on_click(
+                cx.listener(|this, _, _, cx| {
+                    this.source ^= true;
+                    cx.notify();
+                }),
+            )
         });
         let wrap = (lines.is_some() && (self.source || !is_prose)).then(|| {
-            let button = parts::untold("wrap", Lucide::TextWrap, "Wrap long lines").selected(layout.wrap).toggled(layout.wrap);
+            let button =
+                parts::untold("wrap", Lucide::TextWrap, "Wrap long lines").selected(layout.wrap).toggled(layout.wrap);
             parts::keyed(button.on_click(cx.listener(|this, _, _, cx| this.wrap(cx))), "Wrap long lines", &Wrap, cx)
         });
         let says = if places::has_code() { "Open in VS Code".into() } else { format!("Show in {}", places::FILES) };
         // A program here cannot open what is on another computer.
-        let out = self.at.as_ref().and_then(Root::folder).is_some().then(|| parts::icon("open-in", Lucide::ArrowUpRight, says).on_click(cx.listener(|this, _, window, cx| {
-            let (Some(Root::Here(folder)), Some((path, line))) = (this.at.clone(), this.wanted.clone()) else { return };
-            cx.spawn_in(window, async move |_, cx| {
-                if let Some(file) = cx.background_spawn(async move { find(&folder, &path) }).await {
-                    let _ = cx.update(|window, cx| places::open_file(file, line, window, cx));
-                }
-            })
-            .detach();
-        })));
+        let out = self.at.as_ref().and_then(Root::folder).is_some().then(|| {
+            parts::icon("open-in", Lucide::ArrowUpRight, says).on_click(cx.listener(|this, _, window, cx| {
+                let (Some(Root::Here(folder)), Some((path, line))) = (this.at.clone(), this.wanted.clone()) else {
+                    return;
+                };
+                cx.spawn_in(window, async move |_, cx| {
+                    if let Some(file) = cx.background_spawn(async move { find(&folder, &path) }).await {
+                        let _ = cx.update(|window, cx| places::open_file(file, line, window, cx));
+                    }
+                })
+                .detach();
+            }))
+        });
         let wide = self.width >= theme::WITH_FILE_LIST;
         // Beside the lines, or in their place.
         let list = wide.then(|| {
             let says = if layout.file_list { "Hide the list of files" } else { "Show the list of files" };
-            parts::icon("file-list", Lucide::ListTree, says).selected(layout.file_list).toggled(layout.file_list).on_click(cx.listener(|this, _, _, cx| {
-                this.browsing = false;
-                this.shared.keep_layout(|layout| layout.file_list ^= true, cx);
-                cx.notify();
-            }))
+            parts::icon("file-list", Lucide::ListTree, says)
+                .selected(layout.file_list)
+                .toggled(layout.file_list)
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.browsing = false;
+                    this.shared.keep_layout(|layout| layout.file_list ^= true, cx);
+                    cx.notify();
+                }))
         });
-        let back = (!wide).then(|| parts::back("Back to the files", cx.listener(|this, _, window, cx| this.browse(window, cx)))).flatten();
+        let back = (!wide)
+            .then(|| parts::back("Back to the files", cx.listener(|this, _, window, cx| this.browse(window, cx))))
+            .flatten();
         let buttons = h_flex().gap(px(2.)).children(wrap).children(list).children(source).children(out);
         parts::opened(back, name, at.clone(), Some(folder(within.into(), cx).flex_shrink(1000.)), buttons, cx)
     }
@@ -276,19 +295,48 @@ impl FilesView {
         match &shown.body {
             Body::Nothing(why) => note(None, why.clone(), cx).into_any_element(),
             Body::Picture(picture) => {
-                let picture = img(picture.clone()).max_w_full().max_h_full().object_fit(ObjectFit::ScaleDown).rounded(theme::SURFACE_RADIUS);
+                let picture = img(picture.clone())
+                    .max_w_full()
+                    .max_h_full()
+                    .object_fit(ObjectFit::ScaleDown)
+                    .rounded(theme::SURFACE_RADIUS);
                 let label = SharedString::from(shown_path(&shown.path));
-                div().id("picture").role(Role::Image).aria_label(label).size_full().p(theme::APART).flex().items_center().justify_center().child(picture).into_any_element()
+                div()
+                    .id("picture")
+                    .role(Role::Image)
+                    .aria_label(label)
+                    .size_full()
+                    .p(theme::APART)
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child(picture)
+                    .into_any_element()
             }
             Body::Lines(lines) => {
                 let body = match &lines.prose {
                     Some((text, words)) if !self.source => {
-                        let text = prose(TextView::new(text).scrollable(true), Some((text.clone(), words.clone())), &self.talk, &self.rich, cx);
-                        div().size_full().px(theme::APART).pt(theme::TIGHT).text_size(theme::READING).line_height(relative(theme::READING_LINES)).child(text).into_any_element()
+                        let text = prose(
+                            TextView::new(text).scrollable(true),
+                            Some((text.clone(), words.clone())),
+                            &self.talk,
+                            &self.rich,
+                            cx,
+                        );
+                        div()
+                            .size_full()
+                            .px(theme::APART)
+                            .pt(theme::TIGHT)
+                            .text_size(theme::READING)
+                            .line_height(relative(theme::READING_LINES))
+                            .child(text)
+                            .into_any_element()
                     }
                     _ => self.lines(lines, window, cx).into_any_element(),
                 };
-                let cut = lines.cut.then(|| strip(IconName::Info, "This file is too large to show completely. The rest is left out.".into(), cx));
+                let cut = lines.cut.then(|| {
+                    strip(IconName::Info, "This file is too large to show completely. The rest is left out.".into(), cx)
+                });
                 v_flex().size_full().children(cut).child(div().flex_1().min_h_0().child(body)).into_any_element()
             }
         }
@@ -311,15 +359,28 @@ impl FilesView {
             .bg(cx.theme().title_bar)
             .text_size(size)
             .span_highlights(covers.iter().flat_map(|cover| cover.spans(cx)).collect::<Vec<_>>())
-            .gutter_markers(covers.iter().enumerate().map(|(ix, cover)| DiffGutterMarker::new(("line", ix), cover.at.clone())).collect::<Vec<_>>())
+            .gutter_markers(
+                covers
+                    .iter()
+                    .enumerate()
+                    .map(|(ix, cover)| DiffGutterMarker::new(("line", ix), cover.at.clone()))
+                    .collect::<Vec<_>>(),
+            )
             .render_gutter_marker(move |marker, window, cx| {
                 let cover = covers.iter().find(|cover| cover.at == *marker.position());
                 let bars = cover.map(|cover| cover.bars(size, wrap.then_some(room), window, cx)).unwrap_or_default();
                 // The text starts a little after this lane.
-                div().relative().size_full().child(div().absolute().top_0().left_full().h_full().ml(rems(0.5)).children(bars))
+                div()
+                    .relative()
+                    .size_full()
+                    .child(div().absolute().top_0().left_full().h_full().ml(rems(0.5)).children(bars))
             });
         let ring = cx.theme().ring;
-        div().relative().size_full().child(diff).when(focused, |d| d.child(div().absolute().inset_0().border_1().border_color(ring)))
+        div()
+            .relative()
+            .size_full()
+            .child(diff)
+            .when(focused, |d| d.child(div().absolute().inset_0().border_1().border_color(ring)))
     }
 }
 
@@ -342,7 +403,15 @@ impl Render for FilesView {
         if self.in_place() {
             return page.child(self.tree(window, cx));
         }
-        let side = self.beside().then(|| div().flex_none().w(theme::FILE_LIST).h_full().border_l_1().border_color(cx.theme().border).child(self.tree(window, cx)));
+        let side = self.beside().then(|| {
+            div()
+                .flex_none()
+                .w(theme::FILE_LIST)
+                .h_full()
+                .border_l_1()
+                .border_color(cx.theme().border)
+                .child(self.tree(window, cx))
+        });
         let file = v_flex()
             .id("file")
             .key_context("ChangedLines")
@@ -352,9 +421,13 @@ impl Render for FilesView {
             .h_full()
             .on_action(cx.listener(|this, _: &FindFile, window, cx| this.browse(window, cx)))
             .on_action(cx.listener(|this, _: &Wrap, _, cx| this.wrap(cx)))
-            .when(self.width < theme::WITH_FILE_LIST, |d| d.on_action(cx.listener(|this, _: &Back, window, cx| this.browse(window, cx))));
+            .when(self.width < theme::WITH_FILE_LIST, |d| {
+                d.on_action(cx.listener(|this, _: &Back, window, cx| this.browse(window, cx)))
+            });
         let file = match &self.shown {
-            Some(shown) => file.child(self.toolbar(shown, cx)).child(div().flex_1().min_h_0().child(self.body(shown, window, cx))),
+            Some(shown) => {
+                file.child(self.toolbar(shown, cx)).child(div().flex_1().min_h_0().child(self.body(shown, window, cx)))
+            }
             None if self.wanted.is_none() => file.child(note(None, "No file is open.", cx)),
             None => file,
         };

@@ -35,7 +35,8 @@ pub(crate) const MAX_TEXT: usize = 30_000;
 /// The most characters that are kept of a reason from another computer.
 pub(crate) const MAX_WHY: usize = 300;
 const MAX_ID: usize = 8 * 1024;
-pub const ONLY_MINE: &str = "files open only for the person's own devices. Choose \"My device\" for this one there, under Devices";
+pub const ONLY_MINE: &str =
+    "files open only for the person's own devices. Choose \"My device\" for this one there, under Devices";
 const NOT_ACCEPTED: &str = "this computer does not accept requests";
 /// Follow-ups and tasks from one teammate in a week.
 pub(crate) const MAX_REQUESTS: i64 = 1000;
@@ -47,9 +48,18 @@ pub(crate) type News = (Live, i64, Vec<(String, Fate)>);
 #[derive(Serialize, Deserialize)]
 pub(crate) enum Ask {
     /// Also asks what became of these requests.
-    Live { about: Vec<String> },
-    ChangedFiles { session: String, scope: Scope },
-    Diff { session: String, scope: Scope, path: String },
+    Live {
+        about: Vec<String>,
+    },
+    ChangedFiles {
+        session: String,
+        scope: Scope,
+    },
+    Diff {
+        session: String,
+        scope: Scope,
+        path: String,
+    },
     FollowUp {
         request: String,
         session: String,
@@ -67,38 +77,87 @@ pub(crate) enum Ask {
         choice: Choice,
     },
     /// Only for a computer that `chooses`.
-    Models { agent: String },
-    SessionModels { session: String },
+    Models {
+        agent: String,
+    },
+    SessionModels {
+        session: String,
+    },
     /// Only for a computer that says `modes`.
-    SessionModes { session: String },
+    SessionModes {
+        session: String,
+    },
     /// The same for a new task.
-    TaskModes { agent: String },
+    TaskModes {
+        agent: String,
+    },
     /// Only for a computer whose `Live` says `lists_and_moves`, like the next one.
-    Files { folder: String },
+    Files {
+        folder: String,
+    },
     /// Both are requests of `FollowUp`.
-    Move { request: String, before: Option<String> },
+    Move {
+        request: String,
+        before: Option<String>,
+    },
     /// Only for a computer that `tells_steps`, like the next three. The answers go on until the caller hangs up.
-    Follow { id: String },
-    Steps { message: String },
-    Work { id: String, from: String },
-    Output { id: String, step: String },
+    Follow {
+        id: String,
+    },
+    Steps {
+        message: String,
+    },
+    Work {
+        id: String,
+        from: String,
+    },
+    Output {
+        id: String,
+        step: String,
+    },
     /// Only for a computer that `tells_context`.
-    Context { session: String },
+    Context {
+        session: String,
+    },
     /// Only for a computer that `takes_files`, like the next one. The bytes follow once it says that it wants them.
-    Give { file: Attached },
+    Give {
+        file: Attached,
+    },
     /// The answer has their sizes, and their bytes follow.
-    Pictures { message: String },
+    Pictures {
+        message: String,
+    },
     /// Only for a computer that `takes_files`, like the next two.
-    SessionFiles { session: String },
-    FindFile { session: String, from: String, path: String },
+    SessionFiles {
+        session: String,
+    },
+    FindFile {
+        session: String,
+        from: String,
+        path: String,
+    },
     /// The bytes follow the answer.
-    OpenFile { session: String, path: String, known: Option<(SystemTime, u64)> },
+    OpenFile {
+        session: String,
+        path: String,
+        known: Option<(SystemTime, u64)>,
+    },
     /// Only for a computer that `answers`.
-    Question { session: String, text: String },
+    Question {
+        session: String,
+        text: String,
+    },
     /// Only for a turn that a picture of `Follow` named, and an older AgentMind names none.
-    Stop { session: String, turn: String },
+    Stop {
+        session: String,
+        turn: String,
+    },
     /// Only for a question that such a picture has open, which it is for the person's own computers alone.
-    Permit { session: String, id: String, yes: bool },
+    Permit {
+        session: String,
+        id: String,
+        yes: bool,
+    },
 }
 
 impl Team {
@@ -135,12 +194,17 @@ impl Team {
                     self.show_file(&mut tx, (session, path), known, peer).await?;
                     continue;
                 }
-                Ok(()) if matches!(ask, Ask::FollowUp { .. } | Ask::NewTask { .. }) => self.carry_out(ask, peer).await?.map(Value::from),
+                Ok(()) if matches!(ask, Ask::FollowUp { .. } | Ask::NewTask { .. }) => {
+                    self.carry_out(ask, peer).await?.map(Value::from)
+                }
                 Ok(()) => {
                     let (handler, store) = (self.handler.clone(), self.store.clone());
                     let mut last = listed.take();
-                    let looked_up = tokio::task::spawn_blocking(move || (look_up(&*handler, &store, &peer, ask, &mut last), last)).await;
-                    let (answer, last) = looked_up.unwrap_or_else(|_| (Err("there was an unexpected problem in AgentMind there".into()), None));
+                    let looked_up =
+                        tokio::task::spawn_blocking(move || (look_up(&*handler, &store, &peer, ask, &mut last), last))
+                            .await;
+                    let (answer, last) = looked_up
+                        .unwrap_or_else(|_| (Err("there was an unexpected problem in AgentMind there".into()), None));
                     listed = last;
                     answer
                 }
@@ -187,7 +251,9 @@ impl Team {
 
     /// The request is written down before the handler runs, so a crash can lose it but never repeat it.
     pub(crate) async fn carry_out(&self, ask: Ask, peer: Peer) -> Res<Result<String, String>> {
-        let (Ask::FollowUp { request, .. } | Ask::NewTask { request, .. }) = &ask else { return Err("not a message".into()) };
+        let (Ask::FollowUp { request, .. } | Ask::NewTask { request, .. }) = &ask else {
+            return Err("not a message".into());
+        };
         let (id, request) = (peer.id.clone(), request.clone());
         let kind = (id.clone(), matches!(ask, Ask::NewTask { .. }));
         let lock = held(&self.requests).entry(kind).or_default().clone();
@@ -208,7 +274,9 @@ impl Team {
         };
         match earlier {
             Some(reply) if reply.is_empty() => {
-                return Ok(Err("this was received earlier but may not have finished. Check there before sending it again".into()));
+                return Ok(Err(
+                    "this was received earlier but may not have finished. Check there before sending it again".into(),
+                ));
             }
             Some(reply) => return Ok(Ok(reply)),
             None => {}
@@ -243,7 +311,13 @@ struct Listed {
 }
 
 /// Answers what only reads. Nothing here needs to be remembered for a retry. `listed` lives as long as the connection.
-fn look_up(handler: &dyn Handler, store: &Mutex<Store>, peer: &Peer, ask: Ask, listed: &mut Option<Listed>) -> Result<Value, String> {
+fn look_up(
+    handler: &dyn Handler,
+    store: &Mutex<Store>,
+    peer: &Peer,
+    ask: Ask,
+    listed: &mut Option<Listed>,
+) -> Result<Value, String> {
     let answer = match ask {
         Ask::Live { about } => {
             let last = last_change(&held(store));
@@ -257,15 +331,32 @@ fn look_up(handler: &dyn Handler, store: &Mutex<Store>, peer: &Peer, ask: Ask, l
             let mine = handler.trusts(peer);
             let refuses = if mine { Vec::new() } else { live.refuses };
             let limits = if mine { live.limits } else { Vec::new() };
-            let news: News = (Live { lists_and_moves: true, tells_steps: true, tells_context: true, answers: true, refuses, limits, modes: mine && live.modes, ..live }, last.map_err(|e| e.to_string())?, fates.collect());
+            let news: News = (
+                Live {
+                    lists_and_moves: true,
+                    tells_steps: true,
+                    tells_context: true,
+                    answers: true,
+                    refuses,
+                    limits,
+                    modes: mine && live.modes,
+                    ..live
+                },
+                last.map_err(|e| e.to_string())?,
+                fates.collect(),
+            );
             serde_json::to_value(news)
         }
-        Ask::Models { agent } if !handler.live().agents.contains(&agent) => return Err("that agent is not available there".into()),
+        Ask::Models { agent } if !handler.live().agents.contains(&agent) => {
+            return Err("that agent is not available there".into());
+        }
         Ask::Models { agent } => serde_json::to_value(handler.models(&agent)?),
         Ask::SessionModels { session } => serde_json::to_value(handler.session_models(&session)?),
         Ask::SessionModes { .. } | Ask::TaskModes { .. } if !handler.trusts(peer) => return Err(NOT_ACCEPTED.into()),
         Ask::SessionModes { session } => serde_json::to_value(handler.session_modes(&session)?),
-        Ask::TaskModes { agent } if !handler.live().agents.contains(&agent) => return Err("that agent is not available there".into()),
+        Ask::TaskModes { agent } if !handler.live().agents.contains(&agent) => {
+            return Err("that agent is not available there".into());
+        }
         Ask::TaskModes { agent } => serde_json::to_value(handler.task_modes(&agent)?),
         Ask::Stop { session, turn } => serde_json::to_value(handler.stop(&session, &turn)?),
         Ask::Permit { .. } if !handler.trusts(peer) => return Err(NOT_ACCEPTED.into()),
@@ -277,7 +368,8 @@ fn look_up(handler: &dyn Handler, store: &Mutex<Store>, peer: &Peer, ask: Ask, l
                 _ => handler.changed_files(&session, &scope)?,
             };
             let Listed { changed, .. } = listed.insert(Listed { session, scope, changed });
-            let file = changed.files.iter().find(|f| f.path == path).ok_or("that file has no changes in this session")?;
+            let file =
+                changed.files.iter().find(|f| f.path == path).ok_or("that file has no changes in this session")?;
             serde_json::to_value(shorten(handler.diff(changed, file)?))
         }
         Ask::Files { folder } => {
@@ -291,7 +383,8 @@ fn look_up(handler: &dyn Handler, store: &Mutex<Store>, peer: &Peer, ask: Ask, l
         Ask::FindFile { session, from, path } => serde_json::to_value(handler.find_file(&session, &from, &path)?),
         Ask::Move { request, before } => {
             // Only this teammate's own requests are found.
-            let queued = |request: &str| held(store).reply(&peer.id, request).ok().flatten().filter(|queued| !queued.is_empty());
+            let queued =
+                |request: &str| held(store).reply(&peer.id, request).ok().flatten().filter(|queued| !queued.is_empty());
             let moved = queued(&request).ok_or("it does not know this follow-up")?;
             let before = before.map(|before| queued(&before).ok_or("it does not know this follow-up")).transpose()?;
             serde_json::to_value(handler.move_follow_up(&moved, before.as_deref(), peer)?)
@@ -356,19 +449,59 @@ pub(crate) fn clean(message: &impl Serialize) -> Res<Value> {
 
 pub(crate) fn check(ask: &Ask) -> Res<()> {
     let (request, text, names) = match ask {
-        Ask::Live { .. } | Ask::Files { .. } | Ask::Move { .. } | Ask::Models { .. } | Ask::SessionModels { .. } | Ask::SessionModes { .. } | Ask::TaskModes { .. } => return Ok(()),
-        Ask::Follow { id } | Ask::Steps { message: id } | Ask::Pictures { message: id } | Ask::Context { session: id } if id.len() <= MAX_ID => return Ok(()),
-        Ask::Work { id, from: other } | Ask::Output { id, step: other } | Ask::Stop { session: id, turn: other } | Ask::Permit { session: id, id: other, .. } if id.len() + other.len() <= MAX_ID => return Ok(()),
+        Ask::Live { .. }
+        | Ask::Files { .. }
+        | Ask::Move { .. }
+        | Ask::Models { .. }
+        | Ask::SessionModels { .. }
+        | Ask::SessionModes { .. }
+        | Ask::TaskModes { .. } => return Ok(()),
+        Ask::Follow { id }
+        | Ask::Steps { message: id }
+        | Ask::Pictures { message: id }
+        | Ask::Context { session: id }
+            if id.len() <= MAX_ID =>
+        {
+            return Ok(());
+        }
+        Ask::Work { id, from: other }
+        | Ask::Output { id, step: other }
+        | Ask::Stop { session: id, turn: other }
+        | Ask::Permit { session: id, id: other, .. }
+            if id.len() + other.len() <= MAX_ID =>
+        {
+            return Ok(());
+        }
         Ask::Give { file } if file.id.len() + file.name.len() <= MAX_ID => return Ok(()),
         Ask::SessionFiles { session } if session.len() <= MAX_ID => return Ok(()),
-        Ask::FindFile { session, from, path } if session.len() <= MAX_ID && from.len() + path.len() <= MAX_ID => return Ok(()),
+        Ask::FindFile { session, from, path } if session.len() <= MAX_ID && from.len() + path.len() <= MAX_ID => {
+            return Ok(());
+        }
         Ask::OpenFile { session, path, .. } if session.len() <= MAX_ID && path.len() <= MAX_ID => return Ok(()),
-        Ask::Question { session, text } if session.len() <= MAX_ID && !text.trim().is_empty() && text.len() <= MAX_TEXT => return Ok(()),
-        Ask::SessionFiles { .. } | Ask::FindFile { .. } | Ask::OpenFile { .. } | Ask::Give { .. } | Ask::Pictures { .. } | Ask::Follow { .. } | Ask::Steps { .. } | Ask::Work { .. } | Ask::Output { .. } | Ask::Context { .. } | Ask::Question { .. } | Ask::Stop { .. } | Ask::Permit { .. } => return Err("The request is not valid.".into()),
+        Ask::Question { session, text }
+            if session.len() <= MAX_ID && !text.trim().is_empty() && text.len() <= MAX_TEXT =>
+        {
+            return Ok(());
+        }
+        Ask::SessionFiles { .. }
+        | Ask::FindFile { .. }
+        | Ask::OpenFile { .. }
+        | Ask::Give { .. }
+        | Ask::Pictures { .. }
+        | Ask::Follow { .. }
+        | Ask::Steps { .. }
+        | Ask::Work { .. }
+        | Ask::Output { .. }
+        | Ask::Context { .. }
+        | Ask::Question { .. }
+        | Ask::Stop { .. }
+        | Ask::Permit { .. } => return Err("The request is not valid.".into()),
         Ask::ChangedFiles { scope, .. } | Ask::Diff { scope, .. } => {
             // The hash ends up on a git command line.
             return match scope {
-                Scope::Commit(hash) if !(4..=64).contains(&hash.len()) || !hash.bytes().all(|b| b.is_ascii_hexdigit()) => {
+                Scope::Commit(hash)
+                    if !(4..=64).contains(&hash.len()) || !hash.bytes().all(|b| b.is_ascii_hexdigit()) =>
+                {
                     Err("That is not a commit.".into())
                 }
                 _ => Ok(()),

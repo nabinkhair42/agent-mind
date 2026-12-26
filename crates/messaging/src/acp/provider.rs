@@ -21,10 +21,38 @@ pub struct Provider {
 }
 
 const ALL: [Provider; 4] = [
-    Provider { agent: Agent::Cursor, name: "Cursor", program: "cursor-agent", args: &["acp"], windows: r"cursor-agent\cursor-agent.cmd", sign_in: "cursor-agent login" },
-    Provider { agent: Agent::Antigravity, name: "Antigravity", program: "agy", args: &["acp"], windows: "", sign_in: "agy login" },
-    Provider { agent: Agent::Kiro, name: "Kiro", program: "kiro-cli", args: &["acp", "--agent-engine=v3"], windows: r"Kiro-Cli\kiro-cli.exe", sign_in: "kiro-cli login" },
-    Provider { agent: Agent::Copilot, name: "GitHub Copilot", program: "copilot", args: &["--acp", "--stdio"], windows: "", sign_in: "copilot login" },
+    Provider {
+        agent: Agent::Cursor,
+        name: "Cursor",
+        program: "cursor-agent",
+        args: &["acp"],
+        windows: r"cursor-agent\cursor-agent.cmd",
+        sign_in: "cursor-agent login",
+    },
+    Provider {
+        agent: Agent::Antigravity,
+        name: "Antigravity",
+        program: "agy",
+        args: &["acp"],
+        windows: "",
+        sign_in: "agy login",
+    },
+    Provider {
+        agent: Agent::Kiro,
+        name: "Kiro",
+        program: "kiro-cli",
+        args: &["acp", "--agent-engine=v3"],
+        windows: r"Kiro-Cli\kiro-cli.exe",
+        sign_in: "kiro-cli login",
+    },
+    Provider {
+        agent: Agent::Copilot,
+        name: "GitHub Copilot",
+        program: "copilot",
+        args: &["--acp", "--stdio"],
+        windows: "",
+        sign_in: "copilot login",
+    },
 ];
 
 pub fn provider(agent: Agent) -> Option<&'static Provider> {
@@ -45,7 +73,8 @@ impl Provider {
     /// What to start: the whole path where it is known, and else the name for the PATH.
     pub fn place(&self) -> String {
         let installed = |local| Path::new(&local).join(self.windows);
-        let place = std::env::var_os("LOCALAPPDATA").filter(|_| cfg!(windows) && !self.windows.is_empty()).map(installed);
+        let place =
+            std::env::var_os("LOCALAPPDATA").filter(|_| cfg!(windows) && !self.windows.is_empty()).map(installed);
         place.filter(|place| place.is_file()).map_or(self.program.into(), |place| place.to_string_lossy().into_owned())
     }
 
@@ -140,7 +169,9 @@ pub fn takes(path: &str) -> bool {
 // shortcut: these files are not documented, use a list of open sessions when Copilot has one.
 fn locks(transcript: &Path) -> Vec<u32> {
     let files = transcript.parent().and_then(|folder| std::fs::read_dir(folder).ok()).into_iter().flatten().flatten();
-    files.filter_map(|file| file.file_name().to_str()?.strip_prefix("inuse.")?.strip_suffix(".lock")?.parse().ok()).collect()
+    files
+        .filter_map(|file| file.file_name().to_str()?.strip_prefix("inuse.")?.strip_suffix(".lock")?.parse().ok())
+        .collect()
 }
 
 /// Whether a program with this number runs. A crash leaves the file of one behind.
@@ -158,7 +189,12 @@ fn runs(program: u32) -> bool {
 fn state(listed: &str, session: &str) -> Option<bool> {
     let row = listed.lines().find(|line| line.split_whitespace().next() == Some(session))?;
     // The title comes last and can hold any word.
-    match row.split_whitespace().find(|word| matches!(word.to_lowercase().as_str(), "active" | "idle"))?.to_lowercase().as_str() {
+    match row
+        .split_whitespace()
+        .find(|word| matches!(word.to_lowercase().as_str(), "active" | "idle"))?
+        .to_lowercase()
+        .as_str()
+    {
         "active" => Some(true),
         _ => Some(false),
     }
@@ -186,7 +222,10 @@ mod tests {
     #[test]
     fn a_session_that_is_open_there_is_seen() {
         let list = "ID    SIZE  MODIFIED  STATUS  TITLE\nab-1  2 KB  1h ago    active  Fix\nab-2  2 KB  1h ago    idle    Keep it active\n";
-        assert_eq!([state(list, "ab-1"), state(list, "ab-2"), state(list, "ab"), state("", "ab-1")], [Some(true), Some(false), None, None]);
+        assert_eq!(
+            [state(list, "ab-1"), state(list, "ab-2"), state(list, "ab"), state("", "ab-1")],
+            [Some(true), Some(false), None, None]
+        );
         let folder = std::env::temp_dir().join(format!("agentmind-locks-{}", std::process::id()));
         std::fs::create_dir_all(&folder).unwrap();
         let copilot = provider(Agent::Copilot).unwrap();
@@ -200,8 +239,17 @@ mod tests {
 
     #[test]
     fn only_a_session_that_the_protocol_finds_goes_on() {
-        let goes = ["/d/cursor/projects/agentmind-acp/agent-transcripts/a/a.jsonl", "/h/.kiro/sessions/0a/sess_a/messages.jsonl", "/h/.gemini/antigravity-cli/brain/a/.system_generated/logs/transcript.jsonl"];
-        let stays = ["/h/.cursor/projects/shop/agent-transcripts/a/a.jsonl", "/h/.kiro/sessions/cli/a.jsonl", "/h/.gemini/antigravity/brain/a/.system_generated/logs/transcript.jsonl", "/h/.claude/projects/x/a.jsonl"];
+        let goes = [
+            "/d/cursor/projects/agentmind-acp/agent-transcripts/a/a.jsonl",
+            "/h/.kiro/sessions/0a/sess_a/messages.jsonl",
+            "/h/.gemini/antigravity-cli/brain/a/.system_generated/logs/transcript.jsonl",
+        ];
+        let stays = [
+            "/h/.cursor/projects/shop/agent-transcripts/a/a.jsonl",
+            "/h/.kiro/sessions/cli/a.jsonl",
+            "/h/.gemini/antigravity/brain/a/.system_generated/logs/transcript.jsonl",
+            "/h/.claude/projects/x/a.jsonl",
+        ];
         assert!(goes.into_iter().all(takes) && !stays.into_iter().any(takes));
     }
 }

@@ -46,7 +46,20 @@ impl Team {
     pub(crate) fn look(self: &Arc<Self>, endpoint: Endpoint, finder: Finder, times: Times) -> Looking {
         let (presses, pressed) = mpsc::unbounded_channel();
         let shown = Arc::new(Shown::default());
-        let look = Look { team: self.clone(), endpoint, shown: shown.clone(), times, rows: Vec::new(), joined: Vec::new(), crossed: None, declined: false, crowded: false, blocked: false, log: finder.log.clone(), team_names: Vec::new() };
+        let look = Look {
+            team: self.clone(),
+            endpoint,
+            shown: shown.clone(),
+            times,
+            rows: Vec::new(),
+            joined: Vec::new(),
+            crossed: None,
+            declined: false,
+            crowded: false,
+            blocked: false,
+            log: finder.log.clone(),
+            team_names: Vec::new(),
+        };
         tokio::spawn(look.run(finder, pressed));
         Looking { team: self.clone(), shown, presses }
     }
@@ -174,7 +187,9 @@ impl Look {
     }
 
     async fn read_names(&mut self) {
-        let names = self.team.db(|s| s.peers()?.into_iter().map(|p| Ok(shown_name(&s.given_name(&p.id)?.unwrap_or(p.name)))).collect());
+        let names = self
+            .team
+            .db(|s| s.peers()?.into_iter().map(|p| Ok(shown_name(&s.given_name(&p.id)?.unwrap_or(p.name)))).collect());
         match names.await {
             Ok(names) => self.team_names = names,
             // Those from before still warn of a computer that has the name of another one.
@@ -204,7 +219,8 @@ impl Look {
             return Some((line, size));
         }
         let id = line.conn.remote_id();
-        let crossing = attempt.as_ref().is_some_and(|attempt| attempt.with == id) && matches!(held(&self.shown.now).step, Step::Calling(_));
+        let crossing = attempt.as_ref().is_some_and(|attempt| attempt.with == id)
+            && matches!(held(&self.shown.now).step, Step::Calling(_));
         if crossing && id < self.endpoint.id() {
             return Some((line, size));
         }
@@ -219,7 +235,10 @@ impl Look {
     fn start(&self, id: &str) -> Option<Attempt> {
         let id = id.parse().ok()?;
         let row = self.rows.iter().find(|row| row.id == id).filter(|row| row.addr.is_some() || row.heard.is_some())?;
-        let addr = EndpointAddr::from_parts(id, [&row.heard, &row.addr].into_iter().flatten().flat_map(|addr| addr.addrs.clone()));
+        let addr = EndpointAddr::from_parts(
+            id,
+            [&row.heard, &row.addr].into_iter().flatten().flat_map(|addr| addr.addrs.clone()),
+        );
         self.shown.step(Step::Calling(id.to_string()));
         Some(self.attempt(id, |talk| Box::pin(talk.call(addr))))
     }
@@ -230,9 +249,19 @@ impl Look {
         self.attempt(line.conn.remote_id(), |talk| Box::pin(talk.answer(line, there)))
     }
 
-    fn attempt(&self, with: EndpointId, work: impl FnOnce(Talk) -> Pin<Box<dyn Future<Output = Step> + Send>>) -> Attempt {
+    fn attempt(
+        &self,
+        with: EndpointId,
+        work: impl FnOnce(Talk) -> Pin<Box<dyn Future<Output = Step> + Send>>,
+    ) -> Attempt {
         let (codes, typed) = mpsc::unbounded_channel();
-        let talk = Talk { team: self.team.clone(), endpoint: self.endpoint.clone(), shown: self.shown.clone(), times: self.times, typed };
+        let talk = Talk {
+            team: self.team.clone(),
+            endpoint: self.endpoint.clone(),
+            shown: self.shown.clone(),
+            times: self.times,
+            typed,
+        };
         Attempt { with, codes, work: work(talk) }
     }
 
@@ -241,7 +270,9 @@ impl Look {
         match &step {
             Step::Connected { .. } => self.log.say("Connecting: done".into()),
             // Its text can have names.
-            Step::Failed(Why::NotJoined(_)) => self.log.say("Connecting: the code was right, but it did not join".into()),
+            Step::Failed(Why::NotJoined(_)) => {
+                self.log.say("Connecting: the code was right, but it did not join".into())
+            }
             Step::Failed(why) => self.log.say(format!("Connecting: {why:?}")),
             _ => {}
         }

@@ -10,7 +10,12 @@ fn one_engine_runs_for_each_folder_and_stops_when_asked() {
     let call = |args: &[&str]| {
         let mut command = Command::new(env!("CARGO_BIN_EXE_agentmind"));
         // No agent can be found, and the person's own folders are out of reach.
-        command.args(args).env("PATH", &home).env("SHELL", home.join("none")).env("HOME", &home).env("USERPROFILE", &home);
+        command
+            .args(args)
+            .env("PATH", &home)
+            .env("SHELL", home.join("none"))
+            .env("HOME", &home)
+            .env("USERPROFILE", &home);
         command.env("AGENTMIND_HOME", home.join("data")).env("CLAUDE_CONFIG_DIR", &home).env("CODEX_HOME", &home);
         for folder in ["XDG_DATA_HOME", "XDG_STATE_HOME", "XDG_CONFIG_HOME", "COPILOT_HOME", "KIRO_HOME", "APPDATA"] {
             command.env(folder, &home);
@@ -32,11 +37,22 @@ fn one_engine_runs_for_each_folder_and_stops_when_asked() {
         "windows" => Some("APPDATA"),
         _ => Some("XDG_CONFIG_HOME"),
     };
-    let everywhere = ["AGENTMIND_HOME", "CLAUDE_CONFIG_DIR", "CODEX_HOME", "COPILOT_HOME", "KIRO_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME"];
+    let everywhere = [
+        "AGENTMIND_HOME",
+        "CLAUDE_CONFIG_DIR",
+        "CODEX_HOME",
+        "COPILOT_HOME",
+        "KIRO_HOME",
+        "XDG_DATA_HOME",
+        "XDG_STATE_HOME",
+    ];
     for var in everywhere.into_iter().chain(only_here) {
         let refused = call(&["team"]).current_dir(&home).env(var, foreign).output().unwrap();
         let says = String::from_utf8_lossy(&refused.stderr).into_owned();
-        assert!(!refused.status.success() && says.contains(&format!("{var} is set to {foreign}, which is not a full path")), "{says}");
+        assert!(
+            !refused.status.success() && says.contains(&format!("{var} is set to {foreign}, which is not a full path")),
+            "{says}"
+        );
     }
     assert_eq!(std::fs::read_dir(&home).unwrap().count(), 0, "nothing was made");
     assert!(call(&["team"]).env("CODEX_HOME", "").output().unwrap().status.success(), "empty counts as not set");
@@ -75,21 +91,44 @@ fn one_engine_runs_for_each_folder_and_stops_when_asked() {
     assert!(says(&["remove", "aaaaaaaa"]).0);
     assert_eq!(says(&["team"]).1, "bbbbbbbb  Studio Mac  last synced: never\n");
     store.note_refusal(&ids[1], true).unwrap();
-    assert!(says(&["team"]).1.contains("Studio Mac  last synced: never  no longer knows this computer: ask for a new invite"));
+    assert!(
+        says(&["team"])
+            .1
+            .contains("Studio Mac  last synced: never  no longer knows this computer: ask for a new invite")
+    );
     assert!(says(&["remove", "Studio", "Mac"]).0);
     assert!(!says(&["remove", "Studio", "Mac"]).0 && !says(&["remove"]).0);
     let tx = store.conn.transaction().unwrap();
-    agentmind::store::put_node(&tx, "session:@1/theirs", "session", "Fix the coupon", "", "2026-01-01T00:00:00Z").unwrap();
+    agentmind::store::put_node(&tx, "session:@1/theirs", "session", "Fix the coupon", "", "2026-01-01T00:00:00Z")
+        .unwrap();
     tx.commit().unwrap();
     let (done, told) = says(&["ask", "theirs", "What", "was", "wrong?"]);
-    assert!(done && told.contains("The session itself did not answer. It is on another computer, and AgentMind does not run here") && told.contains("Fix the coupon"), "{told}");
+    assert!(
+        done && told
+            .contains("The session itself did not answer. It is on another computer, and AgentMind does not run here")
+            && told.contains("Fix the coupon"),
+        "{told}"
+    );
     assert!(!says(&["tell", "theirs", "Look", "again"]).0, "that computer left the team");
     assert!(says(&["ask", "Fix the coupon", "Why?"]).0, "a name does");
     let (done, told) = says(&["ask", "coupons", "Why?"]);
-    assert!(!done && told.contains("No session has exactly that name. This one comes closest. Nothing was sent.") && told.contains("## session:@1/theirs\n> title: Fix the coupon\n"), "{told}");
-    for (look, messages) in [(&["read", "theirs"][..], false), (&["read", "the", "coupon", "session"], false), (&["read", "coupon", "5"], true)] {
+    assert!(
+        !done
+            && told.contains("No session has exactly that name. This one comes closest. Nothing was sent.")
+            && told.contains("## session:@1/theirs\n> title: Fix the coupon\n"),
+        "{told}"
+    );
+    for (look, messages) in [
+        (&["read", "theirs"][..], false),
+        (&["read", "the", "coupon", "session"], false),
+        (&["read", "coupon", "5"], true),
+    ] {
         let (done, told) = says(look);
-        assert!(done && told.contains("> title: Fix the coupon\n> project: unknown\n") && told.contains("The last messages") == messages, "{told}");
+        assert!(
+            done && told.contains("> title: Fix the coupon\n> project: unknown\n")
+                && told.contains("The last messages") == messages,
+            "{told}"
+        );
     }
     assert!(says(&["read", "tell:7"]).1.contains("There is no tell:7."));
     for id in ["gone", "--help", ""] {

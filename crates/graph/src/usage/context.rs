@@ -34,7 +34,17 @@ pub enum Part {
 }
 
 impl Part {
-    pub const ALL: [Self; 9] = [Self::Files, Self::Rules, Self::Tools, Self::Thinking, Self::Skills, Self::Shell, Self::Messages, Self::Notices, Self::System];
+    pub const ALL: [Self; 9] = [
+        Self::Files,
+        Self::Rules,
+        Self::Tools,
+        Self::Thinking,
+        Self::Skills,
+        Self::Shell,
+        Self::Messages,
+        Self::Notices,
+        Self::System,
+    ];
 }
 
 /// A number for each of `Part::ALL`.
@@ -97,7 +107,11 @@ pub struct Written {
 /// None when it was not read on this computer.
 pub fn written(conn: &Connection, session: &str) -> Result<Option<Written>> {
     let Some(path) = steps::transcript(conn, session)?.0 else { return Ok(None) };
-    let size = conn.prepare_cached("SELECT size FROM context WHERE session = ?1")?.query_row([session], |r| r.get(0)).optional()?.flatten();
+    let size = conn
+        .prepare_cached("SELECT size FROM context WHERE session = ?1")?
+        .query_row([session], |r| r.get(0))
+        .optional()?
+        .flatten();
     Ok(Some(Written { agent: Agent::of_source(&path), path, size }))
 }
 
@@ -211,13 +225,23 @@ impl Tally {
         }
         let wrote = std::mem::take(&mut self.wrote);
         let said = wrote.iter().sum::<i64>() / LETTERS;
-        let thought = if tokens.reasoning > 0 { tokens.reasoning } else if self.thought { tokens.output - said } else { 0 };
+        let thought = if tokens.reasoning > 0 {
+            tokens.reasoning
+        } else if self.thought {
+            tokens.output - said
+        } else {
+            0
+        };
         let thought = thought.clamp(0, tokens.output);
         self.thought = false;
         self.now[Part::Thinking as usize] += thought;
         add(&mut self.now, tokens.output - thought, &wrote, i64::MAX >> 40, Part::Messages);
         let by = std::array::from_fn(|ix| self.now[ix] - before[ix]);
-        self.grew.push(Grew { by, used: tokens.total(), cached: if input > 0 { tokens.cached * 100 / input } else { 0 } });
+        self.grew.push(Grew {
+            by,
+            used: tokens.total(),
+            cached: if input > 0 { tokens.cached * 100 / input } else { 0 },
+        });
     }
 
     /// The session was made shorter, and begins again with what stands after this.
@@ -279,7 +303,9 @@ impl Tally {
             }
             Some("user") => {
                 let said = |text: &Value| match text.as_str() {
-                    Some(text) if row["isMeta"] == true && text.starts_with("Base directory for this skill") => Part::Skills,
+                    Some(text) if row["isMeta"] == true && text.starts_with("Base directory for this skill") => {
+                        Part::Skills
+                    }
                     _ if row["isMeta"] == true => Part::Notices,
                     _ => Part::Messages,
                 };
@@ -317,13 +343,18 @@ impl Tally {
         match (row["type"].as_str(), p["type"].as_str()) {
             (Some("compacted"), _) => {
                 self.shorter();
-                self.reads(Part::Messages, if p["replacement_history"].is_null() { &p["message"] } else { &p["replacement_history"] });
+                self.reads(
+                    Part::Messages,
+                    if p["replacement_history"].is_null() { &p["message"] } else { &p["replacement_history"] },
+                );
             }
             (Some("response_item"), Some("message")) => {
                 let first = p["content"][0]["text"].as_str().unwrap_or_default().trim_start();
                 match p["role"].as_str() {
                     Some("assistant") => self.writes(Part::Messages, &p["content"]),
-                    Some("user") if first.starts_with("# AGENTS.md") || first.starts_with("<user_instructions>") => self.reads(Part::Rules, &p["content"]),
+                    Some("user") if first.starts_with("# AGENTS.md") || first.starts_with("<user_instructions>") => {
+                        self.reads(Part::Rules, &p["content"])
+                    }
                     Some("user") if first.starts_with('<') => self.reads(Part::Notices, &p["content"]),
                     Some("user") => self.reads(Part::Messages, &p["content"]),
                     _ => self.reads(Part::System, &p["content"]),
@@ -334,7 +365,9 @@ impl Tally {
                 let input = if p["input"].is_null() { &p["arguments"] } else { &p["input"] };
                 self.calls(&p["call_id"], &p["name"], input);
             }
-            (Some("response_item"), Some("function_call_output" | "custom_tool_call_output")) => self.returns(&p["call_id"], &p["output"]),
+            (Some("response_item"), Some("function_call_output" | "custom_tool_call_output")) => {
+                self.returns(&p["call_id"], &p["output"])
+            }
             // It stands after what the answer wrote, and once more when only the limits of the subscription changed.
             (Some("event_msg"), Some("token_count")) if !p["info"]["last_token_usage"].is_null() => {
                 let info = &p["info"];
@@ -356,7 +389,9 @@ impl Tally {
             Some("session.compaction_complete") => self.shorter(),
             Some("system.message") => self.reads(Part::System, &d["content"]),
             Some("user.message") => self.reads(Part::Messages, &d["content"]),
-            Some("session.usage_record") => self.record = (d["usage"]["apiCallId"].as_str().unwrap_or_default().into(), copilot(&d["usage"])),
+            Some("session.usage_record") => {
+                self.record = (d["usage"]["apiCallId"].as_str().unwrap_or_default().into(), copilot(&d["usage"]))
+            }
             Some("assistant.message") => {
                 if !self.record.0.is_empty() && d["apiCallId"] == *self.record.0 {
                     let (id, tokens) = std::mem::take(&mut self.record);
@@ -382,10 +417,20 @@ impl Tally {
                     match part["type"].as_str() {
                         Some("reasoning") => self.thought = true,
                         Some("tool") => {
-                            let (id, state) = (["callID", "id"].iter().map(|name| &part[*name]).find(|id| id.is_string()), &part["state"]);
+                            let (id, state) = (
+                                ["callID", "id"].iter().map(|name| &part[*name]).find(|id| id.is_string()),
+                                &part["state"],
+                            );
                             let id = id.cloned().unwrap_or_else(|| "no id".into());
-                            self.calls(&id, if part["name"].is_null() { &part["tool"] } else { &part["name"] }, &state["input"]);
-                            self.returns(&id, if state["output"].is_null() { &state["content"] } else { &state["output"] });
+                            self.calls(
+                                &id,
+                                if part["name"].is_null() { &part["tool"] } else { &part["name"] },
+                                &state["input"],
+                            );
+                            self.returns(
+                                &id,
+                                if state["output"].is_null() { &state["content"] } else { &state["output"] },
+                            );
                         }
                         _ => self.writes(Part::Messages, &part["text"]),
                     }
@@ -394,7 +439,12 @@ impl Tally {
             _ => {
                 self.reads(Part::Messages, &data["text"]);
                 self.reads(Part::Messages, &data["files"]);
-                parts.iter().for_each(|part| self.reads(if part["synthetic"] == true { Part::Notices } else { Part::Messages }, if part["text"].is_null() { part } else { &part["text"] }));
+                parts.iter().for_each(|part| {
+                    self.reads(
+                        if part["synthetic"] == true { Part::Notices } else { Part::Messages },
+                        if part["text"].is_null() { part } else { &part["text"] },
+                    )
+                });
             }
         }
     }
@@ -406,7 +456,13 @@ impl Tally {
             let &Grew { used, cached, .. } = answers.last()?;
             let grew: Each = std::array::from_fn(|part| answers.iter().map(|one| one.by[part]).sum());
             let part = Part::ALL.into_iter().max_by_key(|part| grew[*part as usize])?;
-            Some(Bar { answer: ix * several + answers.len(), part, added: grew.iter().sum::<i64>().max(0), used, cached })
+            Some(Bar {
+                answer: ix * several + answers.len(),
+                part,
+                added: grew.iter().sum::<i64>().max(0),
+                used,
+                cached,
+            })
         });
         let bars: Vec<_> = bars.collect();
         let parts = Part::ALL.into_iter().zip(self.now).filter(|(_, n)| *n > 0).collect();
@@ -431,7 +487,9 @@ fn letters(value: &Value) -> i64 {
         Value::String(text) if text.starts_with("data:") => PICTURE,
         Value::String(text) => text.len() as i64,
         Value::Array(all) => all.iter().map(letters).sum(),
-        Value::Object(all) if matches!(all.get("type").and_then(Value::as_str), Some("image" | "input_image")) => PICTURE,
+        Value::Object(all) if matches!(all.get("type").and_then(Value::as_str), Some("image" | "input_image")) => {
+            PICTURE
+        }
         Value::Object(all) => all.iter().filter(|(name, _)| *name != "type").map(|(_, value)| letters(value)).sum(),
         _ => 0,
     }

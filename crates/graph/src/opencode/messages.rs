@@ -13,7 +13,12 @@ use serde_json::Value;
 
 /// OpenCode's names for the errors that say that no credit is left.
 const NO_CREDIT: [&str; 7] = [
-    "provider.quota", "provider.go-limit", "provider.free-limit", "provider.budget-limit", "provider.model-budget-limit", "provider.chatgpt-limit",
+    "provider.quota",
+    "provider.go-limit",
+    "provider.free-limit",
+    "provider.budget-limit",
+    "provider.model-budget-limit",
+    "provider.chatgpt-limit",
     "provider.chatgpt-workspace-limit",
 ];
 
@@ -48,12 +53,19 @@ struct Message {
 impl Message {
     fn of(row: &Row) -> rusqlite::Result<Self> {
         let data: String = row.get(3)?;
-        Ok(Self { id: row.get(0)?, kind: row.get(1)?, created: row.get(2)?, data: serde_json::from_str(&data).unwrap_or_default(), updated: row.get(5)? })
+        Ok(Self {
+            id: row.get(0)?,
+            kind: row.get(1)?,
+            created: row.get(2)?,
+            data: serde_json::from_str(&data).unwrap_or_default(),
+            updated: row.get(5)?,
+        })
     }
 
     /// Version 1 has no row for the end of a turn: its last answer tells how it finished, or failed.
     fn is_last(&self) -> bool {
-        let finish = self.data["finish"].as_str().is_some_and(|f| f != "tool-calls" && f != "unknown") || self.data["error"].is_object();
+        let finish = self.data["finish"].as_str().is_some_and(|f| f != "tool-calls" && f != "unknown")
+            || self.data["error"].is_object();
         self.kind == "assistant" && self.data["role"] == "assistant" && finish
     }
 }
@@ -61,7 +73,13 @@ impl Message {
 impl Database {
     /// Reads the messages that are new. One that was still being written last time has a newer `time_updated` now and is
     /// read again.
-    pub(super) fn messages(&self, ingester: &mut Ingester, tx: &Transaction, session: &str, reading: &mut Reading) -> Res<()> {
+    pub(super) fn messages(
+        &self,
+        ingester: &mut Ingester,
+        tx: &Transaction,
+        session: &str,
+        reading: &mut Reading,
+    ) -> Res<()> {
         let src = &reading.pass.src;
         let from = src.offset as i64;
         let all = (src.used.is_none() && !reading.pass.subagent) || !src.counted;
@@ -128,13 +146,21 @@ impl Database {
     }
 
     /// What the agent said, thought and did.
-    fn answer(&self, ingester: &mut Ingester, tx: &Transaction, reading: &mut Reading, message: &Message, at: &str) -> Res<()> {
+    fn answer(
+        &self,
+        ingester: &mut Ingester,
+        tx: &Transaction,
+        reading: &mut Reading,
+        message: &Message,
+        at: &str,
+    ) -> Res<()> {
         let Message { id, data, .. } = message;
         let Reading { pass, turn, .. } = &mut *reading;
         *turn = live::Turn::default(); // The tools of the answer before this one are over.
         let parts = all_parts(&self.theirs, &self.tables, id, data)?;
         // Until then what has no end is still running.
-        let (completed, over) = (&data["time"]["completed"], data["time"]["completed"].is_number() || data["error"].is_object());
+        let (completed, over) =
+            (&data["time"]["completed"], data["time"]["completed"].is_number() || data["error"].is_object());
         let mut text = Vec::new();
         for (ix, part) in parts.iter().enumerate() {
             match part["type"].as_str() {
@@ -186,7 +212,8 @@ fn idle(tx: &Transaction, pass: &mut Pass, message: &Message, at: &str) -> Res<(
         _ => {
             let error = &message.data["error"];
             let credit = error["type"].as_str().is_some_and(|kind| NO_CREDIT.contains(&kind));
-            let until = error["retryAfterMs"].as_i64().filter(|_| credit).map(|ms| (message.created.saturating_add(ms)) / 1000);
+            let until =
+                error["retryAfterMs"].as_i64().filter(|_| credit).map(|ms| (message.created.saturating_add(ms)) / 1000);
             pass.last.stops(at, if credit { Why::Credit } else { Why::Error }, until)
         }
     }
@@ -210,13 +237,22 @@ fn tool(ingester: &mut Ingester, tx: &Transaction, pass: &mut Pass, part: &Value
         Some("shell" | "bash") if state["status"] == "completed" => {
             let Some(command) = input["command"].as_str().filter(|c| can_commit(c)) else { return Ok(()) };
             let cwd = input["workdir"].as_str().unwrap_or(&pass.src.cwd).to_string();
-            let output: Vec<&str> = state["content"].as_array().into_iter().flatten().filter_map(|c| c["text"].as_str()).collect();
+            let output: Vec<&str> =
+                state["content"].as_array().into_iter().flatten().filter_map(|c| c["text"].as_str()).collect();
             let output = state["output"].as_str().map_or_else(|| output.join("\n"), str::to_string);
-            let from = part["time"]["created"].as_f64().or(state["time"]["start"].as_f64()).map_or(0, |ms| (ms / 1000.) as i64);
+            let from = part["time"]["created"]
+                .as_f64()
+                .or(state["time"]["start"].as_f64())
+                .map_or(0, |ms| (ms / 1000.) as i64);
             // The message can be much older than what the command did.
             let end = [&part["time"]["completed"], &state["time"]["end"]].into_iter().find(|end| end.is_number());
             let end = end.map(|end| iso(tx, end)).transpose()?.filter(|end| !end.is_empty());
-            ingester.commits_of(tx, pass, Run { command, cwd: &cwd, from, output: &output }, end.as_deref().unwrap_or(at))?;
+            ingester.commits_of(
+                tx,
+                pass,
+                Run { command, cwd: &cwd, from, output: &output },
+                end.as_deref().unwrap_or(at),
+            )?;
         }
         _ => {}
     }

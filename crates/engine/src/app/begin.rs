@@ -8,7 +8,7 @@ use agentmind::models::is_id;
 use agentmind::steps;
 use agentmind::store::{Store, held};
 use agentmind_messaging as messaging;
-use agentmind_sync::{Delivery, self as sync};
+use agentmind_sync::{self as sync, Delivery};
 
 impl App {
     /// The models that an agent on a computer offers for a new task. Empty means that the agent decides. Takes a few seconds
@@ -23,7 +23,10 @@ impl App {
             // An older AgentMind there says none.
             let found = match computer {
                 HERE => messaging::task_modes(&homes, agent).unwrap_or_default(),
-                _ => self.team.ask(computer, async |team| team.task_modes(computer, agent.name()).await).map_or(Vec::new(), |modes| their_modes(modes).all),
+                _ => self
+                    .team
+                    .ask(computer, async |team| team.task_modes(computer, agent.name()).await)
+                    .map_or(Vec::new(), |modes| their_modes(modes).all),
             };
             held(&self.task_modes).insert((computer.into(), agent.name()), found);
         }
@@ -57,7 +60,13 @@ impl App {
             _ => match self.team.near().iter().find(|near| near.peer.id == computer) {
                 Some(near) => {
                     let beside = near.live.starts.iter().filter(|_| near.mine);
-                    near.live.agents.iter().filter(|name| FIRST.iter().any(|agent| agent.name() == *name)).chain(beside).filter_map(|name| Agent::named(name)).collect()
+                    near.live
+                        .agents
+                        .iter()
+                        .filter(|name| FIRST.iter().any(|agent| agent.name() == *name))
+                        .chain(beside)
+                        .filter_map(|name| Agent::named(name))
+                        .collect()
                 }
                 None => Vec::new(),
             },
@@ -77,7 +86,9 @@ impl App {
     /// The models that a session can go on with, or a sentence that says why it keeps its own. Can take ten seconds.
     pub fn session_models(&self, session: &str) -> Reply<Vec<Model>> {
         if let Some((computer, there)) = self.elsewhere(session)? {
-            return Ok(their_models(self.team.ask(&computer, async |team| team.session_models(&computer, &there).await)?));
+            return Ok(their_models(
+                self.team.ask(&computer, async |team| team.session_models(&computer, &there).await)?,
+            ));
         }
         crate::team::session_models(&self.folders, session.trim_start_matches("session:"))
     }
@@ -140,9 +151,11 @@ impl App {
             Agent::Antigravity => Some("Not in Antigravity"),
             Agent::Kiro => Some("Not in Kiro"),
             Agent::Cursor => Some("Not in Cursor"),
-            Agent::Claude | Agent::Codex | Agent::OpenCode | Agent::Copilot => {
-                self.agents.open(session).is_some_and(|open| open.busy == Some(true) || open.needs_you.is_some()).then_some("While it works")
-            }
+            Agent::Claude | Agent::Codex | Agent::OpenCode | Agent::Copilot => self
+                .agents
+                .open(session)
+                .is_some_and(|open| open.busy == Some(true) || open.needs_you.is_some())
+                .then_some("While it works"),
         }
     }
 }

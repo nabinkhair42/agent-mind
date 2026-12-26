@@ -11,7 +11,9 @@ use gpui_kit::base::motion::{Transition, transition};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::live_region::LiveRegion;
 use gpui_kit::component::tooltip::Tooltip;
-use gpui_kit::component::{ActiveTheme as _, Disableable as _, ElementExt as _, Icon, IconName, Sizable as _, h_flex, v_flex};
+use gpui_kit::component::{
+    ActiveTheme as _, Disableable as _, ElementExt as _, Icon, IconName, Sizable as _, h_flex, v_flex,
+};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
@@ -92,7 +94,9 @@ impl Composer {
             followup,
             edited,
             open: !followup.editable && self.unfolded.contains(&id),
-            can_move: queue::movable(followup) && self.queue.iter().filter(|f| queue::movable(f)).count() > 1 && !self.is_busy(),
+            can_move: queue::movable(followup)
+                && self.queue.iter().filter(|f| queue::movable(f)).count() > 1
+                && !self.is_busy(),
             lifted: self.lift.as_ref().is_some_and(|lift| lift.id == id),
             waits,
             says,
@@ -109,21 +113,55 @@ impl Composer {
         let icon = match &followup.failed {
             Some(_) => Icon::new(IconName::CircleAlert).text_color(theme::danger(theme)).into_any_element(),
             // What may have reached an offline computer can stay like that for days.
-            None if followup.sending && (state != State::Elsewhere || followup.to.is_none()) => parts::spinner(theme::SMALL_ICON, quiet).into_any_element(),
+            None if followup.sending && (state != State::Elsewhere || followup.to.is_none()) => {
+                parts::spinner(theme::SMALL_ICON, quiet).into_any_element()
+            }
             None => Icon::new(assets::IconName::ListEnd).text_color(quiet).into_any_element(),
         };
-        let icon = div().size_full().when(can_move, |d| d.group_hover(row.group(), |d| d.invisible())).when(lifted, |d| d.invisible()).child(icon);
+        let icon = div()
+            .size_full()
+            .when(can_move, |d| d.group_hover(row.group(), |d| d.invisible()))
+            .when(lifted, |d| d.invisible())
+            .child(icon);
         let handle = can_move.then(|| {
             let grip = Icon::new(assets::IconName::GripVertical).with_size(theme::SMALL_ICON).text_color(quiet);
-            div().absolute().inset_0().when(!lifted, |d| d.invisible().group_hover(row.group(), |d| d.visible())).child(grip)
+            div()
+                .absolute()
+                .inset_0()
+                .when(!lifted, |d| d.invisible().group_hover(row.group(), |d| d.visible()))
+                .child(grip)
         });
-        let about = SharedString::from(if can_move { format!("{}. Drag it to another place, or press", row.says) } else { row.says.clone() });
+        let about = SharedString::from(if can_move {
+            format!("{}. Drag it to another place, or press", row.says)
+        } else {
+            row.says.clone()
+        });
         let about = move |window: &mut Window, cx: &mut App| {
             let about = about.clone();
-            let keys = move |cx: &App| can_move.then(|| h_flex().gap(theme::TIGHT).children([&MoveEarlier as &dyn Action, &MoveLater].into_iter().filter_map(|to| Some(parts::caps(&parts::keys(to, cx)?, cx)))));
-            Tooltip::element(move |_, cx| h_flex().gap(theme::CLOSE).child(div().min_w_0().child(about.clone())).children(keys(cx))).max_w(theme::DIALOG_WIDTH).build(window, cx)
+            let keys = move |cx: &App| {
+                can_move.then(|| {
+                    h_flex().gap(theme::TIGHT).children(
+                        [&MoveEarlier as &dyn Action, &MoveLater]
+                            .into_iter()
+                            .filter_map(|to| Some(parts::caps(&parts::keys(to, cx)?, cx))),
+                    )
+                })
+            };
+            Tooltip::element(move |_, cx| {
+                h_flex().gap(theme::CLOSE).child(div().min_w_0().child(about.clone())).children(keys(cx))
+            })
+            .max_w(theme::DIALOG_WIDTH)
+            .build(window, cx)
         };
-        div().id("state").relative().flex_none().size(theme::SMALL_ICON).text_size(theme::SMALL_ICON).child(icon).children(handle).tooltip(about)
+        div()
+            .id("state")
+            .relative()
+            .flex_none()
+            .size(theme::SMALL_ICON)
+            .text_size(theme::SMALL_ICON)
+            .child(icon)
+            .children(handle)
+            .tooltip(about)
     }
 
     /// Its text, and why it failed. A click opens it in the box, or unfolds it.
@@ -132,11 +170,21 @@ impl Composer {
         let theme = cx.theme();
         let quiet = theme.muted_foreground;
         let (id, editable) = (followup.id, followup.editable);
-        let sender = followup.from.as_ref().map(|name| div().flex_none().text_color(quiet).child(format!("From {name}")));
+        let sender =
+            followup.from.as_ref().map(|name| div().flex_none().text_color(quiet).child(format!("From {name}")));
         let said = pictures::noted(&followup.text);
         let (picture, said) = (pictures::split(&said).0 > 0, pictures::words(&said));
-        let text = if open { secret::whole("followup", said, cx) } else { secret::line("followup", &said.split_whitespace().collect::<Vec<_>>().join(" "), cx) };
-        let icon = picture.then(|| h_flex().flex_none().h(theme::CODE_LINE).child(Icon::new(assets::IconName::Image).with_size(theme::SMALL_ICON).text_color(quiet)));
+        let text = if open {
+            secret::whole("followup", said, cx)
+        } else {
+            secret::line("followup", &said.split_whitespace().collect::<Vec<_>>().join(" "), cx)
+        };
+        let icon = picture.then(|| {
+            h_flex()
+                .flex_none()
+                .h(theme::CODE_LINE)
+                .child(Icon::new(assets::IconName::Image).with_size(theme::SMALL_ICON).text_color(quiet))
+        });
         let refusal = followup.failed.as_deref().map(words::refusal);
         let label = {
             let from = followup.from.as_ref().map_or(String::new(), |name| format!(" from {name}"));
@@ -144,7 +192,9 @@ impl Composer {
             let why = refusal.as_deref().or(row.fixed.as_ref().map(|(why, _)| why.as_str())).unwrap_or_default();
             format!("{}{from}, {place}: {with}{said} {why}", row.says)
         };
-        let below = |color, words: String| div().w_full().whitespace_normal().text_left().text_size(theme::SMALL).text_color(color).child(words);
+        let below = |color, words: String| {
+            div().w_full().whitespace_normal().text_left().text_size(theme::SMALL).text_color(color).child(words)
+        };
         Button::new("text")
             .text()
             .h_auto()
@@ -161,9 +211,22 @@ impl Composer {
                     .min_w_0()
                     .text_size(theme::BODY)
                     .line_height(theme::CODE_LINE)
-                    .child(h_flex().w_full().min_w_0().items_start().gap(theme::CLOSE).children(sender).children(icon).child(div().flex_1().min_w_0().whitespace_normal().text_left().child(text)))
+                    .child(
+                        h_flex()
+                            .w_full()
+                            .min_w_0()
+                            .items_start()
+                            .gap(theme::CLOSE)
+                            .children(sender)
+                            .children(icon)
+                            .child(div().flex_1().min_w_0().whitespace_normal().text_left().child(text)),
+                    )
                     // A long reason would push the other rows out of the tray, so all of it comes with the text.
-                    .children(refusal.map(|why| below(theme::danger(theme), why).when(!open, |d| d.line_clamp(2).text_ellipsis())))
+                    .children(
+                        refusal.map(|why| {
+                            below(theme::danger(theme), why).when(!open, |d| d.line_clamp(2).text_ellipsis())
+                        }),
+                    )
                     // The mark says it too.
                     .children((open && followup.failed.is_none()).then(|| below(quiet, format!("{}.", row.waits)))),
             )
@@ -188,35 +251,75 @@ impl Composer {
         }
         let followup = row.followup;
         let id = followup.id;
-        let step = held.as_ref().and_then(|held| held.step).zip(self.session.as_ref()).and_then(|(step, session)| self.step_button(step, session, cx));
+        let step = held
+            .as_ref()
+            .and_then(|held| held.step)
+            .zip(self.session.as_ref())
+            .and_then(|(step, session)| self.step_button(step, session, cx));
         let quiet = cx.theme().muted_foreground;
         // Without room for the words, the mark says them too.
         let held = held.map(|held| {
             let words = (!self.narrow).then(|| {
-                div().id("held").role(Role::Status).flex_none().text_size(theme::SMALL).text_color(quiet).child(held.short).tooltip(hint(held.whole.into()))
+                div()
+                    .id("held")
+                    .role(Role::Status)
+                    .flex_none()
+                    .text_size(theme::SMALL)
+                    .text_color(quiet)
+                    .child(held.short)
+                    .tooltip(hint(held.whole.into()))
             });
             h_flex().flex_none().gap(theme::CLOSE).children(words).children(step)
         });
         let act = |name: &'static str, icon: assets::IconName, words: &'static str| {
-            Button::new(name).ghost().size(theme::WIDE).p_0().icon(Icon::new(icon).with_size(theme::SMALL_ICON).text_color(quiet)).accessibility_label(words).tooltip(words)
+            Button::new(name)
+                .ghost()
+                .size(theme::WIDE)
+                .p_0()
+                .icon(Icon::new(icon).with_size(theme::SMALL_ICON).text_color(quiet))
+                .accessibility_label(words)
+                .tooltip(words)
         };
         let again = followup.failed.is_some().then(|| {
-            parts::starts(small_button("again", "Send again", cx), assets::IconName::RefreshCw, self.runs(id)).disabled(self.is_busy() && !self.runs(id)).on_click(cx.listener(move |this, _, window, cx| this.send_again(id, window, cx)))
+            parts::starts(small_button("again", "Send again", cx), assets::IconName::RefreshCw, self.runs(id))
+                .disabled(self.is_busy() && !self.runs(id))
+                .on_click(cx.listener(move |this, _, window, cx| this.send_again(id, window, cx)))
         });
         let dimmed = |id: &'static str, icon: assets::IconName| {
             let (why, _) = row.fixed.as_ref()?;
             let icon = Icon::new(icon).with_size(theme::SMALL_ICON).text_color(quiet.opacity(0.4));
-            Some(div().id(id).size(theme::WIDE).flex().items_center().justify_center().child(icon).tooltip(hint(why.into())))
+            Some(
+                div()
+                    .id(id)
+                    .size(theme::WIDE)
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child(icon)
+                    .tooltip(hint(why.into())),
+            )
         };
         let removable = row.fixed.as_ref().map_or(!followup.sending, |(_, removable)| *removable);
-        let (no_edit, no_remove) = (dimmed("no-edit", assets::IconName::Pencil), dimmed("no-remove", assets::IconName::Trash).filter(|_| !removable));
+        let (no_edit, no_remove) = (
+            dimmed("no-edit", assets::IconName::Pencil),
+            dimmed("no-remove", assets::IconName::Trash).filter(|_| !removable),
+        );
         let edit = followup.editable.then(|| {
-            act("edit", assets::IconName::Pencil, "Edit the follow-up").on_click(cx.listener(move |this, _, window, cx| this.start_editing(id, window, cx)))
+            act("edit", assets::IconName::Pencil, "Edit the follow-up")
+                .on_click(cx.listener(move |this, _, window, cx| this.start_editing(id, window, cx)))
         });
         let remove = removable.then(|| {
-            act("remove", assets::IconName::Trash, "Remove the follow-up").on_click(cx.listener(move |this, _, window, cx| this.ask_to_remove(id, window, cx)))
+            act("remove", assets::IconName::Trash, "Remove the follow-up")
+                .on_click(cx.listener(move |this, _, window, cx| this.ask_to_remove(id, window, cx)))
         });
-        actions.children(held).children(again).children(self.join(followup, cx)).children(no_edit).children(edit).children(no_remove).children(remove)
+        actions
+            .children(held)
+            .children(again)
+            .children(self.join(followup, cx))
+            .children(no_edit)
+            .children(edit)
+            .children(no_remove)
+            .children(remove)
     }
 
     /// Gives it to the agent while that works, when the agent can take it.
@@ -226,20 +329,38 @@ impl Composer {
         }
         let id = followup.id;
         let first = self.queue.iter().find(|f| queue::joins(f)).is_some_and(|f| f.id == id);
-        let button = parts::starts(small_button("send-now", "Send now", cx), IconName::ArrowUp, self.runs(id)).disabled(self.is_busy() && !self.runs(id));
+        let button = parts::starts(small_button("send-now", "Send now", cx), IconName::ArrowUp, self.runs(id))
+            .disabled(self.is_busy() && !self.runs(id));
         let button = button.on_click(cx.listener(move |this, _, window, cx| this.send_now(id, window, cx)));
         let words = "The agent reads it after this step";
-        Some(if first { parts::keyed(button, words, &SendNow, cx).into_any_element() } else { button.tooltip(words).into_any_element() })
+        Some(if first {
+            parts::keyed(button, words, &SendNow, cx).into_any_element()
+        } else {
+            button.tooltip(words).into_any_element()
+        })
     }
 
     /// One line of the queue: a mark that says what happens to it, its text, and what the person can do.
-    fn followup(&self, ix: usize, count: usize, held: Option<Notice>, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+    fn followup(
+        &self,
+        ix: usize,
+        count: usize,
+        held: Option<Notice>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
         let row = self.row(ix);
         let (id, lift) = (row.followup.id, self.lift.as_ref());
         // The others make room for the lifted one. Nothing moves in its place, so the row under the pointer stays the same.
         let top = match lift {
             Some(lift) if row.lifted => lift.by,
-            Some(lift) => px(transition(SharedString::from(format!("room-{id}")), lift.room(ix), Transition::new(theme::MOVE), window, cx)),
+            Some(lift) => px(transition(
+                SharedString::from(format!("room-{id}")),
+                lift.room(ix),
+                Transition::new(theme::MOVE),
+                window,
+                cx,
+            )),
             None => px(0.),
         };
         let icon = self.mark(&row, cx);
@@ -248,7 +369,8 @@ impl Composer {
         let theme = cx.theme();
         // Everything stands on the first line, also when the row has more.
         let first = |d: Div| d.h(theme::QUEUE_ROW).flex().flex_none().items_center();
-        let lifted_look = |d: Stateful<Div>| d.bg(theme::composer(theme)).when(!theme.is_dark(), |d| d.bg(theme.popover)).shadow_md();
+        let lifted_look =
+            |d: Stateful<Div>| d.bg(theme::composer(theme)).when(!theme.is_dark(), |d| d.bg(theme.popover)).shadow_md();
         let slot = h_flex()
             .id(("followup", id as u64))
             .group(row.group())
@@ -305,7 +427,8 @@ impl Composer {
         lift.by = (y - lift.grab).clamp(first.top(), (last.bottom() - lift.height).max(first.top())) - home.top();
         let middle = home.top() + lift.by + lift.height / 2.;
         // It passes a row when its middle does.
-        lift.to = self.places.iter().enumerate().filter(|(ix, place)| *ix != lift.from && place.center().y < middle).count();
+        lift.to =
+            self.places.iter().enumerate().filter(|(ix, place)| *ix != lift.from && place.center().y < middle).count();
         // The next row in that direction comes into view, so the way goes on in a long queue.
         let ahead = if lift.to < lift.from { lift.to.saturating_sub(1) } else { lift.to + 1 };
         self.scroll.scroll_to_item(ahead.min(self.places.len() - 1));
@@ -329,7 +452,11 @@ impl Composer {
     }
 
     fn place(&mut self, from: usize, to: usize, window: &mut Window, cx: &mut Context<Self>) {
-        let (Some(session), Some(before)) = (self.session.as_ref().map(|s| s.id.clone()), queue::before(&self.queue, from, to)) else { return };
+        let (Some(session), Some(before)) =
+            (self.session.as_ref().map(|s| s.id.clone()), queue::before(&self.queue, from, to))
+        else {
+            return;
+        };
         let backend = self.shared.backend.clone();
         let row = self.queue.remove(from);
         let id = row.id;
@@ -337,11 +464,25 @@ impl Composer {
         self.all.retain(|f| f.id != id);
         let place = before.and_then(|before| self.all.iter().position(|f| f.id == before)).unwrap_or(self.all.len());
         self.all.insert(place, row);
-        self.hand_over("The follow-up was not moved.", window, cx, move || backend.move_followup(&session, id, before), |_, _, _| {}, |_| {});
+        self.hand_over(
+            "The follow-up was not moved.",
+            window,
+            cx,
+            move || backend.move_followup(&session, id, before),
+            |_, _, _| {},
+            |_| {},
+        );
         cx.emit(Did::Read);
     }
 
-    pub(super) fn tray(&mut self, question: Option<AnyElement>, held: Option<Notice>, trouble: Option<String>, window: &mut Window, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
+    pub(super) fn tray(
+        &mut self,
+        question: Option<AnyElement>,
+        held: Option<Notice>,
+        trouble: Option<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<impl IntoElement + use<>> {
         let count = self.queue.len();
         self.places.resize(count, Bounds::default());
         self.rows.retain(|id, _| self.queue.iter().any(|f| f.id == *id));
@@ -349,7 +490,9 @@ impl Composer {
             self.rows.entry(followup.id).or_insert_with(|| cx.focus_handle());
         }
         // It ended without a drop, or its row is gone: then everything goes back.
-        if self.lift.as_ref().is_some_and(|lift| !cx.has_active_drag() || self.queue.get(lift.from).is_none_or(|f| f.id != lift.id || !queue::movable(f))) {
+        if self.lift.as_ref().is_some_and(|lift| {
+            !cx.has_active_drag() || self.queue.get(lift.from).is_none_or(|f| f.id != lift.id || !queue::movable(f))
+        }) {
             self.lift = None;
         }
         // The row that the keyboard comes to may be out of sight.
@@ -360,7 +503,11 @@ impl Composer {
         }
         self.reached = id;
         let waits = self.queue.iter().position(|f| f.failed.is_none() && !f.sending);
-        let rows: Vec<_> = (0..count).map(|ix| self.followup(ix, count, held.clone().filter(|_| waits == Some(ix)), window, cx).into_any_element()).collect();
+        let rows: Vec<_> = (0..count)
+            .map(|ix| {
+                self.followup(ix, count, held.clone().filter(|_| waits == Some(ix)), window, cx).into_any_element()
+            })
+            .collect();
         let list = v_flex()
             .id("queue")
             .role(Role::List)
@@ -371,12 +518,24 @@ impl Composer {
             .p(theme::TIGHT)
             .track_scroll(&self.scroll)
             .children(rows)
-            .on_drag_move(cx.listener(|this, event: &DragMoveEvent<Lifted>, _, cx| this.drag(event.event.position.y, cx)))
+            .on_drag_move(
+                cx.listener(|this, event: &DragMoveEvent<Lifted>, _, cx| this.drag(event.event.position.y, cx)),
+            )
             // Wherever the pointer lets go.
             .capture_any_mouse_up(cx.listener(|this, _, window, cx| this.drop_lifted(window, cx)))
             .on_mouse_up_out(MouseButton::Left, cx.listener(|this, _, window, cx| this.drop_lifted(window, cx)));
-        let folder = self.session.as_ref().filter(|session| session.computer.is_none()).and_then(|session| session.folder.clone());
+        let folder = self
+            .session
+            .as_ref()
+            .filter(|session| session.computer.is_none())
+            .and_then(|session| session.folder.clone());
         let said = LiveRegion::new("moved", self.said.clone()).absolute().size_0().overflow_hidden();
-        (count > 0 || trouble.is_some() || question.is_some()).then(|| shelf(cx).children(question).children((count > 0).then_some(list)).children(trouble.map(|why| refused(why, folder, cx))).child(said))
+        (count > 0 || trouble.is_some() || question.is_some()).then(|| {
+            shelf(cx)
+                .children(question)
+                .children((count > 0).then_some(list))
+                .children(trouble.map(|why| refused(why, folder, cx)))
+                .child(said)
+        })
     }
 }

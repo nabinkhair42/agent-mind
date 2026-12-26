@@ -34,14 +34,19 @@ fn only_pictures_on_the_disk_are_shown(cx: &mut TestAppContext) {
 fn pictures_on_another_computer_are_asked_for_again_later(cx: &mut TestAppContext) {
     let data = std::env::temp_dir().join(format!("agentmind-asked-{}", std::process::id()));
     std::fs::create_dir_all(&data).unwrap();
-    let backend = Arc::new(Backend::open(agentmind_engine::Folders { data: data.clone(), ..Default::default() }).unwrap());
+    let backend =
+        Arc::new(Backend::open(agentmind_engine::Folders { data: data.clone(), ..Default::default() }).unwrap());
     let files = cx.update(|cx| cx.new(|_| Files::default()));
     let mut ask = |computer: Option<&str>| {
         files.update(cx, |files, cx| {
             files.open(None, computer.map(Into::into), cx);
             files.prepare_sent(7, &backend, cx);
             files.prepare_sent(8, &backend, cx);
-            assert_eq!(files.sent.values().filter(|small| small.reading).count(), if computer.is_some() { 1 } else { 2 }, "one at a time from there");
+            assert_eq!(
+                files.sent.values().filter(|small| small.reading).count(),
+                if computer.is_some() { 1 } else { 2 },
+                "one at a time from there"
+            );
         });
         cx.run_until_parked();
         files.update(cx, |files, cx| {
@@ -88,12 +93,16 @@ fn a_picture_opens_also_beside_another_message_with_one(cx: &mut TestAppContext)
     struct Page(Entity<Files>, Arc<Backend>);
     impl Render for Page {
         fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-            v_flex().w(px(400.)).items_start().children([7, 8].map(|message| sent_pictures(&self.0, &self.1, message, 1, cx)))
+            v_flex()
+                .w(px(400.))
+                .items_start()
+                .children([7, 8].map(|message| sent_pictures(&self.0, &self.1, message, 1, cx)))
         }
     }
     let data = std::env::temp_dir().join(format!("agentmind-beside-{}", std::process::id()));
     std::fs::create_dir_all(&data).unwrap();
-    let backend = Arc::new(Backend::open(agentmind_engine::Folders { data: data.clone(), ..Default::default() }).unwrap());
+    let backend =
+        Arc::new(Backend::open(agentmind_engine::Folders { data: data.clone(), ..Default::default() }).unwrap());
     let mut png = std::io::Cursor::new(Vec::new());
     image::RgbaImage::new(4, 4).write_to(&mut png, image::ImageFormat::Png).unwrap();
     let png = png.into_inner();
@@ -114,7 +123,11 @@ fn a_picture_opens_also_beside_another_message_with_one(cx: &mut TestAppContext)
     // The lower one: the upper one must not take the end of its click.
     cx.simulate_click(Point { x: px(10.), y: px(110.) }, Modifiers::default());
     cx.run_until_parked();
-    assert_eq!(cx.update(|window, cx| window.notifications(cx).len()), 1, "the graph has no such message, and that is said");
+    assert_eq!(
+        cx.update(|window, cx| window.notifications(cx).len()),
+        1,
+        "the graph has no such message, and that is said"
+    );
     std::fs::remove_dir_all(data).unwrap();
 }
 
@@ -123,7 +136,10 @@ fn a_picture_leaves_no_empty_place_below_it(cx: &mut TestAppContext) {
     let cx = cx.add_empty_window();
     for (wide, height) in [(700., 300.), (400., 240.)] {
         cx.draw(Point::default(), size(px(wide), px(900.)), |_, _| {
-            v_flex().w_full().child(v_flex().w_full().items_start().child(frame(size(px(500.), px(300.)), div()))).child(div().debug_selector(|| "below".into()).h(px(10.)))
+            v_flex()
+                .w_full()
+                .child(v_flex().w_full().items_start().child(frame(size(px(500.), px(300.)), div())))
+                .child(div().debug_selector(|| "below".into()).h(px(10.)))
         });
         assert_eq!(cx.debug_bounds("below").unwrap().top(), px(height), "{wide}");
     }
@@ -138,11 +154,16 @@ fn small_pictures_far_from_the_screen_leave_and_come_back(cx: &mut TestAppContex
     let look = |message: i64, cx: &mut TestAppContext| {
         let png = png.clone();
         files.update(cx, |files, cx| {
-            files.sent.values_mut().for_each(|small| small.near = small.near.and_then(|near| near.checked_sub(DRAWN * 2)));
+            files
+                .sent
+                .values_mut()
+                .for_each(|small| small.near = small.near.and_then(|near| near.checked_sub(DRAWN * 2)));
             files.prepare_these(message, move || Some(vec![Sent::Bytes(png)]), cx);
         });
         cx.run_until_parked();
-        files.read_with(cx, |files, _| (files.sent[&0].known, files.sent[&0].whole(), files.sent.values().filter(|small| small.whole()).count()))
+        files.read_with(cx, |files, _| {
+            (files.sent[&0].known, files.sent[&0].whole(), files.sent.values().filter(|small| small.whole()).count())
+        })
     };
     let last = SMALL_KEPT as i64;
     let seen: Vec<_> = (0..=last).map(|message| look(message, cx)).collect();

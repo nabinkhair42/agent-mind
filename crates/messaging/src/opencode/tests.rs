@@ -36,7 +36,8 @@ fn serve(name: &str, answer: impl Fn(&str, &str) -> Option<(u16, Value)> + Send 
             while !head.ends_with("\r\n\r\n") {
                 stream.read_line(&mut head).unwrap();
             }
-            let length: usize = head.lines().find_map(|l| l.strip_prefix("Content-Length: ")?.parse().ok()).unwrap_or(0);
+            let length: usize =
+                head.lines().find_map(|l| l.strip_prefix("Content-Length: ")?.parse().ok()).unwrap_or(0);
             let mut body = vec![0; length];
             stream.read_exact(&mut body).unwrap();
             let expected = format!("Authorization: Basic {}", data_encoding::BASE64.encode(b"opencode:quokka-77"));
@@ -47,7 +48,11 @@ fn serve(name: &str, answer: impl Fn(&str, &str) -> Option<(u16, Value)> + Send 
             let Some((status, answer)) = answer else { continue };
             let answer = answer.to_string();
             // The client may have hung up on an answer that is too large.
-            let _ = write!(stream.get_mut(), "HTTP/1.1 {status} Made up\r\nContent-Length: {}\r\n\r\n{answer}", answer.len());
+            let _ = write!(
+                stream.get_mut(),
+                "HTTP/1.1 {status} Made up\r\nContent-Length: {}\r\n\r\n{answer}",
+                answer.len()
+            );
         }
     });
     dir
@@ -68,15 +73,22 @@ fn sessions_come_from_the_server_and_follow_ups_are_queued_there() {
     let dir = serve("list", move |line, body| {
         log.lock().unwrap().push(format!("{line} {body}"));
         Some(match () {
-            _ if line.starts_with("GET /api/session?") => (200, json!({ "data": [
+            _ if line.starts_with("GET /api/session?") => (
+                200,
+                json!({ "data": [
                 { "id": "ses_a", "time": { "updated": now() }, "location": { "directory": "/w" } },
                 { "id": "ses_old", "time": { "updated": 1 }, "location": { "directory": "/o" } },
                 { "id": "ses_child", "parentID": "ses_a", "time": { "updated": now() } },
                 { "id": "ses_grandchild", "parentID": "ses_child", "time": { "updated": now() } },
                 { "id": "ses_asks", "time": { "updated": now() }, "location": { "directory": "/q" } },
-                { "id": "ses_busy", "time": { "updated": 1 }, "location": { "directory": "/b" } } ] })),
-            _ if line.starts_with("GET /api/session/active") => (200, json!({ "data": { "ses_busy": {}, "ses_grandchild": {}, "ses_asks": {} } })),
-            _ if line.starts_with("GET /api/session/ses_grandchild/permission ") => (200, json!({ "data": [{ "id": "per_1" }] })),
+                { "id": "ses_busy", "time": { "updated": 1 }, "location": { "directory": "/b" } } ] }),
+            ),
+            _ if line.starts_with("GET /api/session/active") => {
+                (200, json!({ "data": { "ses_busy": {}, "ses_grandchild": {}, "ses_asks": {} } }))
+            }
+            _ if line.starts_with("GET /api/session/ses_grandchild/permission ") => {
+                (200, json!({ "data": [{ "id": "per_1" }] }))
+            }
             _ if line.starts_with("GET /api/session/ses_asks/form ") => (200, json!({ "data": [{ "id": "frm_1" }] })),
             _ if line.contains("/permission ") || line.contains("/form ") => (200, json!({ "data": [] })),
             _ if line.starts_with("POST /api/session/ses_a/prompt") => (200, json!({})),
@@ -92,30 +104,46 @@ fn sessions_come_from_the_server_and_follow_ups_are_queued_there() {
     std::fs::write(dir.join("service.json"), service).unwrap();
     let listed = |finished: &[&str]| {
         let finished: Vec<_> = finished.iter().map(|id| (id.to_string(), "/kept".to_string())).collect();
-        let mut got: Vec<_> = sessions(&dir, &finished).unwrap().into_iter().map(|s| (s.session, s.cwd, s.busy, s.needs_you)).collect();
+        let mut got: Vec<_> =
+            sessions(&dir, &finished).unwrap().into_iter().map(|s| (s.session, s.cwd, s.busy, s.needs_you)).collect();
         got.sort();
         got
     };
     // One that is older than a day, and one that is older than the fifty in the list.
-    let finished: Vec<_> = listed(&["ses_old", "ses_older"]).into_iter().filter(|s| s.0.starts_with("ses_old")).collect();
-    assert_eq!(finished, [("ses_old".into(), "/o".into(), Some(false), None), ("ses_older".into(), "/kept".into(), Some(false), None)]);
+    let finished: Vec<_> =
+        listed(&["ses_old", "ses_older"]).into_iter().filter(|s| s.0.starts_with("ses_old")).collect();
+    assert_eq!(
+        finished,
+        [("ses_old".into(), "/o".into(), Some(false), None), ("ses_older".into(), "/kept".into(), Some(false), None)]
+    );
     let got = listed(&[]);
-    assert_eq!(got, [
-        ("ses_a".into(), "/w".into(), Some(false), Some("It needs your permission to continue.".into())),
-        ("ses_asks".into(), "/q".into(), Some(true), Some("It asked you a question.".into())),
-        ("ses_busy".into(), "/b".into(), Some(true), None),
-    ]);
+    assert_eq!(
+        got,
+        [
+            ("ses_a".into(), "/w".into(), Some(false), Some("It needs your permission to continue.".into())),
+            ("ses_asks".into(), "/q".into(), Some(true), Some("It asked you a question.".into())),
+            ("ses_busy".into(), "/b".into(), Some(true), None),
+        ]
+    );
     send(&dir, "ses_a", "k0", "stop there", true, &[], &Choice::default()).unwrap();
     send(&dir, "ses_a", "k3", "what is this", false, &[("image/png", "b25l".into())], &Choice::default()).unwrap();
     send(&dir, "ses_a", "k1", "do this next", false, &[], &Choice::default()).unwrap();
-    assert!(send(&dir, "ses_gone", "k2", "hi", false, &[], &Choice::default()).unwrap_err().to_string().contains("does not know this session"));
+    assert!(
+        send(&dir, "ses_gone", "k2", "hi", false, &[], &Choice::default())
+            .unwrap_err()
+            .to_string()
+            .contains("does not know this session")
+    );
     std::fs::remove_dir_all(&dir).unwrap();
 
     let requests = requests.lock().unwrap();
     let sent = requests.iter().rfind(|r| r.starts_with("POST /api/session/ses_a/prompt")).unwrap();
     let body: Value = serde_json::from_str(sent.splitn(4, ' ').nth(3).unwrap()).unwrap();
     assert_eq!(body, json!({ "id": "msg_k1", "text": "do this next", "delivery": "queue" }));
-    let body = |key: &str| serde_json::from_str::<Value>(requests.iter().find(|r| r.contains(key)).unwrap().splitn(4, ' ').nth(3).unwrap()).unwrap();
+    let body = |key: &str| {
+        serde_json::from_str::<Value>(requests.iter().find(|r| r.contains(key)).unwrap().splitn(4, ' ').nth(3).unwrap())
+            .unwrap()
+    };
     assert_eq!(body("msg_k3")["files"], json!([{ "name": "picture", "uri": "data:image/png;base64,b25l" }]));
     assert!(requests.iter().any(|r| r.contains("msg_k0") && r.contains(r#""delivery":"steer""#)));
     assert!(requests.iter().all(|r| !r.contains("quokka-77")), "the password is only in the header, never in a path");
@@ -128,8 +156,12 @@ fn a_command_runs_through_a_request_of_its_own() {
     let dir = serve("command", move |line, body| {
         log.lock().unwrap().push(format!("{line} {body}"));
         match () {
-            _ if line.starts_with("GET /api/session/ses_a ") => Some((200, json!({ "data": { "location": { "directory": "/my shop/é" } } }))),
-            _ if line.starts_with("GET /api/command?") => Some((200, json!({ "data": [{ "name": "review", "description": "Look" }, { "name": "notes" }] }))),
+            _ if line.starts_with("GET /api/session/ses_a ") => {
+                Some((200, json!({ "data": { "location": { "directory": "/my shop/é" } } })))
+            }
+            _ if line.starts_with("GET /api/command?") => {
+                Some((200, json!({ "data": [{ "name": "review", "description": "Look" }, { "name": "notes" }] })))
+            }
             _ if body.contains("\"gone\"") => Some((404, json!({ "message": "Command not found: gone" }))),
             _ if body.contains("\"lost\"") => None,
             _ => Some((204, Value::Null)),
@@ -138,13 +170,23 @@ fn a_command_runs_through_a_request_of_its_own() {
     let command = |name: &str, about: &str| crate::Command { name: name.into(), about: about.into() };
     assert_eq!(commands(&dir, "ses_a").unwrap(), [command("review", "Look"), command("notes", "")]);
     send(&dir, "ses_a", "k", "/review the cart", false, &[], &Choice::default()).unwrap();
-    assert!(send(&dir, "ses_a", "k", "/gone", false, &[], &Choice::default()).unwrap_err().to_string().contains("(404): Command not found"));
+    assert!(
+        send(&dir, "ses_a", "k", "/gone", false, &[], &Choice::default())
+            .unwrap_err()
+            .to_string()
+            .contains("(404): Command not found")
+    );
     let lost = send(&dir, "ses_a", "k", "/lost", false, &[], &Choice::default()).unwrap_err().to_string();
     assert!(lost.contains("may have arrived") && !lost.contains("twice"), "{lost}");
     std::fs::remove_dir_all(&dir).unwrap();
     let requests = requests.lock().unwrap();
-    assert!(requests[1].starts_with("GET /api/command?location%5Bdirectory%5D=%2Fmy%20shop%2F%C3%A9 "), "{}", requests[1]);
-    let body: Value = serde_json::from_str(requests[2].strip_prefix("POST /api/session/ses_a/command HTTP/1.1 ").unwrap()).unwrap();
+    assert!(
+        requests[1].starts_with("GET /api/command?location%5Bdirectory%5D=%2Fmy%20shop%2F%C3%A9 "),
+        "{}",
+        requests[1]
+    );
+    let body: Value =
+        serde_json::from_str(requests[2].strip_prefix("POST /api/session/ses_a/command HTTP/1.1 ").unwrap()).unwrap();
     assert_eq!(body, json!({ "name": "review", "text": "the cart", "delivery": "queue" }));
 }
 
@@ -156,19 +198,30 @@ fn a_session_changes_its_mode_before_it_gets_the_text() {
         log.lock().unwrap().push(format!("{line} {body}"));
         let agent = |id: &str, mode: &str, hidden: bool| json!({ "id": id, "name": id.to_uppercase(), "description": "Does this. And that.", "mode": mode, "hidden": hidden });
         Some(match () {
-            _ if line.starts_with("GET /api/session/ses_a ") => (200, json!({ "data": { "location": { "directory": "/w" }, "agent": "build" } })),
-            _ if line.starts_with("GET /api/agent?location%5Bdirectory%5D=%2Fw ") => {
-                (200, json!({ "data": [agent("build", "primary", false), agent("mine", "all", false), agent("explore", "subagent", false), agent("title", "primary", true)] }))
+            _ if line.starts_with("GET /api/session/ses_a ") => {
+                (200, json!({ "data": { "location": { "directory": "/w" }, "agent": "build" } }))
             }
+            _ if line.starts_with("GET /api/agent?location%5Bdirectory%5D=%2Fw ") => (
+                200,
+                json!({ "data": [agent("build", "primary", false), agent("mine", "all", false), agent("explore", "subagent", false), agent("title", "primary", true)] }),
+            ),
             _ => (200, json!({})),
         })
     });
     let mode = |id: &str| Mode { id: id.into(), name: id.to_uppercase(), about: "Does this".into() };
-    assert_eq!(modes(&dir, "ses_a").unwrap(), Modes { now: Some(mode("build")), all: vec![mode("build"), mode("mine")], ..Modes::default() });
+    assert_eq!(
+        modes(&dir, "ses_a").unwrap(),
+        Modes { now: Some(mode("build")), all: vec![mode("build"), mode("mine")], ..Modes::default() }
+    );
     requests.lock().unwrap().clear();
     let with = |id: &str| Choice { mode: Some(id.into()), ..Choice::default() };
     send(&dir, "ses_a", "k", "hi", false, &[], &with("mine")).unwrap();
-    assert!(send(&dir, "ses_a", "k2", "never", false, &[], &with("explore")).unwrap_err().to_string().contains("does not offer this mode"));
+    assert!(
+        send(&dir, "ses_a", "k2", "never", false, &[], &with("explore"))
+            .unwrap_err()
+            .to_string()
+            .contains("does not offer this mode")
+    );
     std::fs::remove_dir_all(&dir).unwrap();
     let requests = requests.lock().unwrap();
     let posts: Vec<_> = requests.iter().filter_map(|line| line.strip_prefix("POST /api/session/ses_a/")).collect();
@@ -183,31 +236,46 @@ fn a_session_changes_its_model_before_it_gets_the_text() {
     let dir = serve("model", move |line, body| {
         log.lock().unwrap().push(format!("{line} {body}"));
         Some(match () {
-            _ if line.starts_with("GET /api/session/ses_a ") => (200, json!({ "data": { "location": { "directory": "/w" }, "model": { "providerID": "near", "id": "glm-6" } } })),
-            _ if line.starts_with("GET /api/model?location%5Bdirectory%5D=%2Fw ") => (200, json!({ "data": [
+            _ if line.starts_with("GET /api/session/ses_a ") => (
+                200,
+                json!({ "data": { "location": { "directory": "/w" }, "model": { "providerID": "near", "id": "glm-6" } } }),
+            ),
+            _ if line.starts_with("GET /api/model?location%5Bdirectory%5D=%2Fw ") => (
+                200,
+                json!({ "data": [
                 { "id": "gpt-6-sol", "providerID": "far", "variants": [{ "id": "low" }, { "id": "a b" }, { "id": "high" }], "experimental": { "defaultVariant": "low" } },
                 { "id": "glm-6", "providerID": "far" }, { "id": "glm-6", "providerID": "near", "variants": [] },
-                { "id": "gone", "providerID": "far", "enabled": false }, { "id": "--odd x", "providerID": "far" } ] })),
+                { "id": "gone", "providerID": "far", "enabled": false }, { "id": "--odd x", "providerID": "far" } ] }),
+            ),
             _ if body.contains("unknown") => (404, json!({ "message": "Model not found" })),
             _ if line.contains("/model ") => (204, Value::Null),
             _ => (200, json!({})),
         })
     });
-    let listed: Vec<_> = models(&dir, "ses_a").unwrap().into_iter().map(|m| (m.id, m.name, m.efforts, m.effort)).collect();
+    let listed: Vec<_> =
+        models(&dir, "ses_a").unwrap().into_iter().map(|m| (m.id, m.name, m.efforts, m.effort)).collect();
     let efforts = vec!["low".to_string(), "high".into()];
-    assert_eq!(listed, [
-        ("near/glm-6".into(), "GLM 6 (near)".into(), vec![], None),
-        ("far/gpt-6-sol".into(), "GPT 6 Sol".into(), efforts, Some("low".into())),
-        ("far/glm-6".into(), "GLM 6 (far)".into(), vec![], None),
-    ]);
+    assert_eq!(
+        listed,
+        [
+            ("near/glm-6".into(), "GLM 6 (near)".into(), vec![], None),
+            ("far/gpt-6-sol".into(), "GPT 6 Sol".into(), efforts, Some("low".into())),
+            ("far/glm-6".into(), "GLM 6 (far)".into(), vec![], None),
+        ]
+    );
     requests.lock().unwrap().clear();
     send(&dir, "ses_a", "k", "hi", false, &[], &Choice::new(Some("far/gpt-6-sol"), Some("high"))).unwrap();
-    let refused = send(&dir, "ses_a", "k2", "never", false, &[], &Choice::new(Some("far/unknown"), None)).unwrap_err().to_string();
+    let refused = send(&dir, "ses_a", "k2", "never", false, &[], &Choice::new(Some("far/unknown"), None))
+        .unwrap_err()
+        .to_string();
     assert!(refused.contains("nothing was sent (404): Model not found"), "{refused}");
     std::fs::remove_dir_all(&dir).unwrap();
     let requests = requests.lock().unwrap();
     let model = requests[0].strip_prefix("POST /api/session/ses_a/model HTTP/1.1 ").unwrap();
-    assert_eq!(serde_json::from_str::<Value>(model).unwrap(), json!({ "model": { "providerID": "far", "id": "gpt-6-sol", "variant": "high" } }));
+    assert_eq!(
+        serde_json::from_str::<Value>(model).unwrap(),
+        json!({ "model": { "providerID": "far", "id": "gpt-6-sol", "variant": "high" } })
+    );
     assert!(requests[1].starts_with("POST /api/session/ses_a/prompt ") && requests.len() == 3, "{requests:?}");
 }
 
@@ -226,7 +294,13 @@ fn a_fork_is_a_copy_and_its_first_message_waits_in_the_queue() {
     });
     let store = agentmind::store::Store::open(Path::new(":memory:")).unwrap();
     for id in ["ses_a", "ses_odd", "ses_gone", "--x"] {
-        store.conn.execute("INSERT INTO source(path, offset, session, cwd, title, custom_title) VALUES (?1, 0, ?1, '/w', '', 0)", [id]).unwrap();
+        store
+            .conn
+            .execute(
+                "INSERT INTO source(path, offset, session, cwd, title, custom_title) VALUES (?1, 0, ?1, '/w', '', 0)",
+                [id],
+            )
+            .unwrap();
     }
     let homes = crate::Homes { opencode: dir.clone(), ..Default::default() };
     let fork = |id: &str, text| crate::fork(&store, &homes, Agent::OpenCode, id, text).map_err(|e| e.to_string());
@@ -244,7 +318,10 @@ fn a_fork_is_a_copy_and_its_first_message_waits_in_the_queue() {
     let requests = requests.lock().unwrap();
     assert_eq!(requests[0], "POST /api/session/ses_a/fork HTTP/1.1 {}");
     assert_eq!(requests[3], r#"POST /api/session/ses_a/fork HTTP/1.1 {"before":"msg_2"}"#);
-    assert!(requests[4].contains(r#""steer""#) && requests[5].contains(r#""queue""#), "the first message goes along with OpenCode's note");
+    assert!(
+        requests[4].contains(r#""steer""#) && requests[5].contains(r#""queue""#),
+        "the first message goes along with OpenCode's note"
+    );
     assert_eq!(requests.len(), 7, "nothing is asked without text, for an unknown session or a strange id");
 }
 
@@ -255,7 +332,9 @@ fn a_stop_ends_only_the_turn_it_was_meant_for_and_the_queue_waits() {
     let dir = serve("stop", move |line, _| {
         log.lock().unwrap().push(line.to_string());
         Some(match () {
-            _ if line.starts_with("GET /api/session/ses_a/message?limit=1&order=desc&type=idle ") => (200, json!({ "data": [{ "id": *ended.lock().unwrap() }] })),
+            _ if line.starts_with("GET /api/session/ses_a/message?limit=1&order=desc&type=idle ") => {
+                (200, json!({ "data": [{ "id": *ended.lock().unwrap() }] }))
+            }
             _ if line.starts_with("POST /api/session/ses_a/interrupt ") => (200, json!({ "interrupted": true })),
             _ => (404, json!({})),
         })
@@ -289,7 +368,10 @@ fn a_finished_session_goes_on_after_the_server_was_started() {
     assert_eq!(ready(), [Some(false)], "no server runs");
     std::fs::write(&file, json!({ "url": "http://127.0.0.1:1", "password": "quokka-77" }).to_string()).unwrap();
     assert_eq!(ready(), [Some(false)], "it left its address behind");
-    assert!(post(&dir, "/api/session/ses_old/prompt", json!({}), || Err("no such command".into())).is_err(), "nothing was sent");
+    assert!(
+        post(&dir, "/api/session/ses_old/prompt", json!({}), || Err("no such command".into())).is_err(),
+        "nothing was sent"
+    );
     post(&dir, "/api/session/ses_old/prompt", json!({}), || Ok(std::fs::rename(&away, &file)?)).unwrap().unwrap();
     assert_eq!(requests.lock().unwrap().len(), 1);
     post(&dir, "/api/session/ses_old/prompt", json!({}), || panic!("one runs already")).unwrap().unwrap();
@@ -309,16 +391,25 @@ fn a_task_starts_with_what_its_folder_offers_and_leaves_no_empty_session() {
         Some(match () {
             _ if line.starts_with("GET /api/agent?location%5Bdirectory%5D=%2Fmy%20shop ") => {
                 *asked.lock().unwrap() += 1;
-                let rows = if *asked.lock().unwrap() < 2 { json!([]) } else { json!([{ "id": "careful", "mode": "primary" }, { "id": "helper", "mode": "subagent" }]) };
+                let rows = if *asked.lock().unwrap() < 2 {
+                    json!([])
+                } else {
+                    json!([{ "id": "careful", "mode": "primary" }, { "id": "helper", "mode": "subagent" }])
+                };
                 (200, json!({ "data": rows }))
             }
-            _ if line.starts_with("GET /api/model") => (200, json!({ "data": [{ "providerID": "made", "id": "m", "variants": [{ "id": "high" }] }] })),
+            _ if line.starts_with("GET /api/model") => {
+                (200, json!({ "data": [{ "providerID": "made", "id": "m", "variants": [{ "id": "high" }] }] }))
+            }
             _ if line.starts_with("POST /api/session ") => (200, json!({ "data": { "id": "ses_new" } })),
             _ if body.contains("refused") => (400, json!({ "message": "no" })),
             _ => (200, json!({ "data": {} })),
         })
     });
-    let begin = |text: &str, choice: &Choice| begin::start_with(&dir, Path::new("/my shop"), text, &[], choice, || Err("it runs".into())).map_err(|e| e.to_string());
+    let begin = |text: &str, choice: &Choice| {
+        begin::start_with(&dir, Path::new("/my shop"), text, &[], choice, || Err("it runs".into()))
+            .map_err(|e| e.to_string())
+    };
     let with = |mode: &str| Choice { mode: Some(mode.into()), ..Choice::new(Some("made/m"), Some("high")) };
     assert_eq!(begin("Continue the work of @\"Red cart\" \n\nhello", &with("careful")).unwrap(), "ses_new");
     assert!(begin("hello", &Choice::new(Some("made/gone"), None)).unwrap_err().contains("nothing was sent"));
@@ -327,7 +418,10 @@ fn a_task_starts_with_what_its_folder_offers_and_leaves_no_empty_session() {
     std::fs::remove_dir_all(&dir).unwrap();
     let requests = requests.lock().unwrap();
     let made: Value = serde_json::from_str(requests[0].strip_prefix("POST /api/session ").unwrap()).unwrap();
-    assert_eq!(made, json!({ "location": { "directory": "/my shop" }, "title": "Red cart", "agent": "careful", "model": { "id": "m", "providerID": "made", "variant": "high" } }));
+    assert_eq!(
+        made,
+        json!({ "location": { "directory": "/my shop" }, "title": "Red cart", "agent": "careful", "model": { "id": "m", "providerID": "made", "variant": "high" } })
+    );
     assert!(requests[1].starts_with("POST /api/session/ses_new/prompt ") && requests[1].contains("hello"));
     assert_eq!((requests.len(), requests[5].as_str()), (6, "DELETE /api/session/ses_new "), "{requests:?}");
 }
@@ -337,7 +431,8 @@ fn a_window_is_as_large_as_that_of_the_last_model() {
     let lists = Arc::new(Mutex::new(0));
     let asked = lists.clone();
     let dir = serve("size", move |line, _| {
-        let model = |provider: &str, size: i64| json!({ "id": "m", "providerID": provider, "limit": { "context": size } });
+        let model =
+            |provider: &str, size: i64| json!({ "id": "m", "providerID": provider, "limit": { "context": size } });
         let last = |provider: &str| (200, json!({ "data": [{ "model": { "id": "m", "providerID": provider } }] }));
         Some(match () {
             _ if line.starts_with("GET /api/session/ses_a/message?limit=1&order=desc&type=assistant ") => last("one"),
@@ -354,11 +449,26 @@ fn a_window_is_as_large_as_that_of_the_last_model() {
 
     let store = agentmind::store::Store::open(Path::new(":memory:")).unwrap();
     store.conn.execute("INSERT INTO context VALUES ('session:ses_a', 7, 500, NULL)", []).unwrap();
-    let homes = crate::Homes { data: dir.join("no"), codex: dir.join("no"), opencode: dir.clone(), vscode: dir.join("no") };
-    let open = LiveSession { agent: Agent::OpenCode, session: "ses_a".into(), cwd: "/size".into(), busy: Some(false), started_at: None, needs_you: None, can_send: true, blocked: None, joins: true };
+    let homes =
+        crate::Homes { data: dir.join("no"), codex: dir.join("no"), opencode: dir.clone(), vscode: dir.join("no") };
+    let open = LiveSession {
+        agent: Agent::OpenCode,
+        session: "ses_a".into(),
+        cwd: "/size".into(),
+        busy: Some(false),
+        started_at: None,
+        needs_you: None,
+        can_send: true,
+        blocked: None,
+        joins: true,
+    };
     crate::note_sizes(&store, &homes, Agent::OpenCode, &[open]).unwrap();
     let window = agentmind::usage::of(&store.conn, "session:ses_a").unwrap().unwrap().window.unwrap();
-    assert_eq!((window.used, window.size, *lists.lock().unwrap()), (500, Some(64_000), 1), "the long list is read once");
+    assert_eq!(
+        (window.used, window.size, *lists.lock().unwrap()),
+        (500, Some(64_000), 1),
+        "the long list is read once"
+    );
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
@@ -369,10 +479,16 @@ fn a_session_answers_another_agent_and_hears_nothing_of_it() {
     let dir = serve("answer", move |line, body| {
         log.lock().unwrap().push(format!("{line} {body}"));
         Some(match () {
-            _ if line.starts_with("POST /api/session/ses_a/generate ") => (200, json!({ "data": { "text": " The coupon. token=quokka77 ", "cost": 0 } })),
+            _ if line.starts_with("POST /api/session/ses_a/generate ") => {
+                (200, json!({ "data": { "text": " The coupon. token=quokka77 ", "cost": 0 } }))
+            }
             // It only wanted a tool.
-            _ if line.starts_with("POST /api/session/ses_b/generate ") => (200, json!({ "data": { "text": "", "cost": 0 } })),
-            _ if line.starts_with("POST /api/session/ses_gone/") => (404, json!({ "_tag": "SessionNotFoundError", "message": "Session not found" })),
+            _ if line.starts_with("POST /api/session/ses_b/generate ") => {
+                (200, json!({ "data": { "text": "", "cost": 0 } }))
+            }
+            _ if line.starts_with("POST /api/session/ses_gone/") => {
+                (404, json!({ "_tag": "SessionNotFoundError", "message": "Session not found" }))
+            }
             _ if line.starts_with("POST /api/session/ses_slow/") => {
                 std::thread::sleep(Duration::from_millis(1500));
                 (200, json!({}))
@@ -388,11 +504,19 @@ fn a_session_answers_another_agent_and_hears_nothing_of_it() {
     let homes = crate::Homes { opencode: dir.clone(), ..crate::Homes::default() };
     let ask = |id: &str| crate::answer(&store, &homes, id, "What was wrong?", Duration::from_secs(1));
     assert_eq!(ask("ses_a").unwrap(), "The coupon. token=[secret removed: token]");
-    for (id, why) in [("ses_b", "gave no answer"), ("ses_gone", "says: Session not found"), ("ses_old", "Update it"), ("ses_slow", "within 1 seconds")] {
+    for (id, why) in [
+        ("ses_b", "gave no answer"),
+        ("ses_gone", "says: Session not found"),
+        ("ses_old", "Update it"),
+        ("ses_slow", "within 1 seconds"),
+    ] {
         assert!(ask(id).unwrap_err().contains(why), "{id}: {:?}", ask(id));
     }
     std::fs::remove_dir_all(&dir).unwrap();
     let requests = requests.lock().unwrap();
-    assert!(requests.iter().all(|r| r.starts_with("GET /api/session/active ") || r.contains("/generate ")), "nothing is written: {requests:?}");
+    assert!(
+        requests.iter().all(|r| r.starts_with("GET /api/session/active ") || r.contains("/generate ")),
+        "nothing is written: {requests:?}"
+    );
     assert!(requests.iter().any(|r| r.contains("Another agent session asks") && r.contains("What was wrong?")));
 }

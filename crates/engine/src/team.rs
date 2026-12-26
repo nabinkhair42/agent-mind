@@ -2,8 +2,6 @@
 
 mod here;
 
-use here::Here;
-pub(crate) use here::{permit, session_models, session_modes, stop};
 use crate::agents::{Agents, Folders, PAUSE, Res, wait};
 use crate::app::{self, Reply, text};
 use crate::graph;
@@ -13,6 +11,8 @@ use agentmind::secrets::clean;
 use agentmind::store::{Store, held};
 use agentmind_messaging::{self as messaging, Outcome};
 use agentmind_sync::{self as sync, Delivery, Link, Near, Network, Reach, Team, random_id};
+use here::Here;
+pub(crate) use here::{permit, session_models, session_modes, stop};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -47,7 +47,15 @@ pub struct Others {
 impl Others {
     pub fn new(network: Network) -> Self {
         let (running, started) = Default::default();
-        Self { network, running, started, near: Mutex::default(), post: Notify::new(), news: AtomicBool::default(), unsure: Mutex::default() }
+        Self {
+            network,
+            running,
+            started,
+            near: Mutex::default(),
+            post: Notify::new(),
+            news: AtomicBool::default(),
+            unsure: Mutex::default(),
+        }
     }
 
     /// Keeps up the connections to the team until the engine stops.
@@ -59,7 +67,14 @@ impl Others {
         woken: &Receiver<()>,
     ) -> Res<()> {
         let store = Arc::new(Mutex::new(Store::open(&folders.graph())?));
-        let here = Here { folders: folders.clone(), store: store.clone(), agents: agents.clone(), offer: Mutex::default(), works: Works::default(), answering: Semaphore::new(ANSWERING) };
+        let here = Here {
+            folders: folders.clone(),
+            store: store.clone(),
+            agents: agents.clone(),
+            offer: Mutex::default(),
+            works: Works::default(),
+            answering: Semaphore::new(ANSWERING),
+        };
         let runtime = Arc::new(Runtime::new()?);
         let team = Team::open(&folders.data, store.clone(), here, self.network.clone());
         let news = team.changes();
@@ -68,7 +83,8 @@ impl Others {
         *held(&self.running) = Some((runtime.clone(), team.clone()));
         self.started.notify_all();
         let watching = runtime.spawn(self.clone().watch(team.clone(), news, changed.clone()));
-        let sending = runtime.spawn(self.clone().send_all(team.clone(), store.clone(), folders.data.clone(), changed.clone()));
+        let sending =
+            runtime.spawn(self.clone().send_all(team.clone(), store.clone(), folders.data.clone(), changed.clone()));
         let asking = runtime.spawn(self.clone().ask_all(team.clone(), Store::open(&folders.graph())?));
         let mut noted = None;
         let end = loop {
@@ -110,14 +126,22 @@ impl Others {
     }
 
     /// Hands over the follow-ups that wait for computers which can be reached now.
-    async fn send_all(self: Arc<Self>, team: Arc<Team>, store: Arc<Mutex<Store>>, data: PathBuf, changed: impl Fn() + Clone + Send + 'static) {
+    async fn send_all(
+        self: Arc<Self>,
+        team: Arc<Team>,
+        store: Arc<Mutex<Store>>,
+        data: PathBuf,
+        changed: impl Fn() + Clone + Send + 'static,
+    ) {
         let mut sending: HashMap<String, JoinHandle<()>> = HashMap::new();
         let (mut gone, mut noted) = (HashSet::new(), HashMap::new());
         loop {
             let awaited = block_in_place(|| messaging::awaited(&held(&store)).map_err(text));
             sending.retain(|_, task| !task.is_finished());
             // Also those for computers that stay away, which nothing else looks at.
-            if awaited.as_ref().is_ok_and(|all| !all.is_empty()) && block_in_place(|| messaging::fail_old(&held(&store)).is_ok_and(|n| n > 0)) {
+            if awaited.as_ref().is_ok_and(|all| !all.is_empty())
+                && block_in_place(|| messaging::fail_old(&held(&store)).is_ok_and(|n| n > 0))
+            {
                 changed();
             }
             for near in self.near().iter().filter(|near| near.link.online()) {
@@ -130,9 +154,20 @@ impl Others {
                 }
             }
             // One that no longer knows this computer says so to each of them.
-            for near in self.near().into_iter().filter(|near| (near.link.online() || near.link == Link::Removed) && awaited.as_ref().is_ok_and(|all| all.contains(&near.peer.id))) {
+            for near in self.near().into_iter().filter(|near| {
+                (near.link.online() || near.link == Link::Removed)
+                    && awaited.as_ref().is_ok_and(|all| all.contains(&near.peer.id))
+            }) {
                 // One after the other to each computer, and none waits for another computer.
-                let send = || tokio::spawn(send_to(team.clone(), store.clone(), data.clone(), near.peer.id.clone(), changed.clone()));
+                let send = || {
+                    tokio::spawn(send_to(
+                        team.clone(),
+                        store.clone(),
+                        data.clone(),
+                        near.peer.id.clone(),
+                        changed.clone(),
+                    ))
+                };
                 sending.entry(near.peer.id.clone()).or_insert_with(send);
             }
             if let Err(e) = awaited {
@@ -174,7 +209,13 @@ impl Others {
     /// Takes over how the team is now, and notes whether the board has to show something else.
     async fn look(&self, team: &Team) -> sync::Res<()> {
         let now = (team.computers().await?, team.reach().await);
-        let shown = |all: &[Near]| all.iter().map(|n| (n.peer.id.clone(), n.peer.name.clone(), n.link.online(), n.link.apart(), n.mine, n.live.clone())).collect::<Vec<_>>();
+        let shown = |all: &[Near]| {
+            all.iter()
+                .map(|n| {
+                    (n.peer.id.clone(), n.peer.name.clone(), n.link.online(), n.link.apart(), n.mine, n.live.clone())
+                })
+                .collect::<Vec<_>>()
+        };
         let new = shown(&now.0);
         let old = std::mem::replace(&mut *held(&self.near), now);
         if shown(&old.0) != new {
@@ -218,7 +259,10 @@ impl Others {
     /// Why nobody can ask a computer now: it is known to be offline, and finding that out again takes long, or a person
     /// ended the connection.
     fn apart(&self, computer: &str) -> Option<String> {
-        let near = self.near().into_iter().find(|near| near.peer.id == computer && (near.link == Link::Offline || near.link.apart()))?;
+        let near = self
+            .near()
+            .into_iter()
+            .find(|near| near.peer.id == computer && (near.link == Link::Offline || near.link.apart()))?;
         Some(near.link.problem(&near.peer.name).unwrap_or_default())
     }
 
@@ -244,7 +288,9 @@ impl Others {
         let key = to.map(String::from);
         let id = held(&self.unsure).remove(&key).unwrap_or_else(random_id);
         let mut unsure = false;
-        let done = self.ask(to[0], async |team| ask(team, &id).await.inspect_err(|e| unsure = matches!(e, sync::Error::Unsure(_))));
+        let done = self.ask(to[0], async |team| {
+            ask(team, &id).await.inspect_err(|e| unsure = matches!(e, sync::Error::Unsure(_)))
+        });
         if unsure {
             held(&self.unsure).insert(key, id);
         }
@@ -277,8 +323,11 @@ type Open = BTreeMap<String, Option<String>>;
 /// Keeps what is open on a computer, and which of its sessions are in a worktree, for when it is offline, also after a
 /// restart here. `noted` saves writing the same again.
 fn note_open(store: &Store, near: &Near, noted: &mut HashMap<String, String>) {
-    let open: Open = near.live.sessions.iter().map(|s| (s.session.clone(), graph::refusal(s).as_deref().map(clean))).collect();
-    for (what, now) in [("open", serde_json::to_string(&open)), ("worktrees", serde_json::to_string(&near.live.worktrees))] {
+    let open: Open =
+        near.live.sessions.iter().map(|s| (s.session.clone(), graph::refusal(s).as_deref().map(clean))).collect();
+    for (what, now) in
+        [("open", serde_json::to_string(&open)), ("worktrees", serde_json::to_string(&near.live.worktrees))]
+    {
         let (key, Ok(now)) = (format!("{what}:{}", near.peer.id), now) else { continue };
         if noted.get(&key) != Some(&now) && store.set_meta(&key, &now).is_ok() {
             noted.insert(key, now);
@@ -300,7 +349,8 @@ pub fn worktrees_on(store: &Store, computer: &str) -> BTreeMap<String, Option<St
 /// The computers that have stopped knowing this one since the last time. Each comes once: what it takes after that shows
 /// that it has taken this one back, also while the last known link still says otherwise.
 fn newly_gone(near: &[Near], gone: &mut HashSet<String>) -> Vec<String> {
-    let now: HashSet<String> = near.iter().filter(|near| near.link == Link::Removed).map(|near| near.peer.id.clone()).collect();
+    let now: HashSet<String> =
+        near.iter().filter(|near| near.link == Link::Removed).map(|near| near.peer.id.clone()).collect();
     let new = now.difference(gone).cloned().collect();
     *gone = now;
     new
@@ -308,7 +358,8 @@ fn newly_gone(near: &[Near], gone: &mut HashSet<String>) -> Vec<String> {
 
 /// A computer that no longer knows this one has follow-ups that it will never say more about.
 fn never_answered(store: &Store, computer: &str) -> agentmind_messaging::Res<()> {
-    let status = "failed: That computer no longer knows this one, so it cannot say what became of this. It may have arrived.";
+    let status =
+        "failed: That computer no longer knows this one, so it cannot say what became of this. It may have arrived.";
     loop {
         let all = messaging::unanswered(store, computer)?;
         if all.is_empty() {
@@ -322,11 +373,14 @@ fn never_answered(store: &Store, computer: &str) -> agentmind_messaging::Res<()>
 
 /// `again` says that an earlier try may have arrived.
 fn outcome(delivery: Delivery, again: bool) -> Outcome {
-    let may_be_there = if again { " This may have arrived before that. Ask there before you send it again." } else { "" };
+    let may_be_there =
+        if again { " This may have arrived before that. Ask there before you send it again." } else { "" };
     match delivery {
         Delivery::Done => Outcome::There,
         Delivery::Refused(why) => Outcome::Failed(why),
-        Delivery::NotSent(Link::Removed) => Outcome::Failed(format!("That computer no longer knows this one, so it needs a new invite.{may_be_there}")),
+        Delivery::NotSent(Link::Removed) => {
+            Outcome::Failed(format!("That computer no longer knows this one, so it needs a new invite.{may_be_there}"))
+        }
         Delivery::NotSent(_) => Outcome::NotSent,
         Delivery::Unsure => Outcome::Unsure,
     }
@@ -375,9 +429,17 @@ mod tests {
 
     #[test]
     fn a_computer_that_forgot_this_one_is_new_only_once() {
-        let near = |link| [Near { peer: Peer { id: "ben".into(), name: "Ben".into(), synced_at: String::new() }, mine: false, link, live: Live::default() }];
+        let near = |link| {
+            [Near {
+                peer: Peer { id: "ben".into(), name: "Ben".into(), synced_at: String::new() },
+                mine: false,
+                link,
+                live: Live::default(),
+            }]
+        };
         let mut gone = HashSet::new();
-        let new = [Link::Online, Link::Removed, Link::Removed, Link::Online, Link::Removed].map(|link| newly_gone(&near(link), &mut gone).len());
+        let new = [Link::Online, Link::Removed, Link::Removed, Link::Online, Link::Removed]
+            .map(|link| newly_gone(&near(link), &mut gone).len());
         assert_eq!(new, [0, 1, 0, 0, 1]);
     }
 
@@ -389,10 +451,20 @@ mod tests {
         std::fs::create_dir_all(main.join(".git/worktrees/tree")).unwrap();
         std::fs::write(tree.join(".git"), "gitdir: ../shop/.git/worktrees/tree\n").unwrap();
         std::fs::write(main.join(".git/worktrees/tree/HEAD"), "ref: refs/heads/fix/cart\n").unwrap();
-        let sources = [("a", tree.clone()), ("b", tree), ("c", main)].map(|(id, folder)| (own(id), (Agent::Claude, folder)));
+        let sources =
+            [("a", tree.clone()), ("b", tree), ("c", main)].map(|(id, folder)| (own(id), (Agent::Claude, folder)));
         let live = Live { worktrees: graph::worktrees(&sources.into()), ..Live::default() };
         let store = Store::open(std::path::Path::new(":memory:")).unwrap();
-        note_open(&store, &Near { peer: Peer { id: "ben".into(), name: "Ben".into(), synced_at: String::new() }, mine: false, link: Link::Online, live }, &mut HashMap::new());
+        note_open(
+            &store,
+            &Near {
+                peer: Peer { id: "ben".into(), name: "Ben".into(), synced_at: String::new() },
+                mine: false,
+                link: Link::Online,
+                live,
+            },
+            &mut HashMap::new(),
+        );
         assert_eq!(worktrees_on(&store, "ben"), ["a", "b"].map(|id| (id.into(), Some("fix/cart".into()))).into());
         assert!(worktrees_on(&store, "cy").is_empty());
         std::fs::remove_dir_all(dir).unwrap();

@@ -165,9 +165,24 @@ impl Marks {
         let question = &self.questions[ix];
         let rest = theme::MARK_LENGTHS.len() - 1;
         let away = active.map_or(rest, |active| active.abs_diff(ix).min(rest));
-        let length = transition(ElementId::from(("mark", question.key as u64)), theme::MARK_LENGTHS[away], Transition::new(MOTION), window, cx);
+        let length = transition(
+            ElementId::from(("mark", question.key as u64)),
+            theme::MARK_LENGTHS[away],
+            Transition::new(MOTION),
+            window,
+            cx,
+        );
         let (pointed, here) = (active == Some(ix), self.here == Some(ix));
-        let color = theme::mark(cx.theme(), if pointed { Mark::Pointed } else if here { Mark::Here } else { Mark::Other });
+        let color = theme::mark(
+            cx.theme(),
+            if pointed {
+                Mark::Pointed
+            } else if here {
+                Mark::Here
+            } else {
+                Mark::Other
+            },
+        );
         div()
             .id(("question", question.key as u64))
             .role(Role::ListBoxOption)
@@ -200,7 +215,14 @@ impl Marks {
             .text_size(theme::BODY)
             .line_height(theme::CARD_LINE)
             .child(div().text_color(theme.foreground).child(secret::line("asked", &question.ask, cx)))
-            .when(!question.answer.is_empty(), |d| d.child(div().text_color(theme.muted_foreground).child(secret::lines("answer", &question.answer, 3, cx))))
+            .when(!question.answer.is_empty(), |d| {
+                d.child(div().text_color(theme.muted_foreground).child(secret::lines(
+                    "answer",
+                    &question.answer,
+                    3,
+                    cx,
+                )))
+            })
     }
 }
 
@@ -227,7 +249,13 @@ impl Render for Marks {
         let rows = rows.children(drawn.map(|ix| self.mark(ix, active, window, cx)).collect::<Vec<_>>());
         // The page itself comes back over the marks where there are more of them.
         let page = cx.theme().background;
-        let fade = |angle: f32| div().absolute().left_0().right_0().h(theme::MARKS_FADE).bg(linear_gradient(angle, linear_color_stop(page.opacity(0.), 0.), linear_color_stop(page, 1.)));
+        let fade = |angle: f32| {
+            div().absolute().left_0().right_0().h(theme::MARKS_FADE).bg(linear_gradient(
+                angle,
+                linear_color_stop(page.opacity(0.), 0.),
+                linear_color_stop(page, 1.),
+            ))
+        };
         let column = div()
             .id("marks")
             .role(Role::ListBox)
@@ -280,7 +308,13 @@ impl Render for Marks {
         let card = (seen > 0.).then(|| {
             // Its middle is at the mark, however many lines it has.
             let middle = top + from_top(self.card, self.scroll) + theme::MARK_STEP / 2.;
-            let place = div().absolute().left(theme::MARKS_WIDTH).top(middle - theme::HEADER).h(theme::HEADER * 2.).flex().items_center();
+            let place = div()
+                .absolute()
+                .left(theme::MARKS_WIDTH)
+                .top(middle - theme::HEADER)
+                .h(theme::HEADER * 2.)
+                .flex()
+                .items_center();
             deferred(place.opacity(seen).child(self.card(&self.questions[self.card], cx)))
         });
         whole.child(column).children(card)

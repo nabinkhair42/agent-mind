@@ -9,15 +9,15 @@ mod project;
 mod read;
 mod rows;
 
-pub(crate) use pass::{Pass, iso, said_in};
 use commits::Log;
 pub use commits::output;
 pub(crate) use commits::{Run, can_commit};
 pub use copilot::helper as copilot_helper;
 pub use files::{ANTIGRAVITY, Agent, open, transcripts};
 pub(crate) use files::{open_alone, packed, parent_session, plain, session_id};
-pub use project::main_of_removed;
+pub(crate) use pass::{Pass, iso, said_in};
 pub(crate) use project::Project;
+pub use project::main_of_removed;
 use read::Transcript;
 pub(crate) use rows::{Event, calls, claude_running, last_used, patched, returned, said, texts, unescape_patch};
 
@@ -77,7 +77,8 @@ impl Ingester {
         };
         if let Some(about) = beside.map(|beside| beside.metadata()) {
             let changed = about.as_ref().ok().and_then(|m| m.modified().ok()?.duration_since(UNIX_EPOCH).ok());
-            state = (state.0 + 1 + about.map_or(0, |m| m.len()), modified.max(changed.map_or(0, |d| d.as_nanos() as i64)));
+            state =
+                (state.0 + 1 + about.map_or(0, |m| m.len()), modified.max(changed.map_or(0, |d| d.as_nanos() as i64)));
         }
         if self.seen.get(path) == Some(&state) {
             return Ok(false);
@@ -85,7 +86,8 @@ impl Ingester {
         let (key, found) = (plain.to_string_lossy(), state);
         if agent == Agent::Codex {
             let mut known = store.conn.prepare_cached("SELECT path FROM source WHERE session = ?1")?;
-            let known = known.query_map([session_id(agent, &plain)], |r| r.get(0))?.collect::<Result<Vec<String>, _>>()?;
+            let known =
+                known.query_map([session_id(agent, &plain)], |r| r.get(0))?.collect::<Result<Vec<String>, _>>()?;
             if rollout::replaced(path, known.into_iter()) {
                 self.seen.insert(path.into(), found);
                 return Ok(false);
@@ -100,7 +102,11 @@ impl Ingester {
             Agent::Codex => rollout::is_helper(path),
             _ => false,
         };
-        if store.conn.prepare_cached(same)?.query_row((&key, state.0 as i64, state.1, helper, agent != Agent::Codex || helper), |r| r.get(0))? {
+        if store
+            .conn
+            .prepare_cached(same)?
+            .query_row((&key, state.0 as i64, state.1, helper, agent != Agent::Codex || helper), |r| r.get(0))?
+        {
             self.seen.insert(path.into(), found);
             return Ok(false);
         }

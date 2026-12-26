@@ -94,7 +94,8 @@ impl Ingester {
         };
         // Before it had a repository or a remote, a folder had an id of its own, and no other folder ever has that one.
         for folder in [&folder, &place] {
-            let mut own = tx.prepare_cached("SELECT 'project:' || value FROM meta WHERE key = 'folder:' || ?1 AND ?1 <> ''")?;
+            let mut own =
+                tx.prepare_cached("SELECT 'project:' || value FROM meta WHERE key = 'folder:' || ?1 AND ?1 <> ''")?;
             if let Some(old) = own.query_row([folder], |r| r.get::<_, String>(0)).optional()? {
                 move_sessions(tx, &old, &project, |_| Ok(true))?;
             }
@@ -120,7 +121,8 @@ impl Ingester {
     /// Takes the sessions along when the remote of a checkout is another one than before. Another checkout can still have
     /// the old one, so only sessions that worked nowhere else move.
     fn renamed(&mut self, tx: &Transaction, place: &str, project: &Project) -> Res<()> {
-        let before: Option<String> = tx.query_row("SELECT value FROM meta WHERE key = 'remote:' || ?1", [place], |r| r.get(0)).optional()?;
+        let before: Option<String> =
+            tx.query_row("SELECT value FROM meta WHERE key = 'remote:' || ?1", [place], |r| r.get(0)).optional()?;
         if before.as_ref() == Some(&project.id) {
             return Ok(());
         }
@@ -145,7 +147,8 @@ impl Ingester {
     pub fn move_quiet(&mut self, store: &mut Store) -> Res<()> {
         let folders = "SELECT substr(key, 8) FROM meta WHERE key GLOB 'folder:?*'
                          AND EXISTS (SELECT 1 FROM edge WHERE dst = 'project:' || value AND rel = 'in')";
-        let folders = store.conn.prepare(folders)?.query_map([], |r| r.get(0))?.collect::<rusqlite::Result<Vec<String>>>()?;
+        let folders =
+            store.conn.prepare(folders)?.query_map([], |r| r.get(0))?.collect::<rusqlite::Result<Vec<String>>>()?;
         for folder in folders {
             let tx = store.conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
             match self.project(&tx, &folder) {
@@ -177,12 +180,17 @@ fn move_sessions(tx: &Transaction, old: &str, project: &Project, mut wanted: imp
         return Ok(());
     }
     let mut sessions = tx.prepare_cached("SELECT src, at FROM edge WHERE dst = ?1 AND rel = 'in'")?;
-    for (session, at) in sessions.query_map([old], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<rusqlite::Result<Vec<(String, String)>>>()? {
+    for (session, at) in sessions
+        .query_map([old], |r| Ok((r.get(0)?, r.get(1)?)))?
+        .collect::<rusqlite::Result<Vec<(String, String)>>>()?
+    {
         if wanted(&session)? {
             put_node(tx, &new, "project", &project.label, "", &at)?;
             put_edge(tx, &session, "in", &new, &at)?;
-            tx.prepare_cached("DELETE FROM edge WHERE src = ?1 AND rel = 'in' AND dst = ?2")?.execute([&session, old])?;
-            tx.prepare_cached("DELETE FROM node WHERE id = ?1 AND NOT EXISTS (SELECT 1 FROM edge WHERE dst = ?1)")?.execute([old])?;
+            tx.prepare_cached("DELETE FROM edge WHERE src = ?1 AND rel = 'in' AND dst = ?2")?
+                .execute([&session, old])?;
+            tx.prepare_cached("DELETE FROM node WHERE id = ?1 AND NOT EXISTS (SELECT 1 FROM edge WHERE dst = ?1)")?
+                .execute([old])?;
         }
     }
     Ok(())
@@ -192,7 +200,8 @@ fn move_sessions(tx: &Transaction, old: &str, project: &Project, mut wanted: imp
 pub fn main_of_removed(conn: &Connection, folder: &str) -> Res<Option<String>> {
     let folder = tidy(folder);
     let mut known = conn.prepare_cached("SELECT value FROM meta WHERE key = 'worktree:' || ?1")?;
-    let mut above = Path::new(&folder).ancestors().filter_map(|folder| known.query_row([folder.to_str()?], |r| r.get(0)).ok());
+    let mut above =
+        Path::new(&folder).ancestors().filter_map(|folder| known.query_row([folder.to_str()?], |r| r.get(0)).ok());
     Ok(above.next())
 }
 

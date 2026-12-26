@@ -13,7 +13,8 @@ use std::time::{Duration, Instant, SystemTime};
 /// Until a transcript that could not be read is tried again.
 pub const RETRY: Duration = Duration::from_secs(60);
 
-pub const AGENTS: [Agent; 7] = [Agent::Claude, Agent::Codex, Agent::OpenCode, Agent::Copilot, Agent::Antigravity, Agent::Kiro, Agent::Cursor];
+pub const AGENTS: [Agent; 7] =
+    [Agent::Claude, Agent::Codex, Agent::OpenCode, Agent::Copilot, Agent::Antigravity, Agent::Kiro, Agent::Cursor];
 
 #[derive(Clone, PartialEq, Debug, Default)]
 pub struct Import {
@@ -157,17 +158,31 @@ mod tests {
     #[test]
     fn what_cannot_be_read_is_told_in_plain_words_and_by_folder() {
         let why = |kind| super::why(&*Box::<dyn Error>::from(io::Error::new(kind, "made-up words of a file")));
-        assert_eq!([ErrorKind::NotFound, ErrorKind::PermissionDenied, ErrorKind::InvalidData].map(why), [None, Some("AgentMind is not allowed to open it."), Some(DAMAGED)]);
-        assert_eq!(super::why(&*Box::<dyn Error>::from("made-up words of a file")), Some("AgentMind had a problem with it."));
+        assert_eq!(
+            [ErrorKind::NotFound, ErrorKind::PermissionDenied, ErrorKind::InvalidData].map(why),
+            [None, Some("AgentMind is not allowed to open it."), Some(DAMAGED)]
+        );
+        assert_eq!(
+            super::why(&*Box::<dyn Error>::from("made-up words of a file")),
+            Some("AgentMind had a problem with it.")
+        );
         let graph = |error: agentmind::Error| super::why(&*Box::<dyn Error>::from(error));
         assert_eq!(graph(io::Error::from(ErrorKind::InvalidData).into()), Some(DAMAGED));
         assert_eq!(graph(agentmind::Error::GitSilent), Some("Git did not answer in its project."));
         assert_eq!(graph("made-up words of a file".into()), Some("AgentMind had a problem with it."));
 
         let folder = std::env::home_dir().unwrap().join("made-up-agent");
-        let failed = ["a", "b", "c"].map(|name| (folder.join(name), Failed::new(&folder.join(name), if name == "c" { DAMAGED } else { "It could not be opened." })));
+        let failed = ["a", "b", "c"].map(|name| {
+            (
+                folder.join(name),
+                Failed::new(&folder.join(name), if name == "c" { DAMAGED } else { "It could not be opened." }),
+            )
+        });
         let all = unread(&BTreeMap::from(failed));
         let below = format!("~{MAIN_SEPARATOR}made-up-agent");
-        assert_eq!(all.iter().map(|u| (u.folder.as_str(), u.why, u.files)).collect::<Vec<_>>(), [(&*below, "It could not be opened.", 2), (&*below, DAMAGED, 1)]);
+        assert_eq!(
+            all.iter().map(|u| (u.folder.as_str(), u.why, u.files)).collect::<Vec<_>>(),
+            [(&*below, "It could not be opened.", 2), (&*below, DAMAGED, 1)]
+        );
     }
 }

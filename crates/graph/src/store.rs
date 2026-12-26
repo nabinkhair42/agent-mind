@@ -4,17 +4,17 @@ mod delete;
 mod facts;
 mod find;
 mod goes_on;
-mod tells;
 mod names;
+mod tells;
 mod upgrade;
 
 pub use delete::is_deleted;
 pub(crate) use delete::take_out;
 pub use facts::{Does, does};
 pub use find::{FILLERS, States};
-pub use tells::{KEPT, REFUSED, TELL};
 pub use goes_on::{before, began_before, named_before, own_words};
 pub(crate) use names::put_names;
+pub use tells::{KEPT, REFUSED, TELL};
 use upgrade::{clean_again, upgrade};
 
 use crate::models::Choice;
@@ -69,7 +69,8 @@ fn triggers() -> String {
         format!("{node}.kind NOT IN ('subagent', 'submessage') AND {node}.rowid <= coalesce(({to}), {})", i64::MAX)
     };
     let add = "INSERT INTO node_fts(rowid, label, body) VALUES (new.rowid, new.label, new.body);";
-    let remove = "INSERT INTO node_fts(node_fts, rowid, label, body) VALUES ('delete', old.rowid, old.label, old.body);";
+    let remove =
+        "INSERT INTO node_fts(node_fts, rowid, label, body) VALUES ('delete', old.rowid, old.label, old.body);";
     format!(
         "DROP TRIGGER IF EXISTS node_ai; DROP TRIGGER IF EXISTS node_ad; DROP TRIGGER IF EXISTS node_au;
          DROP TRIGGER IF EXISTS search_ai; DROP TRIGGER IF EXISTS search_ad; DROP TRIGGER IF EXISTS search_au;
@@ -164,7 +165,8 @@ impl Store {
             known("s.at")
         ))?;
         let rows = sessions.query_map(params![project, format!("-{hours} hours")], |r| {
-            let (id, title, at, project): (String, String, String, String) = (r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?);
+            let (id, title, at, project): (String, String, String, String) =
+                (r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?);
             let mut text = format!("last active: {}\n", line(&at, 40));
             for commit in self.linked(&id, "committed", hours)? {
                 text += &format!("commit: {}\n", line(&commit, 120));
@@ -198,8 +200,7 @@ impl Store {
              ORDER BY e.at DESC LIMIT 25",
             known("e.at")
         ))?;
-        stmt.query_map(params![session, rel, format!("-{hours} hours")], |r| r.get(0))?
-            .collect()
+        stmt.query_map(params![session, rel, format!("-{hours} hours")], |r| r.get(0))?.collect()
     }
 
     /// One result: the session it comes from, then what is stored about it.
@@ -207,17 +208,15 @@ impl Store {
     fn record(&self, session: &str, title: &str, project: &str, text: &str) -> Result<String> {
         let owner = self.owner(session)?;
         let computer = line(owner.as_ref().map_or("this computer", |(_, name, _)| name), 100);
-        let about = format!("title: {}\nproject: {}\ncomputer: {computer}\n{text}", line(title, 120), line(project, 120));
+        let about =
+            format!("title: {}\nproject: {}\ncomputer: {computer}\n{text}", line(title, 120), line(project, 120));
         Ok(format!("## {}\n{}\n", line(session, 120), quote(&about)))
     }
 
     pub fn search(&self, query: &str, project: &str) -> Result<String> {
         // Quote each word so user text is never read as FTS syntax; bm25 ranks fuller matches first.
-        let terms: Vec<String> = query
-            .split(|c: char| !c.is_alphanumeric())
-            .filter(|w| !w.is_empty())
-            .map(|w| format!("\"{w}\""))
-            .collect();
+        let terms: Vec<String> =
+            query.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).map(|w| format!("\"{w}\"")).collect();
         if terms.is_empty() {
             return Ok(NOTHING.into());
         }
@@ -264,7 +263,10 @@ impl Store {
             let message = quote(&format!("[{}] {}: {body}", when(&at), line(&who, 20))) + "\n";
             size += message.len();
             if size > ANSWER {
-                messages.push(format!("Only the last {} messages are shown, to keep this answer short.\n\n", messages.len()));
+                messages.push(format!(
+                    "Only the last {} messages are shown, to keep this answer short.\n\n",
+                    messages.len()
+                ));
                 break;
             }
             messages.push(message);
@@ -413,13 +415,11 @@ pub const BODY: usize = 8000;
 /// A time that a wrong clock put too far ahead is left out, or the node would stay the newest for good.
 pub fn put_node(tx: &Transaction, id: &str, kind: &str, label: &str, body: &str, at: &str) -> Result<()> {
     let (label, body) = (secrets::clean(label), clean_body(body));
-    tx.prepare_cached(
-        &format!(
-            "INSERT INTO node(id, kind, label, body, at) VALUES (?1, ?2, ?3, ?4, iif(?5 < {LATEST_TIME}, ?5, ''))
+    tx.prepare_cached(&format!(
+        "INSERT INTO node(id, kind, label, body, at) VALUES (?1, ?2, ?3, ?4, iif(?5 < {LATEST_TIME}, ?5, ''))
              ON CONFLICT(id) DO UPDATE SET label = excluded.label, body = excluded.body, at = max(at, excluded.at)
              WHERE label <> excluded.label OR body <> excluded.body OR at < excluded.at"
-        ),
-    )?
+    ))?
     .execute(params![id, kind, label, body, at])?;
     Ok(())
 }
@@ -435,7 +435,11 @@ pub fn clean_body(body: &str) -> String {
     let kept = clip(&secrets::clean(start), BODY);
     // Which session it goes on with stands below the words of the person, and has to stay when they are long.
     let goes_on = pictures::words(&kept).starts_with(GOES_ON) && !kept.contains(NAMES);
-    let named = body.lines().filter(|_| goes_on).find_map(|line| line.strip_prefix(NAMES.trim_start())).filter(|id| id.len() <= 64 && id.chars().all(|c| c.is_ascii_alphanumeric() || "-_".contains(c)));
+    let named = body
+        .lines()
+        .filter(|_| goes_on)
+        .find_map(|line| line.strip_prefix(NAMES.trim_start()))
+        .filter(|id| id.len() <= 64 && id.chars().all(|c| c.is_ascii_alphanumeric() || "-_".contains(c)));
     named.map_or_else(|| kept.clone(), |id| format!("{kept}\n\n@…\n{QUOTED}{NAMES}{id}"))
 }
 
@@ -444,12 +448,10 @@ const NAMES: &str = "\n> session: session:";
 
 /// `at` is when this happened between these two nodes, which can be long before either was last active.
 pub fn put_edge(tx: &Transaction, src: &str, rel: &str, dst: &str, at: &str) -> Result<()> {
-    tx.prepare_cached(
-        &format!(
-            "INSERT INTO edge(src, rel, dst, at) VALUES (?1, ?2, ?3, iif(?4 < {LATEST_TIME}, ?4, ''))
+    tx.prepare_cached(&format!(
+        "INSERT INTO edge(src, rel, dst, at) VALUES (?1, ?2, ?3, iif(?4 < {LATEST_TIME}, ?4, ''))
              ON CONFLICT(src, rel, dst) DO UPDATE SET at = excluded.at WHERE at < excluded.at"
-        ),
-    )?
+    ))?
     .execute([src, rel, dst, at])?;
     Ok(())
 }

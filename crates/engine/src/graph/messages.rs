@@ -119,7 +119,9 @@ pub fn messages(conn: &Connection, session: &str, place: Place) -> Result<Page> 
     let own = page(conn, &chain[at], place)?;
     // At the end of one session its neighbour goes on. The others say with `older` and `newer` that there is more.
     let (at, own) = match place {
-        Place::Before(_) if own.messages.is_empty() && at + 1 < chain.len() => (at + 1, Page { newer: true, ..page(conn, &chain[at + 1], Place::Latest)? }),
+        Place::Before(_) if own.messages.is_empty() && at + 1 < chain.len() => {
+            (at + 1, Page { newer: true, ..page(conn, &chain[at + 1], Place::Latest)? })
+        }
         Place::After(_) if own.messages.is_empty() && at > 0 => (at - 1, begin(conn, &chain[at - 1])?),
         _ => (at, own),
     };
@@ -179,13 +181,19 @@ fn page(conn: &Connection, session: &str, place: Place) -> Result<Page> {
     messages.iter_mut().for_each(|message| message.agent = of);
     // A teammate's id has `:@` in it.
     let here = session.starts_with("session:") && !session.contains(":@");
-    let vscode = || Ok::<_, rusqlite::Error>(steps::transcript(conn, session)?.0.is_some_and(|path| agentmind_messaging::of_vscode(&path)));
+    let vscode = || {
+        Ok::<_, rusqlite::Error>(
+            steps::transcript(conn, session)?.0.is_some_and(|path| agentmind_messaging::of_vscode(&path)),
+        )
+    };
     let agent = match of.filter(|_| here) {
         Some(Agent::Copilot) if vscode()? => Some(Agent::Copilot),
         of => of.filter(|agent| matches!(agent, Agent::Claude | Agent::Codex | Agent::OpenCode)),
     };
     // These two cut only between two turns.
-    let inside = |message: &Message| matches!(agent, Some(Agent::Codex | Agent::Copilot)) && message.who != "user" && message.ended.is_none();
+    let inside = |message: &Message| {
+        matches!(agent, Some(Agent::Codex | Agent::Copilot)) && message.who != "user" && message.ended.is_none()
+    };
     messages.iter_mut().filter(|message| agent.is_none() || inside(message)).for_each(|message| message.id = None);
     Ok(Page { today, messages, older, newer })
 }
@@ -195,7 +203,10 @@ fn agent(conn: &Connection, session: &str) -> Result<Option<Agent>> {
     if let Some(path) = steps::transcript(conn, session)?.0 {
         return Ok(Some(Agent::of_source(&path)));
     }
-    let body = conn.prepare_cached("SELECT body FROM node WHERE id = ?1 AND kind = 'session'")?.query_row([session], |r| r.get::<_, String>(0)).optional()?;
+    let body = conn
+        .prepare_cached("SELECT body FROM node WHERE id = ?1 AND kind = 'session'")?
+        .query_row([session], |r| r.get::<_, String>(0))
+        .optional()?;
     Ok(body.as_deref().and_then(told_agent))
 }
 
@@ -229,14 +240,23 @@ fn with_work(conn: &Connection, session: &str, mut read: Vec<Timed>) -> Result<V
         "SELECT e.rel, n.label, e.at, coalesce(strftime('%Y-%m-%d %H:%M', e.at, 'localtime'), '') FROM edge e JOIN node n ON n.id = e.dst
          WHERE e.src = ?1 AND e.rel IN ('edited', 'committed') AND e.at > ?2 AND e.at <= ?3 ORDER BY e.at, n.label",
     )?;
-    let work = stmt.query_map([session, &from, &to], |r| Ok(Work { rel: r.get(0)?, label: r.get(1)?, at: r.get(2)?, local: r.get(3)? }))?.collect::<Result<Vec<_>>>()?;
+    let work = stmt
+        .query_map([session, &from, &to], |r| {
+            Ok(Work { rel: r.get(0)?, label: r.get(1)?, at: r.get(2)?, local: r.get(3)? })
+        })?
+        .collect::<Result<Vec<_>>>()?;
     for Work { rel, label, at, local } in work {
         let Some(message) = after(&mut read, &at) else { continue };
         if rel == "edited" { message.files.push(label) } else { message.commits.push(commit(&label, local)) }
     }
-    let mut stmt = conn.prepare_cached("SELECT at, title, ms, text FROM thought WHERE owner = ?1 AND at > ?2 AND at <= ?3 ORDER BY at, rowid")?;
-    let thoughts: Vec<(String, Thought)> =
-        stmt.query_map([session, &from, &to], |r| Ok((r.get(0)?, Thought { title: r.get(1)?, ms: r.get(2)?, text: r.get(3)? })))?.collect::<Result<_>>()?;
+    let mut stmt = conn.prepare_cached(
+        "SELECT at, title, ms, text FROM thought WHERE owner = ?1 AND at > ?2 AND at <= ?3 ORDER BY at, rowid",
+    )?;
+    let thoughts: Vec<(String, Thought)> = stmt
+        .query_map([session, &from, &to], |r| {
+            Ok((r.get(0)?, Thought { title: r.get(1)?, ms: r.get(2)?, text: r.get(3)? }))
+        })?
+        .collect::<Result<_>>()?;
     for (at, thought) in thoughts {
         let Some(Message { thought: all, .. }) = after(&mut read, &at) else { continue };
         *all = Some(match all.take() {
@@ -263,8 +283,9 @@ fn with_work(conn: &Connection, session: &str, mut read: Vec<Timed>) -> Result<V
         "SELECT ended, coalesce(strftime('%Y-%m-%d %H:%M', ended, 'localtime'), ''), (ms + 500) / 1000 FROM turn_time WHERE owner = ?1 AND ended >= ?2
            AND ended < coalesce((SELECT min(at) FROM edge WHERE dst = ?1 AND rel = 'said_in' AND at > ?3), '~') ORDER BY ended",
     )?;
-    let turns: Vec<(String, Ended)> =
-        stmt.query_map([session, &first, &to], |r| Ok((r.get(0)?, Ended { at: r.get(1)?, seconds: r.get(2)? })))?.collect::<Result<_>>()?;
+    let turns: Vec<(String, Ended)> = stmt
+        .query_map([session, &first, &to], |r| Ok((r.get(0)?, Ended { at: r.get(1)?, seconds: r.get(2)? })))?
+        .collect::<Result<_>>()?;
     for (at, ended) in turns {
         let next = read.partition_point(|one| one.said <= at);
         let message = &mut read[next.max(1) - 1].message;
@@ -355,7 +376,21 @@ fn read(conn: &Connection, session: &str, from: &str, key: Option<i64>) -> Resul
             // `message:<session>:<its own id>`
             let id = r.get::<_, String>(7)?.rsplit(':').next().map(String::from);
             let (key, who, body, at, after) = (r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?);
-            let message = Message { key, who, body, at, after, files, commits, worked, thought, ended, id, agent: None, goes_on: false };
+            let message = Message {
+                key,
+                who,
+                body,
+                at,
+                after,
+                files,
+                commits,
+                worked,
+                thought,
+                ended,
+                id,
+                agent: None,
+                goes_on: false,
+            };
             Ok(Timed { message, said: r.get(5)?, before: r.get(6)? })
         })?
         .collect::<Result<Vec<_>>>()?;

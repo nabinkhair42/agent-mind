@@ -54,7 +54,11 @@ pub(crate) fn parent(path: &Path) -> Option<String> {
 }
 
 pub(crate) fn session_id(path: &Path) -> String {
-    if name(path, 0) == LOG { name(path, 1) } else { path.file_stem().unwrap_or_default().to_string_lossy().into_owned() }
+    if name(path, 0) == LOG {
+        name(path, 1)
+    } else {
+        path.file_stem().unwrap_or_default().to_string_lossy().into_owned()
+    }
 }
 
 /// Where the sub-agents of a session are.
@@ -91,7 +95,8 @@ impl Beside {
     /// Also gives the session its title and folder. `modified` is in nanoseconds since 1970.
     pub fn read(tx: &Transaction, path: &Path, modified: i64, pass: &mut Pass) -> Result<Self> {
         // It is written anew each time, so it can be caught half written. Then what is known stays.
-        let about: Value = std::fs::read(header(path)).ok().and_then(|text| serde_json::from_slice(&text).ok()).unwrap_or_default();
+        let about: Value =
+            std::fs::read(header(path)).ok().and_then(|text| serde_json::from_slice(&text).ok()).unwrap_or_default();
         Self::of(tx, &about, modified, pass)
     }
 
@@ -108,14 +113,23 @@ impl Beside {
         let said = if pass.src.offset == 0 {
             String::new()
         } else {
-            tx.query_row("SELECT coalesce(max(at), '') FROM edge WHERE dst = ?1 AND rel = 'said_in'", [pass.owner()], |r| r.get(0))?
+            tx.query_row(
+                "SELECT coalesce(max(at), '') FROM edge WHERE dst = ?1 AND rel = 'said_in'",
+                [pass.owner()],
+                |r| r.get(0),
+            )?
         };
         let created = if pass.subagent { &Value::Null } else { about.get("createdAt").unwrap_or(&about["created_at"]) };
         Ok(Self {
             said,
             created: iso(tx, created)?,
             updated: iso(tx, &about["updated_at"])?,
-            ends: turns.as_array().into_iter().flatten().map(|turn| iso(tx, &turn["end_timestamp"])).collect::<Result<_>>()?,
+            ends: turns
+                .as_array()
+                .into_iter()
+                .flatten()
+                .map(|turn| iso(tx, &turn["end_timestamp"]))
+                .collect::<Result<_>>()?,
             changed: iso(tx, &Value::from(modified / 1_000_000))?,
             until: None,
         })
@@ -134,7 +148,11 @@ impl Beside {
         }
         if at.is_empty() {
             // An answer stands at the time of its prompt, so that the next prompt always comes after it.
-            at = [&self.said, &self.created, &self.changed].into_iter().find(|at| !at.is_empty()).cloned().unwrap_or_default();
+            at = [&self.said, &self.created, &self.changed]
+                .into_iter()
+                .find(|at| !at.is_empty())
+                .cloned()
+                .unwrap_or_default();
         }
         if !matches!(row["payload"]["type"].as_str(), Some("tool_call" | "tool_result"))
             && row["payload"]["operationType"] != "Reasoning"
@@ -149,7 +167,10 @@ impl Beside {
     /// changed: a new title comes without a row. Stays empty for a session that is not in the graph.
     pub fn latest(&self, tx: &Transaction, session: &str, mut at: String) -> Result<String> {
         if at.is_empty() {
-            at = tx.query_row("SELECT at FROM node WHERE id = ?1", [session], |r| r.get(0)).optional()?.unwrap_or_default();
+            at = tx
+                .query_row("SELECT at FROM node WHERE id = ?1", [session], |r| r.get(0))
+                .optional()?
+                .unwrap_or_default();
         }
         Ok(if at.is_empty() { at } else { at.max(self.updated.clone()) })
     }
@@ -167,7 +188,11 @@ pub(crate) fn wanted(line: &[u8]) -> bool {
 /// sub-agent itself lacks its prompt.
 pub(crate) fn starts(tx: &Transaction, pass: &mut Pass, row: &Value) -> Result<()> {
     let p = &row["payload"];
-    let (Some(kind @ ("sub_agent_start" | "sub_agent_complete")), Some(id)) = (p["type"].as_str(), p["subSessionId"].as_str().filter(|id| !id.contains(['/', ':']))) else { return Ok(()) };
+    let (Some(kind @ ("sub_agent_start" | "sub_agent_complete")), Some(id)) =
+        (p["type"].as_str(), p["subSessionId"].as_str().filter(|id| !id.contains(['/', ':'])))
+    else {
+        return Ok(());
+    };
     let at = iso(tx, &row["timestamp"])?;
     pass.turns_to(tx, Some(id.into()))?;
     let new = Subagent::new(pass.lead(), id, None);
@@ -207,14 +232,19 @@ pub(crate) fn events(row: &Value) -> Vec<Event> {
         Some("Prompt") => out.extend(said("user", &written(), true)),
         Some("AssistantMessage") => {
             out.extend(said("assistant", &written(), false));
-            let writes = parts(row, "toolUse").filter(|tool| matches!(tool["name"].as_str(), Some("write" | "fs_write")));
+            let writes =
+                parts(row, "toolUse").filter(|tool| matches!(tool["name"].as_str(), Some("write" | "fs_write")));
             out.extend(writes.filter_map(|tool| edited(&tool["input"]["path"])));
         }
         Some("ToolResults") => {
             for result in parts(row, "toolResult") {
                 let printed = result["content"].as_array().into_iter().flatten().map(|part| &part["data"]);
                 let printed: Vec<&str> = printed.filter_map(|data| data.as_str().or(data["stdout"].as_str())).collect();
-                out.extend(result["toolUseId"].as_str().map(|id| Event::Returned { id: id.into(), output: printed.join("\n") }));
+                out.extend(
+                    result["toolUseId"]
+                        .as_str()
+                        .map(|id| Event::Returned { id: id.into(), output: printed.join("\n") }),
+                );
             }
         }
         _ => {}
@@ -226,13 +256,21 @@ pub(crate) fn events(row: &Value) -> Vec<Event> {
 
 /// The parts of one kind in a row of version 2.
 fn parts<'a>(row: &'a Value, kind: &'static str) -> impl Iterator<Item = &'a Value> {
-    row["data"]["content"].as_array().into_iter().flatten().filter(move |part| part["kind"] == kind).map(|part| &part["data"])
+    row["data"]["content"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(move |part| part["kind"] == kind)
+        .map(|part| &part["data"])
 }
 
 /// The tools that one row says were used, with their input.
 pub(crate) fn tools(row: &Value) -> impl Iterator<Item = (&str, &Value)> {
     let p = &row["payload"];
-    let one = p["toolName"].as_str().filter(|name| p["type"] == "tool_call" && *name != ANSWER).map(|name| (name, &p["args"]));
+    let one = p["toolName"]
+        .as_str()
+        .filter(|name| p["type"] == "tool_call" && *name != ANSWER)
+        .map(|name| (name, &p["args"]));
     let one = one.or_else(|| (p["type"] == "sub_agent_start").then_some(("subagent", p)));
     one.into_iter().chain(parts(row, "toolUse").filter_map(|tool| Some((tool["name"].as_str()?, &tool["input"]))))
 }
@@ -241,7 +279,9 @@ pub(crate) fn tools(row: &Value) -> impl Iterator<Item = (&str, &Value)> {
 pub(crate) fn commands(row: &Value) -> impl Iterator<Item = (&str, &str)> {
     let p = &row["payload"];
     let one = p["toolCallId"].as_str().zip(p["args"]["command"].as_str());
-    one.into_iter().chain(parts(row, "toolUse").filter_map(|tool| tool["toolUseId"].as_str().zip(tool["input"]["command"].as_str())))
+    one.into_iter().chain(
+        parts(row, "toolUse").filter_map(|tool| tool["toolUseId"].as_str().zip(tool["input"]["command"].as_str())),
+    )
 }
 
 #[cfg(test)]
@@ -280,31 +320,47 @@ mod tests {
         let session = dir.join("sessions").join("0a1b").join("sess_a");
         let (log, helper) = (session.join(LOG), session.join(HELPERS).join("b.jsonl"));
         let row = |second: u8, payload: Value| json!({"id":"same","timestamp":format!("2026-01-02T03:04:{second:02}.000Z"),"payload":payload});
-        let tool = |second: u8, id: &str, name: &str, args: Value| row(second, json!({"type":"tool_call","toolCallId":id,"toolName":name,"args":args}));
-        write(&log, &[
-            row(1, json!({"type":"session_start"})),
-            row(2, json!({"type":"user","content":"Add coupon support, password=zebrafish1"})),
-            row(3, json!({"type":"assistant","operationType":"Reasoning","content":"hidden thoughts"})),
-            row(4, json!({"type":"agent_note","content":"hidden note"})),
-            row(5, json!({"type":"assistant","operationType":"Say","content":"Working on it"})),
-            tool(6, "1", "fs_write", json!({"path":"src/cart.rs","text":"x"})),
-            tool(7, "2", "str_replace", json!({"path":"/none/shop/src/coupon.rs"})),
-            tool(8, "3", "delete_file", json!({"targetFile":"src/old.rs"})),
-            tool(9, "4", "read_file", json!({"path":"src/only_read.rs"})),
-            row(9, json!({"type":"sub_agent_start","subSessionId":"b","subAgentName":"reviewer","prompt":"Review the cart.\nAll of it.","explanation":"As asked."})),
-            tool(10, "5", "execute_bash", json!({"command":"git commit -m x","cwd":"/none/shop"})),
-            row(10, json!({"type":"tool_result","toolCallId":"5","content":"[main 1a2b3c4] Add coupons"})),
-            row(11, json!({"type":"assistant","operationType":"Summary","content":"hidden summary"})),
-            row(12, json!({"type":"something new","content":"hidden"})),
-        ]);
-        write(&helper, &[
-            row(6, json!({"type":"assistant","operationType":"Say","content":"words of a helper"})),
-            tool(7, "1", "fs_append", json!({"path":"src/helped.rs"})),
-            row(7, json!({"type":"tool_result","toolCallId":"1","content":"ok"})),
-            tool(8, "2", ANSWER, json!({"response":"One bug."})),
-            row(8, json!({"type":"tool_result","toolCallId":"2","content":"Response recorded."})),
-        ]);
-        for other in [".index/sess_a/messages.jsonl", "0a1b/sess_a/snapshots/messages.jsonl", "0a1b/sess_a/.history", "0a1b/other/messages.jsonl"] {
+        let tool = |second: u8, id: &str, name: &str, args: Value| {
+            row(second, json!({"type":"tool_call","toolCallId":id,"toolName":name,"args":args}))
+        };
+        write(
+            &log,
+            &[
+                row(1, json!({"type":"session_start"})),
+                row(2, json!({"type":"user","content":"Add coupon support, password=zebrafish1"})),
+                row(3, json!({"type":"assistant","operationType":"Reasoning","content":"hidden thoughts"})),
+                row(4, json!({"type":"agent_note","content":"hidden note"})),
+                row(5, json!({"type":"assistant","operationType":"Say","content":"Working on it"})),
+                tool(6, "1", "fs_write", json!({"path":"src/cart.rs","text":"x"})),
+                tool(7, "2", "str_replace", json!({"path":"/none/shop/src/coupon.rs"})),
+                tool(8, "3", "delete_file", json!({"targetFile":"src/old.rs"})),
+                tool(9, "4", "read_file", json!({"path":"src/only_read.rs"})),
+                row(
+                    9,
+                    json!({"type":"sub_agent_start","subSessionId":"b","subAgentName":"reviewer","prompt":"Review the cart.\nAll of it.","explanation":"As asked."}),
+                ),
+                tool(10, "5", "execute_bash", json!({"command":"git commit -m x","cwd":"/none/shop"})),
+                row(10, json!({"type":"tool_result","toolCallId":"5","content":"[main 1a2b3c4] Add coupons"})),
+                row(11, json!({"type":"assistant","operationType":"Summary","content":"hidden summary"})),
+                row(12, json!({"type":"something new","content":"hidden"})),
+            ],
+        );
+        write(
+            &helper,
+            &[
+                row(6, json!({"type":"assistant","operationType":"Say","content":"words of a helper"})),
+                tool(7, "1", "fs_append", json!({"path":"src/helped.rs"})),
+                row(7, json!({"type":"tool_result","toolCallId":"1","content":"ok"})),
+                tool(8, "2", ANSWER, json!({"response":"One bug."})),
+                row(8, json!({"type":"tool_result","toolCallId":"2","content":"Response recorded."})),
+            ],
+        );
+        for other in [
+            ".index/sess_a/messages.jsonl",
+            "0a1b/sess_a/snapshots/messages.jsonl",
+            "0a1b/sess_a/.history",
+            "0a1b/other/messages.jsonl",
+        ] {
             write(&dir.join("sessions").join(other), &[]);
         }
         let about = |text: &str| std::fs::write(session.join("session.json"), text).unwrap();
@@ -317,15 +373,39 @@ mod tests {
             assert!(ingester.file(&mut store, Agent::Kiro, path).unwrap());
         }
         let asked = "Add coupon support, password=[secret removed: password]";
-        assert_eq!(column(&store, SAID), [format!("user 2026-01-02T03:04:02.000Z {asked}"), "assistant 2026-01-02T03:04:05.000Z Working on it".into()]);
+        assert_eq!(
+            column(&store, SAID),
+            [
+                format!("user 2026-01-02T03:04:02.000Z {asked}"),
+                "assistant 2026-01-02T03:04:05.000Z Working on it".into()
+            ]
+        );
         assert_eq!(column(&store, SESSIONS), [format!("session:sess_a {asked} local/shop")]);
-        let did = ["committed 1a2b3c4 Add coupons", "edited src/cart.rs", "edited src/coupon.rs", "edited src/helped.rs", "edited src/old.rs"];
-        let did: Vec<String> = did.iter().map(|did| format!("session:sess_a {did}")).chain(["subagent:sess_a/b edited src/helped.rs".into()]).collect();
+        let did = [
+            "committed 1a2b3c4 Add coupons",
+            "edited src/cart.rs",
+            "edited src/coupon.rs",
+            "edited src/helped.rs",
+            "edited src/old.rs",
+        ];
+        let did: Vec<String> = did
+            .iter()
+            .map(|did| format!("session:sess_a {did}"))
+            .chain(["subagent:sess_a/b edited src/helped.rs".into()])
+            .collect();
         assert_eq!(column(&store, DID), did);
-        const AGENTS: &str = "SELECT id || ' ' || label || ' ' || replace(body, char(10), ' ') FROM node WHERE kind = 'subagent'";
+        const AGENTS: &str =
+            "SELECT id || ' ' || label || ' ' || replace(body, char(10), ' ') FROM node WHERE kind = 'subagent'";
         assert_eq!(column(&store, AGENTS), ["subagent:sess_a/b Review the cart. ended reviewer"]);
         let words = column(&store, &SAID.replace("'message'", "'submessage'"));
-        assert_eq!(words.iter().map(|said| said.replace(" 2026-01-02T03:04:", " ")).collect::<Vec<_>>(), ["assistant 06.000Z words of a helper", "assistant 08.000Z One bug.", "user 09.000Z Review the cart.\nAll of it."]);
+        assert_eq!(
+            words.iter().map(|said| said.replace(" 2026-01-02T03:04:", " ")).collect::<Vec<_>>(),
+            [
+                "assistant 06.000Z words of a helper",
+                "assistant 08.000Z One bug.",
+                "user 09.000Z Review the cart.\nAll of it."
+            ]
+        );
         let steps = |body: &str| {
             let message = store.conn.query_row("SELECT rowid FROM node WHERE body = ?1", [body], |r| r.get(0)).unwrap();
             steps::stretch(&store.conn, message).unwrap().unwrap().steps().unwrap().unwrap().len()
@@ -333,7 +413,11 @@ mod tests {
         assert_eq!((steps("words of a helper"), steps("One bug.")), (0, 1));
         write(&helper, &[tool(8, "2", ANSWER, json!({"response":"No bug."}))]);
         assert!(ingester.file(&mut store, Agent::Kiro, &helper).unwrap());
-        assert_eq!(column(&store, "SELECT body FROM node WHERE kind = 'submessage' ORDER BY body"), ["No bug.", "Review the cart.\nAll of it."], "its prompt stands elsewhere");
+        assert_eq!(
+            column(&store, "SELECT body FROM node WHERE kind = 'submessage' ORDER BY body"),
+            ["No bug.", "Review the cart.\nAll of it."],
+            "its prompt stands elsewhere"
+        );
 
         assert!(!ingester.file(&mut store, Agent::Kiro, &log).unwrap());
         titled("Coupons with password=zebrafish1");
@@ -354,21 +438,31 @@ mod tests {
         std::fs::create_dir_all(&repo).unwrap();
         let git = |at: i64, args: &[&str]| {
             let mut git = Command::new("git");
-            git.current_dir(&repo).env("GIT_COMMITTER_DATE", format!("{at} +0000")).args(["-c", "user.name=t", "-c", "user.email=t@t.test"]);
+            git.current_dir(&repo).env("GIT_COMMITTER_DATE", format!("{at} +0000")).args([
+                "-c",
+                "user.name=t",
+                "-c",
+                "user.email=t@t.test",
+            ]);
             assert!(git.args(args).status().unwrap().success());
         };
         let start = 1_767_323_045; // 2026-01-02T03:04:05Z
         git(start, &["init", "-q"]);
         let row = |kind: &str, data: Value| json!({"version":"v1","kind":kind,"data":data});
-        let prompt = |text: &str, at: i64| row("Prompt", json!({"content":[{"kind":"text","data":text}],"meta":{"timestamp":at}}));
+        let prompt = |text: &str, at: i64| {
+            row("Prompt", json!({"content":[{"kind":"text","data":text}],"meta":{"timestamp":at}}))
+        };
         let answer = |text: &str| row("AssistantMessage", json!({"content":[{"kind":"text","data":text}]}));
         let mut rows = vec![
             prompt("Add coupon support", start),
-            row("AssistantMessage", json!({"content":[
-                {"kind":"text","data":"Working on it"},
-                {"kind":"toolUse","data":{"toolUseId":"1","name":"write","input":{"command":"create","path":"src/cart.rs"}}},
-                {"kind":"toolUse","data":{"toolUseId":"2","name":"shell","input":{"command":"git commit -qm 'Add the big coupon'"}}},
-            ]})),
+            row(
+                "AssistantMessage",
+                json!({"content":[
+                    {"kind":"text","data":"Working on it"},
+                    {"kind":"toolUse","data":{"toolUseId":"1","name":"write","input":{"command":"create","path":"src/cart.rs"}}},
+                    {"kind":"toolUse","data":{"toolUseId":"2","name":"shell","input":{"command":"git commit -qm 'Add the big coupon'"}}},
+                ]}),
+            ),
         ];
         write(&log, &rows);
         let about = |ends: &[&str]| {
@@ -395,17 +489,23 @@ mod tests {
         write(&log, &rows);
         about(&["2026-01-02T03:04:35.123456Z", "2026-01-02T03:05:30.5Z"]);
         assert!(ingester.file(&mut store, Agent::Kiro, &log).unwrap());
-        assert_eq!(column(&store, SAID), [
-            "user 2026-01-02T03:04:05.000Z Add coupon support",
-            "assistant 2026-01-02T03:04:05.000Z Working on it",
-            "assistant 2026-01-02T03:04:05.000Z Coupons work now",
-            "user 2026-01-02T03:05:05.000Z Now the expiry dates",
-            "assistant 2026-01-02T03:05:05.000Z Done",
-        ]);
+        assert_eq!(
+            column(&store, SAID),
+            [
+                "user 2026-01-02T03:04:05.000Z Add coupon support",
+                "assistant 2026-01-02T03:04:05.000Z Working on it",
+                "assistant 2026-01-02T03:04:05.000Z Coupons work now",
+                "user 2026-01-02T03:05:05.000Z Now the expiry dates",
+                "assistant 2026-01-02T03:05:05.000Z Done",
+            ]
+        );
         assert_eq!(column(&store, SESSIONS), ["session:a Coupons local/shop"]);
         assert_eq!(column(&store, "SELECT at FROM node WHERE kind = 'session'"), ["2026-01-02T03:05:30.5Z"]);
         let did = column(&store, DID);
-        assert!(did.len() == 2 && did[0].ends_with(" Add the big coupon") && did[1] == "session:a edited src/cart.rs", "{did:?}");
+        assert!(
+            did.len() == 2 && did[0].ends_with(" Add the big coupon") && did[1] == "session:a edited src/cart.rs",
+            "{did:?}"
+        );
         drop(store); // Windows does not delete an open file.
         std::fs::remove_dir_all(dir).unwrap();
     }

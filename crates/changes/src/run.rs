@@ -1,7 +1,7 @@
 //! Runs git with a limit for its time and for what it says.
 
-use super::{Error, Res};
 use super::parse::visible;
+use super::{Error, Res};
 use std::io::Read;
 use std::process::{Command, Stdio};
 use std::sync::mpsc;
@@ -22,12 +22,11 @@ pub(super) struct Out {
 pub(super) fn run(mut cmd: Command, limit: usize, timeout: Duration) -> Res<Out> {
     #[cfg(windows)]
     std::os::windows::process::CommandExt::creation_flags(&mut cmd, 0x0800_0000); // No console window.
-    let mut child = cmd.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().map_err(|e| {
-        match e.kind() {
+    let mut child =
+        cmd.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().map_err(|e| match e.kind() {
             io::ErrorKind::NotFound => "Git was not found. Install it to see changes.".to_string(),
             _ => format!("Git could not be started: {e}"),
-        }
-    })?;
+        })?;
     let (stdout, mut stderr) = (child.stdout.take().expect("a pipe"), child.stderr.take().expect("a pipe"));
     let (done, result) = mpsc::channel();
     thread::spawn(move || {

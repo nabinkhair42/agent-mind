@@ -4,7 +4,10 @@ use super::*;
 
 #[test]
 fn a_line_is_plain_text() {
-    assert_eq!(lines("```rust\n\n## The **cart** uses `cents`\n\n- more?\n").collect::<Vec<_>>(), ["The cart uses cents", "more?"]);
+    assert_eq!(
+        lines("```rust\n\n## The **cart** uses `cents`\n\n- more?\n").collect::<Vec<_>>(),
+        ["The cart uses cents", "more?"]
+    );
     let long = format!("{}. And the old orders?", "word ".repeat(30));
     assert_eq!(ending(long), "And the old orders?");
     assert_eq!(ending("Done. More?".into()), "Done. More?");
@@ -13,7 +16,9 @@ fn a_line_is_plain_text() {
 #[test]
 fn an_older_search_does_not_stop_the_newest() {
     let graph = graph("turns");
-    let older = graph.search_turn(|| assert!(graph.latest_search.try_lock().is_err(), "a newer one waits until this one has stopped the others"));
+    let older = graph.search_turn(|| {
+        assert!(graph.latest_search.try_lock().is_err(), "a newer one waits until this one has stopped the others")
+    });
     assert_eq!(graph.search_turn(|| {}), older + 1);
 }
 
@@ -87,8 +92,15 @@ fn a_message_has_the_work_since_the_one_before_it() {
     assert_eq!(read(Place::After(all[0].key))[..], all[1..]);
     assert_eq!(read(Place::From(all[1].key))[..], all[1..]);
     assert!(all[1].worked && !all[2].worked, "nothing takes four minutes without a step");
-    let made: Vec<_> = changed(&store.conn, all[1].key).unwrap().into_iter().map(|step| (step.kind, step.text, step.more)).collect();
-    assert_eq!(made, [(Kind::Changed, "src/cart.rs".into(), String::new()), (Kind::Committed, "Round once".into(), "1a2b3c4".into())]);
+    let made: Vec<_> =
+        changed(&store.conn, all[1].key).unwrap().into_iter().map(|step| (step.kind, step.text, step.more)).collect();
+    assert_eq!(
+        made,
+        [
+            (Kind::Changed, "src/cart.rs".into(), String::new()),
+            (Kind::Committed, "Round once".into(), "1a2b3c4".into())
+        ]
+    );
     assert_eq!(owner(&store.conn, all[1].key).unwrap(), "session:b");
 
     // What the reader notes about thoughts, steps and turns.
@@ -105,9 +117,15 @@ fn a_message_has_the_work_since_the_one_before_it() {
     let read = |place| messages(&store.conn, "session:b", place).unwrap().messages;
     let all = read(Place::Latest);
     let thought = |title: &str, ms, text| Some(Thought { title: title.into(), ms, text });
-    assert_eq!(all.iter().map(|m| m.thought.clone()).collect::<Vec<_>>(), [None, thought("Counting", Some(3500), true), thought("", None, false)]);
+    assert_eq!(
+        all.iter().map(|m| m.thought.clone()).collect::<Vec<_>>(),
+        [None, thought("Counting", Some(3500), true), thought("", None, false)]
+    );
     assert!(all[2].worked);
-    assert_eq!(all.iter().map(|m| m.ended.as_ref().and_then(|ended| ended.seconds)).collect::<Vec<_>>(), [None, None, Some(301)]);
+    assert_eq!(
+        all.iter().map(|m| m.ended.as_ref().and_then(|ended| ended.seconds)).collect::<Vec<_>>(),
+        [None, None, Some(301)]
+    );
 
     // Where its agent can go on from.
     let ids = |path: &str| -> Vec<Option<String>> {
@@ -163,7 +181,10 @@ fn search_finds_messages_commits_and_half_typed_words() {
     assert_eq!((hits.len(), hits[0].kind.as_str(), hits[0].message), (3, "commit", None));
     assert!(hits[1].message.is_some() && hits[1].text.contains("\u{2}coupons\u{3}"), "{}", hits[1].text);
     assert!(hits[0].text.ends_with("Add \u{2}coupons\u{3}"), "{}", hits[0].text);
-    assert_eq!(marked("src/Cart.rs, cartons and Übercart", "cart"), "src/\u{2}Cart\u{3}.rs, \u{2}cartons\u{3} and Über\u{2}cart\u{3}");
+    assert_eq!(
+        marked("src/Cart.rs, cartons and Übercart", "cart"),
+        "src/\u{2}Cart\u{3}.rs, \u{2}cartons\u{3} and Über\u{2}cart\u{3}"
+    );
     // Number 7, and 70 to 79.
     assert_eq!(graph.search("note 7 coupons", &HashSet::new()).unwrap()[0].more, Some(8));
     for nothing in ["", "c", "\" OR *", "user", "zebra"] {
@@ -188,7 +209,14 @@ fn a_long_session_does_not_hide_the_others() {
     }
     tx.commit().unwrap();
     drop(store);
-    let found = |query: &str| graph.search(query, &HashSet::new()).unwrap().iter().map(|f| format!("{} {} {:?}", f.session, f.hits.len(), f.more)).collect::<Vec<_>>();
+    let found = |query: &str| {
+        graph
+            .search(query, &HashSet::new())
+            .unwrap()
+            .iter()
+            .map(|f| format!("{} {} {:?}", f.session, f.hits.len(), f.more))
+            .collect::<Vec<_>>()
+    };
     // Of two equal ones the newer comes first.
     assert_eq!(found("coupons"), ["session:a 3 Some(148)", "session:c 1 Some(0)", "session:b 1 Some(0)"]);
     assert_eq!(found("basket"), ["session:b 3 Some(2)"]);

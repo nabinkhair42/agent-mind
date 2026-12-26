@@ -9,8 +9,8 @@ use crate::contact::{ADDRESS, LIVE, address_at, keep_address, possible, receive,
 use crate::exchange::{Hello, MAX_BATCH, MAX_HELLO, Member, fitting};
 use crate::invites::{INVITE_PREFIX, read_invite, write_invite};
 use crate::questions::{Ask, MAX_ANSWER, MAX_ASK, MAX_REQUESTS, MAX_TEXT, MAX_WHY, News, shorten};
-use agentmind::live::Live as Picture;
 use agentmind::ingest::Agent;
+use agentmind::live::Live as Picture;
 use agentmind::models::{Choice, Model};
 use agentmind::modes::{Modes, known, offered};
 use agentmind::store::{put_edge, put_node};
@@ -54,14 +54,48 @@ impl Handler for App {
         }
         Ok(format!("queue-{}", self.0.lock().unwrap().len()))
     }
-    fn new_task(&self, agent: &str, folder: &str, text: &str, choice: &Choice, sender: &Peer) -> Result<String, String> {
-        let with = choice.model.iter().chain(&choice.effort).chain(&choice.mode).map(|id| format!(" with {id}")).collect::<String>();
+    fn new_task(
+        &self,
+        agent: &str,
+        folder: &str,
+        text: &str,
+        choice: &Choice,
+        sender: &Peer,
+    ) -> Result<String, String> {
+        let with = choice
+            .model
+            .iter()
+            .chain(&choice.effort)
+            .chain(&choice.mode)
+            .map(|id| format!(" with {id}"))
+            .collect::<String>();
         self.0.lock().unwrap().push(format!("{} started {agent} in {folder}{with}: {text}", sender.name));
         Ok("new".into())
     }
     fn live(&self) -> Live {
         let session = LiveSession { session: "s".into(), busy: Some(true), can_send: true, ..LiveSession::default() };
-        Live { sessions: vec![session], folders: vec!["/work/shop".into()], projects: vec!["acme/shop".into()], agents: vec!["claude".into()], lists_and_moves: true, answers: true, chooses: true, switches: true, modes: true, tells_steps: true, tells_context: true, takes_files: true, goes_on: vec!["codex".into()], refuses: vec!["old".into()], stuck: [("Gone.".into(), vec!["old".into()])].into(), again: vec!["done".into()], worktrees: [("done".into(), Some("fix/cart".into()))].into(), starts: vec!["kiro".into()], limits: vec![Limit { agent: "claude".into(), minutes: 300, used: 62., ..Limit::default() }], version: "0.1.0".into() }
+        Live {
+            sessions: vec![session],
+            folders: vec!["/work/shop".into()],
+            projects: vec!["acme/shop".into()],
+            agents: vec!["claude".into()],
+            lists_and_moves: true,
+            answers: true,
+            chooses: true,
+            switches: true,
+            modes: true,
+            tells_steps: true,
+            tells_context: true,
+            takes_files: true,
+            goes_on: vec!["codex".into()],
+            refuses: vec!["old".into()],
+            stuck: [("Gone.".into(), vec!["old".into()])].into(),
+            again: vec!["done".into()],
+            worktrees: [("done".into(), Some("fix/cart".into()))].into(),
+            starts: vec!["kiro".into()],
+            limits: vec![Limit { agent: "claude".into(), minutes: 300, used: 62., ..Limit::default() }],
+            version: "0.1.0".into(),
+        }
     }
     fn files(&self, folder: &str) -> Result<Vec<String>, String> {
         Ok(vec![format!("{folder}/a.rs")])
@@ -75,16 +109,30 @@ impl Handler for App {
         if session != "s" {
             return Err("that session is not on this device".into());
         }
-        let file = |path: &str| FileChange { path: path.into(), old_path: None, kind: Kind::Modified, added: 1, removed: 0, binary: false };
-        Ok(Changed { folder: "/work/shop".into(), scope: scope.clone(), files: vec![file("small.rs"), file("huge.rs"), file("key.pem")] })
+        let file = |path: &str| FileChange {
+            path: path.into(),
+            old_path: None,
+            kind: Kind::Modified,
+            added: 1,
+            removed: 0,
+            binary: false,
+        };
+        Ok(Changed {
+            folder: "/work/shop".into(),
+            scope: scope.clone(),
+            files: vec![file("small.rs"), file("huge.rs"), file("key.pem")],
+        })
     }
     fn diff(&self, _changed: &Changed, file: &FileChange) -> Result<Diff, String> {
         let texts: Vec<String> = match file.path.as_str() {
             "small.rs" => vec!["let password = \"hunter2hunter2\";".into()],
-            "key.pem" => ["-----BEGIN PRIVATE KEY-----", "MIIabc", "-----END PRIVATE KEY-----"].map(String::from).to_vec(),
+            "key.pem" => {
+                ["-----BEGIN PRIVATE KEY-----", "MIIabc", "-----END PRIVATE KEY-----"].map(String::from).to_vec()
+            }
             _ => vec!["\u{1}".repeat(1000); 5000],
         };
-        let lines = texts.into_iter().map(|text| Line { kind: LineKind::Added, old: None, new: Some(1), text }).collect();
+        let lines =
+            texts.into_iter().map(|text| Line { kind: LineKind::Added, old: None, new: Some(1), text }).collect();
         Ok(Diff { hunks: vec![Hunk { heading: String::new(), lines }], cut: false })
     }
 }
@@ -200,7 +248,10 @@ fn addr(team: &Team) -> EndpointAddr {
 fn invite(team: &Team) -> String {
     let secret = random_id();
     let removed = held(&team.store).removed().unwrap().len();
-    held(&team.invites).insert(secret.clone(), Made { at: SystemTime::now(), begun: Instant::now(), removed, used: false, member: false });
+    held(&team.invites).insert(
+        secret.clone(),
+        Made { at: SystemTime::now(), begun: Instant::now(), removed, used: false, member: false },
+    );
     write_invite(&addr(team), &secret).unwrap()
 }
 
@@ -277,7 +328,9 @@ async fn all_have_all(teams: &[Arc<Team>]) {
         let mut missing = Vec::new();
         for (n, team) in teams.iter().enumerate() {
             for (m, other) in teams.iter().enumerate().filter(|(m, _)| *m != n) {
-                if messages(team, &format!("s{m}")).await != 2 || owners(team, &format!("s{m}")).await != [format!("pc{m}")] {
+                if messages(team, &format!("s{m}")).await != 2
+                    || owners(team, &format!("s{m}")).await != [format!("pc{m}")]
+                {
                     missing.push(format!("{n} from {m}: {:?}", link(team, &other.id()).await));
                 }
             }
@@ -313,14 +366,8 @@ async fn two_computers_join_and_sync_both_ways() {
     write(&a, "one", 3).await;
     write(&b, "two", 4).await;
     assert_eq!(b.join(&invite(&a)).await.unwrap(), "ana");
-    eventually("both graphs to match", async || {
-        messages(&a, "two").await == 4 && messages(&b, "one").await == 3
-    })
-    .await;
-    eventually("names", async || {
-        owners(&a, "two").await == ["ben"] && owners(&b, "one").await == ["ana"]
-    })
-    .await;
+    eventually("both graphs to match", async || messages(&a, "two").await == 4 && messages(&b, "one").await == 3).await;
+    eventually("names", async || owners(&a, "two").await == ["ben"] && owners(&b, "one").await == ["ana"]).await;
     let peers = a.peers().await.unwrap();
     assert!(peers.len() == 1 && peers[0].name == "ben" && !peers[0].synced_at.is_empty(), "{peers:?}");
 
@@ -391,7 +438,8 @@ async fn a_team_without_news_does_not_sync() {
         let before = synced(&teams).await;
         sleep(Duration::from_secs(11)).await;
         let after = synced(&teams).await;
-        synced_again = before.iter().flatten().zip(after.iter().flatten()).filter(|(before, after)| before != after).count();
+        synced_again =
+            before.iter().flatten().zip(after.iter().flatten()).filter(|(before, after)| before != after).count();
         if synced_again == 0 {
             return;
         }
@@ -431,7 +479,10 @@ async fn a_computer_that_slept_syncs_only_what_is_new() {
     write(&teams[1], "there", 2).await;
     let begun = Instant::now();
     teams[0].woke_up();
-    eventually("what is new on both sides", async || messages(&teams[1], "here").await == 2 && messages(&teams[0], "there").await == 2).await;
+    eventually("what is new on both sides", async || {
+        messages(&teams[1], "here").await == 2 && messages(&teams[0], "there").await == 2
+    })
+    .await;
     assert!(begun.elapsed() < LIVE / 5, "{:?}", begun.elapsed());
 }
 

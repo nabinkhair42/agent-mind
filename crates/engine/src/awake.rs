@@ -15,7 +15,9 @@ pub fn run(agents: &Agents, woken: &Receiver<()>) -> Res<()> {
     let (mut worked, mut held) = (None, None);
     loop {
         let now = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |now| now.as_secs() as i64);
-        if agents.live().values().any(|open| open.busy == Some(true)) || agents.resumes().values().any(|until| until - now < BEFORE) {
+        if agents.live().values().any(|open| open.busy == Some(true))
+            || agents.resumes().values().any(|until| until - now < BEFORE)
+        {
             worked = Some(Instant::now());
         }
         let needed = agents.stays_awake() && worked.is_some_and(|at: Instant| at.elapsed() < AFTER);
@@ -104,16 +106,30 @@ mod tests {
     fn it_stays_awake_only_while_an_agent_works_and_the_person_wants_it() {
         // macOS says for whom it stays awake, which is a program that we started.
         let ours = || {
-            let said = |program: &str, args: &[&str]| String::from_utf8(Command::new(program).args(args).output().unwrap().stdout).unwrap();
+            let said = |program: &str, args: &[&str]| {
+                String::from_utf8(Command::new(program).args(args).output().unwrap().stdout).unwrap()
+            };
             let held = said("pmset", &["-g", "assertions"]);
-            said("pgrep", &["-P", &std::process::id().to_string()]).lines().any(|id| held.contains(&format!("'/bin/cat' (pid {id})")))
+            said("pgrep", &["-P", &std::process::id().to_string()])
+                .lines()
+                .any(|id| held.contains(&format!("'/bin/cat' (pid {id})")))
         };
-        let becomes = |state: bool| (0..100).any(|_| ours() == state || { std::thread::sleep(Duration::from_millis(50)); false });
+        let becomes = |state: bool| {
+            (0..100).any(|_| {
+                ours() == state || {
+                    std::thread::sleep(Duration::from_millis(50));
+                    false
+                }
+            })
+        };
         let agents = Arc::new(Agents::default());
         let (wake, woken) = channel();
         let there = agents.clone();
         let thread = std::thread::spawn(move || run(&there, &woken).unwrap());
-        agents.set_open("session:a", LiveSession { agent: "claude".into(), session: "a".into(), busy: Some(true), ..LiveSession::default() });
+        agents.set_open(
+            "session:a",
+            LiveSession { agent: "claude".into(), session: "a".into(), busy: Some(true), ..LiveSession::default() },
+        );
         wake.send(()).unwrap();
         std::thread::sleep(Duration::from_millis(300));
         assert!(!ours(), "nobody asked for it");
@@ -124,7 +140,10 @@ mod tests {
         wake.send(()).unwrap();
         assert!(becomes(false));
         // None works, and one goes on by itself when its limit resets.
-        agents.set_open("session:a", LiveSession { agent: "claude".into(), session: "a".into(), busy: Some(false), ..LiveSession::default() });
+        agents.set_open(
+            "session:a",
+            LiveSession { agent: "claude".into(), session: "a".into(), busy: Some(false), ..LiveSession::default() },
+        );
         let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs() as i64;
         agents.set_resumes([("a".into(), now + 3600)].into());
         agents.stay_awake(true);

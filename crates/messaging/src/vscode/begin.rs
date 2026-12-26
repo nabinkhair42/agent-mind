@@ -4,9 +4,9 @@ use super::{Host, IDS, ask, fits, held, message, setting, took, used_by};
 use crate::agents::{RUNNING, SLOW};
 use crate::local::{LIMIT, Until, coded, uuid};
 use crate::{Res, Sent};
+use agentmind::ingest::Agent;
 use agentmind::models::{Choice, Model};
 use agentmind::modes;
-use agentmind::ingest::Agent;
 use agentmind::secrets::clean;
 use agentmind::store::clip;
 use serde_json::json;
@@ -44,14 +44,21 @@ pub fn start(user_data: &Path, folder: &Path, text: &str, pictures: &[Sent], cho
         config[name] = value.clone();
     }
     let session = format!("ahp-session:/{}", uuid()?);
-    host.call("createSession", json!({ "channel": session, "provider": "copilotcli", "workingDirectories": [folder], "config": config }))?;
+    host.call(
+        "createSession",
+        json!({ "channel": session, "provider": "copilotcli", "workingDirectories": [folder], "config": config }),
+    )?;
     let state = host.call("subscribe", json!({ "channel": session }))?["snapshot"]["state"].take();
     // An editor drops a session that has no words and nobody who looks at it, so nothing stays behind after an error.
     let set = &state["config"]["values"];
     if set["isolation"] == "worktree" || !took(set, &chosen) {
         return Err("VS Code did not take the folder or the mode, so the task did not start.".into());
     }
-    let chat = state["defaultChat"].as_str().or(state["chats"][0]["resource"].as_str()).ok_or("VS Code did not open a chat for the task.")?.to_string();
+    let chat = state["defaultChat"]
+        .as_str()
+        .or(state["chats"][0]["resource"].as_str())
+        .ok_or("VS Code did not open a chat for the task.")?
+        .to_string();
     // Without this an action to the chat could be dropped without a word.
     host.call("subscribe", json!({ "channel": chat, "view": { "turns": 1 } }))?;
     first(&mut host, &chat, text, pictures, choice)
@@ -61,7 +68,9 @@ pub fn start(user_data: &Path, folder: &Path, text: &str, pictures: &[Sent], cho
 pub(super) fn first(host: &mut Host, chat: &str, text: &str, pictures: &[Sent], choice: &Choice) -> Res<String> {
     let action = json!({ "type": "chat/pendingMessageSet", "kind": "queued", "id": format!("agentmind-{}", uuid()?), "message": message(text, pictures, choice) });
     let sent = host.ask("dispatchAction", json!({ "channel": chat, "clientSeq": 2, "action": action }));
-    let unknown = || format!("{RUNNING} VS Code did not say yet which session it is. It comes to the board with its first answer.");
+    let unknown = || {
+        format!("{RUNNING} VS Code did not say yet which session it is. It comes to the board with its first answer.")
+    };
     host.result("dispatchAction", sent.map_err(|_| unknown())?)?;
     host.stream.get_mut().until(Instant::now() + SLOW);
     let copilot = match named(host, chat) {
@@ -83,7 +92,13 @@ fn named(host: &mut Host, chat: &str) -> Res<Option<String>> {
         let id = used_by(&action["usage"]);
         match action["type"].as_str().unwrap_or_default() {
             _ if id.is_some() => return Ok(id),
-            "chat/error" => return Err(format!("Copilot stopped with an error: {}", clip(&clean(action["part"]["error"]["message"].as_str().unwrap_or("no reason given")), 300)).into()),
+            "chat/error" => {
+                return Err(format!(
+                    "Copilot stopped with an error: {}",
+                    clip(&clean(action["part"]["error"]["message"].as_str().unwrap_or("no reason given")), 300)
+                )
+                .into());
+            }
             "chat/turnComplete" | "chat/turnCancelled" => break,
             _ => {}
         }
@@ -96,7 +111,16 @@ fn file_uri(path: &str) -> String {
     let path = if cfg!(windows) { path.trim_start_matches(r"\\?\").replace('\\', "/") } else { path.into() };
     let path = coded(&path, "/-._~");
     // `//server/share` names its host already, and `c:/work` has no slash of its own.
-    format!("file:{}{path}", if path.starts_with("//") { "" } else if path.starts_with('/') { "//" } else { "///" })
+    format!(
+        "file:{}{path}",
+        if path.starts_with("//") {
+            ""
+        } else if path.starts_with('/') {
+            "//"
+        } else {
+            "///"
+        }
+    )
 }
 
 #[cfg(test)]

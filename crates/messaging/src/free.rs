@@ -61,7 +61,10 @@ pub(crate) fn runs(data: &Path, agent: Agent, session: &str, transcript: &Path) 
     match agent {
         Agent::Claude => claude::present(transcript).is_none_or(|mode| unchecked(&mode)),
         // Its server can have the new mode while the transcript still ends with a turn in the old one.
-        Agent::Codex => codex::present(transcript).is_none_or(unchecked) || codex::last_turn(transcript).and_then(|at| seconds(&at)).is_none_or(|at| at <= since),
+        Agent::Codex => {
+            codex::present(transcript).is_none_or(unchecked)
+                || codex::last_turn(transcript).and_then(|at| seconds(&at)).is_none_or(|at| at <= since)
+        }
         _ => true,
     }
 }

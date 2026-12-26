@@ -64,8 +64,26 @@ pub struct Opens<T: 'static> {
 }
 
 impl<T: 'static> Opens<T> {
-    pub fn new(id: impl Into<ElementId>, name: &'static str, owner: &Entity<T>, rows: impl Fn(&Entity<T>, &mut App) -> Vec<Row> + 'static, button: Button) -> Self {
-        Self { id: id.into(), name, owner: owner.clone(), rows: Rc::new(rows), button, opener: None, focus: None, anchor: Anchor::TopLeft, aside: px(0.), wide: [theme::SMALL_MENU, theme::MENU], told: None }
+    pub fn new(
+        id: impl Into<ElementId>,
+        name: &'static str,
+        owner: &Entity<T>,
+        rows: impl Fn(&Entity<T>, &mut App) -> Vec<Row> + 'static,
+        button: Button,
+    ) -> Self {
+        Self {
+            id: id.into(),
+            name,
+            owner: owner.clone(),
+            rows: Rc::new(rows),
+            button,
+            opener: None,
+            focus: None,
+            anchor: Anchor::TopLeft,
+            aside: px(0.),
+            wide: [theme::SMALL_MENU, theme::MENU],
+            told: None,
+        }
     }
 
     /// Somebody else asks whether it is open.
@@ -100,8 +118,14 @@ impl<T: 'static> Opens<T> {
 impl<T: 'static> RenderOnce for Opens<T> {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let Self { id, name, owner, rows, button, opener, focus, anchor, aside, wide, told } = self;
-        let opener = opener.unwrap_or_else(|| window.use_keyed_state(id.clone(), cx, |_, cx| Opener { button: focus.unwrap_or_else(|| cx.focus_handle()), open: None }));
-        let (menu, focus) = (opener.read(cx).open.as_ref().map(|(menu, _)| menu.clone()), opener.read(cx).button.clone());
+        let opener = opener.unwrap_or_else(|| {
+            window.use_keyed_state(id.clone(), cx, |_, cx| Opener {
+                button: focus.unwrap_or_else(|| cx.focus_handle()),
+                open: None,
+            })
+        });
+        let (menu, focus) =
+            (opener.read(cx).open.as_ref().map(|(menu, _)| menu.clone()), opener.read(cx).button.clone());
         let right = matches!(anchor, Anchor::TopRight | Anchor::BottomRight);
         Popover::new(id)
             .anchor(anchor)
@@ -115,7 +139,9 @@ impl<T: 'static> RenderOnce for Opens<T> {
                 Opener::show(&opener, menu, told.clone(), window, cx);
             })
             .trigger(button.track_focus(&focus))
-            .content(move |_, _, _| div().map(|d| if right { d.mr(-aside) } else { d.ml(-aside) }).children(menu.clone()))
+            .content(move |_, _, _| {
+                div().map(|d| if right { d.mr(-aside) } else { d.ml(-aside) }).children(menu.clone())
+            })
     }
 }
 
@@ -132,7 +158,15 @@ pub(super) struct Placed {
 }
 
 impl At {
-    pub fn show<T: 'static>(this: &Entity<Self>, at: Point<Pixels>, name: &'static str, owner: &Entity<T>, rows: impl Fn(&Entity<T>, &mut App) -> Vec<Row> + 'static, window: &mut Window, cx: &mut App) {
+    pub fn show<T: 'static>(
+        this: &Entity<Self>,
+        at: Point<Pixels>,
+        name: &'static str,
+        owner: &Entity<T>,
+        rows: impl Fn(&Entity<T>, &mut App) -> Vec<Row> + 'static,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
         let back = this.read(cx).0.as_ref().map_or_else(|| window.focused(cx), |open| open.back.clone());
         let menu = Menu::new(name, [theme::SESSION_MENU, theme::MENU], owner, Rc::new(rows), window, cx);
         this.update(cx, |this, cx| {
@@ -153,8 +187,14 @@ impl Render for At {
         let layer = |child: Anchored| deferred(child).with_priority(layer_priority(POPUP_PRIORITY + 1));
         let menu = self.0.as_ref().map(|open| {
             // What is behind does not scroll away from it.
-            let still = div().w(window.viewport_size().width).h(window.viewport_size().height).on_scroll(|_, _, cx| cx.stop_propagation());
-            [layer(anchored().position(Point::default()).child(still)), layer(anchored().position(open.at).snap_to_window_with_margin(theme::CLOSE).child(open.menu.clone()))]
+            let still = div()
+                .w(window.viewport_size().width)
+                .h(window.viewport_size().height)
+                .on_scroll(|_, _, cx| cx.stop_propagation());
+            [
+                layer(anchored().position(Point::default()).child(still)),
+                layer(anchored().position(open.at).snap_to_window_with_margin(theme::CLOSE).child(open.menu.clone())),
+            ]
         });
         div().absolute().children(menu.into_iter().flatten())
     }

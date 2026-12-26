@@ -135,13 +135,33 @@ impl Following {
                 }
             }
         });
-        Self { picture: Picture::default(), over: None, came: None, keys: Vec::new(), last_key: NOW, folded: false, open: HashSet::new(), printed: HashMap::new(), _tasks: [pictures, clock] }
+        Self {
+            picture: Picture::default(),
+            over: None,
+            came: None,
+            keys: Vec::new(),
+            last_key: NOW,
+            folded: false,
+            open: HashSet::new(),
+            printed: HashMap::new(),
+            _tasks: [pictures, clock],
+        }
     }
 
     /// One that nothing feeds.
     #[cfg(test)]
     pub fn fixed(live: Live) -> Self {
-        let mut following = Self { picture: Picture::default(), over: None, came: None, keys: Vec::new(), last_key: NOW, folded: false, open: HashSet::new(), printed: HashMap::new(), _tasks: [Task::ready(()), Task::ready(())] };
+        let mut following = Self {
+            picture: Picture::default(),
+            over: None,
+            came: None,
+            keys: Vec::new(),
+            last_key: NOW,
+            folded: false,
+            open: HashSet::new(),
+            printed: HashMap::new(),
+            _tasks: [Task::ready(()), Task::ready(())],
+        };
         following.show(Picture::of(live));
         following
     }
@@ -159,10 +179,17 @@ impl Following {
         }
         // Some agents write the last message a moment before their turn ends.
         let waits = was.line.is_some() && self.came.is_none_or(|came| came.elapsed() >= JUST);
-        self.over = if new.line.is_some() { None } else { self.over.or_else(|| waits.then(|| (Instant::now(), now()))) };
+        self.over =
+            if new.line.is_some() { None } else { self.over.or_else(|| waits.then(|| (Instant::now(), now()))) };
         if self.over.is_some() {
             // The words may still change, and the line only waits.
-            new = Picture { told: was.told || self.last_key > newest, words: new.words, turn: None, permission: None, ..was };
+            new = Picture {
+                told: was.told || self.last_key > newest,
+                words: new.words,
+                turn: None,
+                permission: None,
+                ..was
+            };
         } else if new.rows.len() < was.rows.len() {
             self.open.clear(); // These are others.
             self.printed.clear();
@@ -198,7 +225,11 @@ impl Following {
 
     /// The words that the conversation does not have yet, each with its key.
     pub fn new_words(&self, said: &[&str]) -> impl Iterator<Item = (i64, &SharedString)> {
-        self.keys.iter().copied().zip(&self.picture.words).filter(|(_, words)| !said.iter().any(|body| has(body, words)))
+        self.keys
+            .iter()
+            .copied()
+            .zip(&self.picture.words)
+            .filter(|(_, words)| !said.iter().any(|body| has(body, words)))
     }
 
     /// The steps as they stand there, when the conversation ends with these messages of the agent. It has those that led to
@@ -245,9 +276,15 @@ impl Following {
         let (line, seconds) = (self.picture.line.clone()?, self.seconds());
         let calm = self.picture.calm || self.picture.step && listed;
         let shown = if calm { self.picture.word.clone() } else { line.clone() };
-        let time = seconds.map(|seconds| div().flex_none().font_features(theme::numbers()).child(format!("· {}", words::took(Some(seconds * 1000)))));
+        let time = seconds.map(|seconds| {
+            div().flex_none().font_features(theme::numbers()).child(format!("· {}", words::took(Some(seconds * 1000))))
+        });
         let opens = listed || self.folded && !self.picture.rows.is_empty();
-        let chevron = opens.then(|| Icon::new(if self.folded { IconName::ChevronRight } else { IconName::ChevronDown }).with_size(theme::BODY).flex_none());
+        let chevron = opens.then(|| {
+            Icon::new(if self.folded { IconName::ChevronRight } else { IconName::ChevronDown })
+                .with_size(theme::BODY)
+                .flex_none()
+        });
         let mark = div().flex_none().pr(theme::TIGHT).child(if self.over.is_none() && !self.picture.still {
             icons::works(theme::SMALL_ICON, cx.theme().link).into_any_element()
         } else {
@@ -259,7 +296,14 @@ impl Following {
         // Screen readers get what it does, without the time, which would be read again each second.
         Some(if opens {
             let view = view.clone();
-            let button = Button::new("doing").ghost().small().max_w_full().ml(-theme::CLOSE).px(theme::CLOSE).accessibility_label(line).aria_expanded(!self.folded);
+            let button = Button::new("doing")
+                .ghost()
+                .small()
+                .max_w_full()
+                .ml(-theme::CLOSE)
+                .px(theme::CLOSE)
+                .accessibility_label(line)
+                .aria_expanded(!self.folded);
             row.child(button.child(words).on_click(move |_, _, cx| view.update(cx, |this, cx| this.fold_live(cx))))
         } else {
             row.child(div().id("doing").role(Role::Status).aria_label(line).min_w_0().child(words.h_6()))
@@ -268,7 +312,8 @@ impl Following {
 
     /// The list of what it has to do, above that line.
     pub fn todos(&self, cx: &App) -> Option<Stateful<Div>> {
-        (self.picture.line.is_some() && !self.picture.todos.is_empty()).then(|| todos::card("to-do", &self.picture.todos, cx))
+        (self.picture.line.is_some() && !self.picture.todos.is_empty())
+            .then(|| todos::card("to-do", &self.picture.todos, cx))
     }
 
     pub fn fold(&mut self) {
@@ -283,7 +328,9 @@ impl Following {
         }
         self.open.insert(n);
         fn find(rows: &[Row], n: usize) -> Option<&Done> {
-            rows.iter().filter_map(|row| row.done.as_ref()).find_map(|done| if done.n == n { Some(done) } else { find(&done.inner, n) })
+            rows.iter()
+                .filter_map(|row| row.done.as_ref())
+                .find_map(|done| if done.n == n { Some(done) } else { find(&done.inner, n) })
         }
         match find(&self.picture.rows, n)? {
             Done { what: What::Step(Shown { opens: Some(step), .. }), depth, .. } => Some((step.clone(), *depth)),
@@ -313,7 +360,8 @@ mod tests {
 
     #[test]
     fn words_go_when_the_conversation_has_them() {
-        let live = Following::fixed(Live { words: vec!["I look at the cart and the coupon.".into()], ..Live::default() });
+        let live =
+            Following::fixed(Live { words: vec!["I look at the cart and the coupon.".into()], ..Live::default() });
         let new = |said: &[&str]| live.new_words(said).count();
         assert_eq!(new(&[]), 1);
         assert_eq!(new(&["I look at the shop."]), 1);
@@ -377,7 +425,8 @@ mod tests {
 
     #[test]
     fn the_word_is_the_agents_own_or_a_plain_one() {
-        let word = |word: &str| Picture::of(Live { doing: Some(Doing::Works), word: word.into(), ..Live::default() }).word;
+        let word =
+            |word: &str| Picture::of(Live { doing: Some(Doing::Works), word: word.into(), ..Live::default() }).word;
         assert_eq!([word("Calculating…"), word("")], ["Calculating…", "Working"]);
     }
 
@@ -394,7 +443,9 @@ mod tests {
 
     #[test]
     fn words_keep_their_key_while_they_grow_and_others_go() {
-        let live = |words: &[&str]| Picture::of(Live { words: words.iter().map(|text| text.to_string()).collect(), ..Live::default() });
+        let live = |words: &[&str]| {
+            Picture::of(Live { words: words.iter().map(|text| text.to_string()).collect(), ..Live::default() })
+        };
         let mut following = Following::fixed(Live { words: vec!["One.".into(), "Two".into()], ..Live::default() });
         let key = |n: i64| i64::MIN + n;
         assert_eq!(following.keys, [key(1), key(2)]);

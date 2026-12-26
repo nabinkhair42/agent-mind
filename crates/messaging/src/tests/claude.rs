@@ -7,7 +7,8 @@ fn the_claude_plugin_gets_one_message_at_a_time_and_none_twice() {
     let dir = std::env::temp_dir().join(format!("agentmind-claude-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let store = Store::open(&dir.join("graph.db")).unwrap();
-    let next = || claude_next(&store, "a", false).unwrap().map(|m| serde_json::from_str::<serde_json::Value>(&m).unwrap());
+    let next =
+        || claude_next(&store, "a", false).unwrap().map(|m| serde_json::from_str::<serde_json::Value>(&m).unwrap());
     let waiting = || signal(&dir, "a", "waiting").exists();
     let unsure = format!("failed: {UNSURE}");
     assert!(next().is_none() && !waiting());
@@ -15,7 +16,10 @@ fn the_claude_plugin_gets_one_message_at_a_time_and_none_twice() {
         enqueue(&store, "a", text).unwrap();
     }
     assert!(waiting());
-    assert_eq!(deliver_to(&store, &[LiveSession { agent: Agent::Claude, ..live("a", None) }], |_, _| Ok(())).unwrap(), 0);
+    assert_eq!(
+        deliver_to(&store, &[LiveSession { agent: Agent::Claude, ..live("a", None) }], |_, _| Ok(())).unwrap(),
+        0
+    );
 
     let one = next().unwrap();
     assert_eq!((one["text"].as_str(), one["asUser"].as_bool()), (Some("one"), Some(true)));
@@ -55,7 +59,8 @@ fn the_claude_plugin_gets_one_message_at_a_time_and_none_twice() {
 #[test]
 fn a_running_claude_turn_gets_only_what_is_meant_for_it() {
     let store = memory();
-    let next = |busy| claude_next(&store, "a", busy).unwrap().map(|m| serde_json::from_str::<serde_json::Value>(&m).unwrap());
+    let next =
+        |busy| claude_next(&store, "a", busy).unwrap().map(|m| serde_json::from_str::<serde_json::Value>(&m).unwrap());
     for text in ["one", "two"] {
         enqueue(&store, "a", text).unwrap();
     }
@@ -67,7 +72,11 @@ fn a_running_claude_turn_gets_only_what_is_meant_for_it() {
     let two = || queued(&store, "a").unwrap()[1].clone();
     assert_eq!(two().given, Some(Given::Now));
     claude_done(&store, two().id, "sent", "").unwrap();
-    assert_eq!((next(true).is_none(), two().given), (true, Some(Given::Now)), "Claude reads it only after its present step");
+    assert_eq!(
+        (next(true).is_none(), two().given),
+        (true, Some(Given::Now)),
+        "Claude reads it only after its present step"
+    );
     let one = next(false).unwrap();
     assert_eq!((one["text"].as_str(), one["now"].as_bool()), (Some("one"), Some(false)));
     assert_eq!(two().status, "sent", "its turn is over");

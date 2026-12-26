@@ -33,7 +33,8 @@ async fn silent_strangers_do_not_keep_a_teammate_out() {
 async fn a_member_cannot_touch_what_others_wrote() {
     let net = Net::new();
     let (ana_app, eve_app) = (App::default(), App::default());
-    let (a, b, e) = (net.open("ana", ana_app.clone()).await, net.open("ben", ()).await, net.open("eve", eve_app.clone()).await);
+    let (a, b, e) =
+        (net.open("ana", ana_app.clone()).await, net.open("ben", ()).await, net.open("eve", eve_app.clone()).await);
     for team in [&a, &b, &e] {
         tokio::spawn((*team).clone().run());
     }
@@ -118,7 +119,13 @@ async fn a_member_cannot_fill_the_disk() {
         let _: Hello = receive(&mut rx, MAX_HELLO, MESSAGE_WAIT).await.unwrap();
         send(&mut tx, &"eve").await.unwrap();
         for i in 0u64.. {
-            let row = |j| (format!("message:{i}.{j}"), Some(["user".into(), format!("{i}{j} ").repeat(3000), "2026-01-01".into()]), vec![]);
+            let row = |j| {
+                (
+                    format!("message:{i}.{j}"),
+                    Some(["user".into(), format!("{i}{j} ").repeat(3000), "2026-01-01".into()]),
+                    vec![],
+                )
+            };
             let rows: Vec<Row> = (0..100).map(row).collect();
             if send(&mut tx, &(rows, 1i64, 9)).await.is_err() {
                 return;
@@ -180,10 +187,18 @@ async fn a_member_cannot_keep_a_computer_busy() {
     println!("questions at the same moment: {}, slowest look at the database: {worst:?}", most.load(Ordering::SeqCst));
     assert!((1..=MAX_OPEN).contains(&most.load(Ordering::SeqCst)) && worst < Duration::from_secs(1), "{worst:?}");
 
-    sql(&a, format!("WITH RECURSIVE c(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM c WHERE i < {MAX_REQUESTS})
-        INSERT INTO request(peer, id) SELECT '{}', i FROM c", e.id())).await;
+    sql(
+        &a,
+        format!(
+            "WITH RECURSIVE c(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM c WHERE i < {MAX_REQUESTS})
+        INSERT INTO request(peer, id) SELECT '{}', i FROM c",
+            e.id()
+        ),
+    )
+    .await;
     let peer = a.peer(&e.id()).await.unwrap().unwrap();
-    let ask = Ask::FollowUp { request: "new".into(), session: "s".into(), text: "hi".into(), choice: Choice::default() };
+    let ask =
+        Ask::FollowUp { request: "new".into(), session: "s".into(), text: "hi".into(), choice: Choice::default() };
     assert!(a.carry_out(ask, peer).await.unwrap().unwrap_err().contains("too many requests"));
     assert!(e.id() != id);
 }

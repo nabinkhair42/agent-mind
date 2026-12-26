@@ -1,18 +1,21 @@
 //! How the window is laid out: the sidebar, the title and the page.
 
 use super::{Shell, window_button, window_buttons};
+use crate::theme;
 use crate::ui::menu::{self, ShowBoard};
 use crate::ui::parts::{self, Tone};
 use crate::ui::settings::Page;
 use crate::ui::sidebar::Go;
-use crate::ui::{Back, NewTask, NextQuestion, NextSession, OpenSettings, PreviousQuestion, PreviousSession, Search, ToggleChanges, ToggleSidebar, folded, header, in_bar, still, toggle_at};
-use crate::theme;
+use crate::ui::{
+    Back, NewTask, NextQuestion, NextSession, OpenSettings, PreviousQuestion, PreviousSession, Search, ToggleChanges,
+    ToggleSidebar, folded, header, in_bar, still, toggle_at,
+};
 use agentmind_desktop::board::Column;
 use agentmind_desktop::settings::look;
 use agentmind_desktop::words;
 use gpui_kit::component::empty::{Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyTitle};
 use gpui_kit::component::resizable::resize_handle;
-use gpui_kit::component::{ActiveTheme as _, InteractiveElementExt as _, Icon, IconName, Sizable as _, h_flex, v_flex};
+use gpui_kit::component::{ActiveTheme as _, Icon, IconName, InteractiveElementExt as _, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
@@ -37,10 +40,27 @@ impl Shell {
         let content = h_flex()
             .min_w_0()
             .gap(px(10.))
-            .child(div().min_w_0().truncate().text_size(theme::READING).font_weight(FontWeight::MEDIUM).child(of(&self.project)))
-            .children(open.map(|n| div().flex_none().text_size(theme::SMALL).text_color(quiet).font_features(theme::numbers()).child(format!("{n} open"))))
+            .child(
+                div()
+                    .min_w_0()
+                    .truncate()
+                    .text_size(theme::READING)
+                    .font_weight(FontWeight::MEDIUM)
+                    .child(of(&self.project)),
+            )
+            .children(open.map(|n| {
+                div()
+                    .flex_none()
+                    .text_size(theme::SMALL)
+                    .text_color(quiet)
+                    .font_features(theme::numbers())
+                    .child(format!("{n} open"))
+            }))
             .children(self.project.is_some().then(|| {
-                in_bar(parts::icon("all-projects", IconName::Close, "Show all projects").on_click(cx.listener(|this, _, window, cx| this.show_board(None, window, cx))))
+                in_bar(
+                    parts::icon("all-projects", IconName::Close, "Show all projects")
+                        .on_click(cx.listener(|this, _, window, cx| this.show_board(None, window, cx))),
+                )
             }));
         header(content, &self.shared, window, cx).into_any_element()
     }
@@ -54,17 +74,29 @@ impl Shell {
         };
         match &self.overview {
             None => crate::ui::board::loading(&self.shared, window, cx),
-            Some(Err(e)) => {
-                message("AgentMind cannot read its data", e.clone()).content(EmptyContent::new().child(self.try_again("retry", cx))).into_any_element()
-            }
+            Some(Err(e)) => message("AgentMind cannot read its data", e.clone())
+                .content(EmptyContent::new().child(self.try_again("retry", cx)))
+                .into_any_element(),
             Some(Ok(overview)) if overview.sessions.is_empty() => match &self.import {
                 Some(import) => {
-                    let far = import.progress.filter(|(_, all)| *all > 0).and_then(|_| look(import, false)).unwrap_or_default();
-                    div().id("reading").role(Role::Status).size_full().child(message("Reading your sessions", far)).into_any_element()
+                    let far = import
+                        .progress
+                        .filter(|(_, all)| *all > 0)
+                        .and_then(|_| look(import, false))
+                        .unwrap_or_default();
+                    div()
+                        .id("reading")
+                        .role(Role::Status)
+                        .size_full()
+                        .child(message("Reading your sessions", far))
+                        .into_any_element()
                 }
                 None => {
-                    let start = parts::main("first-task", "New task").on_click(cx.listener(|this, _, window, cx| this.go(Go::NewTask, window, cx)));
-                    message("No sessions yet", "Start an agent in a project.".into()).content(EmptyContent::new().child(start)).into_any_element()
+                    let start = parts::main("first-task", "New task")
+                        .on_click(cx.listener(|this, _, window, cx| this.go(Go::NewTask, window, cx)));
+                    message("No sessions yet", "Start an agent in a project.".into())
+                        .content(EmptyContent::new().child(start))
+                        .into_any_element()
                 }
             },
             Some(Ok(_)) => self.board.clone().into_any_element(),
@@ -117,13 +149,14 @@ impl Shell {
         };
         let dot = (waiting > 0).then(|| div().absolute().top(px(6.)).right(px(5.)).child(parts::sign(Tone::You, cx)));
         // First for the keyboard, although it is drawn last, over the top row of the sidebar or of the page.
-        let toggle = parts::untold("sidebar-toggle", Icon::new(IconName::PanelLeft).text_color(theme::label(cx.theme())), words)
-            .size(theme::TOGGLE)
-            .track_focus(&self.toggle)
-            .tab_index(-1)
-            .accessibility_label(label)
-            .aria_expanded(shown)
-            .on_click(cx.listener(|this, _, window, cx| this.fold(window, cx)));
+        let toggle =
+            parts::untold("sidebar-toggle", Icon::new(IconName::PanelLeft).text_color(theme::label(cx.theme())), words)
+                .size(theme::TOGGLE)
+                .track_focus(&self.toggle)
+                .tab_index(-1)
+                .accessibility_label(label)
+                .aria_expanded(shown)
+                .on_click(cx.listener(|this, _, window, cx| this.fold(window, cx)));
         div().occlude().child(parts::keyed(toggle, words, &ToggleSidebar, cx)).children(dot)
     }
 }
@@ -159,7 +192,9 @@ impl Render for Shell {
             .on_action(cx.listener(|this, _: &Search, window, cx| this.search(window, cx)))
             .on_action(cx.listener(|this, _: &NewTask, window, cx| this.go(Go::NewTask, window, cx)))
             .on_action(cx.listener(|this, _: &OpenSettings, window, cx| this.open_settings(Page::General, window, cx)))
-            .when(now.previous, |d| d.on_action(cx.listener(|this, _: &PreviousSession, window, cx| this.step(-1, window, cx))))
+            .when(now.previous, |d| {
+                d.on_action(cx.listener(|this, _: &PreviousSession, window, cx| this.step(-1, window, cx)))
+            })
             .when(now.next, |d| d.on_action(cx.listener(|this, _: &NextSession, window, cx| this.step(1, window, cx))))
             .on_action(cx.listener(|this, _: &PreviousQuestion, window, cx| this.step_question(-1, window, cx)))
             .on_action(cx.listener(|this, _: &NextQuestion, window, cx| this.step_question(1, window, cx)))
@@ -171,27 +206,39 @@ impl Render for Shell {
                     }
                 }))
             })
-            .on_drag_move(cx.listener(|this, moved: &DragMoveEvent<Edge>, window, cx| this.widen(moved.event.position.x + px(1.), window, cx)))
+            .on_drag_move(cx.listener(|this, moved: &DragMoveEvent<Edge>, window, cx| {
+                this.widen(moved.event.position.x + px(1.), window, cx)
+            }))
             .relative()
             .flex()
             .size_full()
             .bg(cx.theme().title_bar)
             .text_color(cx.theme().foreground)
             .map(|d| {
-                let page = v_flex().flex_1().min_w_0().h_full().child(div().flex_1().min_h_0().child(page)).children(stale);
+                let page =
+                    v_flex().flex_1().min_w_0().h_full().child(div().flex_1().min_h_0().child(page)).children(stale);
                 match (beside, over) {
                     (true, _) => d.child(sidebar).child(page),
                     (false, true) => d
                         .child(page)
                         // Below the header, because the window's own buttons are there.
-                        .child(div().absolute().inset_0().top(theme::HEADER).occlude().on_mouse_down(MouseButton::Left, close))
+                        .child(
+                            div()
+                                .absolute()
+                                .inset_0()
+                                .top(theme::HEADER)
+                                .occlude()
+                                .on_mouse_down(MouseButton::Left, close),
+                        )
                         .child(sidebar.absolute().top_0().left_0().occlude().shadow_lg()),
                     (false, false) => d.child(page),
                 }
             })
             .when(beside || over, |d| {
-                let handle = resize_handle("sidebar-edge", Axis::Horizontal).on_drag(Edge, |_, _, _, cx| cx.new(|_| Edge));
-                let handle = handle.on_double_click(cx.listener(|this, _, window, cx| this.widen(theme::SIDEBAR, window, cx)));
+                let handle =
+                    resize_handle("sidebar-edge", Axis::Horizontal).on_drag(Edge, |_, _, _, cx| cx.new(|_| Edge));
+                let handle =
+                    handle.on_double_click(cx.listener(|this, _, window, cx| this.widen(theme::SIDEBAR, window, cx)));
                 d.child(div().absolute().top_0().left(self.shared.sidebar() - px(1.)).h_full().w_0().child(handle))
             })
             .child(h_flex().absolute().top_0().left_0().occlude().children(at_left))

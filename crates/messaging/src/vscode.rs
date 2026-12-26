@@ -14,12 +14,12 @@ pub use fork::{Keep, Said, fork};
 pub use live::listen;
 pub use size::sizes;
 
-pub use host::{Host, Listed};
 use crate::local::{LIMIT, gone};
 use crate::{Agent, Error, LiveSession, Res, Sent, Words};
 use agentmind::live::{now, seconds};
 use agentmind::models::{Choice, Model};
 use agentmind::modes::{self, Modes};
+pub use host::{Host, Listed};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -54,12 +54,16 @@ fn endpoints(user_data: &Path) -> Vec<Endpoint> {
         if path.extension().is_none_or(|e| e != "json") {
             continue;
         }
-        let Ok(file) = std::fs::read(&path).map(|bytes| serde_json::from_slice::<Value>(&bytes).unwrap_or_default()) else { continue };
+        let Ok(file) = std::fs::read(&path).map(|bytes| serde_json::from_slice::<Value>(&bytes).unwrap_or_default())
+        else {
+            continue;
+        };
         if file["schemaVersion"] != 2 {
             continue;
         }
         let endpoint = &file["endpoint"];
-        let address = endpoint["host"].as_str().zip(endpoint["port"].as_u64()).map(|(host, port)| format!("{host}:{port}"));
+        let address =
+            endpoint["host"].as_str().zip(endpoint["port"].as_u64()).map(|(host, port)| format!("{host}:{port}"));
         found.push(Endpoint {
             path: endpoint["path"].as_str().map(str::to_string).filter(|_| endpoint["type"] == "socket"),
             address: address.filter(|_| endpoint["type"] == "tcp"),
@@ -91,7 +95,10 @@ pub fn sessions(user_data: &Path, finished: &[(String, String)]) -> Res<Vec<Live
         Err(e) => Some(gone(&e).then(Vec::new)),
     })
     .collect();
-    if hosts > 0 && !answers.iter().flatten().any(|listed| !listed.is_empty()) && answers.iter().flatten().count() < hosts {
+    if hosts > 0
+        && !answers.iter().flatten().any(|listed| !listed.is_empty())
+        && answers.iter().flatten().count() < hosts
+    {
         return Err("VS Code does not answer.".into());
     }
     let live = answers.into_iter().flatten().flatten().map(|Listed { item, id: session, .. }| {
@@ -113,7 +120,11 @@ pub fn sessions(user_data: &Path, finished: &[(String, String)]) -> Res<Vec<Live
 
 /// Asks every host at the same time and gives the answers as they come. They share one limit, so one that hangs neither
 /// uses up the time of another nor makes the round longer.
-fn ask<T: Send + 'static>(user_data: &Path, ends: Instant, question: impl Fn(Res<Host>) -> Option<T> + Clone + Send + 'static) -> impl Iterator<Item = T> {
+fn ask<T: Send + 'static>(
+    user_data: &Path,
+    ends: Instant,
+    question: impl Fn(Res<Host>) -> Option<T> + Clone + Send + 'static,
+) -> impl Iterator<Item = T> {
     let (tell, told) = channel();
     for endpoint in endpoints(user_data) {
         let (tell, question) = (tell.clone(), question.clone());
@@ -134,9 +145,15 @@ pub fn commands(user_data: &Path, session: &str) -> Vec<crate::Command> {
         let (name, about) = (item["insertText"].as_str()?.trim().strip_prefix('/')?, &item["attachment"]["_meta"]);
         // The editor itself carries out those with an action, such as another permission mode. They would do nothing here.
         let plain = about["action"].is_null() && !name.contains(char::is_whitespace);
-        plain.then(|| crate::Command { name: name.into(), about: about["description"].as_str().unwrap_or_default().into() })
+        plain.then(|| crate::Command {
+            name: name.into(),
+            about: about["description"].as_str().unwrap_or_default().into(),
+        })
     };
-    listed.take(1).flat_map(|listed| listed["items"].as_array().into_iter().flatten().filter_map(command).collect::<Vec<_>>()).collect()
+    listed
+        .take(1)
+        .flat_map(|listed| listed["items"].as_array().into_iter().flatten().filter_map(command).collect::<Vec<_>>())
+        .collect()
 }
 
 /// Where a model keeps how hard it thinks (VS Code 1.151).
@@ -177,22 +194,41 @@ pub fn modes(user_data: &Path, session: &str) -> Res<Modes> {
     let state = ask(user_data, Instant::now() + LIMIT, move |host| {
         let mut host = host.ok()?;
         let chat = host.chat(&wanted)?;
-        Some(host.call("subscribe", json!({ "channel": chat, "view": { "turns": 1 } })).ok()?["snapshot"]["state"].take())
+        Some(
+            host.call("subscribe", json!({ "channel": chat, "view": { "turns": 1 } })).ok()?["snapshot"]["state"]
+                .take(),
+        )
     });
     let state = state.take(1).next().ok_or("Open this session in VS Code to choose another mode.")?;
-    let (values, levels) = (&state["config"]["values"], state["config"]["schema"]["properties"][APPROVES]["enum"].as_array());
-    let id = if values[APPROVES] == ALL { modes::offered(Agent::Copilot).pop().map(|mode| mode.id) } else { values[MODE].as_str().map(String::from) };
+    let (values, levels) =
+        (&state["config"]["values"], state["config"]["schema"]["properties"][APPROVES]["enum"].as_array());
+    let id = if values[APPROVES] == ALL {
+        modes::offered(Agent::Copilot).pop().map(|mode| mode.id)
+    } else {
+        values[MODE].as_str().map(String::from)
+    };
     let Some(now) = id.and_then(|id| modes::known(Agent::Copilot, &id)) else { return Ok(Modes::default()) };
     // An organization can take that level away.
     let frees = values[APPROVES].is_string() && levels.is_none_or(|levels| levels.iter().any(|level| level == ALL));
     let all = modes::offered(Agent::Copilot).into_iter().filter(|mode| frees || !mode.is_unchecked()).collect();
-    Ok(Modes { now: Some(now), all, note: if frees { String::new() } else { "VS Code does not offer Allow all here.".into() } })
+    Ok(Modes {
+        now: Some(now),
+        all,
+        note: if frees { String::new() } else { "VS Code does not offer Allow all here.".into() },
+    })
 }
 
 /// The editor would quietly keep its model instead of one that it does not know.
 fn fits(models: &[Model], choice: &Choice) -> Res<()> {
-    let fits = |model: &Model| choice.model.as_ref().is_none_or(|id| model.id == *id) && choice.effort.as_ref().is_none_or(|effort| model.efforts.contains(effort));
-    if models.iter().any(fits) { Ok(()) } else { Err("VS Code does not offer the chosen model or effort any more, so nothing was sent.".into()) }
+    let fits = |model: &Model| {
+        choice.model.as_ref().is_none_or(|id| model.id == *id)
+            && choice.effort.as_ref().is_none_or(|effort| model.efforts.contains(effort))
+    };
+    if models.iter().any(fits) {
+        Ok(())
+    } else {
+        Err("VS Code does not offer the chosen model or effort any more, so nothing was sent.".into())
+    }
 }
 
 fn message(text: &str, pictures: &[Sent], choice: &Choice) -> Value {
@@ -216,7 +252,8 @@ fn message(text: &str, pictures: &[Sent], choice: &Choice) -> Value {
 pub fn send(user_data: &Path, session: &str, words: &Words, go_on: bool) -> Res<()> {
     let Words { key, text, now, pictures, choice } = *words;
     modes::check(Agent::Copilot, choice.mode.as_deref())?;
-    let (wanted, id, words, choice) = (session.to_string(), format!("agentmind-{key}"), text.to_string(), choice.clone());
+    let (wanted, id, words, choice) =
+        (session.to_string(), format!("agentmind-{key}"), text.to_string(), choice.clone());
     let pictures = pictures.to_vec();
     let sent = Arc::new(AtomicBool::new(false));
     let first = sent.clone();
@@ -235,19 +272,27 @@ pub fn send(user_data: &Path, session: &str, words: &Words, go_on: bool) -> Res<
         if failed && !go_on {
             return Some(Ok(false));
         }
-        if choice.model.is_some() && let Err(e) = host.models().and_then(|models| fits(&models, &choice)) {
+        if choice.model.is_some()
+            && let Err(e) = host.models().and_then(|models| fits(&models, &choice))
+        {
             return Some(Err(e.to_string()));
         }
         // Two hosts can list the same session.
         if first.swap(true, Ordering::SeqCst) {
             return None;
         }
-        if let Some(mode) = &choice.mode && let Err(e) = host.set(&chat, &setting(mode, &state["config"]["values"])) {
+        if let Some(mode) = &choice.mode
+            && let Err(e) = host.set(&chat, &setting(mode, &state["config"]["values"]))
+        {
             return Some(Err(e.to_string()));
         }
         let mut message = message(&words, &pictures, &choice);
         // Without its name, the chat would lose the custom agent that the person chose.
-        let agent = if state["activeTurn"].is_null() { &last["message"]["agent"] } else { &state["activeTurn"]["message"]["agent"] };
+        let agent = if state["activeTurn"].is_null() {
+            &last["message"]["agent"]
+        } else {
+            &state["activeTurn"]["message"]["agent"]
+        };
         if !agent.is_null() {
             message["agent"] = agent.clone();
         }
@@ -267,7 +312,9 @@ pub fn send(user_data: &Path, session: &str, words: &Words, go_on: bool) -> Res<
         Some(Ok(true)) => Ok(()),
         Some(Ok(false)) => Err(Error::LastTurnFailed),
         Some(Err(why)) => Err(why.into()),
-        None if !sent.load(Ordering::SeqCst) => Err("VS Code is not running this session now. Open it there to send a follow-up.".into()),
+        None if !sent.load(Ordering::SeqCst) => {
+            Err("VS Code is not running this session now. Open it there to send a follow-up.".into())
+        }
         None if has(user_data, session, key, text) => Ok(()),
         None => Err("VS Code did not answer in time, so this may have arrived. Check before you try again.".into()),
     }
@@ -312,7 +359,8 @@ pub fn permit(user_data: &Path, session: &str, id: &str, yes: bool) -> Res<()> {
         let mut answer = || -> Res<()> {
             let view = json!({ "channel": chat, "view": { "turns": 1 } });
             let waits = |state: &Value| {
-                let calls = state["activeTurn"]["responseParts"].as_array().into_iter().flatten().map(|part| &part["toolCall"]);
+                let calls =
+                    state["activeTurn"]["responseParts"].as_array().into_iter().flatten().map(|part| &part["toolCall"]);
                 let asks = |call: &&Value| {
                     let text = |name: &str| call[name].as_str().unwrap_or_default();
                     let asked = live::wants(text("toolCallId"), text("toolName"), call);
@@ -325,7 +373,9 @@ pub fn permit(user_data: &Path, session: &str, id: &str, yes: bool) -> Res<()> {
             let mut action = json!({ "type": "chat/toolCallConfirmed", "turnId": state["activeTurn"]["id"], "toolCallId": call["toolCallId"], "approved": yes });
             let said = if yes { ("confirmed", "user-action") } else { ("reason", "denied") };
             action[said.0] = said.1.into();
-            if let Some(option) = live::option(&call, if yes { "approve" } else { "deny" }).filter(|option| !option.is_null()) {
+            if let Some(option) =
+                live::option(&call, if yes { "approve" } else { "deny" }).filter(|option| !option.is_null())
+            {
                 action["selectedOptionId"] = option;
             }
             host.call("dispatchAction", json!({ "channel": chat, "clientSeq": 1, "action": action }))?;
@@ -352,8 +402,11 @@ fn has(user_data: &Path, session: &str, key: &str, text: &str) -> bool {
     let look = move |host: Res<Host>| {
         let mut host = host.ok()?;
         let chat = host.chat(&wanted)?;
-        let state = host.call("subscribe", json!({ "channel": chat, "view": { "turns": 1 } })).ok()?["snapshot"]["state"].take();
-        let waits = state["queuedMessages"].as_array().is_some_and(|all| all.iter().any(|message| message["id"] == *id));
+        let state =
+            host.call("subscribe", json!({ "channel": chat, "view": { "turns": 1 } })).ok()?["snapshot"]["state"]
+                .take();
+        let waits =
+            state["queuedMessages"].as_array().is_some_and(|all| all.iter().any(|message| message["id"] == *id));
         (waits || state["activeTurn"]["message"]["text"] == *words).then_some(())
     };
     ask(user_data, Instant::now() + LIMIT, look).next().is_some()

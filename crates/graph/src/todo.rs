@@ -48,7 +48,11 @@ pub fn short(name: &str) -> String {
 
 /// Whether a step only changed the list.
 pub fn changed(step: &Step) -> bool {
-    step.kind == Kind::Used && matches!(short(&step.text).as_str(), "todowrite" | "taskcreate" | "taskupdate" | "updateplan" | "updatetodo" | "updatetodos" | "managetodolist")
+    step.kind == Kind::Used
+        && matches!(
+            short(&step.text).as_str(),
+            "todowrite" | "taskcreate" | "taskupdate" | "updateplan" | "updatetodo" | "updatetodos" | "managetodolist"
+        )
 }
 
 /// Whether a step is one with which the app of Claude Code ends a turn. It says nothing to a person.
@@ -76,7 +80,8 @@ pub fn as_text(all: &[Todo]) -> String {
 }
 
 pub fn from_text(text: &str) -> Vec<Todo> {
-    let lines = text.lines().filter_map(|line| line.trim().strip_prefix("- [")).filter_map(|line| line.split_once("] "));
+    let lines =
+        text.lines().filter_map(|line| line.trim().strip_prefix("- [")).filter_map(|line| line.split_once("] "));
     let state = |mark| match mark {
         "x" | "X" => State::Done,
         "~" => State::Now,
@@ -111,13 +116,16 @@ impl List {
     }
 }
 
-static NAMES: LazyLock<bytes::Regex> = LazyLock::new(|| bytes::Regex::new("(?i)todo|TaskCreate|TaskUpdate|Task #|update_plan").expect("a valid pattern"));
+static NAMES: LazyLock<bytes::Regex> =
+    LazyLock::new(|| bytes::Regex::new("(?i)todo|TaskCreate|TaskUpdate|Task #|update_plan").expect("a valid pattern"));
 
 /// The list of a session of OpenCode, which its database keeps.
 pub fn of_opencode(db: &Path, session: &str) -> rusqlite::Result<Vec<Todo>> {
     let theirs = Connection::open_with_flags(db, OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX)?;
     let mut stmt = theirs.prepare("SELECT content, status FROM todo WHERE session_id = ?1 ORDER BY position")?;
-    let all = stmt.query_map([session], |r| Ok(Todo { id: String::new(), text: r.get(0)?, state: state(&r.get::<_, String>(1)?) }))?;
+    let all = stmt.query_map([session], |r| {
+        Ok(Todo { id: String::new(), text: r.get(0)?, state: state(&r.get::<_, String>(1)?) })
+    })?;
     all.collect()
 }
 
@@ -152,19 +160,28 @@ impl List {
     }
 
     fn take(&mut self, agent: Agent, row: &Value) {
-        let parts = |kind: &'static str| row["message"]["content"].as_array().into_iter().flatten().filter(move |part| part["type"] == kind);
+        let parts = |kind: &'static str| {
+            row["message"]["content"].as_array().into_iter().flatten().filter(move |part| part["type"] == kind)
+        };
         match agent {
             Agent::Claude if row["isSidechain"] == true => {}
             Agent::Claude => {
                 for part in parts("tool_use") {
-                    self.tool(part["name"].as_str().unwrap_or_default(), part["id"].as_str().unwrap_or_default(), &part["input"]);
+                    self.tool(
+                        part["name"].as_str().unwrap_or_default(),
+                        part["id"].as_str().unwrap_or_default(),
+                        &part["input"],
+                    );
                 }
                 for part in parts("tool_result") {
                     self.numbered(part["tool_use_id"].as_str().unwrap_or_default(), &steps::texts(&part["content"]));
                 }
             }
             Agent::Codex if row["type"] == "response_item" && row["payload"]["type"] == "function_call" => {
-                let input = row["payload"]["arguments"].as_str().and_then(|text| serde_json::from_str(text).ok()).unwrap_or_default();
+                let input = row["payload"]["arguments"]
+                    .as_str()
+                    .and_then(|text| serde_json::from_str(text).ok())
+                    .unwrap_or_default();
                 self.tool(row["payload"]["name"].as_str().unwrap_or_default(), "", &input);
             }
             Agent::Copilot if row["type"] == "tool.execution_start" && !row["agentId"].is_string() => {
@@ -176,12 +193,18 @@ impl List {
     }
 
     fn tool(&mut self, name: &str, call: &str, input: &Value) {
-        let text = |value: &Value, names: &[&str]| names.iter().find_map(|name| value[*name].as_str()).unwrap_or_default().to_string();
+        let text = |value: &Value, names: &[&str]| {
+            names.iter().find_map(|name| value[*name].as_str()).unwrap_or_default().to_string()
+        };
         let id = |value: &Value| value.as_str().map_or_else(|| value.to_string(), String::from);
         match short(name).as_str() {
             "taskcreate" => {
                 self.made.push(call.into());
-                self.all.push(Todo { id: format!("call {call}"), text: text(input, &["subject", "description"]), state: State::Open });
+                self.all.push(Todo {
+                    id: format!("call {call}"),
+                    text: text(input, &["subject", "description"]),
+                    state: State::Open,
+                });
             }
             "taskupdate" => {
                 let wanted = id(&input["taskId"]);
@@ -201,7 +224,11 @@ impl List {
                     }
                     return;
                 };
-                let new = list.iter().map(|one| Todo { id: id(&one["id"]), text: text(one, &["content", "step", "title"]), state: state(one["status"].as_str().unwrap_or_default()) });
+                let new = list.iter().map(|one| Todo {
+                    id: id(&one["id"]),
+                    text: text(one, &["content", "step", "title"]),
+                    state: state(one["status"].as_str().unwrap_or_default()),
+                });
                 if input["merge"] != true {
                     self.all = new.collect();
                     return;
@@ -240,7 +267,9 @@ impl List {
         static NUMBER: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"Task #(\w+)").expect("a valid pattern"));
         let Some(at) = self.made.iter().position(|made| made == call) else { return };
         self.made.remove(at);
-        if let (Some(todo), Some(number)) = (self.all.iter_mut().find(|todo| todo.id == format!("call {call}")), NUMBER.captures(output)) {
+        if let (Some(todo), Some(number)) =
+            (self.all.iter_mut().find(|todo| todo.id == format!("call {call}")), NUMBER.captures(output))
+        {
             todo.id = number[1].into();
         }
     }
@@ -269,7 +298,13 @@ mod tests {
         let uses = |id: &str, name: &str, input: Value| json!({"type":"assistant","message":{"content":[{"type":"tool_use","id":id,"name":name,"input":input}]}});
         let back = |id: &str, text: &str| json!({"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":id,"content":text}]}});
         let list = json!([{"content":"Tests","status":"completed"},{"content":"Docs","status":"in_progress"},{"content":"Ship","status":"pending"}]);
-        assert_eq!(read(Agent::Claude, &[uses("a", "TodoWrite", json!({"todos":[]})), uses("b", "TodoWrite", json!({"todos":list}))]), "xTests >Docs -Ship");
+        assert_eq!(
+            read(
+                Agent::Claude,
+                &[uses("a", "TodoWrite", json!({"todos":[]})), uses("b", "TodoWrite", json!({"todos":list}))]
+            ),
+            "xTests >Docs -Ship"
+        );
         let rows = [
             uses("a", "TaskCreate", json!({"subject":"Tests"})),
             uses("b", "TaskCreate", json!({"subject":"Docs"})),
@@ -283,18 +318,44 @@ mod tests {
         assert_eq!(read(Agent::Claude, &rows), "xTests >Docs");
         // The app of Claude Code.
         let plan = |input: Value| uses("p", "mcp__ccd_turn__update_plan", input);
-        let first = plan(json!({"intro":"Then","items":[{"content":"Tests","status":"in_progress"},{"content":"Docs","status":"pending"},{"content":"Ship","status":"pending"}]}));
+        let first = plan(
+            json!({"intro":"Then","items":[{"content":"Tests","status":"in_progress"},{"content":"Docs","status":"pending"},{"content":"Ship","status":"pending"}]}),
+        );
         assert_eq!(read(Agent::Claude, &[first.clone(), plan(json!({"advance":true}))]), "xTests >Docs -Ship");
         assert_eq!(read(Agent::Claude, &[first.clone(), plan(json!({"done":[1,2],"start":3}))]), "xTests xDocs >Ship");
         assert_eq!(read(Agent::Claude, &[first, plan(json!({"done":[0,3,9],"start":0}))]), ">Tests -Docs xShip");
-        assert_eq!(as_text(&from_text("- [x] Tests\n- [~] Docs\nand\n- [ ] Ship")), "- [x] Tests\n- [~] Docs\n- [ ] Ship\n");
+        assert_eq!(
+            as_text(&from_text("- [x] Tests\n- [~] Docs\nand\n- [ ] Ship")),
+            "- [x] Tests\n- [~] Docs\n- [ ] Ship\n"
+        );
         let used = |text: &str| Step::new(Kind::Used, text);
-        assert!(changed(&used("ccd_turn update_plan")) && changed(&used("TodoWrite")) && ends(&used("ccd_turn wrap_up")));
+        assert!(
+            changed(&used("ccd_turn update_plan")) && changed(&used("TodoWrite")) && ends(&used("ccd_turn wrap_up"))
+        );
         assert!(!changed(&used("linear update_plan")) && !ends(&used("wrap_up")));
-        let plan = json!({"plan":[{"step":"Tests","status":"completed"},{"step":"Docs","status":"pending"}]}).to_string();
-        assert_eq!(read(Agent::Codex, &[json!({"type":"response_item","payload":{"type":"function_call","name":"update_plan","arguments":plan}})]), "xTests -Docs");
-        let copilot = |input: Value| json!({"type":"tool.execution_start","data":{"toolName":"update_todo","arguments":input}});
+        let plan =
+            json!({"plan":[{"step":"Tests","status":"completed"},{"step":"Docs","status":"pending"}]}).to_string();
+        assert_eq!(
+            read(
+                Agent::Codex,
+                &[
+                    json!({"type":"response_item","payload":{"type":"function_call","name":"update_plan","arguments":plan}})
+                ]
+            ),
+            "xTests -Docs"
+        );
+        let copilot =
+            |input: Value| json!({"type":"tool.execution_start","data":{"toolName":"update_todo","arguments":input}});
         assert_eq!(read(Agent::Copilot, &[copilot(json!({"todos":"- [x] Tests\n- [ ] Docs"}))]), "xTests -Docs");
-        assert_eq!(read(Agent::Codex, &[json!({"type":"response_item","payload":{"type":"message","content":[{"text":"update_plan"}]}}), Value::Null]), "");
+        assert_eq!(
+            read(
+                Agent::Codex,
+                &[
+                    json!({"type":"response_item","payload":{"type":"message","content":[{"text":"update_plan"}]}}),
+                    Value::Null
+                ]
+            ),
+            ""
+        );
     }
 }

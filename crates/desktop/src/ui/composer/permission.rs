@@ -1,7 +1,7 @@
 //! What the agent asks before it goes on, at the top of the tray, with the two answers.
 
-use super::pieces::small_button;
 use super::Composer;
+use super::pieces::small_button;
 use crate::theme;
 use crate::ui::secret;
 use agentmind_desktop::graph::{Permission, Session};
@@ -21,7 +21,9 @@ impl Composer {
     }
 
     fn permit(&mut self, yes: bool, cx: &mut Context<Self>) {
-        let Some((session, asked)) = self.id().zip(self.permission.as_ref().map(|asked| asked.id.clone())) else { return };
+        let Some((session, asked)) = self.id().zip(self.permission.as_ref().map(|asked| asked.id.clone())) else {
+            return;
+        };
         self.answering = Some(asked.clone());
         let shared = self.shared.clone();
         shared.drafts().forgive(&session);
@@ -57,18 +59,38 @@ impl Composer {
                 .border_1()
                 .border_color(theme.border)
                 .text_size(theme::SMALL)
-                .when(!asked.question, |d| d.font_family(theme.mono_font_family.clone()).text_size(theme.mono_font_size))
+                .when(!asked.question, |d| {
+                    d.font_family(theme.mono_font_family.clone()).text_size(theme.mono_font_size)
+                })
                 .child(secret::whole("asked-text", &asked.text, cx))
         });
         let answers = asked.open.then(|| {
             h_flex()
                 .justify_end()
                 .gap(theme::CLOSE)
-                .child(small_button("deny", "Deny", cx).disabled(done).on_click(cx.listener(|this, _, _, cx| this.permit(false, cx))))
-                .child(small_button("allow", "Allow", cx).primary().disabled(done).on_click(cx.listener(|this, _, _, cx| this.permit(true, cx))))
+                .child(
+                    small_button("deny", "Deny", cx)
+                        .disabled(done)
+                        .on_click(cx.listener(|this, _, _, cx| this.permit(false, cx))),
+                )
+                .child(
+                    small_button("allow", "Allow", cx)
+                        .primary()
+                        .disabled(done)
+                        .on_click(cx.listener(|this, _, _, cx| this.permit(true, cx))),
+                )
         });
-        let card = v_flex().id("permission").test_support().role(Role::Alert).aria_label(title.clone()).p(theme::NEAR).gap(theme::CLOSE);
-        let card = card.child(div().text_size(theme::BODY).child(secret::line("asked-title", &title, cx))).children(text).children(answers);
+        let card = v_flex()
+            .id("permission")
+            .test_support()
+            .role(Role::Alert)
+            .aria_label(title.clone())
+            .p(theme::NEAR)
+            .gap(theme::CLOSE);
+        let card = card
+            .child(div().text_size(theme::BODY).child(secret::line("asked-title", &title, cx)))
+            .children(text)
+            .children(answers);
         Some(card.when(!self.queue.is_empty(), |d| d.border_b_1().border_color(cx.theme().border)).into_any_element())
     }
 }

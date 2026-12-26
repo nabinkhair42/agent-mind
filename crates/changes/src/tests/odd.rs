@@ -28,7 +28,15 @@ fn text_that_could_mislead() {
     assert_eq!(t.lines(&NOW, "newline"), ["-same", "note \\ No newline at end of file", "+same"]);
     assert_eq!(
         t.lines(&NOW, "tricks"),
-        ["+␛[31mred", "+<U+202E>abc<U+200B>", "+\tok é 🙂", "+\\ No newline at end of file", "+@@ -1 +1 @@", "+diff --git a/x b/x", "+␡␈"]
+        [
+            "+␛[31mred",
+            "+<U+202E>abc<U+200B>",
+            "+\tok é 🙂",
+            "+\\ No newline at end of file",
+            "+@@ -1 +1 @@",
+            "+diff --git a/x b/x",
+            "+␡␈"
+        ]
     );
     assert_eq!(t.lines(&NOW, "latin"), ["+caf�"]);
     let long = files.iter().find(|f| f.path == "long").unwrap();
@@ -40,7 +48,19 @@ fn text_that_could_mislead() {
 #[cfg(unix)]
 fn odd_paths() {
     let t = Temp::repo();
-    let names = [" lead", "-dash", ":(top)x", "a \"quote\"", "back\\slash", "new\nline", "star*", "tab\there", "ünï/日本", "[x]", "$(touch pwned)"];
+    let names = [
+        " lead",
+        "-dash",
+        ":(top)x",
+        "a \"quote\"",
+        "back\\slash",
+        "new\nline",
+        "star*",
+        "tab\there",
+        "ünï/日本",
+        "[x]",
+        "$(touch pwned)",
+    ];
     for name in names {
         t.put(name, format!("{name:?}\n2\n3\n4\n"));
     }
@@ -184,11 +204,21 @@ fn a_hostile_repository_runs_nothing_and_stays_untouched() {
     let mut config = fs::read_to_string(t.0.join(".git/config")).unwrap();
     config += &format!(
         "[core]\nfsmonitor = \"{}\"\npager = \"{}\"\nsshCommand = \"{}\"\n[pager]\ndiff = \"{}\"\n",
-        mark("fsmonitor"), mark("pager"), mark("ssh"), mark("pager")
+        mark("fsmonitor"),
+        mark("pager"),
+        mark("ssh"),
+        mark("pager")
     );
-    config += &format!("[diff]\nexternal = \"{}\"\nnoprefix = true\nrelative = true\nsubmodule = log\nsuppressBlankEmpty = true\n[color]\nui = always\n", mark("external"));
+    config += &format!(
+        "[diff]\nexternal = \"{}\"\nnoprefix = true\nrelative = true\nsubmodule = log\nsuppressBlankEmpty = true\n[color]\nui = always\n",
+        mark("external")
+    );
     config += &format!("[diff \"evil\"]\ncommand = \"{}\"\ntextconv = \"{}\"\n", mark("command"), mark("textconv"));
-    config += &format!("[filter \"evil\"]\nclean = \"{}\"\nsmudge = \"{}\"\nrequired = true\n", mark("clean"), mark("smudge"));
+    config += &format!(
+        "[filter \"evil\"]\nclean = \"{}\"\nsmudge = \"{}\"\nrequired = true\n",
+        mark("clean"),
+        mark("smudge")
+    );
     config += &format!("[filter \"odd=na.me\"]\nclean = \"{}\"\nsmudge = \"{}\"\n", mark("odd"), mark("smudge"));
     config += &format!("[hook \"evil\"]\nevent = post-index-change\ncommand = \"{}\"\n", mark("named-hook"));
     fs::write(t.0.join(".git/config"), config).unwrap();
@@ -217,7 +247,8 @@ fn a_hostile_repository_runs_nothing_and_stays_untouched() {
         files
     };
     let marked = || {
-        let mut names: Vec<_> = fs::read_dir(&marks.0).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).collect();
+        let mut names: Vec<_> =
+            fs::read_dir(&marks.0).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).collect();
         names.sort();
         names
     };
@@ -278,7 +309,9 @@ fn a_partial_clone_fetches_nothing() {
 #[test]
 fn large_changes_are_bounded() {
     let t = Temp::repo();
-    let text = |word: &str| (0..700_000).map(|i| format!("line {i} {word} and then some more text to fill it up\n")).collect::<String>();
+    let text = |word: &str| {
+        (0..700_000).map(|i| format!("line {i} {word} and then some more text to fill it up\n")).collect::<String>()
+    };
     t.put("big", text("old"));
     t.commit();
     t.put("big", text("new"));
@@ -298,7 +331,9 @@ fn large_changes_are_bounded() {
 #[test]
 fn many_files_are_read_at_once_with_everything_around_a_change() {
     let t = Temp::repo();
-    let text = |n: usize, word: &str| (0..n).map(|i| if i == n / 2 { format!("{word}\n") } else { format!("line {i}\n") }).collect::<String>();
+    let text = |n: usize, word: &str| {
+        (0..n).map(|i| if i == n / 2 { format!("{word}\n") } else { format!("line {i}\n") }).collect::<String>()
+    };
     for i in 0..600 {
         t.put(&format!("some/rather/long/folder/name/file-{i}.txt"), text(50, "old"));
     }

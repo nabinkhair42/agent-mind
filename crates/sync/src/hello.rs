@@ -63,7 +63,10 @@ type Written = (File, HashSet<String>);
 impl Log {
     /// The one before is replaced. Without a file, looking still works.
     pub(crate) fn new(path: &Path) -> Self {
-        let log = Self(File::create(path).ok().map(|file| Arc::new(Mutex::new((file, HashSet::new())))), Some(Instant::now()));
+        let log = Self(
+            File::create(path).ok().map(|file| Arc::new(Mutex::new((file, HashSet::new())))),
+            Some(Instant::now()),
+        );
         log.say(format!("AgentMind {} on {} looks for computers", env!("CARGO_PKG_VERSION"), std::env::consts::OS));
         log
     }
@@ -95,7 +98,11 @@ pub(crate) async fn networks(log: Log) -> Vec<Net> {
             let on = one.friendly_name.clone().unwrap_or_else(|| one.name.clone());
             for at in one.ipv4.iter().copied() {
                 let used = !one.is_point_to_point() && at.prefix_len() < 31 && nets.len() < MAX_NETWORKS;
-                let place = if at.addr().is_private() || at.addr().is_link_local() { at.trunc().to_string() } else { "public addresses".into() };
+                let place = if at.addr().is_private() || at.addr().is_link_local() {
+                    at.trunc().to_string()
+                } else {
+                    "public addresses".into()
+                };
                 log.say(format!("{on}: {place}{}", if used { "" } else { ", not used" }));
                 if used {
                     nets.push(Net { on: on.clone(), at });
@@ -133,7 +140,10 @@ pub(crate) async fn socket(log: &Log) -> std::io::Result<UdpSocket> {
         bound = bind(PORT).await;
     }
     let socket = if bound.is_ok() { bound } else { bind(0).await }?;
-    log.say(format!("Messages of our own: {}", if socket.local_addr()?.port() == PORT { "port 28463" } else { "another port, because 28463 is taken" }));
+    log.say(format!(
+        "Messages of our own: {}",
+        if socket.local_addr()?.port() == PORT { "port 28463" } else { "another port, because 28463 is taken" }
+    ));
     socket.set_broadcast(true)?;
     Ok(socket)
 }
@@ -167,7 +177,8 @@ impl Greeter {
         loop {
             let calling = *self.calling.borrow();
             let hello = |to: Option<EndpointId>, asks| {
-                let hello = Hello { id: me, port, name: self.name.clone(), asks, calls: to.filter(|to| calling == Some(*to)) };
+                let hello =
+                    Hello { id: me, port, name: self.name.clone(), asks, calls: to.filter(|to| calling == Some(*to)) };
                 [MARK, &serde_json::to_vec(&hello).unwrap_or_default()].concat()
             };
             tokio::select! {
@@ -267,12 +278,15 @@ async fn system_blocks() -> bool {
 
 #[cfg(windows)]
 fn firewall_blocks() -> Option<bool> {
-    let policy = windows_registry::LOCAL_MACHINE.open(r"SYSTEM\CurrentControlSet\Services\SharedAccess\Parameters\FirewallPolicy").ok()?;
+    let policy = windows_registry::LOCAL_MACHINE
+        .open(r"SYSTEM\CurrentControlSet\Services\SharedAccess\Parameters\FirewallPolicy")
+        .ok()?;
     let on = |profile| policy.open(profile).and_then(|profile| profile.get_u32("EnableFirewall")).unwrap_or(1) != 0;
     if !on("StandardProfile") && !on("PublicProfile") {
         return Some(false);
     }
-    let rules: Vec<String> = policy.open("FirewallRules").ok()?.values().ok()?.filter_map(|(_, rule)| rule.try_into().ok()).collect();
+    let rules: Vec<String> =
+        policy.open("FirewallRules").ok()?.values().ok()?.filter_map(|(_, rule)| rule.try_into().ok()).collect();
     Some(!lets_in(&rules, std::env::current_exe().ok()?.to_str()?))
 }
 
@@ -281,9 +295,16 @@ fn firewall_blocks() -> Option<bool> {
 #[cfg(any(windows, test))]
 fn lets_in(rules: &[String], program: &str) -> bool {
     let action = |rule: &String| {
-        let parts: HashMap<String, String> = rule.split('|').filter_map(|part| part.split_once('=')).map(|(name, is)| (name.to_lowercase(), is.to_lowercase())).collect();
+        let parts: HashMap<String, String> = rule
+            .split('|')
+            .filter_map(|part| part.split_once('='))
+            .map(|(name, is)| (name.to_lowercase(), is.to_lowercase()))
+            .collect();
         let is = |name: &str, wanted: &str| parts.get(name).is_some_and(|is| *is == wanted.to_lowercase());
-        let ours = is("app", program) && is("dir", "in") && is("active", "true") && (is("protocol", "17") || !parts.contains_key("protocol"));
+        let ours = is("app", program)
+            && is("dir", "in")
+            && is("active", "true")
+            && (is("protocol", "17") || !parts.contains_key("protocol"));
         ours.then(|| is("action", "allow"))
     };
     let actions: Vec<bool> = rules.iter().filter_map(action).collect();
@@ -317,7 +338,10 @@ mod tests {
     fn only_addresses_near_this_computer_are_asked() {
         let all = |nets: &[&str]| around(&nets.iter().map(|text| net(text)).collect::<Vec<_>>());
         let home = all(&["192.168.1.7/24"]);
-        assert_eq!((home.len(), home[0].to_string(), home[253].to_string()), (254, "192.168.1.1".into(), "192.168.1.254".into()));
+        assert_eq!(
+            (home.len(), home[0].to_string(), home[253].to_string()),
+            (254, "192.168.1.1".into(), "192.168.1.254".into())
+        );
         let large = all(&["10.4.7.9/8"]);
         assert!(large.len() == 254 && large.iter().all(|ip| ip.octets()[..3] == [10, 4, 7]));
         assert_eq!(all(&["192.168.1.9/29"]).len(), 6);
@@ -329,7 +353,9 @@ mod tests {
     #[test]
     fn a_rule_of_the_firewall_counts_for_its_program_only() {
         let program = r"C:\Made Up\AgentMind.exe";
-        let rule = |action: &str, protocol: &str, app: &str| format!(r"v2.32|Action={action}|Active=TRUE|Dir=In|Protocol={protocol}|Profile=Public|App={app}|Name=x|");
+        let rule = |action: &str, protocol: &str, app: &str| {
+            format!(r"v2.32|Action={action}|Active=TRUE|Dir=In|Protocol={protocol}|Profile=Public|App={app}|Name=x|")
+        };
         let lets_in = |rules: &[String]| super::lets_in(rules, program);
         assert!(!lets_in(&[]) && !lets_in(&[rule("Allow", "17", r"C:\other.exe"), rule("Allow", "6", program)]));
         assert!(lets_in(&[rule("Allow", "17", r"c:\made up\agentmind.EXE"), rule("Block", "17", r"C:\other.exe")]));
@@ -339,7 +365,12 @@ mod tests {
 
     #[test]
     fn only_a_hello_is_read() {
-        assert!(read(b"").is_none() && read(MARK).is_none() && read(b"agentmind/hello/1 {}").is_none() && read(b"agentmind/hello/2 {}").is_none());
+        assert!(
+            read(b"").is_none()
+                && read(MARK).is_none()
+                && read(b"agentmind/hello/1 {}").is_none()
+                && read(b"agentmind/hello/2 {}").is_none()
+        );
     }
 
     /// One asks the other, and the answer is enough for both. The name and the key of nobody else are told.
@@ -352,7 +383,15 @@ mod tests {
             let at = socket.local_addr().unwrap().port();
             let ((tell, seen), (call, calling)) = (mpsc::channel(64), watch::channel(None));
             // Without a port it asks nobody, as behind a firewall that keeps everything in.
-            let greeter = Greeter { endpoint: endpoint.clone(), name: "Made up".into(), socket, port: port.unwrap_or(9), calling, tell, log: Log::default() };
+            let greeter = Greeter {
+                endpoint: endpoint.clone(),
+                name: "Made up".into(),
+                socket,
+                port: port.unwrap_or(9),
+                calling,
+                tell,
+                log: Log::default(),
+            };
             tokio::spawn(async move { greeter.run(here).await });
             (endpoint, at, seen, call)
         };

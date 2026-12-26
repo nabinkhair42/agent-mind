@@ -42,7 +42,8 @@ pub(crate) struct Times {
     pub(crate) join: Duration,
 }
 
-const TIMES: Times = Times { visible: Duration::from_secs(10 * 60), person: Duration::from_secs(2 * 60), join: Duration::from_secs(90) };
+const TIMES: Times =
+    Times { visible: Duration::from_secs(10 * 60), person: Duration::from_secs(2 * 60), join: Duration::from_secs(90) };
 
 /// What a person sees while looking for computers on the same network.
 #[derive(Debug, Default, Clone, PartialEq)]
@@ -89,12 +90,7 @@ pub enum Step {
     },
     /// Another computer called, and the person there types the code that this one shows. The name of that computer is not
     /// told: it could hold another code, written in words.
-    Showing {
-        code: String,
-        here: usize,
-        there: usize,
-        removed: usize,
-    },
+    Showing { code: String, here: usize, there: usize, removed: usize },
     /// The code was right. From here on it finishes by itself, also when the page is closed.
     Connecting,
     /// Both are in one team now.
@@ -159,7 +155,10 @@ impl Looking {
             // Team sync ended here, and its tasks with it.
             now.over = Some(Over::Broken("The connection to the team was started again. Look once more.".into()));
             if !matches!(now.step, Step::Looking | Step::Connected { .. } | Step::Failed(_)) {
-                now.step = Step::Failed(Why::NotJoined("AgentMind was interrupted. Try again if the other computer is not in the list of your team.".into()));
+                now.step = Step::Failed(Why::NotJoined(
+                    "AgentMind was interrupted. Try again if the other computer is not in the list of your team."
+                        .into(),
+                ));
             }
         }
         now

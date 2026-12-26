@@ -2,11 +2,11 @@ mod agents;
 mod projects;
 mod sub_agents;
 
-use super::*;
 use super::commits::folders;
 use super::files::{UNPACKED, Unpacked};
-use super::rows::codex_events;
 use super::project::{ASK_AGAIN, from_git_bash, join, normalize_remote, parse_ssh_hosts, tidy};
+use super::rows::codex_events;
+use super::*;
 use crate::error::Error;
 use crate::secrets::clean;
 use crate::store::{Source, clip, put_edge, put_node};
@@ -75,7 +75,12 @@ fn result(at: &str, id: &str, output: &str) -> Value {
 
 fn run_git(dir: &Path, args: &[&str]) {
     std::fs::create_dir_all(dir).unwrap();
-    let out = Command::new("git").current_dir(dir).args(["-c", "user.name=t", "-c", "user.email=t@t.test"]).args(args).output().unwrap();
+    let out = Command::new("git")
+        .current_dir(dir)
+        .args(["-c", "user.name=t", "-c", "user.email=t@t.test"])
+        .args(args)
+        .output()
+        .unwrap();
     assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
 }
 
@@ -84,16 +89,19 @@ fn claude_session_is_read_incrementally() {
     let (dir, mut store) = setup("claude");
     let at = now(&store);
     let path = dir.join(format!("{A}.jsonl"));
-    write(&path, &[
-        user(&at, "<system-reminder>x</system-reminder>Add coupon support"),
-        json!({"type":"user","isMeta":true,"timestamp":at,"message":{"content":"hidden meta"}}),
-        json!({"type":"ai-title","aiTitle":"Coupon support"}),
-        assistant(&at, json!({"type":"text","text":"Coupons now work at checkout"})),
-        edit(&at, "/none/shop/src/cart.rs"),
-        bash(&at, "c1", Path::new("/none/shop"), "git commit -m x"),
-        result(&at, "c1", "[main 1a2b3c4] Add coupons\n 1 file changed"),
-        result(&at, "c2", "[main 9999999] Printed by something else"),
-    ]);
+    write(
+        &path,
+        &[
+            user(&at, "<system-reminder>x</system-reminder>Add coupon support"),
+            json!({"type":"user","isMeta":true,"timestamp":at,"message":{"content":"hidden meta"}}),
+            json!({"type":"ai-title","aiTitle":"Coupon support"}),
+            assistant(&at, json!({"type":"text","text":"Coupons now work at checkout"})),
+            edit(&at, "/none/shop/src/cart.rs"),
+            bash(&at, "c1", Path::new("/none/shop"), "git commit -m x"),
+            result(&at, "c1", "[main 1a2b3c4] Add coupons\n 1 file changed"),
+            result(&at, "c2", "[main 9999999] Printed by something else"),
+        ],
+    );
     let half = assistant(&at, json!({"type":"text","text":"Expiry dates too"})).to_string();
     append(&path, &half.as_bytes()[..40]);
 
@@ -134,7 +142,15 @@ fn a_session_is_called_what_its_person_called_it_and_keeps_its_other_names() {
     assert_eq!((label(&store).as_str(), called(&store).as_str()), ("basket", "Cart in cents, Fix the cart"));
 
     // `/rename` in a session where nothing else is said. The other row for it says less.
-    append(&path, format!("{}\n{}\n", json!({"type":"custom-title","customTitle":"cents, password=zebrafish1"}), agent_name("later")).as_bytes());
+    append(
+        &path,
+        format!(
+            "{}\n{}\n",
+            json!({"type":"custom-title","customTitle":"cents, password=zebrafish1"}),
+            agent_name("later")
+        )
+        .as_bytes(),
+    );
     assert!(read(&mut store));
     assert_eq!(label(&store), "cents, password=[secret removed: password]");
     assert_eq!(called(&store), "Cart in cents, Fix the cart, basket, later");
@@ -158,26 +174,30 @@ fn only_what_a_person_typed_is_theirs() {
     let (dir, mut store) = setup("typed");
     let at = now(&store);
     let path = dir.join(format!("{A}.jsonl"));
-    let queued = |kind: &str, text: &str| {
-        json!({"type":"attachment","timestamp":at,"attachment":{"type":"queued_command","commandMode":"prompt","origin":{"kind":kind},"prompt":[{"type":"text","text":text}]}})
-    };
+    let queued = |kind: &str, text: &str| json!({"type":"attachment","timestamp":at,"attachment":{"type":"queued_command","commandMode":"prompt","origin":{"kind":kind},"prompt":[{"type":"text","text":text}]}});
     let bare = |text: &str| json!({"type":"user","timestamp":at,"message":{"content":text}});
     let mut summary = bare("This session is being continued");
     summary["isCompactSummary"] = json!(true);
-    write(&path, &[
-        user(&at, "<pasted_content id=\"1\">log</pasted_content> what is this?"),
-        user(&at, "<ide_opened_file>x</ide_opened_file>"),
-        queued("human", "also this"),
-        queued("peer", "from another agent"),
-        summary,
-        bare("[Request interrupted by user]"),
-        bare("<command-name>/clear</command-name>"),
-        bare("typed in an older version"),
-    ]);
+    write(
+        &path,
+        &[
+            user(&at, "<pasted_content id=\"1\">log</pasted_content> what is this?"),
+            user(&at, "<ide_opened_file>x</ide_opened_file>"),
+            queued("human", "also this"),
+            queued("peer", "from another agent"),
+            summary,
+            bare("[Request interrupted by user]"),
+            bare("<command-name>/clear</command-name>"),
+            bare("typed in an older version"),
+        ],
+    );
     Ingester::new().file(&mut store, Agent::Claude, &path).unwrap();
     let mut typed = messages(&store);
     typed.sort();
-    assert_eq!(typed, ["<pasted_content id=\"1\">log</pasted_content> what is this?", "also this", "typed in an older version"]);
+    assert_eq!(
+        typed,
+        ["<pasted_content id=\"1\">log</pasted_content> what is this?", "also this", "typed in an older version"]
+    );
     drop(store); // Windows does not delete an open file.
     std::fs::remove_dir_all(dir).unwrap();
 }
@@ -187,18 +207,24 @@ fn follow_ups_through_the_mod_are_theirs() {
     let (dir, mut store) = setup("mod");
     let at = now(&store);
     let path = dir.join(format!("{A}.jsonl"));
-    let framed = |text: &str| format!("The agentmind plugin sent a message:\n{text}\n\nThis is how Claude Code surfaces a prompt a plugin submits.");
-    let row = |origin: Value, text: &str| json!({"type":"user","timestamp":at,"origin":origin,"message":{"content":text}});
-    let queued = |origin: Value, text: &str| {
-        json!({"type":"attachment","timestamp":at,"attachment":{"type":"queued_command","commandMode":"prompt","origin":origin,"prompt":text}})
+    let framed = |text: &str| {
+        format!(
+            "The agentmind plugin sent a message:\n{text}\n\nThis is how Claude Code surfaces a prompt a plugin submits."
+        )
     };
+    let row =
+        |origin: Value, text: &str| json!({"type":"user","timestamp":at,"origin":origin,"message":{"content":text}});
+    let queued = |origin: Value, text: &str| json!({"type":"attachment","timestamp":at,"attachment":{"type":"queued_command","commandMode":"prompt","origin":origin,"prompt":text}});
     let ours = || json!({"kind":"plugin","name":"agentmind"});
-    write(&path, &[
-        row(json!({"kind":"plugin","name":"agentmind","asUser":true}), "a my own"),
-        row(ours(), &framed("b of Ben\n\nin two parts")),
-        queued(ours(), &framed("c of Ben, while it works")),
-        row(json!({"kind":"plugin","name":"other"}), "d of another mod"),
-    ]);
+    write(
+        &path,
+        &[
+            row(json!({"kind":"plugin","name":"agentmind","asUser":true}), "a my own"),
+            row(ours(), &framed("b of Ben\n\nin two parts")),
+            queued(ours(), &framed("c of Ben, while it works")),
+            row(json!({"kind":"plugin","name":"other"}), "d of another mod"),
+        ],
+    );
     Ingester::new().file(&mut store, Agent::Claude, &path).unwrap();
     let mut typed = messages(&store);
     typed.sort();
@@ -214,20 +240,32 @@ fn a_teammates_task_is_named_by_its_own_words() {
     let mut ingester = Ingester::new();
     let mut title = |agent: Agent, texts: &[&str]| {
         let (path, row): (_, &dyn Fn(&str) -> Value) = match agent {
-            Agent::Codex => (dir.join(format!("rollout-2026-12-24T01-02-03-{A}.jsonl")), &|text| {
-                json!({"type":"response_item","timestamp":at,"payload":{"type":"message","role":"user","content":[{"text":text}]}})
-            }),
-            Agent::Copilot => (dir.join(A).join("events.jsonl"), &|text| json!({"type":"user.message","timestamp":at,"data":{"content":text}})),
-            Agent::Antigravity => (dir.join(A).join("x/logs/transcript.jsonl"), &|text| {
-                json!({"source":"USER_EXPLICIT","type":"USER_INPUT","created_at":at,"content":text})
-            }),
-            Agent::Kiro => (dir.join("sess_a").join("messages.jsonl"), &|text| json!({"timestamp":at,"payload":{"type":"user","content":text}})),
+            Agent::Codex => (
+                dir.join(format!("rollout-2026-12-24T01-02-03-{A}.jsonl")),
+                &|text| json!({"type":"response_item","timestamp":at,"payload":{"type":"message","role":"user","content":[{"text":text}]}}),
+            ),
+            Agent::Copilot => (
+                dir.join(A).join("events.jsonl"),
+                &|text| json!({"type":"user.message","timestamp":at,"data":{"content":text}}),
+            ),
+            Agent::Antigravity => (
+                dir.join(A).join("x/logs/transcript.jsonl"),
+                &|text| json!({"source":"USER_EXPLICIT","type":"USER_INPUT","created_at":at,"content":text}),
+            ),
+            Agent::Kiro => (
+                dir.join("sess_a").join("messages.jsonl"),
+                &|text| json!({"timestamp":at,"payload":{"type":"user","content":text}}),
+            ),
             _ => (dir.join(format!("{A}.jsonl")), &|text| user(&at, text)),
         };
         store.conn.execute_batch("DELETE FROM source; DELETE FROM node; DELETE FROM edge;").unwrap();
         write(&path, &texts.iter().map(|text| row(text)).collect::<Vec<_>>());
         ingester.file(&mut store, agent, &path).unwrap();
-        assert_eq!(messages(&store), texts.iter().map(|text| clean(text)).collect::<Vec<_>>(), "who sent it stays in the conversation");
+        assert_eq!(
+            messages(&store),
+            texts.iter().map(|text| clean(text)).collect::<Vec<_>>(),
+            "who sent it stays in the conversation"
+        );
         column(&store, "SELECT label FROM node WHERE kind = 'session'").remove(0)
     };
     let from = |what: &str, words: &str| format!("{what} from Ana{SIGNED}{words}");
@@ -240,9 +278,19 @@ fn a_teammates_task_is_named_by_its_own_words() {
         }
         assert_eq!(title(Agent::Claude, &[&more]), "Untitled session");
     }
-    assert_eq!(title(Agent::Claude, &[&from("Task", "password=zebrafish1 is wrong")]), "password=[secret removed: password] is wrong");
+    assert_eq!(
+        title(Agent::Claude, &[&from("Task", "password=zebrafish1 is wrong")]),
+        "password=[secret removed: password] is wrong"
+    );
     // Typed by a person: only the beginning of the text counts, on one line, and with words after it.
-    for typed in [from("My task", "x"), from("Task from a list\nTask", "x"), from("Task", "").trim().into(), "Task from Ana".into(), new("Task", "").trim().into(), new("My task", "x")] {
+    for typed in [
+        from("My task", "x"),
+        from("Task from a list\nTask", "x"),
+        from("Task", "").trim().into(),
+        "Task from Ana".into(),
+        new("Task", "").trim().into(),
+        new("My task", "x"),
+    ] {
         assert_eq!(title(Agent::Claude, &[&typed]), clip(typed.lines().next().unwrap(), 80));
     }
     assert_eq!(title(Agent::Claude, &[&from("Task", &from("Task", "x"))]), from("Task", "").trim());
@@ -256,7 +304,9 @@ fn a_rewritten_transcript_replaces_what_it_said() {
     let at = now(&store);
     let path = dir.join(format!("{A}.jsonl"));
     let mut ingester = Ingester::new();
-    for texts in [&["one", "two"][..], &["one", "six"], &["zero", "one and more", "three"], &["zero"], &["zero", "appended"]] {
+    for texts in
+        [&["one", "two"][..], &["one", "six"], &["zero", "one and more", "three"], &["zero"], &["zero", "appended"]]
+    {
         write(&path, &texts.iter().map(|t| user(&at, t)).collect::<Vec<_>>());
         ingester.file(&mut store, Agent::Claude, &path).unwrap();
         let (mut found, mut want) = (messages(&store), texts.to_vec());

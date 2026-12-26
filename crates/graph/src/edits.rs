@@ -32,7 +32,12 @@ pub enum What {
 }
 
 /// The rows about tools, so that no others are parsed.
-static TOOLS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#""(?:tool_use|tool_result|(?:custom_tool|function)_call(?:_output)?|tool\.execution_(?:start|complete))""#).expect("a valid pattern"));
+static TOOLS: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(
+        r#""(?:tool_use|tool_result|(?:custom_tool|function)_call(?:_output)?|tool\.execution_(?:start|complete))""#,
+    )
+    .expect("a valid pattern")
+});
 
 /// The transcripts of some sessions and of the agents that they started.
 pub struct Wrote(Vec<String>);
@@ -43,8 +48,12 @@ pub fn wrote(conn: &Connection, sessions: &[String]) -> Result<Wrote> {
     for session in sessions {
         paths.extend(transcripts(conn, session)?.0.into_iter().rev());
         let id = session.strip_prefix("session:").unwrap_or(session);
-        let mut agents = conn.prepare_cached("SELECT id FROM node WHERE kind = 'subagent' AND substr(id, 1, length(?1)) = ?1 ORDER BY at")?;
-        let agents = agents.query_map(params![format!("subagent:{id}/")], |r| r.get::<_, String>(0))?.collect::<Result<Vec<_>>>()?;
+        let mut agents = conn.prepare_cached(
+            "SELECT id FROM node WHERE kind = 'subagent' AND substr(id, 1, length(?1)) = ?1 ORDER BY at",
+        )?;
+        let agents = agents
+            .query_map(params![format!("subagent:{id}/")], |r| r.get::<_, String>(0))?
+            .collect::<Result<Vec<_>>>()?;
         for agent in agents {
             paths.extend(transcripts(conn, &agent)?.0.into_iter().next().filter(|path| !paths.contains(path)));
         }
@@ -78,7 +87,10 @@ impl Wrote {
         for path in &self.0 {
             let (mut acts, mut failed) = (Vec::new(), HashSet::new());
             let agent = Agent::of_source(path);
-            let Some(path) = file(path).filter(|_| matches!(agent, Agent::Claude | Agent::Codex | Agent::Copilot)) else { continue };
+            let Some(path) = file(path).filter(|_| matches!(agent, Agent::Claude | Agent::Codex | Agent::Copilot))
+            else {
+                continue;
+            };
             let (mut rows, mut line) = (open(&path, 0)?, Vec::new());
             while rows.read_until(b'\n', &mut line)? > 0 {
                 if !TOOLS.is_match(&line) {
@@ -122,7 +134,9 @@ impl What {
         match (act, &mut *self) {
             (Act::Write(text), _) => *self = Self::Whole(text),
             (Act::Delete, _) => *self = Self::Deleted,
-            (Act::Change { old, new, all }, Self::Whole(text)) => *text = if all { text.replace(&old, &new) } else { text.replacen(&old, &new, 1) },
+            (Act::Change { old, new, all }, Self::Whole(text)) => {
+                *text = if all { text.replace(&old, &new) } else { text.replacen(&old, &new, 1) }
+            }
             (Act::Change { old, new, .. }, Self::Parts(parts)) => {
                 // It changed again what it wrote before.
                 match parts.iter_mut().find(|(_, text)| !old.is_empty() && text.contains(&old)) {
@@ -140,7 +154,11 @@ impl What {
 fn failures(agent: Agent, row: &Value, failed: &mut HashSet<String>) {
     match agent {
         Agent::Claude => {
-            let results = row["message"]["content"].as_array().into_iter().flatten().filter(|part| part["type"] == "tool_result" && part["is_error"] == true);
+            let results = row["message"]["content"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter(|part| part["type"] == "tool_result" && part["is_error"] == true);
             failed.extend(results.filter_map(|part| part["tool_use_id"].as_str().map(String::from)));
         }
         Agent::Codex => {
@@ -163,7 +181,9 @@ fn acts_of(agent: Agent, row: &Value) -> Vec<Use> {
     let mut out = Vec::new();
     match agent {
         Agent::Claude => {
-            for part in row["message"]["content"].as_array().into_iter().flatten().filter(|part| part["type"] == "tool_use") {
+            for part in
+                row["message"]["content"].as_array().into_iter().flatten().filter(|part| part["type"] == "tool_use")
+            {
                 named(part["name"].as_str(), part["id"].as_str(), &part["input"], &mut out);
             }
         }
@@ -193,11 +213,23 @@ fn named(tool: Option<&str>, id: Option<&str>, input: &Value, out: &mut Vec<Use>
     }
     let Some(path) = field(input, &["file_path", "path"]) else { return };
     match tool.unwrap_or_default().to_ascii_lowercase().replace('_', "").as_str() {
-        "write" | "create" => out.extend(field(input, &["content", "file_text"]).map(|text| Use { id, path, act: Act::Write(text) })),
+        "write" | "create" => {
+            out.extend(field(input, &["content", "file_text"]).map(|text| Use { id, path, act: Act::Write(text) }))
+        }
         "edit" | "multiedit" | "strreplace" => {
-            let one = |of: &Value| Some(Act::Change { old: field(of, &["old_string", "old_str"])?, new: field(of, &["new_string", "new_str"])?, all: of["replace_all"] == true });
+            let one = |of: &Value| {
+                Some(Act::Change {
+                    old: field(of, &["old_string", "old_str"])?,
+                    new: field(of, &["new_string", "new_str"])?,
+                    all: of["replace_all"] == true,
+                })
+            };
             let many = input["edits"].as_array().into_iter().flatten();
-            out.extend(one(input).into_iter().chain(many.filter_map(one)).map(|act| Use { id: id.clone(), path: path.clone(), act }));
+            out.extend(one(input).into_iter().chain(many.filter_map(one)).map(|act| Use {
+                id: id.clone(),
+                path: path.clone(),
+                act,
+            }));
         }
         _ => {}
     }
@@ -211,13 +243,23 @@ fn patch(text: &str, id: &str, out: &mut Vec<Use>) {
         let (head, body) = part.split_once('\n').unwrap_or((part, ""));
         let Some((kind, path)) = head.split_once(" File: ") else { continue };
         let mut put = |act| out.push(Use { id: id.to_string(), path: path.trim().to_string(), act });
-        let side = |lines: &str, skip: char| lines.lines().filter(|line| !line.starts_with(skip)).map(|line| line.get(1..).unwrap_or_default()).collect::<Vec<_>>().join("\n");
+        let side = |lines: &str, skip: char| {
+            lines
+                .lines()
+                .filter(|line| !line.starts_with(skip))
+                .map(|line| line.get(1..).unwrap_or_default())
+                .collect::<Vec<_>>()
+                .join("\n")
+        };
         match kind {
             "Add" => put(Act::Write(side(body, '-') + "\n")),
             "Delete" => put(Act::Delete),
             "Update" => {
                 // The first line of a place can follow the mark without one of its own.
-                for place in format!("\n{body}").split("\n@@").filter(|place| place.lines().any(|line| line.starts_with(['+', '-']))) {
+                for place in format!("\n{body}")
+                    .split("\n@@")
+                    .filter(|place| place.lines().any(|line| line.starts_with(['+', '-'])))
+                {
                     let lines = place.split_once('\n').map_or("", |(_, lines)| lines);
                     put(Act::Change { old: side(lines, '+'), new: side(lines, '-'), all: false });
                 }
@@ -255,44 +297,72 @@ mod tests {
     }
 
     fn parts(path: &str, parts: &[(&str, &str)]) -> Edited {
-        Edited { path: path.into(), what: What::Parts(parts.iter().map(|(old, new)| (old.to_string(), new.to_string())).collect()) }
+        Edited {
+            path: path.into(),
+            what: What::Parts(parts.iter().map(|(old, new)| (old.to_string(), new.to_string())).collect()),
+        }
     }
 
     #[test]
     fn edits_of_each_agent_come_from_its_transcript_without_what_failed() {
         let used = |id: &str, name: &str, input: Value| json!({"type":"assistant","timestamp":"2026-01-31T10:00:00Z","message":{"content":[{"type":"tool_use","id":id,"name":name,"input":input}]}});
         let edit = |old: &str, new: &str| json!({"file_path":"/work/shop/cart.rs","old_string":old,"new_string":new});
-        let found = read(Agent::Claude, "claude", &[
-            used("a", "Edit", edit("one", "two")),
-            used("b", "Edit", edit("two", "three")),
-            used("c", "Edit", edit("not there", "x")),
-            json!({"type":"user","timestamp":"2026-01-31T10:00:01Z","message":{"content":[{"type":"tool_result","tool_use_id":"c","is_error":true,"content":"no"}]}}),
-            used("d", "Write", json!({"file_path":"/work/shop/new.rs","content":"a\nb\n"})),
-            used("e", "MultiEdit", json!({"file_path":"/work/shop/new.rs","edits":[{"old_string":"b","new_string":"c"}]})),
-            used("f", "Read", json!({"file_path":"/work/shop/read.rs"})),
-        ]);
-        assert_eq!(found, [parts("/work/shop/cart.rs", &[("one", "three")]), Edited { path: "/work/shop/new.rs".into(), what: What::Whole("a\nc\n".into()) }]);
+        let found = read(
+            Agent::Claude,
+            "claude",
+            &[
+                used("a", "Edit", edit("one", "two")),
+                used("b", "Edit", edit("two", "three")),
+                used("c", "Edit", edit("not there", "x")),
+                json!({"type":"user","timestamp":"2026-01-31T10:00:01Z","message":{"content":[{"type":"tool_result","tool_use_id":"c","is_error":true,"content":"no"}]}}),
+                used("d", "Write", json!({"file_path":"/work/shop/new.rs","content":"a\nb\n"})),
+                used(
+                    "e",
+                    "MultiEdit",
+                    json!({"file_path":"/work/shop/new.rs","edits":[{"old_string":"b","new_string":"c"}]}),
+                ),
+                used("f", "Read", json!({"file_path":"/work/shop/read.rs"})),
+            ],
+        );
+        assert_eq!(
+            found,
+            [
+                parts("/work/shop/cart.rs", &[("one", "three")]),
+                Edited { path: "/work/shop/new.rs".into(), what: What::Whole("a\nc\n".into()) }
+            ]
+        );
 
         let patch = "*** Begin Patch\n*** Update File: src/cart.rs\n@@ fn total\n let a = 1;\n-let b = 2;\n+let b = 3;\n@@\n-end\n+END\n*** Add File: b.rs\n+new\n*** Delete File: c.rs\n*** End Patch";
         let call = |id: &str, input: &str| json!({"type":"response_item","timestamp":"2026-01-31T10:00:00Z","payload":{"type":"custom_tool_call","call_id":id,"name":"apply_patch","input":input}});
-        let found = read(Agent::Codex, "codex", &[
-            call("a", patch),
-            call("b", "*** Begin Patch\n*** Add File: bad.rs\n+x\n*** End Patch"),
-            json!({"type":"response_item","timestamp":"2026-01-31T10:00:01Z","payload":{"type":"custom_tool_call_output","call_id":"b","output":"Exit code: 1\nno"}}),
-        ]);
+        let found = read(
+            Agent::Codex,
+            "codex",
+            &[
+                call("a", patch),
+                call("b", "*** Begin Patch\n*** Add File: bad.rs\n+x\n*** End Patch"),
+                json!({"type":"response_item","timestamp":"2026-01-31T10:00:01Z","payload":{"type":"custom_tool_call_output","call_id":"b","output":"Exit code: 1\nno"}}),
+            ],
+        );
         let whole = |path: &str, what| Edited { path: path.into(), what };
-        assert_eq!(found, [
-            parts("src/cart.rs", &[("let a = 1;\nlet b = 2;", "let a = 1;\nlet b = 3;"), ("end", "END")]),
-            whole("b.rs", What::Whole("new\n".into())),
-            whole("c.rs", What::Deleted),
-        ]);
+        assert_eq!(
+            found,
+            [
+                parts("src/cart.rs", &[("let a = 1;\nlet b = 2;", "let a = 1;\nlet b = 3;"), ("end", "END")]),
+                whole("b.rs", What::Whole("new\n".into())),
+                whole("c.rs", What::Deleted),
+            ]
+        );
 
         let start = |id: &str, name: &str, input: Value| json!({"type":"tool.execution_start","timestamp":"2026-01-31T10:00:00Z","data":{"toolCallId":id,"toolName":name,"arguments":input}});
-        let found = read(Agent::Copilot, "copilot", &[
-            start("a", "edit", json!({"path":"/work/shop/a.rs","old_str":"1","new_str":"2"})),
-            start("b", "create", json!({"path":"/work/shop/b.rs","file_text":"x"})),
-            json!({"type":"tool.execution_complete","timestamp":"2026-01-31T10:00:01Z","data":{"toolCallId":"b","success":false}}),
-        ]);
+        let found = read(
+            Agent::Copilot,
+            "copilot",
+            &[
+                start("a", "edit", json!({"path":"/work/shop/a.rs","old_str":"1","new_str":"2"})),
+                start("b", "create", json!({"path":"/work/shop/b.rs","file_text":"x"})),
+                json!({"type":"tool.execution_complete","timestamp":"2026-01-31T10:00:01Z","data":{"toolCallId":"b","success":false}}),
+            ],
+        );
         assert_eq!(found, [parts("/work/shop/a.rs", &[("1", "2")])]);
     }
 }

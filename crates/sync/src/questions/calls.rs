@@ -20,8 +20,20 @@ impl Team {
     }
 
     /// Queues a follow-up on the computer that owns the session. With the same `request` it is queued only once.
-    pub async fn follow_up(&self, computer: &str, request: &str, session: &str, text: &str, choice: &Choice) -> Delivery {
-        let ask = Ask::FollowUp { request: request.into(), session: session.into(), text: text.into(), choice: choice.clone() };
+    pub async fn follow_up(
+        &self,
+        computer: &str,
+        request: &str,
+        session: &str,
+        text: &str,
+        choice: &Choice,
+    ) -> Delivery {
+        let ask = Ask::FollowUp {
+            request: request.into(),
+            session: session.into(),
+            text: text.into(),
+            choice: choice.clone(),
+        };
         if let Err(e) = check(&ask) {
             return Delivery::Refused(e.to_string());
         }
@@ -34,7 +46,12 @@ impl Team {
             match question::<News>(&conn, &peer, &Ask::Live { about: Vec::new() }).await {
                 Ok((live, ..)) if live.switches && (live.modes || choice.mode.is_none()) => {}
                 Ok(_) if choice.mode.is_some() => return Delivery::Refused(no_mode(&peer.name)),
-                Ok(_) => return Delivery::Refused(format!("{} has an older AgentMind that cannot change the model. Update it there, or send this without choosing one.", peer.name)),
+                Ok(_) => {
+                    return Delivery::Refused(format!(
+                        "{} has an older AgentMind that cannot change the model. Update it there, or send this without choosing one.",
+                        peer.name
+                    ));
+                }
                 Err(e) => return Delivery::NotSent(why_not(e)),
             }
         }
@@ -50,7 +67,15 @@ impl Team {
     }
 
     /// Starts a task on one computer and returns the new session id. `request` works as in `follow_up`.
-    pub async fn new_task(&self, computer: &str, request: &str, agent: &str, folder: &str, text: &str, choice: &Choice) -> Res<String> {
+    pub async fn new_task(
+        &self,
+        computer: &str,
+        request: &str,
+        agent: &str,
+        folder: &str,
+        text: &str,
+        choice: &Choice,
+    ) -> Res<String> {
         let live = if *choice == Choice::default() { None } else { Some(self.live(computer).await?) };
         if let Some(live) = live.filter(|live| !live.chooses || !live.modes && choice.mode.is_some()) {
             let name = self.peer(computer).await?.map_or("That computer".into(), |peer| peer.name);
@@ -59,7 +84,8 @@ impl Team {
             }
             return Err(format!("{name} has an older AgentMind that cannot use the chosen model or effort. Update it there, or start the task without choosing.").into());
         }
-        let (request, agent, folder, text, choice) = (request.into(), agent.into(), folder.into(), text.into(), choice.clone());
+        let (request, agent, folder, text, choice) =
+            (request.into(), agent.into(), folder.into(), text.into(), choice.clone());
         self.ask(computer, &Ask::NewTask { request, agent, folder, text, choice }).await
     }
 

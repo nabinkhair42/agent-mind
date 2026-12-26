@@ -7,9 +7,9 @@ use agentmind::models::Choice;
 use agentmind::secrets::clean;
 use agentmind::store::Store;
 use agentmind::worktree;
+pub use agentmind_changes::worktrees::Left;
 use agentmind_changes::worktrees::{self as git, OURS};
 use agentmind_messaging::RUNNING;
-pub use agentmind_changes::worktrees::Left;
 use std::path::{Path, PathBuf};
 
 /// Windows takes about 260 characters in a path, and the project's own files need most of them.
@@ -23,7 +23,9 @@ impl App {
     /// Whether AgentMind made it: only then it lies in AgentMind's own folder.
     pub(crate) fn made(&self, root: &Path) -> bool {
         let real = |path: &Path| path.canonicalize().ok();
-        real(root).zip(real(&self.own_worktrees())).is_some_and(|(root, own)| root.parent().and_then(Path::parent) == Some(&own))
+        real(root)
+            .zip(real(&self.own_worktrees()))
+            .is_some_and(|(root, own)| root.parent().and_then(Path::parent) == Some(&own))
     }
 
     /// The branches a task in a new worktree can begin on, as full names, the one that is checked out in `folder` first.
@@ -34,11 +36,21 @@ impl App {
 
     /// Starts a task on this computer in a new worktree, with a new branch that begins at `start`, one of `starts`. What is
     /// not committed on the branch that is checked out comes along.
-    pub fn start_in_worktree(&self, agent: Agent, project: &str, start: &str, task: &str, choice: &Choice) -> Reply<String> {
+    pub fn start_in_worktree(
+        &self,
+        agent: Agent,
+        project: &str,
+        start: &str,
+        task: &str,
+        choice: &Choice,
+    ) -> Reply<String> {
         there(project)?;
         let store = Store::open(&self.folders.graph()).map_err(text)?;
         let id: String = store.conn.query_row("SELECT lower(hex(randomblob(4)))", [], |r| r.get(0)).map_err(text)?;
-        let repository = Path::new(project).ancestors().find(|folder| folder.join(".git").exists()).ok_or("This project has no git repository.")?;
+        let repository = Path::new(project)
+            .ancestors()
+            .find(|folder| folder.join(".git").exists())
+            .ok_or("This project has no git repository.")?;
         let main = worktree::of(repository).and_then(|tree| tree.main).unwrap_or_else(|| repository.into());
         let root = self.own_worktrees().join(&id).join(folder_name(&main));
         let place = git::make(Path::new(project), start, &root, &branch_name(task, &id)).map_err(text)?;
@@ -52,7 +64,8 @@ impl App {
     }
 
     fn worktree(&self, session: &str) -> Reply<(Worktree, PathBuf)> {
-        let tree = worktree::of(&folder(&self.graph()?.main, session)?).ok_or("This session is not in a worktree any more.")?;
+        let tree = worktree::of(&folder(&self.graph()?.main, session)?)
+            .ok_or("This session is not in a worktree any more.")?;
         let main = tree.main.clone().ok_or("This repository has no main checkout on this computer.")?;
         Ok((tree, main))
     }
@@ -70,11 +83,17 @@ impl App {
             return Err("AgentMind did not make this worktree, so it does not remove it.".into());
         }
         let sources = graph::sources(&self.graph()?.list().conn).map_err(text)?;
-        if self.agents.live().keys().any(|open| sources.get(open).is_some_and(|(_, folder)| folder.starts_with(&tree.root))) {
+        if self
+            .agents
+            .live()
+            .keys()
+            .any(|open| sources.get(open).is_some_and(|(_, folder)| folder.starts_with(&tree.root)))
+        {
             return Err("An agent still has this worktree open. Close its session first.".into());
         }
         let now = git::left(&tree.root).map_err(text)?;
-        let seen = Left { branch: now.branch.filter(|name| seen.branch.as_ref() == Some(&shown_path(name))), ..seen.clone() };
+        let seen =
+            Left { branch: now.branch.filter(|name| seen.branch.as_ref() == Some(&shown_path(name))), ..seen.clone() };
         git::remove(&main, &tree.root, &seen).map_err(text)?;
         let _ = tree.root.parent().map(std::fs::remove_dir); // It held only this one.
         Ok(())
@@ -117,7 +136,10 @@ mod tests {
 
     #[test]
     fn names_are_safe_on_every_system() {
-        assert_eq!(branch_name("> session: x\n\nFix the *Login* page: ../../etc", "3f2a"), "agentmind/fix-the-login-page-etc-3f2a");
+        assert_eq!(
+            branch_name("> session: x\n\nFix the *Login* page: ../../etc", "3f2a"),
+            "agentmind/fix-the-login-page-etc-3f2a"
+        );
         assert_eq!(branch_name("修复登录", "3f2a"), "agentmind/3f2a");
         assert_eq!(branch_name(&"word ".repeat(40), "3f2a").len(), OURS.len() + 40 + 4);
         assert_eq!(branch_name(&"x".repeat(400), "3f2a"), "agentmind/3f2a");

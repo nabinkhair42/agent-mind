@@ -35,7 +35,30 @@ fn main() {
 fn run() -> Res<()> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let command = args.first().map(String::as_str).unwrap_or("help");
-    if !["run", "invite", "join", "team", "remove", "scan", "recent", "search", "sessions", "read", "ask", "tell", "mcp", "claude-follow", "claude-answer", "claude-next", "claude-done", "claude-ended", "claude-window", "claude-limits"].contains(&command) {
+    if ![
+        "run",
+        "invite",
+        "join",
+        "team",
+        "remove",
+        "scan",
+        "recent",
+        "search",
+        "sessions",
+        "read",
+        "ask",
+        "tell",
+        "mcp",
+        "claude-follow",
+        "claude-answer",
+        "claude-next",
+        "claude-done",
+        "claude-ended",
+        "claude-window",
+        "claude-limits",
+    ]
+    .contains(&command)
+    {
         println!("{HELP}");
         return Ok(());
     }
@@ -64,7 +87,11 @@ fn run() -> Res<()> {
             println!("{}", store.recent(arg(1), hours)?)
         }
         "search" => println!("{}", store.search(&words, "")?),
-        "sessions" => println!("{}\n\n{}", mcp::QUOTES, store.find(&words, &mcp::asker().unwrap_or_default(), &messaging::in_shell())?),
+        "sessions" => println!(
+            "{}\n\n{}",
+            mcp::QUOTES,
+            store.find(&words, &mcp::asker().unwrap_or_default(), &messaging::in_shell())?
+        ),
         "read" => read(&store, &args[1..])?,
         "ask" => ask(&store, &folders, arg(1), &args.get(2..).unwrap_or_default().join(" "))?,
         "tell" => tell(&store, &folders, arg(1), &args.get(2..).unwrap_or_default().join(" "))?,
@@ -103,7 +130,9 @@ fn work(folders: Folders, command: &str, words: &str) -> Res<()> {
             eprintln!("agentmind: use this invite on one other computer within ten minutes: agentmind join <invite>");
         }
         "join" => match engine.join(words)? {
-            name if team.iter().any(|peer| peer.name == name) => eprintln!("agentmind: found {name} again, which is in your team already"),
+            name if team.iter().any(|peer| peer.name == name) => {
+                eprintln!("agentmind: found {name} again, which is in your team already")
+            }
             name => eprintln!("agentmind: joined the team of {name}"),
         },
         _ => {}
@@ -139,7 +168,8 @@ fn team(store: &Store) -> Res<()> {
     }
     for peer in peers {
         let synced = if peer.synced_at.is_empty() { "never" } else { &peer.synced_at };
-        let refused = if store.refused_by(&peer.id)? { "  no longer knows this computer: ask for a new invite" } else { "" };
+        let refused =
+            if store.refused_by(&peer.id)? { "  no longer knows this computer: ask for a new invite" } else { "" };
         println!("{}  {}  last synced: {synced}{refused}", &peer.id[..8], peer.name);
     }
     Ok(())
@@ -159,11 +189,18 @@ fn remove(store: &mut Store, name: &str) -> Res<()> {
 
 fn read(store: &Store, args: &[String]) -> Res<()> {
     // A name can have several words, and a number behind it says how many messages.
-    let (name, messages) = match args.split_last().map(|(last, name)| (name.join(" "), last.parse().ok().filter(|n| (1..=200).contains(n)))) {
+    let (name, messages) = match args
+        .split_last()
+        .map(|(last, name)| (name.join(" "), last.parse().ok().filter(|n| (1..=200).contains(n))))
+    {
         Some((name, Some(messages))) if !name.is_empty() => (name, Some(messages)),
         _ => (args.join(" "), None),
     };
-    println!("{}\n\n{}", mcp::QUOTES, store.read(&name, messages, &mcp::asker().unwrap_or_default(), &messaging::in_shell())?);
+    println!(
+        "{}\n\n{}",
+        mcp::QUOTES,
+        store.read(&name, messages, &mcp::asker().unwrap_or_default(), &messaging::in_shell())?
+    );
     Ok(())
 }
 
@@ -171,7 +208,13 @@ fn ask(store: &Store, folders: &Folders, session: &str, question: &str) -> Res<(
     let node = store.meant(session, &mcp::asker().unwrap_or_default())??;
     let answer = match store.owner(&node)? {
         Some((computer, _, there)) => messaging::answer_there(store, &computer, &there, question),
-        None => messaging::answer(store, &folders.homes(), node.trim_start_matches("session:"), question, messaging::ANSWER_TIME),
+        None => messaging::answer(
+            store,
+            &folders.homes(),
+            node.trim_start_matches("session:"),
+            question,
+            messaging::ANSWER_TIME,
+        ),
     };
     print!("{}", messaging::answered(store, &node, answer)?);
     Ok(())
@@ -181,6 +224,11 @@ fn tell(store: &Store, folders: &Folders, session: &str, text: &str) -> Res<()> 
     let folder = std::env::current_dir()?.file_name().unwrap_or_default().to_string_lossy().into_owned();
     let (number, node) = messaging::tell(store, &folders.homes(), mcp::asker().as_deref(), &folder, session, text)?;
     let title = store.about(&node)?.unwrap_or_default().1;
-    println!("{}\n\nTold {node}:\n{}{}", mcp::QUOTES, store::quote(&format!("title: {title}")), store.tell_begins(number, &messaging::in_shell())?);
+    println!(
+        "{}\n\nTold {node}:\n{}{}",
+        mcp::QUOTES,
+        store::quote(&format!("title: {title}")),
+        store.tell_begins(number, &messaging::in_shell())?
+    );
     Ok(())
 }

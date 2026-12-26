@@ -1,7 +1,7 @@
 //! The list of changed files with a field to search in it: beside the lines, or in a menu to jump to one.
 
-use super::read::Shown;
 use super::drawn::about;
+use super::read::Shown;
 use super::{counts, folder};
 use crate::theme;
 use gpui_kit::component::list::{ListDelegate, ListItem, ListState};
@@ -22,7 +22,14 @@ pub struct Files {
 
 impl Files {
     pub fn new(shown: Rc<Shown>, height: Pixels) -> Self {
-        Self { height, found: (0..shown.files.len()).collect(), shown, selected: None, query: String::new(), marked: None }
+        Self {
+            height,
+            found: (0..shown.files.len()).collect(),
+            shown,
+            selected: None,
+            query: String::new(),
+            marked: None,
+        }
     }
 
     /// The files were read again. The search stays.
@@ -75,8 +82,18 @@ impl ListDelegate for Files {
         let (row, marked) = (&file.row, self.marked.as_ref() == Some(file.diff.path()));
         let label = SharedString::from(row.label());
         let content = h_flex().id("file").tooltip(move |window, cx| Tooltip::new(label.clone()).build(window, cx));
-        let content = content.w_full().min_w_0().gap(theme::CLOSE).child(about(row, cx).child(folder(row.folder.clone(), cx))).child(counts(row.file.added as usize, row.file.removed as usize, cx));
-        let item = ListItem::new(at).h(self.height).py_0().px(theme::CLOSE).rounded(theme::SURFACE_RADIUS - theme::TIGHT).text_size(theme::BODY);
+        let content = content
+            .w_full()
+            .min_w_0()
+            .gap(theme::CLOSE)
+            .child(about(row, cx).child(folder(row.folder.clone(), cx)))
+            .child(counts(row.file.added as usize, row.file.removed as usize, cx));
+        let item = ListItem::new(at)
+            .h(self.height)
+            .py_0()
+            .px(theme::CLOSE)
+            .rounded(theme::SURFACE_RADIUS - theme::TIGHT)
+            .text_size(theme::BODY);
         let item = if marked { item.bg(cx.theme().sidebar_accent) } else { item };
         Some(item.selected(self.selected == Some(at)).child(content))
     }

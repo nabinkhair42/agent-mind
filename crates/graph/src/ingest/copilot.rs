@@ -1,8 +1,8 @@
 //! Copilot writes what its sub-agents say and do into the transcript of their session. Here each row is read for the one
 //! that it belongs to. Kiro has some rows about them in that of the session, too.
 
-use super::{Pass, said};
 use super::rows::Event;
+use super::{Pass, said};
 use crate::store::clean_body;
 use crate::subagents::Subagent;
 use crate::turns::Turn;
@@ -26,7 +26,8 @@ pub fn helper(row: &Value) -> Option<String> {
     let about = row["type"].as_str().is_some_and(|kind| kind.starts_with("subagent."));
     let id = row["agentId"].as_str().or(d[if about { "toolCallId" } else { "parentToolCallId" }].as_str())?;
     // It becomes part of an id of the graph.
-    let id: String = id.chars().take(128).map(|c| if c.is_ascii_alphanumeric() || c == '_' { c } else { '-' }).collect();
+    let id: String =
+        id.chars().take(128).map(|c| if c.is_ascii_alphanumeric() || c == '_' { c } else { '-' }).collect();
     Some(id).filter(|id| !id.is_empty())
 }
 
@@ -112,7 +113,8 @@ mod tests {
         let path = dir.join("session-state/c1/events.jsonl");
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         let task = |id: &str, about: &str| json!({ "toolCallId": id, "toolName": "task", "arguments": { "description": about, "prompt": format!("{about}, please") } });
-        let starts = |id: &str| json!({ "toolCallId": id, "agentName": "explore", "agentDisplayName": "Explore Agent" });
+        let starts =
+            |id: &str| json!({ "toolCallId": id, "agentName": "explore", "agentDisplayName": "Explore Agent" });
         let said = |text: &str, tools: Value| json!({ "content": text, "toolRequests": tools });
         let all = [
             row("", 0, "session.start", json!({ "context": { "cwd": "/none/shop" }, "selectedModel": "gpt-6" })),
@@ -124,19 +126,41 @@ mod tests {
             row("b2", 4, "subagent.started", starts("t2")),
             row("a|1", 5, "user.message", json!({ "content": "Look at the cart, please", "agentAuthored": true })),
             row("b2", 5, "assistant.message", said("I look.", json!([{}]))),
-            row("a|1", 6, "tool.execution_start", json!({ "toolCallId": "w", "toolName": "create", "arguments": { "path": "/none/shop/cart.rs", "file_text": "one" } })),
-            row("a|1", 6, "tool.execution_complete", json!({ "toolCallId": "w", "success": true, "result": { "content": "Created" }, "fileEdits": [{ "path": "/none/shop/cart.rs" }] })),
+            row(
+                "a|1",
+                6,
+                "tool.execution_start",
+                json!({ "toolCallId": "w", "toolName": "create", "arguments": { "path": "/none/shop/cart.rs", "file_text": "one" } }),
+            ),
+            row(
+                "a|1",
+                6,
+                "tool.execution_complete",
+                json!({ "toolCallId": "w", "success": true, "result": { "content": "Created" }, "fileEdits": [{ "path": "/none/shop/cart.rs" }] }),
+            ),
             // One that a sub-agent starts.
             row("a|1", 7, "tool.execution_start", task("t3", "Below")),
             row("c3", 8, "subagent.started", starts("t3")),
-            row("b2", 9, "tool.execution_start", json!({ "toolCallId": "s", "toolName": "bash", "arguments": { "command": "ls" } })),
+            row(
+                "b2",
+                9,
+                "tool.execution_start",
+                json!({ "toolCallId": "s", "toolName": "bash", "arguments": { "command": "ls" } }),
+            ),
             row("a|1", 10, "assistant.message", said("The cart is there.", json!([]))),
             row("a|1", 11, "session.error", json!({ "errorType": "quota" })),
             row("a|1", 11, "subagent.completed", json!({ "toolCallId": "t1" })),
-            row("", 12, "tool.execution_complete", json!({ "toolCallId": "t1", "success": true, "result": { "content": "The cart is there." } })),
+            row(
+                "",
+                12,
+                "tool.execution_complete",
+                json!({ "toolCallId": "t1", "success": true, "result": { "content": "The cart is there." } }),
+            ),
             row("", 13, "assistant.message", said("Done", json!([]))),
         ];
-        let write = |rows: &[Value]| std::fs::write(&path, rows.iter().map(|row| format!("{row}\n")).collect::<String>()).unwrap();
+        let write = |rows: &[Value]| {
+            std::fs::write(&path, rows.iter().map(|row| format!("{row}\n")).collect::<String>()).unwrap()
+        };
         // The second pass begins between a call and the sub-agent that it starts.
         for parts in [vec![all.len()], vec![3, 6, all.len()]] {
             let (mut store, mut ingester) = (Store::open(Path::new(":memory:")).unwrap(), Ingester::new());
@@ -152,23 +176,42 @@ mod tests {
             ];
             assert_eq!(rows(&store, agents), agents_now);
             let words = "SELECT substr(e.dst, instr(e.dst, ':') + 1) || ' ' || n.label || ': ' || n.body FROM node n JOIN edge e ON e.src = n.id AND e.rel = 'said_in' ORDER BY e.dst, n.at, n.rowid";
-            assert_eq!(rows(&store, words), [
-                "c1 user: Build it",
-                "c1 assistant: Done",
-                "c1/a-1 user: Look at the cart, please",
-                "c1/a-1 assistant: The cart is there.",
-                "c1/b2 user: Check prices, please",
-                "c1/b2 assistant: I look.",
-                "c1/c3 user: Below, please",
-            ]);
+            assert_eq!(
+                rows(&store, words),
+                [
+                    "c1 user: Build it",
+                    "c1 assistant: Done",
+                    "c1/a-1 user: Look at the cart, please",
+                    "c1/a-1 assistant: The cart is there.",
+                    "c1/b2 user: Check prices, please",
+                    "c1/b2 assistant: I look.",
+                    "c1/c3 user: Below, please",
+                ]
+            );
             assert_eq!(rows(&store, "SELECT label FROM node WHERE kind = 'session'"), ["Build it"]);
-            assert_eq!(rows(&store, "SELECT substr(src, 1, 10) FROM edge WHERE rel = 'edited' ORDER BY src"), ["session:c1", "subagent:c"]);
-            assert_eq!(rows(&store, "SELECT why FROM turn WHERE why IS NOT NULL"), Vec::<String>::new(), "the error was not the session's");
+            assert_eq!(
+                rows(&store, "SELECT substr(src, 1, 10) FROM edge WHERE rel = 'edited' ORDER BY src"),
+                ["session:c1", "subagent:c"]
+            );
+            assert_eq!(
+                rows(&store, "SELECT why FROM turn WHERE why IS NOT NULL"),
+                Vec::<String>::new(),
+                "the error was not the session's"
+            );
 
             // Each page has the steps of its own.
             let steps = |answer: &str| {
-                let message = store.conn.query_row("SELECT rowid FROM node WHERE body = ?1", [answer], |r| r.get(0)).unwrap();
-                stretch(&store.conn, message).unwrap().unwrap().steps().unwrap().unwrap().into_iter().map(|step| step.kind).collect::<Vec<_>>()
+                let message =
+                    store.conn.query_row("SELECT rowid FROM node WHERE body = ?1", [answer], |r| r.get(0)).unwrap();
+                stretch(&store.conn, message)
+                    .unwrap()
+                    .unwrap()
+                    .steps()
+                    .unwrap()
+                    .unwrap()
+                    .into_iter()
+                    .map(|step| step.kind)
+                    .collect::<Vec<_>>()
             };
             assert_eq!(steps("The cart is there."), [Kind::Changed, Kind::Asked]);
             assert_eq!(steps("Done"), [Kind::Asked, Kind::Asked]);
@@ -195,7 +238,11 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         let path = dir.join("session-state/c1/events.jsonl");
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-        let all = [row("", 1, "user.message", json!({ "content": "Build it" })), row("a", 2, "subagent.started", json!({ "toolCallId": "t" })), row("a", 3, "assistant.message", json!({ "content": "I look." }))];
+        let all = [
+            row("", 1, "user.message", json!({ "content": "Build it" })),
+            row("a", 2, "subagent.started", json!({ "toolCallId": "t" })),
+            row("a", 3, "assistant.message", json!({ "content": "I look." })),
+        ];
         std::fs::write(&path, all.iter().map(|row| format!("{row}\n")).collect::<String>()).unwrap();
         let read = |store: &mut Store| Ingester::new().file(store, Agent::Copilot, &path).unwrap();
         let mut store = Store::open(&dir.join("t.db")).unwrap();
@@ -204,7 +251,10 @@ mod tests {
         drop(store);
         let mut store = Store::open(&dir.join("t.db")).unwrap();
         assert!(read(&mut store) && !read(&mut store));
-        assert_eq!(rows(&store, "SELECT kind || ' ' || body FROM node WHERE kind GLOB '*message' ORDER BY kind"), ["message Build it", "submessage I look."]);
+        assert_eq!(
+            rows(&store, "SELECT kind || ' ' || body FROM node WHERE kind GLOB '*message' ORDER BY kind"),
+            ["message Build it", "submessage I look."]
+        );
         drop(store); // Windows does not delete an open file.
         std::fs::remove_dir_all(dir).unwrap();
     }
@@ -213,7 +263,10 @@ mod tests {
     fn older_rows_name_the_call_that_started_the_sub_agent() {
         let mut old = row("", 1, "assistant.message", json!({ "content": "I look.", "parentToolCallId": "t1" }));
         assert_eq!(super::helper(&old).as_deref(), Some("t1"));
-        assert_eq!(super::helper(&row("", 1, "subagent.started", json!({ "toolCallId": "t1" }))).as_deref(), Some("t1"));
+        assert_eq!(
+            super::helper(&row("", 1, "subagent.started", json!({ "toolCallId": "t1" }))).as_deref(),
+            Some("t1")
+        );
         assert_eq!(super::helper(&row("", 1, "tool.execution_start", json!({ "toolCallId": "t1" }))), None);
         old["agentId"] = "a".into();
         assert_eq!(super::helper(&old).as_deref(), Some("a"));

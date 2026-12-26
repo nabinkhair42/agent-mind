@@ -67,7 +67,12 @@ impl Updates {
 
     /// Looks for a newer version. By itself it also downloads it, and says nothing when it fails.
     pub fn look(&mut self, by_itself: bool, cx: &mut Context<Self>) {
-        let Some(source) = self.source.clone() else { return self.turn(State::Failed("AgentMind has no public release yet, so there is nothing to look for.".into()), cx) };
+        let Some(source) = self.source.clone() else {
+            return self.turn(
+                State::Failed("AgentMind has no public release yet, so there is nothing to look for.".into()),
+                cx,
+            );
+        };
         if matches!(self.state, State::Checking | State::Loading(..)) || self.waiting().is_some() {
             return;
         }
@@ -94,9 +99,11 @@ impl Updates {
         let (tell, told) = async_channel::bounded(1);
         let wanted = new.clone();
         // It ends when the download does, and a full channel only means that the window is slower.
-        let done = cx.background_spawn(async move { source.download(&wanted, |percent| {
-            let _ = tell.try_send(percent);
-        }) });
+        let done = cx.background_spawn(async move {
+            source.download(&wanted, |percent| {
+                let _ = tell.try_send(percent);
+            })
+        });
         cx.spawn(async move |this, cx| {
             while let Ok(percent) = told.recv().await {
                 let _ = this.update(cx, |this, cx| match &this.state {
@@ -138,11 +145,15 @@ impl Updates {
     /// What Settings says about it.
     pub fn words(&self) -> Result<String, String> {
         Ok(match &self.state {
-            State::Replaced(version) | State::Ready(Ready { version, .. }) => format!("AgentMind {version} is ready. It starts when AgentMind starts again."),
+            State::Replaced(version) | State::Ready(Ready { version, .. }) => {
+                format!("AgentMind {version} is ready. It starts when AgentMind starts again.")
+            }
             State::Unknown => String::new(),
             State::Checking => "Looking for a newer version.".into(),
             State::Newest => "This is the newest version.".into(),
-            State::Found(new) if new.by_hand() => format!("AgentMind {} is out. Install its package to update.", new.version),
+            State::Found(new) if new.by_hand() => {
+                format!("AgentMind {} is out. Install its package to update.", new.version)
+            }
             State::Found(new) => format!("AgentMind {} is out.", new.version),
             State::Loading(new, percent) => format!("Getting AgentMind {}, {percent}%", new.version),
             State::Failed(why) => return Err(why.clone()),

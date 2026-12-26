@@ -7,8 +7,6 @@ mod rounds;
 
 pub use folders::Folders;
 
-use rounds::{deliver, tend, watch};
-use read::read;
 use crate::app::{Followup, Way};
 use crate::awake;
 use crate::graph::{Agent, LiveMap};
@@ -16,11 +14,13 @@ use crate::import::{self, Reading};
 use crate::team::Others;
 use agentmind::live::Doing;
 use agentmind::models::Choice;
-use agentmind::{pictures, secrets};
 use agentmind::store::{Store, clip, held};
 use agentmind::turns;
+use agentmind::{pictures, secrets};
 use agentmind_messaging as messaging;
 use agentmind_sync::LiveSession;
+use read::read;
+use rounds::{deliver, tend, watch};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::error::Error;
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -132,7 +132,11 @@ impl Agents {
     pub fn stop(&self) -> bool {
         let parts = std::mem::take(&mut *held(&self.parts));
         // Asking agents what they do can be left halfway, and one may not answer.
-        let threads: Vec<_> = parts.into_iter().filter(|running| !matches!(running.part, Part::Watch(_))).map(|running| running.thread).collect();
+        let threads: Vec<_> = parts
+            .into_iter()
+            .filter(|running| !matches!(running.part, Part::Watch(_)))
+            .map(|running| running.thread)
+            .collect();
         let begun = Instant::now();
         while threads.iter().any(|t| !t.is_finished()) && begun.elapsed() < LONGEST_STOP {
             sleep(Duration::from_millis(10));
@@ -360,7 +364,15 @@ impl Agents {
     }
 
     /// Goes on from a session of this computer, or from one message of it, in a new one, and returns its id.
-    pub fn fork(&self, folders: &Folders, store: &Store, agent: Agent, session: &str, at: Option<&str>, task: &str) -> Res<String> {
+    pub fn fork(
+        &self,
+        folders: &Folders,
+        store: &Store,
+        agent: Agent,
+        session: &str,
+        at: Option<&str>,
+        task: &str,
+    ) -> Res<String> {
         let id = match at {
             Some(at) => messaging::fork_at(store, &folders.homes(), bare(session), at, task)?,
             None => messaging::fork(store, &folders.homes(), agent, bare(session), task)?,
@@ -370,7 +382,15 @@ impl Agents {
     }
 
     /// Goes on with other words in place of a message, and returns the id of the session that does.
-    pub fn edit(&self, folders: &Folders, store: &Store, session: &str, at: &str, text: &str, choice: &Choice) -> Res<String> {
+    pub fn edit(
+        &self,
+        folders: &Folders,
+        store: &Store,
+        session: &str,
+        at: &str,
+        text: &str,
+        choice: &Choice,
+    ) -> Res<String> {
         let id = messaging::edit(store, &folders.homes(), bare(session), at, text, choice)?;
         self.wake();
         Ok(format!("session:{id}"))
@@ -401,9 +421,30 @@ fn followup(q: messaging::Queued, names: &HashMap<i64, (String, String)>) -> Opt
     let text = pictures::cleaned(words);
     let (unsure, hidden) = (failed.as_deref().is_some_and(messaging::unsure), text != words);
     let editable = !q.theirs && !q.sending && !q.there && failed.is_none() && !hidden;
-    let way = if q.there { Way::There } else if q.sending { Way::Leaving } else { Way::Here };
-    let to = q.computer.map(|computer| (names.values().find(|(id, _)| *id == computer).map_or(String::new(), |(_, name)| name.clone()), way));
-    Some(Followup { id: q.id, text, from, failed, unsure, sending: q.sending, given: q.given, hidden, editable, to, at: q.at, until: q.until })
+    let way = if q.there {
+        Way::There
+    } else if q.sending {
+        Way::Leaving
+    } else {
+        Way::Here
+    };
+    let to = q.computer.map(|computer| {
+        (names.values().find(|(id, _)| *id == computer).map_or(String::new(), |(_, name)| name.clone()), way)
+    });
+    Some(Followup {
+        id: q.id,
+        text,
+        from,
+        failed,
+        unsure,
+        sending: q.sending,
+        given: q.given,
+        hidden,
+        editable,
+        to,
+        at: q.at,
+        until: q.until,
+    })
 }
 
 /// The graph's id for a session, without its prefix, is the agent's own id.

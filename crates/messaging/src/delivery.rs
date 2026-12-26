@@ -2,12 +2,15 @@
 
 mod add_on;
 
-pub use add_on::{CLAUDE_KEEPS, claude_done, claude_next, renew_mods, signs};
-pub(crate) use add_on::{let_go, mod_is_new, plugin_alive, signal};
 use super::begin::{REFUSED, may_start};
 use super::queue::{chosen, command, commands, offered};
-use super::{Agent, Error, Homes, LiveSession, Res, SCHEMA, acp, claude, codex, data_folder, free, live_sessions, modes, opencode, runs_itself, unsure, vscode};
+use super::{
+    Agent, Error, Homes, LiveSession, Res, SCHEMA, acp, claude, codex, data_folder, free, live_sessions, modes,
+    opencode, runs_itself, unsure, vscode,
+};
 use crate::queue::THEIRS;
+pub use add_on::{CLAUDE_KEEPS, claude_done, claude_next, renew_mods, signs};
+pub(crate) use add_on::{let_go, mod_is_new, plugin_alive, signal};
 use agentmind::ingest::Ingester;
 use agentmind::models::Choice;
 use agentmind::opencode::Database;
@@ -31,26 +34,44 @@ pub fn deliver(store: &Store, homes: &Homes, agent: Agent) -> Res<usize> {
         // One that was not read yet can be anybody's.
         let source = source(store, session)?;
         any |= source.as_ref().is_none_or(|(path, _)| Agent::of_source(path) == agent);
-        wanted.extend(source.filter(|(path, _)| Agent::of_source(path) == agent).map(|(_, folder)| (session.clone(), folder)));
+        wanted.extend(
+            source.filter(|(path, _)| Agent::of_source(path) == agent).map(|(_, folder)| (session.clone(), folder)),
+        );
     }
     let mut live = Vec::new();
     if any {
-        let mut stmt = store.conn.prepare_cached(&format!("SELECT DISTINCT session FROM follow_up WHERE status = 'waiting' AND computer IS NULL AND {THEIRS}"))?;
+        let mut stmt = store.conn.prepare_cached(&format!(
+            "SELECT DISTINCT session FROM follow_up WHERE status = 'waiting' AND computer IS NULL AND {THEIRS}"
+        ))?;
         let theirs = stmt.query_map([], |r| r.get(0))?.collect::<Result<Vec<String>, _>>()?;
-        let refused: Vec<_> = wanted.iter().filter(|(session, _)| theirs.contains(session) && !may_start(store, agent, session).unwrap_or(false)).cloned().collect();
+        let refused: Vec<_> = wanted
+            .iter()
+            .filter(|(session, _)| theirs.contains(session) && !may_start(store, agent, session).unwrap_or(false))
+            .cloned()
+            .collect();
         let start: Vec<_> = wanted.iter().filter(|one| !refused.contains(one)).cloned().collect();
         let listed = match agent {
             Agent::OpenCode => opencode::sessions(&homes.opencode, &start),
-            Agent::Copilot => vscode::sessions(&homes.vscode, &start).and_then(|open| Ok([open, over_acp(store, agent, &start)?].concat())),
+            Agent::Copilot => vscode::sessions(&homes.vscode, &start)
+                .and_then(|open| Ok([open, over_acp(store, agent, &start)?].concat())),
             Agent::Antigravity | Agent::Kiro | Agent::Cursor => over_acp(store, agent, &start),
             _ => live_sessions(store, homes, agent),
         };
         // Without an answer nothing can be sent, and nothing is late.
         let Ok(open) = listed else { return Ok(0) };
         live = open;
-        late.retain(|(_, session)| wanted.iter().any(|(known, _)| known == session) || live.iter().any(|open| open.session == *session));
+        late.retain(|(_, session)| {
+            wanted.iter().any(|(known, _)| known == session) || live.iter().any(|open| open.session == *session)
+        });
         give_up(store, &live, &late)?;
-        refuse(store, agent, refused.iter().map(|(session, _)| session).filter(|session| live.iter().all(|open| open.session != **session)))?;
+        refuse(
+            store,
+            agent,
+            refused
+                .iter()
+                .map(|(session, _)| session)
+                .filter(|session| live.iter().all(|open| open.session != **session)),
+        )?;
     }
     if agent == Agent::Claude {
         return claude::deliver(store, homes);
@@ -73,7 +94,9 @@ fn refuse<'a>(store: &Store, agent: Agent, refused: impl Iterator<Item = &'a Str
         if !caught_up(store, session) || may_start(store, agent, session)? {
             continue;
         }
-        let sql = format!("UPDATE follow_up SET status = ?2 WHERE session = ?1 AND status = 'waiting' AND computer IS NULL AND {THEIRS}");
+        let sql = format!(
+            "UPDATE follow_up SET status = ?2 WHERE session = ?1 AND status = 'waiting' AND computer IS NULL AND {THEIRS}"
+        );
         change(store, session, |db| db.execute(&sql, params![session, format!("failed: {REFUSED}")]))?;
     }
     Ok(())
@@ -89,19 +112,30 @@ fn hand_over(store: &Store, homes: &Homes, session: &LiveSession, followup: &Cla
         Agent::Codex if *now && codex::join(&homes.codex, &session.session, key, text)? => Ok(()),
         Agent::Codex => {
             let may_start = followup.sender.is_none() || may_start(store, Agent::Codex, &session.session)?;
-            free::around(&homes.data, &session.session, choice, || codex::send(&homes.codex, session, text, may_start, choice))
+            free::around(&homes.data, &session.session, choice, || {
+                codex::send(&homes.codex, session, text, may_start, choice)
+            })
         }
-        _ if runs_itself(store, &session.session)? => acp::send(store, &homes.data, session, followup, followup.sender.is_none()),
+        _ if runs_itself(store, &session.session)? => {
+            acp::send(store, &homes.data, session, followup, followup.sender.is_none())
+        }
         Agent::OpenCode | Agent::Copilot => {
             offered(text, || commands(homes, session.agent, &session.session))?;
             let (text, pictures) = with_pictures(&homes.data, text, followup.sender.as_deref())?;
             let words = Words { key, text: &text, now: *now, pictures: &pictures, choice };
             match session.agent {
                 Agent::OpenCode => opencode::send(&homes.opencode, &session.session, &words),
-                _ => vscode::send(&homes.vscode, &session.session, &words, turns::went_on(&store.conn, &session.session)?),
+                _ => vscode::send(
+                    &homes.vscode,
+                    &session.session,
+                    &words,
+                    turns::went_on(&store.conn, &session.session)?,
+                ),
             }
         }
-        Agent::Claude | Agent::Antigravity | Agent::Kiro | Agent::Cursor => Err("AgentMind cannot send follow-ups to this agent.".into()),
+        Agent::Claude | Agent::Antigravity | Agent::Kiro | Agent::Cursor => {
+            Err("AgentMind cannot send follow-ups to this agent.".into())
+        }
     }
 }
 
@@ -127,8 +161,17 @@ pub(super) struct Words<'a> {
 /// The words of a follow-up and its pictures. A command has no place for them, so there their paths stay in the text.
 /// They also stay when a teammate names a picture that another person sent.
 pub(super) fn with_pictures(data: &Path, text: &str, sender: Option<&str>) -> Res<(String, Vec<Sent>)> {
-    let foreign = |path: &String| sender.is_some_and(|sender| pictures::copy(data, path).is_some_and(|copy| !copy.starts_with(attached::theirs(&pictures::folder(data), sender))));
-    let taken = if command(text).is_some() { None } else { Some(pictures::taken(text)).filter(|(_, copies)| !copies.iter().any(foreign)) };
+    let foreign = |path: &String| {
+        sender.is_some_and(|sender| {
+            pictures::copy(data, path)
+                .is_some_and(|copy| !copy.starts_with(attached::theirs(&pictures::folder(data), sender)))
+        })
+    };
+    let taken = if command(text).is_some() {
+        None
+    } else {
+        Some(pictures::taken(text)).filter(|(_, copies)| !copies.iter().any(foreign))
+    };
     let (words, copies) = taken.unwrap_or_else(|| (text.into(), Vec::new()));
     let sent = copies.iter().map(|path| Ok(pictures::encoded(data, path)?)).collect::<Res<Vec<_>>>()?;
     // An agent takes no empty text. The graph leaves this out again.
@@ -137,7 +180,9 @@ pub(super) fn with_pictures(data: &Path, text: &str, sender: Option<&str>) -> Re
 
 /// The sessions here that have something waiting.
 pub(super) fn waiting(store: &Store) -> Res<Vec<String>> {
-    let mut stmt = store.conn.prepare_cached("SELECT DISTINCT session FROM follow_up WHERE status = 'waiting' AND computer IS NULL")?;
+    let mut stmt = store
+        .conn
+        .prepare_cached("SELECT DISTINCT session FROM follow_up WHERE status = 'waiting' AND computer IS NULL")?;
     Ok(stmt.query_map([], |r| r.get(0))?.collect::<Result<_, _>>()?)
 }
 
@@ -174,7 +219,8 @@ pub(super) fn catch_up(store: &Store, session: &str) -> Res<()> {
 
 /// `catch_up`, or false when a follow-up has to wait because the session could not be read.
 pub(super) fn caught_up(store: &Store, session: &str) -> bool {
-    let read = catch_unwind(AssertUnwindSafe(|| catch_up(store, session))).unwrap_or_else(|_| Err("an unexpected problem in AgentMind".into()));
+    let read = catch_unwind(AssertUnwindSafe(|| catch_up(store, session)))
+        .unwrap_or_else(|_| Err("an unexpected problem in AgentMind".into()));
     read.inspect_err(|e| eprintln!("agentmind: a follow-up waits, because its session could not be read: {e}")).is_ok()
 }
 
@@ -192,7 +238,11 @@ fn spoke(store: &Store, session: &str) -> Res<()> {
 /// Claude sessions are left out: the plugin running inside each one collects its own messages. Each session gets one,
 /// and the next one only when the agent wrote that one down and is free again. After an error an agent can take
 /// everything it has at once and lose it.
-pub(super) fn deliver_to(store: &Store, live: &[LiveSession], send: impl Fn(&LiveSession, &Claimed) -> Res<()>) -> Res<usize> {
+pub(super) fn deliver_to(
+    store: &Store,
+    live: &[LiveSession],
+    send: impl Fn(&LiveSession, &Claimed) -> Res<()>,
+) -> Res<usize> {
     let mut given = 0;
     for session in live.iter().filter(|s| s.agent != Agent::Claude && s.can_send) {
         let next = match session.busy {
@@ -346,13 +396,20 @@ const NEXT_NOW: &str = "SELECT id FROM follow_up WHERE session = ?1 AND status =
 
 /// Whether the Claude Code mod in a session has something to do: one that can go, or one that it is sending.
 pub(super) fn goes(db: &Connection, session: &str) -> rusqlite::Result<bool> {
-    let sql = format!("SELECT EXISTS ({}) OR EXISTS ({NEXT_NOW}) OR EXISTS (SELECT 1 FROM follow_up WHERE session = ?1 AND status = 'sending')", next());
+    let sql = format!(
+        "SELECT EXISTS ({}) OR EXISTS ({NEXT_NOW}) OR EXISTS (SELECT 1 FROM follow_up WHERE session = ?1 AND status = 'sending')",
+        next()
+    );
     db.prepare_cached(&sql)?.query_row([session], |r| r.get(0))
 }
 
 /// Makes a change and then matches the session's `.waiting` file to the table, inside one write transaction,
 /// so a message added at the same moment never loses its file.
-pub(super) fn change<T>(store: &Store, session: &str, apply: impl FnOnce(&Connection) -> rusqlite::Result<T>) -> Res<T> {
+pub(super) fn change<T>(
+    store: &Store,
+    session: &str,
+    apply: impl FnOnce(&Connection) -> rusqlite::Result<T>,
+) -> Res<T> {
     let tx = Transaction::new_unchecked(&store.conn, TransactionBehavior::Immediate)?;
     let result = apply(&tx)?;
     // The mod only runs beside sessions of this computer.
@@ -398,7 +455,10 @@ impl Claimed {
 pub(super) fn claim(store: &Store, session: &str) -> Res<Option<Claimed>> {
     let next = take(store, session, &next(), "'sending', 'given'")?;
     // The turn that the person meant is over.
-    store.conn.execute("UPDATE follow_up SET now = NULL WHERE session = ?1 AND status IN ('waiting', 'sending') AND now = 1", [session])?;
+    store.conn.execute(
+        "UPDATE follow_up SET now = NULL WHERE session = ?1 AND status IN ('waiting', 'sending') AND now = 1",
+        [session],
+    )?;
     Ok(next.map(|next| Claimed { now: false, ..next }))
 }
 
@@ -412,13 +472,25 @@ fn take(store: &Store, session: &str, next: &str, no_other: &str) -> Res<Option<
         "UPDATE follow_up SET status = 'sending', claimed_at = unixepoch(), key = coalesce(key, lower(hex(randomblob(16))))
          WHERE id = ({next}) AND NOT EXISTS (SELECT 1 FROM follow_up WHERE session = ?1 AND status IN ({no_other})) RETURNING id, text, iif({THEIRS}, sender, NULL), key, choice, told IS NOT NULL"
     );
-    let row = |r: &rusqlite::Row| Ok(Claimed { id: r.get(0)?, text: r.get(1)?, sender: r.get(2)?, key: r.get(3)?, now: true, choice: chosen(r.get(4)?), told: r.get(5)? });
+    let row = |r: &rusqlite::Row| {
+        Ok(Claimed {
+            id: r.get(0)?,
+            text: r.get(1)?,
+            sender: r.get(2)?,
+            key: r.get(3)?,
+            now: true,
+            choice: chosen(r.get(4)?),
+            told: r.get(5)?,
+        })
+    };
     Ok(store.conn.query_row(&sql, [session], row).optional()?)
 }
 
-pub(super) const UNSURE: &str = "Sending was interrupted, so this may have arrived. Check the session before you send it again.";
+pub(super) const UNSURE: &str =
+    "Sending was interrupted, so this may have arrived. Check the session before you send it again.";
 
-pub(super) const NOT_STARTED: &str = "The agent took this, but did not start on it. It can still arrive, so check the session before you send it again.";
+pub(super) const NOT_STARTED: &str =
+    "The agent took this, but did not start on it. It can still arrive, so check the session before you send it again.";
 
 /// A process that died mid-send may or may not have delivered its row. Sending it again could make an
 /// agent do the work twice, so it is marked failed and the user decides. Two minutes is well past the

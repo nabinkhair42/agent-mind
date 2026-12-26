@@ -4,16 +4,18 @@ mod queue;
 mod time;
 mod usage;
 
-pub use queue::{AddOn, Notice, Step, brief, fixed, held, lacks, notice, plainly, refusal, sending, stop_there, waits, wants};
+pub use queue::{
+    AddOn, Notice, Step, brief, fixed, held, lacks, notice, plainly, refusal, sending, stop_there, waits, wants,
+};
 pub use time::{ago, clock, ended, lasts, moment, thinking, time, time_short, took, worked};
 pub use usage::{left, money, money_short, span, told, used};
 
 use crate::app::{Part, Tokens, Window, shown_path, unsure};
 use crate::board::Column;
+use crate::graph::{Agent, Commit, Doing, Kind, Paused, Session, State, SubAgent, SubAgentState};
+use crate::live::todo;
 use crate::talk::{Talk, Verb, called, talk};
 use crate::worktrees::Left;
-use crate::live::todo;
-use crate::graph::{Agent, Commit, Doing, Kind, Paused, Session, State, SubAgent, SubAgentState};
 
 /// None when nobody told this computer which agent it was.
 pub fn agent(agent: Option<Agent>) -> Option<&'static str> {
@@ -43,7 +45,11 @@ pub fn speaker(agent: Option<Agent>) -> &'static str {
 
 /// What a mode without checks means, for the question before it is turned on. `here` is for this device.
 pub fn without_checks(agent: Option<Agent>, here: bool) -> String {
-    format!("{} then changes files and runs commands on {} device without asking you. Nobody stops a mistake.", speaker(agent), if here { "this" } else { "that" })
+    format!(
+        "{} then changes files and runs commands on {} device without asking you. Nobody stops a mistake.",
+        speaker(agent),
+        if here { "this" } else { "that" }
+    )
 }
 
 /// How hard a model thinks, from the agent's own word for it.
@@ -94,12 +100,18 @@ pub fn removing(left: &Left) -> String {
     let commits = (left.commits > 0).then(|| {
         let (are, they) = if left.commits == 1 { ("is", "It") } else { ("are", "They") };
         match &left.branch {
-            Some(branch) => format!("{} {are} on no other branch. {they} will stay on {branch}. ", count(left.commits, "commit")),
+            Some(branch) => {
+                format!("{} {are} on no other branch. {they} will stay on {branch}. ", count(left.commits, "commit"))
+            }
             None => format!("{} {are} on no branch, and will be lost. ", count(left.commits, "commit")),
         }
     });
-    let kept = (files.is_none() && commits.is_none()).then(|| "All work in it is committed and on another branch. ".to_string());
-    format!("{}This deletes its folder, with the files that git ignores. The session stays.", [files, commits, kept].into_iter().flatten().collect::<String>())
+    let kept = (files.is_none() && commits.is_none())
+        .then(|| "All work in it is committed and on another branch. ".to_string());
+    format!(
+        "{}This deletes its folder, with the files that git ignores. The session stays.",
+        [files, commits, kept].into_iter().flatten().collect::<String>()
+    )
 }
 
 /// The button that leads to an earlier session of a chat, which still has something to say.
@@ -170,14 +182,23 @@ pub fn needs(session: &Session) -> Option<&str> {
     match &session.needs_you {
         Some(what) if !what.trim().is_empty() => Some(what),
         Some(_) => Some("It needs you before it can continue."),
-        None => session.failed.as_deref().map(|why| if unsure(why) { "Your last follow-up may not have arrived." } else { "Your last follow-up was not delivered." }),
+        None => session.failed.as_deref().map(|why| {
+            if unsure(why) {
+                "Your last follow-up may not have arrived."
+            } else {
+                "Your last follow-up was not delivered."
+            }
+        }),
     }
 }
 
 /// What it waits for, in a few words. Agents report one of a few sentences; one nobody expected is shown as it is.
 pub fn asks(session: &Session) -> Option<&str> {
     let Some(what) = &session.needs_you else {
-        return session.failed.as_deref().map(|why| if unsure(why) { "Follow-up may not have arrived" } else { "Follow-up not delivered" });
+        return session
+            .failed
+            .as_deref()
+            .map(|why| if unsure(why) { "Follow-up may not have arrived" } else { "Follow-up not delivered" });
     };
     Some(match what.as_str() {
         "It needs your permission to continue." => "Needs your permission",
@@ -195,7 +216,9 @@ pub const BROKE: &str = "Stopped with an error";
 
 /// Its last turn ended with an error, and nothing goes on by itself.
 pub fn broke(session: &Session) -> bool {
-    session.paused == Some(Paused::Error) && matches!(session.state, State::Ready | State::Open | State::Finished) && matches!(Column::of(session), Column::Ready | Column::Finished)
+    session.paused == Some(Paused::Error)
+        && matches!(session.state, State::Ready | State::Open | State::Finished)
+        && matches!(Column::of(session), Column::Ready | Column::Finished)
 }
 
 /// That the account of a session has no credit left, and until when if its agent said it, or when it goes on by itself.
@@ -224,7 +247,11 @@ pub fn short_path(path: &str) -> String {
 /// "1,204".
 pub fn number(n: usize) -> String {
     let digits = n.to_string();
-    digits.char_indices().flat_map(|(ix, c)| [(ix > 0 && (digits.len() - ix).is_multiple_of(3)).then_some(','), Some(c)]).flatten().collect()
+    digits
+        .char_indices()
+        .flat_map(|(ix, c)| [(ix > 0 && (digits.len() - ix).is_multiple_of(3)).then_some(','), Some(c)])
+        .flatten()
+        .collect()
 }
 
 /// A number of tokens in at most five characters: "950", "1.23k", "84.2k", "1.64B". The whole one stands in a tooltip.
@@ -238,7 +265,13 @@ pub fn tokens(n: i64) -> String {
     while part >= 999.5 && unit < 3 {
         (part, unit) = (part / 1e3, unit + 1);
     }
-    let places = if part < 9.995 { 2 } else if part < 99.95 { 1 } else { 0 };
+    let places = if part < 9.995 {
+        2
+    } else if part < 99.95 {
+        1
+    } else {
+        0
+    };
     let text = format!("{part:.places$}");
     let text = if places > 0 { text.trim_end_matches('0').trim_end_matches('.') } else { &text };
     format!("{text}{}", ["", "k", "M", "B"][unit])
@@ -319,7 +352,11 @@ pub fn agent_state(state: SubAgentState) -> &'static str {
 pub fn agent_facts(agent: &SubAgent, short: bool) -> String {
     let some = |n: usize, thing| (n > 0).then(|| count(n, thing));
     let role = Some(agent.role.clone()).filter(|role| !role.is_empty() && !short);
-    [role, some(agent.files, "file"), some(agent.commits, "commit").filter(|_| !short)].into_iter().flatten().collect::<Vec<_>>().join(" · ")
+    [role, some(agent.files, "file"), some(agent.commits, "commit").filter(|_| !short)]
+        .into_iter()
+        .flatten()
+        .collect::<Vec<_>>()
+        .join(" · ")
 }
 
 /// For how long it has worked, or when it was last heard.
@@ -337,7 +374,9 @@ pub fn commit_of(commits: &[Commit], name: &str) -> Option<usize> {
 pub fn state(session: &Session) -> &str {
     match Column::of(session) {
         // What it wants to do can be long, and has its place on the card and above the prompt box.
-        Column::NeedsYou => asks(session).map_or(Column::NeedsYou.name(), |asks| if asks.starts_with("Wants to ") { "Needs your permission" } else { asks }),
+        Column::NeedsYou => asks(session).map_or(Column::NeedsYou.name(), |asks| {
+            if asks.starts_with("Wants to ") { "Needs your permission" } else { asks }
+        }),
         _ if broke(session) => BROKE,
         // Nobody knows whether it is still open there.
         Column::Finished if session.state == State::Elsewhere && session.blocked.is_none() => "Offline",
@@ -430,9 +469,12 @@ pub fn bare(kind: Kind, text: &str, running: bool) -> Option<&'static str> {
         (Kind::Changed, "") => ("Changing a file", "Changed a file"),
         (Kind::Used, name) => match todo::short(name).as_str() {
             "taskstop" | "killshell" | "killbash" => ("Stopping a background task", "Stopped a background task"),
-            "taskoutput" | "bashoutput" => ("Reading the output of a background task", "Read the output of a background task"),
+            "taskoutput" | "bashoutput" => {
+                ("Reading the output of a background task", "Read the output of a background task")
+            }
             "wrapup" if name.starts_with("ccd_turn ") => ("Finishing", "Finished"),
-            "todowrite" | "taskcreate" | "taskupdate" | "updateplan" | "updatetodo" | "updatetodos" | "managetodolist" => ("Updating the plan", "Updated the plan"),
+            "todowrite" | "taskcreate" | "taskupdate" | "updateplan" | "updatetodo" | "updatetodos"
+            | "managetodolist" => ("Updating the plan", "Updated the plan"),
             "taskget" | "tasklist" | "todoread" => ("Reading the plan", "Read the plan"),
             "toolsearch" => ("Looking for a tool", "Looked for a tool"),
             "skill" => ("Using a skill", "Used a skill"),
@@ -463,7 +505,9 @@ pub fn looked(files: usize, searches: usize, running: bool) -> Many {
     match (files, searches) {
         (0, _) => Many { verb: if running { "Searching" } else { "Searched" }, what: times, rest: String::new() },
         (files, 0) => Many { verb: step(Kind::Read, running), what: count(files, "file"), rest: String::new() },
-        (files, _) => Many { verb: step(Kind::Read, running), what: count(files, "file"), rest: format!("and searched {times}") },
+        (files, _) => {
+            Many { verb: step(Kind::Read, running), what: count(files, "file"), rest: format!("and searched {times}") }
+        }
     }
 }
 

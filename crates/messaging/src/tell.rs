@@ -1,6 +1,7 @@
 //! One agent session gives another one work. It goes through the queue in which the follow-ups of a person wait, and says
 //! that no person wrote it.
 
+use crate::Agent;
 use crate::free::{KEPT, is_free};
 use crate::queue::NUMBER;
 use crate::{Homes, Res, SCHEMA, insert, insert_to, signed, source, starts_again};
@@ -8,7 +9,6 @@ use agentmind::models::Choice;
 use agentmind::secrets;
 use agentmind::store::{Store, clip};
 use agentmind::team::BY_AGENT;
-use crate::Agent;
 
 /// In an hour, from one session. Two agents that answer each other would go on for ever.
 const MOST: i64 = 10;
@@ -18,14 +18,27 @@ const MOST: i64 = 10;
 /// `Store::read` says how far it is, and the id of the session. `teller` is the id of the session that gives it, when its
 /// agent tells that to the commands it runs. The others count as one, and are named by their `folder`.
 // shortcut: two of them at the same moment can both be the last one, count in the step that saves once that matters.
-pub fn tell(store: &Store, homes: &Homes, teller: Option<&str>, folder: &str, to: &str, text: &str) -> Res<(i64, String)> {
+pub fn tell(
+    store: &Store,
+    homes: &Homes,
+    teller: Option<&str>,
+    folder: &str,
+    to: &str,
+    text: &str,
+) -> Res<(i64, String)> {
     let node = store.meant(to, teller.unwrap_or_default())??;
     if let Some(why) = store.never_goes_on(&node)? {
         return Err(format!("It cannot take work: {why} Nothing was sent. Read it instead, or ask your person.").into());
     }
-    let teller = teller.map(|id| store.about(&format!("session:{id}"))).transpose()?.flatten().filter(|(id, ..)| !id.starts_with("session:@"));
+    let teller = teller
+        .map(|id| store.about(&format!("session:{id}")))
+        .transpose()?
+        .flatten()
+        .filter(|(id, ..)| !id.starts_with("session:@"));
     let (id, name) = match teller {
-        Some((id, title, project)) => (id.clone(), format!("{} ({id}) in the project {}", clip(&title, 80), clip(&project, 60))),
+        Some((id, title, project)) => {
+            (id.clone(), format!("{} ({id}) in the project {}", clip(&title, 80), clip(&project, 60)))
+        }
         None => (String::new(), format!("an agent session in {folder}")),
     };
     store.conn.execute_batch(SCHEMA)?;
@@ -43,7 +56,9 @@ pub fn tell(store: &Store, homes: &Homes, teller: Option<&str>, folder: &str, to
         return Ok((insert_to(store, bare, &text, &Choice::default(), Some(&id))?, node));
     }
     let agent = source(store, bare)?.map(|(path, _)| Agent::of_source(&path));
-    let Some(agent) = agent.filter(|agent| matches!(agent, Agent::Claude | Agent::Codex) || starts_again(store, bare).unwrap_or(false)) else {
+    let Some(agent) = agent
+        .filter(|agent| matches!(agent, Agent::Claude | Agent::Codex) || starts_again(store, bare).unwrap_or(false))
+    else {
         return Err("It cannot take work: its agent takes no messages. Nothing was sent.".into());
     };
     if is_free(store, homes, agent, bare)? {
@@ -78,9 +93,19 @@ mod tests {
         let homes = Homes::default();
         let tell = |to: &str, text: &str| tell(&store, &homes, Some("a"), "shop", to, text);
         assert_eq!(tell("session:b", "Round once, password=zebrafish1").unwrap(), (1, "session:b".into()));
-        assert_ne!(std::mem::replace(&mut last, from_teammates(&store).unwrap()), from_teammates(&store).unwrap(), "the window looks again");
+        assert_ne!(
+            std::mem::replace(&mut last, from_teammates(&store).unwrap()),
+            from_teammates(&store).unwrap(),
+            "the window looks again"
+        );
         let one = queued(&store, "b").unwrap().remove(0);
-        assert_eq!(one.from(), Some(("Say 'hi' (session:a) in the project unknown on this computer, tell:1", "Round once, password=[secret removed: password]")));
+        assert_eq!(
+            one.from(),
+            Some((
+                "Say 'hi' (session:a) in the project unknown on this computer, tell:1",
+                "Round once, password=[secret removed: password]"
+            ))
+        );
         assert!(one.text.starts_with("Sent through AgentMind, not typed by this computer's user. "), "{}", one.text);
         assert!(one.text.ends_with(BY_AGENT), "{}", one.text);
         assert!(claude_next(&store, "b", false).unwrap().is_none(), "only the person ends a pause");
@@ -99,7 +124,12 @@ mod tests {
         assert_eq!(awaited(&store).unwrap(), ["ben"]);
         assert!(queued(&store, "@1/t").unwrap()[0].theirs);
 
-        for (to, text, why) in [("a", "x", "itself"), ("gone", "x", "No such session"), ("k", "x", "takes no messages"), ("b", " ", "Write something")] {
+        for (to, text, why) in [
+            ("a", "x", "itself"),
+            ("gone", "x", "No such session"),
+            ("k", "x", "takes no messages"),
+            ("b", " ", "Write something"),
+        ] {
             assert!(tell(to, text).unwrap_err().to_string().contains(why), "{to}");
         }
         while queued(&store, "b").unwrap().len() < 9 {
@@ -107,7 +137,9 @@ mod tests {
         }
         assert!(tell("b", "And this").unwrap_err().to_string().contains("10 times"));
         super::tell(&store, &homes, Some("unknown"), "shop", "b", "From somebody else").unwrap();
-        assert!(queued(&store, "b").unwrap().last().unwrap().from().unwrap().0.starts_with("an agent session in shop on "));
+        assert!(
+            queued(&store, "b").unwrap().last().unwrap().from().unwrap().0.starts_with("an agent session in shop on ")
+        );
     }
 
     #[test]
@@ -124,7 +156,15 @@ mod tests {
         }
         tx.commit().unwrap();
         let store = std::cell::RefCell::new(store);
-        let now = |ago: i64| store.borrow().conn.query_row("SELECT strftime('%Y-%m-%dT%H:%M:%fZ', 'now', ?1)", [format!("{} seconds", -ago)], |r| r.get::<_, String>(0)).unwrap();
+        let now = |ago: i64| {
+            store
+                .borrow()
+                .conn
+                .query_row("SELECT strftime('%Y-%m-%dT%H:%M:%fZ', 'now', ?1)", [format!("{} seconds", -ago)], |r| {
+                    r.get::<_, String>(0)
+                })
+                .unwrap()
+        };
         let count = std::cell::Cell::new(0);
         let says = |session: &str, who: &str, text: &str, ago: i64| {
             let (at, id) = (now(ago), format!("message:{}", count.replace(count.get() + 1)));
@@ -137,13 +177,25 @@ mod tests {
         let open = |states: &[(&str, &str)], silent: &[&str]| {
             let open = states.iter().map(|(id, state)| (format!("session:{id}"), state.to_string())).collect();
             let waits = [("session:b".to_string(), "Wants to run ls".to_string())].into();
-            store.borrow().note_states(&States { open, waits, silent: silent.iter().map(|one| one.to_string()).collect(), ..States::default() }).unwrap();
+            store
+                .borrow()
+                .note_states(&States {
+                    open,
+                    waits,
+                    silent: silent.iter().map(|one| one.to_string()).collect(),
+                    ..States::default()
+                })
+                .unwrap();
         };
         let tell = |to: &str| tell(&store.borrow(), &Homes::default(), Some("a"), "shop", to, "Round once").unwrap().0;
         let look = |number: i64| store.borrow().read(&format!("tell:{number}"), None, "a", "agentmind").unwrap();
         let is = |number: i64, state: &str| {
             let look = look(number);
-            assert!(look.starts_with(&format!("## tell:{number}\n> session: session:")) && look.contains(&format!("> state: {state}")), "{state}: {look}");
+            assert!(
+                look.starts_with(&format!("## tell:{number}\n> session: session:"))
+                    && look.contains(&format!("> state: {state}")),
+                "{state}: {look}"
+            );
             look
         };
         // Its agent takes it as it stands in the queue.
@@ -155,12 +207,19 @@ mod tests {
 
         let one = tell("b");
         is(one, "Waiting: AgentMind does not run here");
-        for (state, why) in [("Working", "after the turn that runs"), ("Needs you", "after its person has answered"), ("Ready", "it begins now")] {
+        for (state, why) in [
+            ("Working", "after the turn that runs"),
+            ("Needs you", "after its person has answered"),
+            ("Ready", "it begins now"),
+        ] {
             open(&[("b", state)], &[]);
             is(one, &format!("Waiting: it begins {}", why.trim_start_matches("it begins ")));
         }
         open(&[], &[]);
-        assert!(is(tell("b"), "Waiting: AgentMind starts the finished session again for it, and after 1 before it").contains("Go on with your own work"));
+        assert!(
+            is(tell("b"), "Waiting: AgentMind starts the finished session again for it, and after 1 before it")
+                .contains("Go on with your own work")
+        );
         turns::stops(&store.borrow().conn, "b", Why::Stopped).unwrap();
         is(one, "Waiting: its person stopped it");
         store.borrow().conn.execute("DELETE FROM turn", []).unwrap();
@@ -175,11 +234,22 @@ mod tests {
         says("b", "assistant", "Done, password=zebrafish1", 380);
         open(&[("b", "Ready")], &[]);
         let done = is(one, "Answered\n");
-        assert!(done.contains("> it said last:\n>   Done, password=[secret") && !done.contains("I look.") && done.contains("It is over."), "{done}");
+        assert!(
+            done.contains("> it said last:\n>   Done, password=[secret")
+                && !done.contains("I look.")
+                && done.contains("It is over."),
+            "{done}"
+        );
         says("b", "user", "And now the docs", 100);
         says("b", "assistant", "Docs are written", 90);
         assert!(is(one, "Answered\n").contains("Done, password="));
-        assert!(store.borrow().read("b", None, "a", "agentmind").unwrap().contains(&format!("You told it tell:{}. Waiting.", one + 1)));
+        assert!(
+            store
+                .borrow()
+                .read("b", None, "a", "agentmind")
+                .unwrap()
+                .contains(&format!("You told it tell:{}. Waiting.", one + 1))
+        );
 
         // A stop stays one, also when the session goes on.
         let stopped = tell("c");
@@ -194,14 +264,22 @@ mod tests {
         // One that failed goes on under its number when its person sends it again.
         let failed = tell("d");
         set_status(&store.borrow(), "d", failed, "given").unwrap();
-        store.borrow().conn.execute("UPDATE follow_up SET status = 'failed: no answer' WHERE id = ?1", [failed]).unwrap();
+        store
+            .borrow()
+            .conn
+            .execute("UPDATE follow_up SET status = 'failed: no answer' WHERE id = ?1", [failed])
+            .unwrap();
         assert!(is(failed, "Failed: no answer\n").contains("Nothing of it goes on by itself."));
         let again = send_again(&store.borrow(), "d", failed).unwrap();
         is(failed, "Waiting: ");
         remove(&store.borrow(), "d", again).unwrap();
         assert!(look(failed).starts_with("Removed: ") && look(999).starts_with("There is no tell:999."));
         let refused = tell("d");
-        store.borrow().conn.execute("UPDATE follow_up SET status = 'failed: ' || ?2 WHERE id = ?1", (refused, KEPT)).unwrap();
+        store
+            .borrow()
+            .conn
+            .execute("UPDATE follow_up SET status = 'failed: ' || ?2 WHERE id = ?1", (refused, KEPT))
+            .unwrap();
         is(refused, "Refused: This session works without checks");
 
         // Where the agent writes down the end of a turn, that decides, and not what it said until now.
@@ -227,7 +305,8 @@ mod tests {
 
         // A finished session that can never go on takes none.
         store.borrow().note_blocked(&[("Its folder is gone.".to_string(), vec!["session:d"])].into()).unwrap();
-        let refused = super::tell(&store.borrow(), &Homes::default(), Some("a"), "shop", "d", "x").unwrap_err().to_string();
+        let refused =
+            super::tell(&store.borrow(), &Homes::default(), Some("a"), "shop", "d", "x").unwrap_err().to_string();
         assert!(refused.starts_with("It cannot take work: Its folder is gone. Nothing was sent."), "{refused}");
     }
 }

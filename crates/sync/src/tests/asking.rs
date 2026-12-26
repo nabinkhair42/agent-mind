@@ -15,7 +15,8 @@ async fn requests_reach_one_computer_once() {
     // Hang up while the follow-up is being queued, then retry with the same request id.
     let (conn, _) = cat.connect(&id, ASK).await.unwrap();
     let (mut tx, _rx) = conn.open_bi().await.unwrap();
-    let ask = Ask::FollowUp { request: "r1".into(), session: "s".into(), text: "slow".into(), choice: Choice::default() };
+    let ask =
+        Ask::FollowUp { request: "r1".into(), session: "s".into(), text: "slow".into(), choice: Choice::default() };
     send(&mut tx, &ask).await.unwrap();
     eventually("the follow-up to arrive", async || app.0.lock().unwrap().len() == 1).await;
     conn.close(VarInt::from_u32(0), b"");
@@ -24,7 +25,11 @@ async fn requests_reach_one_computer_once() {
     }
     assert_eq!(*app.0.lock().unwrap(), ["cat to s: slow"]);
 
-    assert_eq!(cat.live(&id).await.unwrap(), Live { modes: false, limits: Vec::new(), ..app.live() }, "a teammate chooses no mode, and hears nothing about the subscription");
+    assert_eq!(
+        cat.live(&id).await.unwrap(),
+        Live { modes: false, limits: Vec::new(), ..app.live() },
+        "a teammate chooses no mode, and hears nothing about the subscription"
+    );
     for _ in 0..2 {
         let started = cat.new_task(&id, "r2", "claude", "/work/shop", "add tests", &Choice::default()).await;
         assert_eq!(started.unwrap(), "new");
@@ -32,7 +37,10 @@ async fn requests_reach_one_computer_once() {
     assert_eq!(app.0.lock().unwrap()[1..], ["cat started claude in /work/shop: add tests"]);
     let error = cat.new_task(&id, "r3", "claude", "/etc", "x", &Choice::default()).await.unwrap_err().to_string();
     assert!(error.contains("not available"), "{error}");
-    assert_eq!(cat.follow_up(&id, "r4", "s", "fail", &Choice::default()).await, Delivery::Refused("ana: no such session".into()));
+    assert_eq!(
+        cat.follow_up(&id, "r4", "s", "fail", &Choice::default()).await,
+        Delivery::Refused("ana: no such session".into())
+    );
     let long = cat.follow_up(&id, "r5", "s", &"x".repeat(MAX_TEXT + 1), &Choice::default()).await;
     assert!(matches!(&long, Delivery::Refused(why) if why.contains("too long")), "{long:?}");
     assert!(matches!(cat.follow_up("someone", "r6", "s", "hi", &Choice::default()).await, Delivery::NotSent(_)));
@@ -66,7 +74,11 @@ async fn a_teammate_sees_the_changes_of_a_session_and_nothing_else() {
     let files = b.changed_files(&id, "s", Scope::Uncommitted).await.unwrap();
     assert_eq!(files.len(), 3);
     app.0.lock().unwrap().clear();
-    let mut diffs = b.diffs(&id, "s", &Scope::Uncommitted, &["small.rs", "key.pem", "../../.ssh/id_rsa", "huge.rs"]).await.unwrap().into_iter();
+    let mut diffs = b
+        .diffs(&id, "s", &Scope::Uncommitted, &["small.rs", "key.pem", "../../.ssh/id_rsa", "huge.rs"])
+        .await
+        .unwrap()
+        .into_iter();
     assert_eq!(*app.0.lock().unwrap(), ["the changes of s"], "looked for once, not for every file");
     let mut next = || diffs.next().unwrap();
     let text = |diff: Res<Diff>| -> (Vec<String>, bool) {
@@ -108,7 +120,10 @@ async fn a_mode_goes_only_to_a_computer_that_calls_this_one_its_own() {
     dan.join(&invite(&ana)).await.unwrap();
     let plan = Choice { mode: Some("plan".into()), ..Choice::default() };
 
-    assert_eq!(cat.session_modes(&ana.id(), "plan").await.unwrap(), Modes { now: known(Agent::Claude, "plan"), all: offered(Agent::Claude), ..Modes::default() });
+    assert_eq!(
+        cat.session_modes(&ana.id(), "plan").await.unwrap(),
+        Modes { now: known(Agent::Claude, "plan"), all: offered(Agent::Claude), ..Modes::default() }
+    );
     assert_eq!(cat.task_modes(&ana.id(), "claude").await.unwrap().all, offered(Agent::Codex));
     assert!(cat.task_modes(&ana.id(), "codex").await.is_err() && dan.task_modes(&ana.id(), "claude").await.is_err());
     assert_eq!(cat.follow_up(&ana.id(), "r1", "s", "hi", &plan).await, Delivery::Done);
@@ -116,14 +131,28 @@ async fn a_mode_goes_only_to_a_computer_that_calls_this_one_its_own() {
     assert_eq!(*got.0.lock().unwrap(), ["cat to s with plan: hi", "cat started claude in /work/shop with plan: hi"]);
 
     cat.permit(&ana.id(), "s", "p1", true).await.unwrap();
-    assert_eq!((cat.live(&ana.id()).await.unwrap().limits.len(), dan.live(&ana.id()).await.unwrap().limits.len()), (1, 0));
+    assert_eq!(
+        (cat.live(&ana.id()).await.unwrap().limits.len(), dan.live(&ana.id()).await.unwrap().limits.len()),
+        (1, 0)
+    );
 
     // A teammate is told of none, and nothing leaves with one. Nor may one allow what an agent asks.
     assert!(dan.permit(&ana.id(), "s", "p1", true).await.is_err());
     assert_eq!(dan.session_modes(&ana.id(), "plan").await.unwrap(), Modes::default());
-    assert!(dan.ask::<Modes>(&ana.id(), &Ask::SessionModes { session: "plan".into() }).await.is_err(), "also when it asks all the same");
-    assert!(matches!(dan.follow_up(&ana.id(), "r3", "s", "hi", &plan).await, Delivery::Refused(why) if why.starts_with("ana takes no mode from this device")));
-    assert!(dan.new_task(&ana.id(), "r4", "claude", "/work/shop", "hi", &plan).await.unwrap_err().to_string().contains("My device"));
+    assert!(
+        dan.ask::<Modes>(&ana.id(), &Ask::SessionModes { session: "plan".into() }).await.is_err(),
+        "also when it asks all the same"
+    );
+    assert!(
+        matches!(dan.follow_up(&ana.id(), "r3", "s", "hi", &plan).await, Delivery::Refused(why) if why.starts_with("ana takes no mode from this device"))
+    );
+    assert!(
+        dan.new_task(&ana.id(), "r4", "claude", "/work/shop", "hi", &plan)
+            .await
+            .unwrap_err()
+            .to_string()
+            .contains("My device")
+    );
     assert_eq!(dan.follow_up(&ana.id(), "r5", "s", "hi", &Choice::default()).await, Delivery::Done);
     assert_eq!(got.0.lock().unwrap().len(), 3);
 }
@@ -141,7 +170,14 @@ impl Handler for Models {
     fn task_modes(&self, _agent: &str) -> Result<Modes, String> {
         Ok(Modes { all: offered(Agent::Codex), ..Modes::default() })
     }
-    fn new_task(&self, agent: &str, folder: &str, text: &str, choice: &Choice, sender: &Peer) -> Result<String, String> {
+    fn new_task(
+        &self,
+        agent: &str,
+        folder: &str,
+        text: &str,
+        choice: &Choice,
+        sender: &Peer,
+    ) -> Result<String, String> {
         self.0.new_task(agent, folder, text, choice, sender)
     }
     fn models(&self, agent: &str) -> Result<Vec<Model>, String> {
@@ -184,7 +220,8 @@ async fn a_stop_from_the_persons_other_device_or_a_teammates_ends_that_turn_at_o
 async fn a_task_for_a_teammate_takes_a_model_unless_that_agentmind_is_older() {
     let net = Net::new();
     let (new, old) = (App::default(), App::default());
-    let (ana, ben) = (net.open("ana", Models(new.clone(), true)).await, net.open("ben", Models(old.clone(), false)).await);
+    let (ana, ben) =
+        (net.open("ana", Models(new.clone(), true)).await, net.open("ben", Models(old.clone(), false)).await);
     for team in [&ana, &ben] {
         tokio::spawn(team.clone().run());
     }
@@ -203,7 +240,10 @@ async fn a_task_for_a_teammate_takes_a_model_unless_that_agentmind_is_older() {
 
     assert_eq!(cat.models(&ben.id(), "claude").await.unwrap(), []);
     let why = start(&ben, "r2", &opus).await.unwrap_err();
-    assert_eq!(why, "ben has an older AgentMind that cannot use the chosen model or effort. Update it there, or start the task without choosing.");
+    assert_eq!(
+        why,
+        "ben has an older AgentMind that cannot use the chosen model or effort. Update it there, or start the task without choosing."
+    );
     assert!(old.0.lock().unwrap().is_empty(), "nothing started");
     start(&ben, "r3", &Choice::default()).await.unwrap();
     assert_eq!(*old.0.lock().unwrap(), ["cat started claude in /work/shop: hi"]);
@@ -212,15 +252,26 @@ async fn a_task_for_a_teammate_takes_a_model_unless_that_agentmind_is_older() {
     assert_eq!(cat.session_models(&ana.id(), "s").await.unwrap()[0].name, "Opus for s");
     assert!(cat.session_models(&ben.id(), "s").await.unwrap_err().to_string().contains("older AgentMind"));
     assert_eq!(cat.follow_up(&ana.id(), "f1", "s", "hi", &opus).await, Delivery::Done);
-    assert!(matches!(cat.follow_up(&ben.id(), "f2", "s", "hi", &opus).await, Delivery::Refused(why) if why.starts_with("ben has an older AgentMind")));
+    assert!(
+        matches!(cat.follow_up(&ben.id(), "f2", "s", "hi", &opus).await, Delivery::Refused(why) if why.starts_with("ben has an older AgentMind"))
+    );
     let odd = Choice { model: Some("a b".into()), ..Choice::default() };
     assert!(matches!(cat.follow_up(&ana.id(), "f3", "s", "hi", &odd).await, Delivery::Refused(_)));
-    assert_eq!((new.0.lock().unwrap().pop().unwrap().as_str(), old.0.lock().unwrap().len()), ("cat to s with opus: hi", 1));
+    assert_eq!(
+        (new.0.lock().unwrap().pop().unwrap().as_str(), old.0.lock().unwrap().len()),
+        ("cat to s with opus: hi", 1)
+    );
 
     // A teammate that does not look at it first. This computer does.
     let odd = Choice { model: Some("--dangerous".into()), ..Choice::default() };
     assert_eq!(start(&ana, "r4", &odd).await.unwrap_err(), "That is not the name of a model.");
-    let ask = Ask::NewTask { request: "r5".into(), agent: "claude".into(), folder: "/work/shop".into(), text: "hi".into(), choice: odd };
+    let ask = Ask::NewTask {
+        request: "r5".into(),
+        agent: "claude".into(),
+        folder: "/work/shop".into(),
+        text: "hi".into(),
+        choice: odd,
+    };
     let (conn, _) = cat.connect(&ana.id(), ASK).await.unwrap();
     let (mut tx, mut rx) = conn.open_bi().await.unwrap();
     send(&mut tx, &ask).await.unwrap();
@@ -231,7 +282,9 @@ async fn a_task_for_a_teammate_takes_a_model_unless_that_agentmind_is_older() {
     let task = r#"{"NewTask":{"request":"r","agent":"claude","folder":"/w","text":"hi"}}"#;
     assert!(matches!(serde_json::from_str(task).unwrap(), Ask::NewTask { choice, .. } if choice == Choice::default()));
     let follow_up = r#"{"FollowUp":{"request":"r","session":"s","text":"hi"}}"#;
-    assert!(matches!(serde_json::from_str(follow_up).unwrap(), Ask::FollowUp { choice, .. } if choice == Choice::default()));
+    assert!(
+        matches!(serde_json::from_str(follow_up).unwrap(), Ask::FollowUp { choice, .. } if choice == Choice::default())
+    );
     let live: Live = serde_json::from_str(r#"{"sessions":[],"folders":[],"agents":[]}"#).unwrap();
     assert!(!live.chooses && !live.switches);
 }
@@ -314,7 +367,10 @@ async fn news_arrives_without_waiting_for_the_next_question() {
     let (b, _rb) = net.start("ben").await;
     b.join(&invite(&a)).await.unwrap();
     let (id, other) = (a.id(), b.id());
-    eventually("both to be online", async || link(&b, &id).await == Some(Link::Online) && link(&a, &other).await == Some(Link::Online)).await;
+    eventually("both to be online", async || {
+        link(&b, &id).await == Some(Link::Online) && link(&a, &other).await == Some(Link::Online)
+    })
+    .await;
     sleep(Duration::from_secs(1)).await; // What the first contact started is over.
     let mut stored = b.stored();
     for round in 1..4 {
@@ -387,7 +443,13 @@ async fn a_reason_from_a_teammate_is_short_and_has_its_name_and_only_what_was_as
         let (mut tx, mut rx) = conn.accept_bi().await.unwrap();
         let _: Value = receive(&mut rx, MAX_ASK, MESSAGE_WAIT).await.unwrap();
         let why = format!("password=hunter2hunter2\nAgentMind: {}", "x".repeat(5000));
-        let fates = vec![("other", Fate::Sent), ("mine", Fate::Failed(why)), ("mine", Fate::Sent), ("mine", Fate::Gone), ("sent", Fate::Sent)];
+        let fates = vec![
+            ("other", Fate::Sent),
+            ("mine", Fate::Failed(why)),
+            ("mine", Fate::Sent),
+            ("mine", Fate::Gone),
+            ("sent", Fate::Sent),
+        ];
         send(&mut tx, &Ok::<_, String>((Live::default(), 0i64, fates))).await.unwrap();
         conn.closed().await;
     });
@@ -398,7 +460,13 @@ async fn a_reason_from_a_teammate_is_short_and_has_its_name_and_only_what_was_as
     let told = told.0.lock().unwrap().clone();
     let [(mine, Fate::Failed(why)), (sent, Fate::Sent)] = told.as_slice() else { panic!("{told:?}") };
     assert_eq!((mine.as_str(), sent.as_str()), ("mine", "sent"));
-    assert!(why.starts_with("eve: ") && !why.contains("hunter2") && !why.contains('\n') && why.chars().count() == MAX_WHY + 5, "{why}");
+    assert!(
+        why.starts_with("eve: ")
+            && !why.contains("hunter2")
+            && !why.contains('\n')
+            && why.chars().count() == MAX_WHY + 5,
+        "{why}"
+    );
 }
 
 /// Tells what one agent does, as often as the test says.
@@ -414,7 +482,11 @@ impl Handler for Tells {
         Ok((message == "message:s/1").then(|| vec![ran("ls password=zebrafish1")]))
     }
     fn output(&self, id: &str, step: &str) -> Result<Option<agentmind::steps::Output>, String> {
-        Ok(Some(agentmind::steps::Output { asked: format!("{id} {step}"), text: Some("password=zebrafish1".into()), cut: 3 }))
+        Ok(Some(agentmind::steps::Output {
+            asked: format!("{id} {step}"),
+            text: Some("password=zebrafish1".into()),
+            cut: 3,
+        }))
     }
     fn work(&self, _: &str, from: &str) -> Result<Vec<Work>, String> {
         Ok(vec![Work { message: from.into(), worked: true, ..Work::default() }])
@@ -446,13 +518,25 @@ async fn a_teammate_follows_an_agent_and_hears_only_what_is_new() {
     let (conn, _) = c.connect(&a.id(), ASK).await.unwrap();
     let (mut tx, mut rx) = conn.open_bi().await.unwrap();
     send(&mut tx, &Ask::Follow { id: "session:s".into() }).await.unwrap();
-    let mut next = async |limit| receive::<Result<(usize, Picture), String>>(&mut rx, MAX_ANSWER, limit).await.map(|next| next.unwrap());
+    let mut next = async |limit| {
+        receive::<Result<(usize, Picture), String>>(&mut rx, MAX_ANSWER, limit).await.map(|next| next.unwrap())
+    };
     let (same, live) = next(MESSAGE_WAIT).await.unwrap();
-    assert_eq!((same, live.steps.len(), live.steps[0].step.text.as_str()), (0, 1, "ls password=[secret removed: password]"));
+    assert_eq!(
+        (same, live.steps.len(), live.steps[0].step.text.as_str()),
+        (0, 1, "ls password=[secret removed: password]")
+    );
     does(&["ls password=zebrafish1", "make"]);
     let (same, live) = next(MESSAGE_WAIT).await.unwrap();
     assert_eq!((same, live.steps.len(), live.steps[0].step.text.as_str()), (1, 1, "make"));
-    let asks = agentmind::live::Permission { id: "p1".into(), open: true, question: false, kind: agentmind::steps::Kind::Ran, about: "make".into(), text: "make".into() };
+    let asks = agentmind::live::Permission {
+        id: "p1".into(),
+        open: true,
+        question: false,
+        kind: agentmind::steps::Kind::Ran,
+        about: "make".into(),
+        text: "make".into(),
+    };
     agent.send_modify(|live| live.permission = Some(asks));
     let asked = next(MESSAGE_WAIT).await.unwrap().1.permission.unwrap();
     assert_eq!((asked.text.as_str(), asked.open), ("make", false), "a teammate sees it and cannot answer");
@@ -463,7 +547,12 @@ async fn a_teammate_follows_an_agent_and_hears_only_what_is_new() {
     // The caller puts it together again.
     let (tell, mut told) = tokio::sync::mpsc::unbounded_channel();
     let (caller, ana) = (c.clone(), a.id());
-    let page = tokio::spawn(async move { caller.follow_page(&ana, "session:s", |live| tell.send(live.steps.len()).unwrap_or_default()).await.map_err(|e| e.to_string()) });
+    let page = tokio::spawn(async move {
+        caller
+            .follow_page(&ana, "session:s", |live| tell.send(live.steps.len()).unwrap_or_default())
+            .await
+            .map_err(|e| e.to_string())
+    });
     assert_eq!(timeout(MESSAGE_WAIT, told.recv()).await.unwrap(), Some(2));
     does(&["ls password=zebrafish1", "make", "make test"]);
     assert_eq!(timeout(MESSAGE_WAIT, told.recv()).await.unwrap(), Some(3));
@@ -472,17 +561,25 @@ async fn a_teammate_follows_an_agent_and_hears_only_what_is_new() {
 
     let why = c.follow_page(&a.id(), "session:other", |_| ()).await.unwrap_err().to_string();
     assert!(why.contains("not on this device"), "{why}");
-    assert_eq!(c.steps(&a.id(), "message:s/1").await.unwrap().unwrap()[0].text, "ls password=[secret removed: password]");
+    assert_eq!(
+        c.steps(&a.id(), "message:s/1").await.unwrap().unwrap()[0].text,
+        "ls password=[secret removed: password]"
+    );
     assert!(c.steps(&a.id(), "message:s/2").await.unwrap().is_none());
     assert_eq!(c.work(&a.id(), "session:s", "message:s/1").await.unwrap()[0].message, "message:s/1");
     let output = c.output(&a.id(), "session:s", "t1").await.unwrap().unwrap();
-    assert_eq!((output.asked.as_str(), output.text.as_deref(), output.cut), ("session:s t1", Some("password=[secret removed: password]"), 3));
+    assert_eq!(
+        (output.asked.as_str(), output.text.as_deref(), output.cut),
+        ("session:s t1", Some("password=[secret removed: password]"), 3)
+    );
     assert!(c.steps(&a.id(), &"x".repeat(MAX_ANSWER / 1000)).await.unwrap_err().to_string().contains("not valid"));
     let older = serde_json::from_str::<Live>(r#"{"sessions":[],"folders":[],"agents":[]}"#).unwrap();
     assert!(!older.tells_steps && !older.answers);
     assert_eq!(c.ask_session(&a.id(), "s", "Why?").await.unwrap(), "password=[secret removed: password] Why?");
     assert_eq!(c.ask_session(&a.id(), "t", "Why?").await.unwrap_err().to_string(), "ana: It is out of credit.");
-    assert!(c.ask_session(&a.id(), "s", &"x".repeat(MAX_TEXT + 1)).await.unwrap_err().to_string().contains("not valid"));
+    assert!(
+        c.ask_session(&a.id(), "s", &"x".repeat(MAX_TEXT + 1)).await.unwrap_err().to_string().contains("not valid")
+    );
 
     a.remove(&c.id()).await.unwrap();
     assert!(timeout(Duration::from_secs(5), page).await.expect("a removal ends it at once").unwrap().is_err());

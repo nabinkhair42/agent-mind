@@ -87,9 +87,7 @@ fn words(command: &str) -> Option<Vec<String>> {
             '"' => {
                 let word = word.get_or_insert_default();
                 loop {
-                    let Some(c) = rest.chars().next() else {
-                        if cut { break } else { return None }
-                    };
+                    let Some(c) = rest.chars().next() else { if cut { break } else { return None } };
                     rest = &rest[c.len_utf8()..];
                     match c {
                         '"' => break,
@@ -147,7 +145,15 @@ pub fn printed(text: &str) -> (Option<String>, String) {
     fn quoted(line: &str) -> Option<&str> {
         line.strip_prefix("> ").or(line.strip_prefix('>'))
     }
-    let bare = |lines: &[&str]| lines.iter().map(|line| quoted(line).unwrap_or(line)).collect::<Vec<_>>().join("\n").trim_matches('\n').to_string();
+    let bare = |lines: &[&str]| {
+        lines
+            .iter()
+            .map(|line| quoted(line).unwrap_or(line))
+            .collect::<Vec<_>>()
+            .join("\n")
+            .trim_matches('\n')
+            .to_string()
+    };
     let Some(text) = text.trim_start().strip_prefix(QUOTES) else { return (None, text.into()) };
     let lines: Vec<&str> = text.trim_start().lines().collect();
     let Some((first, rest)) = lines.split_first() else { return (None, String::new()) };
@@ -155,17 +161,27 @@ pub fn printed(text: &str) -> (Option<String>, String) {
         return (None, bare(rest));
     }
     // An answer, or what became of new work. The line above already has the title.
-    if let Some(about) = first.strip_prefix(COPY).or(first.strip_prefix("Told ")).filter(|about| about.starts_with("session:")) {
+    if let Some(about) =
+        first.strip_prefix(COPY).or(first.strip_prefix("Told ")).filter(|about| about.starts_with("session:"))
+    {
         let id = about.split_whitespace().next().unwrap_or_default().trim_end_matches(':');
         let titled = rest.first().is_some_and(|line| line.starts_with("> title: "));
         return (Some(id.into()), bare(&rest[usize::from(titled)..]));
     }
     // Facts about sessions, each below its id, and then what the agent can do next. Of work, the id is the first fact.
     let work = |ix: usize| ix > 0 && lines[ix - 1].starts_with("## tell:");
-    let id = |ix: usize| lines[ix].strip_prefix("## ").or(lines[ix].strip_prefix("> session: ").filter(|_| work(ix))).filter(|id| id.starts_with("session:"));
+    let id = |ix: usize| {
+        lines[ix]
+            .strip_prefix("## ")
+            .or(lines[ix].strip_prefix("> session: ").filter(|_| work(ix)))
+            .filter(|id| id.starts_with("session:"))
+    };
     let ids: Vec<&str> = (0..lines.len()).filter_map(id).collect();
     let end = lines.iter().rposition(|line| quoted(line).is_some()).map_or(lines.len(), |last| last + 1);
-    let shown: Vec<&str> = (0..end).filter(|ix| !work(*ix) || id(*ix).is_none()).map(|ix| if id(ix).is_some() || lines[ix].starts_with("## tell:") { "" } else { lines[ix] }).collect();
+    let shown: Vec<&str> = (0..end)
+        .filter(|ix| !work(*ix) || id(*ix).is_none())
+        .map(|ix| if id(ix).is_some() || lines[ix].starts_with("## tell:") { "" } else { lines[ix] })
+        .collect();
     (if let [id] = ids[..] { Some(id.into()) } else { None }, bare(&shown))
 }
 
@@ -173,7 +189,8 @@ pub fn printed(text: &str) -> (Option<String>, String) {
 /// that does not say which session it is has no id.
 pub fn teller(name: &str) -> Option<(&str, Option<&str>)> {
     // The number of the work is only for that agent.
-    let name = name.rsplit_once(", tell:").filter(|(_, number)| number.parse::<u64>().is_ok()).map_or(name, |(name, _)| name);
+    let name =
+        name.rsplit_once(", tell:").filter(|(_, number)| number.parse::<u64>().is_ok()).map_or(name, |(name, _)| name);
     if let Some((title, rest)) = name.rsplit_once(" (session:") {
         return Some((title, rest.split_once(')').map(|(id, _)| id)));
     }
@@ -199,7 +216,8 @@ pub fn find(sessions: &[Arc<Session>], id: &str) -> Option<Arc<Session>> {
 /// shortcut: earlier names of a session are not known here, so such a line leads there only once it is open.
 fn named(sessions: &[Arc<Session>], name: &str) -> Option<Arc<Session>> {
     fn words(text: &str) -> impl Iterator<Item = &str> {
-        text.split(|c: char| !c.is_alphanumeric()).filter(|word| !word.is_empty() && !FILLERS.iter().any(|filler| word.eq_ignore_ascii_case(filler)))
+        text.split(|c: char| !c.is_alphanumeric())
+            .filter(|word| !word.is_empty() && !FILLERS.iter().any(|filler| word.eq_ignore_ascii_case(filler)))
     }
     fn letters(title: &str, from: usize) -> impl Iterator<Item = char> {
         words(title).skip(from).flat_map(str::chars).flat_map(char::to_lowercase)
@@ -209,7 +227,10 @@ fn named(sessions: &[Arc<Session>], name: &str) -> Option<Arc<Session>> {
         return None;
     }
     let whole = |session: &&Arc<Session>| letters(&session.title, 0).eq(name.iter().copied());
-    let part = |session: &&Arc<Session>| (0..words(&session.title).count()).any(|from| letters(&session.title, from).take(name.len()).eq(name.iter().copied()));
+    let part = |session: &&Arc<Session>| {
+        (0..words(&session.title).count())
+            .any(|from| letters(&session.title, from).take(name.len()).eq(name.iter().copied()))
+    };
     let one = |mut fit: Vec<&Arc<Session>>| if fit.len() == 1 { fit.pop().cloned() } else { None };
     let same: Vec<_> = sessions.iter().filter(whole).take(2).collect();
     if same.is_empty() { one(sessions.iter().filter(part).take(2).collect()) } else { one(same) }
@@ -217,7 +238,9 @@ fn named(sessions: &[Arc<Session>], name: &str) -> Option<Arc<Session>> {
 
 /// What an agent called a session. None for an id or a number, which say nothing to a person.
 pub fn called(to: &str) -> Option<&str> {
-    let id = to.starts_with("session:") || to.starts_with("tell:") || to.len() >= 20 && !to.contains(' ') && to.contains(|c: char| c.is_ascii_digit());
+    let id = to.starts_with("session:")
+        || to.starts_with("tell:")
+        || to.len() >= 20 && !to.contains(' ') && to.contains(|c: char| c.is_ascii_digit());
     (!id).then_some(to)
 }
 
@@ -254,15 +277,29 @@ mod tests {
         ] {
             assert_eq!(says(command), ask("Why cents?"), "{command}");
         }
-        assert_eq!(says(r#"agentmind ask session:1b-2c "Is it \"5 & 6\" or $5; don't"#), None, "a quote that does not end");
-        assert_eq!(says(r#"agentmind ask session:1b-2c "Is it \"5 & 6\" or $5; don't guess…"#), ask(r#"Is it "5 & 6" or $5; don't guess…"#), "it was cut");
+        assert_eq!(
+            says(r#"agentmind ask session:1b-2c "Is it \"5 & 6\" or $5; don't"#),
+            None,
+            "a quote that does not end"
+        );
+        assert_eq!(
+            says(r#"agentmind ask session:1b-2c "Is it \"5 & 6\" or $5; don't guess…"#),
+            ask(r#"Is it "5 & 6" or $5; don't guess…"#),
+            "it was cut"
+        );
         assert_eq!(says("agentmind tell 1b 'Do it'"), Some((Verb::Tell, "1b".into(), "Do it".into())));
         assert_eq!(says("agentmind sessions 'sign in'"), Some((Verb::Find, "sign in".into(), String::new())));
         assert_eq!(says("agentmind sessions"), Some((Verb::Find, String::new(), String::new())));
-        for command in ["agentmind read 'sign in'", "agentmind read 'sign in' 10", r#"cd /w/shop && agentmind read "sign in""#] {
+        for command in
+            ["agentmind read 'sign in'", "agentmind read 'sign in' 10", r#"cd /w/shop && agentmind read "sign in""#]
+        {
             assert_eq!(says(command), Some((Verb::Read, "sign in".into(), String::new())), "{command}");
         }
-        assert_eq!(says("agentmind ask 'Cart; totals' 'x'"), Some((Verb::Ask, "Cart; totals".into(), "x".into())), "a name");
+        assert_eq!(
+            says("agentmind ask 'Cart; totals' 'x'"),
+            Some((Verb::Ask, "Cart; totals".into(), "x".into())),
+            "a name"
+        );
         for other in [
             "agentmind read a\nls",
             "agentmind read a; ls",
@@ -289,20 +326,48 @@ mod tests {
     fn what_a_command_printed_stands_without_the_signs_for_the_agent() {
         let shown = |text: &str| printed(&format!("{QUOTES}\n\n{text}"));
         let about = |id: &str, text: &str| (Some(id.to_string()), text.to_string());
-        assert_eq!(shown(&format!("{ANSWERS}\n> In cents.\n>\n> > Always.\n")), (None, "In cents.\n\n> Always.".into()));
-        assert_eq!(shown(&format!("{COPY}session:@2/a answers. It knows what that session wrote down until just now:\n> title: Cart\n>\n> In cents.\n")), about("session:@2/a", "In cents."));
-        assert_eq!(shown("Told session:a:\n> title: Cart\nThis is tell:4. Waiting."), about("session:a", "This is tell:4. Waiting."));
-        assert_eq!(shown("## session:a\n> title: Cart\n> state: Ready\n\nThis was free."), about("session:a", "title: Cart\nstate: Ready"));
-        assert_eq!(shown("## tell:4\n> session: session:a\n> title: Cart\n> state: Answered\nIt is over."), about("session:a", "title: Cart\nstate: Answered"));
-        assert_eq!(shown("Several fit.\n\n## session:a\n> title: A\n\n## session:b\n> title: B\n\nFor all"), (None, "Several fit.\n\n\ntitle: A\n\n\ntitle: B".into()));
+        assert_eq!(
+            shown(&format!("{ANSWERS}\n> In cents.\n>\n> > Always.\n")),
+            (None, "In cents.\n\n> Always.".into())
+        );
+        assert_eq!(
+            shown(&format!(
+                "{COPY}session:@2/a answers. It knows what that session wrote down until just now:\n> title: Cart\n>\n> In cents.\n"
+            )),
+            about("session:@2/a", "In cents.")
+        );
+        assert_eq!(
+            shown("Told session:a:\n> title: Cart\nThis is tell:4. Waiting."),
+            about("session:a", "This is tell:4. Waiting.")
+        );
+        assert_eq!(
+            shown("## session:a\n> title: Cart\n> state: Ready\n\nThis was free."),
+            about("session:a", "title: Cart\nstate: Ready")
+        );
+        assert_eq!(
+            shown("## tell:4\n> session: session:a\n> title: Cart\n> state: Answered\nIt is over."),
+            about("session:a", "title: Cart\nstate: Answered")
+        );
+        assert_eq!(
+            shown("Several fit.\n\n## session:a\n> title: A\n\n## session:b\n> title: B\n\nFor all"),
+            (None, "Several fit.\n\n\ntitle: A\n\n\ntitle: B".into())
+        );
         assert_eq!(shown("Nothing found."), (None, "Nothing found.".into()));
         assert_eq!(printed("This waits."), (None, "This waits.".into()));
     }
 
     #[test]
     fn a_line_shows_the_name_that_was_used_and_leads_to_the_only_session_with_it() {
-        let session = |id: &str, title: &str| Arc::new(Session { title: title.into(), ..crate::kept::tests::session(id, 0, State::Finished) });
-        let all = [session("session:a", "Fix the sign-in page"), session("session:b", "Cart"), session("session:c", "Cart totals"), session("session:d", "Export"), session("session:e", "Export")];
+        let session = |id: &str, title: &str| {
+            Arc::new(Session { title: title.into(), ..crate::kept::tests::session(id, 0, State::Finished) })
+        };
+        let all = [
+            session("session:a", "Fix the sign-in page"),
+            session("session:b", "Cart"),
+            session("session:c", "Cart totals"),
+            session("session:d", "Export"),
+            session("session:e", "Export"),
+        ];
         let leads = |to: &str, exact| {
             let (session, title) = other(&all, to, exact);
             (session.map(|session| session.id.clone()), title)
@@ -313,18 +378,30 @@ mod tests {
         assert_eq!(leads("the Sign in session", None), to("session:a", "the Sign in session"));
         assert_eq!(leads("fix the sign-in", None), to("session:a", "fix the sign-in"));
         assert_eq!(leads("cart", None), to("session:b", "cart"));
-        assert_eq!([leads("export", None), leads("ign", None), leads("the session", None)], ["export", "ign", "the session"].map(|name| (None, name.into())));
+        assert_eq!(
+            [leads("export", None), leads("ign", None), leads("the session", None)],
+            ["export", "ign", "the session"].map(|name| (None, name.into()))
+        );
         assert_eq!(leads("its old name", Some("session:d")), to("session:d", "its old name"));
         assert_eq!(leads("tell:4", Some("session:b")), to("session:b", "Cart"));
-        assert_eq!([leads("tell:4", None), leads("session:x", None)], [(None, "another session".into()), (None, "another session".into())]);
+        assert_eq!(
+            [leads("tell:4", None), leads("session:x", None)],
+            [(None, "another session".into()), (None, "another session".into())]
+        );
     }
 
     #[test]
     fn a_message_of_an_agent_is_told_from_one_of_a_person() {
         assert_eq!(teller("Fix (the) cart (session:a-1) on Ana's Mac"), Some(("Fix (the) cart", Some("a-1"))));
-        assert_eq!(teller("an agent session in shop on Ana's Mac"), Some(("an agent session in shop on Ana's Mac", None)));
+        assert_eq!(
+            teller("an agent session in shop on Ana's Mac"),
+            Some(("an agent session in shop on Ana's Mac", None))
+        );
         assert_eq!(teller("Cart (session:a-1) in the project shop on Ana's Mac, tell:3"), Some(("Cart", Some("a-1"))));
-        assert_eq!(teller("an agent session in shop on Ana's Mac, tell:3"), Some(("an agent session in shop on Ana's Mac", None)));
+        assert_eq!(
+            teller("an agent session in shop on Ana's Mac, tell:3"),
+            Some(("an agent session in shop on Ana's Mac", None))
+        );
         assert_eq!(teller("Ana's Mac"), None);
         assert!(is("session:a-1", "a-1") && is("session:@2/a-1", "session:a-1") && is("session:a-1", "session:@7/a-1"));
         assert!(!is("session:@2/a-1", "session:1") && !is("session:a", ""));

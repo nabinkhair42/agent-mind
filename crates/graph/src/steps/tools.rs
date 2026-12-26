@@ -16,11 +16,15 @@ pub fn tool(name: &str, input: &Value) -> (Kind, String) {
     let fields = parsed.as_ref().unwrap_or(input);
     let field = |names: &[&str]| names.iter().find_map(|name| fields[*name].as_str()).unwrap_or_default().to_string();
     let (kind, text) = match name.to_ascii_lowercase().replace(['_', '-'], "").as_str() {
-        "bash" | "shell" | "powershell" | "execcommand" | "shellcommand" | "localshell" | "runcommand" | "executebash" => {
+        "bash" | "shell" | "powershell" | "execcommand" | "shellcommand" | "localshell" | "runcommand"
+        | "executebash" => {
             // As a list it is a program and its arguments, mostly a shell and what it runs.
-            let list: Vec<&str> = fields["command"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
+            let list: Vec<&str> =
+                fields["command"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
             let text = match list[..] {
-                [_, flag, command] if flag.starts_with('-') && flag.to_ascii_lowercase().contains('c') => command.into(),
+                [_, flag, command] if flag.starts_with('-') && flag.to_ascii_lowercase().contains('c') => {
+                    command.into()
+                }
                 [] => field(&["command", "cmd", "CommandLine"]),
                 _ => list.join(" "),
             };
@@ -29,25 +33,58 @@ pub fn tool(name: &str, input: &Value) -> (Kind, String) {
         "read" | "readfile" | "view" | "viewfile" | "notebookread" | "webfetch" => {
             (Kind::Read, field(&["file_path", "filePath", "path", "Path", "AbsolutePath", "notebook_path", "url"]))
         }
-        "grep" | "glob" | "rg" | "search" | "websearch" | "grepsearch" | "searchweb" => (Kind::Searched, field(&["pattern", "query", "Query", "glob_pattern", "search_term"])),
+        "grep" | "glob" | "rg" | "search" | "websearch" | "grepsearch" | "searchweb" => {
+            (Kind::Searched, field(&["pattern", "query", "Query", "glob_pattern", "search_term"]))
+        }
         "applypatch" | "patch" => {
-            let patch = ["patchText", "input", "patch"].iter().find_map(|name| fields[*name].as_str()).or(input.as_str()).unwrap_or_default();
+            let patch = ["patchText", "input", "patch"]
+                .iter()
+                .find_map(|name| fields[*name].as_str())
+                .or(input.as_str())
+                .unwrap_or_default();
             (Kind::Changed, patched(&unescape_patch(patch)).collect::<Vec<_>>().join(", "))
         }
-        "edit" | "multiedit" | "write" | "notebookedit" | "editfile" | "writefile" | "create" | "strreplace" | "fswrite" | "fsappend" | "deletefile" | "delete" | "editnotebook" | "multistrreplace" => {
-            (Kind::Changed, field(&["file_path", "filePath", "path", "Path", "notebook_path", "targetFile", "target_file", "target_notebook"]))
+        "edit" | "multiedit" | "write" | "notebookedit" | "editfile" | "writefile" | "create" | "strreplace"
+        | "fswrite" | "fsappend" | "deletefile" | "delete" | "editnotebook" | "multistrreplace" => (
+            Kind::Changed,
+            field(&[
+                "file_path",
+                "filePath",
+                "path",
+                "Path",
+                "notebook_path",
+                "targetFile",
+                "target_file",
+                "target_notebook",
+            ]),
+        ),
+        "task" | "agent" | "subagent" | "spawnagent" => {
+            (Kind::Asked, field(&["description", "task", "message", "prompt"]))
         }
-        "task" | "agent" | "subagent" | "spawnagent" => (Kind::Asked, field(&["description", "task", "message", "prompt"])),
-        "skill" => (Kind::Used, Some(field(&["skill", "name"])).filter(|skill| !skill.is_empty()).map(|skill| format!("the skill {skill}")).unwrap_or_default()),
+        "skill" => (
+            Kind::Used,
+            Some(field(&["skill", "name"]))
+                .filter(|skill| !skill.is_empty())
+                .map(|skill| format!("the skill {skill}"))
+                .unwrap_or_default(),
+        ),
         // Our own, by whatever name an agent knows our server. It reads like the command that does the same.
-        name if name.contains("agentmind") && name.ends_with("findsession") => (Kind::Used, format!("agentmind sessions \"{}\"", field(&["words"]).replace('"', "'"))),
-        name if name.contains("agentmind") && name.ends_with("readsession") => (Kind::Used, format!("agentmind read \"{}\"", field(&["session"]).replace('"', "'"))),
+        name if name.contains("agentmind") && name.ends_with("findsession") => {
+            (Kind::Used, format!("agentmind sessions \"{}\"", field(&["words"]).replace('"', "'")))
+        }
+        name if name.contains("agentmind") && name.ends_with("readsession") => {
+            (Kind::Used, format!("agentmind read \"{}\"", field(&["session"]).replace('"', "'")))
+        }
         _ => (Kind::Used, String::new()),
     };
     // It reads a page and not a file, which only its input says.
     let kind = if text.is_empty() && name.eq_ignore_ascii_case("webfetch") { Kind::Used } else { kind };
     // `mcp__<server>__<tool>` is a tool of another program.
-    if text.is_empty() && kind == Kind::Used { (kind, name.trim_start_matches("mcp__").replace("__", " ")) } else { (kind, text) }
+    if text.is_empty() && kind == Kind::Used {
+        (kind, name.trim_start_matches("mcp__").replace("__", " "))
+    } else {
+        (kind, text)
+    }
 }
 
 /// One finished step of Codex.
@@ -73,15 +110,20 @@ pub(crate) fn codex_item(item: &Value) -> Option<Item<'_>> {
             let (kind, about) = if text.is_empty() { tool("shell", item) } else { (kind, text) };
             Item { kind, about, output: item["aggregated_output"].as_str().unwrap_or_default() }
         }
-        Some("WebSearch") => Item { kind: Kind::Searched, about: item["query"].as_str().unwrap_or_default().into(), output: "" },
+        Some("WebSearch") => {
+            Item { kind: Kind::Searched, about: item["query"].as_str().unwrap_or_default().into(), output: "" }
+        }
         Some("McpToolCall") => {
             let name = [&item["server"], &item["tool"]].map(|name| name.as_str().unwrap_or_default()).join(" ");
             let (kind, about) = tool(&name, &item["arguments"]);
             Item { kind, about, output: item["error"]["message"].as_str().unwrap_or_default() }
         }
-        Some("CollabAgentToolCall") if item["tool"] == "spawn_agent" => Item { kind: Kind::Asked, about: tool("spawn_agent", item).1, output: "" },
+        Some("CollabAgentToolCall") if item["tool"] == "spawn_agent" => {
+            Item { kind: Kind::Asked, about: tool("spawn_agent", item).1, output: "" }
+        }
         Some("FileChange") => {
-            let files = item["changes"].as_object().into_iter().flat_map(|files| files.keys().cloned()).collect::<Vec<_>>();
+            let files =
+                item["changes"].as_object().into_iter().flat_map(|files| files.keys().cloned()).collect::<Vec<_>>();
             Item { kind: Kind::Changed, about: files.join(", "), output: item["stderr"].as_str().unwrap_or_default() }
         }
         _ => return None,
@@ -90,7 +132,8 @@ pub(crate) fn codex_item(item: &Value) -> Option<Item<'_>> {
 
 /// Older sessions of Codex say the exit code of a command in words.
 pub(crate) fn exits_badly(output: &str) -> bool {
-    static CODE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?m)^(?:Exit code:|Process exited with code) (-?\d+)").expect("a valid pattern"));
+    static CODE: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"(?m)^(?:Exit code:|Process exited with code) (-?\d+)").expect("a valid pattern"));
     CODE.captures(output).is_some_and(|code| &code[1] != "0")
 }
 

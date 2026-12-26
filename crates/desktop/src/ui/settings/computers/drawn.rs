@@ -1,11 +1,11 @@
 //! What the page shows: this computer, the others of the team, and how to connect one.
 
 use super::{Act, CONNECTED, Computers, Doing, Invite};
+use crate::theme;
 use crate::ui::parts::{self, Tone};
 use crate::ui::popup::{Item, Opens, Row};
-use crate::ui::{Back, now};
 use crate::ui::settings::{Page, card, heading, quiet_button, row};
-use crate::theme;
+use crate::ui::{Back, now};
 use agentmind_desktop::app::{Computer, Link, Reach, THIS_COMPUTER, only_nearby};
 use agentmind_desktop::settings::{beginning, status, time_left};
 use gpui_kit::component::button::Button;
@@ -20,26 +20,44 @@ impl Computers {
             let note = self.name_problem.clone().map_or(Ok("Your team sees this name.".into()), |why| Err(why.into()));
             let done = h_flex()
                 .gap(theme::CLOSE)
-                .child(parts::small(quiet_button("cancel", "Cancel", cx)).on_click(cx.listener(|this, _, window, cx| this.stop_renaming(window, cx))))
-                .child(parts::small(parts::main("save", "Save")).on_click(cx.listener(|this, _, window, cx| this.save_name(window, cx))));
+                .child(
+                    parts::small(quiet_button("cancel", "Cancel", cx))
+                        .on_click(cx.listener(|this, _, window, cx| this.stop_renaming(window, cx))),
+                )
+                .child(
+                    parts::small(parts::main("save", "Save"))
+                        .on_click(cx.listener(|this, _, window, cx| this.save_name(window, cx))),
+                );
             // Escape gives up the new name first, and leaves Settings the next time.
-            return computer(row("here", field, note, done, cx), assets::IconName::Laptop, true, cx).on_action(cx.listener(|this, _: &Back, window, cx| this.stop_renaming(window, cx)));
+            return computer(row("here", field, note, done, cx), assets::IconName::Laptop, true, cx)
+                .on_action(cx.listener(|this, _: &Back, window, cx| this.stop_renaming(window, cx)));
         }
-        let shown = |name: &str, note: Result<SharedString, SharedString>, control: Option<AnyElement>| row("here", div().truncate().child(name.to_string()), note, h_flex().children(control), cx);
+        let shown = |name: &str, note: Result<SharedString, SharedString>, control: Option<AnyElement>| {
+            row("here", div().truncate().child(name.to_string()), note, h_flex().children(control), cx)
+        };
         let row = match &self.name {
             None => shown(THIS_COMPUTER, Ok("Reading its name.".into()), None),
             Some(Ok(name)) => {
                 let rows = |this: &Entity<Self>, _: &mut App| {
                     let this = this.clone();
-                    vec![Row::Item(Item::new("Rename", assets::IconName::Pencil, move |window, cx| this.update(cx, |this, cx| this.start_renaming(window, cx))))]
+                    vec![Row::Item(Item::new("Rename", assets::IconName::Pencil, move |window, cx| {
+                        this.update(cx, |this, cx| this.start_renaming(window, cx))
+                    }))]
                 };
-                let rename = Opens::new("more-here", "This device", &cx.entity(), rows, more("more-here", name, cx)).focus(&self.rename).anchor(Anchor::TopRight);
+                let rename = Opens::new("more-here", "This device", &cx.entity(), rows, more("more-here", name, cx))
+                    .focus(&self.rename)
+                    .anchor(Anchor::TopRight);
                 let note = if self.team.is_empty() { "Your team will see this name." } else { THIS_COMPUTER };
                 shown(name, Ok(note.into()), Some(rename.into_any_element()))
             }
             Some(Err(why)) => {
-                let again = parts::small(quiet_button("again", "Try again", cx)).on_click(cx.listener(|this, _, _, cx| this.read_name(cx)));
-                shown(THIS_COMPUTER, Err(format!("Its name cannot be read. {why}").into()), Some(again.into_any_element()))
+                let again = parts::small(quiet_button("again", "Try again", cx))
+                    .on_click(cx.listener(|this, _, _, cx| this.read_name(cx)));
+                shown(
+                    THIS_COMPUTER,
+                    Err(format!("Its name cannot be read. {why}").into()),
+                    Some(again.into_any_element()),
+                )
             }
         };
         computer(row, assets::IconName::Laptop, true, cx)
@@ -50,7 +68,9 @@ impl Computers {
         let mut rows = vec![self.here(cx).into_any_element()];
         for (ix, other) in self.team.iter().enumerate() {
             let (busy, failed) = match &self.doing {
-                Some(Doing { id, act, failed }) if *id == other.id => (failed.is_none().then_some(*act), failed.clone()),
+                Some(Doing { id, act, failed }) if *id == other.id => {
+                    (failed.is_none().then_some(*act), failed.clone())
+                }
                 _ => (None, None),
             };
             let link = self.shared.backend.link(&other.id);
@@ -63,23 +83,40 @@ impl Computers {
             };
             let reconnect = (link == Link::Disconnected).then(|| {
                 let (id, name) = (other.id.clone(), format!("Reconnect {}", other.name));
-                parts::small(quiet_button(("reconnect", ix), "Reconnect", cx)).accessibility_label(name).loading(busy == Some(Act::Reconnect)).disabled(busy.is_some()).on_click(
-                    cx.listener(move |this, _, window, cx| this.act(id.clone(), Act::Reconnect, window, cx)),
-                )
+                parts::small(quiet_button(("reconnect", ix), "Reconnect", cx))
+                    .accessibility_label(name)
+                    .loading(busy == Some(Act::Reconnect))
+                    .disabled(busy.is_some())
+                    .on_click(cx.listener(move |this, _, window, cx| this.act(id.clone(), Act::Reconnect, window, cx)))
             });
             let (asked, apart) = (other.clone(), link.apart());
             let working = matches!(busy, Some(Act::Disconnect | Act::Remove));
             let entries = move |this: &Entity<Self>, _: &mut App| {
-                let item = |name: &'static str, icon: assets::IconName, act: fn(&mut Self, &Computer, &mut Window, &mut Context<Self>)| {
+                let item = |name: &'static str,
+                            icon: assets::IconName,
+                            act: fn(&mut Self, &Computer, &mut Window, &mut Context<Self>)| {
                     let (this, asked) = (this.clone(), asked.clone());
                     Item::new(name, icon, move |window, cx| this.update(cx, |this, cx| act(this, &asked, window, cx)))
                 };
                 let mine = match asked.mine {
-                    true => item("Not my device", assets::IconName::Laptop, |this, asked, window, cx| this.act(asked.id.clone(), Act::Mine(false), window, cx)),
-                    false => item("My device", assets::IconName::Laptop, |this, asked, window, cx| this.ask_if_mine(asked, window, cx)),
+                    true => item("Not my device", assets::IconName::Laptop, |this, asked, window, cx| {
+                        this.act(asked.id.clone(), Act::Mine(false), window, cx)
+                    }),
+                    false => item("My device", assets::IconName::Laptop, |this, asked, window, cx| {
+                        this.ask_if_mine(asked, window, cx)
+                    }),
                 };
-                let disconnect = (!apart).then(|| item("Disconnect", assets::IconName::Unplug, |this, asked, window, cx| this.act(asked.id.clone(), Act::Disconnect, window, cx)));
-                let remove = Item { loses: true, ..item("Remove", assets::IconName::Trash, |this, asked, window, cx| this.ask_to_remove(asked, window, cx)) };
+                let disconnect = (!apart).then(|| {
+                    item("Disconnect", assets::IconName::Unplug, |this, asked, window, cx| {
+                        this.act(asked.id.clone(), Act::Disconnect, window, cx)
+                    })
+                });
+                let remove = Item {
+                    loses: true,
+                    ..item("Remove", assets::IconName::Trash, |this, asked, window, cx| {
+                        this.ask_to_remove(asked, window, cx)
+                    })
+                };
                 [Some(mine), disconnect, Some(remove)].into_iter().flatten().map(Row::Item).collect()
             };
             let button = more(("more", ix), &other.name, cx).loading(working).disabled(busy.is_some());
@@ -89,7 +126,15 @@ impl Computers {
             let note = self.shared.backend.older(&other.id).map_or(note.clone(), |older| format!("{note} · {older}"));
             let note = failed.map_or_else(|| Ok(note.into()), |why| Err(why.into()));
             let id = ElementId::Name(other.id.clone().into());
-            rows.push(computer(row(id, div().truncate().child(other.name.clone()), note, state, cx), assets::IconName::Monitor, link.online(), cx).into_any_element());
+            rows.push(
+                computer(
+                    row(id, div().truncate().child(other.name.clone()), note, state, cx),
+                    assets::IconName::Monitor,
+                    link.online(),
+                    cx,
+                )
+                .into_any_element(),
+            );
         }
         if self.team.is_empty() {
             return card("This device", None, rows, None, cx);
@@ -124,15 +169,33 @@ impl Computers {
             .track_focus(&self.inviting)
             .w(theme::INVITE)
             .on_click(cx.listener(|this, _, window, cx| this.press_invite(window, cx)));
-        let cancel = matches!(self.invite, Invite::Waiting { .. })
-            .then(|| quiet_button("cancel-invite", "Cancel", cx).accessibility_label("Cancel the invite").on_click(cx.listener(|this, _, window, cx| this.cancel_invite(window, cx))));
+        let cancel = matches!(self.invite, Invite::Waiting { .. }).then(|| {
+            quiet_button("cancel-invite", "Cancel", cx)
+                .accessibility_label("Cancel the invite")
+                .on_click(cx.listener(|this, _, window, cx| this.cancel_invite(window, cx)))
+        });
         let button = h_flex().gap(theme::CLOSE).children(cancel).child(button);
         let (note, shown) = match &self.invite {
             Invite::Waiting { code, made, .. } => {
                 let (age, limit) = (made.elapsed().unwrap_or_default(), only_nearby(code));
-                let code = div().px(theme::CLOSE).py(px(2.)).rounded(theme::SMALL_RADIUS).bg(theme.muted).font_family(theme.mono_font_family.clone()).child(beginning(code));
-                let left = div().text_color(theme.muted_foreground).font_features(theme::numbers()).child(format!("{} · keep AgentMind open", time_left(age).unwrap_or_default()));
-                let shown = h_flex().flex_wrap().gap_x(theme::NEAR).gap_y(theme::TIGHT).text_size(theme::SMALL).child(code).child(left);
+                let code = div()
+                    .px(theme::CLOSE)
+                    .py(px(2.))
+                    .rounded(theme::SMALL_RADIUS)
+                    .bg(theme.muted)
+                    .font_family(theme.mono_font_family.clone())
+                    .child(beginning(code));
+                let left = div()
+                    .text_color(theme.muted_foreground)
+                    .font_features(theme::numbers())
+                    .child(format!("{} · keep AgentMind open", time_left(age).unwrap_or_default()));
+                let shown = h_flex()
+                    .flex_wrap()
+                    .gap_x(theme::NEAR)
+                    .gap_y(theme::TIGHT)
+                    .text_size(theme::SMALL)
+                    .child(code)
+                    .child(left);
                 let how = match (limit, self.shared.backend.reach()) {
                     // That stays so when the internet is back.
                     (Some(limit), _) => limit,
@@ -142,27 +205,48 @@ impl Computers {
                 };
                 (self.invite_note.clone().unwrap_or(Ok(how.into())), Some(shown))
             }
-            _ => (self.invite_note.clone().unwrap_or(Ok("For a device on another network. Paste it there.".into())), None),
+            _ => (
+                self.invite_note.clone().unwrap_or(Ok("For a device on another network. Paste it there.".into())),
+                None,
+            ),
         };
-        let invite = v_flex().child(row("invite-note", "Invite another device", note, button, cx)).children(shown.map(|shown| shown.pb(theme::NEAR)));
+        let invite = v_flex()
+            .child(row("invite-note", "Invite another device", note, button, cx))
+            .children(shown.map(|shown| shown.pb(theme::NEAR)));
 
         let empty = self.code.read(cx).value().trim().is_empty();
         let paste = h_flex()
             .gap(theme::CLOSE)
-            .child(div().w(theme::FIELD).flex_shrink_1().child(Input::new(&self.code).id("code").aria_label("Invite").disabled(self.joining)))
             .child(
-                parts::starts(quiet_button("join", if self.joining { "Joining" } else { "Join" }, cx), assets::IconName::LogIn, self.joining)
-                    .w(theme::JOIN)
-                    .disabled(empty)
-                    .on_click(cx.listener(|this, _, window, cx| this.join(window, cx))),
+                div()
+                    .w(theme::FIELD)
+                    .flex_shrink_1()
+                    .child(Input::new(&self.code).id("code").aria_label("Invite").disabled(self.joining)),
+            )
+            .child(
+                parts::starts(
+                    quiet_button("join", if self.joining { "Joining" } else { "Join" }, cx),
+                    assets::IconName::LogIn,
+                    self.joining,
+                )
+                .w(theme::JOIN)
+                .disabled(empty)
+                .on_click(cx.listener(|this, _, window, cx| this.join(window, cx))),
             );
         let note = match self.joining {
             true => Ok("Connecting to the other device.".into()),
             false => self.join_note.clone().unwrap_or(Ok("Paste the invite that was made on the other device.".into())),
         };
         let join = row("join-note", "Join with an invite", note, paste, cx);
-        let shares = "Connected devices see all of each other's sessions, and each keeps its copy. The connection is encrypted.";
-        card("Connect a device", None, [self.finder.clone().into_any_element(), invite.into_any_element(), join.into_any_element()], Some(shares), cx)
+        let shares =
+            "Connected devices see all of each other's sessions, and each keeps its copy. The connection is encrypted.";
+        card(
+            "Connect a device",
+            None,
+            [self.finder.clone().into_any_element(), invite.into_any_element(), join.into_any_element()],
+            Some(shares),
+            cx,
+        )
     }
 }
 
@@ -196,7 +280,11 @@ pub(super) fn drawing(cx: &App) -> Div {
     let quiet = cx.theme().muted_foreground;
     let device = |icon: assets::IconName| Icon::new(icon).with_size(theme::DRAWING);
     let between = Icon::new(IconName::Ellipsis).with_size(theme::ICON).text_color(quiet);
-    h_flex().gap(theme::TIGHT).child(device(assets::IconName::Laptop)).child(between).child(device(assets::IconName::Monitor))
+    h_flex()
+        .gap(theme::TIGHT)
+        .child(device(assets::IconName::Laptop))
+        .child(between)
+        .child(device(assets::IconName::Monitor))
 }
 
 impl Render for Computers {
@@ -205,7 +293,11 @@ impl Render for Computers {
         let connect = (alone || self.connecting).then(|| self.connect(cx));
         let cards = v_flex().gap(theme::NEAR);
         // Connecting is what this page is for while there is no team.
-        let cards = if alone { cards.children(connect).child(self.list(cx)) } else { cards.child(self.list(cx)).children(connect) };
+        let cards = if alone {
+            cards.children(connect).child(self.list(cx))
+        } else {
+            cards.child(self.list(cx)).children(connect)
+        };
         v_flex().w_full().child(heading(Page::Computers, cx)).child(cards)
     }
 }

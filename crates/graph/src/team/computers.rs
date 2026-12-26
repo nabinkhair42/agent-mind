@@ -35,8 +35,11 @@ impl Store {
     /// The computer a session came from: its id, its name, and the session's id there without `session:`.
     /// None for a session of this computer.
     pub fn owner(&self, session: &str) -> Result<Option<(String, String, String)>> {
-        let Some((n, there)) = session.strip_prefix("session:@").and_then(|s| s.split_once('/')) else { return Ok(None) };
-        let owner = n.parse().ok().and_then(|n: i64| self.computers().map(|mut all| all.remove(&n)).transpose()).transpose()?;
+        let Some((n, there)) = session.strip_prefix("session:@").and_then(|s| s.split_once('/')) else {
+            return Ok(None);
+        };
+        let owner =
+            n.parse().ok().and_then(|n: i64| self.computers().map(|mut all| all.remove(&n)).transpose()).transpose()?;
         Ok(owner.map(|(id, name)| (id, name, there.into())))
     }
 
@@ -62,7 +65,13 @@ impl Store {
             .query_map([UNNAMED], |r| Ok(Computer { n: r.get(0)?, id: r.get(1)?, name: r.get(2)?, removed: r.get(3)? }))?
             .collect::<Result<_>>()?;
         let mut taken: HashMap<String, usize> = HashMap::new();
-        for name in all.iter().filter(|computer| !computer.removed).map(|computer| alike(&computer.name)).chain(self.my_name()?.map(|name| alike(&name))).chain(HERE.map(alike)) {
+        for name in all
+            .iter()
+            .filter(|computer| !computer.removed)
+            .map(|computer| alike(&computer.name))
+            .chain(self.my_name()?.map(|name| alike(&name)))
+            .chain(HERE.map(alike))
+        {
             *taken.entry(name).or_default() += 1;
         }
         for Computer { id, name, removed, .. } in &mut all {
@@ -97,12 +106,18 @@ impl Store {
         self.conn
             .prepare_cached("SELECT n, synced_at FROM computer WHERE NOT removed ORDER BY n")?
             .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
-            .filter_map(|row| row.map(|(n, synced_at): (i64, _)| names.remove(&n).map(|(id, name)| Peer { id, name, synced_at })).transpose())
+            .filter_map(|row| {
+                row.map(|(n, synced_at): (i64, _)| names.remove(&n).map(|(id, name)| Peer { id, name, synced_at }))
+                    .transpose()
+            })
             .collect()
     }
 
     pub fn removed(&self) -> Result<Vec<String>> {
-        self.conn.prepare_cached("SELECT id FROM computer WHERE removed ORDER BY n")?.query_map([], |r| r.get(0))?.collect()
+        self.conn
+            .prepare_cached("SELECT id FROM computer WHERE removed ORDER BY n")?
+            .query_map([], |r| r.get(0))?
+            .collect()
     }
 
     /// Changes who is in the team. A computer that was ever removed stays out, whatever arrives in whatever
@@ -111,10 +126,13 @@ impl Store {
         let tx = self.conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let count = "SELECT count(*) FILTER (WHERE NOT removed), count(*) FILTER (WHERE removed) FROM computer";
         let (mut members, mut gone): (i64, i64) = tx.query_row(count, [], |r| Ok((r.get(0)?, r.get(1)?)))?;
-        let add = |id: &String| tx.prepare_cached("INSERT INTO computer(id) VALUES (?1) ON CONFLICT DO NOTHING")?.execute([id]);
+        let add = |id: &String| {
+            tx.prepare_cached("INSERT INTO computer(id) VALUES (?1) ON CONFLICT DO NOTHING")?.execute([id])
+        };
         for id in added {
             // It may be called before it hears of the new key.
-            tx.prepare_cached("UPDATE meta SET value = 'unheard' WHERE key = 'refused:' || ?1 AND value = 'old key'")?.execute([id])?;
+            tx.prepare_cached("UPDATE meta SET value = 'unheard' WHERE key = 'refused:' || ?1 AND value = 'old key'")?
+                .execute([id])?;
             // Also all together, or naming and then removing them would make room for more.
             if members < MAX_COMPUTERS && members + gone < 2 * MAX_COMPUTERS {
                 members += add(id)? as i64;
@@ -145,7 +163,9 @@ impl Store {
         self.reconnect(id)?;
         // One that knew this computer until now is left as it is, because its next refusal would be a real one.
         self.conn.execute("DELETE FROM meta WHERE key = 'refused:' || ?1 AND value <> '0' AND EXISTS (SELECT 1 FROM computer WHERE id = ?1 AND synced_at = '')", [id])?;
-        self.conn.execute("UPDATE meta SET value = 'unheard' WHERE key = 'refused:' || ?1 AND value <> '0'", [id]).map(drop)
+        self.conn
+            .execute("UPDATE meta SET value = 'unheard' WHERE key = 'refused:' || ?1 AND value <> '0'", [id])
+            .map(drop)
     }
 
     /// Breaks the connection to a computer until `reconnect`. What it sent stays.
@@ -159,7 +179,11 @@ impl Store {
 
     /// Notes whether a computer says that the person there broke the connection. What the person here did stays.
     pub fn note_apart(&self, peer: &str, there: bool) -> Result<()> {
-        let sql = if there { "INSERT OR IGNORE INTO meta VALUES ('apart:' || ?1, 'there')" } else { "DELETE FROM meta WHERE key = 'apart:' || ?1 AND value = 'there'" };
+        let sql = if there {
+            "INSERT OR IGNORE INTO meta VALUES ('apart:' || ?1, 'there')"
+        } else {
+            "DELETE FROM meta WHERE key = 'apart:' || ?1 AND value = 'there'"
+        };
         self.conn.execute(sql, [peer]).map(drop)
     }
 
@@ -226,8 +250,10 @@ impl Store {
     /// list of a computer that was removed, and must not come along into its next team.
     pub fn team(&self) -> Result<Vec<Peer>> {
         let mut team = self.peers()?;
-        let mut notes = self.conn.prepare_cached("SELECT substr(key, 9), value FROM meta WHERE key GLOB 'refused:*'")?;
-        let notes: HashMap<String, String> = notes.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<Result<_>>()?;
+        let mut notes =
+            self.conn.prepare_cached("SELECT substr(key, 9), value FROM meta WHERE key GLOB 'refused:*'")?;
+        let notes: HashMap<String, String> =
+            notes.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<Result<_>>()?;
         team.retain(|peer| match notes.get(&peer.id).map(String::as_str) {
             Some("1" | "old key") => false,
             Some("unheard") => !peer.synced_at.is_empty(),

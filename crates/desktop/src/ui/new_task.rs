@@ -3,9 +3,9 @@
 mod place;
 mod start;
 
+use super::agent_menu::AgentMenu;
 use super::composer::chooser::{Chooser, Target, add_button, boxed, page, pictures_row, with_list};
 use super::composer::{field, known, refused, send_button, shelf, tipped, writing};
-use super::agent_menu::AgentMenu;
 use super::parts;
 use super::picker::{Choice, Chosen, Picker};
 use super::session_menu::{self, What};
@@ -16,8 +16,8 @@ use agentmind_desktop::graph::{Agent, Folder, Session};
 use agentmind_desktop::{task, words};
 use gpui_kit::base::ElementExt as _;
 use gpui_kit::component::input::{InputEvent, TextareaState};
-use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::component::{ActiveTheme as _, Disableable as _, Icon, IconName, Sizable as _, h_flex, v_flex};
+use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -101,8 +101,17 @@ impl NewTask {
         let agent = cx.new(|cx| AgentMenu::new(shared.clone(), cx));
         let computer = cx.new(|cx| Picker::new("Device", None, Vec::new(), None, window, cx));
         let project = cx.new(|cx| Picker::new("Project", Some("Find a project"), Vec::new(), None, window, cx));
-        let place = |id: &str, name: &'static str, icon| Choice { id: id.into(), name: name.into(), note: None, icon, disabled: false };
-        let places = vec![place(FOLDER, "This folder", IconName::Folder.into()), place(WORKTREE, "New worktree", Icon::new(assets::IconName::FolderGit2))];
+        let place = |id: &str, name: &'static str, icon| Choice {
+            id: id.into(),
+            name: name.into(),
+            note: None,
+            icon,
+            disabled: false,
+        };
+        let places = vec![
+            place(FOLDER, "This folder", IconName::Folder.into()),
+            place(WORKTREE, "New worktree", Icon::new(assets::IconName::FolderGit2)),
+        ];
         let place = cx.new(|cx| Picker::new("Work in", None, places, Some(FOLDER.into()), window, cx));
         let start = cx.new(|cx| Picker::new("Begin at branch", Some("Find a branch"), Vec::new(), None, window, cx));
         let draft = shared.drafts().text(DRAFT).to_string();
@@ -140,7 +149,11 @@ impl NewTask {
                 this.chose(window, cx);
             }),
             cx.subscribe_in(&project, window, |this, menu, _: &Chosen, window, cx| {
-                if menu.read(cx).chosen(cx).is_some_and(|id| id == OPEN) { this.open_folder(window, cx) } else { this.chose(window, cx) }
+                if menu.read(cx).chosen(cx).is_some_and(|id| id == OPEN) {
+                    this.open_folder(window, cx)
+                } else {
+                    this.chose(window, cx)
+                }
             }),
             cx.subscribe_in(&place, window, |this, _, _: &Chosen, window, cx| this.chose(window, cx)),
             cx.subscribe_in(&start, window, |this, _, _: &Chosen, window, cx| this.chose(window, cx)),
@@ -154,7 +167,29 @@ impl NewTask {
             cx.observe(&agent, |_, _, cx| cx.notify()),
         ];
         let reading = Task::ready(());
-        Self { shared, computers: Vec::new(), computer, folders: None, project, opened: Vec::new(), opening: Task::ready(()), reading, place, start, branches: None, looking: Task::ready(()), agent, from: task::Origin::default(), over: None, text, chooser, stage: Stage::Writing, told: None, ringed: false, _watch: watch }
+        Self {
+            shared,
+            computers: Vec::new(),
+            computer,
+            folders: None,
+            project,
+            opened: Vec::new(),
+            opening: Task::ready(()),
+            reading,
+            place,
+            start,
+            branches: None,
+            looking: Task::ready(()),
+            agent,
+            from: task::Origin::default(),
+            over: None,
+            text,
+            chooser,
+            stage: Stage::Writing,
+            told: None,
+            ringed: false,
+            _watch: watch,
+        }
     }
 
     pub fn focus(&self, window: &mut Window, cx: &mut Context<Self>) {
@@ -206,7 +241,14 @@ impl NewTask {
 
     /// What waits for the start that goes on now to end, for the line of the agent.
     pub fn next(&self) -> Option<&'static str> {
-        if self.over.is_some() { Some(" The session you continue comes next.") } else { self.from.next.as_ref().map(|from| if from.at.is_some() { " Your branch comes next." } else { " Your fork comes next." }) }
+        if self.over.is_some() {
+            Some(" The session you continue comes next.")
+        } else {
+            self.from
+                .next
+                .as_ref()
+                .map(|from| if from.at.is_some() { " Your branch comes next." } else { " Your fork comes next." })
+        }
     }
 
     /// Whether the text goes to a fork.
@@ -244,7 +286,8 @@ impl NewTask {
     /// Looks again at which computers and projects there are.
     pub fn refresh(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let computers = self.shared.backend.computers();
-        let chosen = self.computer.read(cx).chosen(cx).cloned().unwrap_or_else(|| self.shared.last.borrow().computer.clone());
+        let chosen =
+            self.computer.read(cx).chosen(cx).cloned().unwrap_or_else(|| self.shared.last.borrow().computer.clone());
         let id = if computers.iter().any(|c| c.id == chosen) { chosen } else { HERE.into() };
         let online = |all: &[Computer]| all.iter().find(|c| c.id == id).map(|c| c.online);
         // Asking another computer takes a while, so only when that can have a new answer.
@@ -253,7 +296,8 @@ impl NewTask {
             let row = |c: &Computer| Choice {
                 id: c.id.clone(),
                 name: c.name.clone().into(),
-                note: (!c.online).then(|| if self.shared.backend.link(&c.id).apart() { "Not connected" } else { "Offline" }.into()),
+                note: (!c.online)
+                    .then(|| if self.shared.backend.link(&c.id).apart() { "Not connected" } else { "Offline" }.into()),
                 icon: icons::computer(c.id == HERE),
                 disabled: !c.online,
             };
@@ -287,7 +331,10 @@ impl NewTask {
     fn ready(&self, cx: &App) -> bool {
         let chooser = self.chooser.read(cx);
         let written = !chooser.whole(cx).trim().is_empty() && !chooser.adding();
-        self.stage == Stage::Writing && written && (self.forks() || self.folder(cx).is_some()) && self.obstacle(cx).is_none()
+        self.stage == Stage::Writing
+            && written
+            && (self.forks() || self.folder(cx).is_some())
+            && self.obstacle(cx).is_none()
     }
 
     /// In place of the menus: the session that this one goes on from, and a way to start anew.
@@ -318,16 +365,35 @@ impl NewTask {
 impl Render for NewTask {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let from = self.from.now.clone().map(|from| self.origin(&from, cx));
-        let target = |computer: String, project: &str, folder: String| Target::Task { computer, project: words::project(project).into(), folder };
+        let target = |computer: String, project: &str, folder: String| Target::Task {
+            computer,
+            project: words::project(project).into(),
+            folder,
+        };
         let target = match &self.from.now {
-            Some(task::Source { session, .. }) => session.folder.as_ref().map(|folder| target(HERE.into(), &session.project, folder.to_string_lossy().to_string())),
-            None => self.computer.read(cx).chosen(cx).cloned().zip(self.folder(cx)).map(|(computer, folder)| target(computer, &folder.project, folder.path.clone())),
+            Some(task::Source { session, .. }) => session
+                .folder
+                .as_ref()
+                .map(|folder| target(HERE.into(), &session.project, folder.to_string_lossy().to_string())),
+            None => self
+                .computer
+                .read(cx)
+                .chosen(cx)
+                .cloned()
+                .zip(self.folder(cx))
+                .map(|(computer, folder)| target(computer, &folder.project, folder.path.clone())),
         };
         self.chooser.update(cx, |chooser, cx| chooser.aim(target, window, cx));
         let theme = cx.theme();
         let empty = match &self.folders {
             None => "Looking for projects",
-            Some(Ok(folders)) if folders.is_empty() => if self.computer.read(cx).chosen(cx).is_some_and(|id| id == HERE) { "Choose a folder" } else { "No project yet" },
+            Some(Ok(folders)) if folders.is_empty() => {
+                if self.computer.read(cx).chosen(cx).is_some_and(|id| id == HERE) {
+                    "Choose a folder"
+                } else {
+                    "No project yet"
+                }
+            }
             Some(Ok(_)) => "Choose a project",
             // The line below says why there is none to choose.
             Some(Err(_)) => "Project",
@@ -337,21 +403,47 @@ impl Render for NewTask {
         let menus = h_flex()
             .p(theme::TIGHT)
             .gap(theme::TIGHT)
-            .child(Picker::draw(&self.computer, "", icons::computer(self.computer.read(cx).chosen(cx).is_none_or(|id| id == HERE)), None, busy, cx))
+            .child(Picker::draw(
+                &self.computer,
+                "",
+                icons::computer(self.computer.read(cx).chosen(cx).is_none_or(|id| id == HERE)),
+                None,
+                busy,
+                cx,
+            ))
             .child(Picker::draw(&self.project, empty, Icon::new(IconName::Folder), path, busy, cx))
             // Last in the row, so nothing moves when git has answered.
             .when(self.has_branches(), |d| {
                 let apart = self.starts_at(cx);
-                let icon = if apart.is_some() { Icon::new(assets::IconName::FolderGit2) } else { Icon::new(IconName::FolderOpen) };
-                d.child(Picker::draw(&self.place, "", icon, apart.map(|_| WHAT.into()), busy, cx))
-                    .when(apart.is_some(), |d| d.child(Picker::draw(&self.start, "Branch", Icon::new(assets::IconName::GitBranch), None, busy, cx)))
+                let icon = if apart.is_some() {
+                    Icon::new(assets::IconName::FolderGit2)
+                } else {
+                    Icon::new(IconName::FolderOpen)
+                };
+                d.child(Picker::draw(&self.place, "", icon, apart.map(|_| WHAT.into()), busy, cx)).when(
+                    apart.is_some(),
+                    |d| {
+                        d.child(Picker::draw(
+                            &self.start,
+                            "Branch",
+                            Icon::new(assets::IconName::GitBranch),
+                            None,
+                            busy,
+                            cx,
+                        ))
+                    },
+                )
             });
 
         let known_words = self.known(cx);
         let label = known_words.as_ref().map_or("Task".to_string(), |words| format!("Task. {words}"));
         let told = self.told.as_ref().map(|told| match told {
             Ok(good) => {
-                let line = h_flex().h(theme::QUEUE_ROW).px(theme::NEAR).text_size(theme::SMALL).text_color(theme.muted_foreground);
+                let line = h_flex()
+                    .h(theme::QUEUE_ROW)
+                    .px(theme::NEAR)
+                    .text_size(theme::SMALL)
+                    .text_color(theme.muted_foreground);
                 line.child(known(words::brief(good), good.clone())).into_any_element()
             }
             Err(why) => {
@@ -369,7 +461,14 @@ impl Render for NewTask {
                 Some(_) => {
                     let icon = icons::agent(self.with(cx)).with_size(theme::SMALL_ICON);
                     let name = words::agent(self.with(cx)).unwrap_or_default();
-                    h_flex().flex_none().px(theme::CLOSE).gap(px(6.)).text_size(theme::SMALL).child(icon).child(name).into_any_element()
+                    h_flex()
+                        .flex_none()
+                        .px(theme::CLOSE)
+                        .gap(px(6.))
+                        .text_size(theme::SMALL)
+                        .child(icon)
+                        .child(name)
+                        .into_any_element()
                 }
             })
             .child(
@@ -381,30 +480,47 @@ impl Render for NewTask {
                     .children(known_words.map(|whole| known(words::brief(&whole), whole))),
             )
             .children(from.is_none().then(|| AgentMenu::draw_mode(&self.agent, busy, cx)).flatten())
-            .child(
-                tipped("Start the task", send_button("Start the task", self.ready(cx), cx)
+            .child(tipped(
+                "Start the task",
+                send_button("Start the task", self.ready(cx), cx)
                     .loading(busy)
-                    .on_click(cx.listener(|this, _, window, cx| this.start(window, cx)))),
-            );
+                    .on_click(cx.listener(|this, _, window, cx| this.start(window, cx))),
+            ));
         let focused = self.text.focus_handle(cx).is_focused(window);
         let field = boxed(&self.chooser, !busy, field(focused && self.ringed, cx), cx)
             .children(pictures_row(&self.chooser, !busy, window, cx))
             .child(writing(&self.text, &self.chooser, !busy).aria_label(label).disabled(busy))
             .child(line);
 
-        let heading = div().id("heading").role(Role::Heading).text_size(theme::HEADING).text_center().child("What needs doing?");
+        let heading =
+            div().id("heading").role(Role::Heading).text_size(theme::HEADING).text_center().child("What needs doing?");
         let mark = icons::agentmind().with_size(theme::LOGO).text_color(theme.foreground);
         // A share of the window and not the middle of what is left, so the question stays where it is while the box grows.
-        let above = v_flex().min_h_0().h(window.viewport_size().height * 0.33).pb(theme::APART).justify_end().items_center().child(mark);
-        let task = v_flex().w_full().max_w(theme::MEASURE).on_prepaint(|_, window, cx| parts::keep_clear(None, window, cx));
+        let above = v_flex()
+            .min_h_0()
+            .h(window.viewport_size().height * 0.33)
+            .pb(theme::APART)
+            .justify_end()
+            .items_center()
+            .child(mark);
+        let task =
+            v_flex().w_full().max_w(theme::MEASURE).on_prepaint(|_, window, cx| parts::keep_clear(None, window, cx));
         // What it says comes below the box, so nothing moves.
-        let task = task.child(shelf(cx).child(from.unwrap_or(menus))).child(with_list(&self.chooser, field)).children(told);
+        let task =
+            task.child(shelf(cx).child(from.unwrap_or(menus))).child(with_list(&self.chooser, field)).children(told);
         page(&self.chooser, !busy, v_flex())
             .id("new-task")
             .size_full()
             .child(header(div(), &self.shared, window, cx))
             .child(
-                v_flex().flex_1().min_h_0().px(theme::BESIDE).pb(theme::APART).child(above).child(heading.flex_none()).child(h_flex().flex_none().w_full().justify_center().pt(theme::BESIDE).child(task)),
+                v_flex()
+                    .flex_1()
+                    .min_h_0()
+                    .px(theme::BESIDE)
+                    .pb(theme::APART)
+                    .child(above)
+                    .child(heading.flex_none())
+                    .child(h_flex().flex_none().w_full().justify_center().pt(theme::BESIDE).child(task)),
             )
     }
 }

@@ -100,7 +100,8 @@ impl Database {
             .query_map([], |r| Ok(row(r).ok()))? // One odd row does not hide the others.
             .filter_map(Result::transpose)
             .collect::<Result<_, _>>()?;
-        let parents: HashMap<String, String> = sessions.iter().filter_map(|s| Some((s.id.clone(), s.parent.clone()?))).collect();
+        let parents: HashMap<String, String> =
+            sessions.iter().filter_map(|s| Some((s.id.clone(), s.parent.clone()?))).collect();
         Ok(Some(Self { theirs, tables, path: db.to_string_lossy().into(), sessions, parents }))
     }
 
@@ -203,7 +204,10 @@ pub(crate) fn between(db: &Path, session: &str, from: &str, to: &str) -> Res<Opt
     let mut rows = rows.query((session, 0))?;
     let mut found = Vec::new();
     while let Some(row) = rows.next()? {
-        let (Ok(id), Ok(kind), Ok(data)) = (row.get::<_, String>(0), row.get::<_, String>(1), row.get::<_, String>(3)) else { continue };
+        let (Ok(id), Ok(kind), Ok(data)) = (row.get::<_, String>(0), row.get::<_, String>(1), row.get::<_, String>(3))
+        else {
+            continue;
+        };
         if id == from {
             found.clear();
         } else if kind == "assistant" {
@@ -222,7 +226,10 @@ pub(crate) fn each(db: &Path, session: &str, mut take: impl FnMut(&str, &Value, 
     let mut rows = theirs.prepare(tables.messages)?;
     let mut rows = rows.query((session, 0))?;
     while let Some(row) = rows.next()? {
-        let (Ok(id), Ok(kind), Ok(data)) = (row.get::<_, String>(0), row.get::<_, String>(1), row.get::<_, String>(3)) else { continue };
+        let (Ok(id), Ok(kind), Ok(data)) = (row.get::<_, String>(0), row.get::<_, String>(1), row.get::<_, String>(3))
+        else {
+            continue;
+        };
         let data = serde_json::from_str(&data).unwrap_or_default();
         take(&kind, &data, &all_parts(&theirs, &tables, &id, &data)?);
     }
@@ -232,7 +239,10 @@ pub(crate) fn each(db: &Path, session: &str, mut take: impl FnMut(&str, &Value, 
 /// The tool call with this id.
 pub(crate) fn call(db: &Path, session: &str, id: &str) -> Res<Option<Value>> {
     let mut found = None;
-    each(db, session, |_, _, parts| found = found.take().or_else(|| parts.iter().find(|part| part["type"] == "tool" && call_id(part) == id).cloned()))?;
+    each(db, session, |_, _, parts| {
+        found =
+            found.take().or_else(|| parts.iter().find(|part| part["type"] == "tool" && call_id(part) == id).cloned())
+    })?;
     Ok(found)
 }
 
@@ -251,7 +261,9 @@ pub(crate) fn output(state: &Value) -> String {
 pub fn next(db: &Path, session: &str, message: &str) -> Res<Option<String>> {
     let Database { theirs, tables, .. } = Database::open(db)?.ok_or("OpenCode's database is gone.")?;
     let mut rows = theirs.prepare(tables.messages)?;
-    let rows = rows.query_map((session, 0), |r| Ok((r.get(0).unwrap_or_default(), r.get(1).unwrap_or_default())))?.collect::<Result<Vec<_>, _>>()?;
+    let rows = rows
+        .query_map((session, 0), |r| Ok((r.get(0).unwrap_or_default(), r.get(1).unwrap_or_default())))?
+        .collect::<Result<Vec<_>, _>>()?;
     let mut rows = rows.into_iter().skip_while(|(id, _): &(String, String)| id != message);
     rows.next().ok_or("OpenCode does not know this message any more.")?;
     Ok(rows.find(|(_, kind)| kind == "user" || kind == "assistant").map(|(id, _)| id))
@@ -277,7 +289,9 @@ fn all_parts(theirs: &Connection, tables: &Tables, message: &str, data: &Value) 
     // The end of a thought can be written too late. What the agent said or did next shows when it was over.
     let mut next = None;
     for part in all.iter_mut().rev() {
-        let start = [&part["time"]["created"], &part["time"]["start"], &part["state"]["time"]["start"]].into_iter().find_map(Value::as_f64);
+        let start = [&part["time"]["created"], &part["time"]["start"], &part["state"]["time"]["start"]]
+            .into_iter()
+            .find_map(Value::as_f64);
         if part["type"] == "reasoning" {
             for end in ["completed", "end"] {
                 if let (Some(late), Some(next), Some(start)) = (part["time"][end].as_f64(), next, start)

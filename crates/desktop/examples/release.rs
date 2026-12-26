@@ -16,10 +16,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut packages = Vec::new();
     for file in files {
         // AgentMind-0.2.0-macos-aarch64.tar.gz is for "macos-aarch64".
-        let name = std::path::Path::new(file).file_name().and_then(|name| name.to_str()).ok_or("a package has no name")?;
+        let name =
+            std::path::Path::new(file).file_name().and_then(|name| name.to_str()).ok_or("a package has no name")?;
         let system = name.strip_prefix(&format!("AgentMind-{version}-")).and_then(|rest| rest.strip_suffix(".tar.gz"));
         let system = system.ok_or(format!("{name} is no package of {version}"))?;
-        packages.push(Built { name: system.to_string(), url: format!("{address}/{name}"), bytes: std::fs::read(file)? });
+        packages.push(Built {
+            name: system.to_string(),
+            url: format!("{address}/{name}"),
+            bytes: std::fs::read(file)?,
+        });
     }
     print!("{}", list(&key, version, &packages));
     Ok(())

@@ -18,7 +18,8 @@ pub(super) fn insert_to(store: &Store, session: &str, text: &str, choice: &Choic
     check(text)?;
     let choice = kept(choice)?;
     store.conn.execute_batch(SCHEMA)?;
-    let (computer, name, _) = store.owner(&format!("session:{session}"))?.ok_or("That session is not on another computer.")?;
+    let (computer, name, _) =
+        store.owner(&format!("session:{session}"))?.ok_or("That session is not on another computer.")?;
     let saved = change(store, session, |db| {
         // Checked in the same step, because the computer can be removed at this very moment.
         let sql = "INSERT INTO follow_up(session, text, computer, choice, told, request, at) SELECT ?1, ?2, ?3, ?4, ?5, lower(hex(randomblob(32))), unixepoch()
@@ -32,7 +33,9 @@ pub(super) fn insert_to(store: &Store, session: &str, text: &str, choice: &Choic
 /// The computers that follow-ups wait for.
 pub fn awaited(store: &Store) -> Res<Vec<String>> {
     store.conn.execute_batch(SCHEMA)?;
-    let mut stmt = store.conn.prepare_cached("SELECT DISTINCT computer FROM follow_up WHERE status IN ('waiting', 'sending') AND computer IS NOT NULL")?;
+    let mut stmt = store.conn.prepare_cached(
+        "SELECT DISTINCT computer FROM follow_up WHERE status IN ('waiting', 'sending') AND computer IS NOT NULL",
+    )?;
     Ok(stmt.query_map([], |r| r.get(0))?.collect::<Result<_, _>>()?)
 }
 
@@ -47,12 +50,22 @@ pub fn next_for(store: &Store, computer: &str) -> Res<Option<Outgoing>> {
     let next = tx.query_row(sql, [computer], |r| {
         let session: String = r.get(1)?;
         let session = session.split_once('/').map_or(session.as_str(), |(_, there)| there).into();
-        Ok(Outgoing { id: r.get(0)?, session, text: r.get(2)?, request: r.get(3)?, again: r.get(4)?, choice: chosen(r.get(5)?) })
+        Ok(Outgoing {
+            id: r.get(0)?,
+            session,
+            text: r.get(2)?,
+            request: r.get(3)?,
+            again: r.get(4)?,
+            choice: chosen(r.get(5)?),
+        })
     });
     let next = next.optional()?;
     if let Some(next) = &next {
         // The time of the first try stays, because the other computer remembers the request from then on.
-        tx.execute("UPDATE follow_up SET status = 'sending', claimed_at = coalesce(claimed_at, unixepoch()) WHERE id = ?1", [next.id])?;
+        tx.execute(
+            "UPDATE follow_up SET status = 'sending', claimed_at = coalesce(claimed_at, unixepoch()) WHERE id = ?1",
+            [next.id],
+        )?;
     }
     tx.commit()?;
     Ok(next)
@@ -75,7 +88,9 @@ pub fn tried(store: &Store, sent: &Outgoing, outcome: &Outcome) -> Res<()> {
 /// The requests that another computer took, and whose end is not known yet. Not more than fit in one question.
 pub fn unanswered(store: &Store, computer: &str) -> Res<Vec<String>> {
     store.conn.execute_batch(SCHEMA)?;
-    let mut stmt = store.conn.prepare_cached("SELECT request FROM follow_up WHERE computer = ?1 AND status = 'there' ORDER BY id LIMIT 100")?;
+    let mut stmt = store.conn.prepare_cached(
+        "SELECT request FROM follow_up WHERE computer = ?1 AND status = 'there' ORDER BY id LIMIT 100",
+    )?;
     Ok(stmt.query_map([computer], |r| r.get(0))?.collect::<Result<_, _>>()?)
 }
 
@@ -126,7 +141,12 @@ pub fn fail_old(store: &Store) -> Res<usize> {
 /// For a follow-up that waits on the other computer: its request, and the one it would then stand before there.
 pub fn move_there(store: &Store, session: &str, id: i64, before: Option<i64>) -> Res<Option<(String, Option<String>)>> {
     store.conn.execute_batch(SCHEMA)?;
-    let request = |id: i64| store.conn.query_row("SELECT request FROM follow_up WHERE id = ?1 AND status = 'there'", [id], |r| r.get(0)).optional();
+    let request = |id: i64| {
+        store
+            .conn
+            .query_row("SELECT request FROM follow_up WHERE id = ?1 AND status = 'there'", [id], |r| r.get(0))
+            .optional()
+    };
     let Some(moved) = request(id)? else { return Ok(None) };
     let (order, _) = order(&store.conn, session, id, before, None)?.ok_or(GONE)?;
     let next = order.iter().skip_while(|other| **other != id).nth(1);

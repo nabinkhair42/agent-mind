@@ -1,8 +1,8 @@
+pub mod attached;
+mod cursor;
 pub mod edits;
 mod error;
 pub mod ingest;
-pub mod attached;
-mod cursor;
 mod kiro;
 pub mod live;
 pub mod mcp;

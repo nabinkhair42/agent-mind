@@ -1,8 +1,8 @@
 //! The short messages in the corner of the window.
 
 use super::{Tone, icon, normal, small, spinner};
-use crate::ui::secret;
 use crate::theme;
+use crate::ui::secret;
 use gpui_kit::component::live_region::LiveRegion;
 use gpui_kit::component::notification::Notification;
 use gpui_kit::component::{ActiveTheme as _, Icon, IconName, Sizable as _, Theme, WindowExt as _, h_flex, v_flex};
@@ -43,7 +43,15 @@ impl Global for Toasts {}
 
 impl Toast {
     pub fn new(key: impl Into<SharedString>, tone: Tone, title: impl Into<SharedString>) -> Self {
-        Self { key: key.into(), tone, title: title.into(), about: SharedString::default(), act: None, focus: None, leaving: Task::ready(()) }
+        Self {
+            key: key.into(),
+            tone,
+            title: title.into(),
+            about: SharedString::default(),
+            act: None,
+            focus: None,
+            leaving: Task::ready(()),
+        }
     }
 
     /// What it is about, or why it failed.
@@ -76,7 +84,12 @@ impl Toast {
         cx.default_global::<Toasts>().all.insert(key.clone(), toast.downgrade());
         // The kit stacks them, moves them and tells a screen reader that this is an alert. It would close them by a clock of
         // its own, which cannot be started later.
-        let note = Notification::new().id1::<Toast>(ElementId::Name(key)).autohide(false).closable(false).p_0().rounded(theme::RADIUS);
+        let note = Notification::new()
+            .id1::<Toast>(ElementId::Name(key))
+            .autohide(false)
+            .closable(false)
+            .p_0()
+            .rounded(theme::RADIUS);
         window.push_notification(note.content(move |_, _, _| toast.clone().into_any_element()), cx);
     }
 
@@ -127,7 +140,11 @@ impl Render for Toast {
         };
         let line = px(18.);
         // In a pile of toasts a higher one would stand out behind the others, so only a reason has more lines.
-        let about = if self.tone == Tone::Bad { secret::lines("about", &self.about, 5, cx) } else { secret::line("about", &self.about, cx) };
+        let about = if self.tone == Tone::Bad {
+            secret::lines("about", &self.about, 5, cx)
+        } else {
+            secret::line("about", &self.about, cx)
+        };
         let said = LiveRegion::new("said", format!("{}. {}", self.title, self.about));
         let said = if self.tone == Tone::Bad { said.assertive() } else { said };
         let words = v_flex()
@@ -145,7 +162,10 @@ impl Render for Toast {
             })
         });
         let cross = Icon::new(IconName::Close).text_color(theme.muted_foreground);
-        let close = icon("close", cross, "Close").size(theme::SMALL_BUTTON).mr(-theme::ROW_SIDE).on_click(move |_, window, cx| Self::close(&key, window, cx));
+        let close = icon("close", cross, "Close")
+            .size(theme::SMALL_BUTTON)
+            .mr(-theme::ROW_SIDE)
+            .on_click(move |_, window, cx| Self::close(&key, window, cx));
         h_flex()
             .id("toast")
             .when_some(self.focus.as_ref(), |d, focus| d.track_focus(focus))

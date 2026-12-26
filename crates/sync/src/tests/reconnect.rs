@@ -4,7 +4,8 @@ use super::two_teams::{hears_of_it, knock, met, size};
 use super::*;
 use crate::invites::Knock;
 
-const REMOVED_HERE: &str = "The device that made this invite was removed from the team. Make the invite on this device instead.";
+const REMOVED_HERE: &str =
+    "The device that made this invite was removed from the team. Make the invite on this device instead.";
 
 /// A real invite, which can come with a new key.
 async fn new_invite(net: &Net, team: &Team) -> String {
@@ -137,7 +138,8 @@ async fn a_computer_with_a_team_keeps_its_key_and_is_told_how_to_get_a_new_one()
     assert_eq!(ana.id(), key, "cy knows no other key");
     is_told(&ben, &from_ana, REMOVED_HERE).await;
     let from_ben = new_invite(&net, &ben).await;
-    is_told(&ana, &from_ben, "The device that made this invite once removed this one, so this one needs a new key.").await;
+    is_told(&ana, &from_ben, "The device that made this invite once removed this one, so this one needs a new key.")
+        .await;
     assert!(ana.id() == key && size(&ana).await == 2);
 
     // What the sentence says: another one of the team removes it and takes it in again.
@@ -184,7 +186,9 @@ async fn a_stolen_key_that_was_removed_stays_out() {
         }
     }
     // It names itself and is named by a member, before and after the news of its removal.
-    for (added, gone) in [(vec![stolen.clone()], vec![]), (vec![stolen.clone()], vec![stolen.clone()]), (vec![stolen.clone()], vec![])] {
+    for (added, gone) in
+        [(vec![stolen.clone()], vec![]), (vec![stolen.clone()], vec![stolen.clone()]), (vec![stolen.clone()], vec![])]
+    {
         ana.learn(&cy.id(), hello(&added, &gone)).await.unwrap();
         assert!(!knows(&ana, &stolen).await);
     }

@@ -14,11 +14,11 @@
 
 use agentmind::ingest::Ingester;
 use agentmind::store::{Store, put_edge, put_node};
+use agentmind_engine::app::App;
+use agentmind_engine::graph::{self, Graph, LiveMap, Place};
 use agentmind_engine::{Folders, Network};
 use iroh::endpoint::{PortmapperConfig, presets};
 use iroh::{Endpoint, RelayMode, SecretKey};
-use agentmind_engine::app::App;
-use agentmind_engine::graph::{self, Graph, LiveMap, Place};
 use serde_json::{Value, json};
 use std::fs;
 use std::io::Write;
@@ -49,8 +49,8 @@ impl Rng {
 
     fn word(&mut self) -> String {
         const PARTS: [&str; 24] = [
-            "ka", "lo", "mi", "ren", "tu", "va", "sel", "dor", "ni", "pa", "qui", "ros", "tem", "ul", "bri", "cen", "fal", "gur",
-            "hex", "jun", "mor", "nol", "pix", "zan",
+            "ka", "lo", "mi", "ren", "tu", "va", "sel", "dor", "ni", "pa", "qui", "ros", "tem", "ul", "bri", "cen",
+            "fal", "gur", "hex", "jun", "mor", "nol", "pix", "zan",
         ];
         (0..1 + self.below(3)).map(|_| PARTS[self.below(24) as usize]).collect()
     }
@@ -72,7 +72,14 @@ impl Rng {
 
     fn uuid(&mut self) -> String {
         let (a, b) = (self.next(), self.next());
-        format!("{:08x}-{:04x}-{:04x}-{:04x}-{:012x}", a >> 32, a >> 16 & 0xffff, a & 0xffff, b >> 48, b & 0xff_ffff_ffff)
+        format!(
+            "{:08x}-{:04x}-{:04x}-{:04x}-{:012x}",
+            a >> 32,
+            a >> 16 & 0xffff,
+            a & 0xffff,
+            b >> 48,
+            b & 0xff_ffff_ffff
+        )
     }
 
     fn hash(&mut self) -> String {
@@ -115,7 +122,12 @@ struct History {
 
 impl History {
     fn folders(&self) -> Folders {
-        Folders { data: self.root.join("data"), claude: self.root.join("claude"), codex: self.root.join("codex"), ..Default::default() }
+        Folders {
+            data: self.root.join("data"),
+            claude: self.root.join("claude"),
+            codex: self.root.join("codex"),
+            ..Default::default()
+        }
     }
 
     fn project(&self, i: u64) -> PathBuf {
@@ -125,11 +137,14 @@ impl History {
     fn make_transcripts(&self) {
         let begun = Instant::now();
         let mut rng = Rng(0x9e37_79b9_7f4a_7c15);
-        let (sessions, messages, projects) = (SESSIONS / self.scale, MESSAGES / self.scale, (PROJECTS / self.scale).max(1));
+        let (sessions, messages, projects) =
+            (SESSIONS / self.scale, MESSAGES / self.scale, (PROJECTS / self.scale).max(1));
         for i in 0..projects {
             let folder = self.project(i);
             fs::create_dir_all(&folder).unwrap();
-            let git = |args: &[&str]| assert!(Command::new("git").current_dir(&folder).args(args).status().unwrap().success());
+            let git = |args: &[&str]| {
+                assert!(Command::new("git").current_dir(&folder).args(args).status().unwrap().success())
+            };
             git(&["init", "-q"]);
             git(&["remote", "add", "origin", &format!("https://example.test/team/p{i}.git")]);
         }
@@ -148,32 +163,53 @@ impl History {
                 let time = iso(at);
                 if m % 2 == 0 {
                     let n = 5 + rng.below(35);
-                    row(&mut file, json!({"type":"user","timestamp":time,"cwd":cwd,"origin":{"kind":"human"},"message":{"content":rng.words(n)}}));
+                    row(
+                        &mut file,
+                        json!({"type":"user","timestamp":time,"cwd":cwd,"origin":{"kind":"human"},"message":{"content":rng.words(n)}}),
+                    );
                 } else {
                     let n = 30 + rng.below(270);
                     let text = format!("## {}\n\n{}", rng.words(4), rng.words(n));
-                    row(&mut file, json!({"type":"assistant","timestamp":time,"cwd":cwd,"message":{"content":[{"type":"text","text":text}]}}));
+                    row(
+                        &mut file,
+                        json!({"type":"assistant","timestamp":time,"cwd":cwd,"message":{"content":[{"type":"text","text":text}]}}),
+                    );
                 }
                 // Tools make up most of a real transcript.
                 let tool = format!("t{s}-{m}");
-                let command = if m % 25 == 24 { format!("git commit -qm \"{}\"", rng.words(5)) } else { "cargo test".into() };
-                row(&mut file, json!({"type":"assistant","timestamp":time,"cwd":cwd,"message":{"content":[{"type":"tool_use","id":tool,"name":"Bash","input":{"command":command}}]}}));
-                let output = if m % 25 == 24 { format!("[main {}] {}", &rng.hash()[..7], rng.words(5)) } else { rng.words(150) };
-                row(&mut file, json!({"type":"user","timestamp":time,"cwd":cwd,"message":{"content":[{"type":"tool_result","tool_use_id":tool,"content":output}]}}));
+                let command =
+                    if m % 25 == 24 { format!("git commit -qm \"{}\"", rng.words(5)) } else { "cargo test".into() };
+                row(
+                    &mut file,
+                    json!({"type":"assistant","timestamp":time,"cwd":cwd,"message":{"content":[{"type":"tool_use","id":tool,"name":"Bash","input":{"command":command}}]}}),
+                );
+                let output =
+                    if m % 25 == 24 { format!("[main {}] {}", &rng.hash()[..7], rng.words(5)) } else { rng.words(150) };
+                row(
+                    &mut file,
+                    json!({"type":"user","timestamp":time,"cwd":cwd,"message":{"content":[{"type":"tool_result","tool_use_id":tool,"content":output}]}}),
+                );
                 if m % 10 == 5 {
                     let edited = format!("{cwd}/src/{}/{}.rs", rng.word(), rng.word());
-                    row(&mut file, json!({"type":"assistant","timestamp":time,"cwd":cwd,"message":{"content":[{"type":"tool_use","id":"e","name":"Edit","input":{"file_path":edited}}]}}));
+                    row(
+                        &mut file,
+                        json!({"type":"assistant","timestamp":time,"cwd":cwd,"message":{"content":[{"type":"tool_use","id":"e","name":"Edit","input":{"file_path":edited}}]}}),
+                    );
                 }
             }
         }
-        println!("made {sessions} transcripts with {messages} messages in {projects} projects: {:.1?}", begun.elapsed());
+        println!(
+            "made {sessions} transcripts with {messages} messages in {projects} projects: {:.1?}",
+            begun.elapsed()
+        );
     }
 
     /// Four teammates, each with a fifth as much, sent through the real sharing code.
     fn add_teammates(&self, main: &mut Store) {
         let begun = Instant::now();
         let mut rng = Rng(0x1234_5678_9abc_def1);
-        let (sessions, messages, projects) = (SESSIONS / 5 / self.scale, MESSAGES / 5 / self.scale, (PROJECTS / self.scale).max(1));
+        let (sessions, messages, projects) =
+            (SESSIONS / 5 / self.scale, MESSAGES / 5 / self.scale, (PROJECTS / self.scale).max(1));
         let ids: Vec<String> = (0..TEAMMATES).map(|_| SecretKey::generate().public().to_string()).collect();
         main.update_team(&ids, &[]).unwrap();
         for (n, id) in ids.iter().enumerate() {
@@ -183,7 +219,8 @@ impl History {
             let tx = theirs.conn.transaction().unwrap();
             let today = now();
             for size in sizes(&mut rng, sessions, messages) {
-                let (session, project) = (format!("session:{}", rng.uuid()), format!("project:example.test/team/p{}", rng.below(projects)));
+                let (session, project) =
+                    (format!("session:{}", rng.uuid()), format!("project:example.test/team/p{}", rng.below(projects)));
                 let mut at = today - rng.below(365 * 86400) as i64;
                 let mut last = String::new();
                 for m in 0..size {
@@ -199,7 +236,15 @@ impl History {
                     }
                     if m % 25 == 24 {
                         let commit = format!("commit:{}:{}", &project[8..], rng.hash());
-                        put_node(&tx, &commit, "commit", &format!("{} {}", &commit[commit.len() - 40..][..7], rng.words(5)), "", &last).unwrap();
+                        put_node(
+                            &tx,
+                            &commit,
+                            "commit",
+                            &format!("{} {}", &commit[commit.len() - 40..][..7], rng.words(5)),
+                            "",
+                            &last,
+                        )
+                        .unwrap();
                         put_edge(&tx, &session, "committed", &commit, &last).unwrap();
                     }
                 }
@@ -215,7 +260,10 @@ impl History {
                 }
             }
         }
-        println!("received {TEAMMATES} teammates with {sessions} sessions and {messages} messages each: {:.1?}", begun.elapsed());
+        println!(
+            "received {TEAMMATES} teammates with {sessions} sessions and {messages} messages each: {:.1?}",
+            begun.elapsed()
+        );
     }
 
     /// Reads every transcript once, as the engine and `agentmind scan` do. Returns how many changed.
@@ -251,7 +299,11 @@ impl History {
             changed = self.scan(&mut Ingester::new(), &mut store);
             done.store(true, Ordering::Relaxed);
         });
-        println!("first scan: {:.1?} for {changed} sessions; a read waited at most {:.1?} meanwhile", begun.elapsed(), Duration::from_micros(worst.load(Ordering::Relaxed)));
+        println!(
+            "first scan: {:.1?} for {changed} sessions; a read waited at most {:.1?} meanwhile",
+            begun.elapsed(),
+            Duration::from_micros(worst.load(Ordering::Relaxed))
+        );
         store
     }
 
@@ -259,7 +311,11 @@ impl History {
     fn stand_in_agents(&self) {
         let bin = self.root.join("bin");
         fs::create_dir_all(&bin).unwrap();
-        for (name, script) in [("claude", "#!/bin/sh\necho '[]'\n"), ("codex", "#!/bin/sh\nexit 1\n"), ("shell", "#!/bin/sh\nprintf '\\n%s' \"$PATH\"\n")] {
+        for (name, script) in [
+            ("claude", "#!/bin/sh\necho '[]'\n"),
+            ("codex", "#!/bin/sh\nexit 1\n"),
+            ("shell", "#!/bin/sh\nprintf '\\n%s' \"$PATH\"\n"),
+        ] {
             fs::write(bin.join(name), script).unwrap();
             #[cfg(unix)]
             fs::set_permissions(bin.join(name), std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
@@ -312,7 +368,10 @@ fn memory_kb() -> String {
 /// Processor time this process has used, in seconds.
 fn cpu_seconds() -> f64 {
     let out = Command::new("ps").args(["-o", "time=", "-p", &std::process::id().to_string()]).output().unwrap();
-    String::from_utf8_lossy(&out.stdout).trim().split(':').fold(0.0, |total, part| total * 60.0 + part.parse::<f64>().unwrap_or(0.0))
+    String::from_utf8_lossy(&out.stdout)
+        .trim()
+        .split(':')
+        .fold(0.0, |total, part| total * 60.0 + part.parse::<f64>().unwrap_or(0.0))
 }
 
 fn main() {
@@ -337,7 +396,9 @@ fn main() {
     timed("scan without changes, same reader", 3, || assert_eq!(history.scan(&mut ingester, &mut store), 0));
     let longest: String = store
         .conn
-        .query_row("SELECT dst FROM edge WHERE rel = 'said_in' GROUP BY dst ORDER BY count(*) DESC LIMIT 1", [], |r| r.get(0))
+        .query_row("SELECT dst FROM edge WHERE rel = 'said_in' GROUP BY dst ORDER BY count(*) DESC LIMIT 1", [], |r| {
+            r.get(0)
+        })
         .unwrap();
     drop(store);
 
@@ -374,13 +435,21 @@ fn main() {
         }
         done.store(true, Ordering::Relaxed);
     });
-    println!("overview and messages while searching: at most {:.1?}", Duration::from_micros(worst.swap(0, Ordering::Relaxed)));
+    println!(
+        "overview and messages while searching: at most {:.1?}",
+        Duration::from_micros(worst.swap(0, Ordering::Relaxed))
+    );
     done.store(false, Ordering::Relaxed);
     let grown = folders.transcripts().into_iter().max_by_key(|(_, p)| p.metadata().unwrap().len()).unwrap().1;
     let mut file = fs::File::options().append(true).open(&grown).unwrap();
     let mut rng = Rng(7);
     for _ in 0..2000 {
-        writeln!(file, "{}", json!({"type":"user","timestamp":iso(now()),"origin":{"kind":"human"},"message":{"content":rng.words(30)}})).unwrap();
+        writeln!(
+            file,
+            "{}",
+            json!({"type":"user","timestamp":iso(now()),"origin":{"kind":"human"},"message":{"content":rng.words(30)}})
+        )
+        .unwrap();
     }
     std::thread::scope(|s| {
         s.spawn(read);
@@ -390,7 +459,10 @@ fn main() {
         println!("scan with one grown transcript: {:.1?}", begun.elapsed());
         done.store(true, Ordering::Relaxed);
     });
-    println!("overview and messages while reading it: at most {:.1?}", Duration::from_micros(worst.load(Ordering::Relaxed)));
+    println!(
+        "overview and messages while reading it: at most {:.1?}",
+        Duration::from_micros(worst.load(Ordering::Relaxed))
+    );
 
     let (cpu, begun) = (cpu_seconds(), Instant::now());
     app.start(|| {});
@@ -398,7 +470,11 @@ fn main() {
     println!("memory just after the engine started: {} kB", memory_kb());
     std::thread::sleep(Duration::from_secs(13));
     let used = cpu_seconds() - cpu;
-    println!("idle for {:.0?}: {used:.2} s of processor time, {:.1}%", begun.elapsed(), 100.0 * used / begun.elapsed().as_secs_f64());
+    println!(
+        "idle for {:.0?}: {used:.2} s of processor time, {:.1}%",
+        begun.elapsed(),
+        100.0 * used / begun.elapsed().as_secs_f64()
+    );
     worst.store(0, Ordering::Relaxed);
     done.store(false, Ordering::Relaxed);
     app.import_again();

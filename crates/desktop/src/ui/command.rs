@@ -14,7 +14,10 @@ use std::ops::Range;
 /// The words above a group of rows.
 pub fn heading(words: impl Into<SharedString>, cx: &App) -> Div {
     let heading = h_flex().w_full().h(theme::PALETTE_HEADING).px(theme::CLOSE).pt(theme::CLOSE).pb(theme::TIGHT);
-    heading.text_size(theme::SMALL).text_color(cx.theme().muted_foreground).child(div().min_w_0().truncate().child(words.into()))
+    heading
+        .text_size(theme::SMALL)
+        .text_color(cx.theme().muted_foreground)
+        .child(div().min_w_0().truncate().child(words.into()))
 }
 
 /// What a row says.
@@ -29,7 +32,14 @@ pub struct Says {
 
 /// One row: its icon, its words, and quiet details at the right end. Of these the first is cut when it is long, never the
 /// last one.
-pub fn row(id: (&'static str, usize), lit: bool, icon: AnyElement, words: AnyElement, beside: Option<(AnyElement, String)>, cx: &App) -> Stateful<Div> {
+pub fn row(
+    id: (&'static str, usize),
+    lit: bool,
+    icon: AnyElement,
+    words: AnyElement,
+    beside: Option<(AnyElement, String)>,
+    cx: &App,
+) -> Stateful<Div> {
     let theme = cx.theme();
     h_flex()
         .id(id)
@@ -44,7 +54,8 @@ pub fn row(id: (&'static str, usize), lit: bool, icon: AnyElement, words: AnyEle
         .child(icon)
         .child(div().flex_1().min_w_0().child(words))
         .when_some(beside, |d, (place, ago)| {
-            let beside = h_flex().flex_none().max_w(relative(0.4)).text_size(theme::SMALL).text_color(theme.muted_foreground);
+            let beside =
+                h_flex().flex_none().max_w(relative(0.4)).text_size(theme::SMALL).text_color(theme.muted_foreground);
             // It ends at a whole letter, and what is left of its room belongs before it.
             let ago = (!ago.is_empty()).then(|| div().flex_none().child(format!(" · {ago}")));
             d.child(beside.child(div().min_w_0().truncate().text_right().child(place)).children(ago))
@@ -83,8 +94,15 @@ pub fn name(name: &str, marks: Vec<Range<usize>>, cx: &App) -> AnyElement {
     if marks.is_empty() || name.contains("[secret") {
         return secret::line("name", name, cx);
     }
-    let strong = HighlightStyle { font_weight: Some(FontWeight::BOLD), color: Some(cx.theme().foreground), ..Default::default() };
-    div().truncate().child(StyledText::new(name.to_string()).with_highlights(marks.into_iter().map(|mark| (mark, strong)))).into_any_element()
+    let strong = HighlightStyle {
+        font_weight: Some(FontWeight::BOLD),
+        color: Some(cx.theme().foreground),
+        ..Default::default()
+    };
+    div()
+        .truncate()
+        .child(StyledText::new(name.to_string()).with_highlights(marks.into_iter().map(|mark| (mark, strong))))
+        .into_any_element()
 }
 
 /// The words that matched arrive between \u{2} and \u{3}.

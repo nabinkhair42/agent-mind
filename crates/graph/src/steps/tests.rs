@@ -31,7 +31,10 @@ fn column(store: &Store, sql: &str) -> Vec<String> {
 
 /// The steps before the message that says `text`.
 fn before(store: &Store, text: &str) -> Option<Vec<Step>> {
-    let row = store.conn.query_row("SELECT rowid FROM node WHERE kind IN ('message', 'submessage') AND body = ?1", [text], |r| r.get(0)).unwrap();
+    let row = store
+        .conn
+        .query_row("SELECT rowid FROM node WHERE kind IN ('message', 'submessage') AND body = ?1", [text], |r| r.get(0))
+        .unwrap();
     stretch(&store.conn, row).unwrap().unwrap().steps().unwrap()
 }
 
@@ -50,38 +53,71 @@ fn a_step_opens_to_what_its_transcript_says_came_back() {
     let (dir, mut store) = setup("output");
     let b = A.replace('1', "2");
     let c = A.replace('1', "3");
-    let long = (1..=320).map(|n| format!("line {n}\n")).collect::<String>() + "\u{1b}[32m10%\r100%\u{1b}[0m password=zebrafish1\n";
+    let long = (1..=320).map(|n| format!("line {n}\n")).collect::<String>()
+        + "\u{1b}[32m10%\r100%\u{1b}[0m password=zebrafish1\n";
     let claude = |role: &str, part: Value| json!({"type":role,"timestamp":at(1),"message":{"content":[part]}});
-    let used = |id: &str, name: &str, input: Value| claude("assistant", json!({"type":"tool_use","id":id,"name":name,"input":input}));
-    let back = |id: &str, content: Value| claude("user", json!({"type":"tool_result","tool_use_id":id,"content":content}));
+    let used = |id: &str, name: &str, input: Value| {
+        claude("assistant", json!({"type":"tool_use","id":id,"name":name,"input":input}))
+    };
+    let back =
+        |id: &str, content: Value| claude("user", json!({"type":"tool_result","tool_use_id":id,"content":content}));
     let command = format!("cargo test {}", "x".repeat(400));
-    read(&mut store, Agent::Claude, &dir.join(format!("projects/s/{A}.jsonl")), &[
-        claude("user", json!({"type":"text","text":"Go"})),
-        used("a", "Bash", json!({"command":command})),
-        used("b", "Read", json!({"file_path":"/none/a.rs"})),
-        used("c", "Agent", json!({"description":"Look"})),
-        used("d", "mcp__shop__find", json!({"id":7})),
-        used("e", "Bash", json!({"command":"sleep 9"})),
-        back("a", json!(long)),
-        back("b", json!("fn main() {}")),
-        back("c", json!([{"type":"text","text":"Three."},{"type":"image","source":{}}])),
-        back("d", json!("")),
-    ]);
+    read(
+        &mut store,
+        Agent::Claude,
+        &dir.join(format!("projects/s/{A}.jsonl")),
+        &[
+            claude("user", json!({"type":"text","text":"Go"})),
+            used("a", "Bash", json!({"command":command})),
+            used("b", "Read", json!({"file_path":"/none/a.rs"})),
+            used("c", "Agent", json!({"description":"Look"})),
+            used("d", "mcp__shop__find", json!({"id":7})),
+            used("e", "Bash", json!({"command":"sleep 9"})),
+            back("a", json!(long)),
+            back("b", json!("fn main() {}")),
+            back("c", json!([{"type":"text","text":"Three."},{"type":"image","source":{}}])),
+            back("d", json!("")),
+        ],
+    );
     let codex = |kind: &str, payload: Value| json!({"type":kind,"timestamp":at(1),"payload":payload});
-    read(&mut store, Agent::Codex, &dir.join(format!("sessions/rollout-2026-01-02T03-04-05-{b}.jsonl")), &[
-        codex("response_item", json!({"type":"message","role":"user","content":[{"text":"Go"}]})),
-        codex("response_item", json!({"type":"function_call","name":"exec_command","call_id":"a","arguments":"{\"cmd\":\"ls\"}"})),
-        codex("response_item", json!({"type":"function_call_output","call_id":"a","output":"Chunk ID: 1\nWall time: 0.1 seconds\nProcess exited with code 0\nOutput:\ncart.rs"})),
-        codex("event_msg", json!({"type":"item_completed","item":{"id":"b","type":"McpToolCall","server":"shop","tool":"find","result":{"content":[{"type":"text","text":"7"}]}}})),
-        codex("event_msg", json!({"type":"item_completed","item":{"id":"c","type":"CommandExecution","command":["bash","-lc","rg cents"],"parsed_cmd":[{"type":"search","query":"cents"}],"aggregated_output":"a.rs"}})),
-    ]);
+    read(
+        &mut store,
+        Agent::Codex,
+        &dir.join(format!("sessions/rollout-2026-01-02T03-04-05-{b}.jsonl")),
+        &[
+            codex("response_item", json!({"type":"message","role":"user","content":[{"text":"Go"}]})),
+            codex(
+                "response_item",
+                json!({"type":"function_call","name":"exec_command","call_id":"a","arguments":"{\"cmd\":\"ls\"}"}),
+            ),
+            codex(
+                "response_item",
+                json!({"type":"function_call_output","call_id":"a","output":"Chunk ID: 1\nWall time: 0.1 seconds\nProcess exited with code 0\nOutput:\ncart.rs"}),
+            ),
+            codex(
+                "event_msg",
+                json!({"type":"item_completed","item":{"id":"b","type":"McpToolCall","server":"shop","tool":"find","result":{"content":[{"type":"text","text":"7"}]}}}),
+            ),
+            codex(
+                "event_msg",
+                json!({"type":"item_completed","item":{"id":"c","type":"CommandExecution","command":["bash","-lc","rg cents"],"parsed_cmd":[{"type":"search","query":"cents"}],"aggregated_output":"a.rs"}}),
+            ),
+        ],
+    );
     let copilot = |kind: &str, data: Value| json!({"type":kind,"timestamp":at(1),"data":data});
-    read(&mut store, Agent::Copilot, &dir.join(format!("session-state/{c}/events.jsonl")), &[
-        copilot("user.message", json!({"content":"Go"})),
-        copilot("tool.execution_start", json!({"toolCallId":"a","toolName":"bash","arguments":{"command":"ls"}})),
-        copilot("tool.execution_complete", json!({"toolCallId":"a","success":true,"result":{"content":"cart.rs"}})),
-    ]);
-    let output = |session: &str, id: &str| record(&store.conn, &format!("session:{session}")).unwrap().unwrap().output(id).unwrap();
+    read(
+        &mut store,
+        Agent::Copilot,
+        &dir.join(format!("session-state/{c}/events.jsonl")),
+        &[
+            copilot("user.message", json!({"content":"Go"})),
+            copilot("tool.execution_start", json!({"toolCallId":"a","toolName":"bash","arguments":{"command":"ls"}})),
+            copilot("tool.execution_complete", json!({"toolCallId":"a","success":true,"result":{"content":"cart.rs"}})),
+        ],
+    );
+    let output = |session: &str, id: &str| {
+        record(&store.conn, &format!("session:{session}")).unwrap().unwrap().output(id).unwrap()
+    };
     let says = |session: &str, id: &str| output(session, id).map(|output| (output.asked, output.text));
 
     let whole = output(A, "a").unwrap();
@@ -120,28 +156,45 @@ fn a_tool_is_known_by_the_names_of_every_agent() {
     assert_eq!(known("apply_patch", json!(patch)), "Changed a.rs, b.rs");
     assert_eq!(known("Task", json!({"description":"Check the invoices","prompt":"long"})), "Asked Check the invoices");
     assert_eq!(known("mcp__shop__find_order", json!({"id":7})), "Used shop find_order");
-    assert_eq!(known("mcp__agentmind__find_session", json!({"words":"it's slow"})), r#"Used agentmind sessions "it's slow""#);
-    assert_eq!(known("mcp__agentmind__read_session", json!({"session":"sign in","limit":10})), r#"Used agentmind read "sign in""#);
+    assert_eq!(
+        known("mcp__agentmind__find_session", json!({"words":"it's slow"})),
+        r#"Used agentmind sessions "it's slow""#
+    );
+    assert_eq!(
+        known("mcp__agentmind__read_session", json!({"session":"sign in","limit":10})),
+        r#"Used agentmind read "sign in""#
+    );
     // Its input is not written yet.
     assert_eq!((known("Bash", Value::Null), known("Read", json!({}))), ("Ran ".into(), "Read ".into()));
-    assert_eq!((known("WebFetch", json!({})), known("TaskStop", json!({"task_id":"b"}))), ("Used WebFetch".into(), "Used TaskStop".into()));
+    assert_eq!(
+        (known("WebFetch", json!({})), known("TaskStop", json!({"task_id":"b"}))),
+        ("Used WebFetch".into(), "Used TaskStop".into())
+    );
     assert_eq!(known("Skill", json!({"skill":"pdf"})), "Used the skill pdf");
-    assert_eq!([titled("**Counting**\n\nIn cents."), titled("**Bold** words first")], [("Counting", "In cents."), ("", "**Bold** words first")]);
+    assert_eq!(
+        [titled("**Counting**\n\nIn cents."), titled("**Bold** words first")],
+        [("Counting", "In cents."), ("", "**Bold** words first")]
+    );
 }
 
 #[test]
 fn claude_steps_are_read_when_somebody_looks_and_never_stored() {
     let (dir, mut store) = setup("claude");
     let user = |s, text: &str| json!({"type":"user","timestamp":at(s),"cwd":"/none/shop","origin":{"kind":"human"},"message":{"content":text}});
-    let says = |s, part: Value| json!({"type":"assistant","timestamp":at(s),"cwd":"/none/shop","message":{"content":[part]}});
+    let says =
+        |s, part: Value| json!({"type":"assistant","timestamp":at(s),"cwd":"/none/shop","message":{"content":[part]}});
     let ran = |s, id: &str, failed: bool, out: &str| json!({"type":"user","timestamp":at(s),"message":{"content":[{"type":"tool_result","tool_use_id":id,"is_error":failed,"content":out}]}});
-    let call = |s, id: &str, name: &str, input: Value| says(s, json!({"type":"tool_use","id":id,"name":name,"input":input}));
+    let call =
+        |s, id: &str, name: &str, input: Value| says(s, json!({"type":"tool_use","id":id,"name":name,"input":input}));
     let ends = |s, text: &str| {
         let mut row = says(s, json!({"type":"text","text":text}));
         row["message"]["stop_reason"] = json!("end_turn");
         row
     };
-    let mut thinks = says(3, json!({"type":"thinking","thinking":"Half a cent? The password=zebrafish1 is in there.","signature":"x"}));
+    let mut thinks = says(
+        3,
+        json!({"type":"thinking","thinking":"Half a cent? The password=zebrafish1 is in there.","signature":"x"}),
+    );
     thinks["thinkingDurationMs"] = json!(2810);
     let mut other = call(9, "h", "Bash", json!({"command":"rm of a helper"}));
     other["isSidechain"] = json!(true);
@@ -165,15 +218,26 @@ fn claude_steps_are_read_when_somebody_looks_and_never_stored() {
     let [thought, looked, failed] = &words(&steps)[..] else { panic!("{steps:?}") };
     assert!(thought.starts_with("Thought , 2810: Half a cent?") && !thought.contains("zebrafish1"), "{thought}");
     assert_eq!(looked, "Read src/cart.rs, 1000");
-    assert!(failed.starts_with("Ran cargo test \\ -p shop, 10000, failed: one\nleft: 1049\n") && !failed.contains("quokka77"), "{failed}");
+    assert!(
+        failed.starts_with("Ran cargo test \\ -p shop, 10000, failed: one\nleft: 1049\n")
+            && !failed.contains("quokka77"),
+        "{failed}"
+    );
     assert_eq!(before(&store, "You are welcome.").unwrap(), []);
 
     // Only that it thought and worked is kept, where neither search nor teammates look.
-    let kept = "SELECT owner || title || coalesce(ms, '') || text FROM thought UNION ALL SELECT owner || at FROM worked";
+    let kept =
+        "SELECT owner || title || coalesce(ms, '') || text FROM thought UNION ALL SELECT owner || at FROM worked";
     assert_eq!(column(&store, kept), [format!("session:{A}28101"), format!("session:{A}{}", at(4))]);
-    assert_eq!(column(&store, "SELECT id FROM node WHERE body LIKE '%cent?%' OR label LIKE '%cent?%' OR body LIKE '%cargo%'"), [""; 0]);
+    assert_eq!(
+        column(&store, "SELECT id FROM node WHERE body LIKE '%cent?%' OR label LIKE '%cent?%' OR body LIKE '%cargo%'"),
+        [""; 0]
+    );
     // The first turn has the time that Claude Code says, the second goes from the question to the answer.
-    assert_eq!(column(&store, "SELECT ended || ' ' || ms FROM turn_time ORDER BY ended"), [format!("{} 18000", at(18)), format!("{} 1000", at(61))]);
+    assert_eq!(
+        column(&store, "SELECT ended || ' ' || ms FROM turn_time ORDER BY ended"),
+        [format!("{} 18000", at(18)), format!("{} 1000", at(61))]
+    );
 
     // Written anew, so the old places in it are wrong.
     read(&mut store, Agent::Claude, &path, &[user(0, "Something else entirely"), ends(9, "Fine.")]);
@@ -194,7 +258,11 @@ fn a_graph_of_an_older_version_gets_what_it_lacks_once_and_nothing_twice() {
     };
     let rows = |task: &str, answer: &str| {
         let work = json!({"content":[{"type":"thinking","thinking":"In cents."},{"type":"tool_use","id":"a","name":"Edit","input":{"file_path":"/none/shop/a.rs"}}]});
-        [row(0, "user", json!({"content":task})), row(3, "assistant", work), row(9, "assistant", json!({"content":[{"type":"text","text":answer}]}))]
+        [
+            row(0, "user", json!({"content":task})),
+            row(3, "assistant", work),
+            row(9, "assistant", json!({"content":[{"type":"text","text":answer}]})),
+        ]
     };
     let project = dir.join("projects").join("shop");
     let (path, helper) = (project.join(format!("{A}.jsonl")), project.join(A).join("subagents").join("agent-a1.jsonl"));
@@ -207,12 +275,18 @@ fn a_graph_of_an_older_version_gets_what_it_lacks_once_and_nothing_twice() {
     assert_eq!(fresh.len(), 6, "{fresh:?}");
 
     // As the older version left it: its three tables are made empty when it opens.
-    store.conn.execute_batch("DELETE FROM thought; DELETE FROM worked; DELETE FROM turn_time; ALTER TABLE source DROP COLUMN noted").unwrap();
+    store
+        .conn
+        .execute_batch(
+            "DELETE FROM thought; DELETE FROM worked; DELETE FROM turn_time; ALTER TABLE source DROP COLUMN noted",
+        )
+        .unwrap();
     drop(store);
     let mut store = Store::open(&dir.join("t.db")).unwrap();
     // The session goes on before anybody opens it.
     let mut more = std::fs::OpenOptions::new().append(true).open(&path).unwrap();
-    std::io::Write::write_all(&mut more, format!("{}\n", row(60, "user", json!({"content":"Thanks"}))).as_bytes()).unwrap();
+    std::io::Write::write_all(&mut more, format!("{}\n", row(60, "user", json!({"content":"Thanks"}))).as_bytes())
+        .unwrap();
     Ingester::new().file(&mut store, Agent::Claude, &path).unwrap();
     assert_eq!(column(&store, notes), [""; 0]);
 
@@ -235,19 +309,43 @@ fn a_graph_of_an_older_version_gets_what_it_lacks_once_and_nothing_twice() {
 fn codex_steps_come_from_its_own_rows_or_from_the_calls() {
     let (dir, mut store) = setup("codex");
     let row = |s, kind: &str, payload: Value| json!({"type":kind,"timestamp":at(s),"payload":payload});
-    let said = |s, who: &str, text: &str| row(s, "response_item", json!({"type":"message","role":who,"content":[{"type":"input_text","text":text}]}));
-    let item = |s, ms: i64, item: Value| row(s, "event_msg", json!({"type":"item_completed","item":item,"started_at_ms":1000,"completed_at_ms":1000 + ms}));
+    let said = |s, who: &str, text: &str| {
+        row(s, "response_item", json!({"type":"message","role":who,"content":[{"type":"input_text","text":text}]}))
+    };
+    let item = |s, ms: i64, item: Value| {
+        row(
+            s,
+            "event_msg",
+            json!({"type":"item_completed","item":item,"started_at_ms":1000,"completed_at_ms":1000 + ms}),
+        )
+    };
     let meta = row(0, "session_meta", json!({"id":A,"cwd":"/none/shop"}));
     let path = dir.join("sessions").join("2026").join(format!("rollout-2026-01-02T03-04-05-{A}.jsonl"));
     let rows = [
         meta.clone(),
         said(1, "user", "Count in cents"),
         item(3, 1400, json!({"type":"Reasoning","id":"r1"})),
-        row(3, "response_item", json!({"type":"reasoning","id":"r1","summary":[{"type":"summary_text","text":"**Counting money**\n\nIn cents."}],"encrypted_content":"never"})),
+        row(
+            3,
+            "response_item",
+            json!({"type":"reasoning","id":"r1","summary":[{"type":"summary_text","text":"**Counting money**\n\nIn cents."}],"encrypted_content":"never"}),
+        ),
         row(4, "response_item", json!({"type":"custom_tool_call","call_id":"c1","name":"exec","input":"await run()"})),
-        item(5, 20, json!({"type":"CommandExecution","id":"x1","command":["bash","-lc","cat a.rs"],"parsed_cmd":[{"type":"read","cmd":"cat a.rs","name":"a.rs","path":"src/a.rs"}],"status":"completed"})),
-        item(6, 5000, json!({"type":"CommandExecution","id":"x2","command":["bash","-lc","cargo test"],"parsed_cmd":[{"type":"unknown","cmd":"cargo test"}],"status":"failed","aggregated_output":"left: 1049","exit_code":101})),
-        item(7, 10, json!({"type":"FileChange","id":"x3","changes":{"/none/shop/a.rs":{},"/none/shop/b.rs":{}},"status":"completed"})),
+        item(
+            5,
+            20,
+            json!({"type":"CommandExecution","id":"x1","command":["bash","-lc","cat a.rs"],"parsed_cmd":[{"type":"read","cmd":"cat a.rs","name":"a.rs","path":"src/a.rs"}],"status":"completed"}),
+        ),
+        item(
+            6,
+            5000,
+            json!({"type":"CommandExecution","id":"x2","command":["bash","-lc","cargo test"],"parsed_cmd":[{"type":"unknown","cmd":"cargo test"}],"status":"failed","aggregated_output":"left: 1049","exit_code":101}),
+        ),
+        item(
+            7,
+            10,
+            json!({"type":"FileChange","id":"x3","changes":{"/none/shop/a.rs":{},"/none/shop/b.rs":{}},"status":"completed"}),
+        ),
         row(8, "response_item", json!({"type":"custom_tool_call_output","call_id":"c1","output":"done"})),
         said(9, "assistant", "It counts in cents."),
         row(10, "event_msg", json!({"type":"task_complete","duration_ms":9000})),
@@ -272,8 +370,16 @@ fn codex_steps_come_from_its_own_rows_or_from_the_calls() {
 
     // Older ones have only the calls, and the exit code in the words of the output.
     let (_, mut store) = setup("codex");
-    let call = |s, id: &str, command: &str| row(s, "response_item", json!({"type":"function_call","call_id":id,"name":"exec_command","arguments":json!({"cmd":command}).to_string()}));
-    let out = |s, id: &str, output: &str| row(s, "response_item", json!({"type":"function_call_output","call_id":id,"output":output}));
+    let call = |s, id: &str, command: &str| {
+        row(
+            s,
+            "response_item",
+            json!({"type":"function_call","call_id":id,"name":"exec_command","arguments":json!({"cmd":command}).to_string()}),
+        )
+    };
+    let out = |s, id: &str, output: &str| {
+        row(s, "response_item", json!({"type":"function_call_output","call_id":id,"output":output}))
+    };
     let rows = [
         meta,
         said(1, "user", "Test it"),
@@ -296,19 +402,34 @@ fn copilot_and_antigravity_steps_are_read_too() {
     let (dir, mut store) = setup("copilot");
     let row = |s, kind: &str, data: Value| json!({"type":kind,"timestamp":at(s),"data":data});
     let path = dir.join("session-state").join(A).join("events.jsonl");
-    let mut helper = row(5, "tool.execution_start", json!({"toolCallId":"h","toolName":"bash","arguments":{"command":"of a helper"}}));
+    let mut helper = row(
+        5,
+        "tool.execution_start",
+        json!({"toolCallId":"h","toolName":"bash","arguments":{"command":"of a helper"}}),
+    );
     helper["agentId"] = json!("agent-1");
     let rows = [
         row(0, "session.start", json!({"context":{"cwd":"/none/shop"}})),
         row(1, "user.message", json!({"content":"Test it"})),
-        row(2, "assistant.message", json!({"content":"","reasoningText":"The tests first.","reasoningOpaque":"never","toolRequests":[{"name":"bash"}]})),
-        row(3, "tool.execution_start", json!({"toolCallId":"a","toolName":"bash","arguments":{"command":"cargo test"}})),
+        row(
+            2,
+            "assistant.message",
+            json!({"content":"","reasoningText":"The tests first.","reasoningOpaque":"never","toolRequests":[{"name":"bash"}]}),
+        ),
+        row(
+            3,
+            "tool.execution_start",
+            json!({"toolCallId":"a","toolName":"bash","arguments":{"command":"cargo test"}}),
+        ),
         helper,
         row(7, "tool.execution_complete", json!({"toolCallId":"a","success":false,"error":{"message":"left: 1049"}})),
         row(8, "assistant.message", json!({"content":"It fails.","toolRequests":[]})),
     ];
     read(&mut store, Agent::Copilot, &path, &rows);
-    assert_eq!(words(&before(&store, "It fails.").unwrap()), ["Thought : The tests first.", "Ran cargo test, 4000, failed: left: 1049"]);
+    assert_eq!(
+        words(&before(&store, "It fails.").unwrap()),
+        ["Thought : The tests first.", "Ran cargo test, 4000, failed: left: 1049"]
+    );
     assert_eq!(column(&store, "SELECT ended || ' ' || ms FROM turn_time"), [format!("{} 7000", at(8))]);
     drop(store);
 
@@ -317,8 +438,19 @@ fn copilot_and_antigravity_steps_are_read_too() {
     let mut plan = step(2, "MODEL", "PLANNER_RESPONSE", "");
     plan["thinking"] = json!("The tests first.");
     plan["tool_calls"] = json!([{"name":"run_command","args":{"CommandLine":"cargo test"}}]);
-    let path = dir.join("antigravity-cli").join("brain").join(A).join(".system_generated").join("logs").join("transcript.jsonl");
-    read(&mut store, Agent::Antigravity, &path, &[step(1, "USER_EXPLICIT", "USER_INPUT", "Test it"), plan, step(3, "MODEL", "PLANNER_RESPONSE", "It works.")]);
+    let path = dir
+        .join("antigravity-cli")
+        .join("brain")
+        .join(A)
+        .join(".system_generated")
+        .join("logs")
+        .join("transcript.jsonl");
+    read(
+        &mut store,
+        Agent::Antigravity,
+        &path,
+        &[step(1, "USER_EXPLICIT", "USER_INPUT", "Test it"), plan, step(3, "MODEL", "PLANNER_RESPONSE", "It works.")],
+    );
     assert_eq!(words(&before(&store, "It works.").unwrap()), ["Thought : The tests first.", "Ran cargo test"]);
     drop(store);
     std::fs::remove_dir_all(&dir).unwrap();
@@ -328,7 +460,8 @@ fn copilot_and_antigravity_steps_are_read_too() {
 fn kiro_steps_are_read_from_both_of_its_forms() {
     let (dir, mut store) = setup("kiro");
     let row = |s, payload: Value| json!({"timestamp":at(s),"payload":payload});
-    let call = |s, name: &str, args: Value| row(s, json!({"type":"tool_call","toolCallId":"a","toolName":name,"args":args}));
+    let call =
+        |s, name: &str, args: Value| row(s, json!({"type":"tool_call","toolCallId":"a","toolName":name,"args":args}));
     let path = dir.join("sessions").join("0a").join("sess_a").join("messages.jsonl");
     let rows = [
         row(1, json!({"type":"user","content":"Test it"})),
@@ -338,7 +471,10 @@ fn kiro_steps_are_read_from_both_of_its_forms() {
         row(6, json!({"type":"assistant","operationType":"Say","content":"It works."})),
     ];
     read(&mut store, Agent::Kiro, &path, &rows);
-    assert_eq!(words(&before(&store, "It works.").unwrap()), ["Thought : The tests first.", "Ran cargo test", "Changed src/old.rs"]);
+    assert_eq!(
+        words(&before(&store, "It works.").unwrap()),
+        ["Thought : The tests first.", "Ran cargo test", "Changed src/old.rs"]
+    );
     assert_eq!(column(&store, "SELECT owner || ' ' || at FROM worked"), [format!("session:sess_a {}", at(4))]);
     assert_eq!(column(&store, "SELECT owner || ' ' || at FROM thought"), [format!("session:sess_a {}", at(2))]);
 
@@ -346,7 +482,10 @@ fn kiro_steps_are_read_from_both_of_its_forms() {
     let path = dir.join("sessions").join("cli").join("b.jsonl");
     let rows = [
         row("Prompt", json!([{"kind":"text","data":"Count it"}])),
-        row("AssistantMessage", json!([{"kind":"toolUse","data":{"toolUseId":"1","name":"write","input":{"command":"create","path":"src/a.rs"}}}])),
+        row(
+            "AssistantMessage",
+            json!([{"kind":"toolUse","data":{"toolUseId":"1","name":"write","input":{"command":"create","path":"src/a.rs"}}}]),
+        ),
         row("AssistantMessage", json!([{"kind":"text","data":"Counted."}])),
     ];
     read(&mut store, Agent::Kiro, &path, &rows);
@@ -363,7 +502,14 @@ fn cursors_steps_are_read() {
     let path = dir.join("agent-transcripts").join("a").join("a.jsonl");
     let rows = [
         row("user", json!([{"type":"text","text":"<user_query>Test it</user_query>"}])),
-        row("assistant", json!([uses("Shell", json!({"command":"cargo test"})), uses("Glob", json!({"glob_pattern":"*.rs"})), uses("Delete", json!({"path":"src/old.rs"}))])),
+        row(
+            "assistant",
+            json!([
+                uses("Shell", json!({"command":"cargo test"})),
+                uses("Glob", json!({"glob_pattern":"*.rs"})),
+                uses("Delete", json!({"path":"src/old.rs"}))
+            ]),
+        ),
         row("assistant", json!([{"type":"text","text":"It works."}])),
     ];
     read(&mut store, Agent::Cursor, &path, &rows);
@@ -380,10 +526,23 @@ fn files_and_commits_of_the_graph_stand_where_they_were_made() {
         Step::new(Kind::Ran, "git commit -m x"),
         Step::new(Kind::Ran, "cargo test"),
     ];
-    let known = vec![Step::new(Kind::Changed, "src/a.rs"), Step::new(Kind::Changed, "src/of-a-helper.rs"), Step::new(Kind::Committed, "Count in cents")];
+    let known = vec![
+        Step::new(Kind::Changed, "src/a.rs"),
+        Step::new(Kind::Changed, "src/of-a-helper.rs"),
+        Step::new(Kind::Committed, "Count in cents"),
+    ];
     let files = ["a.rs", "src/a.rs", "src/of-a-helper.rs"].map(String::from);
     let all = words(&merge(steps, known.clone(), &files));
-    assert_eq!(all, ["Changed src/a.rs", "Ran git commit -m x", "Committed Count in cents", "Ran cargo test", "Changed src/of-a-helper.rs"]);
+    assert_eq!(
+        all,
+        [
+            "Changed src/a.rs",
+            "Ran git commit -m x",
+            "Committed Count in cents",
+            "Ran cargo test",
+            "Changed src/of-a-helper.rs"
+        ]
+    );
     assert_eq!(merge(Vec::new(), known.clone(), &files), known, "what a teammate's session shows");
 }
 
@@ -391,21 +550,41 @@ fn files_and_commits_of_the_graph_stand_where_they_were_made() {
 fn a_finished_turn_has_one_line_for_its_list() {
     let (dir, mut store) = setup("list");
     let row = |role: &str, part: Value| json!({"type":role,"timestamp":at(1),"message":{"content":[part]}});
-    let uses = |id: &str, name: &str, input: Value| row("assistant", json!({"type":"tool_use","id":id,"name":name,"input":input}));
+    let uses = |id: &str, name: &str, input: Value| {
+        row("assistant", json!({"type":"tool_use","id":id,"name":name,"input":input}))
+    };
     let plan = |id: &str, input: Value| uses(id, "mcp__ccd_turn__update_plan", input);
-    read(&mut store, Agent::Claude, &dir.join(format!("projects/s/{A}.jsonl")), &[
-        row("user", json!({"type":"text","text":"Go"})),
-        plan("a", json!({"items":[{"content":"Tests with password=zebrafish1","status":"in_progress"},{"content":"Docs","status":"pending"}]})),
-        uses("b", "Bash", json!({"command":"cargo test"})),
-        row("assistant", json!({"type":"text","text":"The tests pass."})),
-        plan("c", json!({"advance":true})),
-        uses("d", "Bash", json!({"command":"cargo doc"})),
-        plan("e", json!({"done":[2]})),
-        uses("f", "mcp__ccd_turn__wrap_up", json!({"recap":"Done."})),
-        row("assistant", json!({"type":"text","text":"All done."})),
-    ]);
+    read(
+        &mut store,
+        Agent::Claude,
+        &dir.join(format!("projects/s/{A}.jsonl")),
+        &[
+            row("user", json!({"type":"text","text":"Go"})),
+            plan(
+                "a",
+                json!({"items":[{"content":"Tests with password=zebrafish1","status":"in_progress"},{"content":"Docs","status":"pending"}]}),
+            ),
+            uses("b", "Bash", json!({"command":"cargo test"})),
+            row("assistant", json!({"type":"text","text":"The tests pass."})),
+            plan("c", json!({"advance":true})),
+            uses("d", "Bash", json!({"command":"cargo doc"})),
+            plan("e", json!({"done":[2]})),
+            uses("f", "mcp__ccd_turn__wrap_up", json!({"recap":"Done."})),
+            row("assistant", json!({"type":"text","text":"All done."})),
+        ],
+    );
     let list = |docs: &str| format!("Used ccd_turn update_plan: - [{docs}] Docs");
-    let shown = |text: &str| words(&before(&store, text).unwrap()).into_iter().map(|line| line.replace("- [x] Tests with password=[secret removed: password]\n", "").replace("- [~] Tests with password=[secret removed: password]\n", "").trim().to_string()).collect::<Vec<_>>();
+    let shown = |text: &str| {
+        words(&before(&store, text).unwrap())
+            .into_iter()
+            .map(|line| {
+                line.replace("- [x] Tests with password=[secret removed: password]\n", "")
+                    .replace("- [~] Tests with password=[secret removed: password]\n", "")
+                    .trim()
+                    .to_string()
+            })
+            .collect::<Vec<_>>()
+    };
     assert_eq!(shown("The tests pass."), [list(" "), "Ran cargo test".into()]);
     // The list was made before an earlier message.
     assert_eq!(shown("All done."), ["Ran cargo doc".into(), list("x")]);

@@ -25,7 +25,10 @@ fn window(cx: &mut TestAppContext) -> &mut VisualTestContext {
 fn each_key_of_a_shortcut_has_a_cap() {
     let mac = cfg!(target_os = "macos");
     let of = |keys| faces(&Keystroke::parse(keys).unwrap());
-    assert_eq!(of(if mac { "cmd-shift-b" } else { "ctrl-shift-b" }), if mac { ["⇧", "⌘", "B"] } else { ["Ctrl", "Shift", "B"] });
+    assert_eq!(
+        of(if mac { "cmd-shift-b" } else { "ctrl-shift-b" }),
+        if mac { ["⇧", "⌘", "B"] } else { ["Ctrl", "Shift", "B"] }
+    );
     assert_eq!(of(if mac { "cmd-," } else { "ctrl-," }), if mac { ["⌘", ","] } else { ["Ctrl", ","] });
     assert_eq!(of("alt-pageup"), [if mac { "⌥" } else { "Alt" }, "Page Up"]);
     assert_eq!(of("escape"), ["Esc"]);

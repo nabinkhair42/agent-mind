@@ -39,7 +39,9 @@ pub const FIND: &str = "find_session";
 /// The agent's own id of the session whose agent runs this program. By these the commands of an agent know
 /// theirs, see `docs/agents.md`. Claude Code is last, because it can have started one of the others.
 pub fn asker() -> Option<String> {
-    ["CODEX_THREAD_ID", "OPENCODE_SESSION_ID", "CURSOR_CONVERSATION_ID", "CLAUDE_CODE_SESSION_ID"].into_iter().find_map(|name| std::env::var(name).ok())
+    ["CODEX_THREAD_ID", "OPENCODE_SESSION_ID", "CURSOR_CONVERSATION_ID", "CLAUDE_CODE_SESSION_ID"]
+        .into_iter()
+        .find_map(|name| std::env::var(name).ok())
 }
 
 /// Notifications, which have no id, get no reply.
@@ -70,7 +72,8 @@ fn number(args: &Value, key: &str, default: u64, max: u64) -> Result<u32, String
         Value::String(text) => text.trim().parse().ok(),
         value => value.as_u64(),
     };
-    let value = value.filter(|v| (1..=max).contains(v)).ok_or(format!("`{key}` must be a whole number from 1 to {max}."))?;
+    let value =
+        value.filter(|v| (1..=max).contains(v)).ok_or(format!("`{key}` must be a whole number from 1 to {max}."))?;
     Ok(value as u32)
 }
 
@@ -93,7 +96,11 @@ fn handle(store: &Store, program: &str, req: &Value) -> Result<Value, (i32, Stri
     match req["method"].as_str().unwrap_or_default() {
         "initialize" => {
             let asked = params["protocolVersion"].as_str().unwrap_or_default();
-            let version = if ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"].contains(&asked) { asked } else { "2025-11-25" };
+            let version = if ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"].contains(&asked) {
+                asked
+            } else {
+                "2025-11-25"
+            };
             Ok(json!({
                 "protocolVersion": version,
                 "capabilities": {"tools": {}},
@@ -108,7 +115,8 @@ fn handle(store: &Store, program: &str, req: &Value) -> Result<Value, (i32, Stri
             if !["recent_work", FIND, "search_knowledge", "read_session"].contains(&name) {
                 return Err((-32602, format!("Unknown tool: {name}")));
             }
-            let (text, failed) = call(store, program, name, &params["arguments"]).map_or_else(|e| (e, true), |text| (text, false));
+            let (text, failed) =
+                call(store, program, name, &params["arguments"]).map_or_else(|e| (e, true), |text| (text, false));
             Ok(json!({"content": [{"type": "text", "text": text}], "isError": failed}))
         }
         method => Err((-32601, format!("Method not found: {method}"))),
@@ -159,15 +167,21 @@ mod tests {
     fn speaks_mcp() {
         let store = Store::open(std::path::Path::new(":memory:")).unwrap();
         let input = concat!(
-            r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18"}}"#, "\n",
-            r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#, "\n",
-            r#"{"jsonrpc":"2.0","id":2,"method":"tools/list"}"#, "\n",
-            r#"{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"search_knowledge","arguments":{"query":"\" OR * ("}}}"#, "\n",
-            r#"{"jsonrpc":"2.0","id":4,"method":"server/discover"}"#, "\n",
+            r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18"}}"#,
+            "\n",
+            r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#,
+            "\n",
+            r#"{"jsonrpc":"2.0","id":2,"method":"tools/list"}"#,
+            "\n",
+            r#"{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"search_knowledge","arguments":{"query":"\" OR * ("}}}"#,
+            "\n",
+            r#"{"jsonrpc":"2.0","id":4,"method":"server/discover"}"#,
+            "\n",
         );
         let mut out = Vec::new();
         serve(&store, "agentmind", input.as_bytes(), &mut out).unwrap();
-        let replies: Vec<Value> = String::from_utf8(out).unwrap().lines().map(|l| serde_json::from_str(l).unwrap()).collect();
+        let replies: Vec<Value> =
+            String::from_utf8(out).unwrap().lines().map(|l| serde_json::from_str(l).unwrap()).collect();
         assert_eq!(replies.len(), 4);
         assert_eq!(replies[0]["result"]["protocolVersion"], "2025-06-18");
         assert_eq!(replies[1]["result"]["tools"].as_array().unwrap().len(), 4);
@@ -191,7 +205,8 @@ mod tests {
         }
         let mut out = Vec::new();
         serve(&store, "agentmind", &input[..], &mut out).unwrap();
-        let replies: Vec<Value> = out.split(|b| *b == b'\n').filter(|l| !l.is_empty()).map(|l| serde_json::from_slice(l).unwrap()).collect();
+        let replies: Vec<Value> =
+            out.split(|b| *b == b'\n').filter(|l| !l.is_empty()).map(|l| serde_json::from_slice(l).unwrap()).collect();
         assert_eq!(replies.len(), 7);
         for (reply, code) in replies.iter().zip([-32700, -32600, -32600]) {
             assert_eq!(reply["error"]["code"], code);

@@ -148,10 +148,14 @@ impl Now {
     /// The values to choose from, each with its name, and the present one.
     fn offers(&self, what: What) -> (Vec<(&str, &str)>, Option<&str>) {
         let of = |all: &'static str, id: &'static str| {
-            let older = |part: &str| -> &Value { &self.older[if all == "availableModes" { "modes" } else { "models" }][part] };
+            let older =
+                |part: &str| -> &Value { &self.older[if all == "availableModes" { "modes" } else { "models" }][part] };
             let named = older(all).as_array().into_iter().flatten();
             let present = if all == "availableModes" { "currentModeId" } else { "currentModelId" };
-            (named.filter_map(|one| Some((one[id].as_str()?, one["name"].as_str().unwrap_or_default()))).collect(), older(present).as_str())
+            (
+                named.filter_map(|one| Some((one[id].as_str()?, one["name"].as_str().unwrap_or_default()))).collect(),
+                older(present).as_str(),
+            )
         };
         match (self.option(what), what) {
             (Some(option), _) => (values(option), option["currentValue"].as_str()),
@@ -169,13 +173,20 @@ impl Now {
     /// The request that chooses a value. None when it is chosen already.
     pub fn change(&self, what: What, wanted: &str) -> Res<Option<Change>> {
         let (all, present) = self.offers(what);
-        let found = all.iter().find(|(value, _)| self.plain(what, value) == wanted).filter(|_| !matches!(what, What::Mode) || !unchecked(wanted));
-        let (value, _) = found.ok_or_else(|| format!("{} does not offer this {} here, so nothing was sent.", self.provider.name, what.names()[1]))?;
+        let found = all
+            .iter()
+            .find(|(value, _)| self.plain(what, value) == wanted)
+            .filter(|_| !matches!(what, What::Mode) || !unchecked(wanted));
+        let (value, _) = found.ok_or_else(|| {
+            format!("{} does not offer this {} here, so nothing was sent.", self.provider.name, what.names()[1])
+        })?;
         if present == Some(value) {
             return Ok(None);
         }
         Ok(Some(match (self.option(what), what) {
-            (Some(option), _) => ("session/set_config_option", json!({"sessionId": self.id, "configId": option["id"], "value": value})),
+            (Some(option), _) => {
+                ("session/set_config_option", json!({"sessionId": self.id, "configId": option["id"], "value": value}))
+            }
             (None, What::Mode) => ("session/set_mode", json!({"sessionId": self.id, "modeId": value})),
             (None, _) => ("session/set_model", json!({"sessionId": self.id, "modelId": value})),
         }))
@@ -194,11 +205,21 @@ impl Now {
             return Err(format!("{} does not offer this mode here, so nothing was sent.", self.provider.name).into());
         }
         let switch = self.switch().filter(|option| option["currentValue"] != wanted);
-        let mut changes: Vec<_> = switch.into_iter().map(|option| ("session/set_config_option", json!({"sessionId": self.id, "configId": option["id"], "value": wanted}))).collect();
+        let mut changes: Vec<_> = switch
+            .into_iter()
+            .map(|option| {
+                ("session/set_config_option", json!({"sessionId": self.id, "configId": option["id"], "value": wanted}))
+            })
+            .collect();
         let (all, present) = self.offers(What::Mode);
         if present.is_some_and(|mode| unchecked(self.provider.mode(mode))) {
-            let asks = all.iter().map(|(mode, _)| self.provider.mode(mode)).find(|mode| modes::known(self.provider.agent, mode).is_some() && !unchecked(mode));
-            let asks = asks.ok_or_else(|| format!("{} would let this session do everything unasked, so nothing was sent.", self.provider.name))?;
+            let asks = all
+                .iter()
+                .map(|(mode, _)| self.provider.mode(mode))
+                .find(|mode| modes::known(self.provider.agent, mode).is_some() && !unchecked(mode));
+            let asks = asks.ok_or_else(|| {
+                format!("{} would let this session do everything unasked, so nothing was sent.", self.provider.name)
+            })?;
             changes.extend(self.change(What::Mode, asks)?);
         }
         Ok(changes)
@@ -227,7 +248,12 @@ impl Now {
         let model = |(id, name): (&str, &str)| {
             let now = present == Some(id);
             let name = if name.trim().is_empty() { models::name(id) } else { name.trim().into() };
-            Model { id: id.into(), name, efforts: if now { efforts.clone() } else { Vec::new() }, effort: effort.filter(|effort| now && is_id(effort)).map(String::from) }
+            Model {
+                id: id.into(),
+                name,
+                efforts: if now { efforts.clone() } else { Vec::new() },
+                effort: effort.filter(|effort| now && is_id(effort)).map(String::from),
+            }
         };
         all.into_iter().filter(|(id, _)| is_id(id)).map(model).collect()
     }
@@ -235,14 +261,22 @@ impl Now {
     pub fn modes(&self) -> Modes {
         let (agent, (all, present)) = (self.provider.agent, self.offers(What::Mode));
         let listed: Vec<&str> = all.iter().map(|(id, _)| self.provider.mode(id)).collect();
-        let present = present.map(|value| (self.provider.mode(value), all.iter().find(|(id, _)| *id == value).map_or("", |(_, name)| name)));
+        let present = present.map(|value| {
+            (self.provider.mode(value), all.iter().find(|(id, _)| *id == value).map_or("", |(_, name)| name))
+        });
         // One that the person made has only the name that they gave it.
-        let now = present.map(|(id, name)| modes::known(agent, id).unwrap_or_else(|| Mode { id: id.into(), name: name.into(), about: String::new() }));
+        let now = present.map(|(id, name)| {
+            modes::known(agent, id).unwrap_or_else(|| Mode { id: id.into(), name: name.into(), about: String::new() })
+        });
         let (wanted, frees) = (super::modes(agent), self.switch().is_some() || self.provider.opens_free());
         let there = |mode: &Mode| if mode.is_unchecked() { frees } else { listed.contains(&mode.id.as_str()) };
         let (all, missing): (Vec<_>, Vec<_>) = wanted.into_iter().partition(there);
         let now = all.last().filter(|mode| self.free && mode.is_unchecked()).cloned().or(now);
-        let note = if missing.is_empty() || all.is_empty() { String::new() } else { format!("{} offers no other modes here.", self.provider.name) };
+        let note = if missing.is_empty() || all.is_empty() {
+            String::new()
+        } else {
+            format!("{} offers no other modes here.", self.provider.name)
+        };
         Modes { now, all, note }
     }
 
@@ -275,8 +309,14 @@ impl Now {
         self.pages.retain(|page| page.send((did.clone(), at)).is_ok());
         // A page that opens later gets the pieces of a text as one.
         match (&did, self.told.last_mut()) {
-            (Did::Says { id, text, more: true }, Some((Did::Says { id: last, text: all, .. }, _))) if id == last => all.push_str(text),
-            (Did::Thinks { id, text, more: true }, Some((Did::Thinks { id: last, text: all, .. }, _))) if id == last => all.push_str(text),
+            (Did::Says { id, text, more: true }, Some((Did::Says { id: last, text: all, .. }, _))) if id == last => {
+                all.push_str(text)
+            }
+            (Did::Thinks { id, text, more: true }, Some((Did::Thinks { id: last, text: all, .. }, _)))
+                if id == last =>
+            {
+                all.push_str(text)
+            }
             _ => self.told.push((did, at)),
         }
     }
@@ -295,8 +335,19 @@ impl Now {
         let kind = update["sessionUpdate"].as_str().unwrap_or_default();
         match kind {
             "available_commands_update" => {
-                let command = |one: &Value| Some(Command { name: one["name"].as_str()?.trim_start_matches('/').into(), about: one["description"].as_str().unwrap_or_default().into() });
-                self.commands = update["availableCommands"].as_array().into_iter().flatten().filter_map(command).filter(|command| !frees(&command.name)).collect();
+                let command = |one: &Value| {
+                    Some(Command {
+                        name: one["name"].as_str()?.trim_start_matches('/').into(),
+                        about: one["description"].as_str().unwrap_or_default().into(),
+                    })
+                };
+                self.commands = update["availableCommands"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(command)
+                    .filter(|command| !frees(&command.name))
+                    .collect();
             }
             "config_option_update" => self.named(update),
             "current_mode_update" => {
@@ -309,7 +360,9 @@ impl Now {
             }
             _ if self.replays => {}
             "usage_update" => {
-                self.notes.extend(update["used"].as_i64().zip(update["size"].as_i64()).map(|(used, size)| Note::Fills(used, size)));
+                self.notes.extend(
+                    update["used"].as_i64().zip(update["size"].as_i64()).map(|(used, size)| Note::Fills(used, size)),
+                );
             }
             "session_info_update" => {
                 if let (Some(log), Some(_)) = (&self.log, update["title"].as_str()) {
@@ -323,16 +376,28 @@ impl Now {
                     }
                 }
             }
-            "user_message_chunk" | "agent_message_chunk" | "agent_thought_chunk" | "tool_call" | "tool_call_update" | "plan" => {
-                let new: Vec<u64> = self.prompts.iter().filter(|(_, prompt)| !prompt.steers).map(|(number, _)| *number).collect();
+            "user_message_chunk"
+            | "agent_message_chunk"
+            | "agent_thought_chunk"
+            | "tool_call"
+            | "tool_call_update"
+            | "plan" => {
+                let new: Vec<u64> =
+                    self.prompts.iter().filter(|(_, prompt)| !prompt.steers).map(|(number, _)| *number).collect();
                 new.into_iter().for_each(|number| self.starts(number));
                 match kind {
                     "agent_message_chunk" => self.piece(false, update),
                     "agent_thought_chunk" => self.piece(true, update),
                     "tool_call" | "tool_call_update" => self.uses(update),
                     "plan" => {
-                        let present = update["entries"].as_array().into_iter().flatten().find(|entry| entry["status"] == "in_progress");
-                        self.tell(Did::Word(present.and_then(|entry| entry["content"].as_str()).unwrap_or_default().into()));
+                        let present = update["entries"]
+                            .as_array()
+                            .into_iter()
+                            .flatten()
+                            .find(|entry| entry["status"] == "in_progress");
+                        self.tell(Did::Word(
+                            present.and_then(|entry| entry["content"].as_str()).unwrap_or_default().into(),
+                        ));
                     }
                     _ => {}
                 }
@@ -353,16 +418,27 @@ impl Now {
     fn piece(&mut self, thought: bool, update: &Value) {
         let Some(text) = update["content"]["text"].as_str().filter(|text| !text.is_empty()) else { return };
         let named = update["messageId"].as_str();
-        let goes_on = self.piece.as_ref().is_some_and(|last| last.thought == thought && named.is_none_or(|name| last.id.ends_with(name)));
+        let goes_on = self
+            .piece
+            .as_ref()
+            .is_some_and(|last| last.thought == thought && named.is_none_or(|name| last.id.ends_with(name)));
         if !goes_on {
             self.whole();
             self.pieces += 1;
-            self.piece = Some(Piece { id: format!("piece-{}/{}", self.pieces, named.unwrap_or_default()), thought, text: String::new() });
+            self.piece = Some(Piece {
+                id: format!("piece-{}/{}", self.pieces, named.unwrap_or_default()),
+                thought,
+                text: String::new(),
+            });
         }
         let Some(piece) = &mut self.piece else { return };
         piece.text.push_str(text);
         let (id, text) = (piece.id.clone(), text.to_string());
-        self.tell(if thought { Did::Thinks { id, text, more: goes_on } } else { Did::Says { id, text, more: goes_on } });
+        self.tell(if thought {
+            Did::Thinks { id, text, more: goes_on }
+        } else {
+            Did::Says { id, text, more: goes_on }
+        });
     }
 
     /// The words or the thought are whole.
@@ -502,5 +578,9 @@ fn values(option: &Value) -> Vec<(&str, &str)> {
 
 /// Cursor can put a line break into one, and the page finds a step by it in a row of JSON.
 fn tool_id(id: &Value) -> String {
-    id.as_str().unwrap_or_default().chars().map(|c| if c.is_ascii_graphic() && c != '"' && c != '\\' { c } else { '_' }).collect()
+    id.as_str()
+        .unwrap_or_default()
+        .chars()
+        .map(|c| if c.is_ascii_graphic() && c != '"' && c != '\\' { c } else { '_' })
+        .collect()
 }

@@ -8,7 +8,10 @@ async fn stands(team: &Team, other: &str) -> Link {
 }
 
 async fn both_online(ana: &Team, ben: &Team) {
-    eventually("both to be online", async || stands(ana, &ben.id()).await == Link::Online && stands(ben, &ana.id()).await == Link::Online).await;
+    eventually("both to be online", async || {
+        stands(ana, &ben.id()).await == Link::Online && stands(ben, &ana.id()).await == Link::Online
+    })
+    .await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -31,13 +34,18 @@ async fn a_disconnected_computer_gets_and_gives_nothing_until_the_person_connect
     timeout(Duration::from_secs(2), open.closed()).await.expect("the open connection must close at once");
     eventually("ben to know who did it", async || stands(&ben, &a).await == Link::DisconnectedThere).await;
     let turned_away = ana.admitted(&own).await;
-    assert!(matches!(turned_away, Err(Error::Cut { link: Link::Disconnected, .. })), "such a call is no problem to write down");
+    assert!(
+        matches!(turned_away, Err(Error::Cut { link: Link::Disconnected, .. })),
+        "such a call is no problem to write down"
+    );
     write(&ana, "of ana", 3).await;
     write(&ben, "of ben", 3).await;
     // Neither side gets through, whoever begins.
     for (team, other) in [(&ana, &b), (&ben, &a)] {
         assert!(team.sync_with(other).await.unwrap_err().to_string().contains("is not connected"));
-        assert!(matches!(team.follow_up(other, "r1", "s", "hi", &Choice::default()).await, Delivery::NotSent(link) if link.apart()));
+        assert!(
+            matches!(team.follow_up(other, "r1", "s", "hi", &Choice::default()).await, Delivery::NotSent(link) if link.apart())
+        );
         assert!(team.new_task(other, "r2", "claude", "/work/shop", "hi", &Choice::default()).await.is_err());
         assert!(team.changed_files(other, "s", Scope::Session).await.is_err());
         assert!(team.reconnect("nobody").await.is_err());
@@ -62,8 +70,15 @@ async fn a_disconnected_computer_gets_and_gives_nothing_until_the_person_connect
 
     ana.reconnect(&b).await.unwrap();
     both_online(&ana, &ben).await;
-    eventually("both to have the news", async || messages(&ana, "of ben").await == 3 && messages(&ben, "of ana").await == 3).await;
-    assert_eq!((ana.id(), ben.id(), ana.peers().await.unwrap().len()), (a.clone(), b, 1), "no new key, and nobody is there twice");
+    eventually("both to have the news", async || {
+        messages(&ana, "of ben").await == 3 && messages(&ben, "of ana").await == 3
+    })
+    .await;
+    assert_eq!(
+        (ana.id(), ben.id(), ana.peers().await.unwrap().len()),
+        (a.clone(), b, 1),
+        "no new key, and nobody is there twice"
+    );
     assert_eq!(ben.follow_up(&a, "r3", "s", "hi", &Choice::default()).await, Delivery::Done);
 }
 

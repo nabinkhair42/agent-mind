@@ -8,8 +8,8 @@ mod shown;
 mod walk;
 mod words;
 
-pub use drawn::{folder, leave_files, note, strip};
 use drawn::counts;
+pub use drawn::{folder, leave_files, note, strip};
 use files::Files;
 use read::{File, Shown};
 pub use words::{Line, lines};
@@ -19,9 +19,7 @@ use crate::ui::parts;
 use agentmind_desktop::app::{self, Compare, shown_path};
 use agentmind_desktop::layout::Layout;
 use gpui_kit::base::ElementExt as _;
-use gpui_kit::component::diff::{
-    DiffEvent, DiffLinePosition, DiffMode, DiffSide, DiffState,
-};
+use gpui_kit::component::diff::{DiffEvent, DiffLinePosition, DiffMode, DiffSide, DiffState};
 use gpui_kit::component::list::ListState;
 use gpui_kit::component::{ActiveTheme as _, IconName, h_flex, v_flex};
 use gpui_kit::*;
@@ -29,7 +27,10 @@ use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::Arc;
 
-actions!(changes, [PreviousFile, NextFile, PreviousChange, NextChange, FoldFile, FoldAll, FindFile, Wrap, SideBySide, LeaveFiles]);
+actions!(
+    changes,
+    [PreviousFile, NextFile, PreviousChange, NextChange, FoldFile, FoldAll, FindFile, Wrap, SideBySide, LeaveFiles]
+);
 
 pub fn bind_keys(cx: &mut App) {
     // Only on the lines, so that these letters can be typed into the search for a file.
@@ -52,7 +53,10 @@ pub fn bind_keys(cx: &mut App) {
 pub enum Place {
     Here,
     /// On a computer that cannot be asked: why, and its id when connecting to it again helps.
-    Elsewhere { why: String, reconnect: Option<String> },
+    Elsewhere {
+        why: String,
+        reconnect: Option<String>,
+    },
 }
 
 /// The session whose changes are shown, and one of its commits when only that is.
@@ -242,7 +246,8 @@ impl Changes {
 
     fn show_wanted(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some((path, _)) = self.wanted.as_ref().filter(|_| !self.outdated) else { return };
-        let found = words::row_of(self.files().iter().map(|f| &f.row), path).map(|ix| self.files()[ix].diff.path().clone());
+        let found =
+            words::row_of(self.files().iter().map(|f| &f.row), path).map(|ix| self.files()[ix].diff.path().clone());
         if let Some(path) = found {
             self.wanted = None;
             self.go_to(&path, window, cx);
@@ -302,7 +307,10 @@ impl Changes {
 
     /// The file that is read now.
     fn current(&self, cx: &App) -> Option<SharedString> {
-        self.jumped(cx).map(|jump| jump.file.clone()).or_else(|| self.seen(cx).0.map(|(_, path)| path)).or_else(|| Some(self.files().first()?.diff.path().clone()))
+        self.jumped(cx)
+            .map(|jump| jump.file.clone())
+            .or_else(|| self.seen(cx).0.map(|(_, path)| path))
+            .or_else(|| Some(self.files().first()?.diff.path().clone()))
     }
 
     /// Wide enough for a diff side by side.
@@ -363,17 +371,26 @@ impl Render for Changes {
             };
             let button = reconnect.clone().map(|computer| {
                 let button = parts::normal("reconnect", "Reconnect").loading(matches!(self.reconnecting, Some(Ok(()))));
-                button.mt(theme::CLOSE).on_click(cx.listener(move |this, _, _, cx| this.reconnect(computer.clone(), cx)))
+                button
+                    .mt(theme::CLOSE)
+                    .on_click(cx.listener(move |this, _, _, cx| this.reconnect(computer.clone(), cx)))
             });
             return outside.child(empty(note(None, why, cx).children(button).into_any_element()));
         }
         let toolbar = self.toolbar(cx);
-        let list = self.content().filter(|shown| !shown.files.is_empty()).cloned().and_then(|shown| self.file_list(&shown, window, cx));
+        let list = self
+            .content()
+            .filter(|shown| !shown.files.is_empty())
+            .cloned()
+            .and_then(|shown| self.file_list(&shown, window, cx));
         if let Some(instead) = self.instead(cx) {
             return outside.child(toolbar).child(empty(instead));
         }
         let Some(shown) = self.content().cloned() else { return outside };
-        let failed = self.failed.clone().map(|why| strip(IconName::TriangleAlert, format!("These changes may be out of date. {why}").into(), cx));
+        let failed = self
+            .failed
+            .clone()
+            .map(|why| strip(IconName::TriangleAlert, format!("These changes may be out of date. {why}").into(), cx));
         let body = v_flex()
             .id("changes")
             .flex_1()
@@ -396,7 +413,14 @@ impl Render for Changes {
                 }
             }))
             .children(failed)
-            .child(h_flex().items_start().flex_1().min_h_0().child(div().flex_1().min_w_0().h_full().child(self.lines(&shown, window, cx))).children(list));
+            .child(
+                h_flex()
+                    .items_start()
+                    .flex_1()
+                    .min_h_0()
+                    .child(div().flex_1().min_w_0().h_full().child(self.lines(&shown, window, cx)))
+                    .children(list),
+            );
         outside.child(toolbar).child(body)
     }
 }

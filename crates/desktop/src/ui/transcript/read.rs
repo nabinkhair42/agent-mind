@@ -1,7 +1,7 @@
 //! Asks for the messages in the background, and gets them ready to draw.
 
-use super::{AHEAD, Transcript, land};
 use super::rows::{Row, Rows, renewed, rows, said};
+use super::{AHEAD, Transcript, land};
 use crate::ui::live::Following;
 use agentmind_desktop::files::pictures;
 use agentmind_desktop::graph::{Page, Place};
@@ -28,12 +28,14 @@ impl Transcript {
         let (Some(session), backend) = (self.session.clone(), self.shared.backend.clone()) else { return };
         self.task = Some(cx.spawn(async move |this, cx| {
             let (engine, id) = (backend.clone(), session.clone());
-            let ((page, early), fixed) = cx.background_spawn(async move {
-                let (page, fixed) = (engine.messages(&id, place), engine.keeps_messages(&id));
-                let opened = matches!(place, Place::Latest | Place::Around(_));
-                let early = page.as_ref().ok().filter(|_| opened || id.contains(":@")).cloned();
-                ((page.map(rows), early), fixed)
-            }).await;
+            let ((page, early), fixed) = cx
+                .background_spawn(async move {
+                    let (page, fixed) = (engine.messages(&id, place), engine.keeps_messages(&id));
+                    let opened = matches!(place, Place::Latest | Place::Around(_));
+                    let early = page.as_ref().ok().filter(|_| opened || id.contains(":@")).cloned();
+                    ((page.map(rows), early), fixed)
+                })
+                .await;
             let _ = this.update(cx, |this, cx| {
                 (this.task, this.fixed) = (None, fixed);
                 if let Some(page) = early {
@@ -60,7 +62,11 @@ impl Transcript {
         let (backend, id) = (self.shared.backend.clone(), session.clone());
         cx.spawn(async move |this, cx| {
             // A problem is told when somebody opens a line, and by the live part.
-            let found = cx.background_spawn(async move { backend.late_work(&id, page).ok().flatten().map(|page| rows(page).rows) }).await;
+            let found = cx
+                .background_spawn(
+                    async move { backend.late_work(&id, page).ok().flatten().map(|page| rows(page).rows) },
+                )
+                .await;
             let _ = this.update(cx, |this, cx| {
                 if let Some(rows) = found.filter(|_| this.session == Some(session)) {
                     this.renew(rows, cx);
@@ -89,7 +95,13 @@ impl Transcript {
 
     pub(super) fn add(&mut self, place: Place, Rows { rows: mut new, older, newer }: Rows, cx: &mut Context<Self>) {
         self.answer = Some(Ok(()));
-        let words: Vec<(i64, SharedString)> = self.live.iter().flat_map(|live| live.new_words(&said(&self.rows)).map(|(key, words)| (key, words.clone())).collect::<Vec<_>>()).collect();
+        let words: Vec<(i64, SharedString)> = self
+            .live
+            .iter()
+            .flat_map(|live| {
+                live.new_words(&said(&self.rows)).map(|(key, words)| (key, words.clone())).collect::<Vec<_>>()
+            })
+            .collect();
         let held = self.held(cx);
         // The list may still be drawing with the old rows, so they are copied when they are shared.
         let mut kept = Rc::unwrap_or_clone(std::mem::take(&mut self.rows));
@@ -142,10 +154,20 @@ impl Transcript {
         self.rows = Rc::new(new);
         self.settle(cx);
         for (n, (key, words)) in words.iter().enumerate() {
-            let waits = self.live.as_ref().is_some_and(|live| live.new_words(&said(&self.rows)).any(|(still, _)| still == *key));
+            let waits = self
+                .live
+                .as_ref()
+                .is_some_and(|live| live.new_words(&said(&self.rows)).any(|(still, _)| still == *key));
             // shortcut: words that became the end of a longer message move up by the height of the line above them, hold
             // them by their end when the list can do that.
-            let Some(ix) = self.rows.iter().rposition(|row| row.done.is_none() && !row.you && row.body.starts_with(&**words)).filter(|_| !waits) else { continue };
+            let Some(ix) = self
+                .rows
+                .iter()
+                .rposition(|row| row.done.is_none() && !row.you && row.body.starts_with(&**words))
+                .filter(|_| !waits)
+            else {
+                continue;
+            };
             if let Some(text) = self.texts.remove(&(*key, 0)) {
                 self.texts.entry(self.rows[ix].id()).or_insert(text);
             }
@@ -170,13 +192,17 @@ impl Transcript {
     // is seen to matter.
     pub(super) fn prepare(&mut self, cx: &mut Context<Self>) {
         let (rows, top) = (self.rows.clone(), self.scroller.read(cx).logical_scroll_top().item_ix);
-        let (first, last) = self.drawn.borrow().rows.iter().fold((top, top), |(first, last), (ix, _)| (first.min(*ix), last.max(*ix)));
+        let (first, last) =
+            self.drawn.borrow().rows.iter().fold((top, top), |(first, last), (ix, _)| (first.min(*ix), last.max(*ix)));
         let near = first.saturating_sub(AHEAD).min(rows.len())..(last + 1 + AHEAD).min(rows.len());
         for row in rows[near.clone()].iter().filter(|row| row.pictures > 0) {
             self.rich.files.update(cx, |files, cx| files.prepare_sent(row.key, &self.shared.backend, cx));
         }
-        let mut wanted: Vec<_> = rows[near].iter().filter(|row| !row.body.is_empty()).map(|row| (row.id(), row.body.clone())).collect();
-        wanted.extend(self.live.iter().flat_map(|live| live.new_words(&said(&rows)).map(|(key, words)| ((key, 0), words.clone())).collect::<Vec<_>>()));
+        let mut wanted: Vec<_> =
+            rows[near].iter().filter(|row| !row.body.is_empty()).map(|row| (row.id(), row.body.clone())).collect();
+        wanted.extend(self.live.iter().flat_map(|live| {
+            live.new_words(&said(&rows)).map(|(key, words)| ((key, 0), words.clone())).collect::<Vec<_>>()
+        }));
         let steps = self.live.iter().flat_map(|live| live.steps(&said(&rows)));
         wanted.extend(steps.filter(|row| !row.body.is_empty()).map(|row| (row.id(), row.body)));
         let ids: HashSet<_> = wanted.iter().map(|(id, _)| *id).collect();
@@ -193,7 +219,10 @@ impl Transcript {
                         self.rich.files.update(cx, |files, cx| files.prepare(url, cx));
                     }
                     let text = cx.new(|cx| TextViewState::markdown(&body, cx).hit_testable(true));
-                    let wait = text.read(cx).is_parsing().then(|| cx.observe(&text, move |this, text, cx| this.was_read(id, &text, cx)));
+                    let wait = text
+                        .read(cx)
+                        .is_parsing()
+                        .then(|| cx.observe(&text, move |this, text, cx| this.was_read(id, &text, cx)));
                     self.texts.insert(id, Ready { body, text, _wait: wait });
                 }
             }
@@ -212,7 +241,8 @@ impl Transcript {
         if let Some(key) = message {
             return self.measure((key, 0), cx);
         }
-        let with: Vec<_> = self.texts.iter().filter(|(_, ready)| ready.body.contains("![")).map(|(id, _)| *id).collect();
+        let with: Vec<_> =
+            self.texts.iter().filter(|(_, ready)| ready.body.contains("![")).map(|(id, _)| *id).collect();
         with.into_iter().for_each(|id| self.measure(id, cx));
     }
 }

@@ -36,9 +36,19 @@ pub fn starts(folder: &Path) -> Res<Vec<String>> {
         return Err("This repository has no commits yet.".into());
     }
     let current = repo.current()?.unwrap_or("HEAD".into());
-    let args = ["for-each-ref", "--sort=-committerdate", BRANCHES, "--format=%(refname) %(symref)", "refs/heads", "refs/remotes"];
+    let args = [
+        "for-each-ref",
+        "--sort=-committerdate",
+        BRANCHES,
+        "--format=%(refname) %(symref)",
+        "refs/heads",
+        "refs/remotes",
+    ];
     let found = String::from_utf8_lossy(&repo.need(&args, LIST_BYTES)?.out).into_owned();
-    let others = found.lines().filter_map(|line| line.split_once(' ')).filter(|(name, link)| link.is_empty() && *name != current);
+    let others = found
+        .lines()
+        .filter_map(|line| line.split_once(' '))
+        .filter(|(name, link)| link.is_empty() && *name != current);
     let others = others.map(|(name, _)| name.to_string()).collect::<Vec<_>>();
     Ok(std::iter::once(current).chain(others).collect())
 }
@@ -99,7 +109,9 @@ pub fn remove(main: &Path, root: &Path, seen: &Left) -> Res<()> {
     let (repo, there) = (Repo::open(main)?.patient(), Repo::open(root)?);
     let tip = there.commit("HEAD")?.unwrap_or_default();
     if there.own_folder()?.join("modules").is_dir() {
-        return Err("This worktree has submodules, which can hold work that AgentMind does not see. Remove it with git.".into());
+        return Err(
+            "This worktree has submodules, which can hold work that AgentMind does not see. Remove it with git.".into(),
+        );
     }
     let to = root.to_str().ok_or("The name of this folder cannot be given to git.")?;
     let force: &[&str] = if seen.files > 0 { &["--force"] } else { &[] };
@@ -115,7 +127,9 @@ pub fn remove(main: &Path, root: &Path, seen: &Left) -> Res<()> {
 /// from the main checkout.
 pub fn undo(main: &Path, root: &Path) -> Res<()> {
     let (repo, seen) = (Repo::open(root)?.patient(), left(root)?);
-    if seen.commits > 0 || seen.files > 0 && line(&repo.act(&["rev-parse", "--verify", SHARED])?.out) != repo.snapshot()? {
+    if seen.commits > 0
+        || seen.files > 0 && line(&repo.act(&["rev-parse", "--verify", SHARED])?.out) != repo.snapshot()?
+    {
         return Err("Somebody worked in it.".into());
     }
     remove(main, root, &seen)
@@ -132,7 +146,8 @@ pub fn bring_back(root: &Path, main: &Path) -> Res<usize> {
     let head = to.commit("HEAD")?.ok_or("The main checkout has no commits yet.")?;
     let begin = from.git(&["merge-base", "HEAD", &head], LIST_BYTES)?;
     let shared = from.git(&["rev-parse", "--quiet", "--verify", SHARED], LIST_BYTES)?;
-    let (begin, shared) = ((begin.code == Some(0)).then(|| line(&begin.out)), (shared.code == Some(0)).then(|| line(&shared.out)));
+    let (begin, shared) =
+        ((begin.code == Some(0)).then(|| line(&begin.out)), (shared.code == Some(0)).then(|| line(&shared.out)));
     // Only what is new since the last time. When that does not fit, somebody may have dropped it there or merged here.
     let mut failed: Option<Error> = None;
     for base in [shared, begin].into_iter().flatten() {
@@ -193,17 +208,37 @@ impl Repo {
         if own.is_file() {
             std::fs::copy(own, &index.0)?; // It knows which files did not change.
         }
-        let aside = Repo { index: Some(index.0.clone()), root: self.root.clone(), prefix: String::new(), settings: self.settings.clone(), time: self.time };
+        let aside = Repo {
+            index: Some(index.0.clone()),
+            root: self.root.clone(),
+            prefix: String::new(),
+            settings: self.settings.clone(),
+            time: self.time,
+        };
         aside.act(&["-c", "core.safecrlf=false", "add", "--all", "--", "."])?;
         Ok(line(&aside.act(&["write-tree"])?.out))
     }
 
     // shortcut: leaves out submodules and repositories inside this one, carry their commits if people work in them.
     fn patch(&self, from: &str, to: &str) -> Res<Vec<u8>> {
-        let args = ["diff", "--binary", "--full-index", "--no-renames", "--no-ext-diff", "--no-textconv", "--no-color", "--no-relative", "--ignore-submodules=all"];
+        let args = [
+            "diff",
+            "--binary",
+            "--full-index",
+            "--no-renames",
+            "--no-ext-diff",
+            "--no-textconv",
+            "--no-color",
+            "--no-relative",
+            "--ignore-submodules=all",
+        ];
         let args = [&args[..], &[NEAR_CHANGES, "--src-prefix=a/", "--dst-prefix=b/", from, to, "--"]].concat();
         let out = self.need(&args, PATCH_BYTES)?;
-        if out.cut { Err("There are more than 256 MB of changes, which is too much to carry over.".into()) } else { Ok(out.out) }
+        if out.cut {
+            Err("There are more than 256 MB of changes, which is too much to carry over.".into())
+        } else {
+            Ok(out.out)
+        }
     }
 
     /// Changes the files on disk, all or none. Git refuses when one of them is not as the patch says.
@@ -235,8 +270,17 @@ fn refusal(err: &[u8]) -> Error {
 /// Names the files that kept a patch out.
 fn in_the_way(err: &[u8]) -> Error {
     let text = String::from_utf8_lossy(err);
-    let ends = [": patch does not apply", ": already exists in working directory", ": No such file or directory", ": wrong type"];
-    let named: BTreeSet<&str> = text.lines().filter_map(|l| l.strip_prefix("error: ")).filter_map(|l| ends.iter().find_map(|end| l.strip_suffix(end))).collect();
+    let ends = [
+        ": patch does not apply",
+        ": already exists in working directory",
+        ": No such file or directory",
+        ": wrong type",
+    ];
+    let named: BTreeSet<&str> = text
+        .lines()
+        .filter_map(|l| l.strip_prefix("error: "))
+        .filter_map(|l| ends.iter().find_map(|end| l.strip_suffix(end)))
+        .collect();
     if named.is_empty() {
         return refusal(err);
     }

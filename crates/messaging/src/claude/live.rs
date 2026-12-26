@@ -86,7 +86,8 @@ impl Door {
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
         listener.set_nonblocking(true)?;
         let words = "SELECT lower(hex(randomblob(16))), lower(hex(randomblob(16)))";
-        let (ours, theirs): (String, String) = Connection::open_in_memory()?.query_row(words, [], |r| Ok((r.get(0)?, r.get(1)?)))?;
+        let (ours, theirs): (String, String) =
+            Connection::open_in_memory()?.query_row(words, [], |r| Ok((r.get(0)?, r.get(1)?)))?;
         let _ = std::fs::remove_file(&file); // Left behind by one that was killed.
         let mut options = OpenOptions::new();
         options.write(true).create_new(true);
@@ -107,7 +108,8 @@ impl Door {
         };
         stream.set_nonblocking(false)?;
         let mut stream = BufReader::new(Timed::new(stream, Instant::now() + GREETING)?);
-        let greeted = writeln!(stream.get_mut(), "{}", self.ours).is_ok() && line(&mut stream).is_ok_and(|word| word == self.theirs);
+        let greeted = writeln!(stream.get_mut(), "{}", self.ours).is_ok()
+            && line(&mut stream).is_ok_and(|word| word == self.theirs);
         Ok(greeted.then_some(stream))
     }
 }
@@ -190,7 +192,11 @@ struct Told {
 enum Part {
     Text(String),
     /// With its input, which comes in pieces of JSON.
-    Tool { id: String, name: String, input: String },
+    Tool {
+        id: String,
+        name: String,
+        input: String,
+    },
 }
 
 impl Told {
@@ -271,10 +277,16 @@ mod tests {
         assert_eq!(take(json!({ "kind": "began", "turn": "t1" })).0, Some(Doing::Works));
         take(json!({ "kind": "step", "step": 0 }));
         take(json!({ "kind": "thinking", "index": 0, "text": "I look " }));
-        assert_eq!(take(json!({ "kind": "thinking", "index": 0, "text": "first.\n" })), (Some(Doing::Thinks(String::new())), "I look first.".into(), vec![]));
+        assert_eq!(
+            take(json!({ "kind": "thinking", "index": 0, "text": "first.\n" })),
+            (Some(Doing::Thinks(String::new())), "I look first.".into(), vec![])
+        );
         take(json!({ "kind": "text", "index": 1, "text": "One\n" }));
         assert_eq!(take(json!({ "kind": "text", "index": 1, "text": "Two\n" })).2, ["One\nTwo"]);
-        assert_eq!(take(json!({ "kind": "tool", "index": 2, "id": "t", "name": "Read" })).0, Some(Doing::Uses(Kind::Read, String::new())));
+        assert_eq!(
+            take(json!({ "kind": "tool", "index": 2, "id": "t", "name": "Read" })).0,
+            Some(Doing::Uses(Kind::Read, String::new()))
+        );
         take(json!({ "kind": "input", "index": 2, "json": r#"{"file_path":"/shop/"# }));
         take(json!({ "kind": "input", "index": 2, "json": r#"cart.rs"}"# }));
         assert_eq!(take(json!({ "kind": "stop" })).0, Some(Doing::Uses(Kind::Read, "cart.rs".into())));
@@ -319,7 +331,11 @@ mod tests {
         let mut heard = Vec::new();
         let went = listen(&data, "s1", &mut |did| {
             if says.try_iter().any(|word| word == Some("live")) {
-                for row in [json!({ "kind": "text", "index": 0, "text": "of another page" }), json!({ "kind": "rested" }), json!({ "kind": "began", "at": 5000 })] {
+                for row in [
+                    json!({ "kind": "text", "index": 0, "text": "of another page" }),
+                    json!({ "kind": "rested" }),
+                    json!({ "kind": "began", "at": 5000 }),
+                ] {
                     page.pass(row.to_string().as_bytes());
                 }
             }

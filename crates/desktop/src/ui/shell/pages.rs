@@ -50,14 +50,22 @@ impl Shell {
 
     pub(super) fn open(&mut self, open: OpenSession, window: &mut Window, cx: &mut Context<Self>) {
         let sessions = || self.sessions.iter();
-        let Some(session) = sessions().find(|s| s.id == open.id).or_else(|| sessions().find(|s| s.is(&open.id))).map(Session::itself) else { return };
+        let Some(session) =
+            sessions().find(|s| s.id == open.id).or_else(|| sessions().find(|s| s.is(&open.id))).map(Session::itself)
+        else {
+            return;
+        };
         let id = session.id.clone();
         let view = match &self.session {
             Some(view) => view.clone(),
             None => {
                 let view = cx.new(|cx| SessionView::new(self.shared.clone(), session.clone(), window, cx));
-                cx.subscribe_in(&view, window, |this, _, asked: &Asked, window, cx| this.asked(asked, window, cx)).detach();
-                cx.subscribe_in(&view, window, |this, _, open: &OpenSession, window, cx| this.open(open.clone(), window, cx)).detach();
+                cx.subscribe_in(&view, window, |this, _, asked: &Asked, window, cx| this.asked(asked, window, cx))
+                    .detach();
+                cx.subscribe_in(&view, window, |this, _, open: &OpenSession, window, cx| {
+                    this.open(open.clone(), window, cx)
+                })
+                .detach();
                 view
             }
         };
@@ -97,8 +105,10 @@ impl Shell {
             Some(settings) => settings.update(cx, |settings, cx| settings.turn_to(page, window, cx)),
             None => {
                 let settings = cx.new(|cx| Settings::new(self.shared.clone(), self.sessions.clone(), page, window, cx));
-                cx.subscribe_in(&settings, window, |this, _, go: &Go, window, cx| this.go(go.clone(), window, cx)).detach();
-                cx.subscribe_in(&settings, window, |this, _, asked: &Asked, window, cx| this.asked(asked, window, cx)).detach();
+                cx.subscribe_in(&settings, window, |this, _, go: &Go, window, cx| this.go(go.clone(), window, cx))
+                    .detach();
+                cx.subscribe_in(&settings, window, |this, _, asked: &Asked, window, cx| this.asked(asked, window, cx))
+                    .detach();
                 self.settings = Some(settings);
                 self.shared.listed.set(Some(true));
                 self.over = false;
@@ -182,13 +192,23 @@ impl Shell {
         let show = ("Show", Go::Task);
         match self.task.read(cx).told().cloned() {
             None => {}
-            Some(_) if self.writing && self.settings.is_none() => self.task.update(cx, |task, cx| task.focus(window, cx)),
+            Some(_) if self.writing && self.settings.is_none() => {
+                self.task.update(cx, |task, cx| task.focus(window, cx))
+            }
             Some(Ok(good)) => self.tell(Tone::Good, "Task started", good, show, window, cx),
             Some(Err(why)) => self.tell(Tone::Bad, "The task did not start", why, show, window, cx),
         }
     }
 
-    fn tell(&self, tone: Tone, title: &'static str, about: impl Into<SharedString>, (verb, go): (&'static str, Go), window: &mut Window, cx: &mut Context<Self>) {
+    fn tell(
+        &self,
+        tone: Tone,
+        title: &'static str,
+        about: impl Into<SharedString>,
+        (verb, go): (&'static str, Go),
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let this = cx.weak_entity();
         let act = move |window: &mut Window, cx: &mut App| {
             let _ = this.update(cx, |this, cx| this.go(go.clone(), window, cx));

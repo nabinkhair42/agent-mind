@@ -31,7 +31,12 @@ const REST: u32 = 20;
 /// The least that the sign of a refresh turns, so that a click can be seen to have done something.
 const TURN: Duration = Duration::from_millis(400);
 
-const TIMES: [(&str, Past); 4] = [("Past 24h", Past::Hours(24)), ("7 days", Past::Days(7)), ("30 days", Past::Days(30)), ("90 days", Past::Days(90))];
+const TIMES: [(&str, Past); 4] = [
+    ("Past 24h", Past::Hours(24)),
+    ("7 days", Past::Days(7)),
+    ("30 days", Past::Days(30)),
+    ("90 days", Past::Days(90)),
+];
 
 /// The tokens, and the names of the computers by number, this one first.
 type Read = (Used, Vec<(i64, String)>);
@@ -62,7 +67,8 @@ pub struct Usage {
 
 impl Usage {
     pub fn new(shared: Shared, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let [agent, computer] = ["Agent", "Device"].map(|name| cx.new(|cx| Picker::new(name, None, Vec::new(), None, window, cx).at_top()));
+        let [agent, computer] =
+            ["Agent", "Device"].map(|name| cx.new(|cx| Picker::new(name, None, Vec::new(), None, window, cx).at_top()));
         let watch = [&agent, &computer].map(|picker| cx.subscribe(picker, |this, _, _: &Chosen, cx| this.add_up(cx)));
         let mut this = Self {
             shared,
@@ -92,7 +98,8 @@ impl Usage {
             let mut turn = Some(cx.background_executor().timer(TURN));
             loop {
                 let (backend, begun) = (backend.clone(), Instant::now());
-                let (read, left) = cx.background_spawn(async move { (backend.usage(TIMES[ix].1), backend.subscriptions()) }).await;
+                let (read, left) =
+                    cx.background_spawn(async move { (backend.usage(TIMES[ix].1), backend.subscriptions()) }).await;
                 let took = begun.elapsed();
                 let wait = if read.as_ref().is_ok_and(|(used, _)| used.complete) { SLOW } else { FAST };
                 if this.update(cx, |this, cx| this.show(ix, read, left, cx)).is_err() {
@@ -138,10 +145,22 @@ impl Usage {
             // The chosen agent stays when it did nothing in this time.
             let chosen = self.agent.read(cx).chosen(cx).filter(|name| !name.is_empty()).cloned();
             let all = used.sums(None, None).agents;
-            let agent = offer(&self.agent, "All providers", all.iter().map(|(name, ..)| name.as_str()).chain(chosen.as_deref()), agent_row, cx);
-            let ids: Vec<String> = computers.iter().enumerate().map(|(ix, (n, _))| if ix == 0 { HERE.into() } else { n.to_string() }).collect();
+            let agent = offer(
+                &self.agent,
+                "All providers",
+                all.iter().map(|(name, ..)| name.as_str()).chain(chosen.as_deref()),
+                agent_row,
+                cx,
+            );
+            let ids: Vec<String> = computers
+                .iter()
+                .enumerate()
+                .map(|(ix, (n, _))| if ix == 0 { HERE.into() } else { n.to_string() })
+                .collect();
             let find = |id: &str| ids.iter().position(|one| one == id).map(|ix| &computers[ix]);
-            let row = |id: &str| (find(id).map(|(_, name)| name.clone()).unwrap_or_default().into(), icons::computer(id == HERE));
+            let row = |id: &str| {
+                (find(id).map(|(_, name)| name.clone()).unwrap_or_default().into(), icons::computer(id == HERE))
+            };
             let computer = offer(&self.computer, "All devices", ids.iter().map(String::as_str), row, cx);
             self.on = computer.and_then(|id| find(&id).map(|(n, _)| *n));
             self.sums = used.sums(agent.as_deref(), self.on);
@@ -164,7 +183,11 @@ impl Usage {
 
     /// A short number of tokens, with the whole one beside the pointer, or money.
     fn number<I: Into<ElementId>>(&self, id: I, n: i64) -> impl Styled + IntoElement + use<I> {
-        let number = if self.cost() { parts::money(id.into(), n) } else { parts::short(id.into(), n).tooltip(move |window, cx| Tooltip::new(words::all_tokens(n)).build(window, cx)) };
+        let number = if self.cost() {
+            parts::money(id.into(), n)
+        } else {
+            parts::short(id.into(), n).tooltip(move |window, cx| Tooltip::new(words::all_tokens(n)).build(window, cx))
+        };
         number.test_support()
     }
 
@@ -173,7 +196,9 @@ impl Usage {
         let chosen = self.chosen;
         let times = ToggleGroup::new("time")
             .accessibility_label("Time")
-            .children(TIMES.iter().enumerate().map(|(ix, (name, _))| Toggle::new(*name).label(*name).checked(ix == chosen)))
+            .children(
+                TIMES.iter().enumerate().map(|(ix, (name, _))| Toggle::new(*name).label(*name).checked(ix == chosen)),
+            )
             // A click on the present time would leave none chosen.
             .on_click(cx.listener(|this, picked: &Vec<bool>, _, cx| {
                 if let Some(ix) = picked.iter().position(|picked| *picked) {
@@ -188,60 +213,110 @@ impl Usage {
         let cost = self.cost();
         let unit = ToggleGroup::new("unit")
             .accessibility_label("Show")
-            .children([("Tokens", false), ("Cost", true)].map(|(name, is)| Toggle::new(name).label(name).checked(is == cost)))
+            .children(
+                [("Tokens", false), ("Cost", true)].map(|(name, is)| Toggle::new(name).label(name).checked(is == cost)),
+            )
             .on_click(cx.listener(|this, picked: &Vec<bool>, _, cx| {
                 if picked.contains(&true) {
                     this.shared.keep_layout(|layout| layout.cost = picked[1], cx);
                     this.add_up(cx);
                 }
             }));
-        let again = parts::icon("refresh", assets::IconName::RefreshCw, "Refresh").loading(self.turning).mr(-theme::CLOSE);
-        let again = again.when(self.turning, |b| b.icon(parts::spinner(theme::ICON, cx.theme().muted_foreground))).on_click(cx.listener(|this, _, _, cx| this.look(cx)));
+        let again =
+            parts::icon("refresh", assets::IconName::RefreshCw, "Refresh").loading(self.turning).mr(-theme::CLOSE);
+        let again = again
+            .when(self.turning, |b| b.icon(parts::spinner(theme::ICON, cx.theme().muted_foreground)))
+            .on_click(cx.listener(|this, _, _, cx| this.look(cx)));
         let menus = self.read[self.shown].as_ref().map(|(_, computers)| {
             let agent = self.agent.read(cx).chosen(cx).map_or("", String::as_str);
             let here = self.computer.read(cx).chosen(cx).is_none_or(|id| id == HERE);
             // Without a team there is nothing to choose.
-            let from = (computers.len() > 1).then(|| Picker::draw(&self.computer, "", icons::computer(here), None, false, cx));
-            h_flex().min_w_0().gap(theme::TIGHT).child(Picker::draw(&self.agent, "", agent_row(agent).1, None, false, cx)).children(from)
+            let from =
+                (computers.len() > 1).then(|| Picker::draw(&self.computer, "", icons::computer(here), None, false, cx));
+            h_flex()
+                .min_w_0()
+                .gap(theme::TIGHT)
+                .child(Picker::draw(&self.agent, "", agent_row(agent).1, None, false, cx))
+                .children(from)
         });
-        let (name, times) = (heading(Page::Usage, cx).p_0(), h_flex().flex_wrap().gap(theme::CLOSE).child(choice(unit, cx)).child(choice(times, cx)));
-        let top = h_flex().flex_wrap().justify_between().gap_x(theme::NEAR).gap_y(theme::CLOSE).pt(theme::NEAR).pb(theme::WIDE);
+        let (name, times) = (
+            heading(Page::Usage, cx).p_0(),
+            h_flex().flex_wrap().gap(theme::CLOSE).child(choice(unit, cx)).child(choice(times, cx)),
+        );
+        let top = h_flex()
+            .flex_wrap()
+            .justify_between()
+            .gap_x(theme::NEAR)
+            .gap_y(theme::CLOSE)
+            .pt(theme::NEAR)
+            .pb(theme::WIDE);
         if window.viewport_size().width < theme::NARROW {
             // Each on a line of its own, and none for the button alone.
-            return top.child(h_flex().w_full().justify_between().child(name).child(again)).children(menus).child(times);
+            return top
+                .child(h_flex().w_full().justify_between().child(name).child(again))
+                .children(menus)
+                .child(times);
         }
-        top.child(h_flex().min_w_0().gap(theme::APART).child(name).children(menus)).child(h_flex().gap(theme::CLOSE).child(times).child(again))
+        top.child(h_flex().min_w_0().gap(theme::APART).child(name).children(menus))
+            .child(h_flex().gap(theme::CLOSE).child(times).child(again))
     }
 
     /// The total with the part of each agent, and beside it the chart.
     fn total(&self, used: &Used, cx: &App) -> Div {
         let (sums, quiet) = (&self.sums, cx.theme().muted_foreground);
-        let counting = (!used.complete).then(|| div().id("usage-state").role(Role::Status).child("Still counting older sessions"));
+        let counting =
+            (!used.complete).then(|| div().id("usage-state").role(Role::Status).child("Still counting older sessions"));
         let cost = self.cost();
         let all = self.n(&sums.total);
         let sessions = words::count(sums.sessions, "session");
         let unpriced = sums.total.cost.unpriced;
-        let without = (unpriced > 0).then(|| format!("{} tokens are left out: they have no known price.", words::tokens(unpriced)));
+        let without = (unpriced > 0)
+            .then(|| format!("{} tokens are left out: they have no known price.", words::tokens(unpriced)));
         let notes = ["At API prices. Your subscription is not billed by token.".into()].into_iter().chain(without);
         let below = v_flex()
             .text_color(quiet)
             .child(if cost { format!("in {sessions}") } else { format!("tokens in {sessions}") })
             .children(counting)
             .children(cost.then(|| v_flex().pt(theme::CLOSE).gap(px(2.)).text_size(theme::SMALL).children(notes)));
-        let total = self.number("total", all).text_size(theme::TOTAL).line_height(theme::TOTAL_LINE).font_weight(FontWeight::MEDIUM);
+        let total = self
+            .number("total", all)
+            .text_size(theme::TOTAL)
+            .line_height(theme::TOTAL_LINE)
+            .font_weight(FontWeight::MEDIUM);
         let agents = sums.agents.iter().enumerate().map(|(ix, (name, spent, sessions))| {
             let agent = Agent::named(name);
-            let name = h_flex().min_w_0().gap(theme::CLOSE).child(sign(agent, cx)).child(div().truncate().child(words::agent(agent).unwrap_or("Unknown agent")));
+            let name = h_flex()
+                .min_w_0()
+                .gap(theme::CLOSE)
+                .child(sign(agent, cx))
+                .child(div().truncate().child(words::agent(agent).unwrap_or("Unknown agent")));
             let share = format!("{} · {}", words::share(self.n(spent), all), words::count(*sessions, "session"));
             v_flex()
                 .gap(px(2.))
-                .child(h_flex().justify_between().gap(theme::NEAR).child(name).child(self.number(("agent", ix), self.n(spent))))
+                .child(
+                    h_flex()
+                        .justify_between()
+                        .gap(theme::NEAR)
+                        .child(name)
+                        .child(self.number(("agent", ix), self.n(spent))),
+                )
                 .child(div().text_size(theme::SMALL).text_color(quiet).font_features(theme::numbers()).child(share))
         });
-        let left = v_flex().flex_basis(theme::USAGE_TOTAL).min_w_0().child(h_flex().child(total)).child(below).child(v_flex().pt(theme::WIDE).gap(theme::APART).children(agents));
+        let left = v_flex()
+            .flex_basis(theme::USAGE_TOTAL)
+            .min_w_0()
+            .child(h_flex().child(total))
+            .child(below)
+            .child(v_flex().pt(theme::WIDE).gap(theme::APART).children(agents));
         let values: Vec<i64> = sums.times.iter().map(|spent| self.n(spent)).collect();
         let name = title("chart-title", format!("{} by {}", if cost { "Cost" } else { "Tokens" }, self.each()));
-        let right = v_flex().flex_grow(1.).flex_basis(theme::LEAST_CHART).min_w_0().gap(theme::APART).child(name).child(chart::draw(&used.times, &values, cost, cx));
+        let right = v_flex()
+            .flex_grow(1.)
+            .flex_basis(theme::LEAST_CHART)
+            .min_w_0()
+            .gap(theme::APART)
+            .child(name)
+            .child(chart::draw(&used.times, &values, cost, cx));
         h_flex().flex_wrap().items_start().gap_x(theme::WIDE * 2.).gap_y(theme::WIDE).child(left).child(right)
     }
 
@@ -252,12 +327,31 @@ impl Usage {
 
     /// One card with a tile for each sum, as the KPI cards of Tallwatch: the number, and what it is below it.
     fn sums(&self, window: &Window, cx: &App) -> impl IntoElement + use<> {
-        let (line, wide) = (cx.theme().sidebar_accent, window.viewport_size().width >= theme::NARROW + self.shared.sidebar());
+        let (line, wide) =
+            (cx.theme().sidebar_accent, window.viewport_size().width >= theme::NARROW + self.shared.sidebar());
         let [fresh, cached, _, output, _] = self.by_kind();
-        let columns = [(if self.cost() { "Total" } else { "Processed" }, self.n(&self.sums.total)), ("Cached input", cached), ("Uncached input", fresh), ("Output", output)].map(|(name, n)| {
-            let n = self.number(name, n).text_size(theme::SUM).line_height(theme::SUM_LINE).font_weight(FontWeight::SEMIBOLD);
+        let columns = [
+            (if self.cost() { "Total" } else { "Processed" }, self.n(&self.sums.total)),
+            ("Cached input", cached),
+            ("Uncached input", fresh),
+            ("Output", output),
+        ]
+        .map(|(name, n)| {
+            let n = self
+                .number(name, n)
+                .text_size(theme::SUM)
+                .line_height(theme::SUM_LINE)
+                .font_weight(FontWeight::SEMIBOLD);
             let name = div().truncate().text_color(cx.theme().muted_foreground).child(name);
-            v_flex().flex_1().min_w_0().px(theme::APART).py(px(14.)).gap(theme::TIGHT).child(h_flex().child(n)).child(name).border_color(line)
+            v_flex()
+                .flex_1()
+                .min_w_0()
+                .px(theme::APART)
+                .py(px(14.))
+                .gap(theme::TIGHT)
+                .child(h_flex().child(n))
+                .child(name)
+                .border_color(line)
         });
         let [one, two, three, four] = columns;
         // A narrow window has two and two.
@@ -270,25 +364,55 @@ impl Usage {
     /// New input, cache read, cache write, output, and the costs that an agent wrote down as one sum.
     fn by_kind(&self) -> [i64; 5] {
         let Spent { tokens: t, cost: c } = &self.sums.total;
-        if self.cost() { [c.fresh, c.cached, c.written, c.output, c.whole] } else { [t.fresh, t.cached, t.written, t.output, 0] }
+        if self.cost() {
+            [c.fresh, c.cached, c.written, c.output, c.whole]
+        } else {
+            [t.fresh, t.cached, t.written, t.output, 0]
+        }
     }
 
     /// One bar of four greys. The words below it say the same, in the same order.
     fn kinds(&self, cx: &App) -> Div {
         let all = self.n(&self.sums.total);
         let greys = theme::kinds(cx.theme()).into_iter().chain([cx.theme().border]);
-        let kinds = ["Input", "Cache read", "Cache write", "Output", "Not split"].into_iter().zip(self.by_kind()).filter(|(name, n)| *n > 0 || *name != "Not split");
+        let kinds = ["Input", "Cache read", "Cache write", "Output", "Not split"]
+            .into_iter()
+            .zip(self.by_kind())
+            .filter(|(name, n)| *n > 0 || *name != "Not split");
         let kinds: Vec<_> = kinds.zip(greys).collect();
         let parts = kinds.iter().filter(|((_, n), _)| *n > 0).map(|((_, n), grey)| {
             // A small part can still be seen, and the others give the room for it.
-            div().h_full().flex_basis(relative(*n as f32 / all as f32)).flex_shrink_1().min_w(theme::LEAST_KIND).rounded(px(2.)).bg(*grey)
+            div()
+                .h_full()
+                .flex_basis(relative(*n as f32 / all as f32))
+                .flex_shrink_1()
+                .min_w(theme::LEAST_KIND)
+                .rounded(px(2.))
+                .bg(*grey)
         });
-        let bar = div().flex().w_full().h(theme::KINDS).gap(px(2.)).rounded(theme::SMALL_RADIUS).overflow_hidden().children(parts);
+        let bar = div()
+            .flex()
+            .w_full()
+            .h(theme::KINDS)
+            .gap(px(2.))
+            .rounded(theme::SMALL_RADIUS)
+            .overflow_hidden()
+            .children(parts);
         let legend = kinds.iter().map(|((name, n), grey)| {
             let mark = div().flex_none().size(theme::CLOSE).rounded(px(2.)).bg(*grey);
-            h_flex().gap(theme::CLOSE).child(mark).child(div().text_color(cx.theme().muted_foreground).child(*name)).child(self.number(*name, *n))
+            h_flex()
+                .gap(theme::CLOSE)
+                .child(mark)
+                .child(div().text_color(cx.theme().muted_foreground).child(*name))
+                .child(self.number(*name, *n))
         });
-        section(title("kinds-title", "By type"), v_flex().gap(theme::NEAR).child(bar).child(h_flex().flex_wrap().gap_x(theme::WIDE).gap_y(theme::TIGHT).children(legend)))
+        section(
+            title("kinds-title", "By type"),
+            v_flex()
+                .gap(theme::NEAR)
+                .child(bar)
+                .child(h_flex().flex_wrap().gap_x(theme::WIDE).gap_y(theme::TIGHT).children(legend)),
+        )
     }
 
     fn table(&self, used: &Used, cx: &Context<Self>) -> Div {
@@ -296,7 +420,10 @@ impl Usage {
         let second = if hours { "Hour" } else { "Day" };
         let by = ToggleGroup::new("breakdown")
             .accessibility_label("Breakdown by")
-            .children([("Model", false), (second, true)].map(|(name, time)| Toggle::new(name).label(name).checked(time == by_time)))
+            .children(
+                [("Model", false), (second, true)]
+                    .map(|(name, time)| Toggle::new(name).label(name).checked(time == by_time)),
+            )
             .on_click(cx.listener(|this, picked: &Vec<bool>, _, cx| {
                 this.by_time = picked.get(1).copied().filter(|_| picked.contains(&true)).unwrap_or(this.by_time);
                 cx.notify();
@@ -315,28 +442,65 @@ impl Usage {
             times.map(|(time, spent)| Line { agent: None, name: words::time(time, today), spent }).collect()
         } else {
             let name = |id: &str| if id.is_empty() { "Unknown model".into() } else { models::name(id) };
-            self.sums.models.iter().map(|((agent, model), spent)| Line { agent: Some(Agent::named(agent)), name: name(model), spent }).collect()
+            self.sums
+                .models
+                .iter()
+                .map(|((agent, model), spent)| Line { agent: Some(Agent::named(agent)), name: name(model), spent })
+                .collect()
         };
         let quiet = cx.theme().muted_foreground;
         let head = TableRow::new()
             .child(TableHead::new().w(theme::PLACE).min_w(theme::PLACE).px_0().child("#"))
             .child(TableHead::new().px_0().child(if by_time { second } else { "Model" }))
-            .children([("Share", theme::NUMBER), (unit, wide)].map(|(name, width)| TableHead::new().w(width).min_w(width).px_0().text_right().child(name)));
+            .children(
+                [("Share", theme::NUMBER), (unit, wide)]
+                    .map(|(name, width)| TableHead::new().w(width).min_w(width).px_0().text_right().child(name)),
+            );
         let rows = rows.into_iter().enumerate().map(|(ix, Line { agent, name, spent })| {
             let n = self.n(spent);
             let no_price = cost && n == 0 && spent.cost.unpriced > 0;
-            let tokens = no_price.then(|| div().flex_none().text_color(quiet).child(format!("{} tokens", words::tokens(spent.cost.unpriced))));
-            let words = h_flex().min_w_0().gap(theme::CLOSE).children(agent.map(|agent| sign(agent, cx))).child(div().min_w_0().truncate().child(name)).children(tokens);
-            let bar = div().h(px(2.)).min_w(theme::LEAST_KIND).w(relative(n as f32 / all.max(1) as f32)).rounded_full().bg(cx.theme().link);
+            let tokens = no_price.then(|| {
+                div().flex_none().text_color(quiet).child(format!("{} tokens", words::tokens(spent.cost.unpriced)))
+            });
+            let words = h_flex()
+                .min_w_0()
+                .gap(theme::CLOSE)
+                .children(agent.map(|agent| sign(agent, cx)))
+                .child(div().min_w_0().truncate().child(name))
+                .children(tokens);
+            let bar = div()
+                .h(px(2.))
+                .min_w(theme::LEAST_KIND)
+                .w(relative(n as f32 / all.max(1) as f32))
+                .rounded_full()
+                .bg(cx.theme().link);
             let cell = || TableCell::new().px_0().py(theme::NEAR);
             TableRow::new()
                 .child(cell().w(theme::PLACE).min_w(theme::PLACE).text_color(quiet).child((ix + 1).to_string()))
-                .child(cell().child(v_flex().w_full().min_w_0().gap(theme::ROW_SIDE).child(words).children((!no_price).then_some(bar))))
-                .child(cell().w(theme::NUMBER).min_w(theme::NUMBER).text_right().text_color(quiet).children((!no_price).then(|| words::share(n, all))))
-                .child(cell().w(wide).min_w(wide).text_right().map(|cell| if no_price { cell.text_color(quiet).child("No price") } else { cell.child(self.number(("row", ix), n)) }))
+                .child(cell().child(
+                    v_flex().w_full().min_w_0().gap(theme::ROW_SIDE).child(words).children((!no_price).then_some(bar)),
+                ))
+                .child(
+                    cell()
+                        .w(theme::NUMBER)
+                        .min_w(theme::NUMBER)
+                        .text_right()
+                        .text_color(quiet)
+                        .children((!no_price).then(|| words::share(n, all))),
+                )
+                .child(cell().w(wide).min_w(wide).text_right().map(|cell| {
+                    if no_price {
+                        cell.text_color(quiet).child("No price")
+                    } else {
+                        cell.child(self.number(("row", ix), n))
+                    }
+                }))
         });
-        let table = Table::new().accessibility_label(format!("{unit} by {}", second.to_lowercase())).font_features(theme::numbers());
-        let table = table.child(TableHeader::new().text_color(quiet).child(head)).child(TableBody::new().children(rows));
+        let table = Table::new()
+            .accessibility_label(format!("{unit} by {}", second.to_lowercase()))
+            .font_features(theme::numbers());
+        let table =
+            table.child(TableHeader::new().text_color(quiet).child(head)).child(TableBody::new().children(rows));
         section(h_flex().justify_between().child(title("breakdown-title", "Breakdown")).child(choice(by, cx)), table)
     }
 }
@@ -344,7 +508,10 @@ impl Usage {
 /// The name and the icon of an agent in the menu, and the icon for all of them.
 fn agent_row(name: &str) -> (SharedString, Icon) {
     let agent = Agent::named(name);
-    (words::agent(agent).unwrap_or("Unknown agent").into(), if name.is_empty() { Icon::new(assets::IconName::Bot) } else { icons::agent(agent) })
+    (
+        words::agent(agent).unwrap_or("Unknown agent").into(),
+        if name.is_empty() { Icon::new(assets::IconName::Bot) } else { icons::agent(agent) },
+    )
 }
 
 fn sign(agent: Option<Agent>, cx: &App) -> impl IntoElement + use<> {
@@ -362,23 +529,43 @@ fn section(title: impl IntoElement, content: impl IntoElement) -> Div {
 impl Render for Usage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let quiet = cx.theme().muted_foreground;
-        let failed = self.failed.as_ref().map(|why| say("usage-problem", Err(format!("The numbers cannot be read. {why}").into()), cx));
+        let failed = self
+            .failed
+            .as_ref()
+            .map(|why| say("usage-problem", Err(format!("The numbers cannot be read. {why}").into()), cx));
         let top = self.top(window, cx);
         // Without a choice it is this computer: others of the same person mostly share the subscription.
         let agent = self.agent.read(cx).chosen(cx).cloned().unwrap_or_default();
-        let left = self.left.iter().filter(|(n, left)| *n == self.on.unwrap_or(THIS) && (agent.is_empty() || agent == left.agent.name())).map(|(_, left)| left).collect();
+        let left = self
+            .left
+            .iter()
+            .filter(|(n, left)| *n == self.on.unwrap_or(THIS) && (agent.is_empty() || agent == left.agent.name()))
+            .map(|(_, left)| left)
+            .collect();
         let left = left::cards(left, now(), cx);
-        let left = (!left.is_empty()).then(|| h_flex().id("left").flex_wrap().items_stretch().gap(theme::NEAR).pb(theme::WIDE).children(left));
+        let left = (!left.is_empty())
+            .then(|| h_flex().id("left").flex_wrap().items_stretch().gap(theme::NEAR).pb(theme::WIDE).children(left));
         let page = v_flex().w_full().child(top).children(left).children(failed);
         let Some((used, _)) = &self.read[self.shown] else {
-            return page.children(self.failed.is_none().then(|| still_loading("usage", "Adding up the tokens", window, cx)));
+            return page
+                .children(self.failed.is_none().then(|| still_loading("usage", "Adding up the tokens", window, cx)));
         };
-        let missing = div().text_color(quiet).child("Antigravity, Kiro and Cursor write down no tokens, so they are missing here.");
+        let missing = div()
+            .text_color(quiet)
+            .child("Antigravity, Kiro and Cursor write down no tokens, so they are missing here.");
         let content = v_flex().gap(theme::WIDE * 1.5);
         if self.sums.total.tokens.total() == 0 {
             let counting = if used.complete { "No tokens in this time." } else { "Still counting older sessions" };
-            return page.child(content.child(div().id("usage-state").role(Role::Status).child(counting)).child(missing));
+            return page
+                .child(content.child(div().id("usage-state").role(Role::Status).child(counting)).child(missing));
         }
-        page.child(content.child(self.total(used, cx)).child(self.sums(window, cx)).child(self.kinds(cx)).child(self.table(used, cx)).child(missing))
+        page.child(
+            content
+                .child(self.total(used, cx))
+                .child(self.sums(window, cx))
+                .child(self.kinds(cx))
+                .child(self.table(used, cx))
+                .child(missing),
+        )
     }
 }

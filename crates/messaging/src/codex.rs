@@ -46,7 +46,17 @@ pub fn sessions(home: &Path) -> Vec<LiveSession> {
 }
 
 fn session(id: String, cwd: String, busy: Option<bool>) -> LiveSession {
-    LiveSession { agent: Agent::Codex, session: id, cwd, busy, started_at: None, needs_you: None, can_send: true, blocked: None, joins: false }
+    LiveSession {
+        agent: Agent::Codex,
+        session: id,
+        cwd,
+        busy,
+        started_at: None,
+        needs_you: None,
+        can_send: true,
+        blocked: None,
+        joins: false,
+    }
 }
 
 pub(crate) fn is_open(home: &Path, session: &str) -> bool {
@@ -67,7 +77,11 @@ fn first_row(path: &Path) -> Option<Value> {
 /// Says which open sessions work, from the turns in their transcripts. Codex itself does not say it.
 pub fn note_busy(store: &Store, live: &mut [LiveSession]) -> Res<()> {
     for session in live.iter_mut().filter(|session| session.agent == Agent::Codex) {
-        session.busy = if ours().contains_key(&session.session) { Some(true) } else { turns::busy(&store.conn, &session.session)? };
+        session.busy = if ours().contains_key(&session.session) {
+            Some(true)
+        } else {
+            turns::busy(&store.conn, &session.session)?
+        };
     }
     Ok(())
 }
@@ -146,9 +160,12 @@ pub fn finished(store: &Store, live: &[LiveSession]) -> Res<Vec<LiveSession>> {
         "SELECT s.session, s.cwd, s.path FROM source s
          WHERE s.session IN (SELECT session FROM follow_up WHERE status = 'waiting' AND computer IS NULL) GROUP BY s.session",
     )?;
-    let waiting = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?.collect::<Result<Vec<(String, String, String)>, _>>()?;
+    let waiting = stmt
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
+        .collect::<Result<Vec<(String, String, String)>, _>>()?;
     let open = |id: &String| live.iter().any(|open| open.session == *id) || ours().contains_key(id);
-    let waiting: Vec<_> = waiting.into_iter().filter(|(id, _, path)| Agent::of_source(path) == Agent::Codex && !open(id)).collect();
+    let waiting: Vec<_> =
+        waiting.into_iter().filter(|(id, _, path)| Agent::of_source(path) == Agent::Codex && !open(id)).collect();
     if waiting.is_empty() || goes_on() != Ok(true) {
         return Ok(Vec::new());
     }
@@ -214,7 +231,11 @@ pub fn can_choose(home: &Path, session: &str) -> Res<()> {
     if is_open(home, session) {
         return server::has(home, session);
     }
-    if goes_on()? { Ok(()) } else { Err("AgentMind cannot go on with a finished Codex session on this computer.".into()) }
+    if goes_on()? {
+        Ok(())
+    } else {
+        Err("AgentMind cannot go on with a finished Codex session on this computer.".into())
+    }
 }
 
 /// `can` is what `goes_on` says. A session can also close between the listing and the sending.
@@ -243,7 +264,8 @@ mod tests {
         let mut child = agents::launch("sleep", &|command| {
             command.arg("60");
             Ok(())
-        }).unwrap();
+        })
+        .unwrap();
         began("ours", child.id());
         let turn = our_turn("ours").unwrap();
         let ends = std::thread::spawn(move || {
@@ -269,7 +291,10 @@ mod tests {
             let file = day.join(format!("rollout-2026-01-02T03-04-05-{}.jsonl", id(n)));
             if n == 1 {
                 // Codex keeps an old transcript compressed until something is added to it.
-                let packed = ruzstd::encoding::compress_to_vec((row + "\n").as_bytes(), ruzstd::encoding::CompressionLevel::Fastest);
+                let packed = ruzstd::encoding::compress_to_vec(
+                    (row + "\n").as_bytes(),
+                    ruzstd::encoding::CompressionLevel::Fastest,
+                );
                 std::fs::write(file.with_extension("jsonl.zst"), packed).unwrap();
             } else {
                 std::fs::write(file, row + "\n").unwrap();
@@ -309,7 +334,10 @@ mod tests {
     fn a_session_works_while_its_transcript_or_our_own_program_says_so() {
         let store = Store::open(Path::new(":memory:")).unwrap();
         let busy = |id: &str| {
-            let mut live = [session(id.into(), String::new(), None), LiveSession { agent: Agent::Copilot, ..session("works".into(), String::new(), None) }];
+            let mut live = [
+                session(id.into(), String::new(), None),
+                LiveSession { agent: Agent::Copilot, ..session("works".into(), String::new(), None) },
+            ];
             note_busy(&store, &mut live).unwrap();
             assert_eq!(live[1].busy, None, "another agent speaks for itself");
             live[0].busy

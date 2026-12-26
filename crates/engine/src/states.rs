@@ -2,10 +2,10 @@
 
 use crate::agents::{Agents, Res};
 use crate::graph::{self, Session};
-use agentmind::secrets::clean;
 use agentmind::ingest::Agent;
+use agentmind::secrets::clean;
 use agentmind::steps::transcript;
-use agentmind::store::{States, Store, Does, does, held};
+use agentmind::store::{Does, States, Store, does, held};
 use agentmind::todo::checked;
 use agentmind_sync::{LiveSession, Near};
 use std::collections::{BTreeMap, HashMap};
@@ -14,7 +14,12 @@ use std::time::{Duration, Instant};
 
 /// What every session of the team does now. Once a minute also when nothing changed, because a note counts only while the
 /// engine runs.
-pub(crate) fn note_states(store: &Store, agents: &Agents, near: &[Near], noted: &mut Option<(States, Instant)>) -> Res<()> {
+pub(crate) fn note_states(
+    store: &Store,
+    agents: &Agents,
+    near: &[Near],
+    noted: &mut Option<(States, Instant)>,
+) -> Res<()> {
     let state = |open: &LiveSession| match open.busy {
         _ if open.needs_you.is_some() => "Needs you",
         Some(true) => "Working",
@@ -35,7 +40,10 @@ pub(crate) fn note_states(store: &Store, agents: &Agents, near: &[Near], noted: 
                     let id = format!("session:@{n}/{}", open.session);
                     note(&mut now, id.clone(), open);
                     if open.does != Does::default() {
-                        now.does.insert(id, Does { now: open.does.now.as_deref().map(clean), to_do: checked(&open.does.to_do) });
+                        now.does.insert(
+                            id,
+                            Does { now: open.does.now.as_deref().map(clean), to_do: checked(&open.does.to_do) },
+                        );
                     }
                 }
             }
@@ -84,8 +92,12 @@ impl Works {
         for (id, path) in paths {
             // The database of OpenCode is no file of one session.
             let size = std::fs::metadata(&path).ok().map(|about| about.len());
-            let same = before.remove(&id).filter(|last| last.at.elapsed() < AGAIN || size.is_some() && last.size == size);
-            known.insert(id, same.unwrap_or_else(|| Look { at: Instant::now(), size, does: does(Agent::of_source(&path), &path) }));
+            let same =
+                before.remove(&id).filter(|last| last.at.elapsed() < AGAIN || size.is_some() && last.size == size);
+            known.insert(
+                id,
+                same.unwrap_or_else(|| Look { at: Instant::now(), size, does: does(Agent::of_source(&path), &path) }),
+            );
         }
         known.iter().map(|(id, look)| (id.clone(), look.does.clone())).collect()
     }
@@ -101,13 +113,25 @@ mod tests {
         let folder = std::env::temp_dir().join(format!("agentmind-does-{}", std::process::id()));
         std::fs::create_dir_all(&folder).unwrap();
         let log = folder.join("a.jsonl");
-        let uses = |name: &str, input: serde_json::Value| serde_json::json!({"type":"assistant","message":{"content":[{"type":"tool_use","id":name,"name":name,"input":input}]}}).to_string();
+        let uses = |name: &str, input: serde_json::Value| {
+            serde_json::json!({"type":"assistant","message":{"content":[{"type":"tool_use","id":name,"name":name,"input":input}]}}).to_string()
+        };
         let list = serde_json::json!({"todos":[{"content":"Docs password=zebrafish1","status":"in_progress"}]});
-        std::fs::write(&log, [uses("TodoWrite", list), uses("Bash", serde_json::json!({"command":"make password=zebrafish1"}))].join("\n") + "\n").unwrap();
+        std::fs::write(
+            &log,
+            [uses("TodoWrite", list), uses("Bash", serde_json::json!({"command":"make password=zebrafish1"}))]
+                .join("\n")
+                + "\n",
+        )
+        .unwrap();
         let mut store = Store::open(std::path::Path::new(":memory:")).unwrap();
         let tx = store.conn.transaction().unwrap();
         put_node(&tx, "session:a", "session", "Cart", "", "").unwrap();
-        tx.execute("INSERT INTO source(path, offset, session, cwd, title, custom_title) VALUES (?1, 0, 'a', '', '', 0)", [log.to_str().unwrap()]).unwrap();
+        tx.execute(
+            "INSERT INTO source(path, offset, session, cwd, title, custom_title) VALUES (?1, 0, 'a', '', '', 0)",
+            [log.to_str().unwrap()],
+        )
+        .unwrap();
         tx.commit().unwrap();
         let (store, works) = (Mutex::new(store), Works::default());
         let does = works.of(&store, ["session:a".to_string()].iter()).remove("session:a").unwrap();
@@ -117,7 +141,11 @@ mod tests {
 
         let mut told = serde_json::to_value(LiveSession { does, ..LiveSession::default() }).unwrap();
         told.as_object_mut().unwrap().remove("does");
-        assert_eq!(serde_json::from_value::<LiveSession>(told).unwrap().does, Does::default(), "an older AgentMind does not say it");
+        assert_eq!(
+            serde_json::from_value::<LiveSession>(told).unwrap().does,
+            Does::default(),
+            "an older AgentMind does not say it"
+        );
         std::fs::remove_dir_all(folder).unwrap();
     }
 }

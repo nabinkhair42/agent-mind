@@ -3,13 +3,13 @@
 
 mod choices;
 
-use choices::{Chosen, ChosenMode};
 use crate::app::{Choice, Followup, QUOTED, Reply, hide, sent_by};
 use crate::graph::{Agent, Session, State};
 use crate::pictures::{cleaned, noted, split};
 use crate::task::Picked;
 use crate::{kept, words};
 use agentmind_engine::Folders;
+use choices::{Chosen, ChosenMode};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, PoisonError};
@@ -76,7 +76,14 @@ fn joined<'a>(texts: impl IntoIterator<Item = &'a str>) -> String {
 /// its line breaks. The record can cut a long one.
 pub fn plain(text: &str) -> Arc<str> {
     let words = sent_by("Follow-up", text).map_or(text, |(_, words)| words);
-    hide(split(&noted(words)).1).split_whitespace().collect::<Vec<_>>().join(" ").chars().take(2000).collect::<String>().into()
+    hide(split(&noted(words)).1)
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .chars()
+        .take(2000)
+        .collect::<String>()
+        .into()
 }
 
 /// A waiting follow-up that is being given new words.
@@ -99,7 +106,9 @@ impl Edit {
     /// New words are not lost and not sent either. They stand before the draft that waited, and the person decides.
     fn overtaken(self, failed: bool, draft: &str) -> (String, &'static str) {
         let says = match (self.changed(), failed) {
-            (true, false) => "It went out with the old words before you saved your change. Your new text is still here.",
+            (true, false) => {
+                "It went out with the old words before you saved your change. Your new text is still here."
+            }
             (true, true) => "Sending it failed before you saved your change. Your new text is still here.",
             (false, false) => "It went out before you changed it.",
             (false, true) => "Sending it failed before you changed it.",
@@ -203,7 +212,8 @@ impl Drafts {
         let _one = ONE_AT_A_TIME.lock().unwrap_or_else(PoisonError::into_inner);
         // The filter is slow for the window, which waits for this lock.
         let now = drafts.lock().unwrap_or_else(PoisonError::into_inner).clone();
-        let write = || Ok::<_, Box<dyn std::error::Error>>(kept::write(&Folders::find()?.data.join(FILE), &now.kept())?);
+        let write =
+            || Ok::<_, Box<dyn std::error::Error>>(kept::write(&Folders::find()?.data.join(FILE), &now.kept())?);
         if let Err(e) = write() {
             eprintln!("agentmind: could not save {FILE}: {e}");
         }
@@ -212,13 +222,27 @@ impl Drafts {
     /// What goes to the disk: also a text that left the box, until it is safe in the queue.
     fn kept(&self) -> Self {
         let keys = self.texts.keys().chain(self.sent.keys());
-        let text = |key: &String| (key.clone(), cleaned(&joined(self.unsaved(key).map(|s| s.text.as_str()).chain([self.text(key)]))));
+        let text = |key: &String| {
+            (key.clone(), cleaned(&joined(self.unsaved(key).map(|s| s.text.as_str()).chain([self.text(key)]))))
+        };
         let texts: BTreeMap<_, _> = keys.map(text).filter(|(_, text)| !text.is_empty()).collect();
         let named = self.named.iter().filter(|(name, _)| texts.values().any(|text| text.contains(name.as_str())));
         let handed = self.handed.clone().filter(|handed| texts.values().any(|text| text.contains(&handed.name)));
         // The one without checks holds only while the window that asked about it is there.
-        let modes = self.modes.iter().filter(|(_, chosen)| !chosen.mode.is_unchecked()).map(|(id, chosen)| (id.clone(), chosen.clone())).collect();
-        Self { named: named.map(|(name, what)| (name.clone(), what.clone())).collect(), handed, texts, chosen: self.chosen.clone(), modes, ..Self::default() }
+        let modes = self
+            .modes
+            .iter()
+            .filter(|(_, chosen)| !chosen.mode.is_unchecked())
+            .map(|(id, chosen)| (id.clone(), chosen.clone()))
+            .collect();
+        Self {
+            named: named.map(|(name, what)| (name.clone(), what.clone())).collect(),
+            handed,
+            texts,
+            chosen: self.chosen.clone(),
+            modes,
+            ..Self::default()
+        }
     }
 
     pub fn text(&self, key: &str) -> &str {
@@ -287,7 +311,8 @@ impl Drafts {
             let start = text[..at].rfind("\n\n").unwrap_or(at);
             end = end.min(start);
             from = at + 1;
-            let id = text[from..].lines().find_map(|line| line.trim_start_matches(['>', ' ']).strip_prefix("session: "));
+            let id =
+                text[from..].lines().find_map(|line| line.trim_start_matches(['>', ' ']).strip_prefix("session: "));
             if let (Some(id), Some(name)) = (id, text.get(start + 2..at)) {
                 self.named.entry(name.into()).or_insert_with(|| Named::Session { id: id.trim().into(), about: None });
             }
@@ -301,19 +326,46 @@ impl Drafts {
 
     /// The text leaves the box, with the model that stood there. True when nobody brings the texts of this session to the
     /// queue yet.
-    pub fn leave(&mut self, key: &str, text: String, named: Vec<Mentioned>, now: bool, choice: Choice, at: i64) -> bool {
+    pub fn leave(
+        &mut self,
+        key: &str,
+        text: String,
+        named: Vec<Mentioned>,
+        now: bool,
+        choice: Choice,
+        at: i64,
+    ) -> bool {
         let first = self.unsaved(key).next().is_none();
         self.texts.remove(key);
         self.problems.remove(key);
         self.count += 1;
         let shown = cleaned(&whole(&text, &named, |_| Err(String::new())).unwrap_or_else(|_| text.clone()));
-        let sent = Sent { nr: self.count, id: None, plain: plain(&shown), shown, text, named, now, choice, at, after: None, near: now, seen: false, gone: None };
+        let sent = Sent {
+            nr: self.count,
+            id: None,
+            plain: plain(&shown),
+            shown,
+            text,
+            named,
+            now,
+            choice,
+            at,
+            after: None,
+            near: now,
+            seen: false,
+            gone: None,
+        };
         self.sent.entry(key.into()).or_default().push(sent);
         first
     }
 
     pub fn next(&self, key: &str) -> Option<Next> {
-        self.unsaved(key).next().map(|s| Next { text: s.text.clone(), named: s.named.clone(), now: s.now, choice: s.choice.clone() })
+        self.unsaved(key).next().map(|s| Next {
+            text: s.text.clone(),
+            named: s.named.clone(),
+            now: s.now,
+            choice: s.choice.clone(),
+        })
     }
 
     /// The text that was `next` is in the queue, with all that the agent gets.
@@ -393,7 +445,21 @@ impl Drafts {
             }
             self.count += 1;
             let at = q.at.unwrap_or(0);
-            list.push(Sent { nr: self.count, id: Some(q.id), text: q.text.clone(), named: Vec::new(), shown: q.text.clone(), plain: words, now: false, choice: Choice::default(), at, after: None, near: false, seen: false, gone: None });
+            list.push(Sent {
+                nr: self.count,
+                id: Some(q.id),
+                text: q.text.clone(),
+                named: Vec::new(),
+                shown: q.text.clone(),
+                plain: words,
+                now: false,
+                choice: Choice::default(),
+                at,
+                after: None,
+                near: false,
+                seen: false,
+                gone: None,
+            });
         }
         // What failed needs the person, and stands on the tray.
         list.retain(|s| row(s.id).is_none_or(|q| q.failed.is_none()));
@@ -425,7 +491,8 @@ impl Drafts {
 
         let sending = format!("Sending to {}", words::speaker(session.agent));
         let pending = |s: &Sent, says: String| Pending { key: -s.nr, text: s.shown.clone(), says };
-        let mut said: Vec<Pending> = list.iter().filter(|s| s.gone.is_some()).map(|s| pending(s, String::new())).collect();
+        let mut said: Vec<Pending> =
+            list.iter().filter(|s| s.gone.is_some()).map(|s| pending(s, String::new())).collect();
         let free = free(session);
         let mut waits = false;
         let mut tray = Vec::new();
@@ -457,7 +524,20 @@ impl Drafts {
                 said.push(pending(sent, sending.clone()));
             } else {
                 let text = sent.shown.clone();
-                tray.push(Followup { id: -sent.nr, text, from: None, failed: None, unsure: false, sending: true, given: None, hidden: false, editable: false, to: None, at: None, until: None });
+                tray.push(Followup {
+                    id: -sent.nr,
+                    text,
+                    from: None,
+                    failed: None,
+                    unsure: false,
+                    sending: true,
+                    given: None,
+                    hidden: false,
+                    editable: false,
+                    to: None,
+                    at: None,
+                    until: None,
+                });
             }
         }
         let failed = queue.iter().any(|q| q.from.is_none() && q.failed.is_some());
@@ -469,8 +549,12 @@ impl Drafts {
 
 /// Whether a follow-up goes to the agent at once.
 fn free(session: &Session) -> bool {
-    let open = matches!(session.state, State::Ready | State::Open) || (session.state == State::Finished && session.goes_on && !session.needs_app);
-    open && session.agents_working == 0 && session.blocked.is_none() && session.needs_you.is_none() && session.paused.is_none()
+    let open = matches!(session.state, State::Ready | State::Open)
+        || (session.state == State::Finished && session.goes_on && !session.needs_app);
+    open && session.agents_working == 0
+        && session.blocked.is_none()
+        && session.needs_you.is_none()
+        && session.paused.is_none()
 }
 
 #[cfg(test)]

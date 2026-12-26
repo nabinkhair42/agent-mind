@@ -37,7 +37,8 @@ fn mod_copy(data: &Path) -> Res<String> {
 
 /// Where the `agentmind` command is: beside this program, in an app that is installed.
 fn program() -> PathBuf {
-    let beside = std::env::current_exe().map(|me| me.with_file_name(format!("agentmind{}", std::env::consts::EXE_SUFFIX)));
+    let beside =
+        std::env::current_exe().map(|me| me.with_file_name(format!("agentmind{}", std::env::consts::EXE_SUFFIX)));
     beside.ok().filter(|program| program.is_file()).unwrap_or("agentmind".into())
 }
 
@@ -66,8 +67,10 @@ pub(super) fn quoted(path: String) -> String {
 /// Tells the copy of the mod where the `agentmind` command is. The session may also read the pictures and files that go with
 /// messages, which are outside of its folder. One that a teammate starts reads only what the same one sent.
 pub(super) fn settings(data: &Path, sender: Option<&str>) -> String {
-    let mut settings = json!({ "pluginConfigs": { "agentmind@inline": { "options": { "program": program().to_string_lossy() } } } });
-    let folders = [pictures::folder(data), attached::folder(data)].map(|folder| sender.map_or(folder.clone(), |sender| attached::theirs(&folder, sender)));
+    let mut settings =
+        json!({ "pluginConfigs": { "agentmind@inline": { "options": { "program": program().to_string_lossy() } } } });
+    let folders = [pictures::folder(data), attached::folder(data)]
+        .map(|folder| sender.map_or(folder.clone(), |sender| attached::theirs(&folder, sender)));
     settings["permissions"] = json!({ "allow": folders.map(|folder| reads(&folder.to_string_lossy())) });
     settings.to_string()
 }

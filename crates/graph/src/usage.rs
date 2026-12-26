@@ -86,7 +86,13 @@ impl Tokens {
 
     /// From five columns that begin at `from`.
     pub(crate) fn of(row: &Row, from: usize) -> Result<Self> {
-        Ok(Self { fresh: row.get(from)?, cached: row.get(from + 1)?, written: row.get(from + 2)?, output: row.get(from + 3)?, reasoning: row.get(from + 4)? })
+        Ok(Self {
+            fresh: row.get(from)?,
+            cached: row.get(from + 1)?,
+            written: row.get(from + 2)?,
+            output: row.get(from + 3)?,
+            reasoning: row.get(from + 4)?,
+        })
     }
 
     /// For agents whose input includes the cache.
@@ -121,7 +127,10 @@ impl AddAssign for Spent {
 
 /// The sums that `Spent::of` reads, and by what else than the model they have to be grouped.
 pub(crate) static SPENT: LazyLock<String> = LazyLock::new(|| {
-    format!("{SUMS}, sum(cost_fresh), sum(cost_cached), sum(cost_written), sum(cost_output), sum(cost), sum(unpriced), sum(hour), mode, {} AS step", *STEP)
+    format!(
+        "{SUMS}, sum(cost_fresh), sum(cost_cached), sum(cost_written), sum(cost_output), sum(cost), sum(unpriced), sum(hour), mode, {} AS step",
+        *STEP
+    )
 });
 pub(crate) const APART: &str = "mode, step, cost > 0";
 
@@ -135,8 +144,12 @@ impl Spent {
         if told || cost.whole > 0 {
             return Ok(Self { tokens, cost });
         }
-        let mode = [Mode::Plain, Mode::Fast, Mode::Sum].into_iter().find(|mode| *mode as i64 == n(12).unwrap_or_default()).unwrap_or_default();
-        let cost = price::cost(model, &tokens, n(11)?, mode, n(13)?).unwrap_or(Cost { unpriced: tokens.total(), ..Cost::default() });
+        let mode = [Mode::Plain, Mode::Fast, Mode::Sum]
+            .into_iter()
+            .find(|mode| *mode as i64 == n(12).unwrap_or_default())
+            .unwrap_or_default();
+        let cost = price::cost(model, &tokens, n(11)?, mode, n(13)?)
+            .unwrap_or(Cost { unpriced: tokens.total(), ..Cost::default() });
         Ok(Self { tokens, cost })
     }
 }
@@ -183,7 +196,9 @@ pub fn fill(store: &mut Store, time: Duration, unread: &mut HashSet<String>) -> 
         let mut read = |file: &Path| -> io::Result<()> {
             let (mut text, mut line, mut used) = (open(file, 0)?.take(offset as u64), Vec::new(), Choice::default());
             while text.read_until(b'\n', &mut line)? > 0 {
-                if ABOUT.is_match(&line) && let Ok(row) = serde_json::from_slice::<Value>(&line) {
+                if ABOUT.is_match(&line)
+                    && let Ok(row) = serde_json::from_slice::<Value>(&line)
+                {
                     last_used(agent, &row, &mut used);
                     meter.row(&row, &used);
                 }
@@ -212,7 +227,9 @@ pub fn fill(store: &mut Store, time: Duration, unread: &mut HashSet<String>) -> 
 /// The path of the latest transcript that waits, and how much of it was read.
 fn next(conn: &Connection, unread: &HashSet<String>) -> Result<Option<(String, i64)>> {
     let mut rows = conn.prepare_cached(&format!("SELECT path, offset {WAITING} ORDER BY modified DESC"))?;
-    rows.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?.find(|row| !matches!(row, Ok((path, _)) if unread.contains(path))).transpose()
+    rows.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+        .find(|row| !matches!(row, Ok((path, _)) if unread.contains(path)))
+        .transpose()
 }
 
 pub(crate) fn waits(conn: &Connection) -> Result<bool> {
@@ -276,13 +293,20 @@ pub(crate) fn tell(conn: &Connection, session: &str) -> Result<Vec<String>> {
     };
     let mut lines: Vec<String> = sums.into_iter().take(TOLD).map(line).collect();
     let window = "SELECT at, used, coalesce(size, 0) FROM context WHERE session = ?1 AND used > 0";
-    let window = conn.prepare_cached(window)?.query_row([session], |r| Ok(format!("window {} {} {}", r.get::<_, i64>(0)?, r.get::<_, i64>(1)?, r.get::<_, i64>(2)?)));
+    let window = conn.prepare_cached(window)?.query_row([session], |r| {
+        Ok(format!("window {} {} {}", r.get::<_, i64>(0)?, r.get::<_, i64>(1)?, r.get::<_, i64>(2)?))
+    });
     lines.extend(window.optional()?);
     Ok(lines)
 }
 
 /// Replaces what a teammate's session said before. What is no such line is left out. Returns by how many rows it grew.
-pub(crate) fn hear<'a>(tx: &Transaction, session: &str, agent: Option<Agent>, lines: impl Iterator<Item = &'a str>) -> Result<i64> {
+pub(crate) fn hear<'a>(
+    tx: &Transaction,
+    session: &str,
+    agent: Option<Agent>,
+    lines: impl Iterator<Item = &'a str>,
+) -> Result<i64> {
     let old = tx.prepare_cached("DELETE FROM usage WHERE session = ?1")?.execute([session])? as i64;
     tx.prepare_cached("DELETE FROM context WHERE session = ?1")?.execute([session])?;
     let (mut new, soon) = (0, live::now() + 86400);
@@ -293,7 +317,11 @@ pub(crate) fn hear<'a>(tx: &Transaction, session: &str, agent: Option<Agent>, li
         let Some(at) = number().map(|at| at.min(soon)) else { continue };
         match kind {
             Some("usage") => {
-                let (Some(fresh), Some(cached), Some(written), Some(output), Some(reasoning)) = (number(), number(), number(), number(), number()) else { continue };
+                let (Some(fresh), Some(cached), Some(written), Some(output), Some(reasoning)) =
+                    (number(), number(), number(), number(), number())
+                else {
+                    continue;
+                };
                 let model = words.next().filter(|id| is_id(id)).map(clean).unwrap_or_default().to_string();
                 let agent = agent.map_or("", Agent::name);
                 let costs: Vec<i64> = words.map_while(|n| n.parse().ok()).map(sane).collect();
@@ -309,7 +337,8 @@ pub(crate) fn hear<'a>(tx: &Transaction, session: &str, agent: Option<Agent>, li
             }
             Some("window") => {
                 let (Some(used), size) = (number(), number()) else { continue };
-                tx.prepare_cached("INSERT OR REPLACE INTO context VALUES (?1, ?2, ?3, nullif(?4, 0))")?.execute(params![session, at, used, size])?;
+                tx.prepare_cached("INSERT OR REPLACE INTO context VALUES (?1, ?2, ?3, nullif(?4, 0))")?
+                    .execute(params![session, at, used, size])?;
             }
             _ => {}
         }

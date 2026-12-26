@@ -38,7 +38,10 @@ fn of_session(t: &Temp, commits: &[&str]) -> Vec<String> {
     let scope = session_scope(&t.0, &commits, &edited).unwrap();
     let files = session_files(&t.0, t.list(&scope), &edited).unwrap();
     let all = diffs(&t.0, &scope, &files).unwrap();
-    assert!(all.iter().all(|diff| !diff.as_ref().unwrap().hunks.is_empty()), "the diffs have the same start as the list");
+    assert!(
+        all.iter().all(|diff| !diff.as_ref().unwrap().hunks.is_empty()),
+        "the diffs have the same start as the list"
+    );
     files.iter().map(short).collect()
 }
 
@@ -90,7 +93,11 @@ fn a_session_keeps_its_changes_when_other_commits_replaced_its_own() {
     t.put("a", "1\n2\n3\n4\n");
     assert_eq!(session(&t), ["Modified a +1 -0"], "what it edits now comes before its old commits");
     let own = |ids: &[&str]| committed_scope(&t.0, &ids.iter().map(|id| id.to_string()).collect::<Vec<_>>()).unwrap();
-    assert_eq!(t.short(&own(&[&two, &one]).unwrap()), ["Modified a +2 -0"], "only its commits, never what lies there now");
+    assert_eq!(
+        t.short(&own(&[&two, &one]).unwrap()),
+        ["Modified a +2 -0"],
+        "only its commits, never what lies there now"
+    );
     assert_eq!([own(&["deadbeef"]), own(&[])], [None, None]);
 }
 
@@ -103,9 +110,14 @@ fn a_session_with_more_commits_than_one_command_names() {
     for i in 1..=many {
         text += &format!("{i}\n");
         let from = if i == 1 { format!("from {start}\n") } else { String::new() };
-        stream += &format!("commit refs/heads/topic\ncommitter T <t@example.invalid> {} +0000\ndata 4\nwork\n{from}M 100644 inline a\ndata {}\n{text}\n", 1_700_000_000 + i, text.len());
+        stream += &format!(
+            "commit refs/heads/topic\ncommitter T <t@example.invalid> {} +0000\ndata 4\nwork\n{from}M 100644 inline a\ndata {}\n{text}\n",
+            1_700_000_000 + i,
+            text.len()
+        );
     }
-    let mut import = Command::new("git").current_dir(&t.0).args(["fast-import", "--quiet"]).stdin(Stdio::piped()).spawn().unwrap();
+    let mut import =
+        Command::new("git").current_dir(&t.0).args(["fast-import", "--quiet"]).stdin(Stdio::piped()).spawn().unwrap();
     io::Write::write_all(&mut import.stdin.take().unwrap(), stream.as_bytes()).unwrap();
     assert!(import.wait().unwrap().success());
     let ids = t.git(&["rev-list", "topic"]);
@@ -140,7 +152,8 @@ fn the_start_of_a_session_is_never_made_up() {
 #[test]
 fn renamed_files_belong_to_whoever_edited_either_name() {
     let t = Temp::repo();
-    let files = [("new", Some("old")), ("nested/", None), ("other", None)].map(|(path, old)| change(Kind::Modified, path, old));
+    let files =
+        [("new", Some("old")), ("nested/", None), ("other", None)].map(|(path, old)| change(Kind::Modified, path, old));
     let kept = |edited: &str| session_files(&t.0, files.to_vec(), &[edited.into()]).unwrap().len();
     assert_eq!(["new", "old", "nested/src/a", "nest"].map(kept), [1, 1, 1, 0]);
 }

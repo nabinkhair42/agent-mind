@@ -1,12 +1,12 @@
 //! The row above a session: its title, its state and the button of the side panel.
 
 use super::SessionView;
+use crate::theme;
 use crate::ui::icons::{self, mark};
 use crate::ui::parts::{self, Tone};
 use crate::ui::popup::Opens;
 use crate::ui::session_menu::{self};
 use crate::ui::{ToggleChanges, header, header_side, in_bar, secret, window_buttons};
-use crate::theme;
 use agentmind_desktop::words;
 use gpui_kit::component::button::Button;
 use gpui_kit::component::tooltip::Tooltip;
@@ -19,25 +19,59 @@ impl SessionView {
     pub(super) fn state(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         // What an earlier session asks can only be answered on its own page.
         let earlier = self.session.earlier_one();
-        let show = earlier.clone().map(|earlier| parts::small(parts::quiet("show-earlier", words::earlier(&earlier))).on_click(cx.listener(move |this, _, window, cx| this.open(earlier.clone(), None, window, cx))));
+        let show = earlier.clone().map(|earlier| {
+            parts::small(parts::quiet("show-earlier", words::earlier(&earlier)))
+                .on_click(cx.listener(move |this, _, window, cx| this.open(earlier.clone(), None, window, cx)))
+        });
         let (session, theme) = (earlier.as_ref().unwrap_or(&self.session), cx.theme());
         let beside = self.changes_seen(window) && !self.narrow(window) && !self.whole && !buttons_at_right(window, cx);
         let changes = px(if beside { self.shared.layout.get().changes_width } else { 0. });
-        let room = (self.page_width(window) - changes).max(theme::SMALLEST_CONVERSATION) - header_side(&self.shared, window, cx) - theme::NEAR;
-        let (tone, beside) = (Tone::of(session), h_flex().flex_none().gap(theme::CLOSE).text_color(theme.muted_foreground));
+        let room = (self.page_width(window) - changes).max(theme::SMALLEST_CONVERSATION)
+            - header_side(&self.shared, window, cx)
+            - theme::NEAR;
+        let (tone, beside) =
+            (Tone::of(session), h_flex().flex_none().gap(theme::CLOSE).text_color(theme.muted_foreground));
         if room >= theme::WITH_STATE {
-            return beside.child(mark(session.agent, cx)).child(parts::badge(tone, words::state(session), cx)).children(show).into_any_element();
+            return beside
+                .child(mark(session.agent, cx))
+                .child(parts::badge(tone, words::state(session), cx))
+                .children(show)
+                .into_any_element();
         }
-        let words = SharedString::from(format!("{} · {}", words::agent(session.agent).unwrap_or("Unknown agent"), words::state(session)));
-        let beside = beside.h(theme::SMALL_BUTTON).id("state").role(Role::Image).aria_label(words.clone()).child(icons::agent(session.agent).with_size(theme::MARK));
-        h_flex().flex_none().child(beside.child(parts::sign(tone, cx)).tooltip(move |window, cx| Tooltip::new(words.clone()).build(window, cx))).children(show).into_any_element()
+        let words = SharedString::from(format!(
+            "{} · {}",
+            words::agent(session.agent).unwrap_or("Unknown agent"),
+            words::state(session)
+        ));
+        let beside = beside
+            .h(theme::SMALL_BUTTON)
+            .id("state")
+            .role(Role::Image)
+            .aria_label(words.clone())
+            .child(icons::agent(session.agent).with_size(theme::MARK));
+        h_flex()
+            .flex_none()
+            .child(
+                beside
+                    .child(parts::sign(tone, cx))
+                    .tooltip(move |window, cx| Tooltip::new(words.clone()).build(window, cx)),
+            )
+            .children(show)
+            .into_any_element()
     }
 
     /// The branch of a worktree, whose name is cut before the title.
     fn worktree(&self, cx: &App) -> Option<impl IntoElement + use<>> {
         let branch = self.session.worktree.as_ref()?.branch.clone().map(SharedString::from);
         let name = div().min_w_0().max_w(theme::BRANCH).truncate().text_color(cx.theme().muted_foreground);
-        Some(h_flex().min_w_0().flex_shrink(8.).gap(px(6.)).children(icons::worktree(&self.session, cx)).children(branch.map(|branch| name.child(branch))))
+        Some(
+            h_flex()
+                .min_w_0()
+                .flex_shrink(8.)
+                .gap(px(6.))
+                .children(icons::worktree(&self.session, cx))
+                .children(branch.map(|branch| name.child(branch))),
+        )
     }
 
     /// Shows or hides the changes. It is in the row of tabs, and in the header while there are no tabs.
@@ -47,13 +81,18 @@ impl SessionView {
             (_, false) => "Show the changes",
             (false, true) => "Hide the changes",
         };
-        let button = parts::untold("toggle-changes", IconName::PanelRight, words).on_click(cx.listener(|this, _, window, cx| this.toggle_changes(window, cx)));
+        let button = parts::untold("toggle-changes", IconName::PanelRight, words)
+            .on_click(cx.listener(|this, _, window, cx| this.toggle_changes(window, cx)));
         parts::keyed(button, words, &ToggleChanges, cx)
     }
 
     /// Gives the panel the whole width, and back.
     pub(super) fn widen(&self, cx: &mut Context<Self>) -> Button {
-        let (icon, words) = if self.whole { (IconName::Minimize, "Show the conversation too") } else { (IconName::Maximize, "Use the whole width") };
+        let (icon, words) = if self.whole {
+            (IconName::Minimize, "Show the conversation too")
+        } else {
+            (IconName::Maximize, "Use the whole width")
+        };
         parts::icon("widen", icon, words).flex_none().on_click(cx.listener(|this, _, window, cx| {
             this.whole ^= true;
             // The prompt box may have the focus, and out of sight it would swallow every key.
@@ -81,7 +120,12 @@ impl SessionView {
             .text_size(theme::READING)
             .font_weight(FontWeight::MEDIUM)
             .child(div().flex_1().min_w_0().child(secret::line("title", &title, cx)))
-            .child(Icon::new(IconName::ChevronDown).with_size(theme::MARK).flex_none().text_color(cx.theme().muted_foreground));
+            .child(
+                Icon::new(IconName::ChevronDown)
+                    .with_size(theme::MARK)
+                    .flex_none()
+                    .text_color(cx.theme().muted_foreground),
+            );
         let button = Button::new("open-title")
             .h(theme::SEND)
             .w_full()
@@ -102,7 +146,10 @@ impl SessionView {
             strikethrough: None,
         };
         let one_line = SharedString::from(title.replace('\n', " "));
-        let whole = window.text_system().shape_line(one_line, theme::READING, &[run], None).width().ceil() + theme::NEAR * 2. + gap + theme::MARK;
+        let whole = window.text_system().shape_line(one_line, theme::READING, &[run], None).width().ceil()
+            + theme::NEAR * 2.
+            + gap
+            + theme::MARK;
         let cut = whole > theme::TITLE;
         let menu = div().id("title-menu").occlude().w(whole.min(theme::TITLE)).min_w_0().when(cut, |d| {
             d.tooltip(move |window, cx| {

@@ -118,8 +118,18 @@ pub fn check(agent: Agent, id: Option<&str>) -> Result<(), String> {
 impl Modes {
     /// What another computer says, with `short` for its words.
     pub fn from_there(self, short: impl Fn(&str) -> String) -> Self {
-        let mode = |mode: Mode| is_id(&mode.id).then(|| Mode { name: Some(short(&mode.name)).filter(|name| !name.is_empty()).unwrap_or(mode.id.clone()), about: short(&mode.about), id: mode.id });
-        Self { now: self.now.and_then(mode), all: self.all.into_iter().filter_map(mode).take(50).collect(), note: short(&self.note) }
+        let mode = |mode: Mode| {
+            is_id(&mode.id).then(|| Mode {
+                name: Some(short(&mode.name)).filter(|name| !name.is_empty()).unwrap_or(mode.id.clone()),
+                about: short(&mode.about),
+                id: mode.id,
+            })
+        };
+        Self {
+            now: self.now.and_then(mode),
+            all: self.all.into_iter().filter_map(mode).take(50).collect(),
+            note: short(&self.note),
+        }
     }
 }
 
@@ -132,19 +142,33 @@ mod tests {
         for agent in [Claude, Codex, Copilot, Antigravity, Kiro] {
             let all = offered(agent);
             let (last, others) = all.split_last().unwrap();
-            assert!(last.is_unchecked() && !others.iter().any(Mode::is_unchecked) && check(agent, Some(&last.id)).is_ok());
+            assert!(
+                last.is_unchecked() && !others.iter().any(Mode::is_unchecked) && check(agent, Some(&last.id)).is_ok()
+            );
         }
         assert!(!offered(Cursor).iter().any(Mode::is_unchecked));
         assert!(known(Claude, "dontAsk").is_some() && check(Claude, Some("dontAsk")).is_err());
         assert!(check(Codex, Some(BYPASS)).is_err());
         assert!(check(Codex, Some("read-only")).is_ok() && check(Codex, None).is_ok());
-        assert!(check(Codex, Some("plan")).is_err() && check(Cursor, Some("autopilot")).is_err() && check(Kiro, Some("autonomous")).is_err(), "each agent has its own");
+        assert!(
+            check(Codex, Some("plan")).is_err()
+                && check(Cursor, Some("autopilot")).is_err()
+                && check(Kiro, Some("autonomous")).is_err(),
+            "each agent has its own"
+        );
     }
 
     #[test]
     fn what_another_computer_says_is_looked_at() {
         let mode = |id: &str, name: &str| Mode { id: id.into(), name: name.into(), about: String::new() };
-        let said = Modes { now: Some(mode("--yolo", "Plan")), all: vec![mode("a b", "Odd"), mode("plan", "")], note: "Open there".into() };
-        assert_eq!(said.from_there(str::to_string), Modes { now: None, all: vec![mode("plan", "plan")], note: "Open there".into() });
+        let said = Modes {
+            now: Some(mode("--yolo", "Plan")),
+            all: vec![mode("a b", "Odd"), mode("plan", "")],
+            note: "Open there".into(),
+        };
+        assert_eq!(
+            said.from_there(str::to_string),
+            Modes { now: None, all: vec![mode("plan", "plan")], note: "Open there".into() }
+        );
     }
 }

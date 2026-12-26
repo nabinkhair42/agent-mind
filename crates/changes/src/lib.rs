@@ -170,17 +170,28 @@ pub fn files(folder: &Path) -> Res<Vec<String>> {
             // From here git lists only this folder, and names each file relative to it.
             let here = Repo { root: folder.to_path_buf(), ..repo };
             let list = |what: &[&str]| here.need(&[&["ls-files", "-z"], what].concat(), LIST_BYTES);
-            let (listed, gone) = (list(&["--cached", "--others", "--exclude-standard", "--deduplicate"])?, list(&["--deleted"])?);
+            let (listed, gone) =
+                (list(&["--cached", "--others", "--exclude-standard", "--deduplicate"])?, list(&["--deleted"])?);
             // What was cut off can end in the middle of a name.
             let whole = listed.out.iter().rposition(|b| *b == 0).unwrap_or(0);
-            let names = |out: &[u8]| out.split(|b| *b == 0).filter_map(|name| String::from_utf8(name.to_vec()).ok()).collect::<Vec<_>>();
+            let names = |out: &[u8]| {
+                out.split(|b| *b == 0).filter_map(|name| String::from_utf8(name.to_vec()).ok()).collect::<Vec<_>>()
+            };
             (names(&listed.out[..whole]), names(&gone.out).into_iter().collect())
         }
         Err(_) => (walk(folder), HashSet::new()),
     };
     let mut room = NAME_BYTES;
-    let named = listed.into_iter().filter(|path| is_inside(path) && !path.ends_with('/') && !gone.contains(path) && visible(path) == *path);
-    Ok(named.take(LIST_FILES).take_while(|path| { room = room.saturating_sub(path.len() + 3); room > 0 }).collect())
+    let named = listed
+        .into_iter()
+        .filter(|path| is_inside(path) && !path.ends_with('/') && !gone.contains(path) && visible(path) == *path);
+    Ok(named
+        .take(LIST_FILES)
+        .take_while(|path| {
+            room = room.saturating_sub(path.len() + 3);
+            room > 0
+        })
+        .collect())
 }
 
 /// Whether `files` probably left some out, because there are too many.
@@ -226,9 +237,11 @@ pub fn diff(folder: &Path, scope: &Scope, file: &FileChange) -> Res<Diff> {
 pub fn branches(folder: &Path) -> Res<(String, String)> {
     let repo = Repo::open(folder)?;
     let (_, base) = repo.branch_start()?;
-    let base = ["refs/heads/", "refs/remotes/"].iter().find_map(|kind| base.strip_prefix(kind)).unwrap_or(&base).to_string();
+    let base =
+        ["refs/heads/", "refs/remotes/"].iter().find_map(|kind| base.strip_prefix(kind)).unwrap_or(&base).to_string();
     let current = line(&repo.git(&["symbolic-ref", "--quiet", "--short", "HEAD"], LIST_BYTES)?.out);
-    let current = if current.is_empty() { line(&repo.need(&["rev-parse", "--short", "HEAD"], LIST_BYTES)?.out) } else { current };
+    let current =
+        if current.is_empty() { line(&repo.need(&["rev-parse", "--short", "HEAD"], LIST_BYTES)?.out) } else { current };
     Ok((current, base))
 }
 
@@ -247,7 +260,11 @@ pub fn diffs(folder: &Path, scope: &Scope, files: &[FileChange]) -> Res<Vec<Resu
     let untracked: HashSet<_> = untracked.split(|b| *b == 0).map(String::from_utf8_lossy).collect();
     let mut found: Vec<Option<Diff>> = vec![None; files.len()];
     for context in [WHOLE_FILE, NEAR_CHANGES] {
-        let missing: Vec<usize> = (0..files.len()).filter(|ix| found[*ix].is_none() && !untracked.contains(files[*ix].path.as_str()) && inside(&files[*ix]).is_ok()).collect();
+        let missing: Vec<usize> = (0..files.len())
+            .filter(|ix| {
+                found[*ix].is_none() && !untracked.contains(files[*ix].path.as_str()) && inside(&files[*ix]).is_ok()
+            })
+            .collect();
         let mut rest = &missing[..];
         while !rest.is_empty() {
             let mut chars = 0;
@@ -292,7 +309,9 @@ fn inside(file: &FileChange) -> Res<()> {
 
 /// Whether a path stays inside the folder it is relative to.
 pub fn is_inside(path: &str) -> bool {
-    !path.is_empty() && !path.contains('\0') && Path::new(path).components().all(|part| matches!(part, Component::Normal(_)))
+    !path.is_empty()
+        && !path.contains('\0')
+        && Path::new(path).components().all(|part| matches!(part, Component::Normal(_)))
 }
 
 /// What to compare for one session, in the list and in the diffs alike. `commits` are its own, the newest first; some may

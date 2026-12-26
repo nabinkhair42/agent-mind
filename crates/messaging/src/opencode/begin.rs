@@ -31,7 +31,10 @@ fn whole(server: &Server, path: &str, enough: impl Fn(&Value) -> bool) -> Res<Va
     let mut last = Value::Null;
     loop {
         let listed = server.get(path)?;
-        if enough(&listed) || began.elapsed() > BOOT || last == listed && listed["data"].as_array().is_some_and(|rows| !rows.is_empty()) {
+        if enough(&listed)
+            || began.elapsed() > BOOT
+            || last == listed && listed["data"].as_array().is_some_and(|rows| !rows.is_empty())
+        {
             return Ok(listed);
         }
         last = listed;
@@ -54,7 +57,14 @@ pub fn start(state: &Path, folder: &Path, text: &str, pictures: &[Sent], choice:
     start_with(state, folder, text, pictures, choice, start_opencode)
 }
 
-pub(super) fn start_with(state: &Path, folder: &Path, text: &str, pictures: &[Sent], choice: &Choice, start: impl Fn() -> Res<()>) -> Res<String> {
+pub(super) fn start_with(
+    state: &Path,
+    folder: &Path,
+    text: &str,
+    pictures: &[Sent],
+    choice: &Choice,
+    start: impl Fn() -> Res<()>,
+) -> Res<String> {
     let folder = folder.to_str().ok_or("OpenCode cannot read the name of this folder.")?;
     let mut body = json!({ "location": { "directory": folder } });
     // Work that goes on keeps its name. Otherwise OpenCode's model makes one up.
@@ -70,16 +80,33 @@ pub(super) fn start_with(state: &Path, folder: &Path, text: &str, pictures: &[Se
         body["agent"] = mode.as_str().into();
     }
     if *choice != (Choice { mode: choice.mode.clone(), ..Choice::default() }) {
-        let offers = |listed: &Value| listed_models(listed, "").is_ok_and(|all| all.iter().any(|known| choice.model.as_ref() == Some(&known.id) && choice.effort.as_ref().is_none_or(|effort| known.efforts.contains(effort))));
+        let offers = |listed: &Value| {
+            listed_models(listed, "").is_ok_and(|all| {
+                all.iter().any(|known| {
+                    choice.model.as_ref() == Some(&known.id)
+                        && choice.effort.as_ref().is_none_or(|effort| known.efforts.contains(effort))
+                })
+            })
+        };
         if !offers(&whole(&awake(state, &start)?, &of_folder("model", folder), offers)?) {
             return Err("OpenCode does not offer the chosen model or strength here now, so nothing was sent.".into());
         }
         body["model"] = model(choice)?;
     }
-    let (status, answer) = post(state, "/api/session", body, &start)?.map_err(|e| format!("OpenCode did not answer: {e}. The task did not start."))?;
+    let (status, answer) = post(state, "/api/session", body, &start)?
+        .map_err(|e| format!("OpenCode did not answer: {e}. The task did not start."))?;
     let id = match status {
-        200..=299 => answer["data"]["id"].as_str().filter(|id| crate::is_id(id)).ok_or("OpenCode did not say which session it started.")?,
-        _ => return Err(format!("OpenCode could not start the task ({status}): {}", answer["message"].as_str().unwrap_or_default()).into()),
+        200..=299 => answer["data"]["id"]
+            .as_str()
+            .filter(|id| crate::is_id(id))
+            .ok_or("OpenCode did not say which session it started.")?,
+        _ => {
+            return Err(format!(
+                "OpenCode could not start the task ({status}): {}",
+                answer["message"].as_str().unwrap_or_default()
+            )
+            .into());
+        }
     };
     let key = uuid()?;
     let first = || send(state, id, &Words { key: &key, text, now: false, pictures, choice: &Choice::default() });

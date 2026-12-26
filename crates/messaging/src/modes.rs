@@ -17,26 +17,41 @@ const ELSEWHERE: &str = "Open in a program that keeps its mode. Change it there.
 pub fn session_modes(store: &Store, homes: &Homes, session: &str) -> Res<Modes> {
     let Some((path, _)) = source(store, session)? else { return Err("That session is not on this computer.".into()) };
     let (agent, path) = (Agent::of_source(&path), Path::new(&path));
-    let modes = |now: Option<&str>, can: bool| Modes { now: now.and_then(|id| modes::known(agent, id)), all: if can { modes::offered(agent) } else { Vec::new() }, ..Modes::default() };
+    let modes = |now: Option<&str>, can: bool| Modes {
+        now: now.and_then(|id| modes::known(agent, id)),
+        all: if can { modes::offered(agent) } else { Vec::new() },
+        ..Modes::default()
+    };
     match agent {
         Agent::Claude => Ok(claude::choices(&homes.data, session, path)),
         Agent::Codex => {
             let can = codex::can_choose(&homes.codex, session).map_err(|why| why.to_string());
             let found = modes(codex::present(path), can.is_ok());
             let open = can.is_err_and(|why| why == codex::ELSEWHERE);
-            Ok(if open { Modes { all: found.now.iter().cloned().collect(), note: ELSEWHERE.into(), ..found } } else { found })
+            Ok(if open {
+                Modes { all: found.now.iter().cloned().collect(), note: ELSEWHERE.into(), ..found }
+            } else {
+                found
+            })
         }
         Agent::OpenCode => opencode::modes(&homes.opencode, session),
         Agent::Copilot => {
-            let last = last(path, "session.mode_changed").and_then(|row| modes::known(agent, row["data"]["newMode"].as_str()?));
+            let last = last(path, "session.mode_changed")
+                .and_then(|row| modes::known(agent, row["data"]["newMode"].as_str()?));
             if vscode::wrote(path) {
-                let closed = |_| Modes { all: last.iter().cloned().collect(), now: last, note: "Open it in VS Code to change the mode.".into() };
+                let closed = |_| Modes {
+                    all: last.iter().cloned().collect(),
+                    now: last,
+                    note: "Open it in VS Code to change the mode.".into(),
+                };
                 return Ok(vscode::modes(&homes.vscode, session).unwrap_or_else(closed));
             }
             let all = acp::session_modes(&homes.data, agent, session);
             Ok(Modes { now: all.now.or(last), ..all })
         }
-        Agent::Antigravity | Agent::Kiro | Agent::Cursor if acp::takes(&path.to_string_lossy()) => Ok(acp::session_modes(&homes.data, agent, session)),
+        Agent::Antigravity | Agent::Kiro | Agent::Cursor if acp::takes(&path.to_string_lossy()) => {
+            Ok(acp::session_modes(&homes.data, agent, session))
+        }
         Agent::Antigravity | Agent::Kiro | Agent::Cursor => Ok(Modes::default()),
     }
 }

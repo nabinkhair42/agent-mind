@@ -12,41 +12,47 @@ mod talk;
 mod work;
 mod wrote;
 
-pub(crate) use files::there;
-use overview::apart;
-pub use overview::Overview;
 use devices::too_old;
+pub(crate) use files::there;
+pub use overview::Overview;
+use overview::apart;
 pub use subscriptions::{Allowance, Span};
 pub(crate) use talk::{no_steps, note_old_work};
 pub use work::{GONE, shown_path, whole};
 pub(crate) use work::{changed_files, folder};
 
+pub use crate::agents::sender;
 use crate::agents::{Agents, Folders};
-use crate::import::{self, Import};
 use crate::graph::{self, Commit, Graph, LiveMap, SubAgent, SubAgentState};
-pub use agentmind::secrets::clean as hide;
-pub use agentmind_changes::is_full;
+use crate::import::{self, Import};
 use crate::team::Others;
-use agentmind::pictures::{self, Picture};
 pub use agentmind::mcp::QUOTES;
+pub use agentmind::models::{Choice, Model};
+pub use agentmind::modes::{Mode, Modes, unchecked};
+use agentmind::pictures::{self, Picture};
+pub use agentmind::secrets::clean as hide;
 pub use agentmind::steps::Output;
 pub use agentmind::store::{FILLERS, GOES_ON, QUOTED, clip, own_words};
 pub use agentmind::team::from_computer;
 pub use agentmind::team::sent_by;
-pub use crate::agents::sender;
 use agentmind::usage;
 pub use agentmind::usage::{Bar, Breakdown, Cost, Part, Spent, Tokens, Usage, Window};
 use agentmind::usage_by_time;
-pub use agentmind::usage_by_time::{Past, Used, Sums};
+pub use agentmind::usage_by_time::{Past, Sums, Used};
 /// Which changes to show. `Session` leaves only the files this session edited, also after a push or a merge.
 pub use agentmind_changes::Scope as Compare;
+pub use agentmind_changes::is_full;
 pub use agentmind_changes::{FileChange, Kind};
-pub use agentmind::models::{Choice, Model};
-pub use agentmind::modes::{Mode, Modes, unchecked};
-pub use agentmind_messaging::{ANSWERS, COPY, ADD_ON_MISSING, ADD_ON_OFF, ADD_ON_RELOAD, ADD_ON_STARTING, AgentState, Blocked, CLAUDE_NEEDED, CLAUDE_SILENT, Command, FollowUps, Given, MAX_BYTES, REFUSED, RUNNING, VSCODE_OFF, loads_alone, program, unsure};
+pub use agentmind_messaging::{
+    ADD_ON_MISSING, ADD_ON_OFF, ADD_ON_RELOAD, ADD_ON_STARTING, ANSWERS, AgentState, Blocked, CLAUDE_NEEDED,
+    CLAUDE_SILENT, COPY, Command, FollowUps, Given, MAX_BYTES, REFUSED, RUNNING, VSCODE_OFF, loads_alone, program,
+    unsure,
+};
 use agentmind_sync::{self as sync, Near, Network};
+pub use agentmind_sync::{
+    Found, INVITE_LIFE, Invited, Link, Looking, MAX_NAME, Nearby, Over, Reach, Step, Why, only_nearby,
+};
 pub use agentmind_sync::{Opened, What};
-pub use agentmind_sync::{Found, INVITE_LIFE, Invited, Link, Looking, MAX_NAME, Nearby, Over, Reach, Step, Why, only_nearby};
 use std::collections::HashMap;
 use std::fs::{File, TryLockError};
 use std::sync::{Arc, Mutex, OnceLock};
@@ -198,7 +204,9 @@ impl App {
     pub fn open_on(folders: Folders, network: Network) -> Reply<Self> {
         let lock = lock_file(&folders)?;
         sync::lock(&lock).map_err(|e| match e {
-            TryLockError::WouldBlock => "AgentMind is already running on this computer. Close it first, then try again.".into(),
+            TryLockError::WouldBlock => {
+                "AgentMind is already running on this computer. Close it first, then try again.".into()
+            }
             TryLockError::Error(e) => text(e),
         })?;
         Ok(Self::with(folders, network, lock))
@@ -215,7 +223,17 @@ impl App {
     }
 
     fn with(folders: Folders, network: Network, lock: File) -> Self {
-        Self { folders, graph: OnceLock::new(), agents: Arc::default(), team: Arc::new(Others::new(network)), work: Mutex::default(), shown: Mutex::default(), known: Mutex::default(), task_modes: Mutex::default(), _lock: lock }
+        Self {
+            folders,
+            graph: OnceLock::new(),
+            agents: Arc::default(),
+            team: Arc::new(Others::new(network)),
+            work: Mutex::default(),
+            shown: Mutex::default(),
+            known: Mutex::default(),
+            task_modes: Mutex::default(),
+            _lock: lock,
+        }
     }
 
     /// Starts the background work. `changed` is called from its threads whenever a new `overview` is worth reading.
@@ -252,7 +270,9 @@ impl App {
         for Near { peer, live: open, .. } in near.iter().filter(|near| near.link.online()) {
             // Without an id here, it was removed from the team a moment ago.
             let store = graph.store();
-            live.extend(open.sessions.iter().filter_map(|s| Some((store.theirs(&peer.id, &s.session).ok()?, s.clone()))));
+            live.extend(
+                open.sessions.iter().filter_map(|s| Some((store.theirs(&peer.id, &s.session).ok()?, s.clone()))),
+            );
         }
         Ok((live, near))
     }
@@ -271,11 +291,7 @@ impl App {
         for agent in agents.iter_mut().filter(|agent| agent.state == SubAgentState::Working) {
             agent.doing = self.agents.doing(&agent.id);
         }
-        Ok(SubAgents {
-            today: graph::today(&store.conn).map_err(text)?,
-            complete,
-            agents,
-        })
+        Ok(SubAgents { today: graph::today(&store.conn).map_err(text)?, complete, agents })
     }
 
     /// What was imported from the agents on this computer, how far the reading is, and what could not be read.
@@ -323,7 +339,8 @@ impl App {
         let all = store.computers().map_err(text)?;
         let apart = apart(&all, &store.removed().map_err(text)?, &self.team.near());
         let used = usage_by_time::used(&store.conn, past, |n| apart.contains(&n)).map_err(text)?;
-        let mut names: Vec<_> = all.into_iter().filter(|(n, _)| !apart.contains(n)).map(|(n, (_, name))| (n, name)).collect();
+        let mut names: Vec<_> =
+            all.into_iter().filter(|(n, _)| !apart.contains(n)).map(|(n, (_, name))| (n, name)).collect();
         names.push((usage_by_time::HERE, THIS_COMPUTER.into()));
         names.sort();
         Ok((used, names))
@@ -355,8 +372,15 @@ impl App {
         if !why.contains(sync::ONLY_MINE) {
             return why;
         }
-        let name = self.team.near().into_iter().find(|near| near.peer.id == computer).map_or("this".into(), |near| near.peer.name);
-        format!("Only the files that this session changed open here. If {name} is your own device, choose “My device” for this one there, in Settings under Devices.")
+        let name = self
+            .team
+            .near()
+            .into_iter()
+            .find(|near| near.peer.id == computer)
+            .map_or("this".into(), |near| near.peer.name);
+        format!(
+            "Only the files that this session changed open here. If {name} is your own device, choose “My device” for this one there, in Settings under Devices."
+        )
     }
 
     /// Refuses at once what an older AgentMind on a teammate's computer does not know, and would only hang up on.

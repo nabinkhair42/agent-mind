@@ -44,7 +44,12 @@ pub fn start(folders: &Folders, patience: Duration) -> Reply<Start> {
     start_as(VERSION, folders, patience, |folders| App::try_open_on(folders, internet()))
 }
 
-fn start_as(version: &str, folders: &Folders, patience: Duration, open: impl Fn(Folders) -> Reply<Option<App>>) -> Reply<Start> {
+fn start_as(
+    version: &str,
+    folders: &Folders,
+    patience: Duration,
+    open: impl Fn(Folders) -> Reply<Option<App>>,
+) -> Reply<Start> {
     let begun = Instant::now();
     let ask = asked(folders);
     if let Some(app) = open(folders.clone())? {
@@ -79,7 +84,9 @@ impl App {
         std::thread::spawn(move || {
             while open.strong_count() > 0 {
                 std::thread::sleep(LOOK);
-                let Some(theirs) = fs::read_to_string(&ask).ok().filter(|theirs| numbers(theirs).is_some()) else { continue };
+                let Some(theirs) = fs::read_to_string(&ask).ok().filter(|theirs| numbers(theirs).is_some()) else {
+                    continue;
+                };
                 if newer(&theirs, version) {
                     answer(true);
                     return;
@@ -99,7 +106,14 @@ mod tests {
 
     #[test]
     fn versions_are_compared_by_their_numbers() {
-        for (version, than, is) in [("0.10.0", "0.9.9", true), ("1.0.0", "0.9.0", true), ("0.1.0", "0.1.0", false), ("0.1.0", "0.2.0", false), ("2", "0.1.0", false), ("0.2.0-x", "0.1.0", false)] {
+        for (version, than, is) in [
+            ("0.10.0", "0.9.9", true),
+            ("1.0.0", "0.9.0", true),
+            ("0.1.0", "0.1.0", false),
+            ("0.1.0", "0.2.0", false),
+            ("2", "0.1.0", false),
+            ("0.2.0-x", "0.1.0", false),
+        ] {
             assert_eq!(newer(version, than), is, "{version} and {than}");
         }
     }

@@ -77,7 +77,9 @@ impl Tree {
     pub fn find(&self, query: &str) -> Vec<usize> {
         let query = query.to_lowercase();
         let words: Vec<&str> = query.split_whitespace().collect();
-        (0..self.nodes.len()).filter(|ix| !self.nodes[*ix].folder() && words.iter().all(|word| self.nodes[*ix].low.contains(word))).collect()
+        (0..self.nodes.len())
+            .filter(|ix| !self.nodes[*ix].folder() && words.iter().all(|word| self.nodes[*ix].low.contains(word)))
+            .collect()
     }
 }
 
@@ -95,7 +97,11 @@ fn order(mut a: &str, mut b: &str) -> Ordering {
             _ => {
                 let (one, other) = (x.map_or(a, |x| x.0), y.map_or(b, |y| y.0));
                 let low = |name: &str| name.to_lowercase();
-                return y.is_some().cmp(&x.is_some()).then_with(|| low(one).cmp(&low(other))).then_with(|| one.cmp(other));
+                return y
+                    .is_some()
+                    .cmp(&x.is_some())
+                    .then_with(|| low(one).cmp(&low(other)))
+                    .then_with(|| one.cmp(other));
             }
         }
     }
@@ -107,17 +113,25 @@ mod tests {
 
     #[test]
     fn folders_come_first_and_open_and_close() {
-        let tree = Tree::new(["b.rs", "src/ui/a.rs", "README.md", "src/z.rs", "src/ui-old.rs", "Src/x.rs", "docs/a.md", "a"].map(String::from).to_vec());
+        let tree = Tree::new(
+            ["b.rs", "src/ui/a.rs", "README.md", "src/z.rs", "src/ui-old.rs", "Src/x.rs", "docs/a.md", "a"]
+                .map(String::from)
+                .to_vec(),
+        );
         let rows = |open: &[&str]| {
             let open = open.iter().map(|path| path.to_string()).collect();
-            tree.rows(&open).into_iter().map(|ix| (tree.nodes[ix].depth, tree.nodes[ix].path.as_str())).collect::<Vec<_>>()
+            tree.rows(&open)
+                .into_iter()
+                .map(|ix| (tree.nodes[ix].depth, tree.nodes[ix].path.as_str()))
+                .collect::<Vec<_>>()
         };
         assert_eq!(rows(&[]), [(0, "docs"), (0, "Src"), (0, "src"), (0, "a"), (0, "b.rs"), (0, "README.md")]);
         assert_eq!(rows(&["src"])[2..6], [(0, "src"), (1, "src/ui"), (1, "src/ui-old.rs"), (1, "src/z.rs")]);
         // One that is open in a closed folder shows nothing.
         assert_eq!(rows(&["src/ui"]).len(), 6);
         assert_eq!(rows(&["src", "src/ui"])[3..5], [(1, "src/ui"), (2, "src/ui/a.rs")]);
-        let found = |query: &str| tree.find(query).into_iter().map(|ix| tree.nodes[ix].path.as_str()).collect::<Vec<_>>();
+        let found =
+            |query: &str| tree.find(query).into_iter().map(|ix| tree.nodes[ix].path.as_str()).collect::<Vec<_>>();
         assert_eq!(found("UI a"), ["src/ui/a.rs"]);
         assert_eq!(found("readme"), ["README.md"]);
         assert_eq!(above("src/ui/a.rs").collect::<Vec<_>>(), ["src", "src/ui"]);

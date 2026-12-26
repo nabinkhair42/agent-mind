@@ -13,7 +13,13 @@ pub fn tray(cx: &App) -> Div {
 pub fn surface(cx: &App) -> Div {
     let theme = cx.theme();
     // In the dark look its lighter grey is enough.
-    let shadow = BoxShadow { color: black().opacity(0.05), offset: point(px(0.), px(1.)), blur_radius: px(2.), spread_radius: px(0.), inset: false };
+    let shadow = BoxShadow {
+        color: black().opacity(0.05),
+        offset: point(px(0.), px(1.)),
+        blur_radius: px(2.),
+        spread_radius: px(0.),
+        inset: false,
+    };
     v_flex()
         .min_w_0()
         .overflow_hidden()

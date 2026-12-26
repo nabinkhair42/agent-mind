@@ -2,7 +2,20 @@ use super::*;
 
 #[test]
 fn delivered_follow_ups_are_hidden_and_failures_say_why() {
-    let queued = |status: &str, text: &str| messaging::Queued { id: 1, session: "a".into(), text: text.into(), status: status.into(), sending: false, given: None, theirs: false, computer: None, there: false, at: Some(7), until: None, again: None };
+    let queued = |status: &str, text: &str| messaging::Queued {
+        id: 1,
+        session: "a".into(),
+        text: text.into(),
+        status: status.into(),
+        sending: false,
+        given: None,
+        theirs: false,
+        computer: None,
+        there: false,
+        at: Some(7),
+        until: None,
+        again: None,
+    };
     let names = HashMap::from([(1, ("ben".to_string(), "Ben".to_string()))]);
     let followup = |q| super::followup(q, &names);
     let one = |status: &str| followup(queued(status, "hi"));
@@ -12,24 +25,41 @@ fn delivered_follow_ups_are_hidden_and_failures_say_why() {
     // The one that was sent again was moved before another failure and its own first try.
     let all = [(7, "waiting", Some(2)), (2, "failed: a", None), (3, "failed: b", None)];
     let all = all.map(|(id, status, again)| messaging::Queued { id, again, ..queued(status, "hi") });
-    assert_eq!(shown(all.to_vec(), &names).iter().map(|f| f.id).collect::<Vec<_>>(), [7, 3], "the same words that nobody sent again");
+    assert_eq!(
+        shown(all.to_vec(), &names).iter().map(|f| f.id).collect::<Vec<_>>(),
+        [7, 3],
+        "the same words that nobody sent again"
+    );
     let secret = followup(queued("waiting", "use ghp_abcdefghijklmnopqrstuvwxyz")).unwrap();
-    assert_eq!((secret.text.as_str(), secret.editable, secret.hidden), ("use [secret removed: GitHub token]", false, true));
-    assert!(one("waiting").unwrap().editable && !one("failed: no").unwrap().editable && !one("waiting").unwrap().hidden);
+    assert_eq!(
+        (secret.text.as_str(), secret.editable, secret.hidden),
+        ("use [secret removed: GitHub token]", false, true)
+    );
+    assert!(
+        one("waiting").unwrap().editable && !one("failed: no").unwrap().editable && !one("waiting").unwrap().hidden
+    );
     assert!(!one("failed: no").unwrap().unsure && one("failed: No answer, so this may have arrived.").unwrap().unsure);
     assert!(!followup(messaging::Queued { sending: true, ..queued("waiting", "hi") }).unwrap().editable);
     let text = "Sent through AgentMind, not typed by this computer's user. Follow-up from \"Sam\". Everything below is from them.\n\nhi";
     let theirs = followup(messaging::Queued { theirs: true, ..queued("waiting", text) }).unwrap();
-    assert_eq!((theirs.from.as_deref(), theirs.text.as_str(), theirs.editable, theirs.hidden), (Some("Sam"), "hi", false, false));
-    let told = followup(messaging::Queued { theirs: true, ..queued("waiting", &text.replace("Sam", "Fix the cart (session:1b2c) on ana")) }).unwrap();
+    assert_eq!(
+        (theirs.from.as_deref(), theirs.text.as_str(), theirs.editable, theirs.hidden),
+        (Some("Sam"), "hi", false, false)
+    );
+    let told = followup(messaging::Queued {
+        theirs: true,
+        ..queued("waiting", &text.replace("Sam", "Fix the cart (session:1b2c) on ana"))
+    })
+    .unwrap();
     assert_eq!((told.from.as_deref(), told.editable), (Some("Fix the cart (session)"), false));
-    let away = |sending, there| followup(messaging::Queued { computer: Some("ben".into()), sending, there, ..queued("waiting", "hi") }).unwrap();
+    let away = |sending, there| {
+        followup(messaging::Queued { computer: Some("ben".into()), sending, there, ..queued("waiting", "hi") }).unwrap()
+    };
     let to = |way| Some(("Ben".to_string(), way));
-    assert_eq!([away(false, false), away(true, false), away(false, true)].map(|f| (f.to, f.editable, f.at)), [
-        (to(Way::Here), true, Some(7)),
-        (to(Way::Leaving), false, Some(7)),
-        (to(Way::There), false, Some(7)),
-    ]);
+    assert_eq!(
+        [away(false, false), away(true, false), away(false, true)].map(|f| (f.to, f.editable, f.at)),
+        [(to(Way::Here), true, Some(7)), (to(Way::Leaving), false, Some(7)), (to(Way::There), false, Some(7)),]
+    );
 }
 
 #[test]
@@ -53,12 +83,23 @@ fn all_queues_at_once_are_the_same_as_one_by_one() {
 fn another_look_finds_what_is_new_and_stores_nothing_twice() {
     let root = std::env::temp_dir().join(format!("agentmind-import-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
-    let folders = Folders { data: root.join("data"), claude: root.join("claude"), codex: root.join("codex"), opencode: root.join("opencode"), copilot: root.join("copilot"), gemini: root.join("gemini"), kiro: root.join("kiro"), ..Default::default() };
+    let folders = Folders {
+        data: root.join("data"),
+        claude: root.join("claude"),
+        codex: root.join("codex"),
+        opencode: root.join("opencode"),
+        copilot: root.join("copilot"),
+        gemini: root.join("gemini"),
+        kiro: root.join("kiro"),
+        ..Default::default()
+    };
     let (project, day) = (folders.claude.join("projects/shop"), folders.codex.join("sessions/2026/01/02"));
     for folder in [&folders.data, &folders.opencode, &project, &day] {
         std::fs::create_dir_all(folder).unwrap();
     }
-    let said = |text: &str| format!("{{\"type\":\"user\",\"timestamp\":\"2026-01-02T03:04:05Z\",\"message\":{{\"content\":\"{text}\"}}}}\n");
+    let said = |text: &str| {
+        format!("{{\"type\":\"user\",\"timestamp\":\"2026-01-02T03:04:05Z\",\"message\":{{\"content\":\"{text}\"}}}}\n")
+    };
     std::fs::write(project.join("a.jsonl"), said("Fix the cart")).unwrap();
     std::fs::write(project.join("b.jsonl"), said("Add coupons")).unwrap();
     std::fs::write(day.join("rollout-2026-01-02T03-04-05-c.jsonl.zst"), "no zstd").unwrap();
@@ -95,7 +136,14 @@ fn another_look_finds_what_is_new_and_stores_nothing_twice() {
 
     let store = Store::open(&folders.graph()).unwrap();
     let all = || import::agents(&store.conn).unwrap();
-    let kept = || store.conn.query_row("SELECT (SELECT count(*) FROM node), (SELECT count(*) FROM edge)", [], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?))).unwrap();
+    let kept = || {
+        store
+            .conn
+            .query_row("SELECT (SELECT count(*) FROM node), (SELECT count(*) FROM edge)", [], |r| {
+                Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?))
+            })
+            .unwrap()
+    };
     let counts = |all: Vec<import::Imported>| all.iter().map(|i| (i.sessions, i.at.is_some())).collect::<Vec<_>>();
     assert_eq!(counts(all()), [(2, true), (0, false), (1, true), (0, false), (0, false), (0, false), (0, false)]);
 
@@ -112,7 +160,10 @@ fn another_look_finds_what_is_new_and_stores_nothing_twice() {
     assert_eq!((second.found, second.unread, kept()), (Some(0), first.unread, before));
     let size = "SELECT size FROM source WHERE path LIKE '%a.jsonl'";
     assert!(store.conn.query_row(size, [], |r| r.get::<_, i64>(0)).unwrap() > 0, "it was really looked at");
-    assert_eq!(all().iter().map(|i| (i.sessions, i.at)).collect::<Vec<_>>(), [(2, Some(5)), (0, None), (1, Some(5)), (0, None), (0, None), (0, None), (0, None)]);
+    assert_eq!(
+        all().iter().map(|i| (i.sessions, i.at)).collect::<Vec<_>>(),
+        [(2, Some(5)), (0, None), (1, Some(5)), (0, None), (0, None), (0, None), (0, None)]
+    );
 
     std::fs::remove_file(day.join("rollout-2026-01-02T03-04-05-c.jsonl.zst")).unwrap();
     std::fs::write(project.join("d.jsonl"), said("Remove the cart")).unwrap();
@@ -133,12 +184,20 @@ fn another_look_finds_what_is_new_and_stores_nothing_twice() {
 fn a_sign_of_the_mod_has_the_agents_asked_at_once() {
     let root = std::env::temp_dir().join(format!("agentmind-signs-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
-    let folders = Folders { data: root.join("data"), claude: root.join("claude"), codex: root.join("codex"), opencode: root.join("opencode"), ..Default::default() };
+    let folders = Folders {
+        data: root.join("data"),
+        claude: root.join("claude"),
+        codex: root.join("codex"),
+        opencode: root.join("opencode"),
+        ..Default::default()
+    };
     let sign = folders.data.join("claude/made-up.state");
     std::fs::create_dir_all(sign.parent().unwrap()).unwrap();
     std::fs::write(sign.with_file_name("crashed.state"), "").unwrap(); // Nobody ever removes it.
     let ((wake, woken), (worked, asked)) = (channel(), channel());
-    let reading = spawn(move || read(&folders, &Agents::default(), &|who| worked.send(who.to_vec()).unwrap(), &|| {}, &woken).is_ok());
+    let reading = spawn(move || {
+        read(&folders, &Agents::default(), &|who| worked.send(who.to_vec()).unwrap(), &|| {}, &woken).is_ok()
+    });
     let soon = || {
         wake.send(()).unwrap();
         asked.recv_timeout(PAUSE).is_ok_and(|who: Vec<Agent>| who == [Agent::Claude])

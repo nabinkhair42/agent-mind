@@ -55,6 +55,8 @@ pub fn told(left: &Allowance, now: i64) -> Option<String> {
 /// All windows in one line: "5 hours 62%, week 31% used · 3 h ago". None when nothing is known now.
 pub fn left(left: &Allowance, now: i64) -> Option<String> {
     let known = left.windows.iter().filter_map(|window| Some(format!("{} {}%", span(window.minutes), window.used?)));
-    let known = known.enumerate().map(|(ix, one)| if ix > 0 { one.to_lowercase() } else { one }).collect::<Vec<_>>().join(", ");
-    (!known.is_empty()).then(|| [Some(format!("{known} used")), told(left, now)].into_iter().flatten().collect::<Vec<_>>().join(" · "))
+    let known =
+        known.enumerate().map(|(ix, one)| if ix > 0 { one.to_lowercase() } else { one }).collect::<Vec<_>>().join(", ");
+    (!known.is_empty())
+        .then(|| [Some(format!("{known} used")), told(left, now)].into_iter().flatten().collect::<Vec<_>>().join(" · "))
 }

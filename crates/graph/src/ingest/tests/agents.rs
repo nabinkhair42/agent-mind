@@ -22,7 +22,13 @@ fn codex_session_is_read() {
     write(&path, &rows);
     assert!(Ingester::new().file(&mut store, Agent::Codex, &path).unwrap());
     let recent = store.recent("", 1).unwrap();
-    for want in ["Fix the login bug", "session:22222222-2222-2222-2222-222222222222", "local/web", "src/login.rs", "abcdef1 Fix login"] {
+    for want in [
+        "Fix the login bug",
+        "session:22222222-2222-2222-2222-222222222222",
+        "local/web",
+        "src/login.rs",
+        "abcdef1 Fix login",
+    ] {
         assert!(recent.contains(want), "missing {want} in {recent}");
     }
     drop(store); // Windows does not delete an open file.
@@ -58,7 +64,10 @@ fn a_transcript_says_why_the_next_follow_up_has_to_wait() {
     assert_eq!(read_claude(user("", "[Request interrupted by user]")), Some((Stopped, None)));
     assert_eq!(read_claude(user("", "Go on")), Some((Stopped, None)), "nothing was answered yet");
     assert_eq!(read_claude(said("Done")), None);
-    assert_eq!(read_claude(failed("rate_limit", json!({"status":"rejected","resetsAt":4102444800_i64}))), Some((Credit, Some(4102444800))));
+    assert_eq!(
+        read_claude(failed("rate_limit", json!({"status":"rejected","resetsAt":4102444800_i64}))),
+        Some((Credit, Some(4102444800)))
+    );
     assert_eq!(read_claude(failed("rate_limit", Value::Null)), Some((Error, None)), "only too busy for a moment");
     assert_eq!(read_claude(failed("billing_error", Value::Null)), Some((Credit, None)));
     let mut helper = said("words of a helper");
@@ -83,7 +92,8 @@ fn a_transcript_says_why_the_next_follow_up_has_to_wait() {
     File::options().append(true).open(&codex).unwrap().write_all(format!("{context}\n").as_bytes()).unwrap();
 
     let (id, copilot) = ("c1", dir.join("session-state/c1/events.jsonl"));
-    let mut read_copilot = |kind: &str, data: Value| read(Agent::Copilot, id, &copilot, json!({"type":kind,"data":data}));
+    let mut read_copilot =
+        |kind: &str, data: Value| read(Agent::Copilot, id, &copilot, json!({"type":kind,"data":data}));
     assert_eq!(read_copilot("abort", json!({"reason":"user_initiated"})), Some((Stopped, None)));
     assert_eq!(read_copilot("assistant.message", json!({"content":"Done"})), None);
     assert_eq!(read_copilot("session.error", json!({"errorType":"quota"})), Some((Credit, None)));
@@ -103,7 +113,10 @@ fn a_transcript_says_why_the_next_follow_up_has_to_wait() {
     std::fs::write(&claude, format!("{}\n", user("2026-12-24T02:00:00.000Z", "Fix the cart"))).unwrap();
     ingester.file(&mut store, Agent::Claude, &claude).unwrap();
     assert!(!paused(&store.conn).unwrap().contains_key(A));
-    assert_eq!(column(&store, "SELECT substr(started, 12, 8) || ' ' || substr(ended, 12, 8) FROM turn WHERE started <> ''"), ["01:00:09 01:00:17"]);
+    assert_eq!(
+        column(&store, "SELECT substr(started, 12, 8) || ' ' || substr(ended, 12, 8) FROM turn WHERE started <> ''"),
+        ["01:00:09 01:00:17"]
+    );
 
     // The last permission mode counts, also one that was chosen and not used yet.
     let mut goes_on_with = |row: Value| {
@@ -131,21 +144,30 @@ fn copilot_sessions_keep_apart_what_a_person_typed() {
     let row = |kind: &str, data: Value| json!({"type":kind,"timestamp":at,"data":data});
     let mut helper = row("assistant.message", json!({"content":"words of a helper"}));
     helper["agentId"] = json!("h1");
-    write(&path, &[
-        row("session.start", json!({"sessionId":A,"context":{"cwd":"/none/shop"}})),
-        row("user.message", json!({"content":"Add coupon support","transformedContent":"hidden"})),
-        row("user.message", json!({"content":"from another agent","source":"agent-7"})),
-        row("user.message", json!({"content":"go on","isAutopilotContinuation":true})),
-        helper,
-        row("assistant.message", json!({"content":"Coupons work now"})),
-        row("tool.execution_start", json!({"toolCallId":"c1","toolName":"bash","arguments":{"command":"git commit -m x"}})),
-    ]);
+    write(
+        &path,
+        &[
+            row("session.start", json!({"sessionId":A,"context":{"cwd":"/none/shop"}})),
+            row("user.message", json!({"content":"Add coupon support","transformedContent":"hidden"})),
+            row("user.message", json!({"content":"from another agent","source":"agent-7"})),
+            row("user.message", json!({"content":"go on","isAutopilotContinuation":true})),
+            helper,
+            row("assistant.message", json!({"content":"Coupons work now"})),
+            row(
+                "tool.execution_start",
+                json!({"toolCallId":"c1","toolName":"bash","arguments":{"command":"git commit -m x"}}),
+            ),
+        ],
+    );
     assert_eq!(transcripts(&[(Agent::Copilot, &dir)]), [(Agent::Copilot, path.clone())]);
     let mut ingester = Ingester::new();
     ingester.file(&mut store, Agent::Copilot, &path).unwrap();
     let printed = "[main (root-commit) 1a2b3c4] Add coupons\n<exited with exit code 0>";
     let done = [
-        row("tool.execution_complete", json!({"toolCallId":"c0","success":true,"fileEdits":[{"path":"/none/shop/src/cart.rs","kind":"edit"}]})),
+        row(
+            "tool.execution_complete",
+            json!({"toolCallId":"c0","success":true,"fileEdits":[{"path":"/none/shop/src/cart.rs","kind":"edit"}]}),
+        ),
         row("tool.execution_complete", json!({"toolCallId":"c1","success":true,"result":{"content":printed}})),
     ];
     append(&path, done.map(|r| format!("{r}\n")).concat().as_bytes());
@@ -153,7 +175,10 @@ fn copilot_sessions_keep_apart_what_a_person_typed() {
     assert_eq!(messages(&store), ["Add coupon support", "Coupons work now"]);
     let session = column(&store, "SELECT DISTINCT src FROM edge WHERE rel IN ('committed', 'edited')");
     assert_eq!(session, [format!("session:{A}")]);
-    assert_eq!(column(&store, "SELECT label FROM node WHERE kind IN ('commit', 'file') ORDER BY kind"), ["1a2b3c4 Add coupons", "src/cart.rs"]);
+    assert_eq!(
+        column(&store, "SELECT label FROM node WHERE kind IN ('commit', 'file') ORDER BY kind"),
+        ["1a2b3c4 Add coupons", "src/cart.rs"]
+    );
     drop(store);
     std::fs::remove_dir_all(dir).unwrap();
 }
@@ -162,7 +187,8 @@ fn copilot_sessions_keep_apart_what_a_person_typed() {
 fn a_session_knows_the_model_it_last_used() {
     let (dir, mut store) = setup("models");
     let at = "2026-01-02T03:04:05.000Z";
-    let used = |store: &Store| column(store, "SELECT replace(body, char(10), ' ') FROM node WHERE kind = 'session'").remove(0);
+    let used =
+        |store: &Store| column(store, "SELECT replace(body, char(10), ' ') FROM node WHERE kind = 'session'").remove(0);
     let mut ingester = Ingester::new();
     let answer = |model: &str, effort: Option<&str>| {
         let mut row = assistant(at, json!({"type":"text","text":"Done."}));
@@ -213,7 +239,10 @@ fn a_session_knows_the_model_it_last_used() {
     write(
         &copilot,
         &[
-            row("session.start", json!({"context":{"cwd":"/none/shop"},"selectedModel":"auto","reasoningEffort":"medium"})),
+            row(
+                "session.start",
+                json!({"context":{"cwd":"/none/shop"},"selectedModel":"auto","reasoningEffort":"medium"}),
+            ),
             row("user.message", json!({"content":"Fix it"})),
             row("assistant.message", json!({"content":"Done.","model":"gpt-6-sol"})),
         ],
@@ -232,9 +261,7 @@ fn antigravity_steps_can_repeat_and_the_uncut_log_is_preferred() {
     let (dir, mut store) = setup("antigravity");
     let logs = dir.join("antigravity-cli").join("brain").join(A).join(".system_generated").join("logs");
     let (short, full) = (logs.join("transcript.jsonl"), logs.join("transcript_full.jsonl"));
-    let step = |n: u8, source: &str, kind: &str, content: &str| {
-        json!({"step_index":n,"source":source,"type":kind,"created_at":now(&store),"content":content})
-    };
+    let step = |n: u8, source: &str, kind: &str, content: &str| json!({"step_index":n,"source":source,"type":kind,"created_at":now(&store),"content":content});
     let mut works = step(1, "MODEL", "PLANNER_RESPONSE", "Working on it");
     works["tool_calls"] = json!([
         {"name":"run_command","args":{"CommandLine":"git commit -m x","Cwd":"/none/shop"},"output":"[main 1a2b3c4] Add coupons"},
@@ -252,14 +279,18 @@ fn antigravity_steps_can_repeat_and_the_uncut_log_is_preferred() {
     write(&full, &rows[..1]);
     assert_eq!(transcripts(&[(Agent::Antigravity, &dir)]), [(Agent::Antigravity, full.clone())]);
     let mut ingester = Ingester::new();
-    let projects = |store: &Store| column(store, "SELECT p.label FROM edge e JOIN node p ON p.id = e.dst WHERE e.rel = 'in'");
+    let projects =
+        |store: &Store| column(store, "SELECT p.label FROM edge e JOIN node p ON p.id = e.dst WHERE e.rel = 'in'");
     ingester.file(&mut store, Agent::Antigravity, &full).unwrap();
     assert_eq!(projects(&store), ["local/unknown"]);
     append(&full, rows[1..].iter().map(|r| format!("{r}\n")).collect::<String>().as_bytes());
     ingester.file(&mut store, Agent::Antigravity, &full).unwrap();
     assert_eq!(projects(&store), ["local/shop"]);
     assert_eq!(messages(&store), ["Add coupon support", "Coupons work now"]);
-    assert_eq!(column(&store, "SELECT label FROM node WHERE kind IN ('commit', 'file') ORDER BY kind"), ["1a2b3c4 Add coupons", "src/cart.rs"]);
+    assert_eq!(
+        column(&store, "SELECT label FROM node WHERE kind IN ('commit', 'file') ORDER BY kind"),
+        ["1a2b3c4 Add coupons", "src/cart.rs"]
+    );
     drop(store);
     std::fs::remove_dir_all(dir).unwrap();
 }
@@ -269,11 +300,19 @@ fn a_patch_names_its_files_however_it_is_escaped() {
     let raw = "*** Begin Patch\n*** Update File: src\\new.rs\n+x\n*** Add File: b c.rs\n+y\n*** End Patch";
     let once = json!({"input": raw}).to_string();
     let twice = json!({"code": once}).to_string();
-    for input in [raw, &raw.replace('\n', "\r\n"), &once, &twice, "a('*** Begin Patch' + '\\n*** Update File: src/new.rs\\n+x')"] {
+    for input in
+        [raw, &raw.replace('\n', "\r\n"), &once, &twice, "a('*** Begin Patch' + '\\n*** Update File: src/new.rs\\n+x')"]
+    {
         let row = json!({"type":"response_item","payload":{"type":"function_call","call_id":"c","arguments":input}});
         let mut pass = Pass { session: "s".into(), ..Pass::new(Source::default(), None) };
-        let files = codex_events(&row, &mut pass).into_iter().filter_map(|e| if let Event::Edited(file) = e { Some(file.replace('\\', "/")) } else { None });
-        assert_eq!(files.collect::<Vec<_>>(), ["src/new.rs", "b c.rs"][..if input.starts_with('a') { 1 } else { 2 }], "{input}");
+        let files = codex_events(&row, &mut pass)
+            .into_iter()
+            .filter_map(|e| if let Event::Edited(file) = e { Some(file.replace('\\', "/")) } else { None });
+        assert_eq!(
+            files.collect::<Vec<_>>(),
+            ["src/new.rs", "b c.rs"][..if input.starts_with('a') { 1 } else { 2 }],
+            "{input}"
+        );
     }
 }
 
@@ -362,17 +401,18 @@ fn threads_codex_imported_are_not_read_twice() {
     let list = json!({"records": [record(1, "original.jsonl"), record(2, "deleted.jsonl")]});
     std::fs::write(dir.join("external_agent_session_imports.json"), list.to_string()).unwrap();
     let imported_at = "2026-12-24T00:00:00.000Z";
-    let message = |id: Value, text: &str| {
-        json!({"type":"response_item","timestamp":imported_at,"payload":{"type":"message","role":"user","id":id,"content":[{"text":text}]}})
-    };
+    let message = |id: Value, text: &str| json!({"type":"response_item","timestamp":imported_at,"payload":{"type":"message","role":"user","id":id,"content":[{"text":text}]}});
     for n in [1, 2] {
         let path = dir.join(format!("sessions/2026/12/24/rollout-2026-12-24T00-00-00-{}.jsonl", thread(n)));
-        write(&path, &[
-            json!({"type":"event_msg","timestamp":imported_at,"payload":{"type":"task_started","started_at":1767225600}}),
-            message(Value::Null, &format!("copied {n}")),
-            message(Value::Null, "[external_agent_tool_call: Bash]"),
-            message(json!("m1"), &format!("continued {n}")),
-        ]);
+        write(
+            &path,
+            &[
+                json!({"type":"event_msg","timestamp":imported_at,"payload":{"type":"task_started","started_at":1767225600}}),
+                message(Value::Null, &format!("copied {n}")),
+                message(Value::Null, "[external_agent_tool_call: Bash]"),
+                message(json!("m1"), &format!("continued {n}")),
+            ],
+        );
         Ingester::new().file(&mut store, Agent::Codex, &path).unwrap();
     }
     assert_eq!(messages(&store), ["continued 1", "copied 2", "continued 2"]);

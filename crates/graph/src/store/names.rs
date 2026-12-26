@@ -20,7 +20,8 @@ END;
 /// Notes names that a transcript gave its session and that never became its title here.
 pub(crate) fn put_names(conn: &Connection, session: &str, names: &[String]) -> Result<()> {
     for name in names.iter().filter(|name| !name.trim().is_empty()) {
-        conn.prepare_cached("INSERT OR IGNORE INTO called SELECT id, ?2 FROM node WHERE id = ?1 AND label <> ?2")?.execute([session, &clean(name)])?;
+        conn.prepare_cached("INSERT OR IGNORE INTO called SELECT id, ?2 FROM node WHERE id = ?1 AND label <> ?2")?
+            .execute([session, &clean(name)])?;
     }
     Ok(())
 }
@@ -42,7 +43,8 @@ pub(super) fn clean_names(conn: &Connection) -> Result<()> {
 impl Store {
     /// The names besides the title: the one that the person gave a session in AgentMind first, then the earlier ones.
     pub(super) fn other_names(&self) -> Result<HashMap<String, Vec<String>>> {
-        let mut all: HashMap<String, Vec<String>> = self.given().into_iter().map(|(session, name)| (session, vec![name])).collect();
+        let mut all: HashMap<String, Vec<String>> =
+            self.given().into_iter().map(|(session, name)| (session, vec![name])).collect();
         let mut stmt = self.conn.prepare_cached("SELECT session, name FROM called")?;
         let mut rows = stmt.query([])?;
         while let Some(r) = rows.next()? {
@@ -53,7 +55,11 @@ impl Store {
 
     /// The window keeps this in a file of its own beside the graph. Without one, or with a broken one, there is nothing.
     fn kept(&self) -> Kept {
-        let file = self.conn.path().filter(|path| !path.is_empty()).map(|path| std::path::Path::new(path).with_file_name("sessions.json"));
+        let file = self
+            .conn
+            .path()
+            .filter(|path| !path.is_empty())
+            .map(|path| std::path::Path::new(path).with_file_name("sessions.json"));
         file.and_then(|file| serde_json::from_slice(&std::fs::read(file).ok()?).ok()).unwrap_or_default()
     }
 
@@ -93,7 +99,8 @@ fn goes_on_in(conn: &Connection, session: &str) -> Result<Option<String>> {
     let quoted = format!("\"session {}\"", own.replace('"', " "));
     let sql = "SELECT e.dst FROM node_fts f JOIN node n ON n.rowid = f.rowid JOIN edge e ON e.src = n.id AND e.rel = 'said_in'
                WHERE node_fts MATCH ?1 AND n.kind = 'message' AND n.label = 'user' AND e.dst <> ?2 ORDER BY e.at DESC LIMIT 50";
-    let next = conn.prepare_cached(sql)?.query_map([&quoted, session], |r| r.get(0))?.collect::<Result<Vec<String>>>()?;
+    let next =
+        conn.prepare_cached(sql)?.query_map([&quoted, session], |r| r.get(0))?.collect::<Result<Vec<String>>>()?;
     let mut latest: Option<(String, String)> = None;
     for id in next {
         if let Some((_, since)) = before(conn, &id)?.filter(|(earlier, _)| earlier == session) {

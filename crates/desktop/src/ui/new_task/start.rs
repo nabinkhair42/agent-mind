@@ -25,10 +25,13 @@ impl NewTask {
                 let folder = folder.clone();
                 let choice = self.agent.read(cx).choice();
                 let start = self.starts_at(cx).cloned();
-                (folder.project, Box::new(move |backend, task| match start {
-                    Some(start) => backend.start_in_worktree(agent, &folder.path, &start, task, &choice),
-                    None => backend.start_task(&computer, agent, &folder.path, task, &choice),
-                }))
+                (
+                    folder.project,
+                    Box::new(move |backend, task| match start {
+                        Some(start) => backend.start_in_worktree(agent, &folder.path, &start, task, &choice),
+                        None => backend.start_task(&computer, agent, &folder.path, task, &choice),
+                    }),
+                )
             }
         };
         (self.stage, self.told) = (Stage::Starting, None);
@@ -42,7 +45,20 @@ impl NewTask {
         shared.save_drafts(cx);
         cx.spawn_in(window, async move |this, cx| {
             let (backend, task) = (shared.backend.clone(), text.clone());
-            let started = cx.background_spawn(async move { begin(&backend, &whole(&task, &named, |id| if handed.as_deref() == Some(id) { backend.hand_over(id, task.len()) } else { backend.mention(id, here) })?) }).await;
+            let started = cx
+                .background_spawn(async move {
+                    begin(
+                        &backend,
+                        &whole(&task, &named, |id| {
+                            if handed.as_deref() == Some(id) {
+                                backend.hand_over(id, task.len())
+                            } else {
+                                backend.mention(id, here)
+                            }
+                        })?,
+                    )
+                })
+                .await;
             let runs = started.as_ref().map_or_else(|e| e.contains(RUNNING), |_| true);
             if runs {
                 shared.drafts().handed = None;
@@ -74,7 +90,9 @@ impl NewTask {
             let _ = this.update_in(cx, |this, window, cx| {
                 if this.session() == Some(&id) {
                     let (name, project) = (words::agent(Some(agent)).unwrap_or_default(), words::project(&project));
-                    let told = format!("{name} started in {project}. The session comes to the board as soon as it says something.");
+                    let told = format!(
+                        "{name} started in {project}. The session comes to the board as soon as it says something."
+                    );
                     this.finish(Some(Ok(told)), window, cx);
                     cx.emit(Ended);
                 }
@@ -115,10 +133,17 @@ impl NewTask {
         match &self.stage {
             Stage::Writing => self.chooser.read(cx).note().map(String::from).or_else(|| self.obstacle(cx)),
             Stage::Starting => {
-                let there = self.at(cx).filter(|c| c.id != HERE && !self.forks()).map(|c| format!(" on {}", c.name)).unwrap_or_default();
+                let there = self
+                    .at(cx)
+                    .filter(|c| c.id != HERE && !self.forks())
+                    .map(|c| format!(" on {}", c.name))
+                    .unwrap_or_default();
                 Some(format!("Starting {agent}{there}. This can take half a minute.{next}"))
             }
-            Stage::Started(_) => Some(format!("{agent} started. Its session {}.{next}", if next.is_empty() { "opens in a moment" } else { "comes to the board" })),
+            Stage::Started(_) => Some(format!(
+                "{agent} started. Its session {}.{next}",
+                if next.is_empty() { "opens in a moment" } else { "comes to the board" }
+            )),
         }
     }
 }

@@ -7,12 +7,12 @@ use crate::theme;
 use crate::ui::popup::Item;
 use crate::ui::{parts, popup, secret};
 use agentmind_desktop::app::{Compare, Kind};
-use gpui_kit::*;
 use gpui_kit::assets::IconName as Lucide;
 use gpui_kit::base::ElementExt as _;
 use gpui_kit::component::diff::{DiffLinePosition, DiffSide};
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{ActiveTheme as _, Icon, IconName, Sizable as _, h_flex, v_flex};
+use gpui_kit::*;
 use std::cell::RefCell;
 use std::rc::Rc;
 
@@ -41,14 +41,30 @@ pub(super) fn compares(this: &Entity<Changes>, cx: &mut App) -> Vec<popup::Row> 
             reads => (about, reads.and_then(Result::ok)),
         };
         let (this, now) = (this.clone(), changes.compare == compare);
-        let take = move |window: &mut Window, cx: &mut App| this.update(cx, |this, cx| this.choose(compare.clone(), window, cx));
-        popup::Row::Item(Item { name: title.into(), about: Some(about), note: count.map(|count| agentmind_desktop::words::number(count).into()), now, off, take: Some(Rc::new(take)), ..Item::default() })
+        let take = move |window: &mut Window, cx: &mut App| {
+            this.update(cx, |this, cx| this.choose(compare.clone(), window, cx))
+        };
+        popup::Row::Item(Item {
+            name: title.into(),
+            about: Some(about),
+            note: count.map(|count| agentmind_desktop::words::number(count).into()),
+            now,
+            off,
+            take: Some(Rc::new(take)),
+            ..Item::default()
+        })
     };
     words::scopes().into_iter().enumerate().map(row).collect()
 }
 
 /// The header of a file. The kit draws the arrow before it and the lines around it.
-pub(super) fn head(file: &File, below_closed: bool, heads: &Rc<RefCell<Vec<(Pixels, SharedString)>>>, view: &Entity<Changes>, cx: &App) -> Div {
+pub(super) fn head(
+    file: &File,
+    below_closed: bool,
+    heads: &Rc<RefCell<Vec<(Pixels, SharedString)>>>,
+    view: &Entity<Changes>,
+    cx: &App,
+) -> Div {
     let theme = cx.theme();
     let path = file.diff.path().clone();
     let heads = heads.clone();
@@ -56,9 +72,17 @@ pub(super) fn head(file: &File, below_closed: bool, heads: &Rc<RefCell<Vec<(Pixe
     let (label, place) = (SharedString::from(file.row.label()), path.clone());
     // What the kit leaves free around this content, so that the grey under the pointer fills the whole header.
     let (around, side) = (rems(-0.25), px(-60.));
-    let fill = div().absolute().top(around).bottom(around).left(side).right(rems(-0.75)).group_hover("head", |d| d.bg(theme.list_hover));
+    let fill = div()
+        .absolute()
+        .top(around)
+        .bottom(around)
+        .left(side)
+        .right(rems(-0.75))
+        .group_hover("head", |d| d.bg(theme.list_hover));
     // The line below a closed file and the one above this would lie next to each other. This header is drawn later, so it can hide the first.
-    let cover = below_closed.then(|| div().absolute().top(rems(-0.25)).mt(px(-2.)).left(side).right(rems(-0.75)).h(px(1.)).bg(theme.title_bar));
+    let cover = below_closed.then(|| {
+        div().absolute().top(rems(-0.25)).mt(px(-2.)).left(side).right(rems(-0.75)).h(px(1.)).bg(theme.title_bar)
+    });
     let why = file.closed.filter(|why| !why.is_empty());
     let why = why.map(|why| div().flex_none().text_size(theme::SMALL).text_color(theme.muted_foreground).child(why));
     let content = h_flex()
@@ -75,7 +99,10 @@ pub(super) fn head(file: &File, below_closed: bool, heads: &Rc<RefCell<Vec<(Pixe
         .tooltip(move |window, cx| Tooltip::new(label.clone()).build(window, cx))
         .children(cover)
         .child(fill)
-        .child(about(&file.row, cx).child(folder(file.row.from.as_ref().map_or(file.row.folder.clone(), |from| format!("renamed from {from}")), cx)))
+        .child(about(&file.row, cx).child(folder(
+            file.row.from.as_ref().map_or(file.row.folder.clone(), |from| format!("renamed from {from}")),
+            cx,
+        )))
         .children(why)
         .child(counts(file.row.file.added as usize, file.row.file.removed as usize, cx))
         .on_prepaint(move |bounds, _, _| heads.borrow_mut().push((bounds.top(), place.clone())))
@@ -85,7 +112,13 @@ pub(super) fn head(file: &File, below_closed: bool, heads: &Rc<RefCell<Vec<(Pixe
 
 /// Below the header of a file that has no lines. The row is as wide as the longest line, so the text gets a width of its own.
 pub(super) fn notice(file: &File, width: Pixels, reading: bool, view: &Entity<Changes>, cx: &App) -> AnyElement {
-    let quiet = h_flex().w(width).gap(theme::NEAR).px(theme::NEAR).py(px(10.)).text_size(theme::BODY).text_color(cx.theme().muted_foreground);
+    let quiet = h_flex()
+        .w(width)
+        .gap(theme::NEAR)
+        .px(theme::NEAR)
+        .py(px(10.))
+        .text_size(theme::BODY)
+        .text_color(cx.theme().muted_foreground);
     match &file.body {
         Body::Waiting => quiet.child("Reading the lines").into_any_element(),
         Body::Nothing(why) => quiet.child(div().min_w_0().child(why.clone())).into_any_element(),
@@ -93,7 +126,10 @@ pub(super) fn notice(file: &File, width: Pixels, reading: bool, view: &Entity<Ch
             let (id, view) = (SharedString::from(format!("retry {}", file.diff.path())), view.clone());
             let retry = parts::starts(parts::small(parts::normal(id, "Try again")), Lucide::RefreshCw, reading);
             let retry = retry.on_click(move |_, window, cx| view.update(cx, |this, cx| this.refresh(window, cx)));
-            quiet.child(div().min_w_0().child(format!("This file cannot be read. {why}"))).child(retry).into_any_element()
+            quiet
+                .child(div().min_w_0().child(format!("This file cannot be read. {why}")))
+                .child(retry)
+                .into_any_element()
         }
         Body::Lines => div().into_any_element(),
     }
@@ -133,8 +169,18 @@ pub fn strip(icon: IconName, text: SharedString, cx: &App) -> impl IntoElement +
 pub(super) fn loading(cx: &App) -> impl IntoElement + use<> {
     let bar = |width: f32| parts::bar(relative(width), cx);
     let file = |head: f32, lines: &[f32]| {
-        let head = h_flex().h(theme::PANEL_HEADER).px(theme::NEAR).border_y_1().border_color(cx.theme().border).child(bar(head));
-        v_flex().child(head).child(v_flex().px(theme::NEAR).py(theme::TIGHT).children(lines.iter().map(|width| h_flex().h(theme::CODE_LINE).child(bar(*width)))))
+        let head = h_flex()
+            .h(theme::PANEL_HEADER)
+            .px(theme::NEAR)
+            .border_y_1()
+            .border_color(cx.theme().border)
+            .child(bar(head));
+        v_flex().child(head).child(
+            v_flex()
+                .px(theme::NEAR)
+                .py(theme::TIGHT)
+                .children(lines.iter().map(|width| h_flex().h(theme::CODE_LINE).child(bar(*width)))),
+        )
     };
     v_flex()
         .id("loading")
@@ -161,18 +207,26 @@ pub(super) fn about(row: &Row, cx: &App) -> Div {
         .min_w_0()
         .gap(theme::CLOSE)
         .child(Icon::new(icon).with_size(theme::SMALL_ICON).text_color(color))
-        .child(h_flex().min_w_0().child(div().min_w_0().child(secret::line("name", start, cx))).child(div().flex_none().child(ending.to_string())))
+        .child(
+            h_flex()
+                .min_w_0()
+                .child(div().min_w_0().child(secret::line("name", start, cx)))
+                .child(div().flex_none().child(ending.to_string())),
+        )
 }
 
 /// Cut at its start, because the nearest folder says the most.
 pub fn folder(path: String, cx: &App) -> Div {
-    let quiet = div().flex_1().min_w_0().overflow_hidden().whitespace_nowrap().text_ellipsis_start().text_size(theme::SMALL);
+    let quiet =
+        div().flex_1().min_w_0().overflow_hidden().whitespace_nowrap().text_ellipsis_start().text_size(theme::SMALL);
     quiet.text_color(cx.theme().muted_foreground).child(path)
 }
 
 pub(super) fn counts(added: usize, removed: usize, cx: &App) -> Div {
     let theme = cx.theme();
-    let count = |sign: &str, n: usize, color| (n > 0).then(|| div().text_color(color).child(format!("{sign}{}", agentmind_desktop::words::number(n))));
+    let count = |sign: &str, n: usize, color| {
+        (n > 0).then(|| div().text_color(color).child(format!("{sign}{}", agentmind_desktop::words::number(n))))
+    };
     h_flex()
         .flex_none()
         .gap(theme::TIGHT)

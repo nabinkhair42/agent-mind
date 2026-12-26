@@ -53,12 +53,22 @@ impl Ingester {
     /// Stores the commits one command made. Agents often commit with -q, which prints nothing, so git is asked too.
     /// Another agent can commit in the same seconds, so a commit counts only when git printed it for this
     /// command, or when its first line is in the command itself.
-    pub(super) fn commits(&mut self, tx: &Transaction, pass: &mut Pass, row: &[u8], id: &str, output: &str, at: &str) -> Res<()> {
+    pub(super) fn commits(
+        &mut self,
+        tx: &Transaction,
+        pass: &mut Pass,
+        row: &[u8],
+        id: &str,
+        output: &str,
+        at: &str,
+    ) -> Res<()> {
         let mut row: Value = serde_json::from_str(&String::from_utf8_lossy(row)).unwrap_or_default();
         if row["role"].is_string() {
             cursor::complete(tx, &mut row)?;
         }
-        let Some(command) = calls(&row).find(|(call, _)| *call == id).map(|(_, command)| command) else { return Ok(()) };
+        let Some(command) = calls(&row).find(|(call, _)| *call == id).map(|(_, command)| command) else {
+            return Ok(());
+        };
         let cwd = match row["payload"]["args"]["cwd"].as_str().or(cursor::folder(&row, id)) {
             Some(folder) => join(&pass.src.cwd, folder), // Kiro's and Cursor's.
             None => row["cwd"].as_str().unwrap_or(&pass.src.cwd).to_string(),
@@ -93,7 +103,9 @@ impl Ingester {
             }
         }
         for root in &roots {
-            for Commit { hash, subject, .. } in self.log(root, from, to)?.iter().filter(|commit| (from..=to).contains(&commit.at)) {
+            for Commit { hash, subject, .. } in
+                self.log(root, from, to)?.iter().filter(|commit| (from..=to).contains(&commit.at))
+            {
                 let known = printed.iter().position(|(short, _)| hash.starts_with(short));
                 let words = squeeze(subject);
                 if known.is_some() || (words.len() >= 8 && squeezed.contains(&words)) {
@@ -120,10 +132,15 @@ impl Ingester {
             let since = known.map_or(from, |log| log.since.min(from)) - 30 * 86400;
             let asked = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64);
             let since_arg = format!("--since=@{since}");
-            let out = self.git(root, &["log", "--all", "--reflog", "--no-show-signature", "--format=%ct %H %s", &since_arg])?;
+            let out =
+                self.git(root, &["log", "--all", "--reflog", "--no-show-signature", "--format=%ct %H %s", &since_arg])?;
             let commit = |line: &str| {
                 let mut parts = line.splitn(3, ' ');
-                Some(Commit { at: parts.next()?.parse().ok()?, hash: parts.next()?.to_string(), subject: parts.next()?.to_string() })
+                Some(Commit {
+                    at: parts.next()?.parse().ok()?,
+                    hash: parts.next()?.to_string(),
+                    subject: parts.next()?.to_string(),
+                })
             };
             let commits = out.unwrap_or_default().lines().filter_map(commit).collect();
             self.logs.insert(repository.clone(), Log { since, asked, commits });
@@ -194,8 +211,9 @@ fn squeeze(text: &str) -> String {
 
 /// Whether a command can make a commit.
 pub(crate) fn can_commit(command: &str) -> bool {
-    static COMMITS: LazyLock<Regex> =
-        LazyLock::new(|| Regex::new(r"\bgit\b[^\n;&|]*\b(?:commit|cherry-pick|revert|merge|am)\b").expect("a valid pattern"));
+    static COMMITS: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"\bgit\b[^\n;&|]*\b(?:commit|cherry-pick|revert|merge|am)\b").expect("a valid pattern")
+    });
     COMMITS.is_match(command)
 }
 
@@ -207,10 +225,14 @@ pub(super) fn folders(command: &str) -> impl Iterator<Item = &str> {
         let plain = r#"\\?["']?((?:[A-Za-z]:(?:\\+[^\s"'\\;&|)$`]+)+|[^\s"'\\;&|)$`]+))"#;
         // A quote right behind `cd` is the end of a text.
         let (goes, workdir) = (r"\b(?:cd|git\s+-C)", r#"\bworkdir\\?["']?\s*:"#);
-        Regex::new(&format!(r"(?:{goes}\s+|{workdir}\s*)(?:{quoted})|(?:{goes}|{workdir})\s*{plain}")).expect("a valid pattern")
+        Regex::new(&format!(r"(?:{goes}\s+|{workdir}\s*)(?:{quoted})|(?:{goes}|{workdir})\s*{plain}"))
+            .expect("a valid pattern")
     });
     // In JSON the quote at the end has a backslash before it.
-    FOLDER.captures_iter(command).filter_map(|c| c.iter().skip(1).flatten().next()).map(|folder| folder.as_str().trim_end_matches('\\'))
+    FOLDER
+        .captures_iter(command)
+        .filter_map(|c| c.iter().skip(1).flatten().next())
+        .map(|folder| folder.as_str().trim_end_matches('\\'))
 }
 
 pub(super) fn seconds(tx: &Transaction, at: &str) -> rusqlite::Result<i64> {

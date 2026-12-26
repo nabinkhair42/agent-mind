@@ -5,21 +5,21 @@ mod offers;
 mod run;
 mod start;
 
-pub(crate) use offers::{ask, client};
-pub use offers::models;
-pub use start::{RUNNING, codex_exec, start_claude, start_codex, start_opencode};
-pub(crate) use start::{claude_choice, short, signed_in};
-use add_on::{claude_mod, no_plugin};
+use crate::acp;
+use crate::claude;
+use crate::{Agent, AgentState, Blocked, Error, FollowUps, LiveSession, Res};
 pub use add_on::{add_mod, loads_alone, move_mod, remove_mod};
+use add_on::{claude_mod, no_plugin};
+use agentmind::store::held;
+pub use offers::models;
+pub(crate) use offers::{ask, client};
 #[cfg(unix)]
 use run::SHELL_PATH;
 pub(crate) use run::{Output, collect, end_all, run, run_with};
 pub use run::{launch, read};
-use crate::claude;
-use crate::{Agent, AgentState, Blocked, Error, FollowUps, LiveSession, Res};
-use crate::acp;
-use agentmind::store::held;
 use serde_json::Value;
+pub use start::{RUNNING, codex_exec, start_claude, start_codex, start_opencode};
+pub(crate) use start::{claude_choice, short, signed_in};
 use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
@@ -40,7 +40,9 @@ pub fn claude_sessions(data: &Path) -> Res<Vec<LiveSession>> {
     for session in &mut found {
         session.can_send = crate::plugin_alive(data, &session.session);
         // Written by the first mod that asks for something new while a turn runs.
-        session.joins = session.can_send && std::fs::read(crate::signal(data, &session.session, "alive")).is_ok_and(|says| says.starts_with(b"joins"));
+        session.joins = session.can_send
+            && std::fs::read(crate::signal(data, &session.session, "alive"))
+                .is_ok_and(|says| says.starts_with(b"joins"));
         session.blocked = match session.can_send {
             true => None,
             false => Some(no_plugin()),
@@ -55,10 +57,17 @@ pub(crate) const BUILT_IN: [&str; 6] = ["compact", "code-review", "review", "sec
 
 /// What the mod in the session wrote down from Claude Code's own list. An older mod writes none, and cannot run any.
 pub fn claude_commands(data: &Path, session: &str) -> Vec<crate::Command> {
-    let listed = std::fs::read(crate::signal(data, session, "commands")).ok().filter(|_| crate::plugin_alive(data, session));
+    let listed =
+        std::fs::read(crate::signal(data, session, "commands")).ok().filter(|_| crate::plugin_alive(data, session));
     let listed: Vec<Value> = listed.and_then(|text| serde_json::from_slice(&text).ok()).unwrap_or_default();
-    let offered = |row: &&Value| row["source"] != "builtin" || row["name"].as_str().is_some_and(|name| BUILT_IN.contains(&name));
-    let command = |row: &Value| Some(crate::Command { name: row["name"].as_str()?.into(), about: row["description"].as_str().unwrap_or_default().into() });
+    let offered =
+        |row: &&Value| row["source"] != "builtin" || row["name"].as_str().is_some_and(|name| BUILT_IN.contains(&name));
+    let command = |row: &Value| {
+        Some(crate::Command {
+            name: row["name"].as_str()?.into(),
+            about: row["description"].as_str().unwrap_or_default().into(),
+        })
+    };
     listed.iter().filter(offered).filter_map(command).collect()
 }
 
@@ -88,11 +97,15 @@ pub fn agent(agent: Agent, restart: bool) -> AgentState {
             SHELL_PATH.lock().unwrap_or_else(|e| e.into_inner()).take_if(|(at, _)| at.elapsed() > KEPT);
         }
         *last = None;
-        let state = ask_agent(agent).unwrap_or_else(|e| if matches!(e, Error::NoCommand(_)) { AgentState::NotFound } else { AgentState::Failed(e.to_string()) });
+        let state = ask_agent(agent).unwrap_or_else(|e| {
+            if matches!(e, Error::NoCommand(_)) { AgentState::NotFound } else { AgentState::Failed(e.to_string()) }
+        });
         *last = Some((Instant::now(), state));
     }
     match last.as_ref().expect("it was just set").1.clone() {
-        AgentState::Found { version, follow_ups: FollowUps::Ready } if restart => AgentState::Found { version, follow_ups: FollowUps::RestartNeeded },
+        AgentState::Found { version, follow_ups: FollowUps::Ready } if restart => {
+            AgentState::Found { version, follow_ups: FollowUps::RestartNeeded }
+        }
         state => state,
     }
 }
@@ -113,7 +126,10 @@ pub fn is_here(agent: Agent) -> bool {
 fn ask_agent(agent: Agent) -> Res<AgentState> {
     // The programs of some have another name: `kiro` and `cursor` open an editor.
     let printed = acp::version(agent).unwrap_or_else(|| run(agent.name(), &["--version"], None, QUICK)?.checked())?;
-    let version = printed.split_whitespace().map(|word| word.trim_start_matches('v')).find(|word| word.starts_with(|c: char| c.is_ascii_digit()));
+    let version = printed
+        .split_whitespace()
+        .map(|word| word.trim_start_matches('v'))
+        .find(|word| word.starts_with(|c: char| c.is_ascii_digit()));
     let version = version.unwrap_or_default().trim_end_matches(['.', ',']).to_string();
     let follow_ups = match agent {
         // Such a Claude Code does not load the mod, or loads it and never says when the session is idle.
@@ -127,7 +143,9 @@ fn ask_agent(agent: Agent) -> Res<AgentState> {
 
 /// False when one of the two cannot be read.
 pub fn older(version: &str, needed: &str) -> bool {
-    let parts = |version: &str| version.split('-').next()?.split('.').map(|part| part.parse().ok()).collect::<Option<Vec<u32>>>();
+    let parts = |version: &str| {
+        version.split('-').next()?.split('.').map(|part| part.parse().ok()).collect::<Option<Vec<u32>>>()
+    };
     parts(version).zip(parts(needed)).is_some_and(|(version, needed)| version < needed)
 }
 
@@ -172,7 +190,9 @@ fn needs_you(row: &Value) -> Option<String> {
         Some("goal proposal") => "It proposed a goal for you to approve.".into(),
         Some("dialog open") => "A dialog is open and waits for your answer.".into(),
         Some(other) => format!("It is waiting for you: {other}."),
-        None if row["status"] == "waiting" || row["state"] == "blocked" => "It needs you before it can continue.".into(),
+        None if row["status"] == "waiting" || row["state"] == "blocked" => {
+            "It needs you before it can continue.".into()
+        }
         None => return None,
     })
 }
@@ -225,8 +245,13 @@ mod tests {
         for new in ["2.1.333", "2.1.1000", "2.2.0-beta.1", "3.0.0", "", "what?"] {
             assert!(!older(new, CLAUDE_NEEDED), "{new}");
         }
-        assert!(include_str!("../claude-mod/.claude-plugin/plugin.json").contains(&format!(r#""claude-code": ">={CLAUDE_NEEDED}""#)));
-        assert!(include_str!("../claude-mod/README.md").contains(&format!("needs Claude Code {CLAUDE_NEEDED} or later")));
+        assert!(
+            include_str!("../claude-mod/.claude-plugin/plugin.json")
+                .contains(&format!(r#""claude-code": ">={CLAUDE_NEEDED}""#))
+        );
+        assert!(
+            include_str!("../claude-mod/README.md").contains(&format!("needs Claude Code {CLAUDE_NEEDED} or later"))
+        );
     }
 
     #[test]

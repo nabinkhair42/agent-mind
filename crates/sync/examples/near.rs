@@ -6,8 +6,8 @@
 
 use agentmind::store::Store;
 use agentmind_sync::{Network, Res, Step, Team, set_name};
-use iroh::endpoint::{Endpoint, PortmapperConfig, presets};
 use iroh::RelayMode;
+use iroh::endpoint::{Endpoint, PortmapperConfig, presets};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -19,7 +19,10 @@ async fn main() -> Res<()> {
     let folder = std::env::temp_dir().join(format!("agentmind-near-{}", std::process::id()));
     std::fs::create_dir_all(&folder)?;
     let store = Store::open(&folder.join("graph.db"))?;
-    store.conn.execute_batch(&format!("INSERT OR REPLACE INTO meta VALUES ('secret_rules', '{}')", agentmind::secrets::RULES))?;
+    store.conn.execute_batch(&format!(
+        "INSERT OR REPLACE INTO meta VALUES ('secret_rules', '{}')",
+        agentmind::secrets::RULES
+    ))?;
     set_name(&store, name)?;
     // No public server.
     let network: Network = Arc::new(|port| {
@@ -32,7 +35,13 @@ async fn main() -> Res<()> {
     let done = loop {
         let now = look.now();
         if last.as_ref() != Some(&now) {
-            println!("{:>6.2} s  {:?}  sees {:?}  {:?}", begun.elapsed().as_secs_f32(), now.step, now.found.iter().map(|row| &row.name).collect::<Vec<_>>(), now.over);
+            println!(
+                "{:>6.2} s  {:?}  sees {:?}  {:?}",
+                begun.elapsed().as_secs_f32(),
+                now.step,
+                now.found.iter().map(|row| &row.name).collect::<Vec<_>>(),
+                now.over
+            );
         }
         match &now.step {
             Step::Looking => match now.found.first() {
@@ -56,7 +65,11 @@ async fn main() -> Res<()> {
         tokio::time::sleep(Duration::from_millis(20)).await;
     };
     tokio::time::sleep(Duration::from_secs(3)).await;
-    println!("{:>6.2} s  the team: {:?}", begun.elapsed().as_secs_f32(), team.computers().await?.iter().map(|near| (&near.peer.name, &near.link)).collect::<Vec<_>>());
+    println!(
+        "{:>6.2} s  the team: {:?}",
+        begun.elapsed().as_secs_f32(),
+        team.computers().await?.iter().map(|near| (&near.peer.name, &near.link)).collect::<Vec<_>>()
+    );
     team.close().await;
     running.await?;
     std::fs::remove_dir_all(&folder)?;

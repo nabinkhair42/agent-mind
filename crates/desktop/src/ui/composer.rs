@@ -12,8 +12,8 @@ mod pieces;
 mod queue;
 mod send;
 
-use drawn::add_on;
 use chooser::{Chooser, Target};
+use drawn::add_on;
 pub use pieces::{field, known, problem, refused, send_button, shelf, tipped, writing};
 use pieces::{hint, outline, outside, small_button};
 use queue::Lift;
@@ -118,7 +118,9 @@ impl EventEmitter<Did> for Composer {}
 
 impl Composer {
     pub fn new(shared: Shared, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let input = cx.new(|cx| TextareaState::new(window, cx).auto_grow(2, 8).placeholder("Write a follow-up").submit_on_enter(true));
+        let input = cx.new(|cx| {
+            TextareaState::new(window, cx).auto_grow(2, 8).placeholder("Write a follow-up").submit_on_enter(true)
+        });
         let chooser = cx.new(|cx| Chooser::new(shared.clone(), &input, window, cx));
         let watch = cx.subscribe_in(&input, window, |this, _, event: &InputEvent, window, cx| match event {
             InputEvent::Change => {
@@ -183,7 +185,11 @@ impl Composer {
         let other = self.session.as_ref().is_none_or(|s| s.id != session.id);
         // What can be chosen depends on whether it is open.
         let failed = matches!(self.models, Some(Err(_)));
-        let ask = other || self.session.as_ref().is_some_and(|s| (s.state == State::Finished) != (session.state == State::Finished) || failed && (s.state != session.state || s.needs_app != session.needs_app));
+        let ask = other
+            || self.session.as_ref().is_some_and(|s| {
+                (s.state == State::Finished) != (session.state == State::Finished)
+                    || failed && (s.state != session.state || s.needs_app != session.needs_app)
+            });
         // A person can change the mode where the session runs, and its transcript shows that with the next turn.
         let moved = other || self.session.as_ref().is_some_and(|s| s.state != session.state);
         self.chooser.update(cx, |chooser, cx| chooser.aim(Some(Target::session(&session)), window, cx));
@@ -265,7 +271,14 @@ impl Composer {
     }
 
     /// `known` is what `Drafts::newest` said before the queue was read.
-    pub fn show_queue(&mut self, queue: Vec<Followup>, known: i64, today: &str, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn show_queue(
+        &mut self,
+        queue: Vec<Followup>,
+        known: i64,
+        today: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self.all = queue;
         self.known = known;
         self.today = today.into();
@@ -281,7 +294,8 @@ impl Composer {
     /// there.
     pub fn arrange(&mut self, asked: Option<&[(i64, Arc<str>)]>, cx: &mut Context<Self>) -> Vec<Pending> {
         let Some(session) = self.session.clone() else { return Vec::new() };
-        let look = Look { session: &session, queue: &self.all, known: self.known, asked, today: &self.today, now: now() };
+        let look =
+            Look { session: &session, queue: &self.all, known: self.known, asked, today: &self.today, now: now() };
         let (tray, pending) = self.shared.drafts().look(&look);
         if tray != self.queue {
             // A new one is seen at once. Otherwise the first stays in view, because it goes out next.
@@ -324,7 +338,8 @@ impl Composer {
     /// Whether the box takes text, and so should have the cursor.
     pub fn open(&self) -> bool {
         let starts = self.starting.as_ref().map(|(id, _)| id) == self.session.as_ref().map(|s| &s.id);
-        self.edited().is_some() || !starts && (self.other().is_some() || self.session.as_ref().is_some_and(|s| words::sending(s).is_ok()))
+        self.edited().is_some()
+            || !starts && (self.other().is_some() || self.session.as_ref().is_some_and(|s| words::sending(s).is_ok()))
     }
 
     /// The page around the box, where files can be dropped too.

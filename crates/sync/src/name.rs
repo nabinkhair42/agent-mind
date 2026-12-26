@@ -28,14 +28,19 @@ pub fn first_name() -> &'static str {
 fn find_name() -> String {
     let user = std::env::var("USER").or_else(|_| std::env::var("USERNAME")).unwrap_or_default();
     let computer = if cfg!(target_os = "macos") {
-        let said = agentmind::ingest::output(std::process::Command::new("/usr/sbin/scutil").args(["--get", "ComputerName"]), Duration::from_secs(2));
+        let said = agentmind::ingest::output(
+            std::process::Command::new("/usr/sbin/scutil").args(["--get", "ComputerName"]),
+            Duration::from_secs(2),
+        );
         // Already names the person, as in "Ana's MacBook Pro".
         match said.map(|said| String::from_utf8_lossy(&said.stdout).trim().to_string()) {
             Ok(name) if !name.is_empty() => return name,
             _ => String::new(),
         }
     } else {
-        std::env::var("COMPUTERNAME").or_else(|_| std::fs::read_to_string("/proc/sys/kernel/hostname")).unwrap_or_default()
+        std::env::var("COMPUTERNAME")
+            .or_else(|_| std::fs::read_to_string("/proc/sys/kernel/hostname"))
+            .unwrap_or_default()
     };
     [user.trim(), computer.trim()].into_iter().filter(|part| !part.is_empty()).collect::<Vec<_>>().join(" on ")
 }

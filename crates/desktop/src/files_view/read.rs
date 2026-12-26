@@ -60,7 +60,8 @@ impl FilesView {
             return;
         }
         self.reading = Some((path.clone(), false));
-        let known = self.next.as_ref().or(self.shown.as_ref()).filter(|shown| shown.path == path).map(|shown| shown.stamp);
+        let known =
+            self.next.as_ref().or(self.shown.as_ref()).filter(|shown| shown.path == path).map(|shown| shown.stamp);
         self.file_task = cx.spawn_in(window, async move |this, cx| {
             let of = path.clone();
             let ready = cx.background_spawn(async move { ready(&at, &of, known) }).await;
@@ -69,7 +70,9 @@ impl FilesView {
                 match ready {
                     Some((stamp, ready)) => this.prepare(path, stamp, ready, window, cx),
                     // The person came back to it before another one was there.
-                    None if this.next.as_ref().is_some_and(|next| next.path != path) => (this.next, this.colored) = (None, None),
+                    None if this.next.as_ref().is_some_and(|next| next.path != path) => {
+                        (this.next, this.colored) = (None, None)
+                    }
                     None => {}
                 }
                 if again {
@@ -82,7 +85,13 @@ impl FilesView {
     /// Gives new lines their colors before they are seen.
     fn prepare(&mut self, path: String, stamp: Stamp, ready: Ready, window: &mut Window, cx: &mut Context<Self>) {
         let before = self.shown.as_ref().filter(|shown| shown.path == path);
-        let place = before.and_then(|shown| if let Body::Lines(lines) = &shown.body { lines.diff.read(cx).top_visible_line(DiffSide::Modified) } else { None });
+        let place = before.and_then(|shown| {
+            if let Body::Lines(lines) = &shown.body {
+                lines.diff.read(cx).top_visible_line(DiffSide::Modified)
+            } else {
+                None
+            }
+        });
         let (line, same) = (self.wanted.as_ref().and_then(|(_, line)| *line), before.is_some());
         let body = match ready {
             Ready::Nothing(why) => Body::Nothing(why.into()),
@@ -92,7 +101,10 @@ impl FilesView {
                     let mut diff = DiffState::new([], cx).with_context_lines(None);
                     diff.set_files([file], cx);
                     match (place, line) {
-                        (Some(place), _) => diff.scroll_to_line(DiffLinePosition::new(diff.files()[0].path().clone(), DiffSide::Modified, place.line()), cx),
+                        (Some(place), _) => diff.scroll_to_line(
+                            DiffLinePosition::new(diff.files()[0].path().clone(), DiffSide::Modified, place.line()),
+                            cx,
+                        ),
                         (None, Some(line)) if !same => go_to(&mut diff, line as usize, cx),
                         _ => {}
                     }
@@ -152,9 +164,13 @@ pub(super) fn ready(at: &Root, path: &str, known: Option<Stamp>) -> Option<(Stam
         agentmind_desktop::files::Shown::Nothing(why) => Ready::Nothing(why),
         agentmind_desktop::files::Shown::Picture(picture) => Ready::Picture(picture),
         agentmind_desktop::files::Shown::Text(diff) => {
-            let markdown = [".md", ".mdx", ".markdown"].iter().any(|end| path.to_ascii_lowercase().ends_with(end)) && diff.text.len() <= PROSE && !diff.cut;
+            let markdown = [".md", ".mdx", ".markdown"].iter().any(|end| path.to_ascii_lowercase().ends_with(end))
+                && diff.text.len() <= PROSE
+                && !diff.cut;
             // Behind the three lines of a diff, each line begins with a space.
-            let words = |diff: &str| diff.split_inclusive('\n').skip(3).map(|line| line.get(1..).unwrap_or_default()).collect::<String>();
+            let words = |diff: &str| {
+                diff.split_inclusive('\n').skip(3).map(|line| line.get(1..).unwrap_or_default()).collect::<String>()
+            };
             let prose = markdown.then(|| secret::markdown(&words(&diff.text)));
             let name = diff.text.lines().next().and_then(|line| line.strip_prefix("--- a/")).unwrap_or_default();
             let (text, mut covers) = secret::in_diff(name, &diff.text);

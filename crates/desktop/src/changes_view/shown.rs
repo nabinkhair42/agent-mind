@@ -9,23 +9,33 @@ use crate::ui::popup::{Opens, floating};
 use crate::ui::{panel, parts, secret};
 use agentmind_desktop::app;
 use agentmind_desktop::app::{Compare, shown_path};
-use gpui_kit::*;
 use gpui_kit::assets::IconName as Lucide;
 use gpui_kit::component::button::Button;
-use gpui_kit::component::diff::{Diff, DiffAnnotation, DiffChangeIndicator, DiffFile, DiffGutterMarker, DiffHunkSeparator, DiffLinePosition, DiffMode, DiffSide};
+use gpui_kit::component::diff::{
+    Diff, DiffAnnotation, DiffChangeIndicator, DiffFile, DiffGutterMarker, DiffHunkSeparator, DiffLinePosition,
+    DiffMode, DiffSide,
+};
 use gpui_kit::component::list::List;
 use gpui_kit::component::popover::Popover;
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{ActiveTheme as _, Icon, IconName, Selectable as _, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
+use gpui_kit::*;
 use std::collections::HashSet;
 use std::rc::Rc;
 
 impl Changes {
     /// Chooses what is compared. It says of each choice what it holds, how much that is, or why it is not possible.
     fn scope(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let now = words::scopes().into_iter().find(|scope| scope.compare == self.compare).map_or("Changes", |scope| scope.title);
-        let name = h_flex().gap(px(6.)).text_size(theme::BODY).child(now).child(Icon::new(IconName::ChevronDown).with_size(theme::MARK).text_color(cx.theme().muted_foreground));
+        let now = words::scopes()
+            .into_iter()
+            .find(|scope| scope.compare == self.compare)
+            .map_or("Changes", |scope| scope.title);
+        let name = h_flex()
+            .gap(px(6.))
+            .text_size(theme::BODY)
+            .child(now)
+            .child(Icon::new(IconName::ChevronDown).with_size(theme::MARK).text_color(cx.theme().muted_foreground));
         // It never reaches past the panel, in which it starts where the button does.
         let most = (self.width - theme::PANEL_SIDE * 2.).max(theme::MENU_LEAST);
         let button = Button::new("compare")
@@ -37,29 +47,37 @@ impl Changes {
             .accessibility_label(format!("Compare: {now}"))
             .child(name);
         let this = cx.weak_entity();
-        Opens::new("compare", "Compare", &cx.entity(), compares, button).wide(theme::MENU_LEAST.min(most), most).on_open_change(move |open, _, cx| {
-            if open {
-                let _ = this.update(cx, |this, cx| this.read_counts(cx));
-            }
-        })
+        Opens::new("compare", "Compare", &cx.entity(), compares, button)
+            .wide(theme::MENU_LEAST.min(most), most)
+            .on_open_change(move |open, _, cx| {
+                if open {
+                    let _ = this.update(cx, |this, cx| this.read_counts(cx));
+                }
+            })
     }
 
     pub(super) fn toolbar(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let bar = h_flex().flex_none().w_full().h(theme::PANEL_HEADER).pl(theme::PANEL_SIDE).pr(theme::NEAR).gap(px(10.));
+        let bar =
+            h_flex().flex_none().w_full().h(theme::PANEL_HEADER).pl(theme::PANEL_SIDE).pr(theme::NEAR).gap(px(10.));
         let of_commit = matches!(self.compare, Compare::Commit(_));
         // Without git there is nothing to choose. Without a default branch some choices still work.
         let choice = !of_commit && !(0..3).all(|ix| matches!(self.reads(ix), Some(Err(_))));
         let bar = bar.children(choice.then(|| self.scope(cx)));
         let Some(shown) = self.content().filter(|shown| !shown.files.is_empty() && !self.late()) else { return bar };
         let total = if of_commit {
-            panel::size(shown.files.len(), shown.added, shown.removed, cx).pl(px(6.)).text_size(theme::SMALL).text_color(cx.theme().muted_foreground)
+            panel::size(shown.files.len(), shown.added, shown.removed, cx)
+                .pl(px(6.))
+                .text_size(theme::SMALL)
+                .text_color(cx.theme().muted_foreground)
         } else {
             counts(shown.added, shown.removed, cx)
         };
         // What is compared with what, by the names that git has for it.
-        let named = self.branches.as_ref().filter(|_| self.compare == Compare::Branch && self.width >= theme::WITH_BRANCHES);
+        let named =
+            self.branches.as_ref().filter(|_| self.compare == Compare::Branch && self.width >= theme::WITH_BRANCHES);
         let named = named.map(|(current, base)| {
-            let (quiet, label) = (cx.theme().muted_foreground, SharedString::from(format!("{current} compared with {base}")));
+            let (quiet, label) =
+                (cx.theme().muted_foreground, SharedString::from(format!("{current} compared with {base}")));
             let name = |name: &str| div().min_w_0().truncate().child(name.to_string());
             h_flex()
                 .id("branches")
@@ -79,7 +97,11 @@ impl Changes {
                 .child(Icon::new(IconName::ArrowRight).with_size(theme::MARK).text_color(quiet))
                 .child(name(base))
         });
-        let (fold, name) = if self.all_closed(cx) { (Lucide::UnfoldVertical, "Open all files") } else { (Lucide::FoldVertical, "Close all files") };
+        let (fold, name) = if self.all_closed(cx) {
+            (Lucide::UnfoldVertical, "Open all files")
+        } else {
+            (Lucide::FoldVertical, "Close all files")
+        };
         // Where there is room the button shows and hides the list beside the lines, and elsewhere a menu with the same list.
         let wide = self.width >= theme::WITH_FILE_LIST;
         let view = cx.entity();
@@ -94,13 +116,18 @@ impl Changes {
             .when_some(self.finder.as_ref(), |popover, (list, _)| popover.track_focus(&list.focus_handle(cx)))
             .trigger(parts::untold("files", Lucide::ListTree, "Go to a file"))
             .content(move |_, _, cx| {
-                let list = list.as_ref().map(|list| List::new(list).max_h(theme::FINDER_HEIGHT).p(theme::TIGHT).search_placeholder("Go to a file"));
+                let list = list.as_ref().map(|list| {
+                    List::new(list).max_h(theme::FINDER_HEIGHT).p(theme::TIGHT).search_placeholder("Go to a file")
+                });
                 floating(div().map(leave_files).children(list), cx).w(theme::MENU_WIDTH)
             });
         let list_button = wide.then(|| {
             let name = if self.file_list { "Hide the list of files" } else { "Show the list of files" };
             let button = parts::icon("file-list", Lucide::ListTree, name);
-            button.selected(self.file_list).toggled(self.file_list).on_click(cx.listener(|this, _, _, cx| this.arrange(|this| this.file_list ^= true, cx)))
+            button
+                .selected(self.file_list)
+                .toggled(self.file_list)
+                .on_click(cx.listener(|this, _, _, cx| this.arrange(|this| this.file_list ^= true, cx)))
         });
         // The pointer leaves the keys with the lines.
         let back = |this: &Self, window: &mut Window, cx: &mut Context<Self>| {
@@ -114,7 +141,9 @@ impl Changes {
                 .gap(px(2.))
                 .children((!wide).then(|| parts::keyed(finder, "Go to a file", &FindFile, cx)))
                 .when(self.roomy(), |d| {
-                    let split = parts::untold("side-by-side", Lucide::Columns2, "Side by side").selected(self.side_by_side).toggled(self.side_by_side);
+                    let split = parts::untold("side-by-side", Lucide::Columns2, "Side by side")
+                        .selected(self.side_by_side)
+                        .toggled(self.side_by_side);
                     let split = split.on_click(cx.listener(move |this, _, window, cx| {
                         this.arrange(|this| this.side_by_side ^= true, cx);
                         back(this, window, cx);
@@ -122,17 +151,21 @@ impl Changes {
                     d.child(parts::keyed(split, "Side by side", &SideBySide, cx))
                 })
                 .children((self.mode() == DiffMode::Unified).then(|| {
-                    let wrap = parts::untold("wrap", Lucide::TextWrap, "Wrap long lines").selected(self.wrap).toggled(self.wrap).on_click(cx.listener(move |this, _, window, cx| {
-                        this.arrange(|this| this.wrap ^= true, cx);
-                        back(this, window, cx);
-                    }));
+                    let wrap = parts::untold("wrap", Lucide::TextWrap, "Wrap long lines")
+                        .selected(self.wrap)
+                        .toggled(self.wrap)
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            this.arrange(|this| this.wrap ^= true, cx);
+                            back(this, window, cx);
+                        }));
                     parts::keyed(wrap, "Wrap long lines", &Wrap, cx)
                 }))
                 .child({
-                    let fold = parts::untold("fold-all", fold, name).on_click(cx.listener(move |this, _, window, cx| {
-                        this.fold_all(window, cx);
-                        back(this, window, cx);
-                    }));
+                    let fold =
+                        parts::untold("fold-all", fold, name).on_click(cx.listener(move |this, _, window, cx| {
+                            this.fold_all(window, cx);
+                            back(this, window, cx);
+                        }));
                     parts::keyed(fold, name, &FoldAll, cx)
                 })
                 .children(list_button),
@@ -152,7 +185,8 @@ impl Changes {
         let files = shown.files[first.min(shown.files.len())..].iter().filter(|f| !closed.contains(f.diff.path()));
         let lines = files.flat_map(|f| f.changed.iter().map(move |c| (f.diff.path(), c)));
         let at = |(path, line): (&SharedString, &Changed)| {
-            let (side, number) = if line.added { (DiffSide::Modified, line.new) } else { (DiffSide::Original, line.old) };
+            let (side, number) =
+                if line.added { (DiffSide::Modified, line.new) } else { (DiffSide::Original, line.old) };
             DiffLinePosition::new(path.clone(), side, number)
         };
         lines.skip(start).take(LINES).map(at).collect()
@@ -164,7 +198,8 @@ impl Changes {
         let canvas = cx.theme().title_bar;
         let line = cx.theme().border;
         let state = self.diff.read(cx);
-        let closed: HashSet<SharedString> = shown.files.iter().map(|f| f.diff.path()).filter(|path| state.is_file_collapsed(path)).cloned().collect();
+        let closed: HashSet<SharedString> =
+            shown.files.iter().map(|f| f.diff.path()).filter(|path| state.is_file_collapsed(path)).cloned().collect();
         // Side by side there is too little room for long lines, so they always wrap there.
         let split = self.mode() == DiffMode::Split;
         let wrap = self.wrap || split;
@@ -176,7 +211,11 @@ impl Changes {
         let always = shown.files.first().map(|f| DiffLinePosition::new(f.diff.path().clone(), DiffSide::Modified, 0));
         let markers = always.into_iter().chain(changed).chain(covers.map(|cover| cover.at.clone()));
         let markers = markers.enumerate().map(|(ix, at)| DiffGutterMarker::new(("line", ix), at));
-        let notes = shown.files.iter().enumerate().filter(|(_, f)| (f.about.is_some() || f.cut) && !closed.contains(f.diff.path()));
+        let notes = shown
+            .files
+            .iter()
+            .enumerate()
+            .filter(|(_, f)| (f.about.is_some() || f.cut) && !closed.contains(f.diff.path()));
         let notes = notes.map(|(ix, f)| DiffAnnotation::file(("note", ix), f.diff.path().clone()));
         let (size, rem) = (cx.theme().mono_font_size, window.rem_size());
         // What the kit leaves for the text beside the numbers, the lane for the bars, the sign and the edges.
@@ -218,11 +257,26 @@ impl Changes {
                 let added = at.side() == DiffSide::Modified;
                 let line = file.and_then(|f| Some((f, f.changed(added, at.line())?)));
                 let color = if added { theme::added(cx.theme()) } else { theme::danger(cx.theme()) };
-                let sign = line.map(|_| div().absolute().inset_0().flex().items_center().justify_center().text_color(color).child(if added { "+" } else { "−" }));
+                let sign = line.map(|_| {
+                    div()
+                        .absolute()
+                        .inset_0()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .text_color(color)
+                        .child(if added { "+" } else { "−" })
+                });
                 // As high as the line is with everything that wrapped, at the very edge of the panel.
                 let edge = line.map(|(file, line)| {
                     let lines = if wrap { secret::wrapped(file.text(line), size, room, window, cx) } else { 1 };
-                    div().absolute().top_0().left(-(beside + rem * 0.5)).w(theme::CHANGED_EDGE).h(lane * lines as f32).bg(color)
+                    div()
+                        .absolute()
+                        .top_0()
+                        .left(-(beside + rem * 0.5))
+                        .w(theme::CHANGED_EDGE)
+                        .h(lane * lines as f32)
+                        .bg(color)
                 });
                 // The text starts a little after this lane.
                 let bars = div().absolute().top_0().left_full().h_full().ml(rems(0.5)).children(bars);
@@ -231,9 +285,15 @@ impl Changes {
             .annotations(notes)
             .render_annotation(move |note, _, cx| {
                 let file = for_note.file(note.path());
-                let cut = file.is_some_and(|f| f.cut).then_some("This file is too large to show completely. The rest is left out.");
+                let cut = file
+                    .is_some_and(|f| f.cut)
+                    .then_some("This file is too large to show completely. The rest is left out.");
                 let words = file.and_then(|f| f.about.clone()).into_iter().chain(cut.map(Into::into));
-                v_flex().gap(theme::TIGHT).text_size(theme::SMALL).text_color(cx.theme().muted_foreground).children(words.map(|words| div().whitespace_normal().child(words)))
+                v_flex()
+                    .gap(theme::TIGHT)
+                    .text_size(theme::SMALL)
+                    .text_color(cx.theme().muted_foreground)
+                    .children(words.map(|words| div().whitespace_normal().child(words)))
             })
             .render_header(move |file: &DiffFile, _, cx| {
                 let Some(ix) = for_head.places.get(file.path()) else { return div() };
@@ -259,13 +319,21 @@ impl Changes {
             None => Some(div().into_any_element()),
             Some(Err(why)) if why.ends_with(app::GONE) => Some(self.gone(cx)),
             Some(Err(why)) => {
-                let retry = parts::starts(parts::normal("retry", "Try again"), Lucide::RefreshCw, self.reading).on_click(cx.listener(|this, _, window, cx| this.refresh(window, cx)));
+                let retry = parts::starts(parts::normal("retry", "Try again"), Lucide::RefreshCw, self.reading)
+                    .on_click(cx.listener(|this, _, window, cx| this.refresh(window, cx)));
                 let buttons = h_flex().mt(theme::CLOSE).gap(theme::NEAR).child(retry).children(self.to_commits(cx));
                 Some(note(Some("The changes cannot be read"), why.clone(), cx).child(buttons).into_any_element())
             }
             Some(Ok(shown)) if shown.files.is_empty() => {
-                let (title, words) = words::no_files(&self.compare, words::Did { edited: !self.edited.is_empty(), committed: self.committed });
-                Some(note(Some(title), words, cx).children(self.to_commits(cx).map(|button| button.mt(theme::CLOSE))).into_any_element())
+                let (title, words) = words::no_files(
+                    &self.compare,
+                    words::Did { edited: !self.edited.is_empty(), committed: self.committed },
+                );
+                Some(
+                    note(Some(title), words, cx)
+                        .children(self.to_commits(cx).map(|button| button.mt(theme::CLOSE)))
+                        .into_any_element(),
+                )
             }
             Some(Ok(_)) => None,
         }
@@ -275,9 +343,23 @@ impl Changes {
     fn gone(&self, cx: &mut Context<Self>) -> AnyElement {
         let files = if matches!(self.compare, Compare::Commit(_)) { &[][..] } else { &self.edited };
         let text = if files.is_empty() { "" } else { "It edited these files." };
-        let list = v_flex().id("edited").flex_shrink(1.).min_h_0().max_w_full().overflow_y_scroll().items_start().my(theme::CLOSE).gap(theme::TIGHT);
-        let list = list.font_family(cx.theme().mono_font_family.clone()).text_size(theme::SMALL).children(files.iter().map(|path| div().flex_none().child(shown_path(path))));
-        note(Some("This session's folder is gone"), text, cx).child(list).children(self.to_commits(cx)).into_any_element()
+        let list = v_flex()
+            .id("edited")
+            .flex_shrink(1.)
+            .min_h_0()
+            .max_w_full()
+            .overflow_y_scroll()
+            .items_start()
+            .my(theme::CLOSE)
+            .gap(theme::TIGHT);
+        let list = list
+            .font_family(cx.theme().mono_font_family.clone())
+            .text_size(theme::SMALL)
+            .children(files.iter().map(|path| div().flex_none().child(shown_path(path))));
+        note(Some("This session's folder is gone"), text, cx)
+            .child(list)
+            .children(self.to_commits(cx))
+            .into_any_element()
     }
 
     /// Connects to the computer that has the changes again. They follow by themselves.
@@ -298,6 +380,8 @@ impl Changes {
     /// The way to the commits, when they can say what git cannot find.
     fn to_commits(&self, cx: &mut Context<Self>) -> Option<Button> {
         let useful = self.compare == Compare::Session && self.committed;
-        useful.then(|| parts::normal("to-commits", "Show the commits").on_click(cx.listener(|_, _, _, cx| cx.emit(ShowCommits))))
+        useful.then(|| {
+            parts::normal("to-commits", "Show the commits").on_click(cx.listener(|_, _, _, cx| cx.emit(ShowCommits)))
+        })
     }
 }

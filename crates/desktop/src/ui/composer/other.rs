@@ -57,7 +57,14 @@ impl Composer {
     }
 
     /// Starts the other agent with this text. The text comes back when it does not start.
-    pub(super) fn send_to_other(&mut self, (agent, picked): (Agent, Picked), text: String, mut named: Vec<Mentioned>, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn send_to_other(
+        &mut self,
+        (agent, picked): (Agent, Picked),
+        text: String,
+        mut named: Vec<Mentioned>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let Some(session) = self.session.clone() else { return };
         let Some(folder) = session.folder.as_ref().map(|folder| folder.to_string_lossy().into_owned()) else { return };
         let (id, name) = (session.id.clone(), mention::mention(&hide(&mention::title(&session.title))));
@@ -78,7 +85,9 @@ impl Composer {
             let (backend, old) = (shared.backend.clone(), id.clone());
             let started = cx
                 .background_spawn(async move {
-                    let task = whole(&task, &named, |id| if id == old { backend.hand_over(id, task.len()) } else { backend.mention(id, true) })?;
+                    let task = whole(&task, &named, |id| {
+                        if id == old { backend.hand_over(id, task.len()) } else { backend.mention(id, true) }
+                    })?;
                     backend.start_task(HERE, agent, &folder, &task, &picked.choice())
                 })
                 .await;
@@ -95,7 +104,14 @@ impl Composer {
                     Err(why) if why.contains(RUNNING) => drafts.trouble(&id, words::plainly(why)),
                     Err(why) => {
                         drafts.give_back(&id, &text);
-                        drafts.trouble(&id, format!("{} did not start. {}", words::agent(Some(agent)).unwrap_or_default(), words::plainly(why)));
+                        drafts.trouble(
+                            &id,
+                            format!(
+                                "{} did not start. {}",
+                                words::agent(Some(agent)).unwrap_or_default(),
+                                words::plainly(why)
+                            ),
+                        );
                     }
                 }
             }
@@ -132,25 +148,36 @@ pub(super) fn rows(this: &Entity<Composer>, cx: &mut App) -> Vec<Row> {
                 }
             });
         };
-        Item { now: agent == chosen, stays: true, ..Item::new(words::agent(of).unwrap_or("Its own agent"), icons::agent(of), take) }
+        Item {
+            now: agent == chosen,
+            stays: true,
+            ..Item::new(words::agent(of).unwrap_or("Its own agent"), icons::agent(of), take)
+        }
     });
-    let mut rows: Vec<Row> = if others.is_empty() { Vec::new() } else { agents.map(Row::Item).chain([Row::Rule]).collect() };
+    let mut rows: Vec<Row> =
+        if others.is_empty() { Vec::new() } else { agents.map(Row::Item).chain([Row::Rule]).collect() };
     let this = this.clone();
-    let list = |list: Option<&Reply<Vec<Model>>>, of: Option<Agent>, picked: &Picked, pick: model_menu::Pick| match list {
+    let list = |list: Option<&Reply<Vec<Model>>>, of: Option<Agent>, picked: &Picked, pick: model_menu::Pick| match list
+    {
         None => vec![Row::Soon("Looking for models".into())],
         Some(Err(why)) => vec![Row::Line(words::plainly(why).into())],
-        Some(Ok(all)) if all.is_empty() => vec![Row::Line(format!("{} decides which model it uses", words::speaker(of)).into())],
+        Some(Ok(all)) if all.is_empty() => {
+            vec![Row::Line(format!("{} decides which model it uses", words::speaker(of)).into())]
+        }
         Some(Ok(all)) => model_menu::models(all, picked, pick),
     };
     rows.extend(match other {
         Some((agent, picked)) => {
             let models = composer.others.iter().find(|(other, _)| *other == agent).map(|(_, models)| models);
-            let pick = move |picked: Picked, cx: &mut App| this.update(cx, |this, cx| this.take_other(Some((agent, picked)), cx));
+            let pick = move |picked: Picked, cx: &mut App| {
+                this.update(cx, |this, cx| this.take_other(Some((agent, picked)), cx))
+            };
             list(models, Some(agent), &picked, Rc::new(pick))
         }
         None => {
             let models = composer.models.as_ref();
-            let now = composer.picked().or_else(|| Some(works_with(&session, models?.as_ref().ok()?))).unwrap_or_default();
+            let now =
+                composer.picked().or_else(|| Some(works_with(&session, models?.as_ref().ok()?))).unwrap_or_default();
             let (of, session) = (session.agent, session.clone());
             let pick = move |picked: Picked, cx: &mut App| {
                 this.update(cx, |this, cx| {

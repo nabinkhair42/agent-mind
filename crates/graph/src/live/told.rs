@@ -25,11 +25,19 @@ pub fn permission(id: &str, name: &str, input: &Value) -> Permission {
     // The first two say nothing about what happens, and the command stands above.
     let hidden: &[&str] = if command.is_some() { &["description", "timeout", "command"] } else { &[] };
     let rest = input.as_object().into_iter().flatten().filter(|(name, _)| !hidden.contains(&name.as_str()));
-    let rest = rest.filter(|_| !question).map(|(name, value)| value.as_str().map_or_else(|| format!("{name}: {value}"), |text| format!("{name}: {text}")));
+    let rest = rest.filter(|_| !question).map(|(name, value)| {
+        value.as_str().map_or_else(|| format!("{name}: {value}"), |text| format!("{name}: {text}"))
+    });
     let mut asked = Vec::new();
     for one in input["questions"].as_array().into_iter().flatten().filter(|_| question) {
         asked.extend(one["question"].as_str().map(String::from));
-        asked.extend(one["options"].as_array().into_iter().flatten().filter_map(|option| Some(format!("- {}", option["label"].as_str()?))));
+        asked.extend(
+            one["options"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|option| Some(format!("- {}", option["label"].as_str()?))),
+        );
     }
     asked.extend(input["plan"].as_str().filter(|_| question).map(String::from));
     let text = command.into_iter().chain(rest).chain(asked).collect::<Vec<_>>().join("\n");
@@ -61,7 +69,8 @@ fn claude(row: &Value, helper: bool) -> Vec<Did> {
                 let failed = part["is_error"] == true;
                 ends(&part["tool_use_id"], failed, if failed { steps::texts(&part["content"]) } else { String::new() })
             }));
-            if texts(content).any(|text| said("user", text, true).is_some()) || pictures::count(Agent::Claude, row) > 0 {
+            if texts(content).any(|text| said("user", text, true).is_some()) || pictures::count(Agent::Claude, row) > 0
+            {
                 out.push(Did::Began);
             }
         }
@@ -85,7 +94,9 @@ fn codex(row: &Value) -> Vec<Did> {
     match (row["type"].as_str(), p["type"].as_str()) {
         (Some("event_msg"), Some("task_started")) => out.push(Did::Began),
         (Some("event_msg"), Some("task_complete" | "turn_aborted")) => out.push(Did::Over),
-        (Some("response_item"), Some("message")) if p["role"] == "assistant" => out.extend(speaks(row, texts(&p["content"]))),
+        (Some("response_item"), Some("message")) if p["role"] == "assistant" => {
+            out.extend(speaks(row, texts(&p["content"])))
+        }
         // It only waits for a command that is there already.
         (Some("response_item"), Some("function_call")) if p["name"] == "write_stdin" => {}
         (Some("response_item"), Some("function_call" | "custom_tool_call")) => {
@@ -99,9 +110,14 @@ fn codex(row: &Value) -> Vec<Did> {
         _ => {
             out.extend(thinks(Agent::Codex, row));
             // Its own row says better what a step was, and names each command of a script.
-            if let Some(steps::Item { kind, about, output }) = steps::codex_item(item).filter(|_| p["type"] == "item_completed") {
+            if let Some(steps::Item { kind, about, output }) =
+                steps::codex_item(item).filter(|_| p["type"] == "item_completed")
+            {
                 let failed = matches!(item["status"].as_str(), Some("failed" | "declined"));
-                out.extend([Did::Uses { id: text(&item["id"]), kind, about }, ends(&item["id"], failed, output.into())]);
+                out.extend([
+                    Did::Uses { id: text(&item["id"]), kind, about },
+                    ends(&item["id"], failed, output.into()),
+                ]);
             }
         }
     }
@@ -115,7 +131,9 @@ fn copilot(row: &Value, helper: bool) -> Vec<Did> {
         _ if !helper && copilot_helper(row).is_some() => {}
         Some("subagent.started") => out.push(Did::Began),
         Some("subagent.completed" | "subagent.failed") => out.push(Did::Over),
-        Some("user.message") if d["agentAuthored"] != true && d["isAutopilotContinuation"] != true => out.push(Did::Began),
+        Some("user.message") if d["agentAuthored"] != true && d["isAutopilotContinuation"] != true => {
+            out.push(Did::Began)
+        }
         Some("assistant.message") => {
             out.extend(thinks(Agent::Copilot, row));
             out.extend(speaks(row, d["content"].as_str()));
@@ -147,7 +165,11 @@ fn antigravity(row: &Value) -> Vec<Did> {
         let says = out.len() > before;
         let calls = row["tool_calls"].as_array().map(Vec::as_slice).unwrap_or_default();
         for call in calls {
-            let input = ["args", "parameters", "input"].iter().map(|name| &call[*name]).find(|input| input.is_object()).unwrap_or(&Value::Null);
+            let input = ["args", "parameters", "input"]
+                .iter()
+                .map(|name| &call[*name])
+                .find(|input| input.is_object())
+                .unwrap_or(&Value::Null);
             out.push(uses("", &text(&call["name"]), input));
         }
         out.extend((says && calls.is_empty()).then_some(Did::Over));

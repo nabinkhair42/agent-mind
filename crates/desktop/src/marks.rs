@@ -75,7 +75,10 @@ mod tests {
         grow(&mut known, vec![]);
         let answered = Question { key: 3, answer: "Done".into(), ..Question::default() };
         grow(&mut known, vec![answered, asked(&[4]).remove(0)]);
-        assert_eq!(known.iter().map(|q| (q.key, q.answer.as_str())).collect::<Vec<_>>(), [(1, ""), (2, ""), (3, "Done"), (4, "")]);
+        assert_eq!(
+            known.iter().map(|q| (q.key, q.answer.as_str())).collect::<Vec<_>>(),
+            [(1, ""), (2, ""), (3, "Done"), (4, "")]
+        );
     }
 
     #[test]
@@ -94,7 +97,10 @@ mod tests {
 
     #[test]
     fn steps_stop_at_the_ends() {
-        assert_eq!([step(3, Some(1), false, -1), step(3, Some(1), true, -1), step(3, Some(1), true, 1)], [Some(0), Some(1), Some(2)]);
+        assert_eq!(
+            [step(3, Some(1), false, -1), step(3, Some(1), true, -1), step(3, Some(1), true, 1)],
+            [Some(0), Some(1), Some(2)]
+        );
         assert_eq!([step(3, Some(0), false, -1), step(3, Some(2), false, 1), step(3, None, false, 1)], [None; 3]);
     }
 

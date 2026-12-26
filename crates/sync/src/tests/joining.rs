@@ -17,7 +17,10 @@ async fn an_uninvited_computer_gets_nothing() {
     let error = stranger.sync_with(&a.id()).await.unwrap_err().to_string();
     assert!(error.contains("has not heard of this device yet"), "{error}");
     let sent = stranger.follow_up(&a.id(), "r1", "session:secret", "run this", &Choice::default()).await;
-    assert!(matches!(&sent, Delivery::NotSent(Link::Stopped(why)) if why.contains("has not heard of this device yet")), "{sent:?}");
+    assert!(
+        matches!(&sent, Delivery::NotSent(Link::Stopped(why)) if why.contains("has not heard of this device yet")),
+        "{sent:?}"
+    );
     for error in [
         stranger.new_task(&a.id(), "r2", "claude", "/work/shop", "run this", &Choice::default()).await.unwrap_err(),
         stranger.live(&a.id()).await.unwrap_err(),
@@ -83,7 +86,10 @@ async fn an_invite_works_once_and_every_failure_says_what_to_do() {
 
 #[test]
 fn an_invite_is_found_in_what_a_person_pastes() {
-    let addr = EndpointAddr::from_parts(SecretKey::generate().public(), [TransportAddr::Ip("192.0.2.1:7777".parse().unwrap())]);
+    let addr = EndpointAddr::from_parts(
+        SecretKey::generate().public(),
+        [TransportAddr::Ip("192.0.2.1:7777".parse().unwrap())],
+    );
     // Every length, because base64 ends differently for each.
     for extra in ["", "a", "ab"] {
         let secret = random_id() + extra;
@@ -103,7 +109,10 @@ fn an_invite_is_found_in_what_a_person_pastes() {
         for at in [0, 40, 150, invite.len() - 11] {
             let mut wrong = invite.clone();
             wrong.replace_range(10 + at..11 + at, if &invite[10 + at..11 + at] == "x" { "y" } else { "x" });
-            assert!(read_invite(&wrong).unwrap_err().to_string().contains("not complete, or it comes from another version"), "{at}");
+            assert!(
+                read_invite(&wrong).unwrap_err().to_string().contains("not complete, or it comes from another version"),
+                "{at}"
+            );
         }
         assert!(read_invite(&invite[..invite.len() - 20]).unwrap_err().to_string().contains("not complete"));
     }
@@ -147,14 +156,20 @@ async fn slow_way(to: std::net::SocketAddr) -> std::net::SocketAddr {
                         n = n.wrapping_mul(1_103_515_245).wrapping_add(12_345);
                         if !(n >> 16).is_multiple_of(5) {
                             let (front, packet) = (front.clone(), packet[..size].to_vec());
-                            tokio::spawn(async move { sleep(Duration::from_millis(150)).await; front.send_to(&packet, from).await });
+                            tokio::spawn(async move {
+                                sleep(Duration::from_millis(150)).await;
+                                front.send_to(&packet, from).await
+                            });
                         }
                     }
                 });
             }
             if !lost() {
                 let (back, packet) = (backs[&from].clone(), packet[..size].to_vec());
-                tokio::spawn(async move { sleep(Duration::from_millis(150)).await; back.send_to(&packet, to).await });
+                tokio::spawn(async move {
+                    sleep(Duration::from_millis(150)).await;
+                    back.send_to(&packet, to).await
+                });
             }
         }
     });
@@ -193,7 +208,10 @@ async fn an_invite_works_when_the_computer_that_made_it_can_answer_only_through_
         let (dir, map) = (net.dir(name), map.clone());
         let network = move |port| {
             let builder = Endpoint::builder(presets::Minimal).portmapper_config(PortmapperConfig::Disabled);
-            let builder = builder.clear_ip_transports().bind_addr(("127.0.0.1".parse::<std::net::IpAddr>().unwrap(), port)).unwrap();
+            let builder = builder
+                .clear_ip_transports()
+                .bind_addr(("127.0.0.1".parse::<std::net::IpAddr>().unwrap(), port))
+                .unwrap();
             (builder.ca_tls_config(CaTlsConfig::insecure_skip_verify()), RelayMode::Custom(map.clone()))
         };
         let store = Store::open(&dir.join("graph.db")).unwrap();
@@ -282,5 +300,8 @@ async fn an_invite_works_when_all_places_are_full() {
     }
     b.join(&invite(&a)).await.unwrap();
     let (at, to) = (a.id(), b.id());
-    eventually("both to be online", async || link(&b, &at).await == Some(Link::Online) && link(&a, &to).await == Some(Link::Online)).await;
+    eventually("both to be online", async || {
+        link(&b, &at).await == Some(Link::Online) && link(&a, &to).await == Some(Link::Online)
+    })
+    .await;
 }

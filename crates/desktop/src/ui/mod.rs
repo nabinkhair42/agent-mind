@@ -29,9 +29,9 @@ mod session_view;
 mod settings;
 mod shell;
 mod sidebar;
+pub mod transcript;
 #[cfg(windows)]
 pub mod tray;
-pub mod transcript;
 pub mod updates;
 
 pub use icons::Icons;
@@ -57,7 +57,31 @@ use std::rc::Rc;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-actions!(agentmind, [Up, Down, Left, Right, Open, Back, Search, NewTask, ToggleSidebar, ToggleChanges, PreviousSession, NextSession, OpenSettings, PreviousQuestion, NextQuestion, StopEditing, MoveEarlier, MoveLater, SendNow, Quit]);
+actions!(
+    agentmind,
+    [
+        Up,
+        Down,
+        Left,
+        Right,
+        Open,
+        Back,
+        Search,
+        NewTask,
+        ToggleSidebar,
+        ToggleChanges,
+        PreviousSession,
+        NextSession,
+        OpenSettings,
+        PreviousQuestion,
+        NextQuestion,
+        StopEditing,
+        MoveEarlier,
+        MoveLater,
+        SendNow,
+        Quit
+    ]
+);
 
 pub fn bind_keys(cx: &mut App) {
     let key = |keys: &str, action: Box<dyn Action>, context: Option<&str>| {
@@ -197,7 +221,11 @@ fn folded(shared: &Shared, window: &Window) -> bool {
 
 /// Where the sidebar's button starts, after the window's buttons when they are at the left. It is the same whether the sidebar is open or not.
 fn toggle_at(window: &Window, cx: &App) -> Pixels {
-    if on_mac(window) { theme::TRAFFIC_LIGHTS_WIDTH } else { theme::CLOSE + shell::WINDOW_BUTTON * window_buttons(window, cx)[0].len() as f32 }
+    if on_mac(window) {
+        theme::TRAFFIC_LIGHTS_WIDTH
+    } else {
+        theme::CLOSE + shell::WINDOW_BUTTON * window_buttons(window, cx)[0].len() as f32
+    }
 }
 
 /// Where the content of a page's header starts.
@@ -221,11 +249,22 @@ fn header(content: impl IntoElement, shared: &Shared, window: &Window, cx: &App)
     let left = header_side(shared, window, cx);
     // The kit would draw the left ones here, so then the right ones are drawn here too.
     let [at_left, at_right] = window_buttons(window, cx);
-    let ours = (!at_left.is_empty()).then(|| h_flex().flex_none().children(at_right.into_iter().map(|button| shell::window_button(button, window, cx))));
-    let bar = TitleBar::new().window_controls(at_left.is_empty()).h(theme::HEADER).pl(left).bg(cx.theme().title_bar).border_b_0();
+    let ours = (!at_left.is_empty()).then(|| {
+        h_flex().flex_none().children(at_right.into_iter().map(|button| shell::window_button(button, window, cx)))
+    });
+    let bar = TitleBar::new()
+        .window_controls(at_left.is_empty())
+        .h(theme::HEADER)
+        .pl(left)
+        .bg(cx.theme().title_bar)
+        .border_b_0();
     // The kit's bar is never narrower than what is in it, so the content stands outside its layout. Then a long title is cut.
     let content = h_flex().absolute().inset_0().pr(theme::NEAR).gap(px(10.)).child(content);
-    div().id("page-header").flex_none().w_full().child(bar.child(div().relative().flex_1().h_full().child(content)).children(ours))
+    div()
+        .id("page-header")
+        .flex_none()
+        .w_full()
+        .child(bar.child(div().relative().flex_1().h_full().child(content)).children(ours))
 }
 
 fn now() -> i64 {
@@ -257,9 +296,17 @@ mod tests {
     impl Render for Bar {
         fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
             let place = self.0.clone();
-            let bar = canvas(move |bounds, window, _| place.set(Some(window.insert_hitbox(bounds, HitboxBehavior::Normal).id)), |_, _, _, _| ());
+            let bar = canvas(
+                move |bounds, window, _| place.set(Some(window.insert_hitbox(bounds, HitboxBehavior::Normal).id)),
+                |_, _, _, _| (),
+            );
             let row = in_bar(div().id("row").overflow_x_scroll().child(div().size(px(50.))));
-            div().relative().w(px(200.)).h(px(50.)).child(bar.absolute().inset_0()).child(div().absolute().top_0().left_0().child(row))
+            div()
+                .relative()
+                .w(px(200.))
+                .h(px(50.))
+                .child(bar.absolute().inset_0())
+                .child(div().absolute().top_0().left_0().child(row))
         }
     }
 

@@ -15,7 +15,11 @@ pub(crate) fn address(endpoint: &Endpoint) -> EndpointAddr {
 fn best_first(addr: EndpointAddr) -> impl Iterator<Item = TransportAddr> {
     let mut all: Vec<_> = addr.addrs.into_iter().collect();
     all.sort_by_key(|addr| match addr {
-        TransportAddr::Ip(std::net::SocketAddr::V4(at)) if at.ip().is_private() || at.ip().is_loopback() || at.ip().is_link_local() => 2,
+        TransportAddr::Ip(std::net::SocketAddr::V4(at))
+            if at.ip().is_private() || at.ip().is_loopback() || at.ip().is_link_local() =>
+        {
+            2
+        }
         TransportAddr::Ip(std::net::SocketAddr::V4(_)) => 1,
         TransportAddr::Ip(_) => 3,
         _ => 0,

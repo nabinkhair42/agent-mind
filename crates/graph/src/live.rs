@@ -26,12 +26,28 @@ pub enum Did {
     /// What the agent's own window shows while it works, with its three dots.
     Word(String),
     /// `more` adds to the text of the same id, and otherwise this is all of it.
-    Thinks { id: String, text: String, more: bool },
-    Says { id: String, text: String, more: bool },
+    Thinks {
+        id: String,
+        text: String,
+        more: bool,
+    },
+    Says {
+        id: String,
+        text: String,
+        more: bool,
+    },
     /// It thought this, and for so many milliseconds. A second one with the same id adds what the first did not know.
-    Thought { id: String, text: String, ms: Option<i64> },
+    Thought {
+        id: String,
+        text: String,
+        ms: Option<i64>,
+    },
     /// It uses a tool, see `steps::tool`. The same id again says it better.
-    Uses { id: String, kind: Kind, about: String },
+    Uses {
+        id: String,
+        kind: Kind,
+        about: String,
+    },
     /// It waits for the person.
     Asks(String),
     /// The same, and this is what it wants to do.
@@ -39,7 +55,10 @@ pub enum Did {
     /// The thought, the words, the tool or the question with this id is over.
     Ends(String),
     /// The same for a tool that failed, with what it printed.
-    Fails { id: String, output: String },
+    Fails {
+        id: String,
+        output: String,
+    },
     /// The real end of the turn.
     Over,
 }
@@ -126,7 +145,12 @@ impl Live {
         Self {
             doing,
             thought: clean_body(&self.thought),
-            steps: self.steps.into_iter().take(MOST_STEPS).map(|now| Now { step: steps::checked(now.step), ..now }).collect(),
+            steps: self
+                .steps
+                .into_iter()
+                .take(MOST_STEPS)
+                .map(|now| Now { step: steps::checked(now.step), ..now })
+                .collect(),
             told: self.told,
             words: self.words.iter().take(MOST_WORDS).map(|text| clean_body(text)).collect(),
             since: self.since.map(|since| since.clamp(0, now)),
@@ -163,7 +187,9 @@ pub fn now() -> i64 {
 /// The same for a time as agents write it, such as `2026-01-02T03:04:05.000Z`.
 pub fn seconds(at: &str) -> Option<i64> {
     thread_local!(static CLOCK: Option<Connection> = Connection::open_in_memory().ok());
-    CLOCK.with(|clock| clock.as_ref()?.prepare_cached("SELECT unixepoch(?1)").ok()?.query_row([at], |row| row.get(0)).ok()?)
+    CLOCK.with(|clock| {
+        clock.as_ref()?.prepare_cached("SELECT unixepoch(?1)").ok()?.query_row([at], |row| row.get(0)).ok()?
+    })
 }
 
 #[cfg(test)]

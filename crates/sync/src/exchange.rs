@@ -1,7 +1,11 @@
 //! The sync itself: when it is worth a call, and what two computers of a team tell each other then.
 
-use crate::contact::{ADDRESS, HINT, address, address_at, closed_with, cut, keep_address, possible, receive, send, why_closed};
-use crate::{DISCONNECTED, MAX_ADDRESSES, MAX_HINTS, MAX_SHORT, MESSAGE_WAIT, REFUSED, Res, SYNC, Team, clean_name, log_once};
+use crate::contact::{
+    ADDRESS, HINT, address, address_at, closed_with, cut, keep_address, possible, receive, send, why_closed,
+};
+use crate::{
+    DISCONNECTED, MAX_ADDRESSES, MAX_HINTS, MAX_SHORT, MESSAGE_WAIT, REFUSED, Res, SYNC, Team, clean_name, log_once,
+};
 use agentmind::store::{Store, held};
 use agentmind::team::Batch;
 use iroh::endpoint::{Connection, VarInt};
@@ -53,7 +57,8 @@ pub(crate) struct Told {
 impl Team {
     /// Syncs with a computer whenever it can be reached and one of the two has something new.
     pub(crate) async fn keep_synced(&self, id: &str) {
-        let (mut wake, news, mut last_error) = (self.wake.subscribe(), self.touch(id, |t| t.news.clone()), String::new());
+        let (mut wake, news, mut last_error) =
+            (self.wake.subscribe(), self.touch(id, |t| t.news.clone()), String::new());
         while !matches!(self.peer(id).await, Ok(None)) {
             let now = tokio::select! {
                 _ = wake.changed() => true,
@@ -128,7 +133,9 @@ impl Team {
                 s.cursor(&peer)?; // Fails once the computer is removed, also by another process.
                 let batch = s.changes(after)?;
                 let left: i64 = match batch.more {
-                    true => s.conn.query_row("SELECT count(*) FROM change WHERE seq > ?1", [batch.cursor], |r| r.get(0))?,
+                    true => {
+                        s.conn.query_row("SELECT count(*) FROM change WHERE seq > ?1", [batch.cursor], |r| r.get(0))?
+                    }
                     false => 0,
                 };
                 Ok((batch, left))
@@ -172,7 +179,11 @@ impl Team {
         held(&self.dropped).extend(names);
         self.shut_out(&dropped);
         for id in found {
-            self.touch(&id, |t| if !t.link.online() { t.called.notify_one() });
+            self.touch(&id, |t| {
+                if !t.link.online() {
+                    t.called.notify_one()
+                }
+            });
         }
         if grew {
             self.wake.send_replace(());
@@ -186,7 +197,10 @@ impl Team {
         let (addr, relays) = (address(&self.endpoint().await?), self.relays().await?);
         self.db(move |s| {
             let addr_of = |id: &str| address_at(s, ADDRESS, id, &relays).map(|addr| possible(addr, &relays, MAX_HINTS));
-            let members = s.team()?.into_iter().map(|p| Ok(Member { name: s.given_name(&p.id)?, addr: addr_of(&p.id), id: p.id }));
+            let members = s
+                .team()?
+                .into_iter()
+                .map(|p| Ok(Member { name: s.given_name(&p.id)?, addr: addr_of(&p.id), id: p.id }));
             Ok(Hello { cursor: 0, addr, members: members.collect::<Res<_>>()?, removed: s.removed()? })
         })
         .await
@@ -250,7 +264,9 @@ fn take_hints(store: &Store, members: Vec<Member>, relays: &HashSet<RelayUrl>) -
         if let Some(name) = name {
             store.hint_name(&id, &agentmind::secrets::clean(&clean_name(&name)))?;
         }
-        if let Some(addr) = addr.map(|addr| possible(addr, relays, MAX_HINTS)).filter(|addr| addr.id.to_string() == id && !addr.is_empty())
+        if let Some(addr) = addr
+            .map(|addr| possible(addr, relays, MAX_HINTS))
+            .filter(|addr| addr.id.to_string() == id && !addr.is_empty())
             && store.set_meta(&format!("{HINT}:{id}"), &serde_json::to_string(&addr)?)?
         {
             found.push(id);

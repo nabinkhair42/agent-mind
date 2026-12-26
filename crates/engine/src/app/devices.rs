@@ -4,13 +4,19 @@ use super::{AgentState, App, Computer, HERE, Invited, Link, Looking, Reach, Repl
 use crate::graph::Agent;
 use crate::start::{VERSION, newer};
 use agentmind_messaging as messaging;
-use agentmind_sync::{Near, self as sync};
+use agentmind_sync::{self as sync, Near};
 use std::path::Path;
 
 impl App {
     /// This computer first, then the team. Only looks at what is in memory, so the window's thread can call it.
     pub fn computers(&self) -> Vec<Computer> {
-        let here = Computer { id: HERE.into(), name: THIS_COMPUTER.into(), synced_at: String::new(), online: true, mine: true };
+        let here = Computer {
+            id: HERE.into(),
+            name: THIS_COMPUTER.into(),
+            synced_at: String::new(),
+            online: true,
+            mine: true,
+        };
         let team = self.team.near().into_iter();
         let team = team.map(|Near { peer, link, mine, .. }| Computer {
             id: peer.id,

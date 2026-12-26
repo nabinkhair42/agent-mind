@@ -3,7 +3,6 @@
 
 mod toast;
 
-pub use toast::{Toast, keep_clear};
 use super::{Back, icons, secret};
 use crate::theme;
 use agentmind_desktop::app::Tokens;
@@ -23,9 +22,11 @@ use gpui_kit::*;
 use std::cell::Cell;
 use std::rc::Rc;
 use std::time::Duration;
+pub use toast::{Toast, keep_clear};
 
 fn button(id: impl Into<ElementId>, label: impl Into<SharedString>) -> Button {
-    let button = Button::new(id).small().label(label).h(theme::BUTTON).px(theme::BUTTON_SIDE).font_weight(FontWeight::MEDIUM);
+    let button =
+        Button::new(id).small().label(label).h(theme::BUTTON).px(theme::BUTTON_SIDE).font_weight(FontWeight::MEDIUM);
     button.active(|pressed| pressed.top(px(1.)))
 }
 
@@ -52,14 +53,31 @@ pub fn icon(id: impl Into<ElementId>, icon: impl Into<Icon>, name: impl Into<Sha
 
 /// The same without the tooltip, for `keyed`.
 pub fn untold(id: impl Into<ElementId>, icon: impl Into<Icon>, name: impl Into<SharedString>) -> Button {
-    Button::new(id).ghost().size(theme::BUTTON).rounded(theme::RADIUS).icon(icon.into().with_size(theme::ICON)).accessibility_label(name)
+    Button::new(id)
+        .ghost()
+        .size(theme::BUTTON)
+        .rounded(theme::RADIUS)
+        .icon(icon.into().with_size(theme::ICON))
+        .accessibility_label(name)
 }
 
 /// One key of a shortcut, after Tallwatch's `kbd`.
 pub fn cap(face: impl IntoElement, cx: &App) -> Div {
     let theme = cx.theme();
-    let cap = h_flex().flex_none().h(theme::KEY).min_w(theme::KEY).px(theme::TIGHT).justify_center().rounded(theme::SMALL_RADIUS);
-    let cap = cap.border_1().border_color(theme.sidebar_accent).bg(theme.popover).font_weight(FontWeight::MEDIUM).text_size(theme::SMALL).line_height(px(16.));
+    let cap = h_flex()
+        .flex_none()
+        .h(theme::KEY)
+        .min_w(theme::KEY)
+        .px(theme::TIGHT)
+        .justify_center()
+        .rounded(theme::SMALL_RADIUS);
+    let cap = cap
+        .border_1()
+        .border_color(theme.sidebar_accent)
+        .bg(theme.popover)
+        .font_weight(FontWeight::MEDIUM)
+        .text_size(theme::SMALL)
+        .line_height(px(16.));
     cap.text_color(theme.muted_foreground).when(!theme.is_dark(), |d| d.shadow_xs()).child(face)
 }
 
@@ -68,7 +86,10 @@ fn faces(keys: &Keystroke) -> Vec<String> {
     let held = &keys.modifiers;
     let held = [(held.control, "ctrl"), (held.alt, "alt"), (held.shift, "shift"), (held.platform, "cmd")];
     let all = held.into_iter().filter(|(held, _)| *held).map(|(_, name)| name).chain([keys.key.as_str()]);
-    all.map(|key| if key == "escape" { "Esc".into() } else { Kbd::format(&Keystroke { key: key.into(), ..Keystroke::default() }) }).collect()
+    all.map(|key| {
+        if key == "escape" { "Esc".into() } else { Kbd::format(&Keystroke { key: key.into(), ..Keystroke::default() }) }
+    })
+    .collect()
 }
 
 /// A shortcut, with a cap for each key.
@@ -95,7 +116,14 @@ pub fn keyed(button: impl IntoElement, words: impl Into<SharedString>, action: &
     let (words, keys) = (words.into(), keys(action, cx));
     above(div().id(words.clone()).flex_none().child(button), move || {
         let (words, keys) = (words.clone(), keys.clone());
-        Tooltip::element(move |_, cx| h_flex().gap(theme::CLOSE).child(div().min_w_0().child(words.clone())).children(keys.as_ref().map(|keys| caps(keys, cx)))).max_w(theme::DIALOG_WIDTH).pr(theme::TIGHT)
+        Tooltip::element(move |_, cx| {
+            h_flex()
+                .gap(theme::CLOSE)
+                .child(div().min_w_0().child(words.clone()))
+                .children(keys.as_ref().map(|keys| caps(keys, cx)))
+        })
+        .max_w(theme::DIALOG_WIDTH)
+        .pr(theme::TIGHT)
     })
 }
 
@@ -117,7 +145,11 @@ struct Outside {
 impl Render for Outside {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         let below = self.part.top() < theme::HEADER;
-        let at = if below { self.part.bottom_center() + point(px(0.), theme::TIGHT) } else { self.part.top_center() - point(px(0.), theme::TIGHT) };
+        let at = if below {
+            self.part.bottom_center() + point(px(0.), theme::TIGHT)
+        } else {
+            self.part.top_center() - point(px(0.), theme::TIGHT)
+        };
         let place = anchored().anchor(if below { Anchor::TopCenter } else { Anchor::BottomCenter }).position(at);
         div().child(place.snap_to_window_with_margin(theme::CLOSE).child(self.tip.clone()))
     }
@@ -125,36 +157,97 @@ impl Render for Outside {
 
 /// The one row above something that was opened from a list: the way back, what it is, and what stands at its end. Only the
 /// title gives way. `about` says more in its tooltip, and `within` stands beside it while there is room.
-pub fn opened(back: Option<(&'static str, Button)>, title: &str, about: String, within: Option<Div>, end: impl IntoElement, cx: &App) -> Div {
+pub fn opened(
+    back: Option<(&'static str, Button)>,
+    title: &str,
+    about: String,
+    within: Option<Div>,
+    end: impl IntoElement,
+    cx: &App,
+) -> Div {
     let whole = SharedString::from(title.to_string());
     let back = back.map(|(words, button)| keyed(button.size(theme::SMALL_BUTTON), words, &Back, cx));
     let lone = back.is_none();
-    let name = div().min_w_0().font_weight(FontWeight::MEDIUM).child(secret::line("opened", title.lines().next().unwrap_or_default(), cx));
-    let name = h_flex().id("opened-title").role(Role::Heading).aria_label(whole.clone()).flex_1().min_w_0().gap(theme::CLOSE).child(name).children(within);
+    let name = div().min_w_0().font_weight(FontWeight::MEDIUM).child(secret::line(
+        "opened",
+        title.lines().next().unwrap_or_default(),
+        cx,
+    ));
+    let name = h_flex()
+        .id("opened-title")
+        .role(Role::Heading)
+        .aria_label(whole.clone())
+        .flex_1()
+        .min_w_0()
+        .gap(theme::CLOSE)
+        .child(name)
+        .children(within);
     let name = name.tooltip(move |window, cx| {
         let (whole, about) = (whole.clone(), about.clone());
         let tip = Tooltip::element(move |_, cx| {
-            let about = (!about.is_empty()).then(|| div().text_size(theme::SMALL).text_color(cx.theme().muted_foreground).font_features(theme::numbers()).child(about.clone()));
+            let about = (!about.is_empty()).then(|| {
+                div()
+                    .text_size(theme::SMALL)
+                    .text_color(cx.theme().muted_foreground)
+                    .font_features(theme::numbers())
+                    .child(about.clone())
+            });
             v_flex().py(px(2.)).gap(px(2.)).child(whole.clone()).children(about)
         });
         tip.max_w(theme::DIALOG_WIDTH).build(window, cx)
     });
-    let row = h_flex().flex_none().w_full().h(theme::PANEL_HEADER).pl(if lone { theme::PANEL_SIDE } else { theme::ROW_SIDE }).pr(theme::NEAR).gap(theme::TIGHT).text_size(theme::BODY);
-    row.border_b_1().border_color(cx.theme().border).children(back).child(name).child(div().flex_none().pl(theme::CLOSE).child(end))
+    let row = h_flex()
+        .flex_none()
+        .w_full()
+        .h(theme::PANEL_HEADER)
+        .pl(if lone { theme::PANEL_SIDE } else { theme::ROW_SIDE })
+        .pr(theme::NEAR)
+        .gap(theme::TIGHT)
+        .text_size(theme::BODY);
+    row.border_b_1()
+        .border_color(cx.theme().border)
+        .children(back)
+        .child(name)
+        .child(div().flex_none().pl(theme::CLOSE).child(end))
 }
 
 /// The arrow of `opened`.
-pub fn back(words: &'static str, back: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static) -> Option<(&'static str, Button)> {
+pub fn back(
+    words: &'static str,
+    back: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> Option<(&'static str, Button)> {
     Some((words, untold("back", IconName::ChevronLeft, words).on_click(back)))
 }
 
 /// A question before something happens, with `verb` on its button. It comes in the middle of the window and does not move.
-pub fn asking(alert: AlertDialog, title: impl Into<SharedString>, about: impl Into<SharedString>, verb: &'static str, cx: &App) -> AlertDialog {
-    alert.title(title.into()).description(about.into()).confirm().ok_text(verb).width(theme::QUESTION).centered().entrance(DialogEntrance::Fade).p(theme::PAGE).rounded(theme::CARD_RADIUS).bg(cx.theme().popover)
+pub fn asking(
+    alert: AlertDialog,
+    title: impl Into<SharedString>,
+    about: impl Into<SharedString>,
+    verb: &'static str,
+    cx: &App,
+) -> AlertDialog {
+    alert
+        .title(title.into())
+        .description(about.into())
+        .confirm()
+        .ok_text(verb)
+        .width(theme::QUESTION)
+        .centered()
+        .entrance(DialogEntrance::Fade)
+        .p(theme::PAGE)
+        .rounded(theme::CARD_RADIUS)
+        .bg(cx.theme().popover)
 }
 
 /// The same before something is gone for good. Its button is red.
-pub fn asking_to_lose(alert: AlertDialog, title: impl Into<SharedString>, about: impl Into<SharedString>, verb: &'static str, cx: &App) -> AlertDialog {
+pub fn asking_to_lose(
+    alert: AlertDialog,
+    title: impl Into<SharedString>,
+    about: impl Into<SharedString>,
+    verb: &'static str,
+    cx: &App,
+) -> AlertDialog {
     asking(alert, title, about, verb, cx).ok_variant(ButtonVariant::Danger)
 }
 
@@ -239,7 +332,11 @@ pub fn sign(tone: Tone, cx: &App) -> AnyElement {
 /// All tokens under one name, and then every kind of them. For a card beside the pointer.
 pub fn tokens(name: &'static str, tokens: &Tokens, cx: &App) -> Div {
     let kinds = words::token_kinds(tokens).into_iter().map(|(kind, n)| amount(kind, n, cx));
-    v_flex().w(theme::TOKENS_CARD).gap(theme::TIGHT).child(amount(name, tokens.total(), cx).font_weight(FontWeight::MEDIUM)).children(kinds)
+    v_flex()
+        .w(theme::TOKENS_CARD)
+        .gap(theme::TIGHT)
+        .child(amount(name, tokens.total(), cx).font_weight(FontWeight::MEDIUM))
+        .children(kinds)
 }
 
 fn amount(name: &'static str, n: i64, cx: &App) -> Div {
@@ -249,7 +346,13 @@ fn amount(name: &'static str, n: i64, cx: &App) -> Div {
 
 /// A short number of tokens. The whole one is for a screen reader.
 pub fn short(id: impl Into<ElementId>, n: i64) -> Stateful<Div> {
-    div().id(id).role(Role::Image).aria_label(words::all_tokens(n)).flex_none().font_features(theme::numbers()).child(words::tokens(n))
+    div()
+        .id(id)
+        .role(Role::Image)
+        .aria_label(words::all_tokens(n))
+        .flex_none()
+        .font_features(theme::numbers())
+        .child(words::tokens(n))
 }
 
 /// Millionths of a dollar.
@@ -279,7 +382,12 @@ pub fn badge(tone: Tone, word: impl Into<SharedString>, cx: &App) -> Div {
 const MOMENT: Duration = Duration::from_millis(150);
 
 /// The shape of what loads, once that takes longer than a moment. `id` stays the same for as long as it is one wait.
-pub fn shape(id: impl Into<ElementId>, window: &mut Window, cx: &mut App, draw: impl FnOnce(&App) -> AnyElement) -> AnyElement {
+pub fn shape(
+    id: impl Into<ElementId>,
+    window: &mut Window,
+    cx: &mut App,
+    draw: impl FnOnce(&App) -> AnyElement,
+) -> AnyElement {
     let late = window.use_keyed_state(id, cx, |_, cx| {
         cx.spawn(async move |late, cx| {
             cx.background_executor().timer(MOMENT).await;

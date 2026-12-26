@@ -29,18 +29,30 @@ fn language(text: &str) -> Option<&'static str> {
     }
     match () {
         _ if low.starts_with("<!doctype html") || low.starts_with("<html") => return Some("html"),
-        _ if first.starts_with("#!") => return Some(if first.contains("python") { "python" } else if first.contains("node") { "javascript" } else { "bash" }),
+        _ if first.starts_with("#!") => {
+            return Some(if first.contains("python") {
+                "python"
+            } else if first.contains("node") {
+                "javascript"
+            } else {
+                "bash"
+            });
+        }
         _ if first.starts_with("diff --git ") => return Some("diff"),
         _ => {}
     }
     let starts = |line: &str, words: &[&str]| words.iter().any(|word| line.starts_with(word));
     // Markdown and lists stay what they are, and so does a sentence that ends like code.
-    let prose = |line: &&&str| starts(line, &["# ", "## ", "### ", "- ", "* ", "> ", "| ", "1. "]) || line.ends_with(['.', '?', '!']) && line.contains(' ');
+    let prose = |line: &&&str| {
+        starts(line, &["# ", "## ", "### ", "- ", "* ", "> ", "| ", "1. "])
+            || line.ends_with(['.', '?', '!']) && line.contains(' ')
+    };
     let signs = |line: &&&str| {
         line.ends_with(['{', '}', ';', '(', ')', ',', '[', ']', '>'])
             || starts(line, &["//", "/*", "import ", "from ", "def ", "class ", "return ", "@"])
             || line.contains(" = ")
-            || line.ends_with(':') && starts(line, &["if ", "for ", "while ", "else", "elif ", "try", "except", "with "])
+            || line.ends_with(':')
+                && starts(line, &["if ", "for ", "while ", "else", "elif ", "try", "except", "with "])
     };
     if lines.iter().any(|line| prose(&line)) || lines.iter().filter(signs).count() * 10 < lines.len() * 6 {
         return None;
@@ -48,12 +60,23 @@ fn language(text: &str) -> Option<&'static str> {
     let any = |words: &[&str]| lines.iter().any(|line| starts(line, words));
     let has = |word: &str| text.contains(word);
     Some(match () {
-        _ if any(&["fn ", "pub ", "impl ", "use ", "#[", "let mut "]) && !has("=>\n") && (has("fn ") || has("::")) => "rust",
+        _ if any(&["fn ", "pub ", "impl ", "use ", "#[", "let mut "]) && !has("=>\n") && (has("fn ") || has("::")) => {
+            "rust"
+        }
         _ if any(&["package "]) && has("func ") => "go",
-        _ if lines.iter().any(|line| starts(line, &["def ", "class ", "if ", "for "]) && line.ends_with(':')) => "python",
+        _ if lines.iter().any(|line| starts(line, &["def ", "class ", "if ", "for "]) && line.ends_with(':')) => {
+            "python"
+        }
         _ if low.starts_with("select ") || low.starts_with("create table") || low.starts_with("insert into") => "sql",
-        _ if any(&["const ", "let ", "export ", "import ", "function ", "async function "]) => if has("</") || has("/>") { "tsx" } else { "typescript" },
-        _ if first.ends_with('{') && lines.iter().any(|line| line.ends_with(';') && line.contains(": ")) && !has("(") => "css",
+        _ if any(&["const ", "let ", "export ", "import ", "function ", "async function "]) => {
+            if has("</") || has("/>") { "tsx" } else { "typescript" }
+        }
+        _ if first.ends_with('{')
+            && lines.iter().any(|line| line.ends_with(';') && line.contains(": "))
+            && !has("(") =>
+        {
+            "css"
+        }
         _ if first.starts_with('<') && lines.last().is_some_and(|line| line.ends_with('>')) => "html",
         // Lines with a comma or a bracket at the end alone can be anything.
         _ if lines.iter().any(|line| line.ends_with(['{', '}', ';'])) => "",
@@ -76,7 +99,14 @@ mod tests {
         assert_eq!(names(".card {\n  color: red;\n}"), Some("css"));
         assert_eq!(names("#!/bin/sh\necho hi"), Some("bash"));
         assert_eq!(names("int main() {\n  return 0;\n}"), Some(""));
-        for prose in ["one line;", "Fix the cart, please,\nand then the total.", "# Plan\n- first;\n- second;", "Milk,\nbread,\ncheese", "Dear Ana,\nthank you (again)\nBen", "| a | b |\n| - | - |"] {
+        for prose in [
+            "one line;",
+            "Fix the cart, please,\nand then the total.",
+            "# Plan\n- first;\n- second;",
+            "Milk,\nbread,\ncheese",
+            "Dear Ana,\nthank you (again)\nBen",
+            "| a | b |\n| - | - |",
+        ] {
             assert_eq!(names(prose), None, "{prose}");
         }
     }

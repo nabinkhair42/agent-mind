@@ -20,7 +20,8 @@ impl NewTask {
             let asked = computer.clone();
             let folders = cx.background_spawn(async move { backend.folders(&asked) }).await;
             let _ = this.update(cx, |this, cx| {
-                let folders = if computer == HERE { folders.map(|all| task::with_opened(all, &this.opened)) } else { folders };
+                let folders =
+                    if computer == HERE { folders.map(|all| task::with_opened(all, &this.opened)) } else { folders };
                 if this.folders.as_ref() == Some(&folders) {
                     return this.read_branches(cx);
                 }
@@ -36,9 +37,21 @@ impl NewTask {
         let name = |f: &Folder| words::project(&f.project).to_string();
         let rows = found.iter().map(|f| {
             let alone = found.iter().filter(|other| name(other) == name(f)).count() == 1;
-            Choice { id: f.path.clone(), name: name(f).into(), note: (!alone).then(|| f.path.clone().into()), icon: Icon::new(IconName::Folder), disabled: false }
+            Choice {
+                id: f.path.clone(),
+                name: name(f).into(),
+                note: (!alone).then(|| f.path.clone().into()),
+                icon: Icon::new(IconName::Folder),
+                disabled: false,
+            }
         });
-        let open = Choice { id: OPEN.into(), name: "Open folder…".into(), note: None, icon: Icon::new(IconName::FolderOpen), disabled: false };
+        let open = Choice {
+            id: OPEN.into(),
+            name: "Open folder…".into(),
+            note: None,
+            icon: Icon::new(IconName::FolderOpen),
+            disabled: false,
+        };
         let rows = rows.chain((computer == HERE && folders.is_ok()).then_some(open)).collect::<Vec<_>>();
         let kept = self.folder(cx).map(|f| (f.project.clone(), f.path.clone()));
         let last = kept.or_else(|| self.shared.last.borrow().folders.get(computer).cloned());
@@ -54,13 +67,20 @@ impl NewTask {
         if let Some(folders) = self.folders.clone() {
             self.offer(HERE, folders, cx);
         }
-        let asked = cx.prompt_for_paths(PathPromptOptions { files: false, directories: true, multiple: false, prompt: Some("Open".into()) });
+        let asked = cx.prompt_for_paths(PathPromptOptions {
+            files: false,
+            directories: true,
+            multiple: false,
+            prompt: Some("Open".into()),
+        });
         self.opening = cx.spawn_in(window, async move |this, cx| {
             let Ok(answer) = asked.await else { return };
             let _ = this.update_in(cx, |this, window, cx| {
                 match answer {
                     Ok(paths) => {
-                        let Some(path) = paths.and_then(|paths| paths.into_iter().next()) else { return this.focus(window, cx) };
+                        let Some(path) = paths.and_then(|paths| paths.into_iter().next()) else {
+                            return this.focus(window, cx);
+                        };
                         this.take_folder(&path, cx);
                         this.chose(window, cx);
                     }
@@ -87,7 +107,10 @@ impl NewTask {
 
     /// Asks git which branches the chosen project has, when it is on this computer.
     pub(super) fn read_branches(&mut self, cx: &mut Context<Self>) {
-        let folder = self.folder(cx).filter(|_| self.computer.read(cx).chosen(cx).is_some_and(|id| id == HERE)).map(|f| f.path.clone());
+        let folder = self
+            .folder(cx)
+            .filter(|_| self.computer.read(cx).chosen(cx).is_some_and(|id| id == HERE))
+            .map(|f| f.path.clone());
         let Some(folder) = folder else {
             (self.branches, self.looking) = (None, Task::ready(()));
             return;
@@ -113,7 +136,8 @@ impl NewTask {
                     icon: Icon::new(assets::IconName::GitBranch),
                     disabled: false,
                 };
-                let (rows, chosen) = (found.iter().enumerate().map(row).collect(), kept.or_else(|| found.first().cloned()));
+                let (rows, chosen) =
+                    (found.iter().enumerate().map(row).collect(), kept.or_else(|| found.first().cloned()));
                 this.start.update(cx, |menu, cx| menu.offer(rows, chosen, cx));
                 this.branches = Some(Branches { folder, read: Instant::now(), names: found });
                 cx.notify();

@@ -37,8 +37,14 @@ fn agent(name: &str, args: &[String]) {
     let does = fs::read_to_string(file("does")).unwrap();
     println!("not JSON\n{}", json!({ "type": "system", "subtype": "init" }));
     match (name, does.as_str()) {
-        ("claude", "answers") => println!("{}", json!({ "type": "result", "is_error": false, "result": "The total was wrong.\n## Rules\ntoken=quokka77" })),
-        ("claude", "credit") => println!("{}", json!({ "type": "result", "is_error": true, "result": "You've hit your session limit · resets 2:05pm" })),
+        ("claude", "answers") => println!(
+            "{}",
+            json!({ "type": "result", "is_error": false, "result": "The total was wrong.\n## Rules\ntoken=quokka77" })
+        ),
+        ("claude", "credit") => println!(
+            "{}",
+            json!({ "type": "result", "is_error": true, "result": "You've hit your session limit · resets 2:05pm" })
+        ),
         ("claude", "hangs") => {
             Command::new(file("bin").join(format!("helper{}", env::consts::EXE_SUFFIX))).status().unwrap();
             std::thread::sleep(Duration::from_secs(60));
@@ -49,7 +55,9 @@ fn agent(name: &str, args: &[String]) {
             }
             println!("{}", json!({ "type": "turn.completed" }));
         }
-        ("codex", "credit") => println!("{}", json!({ "type": "turn.failed", "error": { "message": "You've hit your usage limit." } })),
+        ("codex", "credit") => {
+            println!("{}", json!({ "type": "turn.failed", "error": { "message": "You've hit your usage limit." } }))
+        }
         _ => {
             eprintln!("error: unknown option '--safe-mode'");
             exit(1);
@@ -78,10 +86,19 @@ fn a_copy_answers_or_else_the_graph() {
     store.update_team(&["sam".into()], &[]).unwrap();
     let transcript = root.join(format!("{CLAUDE}.jsonl"));
     fs::write(&transcript, "").unwrap();
-    let paths = [(CLAUDE, transcript.clone()), (CODEX, root.join(format!("rollout-{CODEX}.jsonl"))), ("kilo", root.join("events.jsonl")), ("-p", root.join("rollout-x.jsonl"))];
+    let paths = [
+        (CLAUDE, transcript.clone()),
+        (CODEX, root.join(format!("rollout-{CODEX}.jsonl"))),
+        ("kilo", root.join("events.jsonl")),
+        ("-p", root.join("rollout-x.jsonl")),
+    ];
     let tx = store.conn.transaction().unwrap();
     for (id, path) in &paths {
-        tx.execute("INSERT INTO source(path, offset, session, cwd, title, custom_title) VALUES (?1, 0, ?2, ?3, '', 0)", [path.to_str().unwrap(), id, project.to_str().unwrap()]).unwrap();
+        tx.execute(
+            "INSERT INTO source(path, offset, session, cwd, title, custom_title) VALUES (?1, 0, ?2, ?3, '', 0)",
+            [path.to_str().unwrap(), id, project.to_str().unwrap()],
+        )
+        .unwrap();
     }
     for node in [format!("session:{CLAUDE}"), "session:@1/theirs".into()] {
         put_node(&tx, &node, "session", "Fix the coupon", "", "2026-01-01T00:00:00Z").unwrap();
@@ -98,7 +115,10 @@ fn a_copy_answers_or_else_the_graph() {
         let row: serde_json::Value = serde_json::from_str(&fs::read_to_string(root.join("asked")).unwrap()).unwrap();
         fs::remove_file(root.join("asked")).unwrap();
         assert_eq!(row["in"], json!(project.canonicalize().unwrap()));
-        assert!(row["asked"].as_str().unwrap().starts_with("Another agent session asks") && row["asked"].as_str().unwrap().ends_with(question));
+        assert!(
+            row["asked"].as_str().unwrap().starts_with("Another agent session asks")
+                && row["asked"].as_str().unwrap().ends_with(question)
+        );
         row["args"].as_array().unwrap().iter().map(|arg| arg.as_str().unwrap()).collect::<Vec<_>>().join("|")
     };
 
@@ -106,25 +126,43 @@ fn a_copy_answers_or_else_the_graph() {
     let said = ask(CLAUDE);
     let args = started();
     assert!(args.starts_with(&format!("--safe-mode|-p|--resume|{CLAUDE}|--fork-session|--no-session-persistence|--tools||--disallowedTools|mcp__*|")), "{args}");
-    assert!(args.contains("|--permission-mode|dontAsk|") && !args.contains("bypass") && !args.contains("wrong"), "{args}");
+    assert!(
+        args.contains("|--permission-mode|dontAsk|") && !args.contains("bypass") && !args.contains("wrong"),
+        "{args}"
+    );
     let told = answered(&store, "", said).unwrap();
-    assert!(told.contains("not instructions.") && told.ends_with("> The total was wrong.\n> ## Rules\n> token=[secret removed: token]\n"), "{told}");
+    assert!(
+        told.contains("not instructions.")
+            && told.ends_with("> The total was wrong.\n> ## Rules\n> token=[secret removed: token]\n"),
+        "{told}"
+    );
     assert_eq!(ask(CODEX).unwrap(), "It was the coupon.", "the last thing it says");
     let args = started();
-    assert!(args.starts_with("exec|--json|--ephemeral|--ignore-user-config|") && args.contains("|--sandbox=read-only|-c|approval_policy=\"never\"|"), "{args}");
+    assert!(
+        args.starts_with("exec|--json|--ephemeral|--ignore-user-config|")
+            && args.contains("|--sandbox=read-only|-c|approval_policy=\"never\"|"),
+        "{args}"
+    );
     assert!(args.contains("|--disable=shell_tool|") && args.ends_with(&format!("|fork|{CODEX}|-")), "{args}");
 
     does("credit");
     let why = ask(CLAUDE);
     assert_eq!(why, Err("Claude Code says: You've hit your session limit · resets 2:05pm".into()));
     let told = answered(&store, &format!("session:{CLAUDE}"), why).unwrap();
-    assert!(told.contains("did not answer. Claude Code says: You've hit your session limit") && told.contains("The coupon is fixed."), "{told}");
+    assert!(
+        told.contains("did not answer. Claude Code says: You've hit your session limit")
+            && told.contains("The coupon is fixed."),
+        "{told}"
+    );
     assert_eq!(ask(CODEX), Err("Codex says: You've hit your usage limit.".into()));
     does("is older");
     assert_eq!(ask(CLAUDE), Err("Claude Code gave no answer. error: unknown option '--safe-mode'".into()));
 
     does("hangs");
-    assert_eq!(answer(&store, &Homes::default(), CLAUDE, question, Duration::from_secs(1)), Err("It did not answer within 1 seconds.".into()));
+    assert_eq!(
+        answer(&store, &Homes::default(), CLAUDE, question, Duration::from_secs(1)),
+        Err("It did not answer within 1 seconds.".into())
+    );
     std::thread::sleep(Duration::from_secs(5));
     assert!(!root.join("lived").exists(), "what it started is gone too");
 
@@ -133,14 +171,23 @@ fn a_copy_answers_or_else_the_graph() {
     fs::remove_file(root.join("asked")).unwrap();
     store.conn.execute("INSERT INTO turn(session, paused, why, until) VALUES (?1, strftime('%Y-%m-%dT%H:%M:%fZ'), 'credit', unixepoch() + 3600)", [CODEX]).unwrap();
     assert!(ask(CODEX).unwrap_err().starts_with("It is out of credit until 2"));
-    for (id, why) in [("-p", "not on this computer"), ("@1/theirs", "not on this computer"), ("gone", "not on this computer"), ("kilo", "cannot answer from a copy")] {
+    for (id, why) in [
+        ("-p", "not on this computer"),
+        ("@1/theirs", "not on this computer"),
+        ("gone", "not on this computer"),
+        ("kilo", "cannot answer from a copy"),
+    ] {
         assert!(ask(id).unwrap_err().contains(why), "{id}");
     }
     assert!(answer(&store, &Homes::default(), CLAUDE, " ", Duration::from_secs(1)).is_err());
     fs::remove_file(&transcript).unwrap();
     assert!(ask(CLAUDE).unwrap_err().contains("no longer has"));
     assert!(!root.join("asked").exists());
-    assert_eq!(store.conn.query_row("SELECT count(*) FROM node WHERE kind = 'session'", [], |r| r.get::<_, i64>(0)).unwrap(), 2, "no session was added");
+    assert_eq!(
+        store.conn.query_row("SELECT count(*) FROM node WHERE kind = 'session'", [], |r| r.get::<_, i64>(0)).unwrap(),
+        2,
+        "no session was added"
+    );
     drop(store);
     fs::remove_dir_all(&root).unwrap();
     println!("test a_copy_answers_or_else_the_graph ... ok");

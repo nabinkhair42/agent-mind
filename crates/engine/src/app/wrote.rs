@@ -9,7 +9,8 @@ use agentmind_changes::{Diff, FileChange, Hunk, Kind, Line, LineKind, is_inside,
 use std::collections::HashMap;
 use std::sync::Mutex;
 
-const NOTE: &str = "Taken from the conversation. The line numbers are not those of the file, and what a command changed is not here.";
+const NOTE: &str =
+    "Taken from the conversation. The line numbers are not those of the file, and what a command changed is not here.";
 /// The most lines of one file. The rest is cut.
 const LINES: usize = 20_000;
 
@@ -24,7 +25,8 @@ pub(super) fn wrote(store: &Mutex<Store>, session: &str) -> Reply<(Vec<FileChang
     };
     let folder = folder(store, session).unwrap_or_default();
     // An agent may name the folder with its links or without.
-    let tops = [files::top(&folder), Some(folder)].map(|top| top.map(|top| slashed(&top.to_string_lossy())).unwrap_or_default());
+    let tops = [files::top(&folder), Some(folder)]
+        .map(|top| top.map(|top| slashed(&top.to_string_lossy())).unwrap_or_default());
     let (mut found, mut diffs) = (Vec::new(), HashMap::new());
     for edited in wrote.read().map_err(text)? {
         let path = slashed(&edited.path);
@@ -39,8 +41,16 @@ pub(super) fn wrote(store: &Mutex<Store>, session: &str) -> Reply<(Vec<FileChang
             What::Deleted => Kind::Deleted,
         };
         let diff = diff(&edited.what);
-        let count = |kind| diff.hunks.iter().flat_map(|hunk| &hunk.lines).filter(|line| line.kind == kind).count() as u32;
-        found.push(FileChange { path: path.clone(), old_path: None, kind, added: count(LineKind::Added), removed: count(LineKind::Removed), binary: false });
+        let count =
+            |kind| diff.hunks.iter().flat_map(|hunk| &hunk.lines).filter(|line| line.kind == kind).count() as u32;
+        found.push(FileChange {
+            path: path.clone(),
+            old_path: None,
+            kind,
+            added: count(LineKind::Added),
+            removed: count(LineKind::Removed),
+            binary: false,
+        });
         diffs.insert(path, diff);
     }
     found.sort_by(|a: &FileChange, b| a.path.cmp(&b.path));
@@ -75,22 +85,28 @@ fn diff(what: &What) -> Diff {
         let below = old.iter().rev().zip(new.iter().rev()).take(least - above).take_while(|(a, b)| a == b).count();
         let (from_old, from_new) = (old_at, new_at);
         let same = |lines: &[&str]| lines.iter().map(|line| (LineKind::Same, line.to_string())).collect::<Vec<_>>();
-        let lines = same(&old[..above]).into_iter()
+        let lines = same(&old[..above])
+            .into_iter()
             .chain(old[above..old.len() - below].iter().map(|line| (LineKind::Removed, line.to_string())))
             .chain(new[above..new.len() - below].iter().map(|line| (LineKind::Added, line.to_string())))
             .chain(same(&old[old.len() - below..]));
-        let lines: Vec<Line> = lines.take(room).map(|(kind, text)| {
-            let numbers = ((kind != LineKind::Added).then_some(old_at), (kind != LineKind::Removed).then_some(new_at));
-            old_at += numbers.0.is_some() as u32;
-            new_at += numbers.1.is_some() as u32;
-            Line { kind, old: numbers.0, new: numbers.1, text: visible(&text) }
-        }).collect();
+        let lines: Vec<Line> = lines
+            .take(room)
+            .map(|(kind, text)| {
+                let numbers =
+                    ((kind != LineKind::Added).then_some(old_at), (kind != LineKind::Removed).then_some(new_at));
+                old_at += numbers.0.is_some() as u32;
+                new_at += numbers.1.is_some() as u32;
+                Line { kind, old: numbers.0, new: numbers.1, text: visible(&text) }
+            })
+            .collect();
         cut |= room - lines.len() == 0;
         room -= lines.len();
         if lines.is_empty() {
             continue;
         }
-        let side = |from: u32, to: u32| if to == from { format!("{},0", from - 1) } else { format!("{from},{}", to - from) };
+        let side =
+            |from: u32, to: u32| if to == from { format!("{},0", from - 1) } else { format!("{from},{}", to - from) };
         hunks.push(Hunk { heading: format!("@@ -{} +{} @@", side(from_old, old_at), side(from_new, new_at)), lines });
     }
     Diff { hunks, cut }
@@ -105,16 +121,24 @@ mod tests {
         let two = |old: &str, new: &str| (old.to_string(), new.to_string());
         let shown = |what| {
             let diff = diff(&what);
-            diff.hunks.iter().flat_map(|hunk| std::iter::once(hunk.heading.clone()).chain(hunk.lines.iter().map(|line| {
-                let sign = match line.kind {
-                    LineKind::Same => ' ',
-                    LineKind::Added => '+',
-                    LineKind::Removed => '-',
-                };
-                format!("{sign}{}", line.text)
-            }))).collect::<Vec<_>>()
+            diff.hunks
+                .iter()
+                .flat_map(|hunk| {
+                    std::iter::once(hunk.heading.clone()).chain(hunk.lines.iter().map(|line| {
+                        let sign = match line.kind {
+                            LineKind::Same => ' ',
+                            LineKind::Added => '+',
+                            LineKind::Removed => '-',
+                        };
+                        format!("{sign}{}", line.text)
+                    }))
+                })
+                .collect::<Vec<_>>()
         };
-        assert_eq!(shown(What::Parts(vec![two("a\nb\nc", "a\nB\nB2\nc"), two("x", "")])), ["@@ -1,3 +1,4 @@", " a", "-b", "+B", "+B2", " c", "@@ -4,1 +4,0 @@", "-x"]);
+        assert_eq!(
+            shown(What::Parts(vec![two("a\nb\nc", "a\nB\nB2\nc"), two("x", "")])),
+            ["@@ -1,3 +1,4 @@", " a", "-b", "+B", "+B2", " c", "@@ -4,1 +4,0 @@", "-x"]
+        );
         assert_eq!(shown(What::Whole("new\n".into())), ["@@ -0,0 +1,1 @@", "+new"]);
         assert!(shown(What::Deleted).is_empty());
     }

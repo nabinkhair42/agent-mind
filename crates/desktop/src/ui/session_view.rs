@@ -4,7 +4,6 @@ mod header;
 mod side;
 mod tabs;
 
-use header::buttons_at_right;
 use super::agents::Agents;
 use super::commits::Commits;
 use super::composer::{Composer, Did};
@@ -18,13 +17,14 @@ use super::{OpenSession, Shared, folded, now, still};
 use crate::changes_view::{Arranged, Changes, Unchanged};
 use crate::files_view::FilesView;
 use crate::theme;
-use agentmind_desktop::files::Root;
 use agentmind_desktop::app::Detail;
+use agentmind_desktop::files::Root;
 use agentmind_desktop::graph::{Hit, Session, State};
 use agentmind_desktop::words;
 use gpui_kit::component::resizable::{ResizableState, h_resizable, resizable_panel};
 use gpui_kit::component::{ActiveTheme as _, v_flex};
 use gpui_kit::*;
+use header::buttons_at_right;
 use std::cell::Cell;
 use std::sync::Arc;
 use std::time::Duration;
@@ -87,7 +87,8 @@ impl SessionView {
         let transcript = cx.new(|cx| Transcript::new(shared.clone(), rich.clone(), ListAlignment::Bottom, cx));
         let marks = cx.new(|cx| Marks::new(shared.clone(), transcript.clone(), cx));
         let composer = cx.new(|cx| Composer::new(shared.clone(), window, cx));
-        let [changes, of_commit] = [(); 2].map(|_| cx.new(|cx| Changes::new(shared.backend.clone(), shared.layout.get(), window, cx)));
+        let [changes, of_commit] =
+            [(); 2].map(|_| cx.new(|cx| Changes::new(shared.backend.clone(), shared.layout.get(), window, cx)));
         let commits = cx.new(|cx| Commits::new(of_commit.clone(), cx));
         let of_agent = cx.new(|cx| Transcript::new(shared.clone(), rich.clone(), ListAlignment::Top, cx));
         let agents = cx.new(|cx| Agents::new(shared.clone(), of_agent.clone(), cx));
@@ -96,7 +97,13 @@ impl SessionView {
         composer.update(cx, |composer, _| composer.inside = Some(in_context.clone()));
         let of_file = files.read(cx).rich.files.clone();
         let keep = |this: &mut Self, _: Entity<Changes>, arranged: &Arranged, cx: &mut Context<Self>| {
-            this.shared.keep_layout(|layout| (layout.side_by_side, layout.wrap, layout.file_list) = (arranged.side_by_side, arranged.wrap, arranged.file_list), cx)
+            this.shared.keep_layout(
+                |layout| {
+                    (layout.side_by_side, layout.wrap, layout.file_list) =
+                        (arranged.side_by_side, arranged.wrap, arranged.file_list)
+                },
+                cx,
+            )
         };
         let watch = vec![
             cx.subscribe_in(&composer, window, |this, _, did: &Did, window, cx| match did {
@@ -119,13 +126,21 @@ impl SessionView {
                     this.read_file(&ShowFile { path: path.clone(), line: *line }, window, cx);
                 }
             }),
-            cx.subscribe_in(&transcript, window, |this, _, OpenFile(path), window, cx| this.show_file(path, None, window, cx)),
+            cx.subscribe_in(&transcript, window, |this, _, OpenFile(path), window, cx| {
+                this.show_file(path, None, window, cx)
+            }),
             cx.subscribe(&transcript, |_, _, open: &OpenSession, cx| cx.emit(open.clone())),
             cx.subscribe(&transcript, |_, _, asked: &Asked, cx| cx.emit(asked.clone())),
             cx.subscribe_in(&transcript, window, |this, _, _: &Edited, window, cx| this.focus(window, cx)),
-            cx.subscribe_in(&of_agent, window, |this, _, OpenFile(path), window, cx| this.show_file(path, None, window, cx)),
-            cx.subscribe_in(&rich.files, window, |this, _, ShowChanged(path, line), window, cx| this.show_file(path, *line, window, cx)),
-            cx.subscribe_in(&rich.files, window, |this, _, file: &ShowFile, window, cx| this.read_file(file, window, cx)),
+            cx.subscribe_in(&of_agent, window, |this, _, OpenFile(path), window, cx| {
+                this.show_file(path, None, window, cx)
+            }),
+            cx.subscribe_in(&rich.files, window, |this, _, ShowChanged(path, line), window, cx| {
+                this.show_file(path, *line, window, cx)
+            }),
+            cx.subscribe_in(&rich.files, window, |this, _, file: &ShowFile, window, cx| {
+                this.read_file(file, window, cx)
+            }),
             cx.subscribe_in(&of_file, window, |this, _, file: &ShowFile, window, cx| this.read_file(file, window, cx)),
             // Files can change without the session saying so, for example in the person's editor.
             cx.observe_window_activation(window, |this, window, cx| {
@@ -222,7 +237,11 @@ impl SessionView {
     /// The cursor goes to the follow-up box when it takes text, so typing works at once.
     pub fn focus(&self, window: &mut Window, cx: &mut App) {
         let composer = self.composer.read(cx);
-        if composer.open() && !self.on_changes && !self.whole { self.composer.clone().update(cx, |c, cx| c.focus(window, cx)) } else { self.focus.focus(window, cx) }
+        if composer.open() && !self.on_changes && !self.whole {
+            self.composer.clone().update(cx, |c, cx| c.focus(window, cx))
+        } else {
+            self.focus.focus(window, cx)
+        }
     }
 
     /// Puts each message of the person where it stands now: on the tray, or below the conversation.
@@ -303,7 +322,8 @@ impl SessionView {
                     let agent = this.session.agent;
                     let left = detail.left.iter().find(|left| Some(left.agent) == agent).cloned();
                     this.composer.update(cx, |c, _| (c.usage, c.left) = (detail.usage.clone(), left));
-                    this.composer.update(cx, |c, cx| c.show_queue(detail.queue.clone(), known, &detail.today, window, cx));
+                    this.composer
+                        .update(cx, |c, cx| c.show_queue(detail.queue.clone(), known, &detail.today, window, cx));
                     this.follow(cx);
                     this.rich.files.update(cx, |files, _| files.changed(&detail.files));
                     (this.detail, this.failed) = (Some(detail), None);
@@ -336,7 +356,9 @@ impl SessionView {
     }
 
     fn conversation(&self, window: &Window, cx: &App) -> Div {
-        self.composer.read(cx).takes_files(v_flex())
+        self.composer
+            .read(cx)
+            .takes_files(v_flex())
             .relative()
             .size_full()
             // Text scrolls away below the header, so a line shows where.
@@ -363,7 +385,16 @@ impl Render for SessionView {
             // The window became wide enough for them.
             cx.on_next_frame(window, |this, window, cx| this.show_changes(window, cx));
         }
-        if !seen && [self.changes.focus_handle(cx), self.commits.focus_handle(cx), self.files.focus_handle(cx), self.agents.focus_handle(cx)].iter().any(|handle| handle.is_focused(window)) {
+        if !seen
+            && [
+                self.changes.focus_handle(cx),
+                self.commits.focus_handle(cx),
+                self.files.focus_handle(cx),
+                self.agents.focus_handle(cx),
+            ]
+            .iter()
+            .any(|handle| handle.is_focused(window))
+        {
             // The window became too narrow for the panel. Without a focus on the page no key would work.
             cx.on_next_frame(window, |this, window, cx| this.focus(window, cx));
         }
@@ -377,13 +408,16 @@ impl Render for SessionView {
         // The changes reach the top of the page, unless the window's own buttons are there.
         let (above, inside) = if buttons_at_right(window, cx) { (Some(header), None) } else { (None, Some(header)) };
         let (shared, view) = (self.shared.clone(), cx.entity());
-        let edge = canvas(|_, _, _| (), move |_, _, window, _| {
-            window.on_mouse_event(move |event: &MouseDownEvent, phase, window, cx| {
-                if phase == DispatchPhase::Capture && event.click_count == 2 {
-                    view.update(cx, |this, cx| this.usual_width(event.position.x, window, cx));
-                }
-            })
-        });
+        let edge = canvas(
+            |_, _, _| (),
+            move |_, _, window, _| {
+                window.on_mouse_event(move |event: &MouseDownEvent, phase, window, cx| {
+                    if phase == DispatchPhase::Capture && event.click_count == 2 {
+                        view.update(cx, |this, cx| this.usual_width(event.position.x, window, cx));
+                    }
+                })
+            },
+        );
         page.children(above).child(
             div().flex_1().min_h_0().child(edge.absolute().size_0()).child(
                 h_resizable("panes")
@@ -396,7 +430,10 @@ impl Render for SessionView {
                     })
                     .child(
                         resizable_panel().size_range(theme::SMALLEST_CONVERSATION..Pixels::MAX).child(
-                            v_flex().size_full().children(inside).child(div().flex_1().min_h_0().child(self.conversation(window, cx))),
+                            v_flex()
+                                .size_full()
+                                .children(inside)
+                                .child(div().flex_1().min_h_0().child(self.conversation(window, cx))),
                         ),
                     )
                     .child(

@@ -51,7 +51,9 @@ pub fn sent_by<'a>(what: &str, text: &'a str) -> Option<(&'a str, &'a str)> {
 
 pub(crate) fn prepare(conn: &mut Connection) -> Result<()> {
     let ours: fn(&str) -> String = |id| {
-        format!("({id} GLOB 'session:[^@]*' OR {id} GLOB 'message:[^@]*' OR {id} GLOB 'commit:[^@]*' OR {id} GLOB 'project:local/*')")
+        format!(
+            "({id} GLOB 'session:[^@]*' OR {id} GLOB 'message:[^@]*' OR {id} GLOB 'commit:[^@]*' OR {id} GLOB 'project:local/*')"
+        )
     };
     // Triggers of their own, because graphs from before sub-agents already have the others.
     let agents: fn(&str) -> String = |id| format!("({id} GLOB 'subagent:[^@]*' OR {id} GLOB 'submessage:[^@]*')");

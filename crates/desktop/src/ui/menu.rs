@@ -3,7 +3,10 @@
 use super::settings::Page;
 use super::sidebar::Go;
 use super::updates::Updates;
-use super::{parts, Back, NewTask, NextQuestion, NextSession, OpenSettings, PreviousQuestion, PreviousSession, Quit, Search, SendNow, Shell, ToggleChanges, ToggleSidebar};
+use super::{
+    Back, NewTask, NextQuestion, NextSession, OpenSettings, PreviousQuestion, PreviousSession, Quit, Search, SendNow,
+    Shell, ToggleChanges, ToggleSidebar, parts,
+};
 use crate::theme;
 use gpui_kit::component::dialog::DialogEntrance;
 use gpui_kit::component::global_state::GlobalState;
@@ -13,7 +16,21 @@ use gpui_kit::*;
 
 actions!(
     agentmind,
-    [About, CheckForUpdates, RestartToUpdate, HideApp, HideOthers, ShowAll, CloseWindow, ShowBoard, FullScreen, Minimize, Zoom, BringToFront, Shortcuts]
+    [
+        About,
+        CheckForUpdates,
+        RestartToUpdate,
+        HideApp,
+        HideOthers,
+        ShowAll,
+        CloseWindow,
+        ShowBoard,
+        FullScreen,
+        Minimize,
+        Zoom,
+        BringToFront,
+        Shortcuts
+    ]
 );
 // Nothing handles it, so its item is dimmed.
 actions!(agentmind, [Unavailable]);
@@ -81,7 +98,11 @@ fn menus(mac: bool, now: Now) -> Vec<Menu> {
     fn windowed(name: &'static str, action: impl Action, now: Now) -> MenuItem {
         if now.window { MenuItem::action(name, action) } else { MenuItem::action(name, Unavailable).disabled(true) }
     }
-    let update = if now.update { MenuItem::action("Restart to Update", RestartToUpdate) } else { MenuItem::action("Check for Updates…", CheckForUpdates) };
+    let update = if now.update {
+        MenuItem::action("Restart to Update", RestartToUpdate)
+    } else {
+        MenuItem::action("Check for Updates…", CheckForUpdates)
+    };
     let settings = MenuItem::action("Settings…", OpenSettings);
     let edit = Menu::new("Edit").items([
         MenuItem::os_action("Undo", Undo, OsAction::Undo),
@@ -96,8 +117,10 @@ fn menus(mac: bool, now: Now) -> Vec<Menu> {
     let view = Menu::new("View").items([
         MenuItem::action("Board", ShowBoard).disabled(!now.window),
         line(),
-        MenuItem::action(if now.sidebar { "Hide Sidebar" } else { "Show Sidebar" }, ToggleSidebar).disabled(!now.window),
-        MenuItem::action(if now.changes == Some(true) { "Hide Changes" } else { "Show Changes" }, ToggleChanges).disabled(now.changes.is_none()),
+        MenuItem::action(if now.sidebar { "Hide Sidebar" } else { "Show Sidebar" }, ToggleSidebar)
+            .disabled(!now.window),
+        MenuItem::action(if now.changes == Some(true) { "Hide Changes" } else { "Show Changes" }, ToggleChanges)
+            .disabled(now.changes.is_none()),
         line(),
         MenuItem::action("Back", Back).disabled(!now.back),
         MenuItem::action("Previous Session", PreviousSession).disabled(!now.previous),
@@ -109,7 +132,11 @@ fn menus(mac: bool, now: Now) -> Vec<Menu> {
     let shortcuts = MenuItem::action("Keyboard Shortcuts", Shortcuts);
     if !mac {
         return vec![
-            Menu::new("File").items(file.into_iter().chain([settings, line(), MenuItem::action("Quit AgentMind", Quit)])),
+            Menu::new("File").items(file.into_iter().chain([
+                settings,
+                line(),
+                MenuItem::action("Quit AgentMind", Quit),
+            ])),
             edit,
             view,
             Menu::new("Help").items([shortcuts, line(), update, MenuItem::action("About AgentMind", About)]),
@@ -134,7 +161,12 @@ fn menus(mac: bool, now: Now) -> Vec<Menu> {
         edit,
         view,
         // macOS adds the list of windows to a menu with this name.
-        Menu::new("Window").items([windowed("Minimize", Minimize, now), windowed("Zoom", Zoom, now), line(), windowed("Bring All to Front", BringToFront, now)]),
+        Menu::new("Window").items([
+            windowed("Minimize", Minimize, now),
+            windowed("Zoom", Zoom, now),
+            line(),
+            windowed("Bring All to Front", BringToFront, now),
+        ]),
         Menu::new("Help").items([shortcuts]),
     ]
 }
@@ -206,7 +238,9 @@ fn about(cx: &mut App) {
 
 #[cfg(not(target_os = "macos"))]
 fn about(cx: &mut App) {
-    in_window(cx, |window, cx| drop(window.prompt(PromptLevel::Info, "AgentMind", Some(&super::updates::name()), &["OK"], cx)));
+    in_window(cx, |window, cx| {
+        drop(window.prompt(PromptLevel::Info, "AgentMind", Some(&super::updates::name()), &["OK"], cx))
+    });
 }
 
 /// The keys that work, as they are bound here.
@@ -228,8 +262,20 @@ pub fn shortcuts(window: &mut Window, cx: &mut App) {
             ("Full screen", &FullScreen),
             ("These shortcuts", &Shortcuts),
         ];
-        let rows = all.map(|(name, action)| h_flex().h(theme::NAV_ROW).justify_between().child(name).children(parts::keys(action, cx).map(|keys| parts::caps(&keys, cx))));
-        dialog.entrance(DialogEntrance::Fade).centered().rounded(theme::CARD_RADIUS).title("Keyboard shortcuts").w(theme::SHORTCUTS).child(v_flex().text_size(theme::BODY).children(rows))
+        let rows = all.map(|(name, action)| {
+            h_flex()
+                .h(theme::NAV_ROW)
+                .justify_between()
+                .child(name)
+                .children(parts::keys(action, cx).map(|keys| parts::caps(&keys, cx)))
+        });
+        dialog
+            .entrance(DialogEntrance::Fade)
+            .centered()
+            .rounded(theme::CARD_RADIUS)
+            .title("Keyboard shortcuts")
+            .w(theme::SHORTCUTS)
+            .child(v_flex().text_size(theme::BODY).children(rows))
     });
 }
 
@@ -246,17 +292,48 @@ mod tests {
             OwnedMenuItem::SystemMenu(menu) => Some(menu.name.to_string()),
             _ => None,
         };
-        menus.into_iter().map(Menu::owned).map(|menu| (menu.name.to_string(), menu.items.into_iter().filter_map(item).collect())).collect()
+        menus
+            .into_iter()
+            .map(Menu::owned)
+            .map(|menu| (menu.name.to_string(), menu.items.into_iter().filter_map(item).collect()))
+            .collect()
     }
 
     #[test]
     fn the_menu_follows_the_window() {
-        let session = Now { window: true, full: true, sidebar: true, changes: Some(false), back: true, previous: false, next: true, update: true };
+        let session = Now {
+            window: true,
+            full: true,
+            sidebar: true,
+            changes: Some(false),
+            back: true,
+            previous: false,
+            next: true,
+            update: true,
+        };
         let mac = read(menus(true, session));
-        assert_eq!(mac.iter().map(|(name, _)| name.as_str()).collect::<Vec<_>>(), ["AgentMind", "File", "Edit", "View", "Window", "Help"]);
-        assert_eq!(mac[0].1, ["About AgentMind", "Restart to Update", "Settings…", "Services", "Hide AgentMind", "Hide Others", "Show All", "Quit AgentMind"]);
+        assert_eq!(
+            mac.iter().map(|(name, _)| name.as_str()).collect::<Vec<_>>(),
+            ["AgentMind", "File", "Edit", "View", "Window", "Help"]
+        );
+        assert_eq!(
+            mac[0].1,
+            [
+                "About AgentMind",
+                "Restart to Update",
+                "Settings…",
+                "Services",
+                "Hide AgentMind",
+                "Hide Others",
+                "Show All",
+                "Quit AgentMind"
+            ]
+        );
         assert_eq!(mac[1].1, ["New Task", "Search…", "Close Window"]);
-        assert_eq!(mac[3].1, ["Board", "Hide Sidebar", "Show Changes", "Back", "(Previous Session)", "Next Session", "Exit Full Screen"]);
+        assert_eq!(
+            mac[3].1,
+            ["Board", "Hide Sidebar", "Show Changes", "Back", "(Previous Session)", "Next Session", "Exit Full Screen"]
+        );
 
         let closed = read(menus(true, Now::default()));
         assert_eq!(closed[0].1[1], "Check for Updates…");

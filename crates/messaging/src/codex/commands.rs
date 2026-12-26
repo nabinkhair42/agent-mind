@@ -11,32 +11,51 @@ use std::borrow::Cow;
 use std::path::Path;
 
 /// Those with a request of their own, for a session in the shared server.
-const OWN: [(&str, &str); 2] = [("compact", "Summarize the conversation to free context"), ("review", "Review uncommitted changes, or what you name")];
+const OWN: [(&str, &str); 2] = [
+    ("compact", "Summarize the conversation to free context"),
+    ("review", "Review uncommitted changes, or what you name"),
+];
 
 pub fn commands(home: &Path, session: &str) -> Vec<Command> {
     let own = if server::has(home, session).is_ok() { &OWN[..] } else { &[] };
-    let mut found: Vec<_> = own.iter().map(|(name, about)| Command { name: (*name).into(), about: (*about).into() }).collect();
-    found.extend(skills(home, session).unwrap_or_default().into_iter().filter(|skill| OWN.iter().all(|(name, _)| *name != skill.name)));
+    let mut found: Vec<_> =
+        own.iter().map(|(name, about)| Command { name: (*name).into(), about: (*about).into() }).collect();
+    found.extend(
+        skills(home, session)
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|skill| OWN.iter().all(|(name, _)| *name != skill.name)),
+    );
     found
 }
 
 fn skills(home: &Path, session: &str) -> Res<Vec<Command>> {
     let rollouts = ingest::transcripts(&[(Agent::Codex, home)]);
-    let row = rollouts.iter().find(|(_, path)| path.to_string_lossy().contains(&format!("{session}.jsonl"))).and_then(|(_, path)| first_row(path));
+    let row = rollouts
+        .iter()
+        .find(|(_, path)| path.to_string_lossy().contains(&format!("{session}.jsonl")))
+        .and_then(|(_, path)| first_row(path));
     let row = row.ok_or("no transcript")?;
     let folder = row["payload"]["cwd"].as_str().ok_or("no folder")?;
     let [begin, begun] = client();
     let questions = [begin, begun, json!({ "id": 1, "method": "skills/list", "params": { "cwds": [folder] } })];
-    Ok(listed(&ask("codex", &["app-server"], &questions, QUICK, |row| row["id"] == 1 && row["method"].is_null())?["result"]))
+    Ok(listed(
+        &ask("codex", &["app-server"], &questions, QUICK, |row| row["id"] == 1 && row["method"].is_null())?["result"],
+    ))
 }
 
 fn listed(answer: &Value) -> Vec<Command> {
-    let skills = answer["data"].as_array().into_iter().flatten().filter_map(|folder| folder["skills"].as_array()).flatten();
+    let skills =
+        answer["data"].as_array().into_iter().flatten().filter_map(|folder| folder["skills"].as_array()).flatten();
     let mut found: Vec<Command> = Vec::new();
     for skill in skills.filter(|skill| skill["enabled"] == true) {
-        let Some(name) = skill["name"].as_str().filter(|name| !name.is_empty() && !name.contains(char::is_whitespace)) else { continue };
+        let Some(name) = skill["name"].as_str().filter(|name| !name.is_empty() && !name.contains(char::is_whitespace))
+        else {
+            continue;
+        };
         let short = [&skill["interface"]["shortDescription"], &skill["shortDescription"], &skill["description"]];
-        let about = short.into_iter().find_map(|text| text.as_str().filter(|text| !text.is_empty())).unwrap_or_default();
+        let about =
+            short.into_iter().find_map(|text| text.as_str().filter(|text| !text.is_empty())).unwrap_or_default();
         // The same name can stand in the project and in the home folder. Codex takes the name, not the place.
         if found.iter().all(|other| other.name != name) {
             found.push(Command { name: name.into(), about: about.into() });
@@ -86,6 +105,9 @@ mod tests {
         assert_eq!(request("a", "compact", "").unwrap(), ("thread/compact/start", json!({ "threadId": "a" })));
         assert!(request("a", "compact", "keep names").is_err());
         assert_eq!(request("a", "review", "").unwrap().1["target"], json!({ "type": "uncommittedChanges" }));
-        assert_eq!(request("a", "review", "the cart").unwrap().1["target"], json!({ "type": "custom", "instructions": "the cart" }));
+        assert_eq!(
+            request("a", "review", "the cart").unwrap().1["target"],
+            json!({ "type": "custom", "instructions": "the cart" })
+        );
     }
 }

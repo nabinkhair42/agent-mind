@@ -3,7 +3,6 @@
 
 mod in_text;
 
-pub use in_text::{InFile, InPicture, in_line};
 use super::picture::{Shot, with_menu};
 use super::popup::{Item, Row};
 use crate::theme;
@@ -13,6 +12,7 @@ use agentmind_desktop::pictures::{self, Sent};
 use gpui_kit::component::{ActiveTheme as _, Icon, IconName, Sizable as _, h_flex, tooltip::Tooltip, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
+pub use in_text::{InFile, InPicture, in_line};
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -128,9 +128,15 @@ impl Files {
 
     /// The path from the top of the disk, when the file is known to be there on this device.
     fn whole(&self, path: &str) -> String {
-        let found = self.at.as_ref().and_then(Root::folder).zip(self.there.get(path).and_then(|there| there.as_ref().ok()?.as_ref()));
+        let found = self
+            .at
+            .as_ref()
+            .and_then(Root::folder)
+            .zip(self.there.get(path).and_then(|there| there.as_ref().ok()?.as_ref()));
         // The parts anew, because Windows has its own separator.
-        found.map_or(path.into(), |(folder, inner)| folder.join(inner).components().collect::<std::path::PathBuf>().to_string_lossy().into_owned())
+        found.map_or(path.into(), |(folder, inner)| {
+            folder.join(inner).components().collect::<std::path::PathBuf>().to_string_lossy().into_owned()
+        })
     }
 
     /// What a click does, in words.
@@ -197,7 +203,8 @@ impl Files {
         self.failed.remove(&url);
         cx.spawn(async move |this, cx| {
             let of = at.clone();
-            let image = cx.background_spawn(async move { pictures::load(&of.picture(&from, &named.path).ok()?, ROOM) }).await;
+            let image =
+                cx.background_spawn(async move { pictures::load(&of.picture(&from, &named.path).ok()?, ROOM) }).await;
             let _ = this.update(cx, |this, cx| {
                 if this.at != Some(at) {
                     return;
@@ -218,7 +225,8 @@ impl Files {
 
     /// Lets go of the pictures that were not drawn for the longest time, when there are too many.
     fn forget(&mut self, now: Instant, cx: &mut Context<Self>) {
-        let mut held: Vec<&mut Picture> = self.pictures.values_mut().flatten().filter(|picture| picture.image.is_some()).collect();
+        let mut held: Vec<&mut Picture> =
+            self.pictures.values_mut().flatten().filter(|picture| picture.image.is_some()).collect();
         held.sort_by_key(|picture| picture.drawn);
         let many = held.len().saturating_sub(KEPT);
         for picture in held.into_iter().take(many).filter(|picture| picture.drawn + DRAWN < now) {
@@ -230,17 +238,36 @@ impl Files {
     pub fn prepare_sent(&mut self, message: i64, backend: &Arc<Backend>, cx: &mut Context<Self>) {
         let (backend, there) = (backend.clone(), self.computer.is_some());
         // Without an answer from there its words stay.
-        self.prepare_these(message, move || backend.pictures(message).map_or(if there { None } else { Some(Vec::new()) }, |found| Some(found.unwrap_or_default())), cx);
+        self.prepare_these(
+            message,
+            move || {
+                backend
+                    .pictures(message)
+                    .map_or(if there { None } else { Some(Vec::new()) }, |found| Some(found.unwrap_or_default()))
+            },
+            cx,
+        );
     }
 
     /// The same for one that no agent has written down yet, by the copies that its text names.
     pub fn prepare_pending(&mut self, key: i64, text: String, backend: &Arc<Backend>, cx: &mut Context<Self>) {
         let backend = backend.clone();
-        self.prepare_these(key, move || Some(backend.copies(&text).into_iter().map(|(_, copy)| copy.map_or(Sent::Gone, Sent::File)).collect()), cx);
+        self.prepare_these(
+            key,
+            move || {
+                Some(backend.copies(&text).into_iter().map(|(_, copy)| copy.map_or(Sent::Gone, Sent::File)).collect())
+            },
+            cx,
+        );
     }
 
     /// Nothing from `find` when nobody knows them yet.
-    fn prepare_these(&mut self, message: i64, find: impl FnOnce() -> Option<Vec<Sent>> + Send + 'static, cx: &mut Context<Self>) {
+    fn prepare_these(
+        &mut self,
+        message: i64,
+        find: impl FnOnce() -> Option<Vec<Sent>> + Send + 'static,
+        cx: &mut Context<Self>,
+    ) {
         let (now, there) = (Instant::now(), self.computer.is_some() && message >= 0);
         let small = self.sent.entry(message).or_default();
         small.near = Some(now);
@@ -250,7 +277,9 @@ impl Files {
         (small.reading, small.asked) = (true, Some(now));
         self.asking |= there;
         cx.spawn(async move |this, cx| {
-            let read = async move { find().map(|found| found.iter().map(|picture| pictures::load(picture, [SMALL; 2])).collect::<Vec<_>>()) };
+            let read = async move {
+                find().map(|found| found.iter().map(|picture| pictures::load(picture, [SMALL; 2])).collect::<Vec<_>>())
+            };
             let read = cx.background_spawn(read).await;
             let _ = this.update(cx, |this, cx| {
                 // Another session may be here.
@@ -261,7 +290,13 @@ impl Files {
                 }
                 if let Some(read) = read {
                     small.known = true;
-                    small.pictures.replace(read).into_iter().flatten().flatten().for_each(|old| cx.drop_image(old, None));
+                    small
+                        .pictures
+                        .replace(read)
+                        .into_iter()
+                        .flatten()
+                        .flatten()
+                        .for_each(|old| cx.drop_image(old, None));
                     this.forget_small(now, cx);
                     cx.emit(PictureRead(Some(message)));
                 }
@@ -277,7 +312,9 @@ impl Files {
         let mut held: usize = self.sent.values().map(count).sum();
         while held > SMALL_KEPT {
             // Those that no agent has written down yet are only prepared once.
-            let far = self.sent.iter_mut().filter(|(key, small)| **key >= 0 && small.pictures.is_some() && small.near.is_some_and(|near| near + DRAWN < now));
+            let far = self.sent.iter_mut().filter(|(key, small)| {
+                **key >= 0 && small.pictures.is_some() && small.near.is_some_and(|near| near + DRAWN < now)
+            });
             let Some((_, oldest)) = far.min_by_key(|(_, small)| small.near) else { return };
             held -= count(oldest);
             oldest.asked = None;
@@ -314,24 +351,48 @@ impl Files {
 /// One of the pictures that a person sent.
 fn shot(backend: &Arc<Backend>, (message, ix): (i64, usize), name: String) -> Shot {
     let backend = backend.clone();
-    Shot::new(name, false, move || Ok(backend.pictures(message)?.and_then(|found| found.into_iter().nth(ix)).unwrap_or(Sent::Gone)))
+    Shot::new(name, false, move || {
+        Ok(backend.pictures(message)?.and_then(|found| found.into_iter().nth(ix)).unwrap_or(Sent::Gone))
+    })
 }
 
 /// The `count` pictures that a person sent with a message. Each has its place from the start, so nothing jumps. Those on
 /// another computer are words until it gave them.
-pub fn sent_pictures(files: &Entity<Files>, backend: &Arc<Backend>, message: i64, count: usize, cx: &App) -> Stateful<Div> {
+pub fn sent_pictures(
+    files: &Entity<Files>,
+    backend: &Arc<Backend>,
+    message: i64,
+    count: usize,
+    cx: &App,
+) -> Stateful<Div> {
     // Else the pictures of two messages have the same ids, and one takes the clicks of the other.
-    let row = h_flex().id(("pictures", message as u64)).max_w(relative(0.82)).flex_wrap().justify_end().gap(theme::CLOSE);
+    let row =
+        h_flex().id(("pictures", message as u64)).max_w(relative(0.82)).flex_wrap().justify_end().gap(theme::CLOSE);
     let read = files.read(cx).sent.get(&message);
-    if let Some(computer) = files.read(cx).computer.as_ref().filter(|_| message >= 0 && !read.is_some_and(|read| read.known)) {
+    if let Some(computer) =
+        files.read(cx).computer.as_ref().filter(|_| message >= 0 && !read.is_some_and(|read| read.known))
+    {
         let what = if count == 1 { "Picture".into() } else { format!("{count} pictures") };
         let words = format!("{what} on {}", shown_path(computer));
-        return row.child(chip("sent", Icon::new(assets::IconName::Image), cx).max_w_full().font_family(cx.theme().font_family.clone()).child(div().min_w_0().truncate().child(words)));
+        return row.child(
+            chip("sent", Icon::new(assets::IconName::Image), cx)
+                .max_w_full()
+                .font_family(cx.theme().font_family.clone())
+                .child(div().min_w_0().truncate().child(words)),
+        );
     }
     let read = read.and_then(|read| read.pictures.as_ref());
     row.children((0..count).map(|ix| {
         let label = if count == 1 { "Picture".into() } else { format!("Picture {} of {count}", ix + 1) };
-        let tile = v_flex().id(("sent", ix)).role(Role::Image).aria_label(label.clone()).test_support().flex_none().size(theme::SENT).rounded(theme::SURFACE_RADIUS).overflow_hidden();
+        let tile = v_flex()
+            .id(("sent", ix))
+            .role(Role::Image)
+            .aria_label(label.clone())
+            .test_support()
+            .flex_none()
+            .size(theme::SENT)
+            .rounded(theme::SURFACE_RADIUS)
+            .overflow_hidden();
         let tile = tile.bg(cx.theme().muted).items_center().justify_center().gap(theme::TIGHT);
         match read.map(|read| read.get(ix).cloned().flatten()) {
             None => tile,
@@ -339,13 +400,21 @@ pub fn sent_pictures(files: &Entity<Files>, backend: &Arc<Backend>, message: i64
                 let shot = shot(backend, (message, ix), label);
                 let open = shot.clone();
                 // It can be read again once the agent has written it down.
-                tile.when(message >= 0, |d| shot.menu(d.cursor_pointer().on_click(move |_, window, cx| open.enlarge(window, cx)), None)).child(img(image).size_full().object_fit(ObjectFit::Cover).rounded(theme::SURFACE_RADIUS))
+                tile.when(message >= 0, |d| {
+                    shot.menu(d.cursor_pointer().on_click(move |_, window, cx| open.enlarge(window, cx)), None)
+                })
+                .child(img(image).size_full().object_fit(ObjectFit::Cover).rounded(theme::SURFACE_RADIUS))
             }
             Some(None) => {
                 let quiet = cx.theme().muted_foreground;
-                let tile = tile.aria_label(format!("{label}, cannot be shown")).text_size(theme::SMALL).text_color(quiet);
-                let why = tip("This picture cannot be shown".into(), |_| "It is no longer there, or is of a kind that AgentMind cannot read".into());
-                tile.tooltip(why).child(Icon::new(assets::IconName::Image).with_size(theme::SMALL_ICON)).child("Not shown")
+                let tile =
+                    tile.aria_label(format!("{label}, cannot be shown")).text_size(theme::SMALL).text_color(quiet);
+                let why = tip("This picture cannot be shown".into(), |_| {
+                    "It is no longer there, or is of a kind that AgentMind cannot read".into()
+                });
+                tile.tooltip(why)
+                    .child(Icon::new(assets::IconName::Image).with_size(theme::SMALL_ICON))
+                    .child("Not shown")
             }
         }
     }))
@@ -376,7 +445,10 @@ fn tip(whole: String, says: impl Fn(&App) -> String + 'static) -> impl Fn(&mut W
         let (whole, says) = (whole.clone(), says(cx));
         let tip = Tooltip::element(move |_, cx| {
             let quiet = cx.theme().muted_foreground;
-            v_flex().max_w(theme::DIALOG_WIDTH).child(whole.clone()).when(!says.is_empty(), |d| d.child(div().text_color(quiet).child(says.clone())))
+            v_flex()
+                .max_w(theme::DIALOG_WIDTH)
+                .child(whole.clone())
+                .when(!says.is_empty(), |d| d.child(div().text_color(quiet).child(says.clone())))
         });
         tip.build(window, cx)
     }
@@ -399,9 +471,13 @@ pub fn leads(files: &Entity<Files>, path: String, line: Option<u32>, on: Statefu
             cx.write_to_clipboard(ClipboardItem::new_string(whole));
         }))]
     });
-    on.on_hover(move |on, _, cx| if *on { look.update(cx, |files, cx| files.look(hovered.clone(), cx)) })
-        .tooltip(tip(whole, move |cx| says.read(cx).says(&asked)))
-        .on_click(move |_, _, cx| go.update(cx, |files, cx| files.go(path.clone(), line, cx)))
+    on.on_hover(move |on, _, cx| {
+        if *on {
+            look.update(cx, |files, cx| files.look(hovered.clone(), cx))
+        }
+    })
+    .tooltip(tip(whole, move |cx| says.read(cx).says(&asked)))
+    .on_click(move |_, _, cx| go.update(cx, |files, cx| files.go(path.clone(), line, cx)))
 }
 
 pub fn icon(kind: Option<Kind>) -> Icon {

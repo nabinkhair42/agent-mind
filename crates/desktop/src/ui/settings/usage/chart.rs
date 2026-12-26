@@ -41,7 +41,14 @@ impl Plot for Smooth {
         self.real.tooltip_state(position, bounds, cx)
     }
 
-    fn tooltip(&self, state: &TooltipState, cursor: gpui::Point<Pixels>, bounds: Bounds<Pixels>, window: &mut Window, cx: &mut App) -> Option<AnyElement> {
+    fn tooltip(
+        &self,
+        state: &TooltipState,
+        cursor: gpui::Point<Pixels>,
+        bounds: Bounds<Pixels>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Option<AnyElement> {
         self.real.tooltip(state, cursor, bounds, window, cx)
     }
 }
@@ -59,30 +66,69 @@ pub fn draw(times: &[String], values: &[i64], cost: bool, cx: &App) -> Div {
     let whole: Say = if cost { words::money } else { |n| words::number(n as usize) };
     let short: Say = if cost { words::money_short } else { words::tokens };
     let area = |points: Vec<Point>| {
-        let area = AreaChart::new(points).x(|(name, _)| name.clone()).y(|(_, n)| *n).stroke(theme.link).fill(theme.link.opacity(0.1)).linear().name(unit);
-        area.x_axis(false).y_domain(0., (step * LINES) as f64).y_padding(0., 0.).grid_dashed(false).tooltip_value(move |_, _, n| whole(n as i64).into())
+        let area = AreaChart::new(points)
+            .x(|(name, _)| name.clone())
+            .y(|(_, n)| *n)
+            .stroke(theme.link)
+            .fill(theme.link.opacity(0.1))
+            .linear()
+            .name(unit);
+        area.x_axis(false)
+            .y_domain(0., (step * LINES) as f64)
+            .y_padding(0., 0.)
+            .grid_dashed(false)
+            .tooltip_value(move |_, _, n| whole(n as i64).into())
     };
     let exact: Vec<f64> = values.iter().map(|n| *n as f64).collect();
     let between = (PIECES / values.len().max(1)).max(4);
     let drawn = area(chart::smooth(&exact, between).into_iter().map(|n| (SharedString::default(), n)).collect());
     let real = area(times.iter().zip(exact).map(|(time, n)| (words::time(time, today).into(), n)).collect());
-    let label = most.map(|(when, n)| format!("{unit} over time. The most was {} at {when}.", whole(n))).unwrap_or_default();
+    let label =
+        most.map(|(when, n)| format!("{unit} over time. The most was {} at {when}.", whole(n))).unwrap_or_default();
 
-    let name = || div().absolute().text_size(theme::SMALL).line_height(theme::APART).text_color(theme.muted_foreground).font_features(theme::numbers());
-    let lines = (0..=LINES).map(|n| name().right_0().top(relative(1. - n as f32 / LINES as f32)).mt(-theme::APART / 2.).child(short(step * n)));
+    let name = || {
+        div()
+            .absolute()
+            .text_size(theme::SMALL)
+            .line_height(theme::APART)
+            .text_color(theme.muted_foreground)
+            .font_features(theme::numbers())
+    };
+    let lines = (0..=LINES).map(|n| {
+        name().right_0().top(relative(1. - n as f32 / LINES as f32)).mt(-theme::APART / 2.).child(short(step * n))
+    });
     // The first, the middle and the last are enough to find the others.
     let last = times.len().saturating_sub(1);
-    let below = [0, last.div_ceil(2), last].into_iter().enumerate().filter(|(place, ix)| *place == 0 || *ix > (*place - 1) * last.div_ceil(2)).map(|(place, ix)| {
-        let words = name().child(words::time_short(&times[ix]));
-        match place {
-            0 => words.left_0(),
-            1 => words.left(relative(ix as f32 / last as f32)).w(theme::CHART_NAME).ml(-theme::CHART_NAME / 2.).text_center(),
-            _ => words.right_0(),
-        }
+    let below = [0, last.div_ceil(2), last]
+        .into_iter()
+        .enumerate()
+        .filter(|(place, ix)| *place == 0 || *ix > (*place - 1) * last.div_ceil(2))
+        .map(|(place, ix)| {
+            let words = name().child(words::time_short(&times[ix]));
+            match place {
+                0 => words.left_0(),
+                1 => words
+                    .left(relative(ix as f32 / last as f32))
+                    .w(theme::CHART_NAME)
+                    .ml(-theme::CHART_NAME / 2.)
+                    .text_center(),
+                _ => words.right_0(),
+            }
+        });
+    let plot = div().relative().size_full().border_b_1().border_color(theme.border).child(Smooth {
+        drawn,
+        real,
+        label: label.into(),
     });
-    let plot = div().relative().size_full().border_b_1().border_color(theme.border).child(Smooth { drawn, real, label: label.into() });
     let plot = div().flex_1().min_w_0().h_full().child(plot);
     div()
-        .child(div().flex().gap(theme::NEAR).h(theme::CHART).child(div().relative().flex_none().w(theme::CHART_NAMES).h_full().children(lines)).child(plot))
+        .child(
+            div()
+                .flex()
+                .gap(theme::NEAR)
+                .h(theme::CHART)
+                .child(div().relative().flex_none().w(theme::CHART_NAMES).h_full().children(lines))
+                .child(plot),
+        )
         .child(div().relative().h(theme::APART).mt(theme::CLOSE).ml(theme::CHART_NAMES + theme::NEAR).children(below))
 }

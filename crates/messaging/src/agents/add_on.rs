@@ -1,9 +1,9 @@
 //! The add-on in Claude Code: whether it is there, and adding, moving and removing it.
 
-use super::{Last, QUICK, STATES, ask_agent, older};
 use super::run::run;
-use crate::{Agent, AgentState, Blocked, FollowUps, Res};
+use super::{Last, QUICK, STATES, ask_agent, older};
 use crate::delivery;
+use crate::{Agent, AgentState, Blocked, FollowUps, Res};
 use serde_json::Value;
 use std::path::Path;
 use std::sync::Mutex;
@@ -25,7 +25,8 @@ pub(super) fn claude_mod() -> Res<FollowUps> {
 }
 
 pub(super) fn mod_in(listed: &str) -> Res<FollowUps> {
-    let plugins: Vec<Value> = serde_json::from_str(listed).map_err(|_| "Claude Code did not list its plugins in a form AgentMind can read.")?;
+    let plugins: Vec<Value> = serde_json::from_str(listed)
+        .map_err(|_| "Claude Code did not list its plugins in a form AgentMind can read.")?;
     Ok(match plugins.iter().find(|p| p["id"] == ADD_ON) {
         Some(plugin) if plugin["enabled"] == true => FollowUps::Ready,
         Some(_) => FollowUps::ModOff,
@@ -45,7 +46,8 @@ pub fn add_mod(place: Option<(&Path, &Path)>) -> Res<()> {
     let done = match claude_mod()? {
         FollowUps::ModOff => change(&["enable", ADD_ON]),
         FollowUps::ModMissing => {
-            let (folder, program) = place.ok_or("AgentMind cannot find its add-on. Install AgentMind on this computer first, then try again.")?;
+            let (folder, program) = place
+                .ok_or("AgentMind cannot find its add-on. Install AgentMind on this computer first, then try again.")?;
             install(folder, program)
         }
         _ => Ok(()),
@@ -58,7 +60,8 @@ pub fn add_mod(place: Option<(&Path, &Path)>) -> Res<()> {
 /// whose folder may be gone, or an older one. Never adds it for someone who does not have it, and leaves one that is off.
 pub fn move_mod(data: &Path, folder: &Path, program: &Path) -> Res<()> {
     let _one = CHANGING.lock().unwrap_or_else(|e| e.into_inner());
-    let list = |args: &[&str]| run("claude", &[&["plugin"], args, &["list", "--json"]].concat(), None, QUICK)?.checked();
+    let list =
+        |args: &[&str]| run("claude", &[&["plugin"], args, &["list", "--json"]].concat(), None, QUICK)?.checked();
     let plugins: Vec<Value> = serde_json::from_str(&list(&[])?)?;
     // Between taking it out and adding it again AgentMind can end, and then the next one goes on here.
     let moves = data.join("claude-mod-moves");
@@ -70,8 +73,11 @@ pub fn move_mod(data: &Path, folder: &Path, program: &Path) -> Res<()> {
     let Some(plugin) = plugins.iter().find(|p| p["id"] == ADD_ON && p["enabled"] == true) else { return Ok(()) };
     let markets: Vec<Value> = serde_json::from_str(&list(&["marketplace"])?)?;
     // One that does not come from a folder was not added by AgentMind.
-    let Some(from) = markets.iter().find(|m| m["name"] == "agentmind").and_then(|m| m["path"].as_str()) else { return Ok(()) };
-    let same = Path::new(from).canonicalize().is_ok_and(|from| folder.canonicalize().is_ok_and(|folder| from == folder));
+    let Some(from) = markets.iter().find(|m| m["name"] == "agentmind").and_then(|m| m["path"].as_str()) else {
+        return Ok(());
+    };
+    let same =
+        Path::new(from).canonicalize().is_ok_and(|from| folder.canonicalize().is_ok_and(|folder| from == folder));
     if same && !older(plugin["version"].as_str().unwrap_or_default(), env!("CARGO_PKG_VERSION")) {
         return Ok(());
     }

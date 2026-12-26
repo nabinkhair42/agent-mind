@@ -28,14 +28,21 @@ fn text_can_be_read_wherever_it_stands() {
     for (look, c) in [("light", &LIGHT), ("dark", &DARK)] {
         let clear = "#00000000";
         let mut pairs = vec![(c.ink, c.bubble, clear), (c.quiet, c.composer, clear)];
-        pairs.extend([c.filled, c.filled_top, c.filled_hover, c.filled_hover_top, c.danger_fill, c.danger_hover].map(|below| (c.on_filled, below, clear)));
+        pairs.extend(
+            [c.filled, c.filled_top, c.filled_hover, c.filled_hover_top, c.danger_fill, c.danger_hover]
+                .map(|below| (c.on_filled, below, clear)),
+        );
         for state in [clear, c.hover] {
             pairs.push((c.label, c.side, state));
             pairs.extend([c.quiet, c.danger, c.added].map(|text| (text, c.raised, state)));
         }
         for state in [clear, c.hover, c.selected] {
             pairs.extend([(c.title, c.side, state), (c.title, c.canvas, state)]);
-            pairs.extend([c.canvas, c.tray].iter().flat_map(|below| [c.ink, c.quiet, c.danger, c.added].map(|text| (text, *below, state))));
+            pairs.extend(
+                [c.canvas, c.tray]
+                    .iter()
+                    .flat_map(|below| [c.ink, c.quiet, c.danger, c.added].map(|text| (text, *below, state))),
+            );
         }
         pairs.extend([c.canvas, c.side, c.tray, c.raised, c.composer].map(|below| (c.accent, below, clear)));
         pairs.extend([(c.danger, c.composer, clear), (c.ink, c.composer, clear), (c.ink, c.raised, c.selected)]);
@@ -48,7 +55,10 @@ fn text_can_be_read_wherever_it_stands() {
             assert!(found >= 4.5, "{look}: {text} on {below} with {state} is {found:.2}");
         }
         let amber = parse(&format!("#{:06x}", AMBER[(look == "dark") as usize]));
-        assert!([c.canvas, c.composer, c.raised].iter().all(|below| contrast(amber, parse(below)) >= 3.), "{look}: the amber ring");
+        assert!(
+            [c.canvas, c.composer, c.raised].iter().all(|below| contrast(amber, parse(below)) >= 3.),
+            "{look}: the amber ring"
+        );
         // The parts of the bar by type, against the page and against each other.
         let greys = KIND_GREYS[(look == "dark") as usize].map(|grey| parse(&format!("#{grey:06x}")));
         for (ix, grey) in greys.iter().enumerate() {
@@ -56,7 +66,10 @@ fn text_can_be_read_wherever_it_stands() {
             assert!(greys[..ix].iter().all(|other| contrast(*grey, *other) >= 1.6), "{look}: part {ix} beside another");
         }
         // The word for a state, on its tint.
-        for (color, below) in [c.accent, c.added, c.danger, c.quiet].iter().flat_map(|color| [c.canvas, c.side, c.tray, c.raised, c.composer].map(|below| (*color, below))) {
+        for (color, below) in [c.accent, c.added, c.danger, c.quiet]
+            .iter()
+            .flat_map(|color| [c.canvas, c.side, c.tray, c.raised, c.composer].map(|below| (*color, below)))
+        {
             let strong = |color: &str, strength: f32| {
                 let [r, g, b, _] = parse(color);
                 [r, g, b, strength]

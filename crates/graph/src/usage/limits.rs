@@ -33,7 +33,9 @@ pub struct Limit {
 impl Limit {
     /// It began anew since, so nobody knows how much of it is used.
     pub fn is_over(&self, now: i64) -> bool {
-        self.until.or((self.minutes > 0).then(|| self.at.saturating_add(self.minutes * 60))).is_some_and(|until| until <= now)
+        self.until
+            .or((self.minutes > 0).then(|| self.at.saturating_add(self.minutes * 60)))
+            .is_some_and(|until| until <= now)
     }
 
     fn new(agent: Agent, minutes: i64, used: f64, until: Option<i64>, at: i64) -> Self {
@@ -42,7 +44,12 @@ impl Limit {
 
     /// One that a program or another computer told, as far as it is believed here.
     pub fn checked(self) -> Self {
-        Self { minutes: self.minutes.clamp(0, 527_040), used: self.used.clamp(0., 999.), until: self.until.filter(|until| (1..1 << 40).contains(until)), ..self }
+        Self {
+            minutes: self.minutes.clamp(0, 527_040),
+            used: self.used.clamp(0., 999.),
+            until: self.until.filter(|until| (1..1 << 40).contains(until)),
+            ..self
+        }
     }
 }
 
@@ -61,7 +68,9 @@ pub(super) fn keep(tx: &Transaction, limits: &[Limit]) -> Result<()> {
 /// By agent, the shortest window first and a limit of money last.
 pub fn limits(conn: &Connection) -> Result<Vec<Limit>> {
     conn.prepare_cached("SELECT agent, minutes, used, until, at FROM allowance ORDER BY agent, minutes = 0, minutes")?
-        .query_map([], |r| Ok(Limit { agent: r.get(0)?, minutes: r.get(1)?, used: r.get(2)?, until: r.get(3)?, at: r.get(4)? }))?
+        .query_map([], |r| {
+            Ok(Limit { agent: r.get(0)?, minutes: r.get(1)?, used: r.get(2)?, until: r.get(3)?, at: r.get(4)? })
+        })?
         .collect()
 }
 
@@ -91,7 +100,13 @@ pub(super) fn codex(told: &Value, at: i64) -> Vec<Limit> {
     }
     let window = |name| {
         let window = &told[name];
-        Some(Limit::new(Agent::Codex, window["window_minutes"].as_i64().filter(|minutes| *minutes > 0)?, window["used_percent"].as_f64()?, window["resets_at"].as_i64(), at))
+        Some(Limit::new(
+            Agent::Codex,
+            window["window_minutes"].as_i64().filter(|minutes| *minutes > 0)?,
+            window["used_percent"].as_f64()?,
+            window["resets_at"].as_i64(),
+            at,
+        ))
     };
     ["primary", "secondary"].into_iter().filter_map(window).collect()
 }

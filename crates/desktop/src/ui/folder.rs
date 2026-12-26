@@ -25,21 +25,22 @@ pub fn is_there(folder: &Path) -> bool {
 
 /// Marks a folder in the file manager. On a Mac a folder can be a program, which opening it would start.
 pub fn show(folder: PathBuf, window: &Window, cx: &App) {
-    window.spawn(cx, async move |cx| {
-        let asked = folder.clone();
-        if !cx.background_spawn(async move { is_there(&asked) }).await {
-            failed("The folder cannot be opened", GONE.into(), cx);
-        } else {
-            // Windows finds nothing by a path with `/` in it.
-            let folder: PathBuf = folder.components().collect();
-            let _ = cx.update(|_, cx| match folder.parent() {
-                Some(_) => cx.reveal_path(&folder),
-                // The top of a drive or a network share lies in no folder to mark it in, and is never a program.
-                None => cx.open_with_system(&folder),
-            });
-        }
-    })
-    .detach();
+    window
+        .spawn(cx, async move |cx| {
+            let asked = folder.clone();
+            if !cx.background_spawn(async move { is_there(&asked) }).await {
+                failed("The folder cannot be opened", GONE.into(), cx);
+            } else {
+                // Windows finds nothing by a path with `/` in it.
+                let folder: PathBuf = folder.components().collect();
+                let _ = cx.update(|_, cx| match folder.parent() {
+                    Some(_) => cx.reveal_path(&folder),
+                    // The top of a drive or a network share lies in no folder to mark it in, and is never a program.
+                    None => cx.open_with_system(&folder),
+                });
+            }
+        })
+        .detach();
 }
 
 const GONE: &str = "The folder was moved or deleted.";
@@ -58,7 +59,11 @@ pub fn find_code() {
         } else if cfg!(windows) {
             // Not `code.cmd`: that would need a shell.
             let app = Path::new("Microsoft VS Code").join("Code.exe");
-            [from("LOCALAPPDATA").map(|at| at.join("Programs")), from("ProgramFiles")].into_iter().flatten().map(|at| at.join(&app)).collect()
+            [from("LOCALAPPDATA").map(|at| at.join("Programs")), from("ProgramFiles")]
+                .into_iter()
+                .flatten()
+                .map(|at| at.join(&app))
+                .collect()
         } else {
             std::env::var_os("PATH").iter().flat_map(std::env::split_paths).map(|at| at.join("code")).collect()
         };
@@ -97,7 +102,9 @@ fn start_code(with: impl FnOnce() -> Option<[OsString; 2]> + Send + 'static, win
     std::thread::spawn(move || {
         let why = match with() {
             // Set by a VS Code that started AgentMind, it makes the next one run what it is given as a program.
-            Some(with) => Command::new(code).args(with).env_remove("ELECTRON_RUN_AS_NODE").status().err().map(|e| e.to_string()),
+            Some(with) => {
+                Command::new(code).args(with).env_remove("ELECTRON_RUN_AS_NODE").status().err().map(|e| e.to_string())
+            }
             None => Some(GONE.into()),
         };
         why.map(|why| tell.send_blocking(why))

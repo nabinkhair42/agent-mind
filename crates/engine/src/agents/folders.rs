@@ -31,12 +31,15 @@ impl Folders {
     /// This person's own. Creates the data folder.
     pub fn find() -> Res<Self> {
         let home = std::env::home_dir().ok_or("cannot find your home folder")?;
-        let folder = |var: &str, default: &str| match std::env::var_os(var).filter(|path| !path.is_empty()).map(PathBuf::from) {
-            None => Ok(home.join(default)),
-            Some(path) if path.is_absolute() => Ok(path),
-            // It would become a folder inside the one AgentMind was started from.
-            Some(path) => Err(format!("{var} is set to {}, which is not a full path on this computer.", path.display())),
-        };
+        let folder =
+            |var: &str, default: &str| match std::env::var_os(var).filter(|path| !path.is_empty()).map(PathBuf::from) {
+                None => Ok(home.join(default)),
+                Some(path) if path.is_absolute() => Ok(path),
+                // It would become a folder inside the one AgentMind was started from.
+                Some(path) => {
+                    Err(format!("{var} is set to {}, which is not a full path on this computer.", path.display()))
+                }
+            };
         // shortcut: OpenCode on Windows is assumed to use the same folders as on Linux, check on a Windows PC.
         let xdg = |var: &str, default: &str| folder(var, default).map(|path| path.join("opencode"));
         let editors = match std::env::consts::OS {
@@ -74,7 +77,9 @@ impl Folders {
         ]);
         // AgentMind writes one down only because Cursor does not. If it ever does, that one counts.
         let mut ours = transcripts(&[(Agent::Cursor, &self.data.join("cursor"))]);
-        ours.retain(|(_, file)| !all.iter().any(|(agent, own)| *agent == Agent::Cursor && own.file_name() == file.file_name()));
+        ours.retain(|(_, file)| {
+            !all.iter().any(|(agent, own)| *agent == Agent::Cursor && own.file_name() == file.file_name())
+        });
         all.append(&mut ours);
         all
     }
@@ -86,7 +91,12 @@ impl Folders {
     }
 
     pub fn homes(&self) -> messaging::Homes {
-        messaging::Homes { data: self.data.clone(), codex: self.codex.clone(), opencode: self.opencode_state.clone(), vscode: self.vscode.clone() }
+        messaging::Homes {
+            data: self.data.clone(),
+            codex: self.codex.clone(),
+            opencode: self.opencode_state.clone(),
+            vscode: self.vscode.clone(),
+        }
     }
 
     pub fn graph(&self) -> PathBuf {

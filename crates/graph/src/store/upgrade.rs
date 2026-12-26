@@ -3,8 +3,8 @@
 use super::names::clean_names;
 use super::{clean_body, triggers};
 use crate::ingest::{Agent, parent_session};
-use crate::{rollout, secrets, usage};
 use crate::store::LATEST_TIME;
+use crate::{rollout, secrets, usage};
 use rusqlite::{Connection, OptionalExtension, Result, Transaction, TransactionBehavior, params};
 use std::path::Path;
 
@@ -21,7 +21,11 @@ pub(super) fn upgrade(conn: &mut Connection) -> Result<()> {
     }
     // With the time, a session's latest message is found without reading all of them. Takes about 8 seconds, once, for 900,000 messages.
     tx.execute_batch("CREATE INDEX IF NOT EXISTS edge_dst_at ON edge(dst, rel, at); DROP INDEX IF EXISTS edge_dst;")?;
-    if !tx.query_row("SELECT EXISTS (SELECT 1 FROM sqlite_master WHERE name = 'search_ai' AND instr(sql, 'indexed_to'))", [], |r| r.get(0))? {
+    if !tx.query_row(
+        "SELECT EXISTS (SELECT 1 FROM sqlite_master WHERE name = 'search_ai' AND instr(sql, 'indexed_to'))",
+        [],
+        |r| r.get(0),
+    )? {
         tx.execute_batch(&triggers())?;
     }
     if lacks(&tx, "source", "hash")? {
@@ -160,13 +164,15 @@ pub(super) fn clean_again(conn: &mut Connection) -> Result<()> {
             update.execute(params![id, label, body])?;
         }
         let mut titles = tx.prepare("SELECT path, title FROM source")?;
-        let titles = titles.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<Result<Vec<(String, String)>>>()?;
+        let titles =
+            titles.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<Result<Vec<(String, String)>>>()?;
         for (path, title) in titles {
             tx.execute("UPDATE source SET title = ?2 WHERE path = ?1", [path, secrets::clean(&title)])?;
         }
         clean_names(&tx)?; // After the titles: the old ones have come into it.
         let mut thoughts = tx.prepare("SELECT rowid, title FROM thought WHERE title <> ''")?;
-        let thoughts = thoughts.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<Result<Vec<(i64, String)>>>()?;
+        let thoughts =
+            thoughts.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<Result<Vec<(i64, String)>>>()?;
         for (id, title) in thoughts {
             tx.execute("UPDATE thought SET title = ?2 WHERE rowid = ?1", params![id, secrets::clean(&title)])?;
         }
@@ -198,7 +204,8 @@ fn reread_moved(tx: &Transaction) -> Result<()> {
     let all = all.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<Result<Vec<(String, String)>>>()?;
     for (path, cwd) in all {
         let named = cwd.replace(|c: char| !c.is_ascii_alphanumeric(), "-");
-        let its = Path::new(&path).parent().and_then(Path::file_name).is_some_and(|folder| folder.to_string_lossy() == named);
+        let its =
+            Path::new(&path).parent().and_then(Path::file_name).is_some_and(|folder| folder.to_string_lossy() == named);
         if Agent::of_source(&path) == Agent::Claude && parent_session(Path::new(&path)).is_none() && !its {
             tx.execute("UPDATE source SET size = -1, hash = 0 WHERE path = ?1", [path])?;
         }

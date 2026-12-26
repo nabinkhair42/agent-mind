@@ -59,21 +59,34 @@ pub struct Asked {
 
 /// The same as `answer` for a session on another computer of the team, whose engine gives it to the one here.
 pub fn answer_there(store: &Store, computer: &str, session: &str, question: &str) -> Result<String, String> {
-    ask_there(store, computer, session, question, ENGINE, THERE).unwrap_or_else(|e| Err(e.to_string())).map_err(|why| one_line(&why))
+    ask_there(store, computer, session, question, ENGINE, THERE)
+        .unwrap_or_else(|e| Err(e.to_string()))
+        .map_err(|why| one_line(&why))
 }
 
-fn ask_there(store: &Store, computer: &str, session: &str, question: &str, engine: Duration, limit: Duration) -> Res<Result<String, String>> {
+fn ask_there(
+    store: &Store,
+    computer: &str,
+    session: &str,
+    question: &str,
+    engine: Duration,
+    limit: Duration,
+) -> Res<Result<String, String>> {
     check(question)?;
     store.conn.execute_batch(QUESTIONS)?;
     let sql = "INSERT INTO question(computer, session, text, at) VALUES (?1, ?2, ?3, unixepoch()) RETURNING id";
     let id: i64 = store.conn.query_row(sql, params![computer, session, secrets::clean(question)], |r| r.get(0))?;
     let begun = Instant::now();
     let answer = loop {
-        let row = store.conn.query_row("SELECT taken, answer, why FROM question WHERE id = ?1", [id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)));
+        let row = store.conn.query_row("SELECT taken, answer, why FROM question WHERE id = ?1", [id], |r| {
+            Ok((r.get(0)?, r.get(1)?, r.get(2)?))
+        });
         break match row? {
             (_, Some(answer), _) => Ok(answer),
             (_, _, Some(why)) => Err(why),
-            (false, ..) if begun.elapsed() > engine => Err("It is on another computer, and AgentMind does not run here to ask that one.".into()),
+            (false, ..) if begun.elapsed() > engine => {
+                Err("It is on another computer, and AgentMind does not run here to ask that one.".into())
+            }
             _ if begun.elapsed() > engine + limit => Err("Its computer did not answer in time.".into()),
             _ => {
                 std::thread::sleep(Duration::from_millis(100));
@@ -93,8 +106,11 @@ pub fn questions(store: &Store) -> Res<Vec<Asked>> {
         return Ok(Vec::new());
     }
     store.conn.execute("DELETE FROM question WHERE at < unixepoch() - 600", [])?;
-    let mut stmt = store.conn.prepare_cached("UPDATE question SET taken = 1 WHERE NOT taken RETURNING id, computer, session, text")?;
-    let asked = stmt.query_map([], |r| Ok(Asked { id: r.get(0)?, computer: r.get(1)?, session: r.get(2)?, text: r.get(3)? }))?;
+    let mut stmt = store
+        .conn
+        .prepare_cached("UPDATE question SET taken = 1 WHERE NOT taken RETURNING id, computer, session, text")?;
+    let asked =
+        stmt.query_map([], |r| Ok(Asked { id: r.get(0)?, computer: r.get(1)?, session: r.get(2)?, text: r.get(3)? }))?;
     Ok(asked.collect::<Result<_, _>>()?)
 }
 
@@ -109,14 +125,23 @@ pub fn told(store: &Store, id: i64, answer: Result<String, String>) -> Res<()> {
 }
 
 fn check(question: &str) -> Res<()> {
-    if question.trim().is_empty() || question.len() > MAX_BYTES { Err("The question is empty or too long.".into()) } else { Ok(()) }
+    if question.trim().is_empty() || question.len() > MAX_BYTES {
+        Err("The question is empty or too long.".into())
+    } else {
+        Ok(())
+    }
 }
 
 fn ask(store: &Store, homes: &Homes, session: &str, question: &str, limit: Duration) -> Res<String> {
     check(question)?;
     // The transcripts of helpers can carry the session's id too, and lie deeper.
-    let source = store.conn.query_row("SELECT path, cwd FROM source WHERE session = ?1 AND cwd <> '' ORDER BY length(path) LIMIT 1", [session], |r| Ok((r.get(0)?, r.get(1)?)));
-    let (path, cwd): (String, String) = source.optional()?.filter(|_| is_id(session)).ok_or("It is not on this computer.")?;
+    let source = store.conn.query_row(
+        "SELECT path, cwd FROM source WHERE session = ?1 AND cwd <> '' ORDER BY length(path) LIMIT 1",
+        [session],
+        |r| Ok((r.get(0)?, r.get(1)?)),
+    );
+    let (path, cwd): (String, String) =
+        source.optional()?.filter(|_| is_id(session)).ok_or("It is not on this computer.")?;
     let (agent, program, args) = match Agent::of_source(&path) {
         Agent::Claude if !has_transcript(store, session)? => return Err(Blocked::TranscriptGone.into()),
         Agent::Claude => ("Claude Code", "claude", claude(session)),
@@ -127,7 +152,10 @@ fn ask(store: &Store, homes: &Homes, session: &str, question: &str, limit: Durat
     if let Some(pause) = turns::paused(&store.conn)?.get(session).filter(|pause| pause.why == Why::Credit)
         && let Some(until) = pause.until
     {
-        let until: String = store.conn.query_row("SELECT strftime('%Y-%m-%d %H:%M', ?1, 'unixepoch', 'localtime')", [until], |r| r.get(0))?;
+        let until: String =
+            store
+                .conn
+                .query_row("SELECT strftime('%Y-%m-%d %H:%M', ?1, 'unixepoch', 'localtime')", [until], |r| r.get(0))?;
         return Err(format!("It is out of credit until {until}.").into());
     }
     let question = format!("{FRAME}{question}");
@@ -156,9 +184,16 @@ fn claude(session: &str) -> Vec<&str> {
 /// Without the person's configuration there are no MCP servers, which would run outside of the sandbox. Codex has no
 /// option for no tools at all: what is left can read, and write nothing.
 fn codex(session: &str) -> Vec<&str> {
-    let mut args = vec!["exec", "--json", "--ephemeral", "--ignore-user-config", "--skip-git-repo-check", "--sandbox=read-only"];
+    let mut args =
+        vec!["exec", "--json", "--ephemeral", "--ignore-user-config", "--skip-git-repo-check", "--sandbox=read-only"];
     args.extend(["-c", "approval_policy=\"never\"", "-c", "web_search=\"disabled\""]);
-    args.extend(["--disable=shell_tool", "--disable=apps", "--disable=plugins", "--disable=hooks", "--disable=multi_agent"]);
+    args.extend([
+        "--disable=shell_tool",
+        "--disable=apps",
+        "--disable=plugins",
+        "--disable=hooks",
+        "--disable=multi_agent",
+    ]);
     args.extend(["fork", session, "-"]);
     args
 }
@@ -216,9 +251,18 @@ pub fn answered(store: &Store, node: &str, answer: Result<String, String>) -> Re
         Ok(answer) => {
             let title = store.about(node)?.unwrap_or_default().1;
             let title = title.split_whitespace().collect::<Vec<_>>().join(" ");
-            format!("{}\n\n{COPY}{node} answers. It knows what that session wrote down until {}:\n{}", mcp::QUOTES, store.as_of(node)?, quote(&format!("title: {title}\n\n{answer}")))
+            format!(
+                "{}\n\n{COPY}{node} answers. It knows what that session wrote down until {}:\n{}",
+                mcp::QUOTES,
+                store.as_of(node)?,
+                quote(&format!("title: {title}\n\n{answer}"))
+            )
         }
-        Err(why) => format!("{}\n\nThe session itself did not answer. {why} This is what AgentMind knows:\n\n{}", mcp::QUOTES, store.all_known(node, None, Some(MESSAGES))?),
+        Err(why) => format!(
+            "{}\n\nThe session itself did not answer. {why} This is what AgentMind knows:\n\n{}",
+            mcp::QUOTES,
+            store.all_known(node, None, Some(MESSAGES))?
+        ),
     })
 }
 
@@ -232,7 +276,17 @@ mod tests {
         std::fs::create_dir_all(&folder).unwrap();
         let path = folder.join("graph.db");
         let store = Store::open(&path).unwrap();
-        let ask = |engine| ask_there(&store, "ben", "s1", "password=zebrafish1 Why?", Duration::from_millis(engine), Duration::from_secs(20)).unwrap();
+        let ask = |engine| {
+            ask_there(
+                &store,
+                "ben",
+                "s1",
+                "password=zebrafish1 Why?",
+                Duration::from_millis(engine),
+                Duration::from_secs(20),
+            )
+            .unwrap()
+        };
         assert!(ask(0).unwrap_err().contains("does not run here"));
         assert_eq!(questions(&store).unwrap(), [], "nobody waits for it any more");
 
@@ -246,14 +300,20 @@ mod tests {
                     }
                     std::thread::sleep(Duration::from_millis(10));
                 };
-                assert_eq!((asked.computer.as_str(), asked.session.as_str(), asked.text.as_str()), ("ben", "s1", "password=[secret removed: password] Why?"));
+                assert_eq!(
+                    (asked.computer.as_str(), asked.session.as_str(), asked.text.as_str()),
+                    ("ben", "s1", "password=[secret removed: password] Why?")
+                );
                 assert_eq!(questions(&store).unwrap(), [], "it is taken once");
                 told(&store, asked.id, given).unwrap();
             });
             assert_eq!(ask(20_000), answer.map(|_| "Because of password=[secret removed: password]".into()));
             engine.join().unwrap();
         }
-        assert!(!store.conn.query_row("SELECT EXISTS (SELECT 1 FROM question)", [], |r| r.get::<_, bool>(0)).unwrap(), "nothing stays");
+        assert!(
+            !store.conn.query_row("SELECT EXISTS (SELECT 1 FROM question)", [], |r| r.get::<_, bool>(0)).unwrap(),
+            "nothing stays"
+        );
         drop(store);
         std::fs::remove_dir_all(folder).unwrap();
     }

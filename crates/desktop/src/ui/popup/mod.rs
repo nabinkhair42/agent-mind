@@ -4,18 +4,18 @@
 
 mod opens;
 
-pub use opens::{At, Opener, Opens};
 use super::{icons, panel, parts};
 use crate::theme;
 use gpui_kit::accesskit::Toggled;
 use gpui_kit::base::actions::{Cancel, Confirm, SelectDown, SelectLeft, SelectRight, SelectUp};
-use gpui_kit::base::{POPUP_PRIORITY, layer_priority};
 use gpui_kit::base::motion::{Transition, transition};
+use gpui_kit::base::{POPUP_PRIORITY, layer_priority};
 use gpui_kit::component::kbd::Kbd;
 use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::{ActiveTheme as _, ElementExt as _, Icon, IconName, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
+pub use opens::{At, Opener, Opens};
 use std::collections::VecDeque;
 use std::rc::Rc;
 use std::time::Duration;
@@ -68,13 +68,20 @@ pub struct Item {
 }
 
 impl Item {
-    pub fn new(name: impl Into<SharedString>, icon: impl Into<Icon>, take: impl Fn(&mut Window, &mut App) + 'static) -> Self {
+    pub fn new(
+        name: impl Into<SharedString>,
+        icon: impl Into<Icon>,
+        take: impl Fn(&mut Window, &mut App) + 'static,
+    ) -> Self {
         Self { name: name.into(), icon: Some(Box::new(icon.into())), take: Some(Rc::new(take)), ..Self::default() }
     }
 
     /// Does what this action does, and shows its keys.
     pub fn of(name: &'static str, icon: impl Into<Icon>, action: impl Action + Clone, cx: &App) -> Self {
-        Self { keys: parts::keys(&action, cx), ..Self::new(name, icon, move |window, cx| window.dispatch_action(Box::new(action.clone()), cx)) }
+        Self {
+            keys: parts::keys(&action, cx),
+            ..Self::new(name, icon, move |window, cx| window.dispatch_action(Box::new(action.clone()), cx))
+        }
     }
 }
 
@@ -126,7 +133,14 @@ impl EventEmitter<DismissEvent> for Menu {}
 impl Menu {
     /// It has the keyboard. `rows` is asked again whenever the owner changes, as when a list came meanwhile. Not inside an
     /// update of the owner when `rows` reads it.
-    fn new<T: 'static>(name: &'static str, wide: [Pixels; 2], owner: &Entity<T>, rows: Rows<T>, window: &mut Window, cx: &mut App) -> Entity<Self> {
+    fn new<T: 'static>(
+        name: &'static str,
+        wide: [Pixels; 2],
+        owner: &Entity<T>,
+        rows: Rows<T>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Entity<Self> {
         let all = rows(owner, cx);
         let menu = cx.new(|cx| {
             let first = all.iter().position(|row| row.item().is_some_and(|item| item.now && !item.beside.is_empty()));
@@ -134,7 +148,19 @@ impl Menu {
                 let all = rows(&owner, cx);
                 this.set(all, cx);
             });
-            Self { name, rows: all, wide, lit: vec![first], panels: Vec::new(), scrolls: Vec::new(), high: px(0.), focus: cx.focus_handle(), trail: VecDeque::new(), later: Task::ready(()), _watch: watch }
+            Self {
+                name,
+                rows: all,
+                wide,
+                lit: vec![first],
+                panels: Vec::new(),
+                scrolls: Vec::new(),
+                high: px(0.),
+                focus: cx.focus_handle(),
+                trail: VecDeque::new(),
+                later: Task::ready(()),
+                _watch: watch,
+            }
         });
         menu.read(cx).focus.clone().focus(window, cx);
         menu
@@ -142,7 +168,9 @@ impl Menu {
 
     /// The rows of one of the open menus.
     fn level(&self, level: usize) -> &[Row] {
-        self.lit[..level].iter().fold(&self.rows, |rows, lit| lit.and_then(|ix| rows.get(ix)?.item()).map_or(rows, |item| &item.beside))
+        self.lit[..level]
+            .iter()
+            .fold(&self.rows, |rows, lit| lit.and_then(|ix| rows.get(ix)?.item()).map_or(rows, |item| &item.beside))
     }
 
     fn item(&self, level: usize) -> Option<&Item> {
@@ -151,10 +179,18 @@ impl Menu {
 
     /// Other rows. What is open stays when it is still there.
     fn set(&mut self, rows: Vec<Row>, cx: &mut Context<Self>) {
-        let names = |menu: &Self| (0..menu.lit.len()).map(|level| menu.item(level).map(|item| (item.name.clone(), item.off))).collect::<Vec<_>>();
+        let names = |menu: &Self| {
+            (0..menu.lit.len())
+                .map(|level| menu.item(level).map(|item| (item.name.clone(), item.off)))
+                .collect::<Vec<_>>()
+        };
         let before = names(self);
         let soon = rows.iter().any(|row| matches!(row, Row::Soon(_)));
-        self.high = if soon { self.scrolls.first().map_or(self.high, |list| self.high.max(list.bounds().size.height)) } else { px(0.) };
+        self.high = if soon {
+            self.scrolls.first().map_or(self.high, |list| self.high.max(list.bounds().size.height))
+        } else {
+            px(0.)
+        };
         self.rows = rows;
         if names(self) != before {
             self.lit = vec![None];
@@ -206,10 +242,17 @@ impl Menu {
 
     fn step(&mut self, back: bool, cx: &mut Context<Self>) {
         let level = self.keyed();
-        let items: Vec<usize> = self.level(level).iter().enumerate().filter(|(_, row)| row.can()).map(|(ix, _)| ix).collect();
+        let items: Vec<usize> =
+            self.level(level).iter().enumerate().filter(|(_, row)| row.can()).map(|(ix, _)| ix).collect();
         let at = self.lit[level].and_then(|lit| items.iter().position(|ix| *ix == lit));
         let next = match at {
-            None => if back { items.len().checked_sub(1) } else { Some(0) },
+            None => {
+                if back {
+                    items.len().checked_sub(1)
+                } else {
+                    Some(0)
+                }
+            }
             Some(at) if back => Some(at.checked_sub(1).unwrap_or(items.len() - 1)),
             Some(at) => Some((at + 1) % items.len()),
         };
@@ -224,7 +267,9 @@ impl Menu {
     /// Into the menu beside, on what holds now or else on its first row.
     fn enter(&mut self, cx: &mut Context<Self>) {
         let level = self.keyed();
-        let Some(beside) = self.item(level).map(|item| &item.beside).filter(|beside| !beside.is_empty()) else { return };
+        let Some(beside) = self.item(level).map(|item| &item.beside).filter(|beside| !beside.is_empty()) else {
+            return;
+        };
         let now = beside.iter().position(|row| row.can() && row.item().is_some_and(|item| item.now));
         let first = now.or_else(|| beside.iter().position(Row::can));
         self.lit.truncate(level + 1);
@@ -253,7 +298,9 @@ impl Menu {
 
     fn letter(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let key = &event.keystroke;
-        let item = self.rows.iter().filter_map(Row::item).find(|item| !key.modifiers.modified() && item.letter.is_some_and(|letter| letter.eq_ignore_ascii_case(&key.key)));
+        let item = self.rows.iter().filter_map(Row::item).find(|item| {
+            !key.modifiers.modified() && item.letter.is_some_and(|letter| letter.eq_ignore_ascii_case(&key.key))
+        });
         if let Some(item) = item.cloned() {
             cx.stop_propagation();
             self.take(Some(item), window, cx);
@@ -263,17 +310,34 @@ impl Menu {
     /// The light behind the lit row, and whether that row is known to stand there. It is always the first child of the list.
     fn lamp(&self, level: usize, scroll: &ScrollHandle, window: &mut Window, cx: &mut Context<Self>) -> (Div, bool) {
         let lamp = div().absolute();
-        let Some((ix, row)) = self.lit[level].and_then(|ix| Some((ix, scroll.bounds_for_item(ix + 1)?))) else { return (lamp, false) };
+        let Some((ix, row)) = self.lit[level].and_then(|ix| Some((ix, scroll.bounds_for_item(ix + 1)?))) else {
+            return (lamp, false);
+        };
         // Another list begins with a light of its own.
         let id = format!("{}-{:?}", cx.entity_id(), &self.lit[..level]);
-        let slow = |what: &str, to: Pixels, window: &mut Window, cx: &mut App| px(transition(SharedString::from(format!("{what}-{id}")), to.as_f32(), Transition::new(theme::MOVE), window, cx));
+        let slow = |what: &str, to: Pixels, window: &mut Window, cx: &mut App| {
+            px(transition(
+                SharedString::from(format!("{what}-{id}")),
+                to.as_f32(),
+                Transition::new(theme::MOVE),
+                window,
+                cx,
+            ))
+        };
         let top = slow("top", row.top() - scroll.bounds().top(), window, cx);
         let high = slow("high", row.size.height, window, cx);
         let loses = self.level(level).get(ix).and_then(Row::item).is_some_and(|item| item.loses);
         (lamp.top(top).left(theme::TIGHT).right(theme::TIGHT).h(high).rounded(ROW_RADIUS).bg(light(loses, cx)), true)
     }
 
-    fn row(&self, List { level, chevrons, lamp }: List, ix: usize, row: &Row, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+    fn row(
+        &self,
+        List { level, chevrons, lamp }: List,
+        ix: usize,
+        row: &Row,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let theme = cx.theme();
         let quiet = theme.muted_foreground;
         let item = match row {
@@ -281,10 +345,26 @@ impl Menu {
             Row::Rule => return div().h(px(1.)).my(theme::TIGHT).flex_none().bg(theme.border).into_any_element(),
             Row::Soon(words) => {
                 let words = div().text_size(theme::SMALL).text_color(quiet).child(words.clone());
-                return h_flex().id("soon").px(theme::CLOSE).py(theme::ROW_SIDE).gap(theme::CLOSE).role(Role::Status).child(icons::works(theme::SMALL_ICON, quiet)).child(words).into_any_element();
+                return h_flex()
+                    .id("soon")
+                    .px(theme::CLOSE)
+                    .py(theme::ROW_SIDE)
+                    .gap(theme::CLOSE)
+                    .role(Role::Status)
+                    .child(icons::works(theme::SMALL_ICON, quiet))
+                    .child(words)
+                    .into_any_element();
             }
             Row::Line(words) => {
-                return div().max_w(theme::MENU).px(theme::CLOSE).py(theme::ROW_SIDE).whitespace_normal().text_size(theme::SMALL).text_color(quiet).child(words.clone()).into_any_element();
+                return div()
+                    .max_w(theme::MENU)
+                    .px(theme::CLOSE)
+                    .py(theme::ROW_SIDE)
+                    .whitespace_normal()
+                    .text_size(theme::SMALL)
+                    .text_color(quiet)
+                    .child(words.clone())
+                    .into_any_element();
             }
         };
         let lit = self.lit.get(level) == Some(&Some(ix));
@@ -295,9 +375,16 @@ impl Menu {
             (false, false) => theme.popover_foreground,
         };
         let icon = |icon| Icon::new(icon).with_size(theme::SMALL_ICON).flex_none();
-        let sign = item.icon.clone().map(|icon| (*icon).with_size(theme::ICON).flex_none().text_color(if lit || item.loses { color } else { quiet }));
+        let sign = item.icon.clone().map(|icon| {
+            (*icon).with_size(theme::ICON).flex_none().text_color(if lit || item.loses { color } else { quiet })
+        });
         let keys = item.keys.as_ref().map(|keys| SharedString::from(Kbd::format(keys)));
-        let label = [item.note.as_ref(), keys.as_ref(), item.about.as_ref()].into_iter().flatten().map(SharedString::as_ref).collect::<Vec<_>>().join(", ");
+        let label = [item.note.as_ref(), keys.as_ref(), item.about.as_ref()]
+            .into_iter()
+            .flatten()
+            .map(SharedString::as_ref)
+            .collect::<Vec<_>>()
+            .join(", ");
         let label = match (item.off, label.is_empty()) {
             (_, true) => item.name.to_string(),
             (true, false) => format!("{}, not possible: {label}", item.name),
@@ -329,7 +416,11 @@ impl Menu {
             .child(match &item.about {
                 Some(about) => {
                     // Why something is not possible can be long.
-                    let about = div().map(|d| if item.off { d.whitespace_normal() } else { d.truncate() }).text_size(theme::SMALL).text_color(quiet).child(about.clone());
+                    let about = div()
+                        .map(|d| if item.off { d.whitespace_normal() } else { d.truncate() })
+                        .text_size(theme::SMALL)
+                        .text_color(quiet)
+                        .child(about.clone());
                     v_flex().flex_1().min_w_0().child(div().truncate().child(item.name.clone())).child(about)
                 }
                 None => div().flex_1().min_w_0().truncate().child(item.name.clone()),
@@ -337,7 +428,9 @@ impl Menu {
             .children(note)
             .children(item.now.then(|| icon(IconName::Check)))
             .children(end)
-            .on_mouse_move(cx.listener(move |this, event: &MouseMoveEvent, _, cx| this.pointed(level, ix, event.position, cx)))
+            .on_mouse_move(
+                cx.listener(move |this, event: &MouseMoveEvent, _, cx| this.pointed(level, ix, event.position, cx)),
+            )
             .when(!item.off, |d| {
                 d.on_click(cx.listener(move |this, _, window, cx| {
                     this.light(level, Some(ix), true, cx);
@@ -353,7 +446,11 @@ impl Menu {
         let place = canvas(
             move |row, window, cx| {
                 let target = row.extend(Edges { top: INSET, right: theme::NEAR, bottom: INSET, left: theme::NEAR });
-                let menu = anchored().attach(target, Anchor::TopRight).anchor(Anchor::TopLeft).snap_to_window_with_margin(theme::TIGHT).child(beside);
+                let menu = anchored()
+                    .attach(target, Anchor::TopRight)
+                    .anchor(Anchor::TopLeft)
+                    .snap_to_window_with_margin(theme::TIGHT)
+                    .child(beside);
                 let mut menu = deferred(menu).with_priority(priority).into_any_element();
                 menu.prepaint_as_root(row.origin, AvailableSpace::min_size(), window, cx);
                 menu
@@ -370,10 +467,19 @@ impl Menu {
         let high = theme::MODELS_MENU.min(window.viewport_size().height * theme::MENU_SHARE);
         let (lamp, known) = self.lamp(level, &scroll, window, cx);
         let list = List { level, chevrons, lamp: known };
-        let drawn: Vec<AnyElement> = rows.iter().enumerate().map(|(ix, row)| self.row(list, ix, row, window, cx)).collect();
+        let drawn: Vec<AnyElement> =
+            rows.iter().enumerate().map(|(ix, row)| self.row(list, ix, row, window, cx)).collect();
         let [least, most] = if level == 0 { self.wide } else { [theme::STRENGTHS_MENU, theme::MENU] };
         let this = cx.entity();
-        let list = v_flex().id(("choices", level)).p(theme::TIGHT).max_h(high).when(level == 0, |d| d.min_h(self.high)).overflow_y_scroll().track_scroll(&scroll).child(lamp).children(drawn);
+        let list = v_flex()
+            .id(("choices", level))
+            .p(theme::TIGHT)
+            .max_h(high)
+            .when(level == 0, |d| d.min_h(self.high))
+            .overflow_y_scroll()
+            .track_scroll(&scroll)
+            .child(lamp)
+            .children(drawn);
         floating(div().relative().child(list).vertical_scrollbar(&scroll), cx)
             .text_size(theme::BODY)
             .min_w(least)
@@ -407,7 +513,9 @@ impl Render for Menu {
             .on_action(cx.listener(|this, _: &SelectDown, _, cx| this.step(false, cx)))
             .on_action(cx.listener(|this, _: &SelectRight, _, cx| this.enter(cx)))
             .on_action(cx.listener(|this, _: &SelectLeft, _, cx| this.leave(cx)))
-            .on_action(cx.listener(|this, _: &Confirm, window, cx| this.take(this.item(this.keyed()).cloned(), window, cx)))
+            .on_action(
+                cx.listener(|this, _: &Confirm, window, cx| this.take(this.item(this.keyed()).cloned(), window, cx)),
+            )
             .on_action(cx.listener(|_, _: &Cancel, _, cx| cx.emit(DismissEvent)))
             .on_key_down(cx.listener(Self::letter))
             .on_mouse_down_out(cx.listener(|this, event: &MouseDownEvent, _, cx| {
@@ -423,7 +531,12 @@ impl Render for Menu {
 /// What every menu and list that floats looks like: a raised card on a grey tray.
 pub fn floating(inside: impl IntoElement, cx: &App) -> Div {
     let theme = cx.theme();
-    let tray = panel::tray(cx).occlude().text_color(theme.popover_foreground).border_1().border_color(theme.foreground.opacity(0.1)).shadow_lg();
+    let tray = panel::tray(cx)
+        .occlude()
+        .text_color(theme.popover_foreground)
+        .border_1()
+        .border_color(theme.foreground.opacity(0.1))
+        .shadow_lg();
     tray.child(panel::card(cx).child(inside))
 }
 

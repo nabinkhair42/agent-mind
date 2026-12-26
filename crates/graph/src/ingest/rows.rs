@@ -2,8 +2,6 @@
 
 mod codex;
 
-pub(in crate::ingest) use codex::{codex_events, codex_turns, imported};
-pub(crate) use codex::{patched, unescape_patch};
 use super::commits::can_commit;
 use super::files::Agent;
 use super::{Pass, copilot_helper};
@@ -13,6 +11,8 @@ use crate::steps::thought;
 use crate::store::clean_body;
 use crate::turns::{Rights, Why};
 use crate::{cursor, kiro, pictures};
+pub(in crate::ingest) use codex::{codex_events, codex_turns, imported};
+pub(crate) use codex::{patched, unescape_patch};
 use regex::bytes;
 use serde_json::Value;
 use std::sync::LazyLock;
@@ -22,9 +22,16 @@ pub(crate) enum Event {
     Edited(String),
     /// A command that can commit was started, and later ended with this output.
     Called(String),
-    Returned { id: String, output: String },
+    Returned {
+        id: String,
+        output: String,
+    },
     /// A command, the folder it ran in, and its output, all in one row.
-    Ran { command: String, cwd: String, output: String },
+    Ran {
+        command: String,
+        cwd: String,
+        output: String,
+    },
     /// What the agent thought, and for how many milliseconds, see `steps::thought`.
     Thought(String, Option<i64>),
     /// The agent used a tool.
@@ -35,10 +42,12 @@ pub(crate) enum Event {
 
 /// Cheap check that avoids parsing the large bookkeeping rows that make up most of a transcript.
 pub(super) fn wanted(agent: Agent, line: &[u8]) -> bool {
-    static CLAUDE: LazyLock<bytes::Regex> =
-        LazyLock::new(|| bytes::Regex::new(r#""type":"(?:user|assistant|ai-title|custom-title|agent-name|queued_command|permission-mode|relocated)"|"subtype":"(?:turn_duration|compact_boundary)""#).expect("a valid pattern"));
-    static CODEX: LazyLock<bytes::Regex> =
-        LazyLock::new(|| bytes::Regex::new(r#""(?:response_item|session_meta|turn_context|(?:task|turn)_(?:started|complete)|turn_aborted|token_count|token_usage_record)"|"type":"Reasoning""#).expect("a valid pattern"));
+    static CLAUDE: LazyLock<bytes::Regex> = LazyLock::new(|| {
+        bytes::Regex::new(r#""type":"(?:user|assistant|ai-title|custom-title|agent-name|queued_command|permission-mode|relocated)"|"subtype":"(?:turn_duration|compact_boundary)""#).expect("a valid pattern")
+    });
+    static CODEX: LazyLock<bytes::Regex> = LazyLock::new(|| {
+        bytes::Regex::new(r#""(?:response_item|session_meta|turn_context|(?:task|turn)_(?:started|complete)|turn_aborted|token_count|token_usage_record)"|"type":"Reasoning""#).expect("a valid pattern")
+    });
     static COPILOT: LazyLock<bytes::Regex> = LazyLock::new(|| {
         bytes::Regex::new(r#""type":"(?:session\.start|session\.context_changed|session\.resume|session\.model_change|user\.message|assistant\.message|tool\.execution_start|tool\.execution_complete|session\.error|session\.usage_record|session\.shutdown|abort|subagent\.(?:started|completed|failed))""#).expect("a valid pattern")
     });
@@ -105,7 +114,10 @@ pub(super) fn claude_events(row: &Value, pass: &mut Pass) -> Vec<Event> {
             }
         }
         Some(who @ ("user" | "assistant")) => {
-            if row["isMeta"] == true || row["isCompactSummary"] == true || (row["isSidechain"] == true && !pass.subagent) {
+            if row["isMeta"] == true
+                || row["isCompactSummary"] == true
+                || (row["isSidechain"] == true && !pass.subagent)
+            {
                 return out;
             }
             if pass.src.cwd.is_empty() {
@@ -118,7 +130,9 @@ pub(super) fn claude_events(row: &Value, pass: &mut Pass) -> Vec<Event> {
                 let limit = &row["quotaLimits"];
                 match row["error"].as_str() {
                     // A server that is too busy for a moment has the same name.
-                    Some("rate_limit") if limit["status"] == "rejected" => pass.last.stops(at, Why::Credit, limit["resetsAt"].as_f64().map(|at| at as i64)),
+                    Some("rate_limit") if limit["status"] == "rejected" => {
+                        pass.last.stops(at, Why::Credit, limit["resetsAt"].as_f64().map(|at| at as i64))
+                    }
                     Some("billing_error") => pass.last.stops(at, Why::Credit, None),
                     _ => pass.last.stops(at, Why::Error, None),
                 }
@@ -128,7 +142,10 @@ pub(super) fn claude_events(row: &Value, pass: &mut Pass) -> Vec<Event> {
                 pass.last.stops(at, Why::Stopped, None);
             }
             // It writes this alone when a copy goes on that ends with something else than an answer.
-            if who == "assistant" && row["message"]["model"] == "<synthetic>" && texts(content).eq(["No response requested."]) {
+            if who == "assistant"
+                && row["message"]["model"] == "<synthetic>"
+                && texts(content).eq(["No response requested."])
+            {
                 return out;
             }
             // Nobody types to a subagent: its prompts come from the agent that leads it.
@@ -145,12 +162,16 @@ pub(super) fn claude_events(row: &Value, pass: &mut Pass) -> Vec<Event> {
                     out.push(Event::Worked);
                 }
                 match part["type"].as_str() {
-                    Some("tool_use") if matches!(part["name"].as_str(), Some("Edit" | "MultiEdit" | "Write" | "NotebookEdit")) => {
+                    Some("tool_use")
+                        if matches!(part["name"].as_str(), Some("Edit" | "MultiEdit" | "Write" | "NotebookEdit")) =>
+                    {
                         let input = &part["input"];
                         let path = input["file_path"].as_str().or(input["notebook_path"].as_str());
                         out.extend(path.map(|p| Event::Edited(p.to_string())));
                     }
-                    Some("tool_result") if !pass.src.calls.is_empty() => out.extend(returned(&part["tool_use_id"], &part["content"])),
+                    Some("tool_result") if !pass.src.calls.is_empty() => {
+                        out.extend(returned(&part["tool_use_id"], &part["content"]))
+                    }
                     _ => {}
                 }
             }
@@ -180,7 +201,8 @@ pub(crate) fn claude_running(row: &Value, before: Option<u32>) -> Option<u32> {
         Some("user") => {
             // This tool gives back the result of a workflow's agent and ends it.
             let mut results = content.as_array().into_iter().flatten().flat_map(|p| texts(&p["content"]));
-            let over = texts(content).any(|t| t.starts_with("[Request interrupted")) || results.any(|t| t == "Structured output provided successfully");
+            let over = texts(content).any(|t| t.starts_with("[Request interrupted"))
+                || results.any(|t| t == "Structured output provided successfully");
             (!over).then(|| before.unwrap_or(0).saturating_sub(count("tool_result")))
         }
         _ => before,
@@ -234,7 +256,10 @@ pub(super) fn copilot_events(row: &Value, pass: &mut Pass) -> Vec<Event> {
         // A `source` names the agent or automation that wrote it; a person's message has none, or `user`.
         Some("user.message") => {
             let typed = matches!(d["source"].as_str(), None | Some("user")) && d["isAutopilotContinuation"] != true;
-            let again = pass.subagent && pass.prompts.remove(&pass.whose).is_some_and(|prompt| d["content"].as_str().is_some_and(|text| clean_body(text.trim()) == prompt.trim()));
+            let again = pass.subagent
+                && pass.prompts.remove(&pass.whose).is_some_and(|prompt| {
+                    d["content"].as_str().is_some_and(|text| clean_body(text.trim()) == prompt.trim())
+                });
             if typed && !again && (pass.subagent || d["agentAuthored"] != true) {
                 out.extend(d["content"].as_str().and_then(|text| said("user", text, true)));
                 with_pictures(&mut out, Agent::Copilot, row);
@@ -268,7 +293,13 @@ pub(super) fn copilot_events(row: &Value, pass: &mut Pass) -> Vec<Event> {
             out.push(Event::Worked);
         }
         Some("tool.execution_complete") => {
-            out.extend(d["fileEdits"].as_array().into_iter().flatten().filter_map(|e| Some(Event::Edited(e["path"].as_str()?.to_string()))));
+            out.extend(
+                d["fileEdits"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|e| Some(Event::Edited(e["path"].as_str()?.to_string()))),
+            );
             if !pass.src.calls.is_empty() {
                 out.extend(returned(&d["toolCallId"], &d["result"]["content"]));
             }
@@ -293,8 +324,11 @@ pub(super) fn antigravity_events(row: &Value, pass: &mut Pass) -> Vec<Event> {
     }
     for call in row["tool_calls"].as_array().into_iter().flatten() {
         out.push(Event::Worked);
-        let args = ["args", "parameters", "input"].iter().map(|k| &call[*k]).find(|a| a.is_object()).unwrap_or(&Value::Null);
-        if let Some(path) = args["Path"].as_str().filter(|_| matches!(call["name"].as_str(), Some("edit_file" | "write_file"))) {
+        let args =
+            ["args", "parameters", "input"].iter().map(|k| &call[*k]).find(|a| a.is_object()).unwrap_or(&Value::Null);
+        if let Some(path) =
+            args["Path"].as_str().filter(|_| matches!(call["name"].as_str(), Some("edit_file" | "write_file")))
+        {
             out.push(Event::Edited(path.to_string()));
         }
         if let Some(command) = args["CommandLine"].as_str() {
@@ -316,7 +350,12 @@ pub(crate) fn calls(row: &Value) -> impl Iterator<Item = (&str, String)> {
     let p = &row["payload"];
     let codex = p["call_id"].as_str().zip(p["input"].as_str().or(p["arguments"].as_str()));
     let copilot = row["data"]["toolCallId"].as_str().zip(row["data"]["arguments"]["command"].as_str());
-    claude.chain(codex).chain(copilot).chain(kiro::commands(row)).filter(|(_, command)| can_commit(command)).map(|(id, command)| (id, command.to_string()))
+    claude
+        .chain(codex)
+        .chain(copilot)
+        .chain(kiro::commands(row))
+        .filter(|(_, command)| can_commit(command))
+        .map(|(id, command)| (id, command.to_string()))
 }
 
 /// The text of a message or a tool's output, which is either a string or a list of parts.
@@ -331,15 +370,31 @@ pub(crate) fn returned(id: &Value, output: &Value) -> Option<Event> {
 /// Drops text the tools put into the conversation. `typed` is true when the row says a person wrote it.
 pub(crate) fn said(who: &'static str, text: &str, typed: bool) -> Option<Event> {
     const TOOLS: [&str; 13] = [
-        "system-reminder", "task-notification", "browser_instruction", "ide_opened_file", "ide_selection", "command-name",
-        "command-message", "command-args", "local-command-stdout", "local-command-stderr", "bash-input", "bash-stdout", "bash-stderr",
+        "system-reminder",
+        "task-notification",
+        "browser_instruction",
+        "ide_opened_file",
+        "ide_selection",
+        "command-name",
+        "command-message",
+        "command-args",
+        "local-command-stdout",
+        "local-command-stderr",
+        "bash-input",
+        "bash-stdout",
+        "bash-stderr",
     ];
     let mut text = text.trim();
-    while let Some(tag) = TOOLS.iter().find(|t| text.strip_prefix('<').is_some_and(|x| x.strip_prefix(**t).is_some_and(|x| x.starts_with('>')))) {
+    while let Some(tag) = TOOLS
+        .iter()
+        .find(|t| text.strip_prefix('<').is_some_and(|x| x.strip_prefix(**t).is_some_and(|x| x.starts_with('>'))))
+    {
         text = text.split_once(&format!("</{tag}>"))?.1.trim();
     }
     let injected = who == "user"
-        && (text.starts_with("# AGENTS.md instructions") || text.starts_with("[Request interrupted") || (text.starts_with('<') && !typed));
+        && (text.starts_with("# AGENTS.md instructions")
+            || text.starts_with("[Request interrupted")
+            || (text.starts_with('<') && !typed));
     let copied = text.starts_with("[external_agent_") || text.starts_with("[external unsupported ");
     (!text.is_empty() && !injected && !copied).then(|| Event::Said(who, text.to_string()))
 }

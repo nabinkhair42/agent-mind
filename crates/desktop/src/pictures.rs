@@ -78,7 +78,10 @@ pub fn decode(bytes: &[u8], longest: u32) -> Option<Arc<RenderImage>> {
 
 fn open(bytes: &[u8]) -> Option<DynamicImage> {
     let mut reader = ImageReader::new(Cursor::new(bytes)).with_guessed_format().ok()?;
-    if !matches!(reader.format()?, ImageFormat::Png | ImageFormat::Jpeg | ImageFormat::Gif | ImageFormat::WebP | ImageFormat::Ico) {
+    if !matches!(
+        reader.format()?,
+        ImageFormat::Png | ImageFormat::Jpeg | ImageFormat::Gif | ImageFormat::WebP | ImageFormat::Ico
+    ) {
         return None;
     }
     let mut limits = Limits::default();
@@ -98,7 +101,9 @@ mod tests {
     fn a_picture_is_read_smaller_and_a_huge_one_not_at_all() {
         let png = |width, height| {
             let mut bytes = Cursor::new(Vec::new());
-            RgbaImage::from_pixel(width, height, Rgba([200, 100, 0, 255])).write_to(&mut bytes, ImageFormat::Png).unwrap();
+            RgbaImage::from_pixel(width, height, Rgba([200, 100, 0, 255]))
+                .write_to(&mut bytes, ImageFormat::Png)
+                .unwrap();
             bytes.into_inner()
         };
         let small = decode(&png(400, 100), 200).unwrap();

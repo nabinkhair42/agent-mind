@@ -15,15 +15,19 @@ pub use agentmind::worktree::Worktree;
 pub use agentmind_messaging::Agent;
 pub(crate) use messages::PAGE;
 pub(crate) use messages::chain;
-pub use messages::{before, Ended, Message, Page, Place, Question, Thought, messages, node_id, owner, questions, today};
+pub use messages::{
+    Ended, Message, Page, Place, Question, Thought, before, messages, node_id, owner, questions, today,
+};
 use rusqlite::{InterruptHandle, Result};
 pub use search::{Found, Hit};
-pub use sessions::{Folder, Latest, LiveMap, Paused, Session, Speaks, State, folder, folders, projects, refusal, sources, worktrees};
+pub use sessions::{
+    Folder, Latest, LiveMap, Paused, Session, Speaks, State, folder, folders, projects, refusal, sources, worktrees,
+};
 use std::collections::HashMap;
 use std::path::Path;
 use std::sync::{Mutex, MutexGuard};
-pub use sub_agents::{SubAgent, SubAgentState, agents_working, sub_agents};
 pub(crate) use sub_agents::{SILENT, agent_state};
+pub use sub_agents::{SubAgent, SubAgentState, agents_working, sub_agents};
 pub use work::{Commit, changed, commits, files};
 
 /// What was read of a session, and the time of its last activity then.
@@ -51,7 +55,8 @@ pub struct Graph {
 
 impl Graph {
     pub fn open(path: &Path) -> Result<Self> {
-        let (main, finder, list, adder) = (Store::open(path)?, Store::open(path)?, Store::open(path)?, Store::open(path)?);
+        let (main, finder, list, adder) =
+            (Store::open(path)?, Store::open(path)?, Store::open(path)?, Store::open(path)?);
         Ok(Self {
             main: Mutex::new(main),
             stop_search: finder.conn.get_interrupt_handle(),

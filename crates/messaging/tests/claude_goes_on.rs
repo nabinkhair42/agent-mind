@@ -6,7 +6,10 @@ use agentmind::ingest::Ingester;
 use agentmind::models::Choice;
 use agentmind::store::Store;
 use agentmind::team::Peer;
-use agentmind_messaging::{Agent, Blocked, Homes, KEPT, claude_done, claude_next, deliver, enqueue, enqueue_command, enqueue_from, enqueue_with, live_sessions, queued, session_models, session_modes, tell};
+use agentmind_messaging::{
+    Agent, Blocked, Homes, KEPT, claude_done, claude_next, deliver, enqueue, enqueue_command, enqueue_from,
+    enqueue_with, live_sessions, queued, session_models, session_modes, tell,
+};
 use serde_json::json;
 use std::io::Write;
 use std::path::Path;
@@ -49,8 +52,13 @@ fn claude(args: &[String]) {
         "--version" => println!("{} (Claude Code)", fs::read_to_string(file("version")).unwrap()),
         "plugin" => println!("[]"),
         "auth" => {}
-        "--safe-mode" => println!("{}", json!({ "type": "control_response", "response": { "response": { "models": [{ "value": "opus" }] } } })),
-        "agents" if file("off").exists() => fails("'claude agents --json' is disabled by the 'disableAgentView' setting."),
+        "--safe-mode" => println!(
+            "{}",
+            json!({ "type": "control_response", "response": { "response": { "models": [{ "value": "opus" }] } } })
+        ),
+        "agents" if file("off").exists() => {
+            fails("'claude agents --json' is disabled by the 'disableAgentView' setting.")
+        }
         "agents" => {
             fs::File::options().append(true).create(true).open(file("asked")).unwrap().write_all(b"x").unwrap();
             println!("{}", fs::read_to_string(file("rows")).unwrap());
@@ -64,14 +72,27 @@ fn claude(args: &[String]) {
             let store = Store::open(&file("data/graph.db")).unwrap();
             assert_eq!([true, false].map(|busy| claude_next(&store, &args[1], busy).unwrap()), [None, None]);
             match fs::read_to_string(file("answer")).unwrap_or_default().as_str() {
-                "untrusted" => fails("Workspace not trusted. Run `claude` in /made/up once and accept the trust prompt, then retry."),
-                "warning" => fails("--bg with bypassPermissions requires accepting the disclaimer first. Run `claude --dangerously-skip-permissions` once interactively."),
+                "untrusted" => fails(
+                    "Workspace not trusted. Run `claude` in /made/up once and accept the trust prompt, then retry.",
+                ),
+                "warning" => fails(
+                    "--bg with bypassPermissions requires accepting the disclaimer first. Run `claude --dangerously-skip-permissions` once interactively.",
+                ),
                 "copy" => println!("backgrounded · 99999999\n  claude agents"),
                 "silent" => {}
                 answer => {
-                    let bypass = answer != "switched off" && args.windows(2).any(|two| two == ["--permission-mode", "bypassPermissions"]);
+                    let bypass = answer != "switched off"
+                        && args.windows(2).any(|two| two == ["--permission-mode", "bypassPermissions"]);
                     let transcript = file("projects/shop").join(format!("{}.jsonl", args[1]));
-                    fs::File::options().append(true).open(transcript).unwrap().write_all(row(if bypass { "bypassPermissions" } else { "acceptEdits" }, args.last().unwrap()).as_bytes()).unwrap();
+                    fs::File::options()
+                        .append(true)
+                        .open(transcript)
+                        .unwrap()
+                        .write_all(
+                            row(if bypass { "bypassPermissions" } else { "acceptEdits" }, args.last().unwrap())
+                                .as_bytes(),
+                        )
+                        .unwrap();
                     println!("Starting background service…\nbackgrounded · {} · name\n  claude agents", &args[1][..8]);
                 }
             }
@@ -101,7 +122,12 @@ fn a_finished_session_goes_on_once_as_itself() {
     let transcript = |id: &str| root.join("projects/shop").join(format!("{id}.jsonl"));
     write("version", "2.1.352");
     write("rows", "[]");
-    let homes = Homes { data: root.join("data"), codex: root.join("codex"), opencode: root.join("opencode"), vscode: root.join("vscode") };
+    let homes = Homes {
+        data: root.join("data"),
+        codex: root.join("codex"),
+        opencode: root.join("opencode"),
+        vscode: root.join("vscode"),
+    };
     let mut store = Store::open(&homes.data.join("graph.db")).unwrap();
     let mut reader = Ingester::new();
     for id in IDS {
@@ -110,7 +136,11 @@ fn a_finished_session_goes_on_once_as_itself() {
     }
     let last = |store: &Store, id: &str| queued(store, id).unwrap().pop().unwrap();
     let why = |store: &Store, id: &str| Blocked::named(last(store, id).status.strip_prefix("failed: ").unwrap());
-    let started = || fs::read_to_string(root.join("started")).ok().map(|text| serde_json::from_str::<serde_json::Value>(&text).unwrap());
+    let started = || {
+        fs::read_to_string(root.join("started"))
+            .ok()
+            .map(|text| serde_json::from_str::<serde_json::Value>(&text).unwrap())
+    };
     let again = || fs::remove_file(root.join("started")).unwrap();
 
     // It goes on as itself, in its folder, with the rights it had. It counts as arrived when its transcript shows it.
@@ -121,14 +151,21 @@ fn a_finished_session_goes_on_once_as_itself() {
     let (did, plugin) = (started().unwrap(), homes.data.join("claude-mod"));
     assert_eq!(Path::new(did["in"].as_str().unwrap()).canonicalize().unwrap(), project.canonicalize().unwrap());
     let args: Vec<&str> = did["args"].as_array().unwrap().iter().map(|arg| arg.as_str().unwrap()).collect();
-    assert_eq!(args[..7], ["--resume", IDS[0], "--bg", "--permission-mode", "acceptEdits", "--plugin-dir", plugin.to_str().unwrap()]);
+    assert_eq!(
+        args[..7],
+        ["--resume", IDS[0], "--bg", "--permission-mode", "acceptEdits", "--plugin-dir", plugin.to_str().unwrap()]
+    );
     assert_eq!(args[7], "--settings");
     assert_eq!(args[9..], ["--", text]);
     assert!(plugin.join("hooks/register.js").is_file() && plugin.join(".claude-plugin/plugin.json").is_file());
     assert!(queued(&store, IDS[0]).unwrap()[0].given.is_some(), "nothing shows yet that it arrived");
     reader.file(&mut store, Agent::Claude, &transcript(IDS[0])).unwrap();
     again();
-    write("rows", &json!([{ "id": "11111111", "sessionId": IDS[0], "pid": 1, "kind": "background", "status": "busy" }]).to_string());
+    write(
+        "rows",
+        &json!([{ "id": "11111111", "sessionId": IDS[0], "pid": 1, "kind": "background", "status": "busy" }])
+            .to_string(),
+    );
     assert_eq!(deliver(&store, &homes, Agent::Claude).unwrap(), 0);
     let statuses: Vec<_> = queued(&store, IDS[0]).unwrap().into_iter().map(|q| q.status).collect();
     assert_eq!(statuses, ["sent", "waiting"], "it is open now, so its mod takes the other one");
@@ -142,7 +179,10 @@ fn a_finished_session_goes_on_once_as_itself() {
     write("answer", "copy");
     enqueue(&store, IDS[1], "one").unwrap();
     assert_eq!(deliver(&store, &homes, Agent::Claude).unwrap(), 0);
-    assert_eq!((why(&store, IDS[1]), fs::read_to_string(root.join("stopped")).unwrap().as_str()), (Some(Blocked::OpenElsewhere), "99999999"));
+    assert_eq!(
+        (why(&store, IDS[1]), fs::read_to_string(root.join("stopped")).unwrap().as_str()),
+        (Some(Blocked::OpenElsewhere), "99999999")
+    );
     write("stays", "");
     enqueue(&store, IDS[1], "it may work on this").unwrap();
     deliver(&store, &homes, Agent::Claude).unwrap();
@@ -158,7 +198,10 @@ fn a_finished_session_goes_on_once_as_itself() {
 
     // One that ran in the background before takes no options, and does not go on with other rights.
     write("answer", "");
-    write("rows", &json!([{ "id": "33333333", "sessionId": IDS[2], "kind": "background", "state": "stopped" }]).to_string());
+    write(
+        "rows",
+        &json!([{ "id": "33333333", "sessionId": IDS[2], "kind": "background", "state": "stopped" }]).to_string(),
+    );
     again();
     enqueue(&store, IDS[2], "one").unwrap();
     deliver(&store, &homes, Agent::Claude).unwrap();
@@ -177,19 +220,35 @@ fn a_finished_session_goes_on_once_as_itself() {
         (json!({ "respawnFlags": ["--permission-mode", "acceptEdits"], "worktreePath": "/made/up" }), None),
         (json!({ "respawnFlags": ["--dangerously-skip-permissions"] }), None),
         (json!({ "respawnFlags": ["--plugin-dir", "/made/up"] }), None),
-        (json!({ "respawnFlags": ["--model", "haiku", "--permission-mode=plan", "--plugin-dir", plugin, "--add-dir", "/w"] }), Some(["--add-dir", "/w"])),
+        (
+            json!({ "respawnFlags": ["--model", "haiku", "--permission-mode=plan", "--plugin-dir", plugin, "--add-dir", "/w"] }),
+            Some(["--add-dir", "/w"]),
+        ),
     ] {
         write("jobs/33333333/state.json", &state.to_string());
         Ingester::new().file(&mut store, Agent::Claude, &transcript(IDS[2])).unwrap();
-        assert_eq!(session_models(&store, &homes, IDS[2]).map_err(|e| e.to_string().contains("keeps the model")).map(drop), kept.map(drop).ok_or(true));
+        assert_eq!(
+            session_models(&store, &homes, IDS[2]).map_err(|e| e.to_string().contains("keeps the model")).map(drop),
+            kept.map(drop).ok_or(true)
+        );
         enqueue_with(&store, IDS[2], "three", &chosen).unwrap();
-        assert_eq!((deliver(&store, &homes, Agent::Claude).unwrap(), removed().is_some()), (kept.is_some() as usize, kept.is_some()), "{state}");
+        assert_eq!(
+            (deliver(&store, &homes, Agent::Claude).unwrap(), removed().is_some()),
+            (kept.is_some() as usize, kept.is_some()),
+            "{state}"
+        );
         let Some(kept) = kept else {
             assert!(started().is_none() && last(&store, IDS[2]).status.contains("keeps the model"));
             continue;
         };
         let args: Vec<String> = serde_json::from_value(started().unwrap()["args"].clone()).unwrap();
-        assert_eq!((&args[..7], removed().as_deref()), (&["--resume", IDS[2], "--bg", kept[0], kept[1], "--permission-mode", "acceptEdits"].map(String::from)[..], Some("33333333")));
+        assert_eq!(
+            (&args[..7], removed().as_deref()),
+            (
+                &["--resume", IDS[2], "--bg", kept[0], kept[1], "--permission-mode", "acceptEdits"].map(String::from)[..],
+                Some("33333333")
+            )
+        );
         assert_eq!(args[args.len() - 4..], ["--model=opus", "--effort=high", "--", "three"]);
     }
     assert_eq!(session_models(&store, &homes, IDS[3]).unwrap()[0].id, "opus");
@@ -220,15 +279,24 @@ fn a_finished_session_goes_on_once_as_itself() {
 
     // A chosen mode takes the place of the last one. Those behind it go only while the session is still in it.
     let plan = |mode: &str| Choice { mode: Some(mode.into()), ..Choice::default() };
-    let modes = |store: &Store, id: &str| session_modes(store, &homes, id).map(|modes| (modes.now.map(|mode| mode.name), modes.all.len())).unwrap();
+    let modes = |store: &Store, id: &str| {
+        session_modes(store, &homes, id).map(|modes| (modes.now.map(|mode| mode.name), modes.all.len())).unwrap()
+    };
     let another = "99999999-0000-4000-8000-00000000000a";
     fs::write(transcript(another), row("plan", "Fix the cart")).unwrap();
     reader.file(&mut store, Agent::Claude, &transcript(another)).unwrap();
-    assert_eq!((modes(&store, another), modes(&store, IDS[2])), ((Some("Plan".into()), 5), (Some("Accept edits".into()), 5)));
+    assert_eq!(
+        (modes(&store, another), modes(&store, IDS[2])),
+        ((Some("Plan".into()), 5), (Some("Accept edits".into()), 5))
+    );
     for never in ["dontAsk", "made-up"] {
         again();
         enqueue_with(&store, another, "never", &plan(never)).unwrap();
-        assert_eq!((deliver(&store, &homes, Agent::Claude).unwrap(), last(&store, another).status.contains("does not offer")), (0, true), "{never}");
+        assert_eq!(
+            (deliver(&store, &homes, Agent::Claude).unwrap(), last(&store, another).status.contains("does not offer")),
+            (0, true),
+            "{never}"
+        );
         fs::write(root.join("started"), "null").unwrap();
     }
     again();
@@ -237,18 +305,30 @@ fn a_finished_session_goes_on_once_as_itself() {
     }
     assert_eq!(deliver(&store, &homes, Agent::Claude).unwrap(), 1);
     let args: Vec<String> = serde_json::from_value(started().unwrap()["args"].clone()).unwrap();
-    assert_eq!((&args[..5], &args[9..]), (&["--resume", another, "--bg", "--permission-mode", "acceptEdits"].map(String::from)[..], &["--".to_string(), "one".into()][..]));
+    assert_eq!(
+        (&args[..5], &args[9..]),
+        (
+            &["--resume", another, "--bg", "--permission-mode", "acceptEdits"].map(String::from)[..],
+            &["--".to_string(), "one".into()][..]
+        )
+    );
     reader.file(&mut store, Agent::Claude, &transcript(another)).unwrap();
     deliver(&store, &homes, Agent::Claude).unwrap();
     assert!(claude_next(&store, another, false).unwrap().unwrap().contains(r#""text":"two""#));
-    claude_done(&store, queued(&store, another).unwrap().iter().find(|q| q.text == "two").unwrap().id, "sent", "").unwrap();
+    claude_done(&store, queued(&store, another).unwrap().iter().find(|q| q.text == "two").unwrap().id, "sent", "")
+        .unwrap();
     assert_eq!(claude_next(&store, another, false).unwrap(), None);
     assert!(last(&store, another).status.contains("Shift+Tab"), "an open one changes it only there");
 
     // Its mod can turn on Plan. For another mode a session in the background starts again, when it is free.
     let alive = format!("data/claude/{another}.alive");
     write(&alive, "joins 2");
-    let open = |kind: &str, status: &str| write("rows", &json!([{ "id": "99999999", "sessionId": another, "pid": 1, "kind": kind, "status": status }]).to_string());
+    let open = |kind: &str, status: &str| {
+        write(
+            "rows",
+            &json!([{ "id": "99999999", "sessionId": another, "pid": 1, "kind": kind, "status": status }]).to_string(),
+        )
+    };
     open("interactive", "idle");
     let few = session_modes(&store, &homes, another).unwrap();
     assert_eq!(few.all.iter().map(|mode| mode.id.as_str()).collect::<Vec<_>>(), ["acceptEdits", "plan"]);
@@ -266,13 +346,19 @@ fn a_finished_session_goes_on_once_as_itself() {
     assert_eq!(session_modes(&store, &homes, another).unwrap().all.len(), 5);
     again();
     enqueue_with(&store, another, "six", &plan("auto")).unwrap();
-    assert_eq!((deliver(&store, &homes, Agent::Claude).unwrap(), claude_next(&store, another, false).unwrap()), (0, None));
+    assert_eq!(
+        (deliver(&store, &homes, Agent::Claude).unwrap(), claude_next(&store, another, false).unwrap()),
+        (0, None)
+    );
     assert_eq!((last(&store, another).status.as_str(), started()), ("waiting", None), "it works");
     open("background", "idle");
     fs::remove_file(root.join("stays")).unwrap();
     enqueue(&store, another, "seven").unwrap(); // Asks Claude Code at once.
     assert_eq!(deliver(&store, &homes, Agent::Claude).unwrap(), 1);
-    assert_eq!((&started().unwrap()["args"][4], fs::read_to_string(root.join("stopped")).unwrap().as_str()), (&json!("auto"), "99999999"));
+    assert_eq!(
+        (&started().unwrap()["args"][4], fs::read_to_string(root.join("stopped")).unwrap().as_str()),
+        (&json!("auto"), "99999999")
+    );
     write("rows", "[]");
     fs::remove_file(root.join(alive)).unwrap();
 
@@ -280,7 +366,10 @@ fn a_finished_session_goes_on_once_as_itself() {
     again();
     enqueue_command(&store, IDS[3], "/compact keep the names", &Choice::default()).unwrap();
     assert_eq!(deliver(&store, &homes, Agent::Claude).unwrap(), 1);
-    assert_eq!((last(&store, IDS[3]).status.as_str(), &started().unwrap()["args"][10]), ("sent", &json!("/compact keep the names")));
+    assert_eq!(
+        (last(&store, IDS[3]).status.as_str(), &started().unwrap()["args"][10]),
+        ("sent", &json!("/compact keep the names"))
+    );
     again();
     enqueue_command(&store, IDS[3], "/made-up", &Choice::default()).unwrap();
     assert_eq!((deliver(&store, &homes, Agent::Claude).unwrap(), started()), (0, None));
@@ -318,7 +407,10 @@ fn a_finished_session_goes_on_once_as_itself() {
     assert_eq!(goes(&mut store).as_deref(), Some("bypassPermissions"));
     // It stays in it for the person, and nobody else gets a word in, whether it is finished or open.
     enqueue(&store, free, "five").unwrap();
-    assert_eq!((goes(&mut store).as_deref(), session_modes(&store, &homes, free).unwrap().now.unwrap().name), (Some("bypassPermissions"), "Bypass permissions".into()));
+    assert_eq!(
+        (goes(&mut store).as_deref(), session_modes(&store, &homes, free).unwrap().now.unwrap().name),
+        (Some("bypassPermissions"), "Bypass permissions".into())
+    );
     let refused = format!("failed: {KEPT}");
     enqueue_from(&store, free, &sam, "from Sam", &Choice::default()).unwrap();
     assert_eq!((goes(&mut store), last(&store, free).status), (None, refused.clone()), "a teammate");
@@ -333,7 +425,11 @@ fn a_finished_session_goes_on_once_as_itself() {
     tell(&store, &before, None, "/made/up", free, "again").unwrap();
     enqueue(&store, free, "from here").unwrap();
     let next = claude_next(&store, free, false).unwrap().unwrap();
-    assert!(next.contains("from here") && queued(&store, free).unwrap().iter().rev().skip(1).take(2).all(|q| q.status == refused), "{next}");
+    assert!(
+        next.contains("from here")
+            && queued(&store, free).unwrap().iter().rev().skip(1).take(2).all(|q| q.status == refused),
+        "{next}"
+    );
     claude_done(&store, last(&store, free).id, "sent", "").unwrap();
     fs::remove_file(root.join(&alive)).unwrap();
     // Another mode ends that for everybody.
@@ -346,10 +442,16 @@ fn a_finished_session_goes_on_once_as_itself() {
     assert_eq!(session_modes(&store, &homes, free).unwrap().now.unwrap().name, "Manual");
 
     // A teammate chooses no mode, and another computer of the same person does. That ends with "My device".
-    assert!(enqueue_from(&store, IDS[4], &sam, "one", &plan("plan")).unwrap_err().to_string().contains("Only the person at that computer"));
+    assert!(
+        enqueue_from(&store, IDS[4], &sam, "one", &plan("plan"))
+            .unwrap_err()
+            .to_string()
+            .contains("Only the person at that computer")
+    );
     store.update_team(&["pc".into()], &[]).unwrap();
     let pc = Peer { id: "pc".into(), name: "PC".into(), synced_at: String::new() };
-    for (id, mine) in [("99999999-0000-4000-8000-00000000000b", true), ("99999999-0000-4000-8000-00000000000c", false)] {
+    for (id, mine) in [("99999999-0000-4000-8000-00000000000b", true), ("99999999-0000-4000-8000-00000000000c", false)]
+    {
         again();
         fs::write(transcript(id), row("default", "Fix the cart")).unwrap();
         reader.file(&mut store, Agent::Claude, &transcript(id)).unwrap();
@@ -361,13 +463,20 @@ fn a_finished_session_goes_on_once_as_itself() {
         fs::write(root.join("started"), "{}").unwrap();
     }
     // Where it asked less, it asks a teammate again. The stricter ones stay.
-    for (n, (had, gets)) in [("acceptEdits", "default"), ("auto", "default"), ("plan", "plan"), ("dontAsk", "dontAsk")].into_iter().enumerate() {
+    for (n, (had, gets)) in [("acceptEdits", "default"), ("auto", "default"), ("plan", "plan"), ("dontAsk", "dontAsk")]
+        .into_iter()
+        .enumerate()
+    {
         again();
         let id = format!("88888888-0000-4000-8000-00000000000{n}");
         fs::write(transcript(&id), row(had, "Fix the cart")).unwrap();
         reader.file(&mut store, Agent::Claude, &transcript(&id)).unwrap();
         enqueue_from(&store, &id, &sam, "one", &Choice::default()).unwrap();
-        assert_eq!((deliver(&store, &homes, Agent::Claude).unwrap(), &started().unwrap()["args"][4]), (1, &json!(gets)), "{had}");
+        assert_eq!(
+            (deliver(&store, &homes, Agent::Claude).unwrap(), &started().unwrap()["args"][4]),
+            (1, &json!(gets)),
+            "{had}"
+        );
     }
     // In the background without a mode of its own it gets the person's present one. Nobody knows here which that is.
     again();
@@ -376,7 +485,10 @@ fn a_finished_session_goes_on_once_as_itself() {
     prompt["sessionKind"] = json!("bg");
     fs::write(transcript(old), format!("{prompt}\n")).unwrap();
     reader.file(&mut store, Agent::Claude, &transcript(old)).unwrap();
-    write("rows", &json!([{ "id": "66666666", "sessionId": old, "kind": "background", "state": "stopped" }]).to_string());
+    write(
+        "rows",
+        &json!([{ "id": "66666666", "sessionId": old, "kind": "background", "state": "stopped" }]).to_string(),
+    );
     fs::create_dir_all(root.join("jobs/66666666")).unwrap();
     write("jobs/66666666/state.json", &json!({ "respawnFlags": [] }).to_string());
     enqueue_from(&store, old, &sam, "one", &Choice::default()).unwrap();
@@ -410,7 +522,12 @@ fn a_finished_session_goes_on_once_as_itself() {
     enqueue(&store, IDS[3], "gone").unwrap();
     deliver(&store, &homes, Agent::Claude).unwrap();
     assert_eq!((why(&store, IDS[3]), started()), (Some(Blocked::TranscriptGone), None));
-    let stuck = |store: &Store, why: Blocked| agentmind_messaging::stuck(store).unwrap().get(&why.to_string()).is_some_and(|all| all.iter().any(|id| id == IDS[3]));
+    let stuck = |store: &Store, why: Blocked| {
+        agentmind_messaging::stuck(store)
+            .unwrap()
+            .get(&why.to_string())
+            .is_some_and(|all| all.iter().any(|id| id == IDS[3]))
+    };
     assert!(stuck(&store, Blocked::TranscriptGone));
     // It is where the reader finds it.
     fs::rename(&old, transcript(IDS[3])).unwrap();

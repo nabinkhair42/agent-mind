@@ -8,16 +8,16 @@ mod rows;
 pub mod todos;
 
 pub use actions::Edited;
-use read::{READ_AT, Ready};
 use actions::Editing;
 pub use drawn::prose;
 use drawn::{message, shape, tail};
-pub use rows::{Done, Row, Shown, What, row, steps};
+use read::{READ_AT, Ready};
 use rows::shown;
+pub use rows::{Done, Row, Shown, What, row, steps};
 
-use super::live::{Following, Picture};
 use super::files::PictureRead;
 use super::links::Rich;
+use super::live::{Following, Picture};
 use super::session_menu::Asked;
 use super::{OpenSession, Shared, parts};
 use crate::{changes_view, theme};
@@ -100,8 +100,14 @@ impl Drawn {
     fn look(&mut self, rows: &[Row], end: Pixels, at_end: bool) -> Seen {
         self.end = end;
         let line = self.start + (end - self.start) * READ_AT;
-        let first = if at_end { rows.len() } else { self.rows.iter().rfind(|(_, y)| *y <= line).map_or(0, |(ix, _)| ix + 1) };
-        let place = |key: i64| self.rows.iter().find(|(ix, _)| rows.get(*ix).is_some_and(|row| row.key == key)).map(|(_, y)| *y - self.start);
+        let first =
+            if at_end { rows.len() } else { self.rows.iter().rfind(|(_, y)| *y <= line).map_or(0, |(ix, _)| ix + 1) };
+        let place = |key: i64| {
+            self.rows
+                .iter()
+                .find(|(ix, _)| rows.get(*ix).is_some_and(|row| row.key == key))
+                .map(|(_, y)| *y - self.start)
+        };
         let mut now = rows[..first.min(rows.len())].iter().rfind(|row| row.you).map(|row| row.key);
         if let Some((key, stood)) = self.jumped {
             let stands = place(key);
@@ -264,7 +270,9 @@ impl Transcript {
             let text = noted(&p.text);
             let (pictures, words) = split(&text);
             if pictures > 0 {
-                self.rich.files.update(cx, |files, cx| files.prepare_pending(p.key, p.text.clone(), &self.shared.backend, cx));
+                self.rich
+                    .files
+                    .update(cx, |files, cx| files.prepare_pending(p.key, p.text.clone(), &self.shared.backend, cx));
             }
             Row { key: p.key, you: true, time: "Now".into(), body: shown(words), pictures, ..Row::default() }
         };
@@ -361,10 +369,15 @@ impl Transcript {
         let drawn = self.drawn.borrow();
         let top = drawn.start + ENDS;
         // A short conversation has free space above it. Then its first row goes to the top.
-        let first = drawn.rows.iter().rfind(|(_, y)| *y <= top).or(drawn.rows.first()).filter(|_| keep).map(|&(ix, y)| {
-            let item_ix = if ix < range.end { ix.min(range.start + count.saturating_sub(1)) } else { ix - range.len() + count };
-            drawn.at(item_ix, y)
-        });
+        let first =
+            drawn.rows.iter().rfind(|(_, y)| *y <= top).or(drawn.rows.first()).filter(|_| keep).map(|&(ix, y)| {
+                let item_ix = if ix < range.end {
+                    ix.min(range.start + count.saturating_sub(1))
+                } else {
+                    ix - range.len() + count
+                };
+                drawn.at(item_ix, y)
+            });
         self.scroller.update(cx, |scroller, cx| {
             if range.len() == count {
                 scroller.remeasure_items(range, cx);
@@ -403,22 +416,43 @@ impl Render for Transcript {
         };
         let empty = self.rows.is_empty() && !self.lives;
         match &self.answer {
-            None => return div().id("opening").role(Role::Status).aria_label("Opening the conversation").size_full().child(parts::shape("conversation", window, cx, shape)).into_any_element(),
-            Some(Err(e)) if empty => {
-                let retry = parts::starts(parts::normal("retry", "Try again"), Lucide::RefreshCw, self.task.is_some()).on_click(cx.listener(|this, _, _, cx| {
-                    this.refresh(cx);
-                    cx.notify();
-                }));
-                return changes_view::note(Some("The conversation cannot be read"), e.clone(), cx).child(retry.mt(theme::CLOSE)).into_any_element();
+            None => {
+                return div()
+                    .id("opening")
+                    .role(Role::Status)
+                    .aria_label("Opening the conversation")
+                    .size_full()
+                    .child(parts::shape("conversation", window, cx, shape))
+                    .into_any_element();
             }
-            Some(Ok(())) if empty && self.tail.sent.is_empty() => return note(if self.lead.is_some() { "This agent has said nothing yet." } else { "Nothing was said in this session yet." }.into()),
+            Some(Err(e)) if empty => {
+                let retry = parts::starts(parts::normal("retry", "Try again"), Lucide::RefreshCw, self.task.is_some())
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.refresh(cx);
+                        cx.notify();
+                    }));
+                return changes_view::note(Some("The conversation cannot be read"), e.clone(), cx)
+                    .child(retry.mt(theme::CLOSE))
+                    .into_any_element();
+            }
+            Some(Ok(())) if empty && self.tail.sent.is_empty() => {
+                return note(
+                    if self.lead.is_some() {
+                        "This agent has said nothing yet."
+                    } else {
+                        "Nothing was said in this session yet."
+                    }
+                    .into(),
+                );
+            }
             _ => {}
         }
         // The scroller tells only when it leaves or reaches its end. After an error that is soon enough to try again.
         if matches!(self.answer, Some(Ok(()))) {
             self.fill(cx);
         }
-        self.now = self.shared.sessions.borrow().iter().find(|session| Some(&session.id) == self.session.as_ref()).cloned();
+        self.now =
+            self.shared.sessions.borrow().iter().find(|session| Some(&session.id) == self.session.as_ref()).cloned();
         self.prepare(cx);
         let rows = self.rows.clone();
         let view = cx.entity();
@@ -447,7 +481,8 @@ impl Render for Transcript {
                     Some(_) => {
                         let drawn = drawn.clone();
                         let row = div().child(message(&rows, ix, (agent, lead), &view, window, cx));
-                        row.on_prepaint(move |bounds, _, _| drawn.borrow_mut().rows.push((ix, bounds.top()))).into_any_element()
+                        row.on_prepaint(move |bounds, _, _| drawn.borrow_mut().rows.push((ix, bounds.top())))
+                            .into_any_element()
                     }
                     None => tail(&end, &rows, (agent, lead), &view, window, cx),
                 })
@@ -472,16 +507,23 @@ impl Render for Transcript {
             .when(partial, |d| {
                 let look = theme::composer(cx.theme());
                 d.child(
-                    div().absolute().bottom(theme::OVERLAP + theme::APART).left_0().right_0().flex().justify_center().child(
-                        Button::new("latest")
-                            .secondary()
-                            .icon(IconName::ArrowDown)
-                            .tooltip("Go to the latest message")
-                            .accessibility_label("Go to the latest message")
-                            .rounded_full()
-                            .bg(look)
-                            .on_click(cx.listener(|this, _, _, cx| this.latest(cx))),
-                    ),
+                    div()
+                        .absolute()
+                        .bottom(theme::OVERLAP + theme::APART)
+                        .left_0()
+                        .right_0()
+                        .flex()
+                        .justify_center()
+                        .child(
+                            Button::new("latest")
+                                .secondary()
+                                .icon(IconName::ArrowDown)
+                                .tooltip("Go to the latest message")
+                                .accessibility_label("Go to the latest message")
+                                .rounded_full()
+                                .bg(look)
+                                .on_click(cx.listener(|this, _, _, cx| this.latest(cx))),
+                        ),
                 )
             })
             .into_any_element()

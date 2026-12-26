@@ -63,7 +63,8 @@ impl Pass {
 
     /// What a sub-agent did counts for its session too.
     pub(super) fn did(&mut self, tx: &Transaction, rel: &str, dst: &str, at: &str) -> rusqlite::Result<()> {
-        for who in [Some(self.session.clone()), self.agent.as_ref().map(|agent| agent.id.clone())].into_iter().flatten() {
+        for who in [Some(self.session.clone()), self.agent.as_ref().map(|agent| agent.id.clone())].into_iter().flatten()
+        {
             self.link(tx, &who, rel, dst, at)?;
         }
         Ok(())
@@ -72,14 +73,36 @@ impl Pass {
 
 impl Pass {
     pub(super) fn moved(&mut self, agent: Agent, row: &Value) {
-        if agent == Agent::Claude && !self.subagent && row["isSidechain"] != true && let Some(now) = row["cwd"].as_str() {
+        if agent == Agent::Claude
+            && !self.subagent
+            && row["isSidechain"] != true
+            && let Some(now) = row["cwd"].as_str()
+        {
             self.now_in = Some(now.into());
         }
     }
 
     pub(crate) fn new(src: Source, parent: Option<&str>) -> Self {
         let session = format!("session:{}", parent.unwrap_or(&src.session));
-        Self { subagent: parent.is_some(), agent: None, session, imported: None, turn: None, last: Turn::default(), names: Vec::new(), stale: HashSet::new(), key: None, worked: false, now_in: None, whose: String::new(), aside: HashMap::new(), asked: Value::Null, prompts: HashMap::new(), beside: None, src }
+        Self {
+            subagent: parent.is_some(),
+            agent: None,
+            session,
+            imported: None,
+            turn: None,
+            last: Turn::default(),
+            names: Vec::new(),
+            stale: HashSet::new(),
+            key: None,
+            worked: false,
+            now_in: None,
+            whose: String::new(),
+            aside: HashMap::new(),
+            asked: Value::Null,
+            prompts: HashMap::new(),
+            beside: None,
+            src,
+        }
     }
 }
 
@@ -99,7 +122,14 @@ pub(super) fn forget(tx: &Transaction, pass: &Pass) -> rusqlite::Result<()> {
     Ok(())
 }
 
-pub(crate) fn said_in(tx: &Transaction, pass: &mut Pass, who: &str, text: &str, at: &str, n: &str) -> rusqlite::Result<()> {
+pub(crate) fn said_in(
+    tx: &Transaction,
+    pass: &mut Pass,
+    who: &str,
+    text: &str,
+    at: &str,
+    n: &str,
+) -> rusqlite::Result<()> {
     // A teammate's task is named by its own words, and a follow-up names no session.
     if pass.src.title.is_empty() && who == "user" && sent_by("Follow-up", text).is_none() {
         let text = pictures::noted(text);
@@ -107,11 +137,14 @@ pub(crate) fn said_in(tx: &Transaction, pass: &mut Pass, who: &str, text: &str, 
         let words = sent_by("Task", text).map_or(text, |(_, words)| words.trim_start());
         // Work that goes on in another session keeps its name.
         let first = words.lines().next().unwrap_or_default();
-        let first = first.strip_prefix(GOES_ON).map_or(first, |name| name.trim().trim_start_matches('@').trim_matches('"'));
+        let first =
+            first.strip_prefix(GOES_ON).map_or(first, |name| name.trim().trim_start_matches('@').trim_matches('"'));
         pass.src.title = clip(&clean(first), 80);
     }
     let (id, kind, whose) = match &pass.agent {
-        Some(agent) => (format!("{}:{n}", agent.id.replacen("subagent", "submessage", 1)), "submessage", agent.id.clone()),
+        Some(agent) => {
+            (format!("{}:{n}", agent.id.replacen("subagent", "submessage", 1)), "submessage", agent.id.clone())
+        }
         None => (format!("message:{}:{n}", pass.src.session), "message", pass.session.clone()),
     };
     put_node(tx, &id, kind, who, text, at)?;
@@ -126,7 +159,9 @@ pub(crate) fn iso(tx: &Transaction, at: &Value) -> rusqlite::Result<String> {
         (_, Some(n)) => {
             let seconds = if n > 1e11 { n / 1000. } else { n }; // Milliseconds after the year 5138.
             // Out of range gives nothing, like no time at all.
-            tx.query_row("SELECT coalesce(strftime('%Y-%m-%dT%H:%M:%fZ', ?1, 'unixepoch'), '')", [seconds], |r| r.get(0))
+            tx.query_row("SELECT coalesce(strftime('%Y-%m-%dT%H:%M:%fZ', ?1, 'unixepoch'), '')", [seconds], |r| {
+                r.get(0)
+            })
         }
         _ => Ok(String::new()),
     }

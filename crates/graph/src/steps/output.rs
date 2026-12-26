@@ -51,7 +51,9 @@ impl Record {
     // shortcut: it looks through the whole transcript, begin near the message if one of many hundred MB takes too long.
     pub fn output(&self, id: &str) -> Res<Option<Output>> {
         if let (Agent::OpenCode, Some((db, session))) = (self.agent, self.path.rsplit_once('#')) {
-            let Some(part) = opencode::call(Path::new(db), session, id)?.filter(|_| !id.is_empty()) else { return Ok(None) };
+            let Some(part) = opencode::call(Path::new(db), session, id)?.filter(|_| !id.is_empty()) else {
+                return Ok(None);
+            };
             let (name, state) = (part["name"].as_str().or(part["tool"].as_str()), &part["state"]);
             let over = matches!(state["status"].as_str(), Some("completed" | "error"));
             return shows(Some(tool(name.unwrap_or_default(), &state["input"])), over.then(|| opencode::output(state)));
@@ -84,9 +86,14 @@ impl Record {
                     let (p, item) = (&row["payload"], &row["payload"]["item"]);
                     match p["type"].as_str() {
                         Some("function_call" | "custom_tool_call") if p["call_id"] == id => {
-                            asked = Some(tool(p["name"].as_str().unwrap_or_default(), if p["input"].is_null() { &p["arguments"] } else { &p["input"] }));
+                            asked = Some(tool(
+                                p["name"].as_str().unwrap_or_default(),
+                                if p["input"].is_null() { &p["arguments"] } else { &p["input"] },
+                            ));
                         }
-                        Some("function_call_output" | "custom_tool_call_output") if p["call_id"] == id => back = Some(without_head(&texts(&p["output"])).into()),
+                        Some("function_call_output" | "custom_tool_call_output") if p["call_id"] == id => {
+                            back = Some(without_head(&texts(&p["output"])).into())
+                        }
                         // It says better what the step was.
                         Some("item_completed") if item["id"] == id => {
                             let Some(Item { kind, about, output: printed }) = codex_item(item) else { continue };
@@ -103,8 +110,12 @@ impl Record {
                 Agent::Copilot => {
                     let d = &row["data"];
                     match row["type"].as_str() {
-                        Some("tool.execution_start") if d["toolCallId"] == id => asked = Some(tool(d["toolName"].as_str().unwrap_or_default(), &d["arguments"])),
-                        Some("tool.execution_complete") if d["toolCallId"] == id => (back, over) = (Some(copilot_end(d).1.into()), true),
+                        Some("tool.execution_start") if d["toolCallId"] == id => {
+                            asked = Some(tool(d["toolName"].as_str().unwrap_or_default(), &d["arguments"]))
+                        }
+                        Some("tool.execution_complete") if d["toolCallId"] == id => {
+                            (back, over) = (Some(copilot_end(d).1.into()), true)
+                        }
                         _ => {}
                     }
                 }
@@ -139,7 +150,10 @@ fn shows(asked: Option<(Kind, String)>, back: Option<String>) -> Res<Option<Outp
 
 /// Codex puts a few lines about a command before what it printed.
 fn without_head(output: &str) -> &str {
-    output.split_once("Output:\n").filter(|(head, _)| head.contains("Wall time") && head.len() < 300).map_or(output, |(_, printed)| printed)
+    output
+        .split_once("Output:\n")
+        .filter(|(head, _)| head.contains("Wall time") && head.len() < 300)
+        .map_or(output, |(_, printed)| printed)
 }
 
 /// The longest text that a step printed and that is cleaned, in bytes. It is all or nothing: cleaning only the end could
@@ -148,7 +162,8 @@ const LONGEST_OUTPUT: usize = 1 << 20;
 
 /// What a step printed, cleaned, without the codes that color it in a terminal.
 fn printed(output: &str) -> String {
-    static CODES: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\x1b\[[0-9;?]*[ -/]*[@-~]|</?tool_use_error>").expect("a valid pattern"));
+    static CODES: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"\x1b\[[0-9;?]*[ -/]*[@-~]|</?tool_use_error>").expect("a valid pattern"));
     clean(&CODES.replace_all(output, ""))
 }
 
@@ -156,7 +171,8 @@ fn printed(output: &str) -> String {
 fn end_of(output: &str) -> (String, usize) {
     let output = printed(output);
     // A line that shows progress writes over itself.
-    let lines: Vec<&str> = output.trim_end().lines().map(|line| line.trim_end().rsplit('\r').next().unwrap_or_default()).collect();
+    let lines: Vec<&str> =
+        output.trim_end().lines().map(|line| line.trim_end().rsplit('\r').next().unwrap_or_default()).collect();
     let mut left = 20_000;
     let mut kept: Vec<String> = Vec::new();
     for line in lines.iter().rev().take(200) {
@@ -178,7 +194,14 @@ pub(super) fn last_lines(output: &str) -> String {
         return String::new();
     }
     let output = printed(output);
-    let mut lines: Vec<String> = output.lines().rev().map(str::trim_end).filter(|line| !line.is_empty()).take(8).map(|line| clip(line, 300)).collect();
+    let mut lines: Vec<String> = output
+        .lines()
+        .rev()
+        .map(str::trim_end)
+        .filter(|line| !line.is_empty())
+        .take(8)
+        .map(|line| clip(line, 300))
+        .collect();
     lines.reverse();
     lines.join("\n")
 }

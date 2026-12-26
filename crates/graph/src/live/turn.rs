@@ -78,11 +78,21 @@ impl Turn {
         self.last = self.last.max(at);
         match did {
             Did::Rested => *self = Self { said: self.said, last: self.last, heard: at, ..Self::default() },
-            Did::Began => *self = Self { runs: true, since: Some(at), said: self.said, last: self.last, heard: self.heard, ..Self::default() },
+            Did::Began => {
+                *self = Self {
+                    runs: true,
+                    since: Some(at),
+                    said: self.said,
+                    last: self.last,
+                    heard: self.heard,
+                    ..Self::default()
+                }
+            }
             Did::Turn(name) => self.name = Some(name).filter(|name| is_id(name)),
             Did::Word(word) => self.word = line(&word),
             // Without its beginning, a piece could be the rest of a secret.
-            Did::Thinks { id, more: true, .. } | Did::Says { id, more: true, .. } if !self.parts.iter().any(|part| part.id == id && part.done.is_none()) => {}
+            Did::Thinks { id, more: true, .. } | Did::Says { id, more: true, .. }
+                if !self.parts.iter().any(|part| part.id == id && part.done.is_none()) => {}
             Did::Thinks { id, text, more } => self.write(id, What::Thought, text, more, at),
             Did::Says { id, text, more } => self.write(id, What::Words, text, more, at),
             Did::Uses { id, kind, about } => {
@@ -112,7 +122,8 @@ impl Turn {
             Did::Ends(id) => {
                 self.asks.retain(|asked| asked.id != id);
                 for taken in self.steps.iter_mut().filter(|taken| taken.id == id && taken.runs) {
-                    (taken.runs, taken.step.ms, taken.shown) = (false, Some((at - taken.began) * 1000), OnceCell::new());
+                    (taken.runs, taken.step.ms, taken.shown) =
+                        (false, Some((at - taken.began) * 1000), OnceCell::new());
                 }
                 if let Some(ix) = self.parts.iter().position(|part| part.id == id && part.what == What::Thought) {
                     let part = self.parts.remove(ix);
@@ -150,14 +161,24 @@ impl Turn {
         // The end of a turn can come before the end of its last words, and a finished text can be said again.
         let (runs, words) = (self.runs, what == What::Words);
         let again = |part: &Part| !more && part.done.is_some() && !id.is_empty() && text.starts_with(&part.text);
-        if let Some(part) = self.parts.iter_mut().find(|part| words && part.what == What::Words && part.id == id && (!runs || again(part))) {
+        if let Some(part) = self
+            .parts
+            .iter_mut()
+            .find(|part| words && part.what == What::Words && part.id == id && (!runs || again(part)))
+        {
             part.text = text;
             return;
         }
         self.goes(at);
-        let same = |part: &&mut Part| part.id == id && part.done.is_none() && std::mem::discriminant(&part.what) == std::mem::discriminant(&what);
+        let same = |part: &&mut Part| {
+            part.id == id && part.done.is_none() && std::mem::discriminant(&part.what) == std::mem::discriminant(&what)
+        };
         if let Some(part) = self.parts.iter_mut().find(same) {
-            if more { part.text += &text } else { part.text = text }
+            if more {
+                part.text += &text
+            } else {
+                part.text = text
+            }
             part.what = what;
             return;
         }
@@ -197,14 +218,26 @@ impl Turn {
         let began = if known { self.steps[ix].began } else { at };
         self.steps.retain(|taken| !known || taken.id != id);
         let texts = about.split(if kind == Kind::Changed { ", " } else { "\0" });
-        let taken = texts.map(|text| Taken { id: id.into(), began, runs: true, step: Step { id: id.into(), ..Step::new(kind, text) }, shown: OnceCell::new() });
+        let taken = texts.map(|text| Taken {
+            id: id.into(),
+            began,
+            runs: true,
+            step: Step { id: id.into(), ..Step::new(kind, text) },
+            shown: OnceCell::new(),
+        });
         self.steps.splice(ix..ix, taken);
     }
 
     fn thought(&mut self, id: String, text: String, ms: Option<i64>, at: i64) {
         let (ix, known) = self.place(&id);
         if !known {
-            self.steps.push(Taken { id, began: at, runs: false, step: Step::new(Kind::Thought, ""), shown: OnceCell::new() });
+            self.steps.push(Taken {
+                id,
+                began: at,
+                runs: false,
+                step: Step::new(Kind::Thought, ""),
+                shown: OnceCell::new(),
+            });
         }
         let taken = &mut self.steps[ix];
         taken.step.ms = taken.step.ms.or(ms);
@@ -219,13 +252,24 @@ impl Turn {
     pub fn steps(&self, record: Option<&Turn>) -> Vec<Now> {
         // A tool is told when its call begins. What it is about comes later, from the source or from the record.
         let bare = |taken: &Taken| taken.step.text.is_empty();
-        let same = |a: &Taken, b: &Taken| !a.id.is_empty() && a.id == b.id && (a.step.text == b.step.text || bare(a) || bare(b));
+        let same = |a: &Taken, b: &Taken| {
+            !a.id.is_empty() && a.id == b.id && (a.step.text == b.step.text || bare(a) || bare(b))
+        };
         let before = record.filter(|record| !record.told || self.told).into_iter().flat_map(|record| &record.steps);
         let before = before.filter(|taken| taken.began < self.heard && !self.steps.iter().any(|own| same(own, taken)));
-        let own = self.steps.iter().map(|taken| record.and_then(|record| record.steps.iter().find(|known| (!known.runs || bare(taken)) && same(known, taken))).unwrap_or(taken));
+        let own = self.steps.iter().map(|taken| {
+            record
+                .and_then(|record| record.steps.iter().find(|known| (!known.runs || bare(taken)) && same(known, taken)))
+                .unwrap_or(taken)
+        });
         // Codex names the commands that a script ran, so the script itself is no step.
-        let shown = before.chain(own).filter(|taken| taken.runs || (taken.step.kind, taken.step.text.as_str()) != (Kind::Used, "exec"));
-        shown.map(|taken| Now { step: taken.shown().clone(), runs: taken.runs }).filter(|now| !steps::nothing(&now.step)).collect()
+        let shown = before
+            .chain(own)
+            .filter(|taken| taken.runs || (taken.step.kind, taken.step.text.as_str()) != (Kind::Used, "exec"));
+        shown
+            .map(|taken| Now { step: taken.shown().clone(), runs: taken.runs })
+            .filter(|now| !steps::nothing(&now.step))
+            .collect()
     }
 
     /// Its words are the last thing, whole or not.
@@ -241,9 +285,15 @@ impl Turn {
         let thinks = self.parts.iter().find(|part| part.what == What::Thought);
         let title = match thinks {
             Some(part) => clip(titled(&unfinished(&part.text)).0, 80),
-            None => self.steps.iter().rfind(|taken| taken.step.kind == Kind::Thought && !self.speaks()).map_or(String::new(), |taken| taken.shown().text.clone()),
+            None => self
+                .steps
+                .iter()
+                .rfind(|taken| taken.step.kind == Kind::Thought && !self.speaks())
+                .map_or(String::new(), |taken| taken.shown().text.clone()),
         };
-        let step = self.parts.iter().rev().find_map(|part| if let What::Tool(kind) = part.what { Some((kind, about(kind, &part.text))) } else { None });
+        let step = self.parts.iter().rev().find_map(|part| {
+            if let What::Tool(kind) = part.what { Some((kind, about(kind, &part.text))) } else { None }
+        });
         let agents = self.parts.iter().filter(|part| part.what == What::Tool(Kind::Asked)).count();
         Some(match step {
             _ if self.asked.is_some() || !self.asks.is_empty() => Doing::Asks,
@@ -258,14 +308,30 @@ impl Turn {
     /// `now` is in seconds since 1970.
     pub fn live(&self, now: i64) -> Live {
         // As a whole each time, because a piece of a secret is not recognized.
-        let shown = |part: &Part| if part.done.is_some() { clean_body(part.text.trim()) } else { clip(unfinished(&part.text).trim(), BODY) };
-        let words = self.parts.iter().filter(|part| part.what == What::Words && part.done.is_none_or(|done| now - done < KEPT));
+        let shown = |part: &Part| {
+            if part.done.is_some() { clean_body(part.text.trim()) } else { clip(unfinished(&part.text).trim(), BODY) }
+        };
+        let words =
+            self.parts.iter().filter(|part| part.what == What::Words && part.done.is_none_or(|done| now - done < KEPT));
         let words = words.map(shown).filter(|text| !text.is_empty()).collect();
         if !self.runs {
             return Live { words, ..Live::default() };
         }
         let thought = self.parts.iter().rfind(|part| part.what == What::Thought).map(shown).unwrap_or_default();
-        Live { doing: self.doing(), todos: Vec::new(), thought: titled(&thought).1.into(), steps: self.steps(None), told: self.speaks(), words, since: self.since, waited: self.waited, turn: self.name.clone(), permission: self.asks.first().cloned(), word: self.word.clone(), note: String::new() }
+        Live {
+            doing: self.doing(),
+            todos: Vec::new(),
+            thought: titled(&thought).1.into(),
+            steps: self.steps(None),
+            told: self.speaks(),
+            words,
+            since: self.since,
+            waited: self.waited,
+            turn: self.name.clone(),
+            permission: self.asks.first().cloned(),
+            word: self.word.clone(),
+            note: String::new(),
+        }
     }
 }
 

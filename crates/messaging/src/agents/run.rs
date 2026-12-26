@@ -29,7 +29,13 @@ pub(crate) fn run(program: &str, args: &[&str], folder: Option<&Path>, limit: Du
     run_with(program, args, folder, &[], limit)
 }
 
-pub(crate) fn run_with(program: &str, args: &[&str], folder: Option<&Path>, env: &[(&str, &str)], limit: Duration) -> Res<Output> {
+pub(crate) fn run_with(
+    program: &str,
+    args: &[&str],
+    folder: Option<&Path>,
+    env: &[(&str, &str)],
+    limit: Duration,
+) -> Res<Output> {
     let mut child = launch(program, &|command| {
         command.args(args).envs(env.iter().copied()).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
         if let Some(folder) = folder {
@@ -47,7 +53,11 @@ pub(crate) fn run_with(program: &str, args: &[&str], folder: Option<&Path>, env:
             let _ = child.kill();
             let _ = child.wait();
             // Only what changes something gets the longer time.
-            let next = if limit == SLOW { ", so this may have arrived. Check before you try again." } else { ". Try again in a moment." };
+            let next = if limit == SLOW {
+                ", so this may have arrived. Check before you try again."
+            } else {
+                ". Try again in a moment."
+            };
             return Err(format!("{program} did not answer in time{next}").into());
         }
         std::thread::sleep(Duration::from_millis(10));
@@ -101,7 +111,10 @@ pub(crate) fn end_all(program: u32, how: &str) {
     #[cfg(windows)]
     let _ = how;
     #[cfg(windows)]
-    std::os::windows::process::CommandExt::creation_flags(all.args(["/T", "/F", "/PID", &program.to_string()]), 0x0800_0000); // CREATE_NO_WINDOW
+    std::os::windows::process::CommandExt::creation_flags(
+        all.args(["/T", "/F", "/PID", &program.to_string()]),
+        0x0800_0000,
+    ); // CREATE_NO_WINDOW
     let _ = all.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).status();
 }
 
@@ -155,7 +168,8 @@ pub(super) fn find(program: &str, setup: Setup) -> std::io::Result<Child> {
     let path = std::env::var_os("PATH").unwrap_or_default();
     let shim = std::env::split_paths(&path).map(|dir| dir.join(format!("{program}.cmd"))).find(|file| file.is_file());
     let shim = shim.ok_or(ErrorKind::NotFound)?;
-    let target = shim_target(&String::from_utf8_lossy(&std::fs::read(&shim)?)).map(|target| shim.with_file_name("").join(target));
+    let target = shim_target(&String::from_utf8_lossy(&std::fs::read(&shim)?))
+        .map(|target| shim.with_file_name("").join(target));
     let target = target.filter(|target| target.is_file()).ok_or_else(|| {
         std::io::Error::other(format!("{} does not start it the way npm does. Install it again.", shim.display()))
     })?;

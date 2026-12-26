@@ -32,7 +32,11 @@ impl Log {
         let chat = home.join("chats").join(PROJECT).join(session);
         create_dir_all(&folder)?;
         create_dir_all(&chat)?;
-        let log = Self { rows: folder.join(format!("{session}.jsonl")), about: chat.join("meta.json"), lock: Mutex::default() };
+        let log = Self {
+            rows: folder.join(format!("{session}.jsonl")),
+            about: chat.join("meta.json"),
+            lock: Mutex::default(),
+        };
         log.note(json!({"cwd": cwd}));
         Ok(log)
     }
@@ -40,7 +44,10 @@ impl Log {
     /// Adds to what is known about the session.
     pub fn note(&self, news: Value) {
         let _one = held(&self.lock);
-        let mut about: Value = read(&self.about).ok().and_then(|text| serde_json::from_slice(&text).ok()).unwrap_or_else(|| json!({"createdAtMs": now()}));
+        let mut about: Value = read(&self.about)
+            .ok()
+            .and_then(|text| serde_json::from_slice(&text).ok())
+            .unwrap_or_else(|| json!({"createdAtMs": now()}));
         about["updatedAtMs"] = now().into();
         for (name, value) in news.as_object().into_iter().flatten().filter(|(_, value)| !value.is_null()) {
             about[name] = cleaned(value);
@@ -76,7 +83,9 @@ impl Log {
         options.append(true).create(true);
         #[cfg(unix)]
         std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-        if let Err(e) = options.open(&self.rows).and_then(|mut file| file.write_all(format!("{}\n", cleaned(&row)).as_bytes())) {
+        if let Err(e) =
+            options.open(&self.rows).and_then(|mut file| file.write_all(format!("{}\n", cleaned(&row)).as_bytes()))
+        {
             eprintln!("agentmind: a part of a Cursor session is lost, because it could not be written down: {e}");
         }
     }

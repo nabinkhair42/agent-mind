@@ -21,16 +21,16 @@ pub use invites::{INVITE_LIFE, Invited, only_nearby};
 pub use nearby::{Found, Looking, Nearby, Over, Step, Why, shown_name};
 pub use questions::{Changed, Delivery, Fate, Handler, Live, LiveSession, ONLY_MINE, Paused, Work};
 
-use key::machine_key;
-pub use key::{lock, random_id};
-use name::clean_name;
-pub use name::{first_name, name, set_name};
 use agentmind::store::{Store, held};
 use agentmind::team::{Apart, Peer};
 use exchange::Told;
 use invites::Made;
 use iroh::endpoint::{Builder, QuicTransportConfig, VarInt, WeakConnectionHandle, default_relay_mode, presets};
 use iroh::{Endpoint, RelayMode, Watcher};
+use key::machine_key;
+pub use key::{lock, random_id};
+use name::clean_name;
+pub use name::{first_name, name, set_name};
 use std::collections::HashMap;
 use std::fs::File;
 use std::path::{Path, PathBuf};
@@ -289,7 +289,12 @@ impl Team {
         let last = self.db(|s| Ok(s.meta("port")?.and_then(|port| port.parse().ok()).unwrap_or(0))).await?;
         let bind = |port| {
             let (builder, relays) = (self.network)(port);
-            builder.relay_mode(relays).secret_key(key.clone()).alpns(alpns.clone()).transport_config(limits.clone()).bind()
+            builder
+                .relay_mode(relays)
+                .secret_key(key.clone())
+                .alpns(alpns.clone())
+                .transport_config(limits.clone())
+                .bind()
         };
         let endpoint = match bind(last).await {
             Err(_) if last != 0 => bind(0).await?, // Another program has it now.
@@ -394,7 +399,9 @@ impl Team {
 
     /// The other computers of the team, as this one knows them now.
     pub async fn computers(&self) -> Res<Vec<Near>> {
-        let peers: Vec<_> = self.db(|s| s.peers()?.into_iter().map(|peer| Ok((s.apart(&peer.id)?, s.is_mine(&peer.id)?, peer))).collect()).await?;
+        let peers: Vec<_> = self
+            .db(|s| s.peers()?.into_iter().map(|peer| Ok((s.apart(&peer.id)?, s.is_mine(&peer.id)?, peer))).collect())
+            .await?;
         let near = held(&self.near);
         Ok(peers
             .into_iter()
@@ -403,7 +410,9 @@ impl Team {
                     let link = if who == Apart::Here { Link::Disconnected } else { Link::DisconnectedThere };
                     return Near { peer, mine, link, live: Live::default() };
                 }
-                let Some(touch) = near.get(&peer.id) else { return Near { peer, mine, link: Link::Connecting, live: Live::default() } };
+                let Some(touch) = near.get(&peer.id) else {
+                    return Near { peer, mine, link: Link::Connecting, live: Live::default() };
+                };
                 let link = match (&touch.link, &touch.stuck) {
                     (Link::Online, Some(why)) => Link::Stopped(why.clone()),
                     (Link::Online, None) if peer.synced_at.is_empty() => Link::FirstSync(touch.percent),
@@ -417,7 +426,9 @@ impl Team {
     pub async fn reach(&self) -> Reach {
         match &*self.net.lock().await {
             None => Reach::Off,
-            Some((endpoint, _)) if endpoint.home_relay_status().get().iter().any(|relay| relay.is_connected()) => Reach::Everywhere,
+            Some((endpoint, _)) if endpoint.home_relay_status().get().iter().any(|relay| relay.is_connected()) => {
+                Reach::Everywhere
+            }
             Some(_) => Reach::Nearby,
         }
     }

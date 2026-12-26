@@ -58,11 +58,17 @@ pub fn version(agent: Agent) -> Option<Res<String>> {
 /// Starts a session with a task, or a copy of the session `from`, and returns its id. `data` is AgentMind's own folder. Can take a minute.
 pub fn start(data: &Path, agent: Agent, folder: &Path, from: Option<&str>, text: &str, choice: &Choice) -> Res<String> {
     let provider = provider(agent).ok_or("AgentMind cannot start this agent.")?;
-    let session = Session::open(provider, folder, from.map_or(Opens::New, Opens::Copy), free::frees(choice) && provider.opens_free())?;
+    let session = Session::open(
+        provider,
+        folder,
+        from.map_or(Opens::New, Opens::Copy),
+        free::frees(choice) && provider.opens_free(),
+    )?;
     let begun = begin(data, &session).and_then(|()| {
         remember(data, agent, &session.models());
         session.choose(choice)?;
-        let (text, pictures) = if session.takes_pictures() { with_pictures(data, text, None)? } else { (text.into(), Vec::new()) };
+        let (text, pictures) =
+            if session.takes_pictures() { with_pictures(data, text, None)? } else { (text.into(), Vec::new()) };
         session.say(&text, &pictures, "")
     });
     if let Err(e) = begun {
@@ -89,7 +95,11 @@ fn copying(data: &Path, agent: Agent) -> PathBuf {
 
 fn note_copies(data: &Path, session: &Session) {
     let note = copying(data, session.provider.agent);
-    let _ = if session.copies() { std::fs::create_dir_all(provider::notes(data)).and_then(|()| std::fs::write(note, "")) } else { std::fs::remove_file(note) };
+    let _ = if session.copies() {
+        std::fs::create_dir_all(provider::notes(data)).and_then(|()| std::fs::write(note, ""))
+    } else {
+        std::fs::remove_file(note)
+    };
 }
 
 /// Whether the server of an agent said, when it ran last, that it makes a copy of a session.
@@ -101,7 +111,8 @@ pub fn copies(data: &Path, agent: Agent) -> bool {
 /// was sent, or that nobody knows.
 pub fn send(store: &Store, data: &Path, live: &LiveSession, followup: &Claimed, may_start: bool) -> Res<()> {
     // Without another word of the person it goes on as they chose, also with a new program.
-    let free = followup.choice.mode.as_deref().map_or_else(|| free::since(data, &live.session).is_some(), modes::unchecked);
+    let free =
+        followup.choice.mode.as_deref().map_or_else(|| free::since(data, &live.session).is_some(), modes::unchecked);
     let mut running = ours(&live.session);
     let again = running.take_if(|session| session.provider.opens_free() && session.free() != free);
     if let Some(session) = &again {
@@ -125,8 +136,15 @@ pub fn send(store: &Store, data: &Path, live: &LiveSession, followup: &Claimed, 
             session
         }
     };
-    let (text, pictures) = if session.takes_pictures() { with_pictures(data, &followup.text, followup.sender.as_deref())? } else { (followup.text.clone(), Vec::new()) };
-    let choice = Choice { mode: followup.choice.mode.clone().or_else(|| free.then(|| free_mode(live.agent)).flatten()), ..followup.choice.clone() };
+    let (text, pictures) = if session.takes_pictures() {
+        with_pictures(data, &followup.text, followup.sender.as_deref())?
+    } else {
+        (followup.text.clone(), Vec::new())
+    };
+    let choice = Choice {
+        mode: followup.choice.mode.clone().or_else(|| free.then(|| free_mode(live.agent)).flatten()),
+        ..followup.choice.clone()
+    };
     let done = session::hand_over(&session, &text, &pictures, followup, &choice);
     if done.is_ok() {
         free::note(data, &live.session, session.free())?;
@@ -158,7 +176,11 @@ fn settle(store: &Store, id: &str, session: &Session) -> Res<()> {
 
 /// The sessions of an agent that AgentMind runs. Also ends the programs that nobody needs any more.
 pub fn sessions(store: &Store, agent: Agent) -> Res<Vec<LiveSession>> {
-    let all: Vec<_> = held(&OURS).iter().filter(|(_, session)| session.provider.agent == agent).map(|(id, session)| (id.clone(), session.clone())).collect();
+    let all: Vec<_> = held(&OURS)
+        .iter()
+        .filter(|(_, session)| session.provider.agent == agent)
+        .map(|(id, session)| (id.clone(), session.clone()))
+        .collect();
     let mut live = Vec::new();
     for (id, session) in all {
         settle(store, &id, &session)?;
@@ -182,7 +204,17 @@ pub fn finished(store: &Store, agent: Agent, wanted: &[(String, String)]) -> Res
     let mut found = Vec::new();
     for (session, cwd) in wanted.iter().filter(|(session, _)| !has(session)) {
         if crate::source(store, session)?.is_some_and(|(path, _)| takes(&path)) {
-            found.push(LiveSession { agent, session: session.clone(), cwd: cwd.clone(), busy: Some(false), started_at: None, needs_you: None, can_send: true, blocked: None, joins: false });
+            found.push(LiveSession {
+                agent,
+                session: session.clone(),
+                cwd: cwd.clone(),
+                busy: Some(false),
+                started_at: None,
+                needs_you: None,
+                can_send: true,
+                blocked: None,
+                joins: false,
+            });
         }
     }
     // Asked last, because it can start a program.
@@ -230,7 +262,11 @@ pub fn session_models(data: &Path, agent: Agent, session: &str) -> Res<Vec<Model
 
 /// The modes of a session. A finished one can go on in each, and only the one without checks is known of it.
 pub fn session_modes(data: &Path, agent: Agent, session: &str) -> Modes {
-    let finished = || Modes { now: free::since(data, session).and_then(|_| modes::known(agent, &free_mode(agent)?)), all: modes(agent), ..Modes::default() };
+    let finished = || Modes {
+        now: free::since(data, session).and_then(|_| modes::known(agent, &free_mode(agent)?)),
+        all: modes(agent),
+        ..Modes::default()
+    };
     ours(session).map_or_else(finished, |session| session.modes())
 }
 
@@ -257,8 +293,14 @@ const KEPT: Duration = Duration::from_secs(7 * 24 * 60 * 60);
 pub fn models(data: &Path, agent: Agent) -> Res<Vec<Model>> {
     static ONE: Mutex<()> = Mutex::new(());
     let _one = held(&ONE);
-    let (provider, file) = (provider(agent).ok_or("This agent names no models.")?, provider::notes(data).join(format!("{}.json", agent.name())));
-    let new = file.metadata().and_then(|about| about.modified()).is_ok_and(|at| SystemTime::now().duration_since(at).is_ok_and(|age| age < KEPT));
+    let (provider, file) = (
+        provider(agent).ok_or("This agent names no models.")?,
+        provider::notes(data).join(format!("{}.json", agent.name())),
+    );
+    let new = file
+        .metadata()
+        .and_then(|about| about.modified())
+        .is_ok_and(|at| SystemTime::now().duration_since(at).is_ok_and(|age| age < KEPT));
     if let Some(known) = std::fs::read(&file).ok().filter(|_| new).and_then(|text| serde_json::from_slice(&text).ok()) {
         return Ok(known);
     }
@@ -275,7 +317,8 @@ pub fn models(data: &Path, agent: Agent) -> Res<Vec<Model>> {
 fn remember(data: &Path, agent: Agent, models: &[Model]) {
     let folder = provider::notes(data);
     if let Ok(text) = serde_json::to_vec(models) {
-        let _ = std::fs::create_dir_all(&folder).and_then(|()| std::fs::write(folder.join(format!("{}.json", agent.name())), text));
+        let _ = std::fs::create_dir_all(&folder)
+            .and_then(|()| std::fs::write(folder.join(format!("{}.json", agent.name())), text));
     }
 }
 

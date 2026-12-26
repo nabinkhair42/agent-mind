@@ -90,7 +90,10 @@ async fn a_computer_without_a_name_can_be_removed() {
     x.sync_with(&a.id()).await.unwrap();
     sql(&a, "DELETE FROM node WHERE kind = 'teammate'".into()).await;
     a.remove(&x.id()).await.unwrap();
-    assert!(!knows(&a, &x.id()).await && x.follow_up(&a.id(), "r", "s", "do this", &Choice::default()).await != Delivery::Done);
+    assert!(
+        !knows(&a, &x.id()).await
+            && x.follow_up(&a.id(), "r", "s", "do this", &Choice::default()).await != Delivery::Done
+    );
 }
 
 #[tokio::test(flavor = "multi_thread")]

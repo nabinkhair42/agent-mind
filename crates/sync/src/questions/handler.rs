@@ -8,8 +8,8 @@ use agentmind::models::{Choice, Model};
 use agentmind::modes::Modes;
 use agentmind::steps::{Output, Step};
 use agentmind::store::Does;
-use agentmind::usage::{Breakdown, Limit};
 use agentmind::team::Peer;
+use agentmind::usage::{Breakdown, Limit};
 use agentmind_changes::{Diff, FileChange, Scope};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -150,7 +150,14 @@ pub trait Handler: Send + Sync + 'static {
         Err(NOT_ACCEPTED.into())
     }
     /// Starts a task and returns the new session id. `folder` and `agent` are ones `live` listed.
-    fn new_task(&self, _agent: &str, _folder: &str, _text: &str, _choice: &Choice, _sender: &Peer) -> Result<String, String> {
+    fn new_task(
+        &self,
+        _agent: &str,
+        _folder: &str,
+        _text: &str,
+        _choice: &Choice,
+        _sender: &Peer,
+    ) -> Result<String, String> {
         Err(NOT_ACCEPTED.into())
     }
     /// The models that one of the agents `live` listed offers for a new task.

@@ -17,7 +17,10 @@ impl App {
         let live = self.agents.live();
         let mut store = self.graph()?.store();
         let helpers = graph::agents_working(&store.conn, &live).map_err(text)?;
-        if sessions.iter().any(|id| helpers.contains_key(id) || live.get(id).is_some_and(|open| open.busy == Some(true) || open.needs_you.is_some())) {
+        if sessions.iter().any(|id| {
+            helpers.contains_key(id)
+                || live.get(id).is_some_and(|open| open.busy == Some(true) || open.needs_you.is_some())
+        }) {
             return Err("It still works. Stop it first, then delete it.".into());
         }
         let ids: Vec<String> = sessions.iter().map(|id| id.trim_start_matches("session:").into()).collect();
@@ -29,7 +32,12 @@ impl App {
         held(&self.known).take_if(|(of, _)| sessions.contains(of));
         for id in &ids {
             let waited = messaging::forget(&store, id).map_err(text)?;
-            copies.extend(waited.iter().flat_map(|said| pictures::taken(said).1).filter_map(|path| pictures::copy(&self.folders.data, &path)));
+            copies.extend(
+                waited
+                    .iter()
+                    .flat_map(|said| pictures::taken(said).1)
+                    .filter_map(|path| pictures::copy(&self.folders.data, &path)),
+            );
         }
         drop(store);
         ids.iter().for_each(|id| messaging::delete_ours(&self.folders.data, id));

@@ -30,7 +30,9 @@ impl Store {
     /// Saves the reply for a repeat of the same request, or forgets a failed one so it can be tried again.
     pub fn end_request(&self, peer: &str, id: &str, reply: Option<&str>) -> Result<()> {
         match reply {
-            Some(reply) => self.conn.execute("UPDATE request SET reply = ?3 WHERE peer = ?1 AND id = ?2", [peer, id, reply])?,
+            Some(reply) => {
+                self.conn.execute("UPDATE request SET reply = ?3 WHERE peer = ?1 AND id = ?2", [peer, id, reply])?
+            }
             None => self.conn.execute("DELETE FROM request WHERE peer = ?1 AND id = ?2", [peer, id])?,
         };
         Ok(())
@@ -38,6 +40,10 @@ impl Store {
 
     /// How many requests of a peer were carried out in the last week.
     pub fn requests(&self, peer: &str) -> Result<i64> {
-        self.conn.query_row("SELECT count(*) FROM request WHERE peer = ?1 AND at >= unixepoch() - 7 * 86400", [peer], |r| r.get(0))
+        self.conn.query_row(
+            "SELECT count(*) FROM request WHERE peer = ?1 AND at >= unixepoch() - 7 * 86400",
+            [peer],
+            |r| r.get(0),
+        )
     }
 }

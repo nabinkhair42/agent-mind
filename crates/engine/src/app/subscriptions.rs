@@ -36,7 +36,9 @@ impl App {
         let mut left: Vec<_> = self.subscriptions_on(&store.conn, None)?.into_iter().map(|left| (HERE, left)).collect();
         for near in self.team.near() {
             if let Some((n, _)) = computers.iter().find(|(_, (id, _))| *id == near.peer.id) {
-                left.extend(self.subscriptions_on(&store.conn, Some(&near.peer.id))?.into_iter().map(|left| (*n, left)));
+                left.extend(
+                    self.subscriptions_on(&store.conn, Some(&near.peer.id))?.into_iter().map(|left| (*n, left)),
+                );
             }
         }
         Ok(left)
@@ -48,7 +50,8 @@ impl App {
         let limits = match computer {
             None => usage::limits(conn).map_err(text)?,
             Some(id) => {
-                let near = self.team.near().into_iter().find(|near| near.peer.id == id && near.mine && near.link.online());
+                let near =
+                    self.team.near().into_iter().find(|near| near.peer.id == id && near.mine && near.link.online());
                 near.map(|near| near.live.limits.into_iter().take(20).map(Limit::checked).collect()).unwrap_or_default()
             }
         };
@@ -63,7 +66,10 @@ fn read(conn: &Connection, limits: Vec<Limit>) -> Result<Vec<Allowance>> {
     let mut all: Vec<Allowance> = Vec::new();
     for limit in limits {
         let Some(agent) = Agent::named(&limit.agent) else { continue };
-        let until = limit.until.map(|until| Ok::<_, rusqlite::Error>((until, clock.query_row([until], |r| r.get(0))?))).transpose()?;
+        let until = limit
+            .until
+            .map(|until| Ok::<_, rusqlite::Error>((until, clock.query_row([until], |r| r.get(0))?)))
+            .transpose()?;
         let window = Span { minutes: limit.minutes, used: (!limit.is_over(now)).then_some(limit.used as i64), until };
         match all.last_mut().filter(|left| left.agent == agent) {
             Some(left) => left.windows.push(window),

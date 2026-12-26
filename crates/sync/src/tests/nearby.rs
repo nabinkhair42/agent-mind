@@ -3,12 +3,13 @@
 mod code;
 
 use super::*;
-use crate::nearby::*;
 use crate::nearby::Turn;
+use crate::nearby::*;
 use iroh::EndpointId;
 use tokio::sync::{mpsc, watch};
 
-const TIMES: Times = Times { visible: Duration::from_secs(60), person: Duration::from_secs(20), join: Duration::from_secs(20) };
+const TIMES: Times =
+    Times { visible: Duration::from_secs(60), person: Duration::from_secs(20), join: Duration::from_secs(20) };
 
 struct Pc {
     team: Arc<Team>,
@@ -29,7 +30,11 @@ fn at(endpoint: &Endpoint) -> EndpointAddr {
 async fn look_as(team: &Arc<Team>, times: Times) -> Pc {
     let endpoint = loopback().await;
     let (seen, found) = mpsc::channel(1000);
-    let look = team.look(endpoint.clone(), Finder { seen: found, calling: watch::channel(None).0, log: Default::default(), _task: JoinSet::new() }, times);
+    let look = team.look(
+        endpoint.clone(),
+        Finder { seen: found, calling: watch::channel(None).0, log: Default::default(), _task: JoinSet::new() },
+        times,
+    );
     Pc { team: team.clone(), look, endpoint, seen }
 }
 
@@ -68,7 +73,9 @@ impl Pc {
 
     fn sizes(&self) -> (usize, usize, usize) {
         match self.step() {
-            Step::Showing { here, there, removed, .. } | Step::Typing { here, there, removed, .. } => (here, there, removed),
+            Step::Showing { here, there, removed, .. } | Step::Typing { here, there, removed, .. } => {
+                (here, there, removed)
+            }
             other => panic!("{other:?}"),
         }
     }
@@ -270,14 +277,18 @@ fn every_name_on_the_network_counts_also_one_that_is_no_key() {
     let (mut names, at) = (Names::new(notice), [("192.168.1.7".parse().unwrap(), 5000)]);
     let key = SecretKey::generate().public();
     assert!(names.hear(&key.to_string(), &at, "ben"));
-    assert!(matches!(noticed.try_recv().unwrap(), Seen::There(addr, name) if addr.id == key && name == "ben" && addr.ip_addrs().count() == 1));
+    assert!(
+        matches!(noticed.try_recv().unwrap(), Seen::There(addr, name) if addr.id == key && name == "ben" && addr.ip_addrs().count() == 1)
+    );
     // One that says the same again and again takes no more room, and neither does one that is gone.
     for i in 0..3 * MAX_SEEN {
         assert!(names.hear(&key.to_string(), &at, "ben") && names.hear("no key", &at, ""));
         assert!(names.hear(&format!("gone {i}"), &at, "") && names.hear(&format!("gone {i}"), &[], ""));
     }
     while noticed.try_recv().is_ok() {}
-    assert!(names.hear(&key.to_string(), &[], "") && matches!(noticed.try_recv().unwrap(), Seen::Gone(id) if id == key));
+    assert!(
+        names.hear(&key.to_string(), &[], "") && matches!(noticed.try_recv().unwrap(), Seen::Gone(id) if id == key)
+    );
 
     let last = (0..2 * MAX_SEEN).find(|i| !names.hear(&format!("made up {i}"), &at, "")).unwrap();
     assert_eq!(last + 2, MAX_SEEN + 1, "with the one that is no key");
@@ -370,7 +381,10 @@ async fn it_finishes_although_the_page_is_closed() {
         .await;
         let (Pc { team: a, look: at_a, .. }, Pc { team: b, look: at_b, .. }) = (ana, ben);
         let _kept = [(closes == "ben").then_some(at_a), (closes == "ana").then_some(at_b)];
-        eventually("both to be in one team", async || a.peers().await.unwrap().len() == 1 && b.peers().await.unwrap().len() == 1).await;
+        eventually("both to be in one team", async || {
+            a.peers().await.unwrap().len() == 1 && b.peers().await.unwrap().len() == 1
+        })
+        .await;
         eventually("no open invite", async || held(&b.invites).values().all(|made| made.used)).await;
     }
 }
@@ -453,10 +467,22 @@ async fn those_that_drop_out_are_named() {
 async fn an_older_and_a_newer_version_say_so_nearby() {
     let net = Net::without_servers();
     let ana = pc(&net, "ana").await;
-    let other = way().unwrap().alpns(vec![b"agentmind/nearby/1".to_vec()]).clear_ip_transports().bind_addr("127.0.0.1:0").unwrap().bind().await.unwrap();
+    let other = way()
+        .unwrap()
+        .alpns(vec![b"agentmind/nearby/1".to_vec()])
+        .clear_ip_transports()
+        .bind_addr("127.0.0.1:0")
+        .unwrap()
+        .bind()
+        .await
+        .unwrap();
     ana.sees(&other, "ben").await;
     let answering = other.clone();
-    tokio::spawn(async move { while let Some(incoming) = answering.accept().await { drop(incoming.await) } });
+    tokio::spawn(async move {
+        while let Some(incoming) = answering.accept().await {
+            drop(incoming.await)
+        }
+    });
     ana.look.connect(&other.id().to_string());
     assert_eq!(ana.ends().await, Step::Failed(Why::OtherVersion));
 }
@@ -472,10 +498,14 @@ async fn two_find_each_other_by_themselves() {
     let (at_ana, at_ben) = (ana.look_nearby().await.unwrap(), ben.look_nearby().await.unwrap());
     let row = |look: &Looking, name: &str| look.now().found.into_iter().find(|row| row.name == name);
     let begun = Instant::now();
-    eventually("both to be found", async || row(&at_ana, "Test ben").is_some() && row(&at_ben, "Test ana").is_some()).await;
+    eventually("both to be found", async || row(&at_ana, "Test ben").is_some() && row(&at_ben, "Test ana").is_some())
+        .await;
     println!("found after {:?}: {:?}", begun.elapsed(), at_ana.now());
     at_ana.connect(&row(&at_ana, "Test ben").unwrap().id);
-    eventually("a code", async || matches!(at_ana.now().step, Step::Typing { .. }) && matches!(at_ben.now().step, Step::Showing { .. })).await;
+    eventually("a code", async || {
+        matches!(at_ana.now().step, Step::Typing { .. }) && matches!(at_ben.now().step, Step::Showing { .. })
+    })
+    .await;
     println!("a code after {:?}", begun.elapsed());
     drop(at_ben);
     eventually_in(30, "it to be gone", async || row(&at_ana, "Test ben").is_none()).await;

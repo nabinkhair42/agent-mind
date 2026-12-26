@@ -51,7 +51,13 @@ pub(crate) fn helpers(path: &Path) -> PathBuf {
 }
 
 /// What no row says: the title, the folder, the model and the times of a session. `editor` is the database of the editor.
-pub(crate) fn beside(tx: &Transaction, path: &Path, modified: i64, editor: &Path, pass: &mut Pass) -> Result<(Beside, Choice)> {
+pub(crate) fn beside(
+    tx: &Transaction,
+    path: &Path,
+    modified: i64,
+    editor: &Path,
+    pass: &mut Pass,
+) -> Result<(Beside, Choice)> {
     let id = parent(path).unwrap_or_else(|| pass.src.session.clone());
     let about = in_terminal(path, &id).or_else(|| in_editor(editor, &id)).unwrap_or_default();
     let mut beside = Beside::of(tx, &about, modified, pass)?;
@@ -65,12 +71,17 @@ fn in_terminal(path: &Path, id: &str) -> Option<Value> {
     let home = path.ancestors().find(|folder| folder.ends_with(LOGS))?.ancestors().nth(3)?;
     let mut folders = std::fs::read_dir(home.join("chats")).ok()?.flatten().map(|hash| hash.path().join(id));
     let folder = folders.find(|folder| folder.is_dir())?;
-    let about: Value = std::fs::read(folder.join("meta.json")).ok().and_then(|text| serde_json::from_slice(&text).ok()).unwrap_or_default();
+    let about: Value = std::fs::read(folder.join("meta.json"))
+        .ok()
+        .and_then(|text| serde_json::from_slice(&text).ok())
+        .unwrap_or_default();
     // The same row holds a key, which stays there.
     let row = "SELECT json_extract(CAST(unhex(value) AS TEXT), '$.name', '$.lastUsedModel') FROM meta WHERE key = ?1";
     let row = look_up(&folder.join("store.db"), row, "0").unwrap_or_default();
     let name = row[0].as_str().filter(|name| *name != "New Agent");
-    Some(json!({"title": about["title"].as_str().or(name), "cwd": about["cwd"], "created_at": about["createdAtMs"], "updated_at": about["updatedAtMs"], "model": about["model"].as_str().or(row[1].as_str())}))
+    Some(
+        json!({"title": about["title"].as_str().or(name), "cwd": about["cwd"], "created_at": about["createdAtMs"], "updated_at": about["updatedAtMs"], "model": about["model"].as_str().or(row[1].as_str())}),
+    )
 }
 
 /// The database of the editor can have many GB, so only the one row of the session is looked up, by its key.
@@ -78,7 +89,9 @@ fn in_editor(db: &Path, id: &str) -> Option<Value> {
     let row = "SELECT json_extract(CAST(value AS TEXT), '$.name', '$.workspaceIdentifier.uri.fsPath', '$.trackedGitRepos[0].repoPath',
                  '$.createdAt', '$.lastUpdatedAt', '$.modelConfig.modelName') FROM cursorDiskKV WHERE key = 'composerData:' || ?1";
     let row = look_up(db, row, id)?;
-    Some(json!({"title": row[0], "cwd": row[1].as_str().or(row[2].as_str()), "created_at": row[3], "updated_at": row[4], "model": row[5]}))
+    Some(
+        json!({"title": row[0], "cwd": row[1].as_str().or(row[2].as_str()), "created_at": row[3], "updated_at": row[4], "model": row[5]}),
+    )
 }
 
 /// One row of a database of Cursor's, which is only read. None when it is not there, or not as expected.
@@ -90,7 +103,8 @@ fn look_up(db: &Path, sql: &str, key: &str) -> Option<Value> {
     }
     // Without this file nobody has its log open, and SQLite would make one there, also when it only reads.
     let closed = !db.with_file_name(format!("{}-shm", name(db, 0))).exists();
-    let theirs = Connection::open_with_flags(format!("file:{path}{}", if closed { "?immutable=1" } else { "" }), flags).ok()?;
+    let theirs =
+        Connection::open_with_flags(format!("file:{path}{}", if closed { "?immutable=1" } else { "" }), flags).ok()?;
     theirs.busy_timeout(Duration::from_secs(1)).ok()?;
     let found: String = theirs.query_row(sql, [key], |r| r.get(0)).ok()?;
     serde_json::from_str(&found).ok()
@@ -110,9 +124,16 @@ pub(crate) fn complete(tx: &Transaction, row: &mut Value) -> Result<()> {
         let hour = number(4) % 12 + if &sent[6] == "PM" { 12 } else { 0 };
         let zone = format!("{}{:02}:{:02}", sent.get(7).map_or("+", |sign| sign.as_str()), number(8), number(9));
         let at = format!("{}-{month:02}-{:02}T{hour:02}:{:02}:00{zone}", &sent[3], number(2), number(5));
-        row["timestamp"] = tx.query_row("SELECT strftime('%Y-%m-%dT%H:%M:%fZ', ?1)", [at], |r| r.get::<_, Option<String>>(0))?.into();
+        row["timestamp"] =
+            tx.query_row("SELECT strftime('%Y-%m-%dT%H:%M:%fZ', ?1)", [at], |r| r.get::<_, Option<String>>(0))?.into();
     }
-    for (place, part) in row["message"]["content"].as_array_mut().into_iter().flatten().enumerate().filter(|(_, part)| part["type"] == "tool_use") {
+    for (place, part) in row["message"]["content"]
+        .as_array_mut()
+        .into_iter()
+        .flatten()
+        .enumerate()
+        .filter(|(_, part)| part["type"] == "tool_use")
+    {
         part["id"] = place.to_string().into();
     }
     Ok(())
@@ -123,26 +144,41 @@ const QUERY: &str = "<user_query>";
 /// `{"role", "message": {"content": […]}}` rows, after `complete`. `waiting` are the commands that have not ended.
 pub(crate) fn events(row: &Value, waiting: &[(String, u64)]) -> Vec<Event> {
     // No row says that a command ended, but the next one is only written then.
-    let mut out: Vec<Event> = waiting.iter().map(|(id, _)| Event::Returned { id: id.clone(), output: String::new() }).collect();
+    let mut out: Vec<Event> =
+        waiting.iter().map(|(id, _)| Event::Returned { id: id.clone(), output: String::new() }).collect();
     let content = &row["message"]["content"];
     match row["role"].as_str() {
         Some("user") => {
             let text = texts(content).collect::<Vec<_>>().join("\n");
-            let typed: Vec<&str> = text.split(QUERY).skip(1).filter_map(|part| part.split("</user_query>").next()).map(str::trim).collect();
+            let typed: Vec<&str> = text
+                .split(QUERY)
+                .skip(1)
+                .filter_map(|part| part.split("</user_query>").next())
+                .map(str::trim)
+                .collect();
             // Without the tag it can be a person's words, or something that Cursor added.
-            let words = if typed.is_empty() { text.split("</timestamp>").last().unwrap_or_default().into() } else { typed.join("\n\n") };
+            let words = if typed.is_empty() {
+                text.split("</timestamp>").last().unwrap_or_default().into()
+            } else {
+                typed.join("\n\n")
+            };
             out.extend(said("user", &words, !typed.is_empty()));
         }
         Some("assistant") => {
             // It stands for a thought that the maker of the model keeps to itself.
-            let shown = |text: &str| text.lines().filter(|line| line.trim() != "[REDACTED]").collect::<Vec<_>>().join("\n");
+            let shown =
+                |text: &str| text.lines().filter(|line| line.trim() != "[REDACTED]").collect::<Vec<_>>().join("\n");
             out.extend(texts(content).filter_map(|text| said("assistant", &shown(text), false)));
             for Tool { id, name, input } in tools(row) {
                 out.push(Event::Worked);
                 if let (Kind::Changed, files) = tool(name, input) {
-                    out.extend(files.split(", ").filter(|file| !file.is_empty()).map(|file| Event::Edited(file.into())));
+                    out.extend(
+                        files.split(", ").filter(|file| !file.is_empty()).map(|file| Event::Edited(file.into())),
+                    );
                 }
-                out.extend(input["command"].as_str().filter(|command| can_commit(command)).map(|_| Event::Called(id.into())));
+                out.extend(
+                    input["command"].as_str().filter(|command| can_commit(command)).map(|_| Event::Called(id.into())),
+                );
             }
         }
         _ => {}
@@ -161,7 +197,9 @@ pub(crate) struct Tool<'a> {
 /// The tools that one row says were used.
 pub(crate) fn tools(row: &Value) -> impl Iterator<Item = Tool<'_>> {
     let parts = row["message"]["content"].as_array().into_iter().flatten().filter(|part| part["type"] == "tool_use");
-    parts.filter_map(|part| Some(Tool { id: part["id"].as_str().unwrap_or_default(), name: part["name"].as_str()?, input: &part["input"] }))
+    parts.filter_map(|part| {
+        Some(Tool { id: part["id"].as_str().unwrap_or_default(), name: part["name"].as_str()?, input: &part["input"] })
+    })
 }
 
 /// How a tool ended, and what it printed, in a row that AgentMind wrote for a session it runs. Cursor has none.
@@ -227,14 +265,24 @@ mod tests {
         let start = 1_767_323_040; // 2026-01-02T03:04:00Z
         let git = |at: i64, args: &[&str]| {
             let mut git = Command::new("git");
-            git.current_dir(&repo).env("GIT_COMMITTER_DATE", format!("{at} +0000")).args(["-c", "user.name=t", "-c", "user.email=t@t.test", "-c", "commit.gpgsign=false"]);
+            git.current_dir(&repo).env("GIT_COMMITTER_DATE", format!("{at} +0000")).args([
+                "-c",
+                "user.name=t",
+                "-c",
+                "user.email=t@t.test",
+                "-c",
+                "commit.gpgsign=false",
+            ]);
             assert!(git.args(args).status().unwrap().success());
         };
         git(start, &["init", "-q"]);
         let logs = home.join("projects").join("none-shop").join(LOGS);
         let (log, helper) = (logs.join("a").join("a.jsonl"), logs.join("a").join(HELPERS).join("b.jsonl"));
         let mut rows = vec![
-            says("user", "<timestamp>Thursday, Jan 1, 2026, 10:04 PM (UTC-5)</timestamp>\n<user_query>\nAdd coupons, password=zebrafish1\n</user_query>"),
+            says(
+                "user",
+                "<timestamp>Thursday, Jan 1, 2026, 10:04 PM (UTC-5)</timestamp>\n<user_query>\nAdd coupons, password=zebrafish1\n</user_query>",
+            ),
             says("user", "<user_info>added by Cursor</user_info>"),
             json!({"role":"assistant","message":{"content":[
                 {"type":"text","text":"Working on it\n[REDACTED]"}, uses("StrReplace", json!({"path":"src/cart.rs"})), uses("ApplyPatch", json!("*** Begin Patch\n*** Add File: src/coupon.rs\n+x")),
@@ -243,17 +291,32 @@ mod tests {
             json!({"role":"assistant","message":{"content":[uses("Shell", json!({"command":"git commit -qm 'Add the big coupon'"}))]}}),
         ];
         write(&log, &rows);
-        write(&helper, &[says("user", "<user_query>words for a helper</user_query>"), json!({"role":"assistant","message":{"content":[uses("Write", json!({"path":"src/helped.rs"}))]}})]);
+        write(
+            &helper,
+            &[
+                says("user", "<user_query>words for a helper</user_query>"),
+                json!({"role":"assistant","message":{"content":[uses("Write", json!({"path":"src/helped.rs"}))]}}),
+            ],
+        );
         let older = logs.join("c.jsonl");
         write(&older, &[says("user", "<user_query>An older one</user_query>")]);
         for other in ["a.jsonl", "a/notes.jsonl", "a/subagents/a.jsonl", "a/a.txt", "../agent-tools/x.jsonl"] {
             write(&logs.join(other), &[]);
         }
         let chat = home.join("chats").join("0a1b").join("a");
-        let hidden = json!({"name":"New Agent","lastUsedModel":"composer-9","blobEncryptionKey":"quokka-key-77"}).to_string();
+        let hidden =
+            json!({"name":"New Agent","lastUsedModel":"composer-9","blobEncryptionKey":"quokka-key-77"}).to_string();
         let hex: String = hidden.bytes().map(|byte| format!("{byte:02x}")).collect();
-        database(&chat.join("store.db"), &format!("CREATE TABLE meta(key TEXT PRIMARY KEY, value TEXT); INSERT INTO meta VALUES ('0', '{hex}');"));
-        std::fs::write(chat.join("meta.json"), json!({"title":"Coupons","cwd":&repo,"createdAtMs":start * 1000,"updatedAtMs":(start + 90) * 1000}).to_string()).unwrap();
+        database(
+            &chat.join("store.db"),
+            &format!("CREATE TABLE meta(key TEXT PRIMARY KEY, value TEXT); INSERT INTO meta VALUES ('0', '{hex}');"),
+        );
+        std::fs::write(
+            chat.join("meta.json"),
+            json!({"title":"Coupons","cwd":&repo,"createdAtMs":start * 1000,"updatedAtMs":(start + 90) * 1000})
+                .to_string(),
+        )
+        .unwrap();
 
         let found = transcripts(&[(Agent::Cursor, &home)]);
         assert_eq!(found, [&log, &helper, &older].map(|path| (Agent::Cursor, path.clone())));
@@ -266,11 +329,21 @@ mod tests {
         git(start + 300, &["commit", "-q", "--allow-empty", "-m", "Add the big coupon"]);
         rows.extend([says("assistant", "Coupons work now"), json!({"type":"turn_ended","status":"success"})]);
         write(&log, &rows);
-        assert!(ingester.file(&mut store, Agent::Cursor, &log).unwrap() && !ingester.file(&mut store, Agent::Cursor, &log).unwrap());
+        assert!(
+            ingester.file(&mut store, Agent::Cursor, &log).unwrap()
+                && !ingester.file(&mut store, Agent::Cursor, &log).unwrap()
+        );
 
         let said = column(&store, SAID);
-        assert_eq!(said[..3], ["user Add coupons, password=[secret removed: password]", "assistant Working on it", "assistant Coupons work now"]
-            .map(|said| said.replacen(' ', " 2026-01-02T03:04:00.000Z ", 1)));
+        assert_eq!(
+            said[..3],
+            [
+                "user Add coupons, password=[secret removed: password]",
+                "assistant Working on it",
+                "assistant Coupons work now"
+            ]
+            .map(|said| said.replacen(' ', " 2026-01-02T03:04:00.000Z ", 1))
+        );
         assert!(said.len() == 4 && said[3].ends_with(" An older one"), "{said:?}");
         let sessions = column(&store, SESSIONS);
         assert_eq!(sessions[0], "session:a Coupons local/shop 2026-01-02T03:05:30.000Z composer-9");
@@ -280,7 +353,11 @@ mod tests {
         let mut did = column(&store, DID);
         assert_eq!(did.pop().as_deref(), Some("subagent:a/b edited src/helped.rs"));
         assert!(did[0].starts_with("session:a committed ") && did[0].ends_with(" Add the big coupon"), "{did:?}");
-        assert_eq!(did[1..], ["src/cart.rs", "src/coupon.rs", "src/helped.rs", "src/old.rs"].map(|file| format!("session:a edited {file}")));
+        assert_eq!(
+            did[1..],
+            ["src/cart.rs", "src/coupon.rs", "src/helped.rs", "src/old.rs"]
+                .map(|file| format!("session:a edited {file}"))
+        );
         assert!(!std::fs::read(dir.join("t.db")).unwrap().windows(13).any(|part| part == b"quokka-key-77"));
         drop(store); // Windows does not delete an open file.
         std::fs::remove_dir_all(dir).unwrap();
@@ -315,8 +392,14 @@ mod tests {
         assert_eq!(in_editor(&db, "d").unwrap()["title"], "Newest");
         drop(theirs);
         let sessions = column(&store, SESSIONS);
-        assert_eq!(sessions[0], "session:a Coupons with password=[secret removed: password] local/shop 2026-01-02T03:05:05.000Z ");
-        assert!(sessions.len() == 3 && sessions[1..].iter().all(|session| session.contains(" Add coupons local/unknown ")), "{sessions:?}");
+        assert_eq!(
+            sessions[0],
+            "session:a Coupons with password=[secret removed: password] local/shop 2026-01-02T03:05:05.000Z "
+        );
+        assert!(
+            sessions.len() == 3 && sessions[1..].iter().all(|session| session.contains(" Add coupons local/unknown ")),
+            "{sessions:?}"
+        );
         drop(store); // Windows does not delete an open file.
         std::fs::remove_dir_all(dir).unwrap();
     }

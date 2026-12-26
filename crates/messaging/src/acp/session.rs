@@ -53,7 +53,8 @@ impl Session {
     pub fn open(provider: &'static Provider, folder: &Path, what: Opens, free: bool) -> Res<Arc<Self>> {
         let (link, output) = Link::open(provider, if free { provider.freeing() } else { &[] }, folder)?;
         let (cwd, news) = (folder.to_string_lossy().into_owned(), Condvar::new());
-        let session = Arc::new(Self { provider, link, cwd, started_at: now(), now: Mutex::new(Now::new(provider, free)), news });
+        let session =
+            Arc::new(Self { provider, link, cwd, started_at: now(), now: Mutex::new(Now::new(provider, free)), news });
         let reader = session.clone();
         std::thread::spawn(move || {
             reader.link.read(output, |message| reader.hear(message));
@@ -91,11 +92,19 @@ impl Session {
             Opens::Copy(_) => return Err(format!("This {} cannot copy a session.", self.provider.name).into()),
             Opens::Old(_) if !preset && can["sessionCapabilities"]["resume"].is_object() => "session/resume",
             Opens::Old(_) if can["loadSession"] == true => "session/load",
-            Opens::Old(_) => return Err(format!("This {} cannot go on with a session. Update it, then try again.", self.provider.name).into()),
+            Opens::Old(_) => {
+                return Err(format!(
+                    "This {} cannot go on with a session. Update it, then try again.",
+                    self.provider.name
+                )
+                .into());
+            }
         };
         // So it finds other sessions as all agents do, and nothing in the person's settings changes.
         let home = std::env::var("AGENTMIND_HOME").ok().map(|home| json!({"name": "AGENTMIND_HOME", "value": home}));
-        let ours = crate::claude::server().map(|program| json!({"name": "agentmind", "command": program, "args": ["mcp"], "env": Vec::from_iter(home)}));
+        let ours = crate::claude::server().map(
+            |program| json!({"name": "agentmind", "command": program, "args": ["mcp"], "env": Vec::from_iter(home)}),
+        );
         let mut params = json!({"cwd": self.cwd, "mcpServers": Vec::from_iter(ours)});
         if let Some(from) = from {
             params["sessionId"] = from.into();
@@ -107,7 +116,11 @@ impl Session {
         let mut now = held(&self.now);
         now.replays = false;
         if old.is_none() {
-            now.id = opened["sessionId"].as_str().filter(|id| is_id(id)).ok_or_else(|| format!("{} did not name its new session.", self.provider.name))?.into();
+            now.id = opened["sessionId"]
+                .as_str()
+                .filter(|id| is_id(id))
+                .ok_or_else(|| format!("{} did not name its new session.", self.provider.name))?
+                .into();
         }
         now.named(&opened);
         now.last = Instant::now();
@@ -126,8 +139,13 @@ impl Session {
         let (id, params) = (&message["id"], &message["params"]);
         let mut now = held(&self.now);
         match message["method"].as_str() {
-            None => now.answered(id.as_u64().unwrap_or_default(), answer(message)).into_iter().for_each(|asked| self.link.answer(&asked, cancelled())),
-            Some("session/update") if now.id.is_empty() || params["sessionId"] == *now.id => now.update(&params["update"]),
+            None => now
+                .answered(id.as_u64().unwrap_or_default(), answer(message))
+                .into_iter()
+                .for_each(|asked| self.link.answer(&asked, cancelled())),
+            Some("session/update") if now.id.is_empty() || params["sessionId"] == *now.id => {
+                now.update(&params["update"])
+            }
             Some("session/request_permission") if now.turn.is_some() => now.asked(id, params),
             // Nobody is asked, because no page shows a session that rests.
             Some("session/request_permission") => self.link.answer(id, cancelled()),
@@ -166,7 +184,10 @@ impl Session {
 
     fn set(&self, change: Option<(&'static str, Value)>) -> Res<()> {
         let Some((method, params)) = change else { return Ok(()) };
-        let done = self.link.call(method, params.clone(), QUICK).map_err(|failed| format!("{} Nothing was sent.", self.provider.why(failed, "change that")))?;
+        let done = self
+            .link
+            .call(method, params.clone(), QUICK)
+            .map_err(|failed| format!("{} Nothing was sent.", self.provider.why(failed, "change that")))?;
         held(&self.now).changed(&params, &done);
         Ok(())
     }
@@ -215,12 +236,20 @@ impl Session {
         match now.steers {
             Steers::No => Err(format!("{} takes nothing into a running turn.", self.provider.name).into()),
             Steers::Prompts => self.prompt(&mut now, text, pictures, key, true).map(|_| true),
-            Steers::Asks if !pictures.is_empty() => Err("Kiro takes no pictures into a running turn. Send this without them, or after the turn.".into()),
+            Steers::Asks if !pictures.is_empty() => {
+                Err("Kiro takes no pictures into a running turn. Send this without them, or after the turn.".into())
+            }
             Steers::Asks => {
                 let params = json!({"sessionId": now.id, "message": text});
                 drop(now);
                 let taken = self.link.call("_session/steer", params, QUICK);
-                let taken = taken.map_err(|failed| if failed == Failed::Gone || failed == Failed::Silent { UNSURE.into() } else { self.provider.why(failed, "take this") })?;
+                let taken = taken.map_err(|failed| {
+                    if failed == Failed::Gone || failed == Failed::Silent {
+                        UNSURE.into()
+                    } else {
+                        self.provider.why(failed, "take this")
+                    }
+                })?;
                 if taken["queued"] != true {
                     return Err("Kiro did not take this into the running turn, so nothing was sent.".into());
                 }
@@ -249,7 +278,8 @@ impl Session {
 
     /// Answers what the agent asks. An answer counts once.
     pub fn permit(&self, id: &str, yes: bool) -> Res<()> {
-        let (asked, option) = held(&self.now).permitted(id, yes).ok_or("This was answered already, or it is no longer asked.")?;
+        let (asked, option) =
+            held(&self.now).permitted(id, yes).ok_or("This was answered already, or it is no longer asked.")?;
         self.link.answer(&asked, json!({"outcome": {"outcome": "selected", "optionId": option}}));
         Ok(())
     }
@@ -309,7 +339,13 @@ impl Session {
             cwd: self.cwd.clone(),
             busy: Some(busy),
             started_at: Some(self.started_at),
-            needs_you: asks.map(|question| if question { "It needs you before it can continue.".into() } else { "It needs your permission to continue.".into() }),
+            needs_you: asks.map(|question| {
+                if question {
+                    "It needs you before it can continue.".into()
+                } else {
+                    "It needs your permission to continue.".into()
+                }
+            }),
             can_send: true,
             blocked: None,
             joins,

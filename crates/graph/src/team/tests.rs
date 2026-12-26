@@ -132,17 +132,23 @@ fn subagents_reach_a_teammate_and_an_older_one_skips_them() {
     let batch = a.changes(0).unwrap();
     let (old, new): (Vec<_>, Vec<_>) = batch.rows.iter().partition(|row| known.contains(&kind_of(&row.0)));
     assert_eq!((old.len(), new.len()), (3, 3));
-    assert!(old.iter().flat_map(|row| &row.2).all(|[_, target, _]| !target.starts_with("sub")), "it still knows every link of these");
+    assert!(
+        old.iter().flat_map(|row| &row.2).all(|[_, target, _]| !target.starts_with("sub")),
+        "it still knows every link of these"
+    );
 
     pull(&mut a, "a", &mut b);
     let links = all(&b, "SELECT src || ' ' || rel || ' ' || dst FROM edge WHERE src GLOB 'sub*' ORDER BY 1");
-    assert_eq!(links, [
-        "subagent:@1/s/one edited file:host/shop:src/a.rs",
-        "subagent:@1/s/one part_of session:@1/s",
-        "subagent:@1/s/two part_of session:@1/s",
-        "subagent:@1/s/two started_by subagent:@1/s/one",
-        "submessage:@1/s/one:1 said_in subagent:@1/s/one",
-    ]);
+    assert_eq!(
+        links,
+        [
+            "subagent:@1/s/one edited file:host/shop:src/a.rs",
+            "subagent:@1/s/one part_of session:@1/s",
+            "subagent:@1/s/two part_of session:@1/s",
+            "subagent:@1/s/two started_by subagent:@1/s/one",
+            "submessage:@1/s/one:1 said_in subagent:@1/s/one",
+        ]
+    );
     assert!(b.changes(0).unwrap().rows.is_empty(), "a computer does not pass on what others wrote");
     assert!(b.search("look", "").unwrap().contains("Nothing found"));
 }
@@ -153,7 +159,9 @@ fn all_computers_at_once_are_the_same_as_one_by_one() {
     b.name_peer("a", "Desk").unwrap();
     b.update_team(&[], &["eve".into()]).unwrap();
     let all = b.computers().unwrap();
-    for session in ["session:s", "session:@1/s", "session:@2/s", "session:@3/s", "session:@9/s", "session:@x/s", "session:@1"] {
+    for session in
+        ["session:s", "session:@1/s", "session:@2/s", "session:@3/s", "session:@9/s", "session:@x/s", "session:@1"]
+    {
         let one = b.owner(session).unwrap().map(|(id, name, _)| (id, name));
         assert_eq!(from_computer(session).and_then(|n| all.get(&n)).cloned(), one, "{session}");
     }
@@ -171,7 +179,10 @@ fn a_computer_that_does_not_know_this_one_is_no_teammate() {
     s.note_refusal("refused", true).unwrap();
     s.note_unknown("unheard").unwrap();
     assert_eq!((s.teammates("").unwrap(), s.refused_by("unheard").unwrap()), (2, false));
-    assert_eq!((s.other_team("met").unwrap(), s.other_team("refused").unwrap(), s.other_team("new").unwrap()), (0, 2, 2));
+    assert_eq!(
+        (s.other_team("met").unwrap(), s.other_team("refused").unwrap(), s.other_team("new").unwrap()),
+        (0, 2, 2)
+    );
     // They met after all.
     s.conn.execute("UPDATE computer SET synced_at = 'now' WHERE id = 'unheard'", []).unwrap();
     assert_eq!(s.teammates("").unwrap(), 3);
@@ -206,7 +217,9 @@ fn a_former_team_stays_out_until_somebody_vouches_for_it() {
     for id in ["ben", "bob", "off", "new"] {
         s.admit(id).unwrap();
     }
-    let synced = |s: &Store, at: &str| s.conn.execute("UPDATE computer SET synced_at = ?1 WHERE id IN ('ben', 'bob', 'off')", [at]).unwrap();
+    let synced = |s: &Store, at: &str| {
+        s.conn.execute("UPDATE computer SET synced_at = ?1 WHERE id IN ('ben', 'bob', 'off')", [at]).unwrap()
+    };
     synced(&s, "9999");
     s.note_unknown("ben").unwrap();
     s.note_unknown("bob").unwrap();
@@ -277,7 +290,11 @@ fn a_teammate_can_only_write_its_own_rows() {
         row("session:link", Some(["", "", AT]), &[["owns", "project:host/shop", AT]]),
         row("session:link", Some(["", "", AT]), &[["from", "teammate:@1", AT]]),
         // Allowed, but kept as its own.
-        row("session:s", Some(["forged", "", AT]), &[["in", "project:host/shop", AT], ["in", "project:@1/local/1", AT]]),
+        row(
+            "session:s",
+            Some(["forged", "", AT]),
+            &[["in", "project:host/shop", AT], ["in", "project:@1/local/1", AT]],
+        ),
         row("message:@1/s:1", Some(["user", "forged", AT]), &[["said_in", "session:@1/s", AT]]),
         row("message:s:1", None, &[]),
     ];
@@ -305,7 +322,12 @@ fn work_from_a_computer_with_another_clock_is_kept_and_put_right() {
     };
     b.apply("a", &Batch { cursor: 20, ..Batch::default() }).unwrap();
     b.apply("a", &batch(&ahead)).unwrap();
-    let kept = |b: &Store| all(b, "SELECT at FROM node WHERE kind IN ('session', 'project') UNION ALL SELECT at FROM edge WHERE rel = 'in'");
+    let kept = |b: &Store| {
+        all(
+            b,
+            "SELECT at FROM node WHERE kind IN ('session', 'project') UNION ALL SELECT at FROM edge WHERE rel = 'in'",
+        )
+    };
     assert!(kept(&b).len() == 3 && kept(&b).iter().all(|at| *at >= now && *at < day(&b, "1 second")), "{:?}", kept(&b));
     assert_eq!((b.resume("a").unwrap(), b.resume("eve").unwrap()), (50, 0));
 
@@ -347,7 +369,11 @@ fn a_name_that_is_taken_shows_whose_it_is() {
     }
     b.update_team(&[], &["0123456789".into()]).unwrap();
     assert_eq!(names(&b)[0], "Ana", "a removed computer takes no name");
-    assert_eq!(b.computers().unwrap()[&4].1, "\u{200d}ANA  (0123 4567 89)", "but is not mistaken for the one that has it");
+    assert_eq!(
+        b.computers().unwrap()[&4].1,
+        "\u{200d}ANA  (0123 4567 89)",
+        "but is not mistaken for the one that has it"
+    );
 }
 
 #[test]
@@ -382,7 +408,9 @@ fn a_removal_wins_in_any_order() {
     assert_eq!(b.update_team(&ids(&["a", "eve"]), &ids(&["eve", "unknown"])).unwrap(), ["eve", "unknown"]);
     assert!(b.update_team(&ids(&["eve", "unknown"]), &ids(&["eve"])).unwrap().is_empty());
     assert_eq!(b.peers().unwrap().iter().map(|p| p.id.as_str()).collect::<Vec<_>>(), ["a", "b"]);
-    assert!(b.cursor("eve").is_err() && b.apply("eve", &Batch::default()).is_err() && b.name_peer("eve", "ana").is_err());
+    assert!(
+        b.cursor("eve").is_err() && b.apply("eve", &Batch::default()).is_err() && b.name_peer("eve", "ana").is_err()
+    );
 }
 
 #[test]

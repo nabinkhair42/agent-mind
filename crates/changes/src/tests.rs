@@ -7,8 +7,8 @@ use super::repo::COMMAND_IDS;
 use super::run::run;
 use super::*;
 use std::process::{Command, Stdio};
-use std::{fs, io};
 use std::sync::atomic::{AtomicU32, Ordering};
+use std::{fs, io};
 
 /// A throwaway repository, deleted when the test ends.
 struct Temp(PathBuf);
@@ -38,7 +38,12 @@ impl Temp {
         fs::create_dir_all(self.0.join(sub)).unwrap();
         self.git(&["-C", &format!("./{sub}"), "init", "-q", "-b", "main"]);
         // Upkeep after a commit runs in the background, and would change the repository while a test compares it.
-        let settings = [("user.name", "Test Person"), ("user.email", "test@example.invalid"), ("core.autocrlf", "false"), ("maintenance.auto", "false")];
+        let settings = [
+            ("user.name", "Test Person"),
+            ("user.email", "test@example.invalid"),
+            ("core.autocrlf", "false"),
+            ("maintenance.auto", "false"),
+        ];
         for (key, value) in settings {
             self.git(&["-C", &format!("./{sub}"), "config", key, value]);
         }
@@ -108,7 +113,9 @@ fn same_together(t: &Temp, scope: &Scope) {
         let alone = diff(&t.0, scope, file).unwrap();
         let together = together.unwrap();
         assert_eq!((changed(&together), together.cut), (changed(&alone), alone.cut), "{file:?}");
-        let notes = |diff: &Diff| diff.hunks.iter().map(|h| h.heading.clone()).filter(|h| !h.starts_with("@@")).collect::<Vec<_>>();
+        let notes = |diff: &Diff| {
+            diff.hunks.iter().map(|h| h.heading.clone()).filter(|h| !h.starts_with("@@")).collect::<Vec<_>>()
+        };
         assert_eq!(notes(&together), notes(&alone), "{file:?}");
     }
 }
@@ -218,10 +225,19 @@ fn values_from_another_computer() {
         }
     }
 
-    let sent = Diff { hunks: vec![Hunk { heading: "@@\u{1b}".into(), lines: vec![Line { kind: LineKind::Added, old: None, new: Some(1), text: "\u{202e}x\ty".into() }] }], cut: true };
+    let sent = Diff {
+        hunks: vec![Hunk {
+            heading: "@@\u{1b}".into(),
+            lines: vec![Line { kind: LineKind::Added, old: None, new: Some(1), text: "\u{202e}x\ty".into() }],
+        }],
+        cut: true,
+    };
     let json = serde_json::to_string(&sent).unwrap();
     let got: Diff = serde_json::from_str(&json).unwrap();
-    assert_eq!((got.hunks[0].heading.as_str(), got.hunks[0].lines[0].text.as_str(), got.cut), ("@@␛", "<U+202E>x\ty", true));
+    assert_eq!(
+        (got.hunks[0].heading.as_str(), got.hunks[0].lines[0].text.as_str(), got.cut),
+        ("@@␛", "<U+202E>x\ty", true)
+    );
     assert_eq!(serde_json::from_str::<Diff>(&serde_json::to_string(&got).unwrap()).unwrap(), got);
     let request = (Scope::Commit("abcd".into()), change(Kind::Renamed, "b", Some("a")));
     let json = serde_json::to_string(&request).unwrap();
@@ -281,7 +297,10 @@ fn folders_below_the_root_and_worktrees() {
         fs::write(root.join("top"), "2\n").unwrap();
         let web = root.join("web");
         let files = changed_files(&web, &NOW).unwrap();
-        assert_eq!(files.iter().map(short).collect::<Vec<_>>(), ["Modified top +1 -1", "Added web/new +1 -0", "Modified web/src/a.rs +1 -1"]);
+        assert_eq!(
+            files.iter().map(short).collect::<Vec<_>>(),
+            ["Modified top +1 -1", "Added web/new +1 -0", "Modified web/src/a.rs +1 -1"]
+        );
         for file in &files {
             assert_eq!(lines(&diff(&web, &NOW, file).unwrap()).last().unwrap(), "+2");
         }
@@ -320,7 +339,11 @@ fn files_are_what_git_knows_and_what_is_new_and_not_ignored() {
         files
     };
     assert_eq!(sorted(""), [".gitignore", "readme.md", "src/cart.rs", "src/new.rs", "src/ünï code.rs"]);
-    assert_eq!(sorted("src"), ["cart.rs", "new.rs", "ünï code.rs"], "relative to the project's folder, and nothing beside it");
+    assert_eq!(
+        sorted("src"),
+        ["cart.rs", "new.rs", "ünï code.rs"],
+        "relative to the project's folder, and nothing beside it"
+    );
     assert!(files(&t.0.join("none")).is_err());
 }
 

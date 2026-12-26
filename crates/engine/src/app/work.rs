@@ -13,12 +13,15 @@ use std::sync::{Arc, Mutex};
 impl App {
     pub fn changed_files(&self, session: &str, compare: &Compare) -> Reply<Vec<FileChange>> {
         match self.elsewhere(session)? {
-            Some((computer, there)) => self.team.ask(&computer, async |team| team.changed_files(&computer, &there, compare.clone()).await),
+            Some((computer, there)) => {
+                self.team.ask(&computer, async |team| team.changed_files(&computer, &there, compare.clone()).await)
+            }
             None => {
                 let found = changed_files(&self.graph()?.main, session, compare)?;
                 if *compare == Compare::Session {
                     // The transcript is not read once more for the diffs.
-                    *held(&self.known) = matches!(found.scope, Compare::Known(_)).then(|| (session.into(), found.scope));
+                    *held(&self.known) =
+                        matches!(found.scope, Compare::Known(_)).then(|| (session.into(), found.scope));
                 }
                 Ok(found.files)
             }
@@ -40,16 +43,25 @@ impl App {
             // shortcut: one question for each file over one connection, ask for all in one message once teams wait for this.
             Some((computer, there)) => {
                 let paths: Vec<&str> = files.iter().map(|file| file.path.as_str()).collect();
-                let diffs = self.team.ask(&computer, async |team| team.diffs(&computer, &there, compare, &paths).await)?;
+                let diffs =
+                    self.team.ask(&computer, async |team| team.diffs(&computer, &there, compare, &paths).await)?;
                 diffs.into_iter().map(|diff| diff.map_err(text)).collect()
             }
             None => {
-                let known = held(&self.known).as_ref().filter(|(of, _)| of == session && *compare == Compare::Session).map(|(_, known)| known.clone());
-                let (folder, compare) = known.map_or_else(|| compared(&self.graph()?.main, session, compare), |known| Ok((PathBuf::new(), known)))?;
+                let known = held(&self.known)
+                    .as_ref()
+                    .filter(|(of, _)| of == session && *compare == Compare::Session)
+                    .map(|(_, known)| known.clone());
+                let (folder, compare) = known.map_or_else(
+                    || compared(&self.graph()?.main, session, compare),
+                    |known| Ok((PathBuf::new(), known)),
+                )?;
                 changes::diffs(&folder, &compare, files).map_err(text)?
             }
         };
-        let shown = |(file, diff): (&FileChange, Reply<changes::Diff>)| diff.map(|diff| Diff { text: as_text(&file.path, &diff), cut: diff.cut });
+        let shown = |(file, diff): (&FileChange, Reply<changes::Diff>)| {
+            diff.map(|diff| Diff { text: as_text(&file.path, &diff), cut: diff.cut })
+        };
         Ok(files.iter().zip(diffs).map(shown).collect())
     }
 }
@@ -83,7 +95,12 @@ fn compared(store: &Mutex<Store>, session: &str, compare: &Compare) -> Reply<(Pa
 }
 
 /// The commits of a session outlast its worktree, in the main checkout. What lies there on disk is not the session's.
-fn elsewhere_committed(store: &Mutex<Store>, session: &str, compare: &Compare, folder: &Path) -> Reply<(PathBuf, Compare)> {
+fn elsewhere_committed(
+    store: &Mutex<Store>,
+    session: &str,
+    compare: &Compare,
+    folder: &Path,
+) -> Reply<(PathBuf, Compare)> {
     let (main, commits) = {
         let store = held(store);
         let main = main_of_removed(&store.conn, &folder.to_string_lossy()).map_err(text)?;
@@ -92,7 +109,10 @@ fn elsewhere_committed(store: &Mutex<Store>, session: &str, compare: &Compare, f
     let main = main.map(PathBuf::from).filter(|main| main.is_dir()).ok_or(GONE)?;
     let scope = match compare {
         Compare::Commit(_) => Some(compare.clone()),
-        Compare::Session => changes::committed_scope(&main, &commits.into_iter().map(|commit| commit.hash).collect::<Vec<_>>()).map_err(text)?,
+        Compare::Session => {
+            changes::committed_scope(&main, &commits.into_iter().map(|commit| commit.hash).collect::<Vec<_>>())
+                .map_err(text)?
+        }
         _ => None,
     };
     Ok((main, scope.ok_or(GONE)?))
@@ -106,7 +126,9 @@ pub(crate) fn changed_files(store: &Mutex<Store>, session: &str, compare: &Compa
         return found;
     }
     match wrote(store, session) {
-        Ok((files, diffs)) if !files.is_empty() => Ok(Changed { folder: PathBuf::new(), scope: Compare::Known(Arc::new(diffs)), files }),
+        Ok((files, diffs)) if !files.is_empty() => {
+            Ok(Changed { folder: PathBuf::new(), scope: Compare::Known(Arc::new(diffs)), files })
+        }
         _ => found,
     }
 }

@@ -129,12 +129,26 @@ pub fn closed(rows: &[Row]) -> Vec<Option<&'static str>> {
 /// Written by a program, going by its name, so few people read it line by line.
 fn generated(path: &str) -> bool {
     const NAMES: [&str; 12] = [
-        "Cargo.lock", "Gemfile.lock", "Pipfile.lock", "Podfile.lock", "bun.lock", "composer.lock", "flake.lock", "go.sum", "package-lock.json",
-        "pnpm-lock.yaml", "poetry.lock", "yarn.lock",
+        "Cargo.lock",
+        "Gemfile.lock",
+        "Pipfile.lock",
+        "Podfile.lock",
+        "bun.lock",
+        "composer.lock",
+        "flake.lock",
+        "go.sum",
+        "package-lock.json",
+        "pnpm-lock.yaml",
+        "poetry.lock",
+        "yarn.lock",
     ];
-    const ENDS: [&str; 9] = [".min.js", ".min.css", ".js.map", ".css.map", ".pb.go", "_pb2.py", ".g.dart", ".freezed.dart", ".snap"];
+    const ENDS: [&str; 9] =
+        [".min.js", ".min.css", ".js.map", ".css.map", ".pb.go", "_pb2.py", ".g.dart", ".freezed.dart", ".snap"];
     let name = path.rsplit('/').next().unwrap_or(path);
-    NAMES.contains(&name) || name == "uv.lock" || name.contains(".generated.") || ENDS.iter().any(|end| name.ends_with(end))
+    NAMES.contains(&name)
+        || name == "uv.lock"
+        || name.contains(".generated.")
+        || ENDS.iter().any(|end| name.ends_with(end))
 }
 
 /// Lines next to each other that changed: where they start on each side, and how many there are.
@@ -197,7 +211,9 @@ pub fn changed(diff: &str) -> Vec<Changed> {
         start..start + line.len()
     };
     let changed = lines(diff).filter(|line| line.mark != " ");
-    changed.map(|line| Changed { added: line.mark == "+", old: line.old, new: line.new, text: place(line.text) }).collect()
+    changed
+        .map(|line| Changed { added: line.mark == "+", old: line.old, new: line.new, text: place(line.text) })
+        .collect()
 }
 
 pub fn groups(diff: &str) -> Vec<Group> {
@@ -229,9 +245,14 @@ pub struct Did {
 pub fn no_files(compare: &Compare, did: Did) -> (&'static str, &'static str) {
     let words = match compare {
         Compare::Session if did.committed => {
-            return ("No changes found", "AgentMind found no changes in the files this session edited. Its commits show what it did.");
+            return (
+                "No changes found",
+                "AgentMind found no changes in the files this session edited. Its commits show what it did.",
+            );
         }
-        Compare::Session if did.edited => return ("No changes found", "This session edited files, but AgentMind found no changes in them."),
+        Compare::Session if did.edited => {
+            return ("No changes found", "This session edited files, but AgentMind found no changes in them.");
+        }
         Compare::Session | Compare::Between { .. } | Compare::Known(_) => "This session has not changed any files.",
         Compare::Uncommitted => "Everything is committed.",
         Compare::Branch => "This branch has not changed any files.",
@@ -243,8 +264,14 @@ pub fn no_files(compare: &Compare, did: Did) -> (&'static str, &'static str) {
 /// The row of a file the agent edited. The graph has its path from the project, from the session's folder, or in full.
 pub fn row_of<'a>(rows: impl Iterator<Item = &'a Row>, path: &str) -> Option<usize> {
     let path = &path.replace('\\', "/");
-    let inside = |long: &str, short: &str| long.strip_suffix(short).is_some_and(|rest| rest.is_empty() || rest.ends_with('/'));
-    let same = |row: &Row| [Some(&row.file.path), row.file.old_path.as_ref()].into_iter().flatten().any(|p| inside(p, path) || inside(path, p));
+    let inside =
+        |long: &str, short: &str| long.strip_suffix(short).is_some_and(|rest| rest.is_empty() || rest.ends_with('/'));
+    let same = |row: &Row| {
+        [Some(&row.file.path), row.file.old_path.as_ref()]
+            .into_iter()
+            .flatten()
+            .any(|p| inside(p, path) || inside(path, p))
+    };
     let near = |(_, row): &(usize, &Row)| row.file.path.len().abs_diff(path.len());
     rows.enumerate().filter(|(_, row)| same(row)).min_by_key(near).map(|(ix, _)| ix)
 }
@@ -278,7 +305,8 @@ mod tests {
             let row = row(name, Kind::Added);
             row.name[row.ending()..].to_string()
         };
-        let found = ["card.test.ts", "cart.rs", ".env", "Makefile", "a.very-long-word-that-is-no-ending.rs", "notes."].map(ending);
+        let found = ["card.test.ts", "cart.rs", ".env", "Makefile", "a.very-long-word-that-is-no-ending.rs", "notes."]
+            .map(ending);
         assert_eq!(found, [".test.ts", ".rs", "", "", ".rs", "."]);
     }
 
@@ -296,7 +324,8 @@ mod tests {
             row.file.added = added;
             row
         };
-        let rows = [("src/a.rs", 5), ("web/yarn.lock", 5), ("src/api.generated.ts", 5), ("src/big.rs", 2_001)].map(|(path, n)| row(path, n));
+        let rows = [("src/a.rs", 5), ("web/yarn.lock", 5), ("src/api.generated.ts", 5), ("src/big.rs", 2_001)]
+            .map(|(path, n)| row(path, n));
         assert_eq!(closed(&rows), [None, Some("Generated"), Some("Generated"), Some("Large")]);
         let many: Vec<_> = (0..12).map(|n| row(&format!("{n}.rs"), 1_900)).collect();
         assert_eq!(closed(&many).iter().filter(|c| c.is_none()).count(), 10);
@@ -341,7 +370,8 @@ mod tests {
     #[test]
     fn an_edited_file_finds_its_row_however_its_path_is_written() {
         let rows = ["cart.rs", "src/cart.rs", "tests/cart.rs", "src/smart.rs"].map(|path| row(path, Kind::Modified));
-        let found = ["src/cart.rs", "/work/shop/tests/cart.rs", "src\\cart.rs", "cart.rs", "art.rs", "README.md"].map(|path| row_of(rows.iter(), path));
+        let found = ["src/cart.rs", "/work/shop/tests/cart.rs", "src\\cart.rs", "cart.rs", "art.rs", "README.md"]
+            .map(|path| row_of(rows.iter(), path));
         assert_eq!(found, [Some(1), Some(2), Some(1), Some(0), None, None]);
     }
 }

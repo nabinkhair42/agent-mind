@@ -10,9 +10,9 @@ use agentmind::models::{Choice, Model};
 use agentmind::modes::Modes;
 use agentmind::pictures;
 use agentmind::secrets::clean;
+use agentmind::steps::{Output, Step, record, stretch};
 use agentmind::store::{Store, held};
 use agentmind::team::Peer;
-use agentmind::steps::{Output, Step, record, stretch};
 use agentmind::usage::{self, Breakdown};
 use agentmind_changes::{self as changes, Diff, FileChange, Scope};
 use agentmind_messaging::{self as messaging, Agent};
@@ -80,7 +80,8 @@ impl Handler for Here {
         let text = attached::unpack(&self.folders.data, &sender.id, text).map_err(app::text)?;
         // Its own connection, because the agent can take half a minute.
         let store = Store::open(&self.folders.graph()).map_err(app::text)?;
-        let id = messaging::start_from(&store, &self.folders.homes(), agent, folder, sender, &text, choice).map_err(app::text)?;
+        let id = messaging::start_from(&store, &self.folders.homes(), agent, folder, sender, &text, choice)
+            .map_err(app::text)?;
         self.agents.wake();
         Ok(id)
     }
@@ -90,7 +91,11 @@ impl Handler for Here {
     }
 
     fn task_modes(&self, agent: &str) -> Reply<Modes> {
-        Ok(Modes { now: None, all: messaging::task_modes(&self.folders.homes(), known(agent)?).map_err(text)?, ..Modes::default() })
+        Ok(Modes {
+            now: None,
+            all: messaging::task_modes(&self.folders.homes(), known(agent)?).map_err(text)?,
+            ..Modes::default()
+        })
     }
 
     fn session_models(&self, session: &str) -> Reply<Vec<Model>> {
@@ -118,13 +123,23 @@ impl Handler for Here {
         let mut works = self.works.of(&self.store, live.keys());
         let store = held(&self.store);
         let paused = self.agents.paused(&store, &live).unwrap_or_default();
-        let pause = |id: &str| paused.get(id).map(|pause| sync::Paused { why: pause.why.name().into(), until: pause.until });
-        let mut sessions: Vec<_> = live.into_iter().map(|(id, session)| sync::LiveSession { paused: pause(&id), does: works.remove(&id).unwrap_or_default(), ..session }).collect();
+        let pause =
+            |id: &str| paused.get(id).map(|pause| sync::Paused { why: pause.why.name().into(), until: pause.until });
+        let mut sessions: Vec<_> = live
+            .into_iter()
+            .map(|(id, session)| sync::LiveSession {
+                paused: pause(&id),
+                does: works.remove(&id).unwrap_or_default(),
+                ..session
+            })
+            .collect();
         sessions.sort_by(|a, b| a.session.cmp(&b.session));
-        let change = store.conn.query_row("SELECT coalesce(max(seq), 0) FROM change", [], |r| r.get(0)).unwrap_or_default();
+        let change =
+            store.conn.query_row("SELECT coalesce(max(seq), 0) FROM change", [], |r| r.get(0)).unwrap_or_default();
         let mut offer = held(&self.offer);
         if !offer.as_ref().is_some_and(|o| o.change == change && o.at.elapsed() < OFFER) {
-            let (projects, folders) = graph::folders(&store.conn).unwrap_or_default().into_iter().map(|f| (f.project, f.path)).unzip();
+            let (projects, folders) =
+                graph::folders(&store.conn).unwrap_or_default().into_iter().map(|f| (f.project, f.path)).unzip();
             // An agent that has worked here is installed here.
             let sources = graph::sources(&store.conn).unwrap_or_default();
             let worktrees = graph::worktrees(&sources);
@@ -133,16 +148,53 @@ impl Handler for Here {
             agents.dedup();
             let again = messaging::again(&store).unwrap_or_default();
             let stuck = messaging::stuck(&store).unwrap_or_default();
-            *offer = Some(Offer { at: Instant::now(), change, what: Offered { folders, projects, agents, again, stuck, worktrees } });
+            *offer = Some(Offer {
+                at: Instant::now(),
+                change,
+                what: Offered { folders, projects, agents, again, stuck, worktrees },
+            });
         }
-        let Offered { folders, projects, agents, again, stuck, worktrees } = offer.as_ref().map(|offer| offer.what.clone()).unwrap_or_default();
-        let goes_on = [Agent::Claude, Agent::Codex].into_iter().filter(|agent| self.agents.goes_on(*agent) == Ok(true)).map(|agent| agent.name().into());
+        let Offered { folders, projects, agents, again, stuck, worktrees } =
+            offer.as_ref().map(|offer| offer.what.clone()).unwrap_or_default();
+        let goes_on = [Agent::Claude, Agent::Codex]
+            .into_iter()
+            .filter(|agent| self.agents.goes_on(*agent) == Ok(true))
+            .map(|agent| agent.name().into());
         let starts = self.agents.starts();
         // One of OpenCode needs only the program with which tasks start.
-        let here = |agent: Agent, vscode: bool| if vscode { self.agents.vscode_runs() } else { agent == Agent::OpenCode && starts.contains(&agent) || self.agents.goes_on(agent) == Ok(true) };
-        let again = again.into_iter().filter(|(agent, vscode, _)| here(*agent, *vscode)).map(|(.., session)| session).collect();
-        let starts = starts.iter().filter(|agent| !matches!(agent, Agent::Claude | Agent::Codex)).map(|agent| agent.name().into()).collect();
-        Live { sessions, folders, projects, agents, again, stuck, worktrees, starts, goes_on: goes_on.collect(), refuses: messaging::refuses(&store).unwrap_or_default(), chooses: true, switches: true, modes: true, takes_files: true, limits: agentmind::usage::limits(&store.conn).unwrap_or_default(), version: crate::start::VERSION.into(), ..Default::default() }
+        let here = |agent: Agent, vscode: bool| {
+            if vscode {
+                self.agents.vscode_runs()
+            } else {
+                agent == Agent::OpenCode && starts.contains(&agent) || self.agents.goes_on(agent) == Ok(true)
+            }
+        };
+        let again =
+            again.into_iter().filter(|(agent, vscode, _)| here(*agent, *vscode)).map(|(.., session)| session).collect();
+        let starts = starts
+            .iter()
+            .filter(|agent| !matches!(agent, Agent::Claude | Agent::Codex))
+            .map(|agent| agent.name().into())
+            .collect();
+        Live {
+            sessions,
+            folders,
+            projects,
+            agents,
+            again,
+            stuck,
+            worktrees,
+            starts,
+            goes_on: goes_on.collect(),
+            refuses: messaging::refuses(&store).unwrap_or_default(),
+            chooses: true,
+            switches: true,
+            modes: true,
+            takes_files: true,
+            limits: agentmind::usage::limits(&store.conn).unwrap_or_default(),
+            version: crate::start::VERSION.into(),
+            ..Default::default()
+        }
     }
 
     fn follow(&self, id: &str) -> Reply<watch::Receiver<agentmind::live::Live>> {
@@ -194,9 +246,18 @@ impl Handler for Here {
     }
 
     fn answer(&self, session: &str, question: &str) -> Reply<String> {
-        let _place = self.answering.try_acquire().map_err(|_| "Its computer already answers other questions. Ask again in a minute.")?;
+        let _place = self
+            .answering
+            .try_acquire()
+            .map_err(|_| "Its computer already answers other questions. Ask again in a minute.")?;
         // Its own connection, because the agent can take long.
-        messaging::answer(&Store::open(&self.folders.graph()).map_err(text)?, &self.folders.homes(), session, question, messaging::ANSWER_TIME)
+        messaging::answer(
+            &Store::open(&self.folders.graph()).map_err(text)?,
+            &self.folders.homes(),
+            session,
+            question,
+            messaging::ANSWER_TIME,
+        )
     }
 
     fn work(&self, id: &str, from: &str) -> Reply<Vec<Work>> {
@@ -317,6 +378,10 @@ pub(super) fn own(session: &str) -> String {
 
 /// The row of something that a teammate named. What this computer got from others is never found.
 fn row(store: &Store, id: &str, kinds: [&str; 2]) -> Reply<i64> {
-    let found = store.conn.query_row("SELECT rowid FROM node WHERE id = ?1 AND kind IN (?2, ?3)", [id, kinds[0], kinds[1]], |r| r.get(0));
+    let found = store.conn.query_row(
+        "SELECT rowid FROM node WHERE id = ?1 AND kind IN (?2, ?3)",
+        [id, kinds[0], kinds[1]],
+        |r| r.get(0),
+    );
     found.ok().filter(|_| !id.contains(":@")).ok_or_else(|| "that is not on this computer".into())
 }

@@ -52,18 +52,40 @@ impl Graph {
         let mut newest = HashMap::new();
         for session in &mut sessions {
             let mut now = session.id.clone();
-            while let Some((earlier, _)) = before(&now).filter(|(earlier, _)| folded.contains_key(earlier) && next[earlier].1 == now) {
+            while let Some((earlier, _)) =
+                before(&now).filter(|(earlier, _)| folded.contains_key(earlier) && next[earlier].1 == now)
+            {
                 now = earlier.clone();
                 newest.insert(now.clone(), session.id.clone());
                 session.earlier.push(now.clone());
             }
             let Some(first) = session.earlier.last() else { continue };
             session.title = folded[first].title.clone();
-            let Some(earlier) = session.earlier.iter().map(|id| &folded[id]).min_by_key(|earlier| urgent(earlier)).filter(|earlier| urgent(earlier) < urgent(session)) else { continue };
+            let Some(earlier) = session
+                .earlier
+                .iter()
+                .map(|id| &folded[id])
+                .min_by_key(|earlier| urgent(earlier))
+                .filter(|earlier| urgent(earlier) < urgent(session))
+            else {
+                continue;
+            };
             let newest = session.clone();
             let speaks = Speaks { newest: newest.clone(), earlier: earlier.clone() };
             let Session { id, title, project, at, folder, worktree, model, effort, earlier: chat, .. } = newest;
-            *session = Session { id, title, project, at, folder, worktree, model, effort, earlier: chat, speaks: Some(Arc::new(speaks)), ..Session::clone(earlier) };
+            *session = Session {
+                id,
+                title,
+                project,
+                at,
+                folder,
+                worktree,
+                model,
+                effort,
+                earlier: chat,
+                speaks: Some(Arc::new(speaks)),
+                ..Session::clone(earlier)
+            };
         }
         *held(&self.chats) = newest;
         Ok(sessions)

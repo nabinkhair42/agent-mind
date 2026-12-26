@@ -1,7 +1,7 @@
 //! The rows that go to a teammate, and those that come from one.
 
-use crate::error::Res;
 use super::computers::number;
+use crate::error::Res;
 use crate::ingest::Agent;
 use crate::models::Choice;
 use crate::store::{LATEST_TIME, Store, index_later, index_now, put_edge, put_node};
@@ -56,7 +56,9 @@ impl Store {
     pub fn resume(&mut self, peer: &str) -> Result<i64> {
         let tx = self.conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let key = format!("ahead:{}", number(&tx, peer)?);
-        let passed = format!("SELECT substr(value, 1, instr(value, ' ') - 1) FROM meta WHERE key = ?1 AND substr(value, instr(value, ' ') + 1) <= {NOW}");
+        let passed = format!(
+            "SELECT substr(value, 1, instr(value, ' ') - 1) FROM meta WHERE key = ?1 AND substr(value, instr(value, ' ') + 1) <= {NOW}"
+        );
         if let Some(from) = tx.query_row(&passed, [&key], |r| r.get::<_, String>(0)).optional()? {
             tx.execute("UPDATE computer SET cursor = min(cursor, CAST(?2 AS INTEGER)) WHERE id = ?1", [peer, &from])?;
             tx.execute("DELETE FROM meta WHERE key = ?1", [&key])?;
@@ -139,7 +141,8 @@ fn read_row(tx: &Transaction, id: &str) -> Result<Row> {
         .query_row([id], |r| Ok([r.get(0)?, r.get(1)?, r.get(2)?]))
         .optional()?;
     let (mut links, mut bytes) = (Vec::new(), 0);
-    let mut stmt = tx.prepare_cached("SELECT rel, dst, at FROM edge WHERE src = ?1 AND rel <> 'from' ORDER BY at DESC")?;
+    let mut stmt =
+        tx.prepare_cached("SELECT rel, dst, at FROM edge WHERE src = ?1 AND rel <> 'from' ORDER BY at DESC")?;
     let mut found = stmt.query([id])?;
     while let Some(r) = found.next()?.filter(|_| text.is_some()) {
         let link: [String; 3] = [r.get(0)?, r.get(1)?, r.get(2)?];
@@ -156,10 +159,14 @@ fn read_row(tx: &Transaction, id: &str) -> Result<Row> {
 /// line of the session's body, after the model and the effort. The lines after it say how many tokens it used.
 fn tell_agent(tx: &Transaction, (id, text, _): &mut Row) -> Result<()> {
     let (Some(session), Some([_, body, _])) = (id.strip_prefix("session:"), text) else { return Ok(()) };
-    let path: Option<String> = tx.prepare_cached("SELECT path FROM source WHERE session = ?1 LIMIT 1")?.query_row([session], |r| r.get(0)).optional()?;
+    let path: Option<String> = tx
+        .prepare_cached("SELECT path FROM source WHERE session = ?1 LIMIT 1")?
+        .query_row([session], |r| r.get(0))
+        .optional()?;
     if let Some(path) = path {
         let Choice { model, effort, .. } = Choice::from_body(body);
-        let mut lines = vec![model.unwrap_or_default(), effort.unwrap_or_default(), Agent::of_source(&path).name().into()];
+        let mut lines =
+            vec![model.unwrap_or_default(), effort.unwrap_or_default(), Agent::of_source(&path).name().into()];
         lines.extend(usage::tell(tx, id)?);
         *body = lines.join("\n");
     }
@@ -207,7 +214,8 @@ fn store_row(tx: &Transaction, n: i64, row: &Row) -> Result<i64> {
     }
     // Projects and files that no session names any more.
     for [_, target, _] in old.2.iter().filter(|[_, target, _]| label_of(target).is_some()) {
-        tx.prepare_cached("DELETE FROM node WHERE id = ?1 AND NOT EXISTS (SELECT 1 FROM edge WHERE dst = ?1)")?.execute([target])?;
+        tx.prepare_cached("DELETE FROM node WHERE id = ?1 AND NOT EXISTS (SELECT 1 FROM edge WHERE dst = ?1)")?
+            .execute([target])?;
     }
     Ok(size(&read_row(tx, &id)?) as i64 - size(&old) as i64 + 200 * counted)
 }
@@ -242,7 +250,9 @@ pub(super) fn kind_of(id: &str) -> &str {
 
 /// Whether this id means the same thing on every computer.
 fn is_shared(id: &str) -> bool {
-    ["project:", "file:"].iter().any(|kind| id.strip_prefix(kind).is_some_and(|name| !name.starts_with("local/") && !name.starts_with('@')))
+    ["project:", "file:"]
+        .iter()
+        .any(|kind| id.strip_prefix(kind).is_some_and(|name| !name.starts_with("local/") && !name.starts_with('@')))
 }
 
 fn stored_id(n: i64, id: &str) -> String {

@@ -3,7 +3,9 @@
 use crate::changes_view::{self, Line};
 use crate::theme;
 use gpui_kit::component::diff::{DiffLinePosition, DiffSide, DiffSpanHighlight};
-use gpui_kit::component::text::{InlineElement, InlineRenderContext, MarkdownNode, MarkdownParseContext, MarkdownPlugin, markdown_ast::Node};
+use gpui_kit::component::text::{
+    InlineElement, InlineRenderContext, MarkdownNode, MarkdownParseContext, MarkdownPlugin, markdown_ast::Node,
+};
 use gpui_kit::component::{ActiveTheme as _, h_flex, tooltip::Tooltip, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -41,7 +43,8 @@ fn describe(name: &str) -> String {
 fn bar(id: (&'static str, usize), name: &str, cx: &App) -> Stateful<Div> {
     let (name, color) = (SharedString::from(describe(name)), theme::secret(cx.theme()));
     // The soft edge is a shadow inside the line's own height, so the lines around it do not move.
-    let soft = BoxShadow { color, offset: point(px(0.), px(0.)), blur_radius: px(3.), spread_radius: px(1.), inset: false };
+    let soft =
+        BoxShadow { color, offset: point(px(0.), px(0.)), blur_radius: px(3.), spread_radius: px(1.), inset: false };
     div()
         .id(id)
         .role(Role::Image)
@@ -49,7 +52,14 @@ fn bar(id: (&'static str, usize), name: &str, cx: &App) -> Stateful<Div> {
         .tooltip(move |window, cx| Tooltip::new(name.clone()).build(window, cx))
         .flex_none()
         .px(theme::TIGHT)
-        .child(div().w(theme::SECRET_WIDTH).h(theme::SECRET_HEIGHT).rounded(theme::SMALL_RADIUS).bg(color).shadow(vec![soft]))
+        .child(
+            div()
+                .w(theme::SECRET_WIDTH)
+                .h(theme::SECRET_HEIGHT)
+                .rounded(theme::SMALL_RADIUS)
+                .bg(color)
+                .shadow(vec![soft]),
+        )
 }
 
 /// One line of plain text, cut at the end when it does not fit.
@@ -88,7 +98,9 @@ pub fn fading(id: &'static str, text: &str, room: Pixels, window: &Window, cx: &
     }
     // The letters themselves fade, so it works on every grey behind them.
     let ends = text.char_indices().map(|(ix, c)| (ix..ix + c.len_utf8(), drawn.x_for_index(ix + c.len_utf8())));
-    let faded = fades(ends, room).into_iter().map(|(at, fade)| (at, HighlightStyle { fade_out: Some(fade), ..Default::default() }));
+    let faded = fades(ends, room)
+        .into_iter()
+        .map(|(at, fade)| (at, HighlightStyle { fade_out: Some(fade), ..Default::default() }));
     let shown = StyledText::new(text.clone()).with_highlights(faded.collect::<Vec<_>>());
     (div().min_w_0().overflow_hidden().whitespace_nowrap().child(shown).into_any_element(), true)
 }
@@ -102,7 +114,11 @@ fn fades(ends: impl Iterator<Item = (Range<usize>, Pixels)>, room: Pixels) -> Ve
 /// The same over a few lines.
 // shortcut: text with a secret stays on one line, wrap around the bar if that ever hides something that matters.
 pub fn lines(id: &'static str, text: &str, most: usize, cx: &App) -> AnyElement {
-    if markers(text).is_empty() { div().min_w_0().line_clamp(most).text_ellipsis().child(SharedString::from(text)).into_any_element() } else { line(id, text, cx) }
+    if markers(text).is_empty() {
+        div().min_w_0().line_clamp(most).text_ellipsis().child(SharedString::from(text)).into_any_element()
+    } else {
+        line(id, text, cx)
+    }
 }
 
 /// All of it, over as many lines as it takes.
@@ -157,7 +173,13 @@ fn plain_dollars(body: &str) -> String {
         for c in line.chars().chain(['\0']) {
             if c != '`' && ticks > 0 {
                 // A run of backticks opens code, and one of the same length closes it.
-                code = if code == 0 { ticks } else if code == ticks { 0 } else { code };
+                code = if code == 0 {
+                    ticks
+                } else if code == ticks {
+                    0
+                } else {
+                    code
+                };
                 ticks = 0;
             }
             ticks += (c == '`') as usize;
@@ -228,7 +250,13 @@ impl MarkdownPlugin for InMarkdown {
         lines
     }
 
-    fn render_inline(&self, node: &MarkdownNode, at: &InlineRenderContext, _: &mut Window, cx: &mut App) -> Option<InlineElement> {
+    fn render_inline(
+        &self,
+        node: &MarkdownNode,
+        at: &InlineRenderContext,
+        _: &mut Window,
+        cx: &mut App,
+    ) -> Option<InlineElement> {
         let text = node.as_text();
         let code = matches!(self, Self::InlineCode);
         // The grey is as high as behind other code in a sentence, which is less than the line.
@@ -284,14 +312,24 @@ pub fn in_diff(path: &str, diff: &str) -> (String, Vec<Cover>) {
         let mut secrets = Vec::new();
         for (at, name) in found {
             short += &text[from..at.start];
-            secrets.push(Secret { at: short.len()..short.len() + IN_CODE.len(), drawn: as_drawn(&short).len(), name: describe(name).into() });
+            secrets.push(Secret {
+                at: short.len()..short.len() + IN_CODE.len(),
+                drawn: as_drawn(&short).len(),
+                name: describe(name).into(),
+            });
             short += IN_CODE;
             from = at.end;
         }
         short += &text[from..];
         let line = SharedString::from(as_drawn(&short));
         // An unchanged line is there once, but side by side it is drawn twice.
-        let mut cover = |side, number| covers.push(Cover { at: DiffLinePosition::new(path.to_string(), side, number), line: line.clone(), secrets: secrets.clone() });
+        let mut cover = |side, number| {
+            covers.push(Cover {
+                at: DiffLinePosition::new(path.to_string(), side, number),
+                line: line.clone(),
+                secrets: secrets.clone(),
+            })
+        };
         if mark != "+" {
             cover(DiffSide::Original, old);
         }
@@ -326,7 +364,11 @@ fn as_drawn(text: &str) -> String {
     let (mut out, mut column) = (String::new(), 0);
     for c in text.chars() {
         let spaces = 4 - column % 4;
-        if c == '\t' { out.extend(std::iter::repeat_n(' ', spaces)) } else { out.push(c) }
+        if c == '\t' {
+            out.extend(std::iter::repeat_n(' ', spaces))
+        } else {
+            out.push(c)
+        }
         column += if c == '\t' { spaces } else { 1 };
     }
     out
@@ -336,7 +378,11 @@ impl Cover {
     /// Gives the dots the color of the bar behind them. A clear color would leave them as they are.
     pub fn spans(&self, cx: &App) -> impl Iterator<Item = DiffSpanHighlight> {
         let color = theme::secret(cx.theme());
-        let span = move |at: &Range<usize>| DiffSpanHighlight::new(self.at.clone(), at.clone()).with_background(transparent_black()).with_foreground(color);
+        let span = move |at: &Range<usize>| {
+            DiffSpanHighlight::new(self.at.clone(), at.clone())
+                .with_background(transparent_black())
+                .with_foreground(color)
+        };
         self.secrets.iter().map(move |secret| span(&secret.at))
     }
 
@@ -347,11 +393,22 @@ impl Cover {
         let dots = IN_CODE.chars().count() as f32;
         // The height that the kit gives a line of code.
         let height = size * 1.6;
-        let lines = window.text_system().shape_text(self.line.clone(), size, &[run(self.line.len())], wrap, None).unwrap_or_default();
+        let lines = window
+            .text_system()
+            .shape_text(self.line.clone(), size, &[run(self.line.len())], wrap, None)
+            .unwrap_or_default();
         let bar = |(ix, Secret { drawn, name, .. }): (usize, &Secret)| {
             // Where a line wraps right before the dots, only their own place says that they are on the next one.
             let first = lines.first()?.position_for_index(drawn + IN_CODE.len() / dots as usize, height)?;
-            let place = div().absolute().top(first.y).h(height).left(first.x - room / dots).w(room).flex().items_center().justify_center();
+            let place = div()
+                .absolute()
+                .top(first.y)
+                .h(height)
+                .left(first.x - room / dots)
+                .w(room)
+                .flex()
+                .items_center()
+                .justify_center();
             Some(place.child(bar(("in-code", ix), name, cx).px_0()))
         };
         self.secrets.iter().enumerate().filter_map(bar).collect()
@@ -390,11 +447,21 @@ mod tests {
         assert_eq!(text, "--- a/x\n+++ b/x\n@@ -4,2 +9,3 @@ f\n a ••••••••\n-b\n+\t•••••••• c ••••••••\n");
         let found: Vec<_> = covers
             .iter()
-            .map(|c| (c.at.side() == DiffSide::Original, c.at.line(), c.line.to_string(), c.secrets.iter().map(|secret| (secret.at.clone(), secret.drawn)).collect::<Vec<_>>()))
+            .map(|c| {
+                (
+                    c.at.side() == DiffSide::Original,
+                    c.at.line(),
+                    c.line.to_string(),
+                    c.secrets.iter().map(|secret| (secret.at.clone(), secret.drawn)).collect::<Vec<_>>(),
+                )
+            })
             .collect();
         let same = ("a ••••••••".to_string(), vec![(2..26, 2)]);
         let new = ("    •••••••• c ••••••••".to_string(), vec![(1..25, 4), (28..52, 31)]);
-        assert_eq!(found, [(true, 4, same.0.clone(), same.1.clone()), (false, 9, same.0, same.1), (false, 10, new.0, new.1)]);
+        assert_eq!(
+            found,
+            [(true, 4, same.0.clone(), same.1.clone()), (false, 9, same.0, same.1), (false, 10, new.0, new.1)]
+        );
     }
 
     #[test]
@@ -402,6 +469,9 @@ mod tests {
         assert_eq!(markdown("plain"), "plain");
         let money = "**$3** is not `$HOME`\n```sh\necho $A\n```\n$4";
         assert_eq!(markdown(money), "**\\$3** is not `$HOME`\n```sh\necho $A\n```\n\\$4");
-        assert_eq!(markdown("a [secret removed] b [secret removed]"), "[secret removed]: <secret:>\n\na [secret removed] b [secret removed]");
+        assert_eq!(
+            markdown("a [secret removed] b [secret removed]"),
+            "[secret removed]: <secret:>\n\na [secret removed] b [secret removed]"
+        );
     }
 }

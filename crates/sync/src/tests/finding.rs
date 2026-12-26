@@ -65,7 +65,8 @@ async fn both_find_each_other_after_both_were_closed_without_servers() {
     let ((a, ra), (b, rb)) = (net.start("ana").await, net.start("ben").await);
     b.join(&invite(&a)).await.unwrap();
     let (at, to, ports) = (a.id(), b.id(), [&a, &b].map(|team| addr(team)));
-    let online = async |a: &Team, b: &Team| link(a, &to).await == Some(Link::Online) && link(b, &at).await == Some(Link::Online);
+    let online =
+        async |a: &Team, b: &Team| link(a, &to).await == Some(Link::Online) && link(b, &at).await == Some(Link::Online);
     eventually("both to be online", async || online(&a, &b).await).await;
     stop(a, ra).await;
     stop(b, rb).await;
@@ -89,15 +90,33 @@ async fn a_member_cannot_choose_whom_others_call_nor_cut_them_off() {
     ra.abort();
     let id = b.id();
     let says = |addrs: &[&str]| {
-        let addr = |text: &&str| text.parse().map(TransportAddr::Ip).unwrap_or_else(|_| TransportAddr::Relay(text.parse().unwrap()));
+        let addr = |text: &&str| {
+            text.parse().map(TransportAddr::Ip).unwrap_or_else(|_| TransportAddr::Relay(text.parse().unwrap()))
+        };
         Hello { addr: EndpointAddr::from_parts(id.parse().unwrap(), addrs.iter().map(addr)), ..hello(&[], &[]) }
     };
     let relay = iroh::defaults::prod::default_relay_map().urls::<Vec<_>>().remove(0).to_string();
     let long = format!("http://127.0.0.1:9/{}", "x".repeat(900_000));
-    let all = ["127.0.0.1:53", "192.168.1.1:80", "224.0.0.1:5353", "192.168.1.9:7777", "203.0.113.9:7777", "http://127.0.0.1:8080/any/path", &long, &relay];
+    let all = [
+        "127.0.0.1:53",
+        "192.168.1.1:80",
+        "224.0.0.1:5353",
+        "192.168.1.9:7777",
+        "203.0.113.9:7777",
+        "http://127.0.0.1:8080/any/path",
+        &long,
+        &relay,
+    ];
     a.learn(&id, says(&all)).await.unwrap();
     let kept = a.address_of(&id).await.unwrap();
-    let want = EndpointAddr::from_parts(kept.id, [TransportAddr::Relay(relay.parse().unwrap()), TransportAddr::Ip("192.168.1.9:7777".parse().unwrap()), TransportAddr::Ip("203.0.113.9:7777".parse().unwrap())]);
+    let want = EndpointAddr::from_parts(
+        kept.id,
+        [
+            TransportAddr::Relay(relay.parse().unwrap()),
+            TransportAddr::Ip("192.168.1.9:7777".parse().unwrap()),
+            TransportAddr::Ip("203.0.113.9:7777".parse().unwrap()),
+        ],
+    );
     assert_eq!(kept, want);
     // The same from a row that an older AgentMind kept.
     keep_address(&held(&a.store), &id, &says(&all).addr);
@@ -107,7 +126,12 @@ async fn a_member_cannot_choose_whom_others_call_nor_cut_them_off() {
     let many: Vec<String> = (1..9).map(|n| format!("10.0.0.{n}:7777")).collect();
     let many: Vec<&str> = many.iter().map(String::as_str).chain(["203.0.113.9:7777", &relay]).collect();
     let few = possible(says(&many).addr, &a.relays().await.unwrap(), MAX_HINTS);
-    assert!(few.addrs.len() == MAX_HINTS && few.relay_urls().count() == 1 && few.ip_addrs().any(|at| at.to_string() == "203.0.113.9:7777"), "{few:?}");
+    assert!(
+        few.addrs.len() == MAX_HINTS
+            && few.relay_urls().count() == 1
+            && few.ip_addrs().any(|at| at.to_string() == "203.0.113.9:7777"),
+        "{few:?}"
+    );
 
     // The largest team there can be, with the longest names, still fits. Whatever is larger loses its hints.
     let member = |name: String| {
@@ -115,7 +139,8 @@ async fn a_member_cannot_choose_whom_others_call_nor_cut_them_off() {
         Member { id: id.to_string(), name: Some(name), addr: Some(EndpointAddr::from_parts(id, few.addrs.clone())) }
     };
     let team = |name: &str| Hello { members: (0..1000).map(|_| member(name.into())).collect(), ..hello(&[], &[]) };
-    let hinted = |hello: Hello| fitting(hello).unwrap().members.iter().filter(|m| m.name.is_some() || m.addr.is_some()).count();
+    let hinted =
+        |hello: Hello| fitting(hello).unwrap().members.iter().filter(|m| m.name.is_some() || m.addr.is_some()).count();
     assert_eq!(hinted(team(&"\u{1f5a5}".repeat(MAX_NAME))), 1000);
     assert_eq!(hinted(team(&"x".repeat(2000))), 0);
 }
@@ -149,7 +174,8 @@ async fn a_third_member_helps_two_that_both_moved_without_servers() {
     b.join(&invite(&a)).await.unwrap();
     c.join(&invite(&a)).await.unwrap();
     let (at, to) = (a.id(), b.id());
-    let online = async |a: &Team, b: &Team| link(a, &to).await == Some(Link::Online) && link(b, &at).await == Some(Link::Online);
+    let online =
+        async |a: &Team, b: &Team| link(a, &to).await == Some(Link::Online) && link(b, &at).await == Some(Link::Online);
     eventually("ana and ben to be online", async || online(&a, &b).await).await;
     eventually("cy and ben to be online", async || link(&c, &to).await == Some(Link::Online)).await;
     let old = [&a, &b].map(|team| addr(team));
@@ -171,7 +197,11 @@ async fn what_a_member_says_about_others_is_only_a_hint() {
     let (made_up, victim) = (SecretKey::generate().public(), "192.0.2.7");
     let says = |id: &str, name: &str, ports: std::ops::Range<u16>| {
         let addrs = ports.map(|port| TransportAddr::Ip(format!("{victim}:{port}").parse().unwrap()));
-        let members = vec![Member { id: id.into(), name: Some(name.into()), addr: Some(EndpointAddr::from_parts(id.parse().unwrap(), addrs)) }];
+        let members = vec![Member {
+            id: id.into(),
+            name: Some(name.into()),
+            addr: Some(EndpointAddr::from_parts(id.parse().unwrap(), addrs)),
+        }];
         Hello { members, ..hello(&[], &[]) }
     };
     let shown = async |team: &Team, id: &str| team.peer(id).await.unwrap().unwrap().name;
@@ -182,7 +212,10 @@ async fn what_a_member_says_about_others_is_only_a_hint() {
     assert!(a.address_of(&id).await.unwrap().is_empty(), "ports of well-known services are not called");
     a.learn(&b.id(), says(&id, "Ben", 5000..6000)).await.unwrap();
     assert_eq!(a.address_of(&id).await.unwrap().addrs.len(), MAX_HINTS);
-    assert!(shown(&a, &id).await.starts_with("Ben (") && shown(&a, &b.id()).await.starts_with("ben ("), "a taken name shows whose it is");
+    assert!(
+        shown(&a, &id).await.starts_with("Ben (") && shown(&a, &b.id()).await.starts_with("ben ("),
+        "a taken name shows whose it is"
+    );
     // Ben gave his own name and address.
     let mine = a.address_of(&b.id()).await.unwrap();
     a.learn(&b.id(), says(&b.id(), "Eve", 7000..7001)).await.unwrap();

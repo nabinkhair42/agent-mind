@@ -14,7 +14,8 @@ use gpui_kit::component::{ActiveTheme as _, IconName, Sizable as _, WindowExt as
 use gpui_kit::*;
 use std::sync::Arc;
 
-const AGENTS: [Agent; 7] = [Agent::Claude, Agent::Codex, Agent::OpenCode, Agent::Copilot, Agent::Antigravity, Agent::Kiro, Agent::Cursor];
+const AGENTS: [Agent; 7] =
+    [Agent::Claude, Agent::Codex, Agent::OpenCode, Agent::Copilot, Agent::Antigravity, Agent::Kiro, Agent::Cursor];
 
 pub struct Agents {
     shared: Shared,
@@ -36,7 +37,15 @@ impl Agents {
                 this.check(cx);
             }
         });
-        let mut this = Self { shared, sessions, found: Default::default(), checking: false, changing: false, failed: None, _watch: watch };
+        let mut this = Self {
+            shared,
+            sessions,
+            found: Default::default(),
+            checking: false,
+            changing: false,
+            failed: None,
+            _watch: watch,
+        };
         this.check(cx);
         this
     }
@@ -100,7 +109,12 @@ impl Agents {
     }
 
     fn again(&self, ix: usize, cx: &mut Context<Self>) -> Button {
-        parts::starts(parts::small(parts::normal(("again", ix), "Check again")), assets::IconName::RefreshCw, self.checking).on_click(cx.listener(|this, _, _, cx| this.check(cx)))
+        parts::starts(
+            parts::small(parts::normal(("again", ix), "Check again")),
+            assets::IconName::RefreshCw,
+            self.checking,
+        )
+        .on_click(cx.listener(|this, _, _, cx| this.check(cx)))
     }
 
     fn agent(&self, ix: usize, cx: &mut Context<Self>) -> Div {
@@ -111,7 +125,8 @@ impl Agents {
         };
         let version = div().text_color(cx.theme().muted_foreground).font_features(theme::numbers()).child(version);
         let name = named(agent, cx).child(version);
-        let Standing { needs, line, step, command, add_on } = self.found[ix].as_ref().map(|found| standing(agent, found, &self.sessions)).unwrap_or_default();
+        let Standing { needs, line, step, command, add_on } =
+            self.found[ix].as_ref().map(|found| standing(agent, found, &self.sessions)).unwrap_or_default();
         let broken = needs.is_some() && matches!(self.found[ix], Some(AgentState::NotFound | AgentState::Failed(_)));
         let theme = cx.theme();
         let needs = needs.map(|needs| parts::badge(Tone::You, needs, cx));
@@ -123,8 +138,21 @@ impl Agents {
                 .py(theme::TIGHT)
                 .rounded(theme::RADIUS)
                 .bg(theme.muted)
-                .child(div().flex_1().min_w_0().font_family(theme.mono_font_family.clone()).text_size(theme::SMALL).child(command.clone()))
-                .child(Clipboard::new(("copy", ix)).small().accessibility_label("Copy the command").tooltip("Copy").value(command))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .font_family(theme.mono_font_family.clone())
+                        .text_size(theme::SMALL)
+                        .child(command.clone()),
+                )
+                .child(
+                    Clipboard::new(("copy", ix))
+                        .small()
+                        .accessibility_label("Copy the command")
+                        .tooltip("Copy")
+                        .value(command),
+                )
         });
         let state = h_flex().flex_none().gap(theme::NEAR).children(broken.then(|| self.again(ix, cx))).children(needs);
         let line = div().id(("agent", ix)).role(Role::Status).child(line);
@@ -132,12 +160,22 @@ impl Agents {
         let add_on = add_on.map(|change| {
             let icon = if change == AddOn::Remove { IconName::Close } else { IconName::Plus };
             let button = parts::starts(parts::small(parts::normal("add-on", change.name())), icon, self.changing);
-            button.on_click(cx.listener(move |this, _, window, cx| if change == AddOn::Remove { this.ask_to_remove(window, cx) } else { this.change(change, cx) })).flex_none()
+            button
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    if change == AddOn::Remove { this.ask_to_remove(window, cx) } else { this.change(change, cx) }
+                }))
+                .flex_none()
         });
         let failed = self.failed.clone().filter(|_| agent == Agent::Claude);
-        let failed = failed.map(|why| div().id("add-on-error").role(Role::Alert).text_color(theme::danger(cx.theme())).child(why));
+        let failed = failed
+            .map(|why| div().id("add-on-error").role(Role::Alert).text_color(theme::danger(cx.theme())).child(why));
         let text = v_flex().flex_1().min_w(theme::SETTING).gap(theme::CLOSE).child(line).children(step);
-        let said = v_flex().py(theme::NEAR).gap(theme::CLOSE).child(h_flex().flex_wrap().gap_x(theme::APART).gap_y(theme::NEAR).child(text).children(add_on)).children(command).children(failed);
+        let said = v_flex()
+            .py(theme::NEAR)
+            .gap(theme::CLOSE)
+            .child(h_flex().flex_wrap().gap_x(theme::APART).gap_y(theme::NEAR).child(text).children(add_on))
+            .children(command)
+            .children(failed);
         card(name, Some(state.into_any_element()), [said.into_any_element()], None, cx)
     }
 }
@@ -158,11 +196,28 @@ impl Render for Agents {
         }
         // Those who have not answered yet have no panel, so none jumps from one place to another.
         let last = if self.found.contains(&None) {
-            Some(card("Providers", None, [still_loading("agents", "Looking for providers on this device", window, cx)], None, cx))
+            Some(card(
+                "Providers",
+                None,
+                [still_loading("agents", "Looking for providers on this device", window, cx)],
+                None,
+                cx,
+            ))
         } else {
             let foot = "An agent moves up once its command works in a terminal, or once it has a session here.";
-            (!others.is_empty()).then(|| card("Not found on this device", Some(self.again(AGENTS.len(), cx).into_any_element()), others, Some(foot), cx))
+            (!others.is_empty()).then(|| {
+                card(
+                    "Not found on this device",
+                    Some(self.again(AGENTS.len(), cx).into_any_element()),
+                    others,
+                    Some(foot),
+                    cx,
+                )
+            })
         };
-        v_flex().w_full().child(heading(Page::Agents, cx)).child(v_flex().gap(theme::NEAR).children(here).children(last))
+        v_flex()
+            .w_full()
+            .child(heading(Page::Agents, cx))
+            .child(v_flex().gap(theme::NEAR).children(here).children(last))
     }
 }

@@ -19,7 +19,8 @@ fn quiet_commits_are_found_and_those_of_others_are_not() {
     assert_eq!(commits(&store).len(), 1, "{:?}", commits(&store));
     assert!(commits(&store)[0].ends_with(" Add the \"big\" coupon"));
 
-    let elsewhere = bash(&now(&store), "c2", &dir, &format!("cd {}; git commit -qm 'Fix the login page'", repo.display()));
+    let elsewhere =
+        bash(&now(&store), "c2", &dir, &format!("cd {}; git commit -qm 'Fix the login page'", repo.display()));
     append(&path, format!("{elsewhere}\n").as_bytes());
     run_git(&repo, &["commit", "-q", "--allow-empty", "-m", "Fix the login page"]);
     append(&path, format!("{}\n", result(&now(&store), "c2", "")).as_bytes());
@@ -32,8 +33,14 @@ fn quiet_commits_are_found_and_those_of_others_are_not() {
 #[test]
 fn a_folder_in_quotes_can_have_a_space() {
     let named = |command| folders(command).collect::<Vec<_>>();
-    assert_eq!(named(r#"cd "/work/my shop" && git -C 'my blog' commit; cd shop/ && cd "$HOME"/x"#), ["/work/my shop", "my blog", "shop/", "$HOME"]);
-    assert_eq!(named(r#"{"cmd":"cd \"/work/my shop\" && git commit","workdir":"C:\\my work\\shop"}"#), ["/work/my shop", r"C:\\my work\\shop"]);
+    assert_eq!(
+        named(r#"cd "/work/my shop" && git -C 'my blog' commit; cd shop/ && cd "$HOME"/x"#),
+        ["/work/my shop", "my blog", "shop/", "$HOME"]
+    );
+    assert_eq!(
+        named(r#"{"cmd":"cd \"/work/my shop\" && git commit","workdir":"C:\\my work\\shop"}"#),
+        ["/work/my shop", r"C:\\my work\\shop"]
+    );
     assert_eq!(named(r#"echo "a cd" && cd /work/shop && git commit -m "Add it""#), ["/work/shop"]);
     assert_eq!(named(r#"workdir: 'shop', cd C:\work\shop; cd "/work"#), ["shop", r"C:\work\shop", "/work"]);
 
@@ -41,7 +48,10 @@ fn a_folder_in_quotes_can_have_a_space() {
     let (shop, path) = (dir.join("my shop"), dir.join(format!("{A}.jsonl")));
     run_git(&shop, &["init", "-q"]);
     let at = now(&store);
-    write(&path, &[bash(&at, "c1", &dir, "cd \"my shop\" && git commit -qm 'Add the first coupon'"), result(&at, "c1", "")]);
+    write(
+        &path,
+        &[bash(&at, "c1", &dir, "cd \"my shop\" && git commit -qm 'Add the first coupon'"), result(&at, "c1", "")],
+    );
     run_git(&shop, &["commit", "-q", "--allow-empty", "-m", "Add the first coupon"]);
     Ingester::new().file(&mut store, Agent::Claude, &path).unwrap();
     assert_eq!(column(&store, "SELECT label FROM node WHERE kind = 'commit'").len(), 1);
@@ -69,7 +79,11 @@ fn a_folder_can_become_a_repository_and_get_a_remote_while_it_is_read() {
     let labels = |store: &Store, kind: &str| column(store, &format!("SELECT label FROM node WHERE kind = '{kind}'"));
     let goes_on = |store: &mut Store, ingester: &mut Ingester| {
         append(&path, format!("{}\n", result(&now(store), "c1", "")).as_bytes());
-        append(&path, format!("{}\n", json!({"type":"user","timestamp":now(store),"cwd":&shop,"message":{"content":"Go on"}})).as_bytes());
+        append(
+            &path,
+            format!("{}\n", json!({"type":"user","timestamp":now(store),"cwd":&shop,"message":{"content":"Go on"}}))
+                .as_bytes(),
+        );
         ingester.file(store, Agent::Claude, &path).unwrap();
     };
     run_git(&shop, &["init", "-q"]);
@@ -118,7 +132,8 @@ fn sessions_move_with_the_name_of_their_project_and_with_nothing_else() {
     let (shop, other) = (dir.join("shop"), dir.join("other"));
     std::fs::create_dir_all(shop.join("api")).unwrap();
     std::fs::create_dir_all(&other).unwrap();
-    let said = |cwd: &Path, text: &str| json!({"type":"user","timestamp":now(&store),"cwd":cwd,"message":{"content":text}});
+    let said =
+        |cwd: &Path, text: &str| json!({"type":"user","timestamp":now(&store),"cwd":cwd,"message":{"content":text}});
     let file = |name: &str, n: u8| dir.join(name).join(format!("{n}{}.jsonl", &A[1..]));
     // The third worked in two folders, and has a transcript for each.
     write(&file("shop", 1), &[said(&shop, "one")]);
@@ -126,13 +141,19 @@ fn sessions_move_with_the_name_of_their_project_and_with_nothing_else() {
     write(&file("shop", 3), &[said(&shop, "three")]);
     write(&file("other", 3), &[said(&other, "three")]);
     let more = said(&shop, "more");
-    let read = |store: &mut Store, ingester: &mut Ingester, path: &Path| ingester.file(store, Agent::Claude, path).unwrap();
+    let read =
+        |store: &mut Store, ingester: &mut Ingester, path: &Path| ingester.file(store, Agent::Claude, path).unwrap();
     for path in [file("shop", 1), file("shop", 2), file("shop", 3), file("other", 3)] {
         read(&mut store, &mut Ingester::new(), &path);
     }
     append(&file("shop", 3), format!("{more}\n").as_bytes());
     read(&mut store, &mut Ingester::new(), &file("shop", 3));
-    let filed = |store: &Store| column(store, "SELECT substr(e.src, 9, 1) || ' ' || p.label FROM edge e JOIN node p ON p.id = e.dst WHERE e.rel = 'in' ORDER BY 1");
+    let filed = |store: &Store| {
+        column(
+            store,
+            "SELECT substr(e.src, 9, 1) || ' ' || p.label FROM edge e JOIN node p ON p.id = e.dst WHERE e.rel = 'in' ORDER BY 1",
+        )
+    };
     assert_eq!(filed(&store), ["1 local/shop", "2 local/api", "3 local/other", "3 local/shop"]);
     // What an older AgentMind left behind: the first stands under both names.
     let origin = |folder: &Path, url: &str| run_git(folder, &["remote", "add", "origin", url]);
@@ -151,11 +172,23 @@ fn sessions_move_with_the_name_of_their_project_and_with_nothing_else() {
     drop(tx);
     assert_eq!(filed(&store).len(), 5);
     Ingester::new().move_quiet(&mut store).unwrap();
-    assert_eq!(filed(&store), ["1 github.com/me/shop", "2 github.com/me/shop", "3 github.com/me/shop", "3 local/other"]);
-    assert_eq!(column(&store, "SELECT label FROM node WHERE kind = 'project' ORDER BY label"), ["github.com/me/shop", "local/other"]);
+    assert_eq!(
+        filed(&store),
+        ["1 github.com/me/shop", "2 github.com/me/shop", "3 github.com/me/shop", "3 local/other"]
+    );
+    assert_eq!(
+        column(&store, "SELECT label FROM node WHERE kind = 'project' ORDER BY label"),
+        ["github.com/me/shop", "local/other"]
+    );
     // A teammate hears of it as of any other change.
     let sent = store.changes(before).unwrap().rows;
-    assert_eq!(sent.iter().filter(|(id, _, links)| id.starts_with("session:") && links.iter().any(|[rel, to, _]| rel == "in" && to == "project:github.com/me/shop")).count(), 3);
+    assert_eq!(
+        sent.iter()
+            .filter(|(id, _, links)| id.starts_with("session:")
+                && links.iter().any(|[rel, to, _]| rel == "in" && to == "project:github.com/me/shop"))
+            .count(),
+        3
+    );
     assert!(sent.iter().any(|(id, text, _)| id.starts_with("project:local/") && text.is_none()));
 
     // Another name later. A second checkout keeps the old one, and so does the session that worked in both.
@@ -192,7 +225,10 @@ fn files_have_one_id_on_every_system() {
     assert_eq!(id("one/app/src", "one/app/src/a.rs"), "file:github.com/me/app:src/a.rs");
     assert_eq!(id("one/app", "one/app/.claude/worktrees/w/src/b.rs"), "file:github.com/me/app:src/b.rs");
     let (local, other) = (id("two/app", "two/app/c.rs"), id("two/app", "two/app-two/d.rs"));
-    assert!(local.starts_with("file:local/") && local.ends_with(":c.rs") && other.ends_with(":d.rs"), "{local} {other}");
+    assert!(
+        local.starts_with("file:local/") && local.ends_with(":c.rs") && other.ends_with(":d.rs"),
+        "{local} {other}"
+    );
     assert_ne!(local.split(':').nth(1), other.split(':').nth(1));
     assert_eq!(ingester.project(&tx, "").unwrap().label, "local/unknown", "an empty folder is not our own repository");
     drop(tx);
@@ -212,7 +248,12 @@ fn a_session_that_moved_goes_on_from_its_new_folder() {
     let moved = |folder: &str| json!({"type":"relocated","relocatedCwd":folder,"sessionId":A});
     let (first, second) = (dir.join(format!("-none-scratch/{A}.jsonl")), dir.join(format!("-none-shop/{A}.jsonl")));
     let places = |store: &Store| column(store, "SELECT cwd FROM source");
-    let projects = |store: &Store| column(store, "SELECT p.label FROM edge e JOIN node p ON p.id = e.dst WHERE e.rel = 'in' UNION SELECT label FROM node WHERE kind = 'project'");
+    let projects = |store: &Store| {
+        column(
+            store,
+            "SELECT p.label FROM edge e JOIN node p ON p.id = e.dst WHERE e.rel = 'in' UNION SELECT label FROM node WHERE kind = 'project'",
+        )
+    };
     write(&first, &[said("/none/scratch")]);
     Ingester::new().file(&mut store, Agent::Claude, &first).unwrap();
     assert_eq!((places(&store), projects(&store)), (vec!["/none/scratch".into()], vec!["local/scratch".into()]));
@@ -231,7 +272,11 @@ fn a_session_that_moved_goes_on_from_its_new_folder() {
     store.conn.execute_batch(&old).unwrap();
     drop(store);
     let mut store = Store::open(&dir.join("t.db")).unwrap();
-    assert_eq!(column(&store, "SELECT session FROM source WHERE size = -1"), [A], "only the one that moved is read again");
+    assert_eq!(
+        column(&store, "SELECT session FROM source WHERE size = -1"),
+        [A],
+        "only the one that moved is read again"
+    );
     store.conn.execute("DELETE FROM source WHERE size = 5", []).unwrap();
     Ingester::new().file(&mut store, Agent::Claude, &second).unwrap();
     assert_eq!((places(&store), projects(&store)), (vec!["/none/shop".into()], vec!["local/shop".into()]));
@@ -270,7 +315,11 @@ fn a_session_in_a_worktree_belongs_to_the_repository() {
         ingester.file(&mut store, Agent::Claude, path).unwrap();
     }
     let found = places(&store);
-    assert_eq!((tidy(&found[0].0), tidy(&found[0].1)), (text(&shop), text(&inner)), "it moved, and is resumed where it began");
+    assert_eq!(
+        (tidy(&found[0].0), tidy(&found[0].1)),
+        (text(&shop), text(&inner)),
+        "it moved, and is resumed where it began"
+    );
     assert_eq!((tidy(&found[1].0), found[1].1.as_str()), (text(&own), ""));
 
     // A graph from before this looks at the end of the transcript once more.
@@ -288,7 +337,11 @@ fn a_session_in_a_worktree_belongs_to_the_repository() {
         assert_eq!(count(&store, "SELECT count(DISTINCT dst) FROM edge WHERE rel = 'in'"), 1);
         assert_eq!(count(&store, "SELECT count(*) FROM node WHERE kind = 'project' AND label = 'local/shop'"), 1);
     }
-    let main = |folder: &Path| main_of_removed(&store.conn, folder.to_str().unwrap()).unwrap().map(|main| Path::new(&main).canonicalize().unwrap());
+    let main = |folder: &Path| {
+        main_of_removed(&store.conn, folder.to_str().unwrap())
+            .unwrap()
+            .map(|main| Path::new(&main).canonicalize().unwrap())
+    };
     assert_eq!([main(&own.join("src")), main(&dir)], [Some(shop.canonicalize().unwrap()), None]);
     drop(store); // Windows does not delete an open file.
     std::fs::remove_dir_all(dir).unwrap();

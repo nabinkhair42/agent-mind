@@ -68,7 +68,9 @@ impl Subagent {
         if about["isObserver"] == true {
             return None; // Claude Code hides these too: they only watch another agent.
         }
-        let valid = |id: &&str| (1..=128).contains(&id.len()) && id.bytes().all(|b| b.is_ascii_alphanumeric() || b"-_".contains(&b));
+        let valid = |id: &&str| {
+            (1..=128).contains(&id.len()) && id.bytes().all(|b| b.is_ascii_alphanumeric() || b"-_".contains(&b))
+        };
         let parent = about["parentAgentId"].as_str().filter(valid).map(|id| format!("agent-{id}"));
         let mut agent = Self::new(session, stem, parent.as_deref());
         agent.task = about["description"].as_str().unwrap_or_default().into();
@@ -115,7 +117,14 @@ impl Subagent {
         let line = |text: &str, max| clip(&clean(text).split_whitespace().collect::<Vec<_>>().join(" "), max);
         let task = [&self.task, title, UNTITLED].into_iter().map(|text| line(text, 200)).find(|text| !text.is_empty());
         let running = self.running.filter(|_| !self.ended).map_or("ended".into(), |n| n.to_string());
-        put_node(tx, &self.id, "subagent", &task.unwrap_or_default(), &format!("{running}\n{}", line(&self.role, 80)), &self.last)?;
+        put_node(
+            tx,
+            &self.id,
+            "subagent",
+            &task.unwrap_or_default(),
+            &format!("{running}\n{}", line(&self.role, 80)),
+            &self.last,
+        )?;
         put_edge(tx, &self.id, "part_of", &self.session, &self.started)?;
         match &self.parent {
             Some(parent) => put_edge(tx, &self.id, "started_by", parent, &self.started),

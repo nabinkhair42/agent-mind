@@ -1,6 +1,9 @@
 //! Reads the steps between two messages from the agent's transcript.
 
-use super::{Item, Kind, Res, Step, codex_item, copilot_end, exits_badly, file, inside, nothing, shown, texts, thought, thought_id, tool, transcript};
+use super::{
+    Item, Kind, Res, Step, codex_item, copilot_end, exits_badly, file, inside, nothing, shown, texts, thought,
+    thought_id, tool, transcript,
+};
 use crate::cursor;
 use crate::ingest::{Agent, copilot_helper, open};
 use crate::kiro;
@@ -30,7 +33,9 @@ pub struct Stretch {
 /// The part that belongs to the message with this row number. None when it was not read on this computer.
 pub fn stretch(conn: &Connection, message: i64) -> Result<Option<Stretch>> {
     let found: Option<(String, String, String)> = conn
-        .prepare_cached("SELECT n.id, e.dst, e.at FROM node n JOIN edge e ON e.src = n.id AND e.rel = 'said_in' WHERE n.rowid = ?1")?
+        .prepare_cached(
+            "SELECT n.id, e.dst, e.at FROM node n JOIN edge e ON e.src = n.id AND e.rel = 'said_in' WHERE n.rowid = ?1",
+        )?
         .query_row([message], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
         .optional()?;
     let Some((id, owner, at)) = found else { return Ok(None) };
@@ -69,7 +74,10 @@ impl Stretch {
         steps.retain(|step| !todo::ends(step));
         let Some(last) = steps.iter().rposition(todo::changed) else { return };
         let to = self.to.split_once('.').and_then(|(row, _)| row.parse::<u64>().ok());
-        let rows = file(&self.path).filter(|_| self.helper.is_none()).zip(to).and_then(|(path, to)| Some((open(&path, 0).ok()?, to)));
+        let rows = file(&self.path)
+            .filter(|_| self.helper.is_none())
+            .zip(to)
+            .and_then(|(path, to)| Some((open(&path, 0).ok()?, to)));
         let list = rows.map(|(rows, to)| todo::List::read(self.agent, rows, 0, Some(to + 1)).all).unwrap_or_default();
         if list.is_empty() {
             return;
@@ -149,7 +157,9 @@ impl Found {
                 for part in list(&row["message"]["content"]) {
                     match part["type"].as_str() {
                         Some("tool_use") => drop(self.begin(&part["id"], at, part["name"].as_str(), &part["input"])),
-                        Some("tool_result") => self.end(&part["tool_use_id"], at, part["is_error"] == true, texts(&part["content"])),
+                        Some("tool_result") => {
+                            self.end(&part["tool_use_id"], at, part["is_error"] == true, texts(&part["content"]))
+                        }
                         _ => {}
                     }
                 }
@@ -158,7 +168,9 @@ impl Found {
             Agent::Copilot => {
                 let d = &row["data"];
                 match row["type"].as_str() {
-                    Some("tool.execution_start") => drop(self.begin(&d["toolCallId"], at, d["toolName"].as_str(), &d["arguments"])),
+                    Some("tool.execution_start") => {
+                        drop(self.begin(&d["toolCallId"], at, d["toolName"].as_str(), &d["arguments"]))
+                    }
                     Some("tool.execution_complete") => {
                         let (failed, output) = copilot_end(d);
                         self.end(&d["toolCallId"], at, failed, output.into());
@@ -169,7 +181,8 @@ impl Found {
             // Its rows do not say how a tool ended.
             Agent::Antigravity => {
                 for call in list(&row["tool_calls"]) {
-                    let input = ["args", "parameters", "input"].iter().map(|name| &call[*name]).find(|input| input.is_object());
+                    let input =
+                        ["args", "parameters", "input"].iter().map(|name| &call[*name]).find(|input| input.is_object());
                     self.begin(&Value::Null, at, call["name"].as_str(), input.unwrap_or(&Value::Null));
                 }
             }
@@ -192,10 +205,17 @@ impl Found {
             }
             Agent::OpenCode if row["type"] == "tool" => {
                 let (state, time) = (&row["state"], &row["time"]);
-                let range = self.begin(opencode::call_id(row), at, row["name"].as_str().or(row["tool"].as_str()), &state["input"]);
-                let code = [&state["metadata"]["exit"], &state["metadata"]["exitCode"]].into_iter().find_map(Value::as_i64);
+                let range = self.begin(
+                    opencode::call_id(row),
+                    at,
+                    row["name"].as_str().or(row["tool"].as_str()),
+                    &state["input"],
+                );
+                let code =
+                    [&state["metadata"]["exit"], &state["metadata"]["exitCode"]].into_iter().find_map(Value::as_i64);
                 let failed = state["status"] == "error" || code.is_some_and(|code| code != 0);
-                let began = [&time["ran"], &time["created"], &state["time"]["start"]].into_iter().find_map(Value::as_f64);
+                let began =
+                    [&time["ran"], &time["created"], &state["time"]["start"]].into_iter().find_map(Value::as_f64);
                 let ended = [&time["completed"], &state["time"]["end"]].into_iter().find_map(Value::as_f64);
                 let ms = began.zip(ended).map(|(began, ended)| (ended - began) as i64);
                 self.finish(range, failed, opencode::output(state), ms);
@@ -296,7 +316,11 @@ impl Found {
 fn time_between(from: &str, to: &str) -> Option<i64> {
     let in_day = |at: &str| {
         let mut parts = at.split_once('T')?.1.trim_end_matches('Z').split(':');
-        let (hours, minutes, seconds) = (parts.next()?.parse::<f64>().ok()?, parts.next()?.parse::<f64>().ok()?, parts.next()?.parse::<f64>().ok()?);
+        let (hours, minutes, seconds) = (
+            parts.next()?.parse::<f64>().ok()?,
+            parts.next()?.parse::<f64>().ok()?,
+            parts.next()?.parse::<f64>().ok()?,
+        );
         Some(((hours * 3600. + minutes * 60. + seconds) * 1000.).round() as i64)
     };
     Some((in_day(to)? - in_day(from)?).rem_euclid(86_400_000))

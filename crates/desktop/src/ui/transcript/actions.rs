@@ -56,7 +56,14 @@ impl EventEmitter<Left> for EditBox {}
 
 impl EditBox {
     /// `asked` is the message without its pictures, which stand above the box and go along by themselves.
-    fn new(shared: Shared, session: &Session, at: String, asked: &str, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    fn new(
+        shared: Shared,
+        session: &Session,
+        at: String,
+        asked: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let text = cx.new(|cx| TextareaState::new(window, cx).auto_grow(1, 12).submit_on_enter(true));
         let chooser = cx.new(|cx| Chooser::new(shared.clone(), &text, window, cx));
         // What was typed before somebody left this page.
@@ -88,7 +95,18 @@ impl EditBox {
                 cx.notify();
             }),
         ];
-        Self { shared, session: session.id.clone(), at, was, text, chooser, busy: false, failed: None, ringed: false, _watch: watch }
+        Self {
+            shared,
+            session: session.id.clone(),
+            at,
+            was,
+            text,
+            chooser,
+            busy: false,
+            failed: None,
+            ringed: false,
+            _watch: watch,
+        }
     }
 
     fn keep(&self, text: String, cx: &App) {
@@ -126,7 +144,11 @@ impl EditBox {
             let backend = shared.backend.clone();
             let id = session.clone();
             let message = at.clone();
-            let answer = cx.background_spawn(async move { backend.edit(&id, &message, &whole(&text, &named, |id| backend.mention(id, true))?, &choice) }).await;
+            let answer = cx
+                .background_spawn(async move {
+                    backend.edit(&id, &message, &whole(&text, &named, |id| backend.mention(id, true))?, &choice)
+                })
+                .await;
             match answer {
                 Ok(now) => {
                     shared.drafts().write(&draft(&session, &at), String::new());
@@ -175,18 +197,37 @@ impl Render for EditBox {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let ready = self.ready(cx);
         let ringed = self.ringed && self.text.focus_handle(cx).is_focused(window);
-        let note = div().flex_1().min_w(theme::EDIT_NOTE).px(theme::ROW_SIDE).text_size(theme::SMALL).text_color(cx.theme().muted_foreground).child(WARNING);
-        let cancel = parts::normal("cancel-edit", "Cancel").disabled(self.busy).on_click(cx.listener(|this, _, _, cx| this.cancel(cx)));
-        let send = parts::main("send-edit", "Send").loading(self.busy).disabled(!ready).on_click(cx.listener(|this, _, window, cx| this.send(window, cx)));
+        let note = div()
+            .flex_1()
+            .min_w(theme::EDIT_NOTE)
+            .px(theme::ROW_SIDE)
+            .text_size(theme::SMALL)
+            .text_color(cx.theme().muted_foreground)
+            .child(WARNING);
+        let cancel = parts::normal("cancel-edit", "Cancel")
+            .disabled(self.busy)
+            .on_click(cx.listener(|this, _, _, cx| this.cancel(cx)));
+        let send = parts::main("send-edit", "Send")
+            .loading(self.busy)
+            .disabled(!ready)
+            .on_click(cx.listener(|this, _, window, cx| this.send(window, cx)));
         let buttons = h_flex().flex_none().ml_auto().gap(theme::CLOSE).child(cancel).child(send);
         // The wheel over it still moves the conversation.
         let field = field(ringed, cx)
             .block_mouse_except_scroll()
             // Only words: a picture that is pasted has no way to the agent from here.
-            .child(writing(&self.text, &self.chooser, false).aria_label(format!("Edit your message. {WARNING}")).disabled(self.busy))
+            .child(
+                writing(&self.text, &self.chooser, false)
+                    .aria_label(format!("Edit your message. {WARNING}"))
+                    .disabled(self.busy),
+            )
             .children(self.failed.clone().map(|why| div().ml(-theme::ROW_SIDE).child(problem(why, cx))))
             .child(h_flex().w_full().flex_wrap().pt(theme::ROW_SIDE).gap(theme::CLOSE).child(note).child(buttons));
-        div().w_full().key_context("Editing").on_action(cx.listener(|this, _: &StopEditing, _, cx| this.cancel(cx))).child(with_list(&self.chooser, field))
+        div()
+            .w_full()
+            .key_context("Editing")
+            .on_action(cx.listener(|this, _: &StopEditing, _, cx| this.cancel(cx)))
+            .child(with_list(&self.chooser, field))
     }
 }
 
@@ -209,10 +250,15 @@ impl Transcript {
             return;
         }
         let row = self.rows.iter().find(|row| row.key == key && row.done.is_none());
-        let Some((session, (at, asked))) = self.now.clone().zip(row.and_then(|row| Some((row.at.clone()?, row.asked.clone()?)))) else { return };
+        let Some((session, (at, asked))) =
+            self.now.clone().zip(row.and_then(|row| Some((row.at.clone()?, row.asked.clone()?))))
+        else {
+            return;
+        };
         let shared = self.shared.clone();
         let edit = cx.new(|cx| EditBox::new(shared, &session, at, &asked, window, cx));
-        let watch = cx.subscribe_in(&edit, window, |this, _, Left(now), window, cx| this.edited(now.clone(), window, cx));
+        let watch =
+            cx.subscribe_in(&edit, window, |this, _, Left(now), window, cx| this.edited(now.clone(), window, cx));
         self.put_away(cx);
         self.editing = Some(Editing { key, edit, _watch: watch });
         self.hold(key, cx);
@@ -263,11 +309,24 @@ pub fn pencil(row: &Row, view: &Entity<Transcript>, cx: &App) -> Option<Button> 
     let this = view.read(cx);
     row.at.as_ref().filter(|_| row.you && row.from.is_none() && this.now.is_some())?;
     let secret = || row.copy.as_ref().is_some_and(|words| secret::any(words));
-    let why = this.fixed.or_else(|| row.asked.is_none().then(|| if secret() { "It holds a hidden secret, which editing would lose" } else { "Too long to edit here" }));
+    let why = this.fixed.or_else(|| {
+        row.asked.is_none().then(|| {
+            if secret() { "It holds a hidden secret, which editing would lose" } else { "Too long to edit here" }
+        })
+    });
     let (key, view) = (row.key, view.clone());
-    let button = Button::new(("edit", key as u64)).ghost().xsmall().icon(Lucide::Pencil).disabled(why.is_some()).tooltip(why.unwrap_or("Edit"));
+    let button = Button::new(("edit", key as u64))
+        .ghost()
+        .xsmall()
+        .icon(Lucide::Pencil)
+        .disabled(why.is_some())
+        .tooltip(why.unwrap_or("Edit"));
     let label = why.map_or("Edit the message".to_string(), |why| format!("Edit the message, not possible: {why}"));
-    Some(button.accessibility_label(label).on_click(move |_, window, cx| view.update(cx, |this, cx| this.edit(key, window, cx))))
+    Some(
+        button
+            .accessibility_label(label)
+            .on_click(move |_, window, cx| view.update(cx, |this, cx| this.edit(key, window, cx))),
+    )
 }
 
 /// "…" below an answer, and whether its menu is open.
@@ -275,12 +334,22 @@ pub fn more(row: &Row, view: &Entity<Transcript>, cx: &App) -> Option<(AnyElemen
     let this = view.read(cx);
     let (at, session) = row.at.clone().zip(this.now.clone().filter(|session| can_fork(session)))?;
     let icon = session_menu::face(What::Fork, &session.id, &this.shared).1;
-    let why = if session.computer.is_some() { Some("On another device") } else { session.folder.is_none().then_some("No folder") };
+    let why = if session.computer.is_some() {
+        Some("On another device")
+    } else {
+        session.folder.is_none().then_some("No folder")
+    };
     let (key, menus) = (row.key, view.clone());
-    let button = Button::new(("more", key as u64)).ghost().xsmall().icon(IconName::Ellipsis).tooltip("More").accessibility_label("More for the answer");
+    let button = Button::new(("more", key as u64))
+        .ghost()
+        .xsmall()
+        .icon(IconName::Ellipsis)
+        .tooltip("More")
+        .accessibility_label("More for the answer");
     let rows = move |from: &Entity<Transcript>, _: &mut App| {
         let (from, asked) = (from.clone(), Asked { id: session.id.clone(), what: What::Fork, at: Some(at.clone()) });
-        let branch = Item::new("Branch in new chat", icon.clone(), move |_, cx| from.update(cx, |_, cx| cx.emit(asked.clone())));
+        let branch =
+            Item::new("Branch in new chat", icon.clone(), move |_, cx| from.update(cx, |_, cx| cx.emit(asked.clone())));
         vec![popup::Row::Item(Item { note: why.map(Into::into), off: why.is_some(), ..branch })]
     };
     let button = Opens::new(("more", key as u64), "Answer", view, rows, button).on_open_change(move |open, _, cx| {
@@ -305,14 +374,23 @@ mod tests {
     #[gpui_kit::test]
     fn an_edit_that_is_refused_or_left_is_not_lost(cx: &mut TestAppContext) {
         let (view, cx) = window("edit", Default::default(), cx);
-        let said = |key: i64, body: &str| agentmind_desktop::graph::Message { id: Some(format!("m{key}")), ..message(key, "user", body) };
-        let rows = page(vec![said(1, "The cart counts wrong."), said(2, &"x".repeat(BODY + 1)), said(3, "Use [secret removed: Slack token] now.")]);
+        let said = |key: i64, body: &str| agentmind_desktop::graph::Message {
+            id: Some(format!("m{key}")),
+            ..message(key, "user", body)
+        };
+        let rows = page(vec![
+            said(1, "The cart counts wrong."),
+            said(2, &"x".repeat(BODY + 1)),
+            said(3, "Use [secret removed: Slack token] now."),
+        ]);
         let open = |view: &Entity<Transcript>, cx: &mut VisualTestContext| {
             cx.update(|window, cx| view.update(cx, |view, cx| view.edit(1, window, cx)));
             cx.run_until_parked();
             view.read_with(cx, |view, _| view.editing.as_ref().map(|editing| editing.edit.clone())).expect("a box")
         };
-        let words = |edit: &Entity<EditBox>, cx: &mut VisualTestContext| edit.read_with(cx, |edit, cx| edit.text.read(cx).value().to_string());
+        let words = |edit: &Entity<EditBox>, cx: &mut VisualTestContext| {
+            edit.read_with(cx, |edit, cx| edit.text.read(cx).value().to_string())
+        };
         view.update(cx, |view, cx| {
             view.shared.sessions.replace(vec![session("session:a", "Cart")]);
             view.now = Some(session("session:a", "Cart"));
@@ -322,7 +400,10 @@ mod tests {
         for key in [2, 3] {
             cx.update(|window, cx| view.update(cx, |view, cx| view.edit(key, window, cx)));
         }
-        assert!(view.read_with(cx, |view, _| view.editing.is_none() && view.rows[1..3].iter().all(|row| row.asked.is_none())));
+        assert!(
+            view.read_with(cx, |view, _| view.editing.is_none()
+                && view.rows[1..3].iter().all(|row| row.asked.is_none()))
+        );
 
         let edit = open(&view, cx);
         assert_eq!(words(&edit, cx), "The cart counts wrong.");

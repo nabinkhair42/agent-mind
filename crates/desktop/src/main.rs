@@ -41,7 +41,11 @@ fn main() {
     #[cfg(target_os = "macos")]
     theme::thin_letters();
     let app = gpui_kit::application().with_assets(ui::Icons);
-    let main = Rc::new(Main { shared: RefCell::new(Err(WAITING.into())), changes: async_channel::bounded(1), front: RefCell::default() });
+    let main = Rc::new(Main {
+        shared: RefCell::new(Err(WAITING.into())),
+        changes: async_channel::bounded(1),
+        front: RefCell::default(),
+    });
     let again = main.clone();
     app.on_reopen(move |cx| again.show(None, cx));
     app.run(move |cx| {
@@ -194,7 +198,9 @@ impl Main {
 
     fn open(self: &Rc<Self>, ask: Option<Ask>, cx: &mut App) {
         let main = self.clone();
-        let Ok(shared) = self.shared.borrow().as_ref().cloned() else { return open(None, cx, |_, cx| cx.new(|_| Refused(main))) };
+        let Ok(shared) = self.shared.borrow().as_ref().cloned() else {
+            return open(None, cx, |_, cx| cx.new(|_| Refused(main)));
+        };
         open(shared.layout.get().window, cx, move |window, cx| {
             let shell = cx.new(|cx| ui::Shell::new(shared, main.changes.clone(), window, cx));
             main.front.replace(Some((window.window_handle(), shell.downgrade())));
@@ -211,11 +217,20 @@ impl Main {
 fn bounds(was: Option<Place>, cx: &App) -> (Option<DisplayId>, WindowBounds) {
     let Some(was) = was else { return (None, WindowBounds::centered(None, theme::WINDOW, cx)) };
     let place = |place: Place| Bounds::new(point(px(place.x), px(place.y)), size(px(place.width), px(place.height)));
-    let screen = cx.displays().into_iter().find(|screen| was.screen.is_some_and(|id| screen.uuid().is_ok_and(|uuid| uuid.into_bytes() == id)));
+    let screen = cx
+        .displays()
+        .into_iter()
+        .find(|screen| was.screen.is_some_and(|id| screen.uuid().is_ok_and(|uuid| uuid.into_bytes() == id)));
     let (id, bounds) = match screen {
         Some(screen) => {
             let room = screen.visible_bounds();
-            (Some(screen.id()), place(was.within((room.origin.x.into(), room.origin.y.into()), (room.size.width.into(), room.size.height.into()))))
+            (
+                Some(screen.id()),
+                place(was.within(
+                    (room.origin.x.into(), room.origin.y.into()),
+                    (room.size.width.into(), room.size.height.into()),
+                )),
+            )
         }
         None => (None, Bounds::centered(None, place(was).size, cx)),
     };
@@ -253,6 +268,9 @@ impl Render for Refused {
         let text = div().id("refused").role(Role::Status).text_size(theme::BODY).text_color(cx.theme().foreground);
         let text = text.children(self.0.shared.borrow().as_ref().err().cloned());
         // With the window's own buttons on Windows and Linux.
-        v_flex().size_full().child(TitleBar::new()).child(div().flex_1().flex().items_center().justify_center().child(text))
+        v_flex()
+            .size_full()
+            .child(TitleBar::new())
+            .child(div().flex_1().flex().items_center().justify_center().child(text))
     }
 }

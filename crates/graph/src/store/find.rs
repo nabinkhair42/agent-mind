@@ -1,6 +1,6 @@
 //! Finds sessions by their names, for an agent whose person speaks of one in their own words. The agent picks the right one.
 
-use super::{NOTHING, Store, Does, how, known, line, when};
+use super::{Does, NOTHING, Store, how, known, line, when};
 use crate::ingest::Agent;
 use crate::team::{from_computer, told_agent};
 use rusqlite::{OptionalExtension, Result, params};
@@ -38,7 +38,11 @@ pub const FILLERS: [&str; 6] = ["the", "a", "an", "session", "sessions", "chat"]
 
 /// The words of a name in small letters. Dashes, dots and the like only separate them.
 fn words(text: &str) -> Vec<String> {
-    text.to_lowercase().split(|c: char| !c.is_alphanumeric()).filter(|word| !word.is_empty()).map(String::from).collect()
+    text.to_lowercase()
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|word| !word.is_empty())
+        .map(String::from)
+        .collect()
 }
 
 /// Without the fillers, unless there are no others.
@@ -77,13 +81,19 @@ fn fit(title: &str, about: &str, wanted: &[String]) -> Option<usize> {
     }
     // "signin" is "sign-in" too.
     let joined: Vec<String> = title.windows(2).map(<[String]>::concat).collect();
-    let has = |all: &[String], word: &String| all.iter().any(|one| one.starts_with(word.as_str()) || !word.is_ascii() && one.contains(word.as_str()) || alike(one, word));
+    let has = |all: &[String], word: &String| {
+        all.iter().any(|one| {
+            one.starts_with(word.as_str()) || !word.is_ascii() && one.contains(word.as_str()) || alike(one, word)
+        })
+    };
     let missing: Vec<&String> = wanted.iter().filter(|word| !has(&title, word) && !has(&joined, word)).collect();
     match missing.len() {
         0 => Some(2),
         _ if missing.iter().all(|word| has(&about, word)) => Some(3),
         // "in" alone says nothing.
-        n if 2 * n <= wanted.len() && wanted.iter().any(|word| word.len() > 2 && !missing.contains(&word)) => Some(3 + n),
+        n if 2 * n <= wanted.len() && wanted.iter().any(|word| word.len() > 2 && !missing.contains(&word)) => {
+            Some(3 + n)
+        }
         _ => None,
     }
 }
@@ -130,9 +140,16 @@ impl Store {
     pub(super) fn states(&self) -> Result<Option<States>> {
         let note = self.meta("states")?;
         let Some((at, states)) = note.as_deref().and_then(|note| note.split_once(' ')) else { return Ok(None) };
-        let age: i64 = self.conn.query_row("SELECT unixepoch() - ?1", [at.parse::<i64>().unwrap_or_default()], |r| r.get(0))?;
-        let Some(mut states) = serde_json::from_str::<States>(states).ok().filter(|_| (-FRESH..FRESH).contains(&age)) else { return Ok(None) };
-        let finished = self.meta("blocked")?.and_then(|note| serde_json::from_str::<BTreeMap<String, Vec<String>>>(&note).ok()).unwrap_or_default();
+        let age: i64 =
+            self.conn.query_row("SELECT unixepoch() - ?1", [at.parse::<i64>().unwrap_or_default()], |r| r.get(0))?;
+        let Some(mut states) = serde_json::from_str::<States>(states).ok().filter(|_| (-FRESH..FRESH).contains(&age))
+        else {
+            return Ok(None);
+        };
+        let finished = self
+            .meta("blocked")?
+            .and_then(|note| serde_json::from_str::<BTreeMap<String, Vec<String>>>(&note).ok())
+            .unwrap_or_default();
         for (why, sessions) in finished {
             for session in sessions.into_iter().filter(|session| !states.open.contains_key(session)) {
                 states.blocked.insert(session, why.clone());
@@ -149,11 +166,17 @@ impl Store {
             Found::One(one) => return self.look_at(&one.id, one.name.as_deref(), None, me, program),
             Found::Several(all) => ("Several sessions fit. Ask the person which one is meant.\n\n", all),
             Found::Close(all) if all.is_empty() => return Ok(NOTHING.into()),
-            Found::Close(all) => ("No session has that name. These come closest. Ask the person if none is clearly meant.\n\n", all),
+            Found::Close(all) => {
+                ("No session has that name. These come closest. Ask the person if none is clearly meant.\n\n", all)
+            }
             Found::Newest(all) => ("The newest sessions.\n\n", all),
         };
         let most = if text.trim().is_empty() { MOST } else { FEW };
-        Ok(format!("{says}{}\nFor all that is known about one, free: `{program} read <session>`. If that is not enough, {}", self.list(found, most)?, how("<session>", program)))
+        Ok(format!(
+            "{says}{}\nFor all that is known about one, free: `{program} read <session>`. If that is not enough, {}",
+            self.list(found, most)?,
+            how("<session>", program)
+        ))
     }
 
     fn list(&self, mut found: Vec<One>, most: usize) -> Result<String> {
@@ -162,9 +185,15 @@ impl Store {
         let states = self.states()?;
         let mut out = String::new();
         for one in found {
-            let state = states.as_ref().map_or("not known, AgentMind does not run".into(), |states| states.of(&one.id, one.agent));
+            let state = states
+                .as_ref()
+                .map_or("not known, AgentMind does not run".into(), |states| states.of(&one.id, one.agent));
             let mut about = one.name.map_or(String::new(), |name| format!("also called: {}\n", line(&name, 120)));
-            about += &format!("provider: {}\nstate: {state}\nlast active: {}\n", one.agent.map_or("unknown", provider), when(&one.at));
+            about += &format!(
+                "provider: {}\nstate: {state}\nlast active: {}\n",
+                one.agent.map_or("unknown", provider),
+                when(&one.at)
+            );
             if let Some(says) = one.says {
                 about += &format!("found in it: {}\n", line(&says, 300));
             }
@@ -192,7 +221,11 @@ impl Store {
         Ok(match id {
             Ok(id) if id == format!("session:{me}") => Err("This is the session itself. Nothing was sent.".into()),
             Ok(id) => Ok(id),
-            Err((why, all)) => Err(format!("{why} Nothing was sent. Name the one that is meant by its id, and ask your person when that is not clear. {}\n\n{}", crate::mcp::QUOTES, self.list(all, FEW)?)),
+            Err((why, all)) => Err(format!(
+                "{why} Nothing was sent. Name the one that is meant by its id, and ask your person when that is not clear. {}\n\n{}",
+                crate::mcp::QUOTES,
+                self.list(all, FEW)?
+            )),
         })
     }
 
@@ -245,7 +278,9 @@ impl Store {
                 let about = format!("{project} {} {computer}", agent.map_or("", provider));
                 fits = fit(&title, &about, &wanted);
                 for other in names.remove(&id).into_iter().flatten() {
-                    if let Some(better) = fit(&other, &about, &wanted).filter(|better| fits.is_none_or(|fits| *better < fits)) {
+                    if let Some(better) =
+                        fit(&other, &about, &wanted).filter(|better| fits.is_none_or(|fits| *better < fits))
+                    {
                         (fits, name) = (Some(better), Some(other));
                     }
                 }
@@ -259,7 +294,8 @@ impl Store {
         }
         let best = all.iter().filter_map(|one| one.fits).min();
         let clear = best.filter(|best| *best <= CLEAR);
-        let (mut fitting, rest): (Vec<One>, Vec<One>) = all.into_iter().partition(|one| one.fits.is_some() && clear.is_none_or(|clear| one.fits == Some(clear)));
+        let (mut fitting, rest): (Vec<One>, Vec<One>) =
+            all.into_iter().partition(|one| one.fits.is_some() && clear.is_none_or(|clear| one.fits == Some(clear)));
         fitting.sort_by_key(|one| (one.fits, one.project != here)); // It keeps the order of equal ones: the newest first.
         if clear.is_none() {
             fitting.truncate(FEW);
@@ -276,12 +312,20 @@ impl Store {
             // shortcut: a name that more than fifty sessions have says little, and each one takes a search.
             let newest = if n < 50 { self.newest(&one.id)? } else { one.id.clone() };
             // One that fits by itself comes by itself.
-            if newest == own || newest != one.id && ids.contains(&newest) || chats.iter().any(|known| known.id == newest) {
+            if newest == own
+                || newest != one.id && ids.contains(&newest)
+                || chats.iter().any(|known| known.id == newest)
+            {
                 continue;
             }
             let now = if newest == one.id { None } else { rest.iter().find(|other| other.id == newest) };
             chats.push(match now {
-                Some(now) => One { fits: one.fits, name: one.name.or(Some(one.title)).filter(|name| *name != now.title), says: None, ..now.clone() },
+                Some(now) => One {
+                    fits: one.fits,
+                    name: one.name.or(Some(one.title)).filter(|name| *name != now.title),
+                    says: None,
+                    ..now.clone()
+                },
                 None => one,
             });
         }
@@ -306,7 +350,8 @@ impl Store {
             if found.iter().any(|(known, _)| *known == id) || !among.contains(&id) {
                 continue;
             }
-            let place = "SELECT snippet(node_fts, -1, '', '', '…', 24) FROM node_fts WHERE node_fts MATCH ?1 AND rowid = ?2";
+            let place =
+                "SELECT snippet(node_fts, -1, '', '', '…', 24) FROM node_fts WHERE node_fts MATCH ?1 AND rowid = ?2";
             let says = self.conn.prepare_cached(place)?.query_row(params![terms, row], |r| r.get(0)).optional()?;
             found.push((id, says.unwrap_or_default()));
         }

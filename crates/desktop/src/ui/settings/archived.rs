@@ -1,8 +1,12 @@
 //! The archived sessions, the latest first.
 
-use super::super::session_menu::{Asked, What};
 use super::super::picker::{Choice, Chosen, Picker};
-use super::super::{Down, Open, Shared, Up, icons::{self, mark}, now, panel, parts, secret};
+use super::super::session_menu::{Asked, What};
+use super::super::{
+    Down, Open, Shared, Up,
+    icons::{self, mark},
+    now, panel, parts, secret,
+};
 use super::{Go, Page, column, heading, line, named, say};
 use crate::theme;
 use agentmind_desktop::app::HERE;
@@ -53,9 +57,11 @@ impl Archived {
                 this.arrange(cx);
             }
         });
-        let project = cx.new(|cx| Picker::new("Project", Some("Find a project"), Vec::new(), None, window, cx).at_top());
+        let project =
+            cx.new(|cx| Picker::new("Project", Some("Find a project"), Vec::new(), None, window, cx).at_top());
         let computer = cx.new(|cx| Picker::new("Device", None, Vec::new(), None, window, cx).at_top());
-        let [of, on] = [&project, &computer].map(|picker| cx.subscribe(picker, |this, _, _: &Chosen, cx| this.arrange(cx)));
+        let [of, on] =
+            [&project, &computer].map(|picker| cx.subscribe(picker, |this, _, _: &Chosen, cx| this.arrange(cx)));
         let top = cx.focus_handle();
         let list = ListState::new(0, ListAlignment::Top, theme::CARDS_AHEAD);
         list.splice_focusable(0..0, [Some(top.clone()), None, None]);
@@ -87,9 +93,22 @@ impl Archived {
         let kept = self.shared.kept();
         let all = archived(&self.sessions, &kept.archived, &Wanted::default());
         self.count = all.len();
-        let project = offer(&self.project, "All projects", all.iter().map(|(s, _)| s.project.as_str()), |id| (words::project(id).to_string().into(), Icon::new(IconName::Folder)), cx);
-        let computer = offer(&self.computer, "All devices", all.iter().map(|(s, _)| place(s)), |id| (if id == HERE { "This device".into() } else { id.to_string().into() }, icons::computer(id == HERE)), cx);
-        let wanted = Wanted { words: &self.filter.read(cx).value(), project: project.as_deref(), computer: computer.as_deref() };
+        let project = offer(
+            &self.project,
+            "All projects",
+            all.iter().map(|(s, _)| s.project.as_str()),
+            |id| (words::project(id).to_string().into(), Icon::new(IconName::Folder)),
+            cx,
+        );
+        let computer = offer(
+            &self.computer,
+            "All devices",
+            all.iter().map(|(s, _)| place(s)),
+            |id| (if id == HERE { "This device".into() } else { id.to_string().into() }, icons::computer(id == HERE)),
+            cx,
+        );
+        let wanted =
+            Wanted { words: &self.filter.read(cx).value(), project: project.as_deref(), computer: computer.as_deref() };
         let new = archived(&self.sessions, &kept.archived, &wanted);
         drop(kept);
         let (mut range, mut count) = difference(&self.rows, &new);
@@ -130,17 +149,35 @@ impl Archived {
     fn above(&self, cx: &mut Context<Self>) -> AnyElement {
         let count = div().font_features(theme::numbers()).child(words::number(self.rows.len()));
         let name = h_flex().gap(theme::CLOSE).child("Sessions").children((self.count > 0).then_some(count));
-        let filter = (self.count > FEW || !self.filter.read(cx).value().is_empty())
-            .then(|| Input::new(&self.filter).small().w(theme::FIELD).aria_label("Filter the archived sessions").into_any_element());
+        let filter = (self.count > FEW || !self.filter.read(cx).value().is_empty()).then(|| {
+            Input::new(&self.filter)
+                .small()
+                .w(theme::FIELD)
+                .aria_label("Filter the archived sessions")
+                .into_any_element()
+        });
         let tray = panel::tray(cx).w_full().pb_0().rounded_b(px(0.)).child(named(name, filter, cx));
-        let quiet = |words: &'static str| div().flex_none().text_size(theme::BODY).text_color(cx.theme().muted_foreground).child(words);
+        let quiet = |words: &'static str| {
+            div().flex_none().text_size(theme::BODY).text_color(cx.theme().muted_foreground).child(words)
+        };
         let folder = Icon::new(IconName::Folder);
         let here = self.computer.read(cx).chosen(cx).is_none_or(|id| id == HERE);
         let which = (self.count > 0).then(|| {
-            let row = h_flex().flex_wrap().min_w_0().pb(theme::NEAR).gap(theme::CLOSE).child(quiet("Show")).child(Picker::draw(&self.project, "", folder, None, false, cx));
+            let row = h_flex()
+                .flex_wrap()
+                .min_w_0()
+                .pb(theme::NEAR)
+                .gap(theme::CLOSE)
+                .child(quiet("Show"))
+                .child(Picker::draw(&self.project, "", folder, None, false, cx));
             row.child(quiet("on")).child(Picker::draw(&self.computer, "", icons::computer(here), None, false, cx))
         });
-        let page = v_flex().track_focus(&self.top).pt(theme::WIDE).child(heading(Page::Archived, cx)).children(which).child(tray);
+        let page = v_flex()
+            .track_focus(&self.top)
+            .pt(theme::WIDE)
+            .child(heading(Page::Archived, cx))
+            .children(which)
+            .child(tray);
         column(page).into_any_element()
     }
 
@@ -150,14 +187,18 @@ impl Archived {
             Some((session, at)) => self.session(ix, session, *at, window, cx),
             None => {
                 let text = match self.count {
-                    0 => "Nothing is archived. To archive a session, open it and choose Archive in the menu on its title.",
+                    0 => {
+                        "Nothing is archived. To archive a session, open it and choose Archive in the menu on its title."
+                    }
                     _ => "No archived session matches.",
                 };
                 say("none", Ok(text.into()), cx).px(theme::NEAR).py(theme::NEAR).into_any_element()
             }
         };
         let last = ix + 1 >= self.rows.len();
-        let surface = panel::surface(cx).when(ix > 0, |d| d.rounded_t(px(0.)).border_t_1().border_color(cx.theme().sidebar_accent)).when(!last, |d| d.rounded_b(px(0.)));
+        let surface = panel::surface(cx)
+            .when(ix > 0, |d| d.rounded_t(px(0.)).border_t_1().border_color(cx.theme().sidebar_accent))
+            .when(!last, |d| d.rounded_b(px(0.)));
         let tray = panel::tray(cx).w_full().pt_0().rounded_t(px(0.)).when(!last, |d| d.pb_0().rounded_b(px(0.)));
         column(tray.child(surface.child(row))).into_any_element()
     }
@@ -180,7 +221,10 @@ impl Archived {
                 cx.stop_propagation();
                 this.unarchive(ix, window, cx);
             }));
-        let below = h_flex().gap(theme::CLOSE).child(mark(session.agent, cx)).child(div().min_w_0().truncate().text_color(theme.muted_foreground).child(about));
+        let below = h_flex()
+            .gap(theme::CLOSE)
+            .child(mark(session.agent, cx))
+            .child(div().min_w_0().truncate().text_color(theme.muted_foreground).child(about));
         line(secret::line("title", &session.title, cx), below, button)
             .id(("archived", ix))
             .role(Role::Button)
@@ -201,8 +245,19 @@ impl Archived {
 
 /// The things that a menu can choose from, and the one that is chosen. None for all of them, also when the chosen one has no
 /// archived session any more.
-pub fn offer<'a>(picker: &Entity<Picker>, all: &'static str, ids: impl Iterator<Item = &'a str>, says: impl Fn(&str) -> (SharedString, Icon), cx: &mut App) -> Option<String> {
-    let mut choices: Vec<Choice> = ids.collect::<BTreeSet<_>>().into_iter().map(|id| (id, says(id))).map(|(id, (name, icon))| Choice { id: id.into(), name, note: None, icon, disabled: false }).collect();
+pub fn offer<'a>(
+    picker: &Entity<Picker>,
+    all: &'static str,
+    ids: impl Iterator<Item = &'a str>,
+    says: impl Fn(&str) -> (SharedString, Icon),
+    cx: &mut App,
+) -> Option<String> {
+    let mut choices: Vec<Choice> = ids
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .map(|id| (id, says(id)))
+        .map(|(id, (name, icon))| Choice { id: id.into(), name, note: None, icon, disabled: false })
+        .collect();
     choices.sort_by_key(|choice| (choice.id != HERE, choice.name.to_lowercase()));
     let chosen = picker.read(cx).chosen(cx).filter(|id| choices.iter().any(|choice| choice.id == **id)).cloned();
     let icon = says(ALL).1;

@@ -18,7 +18,8 @@ pub fn thought(agent: Agent, row: &Value) -> Option<(String, Option<i64>)> {
     match agent {
         Agent::Claude if row["type"] == "assistant" => {
             let content = &row["message"]["content"];
-            let thinks = parts(content).any(|part| matches!(part["type"].as_str(), Some("thinking" | "redacted_thinking")));
+            let thinks =
+                parts(content).any(|part| matches!(part["type"].as_str(), Some("thinking" | "redacted_thinking")));
             thinks.then(|| (texts(content, "thinking"), row["thinkingDurationMs"].as_i64()))
         }
         Agent::Codex => {
@@ -39,10 +40,13 @@ pub fn thought(agent: Agent, row: &Value) -> Option<(String, Option<i64>)> {
             Some((row["data"]["reasoningText"].as_str()?.trim().into(), None))
         }
         // Google does not document this field. Several programs that read real transcripts name it.
-        Agent::Antigravity if row["type"] == "PLANNER_RESPONSE" => Some((row["thinking"].as_str()?.trim().into(), None)),
+        Agent::Antigravity if row["type"] == "PLANNER_RESPONSE" => {
+            Some((row["thinking"].as_str()?.trim().into(), None))
+        }
         Agent::Kiro => {
             let p = &row["payload"];
-            (p["type"] == "assistant" && p["operationType"] == "Reasoning").then(|| (self::texts(&p["content"]).trim().into(), None))
+            (p["type"] == "assistant" && p["operationType"] == "Reasoning")
+                .then(|| (self::texts(&p["content"]).trim().into(), None))
         }
         Agent::OpenCode if row["type"] == "reasoning" => {
             let time = &row["time"];
@@ -63,7 +67,11 @@ pub(crate) fn thought_id(row: &Value) -> Option<&str> {
 /// Splits off the title that some agents put before a thought, as `**Title**` on a line of its own.
 pub fn titled(text: &str) -> (&str, &str) {
     match text.trim_start().strip_prefix("**").and_then(|text| text.split_once("**")) {
-        Some((title, rest)) if !title.trim().is_empty() && !title.contains(['*', '\n']) && (rest.is_empty() || rest.starts_with(['\n', '\r'])) => {
+        Some((title, rest))
+            if !title.trim().is_empty()
+                && !title.contains(['*', '\n'])
+                && (rest.is_empty() || rest.starts_with(['\n', '\r'])) =>
+        {
             (title.trim(), rest.trim_start())
         }
         _ => ("", text),

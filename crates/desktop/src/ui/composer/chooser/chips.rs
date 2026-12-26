@@ -10,10 +10,10 @@ use agentmind_desktop::app::clip;
 use agentmind_desktop::drafts::Named;
 use agentmind_desktop::graph::Session;
 use agentmind_desktop::pictures::shown;
-use gpui_kit::*;
 use gpui_kit::assets::IconName as Lucide;
 use gpui_kit::component::input::{InlineToken, InputToken, Textarea};
 use gpui_kit::component::{ActiveTheme as _, Icon};
+use gpui_kit::*;
 use std::sync::Arc;
 
 /// So many letters of what is sent about a session stand beside the pointer. More would not fit into the window.
@@ -49,7 +49,13 @@ pub fn with_chips(text: Textarea, chooser: &Entity<Chooser>) -> Textarea {
         };
         let blue = Tone::You.color(cx.theme());
         let words = theme::on_tint(blue, cx.theme());
-        let chip = InputToken::new(token).icon(icon.text_color(words)).h(theme::FILE_CHIP).border_0().rounded(theme::ROW_RADIUS).text_size(theme::BODY).text_color(words);
+        let chip = InputToken::new(token)
+            .icon(icon.text_color(words))
+            .h(theme::FILE_CHIP)
+            .border_0()
+            .rounded(theme::ROW_RADIUS)
+            .text_size(theme::BODY)
+            .text_color(words);
         let chip = if token.is_selected() { chip } else { chip.bg(theme::tint(blue)) };
         let chip = div().id("named").h(token.line_height()).flex().items_center().child(chip);
         match beside {
@@ -69,6 +75,14 @@ pub(super) fn token(name: &str, what: Option<&Named>) -> InlineToken {
 }
 
 pub(super) fn icon(path: &str) -> Icon {
-    let code = path.rsplit_once('.').is_some_and(|(_, end)| !matches!(end, "md" | "txt" | "pdf" | "csv" | "png" | "jpg" | "svg") && !end.contains('/'));
-    Icon::new(if path.ends_with('/') { Lucide::Folder } else if code { Lucide::FileCode } else { Lucide::File })
+    let code = path.rsplit_once('.').is_some_and(|(_, end)| {
+        !matches!(end, "md" | "txt" | "pdf" | "csv" | "png" | "jpg" | "svg") && !end.contains('/')
+    });
+    Icon::new(if path.ends_with('/') {
+        Lucide::Folder
+    } else if code {
+        Lucide::FileCode
+    } else {
+        Lucide::File
+    })
 }

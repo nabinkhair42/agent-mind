@@ -1,14 +1,14 @@
 //! Folders and files, on this computer and on the person's other ones.
 
-use super::{App, HERE, Reply, text};
-use super::work::shown_path;
 use super::work::folder;
+use super::work::shown_path;
+use super::{App, HERE, Reply, text};
 use crate::graph::{self, Folder};
 use agentmind::secrets::clean as hide;
 use agentmind::worktree;
 use agentmind_changes as changes;
-use agentmind_sync::{self as sync};
 use agentmind_sync::Opened;
+use agentmind_sync::{self as sync};
 use std::path::Path;
 use std::time::SystemTime;
 
@@ -44,7 +44,10 @@ impl App {
         match self.elsewhere(session)? {
             Some((computer, there)) => {
                 self.takes_files(&computer)?;
-                self.team.ask(&computer, async |team| team.session_files(&computer, &there).await).map(showable).map_err(|why| self.only_mine(&computer, why))
+                self.team
+                    .ask(&computer, async |team| team.session_files(&computer, &there).await)
+                    .map(showable)
+                    .map_err(|why| self.only_mine(&computer, why))
             }
             None => self.files(HERE, &folder(&self.graph()?.main, session)?.to_string_lossy()),
         }
@@ -54,19 +57,25 @@ impl App {
     pub fn find_file(&self, session: &str, from: &str, path: &str) -> Reply<Option<String>> {
         let (computer, there) = self.elsewhere(session)?.ok_or("That session is on this computer.")?;
         self.takes_files(&computer)?;
-        self.team.ask(&computer, async |team| team.find_file(&computer, &there, from, path).await).map_err(|why| self.only_mine(&computer, why))
+        self.team
+            .ask(&computer, async |team| team.find_file(&computer, &there, from, path).await)
+            .map_err(|why| self.only_mine(&computer, why))
     }
 
     /// A file below the folder of a session on another computer. `known` is the stamp of what is here already.
     pub fn open_file(&self, session: &str, path: &str, known: Option<(SystemTime, u64)>) -> Reply<Opened> {
         let (computer, there) = self.elsewhere(session)?.ok_or("That session is on this computer.")?;
         self.takes_files(&computer)?;
-        self.team.ask(&computer, async |team| team.open_file(&computer, &there, path, known).await).map_err(|why| self.only_mine(&computer, why))
+        self.team
+            .ask(&computer, async |team| team.open_file(&computer, &there, path, known).await)
+            .map_err(|why| self.only_mine(&computer, why))
     }
 }
 
 pub(crate) fn there(folder: &str) -> Reply<&Path> {
-    Some(Path::new(folder)).filter(|folder| folder.is_dir()).ok_or("That folder is no longer there. Choose another one.".into())
+    Some(Path::new(folder))
+        .filter(|folder| folder.is_dir())
+        .ok_or("That folder is no longer there. Choose another one.".into())
 }
 
 /// The names of the projects come from the other computer, so they are only shown, and never long.

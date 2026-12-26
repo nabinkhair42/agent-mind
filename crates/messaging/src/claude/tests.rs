@@ -6,7 +6,11 @@ use crate::signal;
 use serde_json::json;
 
 fn read(rows: &[Value]) -> Vec<Mode> {
-    let file = std::env::temp_dir().join(format!("agentmind-modes-{}-{:?}.jsonl", std::process::id(), std::thread::current().id()));
+    let file = std::env::temp_dir().join(format!(
+        "agentmind-modes-{}-{:?}.jsonl",
+        std::process::id(),
+        std::thread::current().id()
+    ));
     std::fs::write(&file, rows.iter().map(|row| format!("{row}\n")).collect::<String>()).unwrap();
     let modes = modes(&file).unwrap();
     std::fs::remove_file(file).unwrap();
@@ -60,17 +64,28 @@ fn it_goes_on_in_the_last_mode_and_never_without_any_check() {
 
 #[test]
 fn a_session_may_read_the_files_of_who_started_it() {
-    assert_eq!([reads("/home/me/.agentmind/pictures"), reads(r"C:\Users\me\pictures")], ["Read(//home/me/.agentmind/pictures/**)", "Read(//c/Users/me/pictures/**)"]);
-    let rules = |sender| serde_json::from_str::<Value>(&settings(Path::new("/data"), sender)).unwrap()["permissions"]["allow"].take();
+    assert_eq!(
+        [reads("/home/me/.agentmind/pictures"), reads(r"C:\Users\me\pictures")],
+        ["Read(//home/me/.agentmind/pictures/**)", "Read(//c/Users/me/pictures/**)"]
+    );
+    let rules = |sender| {
+        serde_json::from_str::<Value>(&settings(Path::new("/data"), sender)).unwrap()["permissions"]["allow"].take()
+    };
     assert_eq!(rules(None), json!(["Read(//data/pictures/**)", "Read(//data/files/**)"]));
     let ana = "00112233445566778899aabbccddeeff";
-    assert_eq!(rules(Some(&format!("{ana}0011"))), json!([format!("Read(//data/pictures/from-{ana}/**)"), format!("Read(//data/files/from-{ana}/**)")]));
+    assert_eq!(
+        rules(Some(&format!("{ana}0011"))),
+        json!([format!("Read(//data/pictures/from-{ana}/**)"), format!("Read(//data/files/from-{ana}/**)")])
+    );
 }
 
 #[test]
 fn an_agent_can_run_the_command_wherever_it_is() {
     let quoted = |path: &str| quoted(path.into());
-    assert_eq!([quoted("/opt/agentmind"), quoted("C:/Müller/agentmind.exe")], ["/opt/agentmind", "C:/Müller/agentmind.exe"]);
+    assert_eq!(
+        [quoted("/opt/agentmind"), quoted("C:/Müller/agentmind.exe")],
+        ["/opt/agentmind", "C:/Müller/agentmind.exe"]
+    );
     assert_eq!([quoted("/My Apps/$x/agentmind"), quoted("/it's/agentmind")], ["'/My Apps/$x/agentmind'", "agentmind"]);
 }
 
@@ -127,7 +142,10 @@ fn a_background_session_is_not_woken_with_more_rights() {
     let (bg, saved) = (Some("bg"), |mode: &str| json!(["--permission-mode", mode]));
     assert!(wakes(saved("acceptEdits"), &[prompt("acceptEdits", bg)]));
     assert!(wakes(saved("default"), &[prompt("auto", bg)]), "it gets fewer");
-    assert!(!wakes(saved("auto"), &[prompt("default", bg)]) && !wakes(saved("bypassPermissions"), &[prompt("bypassPermissions", bg)]));
+    assert!(
+        !wakes(saved("auto"), &[prompt("default", bg)])
+            && !wakes(saved("bypassPermissions"), &[prompt("bypassPermissions", bg)])
+    );
     assert!(!wakes(json!(["--dangerously-skip-permissions"]), &[prompt("default", bg)]));
     // Without a saved mode it gets that of new sessions, which is what it had only if it began this way.
     assert!(wakes(json!([]), &[prompt("auto", bg), prompt("auto", bg)]));
@@ -145,5 +163,8 @@ fn a_background_session_is_not_woken_with_more_rights() {
 #[test]
 fn only_a_refusal_keeps_finished_sessions_from_going_on() {
     assert_eq!(allowed(Err(Blocked::BackgroundOff.into())), Err(Blocked::BackgroundOff));
-    assert_eq!([Err("no answer".into()), Err(Error::NoCommand("claude".into())), Ok(Vec::new())].map(allowed), [Ok(true); 3]);
+    assert_eq!(
+        [Err("no answer".into()), Err(Error::NoCommand("claude".into())), Ok(Vec::new())].map(allowed),
+        [Ok(true); 3]
+    );
 }

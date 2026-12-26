@@ -7,18 +7,18 @@
 
 #[path = "../src/changes_view/mod.rs"]
 mod changes_view;
+#[path = "../src/ui/icons.rs"]
+mod icons;
 #[path = "../src/ui/panel.rs"]
 mod panel;
 #[path = "../src/ui/parts/mod.rs"]
 mod parts;
+#[path = "../src/ui/popup/mod.rs"]
+mod popup;
 #[path = "../src/ui/secret.rs"]
 mod secret;
 #[path = "../src/theme/mod.rs"]
 mod theme;
-#[path = "../src/ui/icons.rs"]
-mod icons;
-#[path = "../src/ui/popup/mod.rs"]
-mod popup;
 mod ui {
     pub(crate) use crate::{panel, parts, popup, secret};
 }
@@ -48,7 +48,9 @@ fn main() {
     // Its commits are known, but git finds nothing of them.
     let lost = case == "lost";
     // It is not started, so it reads no sessions and asks no agents.
-    let backend = Arc::new(Backend::open(Folders { data, claude: root.clone(), codex: root.clone(), ..Default::default() }).unwrap());
+    let backend = Arc::new(
+        Backend::open(Folders { data, claude: root.clone(), codex: root.clone(), ..Default::default() }).unwrap(),
+    );
     gpui_kit::application().with_assets(icons::Icons).run(move |cx| {
         gpui_kit::init(cx);
         theme::apply(cx);
@@ -129,11 +131,17 @@ fn make(case: &str, root: &Path, data: &Path) -> Source {
     let mut source = Source { session: "session:made-up".into(), place: Place::Here, commit: None };
     match case {
         "gone" => folder = root.join("gone"),
-        "elsewhere" => source.place = Place::Elsewhere { why: "Studio Mac is not connected.".into(), reconnect: Some("made up".into()) },
+        "elsewhere" => {
+            source.place =
+                Place::Elsewhere { why: "Studio Mac is not connected.".into(), reconnect: Some("made up".into()) }
+        }
         "no-git" => {}
         "huge" => {
             git(root, &["init", "-q", "-b", "main"]);
-            let files: Vec<_> = (0..499).map(|n| (format!("crates/part_{:02}/src/module_{n:03}.rs", n % 40), 100)).chain([("src/table.rs".into(), 40_000)]).collect();
+            let files: Vec<_> = (0..499)
+                .map(|n| (format!("crates/part_{:02}/src/module_{n:03}.rs", n % 40), 100))
+                .chain([("src/table.rs".into(), 40_000)])
+                .collect();
             files.iter().for_each(|(path, lines)| put(root, path, many_lines(*lines, 1)));
             commit(root, "Start the shop");
             files.iter().for_each(|(path, lines)| put(root, path, many_lines(*lines, 2)));
@@ -161,7 +169,8 @@ fn make(case: &str, root: &Path, data: &Path) -> Source {
 fn remember(data: &Path, folder: &Path, edited: &[String]) {
     let mut store = Store::open(&data.join("graph.db")).unwrap();
     let tx = store.conn.transaction().unwrap();
-    let row = "INSERT INTO source(path, offset, session, cwd, title, custom_title) VALUES ('', 0, 'made-up', ?1, '', 0)";
+    let row =
+        "INSERT INTO source(path, offset, session, cwd, title, custom_title) VALUES ('', 0, 'made-up', ?1, '', 0)";
     tx.execute(row, [folder.to_str().unwrap()]).unwrap();
     for file in edited {
         put_node(&tx, file, "file", file, "", "").unwrap();
@@ -195,22 +204,37 @@ fn put(root: &Path, path: &str, text: impl AsRef<[u8]>) {
     std::fs::write(path, text).unwrap();
 }
 
-const LONG: &str = "packages/storefront/src/components/checkout/payment/methods/card/validation/expiry-date-and-security-code.test.ts";
+const LONG: &str =
+    "packages/storefront/src/components/checkout/payment/methods/card/validation/expiry-date-and-security-code.test.ts";
 
 /// Every third line differs between two versions.
 fn many_lines(count: u32, version: u32) -> String {
     let line = |n: u32| {
         let value = if n.is_multiple_of(3) { n * version } else { n };
-        format!("    pub fn step_{n}(&self, input: &str) -> Option<u32> {{ self.steps.get(input).map(|s| s + {value}) }}\n")
+        format!(
+            "    pub fn step_{n}(&self, input: &str) -> Option<u32> {{ self.steps.get(input).map(|s| s + {value}) }}\n"
+        )
     };
     (0..count).map(line).collect()
 }
 
 fn before(root: &Path) {
-    put(root, "src/cart/total.rs", in_cents().replace("/// In cents.\n", "").replace("u64", "f64").replace("cents()", "0"));
-    put(root, "src/cart/old_rounding.rs", "/// Rounds half up.\npub fn round(value: f64) -> f64 {\n    (value * 100.0).round() / 100.0\n}\n");
+    put(
+        root,
+        "src/cart/total.rs",
+        in_cents().replace("/// In cents.\n", "").replace("u64", "f64").replace("cents()", "0"),
+    );
+    put(
+        root,
+        "src/cart/old_rounding.rs",
+        "/// Rounds half up.\npub fn round(value: f64) -> f64 {\n    (value * 100.0).round() / 100.0\n}\n",
+    );
     put(root, "src/lib.rs", "pub mod cart;\n\nmod prices;\nmod stock;\nmod people;\n\npub use prices::Price;\n");
-    put(root, "src/prices.rs", "pub struct Price(pub f64);\n\nimpl Price {\n    pub fn free() -> Self {\n        Self(0.0)\n    }\n}\n");
+    put(
+        root,
+        "src/prices.rs",
+        "pub struct Price(pub f64);\n\nimpl Price {\n    pub fn free() -> Self {\n        Self(0.0)\n    }\n}\n",
+    );
     put(root, "src/generated.rs", many_lines(7_500, 1));
     put(root, "assets/logo.png", b"\x89PNG\x00\x01");
     put(root, "config/shop.toml", "name = \"Shop\"\ntimeout = 30\npassword = \"\"\n");
@@ -229,13 +253,29 @@ fn after(root: &Path) -> Vec<String> {
     put(root, "src/lib.rs", "pub mod cart;\n\nmod cents;\nmod stock;\nmod people;\n\npub use cents::Price;\n");
     put(root, "src/generated.rs", many_lines(7_500, 2));
     put(root, "assets/logo.png", b"\x89PNG\x00\x02");
-    put(root, "config/shop.toml", "name = \"Shop\"\ntimeout = 60\npassword = \"made-up-value-1234\"\nregion = \"eu\"\n");
-    put(root, "deploy/run.sh", "export PORT=80\nexport API_KEY=made-up-value-1234 # for the bank\nserve --port $PORT --password=made-up-value-5678\n");
+    put(
+        root,
+        "config/shop.toml",
+        "name = \"Shop\"\ntimeout = 60\npassword = \"made-up-value-1234\"\nregion = \"eu\"\n",
+    );
+    put(
+        root,
+        "deploy/run.sh",
+        "export PORT=80\nexport API_KEY=made-up-value-1234 # for the bank\nserve --port $PORT --password=made-up-value-5678\n",
+    );
     put(root, "deploy/short.pem", key(3, &[1]));
     put(root, "deploy/long.pem", key(40, &[1, 20, 38]));
     put(root, "notes/empty.md", "");
-    put(root, "notes/tricks.txt", "\u{1b}[2J looks empty\nuser\u{202e}nimda\u{202c} reads backwards\nring\u{7}the bell\n\ttabs stay tabs\n");
-    put(root, LONG, "test('expiry date', () => {\n  expect(valid('12/30')).toBe(true);\n  expect(valid('13/30')).toBe(false);\n});\n");
+    put(
+        root,
+        "notes/tricks.txt",
+        "\u{1b}[2J looks empty\nuser\u{202e}nimda\u{202c} reads backwards\nring\u{7}the bell\n\ttabs stay tabs\n",
+    );
+    put(
+        root,
+        LONG,
+        "test('expiry date', () => {\n  expect(valid('12/30')).toBe(true);\n  expect(valid('13/30')).toBe(false);\n});\n",
+    );
     #[cfg(unix)]
     std::fs::set_permissions(root.join("src/lib.rs"), std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
     let mine = "README.md src/cart/total.rs src/cart/old_rounding.rs src/cart/discount.rs src/cents.rs src/lib.rs src/generated.rs \

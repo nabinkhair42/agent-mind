@@ -1,12 +1,10 @@
 //! Asks for the changes in the background, and puts them on screen once their colors are ready.
 
-use super::{Changes, Unchanged, read, words};
 use super::drawn::number;
 use super::read::{File, Shown};
+use super::{Changes, Unchanged, read, words};
 use agentmind_desktop::app::Compare;
-use gpui_kit::component::diff::{
-    DiffLinePosition, DiffSide,
-};
+use gpui_kit::component::diff::{DiffLinePosition, DiffSide};
 use gpui_kit::*;
 use std::collections::HashSet;
 use std::rc::Rc;
@@ -135,7 +133,8 @@ impl Changes {
             // The kit says so when the colors are there. Deferred, because it has just said that the files are.
             self.colored = None;
             cx.defer_in(window, |this, window, cx| {
-                this.colored = Some(cx.observe_in(&this.next_diff, window, |this, _, window, cx| this.arrive(window, cx)));
+                this.colored =
+                    Some(cx.observe_in(&this.next_diff, window, |this, _, window, cx| this.arrive(window, cx)));
             });
             self.next_task = cx.spawn_in(window, async move |this, cx| {
                 cx.background_executor().timer(COLORING).await;
@@ -181,7 +180,9 @@ impl Changes {
         let lines = |file: &File| file.diff.source_lines().map(|(at, text)| (at, text.clone())).collect::<Vec<_>>();
         let before = lines(old.file(top.path())?);
         let ix = before.iter().position(|(at, _)| at.side() == top.side() && at.line() == top.line())?;
-        let shown = |(at, _): &&(DiffLinePosition, SharedString)| old.file(top.path()).is_some_and(|f| f.groups.iter().any(|g| words::near(g, number(at))));
+        let shown = |(at, _): &&(DiffLinePosition, SharedString)| {
+            old.file(top.path()).is_some_and(|f| f.groups.iter().any(|g| words::near(g, number(at))))
+        };
         // Nothing of this file is above the first line, so its header is what has to stay.
         if !before[..ix].iter().any(|line| shown(&line)) {
             return Some(Err(top.path().clone()));
@@ -190,7 +191,10 @@ impl Changes {
         let file = new.file(top.path())?;
         let (at, text) = before[ix..].iter().take(3).rfind(shown).unwrap_or(&before[ix]);
         let after = lines(file);
-        let numbered = after.iter().filter(|(other, _)| other.side() == at.side()).map(|(other, text)| (other.line(), text.as_ref()));
+        let numbered = after
+            .iter()
+            .filter(|(other, _)| other.side() == at.side())
+            .map(|(other, text)| (other.line(), text.as_ref()));
         let line = words::same_line(at.line(), text, numbered)?;
         Some(Ok(DiffLinePosition::new(top.path().clone(), at.side(), line)))
     }
@@ -206,9 +210,13 @@ impl Changes {
                 this.branches = branches.ok().flatten();
                 cx.notify();
             });
-            for (ix, words::Scope { compare, .. }) in words::scopes().into_iter().enumerate().filter(|(_, scope)| scope.compare != now) {
+            for (ix, words::Scope { compare, .. }) in
+                words::scopes().into_iter().enumerate().filter(|(_, scope)| scope.compare != now)
+            {
                 let (backend, session) = (backend.clone(), session.clone());
-                let read = cx.background_spawn(async move { backend.changed_files(&session, &compare).map(|files| files.len()) }).await;
+                let read = cx
+                    .background_spawn(async move { backend.changed_files(&session, &compare).map(|files| files.len()) })
+                    .await;
                 let _ = this.update(cx, |this, cx| {
                     this.counts[ix] = Some(read.map_err(Into::into));
                     cx.notify();

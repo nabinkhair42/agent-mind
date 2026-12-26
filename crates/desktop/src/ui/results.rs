@@ -10,7 +10,10 @@ use agentmind_desktop::layout::Look;
 use agentmind_desktop::{mention, words};
 use gpui_kit::assets::IconName as Lucide;
 use gpui_kit::component::input::{Input, InputState};
-use gpui_kit::component::{ActiveTheme as _, Icon, IconName, Sizable as _, VirtualListScrollHandle, WindowExt as _, h_flex, v_flex, v_virtual_list};
+use gpui_kit::component::{
+    ActiveTheme as _, Icon, IconName, Sizable as _, VirtualListScrollHandle, WindowExt as _, h_flex, v_flex,
+    v_virtual_list,
+};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use std::collections::HashMap;
@@ -49,7 +52,11 @@ struct Command {
 
 static COMMANDS: [Command; 10] = [
     Command { name: "New task", also: "start", does: Does::NewTask },
-    Command { name: "Settings: General", also: "preferences version updates awake sleep continue credit limit reset", does: Does::Settings(Page::General) },
+    Command {
+        name: "Settings: General",
+        also: "preferences version updates awake sleep continue credit limit reset",
+        does: Does::Settings(Page::General),
+    },
     Command { name: "Settings: Usage", also: "preferences tokens", does: Does::Settings(Page::Usage) },
     // Looking for computers shows this one to the network, so that is left to the button on the page.
     Command { name: "Settings: Devices", also: "preferences connect look for", does: Does::Settings(Page::Computers) },
@@ -192,7 +199,8 @@ impl Results {
     }
 
     fn arrange(&mut self, cx: &mut Context<Self>) {
-        let height = |row: &Row| if matches!(row, Row::Heading(_)) { theme::PALETTE_HEADING } else { theme::PALETTE_ROW };
+        let height =
+            |row: &Row| if matches!(row, Row::Heading(_)) { theme::PALETTE_HEADING } else { theme::PALETTE_ROW };
         self.sizes = Rc::new(self.rows.iter().map(|row| size(px(0.), height(row))).collect());
         if matches!(self.rows.get(self.selected), Some(Row::Heading(_))) {
             self.selected += 1;
@@ -243,19 +251,36 @@ impl Results {
             Row::Session(s) => {
                 let (place, ago) = command::about(s, &kept);
                 let label = [&s.title, words::state(s), &words::facts(s), &place, &ago].join(", ");
-                Says { icon: icons::agent(s.agent), name: command::name(&s.title, mention::marks(&s.title, &self.query), cx), beside: Some((place.into_any_element(), ago)), label }
+                Says {
+                    icon: icons::agent(s.agent),
+                    name: command::name(&s.title, mention::marks(&s.title, &self.query), cx),
+                    beside: Some((place.into_any_element(), ago)),
+                    label,
+                }
             }
             Row::Hit(hit, s) => {
                 let from = command::from(hit, s);
                 let ago = words::ago(hit.at, now());
-                let label = [from, &hit.text.replace(['\u{2}', '\u{3}'], ""), &s.title, words::project(&s.project), &ago].join(", ");
+                let label =
+                    [from, &hit.text.replace(['\u{2}', '\u{3}'], ""), &s.title, words::project(&s.project), &ago]
+                        .join(", ");
                 // No icon: the one of the session above counts for it.
-                Says { icon: Icon::empty(), name: command::found(&hit.text, cx), beside: Some((from.to_string().into_any_element(), ago)), label }
+                Says {
+                    icon: Icon::empty(),
+                    name: command::found(&hit.text, cx),
+                    beside: Some((from.to_string().into_any_element(), ago)),
+                    label,
+                }
             }
             Row::More(count, s) => {
                 let text = count.map_or("More in this session".into(), |n| format!("{n} more in this session"));
                 let label = format!("{text}, {}", s.title);
-                Says { icon: Icon::empty(), name: div().truncate().text_size(theme::SMALL).child(text).into_any_element(), beside: None, label }
+                Says {
+                    icon: Icon::empty(),
+                    name: div().truncate().text_size(theme::SMALL).child(text).into_any_element(),
+                    beside: None,
+                    label,
+                }
             }
             Row::Command(command) => {
                 let icon = match command.does {
@@ -271,7 +296,12 @@ impl Results {
             }
             Row::Failed(why) => {
                 let text = "Messages, commits and files could not be searched. Select to try again.";
-                Says { icon: Icon::new(IconName::CircleAlert), name: div().truncate().child(text).into_any_element(), beside: None, label: format!("{text} {why}") }
+                Says {
+                    icon: Icon::new(IconName::CircleAlert),
+                    name: div().truncate().child(text).into_any_element(),
+                    beside: None,
+                    label: format!("{text} {why}"),
+                }
             }
         };
         let icon = command::icon(icon, cx);
@@ -301,16 +331,29 @@ impl Render for Results {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         if self.rows.is_empty() && self.searching {
             return parts::shape("found", window, cx, |cx| {
-                let row = |width: f32| h_flex().h(theme::PALETTE_ROW).px(theme::CLOSE).justify_between().child(parts::bar(relative(width), cx)).child(parts::bar(relative(0.15), cx));
+                let row = |width: f32| {
+                    h_flex()
+                        .h(theme::PALETTE_ROW)
+                        .px(theme::CLOSE)
+                        .justify_between()
+                        .child(parts::bar(relative(width), cx))
+                        .child(parts::bar(relative(0.15), cx))
+                };
                 v_flex().pt(theme::PALETTE_HEADING).children([0.5, 0.35, 0.6, 0.4].map(row)).into_any_element()
             });
         }
         if self.rows.is_empty() {
             let text = "No matches. Try a different search.";
             let empty = div().id("empty").role(Role::Status).w_full().py(theme::WIDE).text_center();
-            return empty.text_size(theme::READING).text_color(cx.theme().muted_foreground).child(text).into_any_element();
+            return empty
+                .text_size(theme::READING)
+                .text_color(cx.theme().muted_foreground)
+                .child(text)
+                .into_any_element();
         }
-        let rows = v_virtual_list(cx.entity(), "results", self.sizes.clone(), |this, range, _, cx| range.map(|ix| this.row(ix, cx)).collect());
+        let rows = v_virtual_list(cx.entity(), "results", self.sizes.clone(), |this, range, _, cx| {
+            range.map(|ix| this.row(ix, cx)).collect()
+        });
         rows.track_scroll(&self.scroll).into_any_element()
     }
 }
@@ -324,7 +367,15 @@ pub fn palette(search: &Entity<InputState>, results: &Entity<Results>, window: &
             .px(theme::NEAR)
             .gap(theme::PALETTE_ICON_GAP)
             .child(Icon::new(IconName::Search).with_size(theme::ICON).flex_none().text_color(theme.muted_foreground))
-            .child(Input::new(search).appearance(false).aria_label("Search").text_size(theme::READING).flex_1().min_w_0().px_0()),
+            .child(
+                Input::new(search)
+                    .appearance(false)
+                    .aria_label("Search")
+                    .text_size(theme::READING)
+                    .flex_1()
+                    .min_w_0()
+                    .px_0(),
+            ),
     );
     let height = theme::PALETTE_LIST.min(window.viewport_size().height * theme::PALETTE_SHARE);
     let list = panel::card(cx).h(height).p(theme::TIGHT).child(results.clone());
@@ -394,9 +445,23 @@ pub mod tests {
         let all = vec![found("c", None), found("gone", None), found("a", Some(12))];
         assert_eq!(
             shown("dark", &sessions[..1], all),
-            ["# Sessions", "Dark cart", "- a in a", "+ Some(12) in a", "# Commands", "Dark look", "# More sessions", "Other", "- c in c", "+ None in c"]
+            [
+                "# Sessions",
+                "Dark cart",
+                "- a in a",
+                "+ Some(12) in a",
+                "# Commands",
+                "Dark look",
+                "# More sessions",
+                "Other",
+                "- c in c",
+                "+ None in c"
+            ]
         );
-        assert_eq!(shown("cart", &sessions[..2], vec![found("c", Some(0))]), ["# Sessions", "Dark cart", "Cart", "Other", "- c in c"]);
+        assert_eq!(
+            shown("cart", &sessions[..2], vec![found("c", Some(0))]),
+            ["# Sessions", "Dark cart", "Cart", "Other", "- c in c"]
+        );
         assert_eq!(shown("zebra", &[], vec![found("c", Some(0))]), ["# Sessions", "Other", "- c in c"]);
         assert_eq!(shown("", &sessions[2..], vec![]), ["# Latest sessions", "Other"]);
     }

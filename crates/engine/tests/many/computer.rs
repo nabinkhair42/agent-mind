@@ -98,11 +98,17 @@ fn seed(n: u64, sessions: u64, messages: u64) -> Res<()> {
         rows += &format!("{}\n", tool("e", "Edit", json!({"file_path": cwd.join(format!("file{s}.rs"))})));
         rows += &format!("{}\n", tool("c", "Bash", json!({"command":"git cherry-pick abcdef1"})));
         let printed = format!("[main {n:04x}{s:04x}] Made-up change {s}\n 1 file changed");
-        rows += &format!("{}\n", json!({"type":"user","timestamp":time(messages),"message":{"content":[{"type":"tool_result","tool_use_id":"c","content":printed}]}}));
+        rows += &format!(
+            "{}\n",
+            json!({"type":"user","timestamp":time(messages),"message":{"content":[{"type":"tool_result","tool_use_id":"c","content":printed}]}})
+        );
         fs::write(home.join("claude/projects/made-up").join(format!("{}.jsonl", claude_id(n, s))), rows)?;
     }
     let cwd = home.join("work/shop");
-    for (agent, about) in [("a1", json!({"agentType":"Explore","description":"Made-up task"})), ("a2", json!({"description":"Made-up check","parentAgentId":"a1","finished":true}))] {
+    for (agent, about) in [
+        ("a1", json!({"agentType":"Explore","description":"Made-up task"})),
+        ("a2", json!({"description":"Made-up check","parentAgentId":"a1","finished":true})),
+    ] {
         let path = helper(&home, n, agent);
         fs::create_dir_all(path.parent().ok_or("no folder")?)?;
         fs::write(path.with_extension("meta.json"), about.to_string())?;
@@ -131,7 +137,9 @@ fn said(n: u64, s: u64, i: u64, cwd: &Path) -> String {
     let text = format!("made up {n}.{s}.{i} {}", "words ".repeat(40));
     let row = match i % 2 {
         0 => json!({"type":"user","timestamp":time(i),"cwd":cwd,"message":{"content":text}}),
-        _ => json!({"type":"assistant","timestamp":time(i),"cwd":cwd,"message":{"content":[{"type":"text","text":text}]}}),
+        _ => {
+            json!({"type":"assistant","timestamp":time(i),"cwd":cwd,"message":{"content":[{"type":"text","text":text}]}})
+        }
     };
     format!("{row}\n")
 }
@@ -186,7 +194,10 @@ fn mine() -> Res<(u64, PathBuf)> {
 fn claude(args: &[&str]) -> Res<()> {
     let (n, home) = mine()?;
     match args.first() {
-        Some(&"agents") => println!("{}", json!([{"pid":1,"sessionId":claude_id(n, 0),"cwd":home.join("work/shop"),"kind":"interactive","status":"idle"}])),
+        Some(&"agents") => println!(
+            "{}",
+            json!([{"pid":1,"sessionId":claude_id(n, 0),"cwd":home.join("work/shop"),"kind":"interactive","status":"idle"}])
+        ),
         Some(&"plugin") => println!("[]"),
         _ => println!("2.1.333 (Claude Code)"), // The oldest that takes follow-ups.
     }
@@ -216,10 +227,13 @@ fn network() -> Network {
     let relay = var("RELAY").map(|url| RelayMap::from(url.parse::<RelayUrl>().expect("RELAY is a URL")));
     let server = var("ADDRESSES");
     Arc::new(move |port| {
-        let mut builder = Endpoint::builder(presets::Minimal).bind_addr((std::net::Ipv4Addr::UNSPECIFIED, port)).expect("a valid address");
+        let mut builder = Endpoint::builder(presets::Minimal)
+            .bind_addr((std::net::Ipv4Addr::UNSPECIFIED, port))
+            .expect("a valid address");
         if let Some(url) = &server {
             let url = || url.parse().expect("ADDRESSES is a URL");
-            builder = builder.address_lookup(PkarrPublisher::builder(url())).address_lookup(PkarrResolver::builder(url()));
+            builder =
+                builder.address_lookup(PkarrPublisher::builder(url())).address_lookup(PkarrResolver::builder(url()));
         }
         (builder, relay.clone().map_or(RelayMode::Disabled, RelayMode::Custom))
     })
@@ -256,7 +270,9 @@ fn addresses() -> Res<()> {
             };
             let status = if found.is_some() { "200 OK" } else { "404 Not Found" };
             let found = found.unwrap_or_default();
-            caller.write_all(format!("HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", found.len()).as_bytes())?;
+            caller.write_all(
+                format!("HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", found.len()).as_bytes(),
+            )?;
             caller.write_all(&found)
         });
     }
@@ -301,7 +317,9 @@ fn obey(app: &Arc<App>, words: &[&str]) -> Res<String> {
             app.remove(&found.id).map(|()| "removed".into())?
         }
         // As two people do it: this one looks until it sees a computer of this name, then calls it and types its code, or shows one.
-        ["find", name, part @ ("call" | "wait"), limit] => find(app, name, *part == "call", Duration::from_secs(number(limit)))?,
+        ["find", name, part @ ("call" | "wait"), limit] => {
+            find(app, name, *part == "call", Duration::from_secs(number(limit)))?
+        }
         ["stop"] => {
             app.stop();
             exit(0)
@@ -319,7 +337,9 @@ fn obey(app: &Arc<App>, words: &[&str]) -> Res<String> {
             app.send(&graph_id(app, session)?, text, &Choice::default())?;
             "accepted".into()
         }
-        ["flood", me, first, last, limit] => flood(app, me, number(first)..=number(last), Duration::from_secs(number(limit)))?,
+        ["flood", me, first, last, limit] => {
+            flood(app, me, number(first)..=number(last), Duration::from_secs(number(limit)))?
+        }
         _ => return Err("unknown order".into()),
     })
 }
@@ -355,7 +375,9 @@ fn find(app: &App, name: &str, calls: bool, limit: Duration) -> Res<String> {
         looking.code(&code);
         code
     } else {
-        let Step::Showing { code, .. } = wait("called", &|now| matches!(now.step, Step::Showing { .. }))?.step else { return Err("no code".into()) };
+        let Step::Showing { code, .. } = wait("called", &|now| matches!(now.step, Step::Showing { .. }))?.step else {
+            return Err("no code".into());
+        };
         fs::write(screen(&app.nearby_name()?), &code)?;
         code
     };
@@ -371,14 +393,16 @@ fn graph_id(app: &App, session: &str) -> Res<String> {
 /// Sends numbered follow-ups to every open session of every other computer at once, and each again until it is accepted,
 /// as a person would who reads the error. Says how often it was told what.
 fn flood(app: &Arc<App>, me: &str, numbers: RangeInclusive<u64>, limit: Duration) -> Res<String> {
-    let open = |id: &str| id.contains('@') && (id.ends_with("-8000-000000000000") || id.ends_with("-9000-000000000000"));
+    let open =
+        |id: &str| id.contains('@') && (id.ends_with("-8000-000000000000") || id.ends_with("-9000-000000000000"));
     let sessions: Vec<String> = app.overview()?.sessions.iter().filter(|s| open(&s.id)).map(|s| s.id.clone()).collect();
     let told: Arc<Mutex<BTreeMap<String, u64>>> = Arc::default();
     let begun = Instant::now();
     let senders: Vec<_> = sessions
         .iter()
         .map(|session| {
-            let (app, told, me, session, numbers) = (app.clone(), told.clone(), me.to_string(), session.clone(), numbers.clone());
+            let (app, told, me, session, numbers) =
+                (app.clone(), told.clone(), me.to_string(), session.clone(), numbers.clone());
             spawn(move || {
                 for i in numbers {
                     loop {
@@ -437,7 +461,9 @@ fn look(name: &str) -> Res<Seen> {
     let mut add = |id: &str, row: &[&str]| {
         let (n, id) = plain(id);
         let kind = id.split(':').next().unwrap_or_default();
-        if !(["session", "message", "commit", "subagent", "submessage"].contains(&kind) || id.starts_with("project:local/")) {
+        if !(["session", "message", "commit", "subagent", "submessage"].contains(&kind)
+            || id.starts_with("project:local/"))
+        {
             return;
         }
         let mut hash = DefaultHasher::new();
@@ -502,7 +528,8 @@ fn compare(since: &str, limit: u64, names: &[&str]) -> Res<()> {
                 if names[j].starts_with('~') {
                     continue;
                 }
-                let (has, right) = (seen.rows.get(*id).copied(), all[j].as_ref().ok().and_then(|o| o.rows.get(*id).copied()));
+                let (has, right) =
+                    (seen.rows.get(*id).copied(), all[j].as_ref().ok().and_then(|o| o.rows.get(*id).copied()));
                 if has != right {
                     let count = |rows: Option<(u64, u64)>| rows.unwrap_or_default().0;
                     missing.push(format!("{} has {} of {} rows of {}", names[i], count(has), count(right), names[j]));
@@ -521,11 +548,17 @@ fn compare(since: &str, limit: u64, names: &[&str]) -> Res<()> {
         }
         if strangers.is_empty() && missing.is_empty() {
             let rows: u64 = all[0].as_ref().map(|s| s.rows.values().map(|r| r.0).sum()).unwrap_or_default();
-            println!("everyone knows everyone after {:.1} s, all in step after {:.1} s ({} computers, {rows} rows each)", known.unwrap_or_default(), passed(), names.len());
+            println!(
+                "everyone knows everyone after {:.1} s, all in step after {:.1} s ({} computers, {rows} rows each)",
+                known.unwrap_or_default(),
+                passed(),
+                names.len()
+            );
             return Ok(());
         }
         if passed() > limit as f64 {
-            let known = known.map_or("not everyone knows everyone".into(), |at| format!("everyone knew everyone after {at:.1} s"));
+            let known = known
+                .map_or("not everyone knows everyone".into(), |at| format!("everyone knew everyone after {at:.1} s"));
             strangers.append(&mut missing);
             let more = strangers.len().saturating_sub(8);
             strangers.truncate(8);
@@ -550,7 +583,11 @@ fn until_held(reader: &str, owner: &str, rows: u64, limit: u64) -> Res<()> {
         }
         sleep(Duration::from_millis(50));
     }
-    println!("{reader} has {} rows of {owner} at {:.1}", held(reader, owner)?, SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs_f64());
+    println!(
+        "{reader} has {} rows of {owner} at {:.1}",
+        held(reader, owner)?,
+        SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs_f64()
+    );
     Ok(())
 }
 
@@ -559,7 +596,10 @@ fn until_received(count: u64, limit: u64, names: &[&str]) -> Res<()> {
     loop {
         match received(count, names) {
             Ok(total) => {
-                println!("all {total} follow-ups arrived once and in order, the last {:.1} s after all were written", begun.elapsed().as_secs_f32());
+                println!(
+                    "all {total} follow-ups arrived once and in order, the last {:.1} s after all were written",
+                    begun.elapsed().as_secs_f32()
+                );
                 return Ok(());
             }
             Err(e) if begun.elapsed().as_secs() > limit => return Err(e),
@@ -570,7 +610,8 @@ fn until_received(count: u64, limit: u64, names: &[&str]) -> Res<()> {
 
 /// How many follow-ups of one computer the agents of the others were given.
 fn arrived(from: &str, names: &[&str]) -> Res<()> {
-    let all: String = names.iter().map(|name| fs::read_to_string(home(name).join("received")).unwrap_or_default()).collect();
+    let all: String =
+        names.iter().map(|name| fs::read_to_string(home(name).join("received")).unwrap_or_default()).collect();
     println!("{}", all.matches(&format!("{from} number ")).count());
     Ok(())
 }
@@ -606,7 +647,9 @@ fn logs(names: &[&str]) -> Res<()> {
     let mut lines: BTreeMap<String, u64> = BTreeMap::new();
     for name in names {
         for line in fs::read_to_string(home(name).join("log")).unwrap_or_default().lines() {
-            let words = line.split(' ').map(|w| if w.starts_with('c') && w[1..].starts_with(|c: char| c.is_ascii_digit()) { "cN" } else { w });
+            let words = line
+                .split(' ')
+                .map(|w| if w.starts_with('c') && w[1..].starts_with(|c: char| c.is_ascii_digit()) { "cN" } else { w });
             *lines.entry(words.collect::<Vec<_>>().join(" ")).or_default() += 1;
         }
     }
@@ -640,5 +683,9 @@ fn received(count: u64, names: &[&str]) -> Res<u64> {
         }
     }
     let expected = names.len() * (names.len() - 1) * 2 * count as usize;
-    if wrong.is_empty() { Ok(total) } else { Err(format!("{total} of {expected} follow-ups arrived: {}", wrong.join("; ")).into()) }
+    if wrong.is_empty() {
+        Ok(total)
+    } else {
+        Err(format!("{total} of {expected} follow-ups arrived: {}", wrong.join("; ")).into())
+    }
 }

@@ -17,7 +17,9 @@ fn graph(name: &str) -> Graph {
     for (project, at) in [("me/old", "2026-01-01"), ("me/new", "2026-03-01"), ("me/empty", "2025-01-01")] {
         put_node(&tx, &format!("project:{project}"), "project", project, "", at).unwrap();
     }
-    for (id, project, at) in [("a", "me/new", "2026-02-01"), ("b", "me/new", "2026-03-01"), ("c", "me/old", "2026-01-01")] {
+    for (id, project, at) in
+        [("a", "me/new", "2026-02-01"), ("b", "me/new", "2026-03-01"), ("c", "me/old", "2026-01-01")]
+    {
         let used = if id == "a" { "gpt-6-sol\nhigh" } else { "" };
         put_node(&tx, &format!("session:{id}"), "session", &format!("Title {id}"), used, at).unwrap();
         put_edge(&tx, &format!("session:{id}"), "in", &format!("project:{project}"), at).unwrap();
@@ -52,7 +54,11 @@ fn a_session_that_goes_on_with_another_shows_the_older_one_above_it() {
         put_node(&tx, &id, "message", if n % 2 == 1 { "user" } else { "assistant" }, text, &at).unwrap();
         put_edge(&tx, &id, "said_in", &format!("session:{session}"), &at).unwrap();
     };
-    let on = |id: &str| format!("Continue the work of @x \n\nGo\n\n@x\nAnother agent session, quoted by AgentMind.\n> session: session:{id}\n> title: x");
+    let on = |id: &str| {
+        format!(
+            "Continue the work of @x \n\nGo\n\n@x\nAnother agent session, quoted by AgentMind.\n> session: session:{id}\n> title: x"
+        )
+    };
     say("b", 1, &on("a"));
     say("b", 2, "Done");
     say("c", 3, &on("b"));
@@ -85,7 +91,16 @@ fn a_session_that_goes_on_with_another_shows_the_older_one_above_it() {
         page = read("session:c", Place::After(all[all.len() - 1].0));
     }
     assert_eq!((all.len(), all.iter().filter(|(_, goes_on)| *goes_on).count()), (153, 2));
-    assert_eq!(questions(&store.conn, "session:c", None).unwrap().iter().rev().take(2).map(|q| q.ask.as_str()).collect::<Vec<_>>(), ["Go", "Go"]);
+    assert_eq!(
+        questions(&store.conn, "session:c", None)
+            .unwrap()
+            .iter()
+            .rev()
+            .take(2)
+            .map(|q| q.ask.as_str())
+            .collect::<Vec<_>>(),
+        ["Go", "Go"]
+    );
     drop(store);
 
     // One chat in every list, with the name of the first session.
@@ -98,7 +113,11 @@ fn a_session_that_goes_on_with_another_shows_the_older_one_above_it() {
     let one = ("session:c".to_string(), "Title a".to_string(), vec!["session:b".to_string(), "session:a".into()]);
     assert_eq!(shown(), [one]);
     let chat = Arc::new(chats().remove(0));
-    assert_eq!((chat.queued, chat.itself().queued, chat.speaks.as_ref().map(|s| s.earlier.id.as_str())), (1, 0, Some("session:b")), "an earlier one has a follow-up that waits");
+    assert_eq!(
+        (chat.queued, chat.itself().queued, chat.speaks.as_ref().map(|s| s.earlier.id.as_str())),
+        (1, 0, Some("session:b")),
+        "an earlier one has a follow-up that waits"
+    );
     let found = graph.search("coupons", &HashSet::new()).unwrap();
     assert_eq!(found.iter().map(|f| f.session.as_str()).collect::<Vec<_>>(), ["session:c"]);
     // The answer to what was asked before still belongs to the chat, and a new question does not.
@@ -134,7 +153,8 @@ fn sessions_are_newest_first_with_their_state_and_latest_line() {
         },
     )]);
     let sessions = graph.sessions(&live).unwrap();
-    let used = |id: &str| sessions.iter().find(|s| s.id == id).map(|s| (s.model.as_deref(), s.effort.as_deref())).unwrap();
+    let used =
+        |id: &str| sessions.iter().find(|s| s.id == id).map(|s| (s.model.as_deref(), s.effort.as_deref())).unwrap();
     assert_eq!((used("session:a"), used("session:b")), ((Some("GPT 6 Sol"), Some("high")), (None, None)));
     assert!(!sessions[0].joinable, "it waits for the person");
     let got: Vec<_> = sessions.iter().map(|s| (s.id.as_str(), s.project.as_str(), s.state, s.agent)).collect();
@@ -152,7 +172,9 @@ fn sessions_are_newest_first_with_their_state_and_latest_line() {
 
     // The second one comes within the same second.
     let theirs = format!("{}Follow-up from \"ana{}Newest", agentmind::team::NOT_TYPED, agentmind::team::BELOW);
-    for (at, body, line) in [("2026-02-02T10:00:00.100Z", "## Newer", "Newer"), ("2026-02-02T10:00:00.900Z", &theirs, "Newest")] {
+    for (at, body, line) in
+        [("2026-02-02T10:00:00.100Z", "## Newer", "Newer"), ("2026-02-02T10:00:00.900Z", &theirs, "Newest")]
+    {
         let mut store = graph.store();
         let tx = store.conn.transaction().unwrap();
         put_node(&tx, &format!("message:a:{line}"), "message", "user", body, at).unwrap();
@@ -171,7 +193,8 @@ fn faster_queries_answer_the_same() {
     let mut store = graph.store();
     let tx = store.conn.transaction().unwrap();
     for i in 0..60 {
-        let (session, at) = (format!("session:{}{i}", if i % 3 == 0 { "@1/" } else { "" }), format!("2026-04-01T00:{:02}", i / 4));
+        let (session, at) =
+            (format!("session:{}{i}", if i % 3 == 0 { "@1/" } else { "" }), format!("2026-04-01T00:{:02}", i / 4));
         put_node(&tx, &session, "session", &format!("Title {i}"), "", &at).unwrap();
         // Some are in two projects, and some in none.
         for project in ["me/old", "me/new"].iter().take(i % 4) {
@@ -179,7 +202,10 @@ fn faster_queries_answer_the_same() {
         }
         for m in 0..i % 7 {
             // Out of order, some at the same time and some without one.
-            let (id, at) = (format!("message:{i}:{m}"), if m == 5 { String::new() } else { format!("2026-04-01T00:{:02}", (m * 5) % 4) });
+            let (id, at) = (
+                format!("message:{i}:{m}"),
+                if m == 5 { String::new() } else { format!("2026-04-01T00:{:02}", (m * 5) % 4) },
+            );
             put_node(&tx, &id, "message", "assistant", &format!("answer {m}"), &at).unwrap();
             put_edge(&tx, &id, "said_in", &session, &at).unwrap();
         }
@@ -209,23 +235,50 @@ fn faster_queries_answer_the_same() {
     let found = |label: &str| -> Vec<(String, String)> {
         let sql = "SELECT s.id, n.label FROM node n JOIN edge e ON e.dst = n.id AND e.rel IN ('committed', 'edited') JOIN node s ON s.id = e.src
              WHERE n.kind IN ('commit', 'file') AND s.kind = 'session' AND instr(lower(n.label), lower(?1)) > 0 ORDER BY n.at DESC, s.id";
-        let all: Vec<(String, String)> = store.conn.prepare(sql).unwrap().query_map([label], |r| Ok((r.get(0)?, r.get(1)?))).unwrap().collect::<Result<_>>().unwrap();
+        let all: Vec<(String, String)> = store
+            .conn
+            .prepare(sql)
+            .unwrap()
+            .query_map([label], |r| Ok((r.get(0)?, r.get(1)?)))
+            .unwrap()
+            .collect::<Result<_>>()
+            .unwrap();
         let mut sessions: Vec<&String> = Vec::new();
         for (session, _) in &all {
             if !sessions.contains(&session) {
                 sessions.push(session);
             }
         }
-        sessions.into_iter().take(10).flat_map(|s| all.iter().filter(move |(of, _)| of == s).take(LINES)).cloned().collect()
+        sessions
+            .into_iter()
+            .take(10)
+            .flat_map(|s| all.iter().filter(move |(of, _)| of == s).take(LINES))
+            .cloned()
+            .collect()
     };
     let wanted = ["cart", "CART3", "commit cart1", "file", "Cart2 7", "nowhere"].map(|q| (q, found(q)));
     drop(store);
-    let new: Vec<Listed> = graph.sessions(&LiveMap::new()).unwrap().into_iter().map(|s| (s.id, s.title, s.project, s.at, s.latest.line)).collect();
+    let new: Vec<Listed> = graph
+        .sessions(&LiveMap::new())
+        .unwrap()
+        .into_iter()
+        .map(|s| (s.id, s.title, s.project, s.at, s.latest.line))
+        .collect();
     assert!(new.len() > 60);
     assert_eq!(new, old);
     for (query, want) in wanted {
-        let hits = graph.search(query, &HashSet::new()).unwrap().into_iter().flat_map(|f| f.hits.into_iter().map(move |h| (f.session.clone(), h)));
-        assert_eq!(hits.filter(|(_, h)| h.message.is_none()).map(|(s, h)| (s, h.text.replace(['\u{2}', '\u{3}'], ""))).collect::<Vec<_>>(), want, "{query}");
+        let hits = graph
+            .search(query, &HashSet::new())
+            .unwrap()
+            .into_iter()
+            .flat_map(|f| f.hits.into_iter().map(move |h| (f.session.clone(), h)));
+        assert_eq!(
+            hits.filter(|(_, h)| h.message.is_none())
+                .map(|(s, h)| (s, h.text.replace(['\u{2}', '\u{3}'], "")))
+                .collect::<Vec<_>>(),
+            want,
+            "{query}"
+        );
     }
 }
 
@@ -281,7 +334,8 @@ fn three_hundred_sub_agents_are_listed_quickly_and_working_ones_first() {
     }
     tx.commit().unwrap();
 
-    let live = LiveMap::from([("session:a".into(), LiveSession::default()), ("session:c".into(), LiveSession::default())]);
+    let live =
+        LiveMap::from([("session:a".into(), LiveSession::default()), ("session:c".into(), LiveSession::default())]);
     let begun = std::time::Instant::now();
     let agents = sub_agents(&store.conn, "session:a", live.get("session:a")).unwrap();
     let listed = begun.elapsed();
@@ -289,7 +343,10 @@ fn three_hundred_sub_agents_are_listed_quickly_and_working_ones_first() {
     println!("300 sub-agents: listed in {listed:?}, counted in {:?}", begun.elapsed() - listed);
     assert!(cfg!(debug_assertions) || listed.as_millis() < 30, "{listed:?}");
     assert_eq!(working, HashMap::from([("session:a".into(), 3)]), "not the ones of a closed session");
-    assert_eq!(agents.iter().take(4).map(|a| a.task.as_str()).collect::<Vec<_>>(), ["Task 207", "Task 107", "Task 7", "Task 299"]);
+    assert_eq!(
+        agents.iter().take(4).map(|a| a.task.as_str()).collect::<Vec<_>>(),
+        ["Task 207", "Task 107", "Task 7", "Task 299"]
+    );
     assert_eq!((agents.len(), agents[0].files, agents[0].commits, agents[0].role.as_str()), (300, 20, 0, "Explore"));
     let nested: Vec<_> = agents.iter().filter_map(|a| Some((a.id.as_str(), a.parent.as_deref()?))).collect();
     assert_eq!(nested, [("subagent:a/8", "subagent:a/7")]);
@@ -328,20 +385,40 @@ fn a_worktree_does_not_take_the_place_of_its_project() {
     std::fs::write(side.join(".git"), format!("gitdir: {}\n", main.join(".git/worktrees/side").display())).unwrap();
     let text = |path: &Path| path.to_string_lossy().into_owned();
     let place = |session: &str, cwd: &Path, worktree: &str| {
-        graph.store().conn.execute("UPDATE source SET cwd = ?2, worktree = ?3 WHERE session = ?1", [session, &text(cwd), worktree]).unwrap();
+        graph
+            .store()
+            .conn
+            .execute("UPDATE source SET cwd = ?2, worktree = ?3 WHERE session = ?1", [session, &text(cwd), worktree])
+            .unwrap();
     };
     place("a", &main, "");
     place("b", &side, "");
-    assert_eq!(folders(&graph.store().conn).unwrap(), [Folder { project: "me/new".into(), path: text(&main) }], "although the other one is newer");
+    assert_eq!(
+        folders(&graph.store().conn).unwrap(),
+        [Folder { project: "me/new".into(), path: text(&main) }],
+        "although the other one is newer"
+    );
     let marks = || -> Vec<_> {
         let sessions = graph.sessions(&LiveMap::new()).unwrap();
-        sessions.into_iter().filter(|s| s.project == "me/new").map(|s| (s.id, s.worktree.map(|w| (w.main, w.branch)))).collect()
+        sessions
+            .into_iter()
+            .filter(|s| s.project == "me/new")
+            .map(|s| (s.id, s.worktree.map(|w| (w.main, w.branch))))
+            .collect()
     };
     let mark = || Some((Some(main.clone()), Some("me/cart".to_string())));
     assert_eq!(marks(), [("session:b".to_string(), mark()), ("session:a".to_string(), None)]);
     place("a", &main, &text(&side));
-    assert_eq!((marks()[1].1.clone(), folder(&graph.main, "session:a").unwrap()), (mark(), Some(side.clone())), "it moved there");
+    assert_eq!(
+        (marks()[1].1.clone(), folder(&graph.main, "session:a").unwrap()),
+        (mark(), Some(side.clone())),
+        "it moved there"
+    );
     std::fs::remove_dir_all(&side).unwrap();
-    assert_eq!((marks()[1].1.clone(), folder(&graph.main, "session:a").unwrap()), (None, Some(main.clone())), "and that is gone");
+    assert_eq!(
+        (marks()[1].1.clone(), folder(&graph.main, "session:a").unwrap()),
+        (None, Some(main.clone())),
+        "and that is gone"
+    );
     std::fs::remove_dir_all(dir).unwrap();
 }

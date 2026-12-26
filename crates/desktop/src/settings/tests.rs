@@ -25,10 +25,19 @@ fn a_computer_says_whether_it_can_be_reached() {
         one("d", "Studio Mac", ""),
     ];
     assert_eq!(
-        [(0, Link::Online), (1, Link::Connecting), (1, Link::FirstSync(0)), (1, Link::FirstSync(40)), (2, Link::Offline), (2, Link::Disconnected), (2, Link::DisconnectedThere), (3, Link::Removed)]
-            .map(|(ix, link)| status(&all[ix], &link, now))
-            .each_ref()
-            .map(|(word, note)| (*word, note.as_str())),
+        [
+            (0, Link::Online),
+            (1, Link::Connecting),
+            (1, Link::FirstSync(0)),
+            (1, Link::FirstSync(40)),
+            (2, Link::Offline),
+            (2, Link::Disconnected),
+            (2, Link::DisconnectedThere),
+            (3, Link::Removed)
+        ]
+        .map(|(ix, link)| status(&all[ix], &link, now))
+        .each_ref()
+        .map(|(word, note)| (*word, note.as_str())),
         [
             ("Online", "Synced just now"),
             ("Connecting", "Never synced"),
@@ -40,12 +49,18 @@ fn a_computer_says_whether_it_can_be_reached() {
             ("Removed", "Studio Mac no longer knows this device. Ask for a new invite."),
         ]
     );
-    assert_eq!([seconds("1970-01-01T00:00:01.000Z"), seconds("2024-02-29T12:00:00.000Z"), seconds("soon")], [Some(1), Some(1_709_208_000), None]);
+    assert_eq!(
+        [seconds("1970-01-01T00:00:01.000Z"), seconds("2024-02-29T12:00:00.000Z"), seconds("soon")],
+        [Some(1), Some(1_709_208_000), None]
+    );
 }
 
 #[test]
 fn a_folder_says_how_much_room_it_takes() {
-    assert_eq!([0, 999_999, 1_000_000, 312_900_000, 1_240_000_000].map(room), ["Less than 1 MB", "Less than 1 MB", "1 MB", "312 MB", "1.2 GB"]);
+    assert_eq!(
+        [0, 999_999, 1_000_000, 312_900_000, 1_240_000_000].map(room),
+        ["Less than 1 MB", "Less than 1 MB", "1 MB", "312 MB", "1.2 GB"]
+    );
     let folder = std::env::temp_dir().join(format!("agentmind-room-{}", std::process::id()));
     fs::create_dir_all(folder.join("inner")).unwrap();
     fs::write(folder.join("a"), [0; 10]).unwrap();
@@ -58,7 +73,10 @@ fn a_folder_says_how_much_room_it_takes() {
 #[test]
 fn an_invite_counts_down_and_keeps_its_secret() {
     let left = |secs| time_left(Duration::from_secs(secs));
-    assert_eq!([left(0), left(1), left(541)].map(Option::unwrap), ["10 minutes left", "10 minutes left", "Less than a minute left"]);
+    assert_eq!(
+        [left(0), left(1), left(541)].map(Option::unwrap),
+        ["10 minutes left", "10 minutes left", "Less than a minute left"]
+    );
     assert_eq!((left(540).unwrap().as_str(), left(600), left(900)), ("1 minute left", None, None));
     assert_eq!(beginning(&format!("agentmind-{}", "x".repeat(300))).chars().count(), 25);
     assert_eq!(beginning("short"), "…");
@@ -94,12 +112,24 @@ fn looking_and_connecting_say_what_to_do_next() {
 
     let before = [Step::Looking, Step::Calling("a".into()), Step::Typing { here: 1, there: 1, removed: 0, wrong: 0 }];
     assert!(before.iter().all(|step| outcome(step).is_none()));
-    let connected = |names: &[&str]| outcome(&Step::Connected { dropped: names.iter().map(|name| name.to_string()).collect() }).unwrap().unwrap();
+    let connected = |names: &[&str]| {
+        outcome(&Step::Connected { dropped: names.iter().map(|name| name.to_string()).collect() }).unwrap().unwrap()
+    };
     assert_eq!(connected(&[]), "Connected.");
-    assert_eq!(connected(&["Cy's laptop"]), "Connected. Cy's laptop is out of the team, because another device had removed it.");
-    assert_eq!(connected(&["A", "B", "C"]), "Connected. A, B and C are out of the team, because another device had removed them.");
+    assert_eq!(
+        connected(&["Cy's laptop"]),
+        "Connected. Cy's laptop is out of the team, because another device had removed it."
+    );
+    assert_eq!(
+        connected(&["A", "B", "C"]),
+        "Connected. A, B and C are out of the team, because another device had removed them."
+    );
     assert!(outcome(&Step::Failed(Why::WrongCode)).unwrap().is_err_and(|why| why.contains("Nothing was shared")));
-    assert!(over(&Over::Time).is_ok() && over(&Over::Attempts).is_err() && over(&Over::Broken("Made up.".into())).unwrap_err().ends_with("Made up."));
+    assert!(
+        over(&Over::Time).is_ok()
+            && over(&Over::Attempts).is_err()
+            && over(&Over::Broken("Made up.".into())).unwrap_err().ends_with("Made up.")
+    );
 }
 
 fn session(id: &str, blocked: bool) -> Arc<Session> {
@@ -142,7 +172,9 @@ fn the_latest_archived_session_is_first() {
     (far.computer, far.project) = (Some("Ben's PC".into()), "local/blog".into());
     let here = sessions[1].project.clone();
     let when = BTreeMap::from([("a".into(), 5), ("b".into(), 9), ("d".into(), 5), ("gone".into(), 7)]);
-    let show = |wanted: Wanted| archived(&sessions, &when, &wanted).iter().map(|(s, at)| format!("{} {at}", s.id)).collect::<Vec<_>>();
+    let show = |wanted: Wanted| {
+        archived(&sessions, &when, &wanted).iter().map(|(s, at)| format!("{} {at}", s.id)).collect::<Vec<_>>()
+    };
     let ids = |words| show(Wanted { words, ..Wanted::default() });
     assert_eq!(show(Wanted { project: Some(&here), ..Wanted::default() }), ["b 9", "d 5"]);
     assert_eq!(show(Wanted { computer: Some("Ben's PC"), ..Wanted::default() }), ["a 5"]);
@@ -158,8 +190,24 @@ fn the_import_says_how_far_it_is_and_what_it_found() {
     let at = |reading, progress, found| Import { reading, progress, found, ..Import::default() };
     let look = |import: Import| super::look(&import, true);
     assert_eq!(
-        [at(true, None, None), at(true, Some((312, 1204)), None), at(true, Some((0, 0)), None), at(false, None, Some(0)), at(false, None, Some(18)), at(false, None, None)].map(look),
-        [Some("Reading…"), Some("312 of 1,204 files"), Some("Reading…"), Some("Everything was imported already"), Some("18 new sessions"), None].map(|text| text.map(String::from))
+        [
+            at(true, None, None),
+            at(true, Some((312, 1204)), None),
+            at(true, Some((0, 0)), None),
+            at(false, None, Some(0)),
+            at(false, None, Some(18)),
+            at(false, None, None)
+        ]
+        .map(look),
+        [
+            Some("Reading…"),
+            Some("312 of 1,204 files"),
+            Some("Reading…"),
+            Some("Everything was imported already"),
+            Some("18 new sessions"),
+            None
+        ]
+        .map(|text| text.map(String::from))
     );
     assert_eq!(super::look(&at(false, None, Some(18)), false), None, "an older answer is no news");
 
@@ -168,9 +216,15 @@ fn the_import_says_how_far_it_is_and_what_it_found() {
 
     let folder = |n: usize| Unread { folder: format!("~/made-up/{n}"), why: "It is damaged.", files: n };
     assert_eq!(unread(&[]), None);
-    assert_eq!(unread(&[folder(1)]), Some(("1 file could not be read".into(), vec!["~/made-up/1 · It is damaged.".into()])));
+    assert_eq!(
+        unread(&[folder(1)]),
+        Some(("1 file could not be read".into(), vec!["~/made-up/1 · It is damaged.".into()]))
+    );
     let (files, lines) = unread(&[1, 2, 3, 4, 5].map(folder)).unwrap();
-    assert_eq!((files.as_str(), lines.len(), lines[3].as_str()), ("15 files could not be read", 4, "And in 2 more folders."));
+    assert_eq!(
+        (files.as_str(), lines.len(), lines[3].as_str()),
+        ("15 files could not be read", 4, "And in 2 more folders.")
+    );
 }
 
 #[test]
@@ -181,16 +235,28 @@ fn an_agent_says_what_it_needs() {
         (all.needs.unwrap_or_default(), all.line, all.command.unwrap_or_default())
     };
     let (free, stuck) = (session("a", false), session("a", true));
-    assert!(absent(Agent::OpenCode, &AgentState::NotFound, std::slice::from_ref(&free)), "only another agent was used here");
-    assert!(!absent(Agent::Claude, &AgentState::NotFound, std::slice::from_ref(&free)) && !absent(Agent::Codex, &found(FollowUps::Ready), &[]));
+    assert!(
+        absent(Agent::OpenCode, &AgentState::NotFound, std::slice::from_ref(&free)),
+        "only another agent was used here"
+    );
+    assert!(
+        !absent(Agent::Claude, &AgentState::NotFound, std::slice::from_ref(&free))
+            && !absent(Agent::Codex, &found(FollowUps::Ready), &[])
+    );
     let line = |agent| standing(agent, &AgentState::NotFound, &[]).line;
     assert_eq!(line(Agent::Cursor), "Its sessions are shown here. To write to them, install its cursor-agent command.");
     assert_eq!(line(Agent::Copilot), "Ready");
     assert_eq!(says(found(FollowUps::Ready), &[]), ("", "Ready".into(), "".into()));
     assert_eq!(says(found(FollowUps::Ready), &[free.clone(), free.clone()]), ("", "Ready".into(), "".into()));
-    assert_eq!(says(found(FollowUps::Ready), &[free, stuck]), ("Restart needed", "Follow-ups reach 1 of 2 open sessions.".into(), "/reload-plugins".into()));
+    assert_eq!(
+        says(found(FollowUps::Ready), &[free, stuck]),
+        ("Restart needed", "Follow-ups reach 1 of 2 open sessions.".into(), "/reload-plugins".into())
+    );
     let add_on = |follow_ups| standing(Agent::Claude, &found(follow_ups), &[]).add_on;
-    assert_eq!([FollowUps::ModMissing, FollowUps::ModOff, FollowUps::Ready, FollowUps::UpdateNeeded].map(add_on), [Some(AddOn::Add), Some(AddOn::SwitchOn), Some(AddOn::Remove), None]);
+    assert_eq!(
+        [FollowUps::ModMissing, FollowUps::ModOff, FollowUps::Ready, FollowUps::UpdateNeeded].map(add_on),
+        [Some(AddOn::Add), Some(AddOn::SwitchOn), Some(AddOn::Remove), None]
+    );
     let new = AgentState::Found { version: "2.1.339".into(), follow_ups: FollowUps::Ready };
     assert_eq!(standing(Agent::Claude, &new, &[session("a", true)]).command, None, "it starts the add-on by itself");
     let old = "Follow-ups do not reach it, because version 2.1.0 is too old. They need version 2.1.333 or later.";

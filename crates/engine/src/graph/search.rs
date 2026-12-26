@@ -147,7 +147,11 @@ impl Search<'_> {
              WHERE n.kind = '{kind}' AND e.src LIKE 'session:%' AND instr(lower(n.label), lower(?1)) > 0 ORDER BY n.at DESC LIMIT {NAMES}"
             )
         };
-        let mut stmt = self.conn.prepare_cached(&format!("SELECT * FROM ({}) UNION ALL SELECT * FROM ({}) ORDER BY 5 DESC, 1 LIMIT {NAMES}", newest("commit"), newest("file")))?;
+        let mut stmt = self.conn.prepare_cached(&format!(
+            "SELECT * FROM ({}) UNION ALL SELECT * FROM ({}) ORDER BY 5 DESC, 1 LIMIT {NAMES}",
+            newest("commit"),
+            newest("file")
+        ))?;
         let mut rows = stmt.query([query])?;
         let mut read = 0;
         while let Some(row) = rows.next()? {
@@ -165,7 +169,12 @@ impl Search<'_> {
             let matches = self.found.entry(session).or_default();
             matches.count += 1;
             if matches.names.len() < LINES {
-                matches.names.push(Hit { kind: row.get(1)?, at: row.get(2)?, message: None, text: marked(row.get_ref(3)?.as_str()?, query) });
+                matches.names.push(Hit {
+                    kind: row.get(1)?,
+                    at: row.get(2)?,
+                    message: None,
+                    text: marked(row.get_ref(3)?.as_str()?, query),
+                });
             }
         }
         self.cut |= read == NAMES;

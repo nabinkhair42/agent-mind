@@ -43,7 +43,8 @@ pub fn can_fork(session: &Session) -> bool {
 
 /// The agents that AgentMind can start a task with, in the order of the menu. Which of them can on one computer, `App::can_start`
 /// says.
-pub const STARTS: [Agent; 7] = [Agent::Claude, Agent::Codex, Agent::OpenCode, Agent::Cursor, Agent::Antigravity, Agent::Kiro, Agent::Copilot];
+pub const STARTS: [Agent; 7] =
+    [Agent::Claude, Agent::Codex, Agent::OpenCode, Agent::Cursor, Agent::Antigravity, Agent::Kiro, Agent::Copilot];
 
 /// The other agents that can go on with the work of a session of this computer, of those that are installed.
 pub fn next_agents(session: &Session, installed: &[Agent]) -> Vec<Agent> {
@@ -114,7 +115,9 @@ pub fn obstacle(computer: &Computer, folders: &Reply<Vec<Folder>>, chosen: bool,
         Err(why) if here => format!("The projects cannot be read. {why}"),
         Err(why) => why.clone(),
         Ok(folders) if folders.is_empty() && here => "Choose a folder to start in.".into(),
-        Ok(folders) if folders.is_empty() => format!("No project on {} yet. A folder appears here once an agent has worked in it there.", computer.name),
+        Ok(folders) if folders.is_empty() => {
+            format!("No project on {} yet. A folder appears here once an agent has worked in it there.", computer.name)
+        }
         _ if too_long(task).is_some() => return too_long(task),
         _ if !chosen && !task.trim().is_empty() => "Choose a project first.".into(),
         _ => return None,
@@ -137,7 +140,8 @@ impl Picked {
             Some(list) => list.as_deref().unwrap_or_default(),
         };
         let model = self.model.as_ref().and_then(|was| models.iter().find(|now| now.id == was.id)).cloned();
-        let effort = self.effort.clone().filter(|effort| model.as_ref().is_some_and(|model| model.efforts.contains(effort)));
+        let effort =
+            self.effort.clone().filter(|effort| model.as_ref().is_some_and(|model| model.efforts.contains(effort)));
         Self { model, effort }
     }
 
@@ -148,20 +152,27 @@ impl Picked {
     /// Whether a session works with this already, as its own record says it. That can add to the name of the model how much
     /// it reads, and not every agent writes the effort down.
     pub fn is_in(&self, model: Option<&str>, effort: Option<&str>) -> bool {
-        self.model.as_ref().zip(model).is_some_and(|(own, model)| same(&own.name, model)) && (effort.is_none() || self.effort.is_none() || self.effort.as_deref() == effort)
+        self.model.as_ref().zip(model).is_some_and(|(own, model)| same(&own.name, model))
+            && (effort.is_none() || self.effort.is_none() || self.effort.as_deref() == effort)
     }
 }
 
 /// Whether two names mean one model: they can differ in what stands in brackets behind them.
 fn same(one: &str, other: &str) -> bool {
-    let bare = |name: &str| name.split([' ', '(', '[']).filter(|word| !word.is_empty() && !word.ends_with([')', ']'])).map(String::from).collect::<Vec<_>>();
+    let bare = |name: &str| {
+        name.split([' ', '(', '['])
+            .filter(|word| !word.is_empty() && !word.ends_with([')', ']']))
+            .map(String::from)
+            .collect::<Vec<_>>()
+    };
     bare(one) == bare(other)
 }
 
 /// What a session works with, among the models that it can go on with.
 pub fn works_with(session: &Session, models: &[Model]) -> Picked {
     let name = session.model.as_deref().unwrap_or_default();
-    let model = models.iter().find(|model| model.name == name).or_else(|| models.iter().find(|model| same(&model.name, name)));
+    let model =
+        models.iter().find(|model| model.name == name).or_else(|| models.iter().find(|model| same(&model.name, name)));
     Picked { model: model.cloned(), effort: session.effort.clone() }
 }
 
@@ -184,8 +195,12 @@ pub fn main_models(all: &[Model]) -> (Vec<&Model>, Vec<&Model>) {
     }
     // "GPT 6.3 Astra" is the "GPT Astra" of version 6.3.
     let parts = |model: &Model| {
-        let (numbers, words): (Vec<String>, Vec<String>) = crate::words::model(&model.name).split(' ').map(String::from).partition(|word| word.starts_with(|c: char| c.is_ascii_digit()));
-        let version: Vec<u32> = numbers.iter().flat_map(|number| number.split('.')).filter_map(|part| part.parse().ok()).collect();
+        let (numbers, words): (Vec<String>, Vec<String>) = crate::words::model(&model.name)
+            .split(' ')
+            .map(String::from)
+            .partition(|word| word.starts_with(|c: char| c.is_ascii_digit()));
+        let version: Vec<u32> =
+            numbers.iter().flat_map(|number| number.split('.')).filter_map(|part| part.parse().ok()).collect();
         (words, version)
     };
     let known: Vec<_> = all.iter().map(parts).collect();
@@ -203,7 +218,12 @@ mod tests {
 
     #[test]
     fn a_choice_that_is_gone_falls_back_to_the_agent() {
-        let model = |id: &str, efforts: &[&str]| Model { id: id.into(), name: id.to_uppercase(), efforts: efforts.iter().map(|e| e.to_string()).collect(), effort: None };
+        let model = |id: &str, efforts: &[&str]| Model {
+            id: id.into(),
+            name: id.to_uppercase(),
+            efforts: efforts.iter().map(|e| e.to_string()).collect(),
+            effort: None,
+        };
         let models = [model("big", &["low", "high", "max"]), model("small", &["low", "high"])];
         let pick = |id: &str, effort: &str| Picked { model: Some(model(id, &[])), effort: Some(effort.into()) };
         let left = |picked: &Picked, list: Option<Reply<Vec<Model>>>| {
@@ -215,7 +235,10 @@ mod tests {
         assert_eq!(left(&pick("small", "max"), all()), (Some("small".into()), None));
         assert_eq!(left(&pick("gone", "high"), all()), (None, None), "an effort belongs to its model");
         assert_eq!(left(&pick("big", "max"), None), (Some("big".into()), Some("max".into())), "not read yet");
-        assert_eq!([left(&pick("big", "max"), Some(Err("Offline".into()))), left(&pick("big", "max"), Some(Ok(vec![])))], [(None, None), (None, None)]);
+        assert_eq!(
+            [left(&pick("big", "max"), Some(Err("Offline".into()))), left(&pick("big", "max"), Some(Ok(vec![])))],
+            [(None, None), (None, None)]
+        );
     }
 
     #[test]
@@ -224,21 +247,39 @@ mod tests {
         let all = ["GPT 6.3 Astra", "GPT 6 Sol", "GPT 6.2 Astra", "One", "Two", "Three", "Four", "Five"].map(model);
         let names = |models: Vec<&Model>| models.into_iter().map(|m| m.name.clone()).collect::<Vec<_>>();
         let (main, more) = main_models(&all);
-        assert_eq!((names(main), names(more)), (["GPT 6.3 Astra", "GPT 6 Sol", "One", "Two", "Three", "Four"].map(String::from).into(), ["Five", "GPT 6.2 Astra"].map(String::from).into()));
+        assert_eq!(
+            (names(main), names(more)),
+            (
+                ["GPT 6.3 Astra", "GPT 6 Sol", "One", "Two", "Three", "Four"].map(String::from).into(),
+                ["Five", "GPT 6.2 Astra"].map(String::from).into()
+            )
+        );
         assert_eq!(main_models(&all[..6]).0.len(), 6);
         let all = ["Claude Opus 5.5", "Opus 5.4", "1", "2", "3", "4", "5"].map(model);
         assert!(names(main_models(&all).1).contains(&"Opus 5.4".into()), "with or without the company's name");
-        let with = |efforts: &[&str]| strengths(&Model { efforts: efforts.iter().map(|e| e.to_string()).collect(), ..Model::default() });
+        let with = |efforts: &[&str]| {
+            strengths(&Model { efforts: efforts.iter().map(|e| e.to_string()).collect(), ..Model::default() })
+        };
         assert_eq!(with(&["xhigh", "low", "max", "high"]), ["low", "high", "xhigh", "max"]);
-        assert_eq!(with(&["thinking", "low"]), ["thinking", "low"], "one that nobody knows stays where its agent has it");
+        assert_eq!(
+            with(&["thinking", "low"]),
+            ["thinking", "low"],
+            "one that nobody knows stays where its agent has it"
+        );
     }
 
     #[test]
     fn a_record_names_the_same_model_in_its_own_way() {
-        let picked = |name: &str, effort: Option<&str>| Picked { model: Some(Model { name: name.into(), ..Model::default() }), effort: effort.map(String::from) };
+        let picked = |name: &str, effort: Option<&str>| Picked {
+            model: Some(Model { name: name.into(), ..Model::default() }),
+            effort: effort.map(String::from),
+        };
         assert!(picked("Claude Opus 5.5 [1m]", Some("high")).is_in(Some("Claude Opus 5.5"), None));
         assert!(picked("GLM 6 (near)", None).is_in(Some("GLM 6"), Some("high")));
-        assert!(!picked("GPT 6", None).is_in(Some("GPT 6 Sol"), None) && !picked("GPT 6", Some("low")).is_in(Some("GPT 6"), Some("high")));
+        assert!(
+            !picked("GPT 6", None).is_in(Some("GPT 6 Sol"), None)
+                && !picked("GPT 6", Some("low")).is_in(Some("GPT 6"), Some("high"))
+        );
         assert!(!picked("GPT 6", None).is_in(None, None));
     }
 
@@ -249,7 +290,9 @@ mod tests {
     #[test]
     fn the_last_project_comes_back_and_no_other_is_guessed() {
         let all = [folder("shop", "/a/shop"), folder("api", "/a/api"), folder("shop", "/b/shop")];
-        let recall = |folders, project: &str, path: &str| recall(folders, Some(&(project.into(), path.into()))).map(|f| f.path.clone());
+        let recall = |folders, project: &str, path: &str| {
+            recall(folders, Some(&(project.into(), path.into()))).map(|f| f.path.clone())
+        };
         assert_eq!(recall(&all, "shop", "/b/shop").as_deref(), Some("/b/shop"));
         assert_eq!(recall(&all, "api", "/moved/api").as_deref(), Some("/a/api"));
         assert_eq!(recall(&all, "shop", "/moved/shop"), None, "two have this name");
@@ -271,18 +314,31 @@ mod tests {
     fn only_what_is_certain_to_work_can_be_forked() {
         let with = |agent, state| Session { agent, ..crate::kept::tests::session("a", 1, state) };
         assert!(forks(&with(Some(Agent::Claude), State::Finished)) && forks(&with(Some(Agent::Codex), State::Working)));
-        assert!(forks(&with(Some(Agent::OpenCode), State::Ready)) && !forks(&with(Some(Agent::OpenCode), State::Finished)));
-        assert!([Some(Agent::Copilot), Some(Agent::Antigravity), Some(Agent::Kiro), Some(Agent::Cursor), None].into_iter().all(|agent| !forks(&with(agent, State::Ready))));
+        assert!(
+            forks(&with(Some(Agent::OpenCode), State::Ready)) && !forks(&with(Some(Agent::OpenCode), State::Finished))
+        );
+        assert!(
+            [Some(Agent::Copilot), Some(Agent::Antigravity), Some(Agent::Kiro), Some(Agent::Cursor), None]
+                .into_iter()
+                .all(|agent| !forks(&with(agent, State::Ready)))
+        );
         assert!(!forks(&Session { computer: Some("Studio".into()), ..with(Some(Agent::Claude), State::Ready) }));
     }
 
     #[test]
     fn another_installed_agent_goes_on_with_a_session_of_this_computer() {
-        let of = |agent| Session { agent: Some(agent), folder: Some("/a/shop".into()), ..crate::kept::tests::session("a", 1, State::Finished) };
+        let of = |agent| Session {
+            agent: Some(agent),
+            folder: Some("/a/shop".into()),
+            ..crate::kept::tests::session("a", 1, State::Finished)
+        };
         let (claude, open_code) = (of(Agent::Claude), of(Agent::OpenCode));
         assert_eq!(next_agent(&claude, &STARTS, "claude"), Some(Agent::Codex));
         assert_eq!(next_agent(&claude, &[Agent::Claude], ""), None, "no other one is installed");
-        assert_eq!([next_agent(&open_code, &STARTS, "codex"), next_agent(&open_code, &STARTS, "")], [Some(Agent::Codex), Some(Agent::Claude)]);
+        assert_eq!(
+            [next_agent(&open_code, &STARTS, "codex"), next_agent(&open_code, &STARTS, "")],
+            [Some(Agent::Codex), Some(Agent::Claude)]
+        );
         assert_eq!(next_agent(&Session { computer: Some("Studio".into()), ..claude.clone() }, &STARTS, ""), None);
         assert_eq!(next_agent(&Session { folder: None, ..claude }, &STARTS, ""), None);
     }
@@ -293,7 +349,10 @@ mod tests {
         assert_eq!(one, "Continue the work of @One ");
         assert_eq!(go_on_with("@One", &one, Some("@One")), one, "asked twice");
         assert_eq!(go_on_with("@Two", &one, Some("@One")), "Continue the work of @Two ");
-        assert_eq!(go_on_with("@One", "Continue the work of @One but faster", Some("@One")), "Continue the work of @One but faster");
+        assert_eq!(
+            go_on_with("@One", "Continue the work of @One but faster", Some("@One")),
+            "Continue the work of @One but faster"
+        );
         assert_eq!(go_on_with("@Two", "Fix the cart", None), "Continue the work of @Two \n\nFix the cart");
     }
 
@@ -304,7 +363,10 @@ mod tests {
         for runs in [true, false] {
             let mut origin = Origin::default();
             assert!(origin.choose(fork("a"), false));
-            assert!(!origin.choose(fork("b"), true) && id(&origin).unwrap() == "a", "the one that starts keeps its own");
+            assert!(
+                !origin.choose(fork("b"), true) && id(&origin).unwrap() == "a",
+                "the one that starts keeps its own"
+            );
             origin.ended(runs);
             assert_eq!(id(&origin).unwrap(), "b");
         }
@@ -322,7 +384,13 @@ mod tests {
 
     #[test]
     fn what_is_in_the_way_is_said_and_an_empty_box_is_not() {
-        let at = |id: &str| Computer { id: id.into(), name: "Studio".into(), synced_at: String::new(), online: true, mine: false };
+        let at = |id: &str| Computer {
+            id: id.into(),
+            name: "Studio".into(),
+            synced_at: String::new(),
+            online: true,
+            mine: false,
+        };
         let here = at(HERE);
         let there = at("x");
         let some = Ok(vec![folder("shop", "/a/shop")]);

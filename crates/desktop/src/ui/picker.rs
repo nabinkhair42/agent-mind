@@ -30,7 +30,8 @@ struct Choices {
 impl Choices {
     fn find(&mut self) {
         let fits = |ix: &usize| {
-            let row = format!("{} {}", self.all[*ix].name, self.all[*ix].note.as_deref().unwrap_or_default()).to_lowercase();
+            let row =
+                format!("{} {}", self.all[*ix].name, self.all[*ix].note.as_deref().unwrap_or_default()).to_lowercase();
             self.query.split_whitespace().all(|word| row.contains(word))
         };
         self.found = (0..self.all.len()).filter(fits).collect();
@@ -74,7 +75,15 @@ impl ListDelegate for Choices {
             .when(choice.disabled, |d| d.text_color(quiet))
             .child(choice.icon.clone().with_size(theme::ICON).flex_none())
             .child(div().min_w_0().truncate().child(choice.name.clone()))
-            .child(div().flex_1().min_w_0().truncate().text_size(theme::SMALL).text_color(quiet).children(choice.note.clone()))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .text_size(theme::SMALL)
+                    .text_color(quiet)
+                    .children(choice.note.clone()),
+            )
             .children(tick);
         Some(menu_row(ListItem::new(at)).disabled(choice.disabled).selected(self.lit == Some(at)).child(content))
     }
@@ -82,7 +91,14 @@ impl ListDelegate for Choices {
     fn item_accessibility_label(&self, at: IndexPath, _: &App) -> Option<SharedString> {
         let choice = self.at(at)?;
         let chosen = if self.chosen.as_ref() == Some(&choice.id) { ", chosen" } else { "" };
-        Some(format!("{}{}{chosen}", choice.name, choice.note.as_ref().map(|note| format!(", {note}")).unwrap_or_default()).into())
+        Some(
+            format!(
+                "{}{}{chosen}",
+                choice.name,
+                choice.note.as_ref().map(|note| format!(", {note}")).unwrap_or_default()
+            )
+            .into(),
+        )
     }
 
     fn render_empty(&mut self, _: &mut Window, cx: &mut Context<ListState<Self>>) -> impl IntoElement {
@@ -116,13 +132,24 @@ pub struct Picker {
 impl EventEmitter<Chosen> for Picker {}
 
 impl Picker {
-    pub fn new(name: &'static str, search: Option<&'static str>, all: Vec<Choice>, chosen: Option<String>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub fn new(
+        name: &'static str,
+        search: Option<&'static str>,
+        all: Vec<Choice>,
+        chosen: Option<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let mut choices = Choices { all, found: Vec::new(), query: String::new(), chosen, lit: None };
         choices.find();
         let list = cx.new(|cx| ListState::new(choices, window, cx).searchable(search.is_some()));
         let watch = cx.subscribe_in(&list, window, |this, list, event: &ListEvent, window, cx| match event {
             ListEvent::Confirm(at) => {
-                let Some(choice) = list.read(cx).delegate().at(*at).filter(|choice| !choice.disabled).map(|choice| choice.id.clone()) else { return };
+                let Some(choice) =
+                    list.read(cx).delegate().at(*at).filter(|choice| !choice.disabled).map(|choice| choice.id.clone())
+                else {
+                    return;
+                };
                 list.update(cx, |list, _| list.delegate_mut().chosen = Some(choice));
                 this.show(false, window, cx);
                 cx.emit(Chosen);
@@ -130,7 +157,16 @@ impl Picker {
             ListEvent::Cancel => this.show(false, window, cx),
             ListEvent::Select(_) => {}
         });
-        Self { name, search, top: false, list, button: cx.focus_handle(), open: false, opener: cx.new(Opener::new), _watch: watch }
+        Self {
+            name,
+            search,
+            top: false,
+            list,
+            button: cx.focus_handle(),
+            open: false,
+            opener: cx.new(Opener::new),
+            _watch: watch,
+        }
     }
 
     pub fn at_top(self) -> Self {
@@ -178,18 +214,36 @@ impl Picker {
     }
 
     /// `empty` stands on the button while nothing is chosen, and `whole` is for the pointer.
-    pub fn draw(this: &Entity<Self>, empty: &'static str, icon: Icon, whole: Option<SharedString>, disabled: bool, cx: &App) -> AnyElement {
+    pub fn draw(
+        this: &Entity<Self>,
+        empty: &'static str,
+        icon: Icon,
+        whole: Option<SharedString>,
+        disabled: bool,
+        cx: &App,
+    ) -> AnyElement {
         let picker = this.read(cx);
         let list = picker.list.clone();
         let search = picker.search;
         let top = picker.top;
         let open = picker.open || picker.opener.read(cx).is_open();
         let choices = list.read(cx).delegate();
-        let chosen = choices.all.iter().find(|choice| Some(&choice.id) == choices.chosen.as_ref()).map(|choice| choice.name.clone());
+        let chosen = choices
+            .all
+            .iter()
+            .find(|choice| Some(&choice.id) == choices.chosen.as_ref())
+            .map(|choice| choice.name.clone());
         let bright = chosen.is_some() && !disabled;
         let name = chosen.unwrap_or(empty.into());
         let words = h_flex().min_w_0().gap(px(6.)).child(div().min_w_0().truncate().child(name.clone()));
-        let words = words.when(top, |d| d.child(Icon::new(IconName::ChevronDown).with_size(theme::MARK).flex_none().text_color(cx.theme().muted_foreground)));
+        let words = words.when(top, |d| {
+            d.child(
+                Icon::new(IconName::ChevronDown)
+                    .with_size(theme::MARK)
+                    .flex_none()
+                    .text_color(cx.theme().muted_foreground),
+            )
+        });
         let button = button(picker.name, icon, words, Looks { bright, small: false, open, disabled }, cx)
             .when(top && !open, |b| b.bg(theme::idle(cx.theme())))
             .accessibility_label(format!("{}: {name}", picker.name))
@@ -197,7 +251,11 @@ impl Picker {
         // Else above its button: the box of a new task stands at the end of the window.
         let anchor = if top { Anchor::TopLeft } else { Anchor::BottomLeft };
         let Some(search) = search else {
-            return Opens::new((picker.name, 1usize), picker.name, this, rows, button).opener(&picker.opener).anchor(anchor).aside().into_any_element();
+            return Opens::new((picker.name, 1usize), picker.name, this, rows, button)
+                .opener(&picker.opener)
+                .anchor(anchor)
+                .aside()
+                .into_any_element();
         };
         let (view, button) = (this.clone(), button.track_focus(&picker.button));
         Popover::new((picker.name, 1usize))
@@ -228,7 +286,12 @@ fn rows(this: &Entity<Picker>, cx: &mut App) -> Vec<Row> {
             })
         };
         let now = choices.chosen.as_ref() == Some(&choice.id);
-        Row::Item(Item { note: choice.note.clone(), now, off: choice.disabled, ..Item::new(choice.name.clone(), choice.icon.clone(), take) })
+        Row::Item(Item {
+            note: choice.note.clone(),
+            now,
+            off: choice.disabled,
+            ..Item::new(choice.name.clone(), choice.icon.clone(), take)
+        })
     };
     choices.all.iter().map(row).collect()
 }
@@ -243,10 +306,17 @@ pub struct Looks {
 }
 
 /// The quiet button that a menu opens from.
-pub fn button(name: &'static str, icon: Icon, words: Div, Looks { bright, small, open, disabled }: Looks, cx: &App) -> Button {
+pub fn button(
+    name: &'static str,
+    icon: Icon,
+    words: Div,
+    Looks { bright, small, open, disabled }: Looks,
+    cx: &App,
+) -> Button {
     let theme = cx.theme();
     let color = if bright && !disabled { theme.foreground } else { theme.muted_foreground };
-    let content = h_flex().min_w_0().gap(px(6.)).text_size(if small { theme::SMALL } else { theme::BODY }).text_color(color);
+    let content =
+        h_flex().min_w_0().gap(px(6.)).text_size(if small { theme::SMALL } else { theme::BODY }).text_color(color);
     Button::new(name)
         .ghost()
         .h(theme::CHIP)

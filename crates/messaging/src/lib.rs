@@ -24,23 +24,33 @@ mod vscode;
 pub use agents::{CLAUDE_NEEDED, RUNNING, add_mod, agent, loads_alone, models, move_mod, remove_mod};
 pub use ask::{ANSWER_TIME, ANSWERS, Asked, COPY, answer, answer_there, answered, questions, told};
 use begin::known_project;
-pub use begin::{REFUSED, again, can_start, copies, fork, has_transcript, refuses, start, start_from, start_in, start_modes, stuck, task_models, task_modes};
-pub use vscode::OFF as VSCODE_OFF;
+pub use begin::{
+    REFUSED, again, can_start, copies, fork, has_transcript, refuses, start, start_from, start_in, start_modes, stuck,
+    task_models, task_modes,
+};
 pub use claude::{follow as claude_follow, in_shell, job_turn as claude_turn, wait_for_answer};
 pub use codex::our_turn as codex_turn;
 pub use cut::{edit, fork_at};
 pub use delivery::{CLAUDE_KEEPS, claude_done, claude_next, deliver, renew_mods, signs};
-use delivery::{Sent, UNSURE, Words, caught_up, change, claim, mod_is_new, next_mode, plugin_alive, set_status, signal, source};
+use delivery::{
+    Sent, UNSURE, Words, caught_up, change, claim, mod_is_new, next_mode, plugin_alive, set_status, signal, source,
+};
+pub use error::{Error, Res};
 pub use free::KEPT;
 pub use modes::session_modes;
 use outgoing::insert_to;
-pub use outgoing::{awaited, ended, enqueue_to, fail_old, from_teammates, move_there, next_for, standing, status_for, tried, unanswered};
+pub use outgoing::{
+    awaited, ended, enqueue_to, fail_old, from_teammates, move_there, next_for, standing, status_for, tried, unanswered,
+};
+pub use queue::{
+    all_queued, claude_ended, claude_window, command, commands, enqueue, enqueue_command, enqueue_from, enqueue_with,
+    forget, go_on, hold, move_from, move_to, queued, remove, reword, send_again, send_now, tend,
+};
 use queue::{check, check_session, insert, offered, signed};
-pub use queue::{all_queued, claude_ended, claude_window, command, commands, enqueue, enqueue_command, enqueue_from, enqueue_with, forget, go_on, hold, move_from, move_to, queued, remove, reword, send_again, send_now, tend};
 pub use resets::go_on_after_reset;
-pub use error::{Error, Res};
 pub use sizes::note_sizes;
 pub use tell::tell;
+pub use vscode::OFF as VSCODE_OFF;
 
 use agentmind::live::Did;
 use agentmind::models::{Choice, Model};
@@ -147,8 +157,10 @@ pub enum FollowUps {
 /// What `Blocked` says where the mod is what is missing. A follow-up can be written all the same, and waits.
 pub const ADD_ON_MISSING: &str = "Claude Code needs the AgentMind add-on to take what you write here.";
 pub const ADD_ON_OFF: &str = "The AgentMind add-on is switched off in Claude Code.";
-pub const ADD_ON_RELOAD: &str = "Type /reload-plugins in this session once, or restart it, to start the AgentMind add-on.";
-pub const ADD_ON_STARTING: &str = "This session has not started the AgentMind add-on. It does that when its turn ends, or when you open it again.";
+pub const ADD_ON_RELOAD: &str =
+    "Type /reload-plugins in this session once, or restart it, to start the AgentMind add-on.";
+pub const ADD_ON_STARTING: &str =
+    "This session has not started the AgentMind add-on. It does that when its turn ends, or when you open it again.";
 pub const CLAUDE_SILENT: &str = "Claude Code did not say whether it has the AgentMind add-on.";
 
 impl std::error::Error for Blocked {}
@@ -347,7 +359,9 @@ pub fn stop(store: &Store, homes: &Homes, session: &str, turn: &str) -> Res<()> 
         Some(Agent::Codex) => codex::stop(&homes.codex, session, turn)?,
         Some(Agent::OpenCode) => opencode::stop(&homes.opencode, session, turn)?,
         Some(Agent::Copilot) => vscode::stop(&homes.vscode, session, turn)?,
-        Some(Agent::Antigravity | Agent::Kiro | Agent::Cursor) => return Err("AgentMind does not run this session, so it cannot stop it.".into()),
+        Some(Agent::Antigravity | Agent::Kiro | Agent::Cursor) => {
+            return Err("AgentMind does not run this session, so it cannot stop it.".into());
+        }
         None => return Err("That session is not on this computer.".into()),
     };
     if stopped {
@@ -394,7 +408,8 @@ pub fn goes_on(agent: Agent) -> Result<bool, Blocked> {
 
 /// The agents that can say what their sessions do. Ask each one in a thread of its own, so that one that is slow or
 /// silent holds up no other.
-pub const ASKED: [Agent; 7] = [Agent::Claude, Agent::Codex, Agent::OpenCode, Agent::Copilot, Agent::Antigravity, Agent::Kiro, Agent::Cursor];
+pub const ASKED: [Agent; 7] =
+    [Agent::Claude, Agent::Codex, Agent::OpenCode, Agent::Copilot, Agent::Antigravity, Agent::Kiro, Agent::Cursor];
 
 /// The open sessions of one agent, and none when it is not installed or does not run. An error says that it did not
 /// answer, so nobody knows what its sessions do. Takes about a quarter of a second, and at most ten, or thirty for Claude
@@ -457,7 +472,9 @@ pub fn vscode_runs(homes: &Homes) -> bool {
 
 /// Such an id can be part of a file name, a web address and a command. It is never read as an option.
 fn is_id(session: &str) -> bool {
-    session.starts_with(|c: char| c.is_ascii_alphanumeric()) && session.len() <= 64 && session.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+    session.starts_with(|c: char| c.is_ascii_alphanumeric())
+        && session.len() <= 64
+        && session.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
 }
 
 /// The folder the graph is in. None for a graph in memory.
@@ -470,7 +487,9 @@ fn data_folder(store: &Store) -> Option<&Path> {
 pub fn session_models(store: &Store, homes: &Homes, session: &str) -> Res<Vec<Model>> {
     let Some((path, _)) = source(store, session)? else { return Err("That session is not on this computer.".into()) };
     match Agent::of_source(&path) {
-        Agent::Claude => claude::can_choose(&homes.data, session, Path::new(&path)).and_then(|()| models(homes, Agent::Claude)),
+        Agent::Claude => {
+            claude::can_choose(&homes.data, session, Path::new(&path)).and_then(|()| models(homes, Agent::Claude))
+        }
         Agent::Codex => codex::can_choose(&homes.codex, session).and_then(|()| models(homes, Agent::Codex)),
         Agent::OpenCode => opencode::models(&homes.opencode, session),
         Agent::Copilot if vscode::wrote(Path::new(&path)) => vscode::models(&homes.vscode, session),

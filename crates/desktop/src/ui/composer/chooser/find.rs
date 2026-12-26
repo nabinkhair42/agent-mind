@@ -38,7 +38,10 @@ impl Chooser {
         };
         let words = value[range.start + 1..range.end].trim_matches('"').to_string();
         let now = Open::Fitting(what, range.clone(), words);
-        if self.closed == Some(range.start) || self.open.as_ref() == Some(&now) || (!typed && !matches!(self.open, Some(Open::Fitting(..)))) {
+        if self.closed == Some(range.start)
+            || self.open.as_ref() == Some(&now)
+            || (!typed && !matches!(self.open, Some(Open::Fitting(..))))
+        {
             return;
         }
         let new = !matches!(&self.open, Some(Open::Fitting(before, ..)) if *before == what);
@@ -71,7 +74,8 @@ impl Chooser {
     fn look(&mut self, cx: &mut Context<Self>) {
         let Some(Open::Fitting(_, _, words)) = self.open.clone() else { return };
         // The search passes over single letters.
-        self.searching = words.split_whitespace().count() <= SEARCHED && words.split(|c: char| !c.is_alphanumeric()).any(|word| word.chars().nth(1).is_some());
+        self.searching = words.split_whitespace().count() <= SEARCHED
+            && words.split(|c: char| !c.is_alphanumeric()).any(|word| word.chars().nth(1).is_some());
         if !self.searching {
             (self.search, self.said) = (Task::ready(()), Ok(Vec::new()));
             return;
@@ -125,7 +129,12 @@ impl Chooser {
             None => Vec::new(),
             Some(Open::Menu) => {
                 let none = self.sessions("").is_empty().then(|| "There is no other one".into());
-                vec![Row::Add(Add::Picture, None), Row::Add(Add::File, None), Row::Add(Add::Session, none), Row::Add(Add::Command, self.no_commands())]
+                vec![
+                    Row::Add(Add::Picture, None),
+                    Row::Add(Add::File, None),
+                    Row::Add(Add::Session, none),
+                    Row::Add(Add::Command, self.no_commands()),
+                ]
             }
             Some(Open::Fitting(Asks::File, _, words)) => {
                 let files = self.files.iter().flatten().next();
@@ -135,11 +144,17 @@ impl Chooser {
             Some(Open::Fitting(Asks::Command, _, words)) => {
                 let all = self.commands.as_ref().and_then(|all| all.as_ref().ok()).into_iter().flatten();
                 let words = words.to_lowercase();
-                let (begin, hold): (Vec<_>, Vec<_>) = all.filter(|c| c.name.to_lowercase().contains(&words)).cloned().partition(|c| c.name.to_lowercase().starts_with(&words));
+                let (begin, hold): (Vec<_>, Vec<_>) = all
+                    .filter(|c| c.name.to_lowercase().contains(&words))
+                    .cloned()
+                    .partition(|c| c.name.to_lowercase().starts_with(&words));
                 begin.into_iter().chain(hold).map(Row::Command).collect()
             }
         };
-        self.selected = lit.and_then(|lit| self.rows.iter().position(|row| row.same(&lit))).or_else(|| self.rows.iter().position(|row| !row.off())).unwrap_or(0);
+        self.selected = lit
+            .and_then(|lit| self.rows.iter().position(|row| row.same(&lit)))
+            .or_else(|| self.rows.iter().position(|row| !row.off()))
+            .unwrap_or(0);
         self.arrange();
         self.show_lit();
         cx.notify();
@@ -155,7 +170,8 @@ impl Chooser {
 
     /// The sessions with the words in their name, and below them those in which the words were said.
     fn fitting(&self, words: &str) -> Vec<Row> {
-        let mut rows: Vec<Row> = self.sessions(words).into_iter().take(mention::MOST).map(|session| Row::Session(session, None)).collect();
+        let mut rows: Vec<Row> =
+            self.sessions(words).into_iter().take(mention::MOST).map(|session| Row::Session(session, None)).collect();
         let (named, all) = (rows.len(), self.shared.sessions.borrow());
         let here = if let Some(Target::Session { id, .. }) = &self.target { id.as_str() } else { "" };
         for Found { session: id, hits, .. } in self.said.iter().flatten().filter(|found| found.session != here) {
@@ -173,9 +189,13 @@ impl Chooser {
         for (ix, row) in self.rows.iter().enumerate() {
             let heading: Option<SharedString> = match (row, &self.open, &self.target) {
                 (Row::File(_), _, Some(target)) => Some(format!("Files in {}", target.project()).into()),
-                (Row::Command(_), _, Some(Target::Session { agent, .. })) => Some(format!("Commands of {agent}").into()),
+                (Row::Command(_), _, Some(Target::Session { agent, .. })) => {
+                    Some(format!("Commands of {agent}").into())
+                }
                 (Row::Session(_, Some(_)), ..) => Some("More sessions".into()),
-                (Row::Session(..), Some(Open::Fitting(_, _, words)), _) => Some(if words.is_empty() { "Latest sessions" } else { "Sessions" }.into()),
+                (Row::Session(..), Some(Open::Fitting(_, _, words)), _) => {
+                    Some(if words.is_empty() { "Latest sessions" } else { "Sessions" }.into())
+                }
                 _ => None,
             };
             if heading != group {
@@ -200,9 +220,13 @@ impl Chooser {
     /// What was asked for is still being looked for.
     pub(super) fn waits(&self) -> bool {
         match &self.open {
-            Some(Open::Fitting(Asks::Command, ..)) => self.commands.is_none() && matches!(self.target, Some(Target::Session { .. })),
+            Some(Open::Fitting(Asks::Command, ..)) => {
+                self.commands.is_none() && matches!(self.target, Some(Target::Session { .. }))
+            }
             // With a space it is only a name when a file has it.
-            Some(Open::Fitting(Asks::File, _, words)) => self.files.is_none() && self.target.is_some() && !words.contains(char::is_whitespace),
+            Some(Open::Fitting(Asks::File, _, words)) => {
+                self.files.is_none() && self.target.is_some() && !words.contains(char::is_whitespace)
+            }
             Some(Open::Fitting(Asks::Session, ..)) => self.searching,
             Some(Open::Menu) | None => false,
         }
@@ -214,7 +238,9 @@ impl Chooser {
             (_, Some(Target::Task { .. }) | None) => Some("Only in an open session".into()),
             (None, _) => Some("Looking for commands".into()),
             (Some(Err(why)), _) => Some(why.clone().into()),
-            (Some(Ok(all)), Some(Target::Session { agent, .. })) => all.is_empty().then(|| format!("{agent} takes none from here").into()),
+            (Some(Ok(all)), Some(Target::Session { agent, .. })) => {
+                all.is_empty().then(|| format!("{agent} takes none from here").into())
+            }
         }
     }
 
@@ -222,7 +248,9 @@ impl Chooser {
     /// so is a `/`, so then there is no list.
     fn nothing(&self) -> Option<(SharedString, bool)> {
         match (&self.open, &self.files) {
-            (Some(Open::Fitting(Asks::Session, ..)), _) => self.said.as_ref().err().map(|_| ("The messages could not be searched".into(), true)),
+            (Some(Open::Fitting(Asks::Session, ..)), _) => {
+                self.said.as_ref().err().map(|_| ("The messages could not be searched".into(), true))
+            }
             (Some(Open::Fitting(Asks::File, _, words)), files) if !words.contains(char::is_whitespace) => match files {
                 None => self.target.is_none().then(|| ("Choose a project to see its files".into(), false)),
                 Some(Err(why)) => Some((format!("The files cannot be listed. {why}").into(), true)),

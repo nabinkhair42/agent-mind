@@ -21,9 +21,15 @@ const TITLE: &str = "Devices on this network";
 
 enum Look {
     Off,
-    Starting { _task: Task<()> },
+    Starting {
+        _task: Task<()>,
+    },
     /// Dropping `looking` ends it, and hides this computer.
-    On { looking: Looking, since: Instant, _ticking: Task<()> },
+    On {
+        looking: Looking,
+        since: Instant,
+        _ticking: Task<()>,
+    },
 }
 
 pub struct Finder {
@@ -57,7 +63,18 @@ impl Finder {
                 this.act(|looking| looking.code(&code), window, cx);
             }
         });
-        Self { shared, name: None, look: Look::Off, failed: None, now: Nearby::default(), code, focus, showing, button, _typed: typed }
+        Self {
+            shared,
+            name: None,
+            look: Look::Off,
+            failed: None,
+            now: Nearby::default(),
+            code,
+            focus,
+            showing,
+            button,
+            _typed: typed,
+        }
     }
 
     pub fn read_name(&mut self, cx: &mut Context<Self>) {
@@ -144,12 +161,14 @@ impl Finder {
     }
 
     fn cancel(&self, id: impl Into<ElementId>, cx: &mut Context<Self>) -> Button {
-        quiet_button(id, "Cancel", cx).accessibility_label("Cancel connecting").on_click(cx.listener(|this, event: &ClickEvent, window, cx| {
-            // It stands where Connect was, so a double click there would end at once what it began.
-            if event.click_count() < 2 {
-                this.act(Looking::cancel, window, cx);
-            }
-        }))
+        quiet_button(id, "Cancel", cx).accessibility_label("Cancel connecting").on_click(cx.listener(
+            |this, event: &ClickEvent, window, cx| {
+                // It stands where Connect was, so a double click there would end at once what it began.
+                if event.click_count() < 2 {
+                    this.act(Looking::cancel, window, cx);
+                }
+            },
+        ))
     }
 
     /// Before looking, and once it has ended.
@@ -165,12 +184,20 @@ impl Finder {
         }
         let title = div().font_weight(FontWeight::MEDIUM).child(TITLE);
         let text = v_flex().items_center().gap(px(2.)).text_center().child(title).child(say("nearby-note", note, cx));
-        v_flex().items_center().py(theme::WIDE).gap(theme::NEAR).child(drawing(cx)).child(text).child(button).into_any_element()
+        v_flex()
+            .items_center()
+            .py(theme::WIDE)
+            .gap(theme::NEAR)
+            .child(drawing(cx))
+            .child(text)
+            .child(button)
+            .into_any_element()
     }
 
     fn list(&self, since: Instant, cx: &mut Context<Self>) -> AnyElement {
         let found = &self.now.found;
-        let note = outcome(&self.now.step).unwrap_or_else(|| Ok(searching(!found.is_empty(), since.elapsed(), self.now.blocked).into()));
+        let note = outcome(&self.now.step)
+            .unwrap_or_else(|| Ok(searching(!found.is_empty(), since.elapsed(), self.now.blocked).into()));
         let note = note.map(SharedString::from).map_err(SharedString::from);
         let top = match &self.now.over {
             Some(why) => {
@@ -178,16 +205,23 @@ impl Finder {
                 // How the last attempt ended can say what the person must do now, so it stays beside this.
                 match outcome(&self.now.step) {
                     None => self.before(ended, cx),
-                    Some(_) => v_flex().child(say("nearby-ended", note, cx).pt(theme::NEAR)).child(self.before(ended, cx)).into_any_element(),
+                    Some(_) => v_flex()
+                        .child(say("nearby-ended", note, cx).pt(theme::NEAR))
+                        .child(self.before(ended, cx))
+                        .into_any_element(),
                 }
             }
             None => {
                 let looking = parts::badge(Tone::Busy, "Looking", cx);
-                let stop = quiet_button("look", "Stop", cx).track_focus(&self.button).accessibility_label("Stop looking for devices").on_click(cx.listener(|this, _, window, cx| {
-                    this.stop(cx);
-                    this.button.focus(window, cx);
-                }));
-                row("nearby-note", TITLE, note, h_flex().gap(theme::NEAR).child(looking).child(stop), cx).into_any_element()
+                let stop = quiet_button("look", "Stop", cx)
+                    .track_focus(&self.button)
+                    .accessibility_label("Stop looking for devices")
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.stop(cx);
+                        this.button.focus(window, cx);
+                    }));
+                row("nearby-note", TITLE, note, h_flex().gap(theme::NEAR).child(looking).child(stop), cx)
+                    .into_any_element()
             }
         };
         let calling = match &self.now.step {
@@ -195,7 +229,8 @@ impl Finder {
             _ => None,
         };
         let shown = self.now.over.is_none() || calling.is_some();
-        let mut rows: Vec<AnyElement> = found.iter().filter(|_| shown).map(|one| self.found(one, calling, cx).into_any_element()).collect();
+        let mut rows: Vec<AnyElement> =
+            found.iter().filter(|_| shown).map(|one| self.found(one, calling, cx).into_any_element()).collect();
         // It left the list, but may still answer.
         if calling.is_some_and(|id| !found.iter().any(|one| one.id == id)) {
             let cancel = self.cancel("cancel-call", cx);
@@ -207,7 +242,9 @@ impl Finder {
         }
         // The lines between them reach the edges of the surface, as between the other rows.
         let border = cx.theme().sidebar_accent;
-        let rows = rows.into_iter().map(|row| div().mx(-theme::NEAR).px(theme::NEAR).border_t_1().border_color(border).child(row));
+        let rows = rows
+            .into_iter()
+            .map(|row| div().mx(-theme::NEAR).px(theme::NEAR).border_t_1().border_color(border).child(row));
         v_flex().child(top).children(rows).into_any_element()
     }
 
@@ -220,13 +257,19 @@ impl Finder {
             self.cancel("act", cx)
         } else {
             let button = quiet_button("act", "Connect", cx).accessibility_label(format!("Connect {}", one.name));
-            button.on_click(cx.listener(move |this, _, window, cx| this.act(|looking| looking.connect(&id), window, cx)))
+            button
+                .on_click(cx.listener(move |this, _, window, cx| this.act(|looking| looking.connect(&id), window, cx)))
         };
         let button = button.disabled(calling.is_some() && !called);
-        let note: Vec<&str> = called.then_some(CALLING).into_iter().chain(one.same_name.then_some("Your team already has a device with this name.")).collect();
+        let note: Vec<&str> = called
+            .then_some(CALLING)
+            .into_iter()
+            .chain(one.same_name.then_some("Your team already has a device with this name."))
+            .collect();
         let name = div().truncate().child(format!("\"{}\"", one.name));
         let note = (!note.is_empty()).then(|| say("act-note", Ok(note.join(" ").into()), cx));
-        computer(line(name, div().children(note), button), assets::IconName::Monitor, true, cx).id(SharedString::from(one.id.clone()))
+        computer(line(name, div().children(note), button), assets::IconName::Monitor, true, cx)
+            .id(SharedString::from(one.id.clone()))
     }
 
     /// The code to type on the other computer, the field for the one that it shows, or that it connects.
@@ -253,10 +296,17 @@ impl Finder {
                 (number.into_any_element(), Ok(sharing(*here, *there, *removed)))
             }
             Step::Typing { here, there, removed, wrong } => {
-                let note = if *wrong == 0 { Ok(sharing(*here, *there, *removed)) } else { Err("That is not the code. Type it once more.".into()) };
+                let note = if *wrong == 0 {
+                    Ok(sharing(*here, *there, *removed))
+                } else {
+                    Err("That is not the code. Type it once more.".into())
+                };
                 (OtpInput::new(&self.code).with_size(Size::Large).into_any_element(), note)
             }
-            step => (parts::spinner(theme::ICON, theme.muted_foreground).into_any_element(), outcome(step).unwrap_or(Ok(String::new()))),
+            step => (
+                parts::spinner(theme::ICON, theme.muted_foreground).into_any_element(),
+                outcome(step).unwrap_or(Ok(String::new())),
+            ),
         };
         let cancel = (self.now.step != Step::Connecting).then(|| self.cancel("cancel-code", cx));
         let note = note.map(SharedString::from).map_err(SharedString::from);
@@ -301,9 +351,14 @@ impl Render for Finder {
             Look::On { since, .. } => self.list(*since, cx),
             Look::Off | Look::Starting { .. } => {
                 let note = match (&self.failed, &self.name) {
-                    (Some(why), _) => over(&Over::Broken(why.clone())).map(SharedString::from).map_err(SharedString::from),
+                    (Some(why), _) => {
+                        over(&Over::Broken(why.clone())).map(SharedString::from).map_err(SharedString::from)
+                    }
                     (None, None) => Ok("Reading the name of this device.".into()),
-                    (None, Some(Ok(name))) => Ok(format!("Everyone on this network will see this device as \"{name}\" for ten minutes.").into()),
+                    (None, Some(Ok(name))) => {
+                        Ok(format!("Everyone on this network will see this device as \"{name}\" for ten minutes.")
+                            .into())
+                    }
                     (None, Some(Err(why))) => Err(format!("The name of this device cannot be read. {why}").into()),
                 };
                 self.before(note, cx)

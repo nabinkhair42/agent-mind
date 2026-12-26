@@ -35,7 +35,12 @@ fn file(nr: usize, name: &str, bytes: &[u8]) -> Attached {
 async fn files_and_pictures_cross_and_only_inside_the_team() {
     let net = Net::new();
     let picture = [b"\x89PNG\r\n\x1a\n".to_vec(), vec![7; 3_000_000]].concat();
-    let ana = Folder { data: net.dir("ana's data"), new: true, taken: Arc::default(), pictures: vec![Some(picture.clone()), None, Some(picture.clone())] };
+    let ana = Folder {
+        data: net.dir("ana's data"),
+        new: true,
+        taken: Arc::default(),
+        pictures: vec![Some(picture.clone()), None, Some(picture.clone())],
+    };
     let (a, b) = (net.open("ana", ana.clone()).await, net.open("ben", ()).await);
     let running = tokio::spawn(a.clone().run());
     b.join(&invite(&a)).await.unwrap();
@@ -52,7 +57,8 @@ async fn files_and_pictures_cross_and_only_inside_the_team() {
         assert_eq!(b.give_files(&id, &both).await, Ok(()));
     }
     assert_eq!(ana.taken.load(Ordering::SeqCst), 2, "what is there is not sent again");
-    let there = |place: &str, name: &str| std::fs::read(agentmind::attached::theirs(&ana.data.join(place), &b.id()).join(name));
+    let there =
+        |place: &str, name: &str| std::fs::read(agentmind::attached::theirs(&ana.data.join(place), &b.id()).join(name));
     assert_eq!(there("pictures", &format!("agentmind-{:032x}.png", 1)).unwrap(), picture);
     assert_eq!(there("files", &format!("agentmind-{:032x}-run.log", 2)).unwrap(), log);
 

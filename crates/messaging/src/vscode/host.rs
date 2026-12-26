@@ -1,8 +1,8 @@
 //! The line to one editor that runs, and the questions it answers.
 
-use super::{ARCHIVED, EFFORT, Endpoint, IDS, IN_PROGRESS, LARGEST, file_path, fork, held, VERSIONS, took};
-use crate::local::{Limited, Timed, Until, connect};
+use super::{ARCHIVED, EFFORT, Endpoint, IDS, IN_PROGRESS, LARGEST, VERSIONS, file_path, fork, held, took};
 use crate::Res;
+use crate::local::{Limited, Timed, Until, connect};
 use agentmind::models::{self, Model, is_id};
 use serde_json::{Value, json};
 use std::io::{BufRead, BufReader, Read, Write};
@@ -78,7 +78,8 @@ impl Host {
 
     /// The chat of a session that `sessions` found, or that is open.
     pub(super) fn chat(&mut self, session: &str) -> Option<String> {
-        let known = held(&IDS).iter().find(|(key, id)| key[0] == self.name && *id == session).map(|(key, _)| key[1].clone());
+        let known =
+            held(&IDS).iter().find(|(key, id)| key[0] == self.name && *id == session).map(|(key, _)| key[1].clone());
         known.or_else(|| self.sessions(&[]).ok()?.into_iter().find(|open| open.id == session).map(|open| open.chat))
     }
 
@@ -94,13 +95,19 @@ impl Host {
         let action = json!({ "type": "chat/configChanged", "config": setting });
         let _ = self.ask("dispatchAction", json!({ "channel": chat, "clientSeq": 1, "action": action }));
         let now = self.call("subscribe", json!({ "channel": chat, "view": { "turns": 1 } })).unwrap_or_default();
-        if took(&now["snapshot"]["state"]["config"]["values"], setting) { Ok(()) } else { Err("VS Code did not change the mode, so nothing was sent.".into()) }
+        if took(&now["snapshot"]["state"]["config"]["values"], setting) {
+            Ok(())
+        } else {
+            Err("VS Code did not change the mode, so nothing was sent.".into())
+        }
     }
 
     /// The models for Copilot, as the editor describes them.
     pub(super) fn offers(&mut self) -> Res<Vec<Value>> {
         let root = self.call("subscribe", json!({ "channel": "ahp-root://" }))?;
-        let agents = root["snapshot"]["state"]["agents"].as_array().ok_or("VS Code did not list its models in a form AgentMind can read.")?;
+        let agents = root["snapshot"]["state"]["agents"]
+            .as_array()
+            .ok_or("VS Code did not list its models in a form AgentMind can read.")?;
         let copilot = agents.iter().find(|agent| agent["provider"] == "copilotcli");
         Ok(copilot.and_then(|agent| agent["models"].as_array()).cloned().unwrap_or_default())
     }
@@ -110,8 +117,16 @@ impl Host {
         let model = |row: &Value| {
             let id = row["id"].as_str().filter(|id| is_id(id) && row["policyState"] != "disabled")?;
             let effort = &row["configSchema"]["properties"][EFFORT];
-            let efforts: Vec<String> = effort["enum"].as_array().into_iter().flatten().filter_map(Value::as_str).filter(|id| is_id(id)).map(String::from).collect();
-            let usual = effort["default"].as_str().filter(|usual| efforts.iter().any(|known| known == usual)).map(String::from);
+            let efforts: Vec<String> = effort["enum"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_str)
+                .filter(|id| is_id(id))
+                .map(String::from)
+                .collect();
+            let usual =
+                effort["default"].as_str().filter(|usual| efforts.iter().any(|known| known == usual)).map(String::from);
             Some(Model { id: id.into(), name: models::name(id), efforts, effort: usual })
         };
         Ok(self.offers()?.iter().filter_map(model).collect())
@@ -127,7 +142,11 @@ impl Host {
         let mut found = Vec::new();
         for item in listed["items"].as_array().into_iter().flatten().filter(|item| item["provider"] == "copilotcli") {
             let folder = item["workingDirectories"][0].as_str().map(file_path).unwrap_or_default();
-            let wanted = |id: &str| finished.iter().any(|(session, cwd)| Path::new(cwd) == Path::new(&folder) && (id.is_empty() || session == id));
+            let wanted = |id: &str| {
+                finished
+                    .iter()
+                    .any(|(session, cwd)| Path::new(cwd) == Path::new(&folder) && (id.is_empty() || session == id))
+            };
             let new: bool = recent.query_row([item["modifiedAt"].as_str()], |r| r.get(0))?;
             for (chat, status) in fork::chats(item) {
                 let open = status & IN_PROGRESS != 0 || new;
@@ -161,7 +180,12 @@ impl Host {
     /// What a request gave, or why it was refused.
     pub fn result(&self, method: &str, mut answer: Value) -> Res<Value> {
         match answer.get("error") {
-            Some(error) => Err(format!("{} refused {method}: {}", self.app, error["message"].as_str().unwrap_or("no reason given")).into()),
+            Some(error) => Err(format!(
+                "{} refused {method}: {}",
+                self.app,
+                error["message"].as_str().unwrap_or("no reason given")
+            )
+            .into()),
             None => Ok(answer["result"].take()),
         }
     }
@@ -182,7 +206,9 @@ impl Host {
 
     /// Sends one text frame. A client masks every frame; the mask need not be hard to guess.
     pub fn write(&mut self, text: &str) -> std::io::Result<()> {
-        let mask = (std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.subsec_nanos()) ^ self.next_id as u32).to_le_bytes();
+        let mask = (std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.subsec_nanos())
+            ^ self.next_id as u32)
+            .to_le_bytes();
         let mut frame = vec![0x81];
         match text.len() {
             n if n < 126 => frame.push(0x80 | n as u8),

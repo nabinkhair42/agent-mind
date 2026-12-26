@@ -5,8 +5,8 @@ use crate::ui::{Shared, now, parts};
 use agentmind_desktop::app::{Choice, from_computer};
 use agentmind_desktop::drafts::{Edit, Mentioned, Next, whole};
 use agentmind_desktop::{queue, words};
-use gpui_kit::*;
 use gpui_kit::component::WindowExt as _;
+use gpui_kit::*;
 use std::time::Duration;
 
 /// How often a follow-up is held while somebody edits it. It ends by itself after 30 seconds.
@@ -49,7 +49,9 @@ impl Composer {
         if self.edited() == Some(followup) {
             return self.focus(window, cx);
         }
-        let Some(text) = self.queue.iter().find(|f| f.id == followup && f.editable).map(|f| f.text.clone()) else { return };
+        let Some(text) = self.queue.iter().find(|f| f.id == followup && f.editable).map(|f| f.text.clone()) else {
+            return;
+        };
         {
             let mut drafts = self.shared.drafts();
             if drafts.edits.get(&id).is_some_and(|edit| edit.changed()) {
@@ -87,7 +89,10 @@ impl Composer {
     /// goes into the running turn.
     pub(super) fn send(&mut self, at_once: bool, window: &mut Window, cx: &mut Context<Self>) {
         let text = self.chooser.read(cx).whole(cx);
-        let Some(id) = self.id().filter(|_| self.open() && !text.trim().is_empty() && !self.chooser.read(cx).adding()) else { return };
+        let Some(id) = self.id().filter(|_| self.open() && !text.trim().is_empty() && !self.chooser.read(cx).adding())
+        else {
+            return;
+        };
         let named = self.chooser.read(cx).named(cx);
         let edit = self.shared.drafts().edits.get(&id).cloned();
         if let Some(edit) = edit {
@@ -144,10 +149,15 @@ impl Composer {
                         Ok(queued) => {
                             drafts.queued(&id, queued.id, &queued.whole);
                             if let Some(why) = queued.late {
-                                drafts.trouble(&id, format!("It waits, because it could not be sent now. {}", words::plainly(&why)));
+                                drafts.trouble(
+                                    &id,
+                                    format!("It waits, because it could not be sent now. {}", words::plainly(&why)),
+                                );
                             }
                         }
-                        Err(why) => drafts.came_back(&id, format!("Your follow-up was not queued. {}", words::plainly(&why))),
+                        Err(why) => {
+                            drafts.came_back(&id, format!("Your follow-up was not queued. {}", words::plainly(&why)))
+                        }
                     }
                 }
                 let _ = cx.update(|_, cx| shared.save_drafts(cx));
@@ -177,7 +187,12 @@ impl Composer {
         let new = edit.now.clone();
         let back = edit.clone();
         let ask = move || {
-            backend.reword(&to, edit.followup, &edit.whole, &whole(&new, &named, |id| backend.mention(id, from_computer(&to).is_none()))?)?;
+            backend.reword(
+                &to,
+                edit.followup,
+                &edit.whole,
+                &whole(&new, &named, |id| backend.mention(id, from_computer(&to).is_none()))?,
+            )?;
             // Without this answer it ends a little later.
             let _ = backend.hold_followup(&to, edit.followup, false);
             Ok(())
@@ -197,14 +212,28 @@ impl Composer {
     pub(super) fn send_again(&mut self, followup: i64, window: &mut Window, cx: &mut Context<Self>) {
         let Some(id) = self.id() else { return };
         let backend = self.shared.backend.clone();
-        self.hand_over("Your follow-up was not queued.", window, cx, move || backend.send_again(&id, followup), |_, _, _| {}, |_| {});
+        self.hand_over(
+            "Your follow-up was not queued.",
+            window,
+            cx,
+            move || backend.send_again(&id, followup),
+            |_, _, _| {},
+            |_| {},
+        );
         self.pressed = followup;
     }
 
     pub(super) fn send_now(&mut self, followup: i64, window: &mut Window, cx: &mut Context<Self>) {
         let Some(id) = self.id() else { return };
         let backend = self.shared.backend.clone();
-        self.hand_over("It waits, because it could not be sent now.", window, cx, move || backend.send_now(&id, followup), |_, _, _| {}, |_| {});
+        self.hand_over(
+            "It waits, because it could not be sent now.",
+            window,
+            cx,
+            move || backend.send_now(&id, followup),
+            |_, _, _| {},
+            |_| {},
+        );
         self.pressed = followup;
     }
 
@@ -220,7 +249,14 @@ impl Composer {
         let this = cx.weak_entity();
         window.open_alert_dialog(cx, move |alert, _, cx| {
             let this = this.clone();
-            parts::asking_to_lose(alert, "Remove this follow-up?", "Its text and pictures are gone for good.", "Remove", cx).on_ok(move |_, window, cx| {
+            parts::asking_to_lose(
+                alert,
+                "Remove this follow-up?",
+                "Its text and pictures are gone for good.",
+                "Remove",
+                cx,
+            )
+            .on_ok(move |_, window, cx| {
                 let _ = this.update(cx, |this, cx| this.remove(followup, window, cx));
                 true
             })
@@ -242,7 +278,14 @@ impl Composer {
                 this.focus(window, cx);
             }
         };
-        self.hand_over("The follow-up was not removed.", window, cx, move || backend.remove_followup(&to, followup), gone, |_| {});
+        self.hand_over(
+            "The follow-up was not removed.",
+            window,
+            cx,
+            move || backend.remove_followup(&to, followup),
+            gone,
+            |_| {},
+        );
     }
 
     /// The button that was pressed for this follow-up, or for all of them, is at work.

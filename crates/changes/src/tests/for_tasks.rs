@@ -42,7 +42,8 @@ fn a_worktree_has_a_branch_of_its_own_and_what_was_not_committed() {
     let run = format!("touch '{}'", trap.display());
     shop.put(".git/hooks/post-checkout", format!("#!/bin/sh\n{run}\n"));
     #[cfg(unix)]
-    fs::set_permissions(main.join(".git/hooks/post-checkout"), std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    fs::set_permissions(main.join(".git/hooks/post-checkout"), std::os::unix::fs::PermissionsExt::from_mode(0o755))
+        .unwrap();
     shop.git(&["config", "filter.trap.smudge", &format!("{run}; cat")]);
     shop.git(&["config", "filter.trap.clean", &format!("{run}; cat")]);
     shop.put(".git/info/attributes", "* filter=trap\n");
@@ -51,10 +52,17 @@ fn a_worktree_has_a_branch_of_its_own_and_what_was_not_committed() {
     let place = make(&main.join("web"), "refs/heads/dev", &root, "agentmind/cart-3f2a").unwrap();
     assert!(!trap.exists(), "something of the repository ran");
     assert_eq!(place, root.join("web"));
-    assert_eq!((read(root.join("web/cart.rs")).lines().next(), read(root.join("new.rs")).as_str()), (Some("ONE"), "new\n"));
+    assert_eq!(
+        (read(root.join("web/cart.rs")).lines().next(), read(root.join("new.rs")).as_str()),
+        (Some("ONE"), "new\n")
+    );
     assert!(!root.join("key.secret").exists() && root.join("dev.rs").exists());
     assert_eq!(before, fs::read(main.join(".git/index")).unwrap(), "the person's index is not touched");
-    assert_eq!(branches(&root).unwrap(), ("agentmind/cart-3f2a".into(), "dev".into()), "compared with where it began, not with main");
+    assert_eq!(
+        branches(&root).unwrap(),
+        ("agentmind/cart-3f2a".into(), "dev".into()),
+        "compared with where it began, not with main"
+    );
     fs::remove_file(main.join(".git/info/attributes")).unwrap();
     let log = shop.git(&["log", "--all", "--reflog", "--format=%s"]);
     assert!(!log.is_empty(), "git still reads the whole history");
@@ -63,7 +71,12 @@ fn a_worktree_has_a_branch_of_its_own_and_what_was_not_committed() {
     let other = root.parent().unwrap().join("other");
     make(&main, "refs/heads/old", &other, "agentmind/other-1").unwrap();
     assert!(!other.join("new.rs").exists() && !other.join("dev.rs").exists());
-    assert!(make(&main, "refs/heads/old", &other, "agentmind/other-1").unwrap_err().to_string().starts_with("Git refused: "));
+    assert!(
+        make(&main, "refs/heads/old", &other, "agentmind/other-1")
+            .unwrap_err()
+            .to_string()
+            .starts_with("Git refused: ")
+    );
     assert!(make(&main, "refs/heads/none", &other, "agentmind/x").unwrap_err().to_string().contains("no longer there"));
     assert!(make(&main, "--force", &other, "agentmind/x").is_err());
 }
@@ -98,7 +111,12 @@ fn work_comes_back_whole_or_not_at_all() {
     fs::remove_file(main.join("notes.md")).unwrap();
     assert_eq!(bring_back(&root, &main).unwrap(), 2);
     assert!(read(main.join("web/cart.rs")).contains("EIGHT") && read(main.join("notes.md")) == "from the agent\n");
-    assert!(fs::read_dir(main.join(".git")).unwrap().flatten().all(|f| !f.file_name().to_string_lossy().starts_with("agentmind")));
+    assert!(
+        fs::read_dir(main.join(".git"))
+            .unwrap()
+            .flatten()
+            .all(|f| !f.file_name().to_string_lossy().starts_with("agentmind"))
+    );
 
     // A worktree that an agent made has no notes of ours.
     let theirs = root.with_file_name("theirs");

@@ -43,8 +43,13 @@ pub fn follow(data: &Path, session: &str, out: impl Write) -> Res<()> {
 pub fn stop(data: &Path, session: &str, turn: &str) -> Res<bool> {
     let Some(pid) = turn.strip_prefix(JOB) else { return hand(data, session, "stop", turn).map(|()| false) };
     let rows = claude_rows(&[])?;
-    let row = rows.iter().find(|row| row["sessionId"] == session && row["kind"] == "background" && row["pid"].as_u64() == pid.parse().ok());
-    let Some(short) = row.and_then(|row| row["id"].as_str()).filter(|id| session.starts_with(id) && !id.is_empty()) else { return Ok(false) };
+    let row = rows.iter().find(|row| {
+        row["sessionId"] == session && row["kind"] == "background" && row["pid"].as_u64() == pid.parse().ok()
+    });
+    let Some(short) = row.and_then(|row| row["id"].as_str()).filter(|id| session.starts_with(id) && !id.is_empty())
+    else {
+        return Ok(false);
+    };
     run("claude", &["stop", short], None, QUICK)?.checked().map(|_| true)
 }
 
@@ -113,7 +118,11 @@ fn hand(data: &Path, session: &str, name: &str, text: &str) -> Res<()> {
 }
 
 /// `rest` waits, and gives what there is to say besides. None ends it.
-pub(super) fn says(waiting: &Path, mut out: impl Write, mut rest: impl FnMut(Duration) -> Option<Option<&'static str>>) -> Res<()> {
+pub(super) fn says(
+    waiting: &Path,
+    mut out: impl Write,
+    mut rest: impl FnMut(Duration) -> Option<Option<&'static str>>,
+) -> Res<()> {
     let (mut turn, mut last, stop) = (0, None, waiting.with_extension("stop"));
     loop {
         if turn % 50 == 0 {

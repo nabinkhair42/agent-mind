@@ -39,8 +39,16 @@ pub fn show(open: impl Fn(&mut App) + 'static, cx: &mut App) {
 const QUIT: &str = "quit";
 
 fn icon() -> Result<TrayIcon, Box<dyn std::error::Error>> {
-    let menu = Menu::with_items(&[&MenuItem::with_id("open", "Open AgentMind", true, None), &MenuItem::with_id(QUIT, "Quit AgentMind", true, None)])?;
+    let menu = Menu::with_items(&[
+        &MenuItem::with_id("open", "Open AgentMind", true, None),
+        &MenuItem::with_id(QUIT, "Quit AgentMind", true, None),
+    ])?;
     // `build.rs` puts the icon into the program under this number.
     let icon = Icon::from_resource(1, None)?;
-    Ok(TrayIconBuilder::new().with_icon(icon).with_tooltip("AgentMind").with_menu(Box::new(menu)).with_menu_on_left_click(false).build()?)
+    Ok(TrayIconBuilder::new()
+        .with_icon(icon)
+        .with_tooltip("AgentMind")
+        .with_menu(Box::new(menu))
+        .with_menu_on_left_click(false)
+        .build()?)
 }

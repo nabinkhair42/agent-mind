@@ -40,7 +40,11 @@ impl Shell {
             }
             What::HandOver => {
                 let named = self.sessions.iter().find(|s| s.id == *id).cloned();
-                let Some((named, agent)) = named.and_then(|named| Some((named.clone(), self.shared.next_agent(&named)?))) else { return };
+                let Some((named, agent)) =
+                    named.and_then(|named| Some((named.clone(), self.shared.next_agent(&named)?)))
+                else {
+                    return;
+                };
                 self.task.update(cx, |task, cx| task.hand_over(named, agent, window, cx));
                 return self.new_task(window, cx);
             }
@@ -98,7 +102,13 @@ impl Shell {
             let this = this.clone();
             let session = session.clone();
             let written = name.clone();
-            let alert = parts::asking(alert, "Rename session", "Only on this device. Without a name, it has the title from its agent.", "Rename", cx);
+            let alert = parts::asking(
+                alert,
+                "Rename session",
+                "Only on this device. Without a name, it has the title from its agent.",
+                "Rename",
+                cx,
+            );
             alert.child(Input::new(&name).aria_label("Name")).on_ok(move |_, window, cx| {
                 let name = written.read(cx).value();
                 let _ = this.update(cx, |this, cx| {
@@ -131,7 +141,9 @@ impl Shell {
             let done = deleting.await;
             let _ = this.update_in(cx, |this, window, cx| {
                 if let Err(why) = done {
-                    return Toast::new("deleted", Tone::Bad, "The session was not deleted").about(words::plainly(&why)).show(window, cx);
+                    return Toast::new("deleted", Tone::Bad, "The session was not deleted")
+                        .about(words::plainly(&why))
+                        .show(window, cx);
                 }
                 this.shared.kept().forget(&ids);
                 this.shared.drafts().drop_all(&ids);
@@ -178,21 +190,34 @@ impl Shell {
             let _ = this.update_in(cx, |this, window, cx| {
                 let left = match left {
                     Ok(left) => left,
-                    Err(why) => return Toast::new(WORKTREE, Tone::Bad, "The worktree was not removed").about(why).show(window, cx),
+                    Err(why) => {
+                        return Toast::new(WORKTREE, Tone::Bad, "The worktree was not removed")
+                            .about(why)
+                            .show(window, cx);
+                    }
                 };
                 let backend = this.shared.backend.clone();
                 window.open_alert_dialog(cx, move |alert, _, cx| {
                     let backend = backend.clone();
                     let id = session.id.clone();
                     let left = left.clone();
-                    parts::asking_to_lose(alert, "Remove worktree?", words::removing(&left), "Remove", cx).on_ok(move |_, window, cx| {
-                        let backend = backend.clone();
-                        let id = id.clone();
-                        let left = left.clone();
-                        let work = move || backend.remove_worktree(&id, &left).map(|_| "Its session is still here.".into());
-                        report(work, ["Removing the worktree", "Worktree removed", "The worktree was not removed"], window, cx);
-                        true
-                    })
+                    parts::asking_to_lose(alert, "Remove worktree?", words::removing(&left), "Remove", cx).on_ok(
+                        move |_, window, cx| {
+                            let backend = backend.clone();
+                            let id = id.clone();
+                            let left = left.clone();
+                            let work = move || {
+                                backend.remove_worktree(&id, &left).map(|_| "Its session is still here.".into())
+                            };
+                            report(
+                                work,
+                                ["Removing the worktree", "Worktree removed", "The worktree was not removed"],
+                                window,
+                                cx,
+                            );
+                            true
+                        },
+                    )
                 });
             });
         })
@@ -201,7 +226,12 @@ impl Shell {
 }
 
 /// Works away from the window's thread. One toast says that it runs, and then that it worked or failed.
-fn report(work: impl FnOnce() -> Reply<String> + Send + 'static, [runs, good, bad]: [&'static str; 3], window: &mut Window, cx: &mut App) {
+fn report(
+    work: impl FnOnce() -> Reply<String> + Send + 'static,
+    [runs, good, bad]: [&'static str; 3],
+    window: &mut Window,
+    cx: &mut App,
+) {
     Toast::new(WORKTREE, Tone::Busy, runs).show(window, cx);
     let working = cx.background_spawn(async move { work() });
     let told = async move |cx: &mut AsyncWindowContext| {

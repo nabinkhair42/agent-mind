@@ -2,7 +2,6 @@
 
 mod drawn;
 
-use drawn::{buttons, edges, target};
 use super::session_menu::{Asked, Menus, What};
 use super::settings::Page;
 use super::{Down, Left, NewTask, Open, Right, Search, Shared, Up, icons, in_bar, in_menu, toggle_at};
@@ -11,6 +10,7 @@ use agentmind_desktop::board::difference;
 use agentmind_desktop::graph::Session;
 use agentmind_desktop::kept::project_pin;
 use agentmind_desktop::sidebar::{Line, Unfolded, fold, hold, lines};
+use drawn::{buttons, edges, target};
 use gpui_kit::component::menu::{AppMenuBar, ShowContextMenu};
 use gpui_kit::component::scroll::Scrollbar;
 use gpui_kit::component::{ActiveTheme as _, Icon, IconName, Sizable as _, TitleBar, h_flex, v_flex};
@@ -184,7 +184,8 @@ impl Sidebar {
 
     /// The session before or after the one on screen, in the order of the rows.
     pub fn beside(&self, step: isize) -> Option<String> {
-        let ids: Vec<&String> = self.lines.iter().filter_map(|line| if let Line::Session(s) = line { Some(&s.id) } else { None }).collect();
+        let ids: Vec<&String> =
+            self.lines.iter().filter_map(|line| if let Line::Session(s) = line { Some(&s.id) } else { None }).collect();
         let at = ids.iter().position(|id| self.page == Go::Session(id.to_string()))?;
         ids.get(at.checked_add_signed(step)?).map(|id| id.to_string())
     }
@@ -243,7 +244,10 @@ impl Sidebar {
 
     /// The session that the arrow keys are on.
     fn chosen(&self) -> Option<&Arc<Session>> {
-        self.lines.iter().find_map(|line| if let Line::Session(s) = line { Some(s) } else { None }.filter(|s| self.cursor == Go::Session(s.id.clone())))
+        self.lines.iter().find_map(|line| {
+            if let Line::Session(s) = line { Some(s) } else { None }
+                .filter(|s| self.cursor == Go::Session(s.id.clone()))
+        })
     }
 
     /// To the next button in the row of the arrow keys, and from the first one back to the row itself.
@@ -263,7 +267,11 @@ impl Sidebar {
     }
 
     fn enter(&mut self, cx: &mut Context<Self>) {
-        let id = if let Go::Project(name) = &self.cursor { Some(project_pin(name)) } else { self.chosen().map(|session| session.id.clone()) };
+        let id = if let Go::Project(name) = &self.cursor {
+            Some(project_pin(name))
+        } else {
+            self.chosen().map(|session| session.id.clone())
+        };
         match (self.button, id) {
             (Some(what), Some(id)) => self.ask(id, what, cx),
             _ => self.press(self.cursor.clone(), cx),
@@ -295,12 +303,18 @@ impl Sidebar {
 impl Render for Sidebar {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let actions = if self.in_settings() {
-            let mut rows = vec![div().pb(theme::NEAR).child(self.action(Go::Back, "Back to app", None, Icon::new(IconName::ArrowLeft), window, cx)).into_any_element()];
+            let mut rows = vec![
+                div()
+                    .pb(theme::NEAR)
+                    .child(self.action(Go::Back, "Back to app", None, Icon::new(IconName::ArrowLeft), window, cx))
+                    .into_any_element(),
+            ];
             let mut group = "";
             for page in Page::ALL {
                 if group != page.group() {
                     group = page.group();
-                    let name = h_flex().h(theme::NAV_ROW).px(PAD + px(1.)).text_color(theme::label(cx.theme())).child(group);
+                    let name =
+                        h_flex().h(theme::NAV_ROW).px(PAD + px(1.)).text_color(theme::label(cx.theme())).child(group);
                     rows.push(name.when(group != Page::ALL[0].group(), |d| d.mt(theme::NEAR)).into_any_element());
                 }
                 rows.push(self.action(Go::Settings(page), page.name(), None, page.icon(), window, cx));
@@ -308,12 +322,19 @@ impl Render for Sidebar {
             rows
         } else {
             vec![
-            self.action(Go::NewTask, "New task", Some(&NewTask), Icon::new(IconName::Plus), window, cx),
-            self.action(Go::Search, "Search", Some(&Search), Icon::new(IconName::Search), window, cx),
-            self.action(Go::Board, "Board", None, Icon::new(assets::IconName::SquareKanban), window, cx),
+                self.action(Go::NewTask, "New task", Some(&NewTask), Icon::new(IconName::Plus), window, cx),
+                self.action(Go::Search, "Search", Some(&Search), Icon::new(IconName::Search), window, cx),
+                self.action(Go::Board, "Board", None, Icon::new(assets::IconName::SquareKanban), window, cx),
             ]
         };
-        let actions = v_flex().flex_none().w_full().px(theme::CLOSE).pt(theme::TIGHT).pb(theme::CLOSE).gap(px(2.)).children(actions);
+        let actions = v_flex()
+            .flex_none()
+            .w_full()
+            .px(theme::CLOSE)
+            .pt(theme::TIGHT)
+            .pb(theme::CLOSE)
+            .gap(px(2.))
+            .children(actions);
         let theme = cx.theme();
         let (side, line) = (theme.sidebar, theme.border);
         self.menus.forget();
@@ -344,11 +365,19 @@ impl Render for Sidebar {
             .text_size(theme::BODY)
             .text_color(cx.theme().sidebar_foreground);
 
-        let top = TitleBar::new().window_controls(false).h(theme::HEADER).pl(toggle_at(window, cx) + theme::TOGGLE + theme::CLOSE).bg(side).border_b_0();
-        let name = h_flex().gap(theme::CLOSE).child(icons::agentmind().with_size(theme::ICON).flex_none()).map(|d| match &self.menu {
-            Some(menu) => d.child(in_bar(menu.clone())),
-            None => d.child(div().font_weight(FontWeight::SEMIBOLD).child("AgentMind")),
-        });
+        let top = TitleBar::new()
+            .window_controls(false)
+            .h(theme::HEADER)
+            .pl(toggle_at(window, cx) + theme::TOGGLE + theme::CLOSE)
+            .bg(side)
+            .border_b_0();
+        let name =
+            h_flex().gap(theme::CLOSE).child(icons::agentmind().with_size(theme::ICON).flex_none()).map(
+                |d| match &self.menu {
+                    Some(menu) => d.child(in_bar(menu.clone())),
+                    None => d.child(div().font_weight(FontWeight::SEMIBOLD).child("AgentMind")),
+                },
+            );
         let view = view
             .bg(side)
             .border_r_1()
@@ -360,19 +389,18 @@ impl Render for Sidebar {
             return view;
         }
         let rows = list(self.list.clone(), cx.processor(|this, ix, window, cx| this.line(ix, window, cx))).size_full();
-        view
-            .child(
-                div()
-                    .id("projects")
-                    .role(Role::List)
-                    .aria_label("Projects")
-                    .relative()
-                    .flex_1()
-                    .min_h_0()
-                    .child(rows)
-                    .child(edges(self.list.clone()))
-                    .child(Scrollbar::vertical(&self.list)),
-            )
-            .child(h_flex().flex_none().h(theme::FOOTER).px(theme::CLOSE).child(self.user(cx)))
+        view.child(
+            div()
+                .id("projects")
+                .role(Role::List)
+                .aria_label("Projects")
+                .relative()
+                .flex_1()
+                .min_h_0()
+                .child(rows)
+                .child(edges(self.list.clone()))
+                .child(Scrollbar::vertical(&self.list)),
+        )
+        .child(h_flex().flex_none().h(theme::FOOTER).px(theme::CLOSE).child(self.user(cx)))
     }
 }

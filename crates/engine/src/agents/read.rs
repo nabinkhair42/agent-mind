@@ -1,7 +1,7 @@
 //! Reads what is new in the transcripts, again and again.
 
-use super::{Agents, LONG, LOOK, PAUSE, Res, SOON, safely, wait};
 use super::folders::Folders;
+use super::{Agents, LONG, LOOK, PAUSE, Res, SOON, safely, wait};
 use crate::graph::Agent;
 use crate::import::{self, Failed, RETRY};
 use agentmind::ingest::Ingester;
@@ -44,7 +44,13 @@ struct Look {
 }
 
 /// `worked` hears which agents did something.
-pub(super) fn read(folders: &Folders, agents: &Agents, worked: &impl Fn(&[Agent]), changed: &impl Fn(), woken: &Receiver<()>) -> Res<()> {
+pub(super) fn read(
+    folders: &Folders,
+    agents: &Agents,
+    worked: &impl Fn(&[Agent]),
+    changed: &impl Fn(),
+    woken: &Receiver<()>,
+) -> Res<()> {
     let mut reader = Reader::new(folders, agents)?;
     loop {
         let Some(Look { mut updated, more, took }) = reader.look(woken)? else { return Ok(()) };
@@ -95,7 +101,17 @@ impl<'a> Reader<'a> {
             ingester = folders.reader();
         }
         let (ask_opencode, signs) = (Instant::now(), messaging::signs(&folders.data));
-        Ok(Self { folders, agents, store, ingester, new: HashSet::new(), ask_opencode, signs, count_at: Some(Instant::now()), unread: HashSet::new() })
+        Ok(Self {
+            folders,
+            agents,
+            store,
+            ingester,
+            new: HashSet::new(),
+            ask_opencode,
+            signs,
+            count_at: Some(Instant::now()),
+            unread: HashSet::new(),
+        })
     }
 
     /// Looks at every transcript once. None when the engine stops.
@@ -113,7 +129,8 @@ impl<'a> Reader<'a> {
         let (helpers, files): (Vec<_>, Vec<_>) = files.partition(|(path, _)| helper(path));
         let (begun, mut more, mut checked) = (Instant::now(), false, 0);
         self.note_files(&files, &helpers);
-        let sessions = opencode.iter().flat_map(|open| open.sessions.iter().map(|s| (db.join(&s.id), Source::Session(open, s))));
+        let sessions =
+            opencode.iter().flat_map(|open| open.sessions.iter().map(|s| (db.join(&s.id), Source::Session(open, s))));
         for (path, source) in files.into_iter().chain(sessions).chain(helpers) {
             if woken.try_recv() == Err(TryRecvError::Disconnected) {
                 return Ok(None);
@@ -163,10 +180,12 @@ impl<'a> Reader<'a> {
         // Version 1 has no quick way to say what changed: with 3,000 sessions it takes a fifth of a second.
         let (opencode, rest) = match safely(|| Ok(Database::open(db)?)) {
             Ok(opencode) => {
-                let there: HashSet<PathBuf> = opencode.iter().flat_map(|open| &open.sessions).map(|s| db.join(&s.id)).collect();
+                let there: HashSet<PathBuf> =
+                    opencode.iter().flat_map(|open| &open.sessions).map(|s| db.join(&s.id)).collect();
                 held(&self.agents.reading).failed.retain(|path, _| there.contains(path) || !path.starts_with(db));
                 // While somebody works with it, what it does matters more.
-                let open = held(&self.agents.said).get(Agent::OpenCode.name()).is_some_and(|said| !said.live.is_empty());
+                let open =
+                    held(&self.agents.said).get(Agent::OpenCode.name()).is_some_and(|said| !said.live.is_empty());
                 (opencode, (now.elapsed() * if open { 10 } else { 100 }).min(10 * PAUSE))
             }
             Err(e) => {
@@ -236,7 +255,11 @@ impl<'a> Reader<'a> {
     /// everything.
     fn note_end(&mut self, more: bool) -> Res<bool> {
         let agents = self.agents;
-        let found = if !more && held(&agents.reading).before.is_some() { Some(import::sessions(&self.store.conn)?) } else { None };
+        let found = if !more && held(&agents.reading).before.is_some() {
+            Some(import::sessions(&self.store.conn)?)
+        } else {
+            None
+        };
         let first = !more && !agents.caught_up.swap(true, Ordering::Relaxed);
         if !more {
             let mut reading = held(&agents.reading);
@@ -271,9 +294,14 @@ impl<'a> Reader<'a> {
 
     /// Until the next look, when the last one took so long.
     fn rest(&self, took: Duration) -> Res<Duration> {
-        let works = held(&self.agents.said).values().any(|said| said.known && said.live.values().any(|open| open.busy == Some(true)));
+        let works = held(&self.agents.said)
+            .values()
+            .any(|said| said.known && said.live.values().any(|open| open.busy == Some(true)));
         // One that just took a follow-up may not say yet that it works.
-        let works = works || messaging::standing(&self.store)?.iter().any(|(status, ..)| matches!(status.as_str(), "sending" | "given"));
+        let works = works
+            || messaging::standing(&self.store)?
+                .iter()
+                .any(|(status, ..)| matches!(status.as_str(), "sending" | "given"));
         // With very many transcripts a look takes longer, and must not become all that this computer does.
         Ok(if works { SOON.max(took * 10).min(LOOK) } else { LOOK })
     }

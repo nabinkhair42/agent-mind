@@ -2,7 +2,6 @@
 
 mod card;
 
-use card::{Ends, Marks, finished};
 use super::parts::{self};
 use super::session_menu::{Asked, Menus};
 use super::{Down, Left, Open, OpenSession, Right, Shared, Up, folded, now, panel};
@@ -11,6 +10,7 @@ use agentmind_desktop::app::Size as Changed;
 use agentmind_desktop::board::{COLUMNS, Column, columns, difference, keep_place, older};
 use agentmind_desktop::graph::Session;
 use agentmind_desktop::words;
+use card::{Ends, Marks, finished};
 use gpui_kit::component::menu::ShowContextMenu;
 use gpui_kit::component::scroll::Scrollbar;
 use gpui_kit::component::{ActiveTheme as _, h_flex, v_flex};
@@ -77,7 +77,13 @@ impl Board {
         }
     }
 
-    pub fn show(&mut self, sessions: Vec<Arc<Session>>, project: Option<String>, today: String, cx: &mut Context<Self>) {
+    pub fn show(
+        &mut self,
+        sessions: Vec<Arc<Session>>,
+        project: Option<String>,
+        today: String,
+        cx: &mut Context<Self>,
+    ) {
         if self.project != project {
             for list in &self.lists {
                 list.scroll_to(ListOffset::default());
@@ -130,7 +136,10 @@ impl Board {
     /// The column and row of the selected session.
     fn place(&self) -> Option<(usize, usize)> {
         let id = self.selected.as_ref()?;
-        self.columns.iter().enumerate().find_map(|(column, cards)| Some((column, cards.iter().position(|s| s.id == *id)?)))
+        self.columns
+            .iter()
+            .enumerate()
+            .find_map(|(column, cards)| Some((column, cards.iter().position(|s| s.id == *id)?)))
     }
 
     fn select(&mut self, column: usize, row: usize, cx: &mut Context<Self>) {
@@ -172,7 +181,9 @@ impl Board {
         while let Some(column) = next.filter(|c| *c < COLUMNS.len()) {
             let away = |row: &usize| top(column, *row).map(|t| (t - here).abs());
             if !self.columns[column].is_empty() {
-                let near = (0..self.columns[column].len()).filter(|r| away(r).is_some()).min_by(|a, b| away(a).partial_cmp(&away(b)).expect("a distance is a number"));
+                let near = (0..self.columns[column].len())
+                    .filter(|r| away(r).is_some())
+                    .min_by(|a, b| away(a).partial_cmp(&away(b)).expect("a distance is a number"));
                 return self.select(column, near.unwrap_or(0), cx);
             }
             next = column.checked_add_signed(step);
@@ -210,7 +221,9 @@ impl Board {
         let count = self.columns[ix].len();
         let older = ix == FINISHED && older(&self.sessions, self.project.as_deref(), now());
         let theme = cx.theme();
-        let cards = list(self.lists[ix].clone(), cx.processor(move |this, row, window, cx| this.row(ix, row, window, cx))).size_full();
+        let cards =
+            list(self.lists[ix].clone(), cx.processor(move |this, row, window, cx| this.row(ix, row, window, cx)))
+                .size_full();
         let scrolled = div().relative().size_full().child(cards).child(Scrollbar::vertical(&self.lists[ix]));
         v_flex()
             .id(("column", ix))
@@ -228,14 +241,23 @@ impl Board {
                     .gap(theme::CLOSE)
                     .text_size(theme::BODY)
                     .child(div().font_weight(FontWeight::MEDIUM).child(column.name()))
-                    .child(div().text_color(theme.muted_foreground).font_features(theme::numbers()).child(words::number(count))),
+                    .child(
+                        div()
+                            .text_color(theme.muted_foreground)
+                            .font_features(theme::numbers())
+                            .child(words::number(count)),
+                    ),
             )
             .child(if ix == FINISHED && (count > 0 || older) {
                 // As high as its rows, until the column ends.
                 let rows = if count > 0 { theme::FINISHED_ROW * count as f32 + theme::TIGHT * 2. } else { px(0.) };
                 let surface = (count > 0).then(|| panel::surface(cx).flex_1().min_h_0().child(scrolled));
                 let button = older.then(|| {
-                    let button = parts::quiet("older", if self.all { "Only the last 7 days" } else { "Older sessions" }).w_full().h(theme::NAV_ROW).text_color(theme.muted_foreground);
+                    let button =
+                        parts::quiet("older", if self.all { "Only the last 7 days" } else { "Older sessions" })
+                            .w_full()
+                            .h(theme::NAV_ROW)
+                            .text_color(theme.muted_foreground);
                     button.on_click(cx.listener(move |this, _, _, cx| {
                         this.all ^= true;
                         this.arrange(cx);
@@ -245,7 +267,12 @@ impl Board {
                     }))
                 });
                 let high = rows + if older { theme::NAV_ROW } else { px(0.) };
-                div().flex_1().min_h_0().pb(theme::PAGE).child(panel::tray(cx).h(high).max_h_full().children(surface).children(button)).into_any_element()
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .pb(theme::PAGE)
+                    .child(panel::tray(cx).h(high).max_h_full().children(surface).children(button))
+                    .into_any_element()
             } else {
                 div().flex_1().min_h_0().child(scrolled).into_any_element()
             })
@@ -262,7 +289,8 @@ impl Board {
         });
         if column == FINISHED {
             let ends = Ends { first: row == 0, last: row + 1 == self.columns[column].len() };
-            let row = finished(&session, self.place_name(&session), self.device(&session), marks, ends, cx).on_click(click);
+            let row =
+                finished(&session, self.place_name(&session), self.device(&session), marks, ends, cx).on_click(click);
             return self.with_menu(row, &session, selected, cx);
         }
         if COLUMNS[column] == Column::Ready && session.latest.files > 0 {
@@ -274,7 +302,12 @@ impl Board {
 }
 
 fn quiet(text: String, cx: &App) -> Div {
-    div().flex_none().text_size(theme::SMALL).text_color(cx.theme().muted_foreground).font_features(theme::numbers()).child(text)
+    div()
+        .flex_none()
+        .text_size(theme::SMALL)
+        .text_color(cx.theme().muted_foreground)
+        .font_features(theme::numbers())
+        .child(text)
 }
 
 impl Render for Board {
@@ -295,8 +328,12 @@ impl Render for Board {
                     cx.emit(OpenSession { id, hit: None });
                 }
             }))
-            .on_action(cx.listener(|this, _: &ShowContextMenu, window, cx| this.menus.show(&cx.entity(), &this.shared, window, cx)))
-            .capture_any_mouse_down(cx.listener(|this, event: &MouseDownEvent, _, _| this.pressed = event.button == MouseButton::Left))
+            .on_action(cx.listener(|this, _: &ShowContextMenu, window, cx| {
+                this.menus.show(&cx.entity(), &this.shared, window, cx)
+            }))
+            .capture_any_mouse_down(
+                cx.listener(|this, event: &MouseDownEvent, _, _| this.pressed = event.button == MouseButton::Left),
+            )
             .capture_any_mouse_up(cx.listener(|this, _, _, cx| this.released(cx)))
             .on_mouse_up_out(MouseButton::Left, cx.listener(|this, _, _, cx| this.released(cx)))
             .size_full()
@@ -327,24 +364,29 @@ fn column_width(page: Pixels) -> Pixels {
     if whole >= 4. {
         return ((room - theme::PAGE - theme::COLUMN_GAP * 3.) / 4.).floor().min(theme::COLUMN_WIDTH);
     }
-    if room - step * whole >= theme::PEEK { theme::COLUMN_WIDTH } else { ((room - theme::PEEK) / whole - theme::COLUMN_GAP).floor() }
+    if room - step * whole >= theme::PEEK {
+        theme::COLUMN_WIDTH
+    } else {
+        ((room - theme::PEEK) / whole - theme::COLUMN_GAP).floor()
+    }
 }
 
 /// The board's own shape while the first reading takes place.
 pub fn loading(shared: &Shared, window: &mut Window, cx: &mut App) -> AnyElement {
     let width = column_width(page_width(shared, window));
     let shape = parts::shape("board", window, cx, |cx| shape(width, cx).into_any_element());
-    div().id("loading").role(Role::Status).aria_label("Reading your sessions").size_full().child(shape).into_any_element()
+    div()
+        .id("loading")
+        .role(Role::Status)
+        .aria_label("Reading your sessions")
+        .size_full()
+        .child(shape)
+        .into_any_element()
 }
 
 fn shape(width: Pixels, cx: &App) -> Div {
-    h_flex()
-        .size_full()
-        .items_start()
-        .overflow_hidden()
-        .px(theme::PAGE)
-        .gap(theme::COLUMN_GAP)
-        .children(COLUMNS.map(|column| {
+    h_flex().size_full().items_start().overflow_hidden().px(theme::PAGE).gap(theme::COLUMN_GAP).children(COLUMNS.map(
+        |column| {
             v_flex()
                 .flex_1()
                 .min_w(width)
@@ -357,8 +399,13 @@ fn shape(width: Pixels, cx: &App) -> Div {
                         .font_weight(FontWeight::MEDIUM)
                         .child(column.name()),
                 )
-                .child(v_flex().gap(theme::NEAR).children((0..2).map(|_| parts::block(theme::CARD_GUESS, theme::TRAY_RADIUS, cx))))
-        }))
+                .child(
+                    v_flex()
+                        .gap(theme::NEAR)
+                        .children((0..2).map(|_| parts::block(theme::CARD_GUESS, theme::TRAY_RADIUS, cx))),
+                )
+        },
+    ))
 }
 
 #[cfg(test)]

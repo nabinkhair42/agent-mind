@@ -1,10 +1,10 @@
 //! Opens and closes the work of a turn, its steps and long messages.
 
-use super::{NOW, Transcript};
 use super::rows::{Row, Shown, What};
 use super::rows::{opened, printed, said, under};
-use crate::ui::live::Following;
+use super::{NOW, Transcript};
 use crate::ui::Backend;
+use crate::ui::live::Following;
 use agentmind_desktop::app::Steps;
 use gpui_kit::*;
 use std::rc::Rc;
@@ -18,7 +18,9 @@ impl Transcript {
 
     /// Shows the live part in the last row, or takes it away.
     pub(super) fn settle(&mut self, cx: &mut Context<Self>) {
-        let wants = !self.newer && matches!(self.answer, Some(Ok(()))) && self.live.as_ref().is_some_and(|live| live.there(&said(&self.rows)));
+        let wants = !self.newer
+            && matches!(self.answer, Some(Ok(())))
+            && self.live.as_ref().is_some_and(|live| live.there(&said(&self.rows)));
         if std::mem::replace(&mut self.lives, wants) || wants {
             let end = self.rows.len();
             self.scroller.update(cx, |scroller, cx| scroller.remeasure_items(end..end + 1, cx));
@@ -34,7 +36,11 @@ impl Transcript {
             self.settle(cx);
             return cx.notify();
         }
-        let Some(ix) = self.rows.iter().position(|row| row.key == key && row.done.as_ref().is_some_and(|done| done.n == n)) else { return };
+        let Some(ix) =
+            self.rows.iter().position(|row| row.key == key && row.done.as_ref().is_some_and(|done| done.n == n))
+        else {
+            return;
+        };
         let end = under(&self.rows, ix);
         let mut inner = Vec::new();
         if let Some(done) = &mut Rc::make_mut(&mut self.rows)[ix].done {
@@ -51,7 +57,18 @@ impl Transcript {
                     }
                     what => {
                         let thought = matches!(what, What::Line { thought: true, .. });
-                        self.look_up(key, n, move |backend, _| opened(key, thought, backend.steps(key).unwrap_or_else(|e| Steps { steps: Vec::new(), note: Some(e) })), cx);
+                        self.look_up(
+                            key,
+                            n,
+                            move |backend, _| {
+                                opened(
+                                    key,
+                                    thought,
+                                    backend.steps(key).unwrap_or_else(|e| Steps { steps: Vec::new(), note: Some(e) }),
+                                )
+                            },
+                            cx,
+                        );
                     }
                 }
             }
@@ -70,7 +87,13 @@ impl Transcript {
     }
 
     /// Reads what stands below a row that was just opened: what the agent did before a message, or what came back from a step.
-    fn look_up(&mut self, key: i64, n: usize, read: impl FnOnce(&Backend, &str) -> Vec<Row> + Send + 'static, cx: &mut Context<Self>) {
+    fn look_up(
+        &mut self,
+        key: i64,
+        n: usize,
+        read: impl FnOnce(&Backend, &str) -> Vec<Row> + Send + 'static,
+        cx: &mut Context<Self>,
+    ) {
         let (Some(session), backend) = (self.session.clone(), self.shared.backend.clone()) else { return };
         cx.spawn(async move |this, cx| {
             let owner = session.clone();
@@ -85,7 +108,13 @@ impl Transcript {
                     return cx.notify();
                 }
                 // It may be closed again.
-                let waits = |row: &Row| row.key == key && row.done.as_ref().is_some_and(|done| done.n == n && done.open == Some(true) && done.inner.is_empty());
+                let waits = |row: &Row| {
+                    row.key == key
+                        && row
+                            .done
+                            .as_ref()
+                            .is_some_and(|done| done.n == n && done.open == Some(true) && done.inner.is_empty())
+                };
                 let Some(ix) = this.rows.iter().position(waits) else { return };
                 let Some(done) = &mut Rc::make_mut(&mut this.rows)[ix].done else { return };
                 done.inner = inner.clone();

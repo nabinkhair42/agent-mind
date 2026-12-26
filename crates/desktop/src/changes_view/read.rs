@@ -81,7 +81,12 @@ impl Shown {
 }
 
 /// The changed files without their lines, and which of them are to be read. `open` has those that a person opened.
-pub fn list(backend: &App, session: &str, compare: &Compare, open: &HashSet<String>) -> Result<(Shown, Vec<usize>), String> {
+pub fn list(
+    backend: &App,
+    session: &str,
+    compare: &Compare,
+    open: &HashSet<String>,
+) -> Result<(Shown, Vec<usize>), String> {
     let rows: Vec<Row> = backend.changed_files(session, compare)?.into_iter().map(Row::new).collect();
     let closed = words::closed(&rows);
     let files: Vec<File> = rows.into_iter().zip(closed).map(|(row, closed)| waiting(row, closed)).collect();
@@ -91,7 +96,13 @@ pub fn list(backend: &App, session: &str, compare: &Compare, open: &HashSet<Stri
 }
 
 /// Reads the lines of some of the files.
-pub fn fill(shown: &mut Shown, wanted: &[usize], backend: &App, session: &str, compare: &Compare) -> Result<(), String> {
+pub fn fill(
+    shown: &mut Shown,
+    wanted: &[usize],
+    backend: &App,
+    session: &str,
+    compare: &Compare,
+) -> Result<(), String> {
     if wanted.is_empty() {
         return Ok(());
     }
@@ -108,7 +119,19 @@ fn waiting(row: Row, closed: Option<&'static str>) -> File {
     let empty = |path: &str| DiffFile::parse(&format!("--- a/{path}\n+++ b/{path}\n")).ok()?.into_iter().next();
     let diff = empty(&path).or_else(|| empty(&name)).expect("a diff without lines is a diff");
     let body = row.no_lines().map_or(Body::Waiting, |why| Body::Nothing(why.into()));
-    File { row, diff, body, closed, about: None, cut: false, groups: Vec::new(), changed: Vec::new(), covers: Vec::new(), last: 0, text: String::new() }
+    File {
+        row,
+        diff,
+        body,
+        closed,
+        about: None,
+        cut: false,
+        groups: Vec::new(),
+        changed: Vec::new(),
+        covers: Vec::new(),
+        last: 0,
+        text: String::new(),
+    }
 }
 
 fn read(file: &mut File, diff: Result<Diff, String>) {
@@ -129,7 +152,18 @@ fn read(file: &mut File, diff: Result<Diff, String>) {
     file.about = about.map(Into::into);
     file.cut = diff.cut;
     file.groups = words::groups(&text);
-    file.last = words::lines(&text).map(|line| if line.mark == "-" { line.old } else if line.mark == "+" { line.new } else { line.old.max(line.new) }).max().unwrap_or(0);
+    file.last = words::lines(&text)
+        .map(|line| {
+            if line.mark == "-" {
+                line.old
+            } else if line.mark == "+" {
+                line.new
+            } else {
+                line.old.max(line.new)
+            }
+        })
+        .max()
+        .unwrap_or(0);
     file.changed = words::changed(&text);
     file.covers = covers;
     file.text = text;

@@ -9,8 +9,8 @@ use agentmind::pictures::LARGEST;
 use agentmind::store::held;
 use agentmind::team::Peer;
 use iroh::endpoint::{Connection, RecvStream, SendStream, VarInt};
-use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
+use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 use tokio::time::timeout;
 
@@ -33,7 +33,9 @@ pub enum What {
     /// As it was when it was asked for before.
     Same,
     /// As a diff in which nothing changed, already through the filter for secrets.
-    Text { cut: bool },
+    Text {
+        cut: bool,
+    },
     Picture,
     /// Why there is nothing to see.
     Nothing(String),
@@ -60,7 +62,9 @@ impl Team {
             match give_one(&conn, file, path).await {
                 Ok(Ok(())) => {}
                 Ok(Err(why)) => return Err(Delivery::Refused(said(&peer.name, &why))),
-                Err(Error::Io(_)) => return Err(Delivery::Refused("A picture or file of this message is gone. Add it again.".into())),
+                Err(Error::Io(_)) => {
+                    return Err(Delivery::Refused("A picture or file of this message is gone. Add it again.".into()));
+                }
                 Err(_) => return Err(lost()),
             }
         }
@@ -69,7 +73,13 @@ impl Team {
     }
 
     /// The other side of `give_files`, for one file.
-    pub(crate) async fn take_file(&self, conn: &Connection, (tx, rx): (&mut SendStream, &mut RecvStream), file: Attached, peer: Peer) -> Res<()> {
+    pub(crate) async fn take_file(
+        &self,
+        conn: &Connection,
+        (tx, rx): (&mut SendStream, &mut RecvStream),
+        file: Attached,
+        peer: Peer,
+    ) -> Res<()> {
         let turn = held(&self.carrying).entry((peer.id.clone(), true)).or_default().clone();
         let _one_at_a_time = turn.lock().await;
         let (handler, asked, from) = (self.handler.clone(), file.clone(), peer.clone());
@@ -101,7 +111,10 @@ impl Team {
                 Ok(sizes) => sizes,
                 Err(why) => return Ok(Err(why)),
             };
-            if sizes.len() > MOST_SHOWN || sizes.iter().flatten().any(|size| *size > LARGEST) || sizes.iter().flatten().sum::<u64>() > LARGEST_ALL {
+            if sizes.len() > MOST_SHOWN
+                || sizes.iter().flatten().any(|size| *size > LARGEST)
+                || sizes.iter().flatten().sum::<u64>() > LARGEST_ALL
+            {
                 return Ok(Err("there is too much to send".into()));
             }
             let mut pictures = Vec::new();
@@ -120,7 +133,13 @@ impl Team {
     }
 
     /// A file below the folder of a session on another computer. `known` is the stamp of what is here already.
-    pub async fn open_file(&self, computer: &str, session: &str, path: &str, known: Option<(SystemTime, u64)>) -> Res<Opened> {
+    pub async fn open_file(
+        &self,
+        computer: &str,
+        session: &str,
+        path: &str,
+        known: Option<(SystemTime, u64)>,
+    ) -> Res<Opened> {
         let ask = Ask::OpenFile { session: session.into(), path: path.into(), known };
         check(&ask)?;
         let (conn, peer) = self.connect(computer, ASK).await?;
@@ -144,11 +163,20 @@ impl Team {
     }
 
     /// The other side of `open_file`.
-    pub(crate) async fn show_file(&self, tx: &mut SendStream, (session, path): (String, String), known: Option<(SystemTime, u64)>, peer: Peer) -> Res<()> {
+    pub(crate) async fn show_file(
+        &self,
+        tx: &mut SendStream,
+        (session, path): (String, String),
+        known: Option<(SystemTime, u64)>,
+        peer: Peer,
+    ) -> Res<()> {
         let turn = held(&self.carrying).entry((peer.id.clone(), false)).or_default().clone();
         let _one_at_a_time = turn.lock().await;
         let handler = self.handler.clone();
-        let file = tokio::task::spawn_blocking(move || if handler.trusts(&peer) { handler.open_file(&session, &path, known) } else { Err(ONLY_MINE.into()) }).await?;
+        let file = tokio::task::spawn_blocking(move || {
+            if handler.trusts(&peer) { handler.open_file(&session, &path, known) } else { Err(ONLY_MINE.into()) }
+        })
+        .await?;
         send(tx, &clean(&file.as_ref().map(|file| (file, file.bytes.len())))?).await?;
         match file {
             Ok(file) => write(tx, &file.bytes).await,

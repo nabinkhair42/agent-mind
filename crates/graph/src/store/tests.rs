@@ -24,7 +24,10 @@ fn a_graph_from_before_the_faster_indexes_gets_them() {
     };
     let store = Store::open(&path).unwrap();
     let new = indexes(&store);
-    assert_eq!(new, "edge_dst_at node_commit_scan node_file_scan node_kind_at node_session_list source_session source_waiting usage_session usage_time");
+    assert_eq!(
+        new,
+        "edge_dst_at node_commit_scan node_file_scan node_kind_at node_session_list source_session source_waiting usage_session usage_time"
+    );
     store
         .conn
         .execute_batch(
@@ -75,7 +78,10 @@ fn nodes_that_are_indexed_later_are_found_like_all_others() {
     put("a", "grape");
     index_now(&tx).unwrap();
     put("f", "hazel");
-    assert_eq!(["apple", "banana", "cherry", "damson", "elder", "fig", "grape", "hazel"].map(found), [0, 0, 1, 0, 1, 0, 1, 1]);
+    assert_eq!(
+        ["apple", "banana", "cherry", "damson", "elder", "fig", "grape", "hazel"].map(found),
+        [0, 0, 1, 0, 1, 0, 1, 1]
+    );
     // Fails when the index is not what the nodes say.
     tx.execute("INSERT INTO node_fts(node_fts, rank) VALUES ('integrity-check', 1)", []).unwrap();
     // What sub-agents said is left out, now and later, and removing it does no harm.
@@ -87,7 +93,10 @@ fn nodes_that_are_indexed_later_are_found_like_all_others() {
     assert_eq!(["iris", "jasmine"].map(found), [0, 0]);
     remove("g");
     tx.execute("INSERT INTO node_fts(node_fts, rank) VALUES ('integrity-check', 1)", []).unwrap();
-    assert_eq!(tx.query_row("SELECT count(*) FROM meta WHERE key = 'indexed_to'", [], |r| r.get::<_, i64>(0)).unwrap(), 0);
+    assert_eq!(
+        tx.query_row("SELECT count(*) FROM meta WHERE key = 'indexed_to'", [], |r| r.get::<_, i64>(0)).unwrap(),
+        0
+    );
 }
 
 #[test]
@@ -104,7 +113,8 @@ fn a_batch_that_is_cut_off_leaves_nothing_and_others_search_meanwhile() {
     let batch = |tx: &Transaction, word: &str| {
         index_later(tx).unwrap();
         for i in 0..500 {
-            put_node(tx, &format!("message:{word}:{i}"), "message", "user", &format!("{word} {}", "x".repeat(500)), "").unwrap();
+            put_node(tx, &format!("message:{word}:{i}"), "message", "user", &format!("{word} {}", "x".repeat(500)), "")
+                .unwrap();
         }
     };
     let tx = store.conn.transaction().unwrap();
@@ -166,9 +176,9 @@ fn a_graph_cleaned_by_older_rules_is_cleaned_again() {
         store.conn.execute("UPDATE meta SET value = '0'", []).unwrap();
     }
     let holds = |word: &str| {
-        std::fs::read_dir(&dir).unwrap().any(|f| {
-            std::fs::read(f.unwrap().path()).unwrap().windows(word.len()).any(|w| w == word.as_bytes())
-        })
+        std::fs::read_dir(&dir)
+            .unwrap()
+            .any(|f| std::fs::read(f.unwrap().path()).unwrap().windows(word.len()).any(|w| w == word.as_bytes()))
     };
     assert!(holds("zebrafish") && holds("quokka77"));
 
@@ -204,7 +214,10 @@ fn graph(sessions: &[(&str, &str, &str)], text: &str) -> Store {
 }
 
 fn now() -> String {
-    Connection::open_in_memory().unwrap().query_row("SELECT strftime('%Y-%m-%dT%H:%M:%fZ', 'now')", [], |r| r.get(0)).unwrap()
+    Connection::open_in_memory()
+        .unwrap()
+        .query_row("SELECT strftime('%Y-%m-%dT%H:%M:%fZ', 'now')", [], |r| r.get(0))
+        .unwrap()
 }
 
 fn answers(store: &Store) -> [String; 3] {
@@ -219,7 +232,12 @@ fn a_deleted_session_does_not_come_back_and_leaves_the_others_alone() {
     std::fs::create_dir_all(dir.join("shop")).unwrap();
     let ids = ["00000000-0000-4000-8000-000000000001", "00000000-0000-4000-8000-000000000002"];
     let say = |id: &str, words: &[&str]| {
-        let row = |(n, words): (usize, &&str)| format!("{}\n", serde_json::json!({ "type": "user", "cwd": "/shop", "uuid": format!("{id}-{n}"), "timestamp": format!("2026-01-31T10:00:0{n}Z"), "message": { "role": "user", "content": words } }));
+        let row = |(n, words): (usize, &&str)| {
+            format!(
+                "{}\n",
+                serde_json::json!({ "type": "user", "cwd": "/shop", "uuid": format!("{id}-{n}"), "timestamp": format!("2026-01-31T10:00:0{n}Z"), "message": { "role": "user", "content": words } })
+            )
+        };
         let path = dir.join("shop").join(format!("{id}.jsonl"));
         std::fs::write(&path, words.iter().enumerate().map(row).collect::<String>()).unwrap();
         path
@@ -227,16 +245,35 @@ fn a_deleted_session_does_not_come_back_and_leaves_the_others_alone() {
     let mut store = Store::open(&dir.join("graph.db")).unwrap();
     let paths = ids.map(|id| say(id, &["Add coupons"]));
     paths.iter().for_each(|path| assert!(Ingester::new().file(&mut store, Agent::Claude, path).unwrap()));
-    let count = |store: &Store, what: &str| store.conn.query_row(&format!("SELECT count(*) FROM {what}"), [], |r| r.get::<_, i64>(0)).unwrap();
+    let count = |store: &Store, what: &str| {
+        store.conn.query_row(&format!("SELECT count(*) FROM {what}"), [], |r| r.get::<_, i64>(0)).unwrap()
+    };
     assert_eq!((count(&store, "node WHERE kind = 'session'"), count(&store, "node WHERE kind = 'message'")), (2, 2));
 
     store.delete(&[ids[0].into()]).unwrap();
     say(ids[0], &["Add coupons", "And more"]);
     let mut reader = Ingester::new();
-    assert!(!reader.file(&mut store, Agent::Claude, &paths[0]).unwrap() && !reader.file(&mut store, Agent::Claude, &paths[0]).unwrap());
-    assert_eq!((count(&store, "node WHERE kind = 'session'"), count(&store, "node WHERE kind = 'message'"), count(&store, "source"), count(&store, "node WHERE kind = 'project'")), (1, 1, 1, 1));
+    assert!(
+        !reader.file(&mut store, Agent::Claude, &paths[0]).unwrap()
+            && !reader.file(&mut store, Agent::Claude, &paths[0]).unwrap()
+    );
+    assert_eq!(
+        (
+            count(&store, "node WHERE kind = 'session'"),
+            count(&store, "node WHERE kind = 'message'"),
+            count(&store, "source"),
+            count(&store, "node WHERE kind = 'project'")
+        ),
+        (1, 1, 1, 1)
+    );
     assert_eq!(count(&store, &format!("edge WHERE src LIKE '%{0}%' OR dst LIKE '%{0}%'", ids[0])), 0);
-    let gone = store.changes(0).unwrap().rows.into_iter().filter(|(id, text, _)| id.contains(ids[0]) && text.is_none()).count();
+    let gone = store
+        .changes(0)
+        .unwrap()
+        .rows
+        .into_iter()
+        .filter(|(id, text, _)| id.contains(ids[0]) && text.is_none())
+        .count();
     assert_eq!(gone, 2, "teammates are told that the session and its message are gone");
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -261,7 +298,10 @@ fn sessions_from_the_future_do_not_hide_real_ones() {
     let store = graph(&sessions, "coupon ");
     let recent = store.recent("", 24).unwrap();
     assert!(recent.contains("Real work") && recent.matches("## ").count() == 1, "{recent}");
-    assert!(store.search("coupon", "").unwrap().contains("at: unknown time") && !store.session("session:0", 1).unwrap().contains("9999"));
+    assert!(
+        store.search("coupon", "").unwrap().contains("at: unknown time")
+            && !store.session("session:0", 1).unwrap().contains("9999")
+    );
 }
 
 #[test]

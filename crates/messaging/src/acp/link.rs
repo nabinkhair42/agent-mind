@@ -43,19 +43,34 @@ impl Link {
     /// Starts the program of a provider in a folder, with some more options. Its output is for `read`.
     pub fn open(provider: &Provider, more: &[&str], folder: &Path) -> Res<(Self, ChildStdout)> {
         let mut child = launch(&provider.place(), &|command| {
-            command.args(provider.args).args(more).current_dir(folder).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null());
+            command
+                .args(provider.args)
+                .args(more)
+                .current_dir(folder)
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::null());
             Ok(())
         })?;
-        let (Some(mut stdin), Some(stdout)) = (child.stdin.take(), child.stdout.take()) else { return Err("The program has no input or output.".into()) };
+        let (Some(mut stdin), Some(stdout)) = (child.stdin.take(), child.stdout.take()) else {
+            return Err("The program has no input or output.".into());
+        };
         let (input, rows) = channel::<String>();
-        std::thread::spawn(move || rows.into_iter().take_while(|row| stdin.write_all(row.as_bytes()).and_then(|()| stdin.flush()).is_ok()).for_each(drop));
+        std::thread::spawn(move || {
+            rows.into_iter()
+                .take_while(|row| stdin.write_all(row.as_bytes()).and_then(|()| stdin.flush()).is_ok())
+                .for_each(drop)
+        });
         let (program, ended) = (child.id(), Arc::new(AtomicBool::new(false)));
         let over = ended.clone();
         std::thread::spawn(move || {
             let _ = child.wait(); // Collects the process when it ends.
             over.store(true, Ordering::Release);
         });
-        Ok((Self { program, input: Mutex::new(Some(input)), waiting: Mutex::default(), last: AtomicU64::new(0), ended }, stdout))
+        Ok((
+            Self { program, input: Mutex::new(Some(input)), waiting: Mutex::default(), last: AtomicU64::new(0), ended },
+            stdout,
+        ))
     }
 
     /// Reads until the program ends. An answer to `call` goes there, and everything else to `hear`, in the order it came.
@@ -69,7 +84,10 @@ impl Link {
             }
             // A program can print something else in between.
             let Ok(message) = serde_json::from_slice::<Value>(&row) else { continue };
-            let asker = message["id"].as_u64().filter(|_| message["method"].is_null()).and_then(|id| held(&self.waiting).remove(&id));
+            let asker = message["id"]
+                .as_u64()
+                .filter(|_| message["method"].is_null())
+                .and_then(|id| held(&self.waiting).remove(&id));
             match asker {
                 Some(asker) => drop(asker.send(answer(&message))),
                 None => hear(&message),
@@ -94,7 +112,8 @@ impl Link {
     pub fn call(&self, method: &str, params: Value, limit: Duration) -> Result<Value, Failed> {
         let (tell, told) = channel();
         self.ask(method, params, |id| drop(held(&self.waiting).insert(id, tell)))?;
-        told.recv_timeout(limit).unwrap_or_else(|e| Err(if e == RecvTimeoutError::Timeout { Failed::Silent } else { Failed::Gone }))
+        told.recv_timeout(limit)
+            .unwrap_or_else(|e| Err(if e == RecvTimeoutError::Timeout { Failed::Silent } else { Failed::Gone }))
     }
 
     pub fn tell(&self, method: &str, params: Value) {
@@ -108,7 +127,8 @@ impl Link {
 
     /// The same for one that AgentMind does not know.
     pub fn unknown(&self, id: &Value) {
-        let _ = self.write(json!({"jsonrpc": "2.0", "id": id, "error": {"code": -32601, "message": "Method not found"}}));
+        let _ =
+            self.write(json!({"jsonrpc": "2.0", "id": id, "error": {"code": -32601, "message": "Method not found"}}));
     }
 
     /// Ends the program with everything it started. Some do not end when their input does. Can take two seconds.

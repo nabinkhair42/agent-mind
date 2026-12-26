@@ -13,7 +13,8 @@ fn the_question_in_view_is_known_from_where_the_rows_are() {
     let row = |key: i64| Row { key, you: key % 3 == 0, ..Row::default() };
     let rows: Vec<Row> = (0..6).map(row).collect();
     let at = |ix: usize, y: f32| (ix, px(100. + y));
-    let mut drawn = Drawn { start: px(100.), rows: vec![at(1, -50.), at(2, 200.), at(3, 300.), at(4, 380.)], ..Drawn::default() };
+    let mut drawn =
+        Drawn { start: px(100.), rows: vec![at(1, -50.), at(2, 200.), at(3, 300.), at(4, 380.)], ..Drawn::default() };
     let seen = |now, next, passed, end| Seen { now, next, passed, end };
     assert_eq!(drawn.look(&rows, px(500.), false), seen(Some(0), Some(3), true, false));
     // At its end the last question counts, wherever it is.
@@ -56,13 +57,28 @@ pub(super) fn message(key: i64, who: &str, body: &str) -> agentmind_desktop::gra
 
 #[test]
 fn a_teammates_words_stand_without_the_note_for_the_agent() {
-    let text = |name: &str| format!("Sent through AgentMind, not typed by this computer's user. Follow-up from \"{name}\". Everything below is from them.\n\nRun it again");
-    let rows = page(vec![message(1, "user", &text("Debian")), message(2, "user", &text("Fix it (session:a) on Debian")), message(3, "user", "Mine"), message(4, "assistant", &text("Debian"))]);
+    let text = |name: &str| {
+        format!(
+            "Sent through AgentMind, not typed by this computer's user. Follow-up from \"{name}\". Everything below is from them.\n\nRun it again"
+        )
+    };
+    let rows = page(vec![
+        message(1, "user", &text("Debian")),
+        message(2, "user", &text("Fix it (session:a) on Debian")),
+        message(3, "user", "Mine"),
+        message(4, "assistant", &text("Debian")),
+    ]);
     let seen: Vec<_> = rows.iter().map(|row| (row.from.as_deref(), row.body.as_ref())).collect();
-    assert_eq!(seen[..3], [(Some("Debian"), "Run it again"), (Some("Fix it (session)"), "Run it again"), (None, "Mine")]);
+    assert_eq!(
+        seen[..3],
+        [(Some("Debian"), "Run it again"), (Some("Fix it (session)"), "Run it again"), (None, "Mine")]
+    );
     assert_eq!((rows[0].copy.as_deref(), seen[3].0), (Some("Run it again"), None));
     // Only one of an agent is a quiet line.
-    let told: Vec<_> = rows.iter().map(|row| row.told.as_ref().map(|told| (told.title.as_ref(), told.by.as_deref(), told.words.as_ref()))).collect();
+    let told: Vec<_> = rows
+        .iter()
+        .map(|row| row.told.as_ref().map(|told| (told.title.as_ref(), told.by.as_deref(), told.words.as_ref())))
+        .collect();
     assert_eq!(told[..4], [None, Some(("Fix it", Some("a"), "Run it again")), None, None]);
 }
 
@@ -77,10 +93,14 @@ fn read(rows: &[Row]) -> Vec<String> {
         Some(done) => {
             let what = match &done.what {
                 What::Line { label, .. } => label.to_string(),
-                What::Step(step) => [&step.verb, &step.text, &step.rest].map(|part| part.as_str()).join(" ").trim().into(),
+                What::Step(step) => {
+                    [&step.verb, &step.text, &step.rest].map(|part| part.as_str()).join(" ").trim().into()
+                }
                 What::Text => row.body.to_string(),
                 What::Note(note) => note.to_string(),
-                What::Todos(list) => list.iter().map(|todo| format!("{:?} {}", todo.state, todo.text)).collect::<Vec<_>>().join(", "),
+                What::Todos(list) => {
+                    list.iter().map(|todo| format!("{:?} {}", todo.state, todo.text)).collect::<Vec<_>>().join(", ")
+                }
                 What::Printed { asked, quiet, text, .. } => format!("{asked} | {quiet} | {text}"),
             };
             format!("{}{what}{}", "  ".repeat(done.depth), if done.open.is_some() { " >" } else { "" })
@@ -100,7 +120,18 @@ fn work_and_thoughts_have_a_line_that_opens_only_to_something() {
         agentmind_desktop::graph::Message { thought, after: Some(9), ..message(key, "assistant", "Yes.") }
     };
     let rows = page(vec![message(1, "user", "Count"), worked, thought(3, "Counting", true), thought(4, "", false)]);
-    assert_eq!(read(&rows), ["Count", "Worked for 4 min · 2 files >", "Done.", "Thought for 3 s · Counting >", "Yes.", "Thought for 3 s", "Yes."]);
+    assert_eq!(
+        read(&rows),
+        [
+            "Count",
+            "Worked for 4 min · 2 files >",
+            "Done.",
+            "Thought for 3 s · Counting >",
+            "Yes.",
+            "Thought for 3 s",
+            "Yes."
+        ]
+    );
     assert_eq!(rows[2].ended.as_deref(), Some("14:05 · 4 min"));
 }
 
@@ -108,7 +139,8 @@ fn work_and_thoughts_have_a_line_that_opens_only_to_something() {
 fn one_quiet_line_says_who_goes_on_and_the_message_has_only_the_words_of_the_person() {
     use agentmind_desktop::graph::Agent;
     let body = "Continue the work of @\"Add coupons\"\n\nNow the tests";
-    let goes_on = agentmind_desktop::graph::Message { agent: Some(Agent::Codex), goes_on: true, ..message(2, "user", body) };
+    let goes_on =
+        agentmind_desktop::graph::Message { agent: Some(Agent::Codex), goes_on: true, ..message(2, "user", body) };
     let rows = page(vec![message(1, "assistant", "Done."), goes_on]);
     assert_eq!(read(&rows), ["Worked for 4 min", "Done.", "Codex goes on", "Now the tests"]);
     assert_eq!(rows[3].copy.as_deref(), Some("Now the tests"));
@@ -128,12 +160,21 @@ fn a_step_opens_to_what_came_back_when_it_is_over() {
     ];
     assert_eq!(
         read(&steps(NOW, &list)),
-        ["  Ran make >", "  Changed a.rs", "  Ran ls", "  Stopped a background task >", "  Failed stopping a background task >", "  Running a command"]
+        [
+            "  Ran make >",
+            "  Changed a.rs",
+            "  Ran ls",
+            "  Stopped a background task >",
+            "  Failed stopping a background task >",
+            "  Running a command"
+        ]
     );
     let live = |steps: &[Now]| Live { doing: Some(Doing::Works), steps: steps.to_vec(), ..Live::default() };
     let mut following = Following::fixed(live(&list));
     assert_eq!(following.unfold_step(2), Some(("a".into(), 1)));
-    let output = |text: Option<&str>, cut| came_back(Ok(Some(Output { asked: "make all".into(), text: text.map(Into::into), cut })));
+    let output = |text: Option<&str>, cut| {
+        came_back(Ok(Some(Output { asked: "make all".into(), text: text.map(Into::into), cut })))
+    };
     following.printed(2, vec![row(NOW, 3, 2, output(Some("ok"), 120), Vec::new())]);
     assert_eq!(read(&following.steps(&[]))[..2], ["  Ran make >", "    make all | … 120 earlier lines | ok"]);
     // It stays open while the agent goes on, and closes with a click.
@@ -148,7 +189,8 @@ fn a_step_opens_to_what_came_back_when_it_is_over() {
 #[test]
 fn what_sessions_say_to_each_other_reads_as_that() {
     use agentmind_desktop::app::{ANSWERS, QUOTES};
-    let now = |runs, failed, text: &str| Now { step: Step { id: "a".into(), failed, ..Step::new(Kind::Ran, text) }, runs };
+    let now =
+        |runs, failed, text: &str| Now { step: Step { id: "a".into(), failed, ..Step::new(Kind::Ran, text) }, runs };
     let list = [
         now(false, false, "agentmind sessions 'sign in'"),
         now(false, false, "agentmind ask session:b 'Why cents?'"),
@@ -159,19 +201,54 @@ fn what_sessions_say_to_each_other_reads_as_that() {
         now(false, false, "agentmind read tell:42"),
     ];
     let rows = steps(NOW, &list);
-    let to: Vec<_> = rows.iter().map(|row| match &row.done.as_ref().unwrap().what { What::Step(step) => step.to.as_deref(), _ => None }).collect();
+    let to: Vec<_> = rows
+        .iter()
+        .map(|row| match &row.done.as_ref().unwrap().what {
+            What::Step(step) => step.to.as_deref(),
+            _ => None,
+        })
+        .collect();
     // The title of the session stands behind these words.
-    assert_eq!(read(&rows), ["  Looked for a session: >", "  Asked >", "  Failed telling >", "  Ran agentmind ask session:b x | tee y >", "  Asking", "  Looked at >", "  Looked at what it told >"]);
-    assert_eq!(to, [Some("sign in"), Some("session:b"), Some("session:b"), None, Some("session:b"), Some("the cart"), Some("tell:42")]);
-    let output = |asked: &str, text: String| came_back(Ok(Some(Output { asked: asked.into(), text: Some(text), cut: 0 })));
-    let What::Printed { asked, text, said: true, .. } = output("agentmind ask session:b 'Why cents?'", format!("{QUOTES}\n\n{ANSWERS}\n> To round once.")) else { panic!() };
+    assert_eq!(
+        read(&rows),
+        [
+            "  Looked for a session: >",
+            "  Asked >",
+            "  Failed telling >",
+            "  Ran agentmind ask session:b x | tee y >",
+            "  Asking",
+            "  Looked at >",
+            "  Looked at what it told >"
+        ]
+    );
+    assert_eq!(
+        to,
+        [
+            Some("sign in"),
+            Some("session:b"),
+            Some("session:b"),
+            None,
+            Some("session:b"),
+            Some("the cart"),
+            Some("tell:42")
+        ]
+    );
+    let output =
+        |asked: &str, text: String| came_back(Ok(Some(Output { asked: asked.into(), text: Some(text), cut: 0 })));
+    let What::Printed { asked, text, said: true, .. } =
+        output("agentmind ask session:b 'Why cents?'", format!("{QUOTES}\n\n{ANSWERS}\n> To round once."))
+    else {
+        panic!()
+    };
     assert_eq!([&*asked, &*text], ["Why cents?", "To round once."]);
     assert!(matches!(output("make", "> a".into()), What::Printed { text, said: false, .. } if *text == *"> a"));
 }
 
 #[test]
 fn copy_gives_an_answer_as_it_is_shown() {
-    let say = |(key, body): (usize, &str)| message(key as i64, if body.starts_with('Q') { "user" } else { "assistant" }, body);
+    let say = |(key, body): (usize, &str)| {
+        message(key as i64, if body.starts_with('Q') { "user" } else { "assistant" }, body)
+    };
     let answer = "It costs **$5**.\n\nThe key is `[secret removed: Slack token]`.";
     let messages = ["Q1", "Let me look.", answer, "Q2", "Done."].into_iter().enumerate().map(say).collect();
     let rows = page(messages);
@@ -213,7 +290,11 @@ fn an_opened_line_shows_the_steps_and_joins_those_of_one_kind() {
     let below = |ix: usize| rows[ix].done.as_ref().unwrap().inner.clone();
     assert_eq!(read(&below(1)), ["    Read a.rs in src", "    Searched for cents", "    Read a.rs in src"]);
     assert_eq!(read(&below(0)), ["    In cents."]);
-    let mut numbers: Vec<usize> = rows.iter().chain(rows.iter().flat_map(|row| &row.done.as_ref().unwrap().inner)).map(|row| row.done.as_ref().unwrap().n).collect();
+    let mut numbers: Vec<usize> = rows
+        .iter()
+        .chain(rows.iter().flat_map(|row| &row.done.as_ref().unwrap().inner))
+        .map(|row| row.done.as_ref().unwrap().n)
+        .collect();
     numbers.sort_unstable();
     numbers.dedup();
     assert!(numbers.len() == 12 && numbers[0] > 0, "each has its own, and the line has 0");
@@ -246,16 +327,35 @@ fn a_message_that_grew_keeps_what_is_open_above_it() {
 }
 
 /// A made-up conversation that ends with a question, in a window that nobody sees.
-pub(super) fn window<'a>(name: &str, live: Live, cx: &'a mut TestAppContext) -> (Entity<Transcript>, &'a mut VisualTestContext) {
+pub(super) fn window<'a>(
+    name: &str,
+    live: Live,
+    cx: &'a mut TestAppContext,
+) -> (Entity<Transcript>, &'a mut VisualTestContext) {
     let root = std::env::temp_dir().join(format!("agentmind-window-{name}-{}", std::process::id()));
     std::fs::create_dir_all(&root).unwrap();
     let folders = agentmind_engine::Folders { data: root, ..Default::default() };
     let backend = std::sync::Arc::new(agentmind_desktop::app::App::open(folders).unwrap());
-    let shared = Shared { backend, drafts: Default::default(), saving: Rc::default(), busy: Rc::default(), layout: Rc::default(), listed: Rc::default(), name: Rc::default(), last: Rc::default(), starters: Rc::default(), sessions: Rc::default(), kept: Default::default(), gone: Rc::default(), updates: cx.new(|cx| crate::ui::updates::Updates::new(Rc::default(), cx)) };
+    let shared = Shared {
+        backend,
+        drafts: Default::default(),
+        saving: Rc::default(),
+        busy: Rc::default(),
+        layout: Rc::default(),
+        listed: Rc::default(),
+        name: Rc::default(),
+        last: Rc::default(),
+        starters: Rc::default(),
+        sessions: Rc::default(),
+        kept: Default::default(),
+        gone: Rc::default(),
+        updates: cx.new(|cx| crate::ui::updates::Updates::new(Rc::default(), cx)),
+    };
     cx.update(gpui_kit::init);
     let (view, cx) = cx.add_window_view(|_, cx| Transcript::new(shared, Rich::new(cx), ListAlignment::Bottom, cx));
     cx.simulate_resize(size(px(800.), px(500.)));
-    let said = |key: i64| message(key, if key % 2 == 0 { "agent" } else { "user" }, &format!("Message {key} about the cart."));
+    let said =
+        |key: i64| message(key, if key % 2 == 0 { "agent" } else { "user" }, &format!("Message {key} about the cart."));
     view.update(cx, |view, cx| {
         view.session = Some("session:a".into());
         view.add(Place::Latest, Rows { rows: page((1..=9).map(said).collect()), ..Rows::default() }, cx);
@@ -269,7 +369,14 @@ pub(super) fn window<'a>(name: &str, live: Live, cx: &'a mut TestAppContext) -> 
 fn words_at(cx: &mut VisualTestContext) -> (Vec<Pixels>, Vec<Pixels>) {
     cx.update(|window, cx| {
         window.render_frame(cx);
-        let of = |time: &str| window.find_all("said").iter().filter(|said| said.label().is_some_and(|label| label.ends_with(time))).map(|said| said.bounds().top()).collect();
+        let of = |time: &str| {
+            window
+                .find_all("said")
+                .iter()
+                .filter(|said| said.label().is_some_and(|label| label.ends_with(time)))
+                .map(|said| said.bounds().top())
+                .collect()
+        };
         (of("Agent, "), of(", 14:05"))
     })
 }
@@ -278,13 +385,23 @@ fn words_at(cx: &mut VisualTestContext) -> (Vec<Pixels>, Vec<Pixels>) {
 fn the_message_takes_the_place_of_the_live_words(cx: &mut TestAppContext) {
     let near = |y: Pixels, all: &[Pixels]| all.iter().any(|at| (*at - y).abs() < px(1.));
     // The kit lays out a text of more than 4 KB in the background, where it has no height at first.
-    for (n, (lines, open, up, over)) in [8, 200].into_iter().flat_map(|lines| {
-        let ways = [(false, 0.), (true, 0.), (false, 30.), (true, 30.), (false, 90.), (true, 90.)];
-        ways.into_iter().flat_map(move |(open, up)| [true, false].map(|over| (lines, open, up, over)))
-    }).enumerate() {
+    for (n, (lines, open, up, over)) in [8, 200]
+        .into_iter()
+        .flat_map(|lines| {
+            let ways = [(false, 0.), (true, 0.), (false, 30.), (true, 30.), (false, 90.), (true, 90.)];
+            ways.into_iter().flat_map(move |(open, up)| [true, false].map(|over| (lines, open, up, over)))
+        })
+        .enumerate()
+    {
         let case = format!("{lines} lines, thinking open: {open}, scrolled up: {up}, at the end of the turn: {over}");
         let words = vec!["The cart counts in cents now.\n\n".repeat(lines).trim().to_string()];
-        let works = Live { doing: Some(Doing::Thinks("Counting".into())), thought: "In cents.\n\n".repeat(30), told: true, words: words.clone(), ..Live::default() };
+        let works = Live {
+            doing: Some(Doing::Thinks("Counting".into())),
+            thought: "In cents.\n\n".repeat(30),
+            told: true,
+            words: words.clone(),
+            ..Live::default()
+        };
         let (view, cx) = window(&n.to_string(), works, cx);
         if open {
             // The thought is the only step, and opens to its words.
@@ -311,13 +428,23 @@ fn the_message_takes_the_place_of_the_live_words(cx: &mut TestAppContext) {
         }
         let mut answer = message(10, "agent", &words[0]);
         answer.worked = true;
-        answer.ended = over.then(|| agentmind_desktop::graph::Ended { at: "2026-01-31 14:05".into(), seconds: Some(250) });
-        view.update(cx, |view, cx| view.add(Place::From(9), Rows { rows: page(vec![message(9, "user", "Message 9 about the cart."), answer]), ..Rows::default() }, cx));
+        answer.ended =
+            over.then(|| agentmind_desktop::graph::Ended { at: "2026-01-31 14:05".into(), seconds: Some(250) });
+        view.update(cx, |view, cx| {
+            view.add(
+                Place::From(9),
+                Rows { rows: page(vec![message(9, "user", "Message 9 about the cart."), answer]), ..Rows::default() },
+                cx,
+            )
+        });
         for frame in ["first", "last"] {
             let (live, said) = words_at(cx);
             // At the end of the list the next line of the agent, which goes on, stands below the words.
             assert!(live.is_empty(), "the words stand there once, {case}");
-            assert!((up == 0. && !over) || short || near(stays, &said), "from {stays:?} to {said:?} in the {frame} frame, {case}");
+            assert!(
+                (up == 0. && !over) || short || near(stays, &said),
+                "from {stays:?} to {said:?} in the {frame} frame, {case}"
+            );
             cx.run_until_parked();
         }
         view.update(cx, |view, cx| {
@@ -329,7 +456,10 @@ fn the_message_takes_the_place_of_the_live_words(cx: &mut TestAppContext) {
         });
         for frame in ["first", "last"] {
             let said = words_at(cx).1;
-            assert!(up == 0. || short || near(stays, &said), "from {stays:?} to {said:?} in the {frame} frame when it grows, {case}");
+            assert!(
+                up == 0. || short || near(stays, &said),
+                "from {stays:?} to {said:?} in the {frame} frame when it grows, {case}"
+            );
             cx.run_until_parked();
         }
     }
@@ -337,12 +467,20 @@ fn the_message_takes_the_place_of_the_live_words(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 fn what_the_agent_does_stands_between_the_messages_it_has_and_those_that_wait(cx: &mut TestAppContext) {
-    let (view, cx) = window("order", Live { doing: Some(Doing::Works), words: vec!["I look.".into()], ..Live::default() }, cx);
+    let (view, cx) =
+        window("order", Live { doing: Some(Doing::Works), words: vec!["I look.".into()], ..Live::default() }, cx);
     let sent = |key, says: &str| Pending { key, text: "And the coupon?".into(), says: says.into() };
     view.update(cx, |view, cx| view.follow(vec![sent(-1, ""), sent(-2, "Sending")], Some("Working · 2 s".into()), cx));
     cx.run_until_parked();
     let live = words_at(cx).0;
-    let sent = cx.update(|window, _| window.find_all("said").iter().filter(|said| said.label().is_some_and(|label| label == "You, Now")).map(|said| said.bounds().top()).collect::<Vec<_>>());
+    let sent = cx.update(|window, _| {
+        window
+            .find_all("said")
+            .iter()
+            .filter(|said| said.label().is_some_and(|label| label == "You, Now"))
+            .map(|said| said.bounds().top())
+            .collect::<Vec<_>>()
+    });
     assert!(live.len() == 1 && sent.len() == 2 && sent[0] < live[0] && live[0] < sent[1], "{sent:?} around {live:?}");
 }
 
@@ -350,7 +488,9 @@ fn what_the_agent_does_stands_between_the_messages_it_has_and_those_that_wait(cx
 fn earlier_messages_are_read_when_somebody_scrolls_near_them(cx: &mut TestAppContext) {
     let (view, cx) = window("earlier", Live::default(), cx);
     let said = |key: i64| message(key, if key % 2 == 0 { "agent" } else { "user" }, "The cart counts in cents now.");
-    view.update(cx, |view, cx| view.add(Place::Latest, Rows { rows: page((1..=60).map(said).collect()), older: true, newer: false }, cx));
+    view.update(cx, |view, cx| {
+        view.add(Place::Latest, Rows { rows: page((1..=60).map(said).collect()), older: true, newer: false }, cx)
+    });
     let mut older = Vec::new();
     for _ in 0..80 {
         words_at(cx);
@@ -368,14 +508,19 @@ fn an_answer_of_any_length_comes_back_into_view_without_a_jump(cx: &mut TestAppC
     let (view, cx) = window("long", Live::default(), cx);
     // The kit reads a text of more than 4 KB in the background, and until then it has no height.
     let long = "The cart counts in cents now.\n\n".repeat(200);
-    let said = |key: i64| if key % 2 == 0 { message(key, "agent", &long) } else { message(key, "user", "And the coupon?") };
-    view.update(cx, |view, cx| view.add(Place::Latest, Rows { rows: page((1..=60).map(said).collect()), ..Rows::default() }, cx));
+    let said =
+        |key: i64| if key % 2 == 0 { message(key, "agent", &long) } else { message(key, "user", "And the coupon?") };
+    view.update(cx, |view, cx| {
+        view.add(Place::Latest, Rows { rows: page((1..=60).map(said).collect()), ..Rows::default() }, cx)
+    });
     cx.run_until_parked();
     words_at(cx);
     for step in 0..150 {
         match step {
             70 => cx.simulate_resize(size(px(500.), px(500.))),
-            90 => cx.update(|window, cx| gpui_kit::component::Theme::change(gpui_kit::component::ThemeMode::Dark, Some(window), cx)),
+            90 => cx.update(|window, cx| {
+                gpui_kit::component::Theme::change(gpui_kit::component::ThemeMode::Dark, Some(window), cx)
+            }),
             _ => {}
         }
         cx.run_until_parked();
@@ -388,7 +533,10 @@ fn an_answer_of_any_length_comes_back_into_view_without_a_jump(cx: &mut TestAppC
         cx.simulate_event(ScrollEvent { position: point(px(300.), px(100.)), delta, ..Default::default() });
         for frame in ["first", "last"] {
             let after = words_at(cx).1;
-            let stays = before.iter().filter(|y| **y < px(400.)).all(|y| after.iter().any(|at| (*at - *y - px(100.)).abs() < px(1.)));
+            let stays = before
+                .iter()
+                .filter(|y| **y < px(400.))
+                .all(|y| after.iter().any(|at| (*at - *y - px(100.)).abs() < px(1.)));
             assert!(stays, "step {step}, {frame} frame: from {before:?} to {after:?}");
             cx.run_until_parked();
         }

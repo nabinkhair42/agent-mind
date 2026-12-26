@@ -4,14 +4,18 @@ use super::*;
 
 #[test]
 fn a_state_that_nobody_gives_is_unknown_and_not_idle() {
-    let dir = serve("active", |line, _| Some(if line.contains("/active") { (500, json!({})) } else { (200, one("ses_a")) }));
+    let dir =
+        serve("active", |line, _| Some(if line.contains("/active") { (500, json!({})) } else { (200, one("ses_a")) }));
     assert_eq!(sessions(&dir, &[]).unwrap()[0].busy, None);
     std::fs::remove_dir_all(&dir).unwrap();
     // A helper runs, and whether it waits for its user is not known.
     let dir = serve("asks", |line, _| match () {
         _ if line.contains("/active") => Some((200, json!({ "data": { "ses_child": {} } }))),
         _ if line.contains("ses_child") => None,
-        _ => Some((200, json!({ "data": [{ "id": "ses_a", "time": { "updated": now() } }, { "id": "ses_child", "parentID": "ses_a" }] }))),
+        _ => Some((
+            200,
+            json!({ "data": [{ "id": "ses_a", "time": { "updated": now() } }, { "id": "ses_child", "parentID": "ses_a" }] }),
+        )),
     });
     assert_eq!(sessions(&dir, &[]).unwrap()[0].busy, None);
     std::fs::remove_dir_all(&dir).unwrap();
@@ -21,7 +25,11 @@ fn a_state_that_nobody_gives_is_unknown_and_not_idle() {
 fn a_server_that_does_not_answer_is_not_one_that_has_quit() {
     let dir = serve("silent", |_, _| None);
     assert!(sessions(&dir, &[]).is_err());
-    std::fs::write(dir.join("service.json"), json!({ "url": "http://127.0.0.1:1", "password": "quokka-77" }).to_string()).unwrap();
+    std::fs::write(
+        dir.join("service.json"),
+        json!({ "url": "http://127.0.0.1:1", "password": "quokka-77" }).to_string(),
+    )
+    .unwrap();
     assert_eq!(sessions(&dir, &[]).unwrap(), [], "it left its address behind");
     std::fs::remove_file(dir.join("service.json")).unwrap();
     assert_eq!(sessions(&dir, &[]).unwrap(), []);
@@ -50,7 +58,8 @@ fn an_id_that_was_refused_is_not_used_again() {
         _ => Some((200, one("ses_a"))),
     });
     let store = agentmind::store::Store::open(Path::new(":memory:")).unwrap();
-    let homes = crate::Homes { data: dir.join("no"), codex: dir.join("no"), opencode: dir.clone(), vscode: dir.join("no") };
+    let homes =
+        crate::Homes { data: dir.join("no"), codex: dir.join("no"), opencode: dir.clone(), vscode: dir.join("no") };
     let id = crate::enqueue(&store, "ses_a", "add a coupon").unwrap();
     let deliver = || crate::deliver(&store, &homes, Agent::OpenCode).unwrap();
     assert_eq!(deliver(), 0);
@@ -75,12 +84,18 @@ fn a_follow_up_whose_answer_was_lost_keeps_its_id_when_it_is_sent_again() {
         _ => Some((200, one("ses_a"))),
     });
     let store = agentmind::store::Store::open(Path::new(":memory:")).unwrap();
-    let homes = crate::Homes { data: dir.join("no"), codex: dir.join("no"), opencode: dir.clone(), vscode: dir.join("no") };
+    let homes =
+        crate::Homes { data: dir.join("no"), codex: dir.join("no"), opencode: dir.clone(), vscode: dir.join("no") };
     let id = crate::enqueue(&store, "ses_a", "add a coupon").unwrap();
     let deliver = || crate::deliver(&store, &homes, Agent::OpenCode).unwrap();
     assert_eq!(deliver(), 0);
     let status = crate::queued(&store, "ses_a").unwrap()[0].status.clone();
-    assert!(status.starts_with("failed: OpenCode did not answer") && status.contains("does not arrive twice") && crate::unsure(&status), "{status}");
+    assert!(
+        status.starts_with("failed: OpenCode did not answer")
+            && status.contains("does not arrive twice")
+            && crate::unsure(&status),
+        "{status}"
+    );
     crate::send_again(&store, "ses_a", id).unwrap();
     assert_eq!(deliver(), 1);
     crate::enqueue(&store, "ses_a", "add a coupon").unwrap();
@@ -116,8 +131,16 @@ fn a_stop_that_the_reader_has_not_seen_yet_holds_the_follow_up_back() {
     let row = |id: &str, seq: i64, kind: &str, data: Value| {
         // The last one stopped long before the follow-ups were written, the others after it.
         let at = seq + if id == "ses_spoke" { 1700000000000 } else { 4102444800000 };
-        db.execute("INSERT INTO session_message VALUES (?1 || ?2, ?1, ?3, ?2, ?4, ?4, ?5)", rusqlite::params![id, seq, kind, at, data.to_string()]).unwrap();
-        db.execute("INSERT OR REPLACE INTO session_v2 VALUES (?1, NULL, '/w', 'Coupons', 1, ?2)", rusqlite::params![id, at]).unwrap();
+        db.execute(
+            "INSERT INTO session_message VALUES (?1 || ?2, ?1, ?3, ?2, ?4, ?4, ?5)",
+            rusqlite::params![id, seq, kind, at, data.to_string()],
+        )
+        .unwrap();
+        db.execute(
+            "INSERT OR REPLACE INTO session_v2 VALUES (?1, NULL, '/w', 'Coupons', 1, ?2)",
+            rusqlite::params![id, at],
+        )
+        .unwrap();
     };
     let mut store = agentmind::store::Store::open(&dir.join("graph.db")).unwrap();
     for id in ids {
@@ -130,10 +153,21 @@ fn a_stop_that_the_reader_has_not_seen_yet_holds_the_follow_up_back() {
     // AgentMind is closed, and the turns end.
     row("ses_done", 2, "idle", json!({ "outcome": "succeeded" }));
     row("ses_stopped", 2, "idle", json!({ "outcome": "interrupted" }));
-    row("ses_failed", 2, "idle", json!({ "outcome": "failed", "error": { "type": "provider.transport", "message": "made up" } }));
-    row("ses_credit", 2, "idle", json!({ "outcome": "failed", "error": { "type": "provider.quota", "message": "made up" } }));
+    row(
+        "ses_failed",
+        2,
+        "idle",
+        json!({ "outcome": "failed", "error": { "type": "provider.transport", "message": "made up" } }),
+    );
+    row(
+        "ses_credit",
+        2,
+        "idle",
+        json!({ "outcome": "failed", "error": { "type": "provider.quota", "message": "made up" } }),
+    );
     row("ses_spoke", 2, "idle", json!({ "outcome": "interrupted" }));
-    let homes = crate::Homes { data: dir.join("no"), codex: dir.join("no"), opencode: dir.clone(), vscode: dir.join("no") };
+    let homes =
+        crate::Homes { data: dir.join("no"), codex: dir.join("no"), opencode: dir.clone(), vscode: dir.join("no") };
     assert_eq!(crate::deliver(&store, &homes, Agent::OpenCode).unwrap(), 2);
     assert_eq!(*sent.lock().unwrap(), ["ses_done", "ses_spoke"]);
     assert_eq!(agentmind::turns::paused(&store.conn).unwrap().values().filter(|pause| !pause.over).count(), 3);

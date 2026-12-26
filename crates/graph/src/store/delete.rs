@@ -13,7 +13,8 @@ pub fn is_deleted(conn: &Connection, session: &str) -> Result<bool> {
 /// Takes a session out, with its sub-agents and everything they said. The reader finds it again unless it is noted as deleted.
 pub(crate) fn take_out(tx: &Transaction, id: &str) -> Result<()> {
     let session = format!("session:{id}");
-    let list = |sql: &str, of: &str| tx.prepare_cached(sql)?.query_map([of], |r| r.get(0))?.collect::<Result<Vec<String>>>();
+    let list =
+        |sql: &str, of: &str| tx.prepare_cached(sql)?.query_map([of], |r| r.get(0))?.collect::<Result<Vec<String>>>();
     let mut owners = list("SELECT src FROM edge WHERE dst = ?1 AND rel = 'part_of'", &session)?;
     owners.push(session);
     for owner in &owners {
@@ -26,7 +27,8 @@ pub(crate) fn take_out(tx: &Transaction, id: &str) -> Result<()> {
         tx.execute("DELETE FROM node WHERE id = ?1", [owner])?;
         // Projects, files and commits that no session names any more.
         for named in named {
-            tx.prepare_cached("DELETE FROM node WHERE id = ?1 AND NOT EXISTS (SELECT 1 FROM edge WHERE dst = ?1)")?.execute([named])?;
+            tx.prepare_cached("DELETE FROM node WHERE id = ?1 AND NOT EXISTS (SELECT 1 FROM edge WHERE dst = ?1)")?
+                .execute([named])?;
         }
         steps::forget(tx, owner)?;
         // A sub-agent of OpenCode or Codex has a source of its own.

@@ -55,7 +55,8 @@ pub struct Sums {
 impl Used {
     /// Of one agent and one computer, or of all.
     pub fn sums(&self, agent: Option<&str>, computer: Option<i64>) -> Sums {
-        let shown = |on: i64, by: &str| computer.is_none_or(|computer| computer == on) && agent.is_none_or(|agent| agent == by);
+        let shown =
+            |on: i64, by: &str| computer.is_none_or(|computer| computer == on) && agent.is_none_or(|agent| agent == by);
         let mut sums = Sums { times: vec![Spent::default(); self.times.len()], ..Sums::default() };
         let (mut agents, mut models) = (BTreeMap::<_, (Spent, usize)>::new(), BTreeMap::<_, Spent>::new());
         for part in self.parts.iter().filter(|part| shown(part.computer, &part.agent)) {
@@ -69,7 +70,8 @@ impl Used {
             agents.entry(agent).or_default().1 += count;
         }
         sums.agents = agents.into_iter().map(|(agent, (spent, count))| (agent.clone(), spent, count)).collect();
-        sums.models = models.into_iter().map(|((agent, model), spent)| ((agent.clone(), model.clone()), spent)).collect();
+        sums.models =
+            models.into_iter().map(|((agent, model), spent)| ((agent.clone(), model.clone()), spent)).collect();
         sums.agents.sort_by_key(|(_, spent, _)| -spent.tokens.total());
         sums.models.sort_by_key(|(_, spent)| -spent.tokens.total());
         sums
@@ -89,7 +91,10 @@ fn times(conn: &Connection, past: Past, now: i64) -> Result<(Vec<i64>, Vec<Strin
         "WITH RECURSIVE ago(n) AS (SELECT ?2 - 1 UNION ALL SELECT n - 1 FROM ago WHERE n > 0), time(begins, form) AS (SELECT {each})
          SELECT begins, strftime(form, begins, 'unixepoch', 'localtime') FROM time GROUP BY begins ORDER BY begins"
     );
-    let rows = conn.prepare_cached(&sql)?.query_map(params![now, count.max(1)], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<Result<Vec<(i64, String)>>>()?;
+    let rows = conn
+        .prepare_cached(&sql)?
+        .query_map(params![now, count.max(1)], |r| Ok((r.get(0)?, r.get(1)?)))?
+        .collect::<Result<Vec<(i64, String)>>>()?;
     Ok(rows.into_iter().unzip())
 }
 
@@ -107,7 +112,8 @@ fn at(conn: &Connection, past: Past, now: i64, apart: impl Fn(i64) -> bool) -> R
         *SPENT
     ))?;
     let mut rows = rows.query([format!("{begins:?}")])?;
-    let (mut parts, mut seen) = (BTreeMap::<(i64, String, String, usize), Spent>::new(), HashSet::<(i64, String, String)>::new());
+    let (mut parts, mut seen) =
+        (BTreeMap::<(i64, String, String, usize), Spent>::new(), HashSet::<(i64, String, String)>::new());
     while let Some(row) = rows.next()? {
         let (session, agent): (String, String) = (row.get(0)?, row.get(2)?);
         let computer = crate::team::from_computer(&session).unwrap_or(HERE);
@@ -123,7 +129,10 @@ fn at(conn: &Connection, past: Past, now: i64, apart: impl Fn(i64) -> bool) -> R
     seen.into_iter().for_each(|(computer, agent, _)| *sessions.entry((computer, agent)).or_default() += 1);
     Ok(Used {
         times,
-        parts: parts.into_iter().map(|((computer, agent, model, time), spent)| Part { computer, agent, model, time, spent }).collect(),
+        parts: parts
+            .into_iter()
+            .map(|((computer, agent, model, time), spent)| Part { computer, agent, model, time, spent })
+            .collect(),
         sessions: sessions.into_iter().map(|((computer, agent), count)| (computer, agent, count)).collect(),
         complete: !waits(conn)?,
     })
@@ -159,7 +168,13 @@ mod tests {
         let days = |sums: &Sums| sums.times.iter().map(|time| time.tokens.total()).collect::<Vec<_>>();
         let all = used.sums(None, None);
         assert_eq!((all.total.tokens.total(), all.sessions, days(&all)), (132, 3, vec![0, 0, 0, 0, 7, 0, 125]));
-        assert_eq!(all.agents.iter().map(|(agent, tokens, sessions)| (agent.as_str(), tokens.tokens.total(), *sessions)).collect::<Vec<_>>(), [("claude", 112, 2), ("codex", 20, 1)]);
+        assert_eq!(
+            all.agents
+                .iter()
+                .map(|(agent, tokens, sessions)| (agent.as_str(), tokens.tokens.total(), *sessions))
+                .collect::<Vec<_>>(),
+            [("claude", 112, 2), ("codex", 20, 1)]
+        );
         assert_eq!(all.models[0].0, ("claude".into(), "m".into()));
         let here = used.sums(Some("claude"), Some(HERE));
         assert_eq!((here.total.tokens.total(), here.sessions, days(&here)), (12, 1, vec![0, 0, 0, 0, 7, 0, 5]));
@@ -171,7 +186,11 @@ mod tests {
     #[test]
     fn hours_and_days_follow_the_local_clock() {
         for zone in ["Europe/Berlin", "Asia/Kathmandu"] {
-            let run = std::process::Command::new(std::env::current_exe().unwrap()).args(["--exact", "usage_by_time::tests::in_a_zone", "--ignored"]).env("TZ", zone).output().unwrap();
+            let run = std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", "usage_by_time::tests::in_a_zone", "--ignored"])
+                .env("TZ", zone)
+                .output()
+                .unwrap();
             assert!(run.status.success(), "{zone}: {}", String::from_utf8_lossy(&run.stdout));
         }
     }
@@ -183,13 +202,22 @@ mod tests {
         if std::env::var("TZ").unwrap() == "Asia/Kathmandu" {
             // 12:20 there, which is 45 minutes past an hour in London.
             let (begins, names) = times(&conn, Past::Hours(3), 1_767_335_700).unwrap();
-            assert_eq!((begins[2], names), (1_767_334_500, ["2026-01-02 10:00", "2026-01-02 11:00", "2026-01-02 12:00"].map(String::from).to_vec()));
+            assert_eq!(
+                (begins[2], names),
+                (
+                    1_767_334_500,
+                    ["2026-01-02 10:00", "2026-01-02 11:00", "2026-01-02 12:00"].map(String::from).to_vec()
+                )
+            );
             return;
         }
         // At 3 in the night to 25 October 2026 the clock is set back to 2. It is 04:30 now.
         let now = 1_792_899_000;
         let (begins, names) = times(&conn, Past::Hours(5), now).unwrap();
-        assert_eq!(names.iter().map(|name| &name[11..]).collect::<Vec<_>>(), ["01:00", "02:00", "02:00", "03:00", "04:00"]);
+        assert_eq!(
+            names.iter().map(|name| &name[11..]).collect::<Vec<_>>(),
+            ["01:00", "02:00", "02:00", "03:00", "04:00"]
+        );
         assert!(begins.windows(2).all(|two| two[1] - two[0] == 3600));
         let (begins, names) = times(&conn, Past::Days(3), now + 86400).unwrap();
         assert_eq!(names, ["2026-10-24", "2026-10-25", "2026-10-26"]);

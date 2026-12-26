@@ -9,7 +9,14 @@ fn subagents_add_edits_to_the_session_that_started_them() {
     let main = dir.join(format!("projects/p/{A}.jsonl"));
     let sub = dir.join(format!("projects/p/{A}/subagents/workflows/w/agent-1.jsonl"));
     write(&main, &[user(&at, "Build it")]);
-    write(&sub, &[user(&at, "Write the cart"), assistant(&at, json!({"type":"text","text":"Done"})), edit(&at, "/none/shop/cart.rs")]);
+    write(
+        &sub,
+        &[
+            user(&at, "Write the cart"),
+            assistant(&at, json!({"type":"text","text":"Done"})),
+            edit(&at, "/none/shop/cart.rs"),
+        ],
+    );
     let mut ingester = Ingester::new();
     let mut scan = |store: &mut Store| {
         let found = transcripts(&[(Agent::Claude, &dir)]);
@@ -40,7 +47,10 @@ fn agents(store: &Store) -> Vec<String> {
 }
 
 fn said_by_agents(store: &Store) -> Vec<String> {
-    column(store, "SELECT n.label || ': ' || n.body FROM node n JOIN edge e ON e.src = n.id AND e.rel = 'said_in' WHERE n.kind = 'submessage' ORDER BY n.rowid")
+    column(
+        store,
+        "SELECT n.label || ': ' || n.body FROM node n JOIN edge e ON e.src = n.id AND e.rel = 'said_in' WHERE n.kind = 'submessage' ORDER BY n.rowid",
+    )
 }
 
 #[test]
@@ -49,7 +59,8 @@ fn subagents_are_kept_with_their_task_state_and_words() {
     let folder = dir.join(format!("projects/p/{A}/subagents"));
     let at = |minute: u8| format!("2026-01-01T10:{minute:02}:00.000Z");
     let (lead, helper) = (folder.join("agent-a11.jsonl"), folder.join("agent-acompact-0123456789abcdef.jsonl"));
-    let about = |path: &Path, about: Value| std::fs::write(path.with_extension("meta.json"), about.to_string()).unwrap();
+    let about =
+        |path: &Path, about: Value| std::fs::write(path.with_extension("meta.json"), about.to_string()).unwrap();
     write(&dir.join(format!("projects/p/{A}.jsonl")), &[user(&at(0), "Build it")]);
     let mut prompt = user(&at(1), "<task>Look at the cart</task>");
     prompt["origin"] = json!({"kind": "coordinator"});
@@ -58,12 +69,22 @@ fn subagents_are_kept_with_their_task_state_and_words() {
     // Started by the other one, in a workflow that wants an answer in a fixed form.
     let below = folder.join("workflows/w/agent-aname-b22.jsonl");
     let form = json!({"type":"tool_use","id":"s","name":"StructuredOutput","input":{}});
-    write(&below, &[user(&at(3), "Check it"), assistant(&at(4), form), result(&at(5), "s", "Structured output provided successfully")]);
+    write(
+        &below,
+        &[
+            user(&at(3), "Check it"),
+            assistant(&at(4), form),
+            result(&at(5), "s", "Structured output provided successfully"),
+        ],
+    );
     about(&below, json!({"description": "Check", "parentAgentId": "a11", "stoppedByUser": "maybe"}));
     write(&below.with_file_name("journal.jsonl"), &[user(&at(6), "not an agent")]);
     // Nobody started this one, and the last one is from before Claude Code wrote anything beside it.
     write(&helper, &[user(&at(6), "Shorten the session"), edit(&at(6), "/none/shop/notes.md")]);
-    write(&folder.join("agent-0a1b2c3d.jsonl"), &[user(&at(7), "Old\nprompt"), assistant(&at(8), json!({"type":"text","text":"Maybe done"}))]);
+    write(
+        &folder.join("agent-0a1b2c3d.jsonl"),
+        &[user(&at(7), "Old\nprompt"), assistant(&at(8), json!({"type":"text","text":"Maybe done"}))],
+    );
 
     let mut ingester = Ingester::new();
     let mut scan = |store: &mut Store| {
@@ -73,9 +94,20 @@ fn subagents_are_kept_with_their_task_state_and_words() {
     assert_eq!(scan(&mut store), 6);
     assert_eq!(scan(&mut store), 0, "nothing new");
     let task = "Find the cart, token=[secret removed: token]";
-    assert_eq!(agents(&store), [&format!("Check|ended||10:03|{task}"), &format!("{task}|1|Explore|10:01|"), "Old|0||10:07|"]);
-    assert_eq!(said_by_agents(&store), ["user: Old\nprompt", "assistant: Maybe done", "user: <task>Look at the cart</task>", "user: Check it"]);
-    let edits = |store: &Store| column(store, "SELECT src || ' ' || dst FROM edge WHERE rel = 'edited' ORDER BY 1").into_iter().map(|e| e.replace(A, "S").split(':').take(2).collect::<Vec<_>>().join(":")).collect::<Vec<_>>();
+    assert_eq!(
+        agents(&store),
+        [&format!("Check|ended||10:03|{task}"), &format!("{task}|1|Explore|10:01|"), "Old|0||10:07|"]
+    );
+    assert_eq!(
+        said_by_agents(&store),
+        ["user: Old\nprompt", "assistant: Maybe done", "user: <task>Look at the cart</task>", "user: Check it"]
+    );
+    let edits = |store: &Store| {
+        column(store, "SELECT src || ' ' || dst FROM edge WHERE rel = 'edited' ORDER BY 1")
+            .into_iter()
+            .map(|e| e.replace(A, "S").split(':').take(2).collect::<Vec<_>>().join(":"))
+            .collect::<Vec<_>>()
+    };
     assert_eq!(edits(&store).iter().filter(|e| e.starts_with("session:S ")).count(), 2, "both count for the session");
     assert_eq!(edits(&store).iter().filter(|e| e.starts_with("subagent:S/agent-a11 ")).count(), 1);
 
@@ -101,7 +133,10 @@ fn subagents_are_kept_with_their_task_state_and_words() {
     // A transcript written anew replaces what this agent said and edited, but not what the session edited.
     write(&lead, &[user(&at(1), "Look again")]);
     scan(&mut store);
-    assert!(said_by_agents(&store).contains(&"user: Look again".into()) && !said_by_agents(&store).iter().any(|s| s.contains("tests")));
+    assert!(
+        said_by_agents(&store).contains(&"user: Look again".into())
+            && !said_by_agents(&store).iter().any(|s| s.contains("tests"))
+    );
     assert_eq!(edits(&store).len(), 2, "{:?}", edits(&store));
     drop(store); // Windows does not delete an open file.
     std::fs::remove_dir_all(dir).unwrap();
@@ -116,7 +151,18 @@ fn a_subagent_ended_or_waits_for_its_tools() {
     let stopped = json!({"type":"user","message":{"content":[{"type":"text","text":"[Request interrupted by user for tool use]"}]}});
     let mut running = Some(0);
     let mut states = Vec::new();
-    for row in [user("", "Go"), assistant("", tool("a")), assistant("", tool("b")), done("a"), json!({"type":"progress"}), done("b"), last, user("", "More"), assistant("", tool("c")), stopped] {
+    for row in [
+        user("", "Go"),
+        assistant("", tool("a")),
+        assistant("", tool("b")),
+        done("a"),
+        json!({"type":"progress"}),
+        done("b"),
+        last,
+        user("", "More"),
+        assistant("", tool("c")),
+        stopped,
+    ] {
         running = claude_running(&row, running);
         states.push(running);
     }
@@ -153,13 +199,18 @@ fn a_graph_from_before_subagents_reads_only_them_again() {
     assert_eq!(scan(&mut store), [false, false], "only once");
     assert_eq!(agents(&store).len(), 1);
     assert_eq!(said_by_agents(&store), ["user: Find the cart"]);
-    let hits = |word: &str| -> i64 { store.conn.query_row("SELECT count(*) FROM node_fts WHERE node_fts MATCH ?1", [word], |r| r.get(0)).unwrap() };
+    let hits = |word: &str| -> i64 {
+        store.conn.query_row("SELECT count(*) FROM node_fts WHERE node_fts MATCH ?1", [word], |r| r.get(0)).unwrap()
+    };
     assert_eq!((hits("build"), hits("find")), (2, 0), "a title and a message, and nothing of the sub-agent");
     assert!(column(&store, "SELECT id FROM change").iter().any(|id| id.starts_with("subagent:")), "teammates get it");
     store.conn.execute("UPDATE meta SET value = '0' WHERE key = 'secret_rules'", []).unwrap();
     drop(store);
     let store = Store::open(&dir.join("t.db")).unwrap();
-    let found: i64 = store.conn.query_row("SELECT count(*) FROM node_fts WHERE node_fts MATCH 'find OR build'", [], |r| r.get(0)).unwrap();
+    let found: i64 = store
+        .conn
+        .query_row("SELECT count(*) FROM node_fts WHERE node_fts MATCH 'find OR build'", [], |r| r.get(0))
+        .unwrap();
     assert_eq!(found, 2, "also after the index was made again");
     drop(store); // Windows does not delete an open file.
     std::fs::remove_dir_all(dir).unwrap();

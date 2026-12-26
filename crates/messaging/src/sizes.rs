@@ -21,14 +21,20 @@ pub fn note_sizes(store: &Store, homes: &Homes, agent: Agent, open: &[LiveSessio
     for session in open.iter().filter(|session| !acp::has(&session.session)) {
         let sql = "SELECT at FROM context WHERE session = 'session:' || ?1 AND used > 0";
         let at: Option<i64> = store.conn.prepare_cached(sql)?.query_row([&session.session], |r| r.get(0)).optional()?;
-        if let Some(at) = at && held(&ASKED).insert(session.session.clone(), at) != Some(at) {
+        if let Some(at) = at
+            && held(&ASKED).insert(session.session.clone(), at) != Some(at)
+        {
             new.push((session.session.clone(), session.cwd.clone()));
         }
     }
     if new.is_empty() {
         return Ok(());
     }
-    let sizes = if agent == Agent::OpenCode { opencode::sizes(&homes.opencode, &new) } else { vscode::sizes(&homes.vscode, new) };
+    let sizes = if agent == Agent::OpenCode {
+        opencode::sizes(&homes.opencode, &new)
+    } else {
+        vscode::sizes(&homes.vscode, new)
+    };
     for (session, size) in sizes {
         usage::sized(&store.conn, &format!("session:{session}"), size)?;
     }
