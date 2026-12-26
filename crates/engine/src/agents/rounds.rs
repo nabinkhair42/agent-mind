@@ -107,7 +107,7 @@ pub(super) fn tend(
     woken: &Receiver<()>,
 ) -> Res<()> {
     let store = Store::open(&folders.graph())?;
-    let (mut seen, mut theirs, mut queue) = ((0, 0), (0, 0, 0), Vec::new());
+    let (mut seen, mut theirs, mut queue) = ((0, 0), messaging::FromTeammates::default(), Vec::new());
     loop {
         messaging::tend(&store)?;
         let before = std::mem::replace(&mut queue, messaging::standing(&store)?);
@@ -143,8 +143,8 @@ fn written(store: &Store) -> Res<i64> {
 }
 
 /// Waits like `wait`, and also ends when somebody changed the `queue`, as it was when the graph had this `version`.
-pub(super) fn rest(store: &Store, queue: &[(String, i64, i64)], mut version: i64, woken: &Receiver<()>) -> Res<bool> {
-    if !queue.iter().any(|(status, ..)| matches!(status.as_str(), "waiting" | "sending" | "given")) {
+pub(super) fn rest(store: &Store, queue: &[messaging::Standing], mut version: i64, woken: &Receiver<()>) -> Res<bool> {
+    if !queue.iter().any(|one| matches!(one.status.as_str(), "waiting" | "sending" | "given")) {
         return Ok(wait(woken, PAUSE));
     }
     let begun = Instant::now();

@@ -13,9 +13,9 @@ use agentmind::store::Store;
 use agentmind::team::Peer;
 use agentmind::{steps, usage};
 use agentmind_messaging::{
-    Agent, Homes, KEPT, again, can_start, commands, copies, deliver, end_ours, enqueue, enqueue_command, enqueue_from,
-    enqueue_with, fork, go_on, listen, live_sessions, models, permit, queued, send_now, session_modes, start,
-    start_from, stop, task_models, task_modes, tell,
+    Again, Agent, Homes, KEPT, again, can_start, commands, copies, deliver, end_ours, enqueue, enqueue_command,
+    enqueue_from, enqueue_with, fork, go_on, listen, live_sessions, models, permit, queued, send_now, session_modes,
+    start, start_from, stop, task_models, task_modes, tell,
 };
 use stand_in::{agent, root};
 use std::path::Path;
@@ -157,7 +157,7 @@ fn sessions_run_over_the_protocol() {
         assert_eq!(runs(name), 1, "the models are known from the session");
         source(path, session);
         store.conn.execute("INSERT OR IGNORE INTO node(id, kind, label, body, at) VALUES ('session:' || ?1, 'session', 'Cart', '', '2026-01-02T03:04:05Z')", [session]).unwrap();
-        assert!(again(&store).unwrap().contains(&(agent, false, session.to_string())));
+        assert!(again(&store).unwrap().contains(&Again { agent, vscode: false, session: session.to_string() }));
         // Copilot's own program comes before VS Code, and what a task can choose is from it.
         fs::create_dir_all(root.join("vscode/agent-host")).unwrap();
         let modes = task_modes(&homes, agent).unwrap();

@@ -26,8 +26,8 @@ pub use agents::{CLAUDE_NEEDED, RUNNING, add_mod, agent, loads_alone, models, mo
 pub use ask::{ANSWER_TIME, ANSWERS, Asked, COPY, answer, answer_there, answered, questions, told};
 use begin::known_project;
 pub use begin::{
-    REFUSED, again, can_start, copies, fork, has_transcript, refuses, start, start_from, start_in, start_modes, stuck,
-    task_models, task_modes,
+    Again, REFUSED, again, can_start, copies, fork, has_transcript, refuses, start, start_from, start_in, start_modes,
+    stuck, task_models, task_modes,
 };
 pub use blocked::{ADD_ON_MISSING, ADD_ON_OFF, ADD_ON_RELOAD, ADD_ON_STARTING, Blocked, CLAUDE_SILENT};
 pub use claude::{follow as claude_follow, in_shell, job_turn as claude_turn, wait_for_answer};
@@ -42,7 +42,8 @@ pub use free::KEPT;
 pub use modes::session_modes;
 use outgoing::insert_to;
 pub use outgoing::{
-    awaited, ended, enqueue_to, fail_old, from_teammates, move_there, next_for, standing, status_for, tried, unanswered,
+    FromTeammates, Standing, awaited, ended, enqueue_to, fail_old, from_teammates, move_there, next_for, standing,
+    status_for, tried, unanswered,
 };
 pub use queue::{
     all_queued, claude_ended, claude_window, command, commands, enqueue, enqueue_command, enqueue_from, enqueue_with,

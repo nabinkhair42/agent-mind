@@ -162,16 +162,24 @@ pub fn start_modes(agent: Agent) -> Vec<Mode> {
     if acp::speaks(agent) { acp::modes(agent) } else { modes::offered(agent) }
 }
 
-/// The finished sessions of the agents other than Claude Code and Codex that can go on with a follow-up, the newest first, with
-/// their agent and whether VS Code has to run for it.
+/// A finished session that can go on with a follow-up.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Again {
+    pub agent: Agent,
+    /// VS Code has to run for it.
+    pub vscode: bool,
+    pub session: String,
+}
+
+/// The finished sessions of the agents other than Claude Code and Codex that can go on with a follow-up, the newest first.
 // shortcut: only 200, for the same reason as in `refuses`. An older one goes on from this computer.
-pub fn again(store: &Store) -> Res<Vec<(Agent, bool, String)>> {
+pub fn again(store: &Store) -> Res<Vec<Again>> {
     let mut stmt = store.conn.prepare_cached("SELECT session, path FROM source ORDER BY modified DESC")?;
     let all = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<Result<Vec<(String, String)>, _>>()?;
     let goes = |(session, path): (String, String)| match Agent::of_source(&path) {
         Agent::Claude | Agent::Codex => None,
-        agent if agent == Agent::OpenCode || acp::takes(&path) => Some((agent, false, session)),
-        agent => (agent == Agent::Copilot).then_some((agent, true, session)),
+        agent if agent == Agent::OpenCode || acp::takes(&path) => Some(Again { agent, vscode: false, session }),
+        agent => (agent == Agent::Copilot).then_some(Again { agent, vscode: true, session }),
     };
     Ok(all.into_iter().filter_map(goes).take(200).collect())
 }

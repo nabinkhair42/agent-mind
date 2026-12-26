@@ -107,18 +107,38 @@ pub fn status_for(store: &Store, id: i64, sender: &str) -> Res<Option<String>> {
     Ok(store.conn.query_row(sql, params![id, sender], |r| r.get(0)).optional()?)
 }
 
-/// Changes with everything that happens to a follow-up: each state, how many are in it, and which.
-pub fn standing(store: &Store) -> Res<Vec<(String, i64, i64)>> {
-    store.conn.execute_batch(SCHEMA)?;
-    let mut stmt = store.conn.prepare_cached("SELECT status, count(*), sum(id) FROM follow_up GROUP BY status")?;
-    Ok(stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?.collect::<Result<_, _>>()?)
+/// The follow-ups in one state.
+#[derive(Debug, PartialEq)]
+pub struct Standing {
+    pub status: String,
+    pub count: i64,
+    /// The sum of their ids, so that it changes when another one takes the place of one.
+    pub ids: i64,
 }
 
-/// Changes when a follow-up from a teammate or another agent session arrives, ends or is removed: the last one, how many, and how many ended.
-pub fn from_teammates(store: &Store) -> Res<(i64, i64, i64)> {
+/// Changes with everything that happens to a follow-up.
+pub fn standing(store: &Store) -> Res<Vec<Standing>> {
+    store.conn.execute_batch(SCHEMA)?;
+    let mut stmt = store.conn.prepare_cached("SELECT status, count(*), sum(id) FROM follow_up GROUP BY status")?;
+    let row = |r: &rusqlite::Row| Ok(Standing { status: r.get(0)?, count: r.get(1)?, ids: r.get(2)? });
+    Ok(stmt.query_map([], row)?.collect::<Result<_, _>>()?)
+}
+
+/// The follow-ups from teammates and other agent sessions.
+#[derive(Debug, Default, Clone, Copy, PartialEq)]
+pub struct FromTeammates {
+    /// The id of the newest one.
+    pub last: i64,
+    pub count: i64,
+    pub ended: i64,
+}
+
+/// Changes when a follow-up from a teammate or another agent session arrives, ends or is removed.
+pub fn from_teammates(store: &Store) -> Res<FromTeammates> {
     store.conn.execute_batch(SCHEMA)?;
     let sql = "SELECT coalesce(max(id), 0), count(*), count(*) FILTER (WHERE status = 'sent' OR status LIKE 'failed%') FROM follow_up WHERE sender IS NOT NULL OR told IS NOT NULL";
-    Ok(store.conn.query_row(sql, [], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?)
+    let row = |r: &rusqlite::Row| Ok(FromTeammates { last: r.get(0)?, count: r.get(1)?, ended: r.get(2)? });
+    Ok(store.conn.query_row(sql, [], row)?)
 }
 
 /// Another computer remembers a request for 7 days, so it can also not say later what became of it, and what may have arrived there must not go again after that. The day
