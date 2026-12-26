@@ -1,7 +1,7 @@
 //! Brings a graph of an older version up to date.
 
 use super::{clean_body, triggers};
-use crate::{secrets, usage};
+use crate::{rollout, secrets, usage};
 use crate::store::LATEST_TIME;
 use rusqlite::{Connection, OptionalExtension, Result, TransactionBehavior, params};
 
@@ -58,6 +58,16 @@ pub(super) fn upgrade(conn: &mut Connection) -> Result<()> {
     if tx.execute("INSERT OR IGNORE INTO meta VALUES ('pictures', '1')", [])? > 0 {
         // From before pictures counted: they are looked for once in each session that somebody opens, see `steps::unnoted`.
         tx.execute_batch("UPDATE source SET noted = 0")?;
+    }
+    if tx.execute("INSERT OR IGNORE INTO meta VALUES ('codex_agents', '1')", [])? > 0 {
+        rollout::forget_archived(&tx)?;
+    }
+    if tx.execute("INSERT OR IGNORE INTO meta VALUES ('copilot_agents', '1')", [])? > 0 {
+        // What the sub-agents of Copilot, Kiro and Cursor said was left out. The first two tell of them in the transcript of the session.
+        tx.execute_batch(
+            "UPDATE source SET size = -1, hash = 0 WHERE path LIKE '%events.jsonl' OR path LIKE '%messages.jsonl' OR path LIKE '%sub-executions%'
+               OR (path LIKE '%agent-transcripts%' AND path LIKE '%subagents%')",
+        )?;
     }
     tx.execute_batch("DROP INDEX IF EXISTS node_session_scan")?; // It lacked the model.
     // The messaging crate makes this table with the first follow-up.

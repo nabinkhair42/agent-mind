@@ -35,7 +35,7 @@ pub fn thought(agent: Agent, row: &Value) -> Option<(String, Option<i64>)> {
                 _ => None,
             }
         }
-        Agent::Copilot if row["type"] == "assistant.message" && !row["agentId"].is_string() => {
+        Agent::Copilot if row["type"] == "assistant.message" => {
             Some((row["data"]["reasoningText"].as_str()?.trim().into(), None))
         }
         // Google does not document this field. Several programs that read real transcripts name it.

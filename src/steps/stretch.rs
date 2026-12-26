@@ -2,7 +2,7 @@
 
 use super::{Kind, Res, Step, codex_item, copilot_end, exits_badly, file, inside, nothing, shown, texts, thought, thought_id, tool, transcript};
 use crate::cursor;
-use crate::ingest::{Agent, open};
+use crate::ingest::{Agent, copilot_helper, open};
 use crate::kiro;
 use crate::opencode;
 use rusqlite::{Connection, OptionalExtension, Result, params};
@@ -22,7 +22,8 @@ pub struct Stretch {
     /// Empty before the first message.
     from: String,
     to: String,
-    helper: bool,
+    /// The sub-agent whose part it is, by its own id.
+    helper: Option<String>,
 }
 
 /// The part that belongs to the message with this row number. None when it was not read on this computer.
@@ -44,13 +45,14 @@ pub fn stretch(conn: &Connection, message: i64) -> Result<Option<Stretch>> {
     let Some(path) = path else { return Ok(None) };
     let cwd = conn.query_row("SELECT cwd FROM source WHERE path = ?1", [&path], |r| r.get(0))?;
     let from = before.as_deref().map(key).unwrap_or_default();
+    let helper = owner.split_once('/').filter(|_| helper).map(|(_, own)| own.to_string());
     Ok(Some(Stretch { agent: Agent::of_source(&path), path, cwd, from, to: key(&id), helper }))
 }
 
 impl Stretch {
     /// Reads it, which can take a while. None when the transcript is gone or was rewritten.
     pub fn steps(&self) -> Res<Option<Vec<Step>>> {
-        let mut found = Found { helper: self.helper, ..Found::default() };
+        let mut found = Found { helper: self.helper.is_some(), ..Found::default() };
         let there = if self.agent == Agent::OpenCode { self.parts(&mut found)? } else { self.rows(&mut found)? };
         let mut steps = found.steps();
         // Agents name a file that they read by its whole path. One that they changed has the name that the graph knows.
@@ -84,10 +86,13 @@ impl Stretch {
             if to.is_some_and(|to| place > to) {
                 return Ok(false);
             }
-            let row: Value = serde_json::from_str(&String::from_utf8_lossy(&line)).unwrap_or_default();
+            let mut row: Value = serde_json::from_str(&String::from_utf8_lossy(&line)).unwrap_or_default();
+            if self.agent == Agent::Copilot && copilot_helper(&row) != self.helper {
+                row = Value::Null; // It belongs to another one of the same transcript.
+            }
             let number = row["step_index"].as_i64().filter(|_| to.is_none()).map(|n| format!("s{n}"));
             if number.as_ref() == Some(&self.from) {
-                *found = Found { helper: self.helper, ..Found::default() };
+                *found = Found { helper: self.helper.is_some(), ..Found::default() };
                 continue;
             }
             if from != Some(place) {
@@ -115,8 +120,7 @@ pub(super) struct Found {
 impl Found {
     pub(super) fn take(&mut self, agent: Agent, row: &Value) {
         let at = row["timestamp"].as_str().unwrap_or_default();
-        let helper = if agent == Agent::Copilot { row["agentId"].is_string() } else { row["isSidechain"] == true };
-        if helper && !self.helper {
+        if row["isSidechain"] == true && !self.helper {
             return;
         }
         if let Some((more, ms)) = thought(agent, row) {

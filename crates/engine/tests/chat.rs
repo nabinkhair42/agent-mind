@@ -51,3 +51,61 @@ fn an_earlier_session_of_a_chat_shows_its_pictures_and_changes_until_it_is_delet
     drop(app);
     std::fs::remove_dir_all(root).unwrap();
 }
+
+/// Codex and Copilot, whose sub-agents were sessions of their own or left out before.
+#[test]
+fn the_agents_of_a_chat_belong_to_its_newest_session_until_it_is_deleted() {
+    let root = std::env::temp_dir().join(format!("agentmind-chat-agents-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let folders = Folders { data: root.join("data"), codex: root.join("codex"), copilot: root.join("copilot"), ..Folders::default() };
+    std::fs::create_dir_all(&folders.data).unwrap();
+    let [first, helper] = [1, 2].map(|n| format!("0a0a0a0a-0000-7000-8000-{n:012}"));
+    let write = |path: std::path::PathBuf, rows: &[Value]| {
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, rows.iter().map(|row| format!("{row}\n")).collect::<String>()).unwrap();
+    };
+    let codex = |id: &str, source: Value, said: &str| {
+        let row = |kind: &str, payload: Value| json!({ "timestamp": "2026-03-01T00:00:00Z", "type": kind, "payload": payload });
+        let rows = [
+            row("session_meta", json!({ "id": id, "cwd": "/none/shop", "source": source })),
+            row("event_msg", json!({ "type": "task_started", "turn_id": "1" })),
+            row("response_item", json!({ "type": "message", "role": "user", "content": [{ "text": said }] })),
+            row("event_msg", json!({ "type": "task_complete" })),
+        ];
+        write(folders.codex.join(format!("sessions/2026/03/01/rollout-2026-03-01T00-00-00-{id}.jsonl")), &rows);
+    };
+    codex(&first, json!("cli"), "Build it");
+    codex(&helper, json!({ "subagent": { "thread_spawn": { "parent_thread_id": first, "depth": 1, "agent_nickname": "Rawls" } } }), "Count the pears");
+    let row = |who: Option<&str>, kind: &str, data: Value| {
+        let mut row = json!({ "timestamp": "2026-03-02T00:00:00Z", "type": kind, "data": data });
+        row.as_object_mut().unwrap().extend(who.map(|who| ("agentId".into(), who.into())));
+        row
+    };
+    write(folders.copilot.join("session-state/next/events.jsonl"), &[
+        row(None, "session.start", json!({ "context": { "cwd": "/none/shop" } })),
+        row(None, "user.message", json!({ "content": format!("Continue the work of @x \n\nGo\n\n@x\nAnother agent session, quoted by AgentMind.\n> session: session:{first}\n> title: x") })),
+        row(None, "tool.execution_start", json!({ "toolCallId": "t", "toolName": "task", "arguments": { "description": "Count the apples", "prompt": "Count" } })),
+        row(Some("a"), "subagent.started", json!({ "toolCallId": "t", "agentName": "explore" })),
+        row(Some("a"), "assistant.message", json!({ "content": "Three" })),
+    ]);
+    let mut store = Store::open(&folders.graph()).unwrap();
+    let read = |store: &mut Store| folders.transcripts().into_iter().filter(|(agent, path)| Ingester::new().file(store, *agent, path).unwrap()).count();
+    assert_eq!(read(&mut store), 3);
+    drop(store);
+
+    let app = App::open(folders.clone()).unwrap();
+    let board = || app.overview().unwrap().sessions.iter().map(|session| session.id.clone()).collect::<Vec<_>>();
+    assert_eq!(board(), ["session:next"]);
+    let agents = app.sub_agents("session:next").unwrap().agents;
+    assert_eq!(agents.iter().map(|agent| (agent.task.as_str(), agent.role.as_str())).collect::<Vec<_>>(), [("Count the apples", "explore"), ("Count the pears", "Rawls")]);
+    let said = |id: &str| app.messages(id, Place::Latest).unwrap().messages.len();
+    assert_eq!(agents.iter().map(|agent| said(&agent.id)).collect::<Vec<_>>(), [2, 1]);
+
+    app.delete(&["session:next".into(), format!("session:{first}")]).unwrap();
+    assert!(board().is_empty() && app.sub_agents("session:next").unwrap().agents.is_empty());
+    drop(app);
+    let mut store = Store::open(&folders.graph()).unwrap();
+    assert_eq!(read(&mut store), 0, "and none of them comes back");
+    drop(store);
+    std::fs::remove_dir_all(root).unwrap();
+}

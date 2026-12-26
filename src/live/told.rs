@@ -1,7 +1,7 @@
 //! What the rows of each agent's transcript tell.
 
 use super::{Did, Permission};
-use crate::ingest::{Agent, Event, claude_running, said, texts};
+use crate::ingest::{Agent, Event, claude_running, copilot_helper, said, texts};
 use crate::pictures;
 use crate::steps::{self, Kind, thought, thought_id, tool};
 use serde_json::Value;
@@ -114,7 +114,9 @@ pub fn told(agent: Agent, row: &Value, helper: bool) -> Vec<Did> {
         Agent::Copilot => {
             let d = &row["data"];
             match row["type"].as_str() {
-                _ if row["agentId"].is_string() => {} // A helper of the session.
+                _ if !helper && copilot_helper(row).is_some() => {}
+                Some("subagent.started") => out.push(Did::Began),
+                Some("subagent.completed" | "subagent.failed") => out.push(Did::Over),
                 Some("user.message") if d["agentAuthored"] != true && d["isAutopilotContinuation"] != true => out.push(Did::Began),
                 Some("assistant.message") => {
                     thinks(&mut out);
