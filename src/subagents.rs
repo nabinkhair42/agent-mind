@@ -1,6 +1,7 @@
 //! The agents a session started. Each is a node of its own kind, and so are its messages, which keeps them out of
 //! everything that is about sessions.
 
+use crate::rollout::Helper;
 use crate::secrets::clean;
 use crate::store::{clip, put_edge, put_node};
 use rusqlite::{Connection, OptionalExtension, Result, Transaction};
@@ -69,6 +70,12 @@ impl Subagent {
         // `finished` is taken back when the agent goes on, the other one is not.
         agent.ended = about["finished"] == true || (about["stoppedByUser"] == true && about["revivedAt"].is_null());
         Some(agent)
+    }
+
+    /// From what the transcript of a sub-agent of Codex begins with. None for one that nobody started.
+    pub fn codex(about: Helper) -> Option<Self> {
+        let agent = Self::new(&about.lead, &about.id, about.parent.as_deref());
+        about.listed.then_some(Self { task: about.task, role: about.role, ..agent })
     }
 
     /// Takes over what the graph knows from earlier passes. False when it does not know this agent.

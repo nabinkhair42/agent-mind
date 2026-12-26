@@ -161,6 +161,20 @@ pub(crate) fn claude_running(row: &Value, before: Option<u32>) -> Option<u32> {
     }
 }
 
+/// The same for a sub-agent of any agent that has transcripts of them.
+pub(crate) fn running(agent: Agent, row: &Value, before: Option<u32>) -> Option<u32> {
+    match agent {
+        Agent::Codex => match row["payload"]["type"].as_str() {
+            Some("task_started" | "turn_started") => Some(0),
+            Some("task_complete" | "turn_complete" | "turn_aborted") => None,
+            Some("function_call" | "custom_tool_call") => Some(before.unwrap_or(0) + 1),
+            Some("function_call_output" | "custom_tool_call_output") => before.map(|n| n.saturating_sub(1)),
+            _ => before,
+        },
+        _ => claude_running(row, before),
+    }
+}
+
 pub(super) fn codex_events(row: &Value, pass: &mut Pass) -> Vec<Event> {
     let (mut out, p) = (Vec::new(), &row["payload"]);
     match row["type"].as_str() {
@@ -218,6 +232,10 @@ pub(super) fn codex_events(row: &Value, pass: &mut Pass) -> Vec<Event> {
                         with_pictures(&mut out, Agent::Codex, row);
                     }
                 }
+            }
+            // What another agent wrote to this one. Codex can encrypt it.
+            Some("agent_message") if pass.subagent => {
+                out.extend(texts(&p["content"]).filter_map(|text| said("user", text, false)));
             }
             Some("custom_tool_call" | "function_call") => {
                 out.push(Event::Worked);

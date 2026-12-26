@@ -8,7 +8,7 @@ mod stretch;
 mod thoughts;
 mod tools;
 
-use crate::ingest::can_commit;
+use crate::ingest::{Agent, can_commit};
 use crate::secrets::clean;
 use crate::store::{clean_body, clip};
 pub use notes::{Notes, Unnoted, unnoted};
@@ -97,7 +97,9 @@ pub(crate) fn transcripts(conn: &Connection, owner: &str) -> Result<(Vec<String>
         .query_map([own, short], |r| r.get(0))?
         .collect::<Result<_>>()?;
     let own = format!("#{own}");
-    Ok((paths.into_iter().filter(|path| path.contains(lead) || path.ends_with(&own)).collect(), !lead.is_empty()))
+    // The ids of Codex and OpenCode are the only ones, those of Claude Code can come again in another session.
+    let its = |path: &String| path.contains(lead) || path.ends_with(&own) || Agent::of_source(path) == Agent::Codex;
+    Ok((paths.into_iter().filter(its).collect(), !lead.is_empty()))
 }
 
 /// The file of a transcript. Codex compresses old ones.

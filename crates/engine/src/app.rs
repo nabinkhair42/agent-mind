@@ -356,13 +356,17 @@ impl App {
         Ok(Overview { sessions, apart, projects, today })
     }
 
-    /// The agents a session started, also those of a teammate's session. `messages` and `detail` take their ids too.
+    /// The agents that the sessions of a chat started, also those of a teammate's. `messages` and `detail` take their ids too.
     pub fn sub_agents(&self, session: &str) -> Reply<SubAgents> {
         // Asked before the list, which would else miss what was read between the two.
         let complete = from_computer(session).is_some() || self.agents.caught_up();
         let (live, _) = self.live()?;
         let store = self.graph()?.store();
-        let mut agents = graph::sub_agents(&store.conn, session, live.get(session)).map_err(text)?;
+        let mut agents = Vec::new();
+        for session in graph::chain(&store.conn, session).map_err(text)? {
+            agents.extend(graph::sub_agents(&store.conn, &session, live.get(&session)).map_err(text)?);
+        }
+        agents.sort_by_key(|agent| agent.state != SubAgentState::Working);
         for agent in agents.iter_mut().filter(|agent| agent.state == SubAgentState::Working) {
             agent.doing = self.agents.doing(&agent.id);
         }

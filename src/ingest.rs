@@ -13,7 +13,7 @@ pub use files::{ANTIGRAVITY, Agent, open, transcripts};
 pub(crate) use files::{open_alone, packed, parent_session, plain, session_id};
 pub use project::main_of_removed;
 pub(crate) use project::Project;
-use rows::{antigravity_events, claude_events, codex_events, codex_turns, copilot_events, imported, wanted};
+use rows::{antigravity_events, claude_events, codex_events, codex_turns, copilot_events, imported, running, wanted};
 pub(crate) use rows::{Event, calls, claude_running, last_used, patched, returned, said, texts, unescape_patch};
 
 use crate::cursor;
@@ -152,8 +152,12 @@ impl Ingester {
         // A session without `used`, or one of Codex without `rights`, is from a graph that did not look for them.
         let same = "SELECT EXISTS (SELECT 1 FROM source s WHERE path = ?1 AND size = ?2 AND modified = ?3 AND (used IS NOT NULL OR ?4)
             AND (?5 OR EXISTS (SELECT 1 FROM turn WHERE session = s.session AND rights IS NOT NULL)))";
-        let helper = agent == Agent::Claude && parent_session(path).is_some();
-        if store.conn.prepare_cached(same)?.query_row((&key, state.0 as i64, state.1, helper, agent != Agent::Codex), |r| r.get(0))? {
+        let helper = match agent {
+            Agent::Claude => parent_session(path).is_some(),
+            Agent::Codex => rollout::is_helper(path),
+            _ => false,
+        };
+        if store.conn.prepare_cached(same)?.query_row((&key, state.0 as i64, state.1, helper, agent != Agent::Codex || helper), |r| r.get(0))? {
             self.seen.insert(path.into(), found);
             return Ok(false);
         }
@@ -167,13 +171,21 @@ impl Ingester {
     fn read(&mut self, store: &mut Store, agent: Agent, path: &Path, plain: &Path, state: (u64, i64), found: (u64, i64)) -> Res<bool> {
         let key = plain.to_string_lossy();
         let tx = store.conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let mut started = if agent == Agent::Codex { rollout::helper(path)? } else { None };
+        if let Some(helper) = &mut started {
+            // The file name is what the rest of the graph goes by.
+            helper.id = session_id(agent, plain);
+            helper.no_session(&tx)?;
+        }
+        let gone = started.as_ref().is_some_and(|helper| is_deleted(&tx, &helper.id).unwrap_or_default());
         let parent = match agent {
             Agent::Claude => parent_session(path),
+            Agent::Codex => started.as_ref().map(|helper| helper.lead.clone()),
             Agent::Kiro => kiro::parent(path),
             Agent::Cursor => cursor::parent(path),
             _ => None,
         };
-        if is_deleted(&tx, &parent.clone().unwrap_or_else(|| session_id(agent, plain)))? {
+        if gone || is_deleted(&tx, &parent.clone().unwrap_or_else(|| session_id(agent, plain)))? {
             self.seen.insert(path.into(), found);
             return Ok(false);
         }
@@ -184,7 +196,10 @@ impl Ingester {
         let from = src.offset.saturating_sub(TAIL as u64);
         let mut reader = open(path, from)?;
         reader.by_ref().take(src.offset - from).read_to_end(&mut tail)?;
-        let mut subagent = parent.as_ref().filter(|_| agent == Agent::Claude).and_then(|session| Subagent::claude(plain, session));
+        let mut subagent = match agent {
+            Agent::Claude => parent.as_ref().and_then(|session| Subagent::claude(plain, session)),
+            _ => started.and_then(Subagent::codex),
+        };
         let unknown = match &mut subagent {
             Some(agent) => !agent.load(&tx)?,
             None => false,
@@ -229,6 +244,10 @@ impl Ingester {
             };
             let below = format!("{}{}", below.to_string_lossy(), std::path::MAIN_SEPARATOR);
             tx.execute("DELETE FROM source WHERE substr(path, 1, length(?1)) = ?1", [below])?;
+            if agent == Agent::Codex {
+                let all = "DELETE FROM source WHERE session IN (SELECT substr(src, instr(src, '/') + 1) FROM edge WHERE dst = ?1 AND rel = 'part_of')";
+                tx.execute(all, [&pass.session])?;
+            }
             self.seen.clear();
         }
         let mut used = pass.src.used.take().unwrap_or_else(|| {
@@ -276,12 +295,12 @@ impl Ingester {
                 cursor::complete(&tx, &mut row)?;
             }
             pass.key = None;
-            if let Some(agent) = &mut pass.agent {
+            if let Some(helper) = &mut pass.agent {
                 let at = row["timestamp"].as_str().unwrap_or_default();
-                agent.running = claude_running(&row, agent.running);
-                agent.seen(at);
-                let turn = self.turns.entry(agent.id.clone()).or_default();
-                live::told(Agent::Claude, &row, true).into_iter().for_each(|did| turn.take(did, live::seconds(at).unwrap_or_default()));
+                helper.running = running(agent, &row, helper.running);
+                helper.seen(at);
+                let turn = self.turns.entry(helper.id.clone()).or_default();
+                live::told(agent, &row, true).into_iter().for_each(|did| turn.take(did, live::seconds(at).unwrap_or_default()));
             }
             last_used(agent, &row, &mut used);
             if let Some(meter) = &mut meter {
@@ -401,7 +420,7 @@ impl Ingester {
         if let Some(meter) = meter {
             meter.save(&tx)?;
         }
-        if agent == Agent::Codex && pass.last.rights.is_none() {
+        if agent == Agent::Codex && !pass.subagent && pass.last.rights.is_none() {
             if start > 0 {
                 pass.last = codex_turns(path, pass.src.offset)?;
             }
