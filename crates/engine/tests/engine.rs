@@ -727,10 +727,22 @@ fn sessions_here_and_on_another_computer_take_follow_ups() {
     fs::rename(&shop, &away).unwrap();
     let gone = |s: &Session| !s.goes_on && s.blocked.as_deref().and_then(Blocked::named) == Some(Blocked::FolderGone);
     assert!(app.overview().unwrap().sessions.iter().any(|s| s.id == open && gone(s)));
+    // What an agent gets to read about it, a second later at most.
+    let look = || {
+        let read = || Store::open(&folders.graph()).unwrap().read(&open, None, "", "agentmind").unwrap();
+        let begun = Instant::now();
+        while !read().contains("> state: Finished\n") {
+            assert!(begun.elapsed() < Duration::from_secs(10), "{}", read());
+            std::thread::sleep(Duration::from_millis(200));
+        }
+        read()
+    };
+    assert!(look().contains("> takes no work now: The folder of this session is gone"));
     fs::rename(&away, &shop).unwrap();
     // Claude Code deletes old transcripts. The graph keeps what it read, but nothing can go on from there.
     let asks = || app.overview().unwrap().sessions.iter().find(|s| s.id == format!("session:{ASKS}")).map(|s| (s.goes_on, s.blocked.clone())).unwrap();
     assert_eq!(asks(), (true, None));
+    assert!(!look().contains("takes no work"));
     fs::remove_file(project.join(format!("{ASKS}.jsonl"))).unwrap();
     assert_eq!(asks(), (false, Some(Blocked::TranscriptGone.to_string())));
 

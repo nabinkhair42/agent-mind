@@ -21,6 +21,7 @@ use crate::import::{self, Import};
 use crate::graph::{self, Agent, Commit, Folder, Graph, LiveMap, Paused, Session, State, SubAgent, SubAgentState};
 pub use agentmind::secrets::clean as hide;
 pub use agentmind_changes::is_full;
+use crate::states::note_blocked;
 use crate::team::{Others, last_open_on};
 use agentmind::pictures::{self, Picture};
 pub use agentmind::mcp::QUOTES;
@@ -356,6 +357,9 @@ impl App {
             session.failed = queue.last().and_then(|q| q.failed.clone());
             let shown = if session.failed.is_some() { queue.last() } else { queue.iter().find(|q| q.failed.is_none()) };
             session.followup = shown.map(|q| pictures::words(&pictures::noted(&q.text)).into());
+        }
+        if let Err(e) = note_blocked(&store, &sessions) {
+            eprintln!("agentmind: why sessions cannot go on was not noted: {e}");
         }
         let sessions = graph.chats(&store.conn, sessions).map_err(text)?;
         let projects = graph::projects(&store.conn).map_err(text)?;
