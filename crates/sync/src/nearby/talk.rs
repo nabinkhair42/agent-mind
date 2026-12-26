@@ -4,7 +4,6 @@ use super::code::{Half, new_code};
 use super::{BUSY, NEARBY, NOT_JOINED, Shown, Step, TOO_LONG, Times, WRONG, Why};
 use crate::contact::{address, closed_with, other_version, possible, receive, send};
 use crate::hello;
-use crate::invites::Whole;
 use crate::{CONNECT_WAIT, Error, HELLO_WAIT, Invited, MAX_ADDRESSES, MAX_SHORT, MESSAGE_WAIT, Team};
 use agentmind::store::held;
 use agentmind::team::MAX_COMPUTERS;
@@ -17,7 +16,6 @@ use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 use tokio::sync::mpsc;
-use tokio::time::error::Elapsed;
 use tokio::time::{sleep, timeout};
 
 /// A connection to another computer that looks. It ends with this.
@@ -45,7 +43,7 @@ impl Line {
 
 /// Why the other computer said nothing more. It sends a number and never a text, because a stranger could write one.
 fn why(conn: &Connection, e: Error) -> Why {
-    if e.is::<Elapsed>() {
+    if matches!(e, Error::Late(_)) {
         conn.close(TOO_LONG, b"");
         return Why::TooLong;
     }
@@ -245,7 +243,7 @@ impl Talk {
 }
 
 fn not_joined(e: Error) -> Why {
-    Why::NotJoined(if e.is::<Whole>() { e.to_string() } else { format!("The computers did not connect. {e}") })
+    Why::NotJoined(if let Error::Whole(why) = e { why } else { format!("The computers did not connect. {e}") })
 }
 
 /// The size of a team that can be true. A larger one could be a message to the person.

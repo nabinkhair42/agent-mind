@@ -208,7 +208,7 @@ impl Team {
             let (rows, cursor, left): (Vec<_>, i64, u32) = receive(&mut rx, MAX_BATCH, MESSAGE_WAIT).await?;
             got += rows.len() as u64;
             let (peer, batch) = (id.to_string(), Batch { rows, cursor, more: left > 0 });
-            let stored = self.db(move |s| s.apply(&peer, &batch)).await;
+            let stored = self.db(move |s| Ok(s.apply(&peer, &batch).map_err(|e| e.to_string())?)).await;
             let percent = (got * 100 / (got + u64::from(left)).max(1)) as u8;
             let before = self.touch(id, |t| {
                 t.stuck = stored.as_ref().err().map(|e| format!("Its sessions cannot be stored here: {e}."));

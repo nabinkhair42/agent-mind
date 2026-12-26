@@ -70,7 +70,11 @@ pub struct Agents {
     resumes: Mutex<BTreeMap<String, i64>>,
 }
 
-type Running = (Part, Sender<()>, JoinHandle<()>);
+struct Running {
+    part: Part,
+    wake: Sender<()>,
+    thread: JoinHandle<()>,
+}
 
 /// The work that goes on at the same time. Every agent has two parts of its own, so that one that is slow or silent holds
 /// up no other.
@@ -102,7 +106,7 @@ impl Agents {
         };
         // Until all are there, nobody can wake another one.
         let mut parts = held(&self.parts);
-        let mut add = |part, (wake, thread)| parts.push((part, wake, thread));
+        let mut add = |part, (wake, thread)| parts.push(Running { part, wake, thread });
         for agent in messaging::ASKED {
             let (f, agents, tell) = (folders.clone(), self.clone(), tell_all.clone());
             add(Part::Watch(agent), keep("watching an agent", move |woken| watch(agent, &f, &agents, &tell, woken)));
@@ -128,7 +132,7 @@ impl Agents {
     pub fn stop(&self) -> bool {
         let parts = std::mem::take(&mut *held(&self.parts));
         // Asking agents what they do can be left halfway, and one may not answer.
-        let threads: Vec<_> = parts.into_iter().filter(|(part, ..)| !matches!(part, Part::Watch(_))).map(|(.., thread)| thread).collect();
+        let threads: Vec<_> = parts.into_iter().filter(|running| !matches!(running.part, Part::Watch(_))).map(|running| running.thread).collect();
         let begun = Instant::now();
         while threads.iter().any(|t| !t.is_finished()) && begun.elapsed() < LONGEST_STOP {
             sleep(Duration::from_millis(10));
@@ -148,14 +152,14 @@ impl Agents {
     }
 
     pub fn wake(&self) {
-        for (_, wake, _) in held(&self.parts).iter() {
-            let _ = wake.send(());
+        for running in held(&self.parts).iter() {
+            let _ = running.wake.send(());
         }
     }
 
     fn wake_parts(&self, these: &[Part]) {
-        for (_, wake, _) in held(&self.parts).iter().filter(|(part, ..)| these.contains(part)) {
-            let _ = wake.send(());
+        for running in held(&self.parts).iter().filter(|running| these.contains(&running.part)) {
+            let _ = running.wake.send(());
         }
     }
 

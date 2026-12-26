@@ -243,8 +243,9 @@ impl Others {
     pub fn send(&self, to: [&str; 3], ask: impl AsyncFnOnce(&Team, &str) -> sync::Res<String>) -> Reply<String> {
         let key = to.map(String::from);
         let id = held(&self.unsure).remove(&key).unwrap_or_else(random_id);
-        let done = self.ask(to[0], async |team| ask(team, &id).await);
-        if done.as_ref().is_err_and(|e| e.ends_with(sync::RETRY)) {
+        let mut unsure = false;
+        let done = self.ask(to[0], async |team| ask(team, &id).await.inspect_err(|e| unsure = matches!(e, sync::Error::Unsure(_))));
+        if unsure {
             held(&self.unsure).insert(key, id);
         }
         done
@@ -395,6 +396,28 @@ mod tests {
         assert_eq!(worktrees_on(&store, "ben"), ["a", "b"].map(|id| (id.into(), Some("fix/cart".into()))).into());
         assert!(worktrees_on(&store, "cy").is_empty());
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn only_a_request_that_may_have_arrived_goes_again_under_its_name() {
+        let store = Arc::new(Mutex::new(Store::open(Path::new(":memory:")).unwrap()));
+        let others = Others::new(sync::internet());
+        // Nothing is connected, because nobody is asked.
+        let team = Team::open(Path::new("none"), store, (), sync::internet());
+        *held(&others.running) = Some((Arc::new(Runtime::new().unwrap()), team));
+        let send = |fails: Option<sync::Error>| {
+            let mut used = String::new();
+            let done = others.send(["ben", "/work/shop", "hi"], async |_, id| {
+                used = id.into();
+                fails.map_or(Ok(String::new()), Err)
+            });
+            (used, done)
+        };
+        let (first, why) = send(Some(sync::Error::Unsure("It dropped.".into())));
+        assert_eq!(why.unwrap_err(), "It dropped. It is safe to try again.");
+        let (again, _) = send(Some("Ben said no.".into()));
+        assert_eq!(again, first);
+        assert_ne!(send(None).0, first);
     }
 
     #[test]

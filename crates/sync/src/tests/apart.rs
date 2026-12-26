@@ -22,6 +22,7 @@ async fn a_disconnected_computer_gets_and_gives_nothing_until_the_person_connect
     both_online(&ana, &ben).await;
     let [a, b] = [ana.id(), ben.id()];
     let (open, _) = ben.connect(&a, ASK).await.unwrap();
+    let (own, _) = ana.connect(&b, ASK).await.unwrap();
     let news = ana.changes();
 
     ana.disconnect(&b).await.unwrap();
@@ -29,6 +30,8 @@ async fn a_disconnected_computer_gets_and_gives_nothing_until_the_person_connect
     assert_eq!(stands(&ana, &b).await, Link::Disconnected, "at once");
     timeout(Duration::from_secs(2), open.closed()).await.expect("the open connection must close at once");
     eventually("ben to know who did it", async || stands(&ben, &a).await == Link::DisconnectedThere).await;
+    let turned_away = ana.admitted(&own).await;
+    assert!(matches!(turned_away, Err(Error::Cut { link: Link::Disconnected, .. })), "such a call is no problem to write down");
     write(&ana, "of ana", 3).await;
     write(&ben, "of ben", 3).await;
     // Neither side gets through, whoever begins.

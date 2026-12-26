@@ -14,12 +14,14 @@ data-encoding.workspace = true
 iroh.workspace = true
 # As in iroh. The networks of this computer.
 netdev = "0.48.1"
+rusqlite.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 sha2 = "0.11"
 # The key exchange behind the typed code, as in Magic Wormhole.
 spake2 = "0.4"
 swarm-discovery = "0.6.6"
+thiserror.workspace = true
 tokio = { workspace = true, features = ["macros", "net", "rt", "sync", "time"] }
 
 [target.'cfg(windows)'.dependencies]

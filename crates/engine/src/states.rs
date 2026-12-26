@@ -61,8 +61,12 @@ pub(crate) fn note_blocked(store: &Store, sessions: &[Session]) -> rusqlite::Res
 /// How long what a session does is told to the team before its transcript is looked at again: every device asks each second.
 const AGAIN: Duration = Duration::from_secs(10);
 
-/// When a transcript was looked at, the size that it had, and what it said.
-type Look = (Instant, Option<u64>, Does);
+/// What a transcript said when it was looked at.
+struct Look {
+    at: Instant,
+    size: Option<u64>,
+    does: Does,
+}
 
 /// What the open sessions here do, for the other devices, which cannot read their transcripts.
 #[derive(Default)]
@@ -80,10 +84,10 @@ impl Works {
         for (id, path) in paths {
             // The database of OpenCode is no file of one session.
             let size = std::fs::metadata(&path).ok().map(|about| about.len());
-            let same = before.remove(&id).filter(|(at, was, _)| at.elapsed() < AGAIN || size.is_some() && *was == size);
-            known.insert(id, same.unwrap_or_else(|| (Instant::now(), size, does(Agent::of_source(&path), &path))));
+            let same = before.remove(&id).filter(|last| last.at.elapsed() < AGAIN || size.is_some() && last.size == size);
+            known.insert(id, same.unwrap_or_else(|| Look { at: Instant::now(), size, does: does(Agent::of_source(&path), &path) }));
         }
-        known.iter().map(|(id, (.., does))| (id.clone(), does.clone())).collect()
+        known.iter().map(|(id, look)| (id.clone(), look.does.clone())).collect()
     }
 }
 

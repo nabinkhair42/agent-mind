@@ -60,7 +60,7 @@ impl Team {
             match give_one(&conn, file, path).await {
                 Ok(Ok(())) => {}
                 Ok(Err(why)) => return Err(Delivery::Refused(said(&peer.name, &why))),
-                Err(e) if e.is::<std::io::Error>() => return Err(Delivery::Refused("A picture or file of this message is gone. Add it again.".into())),
+                Err(Error::Io(_)) => return Err(Delivery::Refused("A picture or file of this message is gone. Add it again.".into())),
                 Err(_) => return Err(lost()),
             }
         }
@@ -171,7 +171,7 @@ impl Team {
     }
 }
 
-/// An error of its own kind says that the file cannot be read here. Any other one is the connection.
+/// `Error::Io` says that the file cannot be read here. Any other one is the connection.
 async fn give_one(conn: &Connection, file: &Attached, path: &Path) -> Res<Result<(), String>> {
     let (mut tx, mut rx) = timeout(MESSAGE_WAIT, conn.open_bi()).await??;
     send(&mut tx, &clean(&Ask::Give { file: file.clone() })?).await?;
@@ -191,7 +191,7 @@ async fn give_one(conn: &Connection, file: &Attached, path: &Path) -> Res<Result
 
 async fn write(tx: &mut SendStream, bytes: &[u8]) -> Res<()> {
     for piece in bytes.chunks(PIECE) {
-        timeout(MESSAGE_WAIT, tx.write_all(piece)).await?.map_err(|e| e.to_string())?;
+        timeout(MESSAGE_WAIT, tx.write_all(piece)).await??;
     }
     Ok(())
 }
@@ -204,5 +204,5 @@ async fn read(rx: &mut RecvStream, size: u64) -> Res<Vec<u8>> {
         bytes.resize(size.min(from + PIECE), 0);
         timeout(MESSAGE_WAIT, rx.read_exact(&mut bytes[from..])).await??;
     }
-    Ok::<_, Error>(bytes)
+    Ok(bytes)
 }

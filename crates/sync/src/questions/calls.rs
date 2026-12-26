@@ -1,9 +1,9 @@
 //! The questions that this computer can put to another.
 
 use super::handler::{Live, Work};
-use super::{ANY_TIME, Ask, MAX_PICTURE, News, Next, PACE, RETRY, check, clean, question, said};
-use crate::contact::{Cut, cut, receive, send, why_closed, why_not};
-use crate::{ASK, Link, Res, Team};
+use super::{ANY_TIME, Ask, MAX_PICTURE, News, Next, PACE, check, clean, question, said};
+use crate::contact::{cut, receive, send, why_closed, why_not};
+use crate::{ASK, Error, Link, Res, Team};
 use agentmind::live::{Live as Picture, MOST_STEPS, Now, now};
 use agentmind::models::{Choice, Model};
 use agentmind::modes::Modes;
@@ -43,8 +43,8 @@ impl Team {
         match answer {
             Ok(_) => Delivery::Done,
             // It hung up before it read this.
-            Err(e) if e.is::<Cut>() => Delivery::NotSent(why_not(e)),
-            Err(e) if e.to_string().ends_with(RETRY) => Delivery::Unsure,
+            Err(e @ Error::Cut { .. }) => Delivery::NotSent(why_not(e)),
+            Err(Error::Unsure(_)) => Delivery::Unsure,
             Err(e) => Delivery::Refused(e.to_string()),
         }
     }

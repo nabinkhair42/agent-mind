@@ -8,7 +8,7 @@ pub use handler::{Changed, Fate, Handler, Live, LiveSession, Paused, Work};
 
 use crate::contact::{cut, receive, send, why_closed};
 use crate::exchange::last_change;
-use crate::{ANSWER_WAIT, ASK, Link, MESSAGE_WAIT, REFUSED, Res, Team};
+use crate::{ANSWER_WAIT, ASK, Error, Link, MESSAGE_WAIT, REFUSED, Res, Team};
 use agentmind::attached::Attached;
 use agentmind::live::{Live as Picture, Now};
 use agentmind::models::Choice;
@@ -35,8 +35,6 @@ pub(crate) const MAX_TEXT: usize = 30_000;
 /// The most characters that are kept of a reason from another computer.
 pub(crate) const MAX_WHY: usize = 300;
 const MAX_ID: usize = 8 * 1024;
-/// Ends the error of a request that may have arrived.
-pub const RETRY: &str = "It is safe to try again.";
 pub const ONLY_MINE: &str = "files open only for the person's own devices. Choose \"My device\" for this one there, under Devices";
 const NOT_ACCEPTED: &str = "this computer does not accept requests";
 /// Follow-ups and tasks from one teammate in a week.
@@ -238,10 +236,14 @@ impl Team {
 type Next = (usize, Picture);
 
 /// Of which session and scope the diffs were asked last, and what was found.
-type Listed = Option<(String, Scope, Changed)>;
+struct Listed {
+    session: String,
+    scope: Scope,
+    changed: Changed,
+}
 
 /// Answers what only reads. Nothing here needs to be remembered for a retry. `listed` lives as long as the connection.
-fn look_up(handler: &dyn Handler, store: &Mutex<Store>, peer: &Peer, ask: Ask, listed: &mut Listed) -> Result<Value, String> {
+fn look_up(handler: &dyn Handler, store: &Mutex<Store>, peer: &Peer, ask: Ask, listed: &mut Option<Listed>) -> Result<Value, String> {
     let answer = match ask {
         Ask::Live { about } => {
             let last = last_change(&held(store));
@@ -271,10 +273,10 @@ fn look_up(handler: &dyn Handler, store: &Mutex<Store>, peer: &Peer, ask: Ask, l
         Ask::ChangedFiles { session, scope } => serde_json::to_value(handler.changed_files(&session, &scope)?.files),
         Ask::Diff { session, scope, path } => {
             let changed = match listed.take() {
-                Some((of, within, changed)) if of == session && within == scope => changed,
+                Some(last) if last.session == session && last.scope == scope => last.changed,
                 _ => handler.changed_files(&session, &scope)?,
             };
-            let (.., changed) = listed.insert((session, scope, changed));
+            let Listed { changed, .. } = listed.insert(Listed { session, scope, changed });
             let file = changed.files.iter().find(|f| f.path == path).ok_or("that file has no changes in this session")?;
             serde_json::to_value(shorten(handler.diff(changed, file)?))
         }
@@ -411,7 +413,7 @@ pub(crate) async fn question<T: DeserializeOwned>(conn: &Connection, peer: &Peer
     let name = &peer.name;
     match (reply, why_closed(conn, peer)) {
         (Ok(reply), _) => reply.map_err(|e| said(name, &e).into()),
-        (Err(_), Link::Offline) => Err(format!("The connection to {name} dropped before it answered. {RETRY}").into()),
+        (Err(_), Link::Offline) => Err(Error::Unsure(format!("The connection to {name} dropped before it answered."))),
         (Err(_), link) => Err(cut(link, name)),
     }
 }

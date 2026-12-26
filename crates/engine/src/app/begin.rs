@@ -89,9 +89,9 @@ impl App {
             let start = async |team: &sync::Team, id: &str| {
                 let given = give(team, &self.folders.data, computer, task).await;
                 let task = given.map_err(|not_given| match not_given {
-                    Delivery::Refused(why) => why,
+                    Delivery::Refused(why) => sync::Error::Told(why),
                     // An earlier try may have started it, so the next one has to be the same request.
-                    _ => format!("The files of this task did not arrive. {}", sync::RETRY),
+                    _ => sync::Error::Unsure("The files of this task did not arrive.".into()),
                 })?;
                 team.new_task(computer, id, agent.name(), folder, &task, choice).await
             };
