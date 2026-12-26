@@ -110,6 +110,19 @@ Cursor, **not tried with a real Cursor**. Its maker documents no format, but say
 - Known from one source only, so not used: notices of sub-agents inside `<user_query>`, which therefore show as the person's words, and `CURSOR_DATA_DIR`, which moves the transcripts. Harness Notes alone says that Cursor writes a transcript anew after it compacts. The graph then forgets what the new one lacks.
 - Not read: chats without a transcript, such as older ones, those that are not of an agent, and those of a person who [switched transcripts off](https://docs.grok.com/build/agents-window/hooks); older transcripts in `.txt`; chats on another machine through SSH, WSL or a container; `acp-sessions/`; and those in Cursor's cloud.
 
+### Names of a session
+
+A session has more than one name, and a person speaks of it by the one they remember. The graph shows the name that the provider's own list shows, and the private table `called` keeps every other one: what the title was before, and what a transcript said in passing (`src/store/names.rs`). The name that a person gives a session in AgentMind stays in `sessions.json` beside the graph, and the search for a session reads it there.
+
+| Agent | Its names |
+|---|---|
+| Claude Code | `ai-title`, which it makes up, and `custom-title` and `agent-name`, which come from the person. AgentMind takes them in the order `custom-title`, `agent-name`, `ai-title` |
+| Codex, Antigravity | none that AgentMind reads: the first line of the first message |
+| OpenCode, Kiro, Cursor | one title, from its database or from the file beside the transcript. When it changes, the old one goes into `called` |
+| Copilot | the first line of the first message |
+
+Known of `agent-name`: `claude -n <name> -p …` of version 2.1.352, run with a made-up home and no server, wrote `custom-title` and `agent-name` with the same name at the start of the transcript and again at its end. The [documentation](https://code.claude.com/docs/en/sessions) says that the list shows the name the person set before the title that Claude Code makes up. Not known: whether the two rows can ever differ, and whether `agent-name` can hold the name that Claude Code gives a session by itself, such as `my-app-3f`. That is why `custom-title` goes first. A name in the middle of a transcript of more than a megabyte, read before AgentMind knew these rows, is only found when Claude Code repeated it at the end.
+
 ## Live states
 
 | Agent | Source | Tells us |

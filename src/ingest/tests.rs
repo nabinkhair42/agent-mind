@@ -111,6 +111,41 @@ fn claude_session_is_read_incrementally() {
 }
 
 #[test]
+fn a_session_is_called_what_its_person_called_it_and_keeps_its_other_names() {
+    let (dir, mut store) = setup("names");
+    let at = now(&store);
+    let path = dir.join(format!("{A}.jsonl"));
+    let title = |name: &str| json!({"type":"ai-title","aiTitle":name});
+    let agent_name = |name: &str| json!({"type":"agent-name","agentName":name});
+    let label = |store: &Store| column(store, "SELECT label FROM node WHERE kind = 'session'").remove(0);
+    let called = |store: &Store| column(store, "SELECT name FROM called ORDER BY name").join(", ");
+    write(&path, &[user(&at, "Round the cart"), title("Fix the cart"), agent_name("basket"), title("Cart in cents")]);
+    let mut ingester = Ingester::new();
+    let mut read = |store: &mut Store| ingester.file(store, Agent::Claude, &path).unwrap();
+    read(&mut store);
+    assert_eq!((label(&store).as_str(), called(&store).as_str()), ("basket", "Cart in cents, Fix the cart"));
+
+    // `/rename` in a session where nothing else is said. The other row for it says less.
+    append(&path, format!("{}\n{}\n", json!({"type":"custom-title","customTitle":"cents, password=zebrafish1"}), agent_name("later")).as_bytes());
+    assert!(read(&mut store));
+    assert_eq!(label(&store), "cents, password=[secret removed: password]");
+    assert_eq!(called(&store), "Cart in cents, Fix the cart, basket, later");
+
+    // A graph from before looks at the end of a transcript once more, and does not lose what it knew.
+    store.conn.execute_batch("DELETE FROM meta WHERE key = 'person_names'; UPDATE node SET label = 'Fix the cart' WHERE kind = 'session'; DELETE FROM called; UPDATE source SET title = 'Fix the cart', custom_title = 0, used = 'kept'").unwrap();
+    drop(store);
+    let mut store = Store::open(&dir.join("t.db")).unwrap();
+    assert!(Ingester::new().file(&mut store, Agent::Claude, &path).unwrap());
+    assert_eq!(label(&store), "cents, password=[secret removed: password]");
+    assert_eq!(called(&store), "Cart in cents, Fix the cart, basket, later");
+    assert_eq!(column(&store, "SELECT used FROM source"), ["kept"]);
+    store.delete(&[A.into()]).unwrap();
+    assert_eq!(called(&store), "", "a deleted session leaves no name");
+    drop(store); // Windows does not delete an open file.
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 fn codex_session_is_read() {
     let (dir, mut store) = setup("codex");
     let at = now(&store);

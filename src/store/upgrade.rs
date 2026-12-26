@@ -1,5 +1,6 @@
 //! Brings a graph of an older version up to date.
 
+use super::names::clean_names;
 use super::{clean_body, triggers};
 use crate::{secrets, usage};
 use crate::store::LATEST_TIME;
@@ -58,6 +59,10 @@ pub(super) fn upgrade(conn: &mut Connection) -> Result<()> {
     if tx.execute("INSERT OR IGNORE INTO meta VALUES ('pictures', '1')", [])? > 0 {
         // From before pictures counted: they are looked for once in each session that somebody opens, see `steps::unnoted`.
         tx.execute_batch("UPDATE source SET noted = 0")?;
+    }
+    if tx.execute("INSERT OR IGNORE INTO meta VALUES ('person_names', '1')", [])? > 0 {
+        // Claude Code repeats the names of a session at its end. Without a size, that end is looked at once more.
+        tx.execute_batch("UPDATE source SET size = -1 WHERE path LIKE '%.jsonl' AND path NOT LIKE '%rollout-%' AND path NOT LIKE '%subagents%'")?;
     }
     tx.execute_batch("DROP INDEX IF EXISTS node_session_scan")?; // It lacked the model.
     // The messaging crate makes this table with the first follow-up.
@@ -131,6 +136,7 @@ pub(super) fn clean_again(conn: &mut Connection) -> Result<()> {
         for (path, title) in titles {
             tx.execute("UPDATE source SET title = ?2 WHERE path = ?1", [path, secrets::clean(&title)])?;
         }
+        clean_names(&tx)?; // After the titles: the old ones have come into it.
         let mut thoughts = tx.prepare("SELECT rowid, title FROM thought WHERE title <> ''")?;
         let thoughts = thoughts.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<Result<Vec<(i64, String)>>>()?;
         for (id, title) in thoughts {

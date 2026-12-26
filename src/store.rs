@@ -3,11 +3,13 @@
 mod delete;
 mod find;
 mod goes_on;
+mod names;
 mod upgrade;
 
 pub use delete::is_deleted;
 pub use find::States;
 pub use goes_on::{before, began_before, named_before, own_words};
+pub(crate) use names::put_names;
 use upgrade::{clean_again, upgrade};
 
 use crate::models::Choice;
@@ -100,7 +102,8 @@ pub struct Source {
     /// The worktree that the session moved into after it began, or empty. Its agent still resumes it from `cwd`.
     pub worktree: String,
     pub title: String,
-    pub custom_title: bool,
+    /// Who gave the title: 0 the agent or its first message, 1 the person, 2 the person by a row that the first outranks.
+    pub custom_title: u8,
     /// The file as it was then: size, time of last change in nanoseconds, and a hash of its last part read.
     pub size: u64,
     pub modified: i64,
@@ -137,6 +140,7 @@ impl Store {
         conn.pragma_update(None, "secure_delete", "FAST")?; // What is taken out of a row does not stay in the file.
         conn.execute_batch(SCHEMA)?;
         conn.execute_batch(turns::SCHEMA)?;
+        conn.execute_batch(names::SCHEMA)?;
         usage::prepare(&conn)?;
         team::prepare(&mut conn)?;
         upgrade(&mut conn)?;

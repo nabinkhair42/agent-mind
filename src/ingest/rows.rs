@@ -34,7 +34,7 @@ pub(crate) enum Event {
 /// Cheap check that avoids parsing the large bookkeeping rows that make up most of a transcript.
 pub(super) fn wanted(agent: Agent, line: &[u8]) -> bool {
     static CLAUDE: LazyLock<bytes::Regex> =
-        LazyLock::new(|| bytes::Regex::new(r#""type":"(?:user|assistant|ai-title|custom-title|queued_command|permission-mode)"|"subtype":"(?:turn_duration|compact_boundary)""#).unwrap());
+        LazyLock::new(|| bytes::Regex::new(r#""type":"(?:user|assistant|ai-title|custom-title|agent-name|queued_command|permission-mode)"|"subtype":"(?:turn_duration|compact_boundary)""#).unwrap());
     static CODEX: LazyLock<bytes::Regex> =
         LazyLock::new(|| bytes::Regex::new(r#""(?:response_item|session_meta|turn_context|(?:task|turn)_(?:started|complete)|turn_aborted|token_count|token_usage_record)"|"type":"Reasoning""#).unwrap());
     static COPILOT: LazyLock<bytes::Regex> = LazyLock::new(|| {
@@ -47,6 +47,28 @@ pub(super) fn wanted(agent: Agent, line: &[u8]) -> bool {
         Agent::Antigravity | Agent::Cursor => true,
         Agent::Kiro => kiro::wanted(line),
         Agent::OpenCode => false,
+    }
+}
+
+/// A row in which Claude Code names a session. Its own list shows what the person called it before the title it made up.
+/// `/rename` and `--name` write that twice, as `custom-title` and `agent-name`.
+pub(super) fn named(row: &Value, pass: &mut Pass) {
+    let (who, name) = match row["type"].as_str() {
+        Some("custom-title") => (1, &row["customTitle"]),
+        Some("agent-name") => (2, &row["agentName"]),
+        Some("ai-title") => (0, &row["aiTitle"]),
+        _ => return,
+    };
+    let name = clean(name.as_str().unwrap_or_default());
+    if name.trim().is_empty() {
+        return;
+    }
+    let first = |who| (who + 2) % 3; // 1, then 2, then 0.
+    if first(who) <= first(pass.src.custom_title) {
+        (pass.src.title, pass.src.custom_title) = (name.clone(), who);
+    }
+    if !pass.names.contains(&name) {
+        pass.names.push(name);
     }
 }
 
@@ -64,11 +86,7 @@ pub(super) fn claude_events(row: &Value, pass: &mut Pass) -> Vec<Event> {
         pass.last.rights = Some(Rights::of_claude(mode));
     }
     match row["type"].as_str() {
-        Some("custom-title") => {
-            pass.src.title = clean(row["customTitle"].as_str().unwrap_or_default());
-            pass.src.custom_title = true;
-        }
-        Some("ai-title") if !pass.src.custom_title => pass.src.title = clean(row["aiTitle"].as_str().unwrap_or_default()),
+        Some("custom-title" | "agent-name" | "ai-title") => named(row, pass),
         // Written while the agent was busy.
         Some("attachment") => {
             let queued = &row["attachment"];

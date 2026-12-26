@@ -13,7 +13,7 @@ pub use files::{ANTIGRAVITY, Agent, open, transcripts};
 pub(crate) use files::{open_alone, packed, parent_session, plain, session_id};
 pub use project::main_of_removed;
 pub(crate) use project::Project;
-use rows::{antigravity_events, claude_events, codex_events, codex_turns, copilot_events, imported, wanted};
+use rows::{antigravity_events, claude_events, codex_events, codex_turns, copilot_events, imported, named, wanted};
 pub(crate) use rows::{Event, calls, claude_running, last_used, patched, returned, said, texts, unescape_patch};
 
 use crate::cursor;
@@ -24,7 +24,7 @@ use crate::pictures;
 use crate::rollout;
 use crate::secrets::clean;
 use crate::steps::{self, end_turn, put_thought, put_worked};
-use crate::store::{GOES_ON, Source, Store, clip, index_later, index_now, is_deleted, load_source, put_edge, put_node, save_source};
+use crate::store::{GOES_ON, Source, Store, clip, index_later, index_now, is_deleted, load_source, put_edge, put_names, put_node, save_source};
 use crate::subagents::Subagent;
 use crate::team::sent_by;
 use crate::turns::Turn;
@@ -53,6 +53,8 @@ pub(crate) struct Pass {
     turn: Option<i64>,
     /// How the session's last turn went. Not kept for a sub-agent.
     pub last: Turn,
+    /// Every name that its rows gave the session.
+    names: Vec<String>,
     /// What a rewritten transcript said before and has not repeated yet.
     stale: HashSet<[String; 3]>,
     /// The agent's own key for the row being read, when it has one, so a row written twice is one message.
@@ -241,6 +243,11 @@ impl Ingester {
             }
             used
         });
+        if agent == Agent::Claude && pass.src.size == u64::MAX {
+            // From a graph that did not know all the names.
+            let rows = tail.split(|b| *b == b'\n').filter(|line| wanted(agent, line));
+            rows.for_each(|line| named(&serde_json::from_slice(line).unwrap_or_default(), &mut pass));
+        }
         if agent == Agent::Kiro {
             pass.beside = Some(kiro::Beside::read(&tx, plain, state.1, &mut pass)?);
         }
@@ -395,6 +402,11 @@ impl Ingester {
         }
         if !pass.subagent {
             tx.execute("UPDATE node SET body = ?2 WHERE id = ?1 AND body <> ?2", [&pass.session, &used.body()])?;
+            if !pass.names.is_empty() && !self.only_notes {
+                // The person can rename a session without a word in it.
+                tx.execute("UPDATE node SET label = ?2 WHERE id = ?1 AND label <> ?2 AND ?2 <> ''", [&pass.session, &pass.src.title])?;
+                put_names(&tx, &pass.session, &pass.names)?;
+            }
         }
         pass.src.used = Some(used);
         pass.src.noted |= start == 0;
@@ -432,7 +444,7 @@ impl Pass {
 
     pub(crate) fn new(src: Source, parent: Option<&str>) -> Self {
         let session = format!("session:{}", parent.unwrap_or(&src.session));
-        Self { subagent: parent.is_some(), agent: None, session, imported: None, turn: None, last: Turn::default(), stale: HashSet::new(), key: None, worked: false, now_in: None, beside: None, src }
+        Self { subagent: parent.is_some(), agent: None, session, imported: None, turn: None, last: Turn::default(), names: Vec::new(), stale: HashSet::new(), key: None, worked: false, now_in: None, beside: None, src }
     }
 }
 
