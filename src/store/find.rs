@@ -5,10 +5,13 @@ use crate::ingest::Agent;
 use crate::team::{from_computer, told_agent};
 use rusqlite::{OptionalExtension, Result, params};
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
-/// How many sessions one answer lists.
+/// How many sessions one answer lists without words, and when none is clearly meant.
 const MOST: usize = 10;
+const FEW: usize = 4;
+/// The last way to fit, see `fit`, in which every word was found.
+const CLEAR: usize = 3;
 /// For how many seconds a note of the engine counts, which writes one at least each minute.
 const FRESH: i64 = 150;
 
@@ -77,6 +80,30 @@ fn fit(title: &str, about: &str, wanted: &[String]) -> Option<usize> {
     }
 }
 
+/// A session that words can mean.
+#[derive(Clone)]
+struct One {
+    fits: Option<usize>,
+    id: String,
+    title: String,
+    /// The other name that fits better than the title.
+    name: Option<String>,
+    at: String,
+    project: String,
+    agent: Option<Agent>,
+    /// The place in it that has the words, when no name does.
+    says: Option<String>,
+}
+
+enum Found {
+    One(One),
+    /// They fit equally well, those of the project of the session that looks first.
+    Several(Vec<One>),
+    /// None has every word in a name. Can be empty.
+    Close(Vec<One>),
+    Newest(Vec<One>),
+}
+
 impl Store {
     /// Notes what the engine knows now.
     pub fn note_states(&self, states: &States) -> Result<()> {
@@ -92,10 +119,40 @@ impl Store {
         Ok(serde_json::from_str(states).ok().filter(|_| (-FRESH..FRESH).contains(&age)))
     }
 
-    /// The sessions of the whole team that fit these words, those with a fitting title first and of equal ones the newest, or
-    /// the newest of all without words. `me` is the agent's own id of the session that looks, which is left out. `program` is
-    /// how that agent runs the `agentmind` command in its shell.
+    /// The answer to an agent whose person speaks of a session in these words. Without words these are the newest. `me` is
+    /// the agent's own id of the session that looks, which is left out. `program` is how that agent runs the `agentmind`
+    /// command in its shell.
     pub fn find(&self, text: &str, me: &str, program: &str) -> Result<String> {
+        let (says, mut found) = match self.look(text, me)? {
+            Found::One(one) => ("", vec![one]),
+            Found::Several(all) => ("Several sessions fit. Ask the person which one is meant.\n\n", all),
+            Found::Close(all) if all.is_empty() => return Ok(NOTHING.into()),
+            Found::Close(all) => ("No session has that name. These come closest. Ask the person if none is clearly meant.\n\n", all),
+            Found::Newest(all) => ("The newest sessions.\n\n", all),
+        };
+        let most = if text.trim().is_empty() { MOST } else { FEW };
+        let more = found.len().saturating_sub(most);
+        found.truncate(most);
+        let states = self.states()?;
+        let mut out = String::from(says);
+        for one in found {
+            let state = states.as_ref().map_or("not known, AgentMind does not run", |states| states.of(&one.id, one.agent));
+            let mut about = one.name.map_or(String::new(), |name| format!("also called: {}\n", line(&name, 120)));
+            about += &format!("provider: {}\nstate: {state}\nlast active: {}\n", one.agent.map_or("unknown", provider), when(&one.at));
+            if let Some(says) = one.says {
+                about += &format!("found in it: {}\n", line(&says, 300));
+            }
+            out += &self.record(&one.id, &one.title, &one.project, &about)?;
+        }
+        if more > 0 {
+            out += &format!("{more} more fit. One more word, such as the project, leaves fewer.\n");
+        }
+        Ok(format!("{out}\nTo learn more from one, {}", how("<session>", program)))
+    }
+
+    /// Which sessions of the whole team these words mean, by all the names they ever had. A chat that went on in another
+    /// session counts as its newest one.
+    fn look(&self, text: &str, me: &str) -> Result<Found> {
         let mut wanted = words(text);
         // People say "the cart session".
         let filler = |word: &String| ["the", "a", "an", "session", "sessions", "chat"].contains(&word.as_str());
@@ -109,8 +166,8 @@ impl Store {
                 apart.insert(*n);
             }
         }
-        let states = self.states()?;
         let own = format!("session:{me}");
+        let mut names = if wanted.is_empty() { HashMap::new() } else { self.other_names()? };
         let mut stmt = self.conn.prepare(&format!(
             "SELECT s.id, s.label, {at}, s.body,
                coalesce((SELECT group_concat(p.label, ', ') FROM edge e JOIN node p ON p.id = e.dst WHERE e.src = s.id AND e.rel = 'in'), 'unknown'),
@@ -119,46 +176,75 @@ impl Store {
             at = known("s.at")
         ))?;
         let mut all = Vec::new();
+        let mut here = String::new();
         let mut rows = stmt.query([])?;
         while let Some(r) = rows.next()? {
             let (id, title, at, body, project, path): (String, String, String, String, String, Option<String>) =
                 (r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?);
             let there = from_computer(&id);
-            if id == own || there.is_some_and(|n| apart.contains(&n)) {
+            if id == own {
+                here = project;
+                continue;
+            }
+            if there.is_some_and(|n| apart.contains(&n)) {
                 continue;
             }
             let agent = path.as_deref().map(Agent::of_source).or_else(|| told_agent(&body));
-            let computer = there.and_then(|n| computers.get(&n)).map_or("", |(_, name)| name);
-            let fits = if wanted.is_empty() { Some(0) } else { fit(&title, &format!("{project} {} {computer}", agent.map_or("", provider)), &wanted) };
-            all.push((fits, id, title, at, project, agent));
-        }
-        // It keeps the order of equal ones.
-        let mut found: Vec<_> = all.iter().filter_map(|session| Some((session.0?, session, None))).collect();
-        found.sort_by_key(|(fits, ..)| *fits);
-        found.truncate(MOST);
-        if found.len() < MOST && !wanted.is_empty() {
-            let rest: HashSet<&str> = all.iter().filter(|session| session.0.is_none()).map(|session| session.1.as_str()).collect();
-            for (id, says) in self.saying(&wanted, &rest, MOST - found.len())? {
-                found.extend(all.iter().find(|session| session.1 == id).map(|session| (0, session, Some(says))));
+            let (mut fits, mut name) = (None, None);
+            if !wanted.is_empty() {
+                let computer = there.and_then(|n| computers.get(&n)).map_or("", |(_, name)| name);
+                let about = format!("{project} {} {computer}", agent.map_or("", provider));
+                fits = fit(&title, &about, &wanted);
+                for other in names.remove(&id).into_iter().flatten() {
+                    if let Some(better) = fit(&other, &about, &wanted).filter(|better| fits.is_none_or(|fits| *better < fits)) {
+                        (fits, name) = (Some(better), Some(other));
+                    }
+                }
             }
+            all.push(One { fits, id, title, name, at, project, agent, says: None });
         }
-        if found.is_empty() {
-            return Ok(NOTHING.into());
+        drop(rows);
+        if wanted.is_empty() {
+            all.truncate(MOST);
+            return Ok(Found::Newest(all));
         }
-        let mut out = String::new();
-        for (_, (_, id, title, at, project, agent), says) in found {
-            let state = states.as_ref().map_or("not known, AgentMind does not run", |states| states.of(id, *agent));
-            let mut about = format!("provider: {}\nstate: {state}\nlast active: {}\n", agent.map_or("unknown", provider), when(at));
-            if let Some(says) = says {
-                about += &format!("found in it: {}\n", line(&says, 300));
+        let best = all.iter().filter_map(|one| one.fits).min();
+        let clear = best.filter(|best| *best <= CLEAR);
+        let (mut fitting, rest): (Vec<One>, Vec<One>) = all.into_iter().partition(|one| one.fits.is_some() && clear.is_none_or(|clear| one.fits == Some(clear)));
+        fitting.sort_by_key(|one| (one.fits, one.project != here)); // It keeps the order of equal ones: the newest first.
+        if clear.is_none() {
+            fitting.truncate(FEW);
+            let mut among: HashMap<String, One> = rest.into_iter().map(|one| (one.id.clone(), one)).collect();
+            let ids: HashSet<String> = among.keys().cloned().collect();
+            for (id, says) in self.saying(&wanted, &ids, FEW - fitting.len())? {
+                fitting.extend(among.remove(&id).map(|one| One { says: Some(says), ..one }));
             }
-            out += &self.record(id, title, project, &about)?;
+            return Ok(Found::Close(fitting));
         }
-        Ok(format!("{out}\nWhen it is not clear which one is meant, ask the person. To learn more from one, {}", how("<session>", program)))
+        let mut chats: Vec<One> = Vec::new();
+        let ids: HashSet<String> = fitting.iter().map(|one| one.id.clone()).collect();
+        for (n, one) in fitting.into_iter().enumerate() {
+            // shortcut: a name that more than fifty sessions have says little, and each one takes a search.
+            let newest = if n < 50 { self.newest(&one.id)? } else { one.id.clone() };
+            // One that fits by itself comes by itself.
+            if newest == own || newest != one.id && ids.contains(&newest) || chats.iter().any(|known| known.id == newest) {
+                continue;
+            }
+            let now = if newest == one.id { None } else { rest.iter().find(|other| other.id == newest) };
+            chats.push(match now {
+                Some(now) => One { fits: one.fits, name: one.name.or(Some(one.title)).filter(|name| *name != now.title), says: None, ..now.clone() },
+                None => one,
+            });
+        }
+        Ok(match chats.len() {
+            0 => Found::Close(chats),
+            1 => Found::One(chats.remove(0)),
+            _ => Found::Several(chats),
+        })
     }
 
     /// Those of the sessions `among` in which one message, commit or file has all the words, the newest first, with the place.
-    fn saying(&self, wanted: &[String], among: &HashSet<&str>, most: usize) -> Result<Vec<(String, String)>> {
+    fn saying(&self, wanted: &[String], among: &HashSet<String>, most: usize) -> Result<Vec<(String, String)>> {
         let terms: String = wanted.iter().map(|word| format!("\"{word}\"* ")).collect();
         let mut stmt = self.conn.prepare(
             "SELECT CASE e.rel WHEN 'said_in' THEN e.dst ELSE e.src END, f.rowid FROM node_fts f JOIN node n ON n.rowid = f.rowid
@@ -168,7 +254,7 @@ impl Store {
         let (mut rows, mut found) = (stmt.query([&terms])?, Vec::<(String, String)>::new());
         while let Some(r) = rows.next()?.filter(|_| found.len() < most) {
             let (id, row): (String, i64) = (r.get(0)?, r.get(1)?);
-            if found.iter().any(|(known, _)| *known == id) || !among.contains(id.as_str()) {
+            if found.iter().any(|(known, _)| *known == id) || !among.contains(&id) {
                 continue;
             }
             let place = "SELECT snippet(node_fts, -1, '', '', '…', 24) FROM node_fts WHERE node_fts MATCH ?1 AND rowid = ?2";

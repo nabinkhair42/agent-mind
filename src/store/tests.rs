@@ -424,12 +424,14 @@ fn a_session_is_found_by_what_a_person_calls_it() {
         let answer = store.find(words, "me", "agentmind").unwrap();
         answer.lines().filter_map(|line| line.strip_prefix("## session:").map(String::from)).collect::<Vec<_>>().join(" ")
     };
-    assert_eq!(found("cart"), "b c", "the very name comes first, and never the one that asks");
+    assert_eq!(found("cart"), "b", "the very name is enough, and the one that asks never comes");
     for words in ["sign in", "Sign-In", "signin", "the slow signin session", "sign-in slwo", "SIGNIN claude"] {
         assert_eq!(found(words), "a", "{words}");
     }
-    assert_eq!(found("cart cents"), "c b", "a part of the title does too, after a better one");
+    assert_eq!(found("cart cents"), "c", "one that has every word leaves the others out");
     assert_eq!([found("checkout"), found("ben coupon"), found("nowhere")], ["d", "@1/t", ""]);
+    assert_eq!(found("invoice of march"), "", "one word of three is no name");
+    assert_eq!(found("invoice march"), "d", "half of them comes close");
     assert_eq!(found(""), "a d @1/t c b", "the newest without words");
 
     let state = |words: &str| store.find(words, "me", "agentmind").unwrap().lines().find_map(|line| line.strip_prefix("> state: ").map(String::from)).unwrap();
@@ -442,4 +444,69 @@ fn a_session_is_found_by_what_a_person_calls_it() {
 
     let answer = store.find("checkout", "me", "agentmind").unwrap() + &store.find("coupons", "me", "agentmind").unwrap();
     assert!(answer.contains("> found in it: ") && answer.contains("`agentmind ask <session> ") && !answer.contains("zebrafish1") && !answer.contains("\n## Forged"), "{answer}");
+}
+
+#[test]
+fn a_session_is_found_by_every_name_it_had_and_only_the_one_that_is_meant_is_listed() {
+    let folder = std::env::temp_dir().join(format!("agentmind-called-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&folder);
+    std::fs::create_dir_all(&folder).unwrap();
+    let mut store = Store::open(&folder.join("graph.db")).unwrap();
+    store.update_team(&["ben".into(), "eve".into()], &[]).unwrap();
+    store.name_peer("ben", "Studio Mac").unwrap();
+    let sessions = [
+        ("me", "What about the cart?", "shop"),
+        ("a", "Fix the cart total", "shop"),
+        ("b", "Speed up the search", "shop"),
+        ("c1", "Export the invoices", "shop"),
+        ("c2", "Export the invoices", "shop"),
+        ("t1", "Tidy the tests", "blog"),
+        ("t2", "Tidy the tests", "shop"),
+        ("@1/r", "Sign-in page", "shop"),
+        ("@2/gone", "Dark mode", "shop"),
+    ];
+    let tx = store.conn.transaction().unwrap();
+    for (n, (id, title, project)) in sessions.iter().enumerate() {
+        let (session, at) = (format!("session:{id}"), format!("2026-01-02T03:00:{n:02}.000Z"));
+        put_node(&tx, &format!("project:{project}"), "project", project, "", "").unwrap();
+        put_node(&tx, &session, "session", title, "", &at).unwrap();
+        put_edge(&tx, &session, "in", &format!("project:{project}"), &at).unwrap();
+        let said = if *id == "c2" { format!("{GOES_ON}@\"Export the invoices\"\n\n@\"Export the invoices\"\n{QUOTED}\n> session: session:c1\n") } else { "Go".into() };
+        put_node(&tx, &format!("message:{id}"), "message", "user", &said, &at).unwrap();
+        put_edge(&tx, &format!("message:{id}"), "said_in", &session, &at).unwrap();
+    }
+    put_node(&tx, "session:a", "session", "Total in cents", "", "").unwrap();
+    tx.commit().unwrap();
+    store.disconnect("eve").unwrap();
+    std::fs::write(folder.join("sessions.json"), r#"{"names":{"session:b":"Turbo"},"pinned":[]}"#).unwrap();
+
+    let found = |words: &str| {
+        let answer = store.find(words, "me", "agentmind").unwrap();
+        let ids = answer.lines().filter_map(|line| line.strip_prefix("## session:")).collect::<Vec<_>>().join(" ");
+        (ids, answer)
+    };
+    // What a person calls it, what comes back, and what the answer says.
+    let table = [
+        ("total in cents", "a", "> title: Total in cents\n"),
+        ("the cart total", "a", "> also called: Fix the cart total\n"), // Renamed since.
+        ("crat total", "a", "> also called: Fix the cart total\n"),
+        ("turbo", "b", "> title: Speed up the search\n"), // The name in AgentMind alone.
+        ("turbo", "b", "> also called: Turbo\n"),
+        ("export invoices", "c2", "> title: Export the invoices\n"), // One chat in two sessions.
+        ("tidy the tests", "t2 t1", "Several sessions fit."), // That of the same project first.
+        ("tidy tests blog", "t1", "> project: blog\n"),
+        ("sign in", "@1/r", "> computer: Studio Mac\n"),
+        ("sign in studio", "@1/r", "> computer: Studio Mac\n"),
+        ("dark mode", "", NOTHING), // Its device is gone.
+        ("search the archive", "b", "No session has that name."),
+    ];
+    for (words, ids, says) in table {
+        let (got, answer) = found(words);
+        assert_eq!(got, ids, "{words}: {answer}");
+        assert!(answer.contains(says), "{words}: {answer}");
+    }
+    std::fs::write(folder.join("sessions.json"), "half a f").unwrap();
+    assert_eq!(found("turbo").0, "", "a broken file has no names, and breaks nothing");
+    drop(store); // Windows does not delete an open file.
+    std::fs::remove_dir_all(folder).unwrap();
 }
