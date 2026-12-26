@@ -136,7 +136,7 @@ impl Usage {
             // The chosen agent stays when it did nothing in this time.
             let chosen = self.agent.read(cx).chosen(cx).filter(|name| !name.is_empty()).cloned();
             let all = used.sums(None, None).agents;
-            let agent = offer(&self.agent, "All agents", all.iter().map(|(name, ..)| name.as_str()).chain(chosen.as_deref()), agent_row, cx);
+            let agent = offer(&self.agent, "All providers", all.iter().map(|(name, ..)| name.as_str()).chain(chosen.as_deref()), agent_row, cx);
             let ids: Vec<_> = computers.iter().enumerate().map(|(ix, (n, name))| (if ix == 0 { HERE.into() } else { n.to_string() }, *n, name)).collect();
             let find = |id: &str| ids.iter().find(|(one, ..)| one == id);
             let row = |id: &str| (find(id).map(|(.., name)| (*name).clone()).unwrap_or_default().into(), icons::computer(id == HERE));
