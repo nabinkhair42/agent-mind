@@ -90,13 +90,26 @@ fn a_page_hears_the_child_while_it_is_open_and_nobody_else() {
 }
 
 #[test]
-fn a_page_that_is_opened_again_keeps_its_file() {
+fn two_pages_of_one_session_hear_the_same() {
     let file = std::env::temp_dir().join(format!("agentmind-door-{}.live", std::process::id()));
-    let first = Door::open(file.clone()).unwrap();
-    let second = Door::open(file.clone()).unwrap();
-    assert!(!first.stands());
+    std::fs::write(&file, "127.0.0.1:1 left behind").unwrap();
+    let child = Page::new(file.clone());
+    let opens = || {
+        let door = Door::open(file.clone()).unwrap();
+        let looks = child.clone();
+        let look = std::thread::spawn(move || looks.look());
+        let stream = std::iter::from_fn(|| Some(door.answer().unwrap())).flatten().next().unwrap();
+        assert_eq!(look.join().unwrap(), Some("live"), "then the mod tells all again");
+        (door, stream)
+    };
+    let (mut first, mut second) = (opens(), opens());
+    child.pass(b"one");
+    assert_eq!([&mut first, &mut second].map(|(_, stream)| line(stream).unwrap()), ["one", "one"]);
     drop(first);
-    assert!(second.stands(), "the first one leaves the file of the second");
+    assert_eq!(child.look(), None, "the second one still listens");
+    child.pass(b"two");
+    assert_eq!(line(&mut second.1).unwrap(), "two");
     drop(second);
+    assert_eq!(child.look(), Some("quiet"));
     assert!(!file.exists());
 }

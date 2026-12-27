@@ -19,6 +19,7 @@ const STOPS: Duration = Duration::from_secs(3);
 const SILENT: &str = "Claude Code did not answer.";
 /// How long a turn has to end after its mod took the stop. Running tools are ended first.
 const ENDS: Duration = Duration::from_secs(5);
+const UNKNOWN: &str = "Claude Code took the stop, but did not say whether the turn ended. Look there.";
 const GOES_ON: &str = "Claude Code took the stop and works on. Press Esc there.";
 
 /// Runs beside one open session for as long as the mod in it holds it, and tells the mod when to do something: `beat`
@@ -45,25 +46,35 @@ pub fn follow(data: &Path, session: &str, out: impl Write) -> Res<()> {
 /// Hands the name of a turn to the mod, which stops it if it still runs. The child of the mod takes the file away, so
 /// one that nobody took is gone again and stops nothing later.
 ///
-/// That the mod took it does not say that the turn ended, so Claude Code is asked. A session of the background that works on
-/// is put down as a whole: nobody has a window of it that would close, and it goes on with the next follow-up. True then,
-/// because no mod says how the turn ended.
+/// That the mod took it does not say that the turn ended. The mod says that in a file of its own, and for an older one the
+/// list of Claude Code is asked. A session of the background that works on is put down as a whole: nobody has a window of it
+/// that would close, and it goes on with the next follow-up. True then, because no mod says how the turn ended.
 pub fn stop(data: &Path, own: Own, session: &str, turn: &str) -> Res<bool> {
     if let Some(pid) = turn.strip_prefix(JOB) {
         let row = open(own, session)?.filter(|row| row["pid"].as_u64() == pid.parse().ok());
         return row.map_or(Ok(false), |row| put_down(own, session, &row));
     }
+    let stopped = signal(data, session, "stopped");
+    let _ = std::fs::remove_file(&stopped); // Nobody waited for that one.
     let taken = hand(data, session, "stop", turn);
     let began = Instant::now();
     let row = loop {
         std::thread::sleep(Duration::from_millis(300));
-        // Without an answer nobody knows more than the mod said.
-        let Ok(row) = open(own, session) else { return taken.map(|()| false) };
-        let Some(row) = row.filter(|row| matches!(row["status"].as_str(), Some("busy" | "waiting"))) else {
+        // It ended now, or before the stop came.
+        if std::fs::read_to_string(&stopped).is_ok_and(|ended| ended == turn) {
+            let _ = std::fs::remove_file(&stopped);
             return Ok(false);
-        };
-        if taken.is_err() || began.elapsed() > ENDS {
-            break row;
+        }
+        let late = taken.is_err() || began.elapsed() > ENDS;
+        match open(own, session) {
+            Ok(Some(row)) if matches!(row["status"].as_str(), Some("busy" | "waiting")) => {
+                if late {
+                    break row;
+                }
+            }
+            Ok(_) => return Ok(false),
+            Err(_) if late => return taken.and(Err(UNKNOWN.into())),
+            Err(_) => {}
         }
     };
     if row["kind"] == "background" {
@@ -169,7 +180,11 @@ pub(super) fn hand(data: &Path, session: &str, name: &str, text: &str) -> Res<()
     if !plugin_alive(data, session) {
         return Err(SILENT.into());
     }
-    let file = signal(data, session, name);
+    let (file, began) = (signal(data, session, name), Instant::now());
+    // Another page has just left something, which would be lost. What a crash left is taken by nobody.
+    while file.exists() && began.elapsed() < STOPS {
+        std::thread::sleep(Duration::from_millis(50));
+    }
     std::fs::write(&file, text)?;
     let began = Instant::now();
     while began.elapsed() < STOPS {

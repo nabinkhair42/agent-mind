@@ -12,7 +12,7 @@ use super::{
 use crate::line::has;
 use crate::queue::THEIRS;
 pub use add_on::{CLAUDE_KEEPS, claude_done, claude_next, renew_mods, signs};
-pub(crate) use add_on::{let_go, mod_is_new, plugin_alive, signal};
+pub(crate) use add_on::{let_go, mod_is_new, mod_says, plugin_alive, signal};
 use agentmind::ingest::Ingester;
 use agentmind::models::Choice;
 use agentmind::opencode::Database;
