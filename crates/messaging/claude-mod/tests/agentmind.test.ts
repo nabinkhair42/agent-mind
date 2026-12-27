@@ -481,3 +481,15 @@ test('a turn that ran before the mod was there gets its name, also while it wait
   await world.clock.advance(1)
   expect(world.told).toContain('"turn":"07e48581-4e27-4215-a950-d59b41b012c9"')
 })
+
+test('what goes on in the background after a turn is told, and nothing once the session is over', async ($, on) => {
+  const world = fakes(on)
+  on('classic.Stop', () => ({}))
+  await $.session.start(start)
+  await world.clock.advance(2000)
+  const tasks = [{ id: 'b1', type: 'shell', status: 'running', description: 'Run all tests', command: 'cargo test' }]
+  const told = () => world.wrote.filter(([name]) => name === 'tasks').map(([, text]) => JSON.parse(text))
+  await $.classic.Stop({ stop_hook_active: false, background_tasks: tasks })
+  await $.classic.Stop({ stop_hook_active: false, background_tasks: [] })
+  expect(told()).toEqual([tasks, []])
+})

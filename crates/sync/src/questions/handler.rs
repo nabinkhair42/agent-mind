@@ -129,6 +129,9 @@ pub struct LiveSession {
     pub stops: bool,
     #[serde(default)]
     pub answers: bool,
+    /// The commands that go on in the background, each in a few words. An older AgentMind does not say.
+    #[serde(default)]
+    pub behind: Vec<String>,
 }
 
 impl LiveSession {

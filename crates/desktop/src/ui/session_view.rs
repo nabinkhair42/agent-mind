@@ -267,6 +267,7 @@ impl SessionView {
         // The agent has it, so its record shows it soon.
         let taken = pending.iter().any(|p| p.says.is_empty());
         let lively = !pending.is_empty() || working.is_some();
+        let working = working.or_else(|| words::behind(&self.session));
         self.transcript.update(cx, |t, cx| t.follow(pending, working, cx));
         if !lively {
             self.clock = None;

@@ -334,6 +334,14 @@ export function register(on, options) {
     }
     return next(e)
   })
+  // What goes on in the background when the session rests. When such a command ends, Claude Code begins another turn.
+  // shortcut: one that somebody ends by hand is listed until the next turn, until Claude Code tells of that.
+  on('classic.Stop', async ($, e, next) => {
+    if (isReady && !(await ours($))) {
+      await $.fs.write(await signal($, await $.session.id(), 'tasks'), JSON.stringify(e.background_tasks ?? [])).catch(() => {})
+    }
+    return next(e)
+  })
   on('classic.PermissionRequest', async ($, e, next) => {
     const result = await next(e)
     if (result?.decision || (await ours($))) return result
@@ -355,7 +363,7 @@ export function register(on, options) {
   on('session.end', async ($, e, next) => {
     listed = does = ''
     turn = []
-    for (const name of ['alive', 'state', 'commands', 'stopped']) await $.fs.remove(await signal($, e.sessionId, name)).catch(() => {})
+    for (const name of ['alive', 'state', 'commands', 'stopped', 'tasks']) await $.fs.remove(await signal($, e.sessionId, name)).catch(() => {})
     return next(e)
   })
 }

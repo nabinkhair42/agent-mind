@@ -27,6 +27,11 @@ pub trait Line: Any + Send + Sync {
     /// Answers what the agent asks. An answer counts once.
     fn permit(&self, id: &str, answer: &Answer) -> Res<()>;
 
+    /// The commands that go on in the background, each in a few words.
+    fn behind(&self) -> Vec<String> {
+        Vec::new()
+    }
+
     /// What the turn did so far, and then each new thing.
     fn join(&self) -> (Vec<Timed>, Receiver<Timed>);
 
@@ -93,6 +98,11 @@ pub fn ours(session: &str) -> Option<Arc<dyn Line>> {
 pub fn own<T: Line>(session: &str) -> Option<Arc<T>> {
     let line: Arc<dyn Any + Send + Sync> = ours(session)?;
     line.downcast().ok()
+}
+
+/// The commands that go on in the background of a session.
+pub fn behind(session: &str) -> Vec<String> {
+    ours(session).map_or(Vec::new(), |line| line.behind())
 }
 
 /// Whether AgentMind runs this session itself.

@@ -60,6 +60,8 @@ pub struct Now {
     tools: HashSet<String>,
     /// Commands or agents go on behind the turn.
     pub background: bool,
+    /// Those that are commands, each in a few words.
+    pub behind: Vec<String>,
     /// It waits until a used-up limit is over.
     limit: bool,
     /// It tries again to reach its server.
@@ -97,6 +99,7 @@ impl Now {
             asks: BTreeMap::new(),
             tools: HashSet::new(),
             background: false,
+            behind: Vec::new(),
             limit: false,
             retries: false,
             switched,
@@ -213,7 +216,8 @@ impl Now {
             }
             "init" => self.begin(),
             "background_tasks_changed" => {
-                self.background = row["tasks"].as_array().is_some_and(|tasks| !tasks.is_empty());
+                let tasks = row["tasks"].as_array().map(Vec::as_slice).unwrap_or_default();
+                (self.background, self.behind) = (!tasks.is_empty(), crate::claude::commands_behind(tasks));
             }
             "api_retry" => {
                 self.limit = row["usage_limit"].is_object();

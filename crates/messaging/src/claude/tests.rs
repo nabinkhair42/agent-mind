@@ -192,3 +192,19 @@ fn an_added_account_that_does_not_answer_counts_as_it_was() {
     assert_eq!(remembered(own, Err("nothing".into())), rows);
     assert!(remembered(own, Ok(Vec::new())).is_empty() && remembered(own, Err("nothing".into())).is_empty());
 }
+
+#[test]
+fn only_commands_count_as_going_on_behind_a_session() {
+    let tasks = [
+        serde_json::json!({ "id": "a", "type": "shell", "status": "running", "description": " Run all tests\nand more", "command": "cargo test" }),
+        serde_json::json!({ "task_id": "b", "task_type": "local_bash", "description": "" , "command": "npm run dev -- --token=zebrafish1" }),
+        serde_json::json!({ "id": "c", "type": "subagent", "status": "running", "description": "Look around" }),
+        serde_json::json!({ "id": "d", "type": "monitor", "status": "running" }),
+    ];
+    let behind = super::commands_behind(&tasks);
+    assert_eq!([&*behind[0], &*behind[2]], ["Run all tests", "A command"]);
+    assert!(
+        behind.len() == 3 && behind[1].starts_with("npm run dev") && !behind[1].contains("zebrafish1"),
+        "{behind:?}"
+    );
+}

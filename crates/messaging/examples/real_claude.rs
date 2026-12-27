@@ -12,8 +12,8 @@ use agentmind::live::{Answer, Did, Said};
 use agentmind::models::Choice;
 use agentmind::store::Store;
 use agentmind_messaging::{
-    Agent, Homes, LiveSession, SILENCE, deliver, end_ours, enqueue, events, listen, live_sessions, permit, queued,
-    start_in, stop,
+    Agent, Homes, LiveSession, SILENCE, deliver, end_ours, enqueue, events, facts, listen, live_sessions, permit,
+    queued, start_in, stop,
 };
 use serde_json::{Value, json};
 use std::io::{BufRead, BufReader, Write};
@@ -45,8 +45,14 @@ fn main() {
     }
     let mut lab = Lab::new(Path::new(&args[0]));
     let wanted = |name: &str| args.len() == 1 || args[1..].iter().any(|arg| arg == name);
-    let all: [Check; 5] =
-        [("start", starts), ("stop", stops), ("question", asks), ("quit", quits), ("offline", offline)];
+    let all: [Check; 6] = [
+        ("start", starts),
+        ("stop", stops),
+        ("question", asks),
+        ("quit", quits),
+        ("offline", offline),
+        ("behind", behind),
+    ];
     for (name, check) in all.into_iter().filter(|(name, _)| wanted(name)) {
         println!("== {name}");
         check(&mut lab);
@@ -279,6 +285,22 @@ fn asks(lab: &mut Lab) {
     }
     lab.rests(&id);
     lab.answered(&id, "blue");
+    lab.log(&id);
+}
+
+/// A command goes on after the answer, and Claude begins another turn when it ends.
+fn behind(lab: &mut Lab) {
+    let id = lab.begins(
+        "Run the command `sleep 12` with your Bash tool, with run_in_background set to true and the description Sleep a while. Do not wait for it: reply with the one word started.",
+    );
+    lab.rests(&id);
+    let goes_on = || facts::own_facts().into_iter().find(|fact| fact.live.session == id).map(|fact| fact.behind);
+    lab.says(goes_on().is_some_and(|all| all.len() == 1), &format!("a command goes on: {:?}", goes_on()));
+    let began = Instant::now();
+    while goes_on().is_some_and(|all| !all.is_empty()) && began.elapsed() < Duration::from_secs(40) {
+        std::thread::sleep(Duration::from_millis(200));
+    }
+    lab.says(goes_on().is_some_and(|all| all.is_empty()), "nothing goes on after it ended");
     lab.log(&id);
 }
 

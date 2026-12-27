@@ -154,6 +154,10 @@ pub fn changed_files(folder: &Path, scope: &Scope) -> Res<Vec<FileChange>> {
         let path = String::from_utf8_lossy(name).into_owned();
         FileChange { path, old_path: None, kind: Kind::Added, added, removed: 0, binary }
     }));
+    // One that git ignores since then is not deleted. One that it does not ignore stands there as a new file too.
+    let there = |path: &str| repo.root.join(path).symlink_metadata().is_ok_and(|file| !file.is_dir());
+    let listed = |path: &str| new_files().any(|name| name == path.as_bytes());
+    files.retain(|file| target.is_some() || file.kind != Kind::Deleted || !there(&file.path) || listed(&file.path));
     files.sort_by(|a, b| a.path.cmp(&b.path));
     Ok(files)
 }

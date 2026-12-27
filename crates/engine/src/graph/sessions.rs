@@ -93,6 +93,8 @@ pub struct Session {
     pub latest: Latest,
     /// How many of its sub-agents work now.
     pub agents_working: usize,
+    /// The commands that go on in the background, each in a few words.
+    pub behind: Vec<String>,
     /// Follow-ups that wait for delivery.
     pub queued: usize,
     /// Why its latest follow-up was not delivered, when it was not.
@@ -283,6 +285,9 @@ impl Graph {
                     removed: None,
                     latest: latest.clone(),
                     agents_working: 0,
+                    // Another device can say anything.
+                    behind: open
+                        .map_or(Vec::new(), |o| o.behind.iter().take(20).map(|what| clip(&clean(what), 120)).collect()),
                     queued: 0,
                     failed: None,
                     followup: None,

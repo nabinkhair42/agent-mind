@@ -89,7 +89,9 @@ impl Board {
         let doing = latest.file.as_deref().filter(|_| column == Column::Working && !waits).map(words::short_path);
         let agents = words::agents_working(session);
         let broke = words::broke(session).then_some(words::BROKE);
-        let line = agents.as_deref().map(|agents| agents_line(agents, waits, cx));
+        let line = agents.as_deref().map(|agents| behind_line(agents, assets::IconName::Bot, waits, cx));
+        let behind = words::behind(session);
+        let behind_it = behind.as_deref().map(|what| behind_line(what, assets::IconName::SquareTerminal, false, cx));
         let body = if column == Column::Working && !waits {
             now_line(doing.as_deref(), said, cx)
         } else {
@@ -107,6 +109,7 @@ impl Board {
             &[
                 doing.as_deref().unwrap_or(said),
                 &agents.unwrap_or_default(),
+                &behind.unwrap_or_default(),
                 asks,
                 credit.as_deref().or(broke).unwrap_or_default(),
                 if unread { "Unread" } else { "" },
@@ -147,7 +150,8 @@ impl Board {
                                 .child(secret::lines("title", &session.title, 2, cx)),
                         )
                         .child(body)
-                        .children(line),
+                        .children(line)
+                        .children(behind_it),
                 )
                 .children(footer.map(|f| f.pt(px(7.)).pb(theme::TIGHT)))
                 .children(ways)
@@ -299,16 +303,16 @@ fn small(cx: &App) -> Div {
 }
 
 /// The agents that work for the session. Its own mark moves when the session itself `waits` for them.
-fn agents_line(agents: &str, waits: bool, cx: &App) -> Div {
+fn behind_line(what: &str, icon: assets::IconName, waits: bool, cx: &App) -> Div {
     let quiet = cx.theme().muted_foreground;
-    let icon = Icon::new(assets::IconName::Bot).with_size(theme::SMALL).text_color(quiet);
+    let icon = Icon::new(icon).with_size(theme::SMALL).text_color(quiet);
     let icon = if waits { sign(Tone::Busy, cx) } else { div().flex_none().child(icon).into_any_element() };
     h_flex()
         .mt(theme::TIGHT)
         .gap(theme::CLOSE)
         .text_color(quiet)
         .child(icon)
-        .child(div().min_w_0().truncate().child(agents.to_string()))
+        .child(div().min_w_0().truncate().child(what.to_string()))
 }
 
 /// What the session does now: the file it edited, or its words.

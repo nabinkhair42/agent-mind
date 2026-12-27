@@ -148,7 +148,7 @@ pub fn signs(data: &Path) -> (usize, Option<SystemTime>) {
 }
 
 /// The files the Claude plugin shares with AgentMind: `.waiting`, `.alive`, `.state`, `.commands`, `.live`, `.stop`,
-/// `.stopped`, `.answer` and `.renew`.
+/// `.stopped`, `.tasks`, `.answer` and `.renew`.
 pub(crate) fn signal(data: &Path, session: &str, name: &str) -> PathBuf {
     data.join("claude").join(format!("{session}.{name}"))
 }
@@ -164,6 +164,13 @@ pub(crate) fn plugin_alive(data: &Path, session: &str) -> bool {
 pub(crate) fn mod_says(data: &Path, session: &str) -> Option<String> {
     let said = std::fs::read_to_string(signal(data, session, "state")).ok()?;
     (plugin_alive(data, session) && !said.is_empty()).then_some(said)
+}
+
+/// The commands that go on in the background of a session, as its mod said it at the end of the last turn.
+pub(crate) fn behind(data: &Path, session: &str) -> Vec<String> {
+    let said = std::fs::read(signal(data, session, "tasks")).ok().filter(|_| plugin_alive(data, session));
+    let tasks: Vec<serde_json::Value> = said.and_then(|said| serde_json::from_slice(&said).ok()).unwrap_or_default();
+    crate::claude::commands_behind(&tasks)
 }
 
 /// Whether that is one which names its turns and takes a model, see `beat` in the mod.

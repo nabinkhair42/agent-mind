@@ -38,6 +38,8 @@ pub struct Fact {
     /// Its turn can be stopped from here, and its questions answered.
     pub stops: bool,
     pub answers: bool,
+    /// The commands that go on in the background, each in a few words. Only Claude Code says it so far.
+    pub behind: Vec<String>,
 }
 
 /// What was said about the sessions of one agent.
@@ -84,7 +86,8 @@ pub fn ours(session: &str) -> bool {
 }
 
 pub(crate) fn own_fact(live: LiveSession) -> Fact {
-    Fact { from: Source::Own, live, stops: true, answers: true }
+    let behind = line::behind(&live.session);
+    Fact { from: Source::Own, live, stops: true, answers: true, behind }
 }
 
 /// AgentMind itself asks for the account before anything runs.
@@ -101,14 +104,15 @@ pub(crate) fn fact(homes: &Homes, live: LiveSession) -> Fact {
             let new = mod_is_new(&homes.data, id);
             let stops = new || claude::job_turn(id).is_some();
             let from = if mod_says(&homes.data, id).is_some() { Source::Server } else { Source::List };
-            return Fact { from, stops, answers: live.can_send, live };
+            let behind = crate::delivery::behind(&homes.data, id);
+            return Fact { from, stops, answers: live.can_send, behind, live };
         }
         // Its open sessions are files with a lock, and only one that its server has loaded can be reached.
         Agent::Codex => (if live.joins { Source::Server } else { Source::List }, live.joins),
         Agent::OpenCode | Agent::Copilot => (Source::Server, true),
         Agent::Antigravity | Agent::Kiro | Agent::Cursor | Agent::Grok | Agent::Cline => (Source::List, false),
     };
-    Fact { from, stops: reached, answers: reached, live }
+    Fact { from, stops: reached, answers: reached, behind: Vec::new(), live }
 }
 
 /// The name of a turn for a stop, when nobody else gave it one: what a session in the background does.

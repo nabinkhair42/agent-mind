@@ -487,3 +487,16 @@ fn another_account_is_named_and_the_person_hears_what_it_gets() {
     assert_eq!(other_account("Work", Some(Agent::Claude)), whole);
     assert!(other_account("Work", Some(Agent::Codex)).starts_with("Work gets a summary"));
 }
+
+#[test]
+fn a_session_that_rests_says_what_goes_on_behind_it() {
+    let session = |state, behind: &[&str]| Session {
+        state,
+        behind: behind.iter().map(|what| what.to_string()).collect(),
+        ..Session::default()
+    };
+    assert_eq!(behind(&session(State::Ready, &[])), None);
+    assert_eq!(behind(&session(State::Ready, &["Run all tests"])).unwrap(), "In the background: Run all tests");
+    assert_eq!(behind(&session(State::Ready, &["a", "b"])).unwrap(), "2 commands in the background");
+    assert_eq!(behind(&session(State::Working, &["a"])), None, "it says what it does itself");
+}

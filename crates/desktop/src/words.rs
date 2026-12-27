@@ -380,6 +380,16 @@ pub fn agents_working(session: &Session) -> Option<String> {
     (session.agents_working > 0).then(|| format!("{} working", count(session.agents_working, "agent")))
 }
 
+/// What goes on behind a session that does not work itself: "In the background: Run all tests".
+pub fn behind(session: &Session) -> Option<String> {
+    match &*session.behind {
+        _ if session.works() || session.is_closed() => None,
+        [] => None,
+        [one] => Some(format!("In the background: {one}")),
+        all => Some(format!("{} in the background", count(all.len(), "command"))),
+    }
+}
+
 /// How a sub-agent is doing.
 pub fn agent_state(state: SubAgentState) -> &'static str {
     match state {

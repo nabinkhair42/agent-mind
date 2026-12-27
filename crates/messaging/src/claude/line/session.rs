@@ -359,6 +359,10 @@ impl Line for Session {
         if keeps || self.close() { Ok(true) } else { Err("Claude Code does not end. End its program yourself.".into()) }
     }
 
+    fn behind(&self) -> Vec<String> {
+        held(&self.now).behind.clone()
+    }
+
     fn permit(&self, id: &str, answer: &Answer) -> Res<()> {
         let given = held(&self.now).permitted(id, answer);
         let given = given.ok_or("This was answered already, or it is no longer asked.")?;

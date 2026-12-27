@@ -308,6 +308,9 @@ fn stops_a_command(lab: &mut Lab) {
     lab.busy(false);
     lab.begins("BEHIND made up");
     lab.busy(false);
+    let heard = messaging::facts::facts(&lab.store, &lab.homes, Agent::Claude).facts;
+    let behind: Vec<_> = heard.into_iter().flat_map(|fact| fact.behind).collect();
+    lab.says(behind.len() == 1, &format!("a command goes on in the background: {behind:?}"));
 }
 
 fn answers(lab: &mut Lab) {

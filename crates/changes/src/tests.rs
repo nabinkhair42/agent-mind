@@ -379,3 +379,19 @@ fn files_without_git_are_found_near_first_and_links_are_not_followed() {
     std::os::unix::fs::symlink(&other.0, t.0.join("link")).unwrap();
     assert_eq!(files(&t.0).unwrap(), ["z.md", "b/y.md", "b/deep/x.md"]);
 }
+
+#[test]
+fn a_file_that_git_only_stopped_to_track_is_not_deleted() {
+    let t = Temp::repo();
+    t.put("notes", "one\n");
+    t.put("gone", "one\n");
+    let first = t.commit();
+    t.git(&["rm", "-q", "--cached", "notes"]);
+    t.git(&["rm", "-q", "gone"]);
+    t.put(".gitignore", "notes\n");
+    let second = t.commit();
+    let since = Scope::Between { from: first, to: None };
+    assert_eq!(t.short(&since), ["Added .gitignore +1 -0", "Deleted gone +0 -1"]);
+    // The commit itself did take both out.
+    assert!(t.short(&Scope::Commit(second)).contains(&"Deleted notes +0 -1".to_string()));
+}

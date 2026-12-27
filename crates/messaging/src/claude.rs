@@ -26,7 +26,8 @@ use agentmind::accounts::note_copy;
 use agentmind::models::Choice;
 use agentmind::modes;
 use agentmind::modes::BYPASS;
-use agentmind::store::{Store, held};
+use agentmind::secrets::clean;
+use agentmind::store::{Store, clip, held};
 use agentmind::team::NOT_TYPED;
 use agentmind::turns::PAUSED;
 use background::{carried, put_down};
@@ -151,6 +152,21 @@ pub fn facts(store: &Store, data: &Path) -> Heard {
         }
         Err(error) => Heard { facts, error: Some(error) },
     }
+}
+
+/// Those of its tasks in the background that are commands, each in a few words. A sub-agent has a place of its own. The mod
+/// and the input of a program of ours name the fields a little differently.
+pub(crate) fn commands_behind(tasks: &[Value]) -> Vec<String> {
+    let runs = |task: &&Value| {
+        let kind = task["type"].as_str().or(task["task_type"].as_str()).unwrap_or_default();
+        kind.contains("shell") || kind.contains("bash") || kind.contains("monitor")
+    };
+    let words = |task: &Value| {
+        let about = ["description", "command"].into_iter().filter_map(|key| task[key].as_str()).map(str::trim);
+        let about = about.into_iter().find(|about| !about.is_empty()).unwrap_or("A command");
+        clip(&clean(about.lines().next().unwrap_or_default()), 120)
+    };
+    tasks.iter().filter(runs).take(20).map(words).collect()
 }
 
 /// Whether a finished session goes on with a follow-up here, or why Claude Code cannot do that. False without Claude Code.
