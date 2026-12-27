@@ -133,6 +133,7 @@ impl Handler for Here {
     }
 
     fn live(&self) -> Live {
+        let silent = self.agents.silent();
         let live = self.agents.live();
         let mut works = self.works.of(&self.store, live.keys());
         let store = held(&self.store);
@@ -174,7 +175,9 @@ impl Handler for Here {
             .into_iter()
             .filter(|agent| self.agents.goes_on(*agent) == Some(Ok(true)))
             .map(|agent| agent.name().into());
-        let looks = messaging::ASKED.into_iter().filter(|agent| self.agents.goes_on(*agent).is_none());
+        let looks = messaging::ASKED
+            .into_iter()
+            .filter(|agent| self.agents.goes_on(*agent).is_none() || silent.contains_key(agent.name()));
         let starts = self.agents.starts();
         // One of OpenCode needs only the program with which tasks start.
         let here = |agent: Agent, vscode: bool| {

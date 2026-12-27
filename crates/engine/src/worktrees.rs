@@ -84,13 +84,17 @@ impl App {
             return Err("AgentMind did not make this worktree, so it does not remove it.".into());
         }
         let sources = graph::sources(&self.graph()?.list().conn).map_err(text)?;
-        if self
-            .agents
-            .live()
-            .keys()
-            .any(|open| sources.get(open).is_some_and(|(_, folder)| folder.starts_with(&tree.root)))
-        {
-            return Err("An agent still has this worktree open. Close its session first.".into());
+        let (silent, live) = (self.agents.silent(), self.agents.live());
+        for (id, (agent, _)) in sources.iter().filter(|(_, (_, folder))| folder.starts_with(&tree.root)) {
+            if live.contains_key(id) {
+                return Err("An agent still has this worktree open. Close its session first.".into());
+            }
+            // Its agent was not asked yet, or had it open when it last answered.
+            if silent.get(agent.name()).is_some_and(|last| last.as_ref().is_none_or(|last| last.contains_key(id))) {
+                return Err(
+                    "Its agent does not say yet whether it still has this worktree open. Try again in a moment.".into(),
+                );
+            }
         }
         let now = git::left(&tree.root).map_err(text)?;
         let seen =
@@ -173,6 +177,32 @@ fn branch_name(task: &str, id: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_worktree_stays_until_its_agent_has_said_that_it_is_closed() {
+        let dir = std::env::temp_dir().join(format!("agentmind-still-open-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let folders = crate::Folders { data: dir.join("data"), ..Default::default() };
+        let (tree, main) = (folders.data.join("worktrees/3f2a/shop"), dir.join("shop"));
+        std::fs::create_dir_all(&tree).unwrap();
+        std::fs::create_dir_all(main.join(".git/worktrees/shop")).unwrap();
+        std::fs::write(tree.join(".git"), format!("gitdir: {}\n", main.join(".git/worktrees/shop").display())).unwrap();
+        std::fs::write(main.join(".git/worktrees/shop/HEAD"), "ref: refs/heads/fix\n").unwrap();
+        // Never started, so it asks no agent and reaches nobody.
+        let app = App::open_on(folders, std::sync::Arc::new(|_| unreachable!("no team"))).unwrap();
+        let sql = "INSERT INTO source(path, offset, session, cwd, title, custom_title) VALUES ('/none/a.jsonl', 0, 'a', ?1, '', 0)";
+        app.graph().unwrap().store().conn.execute(sql, [tree.to_str().unwrap()]).unwrap();
+        let seen = Left { files: 0, commits: 0, branch: None };
+        let why = || app.remove_worktree("session:a", &seen).unwrap_err();
+        assert!(why().contains("does not say yet"), "{}", why());
+        app.agents.set_open("session:a", Default::default());
+        assert!(why().contains("still has this worktree open"), "{}", why());
+        app.agents.set_open("session:b", Default::default());
+        assert!(why().starts_with("Git "), "only git has something against it: {}", why());
+        assert!(tree.exists());
+        drop(app);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
 
     #[test]
     fn names_are_safe_on_every_system() {

@@ -43,8 +43,9 @@ pub enum SubAgentState {
 pub(crate) const SILENT: i64 = 10 * 60;
 
 /// `open` is the session, when it is open, and `at` the sub-agent's last activity.
-// shortcut: a sub-agent that a crash cut off in the last ten minutes still counts as working when its session's agent
-// does not say when it was opened, which only Claude Code does.
+// shortcut: a sub-agent that a crash cut off in the last ten minutes still counts as working when nobody knows when its
+// session was opened: in OpenCode and VS Code, whose lists can miss an open one, and in Codex when AgentMind did not see it
+// closed. Ask OpenCode for the sub-agent itself if that matters.
 pub(crate) fn agent_state(body: &str, at: i64, now: i64, open: Option<&LiveSession>) -> SubAgentState {
     let Some(tools) = subagents::state(body).0 else { return SubAgentState::Finished };
     let Some(open) = open else { return SubAgentState::Unknown };

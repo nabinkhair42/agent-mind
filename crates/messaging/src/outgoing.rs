@@ -85,12 +85,12 @@ pub fn tried(store: &Store, sent: &Outgoing, outcome: &Outcome) -> Res<()> {
     Ok(())
 }
 
-/// The requests that another computer took, and whose end is not known yet. Not more than fit in one question.
+/// The requests that another computer took, and whose end is not known yet.
 pub fn unanswered(store: &Store, computer: &str) -> Res<Vec<String>> {
     store.conn.execute_batch(SCHEMA)?;
-    let mut stmt = store.conn.prepare_cached(
-        "SELECT request FROM follow_up WHERE computer = ?1 AND status = 'there' ORDER BY id LIMIT 100",
-    )?;
+    let mut stmt = store
+        .conn
+        .prepare_cached("SELECT request FROM follow_up WHERE computer = ?1 AND status = 'there' ORDER BY id")?;
     Ok(stmt.query_map([computer], |r| r.get(0))?.collect::<Result<_, _>>()?)
 }
 

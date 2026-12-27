@@ -395,6 +395,7 @@ impl States {
     }
 
     pub(super) fn of(&self, session: &str, agent: Option<Agent>) -> String {
+        let there = crate::team::from_computer(session).map_or(String::new(), |n| format!("@{n} "));
         match self.open.get(session) {
             // For the agent that reads this, "you" would be somebody else.
             Some(state) if state == "Needs you" => match self.waits.get(session) {
@@ -403,9 +404,7 @@ impl States {
             },
             Some(state) => line(state, 40),
             None if self.offline(session) => "Offline, so this can be old".into(),
-            None if crate::team::from_computer(session).is_none()
-                && agent.is_some_and(|agent| self.silent.contains(agent.name())) =>
-            {
+            None if agent.is_some_and(|agent| self.silent.contains(&format!("{there}{}", agent.name()))) => {
                 "not known, its agent does not answer".into()
             }
             None => "Finished".into(),

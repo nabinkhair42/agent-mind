@@ -78,3 +78,48 @@ fn a_follow_up_that_may_have_arrived_says_so_when_this_computer_was_removed() {
     assert!(why(false).ends_with("needs a new invite."));
     assert!(why(true).contains("needs a new invite. This may have arrived"));
 }
+
+fn ben(live: Live) -> Near {
+    let peer = Peer { id: "ben".into(), name: "Ben".into(), synced_at: String::new() };
+    Near { peer, mine: false, link: Link::Online, live }
+}
+
+#[test]
+fn an_agent_that_does_not_answer_here_is_named_to_the_team() {
+    let agents = Arc::new(Agents::default());
+    let here = Here {
+        folders: Folders::default(),
+        store: Arc::new(Mutex::new(Store::open(Path::new(":memory:")).unwrap())),
+        agents: agents.clone(),
+        offer: Mutex::default(),
+        works: Works::default(),
+        answering: Semaphore::new(ANSWERING),
+    };
+    let looks = || sync::Handler::live(&here).looks;
+    for agent in messaging::ASKED {
+        agents.set_goes_on(agent, Ok(true));
+    }
+    assert!(looks().contains(&"claude".to_string()), "whether it goes on does not say what is open");
+    agents.set_open("session:a", Default::default());
+    assert!(!looks().contains(&"claude".to_string()) && looks().contains(&"codex".to_string()));
+}
+
+#[test]
+fn what_was_open_there_stays_noted_until_all_agents_there_have_answered() {
+    let store = Store::open(Path::new(":memory:")).unwrap();
+    let mut noted = HashMap::new();
+    let mut open = |sessions: &[&str], looks: &[&str]| {
+        let session = |id: &&str| sync::LiveSession { session: id.to_string(), can_send: true, ..Default::default() };
+        let live = Live {
+            sessions: sessions.iter().map(session).collect(),
+            looks: looks.iter().map(|name| name.to_string()).collect(),
+            ..Live::default()
+        };
+        note_open(&store, &ben(live), &mut noted);
+        last_open_on(&store, "ben").map(|open| open.into_keys().collect::<Vec<_>>().join(" "))
+    };
+    assert_eq!(open(&[], &["codex"]), None, "nothing is known");
+    assert_eq!(open(&["a"], &[]).unwrap(), "a");
+    assert_eq!(open(&["b"], &["codex"]).unwrap(), "a b");
+    assert_eq!(open(&["b"], &[]).unwrap(), "b");
+}

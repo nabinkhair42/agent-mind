@@ -13,7 +13,7 @@ use crate::error::Res;
 use crate::graph::{Agent, LiveMap};
 use crate::import::{self, Reading};
 use crate::team::Others;
-use agentmind::live::Doing;
+use agentmind::live::{Doing, now};
 use agentmind::models::Choice;
 use agentmind::store::{Store, clip, held};
 use agentmind::turns;
@@ -93,6 +93,8 @@ struct Said {
     known: bool,
     /// It did not answer the last time. The second time in a row, `live` no longer counts.
     silent: bool,
+    /// When it last answered, in seconds since 1970.
+    at: Option<i64>,
 }
 
 impl Agents {
@@ -301,7 +303,13 @@ impl Agents {
         let mut all = held(&self.said);
         let before = all.get(agent.name());
         let now = match answer {
-            Some(live) => Said { live, known: true, silent: false },
+            Some(mut live) => {
+                // Codex does not say when a session was opened. One that was closed at the last answer was opened since.
+                for (id, open) in live.iter_mut().filter(|_| agent == Agent::Codex) {
+                    open.started_at = before.and_then(|said| said.live.get(id).map_or(said.at, |open| open.started_at));
+                }
+                Said { live, known: true, silent: false, at: Some(now()) }
+            }
             None => {
                 let last = before.cloned().unwrap_or_default();
                 // One slow answer says nothing yet.
