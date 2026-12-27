@@ -55,7 +55,8 @@ impl MarkdownPlugin for InFile {
         let FileNode { named, label } = node.data()?;
         let (theme, opens) = (cx.theme(), self.0.read(cx).opens(&named.path));
         let shown = shown_path(&named.path);
-        let (folder, name) = shown.split_at(shown.len() - named.parts().1.len().min(shown.len()));
+        // Split the shown path itself: making a name visible changes its length, and the raw one's would cut a letter in two.
+        let (folder, name) = shown.split_at(shown.rfind(['/', '\\']).map_or(0, |at| at + 1));
         let name = div().min_w_0().truncate().text_color(theme.foreground).child(label.clone().unwrap_or(name.into()));
         // A long folder is cut before the name of the file.
         let folder = (label.is_none() && !folder.is_empty())

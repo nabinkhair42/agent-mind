@@ -43,7 +43,8 @@ pub fn deliver(store: &Store, homes: &Homes, agent: Agent) -> Res<usize> {
             source.filter(|(path, _)| Agent::of_source(path) == agent).map(|(_, folder)| (session.clone(), folder)),
         );
     }
-    let mut live = Vec::new();
+    // The graph, opened at most once a round: reading a session needs it open for writing, and opening is not cheap.
+    let (mut live, mut own) = (Vec::new(), None);
     if any {
         let mut stmt = store.conn.prepare_cached(&format!(
             "SELECT DISTINCT session FROM follow_up WHERE status = 'waiting' AND computer IS NULL AND {THEIRS}"
@@ -71,6 +72,7 @@ pub fn deliver(store: &Store, homes: &Homes, agent: Agent) -> Res<usize> {
         give_up(store, &live, &late)?;
         refuse(
             store,
+            &mut own,
             agent,
             refused
                 .iter()
@@ -79,24 +81,29 @@ pub fn deliver(store: &Store, homes: &Homes, agent: Agent) -> Res<usize> {
         )?;
     }
     if agent == Agent::Claude {
-        return claude::deliver(store, homes);
+        return claude::deliver(store, homes, &mut own);
     }
     // After the agent gave its state, so that a stop until then is seen.
     let finished = if agent == Agent::Codex && any { codex::finished(store, &live)? } else { Vec::new() };
-    live.retain(|s| caught_up(store, &s.session));
+    live.retain(|s| caught_up(store, &mut own, &s.session));
     if agent == Agent::Codex {
         // After a stop, an open one keeps what it gets, and starts it only when the person wrote there.
         live.retain(|s| !turns::stopped(&store.conn, &s.session).unwrap_or(true));
     }
-    live.extend(finished.into_iter().filter(|s| caught_up(store, &s.session)));
+    live.extend(finished.into_iter().filter(|s| caught_up(store, &mut own, &s.session)));
     deliver_to(store, &live, |session, followup| hand_over(store, homes, session, followup))
 }
 
 /// Fails what teammates sent to finished sessions of which nobody knows the rights.
-fn refuse<'a>(store: &Store, agent: Agent, refused: impl Iterator<Item = &'a String>) -> Res<()> {
+fn refuse<'a>(
+    store: &Store,
+    own: &mut Option<Store>,
+    agent: Agent,
+    refused: impl Iterator<Item = &'a String>,
+) -> Res<()> {
     for session in refused {
         // What it wrote down since the last reading can name its rights.
-        if !caught_up(store, session) || may_start(store, agent, session)? {
+        if !caught_up(store, own, session) || may_start(store, agent, session)? {
             continue;
         }
         let sql = format!(
@@ -204,7 +211,7 @@ pub(super) fn source(store: &Store, session: &str) -> Res<Option<(String, String
 
 /// Reads what a session wrote down until now, if it has a follow-up that would go. The reader can be behind, most of all
 /// right after the start, and a stop that it has not seen yet would not hold the follow-up back.
-pub(super) fn catch_up(store: &Store, session: &str) -> Res<()> {
+pub(super) fn catch_up(store: &Store, own: &mut Option<Store>, session: &str) -> Res<()> {
     spoke(store, session)?;
     let Some(graph) = store.conn.path().filter(|path| !path.is_empty()) else { return Ok(()) };
     if !goes(&store.conn, session)? {
@@ -212,24 +219,28 @@ pub(super) fn catch_up(store: &Store, session: &str) -> Res<()> {
     }
     let mut stmt = store.conn.prepare_cached("SELECT path FROM source WHERE session = ?1")?;
     let paths = stmt.query_map([session], |r| r.get(0))?.collect::<Result<Vec<String>, _>>()?;
-    let (mut own, mut ingester) = (Store::open(Path::new(graph))?, Ingester::new());
+    let mut ingester = Ingester::new();
+    let own = match own {
+        Some(open) => open,
+        empty => empty.insert(Store::open(Path::new(graph))?),
+    };
     for path in &paths {
         let agent = Agent::of_source(path);
         if let (Agent::OpenCode, Some((db, id))) = (agent, path.rsplit_once('#')) {
             let Some(db) = Database::open(Path::new(db))? else { continue };
             if let Some(session) = db.sessions.iter().find(|s| s.id == id) {
-                db.read(&mut ingester, &mut own, session)?;
+                db.read(&mut ingester, own, session)?;
             }
         } else if let Some(file) = steps::file(path) {
-            ingester.file(&mut own, agent, &file)?;
+            ingester.file(own, agent, &file)?;
         }
     }
     spoke(store, session)
 }
 
 /// `catch_up`, or false when a follow-up has to wait because the session could not be read.
-pub(super) fn caught_up(store: &Store, session: &str) -> bool {
-    let read = catch_unwind(AssertUnwindSafe(|| catch_up(store, session)))
+pub(super) fn caught_up(store: &Store, own: &mut Option<Store>, session: &str) -> bool {
+    let read = catch_unwind(AssertUnwindSafe(|| catch_up(store, own, session)))
         .unwrap_or_else(|_| Err("an unexpected problem in AgentMind".into()));
     read.inspect_err(|e| eprintln!("agentmind: a follow-up waits, because its session could not be read: {e}")).is_ok()
 }

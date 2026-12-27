@@ -158,7 +158,7 @@ struct Quiet {
 
 /// Hands each session that AgentMind runs its next follow-up, and starts a program for each finished one that has any. One that
 /// is free in Claude Code's own background is taken over when a follow-up needs another mode. Returns how many took one.
-pub fn deliver(store: &Store, homes: &Homes) -> Res<usize> {
+pub fn deliver(store: &Store, homes: &Homes, graph: &mut Option<Store>) -> Res<usize> {
     let waiting = waiting(store)?;
     account::tidy(&waiting);
     let ours = waiting.iter().filter_map(|session| line::ours(session));
@@ -204,12 +204,18 @@ pub fn deliver(store: &Store, homes: &Homes) -> Res<usize> {
             joins: false,
         });
     }
-    deliver_ours(store, homes, live, &jobs)
+    deliver_ours(store, homes, graph, live, &jobs)
 }
 
 /// `jobs` has what Claude Code keeps of those that ran in its background before.
-fn deliver_ours(store: &Store, homes: &Homes, mut live: Vec<LiveSession>, jobs: &HashMap<String, Value>) -> Res<usize> {
-    live.retain(|session| caught_up(store, &session.session));
+fn deliver_ours(
+    store: &Store,
+    homes: &Homes,
+    graph: &mut Option<Store>,
+    mut live: Vec<LiveSession>,
+    jobs: &HashMap<String, Value>,
+) -> Res<usize> {
+    live.retain(|session| caught_up(store, graph, &session.session));
     deliver_to(store, &live, |live, followup| {
         if !followup.by_person() && followup.choice.mode.is_some() {
             return Err(NOT_YOURS.into());

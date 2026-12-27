@@ -1,5 +1,5 @@
 use super::*;
-use crate::graph::{Agent, Latest};
+use crate::graph::Agent;
 
 const NOW: i64 = 100 * 24 * 60 * 60;
 
@@ -10,33 +10,8 @@ fn session(id: &str, project: &str, minutes_ago: i64, state: State) -> Session {
         project: project.into(),
         at: NOW - minutes_ago * 60,
         agent: Some(Agent::Claude),
-        computer: None,
         state,
-        needs_you: None,
-        blocked: None,
-        folder: None,
-        worktree: None,
-        removed: None,
-        resumes: false,
-        latest: Latest::default(),
-        agents_working: 0,
-        queued: 0,
-        failed: None,
-        followup: None,
-        model: None,
-        effort: None,
-        was_open: false,
-        goes_on: false,
-        needs_app: false,
-        copies: false,
-        others: Vec::new(),
-        joinable: false,
-        attach: None,
-        paused: None,
-        rights: None,
-        earlier: Vec::new(),
-        account: None,
-        speaks: None,
+        ..Default::default()
     }
 }
 

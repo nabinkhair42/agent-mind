@@ -1,43 +1,10 @@
 use super::*;
 use crate::board::columns;
-use crate::graph::{Latest, State};
+use crate::graph::State;
 use crate::sidebar::{Line, lines};
 
 pub fn session(id: &str, at: i64, state: State) -> Session {
-    Session {
-        id: id.into(),
-        title: id.into(),
-        project: "shop".into(),
-        at,
-        agent: None,
-        computer: None,
-        state,
-        needs_you: None,
-        blocked: None,
-        folder: None,
-        worktree: None,
-        removed: None,
-        resumes: false,
-        latest: Latest::default(),
-        agents_working: 0,
-        queued: 0,
-        failed: None,
-        followup: None,
-        model: None,
-        effort: None,
-        was_open: false,
-        goes_on: false,
-        needs_app: false,
-        copies: false,
-        others: Vec::new(),
-        joinable: false,
-        attach: None,
-        paused: None,
-        rights: None,
-        earlier: Vec::new(),
-        account: None,
-        speaks: None,
-    }
+    Session { id: id.into(), title: id.into(), project: "shop".into(), at, state, ..Default::default() }
 }
 
 #[test]

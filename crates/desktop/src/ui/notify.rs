@@ -54,7 +54,7 @@ pub fn see(overview: &Overview, layout: &Rc<Cell<Layout>>, kept: &Arc<Mutex<Kept
 #[cfg(test)]
 mod tests {
     use super::*;
-    use agentmind_desktop::graph::{Latest, Session, State};
+    use agentmind_desktop::graph::{Session, State};
     // The kit has a `test` of its own.
     use core::prelude::v1::test;
 
@@ -64,34 +64,9 @@ mod tests {
             title: "Count".into(),
             project: "shop".into(),
             at: 0,
-            agent: None,
-            computer: None,
             state,
             needs_you: needs_you.map(String::from),
-            blocked: None,
-            folder: None,
-            worktree: None,
-            removed: None,
-            resumes: false,
-            latest: Latest::default(),
-            agents_working: 0,
-            queued: 0,
-            failed: None,
-            followup: None,
-            model: None,
-            effort: None,
-            was_open: false,
-            goes_on: false,
-            needs_app: false,
-            copies: false,
-            others: Vec::new(),
-            joinable: false,
-            attach: None,
-            paused: None,
-            rights: None,
-            earlier: Vec::new(),
-            account: None,
-            speaks: None,
+            ..Default::default()
         };
         Overview { sessions: vec![Arc::new(session)], ..Overview::default() }
     }

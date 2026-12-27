@@ -15,7 +15,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
-#[derive(Clone, Copy, PartialEq, Debug)]
+#[derive(Clone, Copy, PartialEq, Debug, Default)]
 pub enum State {
     Working,
     Ready,
@@ -27,6 +27,7 @@ pub enum State {
     /// AgentMind has just started, and its agent was not asked yet.
     Looking,
     /// Its agent did not answer, so nobody can tell whether it is open. `was_open` says what was known last.
+    #[default]
     Unknown,
 }
 
@@ -57,7 +58,7 @@ impl Paused {
 /// Open sessions by node id.
 pub type LiveMap = HashMap<String, LiveSession>;
 
-#[derive(Clone, PartialEq, Debug)]
+#[derive(Clone, PartialEq, Debug, Default)]
 pub struct Session {
     pub id: String,
     pub title: String,

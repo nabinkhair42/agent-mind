@@ -2,7 +2,7 @@ use super::*;
 use crate::ui::icons;
 use crate::ui::updates::Updates;
 use agentmind_desktop::app::App as Backend;
-use agentmind_desktop::graph::{Kind, Latest};
+use agentmind_desktop::graph::Kind;
 use gpui_kit::test::TestWindowExt as _;
 use std::cell::Cell;
 use std::rc::Rc;
@@ -39,34 +39,8 @@ fn an_empty_box_stops_the_turn_that_runs_and_one_with_text_sends(cx: &mut TestAp
         title: "Count".into(),
         project: "shop".into(),
         at: 0,
-        agent: None,
-        computer: None,
         state: State::Working,
-        needs_you: None,
-        blocked: None,
-        folder: None,
-        worktree: None,
-        removed: None,
-        resumes: false,
-        latest: Latest::default(),
-        agents_working: 0,
-        queued: 0,
-        failed: None,
-        followup: None,
-        model: None,
-        effort: None,
-        was_open: false,
-        goes_on: false,
-        needs_app: false,
-        copies: false,
-        others: Vec::new(),
-        joinable: false,
-        attach: None,
-        paused: None,
-        rights: None,
-        earlier: Vec::new(),
-        account: None,
-        speaks: None,
+        ..Default::default()
     };
     let (composer, cx) = cx.add_window_view(|window, cx| {
         let mut composer = Composer::new(shared, window, cx);
