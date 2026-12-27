@@ -72,12 +72,28 @@ pub fn permit(store: &Store, data: &Path, session: &str, id: &str, answer: &agen
     }
 }
 
+/// What each added account listed last, by its folder.
+static LISTED: Mutex<BTreeMap<PathBuf, Vec<Value>>> = Mutex::new(BTreeMap::new());
+
+/// What an added account listed. One that does not answer counts as it was, so it hides nothing of the others.
+fn remembered(own: &Path, rows: Res<Vec<Value>>) -> Vec<Value> {
+    let mut listed = held(&LISTED);
+    match rows {
+        Ok(rows) => {
+            listed.insert(own.into(), rows.clone());
+            rows
+        }
+        Err(_) => listed.get(own).cloned().unwrap_or_default(),
+    }
+}
+
 /// What Claude Code lists for each account, by its folder.
 fn listed(data: &Path) -> Res<Vec<(Option<PathBuf>, Vec<Value>)>> {
-    let ask = |own: Option<PathBuf>| match claude_rows(own.as_deref(), &[]) {
+    let ask = |own: Option<PathBuf>| match (claude_rows(own.as_deref(), &[]), &own) {
         // It does not say what else is open, and never will.
-        Err(Error::NoCommand(_) | Error::Blocked(_)) => Ok((own, Vec::new())),
-        rows => rows.map(|rows| (own, rows)),
+        (Err(Error::NoCommand(_) | Error::Blocked(_)), _) => Ok((own, Vec::new())),
+        (rows, Some(folder)) => Ok((own.clone(), remembered(folder, rows))),
+        (rows, None) => rows.map(|rows| (own, rows)),
     };
     std::thread::scope(|scope| {
         let asked: Vec<_> = owns(data, Agent::Claude).into_iter().map(|own| scope.spawn(|| ask(own))).collect();

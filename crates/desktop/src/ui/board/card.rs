@@ -203,7 +203,9 @@ fn pressable(session: &Session, more: &[&str]) -> Stateful<Div> {
 
 /// The project keeps its room; the computer beside it is cut first. The account is never cut away.
 fn name_of(place: String, shares: bool, session: &Session) -> Div {
-    let account = session.account.as_ref().map(|account| format!("· {}", account.name));
+    // The usual one goes without saying.
+    let account = session.account.as_ref().filter(|account| account.id.is_some());
+    let account = account.map(|account| format!("· {}", account.name));
     let name = div().min_w_0().truncate().child(place);
     let account = account.map(|account| div().flex_none().max_w(theme::BRANCH).truncate().child(account));
     h_flex()

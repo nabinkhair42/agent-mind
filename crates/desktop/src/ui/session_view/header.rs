@@ -32,9 +32,11 @@ impl SessionView {
         let (tone, beside) =
             (Tone::of(session), h_flex().flex_none().gap(theme::CLOSE).text_color(theme.muted_foreground));
         if room >= theme::WITH_STATE {
+            // The usual one goes without saying.
+            let added = session.account.as_ref().filter(|account| account.id.is_some());
             return beside
                 .child(mark(session.agent, cx))
-                .children(session.account.as_ref().map(|account| div().child(account.name.clone())))
+                .children(added.map(|account| div().child(account.name.clone())))
                 .child(parts::badge(tone, words::state(session), cx))
                 .children(show)
                 .into_any_element();

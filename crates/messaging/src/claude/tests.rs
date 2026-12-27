@@ -182,3 +182,13 @@ fn only_a_refusal_keeps_finished_sessions_from_going_on() {
         [Ok(true); 3]
     );
 }
+
+#[test]
+fn an_added_account_that_does_not_answer_counts_as_it_was() {
+    let own = Path::new("/made/up/claude-2");
+    assert!(remembered(own, Err("nothing".into())).is_empty());
+    let rows = vec![json!({ "sessionId": "a", "pid": 1 })];
+    assert_eq!(remembered(own, Ok(rows.clone())), rows);
+    assert_eq!(remembered(own, Err("nothing".into())), rows);
+    assert!(remembered(own, Ok(Vec::new())).is_empty() && remembered(own, Err("nothing".into())).is_empty());
+}

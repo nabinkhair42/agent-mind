@@ -121,10 +121,10 @@ impl Composer {
     fn line(&self, now: &Now, notice: Option<Notice>, cx: &mut Context<Self>) -> Option<Div> {
         let credit = matches!(now.session.paused, Some(Paused::Credit { .. })) && now.session.earlier_one().is_none();
         let accounts = if credit { self.shared.other_accounts(&now.session) } else { Vec::new() };
-        // There is room for two. The menu of the title has all of them.
+        // There is room for one. The menu of the title has all of them.
         let accounts: Vec<_> = accounts
             .into_iter()
-            .take(2)
+            .take(1)
             .map(|login| {
                 let name = SharedString::from(words::go_on_as(&login));
                 small_button(name.clone(), name, cx)
