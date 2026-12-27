@@ -157,7 +157,7 @@ impl Composer {
             Some(notice) => notice,
             None => {
                 let why = now.sentence.clone().filter(|_| !now.takes)?;
-                let step = Some(Step::OpenIn).filter(|_| !now.starting && !Self::is_gone(&now.session));
+                let step = (!now.starting && !Self::is_gone(&now.session)).then_some(Step::OpenIn);
                 // The reason stands above already, unless a text that was typed before is there.
                 if now.empty {
                     return Some(div().child(self.step_button(step?, &now.session, cx)?));
