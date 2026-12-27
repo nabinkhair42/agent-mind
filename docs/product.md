@@ -14,7 +14,7 @@ People run several agents at once, on several computers. They lose track of whic
 
 ## Features
 
-"Built" means it runs and has passing tests. "Built on macOS" means it was also tried in the window on a Mac, with made-up sessions, and not on Windows. What was tried on Linux is under Platforms. "Planned" means nothing exists yet. The owner uses version 0.2.2 on a Mac and a Windows PC that share a team; what came after it was tried only with tests and made-up sessions.
+"Built" means it runs and has passing tests. "Built on macOS" means it was also tried in the window on a Mac, with made-up sessions, and not on Windows. What was tried on Linux is under Platforms. "Planned" means nothing exists yet. On 27 December 2026 the owner has version 0.5.2 on a Mac, in a team with a Windows PC; what came after it was tried only with tests and made-up sessions.
 
 ### Board
 
@@ -84,7 +84,7 @@ People run several agents at once, on several computers. They lose track of whic
 | [Pictures that a tool returned](adr/0025-pictures-of-tools.md), such as a screenshot, in the opened step, for Claude Code, Codex and OpenCode, also in a session on another computer | Built. Seen in the window with a made-up Claude Code session, the others and those on another computer only in tests |
 | Photos of an iPhone: HEIC shows and can be attached, and a photo stands as it was held | HEIC built for macOS only: elsewhere a sentence says so. Tried with made-up photos |
 | A menu on every picture: copy, save, show in the file manager | Built. Seen in the window on macOS; copying is only tested with a stand-in clipboard, and Windows and Linux were not tried |
-| All changed files with their lines in one scroll, in a side panel that can take the whole width; a list of the files, side by side, and wrapped lines | Built on macOS |
+| All changed files with their lines in one scroll, in a side panel that can take the whole width; a list of the files, side by side, and wrapped lines. While the agent works they are read again every two seconds at most | Built on macOS |
 | A choice of changes: this session's files (also after a push or a merge), everything uncommitted, or the whole branch | Built |
 | The session's commits with their times; one opens in the same place and in the same way | Built on macOS |
 | Changes and commits of a session whose worktree was removed, read from the main checkout; without one, or when git finds nothing, its edits from the conversation (Claude Code, Codex and Copilot) | Built; the reading is tested, and the page without a folder was looked at on macOS |
@@ -122,7 +122,7 @@ The session view is for reading. It does not edit, stage or undo changes; the pe
 | See what a session of Claude Code, Codex (in its shared server), OpenCode or Copilot in VS Code asks, and allow or deny it, here and on the person's own other computer ([decision 0019](adr/0019-answer-a-question.md)). Claude Code, Codex and Copilot in VS Code also take a yes for the rest of the session ([decision 0026](adr/0026-more-answers.md)). Questions in words are answered here for all of these and over the Agent Client Protocol, and plans for Claude Code and VS Code; what cannot be answered here says where | Built; allow and deny tried with each of them and a stand-in model on macOS, the rest with Claude Code and OpenCode, and with stand-ins for the others |
 | The question with which the Claude desktop app ends a turn stands as text below the last words of the agent | Built; tested with made-up rows, not tried with the app |
 | "Answer in the terminal" for a Claude Code session in the background that waits in a dialog that only a terminal shows | Built. Seen on macOS with made-up data, not yet with a real dialog |
-| Say that nobody knows what a session does while its agent does not answer | Built |
+| Say that nobody knows what a session does while its agent does not answer, or was not asked yet after a start, here and on another device | Built. Another device needs this version too |
 | Show each step of a running Claude Code session within half a second of the transcript having it, also without the add-on. Claude Code writes an answer down only when it is complete, so a long thought shows late | Built; tried with made-up transcripts on macOS |
 | Follow what a Claude Code session with the add-on thinks, writes and does at this moment, piece by piece, with the word that Claude Code itself shows meanwhile, also when a follow-up started it again. A finished Codex session shows whole thoughts and messages | Built; tried with Claude Code 2.1.352 and a stand-in model on macOS. The word only in the add-on's own tests |
 | Give a waiting follow-up another place in the queue, also when it waits for or on another computer | Built, by dragging or with the keyboard |
