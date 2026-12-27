@@ -251,9 +251,12 @@ impl Agents {
                     .and_then(|id| self.found.agents.iter().find(|agent| agent.id == *id))
                     .map(|lead| format!("Started by: {}", lead.task));
                 let doing = agent.doing.as_ref().map(|doing| shown_path(&words::doing(doing)));
+                let ended = Some(words::clock(&agent.last_on, &self.found.today))
+                    .filter(|at| agent.state == SubAgentState::Finished && !at.is_empty())
+                    .map_or(String::new(), |at| format!(" {at}"));
                 let whole = [
                     Some(agent.task.clone()),
-                    Some(format!("{} · {}", words::agent_state(agent.state), facts(false))),
+                    Some(format!("{}{ended} · {}", words::agent_state(agent.state), facts(false))),
                     doing.clone(),
                     lead,
                 ]

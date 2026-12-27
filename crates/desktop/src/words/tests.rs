@@ -423,3 +423,26 @@ fn times_and_projects_read_naturally() {
     );
     assert_eq!(["shop", "me/shop", "me/shop"], ["local/shop", "github.com/me/shop", "me/shop"].map(project));
 }
+
+#[test]
+fn an_agent_says_how_long_it_took_or_when_it_was_last_heard() {
+    let agent = |state| SubAgent {
+        id: "a".into(),
+        task: "Look".into(),
+        role: String::new(),
+        state,
+        started: 1000,
+        at: 1300,
+        started_on: String::new(),
+        last_on: "2026-01-02 14:05".into(),
+        parent: None,
+        files: 0,
+        commits: 0,
+        doing: None,
+    };
+    let time = |state| agent_time(&agent(state), "2026-01-02", 1600);
+    assert_eq!(
+        [SubAgentState::Working, SubAgentState::Finished, SubAgentState::Unknown].map(time),
+        ["10 min", "5 min", "14:05"]
+    );
+}
