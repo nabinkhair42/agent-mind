@@ -10,6 +10,8 @@ pub enum Error {
     #[error("git did not answer in time in this session's project")]
     GitSilent,
     #[error(transparent)]
+    AccountRemoved(#[from] crate::accounts::Removed),
+    #[error(transparent)]
     Io(#[from] std::io::Error),
     #[error(transparent)]
     Database(#[from] rusqlite::Error),

@@ -1,5 +1,6 @@
 //! The knowledge graph: reads the transcripts of the agents, stores them, and answers agents over MCP.
 
+pub mod accounts;
 pub mod attached;
 pub mod cline;
 mod cursor;

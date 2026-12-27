@@ -2,6 +2,7 @@
 
 use super::limits::{self, Limit};
 use super::{Mode, Tokens};
+use crate::accounts;
 use crate::grok;
 use crate::ingest::{Agent, copilot_helper, open};
 use crate::live;
@@ -337,8 +338,10 @@ impl Meter {
                 }
             }
         }
-        if self.limits.first().is_some_and(|limit| limit.at <= now) {
-            limits::keep(tx, &self.limits)?;
+        if self.limits.first().is_some_and(|limit| limit.at <= now)
+            && let Ok(account) = accounts::of_graph(tx, &self.path)
+        {
+            limits::keep(tx, self.limits, account)?;
         }
         // Teammates ask for sessions that changed.
         let mut touch = tx.prepare_cached("UPDATE node SET at = at WHERE id = ?1")?;
