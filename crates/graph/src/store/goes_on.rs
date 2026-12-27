@@ -36,6 +36,15 @@ pub fn named_before(conn: &Connection, session: &str) -> Result<Option<(String, 
     }))
 }
 
+/// The first words in a copy of a session that goes on with another account. Its agent knows the conversation, and these name
+/// the one that stands above it. `name` is how a text names that session.
+pub fn same_work(name: &str, session: &str, words: &str) -> String {
+    format!(
+        "{GOES_ON}{name}\n\n{words}\n\n{name}:\n{QUOTED} It is this conversation, from before it went on here with another account.{NAMES}{}",
+        own(session).trim_start_matches("session:")
+    )
+}
+
 /// Whether something was said in a session before this time. What goes on begins later, so nothing goes round in a circle.
 pub fn began_before(conn: &Connection, session: &str, at: &str) -> Result<bool> {
     conn.prepare_cached("SELECT 1 FROM edge WHERE dst = ?1 AND rel = 'said_in' AND at < ?2 LIMIT 1")?

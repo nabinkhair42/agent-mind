@@ -11,6 +11,7 @@ use std::fs;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 /// The agents that can have several, with the variable that names the folder. Kiro (`KIRO_HOME`) and Grok Build (`GROK_HOME`)
 /// are a line each, once two logins were tried there.
@@ -158,8 +159,29 @@ pub fn of(data: &Path, transcript: &Path) -> Result<Option<Account>, Removed> {
 
 /// The same for whoever has only the graph. One in memory has no accounts.
 pub(crate) fn of_graph(conn: &Connection, transcript: &Path) -> Result<Option<Account>, Removed> {
-    let data = conn.path().and_then(|path| Path::new(path).parent()).filter(|path| !path.as_os_str().is_empty());
-    data.map_or(Ok(None), |data| of(data, transcript))
+    folder_of(conn).map_or(Ok(None), |data| of(data, transcript))
+}
+
+fn folder_of(conn: &Connection) -> Option<&Path> {
+    Path::new(conn.path()?).parent().filter(|path| !path.as_os_str().is_empty())
+}
+
+fn copy(data: &Path, session: &str) -> PathBuf {
+    data.join("account-copies").join(session)
+}
+
+/// Notes that a session begins now as a copy that goes on with another account. Claude Code does not mark the rows that it
+/// copies, and the old session above the new one has them already.
+pub fn note_copy(data: &Path, session: &str) -> Res<()> {
+    let file = copy(data, session);
+    fs::create_dir_all(file.with_file_name(""))?;
+    let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default();
+    Ok(fs::write(file, now.as_millis().to_string())?)
+}
+
+/// When it began, in milliseconds since 1970. None for every other session.
+pub(crate) fn copied(conn: &Connection, session: &str) -> Option<i64> {
+    fs::read_to_string(copy(folder_of(conn)?, session)).ok()?.parse().ok()
 }
 
 #[cfg(test)]

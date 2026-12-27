@@ -19,6 +19,7 @@ use crate::{
     Agent, AgentState, Blocked, CLAUDE_KEEPS, Command, Error, FollowUps, Homes, LiveSession, Res, Tell, caught_up,
     claim, free, mod_is_new, next_mode, offered, plugin_alive, set_status, signal, source,
 };
+use agentmind::accounts::note_copy;
 use agentmind::models::Choice;
 use agentmind::modes;
 use agentmind::modes::BYPASS;
@@ -498,6 +499,9 @@ pub fn start(data: &Path, folder: &Path, begins: Begins, text: &str, choice: &Ch
     let options = [mode, with_mod(data, sender)?.into(), claude_choice(choice)].concat();
     // Of a copy for another account Anthropic can refuse the conversation.
     let switched = from.is_some_and(|from| Path::new(from).is_absolute());
+    if switched {
+        note_copy(data, &id)?;
+    }
     let rights = Rights { reader: sender.map(String::from), free, switched, own: own.map(PathBuf::from) };
     let begun = Session::open(data, folder, &id, from.map_or(Opens::New, Opens::Copy), rights, &options);
     let begun = begun.and_then(|session| {
