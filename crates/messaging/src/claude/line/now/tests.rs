@@ -20,6 +20,7 @@ fn result(id: &str, parent: Value, failed: bool) -> Value {
 
 fn heard(rows: &[Value]) -> Now {
     let mut now = Now::new("line-1".into(), false);
+    assert_eq!(std::mem::take(&mut now.notes), [Note::Log(What::ProgramStarted, String::new())]);
     rows.iter().for_each(|row| assert_eq!(now.hear(row), None));
     now
 }

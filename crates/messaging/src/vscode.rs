@@ -350,6 +350,18 @@ pub fn stop(user_data: &Path, session: &str, turn: &str) -> Res<bool> {
     Ok(last?)
 }
 
+/// Whether the turn with this name still runs in the session's chat.
+pub fn runs_turn(user_data: &Path, session: &str, turn: &str) -> Res<bool> {
+    let (session, turn) = (session.to_string(), turn.to_string());
+    let runs = move |host: Res<Host>| {
+        let mut host = host.ok()?;
+        let chat = host.chat(&session)?;
+        let got = host.call("subscribe", json!({ "channel": chat, "view": { "turns": 1 } })).ok()?;
+        Some(got["snapshot"]["state"]["activeTurn"]["id"] == *turn)
+    };
+    Ok(ask(user_data, Instant::now() + LIMIT, runs).any(|runs| runs))
+}
+
 /// Answers what the session asks before it uses a tool.
 pub fn permit(user_data: &Path, session: &str, id: &str, answer: &Answer) -> Res<()> {
     let (wanted, id, said) = (session.to_string(), id.to_string(), answer.clone());

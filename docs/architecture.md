@@ -38,7 +38,7 @@ The first line of every source file says what it holds. A large part is one file
 |---|---|
 | `crates/graph/src/ingest.rs`, the reader | where transcripts are, the project of a folder, commits, one pass over a transcript (`read.rs`), and what the rows of each agent say |
 | `crates/graph/src/store.rs`, the graph | the upgrade of an older graph |
-| `crates/messaging/src/lib.rs` | `queue.rs` for what waits, `delivery.rs` for how it reaches the agent, `outgoing.rs` for other computers, `begin.rs` for new tasks and forks, and one file for each agent. `acp/` and `claude/line/` run a program for each session, over `pipe.rs` |
+| `crates/messaging/src/lib.rs` | `log.rs` for the activity log, `silent.rs` for messages without an answer, `queue.rs` for what waits, `delivery.rs` for how it reaches the agent, `outgoing.rs` for other computers, `begin.rs` for new tasks and forks, and one file for each agent. `acp/` and `claude/line/` run a program for each session, over `pipe.rs` |
 | `crates/engine/src/app.rs`, all that the window can ask | changes, files, conversations, follow-ups, devices, and new tasks |
 | `crates/engine/src/agents.rs`, the work in the background | `read.rs` reads the transcripts, `rounds.rs` sends what waits |
 | `crates/engine/src/team.rs`, the other computers | `here.rs` answers what they ask this one |
@@ -118,6 +118,9 @@ A follow-up is a row in the queue with the status waiting, sending, given, sent 
 - `agentmind tell` writes such a row for another agent session (`told`, the id of the session that wrote it). It goes by the rules for what the person here writes, but it never counts as their words: it ends no pause, it cannot go into a running turn, and the person can only remove it.
 - A task can only start in a folder where an agent has already worked.
 
+- A message that an agent took and did not answer for five minutes comes back into the queue as one that failed (`silent.rs`), with the words that the graph has of it. When a secret, a picture or the end was left out of these, or somebody else wrote them, "Send again" sends "Continue". The rule asks what the session does: one that nobody can ask is left alone, and a closed one counts only when AgentMind gave it the message. An answer takes the row away again. The same rule and the same row serve a session whose limit is over (`resets.rs`).
+- After a stop, AgentMind looks for five seconds whether the turn ended in Codex, OpenCode and VS Code, and says "It still works" when it did not.
+
 How each agent receives a message is in [Working with the agents](agents.md).
 
 A branch and an edit at one message (`crates/messaging/src/cut.rs`) have the agent make a copy that ends there, look into it, and put the new words into the copy's queue. A message is named by the place of its row in the transcript. The id that the agent has for it is read there at that moment, and its form is checked before it becomes an argument.
@@ -130,6 +133,14 @@ A branch and an edit at one message (`crates/messaging/src/cut.rs`) have the age
 - A file in `claude-line/` stands for each turn that runs. One without a program was cut off, and `cut_off.rs` lets it go on.
 - `claude/account.rs` holds the sessions that ask whose account they go on with. They count as open and as waiting for their person, although no program runs. The yes for one session stays in memory; the yes for all is the file `claude-any-account`.
 - `config` in `claude/trust.rs` is the one place that says which configuration folder Claude Code gets.
+
+## Activity log
+
+The table `event` says what AgentMind did for each session and what came of it. It is private to this computer, is never shared, and keeps 14 days and at most 20,000 rows. Deleting a session deletes its events.
+
+- **Every part calls `log::note`** with the session and one of the cases of `What`. It finds the agent and the way by itself. When it fails, nothing else does.
+- **Nobody has to note what happens to a follow-up.** `log::follow` compares each row of the queue with its column `noted`, in the transaction that changed it, and once more in each round of the queue for what changed elsewhere. Used-up credit, errors and stops that only a transcript shows come from the table `turn` in the same round, and first and last answers from the graph.
+- **It holds no words of a conversation, a command or a file.** Only an error has words. They pass the secret filter, and then addresses, long ids and paths are taken out. A title is looked up when somebody reads the log, and `log::report` leaves it out.
 
 ## Questions from one session to another
 

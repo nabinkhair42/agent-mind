@@ -14,12 +14,14 @@ mod error;
 mod free;
 pub mod github;
 mod local;
+mod log;
 mod modes;
 mod opencode;
 mod outgoing;
 mod pipe;
 mod queue;
 mod resets;
+mod silent;
 mod sizes;
 mod tell;
 mod vscode;
@@ -43,6 +45,7 @@ use delivery::{
 };
 pub use error::{Error, Res};
 pub use free::KEPT;
+pub use log::{Event, What, events, note, note_answers, note_of, report, speaker};
 pub use modes::session_modes;
 use outgoing::insert_to;
 pub use outgoing::{
@@ -55,6 +58,7 @@ pub use queue::{
 };
 use queue::{check, check_session, insert, offered, signed};
 pub use resets::go_on_after_reset;
+pub use silent::{Does, tell_silent};
 pub use sizes::note_sizes;
 pub use tell::tell;
 pub use vscode::OFF as VSCODE_OFF;
@@ -64,7 +68,9 @@ use agentmind::models::{Choice, Model};
 use agentmind::store::Store;
 use agentmind::team::sent_by;
 use agentmind::turns::{self, Why};
+use rusqlite::Connection;
 use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 
 pub use agentmind::ingest::Agent;
 
@@ -208,6 +214,11 @@ pub fn unsure(why: &str) -> bool {
     ["may have arrived", "can still arrive", "may not have finished"].iter().any(|words| why.contains(words))
 }
 
+/// Whether it says that the agent took the message and gave no answer.
+pub fn no_answer(why: &str) -> bool {
+    why.ends_with(log::NO_ANSWER)
+}
+
 /// Longest message in bytes.
 pub const MAX_BYTES: usize = agentmind::store::LONGEST_TASK;
 
@@ -230,7 +241,8 @@ CREATE TABLE IF NOT EXISTS follow_up(
   again INTEGER, -- id of the failed one that was sent again with it
   choice TEXT, -- the model, the effort and the mode chosen for it, one in each line, NULL leaves the session as it is
   told TEXT, -- id of the agent session here that wrote it, empty when that is not known, NULL when a person did
-  ended TEXT); -- how the work that an agent session here gave ended, when and why, see `Store::note_ends`
+  ended TEXT, -- how the work that an agent session here gave ended, when and why, see `Store::note_ends`
+  noted TEXT); -- what the log has of it last, see `log::follow`
 CREATE INDEX IF NOT EXISTS follow_up_session ON follow_up(session, id);
 CREATE INDEX IF NOT EXISTS follow_up_status ON follow_up(status);
 CREATE TRIGGER IF NOT EXISTS follow_up_sender_removed AFTER UPDATE OF removed ON computer WHEN new.removed BEGIN
@@ -248,6 +260,17 @@ CREATE TRIGGER IF NOT EXISTS follow_up_sent AFTER UPDATE OF status ON follow_up 
     WITH RECURSIVE tries(id) AS (SELECT new.id UNION SELECT f.again FROM follow_up f JOIN tries USING (id) WHERE f.again IS NOT NULL)
     SELECT id FROM tries);
 END;
+-- The activity log, see `log.rs`.
+CREATE TABLE IF NOT EXISTS event(
+  id INTEGER PRIMARY KEY,
+  at INTEGER NOT NULL, -- in seconds since 1970
+  session TEXT NOT NULL,
+  agent TEXT, -- NULL when nobody knows it
+  way TEXT NOT NULL, -- how AgentMind reaches the session
+  what TEXT NOT NULL,
+  why TEXT NOT NULL, -- of an error, without secrets, names and paths
+  follow_up INTEGER);
+CREATE INDEX IF NOT EXISTS event_session ON event(session, id);
 ";
 
 /// Follows what a session, or a sub-agent with a session of its own, does at this moment, where its agent has a stream for
@@ -267,32 +290,76 @@ pub fn listen(homes: &Homes, agent: Agent, session: &str, tell: &mut Tell) -> Re
 
 /// Ends the turn that [`Did::Turn`] named, in a session of this computer, and nothing else: one that ended by itself
 /// meanwhile is no error, and the turn after it runs on. The follow-ups of the session then wait for the person, as after a
-/// stop in the agent itself. Can take ten seconds.
+/// stop in the agent itself. That the agent took it does not say that the turn ended, so it is looked at for five seconds.
+/// Can take fifteen seconds.
 pub fn stop(store: &Store, homes: &Homes, session: &str, turn: &str) -> Res<()> {
     check_session(session)?;
     if !agentmind::models::is_id(turn) {
         return Err("That turn does not exist.".into());
     }
+    note(&store.conn, session, What::StopAsked, "");
+    let line = claude::line::has(session);
+    let done = stop_there(store, homes, session, turn);
+    match &done {
+        Ok(true) => {
+            store.conn.execute_batch(SCHEMA)?;
+            change(store, session, |db| turns::stops(db, session, Why::Stopped))?;
+            note(&store.conn, session, What::Stopped, "");
+        }
+        // The add-on takes the stop, and says itself how the turn ended.
+        Ok(false)
+            if !line && source(store, session)?.is_some_and(|(path, _)| Agent::of_source(&path) == Agent::Claude) =>
+        {
+            note(&store.conn, session, What::StopTaken, "")
+        }
+        Ok(false) => note(&store.conn, session, What::StopLate, ""),
+        Err(why) => note(&store.conn, session, What::NotStopped, &why.to_string()),
+    }
+    done.map(drop)
+}
+
+/// False when the turn was over before.
+fn stop_there(store: &Store, homes: &Homes, session: &str, turn: &str) -> Res<bool> {
     // Only this computer's own sessions have one.
-    let stopped = match source(store, session)?.map(|(path, _)| Agent::of_source(&path)) {
+    Ok(match source(store, session)?.map(|(path, _)| Agent::of_source(&path)) {
         // These can be too new for the graph.
         _ if acp::has(session) => acp::stop(session, turn),
         _ if claude::line::has(session) => claude::stop(&homes.data, session, turn)?,
         // Its mod says how a turn ended that it stopped, see `claude_ended`.
         Some(Agent::Claude) => claude::stop(&homes.data, session, turn)?,
-        Some(Agent::Codex) => codex::stop(&homes.codex, session, turn)?,
-        Some(Agent::OpenCode) => opencode::stop(&homes.opencode, session, turn)?,
-        Some(Agent::Copilot) => vscode::stop(&homes.vscode, session, turn)?,
+        Some(Agent::Codex) => {
+            codex::stop(&homes.codex, session, turn)?
+                && ends(store, session, || codex::runs(&homes.codex, session, turn))?
+        }
+        Some(Agent::OpenCode) => {
+            opencode::stop(&homes.opencode, session, turn)?
+                && ends(store, session, || opencode::runs(&homes.opencode, session, turn))?
+        }
+        Some(Agent::Copilot) => {
+            vscode::stop(&homes.vscode, session, turn)?
+                && ends(store, session, || vscode::runs_turn(&homes.vscode, session, turn))?
+        }
         Some(Agent::Antigravity | Agent::Kiro | Agent::Cursor | Agent::Grok | Agent::Cline) => {
             return Err("AgentMind does not run this session, so it cannot stop it.".into());
         }
         None => return Err("That session is not on this computer.".into()),
-    };
-    if stopped {
-        store.conn.execute_batch(SCHEMA)?;
-        change(store, session, |db| turns::stops(db, session, Why::Stopped))?;
+    })
+}
+
+/// How long a turn may take to end after its agent took the stop.
+const ENDS: Duration = Duration::from_secs(5);
+
+/// Waits until a turn that was stopped is over. Without an answer nobody knows more than that the agent took the stop.
+fn ends(store: &Store, session: &str, runs: impl Fn() -> Res<bool>) -> Res<bool> {
+    note(&store.conn, session, What::StopTaken, "");
+    let began = Instant::now();
+    while runs().unwrap_or(false) {
+        if began.elapsed() > ENDS {
+            return Err("It still works. Stop it there.".into());
+        }
+        std::thread::sleep(Duration::from_millis(250));
     }
-    Ok(())
+    Ok(true)
 }
 
 /// Answers what an agent in a session of this computer asks, see `agentmind::live::Permission`. Only for the person of this
@@ -306,6 +373,17 @@ pub fn permit(store: &Store, homes: &Homes, session: &str, id: &str, answer: &An
         // The same as for a follow-up, because the agent reads them as the person's words too.
         all.iter().filter(|said| !said.words.trim().is_empty()).try_for_each(|said| queue::check(&said.words))?;
     }
+    let done = permit_there(store, homes, session, id, answer);
+    let (what, why) = match (&done, answer) {
+        (Err(why), _) => (What::NotReplied, why.to_string()),
+        (Ok(()), Answer::Deny) => (What::Refused, String::new()),
+        (Ok(()), _) => (What::Replied, String::new()),
+    };
+    note(&store.conn, session, what, &why);
+    done
+}
+
+fn permit_there(store: &Store, homes: &Homes, session: &str, id: &str, answer: &Answer) -> Res<()> {
     if acp::has(session) {
         return acp::permit(session, id, answer);
     }
@@ -436,7 +514,11 @@ fn is_id(session: &str) -> bool {
 
 /// The folder the graph is in. None for a graph in memory.
 fn data_folder(store: &Store) -> Option<&Path> {
-    store.conn.path().and_then(|p| Path::new(p).parent()).filter(|p| !p.as_os_str().is_empty())
+    data_folder_of(&store.conn)
+}
+
+fn data_folder_of(db: &Connection) -> Option<&Path> {
+    db.path().and_then(|p| Path::new(p).parent()).filter(|p| !p.as_os_str().is_empty())
 }
 
 /// The models that a follow-up can choose from for one session of this computer, or a sentence that says why it can choose

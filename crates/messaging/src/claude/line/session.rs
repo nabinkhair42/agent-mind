@@ -7,7 +7,7 @@ use crate::agents::{QUICK, SLOW, collect, read};
 use crate::claude::{MODE, config, refused, wake};
 use crate::delivery::{Sent, UNSURE};
 use crate::pipe::Pipe;
-use crate::{Agent, Blocked, Command, Error, LiveSession, Res, signal};
+use crate::{Agent, Blocked, Command, Error, LiveSession, Res, What, signal};
 use agentmind::live::{Answer, Did, now};
 use agentmind::models::Choice;
 use agentmind::secrets::clean;
@@ -118,7 +118,7 @@ impl Session {
                 let mut now = held(&reader.now);
                 now.errors.push_str(&errors);
                 // One that was cut off keeps its note, and goes on.
-                now.lost();
+                now.lost(reader.pipe.code());
             }
             held(&reader.waiting).clear();
             let _ = std::fs::remove_file(signal(&reader.data, &reader.id, "state")); // The engine sees that too.
@@ -201,7 +201,10 @@ impl Session {
             return "Update Claude Code to go on with a session of another account.".into(); // It does not know the option.
         }
         let words = if words.is_empty() { "It ended without a word." } else { words };
-        format!("Claude Code did not take this: {}", clip(&clean(words), 300)).into()
+        // It can name who is signed in.
+        let hidden = |word: &str| if word.contains('@') { "[address]" } else { word }.to_string();
+        let words = words.split_whitespace().map(hidden).collect::<Vec<_>>().join(" ");
+        format!("Claude Code did not take this: {}", clip(&clean(&words), 300)).into()
     }
 
     /// Waits until `done` says so, or the time is over.
@@ -283,6 +286,9 @@ impl Session {
             for id in answer["cancelled"].as_array().into_iter().flatten().filter_map(Value::as_str) {
                 now.back(id);
             }
+        }
+        if !ended {
+            held(&self.now).notes.push(Note::Log(What::Forced, String::new()));
         }
         // A command in the background goes on as in Claude Code itself. Else nobody needs the program any more.
         let keeps = ended && held(&self.now).background;

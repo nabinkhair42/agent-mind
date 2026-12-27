@@ -1,10 +1,10 @@
 //! What a Claude Code session that AgentMind runs is and does at this moment, from the rows of its program
 //! (`docs/agents.md`, "The direct line to Claude Code").
 
-use crate::Command;
 use crate::agents::BUILT_IN;
 use crate::claude::asked::{decision, wants};
 use crate::claude::live::Told;
+use crate::{Command, What};
 use agentmind::live::{Answer, Did, now};
 use agentmind::models::is_id;
 use serde_json::{Value, json};
@@ -25,6 +25,8 @@ pub enum Note {
     Failed,
     /// The organization of the account that is signed in now may not go on with the conversation. These words had no answer.
     Refused(String),
+    /// Only for the log: its program, and that a stop had to end it.
+    Log(What, String),
     /// Nothing came for too long, so the turn was ended. With the key of the words that the conversation does not have.
     Silent(Option<String>),
 }
@@ -104,7 +106,7 @@ impl Now {
             step: 0,
             so_far: Vec::new(),
             pages: Vec::new(),
-            notes: Vec::new(),
+            notes: vec![Note::Log(What::ProgramStarted, String::new())],
             last: Instant::now(),
             gone: false,
             errors: String::new(),
@@ -237,8 +239,10 @@ impl Now {
         self.so_far.clear();
     }
 
-    /// The program is gone, and the turn with it.
-    pub fn lost(&mut self) {
+    /// The program is gone, and the turn with it. `code` is how it ended, when it said so.
+    pub fn lost(&mut self, code: Option<i32>) {
+        let code = code.map_or(String::new(), |code| format!("code {code}"));
+        self.notes.push(Note::Log(What::ProgramEnded, code));
         if !self.stops {
             while self.unread().is_some() {} // They stay as given, and `cut_off` gives them again.
         }

@@ -8,7 +8,8 @@ mod session;
 
 use super::account::REFUSED_THERE;
 use crate::delivery::{change, set_status};
-use crate::{Command, LiveSession, Res, SCHEMA, Tell};
+use crate::silent::CONTINUE;
+use crate::{Agent, Command, LiveSession, Res, SCHEMA, Tell, note_of};
 use agentmind::live::{Answer, Did, now};
 use agentmind::store::{Store, held};
 use agentmind::turns::{self, Why};
@@ -76,8 +77,9 @@ pub fn sessions(store: &Store, elsewhere: &[(String, u64)]) -> Res<Vec<LiveSessi
         if taken || session.rests() {
             session.close();
         }
+        let gone = session.gone(); // Before its last notes are taken.
         settle(store, &session)?;
-        if session.gone() {
+        if gone {
             let mut ours = held(&OURS);
             if ours.get(&session.id).is_some_and(|now| Arc::ptr_eq(now, &session)) {
                 ours.remove(&session.id);
@@ -113,6 +115,7 @@ pub fn settle(store: &Store, session: &Session) -> Res<()> {
                     set_status(store, &session.id, row, "waiting")?;
                 }
             }
+            Note::Log(what, why) => note_of(&store.conn, Some(Agent::Claude), &session.id, what, &why),
             Note::Unread(key) => {
                 if let Some(row) = row(&key)? {
                     set_status(store, &session.id, row, "waiting")?;
@@ -125,7 +128,7 @@ pub fn settle(store: &Store, session: &Session) -> Res<()> {
                     set_status(store, &session.id, row, &format!("failed: {SILENT}"))?;
                     change(store, &session.id, |db| turns::stops(db, &session.id, Why::Error))?;
                 }
-                None => cut_off::says(store, &session.id, cut_off::WORDS, Some(SILENT))?,
+                None => cut_off::says(store, &session.id, CONTINUE, Some(SILENT))?,
             },
         }
     }

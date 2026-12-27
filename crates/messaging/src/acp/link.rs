@@ -91,6 +91,11 @@ impl Link {
             self.write(json!({"jsonrpc": "2.0", "id": id, "error": {"code": -32601, "message": "Method not found"}}));
     }
 
+    /// The code with which the program ended, when it has one.
+    pub fn code(&self) -> Option<i32> {
+        self.pipe.code()
+    }
+
     /// Ends the program with everything it started.
     pub fn close(&self) {
         self.pipe.close();

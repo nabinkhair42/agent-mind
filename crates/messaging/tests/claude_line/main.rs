@@ -11,8 +11,8 @@ use agentmind::models::Choice;
 use agentmind::store::Store;
 use agentmind::team::Peer;
 use agentmind_messaging::{
-    Agent, Homes, LiveSession, SILENCE, any_claude_account, commands, deliver, end_ours, enqueue, enqueue_from, listen,
-    live_sessions, permit, queued, send_now, set_any_claude_account, start_in, stop,
+    Agent, Homes, LiveSession, SILENCE, What, any_claude_account, commands, deliver, end_ours, enqueue, enqueue_from,
+    events, listen, live_sessions, permit, queued, send_now, set_any_claude_account, start_in, stop,
 };
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
@@ -178,13 +178,15 @@ fn claude_code_runs_on_a_line_of_ours() {
 }
 
 fn a_task_and_what_follows_it(lab: &mut Lab, project: &Path) {
-    let id = start_in(&lab.homes, Agent::Claude, project, "Begin", &Choice::default()).unwrap();
+    let id = start_in(&lab.store, &lab.homes, Agent::Claude, project, "Begin", &Choice::default()).unwrap();
     lab.rests(&id);
     let live = lab.live(&id).unwrap();
     assert!(live.can_send && live.joins && live.blocked.is_none());
     assert!(lab.read("started").contains(r#""ours":true"#), "the add-on in it has to keep still");
     let names: Vec<_> = commands(&lab.homes, Agent::Claude, &id).into_iter().map(|command| command.name).collect();
     assert_eq!(names, ["compact", "ship"], "only those of its own that give the agent something to do");
+    let begun = events(&lab.store, Some(&id), 0).unwrap();
+    assert!(begun.iter().any(|event| event.what == What::ProgramStarted && event.way == "a program of AgentMind"));
     lab.look(&id);
     lab.says(&id, "More");
     assert_eq!((lab.last(&id).as_str(), lab.starts()), ("sent", 1), "the same program takes it");
@@ -266,6 +268,8 @@ fn a_stop_is_checked(lab: &mut Lab) {
         assert!(lab.live(&id).unwrap().busy == Some(true), "that was another turn");
         stop(&lab.store, &lab.homes, &id, &turn).unwrap();
         assert!(began.elapsed() < Duration::from_secs(longest) && lab.live(&id).is_none(), "{words}");
+        let forced = events(&lab.store, Some(&id), 0).unwrap().iter().any(|event| event.what == What::Forced);
+        assert_eq!(forced, words == "stubborn");
         assert_eq!((lab.deliver(), lab.last(&id).as_str()), (0, "waiting"), "what waits is for the person to let go");
         assert_eq!(fs::read_dir(lab.homes.data.join("claude-line")).unwrap().count(), 0, "it never goes on by itself");
         // The conversation has only what Claude Code wrote down.
@@ -337,6 +341,11 @@ fn another_account_is_asked_for(lab: &mut Lab) {
     set_any_claude_account(&lab.homes.data, false).unwrap();
     let next = lab.finished(&[]);
     ask(lab, &next);
+    lab.write("answer", "signed out");
+    let next = lab.finished(&[]);
+    enqueue(&lab.store, &next, "one").unwrap();
+    lab.deliver();
+    assert!(lab.last(&next).ends_with("did not take this: Error: [address] may not use this."), "{}", lab.last(&next));
     lab.write("answer", "");
 }
 

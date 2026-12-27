@@ -267,6 +267,10 @@ _Avoid_: Quota, credits, rate limit
 What the team's sessions said, changed and committed, and how those things connect.
 _Avoid_: Memory, database, index
 
+**Activity log**:
+What AgentMind did for each session on this computer and what came of it, without any words of the conversation. The page that shows it is called Diagnostics.
+_Avoid_: History, telemetry, audit log
+
 **Secret filter**:
 The step that removes keys, tokens and passwords from text before it enters the knowledge graph or leaves the computer.
 _Avoid_: Redaction, sanitizer, scrubber

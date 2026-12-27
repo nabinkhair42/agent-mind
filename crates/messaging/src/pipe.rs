@@ -6,9 +6,8 @@ use agentmind::store::held;
 use serde_json::Value;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::process::{Child, ChildStdout, Stdio};
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Sender, channel};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 /// The longest row that is read. A picture in an old conversation comes as one.
@@ -20,7 +19,8 @@ pub struct Pipe {
     program: u32,
     /// What is written to the program, by a thread of its own: one that does not read holds up nobody. None ends its input.
     input: Mutex<Option<Sender<String>>>,
-    ended: Arc<AtomicBool>,
+    /// Once it has ended: its code, when it has one.
+    ended: Arc<OnceLock<Option<i32>>>,
 }
 
 impl Pipe {
@@ -41,11 +41,11 @@ impl Pipe {
                 .take_while(|row| stdin.write_all(row.as_bytes()).and_then(|()| stdin.flush()).is_ok())
                 .for_each(drop)
         });
-        let (program, ended) = (child.id(), Arc::new(AtomicBool::new(false)));
+        let (program, ended) = (child.id(), Arc::new(OnceLock::new()));
         let over = ended.clone();
         std::thread::spawn(move || {
-            let _ = child.wait(); // Collects the process when it ends.
-            over.store(true, Ordering::Release);
+            // Collects the process when it ends.
+            let _ = over.set(child.wait().ok().and_then(|how| how.code()));
         });
         Ok((Self { program, input: Mutex::new(Some(input)), ended }, stdout))
     }
@@ -71,20 +71,25 @@ impl Pipe {
         held(&self.input).as_ref().is_some_and(|input| input.send(format!("{message}\n")).is_ok())
     }
 
+    /// The code with which the program ended, when it has one.
+    pub fn code(&self) -> Option<i32> {
+        self.ended.get().copied().flatten()
+    }
+
     /// Ends the program with everything it started. Some do not end when their input does. Can take four seconds, and is
     /// false when it still runs after that.
     pub fn close(&self) -> bool {
         held(&self.input).take();
         for how in ["-TERM", "-KILL"] {
-            if self.ended.load(Ordering::Acquire) {
+            if self.ended.get().is_some() {
                 return true;
             }
             end_all(self.program, how);
             let deadline = Instant::now() + ENDS;
-            while !self.ended.load(Ordering::Acquire) && Instant::now() < deadline {
+            while self.ended.get().is_none() && Instant::now() < deadline {
                 std::thread::sleep(Duration::from_millis(20));
             }
         }
-        self.ended.load(Ordering::Acquire)
+        self.ended.get().is_some()
     }
 }

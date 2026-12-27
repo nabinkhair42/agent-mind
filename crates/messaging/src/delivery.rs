@@ -6,7 +6,7 @@ mod arrived;
 use super::begin::{REFUSED, may_start};
 use super::queue::{chosen, command, commands, offered};
 use super::{
-    Agent, Error, Homes, LiveSession, Res, SCHEMA, acp, claude, codex, data_folder, free, live_sessions, modes,
+    Agent, Error, Homes, LiveSession, Res, SCHEMA, acp, claude, codex, data_folder, free, live_sessions, log, modes,
     opencode, runs_itself, vscode,
 };
 use crate::queue::THEIRS;
@@ -344,6 +344,7 @@ pub(super) fn change<T>(
 ) -> Res<T> {
     let tx = Transaction::new_unchecked(&store.conn, TransactionBehavior::Immediate)?;
     let result = apply(&tx)?;
+    log::follow(&tx, Some(session)).unwrap_or_else(|e| eprintln!("agentmind: not in the log: {e}"));
     // The mod only runs beside sessions of this computer.
     if let Some(folder) = data_folder(store).filter(|_| !session.starts_with('@')) {
         let file = signal(folder, session, "waiting");
@@ -415,7 +416,11 @@ fn take(store: &Store, session: &str, next: &str, no_other: &str) -> Res<Option<
             told: r.get(5)?,
         })
     };
-    Ok(store.conn.query_row(&sql, [session], row).optional()?)
+    let taken = store.conn.query_row(&sql, [session], row).optional()?;
+    if taken.is_some() {
+        log::follow(&store.conn, Some(session)).unwrap_or_else(|e| eprintln!("agentmind: not in the log: {e}"));
+    }
+    Ok(taken)
 }
 
 pub(super) const UNSURE: &str =

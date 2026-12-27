@@ -33,6 +33,10 @@ pub enum What {
     Remove,
     /// Brings its removed worktree back.
     Restore,
+    /// Shows what AgentMind did for it.
+    Happened,
+    /// Sends the last message again that got no answer. On its card only.
+    SendAgain,
     /// Takes it out of AgentMind.
     Delete,
 }
@@ -63,6 +67,8 @@ pub fn face(what: What, id: &str, shared: &Shared) -> (&'static str, Icon) {
         What::BringBack => ("Bring work back", IconName::FolderDown),
         What::Remove => ("Remove worktree", IconName::Trash),
         What::Restore => ("Restore worktree", IconName::FolderDown),
+        What::Happened => ("What happened here", IconName::Activity),
+        What::SendAgain => ("Send again", IconName::RefreshCw),
         What::Delete => ("Delete", IconName::Trash),
     };
     (name, Icon::new(icon))
@@ -160,8 +166,9 @@ pub fn rows<T: EventEmitter<Asked>>(from: &Entity<T>, session: &Session, shared:
         rows.extend(tree.ours.then(|| item(What::Remove, None, open.then_some("It is open"))));
     }
     rows.extend([Row::Rule, item(What::Archive, Some("A"), stays(session).filter(|_| !archived))]);
-    // A teammate's session is theirs to delete.
+    // A teammate's session is theirs to delete, and what happened there only their device knows.
     if session.computer.is_none() {
+        rows.push(item(What::Happened, None, None));
         let works = |session: &Session| {
             session.state == State::Working || session.needs_you.is_some() || session.agents_working > 0
         };

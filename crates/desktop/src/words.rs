@@ -1,10 +1,12 @@
 //! The words the window uses for sessions and times. They follow GLOSSARY.md.
 
+mod events;
 mod queue;
 mod steps;
 mod time;
 mod usage;
 
+pub use events::{about_event, title_of};
 pub use queue::{
     AddOn, Notice, Step, brief, fixed, held, lacks, notice, plainly, refusal, sending, stop_there, waits, wants,
 };
@@ -12,7 +14,7 @@ pub use steps::{Many, bare, doing, looked, said, step};
 pub use time::{ago, clock, ended, lasts, moment, thinking, time, time_short, took, worked};
 pub use usage::{left, money, money_short, span, told, used};
 
-use crate::app::{Part, Tokens, Window, shown_path, unsure};
+use crate::app::{Part, Tokens, Window, no_answer, shown_path, unsure};
 use crate::board::Column;
 use crate::graph::{Agent, Commit, Paused, Session, State, SubAgent, SubAgentState};
 use crate::worktrees::Left;
@@ -34,17 +36,7 @@ pub fn agent(agent: Option<Agent>) -> Option<&'static str> {
 
 /// The name beside what it says in the conversation.
 pub fn speaker(agent: Option<Agent>) -> &'static str {
-    agent.map_or("Agent", |agent| match agent {
-        Agent::Claude => "Claude",
-        Agent::Codex => "Codex",
-        Agent::OpenCode => "OpenCode",
-        Agent::Copilot => "Copilot",
-        Agent::Antigravity => "Antigravity",
-        Agent::Kiro => "Kiro",
-        Agent::Cursor => "Cursor",
-        Agent::Grok => "Grok",
-        Agent::Cline => "Cline",
-    })
+    agent.map_or("Agent", crate::app::speaker)
 }
 
 /// What a mode without checks means, for the question before it is turned on. `here` is for this device.
@@ -121,6 +113,7 @@ pub fn removing(left: &Left) -> String {
 /// The button that leads to an earlier session of a chat, which still has something to say.
 pub fn earlier(session: &Session) -> String {
     match session.queued {
+        _ if session.failed.as_deref().is_some_and(no_answer) => "No answer".into(),
         _ if session.failed.is_some() => "Not delivered".into(),
         0 => "Show".into(),
         queued => format!("{} waiting", number(queued)),
@@ -187,7 +180,9 @@ pub fn needs(session: &Session) -> Option<&str> {
         Some(what) if !what.trim().is_empty() => Some(what),
         Some(_) => Some("It needs you before it can continue."),
         None => session.failed.as_deref().map(|why| {
-            if unsure(why) {
+            if no_answer(why) {
+                "The last message got no answer."
+            } else if unsure(why) {
                 "Your last follow-up may not have arrived."
             } else {
                 "Your last follow-up was not delivered."
@@ -199,10 +194,11 @@ pub fn needs(session: &Session) -> Option<&str> {
 /// What it waits for, in a few words. Agents report one of a few sentences; one nobody expected is shown as it is.
 pub fn asks(session: &Session) -> Option<&str> {
     let Some(what) = &session.needs_you else {
-        return session
-            .failed
-            .as_deref()
-            .map(|why| if unsure(why) { "Follow-up may not have arrived" } else { "Follow-up not delivered" });
+        return session.failed.as_deref().map(|why| match why {
+            _ if no_answer(why) => "Took a message and never answered",
+            _ if unsure(why) => "Follow-up may not have arrived",
+            _ => "Follow-up not delivered",
+        });
     };
     Some(expected(what).unwrap_or(what))
 }

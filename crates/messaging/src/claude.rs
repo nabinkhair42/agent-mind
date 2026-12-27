@@ -421,6 +421,7 @@ fn go_on(store: &Store, data: &Path, live: &LiveSession, job: Option<&Value>, fo
     };
     if let Some(other) = runs.take_if(|session| !fits(session)) {
         other.close();
+        line::settle(store, &other)?;
     }
     let session = match runs {
         Some(session) => {

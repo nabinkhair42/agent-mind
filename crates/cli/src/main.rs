@@ -23,6 +23,7 @@ const HELP: &str = "agentmind: a shared knowledge graph for your coding agents
   agentmind ask <session> <question>  ask a session: a copy of it answers, or else the graph
   agentmind tell <session> <text>     give a session work, which waits in its queue and gets a number
   agentmind read tell:<number>        how far that work is, and what came of it
+  agentmind log [session]             what AgentMind did for your sessions, and what came of it
   agentmind mcp                       run as an MCP server for an agent
 
 The graph is stored in ~/.agentmind. Set AGENTMIND_HOME to change that.";
@@ -50,6 +51,7 @@ fn run() -> Res<()> {
         "read",
         "ask",
         "tell",
+        "log",
         "mcp",
         "claude-follow",
         "claude-answer",
@@ -97,6 +99,7 @@ fn run() -> Res<()> {
         "read" => read(&store, &args[1..])?,
         "ask" => ask(&store, &folders, arg(1), &args.get(2..).unwrap_or_default().join(" "))?,
         "tell" => tell(&store, &folders, arg(1), &args.get(2..).unwrap_or_default().join(" "))?,
+        "log" => log(&store, &words)?,
         // The Claude Code plugin in crates/messaging/claude-mod calls these five, and the two above.
         "claude-next" => print!("{}", messaging::claude_next(&store, arg(1), arg(2) == "busy")?.unwrap_or_default()),
         "claude-done" => {
@@ -219,6 +222,21 @@ fn ask(store: &Store, folders: &Folders, session: &str, question: &str) -> Res<(
         ),
     };
     print!("{}", messaging::answered(store, &node, answer)?);
+    Ok(())
+}
+
+/// The newest last, because the end is what stays on screen.
+fn log(store: &Store, session: &str) -> Res<()> {
+    let node = if session.is_empty() { None } else { Some(store.meant(session, "")??) };
+    let bare = node.as_deref().map(|node| node.trim_start_matches("session:"));
+    for event in messaging::events(store, bare, 0)?.iter().rev() {
+        let title = store
+            .about(&format!("session:{}", event.session))?
+            // In one line, and without what a terminal takes for more than text.
+            .map(|(_, title, _)| title.replace(|c: char| c.is_control(), " "));
+        let why = if event.why.is_empty() { String::new() } else { format!(" ({})", event.why) };
+        println!("{}  {}{why}", event.at, event.line(title.as_deref()));
+    }
     Ok(())
 }
 

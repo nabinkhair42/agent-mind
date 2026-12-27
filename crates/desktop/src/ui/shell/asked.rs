@@ -4,6 +4,7 @@ use super::Shell;
 use crate::ui::now;
 use crate::ui::parts::{self, Toast, Tone};
 use crate::ui::session_menu::{Asked, What};
+use crate::ui::settings::Page;
 use agentmind_desktop::app::{Reply, shown_path};
 use agentmind_desktop::graph::Session;
 use agentmind_desktop::kept::project_pin;
@@ -39,6 +40,30 @@ impl Shell {
                 return report(work, says, self.changed.clone(), window, cx);
             }
             What::Delete => return self.delete(session, window, cx),
+            What::Happened => {
+                self.open_settings(Page::Diagnostics, window, cx);
+                let settings = self.settings.iter();
+                return settings.for_each(|settings| settings.update(cx, |settings, cx| settings.happened(id, cx)));
+            }
+            What::SendAgain => {
+                let backend = self.shared.backend.clone();
+                let ids: Vec<String> = std::iter::once(id).chain(&session.earlier).cloned().collect();
+                let sending = cx.background_spawn(async move { backend.send_last_again(&ids) });
+                let changed = self.changed.clone();
+                return window
+                    .spawn(cx, async move |cx| {
+                        let sent = sending.await;
+                        let _ = changed.try_send(());
+                        let _ = cx.update(|window, cx| {
+                            if let Err(why) = sent {
+                                Toast::new("again", Tone::Bad, "It was not sent again")
+                                    .about(words::plainly(&why))
+                                    .show(window, cx);
+                            }
+                        });
+                    })
+                    .detach();
+            }
             What::Fork => {
                 let Some(named) = self.sessions.iter().find(|s| s.id == *id).cloned() else { return };
                 self.task.update(cx, |task, _| task.go_on_from(Some(Source { session: named, at: at.clone() })));

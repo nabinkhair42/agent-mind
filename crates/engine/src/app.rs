@@ -5,6 +5,7 @@ mod begin;
 mod delete;
 mod devices;
 mod files;
+mod log;
 mod overview;
 mod queue;
 mod subscriptions;
@@ -14,6 +15,7 @@ mod wrote;
 
 use devices::too_old;
 pub(crate) use files::there;
+pub use log::Log;
 pub use overview::Overview;
 use overview::apart;
 pub use subscriptions::{Allowance, Span};
@@ -45,8 +47,8 @@ pub use agentmind_changes::is_full;
 pub use agentmind_changes::{FileChange, Kind};
 pub use agentmind_messaging::{
     ADD_ON_MISSING, ADD_ON_OFF, ADD_ON_RELOAD, ADD_ON_STARTING, ANSWERS, AgentState, Blocked, CLAUDE_NEEDED,
-    CLAUDE_SILENT, COPY, Command, FollowUps, Given, MAX_BYTES, REFUSED, RUNNING, VSCODE_OFF, loads_alone, program,
-    unsure,
+    CLAUDE_SILENT, COPY, Command, Event, FollowUps, Given, MAX_BYTES, REFUSED, RUNNING, VSCODE_OFF, What as Happened,
+    loads_alone, no_answer, program, speaker, unsure,
 };
 use agentmind_sync::{self as sync, Near, Network};
 pub use agentmind_sync::{

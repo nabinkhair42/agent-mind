@@ -12,8 +12,7 @@ fn a_task_of_ours_is_stopped_by_the_name_of_its_turn() {
     began("ours", child.id());
     let turn = our_turn("ours").unwrap();
     let ends = std::thread::spawn(move || {
-        let _ = child.wait();
-        ended("ours");
+        ended("ours", child.wait().unwrap().code());
     });
     assert!(!stop(Path::new("/none"), "ours", "run-1").unwrap(), "another turn");
     assert!(stop(Path::new("/none"), "ours", &turn).unwrap());
@@ -90,6 +89,6 @@ fn a_session_works_while_its_transcript_or_our_own_program_says_so() {
     assert_eq!(["works", "free", "never read"].map(busy), [Some(true), Some(false), None]);
     began("free", 0);
     assert_eq!(busy("free"), Some(true), "its last row is there, but the program has not ended");
-    ended("free");
+    ended("free", Some(0));
     assert_eq!(busy("free"), Some(false));
 }

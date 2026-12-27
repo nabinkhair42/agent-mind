@@ -13,9 +13,9 @@ use agentmind::store::Store;
 use agentmind::team::Peer;
 use agentmind::{steps, usage};
 use agentmind_messaging::{
-    Again, Agent, Homes, KEPT, again, can_start, commands, copies, deliver, end_ours, enqueue, enqueue_command,
-    enqueue_from, enqueue_with, fork, go_on, listen, live_sessions, models, permit, queued, send_now, session_modes,
-    start, start_from, stop, task_models, task_modes, tell,
+    Again, Agent, Homes, KEPT, What, again, can_start, commands, copies, deliver, end_ours, enqueue, enqueue_command,
+    enqueue_from, enqueue_with, events, fork, go_on, listen, live_sessions, models, permit, queued, send_now,
+    session_modes, start, start_from, stop, task_models, task_modes, tell,
 };
 use stand_in::{agent, root};
 use std::path::Path;
@@ -258,6 +258,15 @@ fn sessions_run_over_the_protocol() {
         next();
         deliver(&store, &homes, agent).unwrap();
         assert_eq!((status(session).as_str(), has(name, "prompt later")), ("waiting", 0));
+        let log: Vec<What> =
+            events(&store, Some(session), 0).unwrap().into_iter().rev().map(|event| event.what).collect();
+        for what in [What::Started, What::ProgramStarted, What::Replied, What::NotReplied, What::Queued, What::Arrived]
+        {
+            assert!(log.contains(&what), "{what:?} in {log:?}");
+        }
+        let stops: Vec<_> =
+            log.into_iter().filter(|what| matches!(what, What::StopAsked | What::StopLate | What::Stopped)).collect();
+        assert_eq!(stops, [What::StopAsked, What::StopLate, What::StopAsked, What::Stopped]);
 
         // AgentMind ends. The session goes on later, never without checks, and not for a teammate.
         end_ours();

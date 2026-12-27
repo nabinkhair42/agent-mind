@@ -59,7 +59,7 @@ impl Session {
         std::thread::spawn(move || {
             reader.link.read(output, |message| reader.hear(message));
             let mut now = held(&reader.now);
-            now.lost();
+            now.lost(reader.link.code());
             reader.news.notify_all();
         });
         session.begin(what).inspect_err(|_| session.link.close())?;
@@ -280,6 +280,7 @@ impl Session {
             now.withdraw().into_iter().for_each(|given| self.link.answer(&given.request, given.result));
         }
         if runs(&self.wait(STOPS, |now| !runs(now))) {
+            held(&self.now).notes.push(Note::Log(crate::What::Forced, String::new()));
             self.link.close(); // The session goes on from what the agent wrote down.
         }
         true

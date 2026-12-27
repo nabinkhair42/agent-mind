@@ -4,7 +4,7 @@ use super::time::clock;
 use super::{asks, computer, folder, program, shown_path, speaker, there, who};
 use crate::app::{
     ADD_ON_MISSING, ADD_ON_OFF, ADD_ON_RELOAD, ADD_ON_STARTING, Blocked, CLAUDE_SILENT, Followup, Given, REFUSED, Way,
-    unsure,
+    no_answer, unsure,
 };
 use crate::graph::{Agent, Kind, Paused, Permission, Removed, Rights, Session, State};
 
@@ -393,6 +393,6 @@ pub fn refusal(why: &str) -> String {
     let mut rest = why.trim().chars();
     let first: String = rest.next().into_iter().flat_map(char::to_uppercase).collect();
     let stop = if why.trim_end().ends_with(['.', '!', '?']) || first.is_empty() { "" } else { "." };
-    let begin = if unsure(why) { "" } else { "Not delivered. " };
+    let begin = if unsure(why) || no_answer(why) { "" } else { "Not delivered. " };
     format!("{begin}{first}{}{stop}", rest.as_str()).trim_end().into()
 }

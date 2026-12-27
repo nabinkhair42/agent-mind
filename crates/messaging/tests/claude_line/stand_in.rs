@@ -50,6 +50,10 @@ pub fn claude(args: &[String]) {
         );
         exit(1);
     }
+    if answer == "signed out" {
+        eprintln!("Error: made-up@shop.test may not use this.");
+        exit(1);
+    }
     let transcript = root.join("projects/shop").join(format!("{session}.jsonl"));
     let mut mode = after("--permission-mode").unwrap_or("default".into());
     if answer == "switched off" && mode == "bypassPermissions" {

@@ -4,13 +4,13 @@
 use super::ours;
 use crate::claude::look_again;
 use crate::delivery::{change, set_status, source};
+use crate::silent::CONTINUE;
 use crate::{Res, SCHEMA, is_id};
 use agentmind::store::Store;
 use agentmind::turns::{self, Why};
 use rusqlite::OptionalExtension;
 use std::path::{Path, PathBuf};
 
-pub const WORDS: &str = "Continue";
 /// So often in a row, without an answer in between.
 const TRIES: u32 = 3;
 const ENOUGH: &str = "This was cut off three times and got no answer. Open the session to go on.";
@@ -65,7 +65,7 @@ pub fn go_on(store: &Store, data: &Path) -> Res<()> {
                 look_again(&session);
                 set_status(store, &session, row, "waiting")?;
             }
-            None => says(store, &session, WORDS, enough.then_some(ENOUGH))?,
+            None => says(store, &session, CONTINUE, enough.then_some(ENOUGH))?,
         }
     }
     Ok(())

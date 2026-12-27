@@ -12,7 +12,7 @@ mod told;
 
 use crate::agents::{self, QUICK};
 use crate::delivery::{Claimed, change, set_status, with_pictures};
-use crate::{Agent, Blocked, Command, LiveSession, REFUSED, Res, Tell, free};
+use crate::{Agent, Blocked, Command, LiveSession, REFUSED, Res, Tell, free, note_of};
 use agentmind::live::{Answer, Did, now};
 use agentmind::models::{Choice, Model};
 use agentmind::modes::{self, Modes};
@@ -171,6 +171,7 @@ fn settle(store: &Store, id: &str, session: &Session) -> Res<()> {
             }
             Note::Fills(used, size) => usage::fills(&store.conn, id, used, size)?,
             Note::Stopped(why) => change(store, id, |db| turns::stops(db, id, why))?,
+            Note::Log(what, why) => note_of(&store.conn, Some(session.provider.agent), id, what, &why),
         }
     }
     Ok(())
@@ -190,6 +191,7 @@ pub fn sessions(store: &Store, agent: Agent) -> Res<Vec<LiveSession>> {
             session.close();
         }
         if session.gone() {
+            settle(store, &id, &session)?; // What it said meanwhile would be lost.
             let mut ours = held(&OURS);
             if ours.get(&id).is_some_and(|now| Arc::ptr_eq(now, &session)) {
                 ours.remove(&id);
