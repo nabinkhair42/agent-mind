@@ -26,6 +26,9 @@ pub struct Permission {
     /// What can be answered in words from here, one after the other. Empty where that is only possible in the agent.
     #[serde(default)]
     pub asks: Vec<AskedQuestion>,
+    /// The same questions where they can only be read here.
+    #[serde(default)]
+    pub reads: Vec<AskedQuestion>,
 }
 
 /// One question of an agent. A plan is one too: its choices are the ways to go on with it, and own words say what to change.
@@ -103,7 +106,8 @@ impl Permission {
     /// For somebody who sees it and may not answer.
     pub fn close(&mut self) {
         (self.open, self.lasting) = (false, None);
-        self.asks.clear();
+        // A plan has only its text to read.
+        self.reads.extend(self.asks.drain(..).filter(|one| !one.text.is_empty()));
     }
 
     /// Whether this answer was offered.
@@ -147,21 +151,24 @@ impl Permission {
         let rule = |rule: &String| open && !rule.trim().is_empty() && rule.chars().count() <= RULE;
         let lasting = self.lasting.filter(rule).map(|rule| clean_body(&rule));
         let whole = |text: &str| text.chars().count() <= BODY;
-        let fits = is_id(&self.id)
-            && whole(&self.text)
-            && self.asks.len() <= QUESTIONS
-            && self.asks.iter().all(|one| {
+        let known = is_id(&self.id) && whole(&self.text);
+        let fits = |all: &[AskedQuestion]| {
+            let fits = |one: &AskedQuestion| {
                 whole(&one.text)
                     && one.choices.len() <= CHOICES
                     && one.choices.iter().all(|choice| whole(&choice.name) && whole(&choice.about))
-            });
+            };
+            known && all.len() <= QUESTIONS && all.iter().all(fits)
+        };
         let choice = |one: Choice| Choice { name: clean_body(&one.name), about: clean_body(&one.about), ..one };
         let ask = |one: AskedQuestion| AskedQuestion {
             text: clean_body(&one.text),
             choices: one.choices.into_iter().map(choice).collect(),
             ..one
         };
-        let asks = self.asks.into_iter().filter(|_| fits).map(ask).collect();
-        Self { open, lasting, asks, about: line(&self.about), text: clean_body(&self.text), ..self }
+        let checked =
+            |all: Vec<AskedQuestion>| if fits(&all) { all.into_iter().map(ask).collect() } else { Vec::new() };
+        let (asks, reads) = (checked(self.asks), checked(self.reads));
+        Self { open, lasting, asks, reads, about: line(&self.about), text: clean_body(&self.text), ..self }
     }
 }

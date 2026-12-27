@@ -249,6 +249,7 @@ pub(super) fn form(form: &Value) -> Permission {
         about: text(form, "title"),
         text: shown.collect::<Vec<_>>().join("\n"),
         asks: asks.unwrap_or_default(),
+        reads: Vec::new(),
     }
 }
 

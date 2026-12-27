@@ -54,15 +54,25 @@ impl Composer {
 
     /// What the person says to the present question, when it asks in words.
     fn in_words(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<Entity<Asking>> {
-        let asked = self.permission.as_ref().filter(|asked| !asked.asks.is_empty());
-        let same = self.asking_words.as_ref().map(|asking| &asking.read(cx).id) == asked.map(|asked| &asked.id);
+        let asked = self.permission.as_ref().filter(|asked| !asked.asks.is_empty() || !asked.reads.is_empty());
+        // Codex counts its questions, so another session can have one with the same name.
+        let (open, all) = match asked {
+            Some(asked) if asked.asks.is_empty() => (false, &asked.reads),
+            Some(asked) => (true, &asked.asks),
+            None => (false, &Vec::new()),
+        };
+        let is =
+            |asking: &Entity<Asking>, cx: &App| asked.is_some_and(|asked| asking.read(cx).asks(&asked.id, all, open));
+        let same = self.asking_words.as_ref().map_or(asked.is_none(), |asking| is(asking, cx));
         if !same {
             let gone = self.asking_words.take().is_some_and(|gone| gone.read(cx).has_keyboard(window, cx));
             let empty = self.chooser.read(cx).whole(cx).trim().is_empty();
             // Never while the person writes.
-            let takes = gone || empty && self.input.focus_handle(cx).is_focused(window);
-            self.asking_words = asked.cloned().map(|asked| {
-                let asking = cx.new(|cx| Asking::new(asked.id, asked.asks, window, cx));
+            let takes = open && (gone || empty && self.input.focus_handle(cx).is_focused(window));
+            self.asking_words = asked.map(|asked| {
+                let (id, all, before) = (asked.id.clone(), all.clone(), self.shared.said.clone());
+                let session = self.id().unwrap_or_default();
+                let asking = cx.new(|cx| Asking::new(id, all, open, window, cx).keeps(session, before, window, cx));
                 cx.subscribe(&asking, |this, _, Answered(all): &Answered, cx| {
                     this.permit(Answer::Says(all.clone()), cx)
                 })
@@ -152,7 +162,8 @@ impl Composer {
             .p(theme::NEAR)
             .gap(theme::CLOSE);
         let card = card
-            .child(div().text_size(theme::BODY).child(secret::line("asked-title", &title, cx)))
+            // A question is its own title, and the header says that the agent asks.
+            .children(whole.then(|| div().text_size(theme::BODY).child(secret::line("asked-title", &title, cx))))
             .children(text)
             .children(lasting)
             .children(answers)

@@ -24,6 +24,7 @@ fn pictures_stand_above_the_text_and_other_files_in_it(cx: &mut TestAppContext) 
     let shared = Shared {
         backend,
         drafts: Default::default(),
+        said: Rc::default(),
         saving: Rc::new(Cell::new(true)),
         busy: Rc::default(),
         layout: Rc::default(),

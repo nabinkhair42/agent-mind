@@ -567,12 +567,13 @@ async fn a_teammate_follows_an_agent_and_hears_only_what_is_new() {
         about: "make".into(),
         text: "make".into(),
         asks: vec![AskedQuestion { text: "Which one?".into(), ..AskedQuestion::default() }],
+        reads: Vec::new(),
     };
     agent.send_modify(|live| live.permission = Some(asks));
     let asked = next(MESSAGE_WAIT).await.unwrap().1.permission.unwrap();
     assert_eq!(
-        (asked.text.as_str(), asked.open, asked.lasting, asked.asks),
-        ("make", false, None, vec![]),
+        (asked.text.as_str(), asked.open, asked.lasting, asked.asks, asked.reads.len()),
+        ("make", false, None, vec![], 1),
         "a teammate sees it and cannot answer"
     );
     assert!(next(Duration::from_secs(1)).await.is_err(), "nothing changed");

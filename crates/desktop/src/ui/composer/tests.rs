@@ -19,6 +19,7 @@ fn an_empty_box_stops_the_turn_that_runs_and_one_with_text_sends(cx: &mut TestAp
     let shared = Shared {
         backend,
         drafts: Default::default(),
+        said: Rc::default(),
         saving: Rc::new(Cell::new(true)),
         busy: Rc::default(),
         layout: Rc::default(),
@@ -95,6 +96,7 @@ fn an_empty_box_stops_the_turn_that_runs_and_one_with_text_sends(cx: &mut TestAp
             about: "cargo publish".into(),
             text: "cargo publish".into(),
             asks: Vec::new(),
+            reads: Vec::new(),
         };
         composer.update(cx, |composer, cx| composer.asks(Some(asked), cx));
         cx.run_until_parked();

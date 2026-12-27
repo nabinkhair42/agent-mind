@@ -144,6 +144,7 @@ impl Told {
                 about: line.unwrap_or_default().into(),
                 text,
                 asks: Vec::new(),
+                reads: Vec::new(),
             };
         }
         let files = self
@@ -175,6 +176,7 @@ impl Told {
             about: paths.join(", "),
             text,
             asks: Vec::new(),
+            reads: Vec::new(),
         }
     }
 

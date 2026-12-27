@@ -352,6 +352,7 @@ pub(super) fn window<'a>(
     let shared = Shared {
         backend,
         drafts: Default::default(),
+        said: Rc::default(),
         saving: Rc::default(),
         busy: Rc::default(),
         layout: Rc::default(),

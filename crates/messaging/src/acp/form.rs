@@ -31,6 +31,7 @@ pub fn form(id: String, params: &Value) -> Option<Permission> {
         about: message.into(),
         text,
         asks,
+        reads: Vec::new(),
     })
 }
 

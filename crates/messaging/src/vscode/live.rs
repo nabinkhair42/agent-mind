@@ -258,6 +258,7 @@ pub(super) fn input(request: &Value) -> Permission {
             None => shown.collect::<Vec<_>>().join("\n"),
         },
         asks: asks.unwrap_or_default(),
+        reads: Vec::new(),
     }
 }
 

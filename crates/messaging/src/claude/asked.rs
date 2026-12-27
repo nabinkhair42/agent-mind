@@ -13,9 +13,13 @@ const ALL_EDITS: &str =
 /// The question, with what can be answered from here. A mod from before AgentMind 0.5.4 only takes a plain yes or no.
 pub(super) fn wants(id: &str, asked: &Value) -> Permission {
     let wants = permission(id, asked["name"].as_str().unwrap_or_default(), &asked["input"]);
+    let mut wants =
+        Permission { lasting: lasting(asked).map(|lasting| lasting.shown), asks: questions(asked), ..wants };
     // One from before that tells no suggestions.
-    let asks = if asked["suggestions"].is_array() { questions(asked) } else { Vec::new() };
-    Permission { lasting: lasting(asked).map(|lasting| lasting.shown), asks, ..wants }
+    if !asked["suggestions"].is_array() && wants.question {
+        wants.close();
+    }
+    wants
 }
 
 /// What Claude Code gets for an answer. None for one that it did not offer.
@@ -196,7 +200,8 @@ mod tests {
             assert_eq!(decision(&asked, &Answer::Says(wrong.clone())), None, "{wrong:?}");
         }
         asked.as_object_mut().unwrap().remove("suggestions");
-        assert!(wants("q", &asked).asks.is_empty(), "an older mod takes only yes and no");
+        let older = wants("q", &asked);
+        assert_eq!((older.asks.len(), older.reads.len()), (0, 2), "an older mod takes only yes and no");
     }
 
     #[test]

@@ -14,6 +14,7 @@ mod queue;
 mod send;
 
 use asking::Asking;
+pub use asking::Unsent;
 use chooser::{Chooser, Target};
 use drawn::add_on;
 pub use pieces::{field, known, problem, refused, send_button, shelf, tipped, writing};

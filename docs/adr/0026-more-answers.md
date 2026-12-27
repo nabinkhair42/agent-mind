@@ -16,11 +16,11 @@ AgentMind never writes a lasting rule into the settings of an agent or into a pr
 
 ## Questions in words
 
-The choices stand on the card with their numbers, one question after the other as in Codex, and own words where the agent takes them. A click answers. With the keyboard a number or an arrow goes to a choice and Enter takes it, so somebody who only began to write answers nothing by mistake. The keyboard goes to the card by itself only when the box below is empty.
+The choices stand as cards, one question after the other as in Codex, and own words where the agent takes them. A click answers a single question. Several are sent together with a button, because an answer cannot be taken back. With the keyboard a number or an arrow goes to a choice and Enter takes it, so somebody who only began to write answers nothing by mistake. The keyboard goes to the card by itself only when the box below is empty.
 
 An answer names the places of the choices, never their words. The words on the page went through the secret filter, so the process that answers looks at the question of the agent again and takes its own values. Own words pass the same checks as a follow-up. An answer counts once, by the random name of the question, and one that comes too late is dropped without a message when the question is gone.
 
-A question that has more than texts and choices, that wants a secret, or that does not fit on the page is shown as before, with where to answer it.
+A question that has more than texts and choices, that wants a secret, or that does not fit on the page is only shown, with where to answer it.
 
 ## A plan
 

@@ -117,6 +117,7 @@ impl Main {
         let shared = ui::Shared {
             backend: Arc::new(engine),
             drafts: Arc::new(Mutex::new(Drafts::load())),
+            said: Default::default(),
             saving: Rc::default(),
             busy: Rc::default(),
             layout,

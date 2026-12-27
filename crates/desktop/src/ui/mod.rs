@@ -134,6 +134,8 @@ pub struct Shared {
     pub backend: Arc<Backend>,
     /// What was typed: follow-ups by session, and a new task by `new_task::DRAFT`.
     pub drafts: Arc<Mutex<Drafts>>,
+    /// Answers that were begun, for who comes back to the question.
+    pub said: Rc<RefCell<Vec<composer::Unsent>>>,
     /// They are written to the disk in a moment.
     pub saving: Rc<Cell<bool>>,
     /// Since when each session works.
