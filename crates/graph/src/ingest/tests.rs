@@ -127,6 +127,42 @@ fn claude_session_is_read_incrementally() {
 }
 
 #[test]
+fn the_question_of_the_box_at_the_end_of_a_turn_stands_below_its_last_words() {
+    let (dir, mut store) = setup("wrap-up");
+    let at = now(&store);
+    let path = dir.join(format!("{A}.jsonl"));
+    let box_with = |input: Value| {
+        let mut row = assistant(&at, json!({"type":"tool_use","id":"w","name":"mcp__ccd_turn__wrap_up","input":input}));
+        row["message"]["stop_reason"] = json!("tool_use");
+        row
+    };
+    let last = |text: &str| {
+        let mut row = assistant(&at, json!({"type":"text","text":text}));
+        row["message"]["stop_reason"] = json!("end_turn");
+        row
+    };
+    write(&path, &[user(&at, "Fix the cart"), box_with(json!({"recap":"Fixed.","ask":"Which fix first?"}))]);
+    let mut ingester = Ingester::new();
+    let mut read = |store: &mut Store, rows: &[Value]| {
+        append(&path, rows.iter().map(|row| format!("{row}\n")).collect::<String>().as_bytes());
+        ingester.file(store, Agent::Claude, &path).unwrap();
+        column(store, "SELECT body FROM node WHERE kind = 'message' ORDER BY rowid").pop().unwrap()
+    };
+    assert_eq!(read(&mut store, &[]), "Fix the cart");
+    // The app was slow, so the last words come with another pass.
+    assert_eq!(read(&mut store, &[last("The cart is fixed.")]), "The cart is fixed.\n\nWhich fix first?");
+    assert_eq!(read(&mut store, &[last("Nothing more.")]), "Nothing more.", "it is asked once");
+    let twice = [box_with(json!({"ask":"Commit it?"})), last("Done. Commit it?")];
+    assert_eq!(read(&mut store, &twice), "Done. Commit it?", "it says so itself");
+    let changed = [box_with(json!({"ask":"Commit it?"})), box_with(json!({"recap":"Done."})), last("Done.")];
+    assert_eq!(read(&mut store, &changed), "Done.", "the last box counts");
+    let cut = [box_with(json!({"ask":"Commit it?"})), user(&at, "Wait"), last("I wait.")];
+    assert_eq!(read(&mut store, &cut), "I wait.", "the person went on");
+    drop(store); // Windows does not delete an open file.
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 fn a_session_is_called_what_its_person_called_it_and_keeps_its_other_names() {
     let (dir, mut store) = setup("names");
     let at = now(&store);

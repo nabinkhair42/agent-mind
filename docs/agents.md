@@ -437,7 +437,7 @@ The commits and files are those that its transcript shows in that time. They are
 | Agent | Its list of things to do |
 |---|---|
 | Claude Code | `TodoWrite` with the whole list, or `TaskCreate` and `TaskUpdate`. The number of a new task stands only in what comes back, `Task #3 created …`; this form is from memory and was not seen in a real transcript |
-| Claude desktop app | `update_plan` of its own server `ccd_turn`. The first call has the list in `items`; later ones only say `advance`, or `done` and `start` with numbers that count from 1. `wrap_up` ends a turn and is not shown |
+| Claude desktop app | `update_plan` of its own server `ccd_turn`. The first call has the list in `items`; later ones only say `advance`, or `done` and `start` with numbers that count from 1. `wrap_up` ends a turn and is not shown as a step. Its `ask` (`next_ask` in an older app) is the question that the app shows in a box of its own, and the tool tells the agent to "ask in the message only a question it does not show". So the reader puts it below the last words of the turn (`crates/graph/src/ingest/wrap_up.rs`), unless they hold it already. From the description of the tool in the installed app, never seen in a real transcript. Messages that were read before stay as they are |
 | Codex | `update_plan`. Not found when a script calls it |
 | Copilot | `update_todo` with Markdown, `manage_todo_list` with a list; from memory as well |
 | Cursor | `TodoWrite`, with `merge` for a part of the list; from memory as well |
