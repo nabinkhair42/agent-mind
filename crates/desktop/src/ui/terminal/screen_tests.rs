@@ -8,7 +8,7 @@ use core::prelude::v1::test;
 
 const PAINT: Paint = Paint { dark: true, selected: Hsla { h: 0.6, s: 1., l: 0.5, a: 0.3 } };
 
-fn term(columns: u16, printed: &str) -> Term<VoidListener> {
+pub fn term(columns: u16, printed: &str) -> Term<VoidListener> {
     let mut term = Term::new(Config::default(), &Size { columns, lines: 4, cell: (8, 16) }, VoidListener);
     Processor::<alacritty_terminal::vte::ansi::StdSyncHandler>::new().advance(&mut term, printed.as_bytes());
     term

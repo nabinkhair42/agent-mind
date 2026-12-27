@@ -1,6 +1,7 @@
 //! The terminal of a session: the person's own shell in its folder. It goes on while other pages are open and while the window
 //! is closed, and ends with AgentMind. Nothing of it is stored or shared, and AgentMind never types into it by itself.
 
+mod bar;
 mod input;
 mod keys;
 mod screen;
@@ -14,13 +15,17 @@ use crate::theme;
 use alacritty_terminal::grid::Scroll;
 use alacritty_terminal::selection::{Selection, SelectionType};
 use alacritty_terminal::term::TermMode;
+use bar::{Lines, Place};
 use gpui_kit::component::input::{Copy, Paste};
+use gpui_kit::component::scroll::Scrollbar;
 use gpui_kit::component::{ActiveTheme as _, Icon, IconName};
 use gpui_kit::*;
 use input::Typing;
 use screen::{AROUND, Letters, Paint, Under};
 use shell::{Shell, Size, Told};
+use std::cell::Cell;
 use std::path::PathBuf;
+use std::rc::Rc;
 
 /// What `keys::mouse` calls the wheel, and what it adds while the mouse moves.
 const WHEEL: u8 = 64;
@@ -57,6 +62,8 @@ pub struct Terminal {
     size: Option<Size>,
     /// Where its first letter was drawn, and how large a letter is.
     drawn: Option<(Point<Pixels>, Letters)>,
+    /// The same for the scrollbar.
+    place: Rc<Cell<Place>>,
     focus: FocusHandle,
     /// What an input method has not finished yet.
     composing: String,
@@ -89,6 +96,7 @@ impl Terminal {
             typed: false,
             size: None,
             drawn: None,
+            place: Rc::default(),
             focus: cx.focus_handle(),
             composing: String::new(),
             wheel: 0.,
@@ -394,6 +402,7 @@ impl Render for Terminal {
                 view.update(cx, |this, cx| {
                     this.fit(letters.fit(bounds.size), dark, cx);
                     this.drawn = Some((corner, letters.clone()));
+                    this.place.set(Place { page: bounds, line: letters.cell.height });
                     let screen = this.shell().map(|shell| screen::read(&shell.screen.lock(), paint));
                     (corner, letters, screen, this.composing.clone())
                 })
@@ -407,12 +416,14 @@ impl Render for Terminal {
                 window.handle_input(&focus, Typing { terminal: painted, cursor }, cx);
             },
         );
+        let lines = self.shell().map(|shell| Lines { screen: shell.screen.clone(), place: self.place.clone() });
         let page = div()
             .id("terminal")
             .key_context("Terminal")
             .track_focus(&self.focus)
             .role(Role::Terminal)
             .aria_label("Terminal")
+            .relative()
             .size_full()
             .bg(cx.theme().title_bar)
             .cursor_text()
@@ -424,7 +435,8 @@ impl Render for Terminal {
             .on_mouse_up(MouseButton::Left, cx.listener(Self::release))
             .on_mouse_up_out(MouseButton::Left, cx.listener(Self::release))
             .on_scroll(cx.listener(Self::scroll))
-            .child(draws.size_full());
+            .child(draws.size_full())
+            .children(lines.map(|lines| Scrollbar::vertical(&lines)));
         let (this, screen) = (cx.entity(), self.shell().map(|shell| shell.screen.clone()));
         let selected = move || screen.as_ref().is_some_and(|screen| screen.lock().selection.is_some());
         with_menu(page, "Terminal", None, move || Self::rows(&this, &selected)).into_any_element()

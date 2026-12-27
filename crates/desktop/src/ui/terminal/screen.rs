@@ -362,4 +362,4 @@ pub fn seen<T>(term: &Term<T>, line: usize, column: usize) -> Place {
 
 #[cfg(test)]
 #[path = "screen_tests.rs"]
-mod tests;
+pub mod tests;
