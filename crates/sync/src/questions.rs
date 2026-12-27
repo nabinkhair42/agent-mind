@@ -7,8 +7,9 @@ mod handler;
 pub use calls::Delivery;
 pub use handler::{Changed, Fate, Handler, Live, LiveSession, Paused, Pictures, Work};
 
-use crate::contact::{cut, receive, send, why_closed};
-use crate::{ANSWER_WAIT, ASK, Error, Link, MESSAGE_WAIT, Res, Team};
+use crate::contact::{cut, receive, why_closed};
+use crate::kept::{dropped, leave};
+use crate::{ANSWER_WAIT, Error, Link, MESSAGE_WAIT, Res, Team};
 use agentmind::attached::Attached;
 use agentmind::live::{Answer, Live as Picture};
 use agentmind::models::Choice;
@@ -18,7 +19,6 @@ use iroh::endpoint::{Connection, VarInt};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::Value;
 use std::time::{Duration, SystemTime};
-use tokio::time::timeout;
 
 pub(crate) const MAX_ASK: usize = 512 * 1024;
 pub(crate) const MAX_ANSWER: usize = 16 * 1024 * 1024;
@@ -173,10 +173,27 @@ pub(crate) enum Ask {
 impl Team {
     pub(crate) async fn ask<T: DeserializeOwned>(&self, computer: &str, ask: &Ask) -> Res<T> {
         check(ask)?;
-        let (conn, peer) = self.connect(computer, ASK).await?;
-        let reply = question(&conn, &peer, ask).await;
-        conn.close(VarInt::from_u32(0), b"");
-        reply
+        self.answer_to(computer, ask).await?
+    }
+
+    /// The outer error says that the computer was not reached.
+    pub(crate) async fn answer_to<T: DeserializeOwned>(&self, computer: &str, ask: &Ask) -> Res<Res<T>> {
+        let mut asked = self.put(computer, ask).await?;
+        let reply = asked.hear(MAX_ANSWER, patience(ask)).await;
+        Ok(match reply {
+            Ok(reply) => {
+                let reply = reply.map_err(|e| said(&asked.peer.name, &e).into());
+                self.keep(asked);
+                reply
+            }
+            Err(e) => {
+                asked.conn.close(VarInt::from_u32(0), b"");
+                Err(match e {
+                    Error::Cut { link: Link::Offline, .. } => dropped(&asked.peer),
+                    e => e,
+                })
+            }
+        })
     }
 }
 
@@ -324,17 +341,18 @@ pub(crate) fn said(name: &str, why: &str) -> String {
     format!("{name}: {}", agentmind_changes::visible(&why).chars().take(MAX_WHY).collect::<String>())
 }
 
+fn patience(ask: &Ask) -> Duration {
+    if matches!(ask, Ask::Question { .. }) { ANSWER_WAIT } else { MESSAGE_WAIT }
+}
+
+/// The same on a connection that is there.
 pub(crate) async fn question<T: DeserializeOwned>(conn: &Connection, peer: &Peer, ask: &Ask) -> Res<T> {
-    let reply: Res<Result<T, String>> = async {
-        let (mut tx, mut rx) = timeout(MESSAGE_WAIT, conn.open_bi()).await??;
-        send(&mut tx, &clean(ask)?).await?;
-        receive(&mut rx, MAX_ANSWER, if matches!(ask, Ask::Question { .. }) { ANSWER_WAIT } else { MESSAGE_WAIT }).await
-    }
-    .await;
+    let reply: Res<Result<T, String>> =
+        async { receive(&mut leave(conn, ask).await?, MAX_ANSWER, patience(ask)).await }.await;
     let name = &peer.name;
     match (reply, why_closed(conn, peer)) {
         (Ok(reply), _) => reply.map_err(|e| said(name, &e).into()),
-        (Err(_), Link::Offline) => Err(Error::Unsure(format!("The connection to {name} dropped before it answered."))),
+        (Err(_), Link::Offline) => Err(dropped(peer)),
         (Err(_), link) => Err(cut(link, name)),
     }
 }

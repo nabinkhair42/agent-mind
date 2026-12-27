@@ -1,8 +1,8 @@
 //! The questions that this computer can put to another.
 
 use super::handler::{Live, Work};
-use super::{ANY_TIME, Ask, MAX_PICTURE, News, Next, PACE, check, clean, question, said};
-use crate::contact::{cut, receive, send, why_closed, why_not};
+use super::{ANY_TIME, Ask, MAX_PICTURE, News, Next, PACE, check, question, said};
+use crate::contact::why_not;
 use crate::{ASK, Error, Link, Res, Team};
 use agentmind::live::{Answer, Live as Picture, MOST_STEPS, Now, now};
 use agentmind::models::{Choice, Model};
@@ -14,6 +14,10 @@ use iroh::endpoint::VarInt;
 use tokio::time::sleep;
 
 impl Team {
+    async fn name_of(&self, computer: &str) -> String {
+        self.peer(computer).await.ok().flatten().map_or("That computer".into(), |peer| peer.name)
+    }
+
     /// Asks one computer which sessions are running and where a new task could start.
     pub async fn live(&self, computer: &str) -> Res<Live> {
         self.ask(computer, &Ask::Live { about: Vec::new() }).await.map(|(live, ..): News| live)
@@ -37,26 +41,25 @@ impl Team {
         if let Err(e) = check(&ask) {
             return Delivery::Refused(e.to_string());
         }
-        let (conn, peer) = match self.connect(computer, ASK).await {
-            Ok(connected) => connected,
-            Err(e) => return Delivery::NotSent(why_not(e)),
-        };
         if *choice != Choice::default() {
             // An older one would leave the choice out without a word. Nothing has left yet.
-            match question::<News>(&conn, &peer, &Ask::Live { about: Vec::new() }).await {
-                Ok((live, ..)) if live.switches && (live.modes || choice.mode.is_none()) => {}
-                Ok(_) if choice.mode.is_some() => return Delivery::Refused(no_mode(&peer.name)),
+            match self.live(computer).await {
+                Ok(live) if live.switches && (live.modes || choice.mode.is_none()) => {}
+                Ok(_) if choice.mode.is_some() => return Delivery::Refused(no_mode(&self.name_of(computer).await)),
                 Ok(_) => {
                     return Delivery::Refused(format!(
                         "{} has an older AgentMind that cannot change the model. Update it there, or send this without choosing one.",
-                        peer.name
+                        self.name_of(computer).await
                     ));
                 }
                 Err(e) => return Delivery::NotSent(why_not(e)),
             }
         }
-        let answer = question::<String>(&conn, &peer, &ask).await;
-        conn.close(VarInt::from_u32(0), b"");
+        let answer = match self.answer_to::<String>(computer, &ask).await {
+            Err(Error::Unsure(_)) => return Delivery::Unsure,
+            Err(e) => return Delivery::NotSent(why_not(e)),
+            Ok(answer) => answer,
+        };
         match answer {
             Ok(_) => Delivery::Done,
             // It hung up before it read this.
@@ -78,7 +81,7 @@ impl Team {
     ) -> Res<String> {
         let live = if *choice == Choice::default() { None } else { Some(self.live(computer).await?) };
         if let Some(live) = live.filter(|live| !live.chooses || !live.modes && choice.mode.is_some()) {
-            let name = self.peer(computer).await?.map_or("That computer".into(), |peer| peer.name);
+            let name = self.name_of(computer).await;
             if live.chooses {
                 return Err(no_mode(&name).into());
             }
@@ -114,7 +117,7 @@ impl Team {
     /// The models that a session on one computer can go on with. An error also says why there are none.
     pub async fn session_models(&self, computer: &str, session: &str) -> Res<Vec<Model>> {
         if !self.live(computer).await?.switches {
-            let name = self.peer(computer).await?.map_or("That computer".into(), |peer| peer.name);
+            let name = self.name_of(computer).await;
             return Err(format!("{name} has an older AgentMind that cannot change the model.").into());
         }
         self.ask(computer, &Ask::SessionModels { session: session.into() }).await
@@ -142,7 +145,8 @@ impl Team {
     }
 
     /// The changes in some of the files `changed_files` listed, by their `path`. They are asked for over one connection,
-    /// so that the other computer finds out only once what to compare.
+    /// so that the other computer finds out only once what to compare. It remembers that as long as the connection, so this one
+    /// is always new.
     pub async fn diffs(&self, computer: &str, session: &str, scope: &Scope, paths: &[&str]) -> Res<Vec<Res<Diff>>> {
         let ask = |path: &&str| Ask::Diff { session: session.into(), scope: scope.clone(), path: path.to_string() };
         let asks: Vec<Ask> = paths.iter().map(ask).collect();
@@ -181,16 +185,11 @@ impl Team {
     pub async fn follow_page(&self, computer: &str, id: &str, tell: impl Fn(Picture)) -> Res<()> {
         let ask = Ask::Follow { id: id.into() };
         check(&ask)?;
-        let (conn, peer) = self.connect(computer, ASK).await?;
-        let (mut tx, mut rx) = conn.open_bi().await?;
-        send(&mut tx, &clean(&ask)?).await?;
+        let mut asked = self.put(computer, &ask).await?;
         let mut steps: Vec<Now> = Vec::new();
         loop {
-            let next: Result<Next, String> = match receive(&mut rx, MAX_PICTURE, ANY_TIME).await {
-                Ok(next) => next,
-                Err(_) => return Err(cut(why_closed(&conn, &peer), &peer.name)),
-            };
-            let (same, new) = next.map_err(|e| said(&peer.name, &e))?;
+            let next: Result<Next, String> = asked.hear(MAX_PICTURE, ANY_TIME).await?;
+            let (same, new) = next.map_err(|e| said(&asked.peer.name, &e))?;
             let mut live = tokio::task::spawn_blocking(move || new.checked(now())).await?;
             steps.truncate(same);
             steps.append(&mut live.steps);
@@ -215,7 +214,7 @@ impl Team {
     /// What stands in the context window of a session there.
     pub async fn context(&self, computer: &str, session: &str) -> Res<Option<Breakdown>> {
         if !self.live(computer).await?.tells_context {
-            let name = self.peer(computer).await?.map_or("That computer".into(), |peer| peer.name);
+            let name = self.name_of(computer).await;
             return Err(format!("{name} has an older AgentMind that cannot show this. Update it there.").into());
         }
         let found: Option<Breakdown> = self.ask(computer, &Ask::Context { session: session.into() }).await?;
@@ -225,7 +224,7 @@ impl Team {
     /// What a session there says to a question of a session here. Can take two minutes.
     pub async fn ask_session(&self, computer: &str, session: &str, question: &str) -> Res<String> {
         if !self.live(computer).await?.answers {
-            let name = self.peer(computer).await?.map_or("That computer".into(), |peer| peer.name);
+            let name = self.name_of(computer).await;
             return Err(format!("{name} has an older AgentMind whose sessions answer no questions.").into());
         }
         self.ask(computer, &Ask::Question { session: session.into(), text: question.into() }).await

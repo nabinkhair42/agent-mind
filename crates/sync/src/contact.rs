@@ -47,6 +47,7 @@ impl Team {
             None
         });
         while !*closed.borrow_and_update() {
+            self.let_go();
             let ready: Res<Option<Endpoint>> = async {
                 let peers = self.peers().await?;
                 let teamless = peers.is_empty();
@@ -275,7 +276,8 @@ impl Team {
         why_closed(conn, peer)
     }
 
-    pub(crate) async fn connect(&self, id: &str, protocol: &[u8]) -> Res<(Connection, Peer)> {
+    /// The computer with this id, if this one may talk to it now.
+    pub(crate) async fn may_call(&self, id: &str) -> Res<Peer> {
         let peer = self.peer(id).await?.ok_or(GONE)?;
         if self.is_disconnected(id).await? {
             return Err(cut(Link::Disconnected, &peer.name));
@@ -283,6 +285,11 @@ impl Team {
         if self.is_former(id).await? {
             return Err(cut(Link::Removed, &peer.name));
         }
+        Ok(peer)
+    }
+
+    pub(crate) async fn connect(&self, id: &str, protocol: &[u8]) -> Res<(Connection, Peer)> {
+        let peer = self.may_call(id).await?;
         let endpoint = self.endpoint().await?;
         let to = self.address_of(id).await?;
         let mut tried = timeout(CONNECT_WAIT, endpoint.connect(to.clone(), protocol)).await;

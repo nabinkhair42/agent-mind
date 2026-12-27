@@ -1,7 +1,8 @@
-//! Pictures and other files on their way between two computers. Each time over a connection of its own, so that a large one
-//! holds up nothing else. The bytes come after a message on the same stream, in pieces.
+//! Pictures and other files on their way between two computers. Each time over a connection that nobody else uses meanwhile, so
+//! that a large one holds up nothing else. The bytes come after a message on the same stream, in pieces.
 
-use crate::contact::{cut, receive, send, why_closed, why_not};
+use crate::contact::{receive, send, why_closed, why_not};
+use crate::kept::Asked;
 use crate::questions::{Ask, Delivery, Handler, News, Pictures, check, clean, question, said};
 use crate::{ASK, Error, MAX_SHORT, MESSAGE_WAIT, REFUSED, Res, Team};
 use agentmind::attached::{Attached, LARGEST_ALL, LARGEST_FILE, MOST_SHOWN};
@@ -111,11 +112,9 @@ impl Team {
 
     async fn shown(&self, computer: &str, ask: Ask) -> Res<Vec<Option<Vec<u8>>>> {
         check(&ask)?;
-        let (conn, peer) = self.connect(computer, ASK).await?;
+        let mut asked = self.put(computer, &ask).await?;
         let got: Res<Result<_, String>> = async {
-            let (mut tx, mut rx) = timeout(MESSAGE_WAIT, conn.open_bi()).await??;
-            send(&mut tx, &clean(&ask)?).await?;
-            let sizes: Vec<Option<u64>> = match receive(&mut rx, MAX_SHORT, TURN).await? {
+            let sizes: Vec<Option<u64>> = match asked.hear(MAX_SHORT, TURN).await? {
                 Ok(sizes) => sizes,
                 Err(why) => return Ok(Err(why)),
             };
@@ -128,16 +127,28 @@ impl Team {
             let mut pictures = Vec::new();
             for size in sizes {
                 pictures.push(match size {
-                    Some(size) => Some(read(&mut rx, size).await?),
+                    Some(size) => Some(read(asked.bytes()?, size).await?),
                     None => None,
                 });
             }
             Ok(Ok(pictures))
         }
         .await;
-        let got = got.map_err(|_| cut(why_closed(&conn, &peer), &peer.name));
-        conn.close(VarInt::from_u32(0), b"");
-        got?.map_err(|why| said(&peer.name, &why).into())
+        self.shut(asked, got)
+    }
+
+    /// The connection stays for the next question only when all of the answer came.
+    fn shut<T>(&self, asked: Asked, got: Res<Result<T, String>>) -> Res<T> {
+        let failed: Error = match got {
+            Ok(Ok(all)) => {
+                self.keep(asked);
+                return Ok(all);
+            }
+            Ok(Err(why)) => said(&asked.peer.name, &why).into(),
+            Err(_) => asked.lost(),
+        };
+        asked.conn.close(VarInt::from_u32(0), b"");
+        Err(failed)
     }
 
     /// A file below the folder of a session on another computer. `known` is the stamp of what is here already.
@@ -150,24 +161,20 @@ impl Team {
     ) -> Res<Opened> {
         let ask = Ask::OpenFile { session: session.into(), path: path.into(), known };
         check(&ask)?;
-        let (conn, peer) = self.connect(computer, ASK).await?;
+        let mut asked = self.put(computer, &ask).await?;
         let got: Res<Result<Opened, String>> = async {
-            let (mut tx, mut rx) = timeout(MESSAGE_WAIT, conn.open_bi()).await??;
-            send(&mut tx, &clean(&ask)?).await?;
-            let (mut file, size): (Opened, u64) = match receive(&mut rx, MAX_SHORT, TURN).await? {
+            let (mut file, size): (Opened, u64) = match asked.hear(MAX_SHORT, TURN).await? {
                 Ok(file) => file,
                 Err(why) => return Ok(Err(why)),
             };
             if size > LARGEST_FILE {
                 return Ok(Err("the file is too large".into()));
             }
-            file.bytes = read(&mut rx, size).await?;
+            file.bytes = read(asked.bytes()?, size).await?;
             Ok(Ok(file))
         }
         .await;
-        let got = got.map_err(|_| cut(why_closed(&conn, &peer), &peer.name));
-        conn.close(VarInt::from_u32(0), b"");
-        got?.map_err(|why| said(&peer.name, &why).into())
+        self.shut(asked, got)
     }
 
     /// The other side of `open_file`.
