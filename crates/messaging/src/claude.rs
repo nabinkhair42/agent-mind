@@ -61,10 +61,10 @@ pub fn stop(data: &Path, session: &str, turn: &str) -> Res<bool> {
     if line::has(session) { line::stop(session, turn) } else { open::stop(data, session, turn) }
 }
 
-pub fn permit(data: &Path, session: &str, id: &str, answer: &agentmind::live::Answer) -> Res<()> {
+pub fn permit(store: &Store, data: &Path, session: &str, id: &str, answer: &agentmind::live::Answer) -> Res<()> {
     match () {
         _ if line::has(session) => line::permit(session, id, answer),
-        _ if account::asks(session) => account::permit(data, session, id, answer),
+        _ if account::asks(session) => account::permit(store, data, session, id, answer),
         _ => open::permit(data, session, id, answer),
     }
 }

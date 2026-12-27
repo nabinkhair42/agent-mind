@@ -246,7 +246,9 @@ impl Drafts {
             if sent.seen && taken {
                 continue;
             }
-            sent.near = edited != Some(q.id) && (taken || (now - sent.at < SOON && (sent.near || (free && !waits))));
+            // What the agent asks first can keep it for long.
+            let soon = now - sent.at < SOON && session.needs_you.is_none();
+            sent.near = edited != Some(q.id) && (taken || (soon && (sent.near || (free && !waits))));
             waits |= !taken;
             if sent.near {
                 said.push(pending(sent, if taken { words::waits(q, session, look.today) } else { sending.clone() }));

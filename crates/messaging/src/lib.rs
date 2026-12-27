@@ -388,11 +388,11 @@ fn permit_there(store: &Store, homes: &Homes, session: &str, id: &str, answer: &
         return acp::permit(session, id, answer);
     }
     if claude::line::has(session) {
-        return claude::permit(&homes.data, session, id, answer);
+        return claude::permit(store, &homes.data, session, id, answer);
     }
     let (path, _) = source(store, session)?.ok_or("That session is not on this computer.")?;
     match Agent::of_source(&path) {
-        Agent::Claude => claude::permit(&homes.data, session, id, answer),
+        Agent::Claude => claude::permit(store, &homes.data, session, id, answer),
         Agent::Codex => codex::permit(&homes.codex, session, id, answer),
         Agent::OpenCode => opencode::permit(&homes.opencode, session, id, answer),
         Agent::Copilot => vscode::permit(&homes.vscode, session, id, answer),

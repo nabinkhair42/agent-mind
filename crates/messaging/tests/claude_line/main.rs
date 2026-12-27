@@ -316,6 +316,14 @@ fn another_account_is_asked_for(lab: &mut Lab) {
     lab.until(&id, |_| queued(&lab.store, &id).unwrap().last().unwrap().status.starts_with("failed"));
     let failed = queued(&lab.store, &id).unwrap().pop().unwrap();
     assert!(failed.text == "refused" && failed.status.contains("Continue in another agent"));
+    // After a no nothing goes there, and the words stay.
+    let kept = lab.finished(&[owner("another")]);
+    let (asked, before) = (ask(lab, &kept), lab.starts());
+    let no = Answer::Says(vec![Said { picks: vec![2], words: String::new() }]);
+    permit(&lab.store, &lab.homes, &kept, &asked, &no).unwrap();
+    assert_eq!((lab.deliver(), lab.starts()), (0, before));
+    let left = queued(&lab.store, &kept).unwrap().pop().unwrap();
+    assert!(left.text == "Go on" && left.status.starts_with("failed: Not sent") && lab.live(&kept).is_none());
     // Not every transcript names its account, and then Claude Code itself says it.
     lab.write("answer", "account");
     let silent = lab.finished(&[]);

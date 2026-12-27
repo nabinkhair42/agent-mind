@@ -3,10 +3,10 @@
 
 use super::{look_again, note_job, wake};
 use crate::modes::last;
-use crate::{ANSWERED, Agent, LiveSession, Res, Tell};
+use crate::{ANSWERED, Agent, LiveSession, Res, Tell, claim, set_status};
 use agentmind::live::{Answer, AskedQuestion, Choice, Did, Permission, now};
 use agentmind::steps::Kind;
-use agentmind::store::held;
+use agentmind::store::{Store, held};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -16,7 +16,9 @@ use std::time::Duration;
 const LOOK: Duration = Duration::from_millis(500);
 const QUESTION: &str = "This session was started with another Claude account. Go on with the one you are signed in with? \
 That account gets the whole conversation, and its organization may be able to read it.";
-const GO_ON: [[&str; 2]; 2] = [["once", "Go on"], ["always", "Go on, and do not ask again"]];
+const GO_ON: [[&str; 2]; 3] = [["once", "Go on"], ["always", "Go on, and do not ask again"], ["no", "Do not send it"]];
+/// What the follow-up says after a no. It stays, so that the person can send it again or take it out.
+const NOT_SENT: &str = "Not sent, because this session belongs to another Claude account.";
 /// What the person gets when Anthropic still refuses the conversation after a yes.
 pub const REFUSED_THERE: &str = "The organization of the account you are signed in with cannot go on with this conversation. \
 Sign in with the account from before, or choose Continue in another agent and Claude Code there, to go on in a new session.";
@@ -133,7 +135,7 @@ pub fn listen(session: &str, tell: &mut Tell) -> Res<bool> {
     Ok(!on)
 }
 
-pub fn permit(data: &Path, session: &str, id: &str, answer: &Answer) -> Res<()> {
+pub fn permit(store: &Store, data: &Path, session: &str, id: &str, answer: &Answer) -> Res<()> {
     let mut asking = held(&ASKING);
     if asking.get(session).is_none_or(|asking| asking.question != id) {
         return Err(ANSWERED.into());
@@ -142,6 +144,15 @@ pub fn permit(data: &Path, session: &str, id: &str, answer: &Answer) -> Res<()> 
     let always = match question(id).told(said).ok_or("Choose one of the answers.")?[0].picked[..] {
         ["always"] => true,
         ["once"] => false,
+        ["no"] => {
+            asking.remove(session);
+            drop(asking);
+            if let Some(followup) = claim(store, session)? {
+                set_status(store, session, followup.id, &format!("failed: {NOT_SENT}"))?;
+            }
+            wake(data, session);
+            return Ok(());
+        }
         _ => return Err("Choose one of the answers.".into()),
     };
     if always {

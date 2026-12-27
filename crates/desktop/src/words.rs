@@ -220,6 +220,7 @@ fn expected(what: &str) -> Option<&'static str> {
     Some(match what {
         "It needs your permission to continue." => "Needs your permission",
         "It asked you a question." => "Asks a question",
+        "It asks which account it goes on with." => "Asks about your account",
         "It needs your permission to leave the sandbox." => "Wants to leave the sandbox",
         "One of its helper agents needs your answer." => "A helper agent asks you",
         "It proposed a goal for you to approve." => "Proposes a goal",
