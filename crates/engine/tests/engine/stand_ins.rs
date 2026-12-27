@@ -62,14 +62,15 @@ app-server)
         thread=$(printf %s "$line" | sed 's/.*"threadId":"\([^"]*\)".*/\1/') slowly=yes ;;
       esac
       answer="{\"thread\":{\"id\":\"$thread\"}}" ;;
-    *'"method":"turn/start"'*) answer='{"turn":{"id":"turn-1"}}' ;;
-    esac
-    printf '{"id":%s,"result":%s}\n' "$id" "$answer"
-    case "$line" in *'"method":"turn/start"'*)
+    *'"method":"turn/start"'*)
+      answer='{"turn":{"id":"turn-1"}}'
       text=$(printf %s "$line" | sed 's/.*"type":"text","text":"//; s/"}\].*//; s/\\n/\
 /g; s/\\"/"/g')
       printf %s "$text" > "$FAKE/codex-task"
-      pwd > "$FAKE/codex-in"
+      pwd > "$FAKE/codex-in" ;;
+    esac
+    printf '{"id":%s,"result":%s}\n' "$id" "$answer"
+    case "$line" in *'"method":"turn/start"'*)
       item started reasoning '"summary":["**Counting apples**\n\nI look."]'
       [ -z "$slowly" ] || write_down "$thread" "$text" slowly
       item completed reasoning '"summary":["**Counting apples**\n\nI look."]'

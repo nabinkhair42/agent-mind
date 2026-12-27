@@ -374,6 +374,7 @@ Claude Code has no stream of its own for a session that is open in a terminal, b
 - **A teammate's task begins with the approval rule `never`,** as before: what its sandbox does not allow fails, and nobody is asked. Their follow-ups get a program of their own, so that nothing counts for them which the person allowed for the rest of a session. In a session with unknown rights or full access they are refused, also while our program is still there.
 - **One writer.** Our program holds the lock in `thread-writer-locks` too, for as long as it is there. A session whose lock somebody else holds gets its follow-ups through `codex queue`. While ours rests, for at most five minutes, no other program can go on with the session.
 - **Cut off:** a file in `codex-line/` of the data folder, as with Claude Code. Codex begins a second turn for the same `clientUserMessageId`, so AgentMind reads the transcript first, and gives only words again that are not in it.
+- A session that an older AgentMind began with `codex exec` and without a mode has the approval rule `never`. It keeps that, so it asks nothing until the person chooses a mode.
 - Sessions that begin this way have `source: "vscode"` (r). Codex lists them, which it did not do with those of `codex exec`.
 
 ### The direct line to Claude Code
