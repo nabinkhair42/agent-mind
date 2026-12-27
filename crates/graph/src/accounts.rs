@@ -170,9 +170,13 @@ pub fn add(data: &Path, agent: Agent, name: &str) -> Res<Account> {
 }
 
 fn create_private(folder: &Path) -> std::io::Result<()> {
-    let mut create = fs::DirBuilder::new();
+    let create = fs::DirBuilder::new();
     #[cfg(unix)]
-    std::os::unix::fs::DirBuilderExt::mode(&mut create, 0o700);
+    let create = {
+        let mut create = create;
+        std::os::unix::fs::DirBuilderExt::mode(&mut create, 0o700);
+        create
+    };
     create.create(folder)
 }
 
