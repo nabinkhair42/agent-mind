@@ -507,6 +507,8 @@ Read in the public source and types in December 2026, and tried with stand-ins o
 | Antigravity, Kiro, Cursor, Grok Build, Copilot in the terminal, while AgentMind runs them | [`session/cancel`](https://agentclientprotocol.com/protocol/prompt-turn). When the turn still runs after six seconds, AgentMind ends the program, and the session stays | Nothing: a turn has no name. AgentMind numbers them, and it is the only one that writes |
 | The same in a window of their own | No public way in | |
 
+That an agent took a stop does not say that the turn ended. AgentMind asks for five seconds: Codex for its last turn, OpenCode for `/api/session/active` and the last `idle` message, VS Code for `activeTurn`. Without an answer it believes the stop.
+
 Claude Code also ends a turn that waits for a permission (tried with 2.1.352).
 
 ## Answering a question

@@ -237,7 +237,9 @@ pub(crate) fn follow(db: &Connection, session: Option<&str>) -> rusqlite::Result
         };
         db.prepare_cached("UPDATE follow_up SET noted = ?2 WHERE id = ?1")?.execute(params![id, stage])?;
         if let Some(what) = what {
-            let why = status.strip_prefix("failed").unwrap_or_default().trim_start_matches(':');
+            let why = status.strip_prefix("failed: ").unwrap_or_default();
+            // What happened says that already.
+            let why = why.strip_suffix(NO_ANSWER).unwrap_or(why);
             write(db, None, &session, what, why, Some(id), arrived.filter(|_| what == What::Arrived))?;
         }
     }
@@ -262,8 +264,12 @@ pub(crate) fn tend(store: &Store) -> Res<()> {
         };
         write(db, None, &session, what, "", None, at)?;
     }
-    db.prepare_cached("DELETE FROM event WHERE at < unixepoch() - ?1 OR id <= (SELECT max(id) FROM event) - ?2")?
-        .execute([KEPT, MOST])?;
+    // Only the oldest one is looked at each time.
+    let old = "SELECT EXISTS (SELECT 1 FROM event WHERE id = (SELECT min(id) FROM event) AND (at < unixepoch() - ?1 OR id <= (SELECT max(id) FROM event) - ?2))";
+    if db.prepare_cached(old)?.query_row([KEPT, MOST], |r| r.get(0))? {
+        let sql = "DELETE FROM event WHERE at < unixepoch() - ?1 OR id <= (SELECT max(id) FROM event) - ?2";
+        db.execute(sql, [KEPT, MOST])?;
+    }
     Ok(())
 }
 

@@ -10,7 +10,6 @@ use agentmind_desktop::graph::Session;
 use agentmind_desktop::words::{self, title_of};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::{ActiveTheme as _, Icon, IconName, h_flex, v_flex};
-use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use std::sync::Arc;
 use std::time::Duration;
@@ -152,12 +151,25 @@ impl Diagnostics {
         let color = if event.what.is_problem() { theme::danger(theme) } else { theme.foreground };
         let title = title_of(&event.session, &self.sessions).filter(|_| self.wanted.is_none());
         let at = words::clock(event.at.get(..16).unwrap_or_default(), &self.today);
-        let line = event.line(title.as_deref());
-        let label = format!("{at}, {line}");
+        let whole = event.line(title.as_deref());
+        let label = format!("{at}, {whole}");
+        // A long title is cut, never what happened.
+        let line = match title.as_deref().and_then(|title| whole.strip_prefix(title)) {
+            Some(says) if !open => h_flex()
+                .w_full()
+                .min_w_0()
+                .child(div().min_w_0().truncate().child(title.clone().unwrap_or_default()))
+                .child(div().flex_none().child(says.to_string())),
+            _ => div().w_full().whitespace_normal().child(whole),
+        };
+        let line = line.text_color(color);
         let about = open.then(|| {
-            let why =
-                Some(&event.why).filter(|why| !why.is_empty()).map(|why| div().text_color(color).child(why.clone()));
+            let why = Some(&event.why)
+                .filter(|why| !why.is_empty())
+                .map(|why| div().w_full().text_color(color).child(why.clone()));
             v_flex()
+                .w_full()
+                .whitespace_normal()
                 .pt(theme::TIGHT)
                 .gap(px(2.))
                 .text_size(theme::SMALL)
@@ -182,20 +194,7 @@ impl Diagnostics {
                     .text_size(theme::BODY)
                     .line_height(theme::CODE_LINE)
                     .child(div().flex_none().text_color(quiet).font_features(theme::numbers()).child(at))
-                    .child(
-                        v_flex()
-                            .flex_1()
-                            .min_w_0()
-                            .text_left()
-                            .child(
-                                div()
-                                    .w_full()
-                                    .text_color(color)
-                                    .map(|d| if open { d.whitespace_normal() } else { d.truncate() })
-                                    .child(line),
-                            )
-                            .children(about),
-                    ),
+                    .child(v_flex().flex_1().min_w_0().text_left().child(line).children(about)),
             )
             .on_click(cx.listener(move |this, _, _, cx| {
                 this.open = (this.open != Some(id)).then_some(id);
