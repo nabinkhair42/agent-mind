@@ -34,7 +34,7 @@ pub fn row(folder: &Path, mode: &str, text: &str) -> String {
     format!("{row}\n")
 }
 
-/// The transcripts are in `projects/shop` below `FAKE`.
+/// The transcripts are in `projects/shop` below the folder of the account, or below `FAKE` when none is named.
 pub fn claude(args: &[String]) {
     let root = PathBuf::from(env::var("FAKE").unwrap());
     let after = |name: &str| args.iter().position(|arg| arg == name).and_then(|at| args.get(at + 1)).cloned();
@@ -54,7 +54,8 @@ pub fn claude(args: &[String]) {
         eprintln!("Error: made-up@shop.test may not use this.");
         exit(1);
     }
-    let transcript = root.join("projects/shop").join(format!("{session}.jsonl"));
+    let account = env::var("CLAUDE_CONFIG_DIR").map_or(root.clone(), PathBuf::from);
+    let transcript = account.join("projects/shop").join(format!("{session}.jsonl"));
     let mut mode = after("--permission-mode").unwrap_or("default".into());
     if answer == "switched off" && mode == "bypassPermissions" {
         mode = "acceptEdits".into();

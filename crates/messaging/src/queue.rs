@@ -89,7 +89,7 @@ pub fn commands(homes: &Homes, agent: Agent, session: &str) -> Vec<Command> {
         Agent::Claude => agents::claude_commands(&homes.data, session),
         Agent::OpenCode => opencode::commands(&homes.opencode, session).unwrap_or_default(),
         Agent::Copilot => vscode::commands(&homes.vscode, session),
-        Agent::Codex => codex::commands(&homes.codex, session),
+        Agent::Codex => codex::commands(&codex::home_of(homes, session), session),
         Agent::Antigravity | Agent::Kiro | Agent::Cursor | Agent::Grok | Agent::Cline => Vec::new(),
     }
 }

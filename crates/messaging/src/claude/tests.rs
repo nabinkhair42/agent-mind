@@ -46,7 +46,7 @@ fn an_answer_reaches_only_the_question_it_is_for() {
     assert!(waits.join().unwrap().contains(r#""destination":"session""#));
 
     // Only one in the background can be stopped as a whole.
-    note_job("s", Some(7));
+    note_job("s", Some((7, None)));
     assert_eq!(job_turn("s").as_deref(), Some("job-7"));
     note_job("s", None);
     assert_eq!(job_turn("s"), None);

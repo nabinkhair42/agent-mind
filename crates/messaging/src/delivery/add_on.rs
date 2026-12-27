@@ -81,7 +81,11 @@ fn holds(store: &Store, session: &str, choice: &Choice) -> Res<Holds> {
     if let Some(mode) = &choice.mode {
         let now = source(store, session)?.and_then(|(path, _)| claude::present(Path::new(&path)));
         if now.as_ref() != Some(mode) && !(able && mode == claude::PLAN) {
-            return Ok(if claude::in_background(session) { Holds::Later } else { Holds::No });
+            return Ok(if data_folder(store).is_some_and(|data| claude::in_background(data, session)) {
+                Holds::Later
+            } else {
+                Holds::No
+            });
         }
     }
     let last = if able || choice.model.is_none() && choice.effort.is_none() {
@@ -184,7 +188,7 @@ pub fn renew_mods(data: &Path) -> Res<()> {
         .into_iter()
         .filter(|session| plugin_alive(data, session) && !mod_is_new(data, session))
         .collect();
-    let jobs = if old.is_empty() { Vec::new() } else { claude::jobs() };
+    let jobs = if old.is_empty() { Vec::new() } else { claude::jobs(data) };
     // In a window the command would only be refused, and stand in the conversation.
     for session in old.iter().filter(|session| jobs.contains(session)) {
         std::fs::write(signal(data, session, "renew"), "")?;

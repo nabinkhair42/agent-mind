@@ -2,6 +2,7 @@
 //! interrupted nor changed. The computer that has the session makes the copy. When none can answer, the knowledge graph does.
 //! OpenCode needs no copy: its server answers from the session without writing to it.
 
+use crate::accounts::{Own, enter, own};
 use crate::agents::{collect, end_all, launch, read};
 use crate::{Agent, Blocked, Homes, MAX_BYTES, Res, has_transcript, is_id, known_project, opencode};
 use agentmind::store::{Store, clip, quote};
@@ -142,11 +143,13 @@ fn ask(store: &Store, homes: &Homes, session: &str, question: &str, limit: Durat
     );
     let (path, cwd): (String, String) =
         source.optional()?.filter(|_| is_id(session)).ok_or("It is not on this computer.")?;
-    let (agent, program, args) = match Agent::of_source(&path) {
+    let of = Agent::of_source(&path);
+    let own = own(&homes.data, Path::new(&path))?;
+    let (agent, args) = match of {
         Agent::Claude if !has_transcript(store, session)? => return Err(Blocked::TranscriptGone.into()),
-        Agent::Claude => ("Claude Code", "claude", claude(session)),
-        Agent::Codex => ("Codex", "codex", codex(session)),
-        Agent::OpenCode => ("OpenCode", "", Vec::new()),
+        Agent::Claude => ("Claude Code", claude(session)),
+        Agent::Codex => ("Codex", codex(session)),
+        Agent::OpenCode => ("OpenCode", Vec::new()),
         _ => return Err("Its agent cannot answer from a copy that changes nothing.".into()),
     };
     if let Some(pause) = turns::paused(&store.conn)?.get(session).filter(|pause| pause.why == Why::Credit)
@@ -159,11 +162,11 @@ fn ask(store: &Store, homes: &Homes, session: &str, question: &str, limit: Durat
         return Err(format!("It is out of credit until {until}.").into());
     }
     let question = format!("{FRAME}{question}");
-    let (said, err) = if program.is_empty() {
+    let (said, err) = if of == Agent::OpenCode {
         // Its server is asked instead.
         (Some(Ok(opencode::answer(&homes.opencode, session, &question, limit)?)), String::new())
     } else {
-        let (out, err) = run(program, &args, &known_project(store, &cwd)?, &question, limit)?;
+        let (out, err) = run((of, own.as_deref()), &args, &known_project(store, &cwd)?, &question, limit)?;
         (said(&out), err)
     };
     match said {
@@ -213,8 +216,15 @@ fn said(printed: &str) -> Option<Result<String, String>> {
 }
 
 /// What a program prints until it ends, to both of its outputs.
-pub(crate) fn run(program: &str, args: &[&str], folder: &Path, input: &str, limit: Duration) -> Res<(String, String)> {
-    let mut child = launch(program, &|command| {
+pub(crate) fn run(
+    (agent, own): (Agent, Own),
+    args: &[&str],
+    folder: &Path,
+    input: &str,
+    limit: Duration,
+) -> Res<(String, String)> {
+    let mut child = launch(agent.name(), &|command| {
+        enter(command, agent, own);
         command.args(args).current_dir(folder).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
         Ok(())
     })?;

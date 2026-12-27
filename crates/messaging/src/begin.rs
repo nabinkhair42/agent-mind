@@ -1,11 +1,12 @@
 //! Tasks that start, and sessions that go on in a copy.
 
+use super::claude::Begins;
 use super::delivery::with_pictures;
 use super::modes::NOT_YOURS;
 use super::queue::{check, enqueue, may_choose, named};
 use super::{
-    Agent, AgentState, Blocked, Homes, Res, What, acp, agents, claude, free, is_id, note_of, opencode, runs_itself,
-    vscode,
+    Account, Agent, AgentState, Blocked, Homes, Res, What, accounts, acp, agents, claude, free, is_id, note_of,
+    opencode, runs_itself, vscode,
 };
 use agentmind::models::{Choice, Model};
 use agentmind::modes::{self, Mode};
@@ -83,24 +84,22 @@ pub fn stuck(store: &Store) -> Res<BTreeMap<String, Vec<String>>> {
 /// Starts a new session on this computer and returns its id. `cwd` must be a project the graph already
 /// knows, because another device can ask for this. It can also make up the `choice`.
 pub fn start(store: &Store, homes: &Homes, agent: Agent, cwd: &str, text: &str, choice: &Choice) -> Res<String> {
-    start_for(store, homes, agent, &known_project(store, cwd)?, None, text, choice)
+    start_in(store, homes, agent, &known_project(store, cwd)?, None, text, choice)
 }
 
-/// Starts a new session in any folder. Never with one that another device names.
-pub fn start_in(store: &Store, homes: &Homes, agent: Agent, folder: &Path, text: &str, choice: &Choice) -> Res<String> {
-    start_for(store, homes, agent, folder, None, text, choice)
-}
-
-fn start_for(
+/// Starts a new session in any folder, and with an account that the person added or None for the usual one. Never with a
+/// folder or an account that another device names.
+pub fn start_in(
     store: &Store,
     homes: &Homes,
     agent: Agent,
     folder: &Path,
-    sender: Option<&str>,
+    account: Option<&Account>,
     text: &str,
     choice: &Choice,
 ) -> Res<String> {
-    noted(store, agent, starts(homes, agent, folder, sender, text, choice))
+    let begins = Begins { own: account.map(|account| &*account.folder), ..Begins::default() };
+    noted(store, agent, starts(homes, agent, folder, begins, text, choice))
 }
 
 /// The same, once the log has whether the session started.
@@ -112,14 +111,8 @@ fn noted(store: &Store, agent: Agent, started: Res<String>) -> Res<String> {
     started
 }
 
-fn starts(
-    homes: &Homes,
-    agent: Agent,
-    folder: &Path,
-    sender: Option<&str>,
-    text: &str,
-    choice: &Choice,
-) -> Res<String> {
+fn starts(homes: &Homes, agent: Agent, folder: &Path, begins: Begins, text: &str, choice: &Choice) -> Res<String> {
+    let sender = begins.sender;
     check(text)?;
     choice.check()?;
     // The modes of OpenCode are the person's own, so its server knows them.
@@ -128,8 +121,8 @@ fn starts(
     }
     let taken = || with_pictures(&homes.data, text, sender);
     let session = match agent {
-        Agent::Claude => claude::start(&homes.data, folder, None, sender, text, choice),
-        Agent::Codex => agents::start_codex(folder, None, text, choice),
+        Agent::Claude => claude::start(&homes.data, folder, begins, text, choice),
+        Agent::Codex => agents::start_codex(begins.own, folder, None, text, choice),
         // A teammate's task would run with nobody beside it who can answer what the agent asks.
         _ if sender.is_some() => Err("Only the person at that computer can start this agent.".into()),
         Agent::OpenCode => {
@@ -166,11 +159,11 @@ fn in_vscode(homes: &Homes, agent: Agent) -> bool {
 
 /// The models that an agent here offers for a new task. Empty when it offers none. Can take ten seconds, and longer for one of
 /// ADR 0022.
-pub fn task_models(homes: &Homes, agent: Agent) -> Res<Vec<Model>> {
+pub fn task_models(homes: &Homes, agent: Agent, account: Option<&Account>) -> Res<Vec<Model>> {
     match agent {
         Agent::OpenCode => opencode::models_here(&homes.opencode),
         _ if in_vscode(homes, agent) => vscode::models_here(&homes.vscode),
-        _ => agents::models(homes, agent),
+        _ => agents::models(homes, agent, account.map(|account| &*account.folder)),
     }
 }
 
@@ -227,7 +220,9 @@ pub fn start_from(
     }
     // What the person sent from another computer of theirs may read what one typed here may.
     let sender = if store.is_mine(&sender.id)? && !told { None } else { Some(&*sender.id) };
-    start_for(store, homes, agent, &known_project(store, cwd)?, sender, &text, choice)
+    // A teammate gets the usual account, and never hears of another one.
+    let begins = Begins { sender, ..Begins::default() };
+    noted(store, agent, starts(homes, agent, &known_project(store, cwd)?, begins, &text, choice))
 }
 
 /// Goes on from a session of this computer in a new one, which begins with `text`, and returns its id. The old one stays.
@@ -246,9 +241,14 @@ fn forked(store: &Store, homes: &Homes, agent: Agent, session: &str, text: &str)
     if agent == Agent::Claude && !has_transcript(store, session)? {
         return Err(Blocked::TranscriptGone.into());
     }
+    let own = accounts::own(&homes.data, Path::new(&path))?;
+    let own = own.as_deref();
     match agent {
-        Agent::Claude => claude::start(&homes.data, &known_project(store, cwd)?, Some(session), None, text, &choice),
-        Agent::Codex => agents::start_codex(&known_project(store, cwd)?, Some(session), text, &choice),
+        Agent::Claude => {
+            let begins = Begins { from: Some(session), sender: None, own };
+            claude::start(&homes.data, &known_project(store, cwd)?, begins, text, &choice)
+        }
+        Agent::Codex => agents::start_codex(own, &known_project(store, cwd)?, Some(session), text, &choice),
         Agent::OpenCode => {
             let copy = opencode::fork(&homes.opencode, session, None)?;
             // Through the queue, so an answer that gets lost makes no second copy.
@@ -273,6 +273,28 @@ fn forked(store: &Store, homes: &Homes, agent: Agent, session: &str, text: &str)
         }
         Agent::Cline => Err("This agent cannot copy this session.".into()),
     }
+}
+
+/// Goes on with a session of Claude Code in a copy that belongs to another account, and returns its id. None is the usual
+/// account. Only after a click: the other account gets the whole conversation.
+pub fn copy_to(store: &Store, homes: &Homes, session: &str, account: Option<&Account>, text: &str) -> Res<String> {
+    let copied = || {
+        check(text)?;
+        let (path, cwd) = super::source(store, session)?.ok_or("That session is not on this computer.")?;
+        let own = account.map(|account| &*account.folder);
+        if Agent::of_source(&path) != Agent::Claude || accounts::own(&homes.data, Path::new(&path))?.as_deref() == own {
+            return Err("This session cannot go on with that account.".into());
+        }
+        if !has_transcript(store, session)? {
+            return Err(Blocked::TranscriptGone.into());
+        }
+        let folder = known_project(store, &cwd)?;
+        let begins = Begins { from: Some(&path), sender: None, own };
+        // It goes on in the mode of the session, but without checks only after a new yes.
+        let mode = claude::present(Path::new(&path)).filter(|mode| !modes::unchecked(mode));
+        claude::start(&homes.data, &folder, begins, text, &Choice { mode, ..Choice::default() })
+    };
+    noted(store, Agent::Claude, copied())
 }
 
 /// Whether `fork` can go on from a session of Copilot or of an agent of ADR 0022. `open` says that it is open now.

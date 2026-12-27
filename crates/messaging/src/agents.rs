@@ -5,16 +5,17 @@ mod offers;
 mod run;
 mod start;
 
+use crate::accounts::{Own, owns, run_as};
 use crate::acp;
 use crate::{Agent, AgentState, Blocked, Error, FollowUps, LiveSession, Res};
-pub use add_on::{add_mod, loads_alone, move_mod, remove_mod};
-use add_on::{claude_mod, no_plugin};
+pub use add_on::{add_mod, add_mod_to_new, loads_alone, move_mod, remove_mod};
+use add_on::{add_on_of, claude_mod, no_plugin};
 use agentmind::store::held;
 pub use offers::models;
 pub(crate) use offers::{ask, client};
 #[cfg(unix)]
 use run::SHELL_PATH;
-pub(crate) use run::{Output, collect, end_all, run, run_with};
+pub(crate) use run::{Output, collect, end_all, run, run_set, run_with};
 pub use run::{Setup, launch, read};
 use serde_json::Value;
 pub use start::{RUNNING, codex_exec, start_codex, start_opencode};
@@ -30,9 +31,9 @@ const KEPT: Duration = Duration::from_secs(5);
 /// The first Claude Code that tells the mod whether its session is idle. The mod's plugin.json and README name it too.
 pub const CLAUDE_NEEDED: &str = "2.1.333";
 
-/// The open sessions among what `claude_rows` gave.
-pub fn claude_sessions(rows: &[Value], data: &Path) -> Vec<LiveSession> {
-    let mut found = rows.iter().filter_map(claude_session).collect::<Vec<_>>();
+/// The open sessions among what `claude_rows` gave for the account in the folder `own`.
+pub fn claude_sessions(rows: &[Value], data: &Path, own: Own) -> Vec<LiveSession> {
+    let mut found = rows.iter().filter_map(|row| claude_session(row, own)).collect::<Vec<_>>();
     for session in &mut found {
         session.can_send = crate::plugin_alive(data, &session.session);
         // Written by the first mod that asks for something new while a turn runs.
@@ -41,7 +42,7 @@ pub fn claude_sessions(rows: &[Value], data: &Path) -> Vec<LiveSession> {
                 .is_ok_and(|says| says.starts_with(b"joins"));
         session.blocked = match session.can_send {
             true => None,
-            false => Some(no_plugin()),
+            false => Some(no_plugin(own)),
         };
     }
     found
@@ -71,9 +72,10 @@ pub fn claude_commands(data: &Path, session: &str) -> Vec<crate::Command> {
 /// that has the session open does the writing, so there is never a second writer.
 // shortcut: other users of this computer can see the text in the process list for a moment, switch to
 // the app server's thread/queue/add when it is no longer experimental.
-pub fn send(session: &LiveSession, text: &str) -> Res<()> {
+pub fn send(own: Own, session: &LiveSession, text: &str) -> Res<()> {
     // One argument, so text that starts with a dash is not read as an option.
-    run("codex", &["queue", "--thread", &session.session, &format!("--message={text}")], None, SLOW)?.checked()?;
+    let args = ["queue", "--thread", &session.session, &format!("--message={text}")];
+    run_as(Agent::Codex, own, &args, SLOW)?.checked()?;
     Ok(())
 }
 
@@ -106,6 +108,17 @@ pub fn agent(agent: Agent, restart: bool) -> AgentState {
     }
 }
 
+/// The same for an agent with all its accounts: the add-on has to be in each of them.
+pub fn agent_with_accounts(data: &Path, agent: Agent, restart: bool) -> AgentState {
+    let state = self::agent(agent, restart);
+    let AgentState::Found { version, follow_ups: FollowUps::Ready | FollowUps::RestartNeeded } = &state else {
+        return state;
+    };
+    let added = if agent == Agent::Claude { owns(data, agent) } else { Vec::new() };
+    let lacks = added.iter().flatten().filter_map(|own| add_on_of(Some(own)).ok()).find(|is| *is != FollowUps::Ready);
+    lacks.map_or(state.clone(), |follow_ups| AgentState::Found { version: version.clone(), follow_ups })
+}
+
 /// Whether the program of an agent is here. Kept for some minutes: every look at a missing one asks the person's shell.
 pub fn is_here(agent: Agent) -> bool {
     static LAST: Mutex<BTreeMap<&str, (Instant, bool)>> = Mutex::new(BTreeMap::new());
@@ -130,7 +143,7 @@ fn ask_agent(agent: Agent) -> Res<AgentState> {
     let follow_ups = match agent {
         // Such a Claude Code does not load the mod, or loads it and never says when the session is idle.
         Agent::Claude if older(&version, CLAUDE_NEEDED) => FollowUps::UpdateNeeded,
-        Agent::Claude => claude_mod()?,
+        Agent::Claude => claude_mod(None)?,
         // They need no preparation. Which of their sessions take follow-ups is known for each session.
         _ => FollowUps::Ready,
     };
@@ -147,18 +160,21 @@ pub fn older(version: &str, needed: &str) -> bool {
 
 pub const OPENCODE_OFF: &str = "OpenCode's background server does not start. Open OpenCode, then try again.";
 
-/// `claude agents --json` is the documented way to see sessions from outside Claude Code.
-pub(crate) fn claude_rows(extra: &[&str]) -> Res<Vec<Value>> {
-    let output = claude(&[&["agents", "--json"], extra].concat(), QUICK)?;
+/// `claude agents --json` is the documented way to see sessions from outside Claude Code. It lists those of one account.
+pub(crate) fn claude_rows(own: Own, extra: &[&str]) -> Res<Vec<Value>> {
+    let output = claude(own, &[&["agents", "--json"], extra].concat(), QUICK)?;
     if let Some(why) = crate::claude::refused(&output.err).filter(|_| !output.ok) {
         return Err(why.into());
     }
     Ok(serde_json::from_str(&output.checked()?)?)
 }
 
-fn claude_session(row: &Value) -> Option<LiveSession> {
+fn claude_session(row: &Value, own: Own) -> Option<LiveSession> {
     let pid = row["pid"].as_u64()?; // Without a pid it is a background session that is not running.
-    crate::claude::note_job(row["sessionId"].as_str()?, (row["kind"] == "background").then_some(pid));
+    crate::claude::note_job(
+        row["sessionId"].as_str()?,
+        (row["kind"] == "background").then(|| (pid, own.map(Into::into))),
+    );
     Some(LiveSession {
         agent: Agent::Claude,
         session: row["sessionId"].as_str()?.into(),
@@ -225,15 +241,16 @@ mod tests {
                 {"sessionId":"f","cwd":"/w","kind":"background","state":"blocked"}]"#,
         )
         .unwrap();
-        let got: Vec<_> = rows.iter().filter_map(claude_session).map(|s| (s.session, s.busy, s.can_send)).collect();
+        let got: Vec<_> =
+            rows.iter().filter_map(|row| claude_session(row, None)).map(|s| (s.session, s.busy, s.can_send)).collect();
         let want = [("a", Some(false)), ("b", Some(true)), ("c", Some(true)), ("d", Some(true)), ("e", None)];
         assert_eq!(got, want.map(|(id, busy)| (id.to_string(), busy, false)));
-        assert_eq!(claude_session(&rows[0]).unwrap().started_at, Some(1798091000));
+        assert_eq!(claude_session(&rows[0], None).unwrap().started_at, Some(1798091000));
         assert_eq!(needs_you(&rows[2]).unwrap(), "It needs your permission to continue.");
         assert_eq!(needs_you(&rows[0]), None);
         let hidden =
             r#"{"pid":6,"sessionId":"1a2b3c4d-0000-4000-8000-000000000000","kind":"background","id":"1a2b3c4d"}"#;
-        let hidden = claude_session(&serde_json::from_str(hidden).unwrap()).unwrap();
+        let hidden = claude_session(&serde_json::from_str(hidden).unwrap(), None).unwrap();
         assert_eq!(crate::claude::attach(&hidden.session).as_deref(), Some("claude attach 1a2b3c4d"));
         assert_eq!(crate::claude::attach("c"), None);
     }

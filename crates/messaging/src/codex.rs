@@ -8,15 +8,16 @@ pub use commands::commands;
 use server::switch;
 pub use server::{ELSEWHERE, join, listen, note_joins, permit};
 
+use crate::accounts;
 use crate::agents::{self, codex_exec, older};
-use crate::{Agent, AgentState, Blocked, LiveSession, REFUSED, Res, What, note_of};
+use crate::{Agent, AgentState, Blocked, Homes, LiveSession, REFUSED, Res, What, note_of};
 use agentmind::store::{Store, held};
 use agentmind::{ingest, models::Choice, modes, turns};
 use serde_json::Value;
 use std::collections::BTreeMap;
 use std::fs::{File, TryLockError};
 use std::io::BufRead;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
@@ -59,6 +60,16 @@ fn session(id: String, cwd: String, busy: Option<bool>) -> LiveSession {
         blocked: None,
         joins: false,
     }
+}
+
+/// The folder of the account that has a session, for whoever does not know its transcript.
+pub(crate) fn home_of(homes: &Homes, session: &str) -> PathBuf {
+    let has = |home: &PathBuf| {
+        let named = |(_, path): &(Agent, PathBuf)| path.to_string_lossy().contains(session);
+        is_open(home, session) || ingest::transcripts(&[(Agent::Codex, home)]).iter().any(named)
+    };
+    // Most people have one, and then nothing is looked for.
+    homes.codexes().into_iter().skip(1).find(has).unwrap_or_else(|| homes.codex.clone())
 }
 
 pub(crate) fn is_open(home: &Path, session: &str) -> bool {
@@ -244,7 +255,7 @@ fn queue(home: &Path, session: &LiveSession, text: &str, choice: &Choice) -> Res
     if *choice != Choice::default() {
         switch(home, &session.session, choice)?;
     }
-    agents::send(session, text)
+    agents::send(accounts::codex(home), session, text)
 }
 
 /// Whether a follow-up can choose a model or a mode for a session: a finished one that can go on, or one in Codex's shared server.
@@ -268,7 +279,7 @@ fn go_on(home: &Path, can: Result<bool, Blocked>, session: &LiveSession, text: &
     if !folder.is_dir() {
         return Err(Blocked::FolderGone.into());
     }
-    match codex_exec(Some(("resume", &session.session)), folder, text, choice) {
+    match codex_exec(accounts::codex(home), Some(("resume", &session.session)), folder, text, choice) {
         Err(e) if e.to_string().contains("already has an active writer") => queue(home, session, text, choice),
         done => done.map(drop),
     }

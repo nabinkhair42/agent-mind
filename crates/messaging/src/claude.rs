@@ -11,6 +11,7 @@ mod open;
 mod settings;
 mod trust;
 
+use crate::accounts::{Own, own, owns};
 use crate::agents::{BUILT_IN, QUICK, agent, claude, claude_choice, claude_rows, claude_sessions as theirs, signed_in};
 use crate::delivery::{Claimed, deliver_to, waiting, with_pictures};
 use crate::modes::NOT_YOURS;
@@ -32,11 +33,10 @@ pub use open::{attach, follow, job_turn, wait_for_answer};
 use serde_json::Value;
 pub use settings::in_shell;
 pub(crate) use settings::{renew_copy, server, with_mod};
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
-pub(crate) use trust::config;
 use trust::trusted;
 
 /// How long a follow-up for a session that is open, but cannot take it, waits before Claude Code is asked again.
@@ -57,8 +57,8 @@ pub fn listen(data: &Path, session: &str, tell: &mut Tell) -> Res<bool> {
 }
 
 /// As `messaging::stop`. True when nobody else says how the turn ended.
-pub fn stop(data: &Path, session: &str, turn: &str) -> Res<bool> {
-    if line::has(session) { line::stop(session, turn) } else { open::stop(data, session, turn) }
+pub fn stop(data: &Path, own: Own, session: &str, turn: &str) -> Res<bool> {
+    if line::has(session) { line::stop(session, turn) } else { open::stop(data, own, session, turn) }
 }
 
 pub fn permit(store: &Store, data: &Path, session: &str, id: &str, answer: &agentmind::live::Answer) -> Res<()> {
@@ -69,23 +69,33 @@ pub fn permit(store: &Store, data: &Path, session: &str, id: &str, answer: &agen
     }
 }
 
+/// What Claude Code lists for each account, by its folder.
+fn listed(data: &Path) -> Res<Vec<(Option<PathBuf>, Vec<Value>)>> {
+    let ask = |own: Option<PathBuf>| match claude_rows(own.as_deref(), &[]) {
+        // It does not say what else is open, and never will.
+        Err(Error::NoCommand(_) | Error::Blocked(_)) => Ok((own, Vec::new())),
+        rows => rows.map(|rows| (own, rows)),
+    };
+    std::thread::scope(|scope| {
+        let asked: Vec<_> = owns(data, Agent::Claude).into_iter().map(|own| scope.spawn(|| ask(own))).collect();
+        asked.into_iter().map(|one| one.join().unwrap_or_else(|_| Err("Claude Code was not asked.".into()))).collect()
+    })
+}
+
 /// The open sessions: those that AgentMind runs, those that wait for a word about the account, and what Claude Code lists.
 pub fn sessions(store: &Store, data: &Path) -> Res<Vec<LiveSession>> {
     let ours = line::programs();
-    let mut rows = match claude_rows(&[]) {
-        // It does not say what else is open, and never will.
-        Err(Error::NoCommand(_) | Error::Blocked(_)) => Ok(Vec::new()),
-        rows => rows,
-    };
-    if let Ok(rows) = &mut rows {
-        let own = |row: &Value| ours.iter().any(|(id, pid)| row["sessionId"] == id.as_str() && row["pid"] == *pid);
-        rows.retain(|row| !own(row)); // They are known better, also those that end now.
-    }
-    let elsewhere = rows.iter().flatten();
+    let mut rows = listed(data);
+    let known = |row: &Value| ours.iter().any(|(id, pid)| row["sessionId"] == id.as_str() && row["pid"] == *pid);
+    // They are known better, also those that end now.
+    rows.iter_mut().flatten().for_each(|(_, rows)| rows.retain(|row| !known(row)));
+    let elsewhere = rows.iter().flatten().flat_map(|(_, rows)| rows);
     let elsewhere: Vec<_> =
         elsewhere.filter_map(|row| Some((row["sessionId"].as_str()?.to_string(), row["pid"].as_u64()?))).collect();
     let mut found = line::sessions(store, &elsewhere)?;
-    for session in account::sessions().into_iter().chain(theirs(&rows?, data)) {
+    let rows = rows?;
+    let listed = rows.iter().flat_map(|(own, rows)| theirs(rows, data, own.as_deref()));
+    for session in account::sessions().into_iter().chain(listed) {
         if found.iter().all(|known| known.session != session.session) {
             found.push(session);
         }
@@ -107,7 +117,7 @@ pub fn goes_on() -> Result<bool, Blocked> {
     let now = match agent(Agent::Claude, false) {
         AgentState::Found { follow_ups: FollowUps::UpdateNeeded, .. } => Err(Blocked::UpdateClaude), // It would start a copy.
         AgentState::NotFound => Ok(false),
-        _ => allowed(claude_rows(&["--all"])),
+        _ => allowed(claude_rows(None, &["--all"])),
     };
     *last = Some((Instant::now(), now));
     now
@@ -140,23 +150,24 @@ pub fn deliver(store: &Store, homes: &Homes) -> Res<usize> {
         live.push(session.live());
     }
     let new = quiet(store, &homes.data)?.into_iter().filter(|q| !line::has(&q.session) && !account::asks(&q.session));
-    let (quiet, mut jobs) = (due(new.collect()), HashMap::new());
-    let rows = if quiet.is_empty() { Ok(Vec::new()) } else { claude_rows(&["--all"]) };
-    let rows = match rows {
-        Ok(rows) => rows,
-        // It says so each time, so nothing would ever arrive.
-        Err(e @ (Error::Blocked(_) | Error::NoCommand(_))) => {
-            for Quiet { session, .. } in &quiet {
-                while let Some(followup) = claim(store, session)? {
-                    set_status(store, session, followup.id, &format!("failed: {e}"))?;
-                }
-            }
-            Vec::new()
-        }
-        // It may be open, so nothing may be started.
-        Err(_) => return deliver_ours(store, homes, live, &jobs),
-    };
+    let (quiet, mut jobs, mut listed) = (due(new.collect()), HashMap::new(), BTreeMap::new());
     for quiet in quiet {
+        let own = own(&homes.data, &quiet.transcript).map_err(Error::from);
+        let rows = own
+            .as_ref()
+            .map(|own| listed.entry(own.clone()).or_insert_with(|| claude_rows(own.as_deref(), &["--all"])).as_ref());
+        let rows = match rows.and_then(|rows| rows) {
+            Ok(rows) => rows,
+            // It says so each time, so nothing would ever arrive.
+            Err(e @ (Error::Blocked(_) | Error::NoCommand(_) | Error::AccountRemoved(_))) => {
+                while let Some(followup) = claim(store, &quiet.session)? {
+                    set_status(store, &quiet.session, followup.id, &format!("failed: {e}"))?;
+                }
+                continue;
+            }
+            // It may be open, so nothing may be started.
+            Err(_) => continue,
+        };
         let mut rows = rows.iter().filter(|row| row["sessionId"] == quiet.session.as_str());
         let free = |row: &Value| quiet.other_mode && row["kind"] == "background" && row["status"] == "idle";
         if rows.clone().any(|row| row["pid"].is_u64() && !free(row)) {
@@ -275,7 +286,7 @@ fn can_start(data: &Path, session: &str, transcript: &Path) -> Res<()> {
     if let Err(why) = goes_on() {
         return Err(why.into());
     }
-    let rows = claude_rows(&["--all"])?;
+    let rows = claude_rows(own(data, transcript)?.as_deref(), &["--all"])?;
     match rows.iter().filter(|row| row["sessionId"] == session).max_by_key(|row| row["pid"].is_u64()) {
         // The start of a session without the mod could not tell whether it is free.
         Some(row) if row["pid"].is_u64() && !(row["kind"] == "background" && plugin_alive(data, session)) => {
@@ -323,14 +334,15 @@ const SWITCHED_OFF: &str =
     "Claude Code did not take Bypass permissions. Your settings or your organization switched it off.";
 
 /// Whether an open session runs in the background, where nobody has a window of it that would close. False without an answer.
-pub(crate) fn in_background(session: &str) -> bool {
-    jobs().iter().any(|job| job == session)
+pub(crate) fn in_background(data: &Path, session: &str) -> bool {
+    jobs(data).iter().any(|job| job == session)
 }
 
 /// All of these.
-pub(crate) fn jobs() -> Vec<String> {
-    let rows = claude_rows(&[]).unwrap_or_default();
+pub(crate) fn jobs(data: &Path) -> Vec<String> {
+    let rows = listed(data).unwrap_or_default();
     rows.iter()
+        .flat_map(|(_, rows)| rows)
         .filter(|row| row["kind"] == "background")
         .filter_map(|row| Some(row["sessionId"].as_str()?.into()))
         .collect()
@@ -368,10 +380,10 @@ fn carried(data: &Path, transcript: &Path, row: &Value, choice: &Choice) -> Res<
 }
 
 /// Ends a session in Claude Code's own background. Its conversation stays, and it goes on in a program of ours.
-fn put_down(session: &str, row: &Value) -> Res<()> {
+fn put_down(own: Own, session: &str, row: &Value) -> Res<()> {
     let short =
         row["id"].as_str().filter(|id| session.starts_with(id) && !id.is_empty()).ok_or(Blocked::OpenElsewhere)?;
-    claude(&["stop", short], QUICK)?.checked().map(drop)
+    claude(own, &["stop", short], QUICK)?.checked().map(drop)
 }
 
 /// Gives a session a follow-up, and starts its program first when it has none. `job` is what Claude Code keeps of one that ran
@@ -395,8 +407,9 @@ fn go_on(store: &Store, data: &Path, live: &LiveSession, job: Option<&Value>, fo
     }
     goes_on()?;
     modes::check(Agent::Claude, choice.mode.as_deref())?;
-    let signed = signed_in()?;
-    trusted(folder)?;
+    let own = own(data, &transcript)?;
+    let signed = signed_in(own.as_deref())?;
+    trusted(own.as_deref(), folder)?;
     let (agreed, other) =
         (account::agreed(data, id, signed.as_deref()), account::differs(&transcript, signed.as_deref()));
     if other && !agreed {
@@ -411,6 +424,7 @@ fn go_on(store: &Store, data: &Path, live: &LiveSession, job: Option<&Value>, fo
         reader: reader.map(String::from),
         free: choice.mode.as_deref().map_or(freed, |mode| mode == BYPASS),
         switched: other,
+        own,
     };
     // Another program for other rights. What goes on in the background keeps the one it has, like a session that is open
     // elsewhere, unless the person chose what that one cannot do.
@@ -431,7 +445,7 @@ fn go_on(store: &Store, data: &Path, live: &LiveSession, job: Option<&Value>, fo
         None => {
             let kept = job.map(|job| carried(data, &transcript, job, choice)).transpose()?;
             if let Some(job) = job.filter(|job| job["pid"].is_u64()) {
-                put_down(id, job)?;
+                put_down(rights.own.as_deref(), id, job)?;
             }
             let mode = match choice.mode.as_deref().unwrap_or(mode(&modes, freed)) {
                 // Limits such as `--disallowedTools` are lost with this start, and the person does not see a teammate's words.
@@ -458,18 +472,22 @@ fn go_on(store: &Store, data: &Path, live: &LiveSession, job: Option<&Value>, fo
     session.say(&text, &pictures, &followup.key, false)
 }
 
-/// Starts a session with a task, or a copy of the session `from`, and returns its id. `sender` is the teammate who starts it.
-/// Can take a minute.
-pub fn start(
-    data: &Path,
-    folder: &Path,
-    from: Option<&str>,
-    sender: Option<&str>,
-    text: &str,
-    choice: &Choice,
-) -> Res<String> {
-    signed_in()?;
-    trusted(folder)?;
+/// What a new session begins from.
+#[derive(Clone, Copy, Default)]
+pub struct Begins<'a> {
+    /// It is a copy of this one, which is named by its transcript when it is of another account.
+    pub from: Option<&'a str>,
+    /// The teammate who starts it.
+    pub sender: Option<&'a str>,
+    /// The folder of its account, when the person added that one.
+    pub own: Own<'a>,
+}
+
+/// Starts a session with a task, or a copy of another one, and returns its id. Can take a minute.
+pub fn start(data: &Path, folder: &Path, begins: Begins, text: &str, choice: &Choice) -> Res<String> {
+    let Begins { from, sender, own } = begins;
+    signed_in(own)?;
+    trusted(own, folder)?;
     let (id, key) = (crate::local::uuid()?, crate::local::uuid()?.replace('-', ""));
     let (text, pictures) = with_pictures(data, text, sender)?;
     let free = free::frees(choice);
@@ -478,7 +496,9 @@ pub fn start(
     }
     let mode = choice.mode.as_deref().map(|mode| in_mode(mode).to_vec()).unwrap_or_default();
     let options = [mode, with_mod(data, sender)?.into(), claude_choice(choice)].concat();
-    let rights = Rights { reader: sender.map(String::from), free, switched: false };
+    // Of a copy for another account Anthropic can refuse the conversation.
+    let switched = from.is_some_and(|from| Path::new(from).is_absolute());
+    let rights = Rights { reader: sender.map(String::from), free, switched, own: own.map(PathBuf::from) };
     let begun = Session::open(data, folder, &id, from.map_or(Opens::New, Opens::Copy), rights, &options);
     let begun = begun.and_then(|session| {
         line::keep(&session);
