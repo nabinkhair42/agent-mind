@@ -78,9 +78,11 @@ People run several agents at once, on several computers. They lose track of whic
 | A card for a link: a pull request or an issue on GitHub with its title, author, age, size and state, through the person's own `gh`; for any other link the icon of its site and its true address | Built. Seen in the window with a stand-in for `gh`, never tried with GitHub itself |
 | Files that an agent names open in the side panel at the line: a changed one under Changes, any other under Files, also outside of the project when they cannot hold keys | Built. Seen in the window with made-up sessions, Windows paths only in tests |
 | All files of the session's folder as a tree, and each one to read, with line numbers and colors, Markdown and pictures; up to 4 MB and 20,000 lines. Also for a session on another computer of the same person, once that one says "My device" | Built. Seen in the window on macOS with made-up files; not tried on Windows and Linux |
-| [A terminal](adr/0023-terminal.md): the person's own shell in the folder of a session on this device, as a tab of the side panel, with Cmd+J or Ctrl+J. It goes on while other pages are open | Built. Seen in the window on macOS with zsh and vim; on Windows it only compiles, and it was not tried on Linux |
+| [A terminal](adr/0023-terminal.md): the person's own shell in the folder of a session on this device, as a tab of the side panel, with Cmd+J or Ctrl+J. It goes on while other pages are open. More than one for a session, each with a tab; a scrollbar, and Clear | Built. Seen in the window on macOS with zsh and vim; on Windows it only compiles, and it was not tried on Linux |
 | Pictures from the session's folder, and tables that scroll inside themselves | Built and seen in the window with made-up sessions |
 | Pictures that a person sent with a message, for Claude Code, Codex, OpenCode and Copilot, also in a session on another computer | Built. Seen in the window with a made-up Claude Code session, the others and those on another computer only in tests |
+| [Pictures that a tool returned](adr/0025-pictures-of-tools.md), such as a screenshot, in the opened step, for Claude Code, Codex and OpenCode, also in a session on another computer | Built. Seen in the window with a made-up Claude Code session, the others and those on another computer only in tests |
+| Photos of an iPhone: HEIC shows and can be attached, and a photo stands as it was held | HEIC built for macOS only: elsewhere a sentence says so. Tried with made-up photos |
 | A menu on every picture: copy, save, show in the file manager | Built. Seen in the window on macOS; copying is only tested with a stand-in clipboard, and Windows and Linux were not tried |
 | All changed files with their lines in one scroll, in a side panel that can take the whole width; a list of the files, side by side, and wrapped lines | Built on macOS |
 | A choice of changes: this session's files (also after a push or a merge), everything uncommitted, or the whole branch | Built |
@@ -262,3 +264,4 @@ Search does not meet a target yet. A rare word takes about 20 ms, and a word tha
 - [Another agent goes on in a new session that shows the old one above it](adr/0018-another-agent-goes-on.md)
 - [A conversation that went on with another agent is one chat](adr/0020-one-chat.md)
 - [Delete takes a session out of AgentMind and not from its agent](adr/0021-delete-a-session.md)
+- [Pictures that a tool returned show like those of a person](adr/0025-pictures-of-tools.md)
