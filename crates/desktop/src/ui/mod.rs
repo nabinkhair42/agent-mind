@@ -11,7 +11,7 @@ pub mod folder;
 mod icons;
 mod in_context;
 pub mod links;
-mod live;
+pub mod live;
 mod marks;
 pub mod menu;
 mod model_menu;

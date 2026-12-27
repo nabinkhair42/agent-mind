@@ -236,7 +236,23 @@ The app is for macOS, Windows and Linux. On Linux, everything builds and all tes
 | Opening another session | Under 100 ms |
 | Drawing one frame | Under 8.3 ms, which allows 120 frames a second |
 
-These are targets. How long the window takes to draw has not been measured. Before it draws, it takes over a new board of 1,800 sessions in about 1 ms.
+The window meets them, except for two single frames at their first time. Measured on one Mac on 27 December 2026, with 1,800 sessions in 40 projects, two conversations of 2,000 messages, and a window of 1728 × 1117 points:
+
+| What | Typical | First time |
+|---|---|---|
+| First screen, from opening the engine's data | 34 ms | 104 ms |
+| Another session, until its messages are there | 15 ms | 22 ms |
+| The whole board drawn again | 1.3 ms | 1.7 ms |
+| A new board of 1,800 sessions, with its frame | 3.7 ms | 8.9 ms, with every column new |
+| A long conversation drawn again | 1.2 ms | 1.4 ms |
+| One step of scrolling in it | 1.7 ms, at most 4.3 ms | 3.4 ms |
+| A step of an answer that grows to 8,000 letters | 1.1 ms | 1.2 ms |
+| A session with 3,000 changed lines, its longest piece | 3.9 ms | 10 ms |
+| One step of scrolling in those lines | 3.5 ms | 4.3 ms |
+
+The numbers have real fonts, layout, painting and handing the frame to the graphics card. They leave out what the card does then, the start of the program, the system's own window, and the search for running agents. While other programs were busy, single frames took up to 31 ms. Windows and Linux were not measured.
+
+Code gets its colors a moment after its text when its language comes up for the first time. Before, the window stood still for that, 110 ms for Swift and 27 ms for TypeScript. To measure again, run the example `window_speed` in `crates/desktop`.
 
 A new message should show on every computer of a team within 2 seconds. With ten engines on one Mac the longest took 1.7 seconds, and with two 1.9. Real networks were not measured. Issue 05 has all numbers.
 
