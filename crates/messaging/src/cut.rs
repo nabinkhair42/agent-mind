@@ -119,7 +119,7 @@ fn cut(store: &Store, homes: &Homes, message: &Message, text: &str, choice: &Cho
             match claude_copy(store, message, &folder, ends)? {
                 Some((copy, transcript)) => (copy, Some(transcript)),
                 // Nothing was said before it.
-                None => return start_in(homes, agent, &folder, text, choice),
+                None => return start_in(store, homes, agent, &folder, text, choice),
             }
         }
         Agent::Codex => codex_copy(store, homes, message, ends)?,

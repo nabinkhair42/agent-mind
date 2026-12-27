@@ -9,9 +9,9 @@ use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::Path;
 use std::process::{ChildStdout, Stdio};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{RecvTimeoutError, Sender, channel};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 /// The longest row that is read. A picture in an old conversation comes as one.
@@ -36,7 +36,8 @@ pub struct Link {
     input: Mutex<Option<Sender<String>>>,
     waiting: Mutex<HashMap<u64, Sender<Result<Value, Failed>>>>,
     last: AtomicU64,
-    ended: Arc<AtomicBool>,
+    /// Once it has ended: its code, when it has one.
+    ended: Arc<OnceLock<Option<i32>>>,
 }
 
 impl Link {
@@ -61,11 +62,11 @@ impl Link {
                 .take_while(|row| stdin.write_all(row.as_bytes()).and_then(|()| stdin.flush()).is_ok())
                 .for_each(drop)
         });
-        let (program, ended) = (child.id(), Arc::new(AtomicBool::new(false)));
+        let (program, ended) = (child.id(), Arc::new(OnceLock::new()));
         let over = ended.clone();
         std::thread::spawn(move || {
-            let _ = child.wait(); // Collects the process when it ends.
-            over.store(true, Ordering::Release);
+            // Collects the process when it ends.
+            let _ = over.set(child.wait().ok().and_then(|how| how.code()));
         });
         Ok((
             Self { program, input: Mutex::new(Some(input)), waiting: Mutex::default(), last: AtomicU64::new(0), ended },
@@ -131,16 +132,21 @@ impl Link {
             self.write(json!({"jsonrpc": "2.0", "id": id, "error": {"code": -32601, "message": "Method not found"}}));
     }
 
+    /// The code with which the program ended, when it has one.
+    pub fn code(&self) -> Option<i32> {
+        self.ended.get().copied().flatten()
+    }
+
     /// Ends the program with everything it started. Some do not end when their input does. Can take two seconds.
     pub fn close(&self) {
         held(&self.input).take();
         for how in ["-TERM", "-KILL"] {
-            if self.ended.load(Ordering::Acquire) {
+            if self.ended.get().is_some() {
                 return;
             }
             end_all(self.program, how);
             let deadline = Instant::now() + ENDS;
-            while !self.ended.load(Ordering::Acquire) && Instant::now() < deadline {
+            while self.ended.get().is_none() && Instant::now() < deadline {
                 std::thread::sleep(Duration::from_millis(20));
             }
         }

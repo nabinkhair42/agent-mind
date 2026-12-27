@@ -356,6 +356,12 @@ pub fn stop(state: &Path, session: &str, turn: &str) -> Res<bool> {
     }
 }
 
+/// Whether the turn that `Server::turn` named still runs.
+pub fn runs(state: &Path, session: &str, turn: &str) -> Res<bool> {
+    let server = server(state).ok_or("OpenCode's background server is not running on this computer.")?;
+    Ok(!server.get("/api/session/active")?["data"][session].is_null() && server.turn(session)? == turn)
+}
+
 /// Answers what the session asks, only this once: OpenCode keeps an `always` for the project, also for later sessions. After
 /// a no it goes on without it.
 pub fn permit(state: &Path, session: &str, id: &str, answer: &Answer) -> Res<()> {

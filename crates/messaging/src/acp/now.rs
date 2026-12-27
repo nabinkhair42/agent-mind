@@ -9,7 +9,7 @@ use super::link::Failed;
 use super::log::Log;
 use super::provider::{Provider, Steers, frees};
 use super::told::{answers, output, permission, tool};
-use crate::Command;
+use crate::{Command, What as Happened};
 use agentmind::live::{Answer, Did, Permission, now};
 use agentmind::models::is_id;
 use agentmind::steps::Kind;
@@ -26,6 +26,8 @@ pub enum Note {
     /// The agent started on the follow-up with this key.
     Read(String),
     Stopped(Why),
+    /// Only for the log: its program, and that a stop had to end it.
+    Log(Happened, String),
     /// So much of its context window is used, and so large it is.
     Fills(i64, i64),
 }
@@ -148,7 +150,7 @@ impl Now {
             pieces: 0,
             told: Vec::new(),
             pages: Vec::new(),
-            notes: Vec::new(),
+            notes: vec![Note::Log(Happened::ProgramStarted, String::new())],
             last: Instant::now(),
             gone: false,
             log: None,
@@ -422,10 +424,12 @@ impl Now {
         if self.prompts.is_empty() { self.end() } else { Vec::new() }
     }
 
-    /// The program is gone, and the turn with it.
-    pub fn lost(&mut self) {
+    /// The program is gone, and the turn with it. `code` is how it ended, when it said so.
+    pub fn lost(&mut self, code: Option<i32>) {
         let cut = self.prompts.values().any(|prompt| prompt.waits.is_none());
         self.notes.extend(cut.then_some(Note::Stopped(Why::Error)));
+        let code = code.map_or(String::new(), |code| format!("code {code}"));
+        self.notes.push(Note::Log(Happened::ProgramEnded, code));
         self.end();
         self.gone = true;
         self.pages.clear();

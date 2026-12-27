@@ -2,17 +2,14 @@
 //! person wants that.
 
 use super::delivery::change;
-use super::{Res, SCHEMA};
+use super::silent::{CONTINUE, QUIET, give_up};
+use super::{Res, SCHEMA, What, note};
 use agentmind::store::Store;
 use agentmind::turns;
 use std::collections::BTreeMap;
 
-const WORDS: &str = "Continue";
-/// An agent that is free and has not answered for so long will not, although it took the words. In seconds.
-const QUIET: i64 = 300;
 /// So often a session gets words before the person hears that it does not answer.
 const TRIES: i64 = 3;
-const NO_ANSWER: &str = "Its limit is over, but the agent took this and gave no answer. Open the session to go on.";
 
 /// Sends "Continue" to every session here whose time of new credit is over for a minute, and returns when the others get
 /// theirs, by the agent's own id, in seconds since 1970. `since` is when the person asked for this: what ended before that
@@ -84,10 +81,11 @@ struct Stopped {
 }
 
 fn again(store: &Store, session: &str, enough: bool) -> Res<()> {
-    let status = if enough { format!("failed: {NO_ANSWER}") } else { "waiting".into() };
+    if enough {
+        return give_up(store, session, CONTINUE, "Its limit is over. ", None);
+    }
     change(store, session, |db| {
-        let sql = "INSERT INTO follow_up(session, text, at, status) VALUES (?1, ?2, unixepoch(), ?3)";
-        db.execute(sql, [session, WORDS, &status])
+        db.execute("INSERT INTO follow_up(session, text, at) VALUES (?1, ?2, unixepoch())", [session, CONTINUE])
     })?;
     Ok(())
 }
@@ -98,7 +96,9 @@ fn send(store: &Store, session: &str) -> Res<()> {
         let sql = "INSERT INTO follow_up(session, text, at) SELECT session, ?2, unixepoch() FROM turn t
                    WHERE session = ?1 AND why = 'credit' AND coalesce(go_on, 0) <= unixepoch(paused) AND NOT EXISTS (SELECT 1 FROM follow_up f
                      WHERE f.session = t.session AND (f.status IN ('waiting', 'sending', 'given') OR f.claimed_at > unixepoch(t.paused)))";
-        db.execute(sql, [session, WORDS])?;
+        if db.execute(sql, [session, CONTINUE])? > 0 {
+            note(db, session, What::Reset, "");
+        }
         // So it happens once for each time that the credit ran out, also when the person removes it.
         turns::go_on(db, session)
     })
@@ -155,7 +155,7 @@ mod tests {
         );
         assert!(texts("back").is_empty());
         go_on_after_reset(&store, now - 3600, |_| false).unwrap();
-        assert_eq!(texts("back"), [WORDS]);
+        assert_eq!(texts("back"), [CONTINUE]);
         assert!(paused(&store.conn).unwrap().get("later").is_some_and(|Pause { why, .. }| *why == Why::Credit));
         for other in ["later", "unknown", "stopped", "broke", "again and again", "archived", "written"] {
             assert!(texts(other).is_empty(), "{other}");
@@ -167,7 +167,7 @@ mod tests {
         assert!(texts("back").is_empty());
         stops("back", "credit", Some(-90));
         go_on_after_reset(&store, now - 3600, |_| false).unwrap();
-        assert_eq!(texts("back"), [WORDS]);
+        assert_eq!(texts("back"), [CONTINUE]);
         std::fs::remove_dir_all(dir).unwrap();
     }
 

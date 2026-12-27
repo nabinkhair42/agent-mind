@@ -9,8 +9,9 @@ use server::switch;
 pub use server::{ELSEWHERE, join, listen, note_joins, permit};
 
 use crate::agents::{self, codex_exec, older};
-use crate::{Agent, AgentState, Blocked, LiveSession, REFUSED, Res};
-use agentmind::{ingest, models::Choice, modes, store::Store, turns};
+use crate::{Agent, AgentState, Blocked, LiveSession, REFUSED, Res, What, note_of};
+use agentmind::store::{Store, held};
+use agentmind::{ingest, models::Choice, modes, turns};
 use serde_json::Value;
 use std::collections::BTreeMap;
 use std::fs::{File, TryLockError};
@@ -77,6 +78,9 @@ fn first_row(path: &Path) -> Option<Value> {
 
 /// Says which open sessions work, from the turns in their transcripts. Codex itself does not say it.
 pub fn note_busy(store: &Store, live: &mut [LiveSession]) -> Res<()> {
+    for (session, what, why) in std::mem::take(&mut *held(&NEWS)) {
+        note_of(&store.conn, Some(Agent::Codex), &session, what, &why);
+    }
     for session in live.iter_mut().filter(|session| session.agent == Agent::Codex) {
         session.busy = if ours().contains_key(&session.session) {
             Some(true)
@@ -96,8 +100,12 @@ fn ours() -> MutexGuard<'static, BTreeMap<String, u32>> {
     OURS.lock().unwrap_or_else(|e| e.into_inner())
 }
 
+/// What the log does not have yet: the threads that wait for these programs have no graph.
+static NEWS: Mutex<Vec<(String, What, String)>> = Mutex::new(Vec::new());
+
 pub fn began(session: &str, program: u32) {
     ours().insert(session.into(), program);
+    held(&NEWS).push((session.into(), What::ProgramStarted, String::new()));
 }
 
 /// The name of the turn that a program of ours runs in this session, for `stop`. Codex itself tells it to nobody.
@@ -126,8 +134,20 @@ pub fn stop(home: &Path, session: &str, turn: &str) -> Res<bool> {
     Err("Codex did not stop. Look at the session.".into())
 }
 
-pub fn ended(session: &str) {
+/// Whether the turn with this name still runs. `stop` waits itself for one of a program of ours.
+pub fn runs(home: &Path, session: &str, turn: &str) -> Res<bool> {
+    if turn.starts_with("run-") {
+        Ok(our_turn(session).as_deref() == Some(turn))
+    } else {
+        server::runs(home, session, turn)
+    }
+}
+
+/// `code` is how the program ended, when it said so.
+pub fn ended(session: &str, code: Option<i32>) {
     ours().remove(session);
+    let code = code.map_or(String::new(), |code| format!("code {code}"));
+    held(&NEWS).push((session.into(), What::ProgramEnded, code));
 }
 
 /// Whether a finished session goes on with a follow-up here, or why Codex cannot do that. False without Codex.

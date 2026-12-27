@@ -72,6 +72,17 @@ impl App {
         Ok(())
     }
 
+    /// The same for the last one that failed in one of these sessions.
+    pub fn send_last_again(&self, sessions: &[String]) -> Reply<()> {
+        for session in sessions {
+            let queue = self.agents.queue(&self.graph()?.store(), session).map_err(text)?;
+            if let Some(last) = queue.iter().rfind(|one| one.failed.is_some()) {
+                return self.send_again(session, last.id);
+            }
+        }
+        Err("Nothing is left to send again.".into())
+    }
+
     /// Gives a waiting follow-up new words. `was` is its text as it was shown.
     pub fn reword(&self, session: &str, id: i64, was: &str, message: &str) -> Reply<()> {
         if let Some((computer, _)) = self.elsewhere(session)? {
