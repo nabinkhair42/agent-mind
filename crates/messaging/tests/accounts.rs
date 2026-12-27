@@ -3,6 +3,8 @@
 
 #![expect(clippy::unwrap_used, reason = "a test ends where something fails")]
 
+#[path = "codex_line/stand_in.rs"]
+mod codex;
 #[path = "claude_line/stand_in.rs"]
 mod stand_in;
 
@@ -54,13 +56,10 @@ fn agent(name: &str, args: &[String]) {
         ("claude", "agents") => println!("{}", fs::read_to_string(folder.join("rows")).unwrap_or("[]".into())),
         ("claude", "stop") | ("codex", "login") => {}
         ("claude", "-p") => stand_in::claude(args),
+        ("codex", "app-server") if env::current_dir().unwrap().ends_with("shop") => codex::app_server(args, folder),
         ("codex", "app-server") => {
             let model = if account.is_some() { "gpt-work" } else { "gpt-usual" };
             println!("{}", json!({ "id": 1, "result": { "data": [{ "model": model }] } }));
-        }
-        ("codex", "exec") => {
-            let id = if args[1] == "resume" { &args[3] } else { "77777777-0000-4000-8000-000000000001" };
-            println!("{}", json!({ "type": "thread.started", "thread_id": id }));
         }
         other => panic!("{other:?}"),
     }

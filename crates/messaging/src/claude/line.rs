@@ -2,22 +2,17 @@
 //! that it goes on with (ADR 0028). Each session has a program of its own. It lives as long as the session works and a
 //! little longer. After that, or after AgentMind ended, it is a finished session that goes on with the next follow-up.
 
-mod cut_off;
 mod now;
 mod session;
 
 use super::account::REFUSED_THERE;
-use crate::delivery::{change, set_status};
+use crate::delivery::{change, given, set_status};
 use crate::line::{self, Line as _};
-use crate::silent::CONTINUE;
-use crate::{Agent, LiveSession, Res, SCHEMA, note_of};
+use crate::{Agent, LiveSession, Res, SCHEMA, cut_off, note_of};
 use agentmind::store::Store;
 use agentmind::turns::{self, Why};
-pub use cut_off::go_on;
 use now::Note;
-use rusqlite::{OptionalExtension, params};
 pub use session::{Opens, Rights, Session, in_mode};
-use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
@@ -30,12 +25,6 @@ const UNREACHED: &str = "Claude Code could not reach its server. Look at your co
 
 pub fn ours(session: &str) -> Option<Arc<Session>> {
     line::own(session)
-}
-
-/// Ends the program of a session, and forgets a turn that was cut off.
-pub fn end(data: &Path, session: &str) {
-    line::end(session);
-    cut_off::over(data, session);
 }
 
 /// The sessions that AgentMind runs, with the processes of their programs.
@@ -62,10 +51,7 @@ fn settle(store: &Store, session: &Session) -> Res<()> {
     if !notes.is_empty() {
         store.conn.execute_batch(SCHEMA)?;
     }
-    let row = |key: &str| -> rusqlite::Result<Option<i64>> {
-        let sql = "SELECT id FROM follow_up WHERE session = ?1 AND key = ?2 AND status IN ('sending', 'given') ORDER BY id DESC LIMIT 1";
-        store.conn.query_row(sql, params![session.id, key], |row| row.get(0)).optional()
-    };
+    let row = |key: &str| given(store, &session.id, key);
     for note in notes {
         match note {
             Note::Read(key) => {
@@ -87,15 +73,12 @@ fn settle(store: &Store, session: &Session) -> Res<()> {
                 }
             }
             Note::Failed => change(store, &session.id, |db| turns::stops(db, &session.id, Why::Error))?,
-            Note::Unreached => cut_off::says(store, &session.id, CONTINUE, Some(UNREACHED))?,
+            Note::Unreached => cut_off::fails(store, &session.id, None, UNREACHED)?,
             Note::Refused(words) => cut_off::says(store, &session.id, &words, Some(REFUSED_THERE))?,
-            Note::Silent(unread) => match unread.map(|key| row(&key)).transpose()?.flatten() {
-                Some(row) => {
-                    set_status(store, &session.id, row, &format!("failed: {SILENT}"))?;
-                    change(store, &session.id, |db| turns::stops(db, &session.id, Why::Error))?;
-                }
-                None => cut_off::says(store, &session.id, CONTINUE, Some(SILENT))?,
-            },
+            Note::Silent(unread) => {
+                let row = unread.map(|key| row(&key)).transpose()?.flatten();
+                cut_off::fails(store, &session.id, row, SILENT)?;
+            }
         }
     }
     Ok(())

@@ -20,7 +20,7 @@ agents) cat "$FAKE/claude-agents" ;;
 esac
 "#;
 
-/// It answers each message at once, and writes that down. The size of what it got keeps the times apart.
+/// It answers each message at once, and writes that down. A task runs in its app server, which ends after one turn. The size of what it got keeps the times apart.
 const CODEX: &str = r#"#!/bin/sh
 write_down() {
   text=$(printf %s "$2" | sed 's/["\\]/\\&/g' | awk '{ printf "%s%s", (NR > 1 ? "\\n" : ""), $0 }')
@@ -47,13 +47,38 @@ esac
 [ ! -e "$FAKE/refuse" ] || { echo "made-up reason" >&2; exit 1; }
 case "$1" in
 login) ;;
-exec)
-  id=44444444-4444-4444-4444-444444444444
-  cat > "$FAKE/codex-task"
-  pwd > "$FAKE/codex-in"
-  [ "$2" != resume ] || id=$4
-  echo "{\"type\":\"thread.started\",\"thread_id\":\"$id\"}"
-  [ "$2" != resume ] || write_down "$id" "$(cat "$FAKE/codex-task")" slowly ;;
+app-server)
+  [ "$2" != proxy ] || exit 1
+  thread=44444444-4444-4444-4444-444444444444
+  tell() { printf '{"method":"%s","params":{"threadId":"%s",%s}}\n' "$1" "$thread" "$2"; }
+  item() { tell "item/$1" "\"item\":{\"type\":\"$2\",\"id\":\"$2\",$3}"; }
+  while read -r line; do
+    id=$(printf %s "$line" | sed 's/^{"id":\([0-9]*\).*/\1/')
+    answer='{}'
+    case "$line" in
+    *'"method":"initialized"'*) continue ;;
+    *'"method":"thread/'*)
+      case "$line" in *'"method":"thread/resume"'*)
+        thread=$(printf %s "$line" | sed 's/.*"threadId":"\([^"]*\)".*/\1/') slowly=yes ;;
+      esac
+      answer="{\"thread\":{\"id\":\"$thread\"}}" ;;
+    *'"method":"turn/start"'*)
+      answer='{"turn":{"id":"turn-1"}}'
+      text=$(printf %s "$line" | sed 's/.*"type":"text","text":"//; s/"}\].*//; s/\\n/\
+/g; s/\\"/"/g')
+      printf %s "$text" > "$FAKE/codex-task"
+      pwd > "$FAKE/codex-in" ;;
+    esac
+    printf '{"id":%s,"result":%s}\n' "$id" "$answer"
+    case "$line" in *'"method":"turn/start"'*)
+      item started reasoning '"summary":["**Counting apples**\n\nI look."]'
+      [ -z "$slowly" ] || write_down "$thread" "$text" slowly
+      item completed reasoning '"summary":["**Counting apples**\n\nI look."]'
+      item completed agentMessage '"text":"Three apples."'
+      tell turn/completed '"turn":{"id":"turn-1","status":"completed"}'
+      exit ;;
+    esac
+  done ;;
 *) printf '%s|' "$@" >> "$FAKE/codex-got"; write_down "$3" "${4#--message=}" ;;
 esac
 "#;

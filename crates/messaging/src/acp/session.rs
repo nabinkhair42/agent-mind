@@ -1,22 +1,23 @@
 //! One session that a program of AgentMind runs over the Agent Client Protocol: how it opens, what it is asked, and how it
 //! ends. What it tells meanwhile is in `now.rs`.
 
-use super::link::{Failed, Link, answer};
 use super::log::Log;
 use super::now::{Note, Now, Prompt, What};
 use super::provider::{Provider, Steers};
 use crate::agents::{QUICK, SLOW};
 use crate::delivery::{Claimed, Sent, UNSURE};
-use crate::line::Line;
+use crate::line::{Line, Timed};
+use crate::link::{Failed, Link, answer};
+use crate::pipe::Pipe;
 use crate::queue::offered;
 use crate::{Agent, Command, LiveSession, Res, is_id};
-use agentmind::live::{Answer, Did, now};
+use agentmind::live::{Answer, now};
 use agentmind::models::{Choice, Model};
 use agentmind::modes::{self, Modes};
 use agentmind::store::{Store, held};
 use serde_json::{Value, json};
 use std::path::Path;
-use std::sync::mpsc::{Receiver, channel};
+use std::sync::mpsc::Receiver;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
@@ -26,9 +27,6 @@ const IDLE: Duration = Duration::from_secs(5 * 60);
 const STOPS: Duration = Duration::from_secs(6);
 /// How long the commands may take to come after a session began.
 const LISTS: Duration = Duration::from_secs(2);
-
-/// What happened, and when.
-type Timed = (Did, i64);
 
 /// What a program begins with.
 #[derive(Clone, Copy)]
@@ -52,7 +50,12 @@ pub struct Session {
 impl Session {
     /// Starts the program, and in it a session in `folder`. `free` is for the mode without checks. Can take a minute.
     pub fn open(provider: &'static Provider, folder: &Path, what: Opens, free: bool) -> Res<Arc<Self>> {
-        let (link, output) = Link::open(provider, if free { provider.freeing() } else { &[] }, folder)?;
+        let setup = |command: &mut std::process::Command| {
+            command.args(provider.args).args(if free { provider.freeing() } else { &[] }).current_dir(folder);
+            Ok(())
+        };
+        let (pipe, output) = Pipe::open(&provider.place(), &setup, |_| {})?;
+        let link = Link::new(pipe, true);
         let (cwd, news) = (folder.to_string_lossy().into_owned(), Condvar::new());
         let session =
             Arc::new(Self { provider, link, cwd, started_at: now(), now: Mutex::new(Now::new(provider, free)), news });
@@ -356,10 +359,7 @@ impl Line for Session {
     }
 
     fn join(&self) -> (Vec<Timed>, Receiver<Timed>) {
-        let (tell, told) = channel();
-        let mut now = held(&self.now);
-        now.pages.push(tell);
-        (now.told.clone(), told)
+        held(&self.now).heard.join()
     }
 
     fn commands(&self) -> Vec<Command> {

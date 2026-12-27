@@ -4,12 +4,12 @@
 use crate::agents::BUILT_IN;
 use crate::claude::asked::{decision, wants};
 use crate::claude::live::Told;
+use crate::line::Heard;
 use crate::{Command, What};
 use agentmind::live::{Answer, Did, now};
 use agentmind::models::is_id;
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, HashSet};
-use std::sync::mpsc::Sender;
 use std::time::{Duration, Instant};
 
 /// What the graph of this computer has to know about a session, see `line::settle`.
@@ -76,9 +76,7 @@ pub struct Now {
     pub pid: Option<u64>,
     told: Told,
     step: u64,
-    /// The turn so far, for a page that opens now.
-    pub so_far: Vec<(Did, i64)>,
-    pub pages: Vec<Sender<(Did, i64)>>,
+    pub heard: Heard,
     pub notes: Vec<Note>,
     /// When the last row came.
     pub last: Instant,
@@ -109,8 +107,7 @@ impl Now {
             pid: None,
             told: Told::default(),
             step: 0,
-            so_far: Vec::new(),
-            pages: Vec::new(),
+            heard: Heard::default(),
             notes: vec![Note::Log(What::ProgramStarted, String::new())],
             last: Instant::now(),
             gone: false,
@@ -242,7 +239,7 @@ impl Now {
         self.turn = Some(name.clone());
         (self.stops, self.answered, self.step, self.told) = (false, false, 0, Told::default());
         self.words.clear();
-        self.so_far.clear();
+        self.heard.clear();
         self.tell(Did::Began);
         self.tell(Did::Turn(name));
     }
@@ -258,7 +255,7 @@ impl Now {
         }
         self.tell(Did::Over);
         self.turn = None;
-        self.so_far.clear();
+        self.heard.clear();
     }
 
     /// The program is gone, and the turn with it. `code` is how it ended, when it said so.
@@ -270,22 +267,12 @@ impl Now {
         }
         self.end();
         self.gone = true;
-        self.pages.clear();
+        self.heard.leave();
     }
 
     fn tell(&mut self, did: Did) {
-        if self.turn.is_none() {
-            return;
-        }
-        let at = now();
-        self.pages.retain(|page| page.send((did.clone(), at)).is_ok());
-        // A page that opens later gets the pieces of a text as one.
-        match (&did, self.so_far.last_mut()) {
-            (
-                Did::Says { id, text, more: true } | Did::Thinks { id, text, more: true },
-                Some((Did::Says { id: last, text: all, .. } | Did::Thinks { id: last, text: all, .. }, _)),
-            ) if id == last => all.push_str(text),
-            _ => self.so_far.push((did, at)),
+        if self.turn.is_some() {
+            self.heard.tell(did, now());
         }
     }
 

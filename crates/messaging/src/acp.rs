@@ -3,7 +3,6 @@
 //! After that, or after AgentMind ended, it is a finished session that goes on with the next follow-up.
 
 mod form;
-mod link;
 mod log;
 mod now;
 mod provider;
@@ -11,7 +10,7 @@ mod session;
 mod told;
 
 use crate::agents::{self, QUICK};
-use crate::delivery::{Claimed, change, set_status, with_pictures};
+use crate::delivery::{Claimed, change, given, set_status, with_pictures};
 use crate::line::{self, Line as _};
 use crate::{Agent, Blocked, LiveSession, REFUSED, Res, free, note_of};
 use agentmind::models::{Choice, Model};
@@ -21,7 +20,6 @@ use agentmind::{turns, usage};
 use now::Note;
 use provider::provider;
 pub use provider::{running, takes};
-use rusqlite::{OptionalExtension, params};
 use session::{Opens, Session};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -157,8 +155,7 @@ fn settle(store: &Store, session: &Session) -> Res<()> {
     for note in notes {
         match note {
             Note::Read(key) => {
-                let sql = "SELECT id FROM follow_up WHERE session = ?1 AND key = ?2 AND status IN ('sending', 'given') ORDER BY id DESC LIMIT 1";
-                if let Some(row) = store.conn.query_row(sql, params![id, key], |row| row.get(0)).optional()? {
+                if let Some(row) = given(store, id, &key)? {
                     set_status(store, id, row, "sent")?;
                 }
             }

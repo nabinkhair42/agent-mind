@@ -235,8 +235,6 @@ impl Page {
         }
         if self.helper() {
             live.turn = None; // A sub-agent ends with the turn of its session.
-        } else if live.turn.is_none() && matches!(self.source, Some(Source { agent: Agent::Codex, .. })) {
-            live.turn = messaging::codex_turn(self.lead.rsplit(':').next().unwrap_or_default());
         } else if live.turn.is_none()
             && matches!(self.source, Some(Source { agent: Agent::Claude, .. }))
             && open.as_ref().is_some_and(|open| open.busy == Some(true) || open.needs_you.is_some())

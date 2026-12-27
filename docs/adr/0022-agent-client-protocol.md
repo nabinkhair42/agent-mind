@@ -27,7 +27,7 @@ Cursor writes no transcript for these sessions. So AgentMind writes one, in the 
 
 ## Consequences
 
-- Quitting AgentMind ends the turns that run in these four. Claude Code and Codex go on. (Claude Code no longer, since [decision 0028](0028-a-direct-line-to-claude.md).)
+- Quitting AgentMind ends the turns that run in these four. Claude Code and Codex go on. (Neither does any longer, since decisions [0028](0028-a-direct-line-to-claude.md) and [0030](0030-one-keeper-one-contract.md).)
 - Sessions that Cursor's own windows began cannot go on here: its server finds only its own. The same holds for Antigravity's App and editor, and for version 2 of Kiro's command line.
 - Copilot's lock files are not documented. If they go away, an open terminal session looks closed.
 - All of it was built from documentation, public source and recorded rows, and tested with stand-ins. Only the first messages of Cursor were tried with the real program.

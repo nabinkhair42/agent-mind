@@ -1,16 +1,15 @@
 //! One Claude Code session that a program of AgentMind runs: how it opens, what it is asked, and how it ends. What it tells
 //! meanwhile is in `now.rs`.
 
-use super::cut_off;
 use super::now::{Note, Now};
 use crate::accounts;
 use crate::agents::{QUICK, SLOW, collect, read};
 use crate::claude::{MODE, refused, wake};
 use crate::delivery::{Sent, UNSURE};
-use crate::line::Line;
+use crate::line::{Line, Timed};
 use crate::pipe::Pipe;
-use crate::{Agent, Blocked, Command, Error, LiveSession, Res, What, signal};
-use agentmind::live::{Answer, Did, now};
+use crate::{Agent, Blocked, Command, Error, LiveSession, Res, What, cut_off, signal};
+use agentmind::live::{Answer, now};
 use agentmind::models::Choice;
 use agentmind::secrets::clean;
 use agentmind::store::{Store, clip, held};
@@ -33,9 +32,6 @@ const ENDED: &str = "Claude Code ended a moment ago, so nothing was sent. Send t
 const OURS: &str = "AGENTMIND_LINE";
 /// With this, Claude Code says when a turn begins and ends.
 const STATES: &str = "CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS";
-
-/// What happened, and when.
-type Timed = (Did, i64);
 
 /// What a program begins with.
 #[derive(Clone, Copy)]
@@ -161,9 +157,9 @@ impl Session {
         let after = (now.turn.is_some(), now.asks(), now.answered);
         if before != after {
             if !after.0 {
-                cut_off::over(&self.data, &self.id);
+                cut_off::over(&self.data, Agent::Claude, &self.id);
             } else if !now.stops {
-                cut_off::runs(&self.data, &self.id, after.2);
+                cut_off::runs(&self.data, Agent::Claude, &self.id, after.2);
             }
         }
         drop(now);
@@ -295,7 +291,7 @@ impl Session {
             let unread = now.unread();
             now.notes.push(Note::Silent(unread));
         }
-        cut_off::over(&self.data, &self.id);
+        cut_off::over(&self.data, Agent::Claude, &self.id);
         self.close();
     }
 
@@ -340,7 +336,7 @@ impl Line for Session {
                 return Ok(false);
             }
             now.stops = true;
-            cut_off::over(&self.data, &self.id);
+            cut_off::over(&self.data, Agent::Claude, &self.id);
         }
         let (tell, told) = channel();
         // Else a follow-up that waits for the next step would begin a turn of its own.
@@ -370,10 +366,7 @@ impl Line for Session {
     }
 
     fn join(&self) -> (Vec<Timed>, Receiver<Timed>) {
-        let (tell, told) = channel();
-        let mut now = held(&self.now);
-        now.pages.push(tell);
-        (now.so_far.clone(), told)
+        held(&self.now).heard.join()
     }
 
     fn commands(&self) -> Vec<Command> {
