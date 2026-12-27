@@ -13,6 +13,7 @@ use crate::ui::popup::Opens;
 use crate::ui::{SendNow, StopEditing, folder, icons, session_menu};
 use agentmind_desktop::app::Mode;
 use agentmind_desktop::graph::{Agent, Paused, Session, State};
+use agentmind_desktop::keeper::{self, Able};
 use agentmind_desktop::task::Picked;
 use agentmind_desktop::words::{self, AddOn, Notice, Step};
 use gpui_kit::component::{
@@ -113,8 +114,10 @@ fn computer(session: &Session) -> Option<Div> {
 }
 
 impl Composer {
+    /// From the click on, and then for as long as the engine says so.
     fn is_stopping(&self) -> bool {
-        self.turn.is_some() && self.stopping == self.turn
+        let session = self.session.as_ref().is_some_and(|session| session.state == State::Stopping);
+        session || self.turn.is_some() && self.stopping == self.turn
     }
 
     /// A few words below the text, all of it for the pointer, and what can be done about it.
@@ -298,34 +301,38 @@ impl Composer {
         why.children(now.sentence.clone().map(|why| known(words::brief(&why), why))).into_any_element()
     }
 
-    /// The button at the end, which sends the text, saves it or stops the agent.
-    fn sends(&self, now: &Now, cx: &Context<Self>) -> impl IntoElement + use<> {
+    /// The button at the end, which sends the text, saves it or stops the agent. Where nobody can stop it from here, the words
+    /// say where.
+    fn sends(&self, now: &Now, cx: &Context<Self>) -> AnyElement {
         let Now { session, other, editing, open, empty, .. } = now;
         let (editing, open, empty) = (*editing, *open, *empty);
-        let stops = self.turn.is_some() && empty && !editing;
-        // It works, and nobody can stop it from here.
-        let kept = !stops
-            && empty
-            && open
-            && !editing
-            && other.is_none()
-            && (session.state == State::Working || session.needs_you.is_some());
+        let stop = keeper::can(session, self.turn.is_some()).stop;
+        let free = empty && !editing && other.is_none();
+        let stops = free && (stop.yes() || self.is_stopping());
+        if free && !stops && stop == Able::There {
+            let there = SharedString::from(words::stop_there(session));
+            let words = div().max_w(theme::COMPUTER).text_size(theme::SMALL).text_color(cx.theme().muted_foreground);
+            return words.child(known(there.clone(), there)).into_any_element();
+        }
         let sends: SharedString = match other {
             _ if stops => "Stop the agent".into(),
-            _ if kept => words::stop_there(session).into(),
             _ if editing => "Save the follow-up".into(),
             Some((agent, _)) => format!("Go on with {}", words::agent(Some(*agent)).unwrap_or_default()).into(),
             None => "Send the follow-up".into(),
         };
-        let can = if stops { !self.is_stopping() } else { open && !empty && !self.chooser.read(cx).adding() };
+        let can = if stops {
+            self.turn.is_some() && !self.is_stopping()
+        } else {
+            open && !empty && !self.chooser.read(cx).adding()
+        };
         let send =
             send_button(sends.clone(), can, cx)
                 .when(editing, |b| b.icon(IconName::Check))
-                .when(stops || kept, |b| b.icon(Icon::empty().path("stop.svg")))
+                .when(stops, |b| b.icon(Icon::empty().path("stop.svg")))
                 .on_click(cx.listener(
                     move |this, _, window, cx| if stops { this.stop(cx) } else { this.send(false, window, cx) },
                 ));
-        tipped(sends, send)
+        tipped(sends, send).into_any_element()
     }
 
     /// Finds out whether the box has room for all its words.
@@ -375,7 +382,8 @@ impl Render for Composer {
         let notice = notice.filter(|_| !self.permission.as_ref().is_some_and(|asked| asked.answerable()));
         let trouble = {
             let drafts = self.shared.drafts();
-            drafts.problem(&session.id).or_else(|| drafts.problem(&add_on(&session))).cloned()
+            let known = drafts.problem(&session.id).or_else(|| drafts.problem(&add_on(&session))).cloned();
+            words::still(&session).filter(|_| !self.is_stopping()).or(known)
         };
         let question = self.question(&session, window, cx);
         let (tray, add) =
@@ -433,7 +441,7 @@ impl Render for Composer {
             .on_prepaint(move |bounds, _, cx| Self::measure(&this, bounds, cx));
         let both = v_flex()
             .key_context("Prompt")
-            .when(now.session.joinable && !editing, |d| {
+            .when(keeper::can(&now.session, false).now.yes() && !editing, |d| {
                 d.on_action(cx.listener(|this, _: &SendNow, window, cx| this.send_at_once(window, cx)))
             })
             .w_full()

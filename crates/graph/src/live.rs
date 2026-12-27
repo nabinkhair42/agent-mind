@@ -101,6 +101,8 @@ pub struct Live {
     pub turn: Option<String>,
     /// What it asks the person at this moment, when the agent tells it.
     pub permission: Option<Permission>,
+    /// The person answered that, and the agent has not taken it yet.
+    pub answering: bool,
     /// What the agent itself says while it works, such as "Calculating…". Empty when it says nothing.
     pub word: String,
     /// What it has to do in this turn, when it keeps a list. Empty for a computer with an older AgentMind.
@@ -136,6 +138,7 @@ impl Live {
             waited: self.waited.clamp(0, now),
             turn: self.turn.filter(|turn| is_id(turn)),
             permission: self.permission.map(Permission::checked),
+            answering: self.answering,
             word: line(&self.word),
             todos: todo::checked(&self.todos),
             note: String::new(),

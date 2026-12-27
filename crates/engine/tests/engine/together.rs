@@ -343,7 +343,7 @@ pub fn a_turn_there_is_followed(here: &Here, ben: &Ben, other: &Arc<App>) {
     assert!(until_true(10, &said), "the conversation has the words as soon as they are whole");
     drop(page);
     here.until(40, &|find| {
-        find(theirs).is_some_and(|s| s.state == State::Finished && s.goes_on && s.queued == 0 && s.failed.is_none())
+        find(theirs).is_some_and(|s| s.is_closed() && s.goes_on && s.queued == 0 && s.failed.is_none())
     });
     assert_eq!(fs::read_to_string(root.join("codex-task")).unwrap(), format!("{}Too late?", told("Follow-up")));
     assert!(!here.got().contains("Too late?"));
@@ -406,7 +406,7 @@ pub fn a_session_there_says_who_can_go_on(here: &Here, ben: &Ben) {
     note("danger-full-access");
     let refused = "Only the person at that computer can go on with this session.";
     here.until(40, &|find| {
-        find(theirs).is_some_and(|s| s.state == State::Finished && !s.goes_on && s.blocked.as_deref() == Some(refused))
+        find(theirs).is_some_and(|s| s.is_closed() && !s.goes_on && s.blocked.as_deref() == Some(refused))
     });
     note("workspace-write");
     here.until(40, &|find| find(theirs).is_some_and(|s| s.goes_on && s.blocked.is_none()));
@@ -443,7 +443,7 @@ pub fn only_an_own_device_can_do_more(other: &Arc<App>, their_changes: &Receiver
     let ana = other.computers()[1].id.clone();
     let goes_on = |goes: bool| {
         wait_for(other, their_changes, 40, &|find| {
-            find("@1/ses_made_up").is_some_and(|s| s.state == State::Finished && s.goes_on == goes)
+            find("@1/ses_made_up").is_some_and(|s| s.is_closed() && s.goes_on == goes)
         })
     };
     goes_on(false);
@@ -504,7 +504,7 @@ pub fn it_follows_the_agents_of_a_session_here(here: &Here, other: &Arc<App>, th
     assert_eq!(words(other, &received[0].0), ["Round once, password=[secret removed: password]"]);
     assert_eq!(other.detail(&received[0].0).unwrap().files, ["cart.rs"]);
     fs::write(root.join("claude-agents"), "[]").unwrap();
-    here.until(40, &|find| find(ASKS).is_some_and(|s| s.state == State::Finished && s.agents_working == 0));
+    here.until(40, &|find| find(ASKS).is_some_and(|s| s.is_closed() && s.agents_working == 0));
     wait_for(other, their_changes, 40, &|find| find(&shared).is_some_and(|s| s.agents_working == 0));
     assert_eq!(agents(other, &format!("session:{shared}")), listed("@1/", SubAgentState::Unknown));
     assert!(app.sub_agents(asks).unwrap().complete, "everything was read once");

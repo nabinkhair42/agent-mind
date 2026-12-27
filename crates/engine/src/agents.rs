@@ -12,6 +12,9 @@ use crate::awake;
 use crate::error::Res;
 use crate::graph::{Agent, LiveMap};
 use crate::import::{self, Reading};
+#[cfg(test)]
+use crate::keeper::Fact;
+use crate::keeper::Keeper;
 use crate::team::Others;
 use agentmind::live::Doing;
 use agentmind::models::Choice;
@@ -19,6 +22,9 @@ use agentmind::store::{Store, clip, held};
 use agentmind::turns;
 use agentmind::{pictures, secrets, steps};
 use agentmind_messaging as messaging;
+#[cfg(test)]
+use agentmind_messaging::facts::Source;
+#[cfg(test)]
 use agentmind_sync::LiveSession;
 use read::read;
 use rounds::{deliver, tend, watch};
@@ -45,8 +51,8 @@ const LONGEST_STOP: Duration = Duration::from_secs(35);
 
 #[derive(Default)]
 pub struct Agents {
-    /// By the agent's name. One that is missing was not asked yet.
-    said: Mutex<HashMap<&'static str, Said>>,
+    /// What every session does.
+    pub keeper: Arc<Keeper>,
     /// By the agent's name, what `messaging::goes_on` said last.
     goes_on: Mutex<HashMap<&'static str, Result<bool, messaging::Blocked>>>,
     /// By the agent's name, whether a new task can start with it here.
@@ -86,15 +92,6 @@ enum Part {
     Awake,
 }
 
-/// What an agent said about its open sessions when it last answered.
-#[derive(Clone, PartialEq, Default)]
-struct Said {
-    live: LiveMap,
-    known: bool,
-    /// It did not answer the last time. The second time in a row, `live` no longer counts.
-    silent: bool,
-}
-
 impl Agents {
     pub fn start(self: &Arc<Self>, folders: &Folders, team: &Arc<Others>, changed: impl Fn() + Clone + Send + 'static) {
         let (tell, others) = (changed.clone(), team.clone());
@@ -102,6 +99,7 @@ impl Agents {
             tell();
             others.tell();
         };
+        self.keeper.tells(tell_all.clone());
         // Until all are there, nobody can wake another one.
         let mut parts = held(&self.parts);
         let mut add = |part, (wake, thread)| parts.push(Running { part, wake, thread });
@@ -193,14 +191,10 @@ impl Agents {
         }
     }
 
-    /// The session on this computer with this id, when it is open.
-    pub fn open(&self, session: &str) -> Option<LiveSession> {
-        held(&self.said).values().filter(|said| said.known).find_map(|said| said.live.get(session).cloned())
-    }
-
     #[cfg(test)]
     pub fn set_open(&self, session: &str, open: LiveSession) {
-        self.hear(Agent::Claude, Some([(session.into(), open)].into()));
+        let fact = Fact { from: Source::List, age: 0, says: open };
+        self.keeper.hear(Agent::Claude, [(session.into(), vec![fact])].into(), Instant::now(), false);
     }
 
     #[cfg(test)]
@@ -208,35 +202,30 @@ impl Agents {
         *held(&self.resumes) = resumes;
     }
 
-    /// The open sessions of every agent that answers.
-    pub fn live(&self) -> LiveMap {
-        held(&self.said).values().filter(|said| said.known).flat_map(|said| said.live.clone()).collect()
-    }
-
     /// What a session here does, by the agent's own id.
     fn does(&self, store: &Store, session: &str) -> messaging::Does {
         let id = format!("session:{session}");
-        match self.open(&id) {
-            Some(open) if open.needs_you.is_some() || open.busy == Some(true) => messaging::Does::Works,
+        match self.keeper.open(&id) {
+            Some(open) if open.works() => messaging::Does::Works,
             Some(open) if open.busy == Some(false) => messaging::Does::Rests,
             Some(_) => messaging::Does::Unknown,
             None => {
                 let path = steps::transcript(&store.conn, &id).ok().and_then(|(path, _)| path);
                 match path.map(|path| Agent::of_source(&path)) {
-                    Some(agent) if !self.silent().contains_key(agent.name()) => messaging::Does::Closed,
+                    Some(agent) if !self.keeper.silent().contains_key(agent.name()) => messaging::Does::Closed,
                     _ => messaging::Does::Unknown,
                 }
             }
         }
     }
 
-    /// The sessions here whose follow-ups wait although the session is free, by the graph's id. `live` is what `live`
-    /// returned.
+    /// The sessions here whose follow-ups wait although the session is free, by the graph's id. `live` is what
+    /// `Keeper::live` returned.
     pub fn paused(&self, store: &Store, live: &LiveMap) -> Res<HashMap<String, turns::Pause>> {
         let all = turns::paused(&store.conn)?.into_iter().map(|(session, pause)| (format!("session:{session}"), pause));
         Ok(all
             .filter(|(session, pause)| match live.get(session) {
-                Some(open) => open.busy != Some(true) && (!pause.over || open.agent == Agent::Codex.name()),
+                Some(open) => open.busy != Some(true) && (!pause.over || messaging::facts::stays_stopped(&open.agent)),
                 None => !pause.over,
             })
             .collect())
@@ -262,34 +251,6 @@ impl Agents {
 
     pub fn vscode_runs(&self) -> bool {
         self.vscode.load(Ordering::Relaxed)
-    }
-
-    /// The agents of which nobody knows what their sessions do, by name: none when it was not asked yet, or else what was
-    /// open when it last answered.
-    pub fn silent(&self) -> HashMap<&'static str, Option<LiveMap>> {
-        let said = held(&self.said);
-        let unknown = |agent: Agent| match said.get(agent.name()) {
-            None => Some((agent.name(), None)),
-            Some(said) => (!said.known).then(|| (agent.name(), Some(said.live.clone()))),
-        };
-        messaging::ASKED.into_iter().filter_map(unknown).collect()
-    }
-
-    /// Takes in what an agent answered, or that it did not. Returns whether that is new.
-    fn hear(&self, agent: Agent, answer: Option<LiveMap>) -> bool {
-        let mut all = held(&self.said);
-        let before = all.get(agent.name());
-        let now = match answer {
-            Some(live) => Said { live, known: true, silent: false },
-            None => {
-                let last = before.cloned().unwrap_or_default();
-                // One slow answer says nothing yet.
-                Said { known: last.known && !last.silent, silent: true, ..last }
-            }
-        };
-        let new = before.is_none_or(|before| (before.known, &before.live) != (now.known, &now.live));
-        all.insert(agent.name(), now);
-        new
     }
 
     /// Whether the finished sessions of an agent here go on with a follow-up, or why it cannot do that yet. False while

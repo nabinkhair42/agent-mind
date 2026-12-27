@@ -229,17 +229,21 @@ fn a_sign_of_the_mod_has_the_agents_asked_at_once() {
 fn an_agent_that_does_not_answer_twice_leaves_its_sessions_unknown() {
     let agents = Agents::default();
     let open = LiveMap::from([("session:a".to_string(), LiveSession::default())]);
-    assert_eq!(agents.silent().len(), messaging::ASKED.len());
-    assert!(agents.silent()["codex"].is_none(), "not asked yet");
-    assert!(agents.hear(Agent::Codex, Some(open.clone())) && !agents.hear(Agent::Codex, Some(open.clone())));
-    assert!(!agents.silent().contains_key("codex"));
-    assert!(!agents.hear(Agent::Codex, None), "one slow answer says nothing yet");
-    assert_eq!(agents.live(), open);
-    assert!(agents.hear(Agent::Codex, None) && !agents.hear(Agent::Codex, None));
-    assert_eq!((agents.live(), agents.silent()["codex"].clone()), (LiveMap::new(), Some(open)));
-    assert!(agents.hear(Agent::OpenCode, None), "it never answered");
-    assert_eq!(agents.silent()["opencode"], Some(LiveMap::new()));
-    assert!(agents.hear(Agent::Codex, Some(LiveMap::new())) && !agents.silent().contains_key("codex"));
+    let fact = Fact { from: Source::List, age: 0, says: LiveSession::default() };
+    let facts = HashMap::from([("session:a".to_string(), vec![fact])]);
+    let hears = |agent, facts: &HashMap<_, _>, silent| agents.keeper.hear(agent, facts.clone(), Instant::now(), silent);
+    let nothing = HashMap::new();
+    assert_eq!(agents.keeper.silent().len(), messaging::ASKED.len());
+    assert!(agents.keeper.silent()["codex"].is_none(), "not asked yet");
+    assert!(hears(Agent::Codex, &facts, false) && !hears(Agent::Codex, &facts, false));
+    assert!(!agents.keeper.silent().contains_key("codex"));
+    assert!(!hears(Agent::Codex, &nothing, true), "one slow answer says nothing yet");
+    assert_eq!(agents.keeper.live(), open);
+    assert!(hears(Agent::Codex, &nothing, true) && !hears(Agent::Codex, &nothing, true));
+    assert_eq!((agents.keeper.live(), agents.keeper.silent()["codex"].clone()), (LiveMap::new(), Some(open)));
+    assert!(hears(Agent::OpenCode, &nothing, true), "it never answered");
+    assert_eq!(agents.keeper.silent()["opencode"], Some(LiveMap::new()));
+    assert!(hears(Agent::Codex, &nothing, false) && !agents.keeper.silent().contains_key("codex"));
 }
 
 #[test]

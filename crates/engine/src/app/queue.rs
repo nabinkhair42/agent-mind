@@ -138,21 +138,19 @@ impl App {
         if self.elsewhere(session)?.is_some() {
             return Err("Only the person at that computer can continue these follow-ups.".into());
         }
-        let (live, store) = (self.agents.live(), self.graph()?.store());
+        let (live, store) = (self.agents.keeper.live(), self.graph()?.store());
         let paused = self.agents.paused(&store, &live).map_err(text)?;
-        if let Some((open, pause)) =
-            live.get(session).zip(paused.get(session)).filter(|(_, pause)| pause.why == turns::Why::Stopped)
-        {
-            let agent = Agent::named(&open.agent);
-            // Opened again since the stop, Claude Code takes them.
-            if agent == Some(Agent::Codex)
-                || agent == Some(Agent::Claude) && open.started_at.is_none_or(|opened| opened <= pause.since)
-            {
-                return Err(
-                    "You stopped this session, so its agent takes nothing until you write in the session itself."
-                        .into(),
-                );
-            }
+        // Some take nothing in an open session before the person writes there, see `Session::waits_there`.
+        let waits = live.get(session).zip(paused.get(session)).is_some_and(|(open, pause)| {
+            pause.why == turns::Why::Stopped
+                && Agent::named(&open.agent).is_some_and(|agent| {
+                    messaging::facts::waits_there(agent, &open.session, open.started_at, pause.since)
+                })
+        });
+        if waits {
+            return Err(
+                "You stopped this session, so its agent takes nothing until you write in the session itself.".into()
+            );
         }
         self.agents.go_on(&store, session).map_err(text)
     }
@@ -161,7 +159,7 @@ impl App {
     /// the session is not open, and for a teammate's session: there every follow-up begins with who sent it, and nobody
     /// may run commands on somebody else's computer.
     pub fn commands(&self, session: &str) -> Reply<Vec<Command>> {
-        let live = self.agents.live();
+        let live = self.agents.keeper.live();
         let Some(agent) = live.get(session).filter(|live| live.can_send).and_then(|live| Agent::named(&live.agent))
         else {
             return Ok(Vec::new());
@@ -207,9 +205,9 @@ impl App {
     /// begins like one is queued at once, and `messaging::deliver` asks before it goes.
     fn is_command(&self, session: &str, message: &str) -> Reply<bool> {
         let Some((name, _)) = messaging::command(message) else { return Ok(false) };
-        let live = self.agents.live();
+        let live = self.agents.keeper.live();
         let agent = live.get(session).filter(|live| live.can_send).and_then(|live| Agent::named(&live.agent));
-        if matches!(agent, Some(Agent::OpenCode | Agent::Copilot)) {
+        if agent.is_some_and(messaging::facts::commands_later) {
             return Ok(true);
         }
         Ok(self.commands(session)?.iter().any(|command| command.name == name))
@@ -218,10 +216,11 @@ impl App {
     /// Ends the turn that a picture of the session named, see `Live::turn`, and never the one after it. A teammate's computer
     /// has to be there now: nothing waits for it. Can take ten seconds.
     pub fn stop_turn(&self, session: &str, turn: &str) -> Reply<()> {
-        if let Some((computer, there)) = self.elsewhere(session)? {
-            return self.team.ask(&computer, async |team| team.stop(&computer, &there, turn).await);
-        }
-        crate::team::stop(&self.folders, session.trim_start_matches("session:"), turn)?;
+        let elsewhere = self.elsewhere(session)?;
+        self.agents.keeper.stop(session, || match &elsewhere {
+            Some((computer, there)) => self.team.ask(computer, async |team| team.stop(computer, there, turn).await),
+            None => crate::team::stop(&self.folders, session.trim_start_matches("session:"), turn),
+        })?;
         self.agents.wake();
         Ok(())
     }
@@ -229,10 +228,13 @@ impl App {
     /// Answers what a picture of the session said that its agent asks, see `Live::permission`. On another computer
     /// only when that is the person's own. Can take three seconds.
     pub fn permit(&self, session: &str, id: &str, answer: &Answer) -> Reply<()> {
-        if let Some((computer, there)) = self.elsewhere(session)? {
-            return self.team.ask(&computer, async |team| team.permit(&computer, &there, id, answer).await);
-        }
-        crate::team::permit(&self.folders, session.trim_start_matches("session:"), id, answer)?;
+        let elsewhere = self.elsewhere(session)?;
+        self.agents.keeper.answer(session, id, || match &elsewhere {
+            Some((computer, there)) => {
+                self.team.ask(computer, async |team| team.permit(computer, there, id, answer).await)
+            }
+            None => crate::team::permit(&self.folders, session.trim_start_matches("session:"), id, answer),
+        })?;
         self.agents.wake();
         Ok(())
     }

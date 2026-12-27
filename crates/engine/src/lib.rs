@@ -7,6 +7,7 @@ mod error;
 pub mod files;
 pub mod graph;
 pub mod import;
+pub mod keeper;
 pub mod live;
 pub mod start;
 mod states;

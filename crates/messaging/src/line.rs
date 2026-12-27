@@ -73,6 +73,12 @@ pub fn all<T: Line>() -> Vec<Arc<T>> {
     every.into_iter().filter_map(|line| (line as Arc<dyn Any + Send + Sync>).downcast().ok()).collect()
 }
 
+/// What each of them does at this moment.
+pub fn lives() -> Vec<LiveSession> {
+    let every: Vec<_> = held(&OURS).values().cloned().collect();
+    every.iter().filter(|line| !line.gone()).map(|line| line.live()).collect()
+}
+
 /// Ends the program of a session.
 pub fn end(session: &str) {
     let open = held(&OURS).remove(session);

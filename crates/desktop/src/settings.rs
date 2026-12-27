@@ -4,7 +4,7 @@ use crate::app::{
     AgentState, App, CLAUDE_NEEDED, Computer, FollowUps, HERE, INVITE_LIFE, Link, MAX_NAME, Over, Reply, Step, Why,
     loads_alone, program,
 };
-use crate::graph::{Agent, Session, State};
+use crate::graph::{Agent, Session};
 use crate::import::{Import, Imported, Unread};
 use crate::words::{self, AddOn, ago, count};
 use std::cmp::Reverse;
@@ -282,10 +282,7 @@ fn install(name: &str) -> String {
 /// Whether an agent is on this computer and follow-ups reach it.
 pub fn standing(agent: Agent, state: &AgentState, sessions: &[Arc<Session>]) -> Standing {
     let (name, program) = (words::agent(Some(agent)).unwrap_or_default(), program(agent));
-    let open = || {
-        sessions_here(agent, sessions)
-            .filter(|s| !matches!(s.state, State::Finished | State::Elsewhere | State::Looking | State::Unknown))
-    };
+    let open = || sessions_here(agent, sessions).filter(|s| s.is_open());
     let (all, can) = (open().count(), open().filter(|s| s.blocked.is_none()).count());
     let step = |needs, line: &str, step: &str, command: Option<&str>| Standing {
         needs: Some(needs),

@@ -257,10 +257,10 @@ impl SessionView {
     /// Puts each message of the person where it stands now: on the tray, or below the conversation.
     fn follow(&mut self, cx: &mut Context<Self>) {
         let (asked, turn) = (self.transcript.read(cx).asked(), self.transcript.read(cx).turn());
-        let permission = self.transcript.read(cx).permission();
+        let (permission, answering) = (self.transcript.read(cx).permission(), self.transcript.read(cx).answering());
         self.composer.update(cx, |c, cx| {
             c.works(turn, cx);
-            c.asks(permission, cx);
+            c.asks(permission, answering, cx);
         });
         let pending = self.composer.update(cx, |c, cx| c.arrange(asked.as_deref(), cx));
         let working = self.shared.busy.borrow().line(&self.session, now());
@@ -309,7 +309,7 @@ impl SessionView {
         } else {
             self.composer.update(cx, |c, cx| c.check(window, cx));
             // Its last message may have grown, or its turn may have ended.
-            if !matches!(self.session.state, State::Finished | State::Elsewhere) {
+            if !self.session.is_closed() && self.session.state != State::Elsewhere {
                 self.transcript.update(cx, |t, cx| t.refresh(cx));
             }
             // Why its computer cannot be reached can change without the session.

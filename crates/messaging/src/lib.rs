@@ -12,6 +12,7 @@ mod codex;
 mod cut;
 mod delivery;
 mod error;
+pub mod facts;
 mod free;
 pub mod github;
 mod line;

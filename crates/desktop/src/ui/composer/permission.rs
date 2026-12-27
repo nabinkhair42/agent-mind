@@ -11,14 +11,23 @@ use gpui_kit::component::button::ButtonVariants as _;
 use gpui_kit::component::{ActiveTheme as _, Disableable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
+use std::time::Duration;
+
+/// Longer than a page takes to hear what the engine knows.
+const PICTURE: Duration = Duration::from_secs(1);
 
 impl Composer {
-    /// What the agent asks now, as the live line has it.
-    pub fn asks(&mut self, permission: Option<Permission>, cx: &mut Context<Self>) {
-        if self.permission != permission {
-            self.permission = permission;
-            cx.notify();
+    /// What the agent asks now, as the live line has it, and whether an answer is on its way.
+    pub fn asks(&mut self, permission: Option<Permission>, answering: bool, cx: &mut Context<Self>) {
+        if (&self.permission, self.answered) == (&permission, answering) {
+            return;
         }
+        let same = self.permission.as_ref().map(|asked| &asked.id) == permission.as_ref().map(|asked| &asked.id);
+        if let Some(id) = self.id().filter(|_| same && permission.is_some() && self.answered && !answering) {
+            self.shared.drafts().trouble(&id, "It did not take your answer. Answer it again, or there.".into());
+        }
+        (self.permission, self.answered) = (permission, answering);
+        cx.notify();
     }
 
     fn permit(&mut self, answer: Answer, cx: &mut Context<Self>) {
@@ -33,9 +42,17 @@ impl Composer {
             let backend = shared.backend.clone();
             let to = session.clone();
             let id = asked.clone();
-            if let Err(why) = cx.background_spawn(async move { backend.permit(&to, &id, &answer) }).await {
+            let done = cx.background_spawn(async move { backend.permit(&to, &id, &answer) }).await;
+            // From now on the engine says whether the agent has it.
+            let Err(why) = done else {
+                cx.background_executor().timer(PICTURE).await;
+                let _ = this.update(cx, |this, _| this.answering.take_if(|answering| *answering == asked));
+                return;
+            };
+            {
                 let _ = this.update(cx, |this, cx| {
                     this.answering.take_if(|answering| *answering == asked);
+                    this.answered = false;
                     // When somebody else was first, the question is gone and there is nothing to say.
                     if this.permission.as_ref().is_some_and(|still| still.id == asked) {
                         shared
@@ -98,7 +115,7 @@ impl Composer {
         let asked = self.permission.as_ref()?;
         let theme = cx.theme();
         let title = words::wants(asked, session);
-        let done = self.answering.as_ref() == Some(&asked.id);
+        let done = self.answered || self.answering.as_ref() == Some(&asked.id);
         // A plan is read here, and the questions stand with their choices.
         let whole = in_words.is_none() || asked.plan();
         let high = if asked.plan() { theme::MODELS_MENU } else { theme::QUEUE };

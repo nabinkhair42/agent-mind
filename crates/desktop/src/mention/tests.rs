@@ -105,7 +105,7 @@ fn a_number_sign_asks_for_a_session_but_not_in_ordinary_writing() {
 #[test]
 fn the_session_with_the_best_title_comes_first() {
     let session = |id: &str, title: &str, project: &str, agent, computer: Option<&str>| {
-        let new = crate::kept::tests::session(id, 0, crate::graph::State::Finished);
+        let new = crate::kept::tests::session(id, 0, crate::graph::State::Closed);
         Arc::new(Session {
             title: title.into(),
             project: project.into(),

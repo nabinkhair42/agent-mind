@@ -17,9 +17,8 @@ pub fn what_the_agents_left_is_shown(here: &Here) {
     let Here { app, asks, open, .. } = here;
     here.until(10, &|find| {
         find(ASKS).is_some_and(|s| s.needs_you.as_deref() == Some("It asked you a question.") && s.agents_working == 1)
-            && find(OPEN).is_some_and(|s| s.state == State::Open && s.blocked.is_none())
-            && find("ses_made_up")
-                .is_some_and(|s| s.state == State::Finished && s.goes_on && s.latest.line == "Add expiry dates")
+            && find(OPEN).is_some_and(|s| is_open(&s) && s.blocked.is_none())
+            && find("ses_made_up").is_some_and(|s| s.is_closed() && s.goes_on && s.latest.line == "Add expiry dates")
     });
     let claude = AgentState::Found { version: "2.1.352".into(), follow_ups: FollowUps::RestartNeeded };
     assert_eq!(app.agent(Agent::Claude), claude, "its open session has not loaded the mod");
@@ -121,7 +120,8 @@ pub fn nobody_knows_about_a_silent_agent(here: &Here) {
     let Here { root, folders, shop, app, .. } = here;
     let cwd = shop.to_str().unwrap();
     here.until(40, &|find| {
-        find(ASKS).is_some_and(|s| s.state == State::Unknown && s.was_open) && find(OPEN).is_some_and(|s| is_open(&s))
+        find(ASKS).is_some_and(|s| s.state == State::Unknown && s.was == Some(State::NeedsYou))
+            && find(OPEN).is_some_and(|s| is_open(&s))
     });
     fs::remove_file(root.join("hang")).unwrap();
     assert!(!folders.data.join("machine.key").exists(), "without a team there is no network");
@@ -325,11 +325,9 @@ pub fn a_finished_session_says_whether_it_goes_on(here: &Here) {
 {"type":"event_msg","timestamp":"2026-01-02T03:08:06Z","payload":{"type":"task_complete"}}
 "#;
     fs::write(rollout, fs::read_to_string(rollout).unwrap() + turn).unwrap();
-    here.until(20, &|find| find(OPEN).is_some_and(|s| s.state == State::Ready && !s.goes_on && s.rights.is_none()));
+    here.until(20, &|find| find(OPEN).is_some_and(|s| s.rests() && !s.goes_on && s.rights.is_none()));
     lock.unlock().unwrap();
-    here.until(20, &|find| {
-        find(OPEN).is_some_and(|s| s.state == State::Finished && s.goes_on && s.rights == Some(Rights::Write))
-    });
+    here.until(20, &|find| find(OPEN).is_some_and(|s| s.is_closed() && s.goes_on && s.rights == Some(Rights::Write)));
     let away = root.join("away");
     fs::rename(shop, &away).unwrap();
     let gone = |s: &Session| !s.goes_on && s.blocked.as_deref().and_then(Blocked::named) == Some(Blocked::FolderGone);
@@ -386,7 +384,7 @@ pub fn the_engine_ends(here: Here) {
     copied.join().unwrap();
     let sessions = app.overview().unwrap().sessions;
     assert!(
-        sessions.iter().filter(|s| s.computer.is_none()).all(|s| s.state == State::Looking && !s.was_open),
+        sessions.iter().filter(|s| s.computer.is_none()).all(|s| s.state == State::Looking && s.was.is_none()),
         "nobody was asked yet: {sessions:#?}"
     );
     drop(app);

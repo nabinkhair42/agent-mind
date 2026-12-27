@@ -13,8 +13,9 @@ mod settings;
 mod trust;
 
 use crate::accounts::{Own, own, owns};
-use crate::agents::{BUILT_IN, agent, claude_choice, claude_rows, claude_sessions as theirs, signed_in};
+use crate::agents::{BUILT_IN, agent, claude_choice, claude_rows, claude_sessions as theirs, signed_in, works};
 use crate::delivery::{Claimed, deliver_to, waiting, with_pictures};
+use crate::facts::{Fact, Heard, Source, account_fact, fact, own_fact};
 use crate::line::{Line as _, has, keep};
 use crate::modes::NOT_YOURS;
 use crate::{
@@ -102,23 +103,53 @@ fn listed(data: &Path) -> Res<Vec<(Option<PathBuf>, Vec<Value>)>> {
 
 /// The open sessions: those that AgentMind runs, those that wait for a word about the account, and what Claude Code lists.
 pub fn sessions(store: &Store, data: &Path) -> Res<Vec<LiveSession>> {
+    let Heard { facts, error } = facts(store, data);
+    if let Some(error) = error {
+        return Err(error);
+    }
+    let mut found: Vec<LiveSession> = Vec::new();
+    for Fact { live, .. } in facts {
+        if found.iter().all(|known| known.session != live.session) {
+            found.push(live);
+        }
+    }
+    Ok(found)
+}
+
+/// The same with who says it, the best first.
+pub fn facts(store: &Store, data: &Path) -> Heard {
     let ours = line::programs();
     let mut rows = listed(data);
     let known = |row: &Value| ours.iter().any(|(id, pid)| row["sessionId"] == id.as_str() && row["pid"] == *pid);
     // They are known better, also those that end now.
-    rows.iter_mut().flatten().for_each(|(_, rows)| rows.retain(|row| !known(row)));
-    let elsewhere = rows.iter().flatten().flat_map(|(_, rows)| rows);
-    let elsewhere: Vec<_> =
-        elsewhere.filter_map(|row| Some((row["sessionId"].as_str()?.to_string(), row["pid"].as_u64()?))).collect();
-    let mut found = line::sessions(store, &elsewhere)?;
-    let rows = rows?;
-    let listed = rows.iter().flat_map(|(own, rows)| theirs(rows, data, own.as_deref()));
-    for session in account::sessions().into_iter().chain(listed) {
-        if found.iter().all(|known| known.session != session.session) {
-            found.push(session);
-        }
+    let (mut theirs_too, mut elsewhere) = (Vec::new(), Vec::new());
+    for (_, rows) in rows.iter_mut().flatten() {
+        theirs_too.extend(rows.extract_if(.., |row| known(row)));
+        elsewhere.extend(rows.iter().filter_map(|row| Some((row["sessionId"].as_str()?.into(), row["pid"].as_u64()?))));
     }
-    Ok(found)
+    let own = match line::sessions(store, &elsewhere) {
+        Ok(own) => own,
+        Err(error) => return Heard { facts: Vec::new(), error: Some(error) },
+    };
+    let mut facts: Vec<Fact> = own.into_iter().map(own_fact).collect();
+    facts.extend(account::sessions().into_iter().map(account_fact));
+    // What the list says of ours is only for the log.
+    let twice = |row: &Value| {
+        let own = facts.iter().find(|fact| row["sessionId"] == fact.live.session.as_str())?;
+        let live = LiveSession { busy: works(row), needs_you: None, ..own.live.clone() };
+        Some(Fact { from: Source::List, live, ..own.clone() })
+    };
+    let twice: Vec<_> = theirs_too.iter().filter_map(twice).collect();
+    facts.extend(twice);
+    match rows {
+        Ok(rows) => {
+            let homes = Homes { data: data.into(), ..Homes::default() };
+            let listed = rows.iter().flat_map(|(own, rows)| theirs(rows, data, own.as_deref()));
+            facts.extend(listed.map(|live| fact(&homes, live)));
+            Heard { facts, error: None }
+        }
+        Err(error) => Heard { facts, error: Some(error) },
+    }
 }
 
 /// Whether a finished session goes on with a follow-up here, or why Claude Code cannot do that. False without Claude Code.

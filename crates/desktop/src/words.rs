@@ -8,7 +8,7 @@ mod usage;
 
 pub use events::{about_event, title_of};
 pub use queue::{
-    AddOn, Notice, Step, brief, fixed, held, lacks, notice, plainly, refusal, sending, stop_there, waits, wants,
+    AddOn, Notice, Step, brief, fixed, held, lacks, notice, plainly, refusal, sending, still, stop_there, waits, wants,
 };
 pub use steps::{Many, bare, doing, looked, said, step};
 pub use time::{ago, clock, ended, lasts, moment, thinking, time, time_short, took, worked};
@@ -179,6 +179,11 @@ fn program(session: &Session) -> &'static str {
     agent(session.agent).unwrap_or("its agent")
 }
 
+/// The app in which one finds an open session of it.
+fn place(session: &Session) -> &'static str {
+    if session.agent == Some(Agent::Copilot) { "VS Code" } else { program(session) }
+}
+
 /// " on Ben's Mac". Empty for this computer.
 fn there(session: &Session) -> String {
     computer(session).map_or(String::new(), |name| format!(" on {name}"))
@@ -254,9 +259,7 @@ pub const BROKE: &str = "Stopped with an error";
 
 /// Its last turn ended with an error, and nothing goes on by itself.
 pub fn broke(session: &Session) -> bool {
-    session.paused == Some(Paused::Error)
-        && matches!(session.state, State::Ready | State::Open | State::Finished)
-        && matches!(Column::of(session), Column::Ready | Column::Finished)
+    session.state == State::Failed && session.failed.is_none()
 }
 
 /// That the account of a session has no credit left, and until when if its agent said it, or when it goes on by itself.
@@ -419,6 +422,8 @@ pub fn state(session: &Session) -> &str {
         Column::NeedsYou => asks(session).map_or(Column::NeedsYou.name(), |asks| {
             if asks.starts_with(WANTS) { "Needs your permission" } else { asks }
         }),
+        Column::Working if session.state == State::Starting => "Starting",
+        Column::Working if session.state == State::Stopping => "Stopping",
         _ if broke(session) => BROKE,
         // Nobody knows whether it is still open there.
         Column::Finished if session.state == State::Elsewhere && session.blocked.is_none() => "Offline",
@@ -435,8 +440,6 @@ pub fn state(session: &Session) -> &str {
             Some(Agent::Cline) => "Cline does not answer",
             None => "Its agent does not answer",
         },
-        // It never says whether it is busy.
-        Column::Ready if session.state == State::Open => "Open",
         column => column.name(),
     }
 }

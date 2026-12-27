@@ -130,11 +130,31 @@ _Avoid_: Running, active
 The session is open and can take a follow-up now.
 _Avoid_: Idle, waiting
 
-**Open**:
-The session is open, but its agent does not say whether it works. It takes follow-ups.
+**Starting**:
+AgentMind starts the program of a finished session again, for a follow-up.
+
+**Stopping**:
+A person stopped the turn, and nothing says yet that it is over. It ends with "It still works" when nobody confirms it in 15 seconds.
+_Avoid_: Stopped, cancelling
+
+**Limit reached**:
+The account of the session has no credit left. In the window: "Out of credit".
+
+**Failed**:
+The last turn of the session ended with an error. In the window: "Stopped with an error".
+
+**Unknown**:
+The agent does not answer, so nobody can tell what the session does. In the window: "Claude does not answer".
+
+**Keeper**:
+The one part of AgentMind that says what a session does and what can be done with it. It weighs what the different sources say.
+_Avoid_: Tracker, monitor, state machine
+
+**Fact**:
+What one source said about one session, and when.
 
 **Finished**:
-The session is no longer open.
+The session is no longer open. In the code it is `State::Closed`.
 _Avoid_: Done, closed, archived
 
 ### What a person does with a session

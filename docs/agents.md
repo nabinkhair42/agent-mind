@@ -206,7 +206,7 @@ Copilot keeps files named `inuse.<process>.lock` beside a transcript it has open
 
 OpenCode and VS Code never close a session: they can continue any of them. VS Code only does so while it runs. AgentMind shows one as open while it works, and for a day after it last changed. That day is our own rule, and only for what is shown: [an older one takes follow-ups too](#a-finished-session).
 
-An agent that is asked and does not answer says nothing about its sessions. After the second time in a row they count as unknown, not as finished. One that has quit refuses the connection, and that is an answer. Every agent is asked by a thread of its own, because one that hangs takes ten seconds, and Claude Code up to thirty.
+An agent that is asked and does not answer says nothing about its sessions. After the second time in a row, or 60 seconds after its last answer, they count as unknown, not as finished. What a program of AgentMind says about its own session counts all the same. One that has quit refuses the connection, and that is an answer. Every agent is asked by a thread of its own, because one that hangs takes ten seconds, and Claude Code up to thirty.
 
 **OpenCode's server:** `~/.local/state/opencode/service.json` holds its address and a password, which `XDG_STATE_HOME` moves. It speaks HTTP with basic login, user `opencode`. The password must not reach a log, the graph or an error.
 

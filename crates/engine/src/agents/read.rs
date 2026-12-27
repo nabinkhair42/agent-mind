@@ -185,8 +185,7 @@ impl<'a> Reader<'a> {
                     opencode.iter().flat_map(|open| &open.sessions).map(|s| db.join(&s.id)).collect();
                 held(&self.agents.reading).failed.retain(|path, _| there.contains(path) || !path.starts_with(db));
                 // While somebody works with it, what it does matters more.
-                let open =
-                    held(&self.agents.said).get(Agent::OpenCode.name()).is_some_and(|said| !said.live.is_empty());
+                let open = self.agents.keeper.live().values().any(|open| open.agent == Agent::OpenCode.name());
                 (opencode, (now.elapsed() * if open { 10 } else { 100 }).min(10 * PAUSE))
             }
             Err(e) => {
@@ -295,9 +294,7 @@ impl<'a> Reader<'a> {
 
     /// Until the next look, when the last one took so long.
     fn rest(&self, took: Duration) -> Res<Duration> {
-        let works = held(&self.agents.said)
-            .values()
-            .any(|said| said.known && said.live.values().any(|open| open.busy == Some(true)));
+        let works = self.agents.keeper.live().values().any(|open| open.busy == Some(true));
         // One that just took a follow-up may not say yet that it works.
         let works = works
             || messaging::standing(&self.store)?.iter().any(|one| matches!(one.status.as_str(), "sending" | "given"));

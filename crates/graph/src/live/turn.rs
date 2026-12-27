@@ -329,6 +329,7 @@ impl Turn {
             waited: self.waited,
             turn: self.name.clone(),
             permission: self.asks.first().cloned(),
+            answering: false,
             word: self.word.clone(),
             note: String::new(),
         }

@@ -179,17 +179,22 @@ fn claude_session(row: &Value, own: Own) -> Option<LiveSession> {
         agent: Agent::Claude,
         session: row["sessionId"].as_str()?.into(),
         cwd: row["cwd"].as_str().unwrap_or_default().into(),
-        busy: match (row["state"].as_str(), row["status"].as_str()) {
-            (Some("working"), _) | (_, Some("busy" | "waiting")) => Some(true),
-            (_, Some("idle")) => Some(false),
-            _ => None,
-        },
+        busy: works(row),
         started_at: row["startedAt"].as_i64().map(|ms| ms / 1000),
         needs_you: needs_you(row),
         can_send: false,
         blocked: Some(Blocked::InstallPlugin),
         joins: false,
     })
+}
+
+/// Whether a session works, as the list says it.
+pub(crate) fn works(row: &Value) -> Option<bool> {
+    match (row["state"].as_str(), row["status"].as_str()) {
+        (Some("working"), _) | (_, Some("busy" | "waiting")) => Some(true),
+        (_, Some("idle")) => Some(false),
+        _ => None,
+    }
 }
 
 /// `waitingFor` names an open prompt. Without it, `blocked` still means the user has to act.

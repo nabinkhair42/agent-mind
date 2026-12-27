@@ -9,7 +9,7 @@ use crate::ui::session_menu::{self, Asked, What};
 use crate::ui::{now, panel, secret};
 use agentmind_desktop::app::{Size as Changed, no_answer};
 use agentmind_desktop::board::Column;
-use agentmind_desktop::graph::{Session, State};
+use agentmind_desktop::graph::Session;
 use agentmind_desktop::words;
 use gpui_kit::component::{ActiveTheme as _, Icon, Sizable as _, h_flex, tooltip::Tooltip, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
@@ -85,7 +85,7 @@ impl Board {
             _ => &latest.line,
         };
         // The session itself waits, and only its agents work.
-        let waits = column == Column::Working && session.state != State::Working;
+        let waits = column == Column::Working && !session.works();
         let doing = latest.file.as_deref().filter(|_| column == Column::Working && !waits).map(words::short_path);
         let agents = words::agents_working(session);
         let broke = words::broke(session).then_some(words::BROKE);

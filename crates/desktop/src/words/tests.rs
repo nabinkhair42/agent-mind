@@ -130,7 +130,7 @@ fn a_follow_up_for_another_computer_says_where_it_is_and_what_can_be_done() {
         says(Way::Leaving, off).starts_with("May have reached Ben")
             && says(Way::There, off).starts_with("Ben has it. ")
     );
-    assert_eq!(says(Way::There, State::Finished), "Waits until the session is open again");
+    assert_eq!(says(Way::There, State::Closed), "Waits until the session is open again");
     let hidden = Followup { hidden: true, ..away(Way::Leaving) };
     assert_eq!(waits(&hidden, &session(on), ""), "On its way to Ben. The secret in it is left out for Claude");
     // The engine refuses to remove the last two.
@@ -152,7 +152,7 @@ fn a_follow_up_for_another_computer_says_where_it_is_and_what_can_be_done() {
             .starts_with("2 wait for Ben to come online, the first until 14:05. ")
     );
     assert_eq!([line(State::Ready, &[away(Way::Here)]), line(State::Elsewhere, &[away(Way::There)])], [None, None]);
-    let (_, closed) = line(State::Finished, &[away(Way::There), away(Way::There)]).unwrap();
+    let (_, closed) = line(State::Closed, &[away(Way::There), away(Way::There)]).unwrap();
     assert!(closed.starts_with("2 follow-ups wait until the session is open again. "));
     let failed = Followup { failed: Some("no".into()), ..away(Way::Here) };
     assert_eq!(held(&session(State::Elsewhere), &[failed], ""), None, "its row says it");
@@ -190,7 +190,7 @@ fn a_removed_worktree_comes_back_while_its_branch_is_there() {
     let session = |removed| Session {
         blocked: Some(Blocked::FolderGone.to_string()),
         removed: Some(removed),
-        ..crate::kept::tests::session("a", 0, State::Finished)
+        ..crate::kept::tests::session("a", 0, State::Closed)
     };
     assert_eq!(notice(&session(Removed::Branch)).and_then(|notice| notice.step), Some(Step::Restore));
     let gone = session(Removed::Nothing);
@@ -220,15 +220,12 @@ fn without_the_add_on_a_follow_up_waits_and_the_box_has_the_button() {
     // Only its own computer can add it, and a finished session needs none.
     for (other, says) in [
         (Session { computer: Some("Ben".into()), ..missing.clone() }, "on Ben"),
-        (Session { state: State::Finished, ..missing.clone() }, ""),
+        (Session { state: State::Closed, ..missing.clone() }, ""),
     ] {
         assert!(sending(&other).unwrap_err().contains(says) && step(&other).is_none());
     }
     assert!(
-        sending(&Session { goes_on: true, state: State::Finished, ..missing })
-            .unwrap()
-            .unwrap()
-            .starts_with("Closed. ")
+        sending(&Session { goes_on: true, state: State::Closed, ..missing }).unwrap().unwrap().starts_with("Closed. ")
     );
     assert_eq!(sending(&session("Update it.")), Err("Update it.".into()));
     // One that starts by itself is no business of the person, until something waits for it. Then it also goes in when a
@@ -252,12 +249,15 @@ fn the_box_says_only_what_changes_what_happens_to_a_message() {
     };
     let waiting = waiting();
     let short = |session: &Session| notice(session).map(|notice| notice.short);
-    for state in [State::Ready, State::Open, State::Finished, State::Working, State::Looking, State::Unknown] {
+    for state in [State::Ready, State::Limit, State::Closed, State::Working, State::Looking, State::Unknown] {
         assert_eq!(short(&session(state)), None, "the page says it above");
     }
-    assert_eq!([state(&session(State::Open)), state(&session(State::Ready))], ["Open", "Ready"]);
+    assert_eq!(
+        [State::Ready, State::Starting, State::Stopping, State::Failed].map(|now| state(&session(now)).to_string()),
+        ["Ready", "Starting", "Stopping", BROKE]
+    );
 
-    let on = Session { goes_on: true, rights: Some(Rights::Read), ..session(State::Finished) };
+    let on = Session { goes_on: true, rights: Some(Rights::Read), ..session(State::Closed) };
     assert_eq!(short(&on).unwrap(), "Goes on in shop · Read only");
     assert_eq!(
         sending(&on).unwrap().unwrap(),
@@ -266,7 +266,7 @@ fn the_box_says_only_what_changes_what_happens_to_a_message() {
     assert_eq!(waits(&waiting, &on, ""), "Waits until Claude takes it");
     let app = Session { needs_app: true, ..on.clone() };
     assert_eq!(notice(&app).map(|n| (n.short, n.step)), Some(("Needs VS Code".into(), Some(Step::OpenCode))));
-    let copilot = Session { agent: Some(Agent::Copilot), ..session(State::Finished) };
+    let copilot = Session { agent: Some(Agent::Copilot), ..session(State::Closed) };
     assert!(sending(&copilot).unwrap_err().contains("copilot command is not on this device"));
     assert!(
         sending(&Session { computer: Some("Ben".into()), ..copilot })
@@ -276,11 +276,11 @@ fn the_box_says_only_what_changes_what_happens_to_a_message() {
     let cline = |state, computer| Session { agent: Some(Agent::Cline), computer, ..session(state) };
     assert_eq!(sending(&cline(State::Working, None)).unwrap_err(), "Go on with this session in Cline.");
     assert_eq!(
-        sending(&cline(State::Finished, Some("Ben".into()))).unwrap_err(),
+        sending(&cline(State::Closed, Some("Ben".into()))).unwrap_err(),
         "Go on with this session in Cline on Ben."
     );
     assert_eq!(
-        sending(&session(State::Finished)).unwrap_err(),
+        sending(&session(State::Closed)).unwrap_err(),
         "This session is closed. Open it in Claude Code to send a follow-up."
     );
 
@@ -294,7 +294,7 @@ fn the_box_says_only_what_changes_what_happens_to_a_message() {
         [Some(1), None, None]
     );
 
-    let asked = Session { needs_you: Some("It needs your permission to continue.".into()), ..session(State::Working) };
+    let asked = Session { needs_you: Some("It needs your permission to continue.".into()), ..session(State::NeedsYou) };
     assert_eq!((state(&asked), short(&asked)), ("Needs your permission", Some("Answer it in Claude Code".into())));
     let hidden = Session { attach: Some("claude attach 1a2b3c4d".into()), ..asked.clone() };
     assert_eq!(notice(&hidden).map(|n| (n.short, n.step)), Some(("Waits for you".into(), Some(Step::Attach))));
@@ -306,12 +306,12 @@ fn the_box_says_only_what_changes_what_happens_to_a_message() {
     let says =
         |session: &Session, waiting: &[Followup]| held(session, waiting, "2026-01-31").map(|n| (n.short, n.step));
     let (claude, codex) = (
-        paused(Agent::Claude, Paused::Stopped),
-        Session { goes_on: true, state: State::Finished, ..paused(Agent::Codex, Paused::Stopped) },
+        Session { waits_there: true, ..paused(Agent::Claude, Paused::Stopped) },
+        Session { goes_on: true, state: State::Closed, ..paused(Agent::Codex, Paused::Stopped) },
     );
     let one = std::slice::from_ref(&waiting);
     assert_eq!(
-        says(&paused(Agent::Codex, Paused::Stopped), one),
+        says(&Session { waits_there: true, ..paused(Agent::Codex, Paused::Stopped) }, one),
         Some(("Write in the session once".into(), Some(Step::OpenIn)))
     );
     assert_eq!(says(&Session { goes_on: false, ..codex.clone() }, one).unwrap().0, "Waits until it is open");
@@ -321,16 +321,16 @@ fn the_box_says_only_what_changes_what_happens_to_a_message() {
     );
     assert_eq!(says(&codex, one), Some(("You stopped Codex".into(), Some(Step::Continue))));
     assert_eq!((says(&codex, &[]), short(&codex)), (None, Some("Goes on in shop".into())), "nothing waits");
-    let error = paused(Agent::Claude, Paused::Error);
+    let error = Session { state: State::Failed, ..paused(Agent::Claude, Paused::Error) };
     assert_eq!(
         [
             state(&error),
             state(&Session { state: State::Working, ..error.clone() }),
-            state(&Session { agents_working: 1, ..error.clone() })
+            state(&Session { state: State::Ready, agents_working: 1, ..error.clone() })
         ],
         [BROKE, "Working", "Working"]
     );
-    assert_eq!([&Session { state: State::Finished, ..error.clone() }, &codex].map(state), [BROKE, "Finished"]);
+    assert_eq!([&Session { closed: true, ..error.clone() }, &codex].map(state), [BROKE, "Finished"]);
     let credit = paused(Agent::Codex, Paused::Credit { until: Some("2026-01-31 14:05".into()) });
     assert_eq!(says(&credit, one), Some(("Out of credit until 14:05".into(), Some(Step::Continue))));
     assert_eq!(out_of_credit(&credit, "2026-01-30").unwrap(), "Out of credit until 31 Jan, 14:05");
@@ -341,6 +341,20 @@ fn the_box_says_only_what_changes_what_happens_to_a_message() {
     assert_eq!(out_of_credit(&codex, ""), None, "it was stopped");
     let there = Session { computer: Some("Ben".into()), ..codex };
     assert_eq!(says(&there, one), Some(("Codex was stopped there".into(), None)));
+}
+
+#[test]
+fn a_stop_that_changed_nothing_says_what_else_can_be_done() {
+    let session = |still: &str| Session {
+        agent: Some(Agent::Copilot),
+        still: Some(still.into()),
+        ..crate::kept::tests::session("a", 0, State::Working)
+    };
+    assert_eq!(still(&session("")).unwrap(), "It still works. Stop it in VS Code.");
+    assert_eq!(still(&session("It still works. Stop it there.")).unwrap(), "It still works. Stop it there.");
+    assert_eq!(still(&session("Press Esc there.")).unwrap(), "It still works. Press Esc there.");
+    let away = Session { computer: Some("Studio".into()), agent: Some(Agent::Claude), ..session("") };
+    assert_eq!(stop_there(&away), "Stop it in Claude Code on Studio");
 }
 
 #[test]
@@ -361,7 +375,7 @@ fn an_offline_session_takes_follow_ups_unless_the_reason_is_known() {
 fn a_card_says_what_an_agent_wants_and_the_badge_stays_short() {
     let session = Session {
         needs_you: Some("Wants to run cargo test".into()),
-        ..crate::kept::tests::session("a", 0, State::Working)
+        ..crate::kept::tests::session("a", 0, State::NeedsYou)
     };
     assert_eq!((asks(&session), state(&session)), (Some("Wants to run cargo test"), "Needs your permission"));
 }

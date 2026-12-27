@@ -1,47 +1,14 @@
 //! What the box and its tray say about follow-ups.
 
 use super::time::clock;
-use super::{asks, computer, folder, program, shown_path, speaker, there, who};
+use super::{asks, computer, folder, place, program, shown_path, speaker, there, who};
 use crate::app::{
     ADD_ON_MISSING, ADD_ON_OFF, ADD_ON_RELOAD, ADD_ON_STARTING, Blocked, CLAUDE_SILENT, Followup, Given, REFUSED, Way,
     no_answer, unsure,
 };
-use crate::graph::{Agent, Kind, Paused, Permission, Removed, Rights, Session, State};
+use crate::graph::{Kind, Paused, Permission, Removed, Rights, Session, State};
+use crate::keeper::{self, Able, Can, takes_nothing};
 
-/// Why a finished session takes no follow-up.
-fn closed(session: &Session) -> String {
-    let who = program(session);
-    let there = there(session);
-    let here = session.computer.is_none();
-    match session.agent {
-        _ if session.removed == Some(Removed::Nothing) => {
-            "Its worktree was removed, and its branch is gone too. It cannot go on.".into()
-        }
-        _ if session.blocked.is_some() => session.blocked.clone().unwrap_or_default(),
-        // Each keeps some of its sessions to itself.
-        Some(Agent::Cursor) if here => {
-            "Only Cursor sessions that began in AgentMind go on here, with its cursor-agent command.".into()
-        }
-        Some(Agent::Antigravity) if here => {
-            "Only sessions of Antigravity's agy command go on here. Type it in Antigravity.".into()
-        }
-        Some(Agent::Kiro) if here => {
-            "Only sessions of Kiro 3 go on here, with its kiro-cli command. Type it in Kiro.".into()
-        }
-        Some(Agent::Grok) if here => {
-            "Its grok command is not on this device, so this session cannot go on here.".into()
-        }
-        Some(Agent::Copilot) if here => {
-            "Its copilot command is not on this device, so this session cannot go on here.".into()
-        }
-        Some(Agent::Copilot) => format!(
-            "Open it in VS Code first. GitHub Copilot takes follow-ups only while the session is open in VS Code{there}."
-        ),
-        _ => format!("This session is closed. Open it in {who}{there} to send a follow-up."),
-    }
-}
-
-/// What can be done with AgentMind's add-on in Claude Code.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum AddOn {
     Add,
@@ -62,12 +29,11 @@ impl AddOn {
 /// An open session that only waits for the add-on: what a follow-up waits for, and what the person can click. Text is taken
 /// all the same, because without the add-on it goes in when the session is closed.
 pub fn lacks(session: &Session) -> Option<(&'static str, Option<Step>)> {
-    let why = session.blocked.as_deref().filter(|_| !matches!(session.state, State::Finished | State::Elsewhere))?;
-    // Only the person there can add it.
-    let here = session.computer.is_none();
+    let waits = !session.is_closed() && session.state != State::Elsewhere && can(session).send.yes();
+    let why = session.blocked.as_deref().filter(|_| waits)?;
     Some(match why {
-        ADD_ON_MISSING if here => ("until the add-on is there or the session is closed", Some(Step::AddOn(AddOn::Add))),
-        ADD_ON_OFF if here => ("until the add-on is on or the session is closed", Some(Step::AddOn(AddOn::SwitchOn))),
+        ADD_ON_MISSING => ("until the add-on is there or the session is closed", Some(Step::AddOn(AddOn::Add))),
+        ADD_ON_OFF => ("until the add-on is on or the session is closed", Some(Step::AddOn(AddOn::SwitchOn))),
         ADD_ON_RELOAD | ADD_ON_STARTING => ("until the add-on has started or the session is closed", None),
         CLAUDE_SILENT => ("until Claude Code answers", None),
         _ => return None,
@@ -83,10 +49,23 @@ fn rights(rights: Rights) -> &'static str {
     }
 }
 
+/// Without the name of a turn, which only the page of the session has.
+fn can(session: &Session) -> Can {
+    keeper::can(session, false)
+}
+
 /// Where the person can stop what cannot be stopped from here.
 pub fn stop_there(session: &Session) -> String {
-    format!("Stop it in {}{}", program(session), there(session))
+    format!("Stop it in {}{}", place(session), there(session))
 }
+
+/// What the person hears when it works on after a stop: why, or else where they can stop it.
+pub fn still(session: &Session) -> Option<String> {
+    let why = session.still.as_ref()?.trim_start_matches(STILL).trim();
+    Some(if why.is_empty() { format!("{STILL} {}.", stop_there(session)) } else { format!("{STILL} {}", plainly(why)) })
+}
+
+const STILL: &str = "It still works.";
 
 /// Who asks, and for what: "Claude wants to run this on Studio".
 pub fn wants(asked: &Permission, session: &Session) -> String {
@@ -106,22 +85,29 @@ pub fn wants(asked: &Permission, session: &Session) -> String {
 /// What will happen to a follow-up, or why it cannot be sent.
 pub fn sending(session: &Session) -> Result<Option<String>, String> {
     let who = who(session);
-    // Whether it is open or not, here or there.
-    if session.agent == Some(Agent::Cline) {
-        return Err(format!("Go on with this session in Cline{}.", there(session)));
+    match can(session).send {
+        Able::Yes => {}
+        Able::No(why) => return Err(why),
+        Able::There if session.is_closed() && !takes_nothing(session) => {
+            return Err(format!(
+                "This session is closed. Open it in {}{} to send a follow-up.",
+                program(session),
+                there(session)
+            ));
+        }
+        Able::There => return Err(format!("Go on with this session in {}{}.", program(session), there(session))),
     }
     Ok(Some(match (session.state, &session.blocked) {
-        (State::Finished, _) if session.needs_app => {
+        _ if session.is_closed() && session.needs_app => {
             "It goes on in VS Code. Your follow-up waits until VS Code is open.".into()
         }
-        (State::Finished, _) if session.goes_on => {
+        _ if session.is_closed() => {
             let place = folder(session).map_or(String::new(), |name| format!(" in {name}"));
             let may = session
                 .rights
                 .map_or(String::new(), |may| format!(" {}, as before. What needs more is refused.", rights(may)));
             format!("Closed. Your follow-up starts it again{place}.{may}")
         }
-        (State::Finished, _) => return Err(closed(session)),
         (_, Some(why)) if let Some((until, _)) = lacks(session) => {
             let change = if why == ADD_ON_MISSING {
                 " Adding it changes your Claude Code settings, and you can remove it in Settings."
@@ -130,13 +116,6 @@ pub fn sending(session: &Session) -> Result<Option<String>, String> {
             };
             format!("{why}{change} Your follow-up waits {until}.")
         }
-        (_, Some(why)) if why == ADD_ON_MISSING => {
-            return Err(format!(
-                "The add-on is missing on {}. It can be added to Claude Code there.",
-                computer(session).unwrap_or("that device")
-            ));
-        }
-        (_, Some(why)) => return Err(why.clone()),
         (State::Elsewhere, _) => format!(
             "{} is offline. Your follow-up waits here for up to 7 days, until AgentMind and the session are open there.",
             computer(session).unwrap_or("Its device")
@@ -144,12 +123,14 @@ pub fn sending(session: &Session) -> Result<Option<String>, String> {
         _ if session.attach.is_some() => {
             format!("{}. It runs in the background, and only a terminal shows it.", asks(session).unwrap_or_default())
         }
-        _ if session.needs_you.is_some() => {
-            format!("{}. Answer it in {}{}.", asks(session).unwrap_or_default(), program(session), there(session))
+        (State::NeedsYou, _) => {
+            format!("{}. Answer it in {}{}.", asks(session).unwrap_or_default(), place(session), there(session))
         }
-        (State::Working, _) => format!("{who} works. Your follow-up waits until it is done."),
+        (State::Starting | State::Working | State::Stopping, _) => {
+            format!("{who} works. Your follow-up waits until it is done.")
+        }
         _ if session.agents_working > 0 => format!("{who} waits for its agents. Your follow-up waits too."),
-        (State::Ready | State::Open, _) => return Ok(None),
+        (State::Ready | State::Limit | State::Failed | State::Closed, _) => return Ok(None),
         (State::Looking, _) => "AgentMind looks for this session. Your follow-up waits until it is found.".into(),
         (State::Unknown, _) => format!("{who} does not answer. Your follow-up waits until it does."),
     }))
@@ -198,8 +179,8 @@ pub fn notice(session: &Session) -> Option<Notice> {
             let step = step?;
             (if step == Step::AddOn(AddOn::Add) { "Needs the add-on" } else { "The add-on is off" }.into(), Some(step))
         }
-        State::Finished if session.needs_app => ("Needs VS Code".into(), Some(Step::OpenCode)),
-        State::Finished => {
+        _ if session.is_closed() && session.needs_app => ("Needs VS Code".into(), Some(Step::OpenCode)),
+        _ if session.is_closed() => {
             let place = folder(session).map_or("Goes on when you write".into(), |name| format!("Goes on in {name}"));
             // That it can write is what one expects.
             let may = match session.rights {
@@ -212,9 +193,9 @@ pub fn notice(session: &Session) -> Option<Notice> {
         // Its name stands right before.
         State::Elsewhere => ("Waits until it is online".into(), None),
         // What it asks stands beside the title, and the name of another device right before.
-        _ if session.needs_you.is_some() && session.computer.is_some() => ("Answer it there".into(), None),
-        _ if session.attach.is_some() => ("Waits for you".into(), Some(Step::Attach)),
-        _ if session.needs_you.is_some() => (format!("Answer it in {}", program(session)), None),
+        State::NeedsYou if session.computer.is_some() => ("Answer it there".into(), None),
+        State::NeedsYou if session.attach.is_some() => ("Waits for you".into(), Some(Step::Attach)),
+        State::NeedsYou => (format!("Answer it in {}", place(session)), None),
         _ => return None,
     };
     Some(Notice { short, whole, step })
@@ -235,31 +216,30 @@ pub fn held(session: &Session, queue: &[Followup], today: &str) -> Option<Notice
     }
     if let Some(paused) = &session.paused
         // Nothing goes on there before the session is open again.
-        && (session.state != State::Finished || session.goes_on)
+        && (!session.is_closed() || session.goes_on)
     {
         return Some(stopped(session, paused, today));
     }
-    if session.state == State::Finished && session.needs_app {
+    if session.is_closed() && session.needs_app {
         return say("Waits for VS Code", sending(session).ok()??, None);
     }
     if let Some((short, whole)) = held_back(session, queue, today) {
         return say(short, whole, None);
     }
-    session.needs_you.as_ref()?;
+    if session.state != State::NeedsYou {
+        return None;
+    }
     say("Waits for your answer", format!("{}.", holds(session)), None)
 }
 
 /// Why the queue of a session waits although nothing runs there, and what ends that.
 fn stopped(session: &Session, paused: &Paused, today: &str) -> Notice {
     let who = who(session);
-    // Only the computer that the session is on can let it go on.
-    let go_on = computer(session).is_none().then_some(Step::Continue);
+    let go_on = can(session).go_on.yes().then_some(Step::Continue);
     let (short, step) = match paused {
-        Paused::Stopped if go_on.is_none() => (format!("{who} was stopped there"), None),
-        // These two take nothing in an open session before the person writes there.
-        Paused::Stopped
-            if session.state != State::Finished && matches!(session.agent, Some(Agent::Claude | Agent::Codex)) =>
-        {
+        Paused::Stopped if computer(session).is_some() => (format!("{who} was stopped there"), None),
+        // Some take nothing in an open session before the person writes there.
+        Paused::Stopped if go_on.is_none() => {
             let whole = format!("You stopped {}. Write in the session once, then this is sent.", program(session));
             return Notice {
                 short: "Write in the session once".into(),
@@ -324,13 +304,13 @@ fn holds(session: &Session) -> String {
     let who = who(session);
     match session.state {
         _ if let Some((until, _)) = lacks(session) => format!("Waits {until}"),
-        State::Finished if session.needs_app => "Waits until VS Code is open".into(),
-        State::Finished if !session.goes_on => "Waits until the session is open again".into(),
+        _ if session.is_closed() && session.needs_app => "Waits until VS Code is open".into(),
+        _ if session.is_closed() && !session.goes_on => "Waits until the session is open again".into(),
         State::Looking => "Waits until AgentMind has found the session".into(),
         State::Unknown => format!("Waits until {who} answers AgentMind"),
-        _ if session.needs_you.is_some() => format!("Waits until you answer {who}"),
+        State::NeedsYou => format!("Waits until you answer {who}"),
         _ if session.paused.is_some() => format!("Waits because {who} stopped"),
-        State::Working => format!("Waits until {who} is done"),
+        State::Starting | State::Working | State::Stopping => format!("Waits until {who} is done"),
         _ if session.agents_working > 0 => format!("Waits until the agents of {who} are done"),
         _ => format!("Waits until {who} takes it"),
     }
@@ -339,7 +319,7 @@ fn holds(session: &Session) -> String {
 /// Follow-ups that wait for more than a free session: in a few words, and all of it.
 pub(super) fn held_back(session: &Session, queue: &[Followup], today: &str) -> Option<(&'static str, String)> {
     let waiting = queue.iter().filter(|f| f.failed.is_none()).count();
-    if session.state == State::Finished && !session.goes_on && waiting > 0 {
+    if session.is_closed() && !session.goes_on && waiting > 0 {
         let brief = format!(
             "{} until the session is open again",
             if waiting == 1 { "1 follow-up waits".into() } else { format!("{waiting} follow-ups wait") }

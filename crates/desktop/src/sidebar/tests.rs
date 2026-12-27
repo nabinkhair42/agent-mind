@@ -14,10 +14,10 @@ fn session(id: &str, project: &str, at: i64, state: State) -> Arc<Session> {
 #[test]
 fn rows_are_held_unless_the_first_open_session_is_missing() {
     let before = [session("a", "shop", 9, State::Working), session("b", "shop", 1, State::Working)];
-    let after = [session("a", "shop", 1, State::Working), session("b", "shop", 9, State::Finished)];
+    let after = [session("a", "shop", 1, State::Working), session("b", "shop", 9, State::Closed)];
     assert!(!hold(&mut [], &before, &after));
     // At launch, also with a pin or a follow-up that failed.
-    let unknown = [session("a", "shop", 9, State::Finished)];
+    let unknown = [session("a", "shop", 9, State::Closed)];
     assert!(!hold(&mut lines(&unknown, &[], None, None, &Unfolded::default()), &unknown, &after));
     assert!(!hold(&mut lines(&unknown, &["a".into()], None, None, &Unfolded::default()), &unknown, &after));
     let failed = [Arc::new(Session { failed: Some("no".into()), ..(*unknown[0]).clone() })];
@@ -42,8 +42,8 @@ fn read(lines: Vec<Line>) -> String {
 #[test]
 fn projects_follow_the_board_and_pinned_sessions_stand_once() {
     let sessions = [
-        session("old", "shop", 1, State::Finished),
-        session("done", "blog", 9, State::Finished),
+        session("old", "shop", 1, State::Closed),
+        session("done", "blog", 9, State::Closed),
         session("ready", "api", 8, State::Ready),
         session("busy", "shop", 2, State::Working),
     ];
@@ -57,7 +57,7 @@ fn projects_follow_the_board_and_pinned_sessions_stand_once() {
 
 #[test]
 fn a_project_shows_its_open_and_latest_sessions_until_all_are_asked_for() {
-    let mut sessions: Vec<_> = (1..=7).map(|at| session(&format!("f{at}"), "shop", at, State::Finished)).collect();
+    let mut sessions: Vec<_> = (1..=7).map(|at| session(&format!("f{at}"), "shop", at, State::Closed)).collect();
     let mut unfolded = Unfolded::default();
     assert_eq!(read(lines(&sessions, &[], None, None, &unfolded)), "shop:0 f7 f6 f5 f4 f3 rest:false");
     // The one on screen always has a row, and a single one needs no other row to stand behind.
@@ -74,7 +74,7 @@ fn a_project_shows_its_open_and_latest_sessions_until_all_are_asked_for() {
 
 #[test]
 fn a_folded_project_lists_only_the_session_on_screen() {
-    let mut sessions: Vec<_> = (1..=7).map(|at| session(&format!("f{at}"), "shop", at, State::Finished)).collect();
+    let mut sessions: Vec<_> = (1..=7).map(|at| session(&format!("f{at}"), "shop", at, State::Closed)).collect();
     sessions.push(session("ready", "api", 8, State::Ready));
     let rows = |pinned: &[String], current| {
         let mut lines = lines(&sessions, pinned, current, None, &Unfolded::default());
@@ -92,7 +92,7 @@ fn many_projects_stand_behind_the_last_row() {
         "abcdefgh"
             .chars()
             .enumerate()
-            .map(|(ix, id)| session(&id.to_string(), &id.to_uppercase().to_string(), 20 - ix as i64, State::Finished)),
+            .map(|(ix, id)| session(&id.to_string(), &id.to_uppercase().to_string(), 20 - ix as i64, State::Closed)),
     );
     let rows = |pinned: &[String], current, project, projects| {
         let rows = lines(&sessions, pinned, current, project, &Unfolded { projects, ..Unfolded::default() });

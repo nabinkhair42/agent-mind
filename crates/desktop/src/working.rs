@@ -17,24 +17,15 @@ impl Working {
     pub fn see(&mut self, sessions: &[Arc<Session>], now: i64) {
         let begun =
             |s: &Session| self.since.get(&s.id).copied().unwrap_or_else(|| self.calm.contains(&s.id).then_some(now));
-        let since = sessions.iter().filter(|s| s.state == State::Working).map(|s| (s.id.clone(), begun(s))).collect();
-        self.calm = sessions
-            .iter()
-            .filter(|s| matches!(s.state, State::Ready | State::Open | State::Finished))
-            .map(|s| s.id.clone())
-            .collect();
+        let since = sessions.iter().filter(|s| s.works()).map(|s| (s.id.clone(), begun(s))).collect();
+        self.calm = sessions.iter().filter(|s| s.rests() || s.is_closed()).map(|s| s.id.clone()).collect();
         self.since = since;
     }
 
     /// "Working · 12 s". None while it does not work or waits for the person, and without a time: the page says "Working"
     /// above already.
     pub fn line(&self, session: &Session, now: i64) -> Option<String> {
-        let since = self
-            .since
-            .get(&session.id)
-            .copied()
-            .flatten()
-            .filter(|_| session.state == State::Working && session.needs_you.is_none())?;
+        let since = self.since.get(&session.id).copied().flatten().filter(|_| session.state == State::Working)?;
         Some(format!("Working · {}", words::lasts((now - since).max(0))))
     }
 }
@@ -57,6 +48,6 @@ mod tests {
             [see(State::Working, 10), see(State::Working, 22), see(State::Working, 300)].map(Option::unwrap),
             ["Working · 0 s", "Working · 12 s", "Working · 4 min"]
         );
-        assert_eq!(working.line(&Session { needs_you: Some("a question".into()), ..of(State::Working) }, 300), None);
+        assert_eq!(working.line(&Session { ..of(State::NeedsYou) }, 300), None);
     }
 }

@@ -10,7 +10,7 @@ mod together;
 use agentmind::store::Store;
 use agentmind::turns;
 use agentmind_engine::app::App;
-use agentmind_engine::graph::{Paused, Place, Session, State, SubAgentState};
+use agentmind_engine::graph::{Paused, Place, Session, SubAgentState};
 use agentmind_engine::{Folders, Network};
 use stand_ins::{install, local};
 use std::fs::{self, File};
@@ -223,7 +223,7 @@ fn said(time: &str, text: &str) -> String {
 
 /// Its transcript says whether it works once it had a turn.
 fn is_open(session: &Session) -> bool {
-    matches!(session.state, State::Open | State::Ready)
+    session.rests()
 }
 
 type Find<'a> = &'a dyn Fn(&str) -> Option<Arc<Session>>;

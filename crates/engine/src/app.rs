@@ -273,7 +273,7 @@ impl App {
     /// The open sessions of the whole team, and what is known about each computer.
     pub(crate) fn live(&self) -> Reply<(LiveMap, Vec<Near>)> {
         let graph = self.graph()?;
-        let mut live = self.agents.live();
+        let mut live = self.agents.keeper.live();
         let near = self.team.near();
         for Near { peer, live: open, .. } in near.iter().filter(|near| near.link.online()) {
             // Without an id here, it was removed from the team a moment ago.
@@ -282,6 +282,7 @@ impl App {
                 open.sessions.iter().filter_map(|s| Some((store.theirs(&peer.id, &s.session).ok()?, s.clone()))),
             );
         }
+        self.agents.keeper.note_stops_there(&mut live);
         Ok((live, near))
     }
 

@@ -341,6 +341,11 @@ impl Transcript {
         self.live.as_ref()?.picture.permission.clone()
     }
 
+    /// Whether the agent has not taken the answer to that yet.
+    pub fn answering(&self) -> bool {
+        self.live.as_ref().is_some_and(|live| live.picture.answering)
+    }
+
     /// Another picture of what the agent does.
     pub fn live(&mut self, picture: Picture, cx: &mut Context<Self>) {
         self.live.iter_mut().for_each(|live| live.show(picture.clone()));

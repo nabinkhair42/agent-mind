@@ -128,7 +128,7 @@ pub fn fold(lines: &mut Vec<Line>, folded: &BTreeSet<String>, current: Option<&s
 /// Says no while there is no row to keep, and when the first open session is known: at launch each one counts as finished
 /// until its agent was asked.
 pub fn hold(lines: &mut [Line], before: &[Arc<Session>], sessions: &[Arc<Session>]) -> bool {
-    let open = |s: &Session| !matches!(s.state, State::Finished | State::Elsewhere);
+    let open = |s: &Session| !s.is_closed() && s.state != State::Elsewhere;
     let known = before.iter().any(|s| open(s));
     for line in lines.iter_mut() {
         if let Line::Session(session) = line

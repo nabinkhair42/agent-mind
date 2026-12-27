@@ -50,10 +50,12 @@ pub enum What {
     Broke,
     ProgramStarted,
     ProgramEnded,
+    /// Two sources said different things for a while. The better one counted.
+    Differs,
 }
 
 /// Its name in the table and what a person reads. `{}` is the agent.
-const ALL: [(What, &str, &str); 25] = [
+const ALL: [(What, &str, &str); 26] = [
     (What::Queued, "queued", "Message queued"),
     (What::Handed, "handed", "Message handed to {}"),
     (What::There, "there", "Message waits on the other device"),
@@ -79,6 +81,7 @@ const ALL: [(What, &str, &str); 25] = [
     (What::Broke, "broke", "{} stopped with an error"),
     (What::ProgramStarted, "program_started", "Program of {} started"),
     (What::ProgramEnded, "program_ended", "Program of {} ended"),
+    (What::Differs, "differs", "Two answers about what {} does"),
 ];
 
 impl What {

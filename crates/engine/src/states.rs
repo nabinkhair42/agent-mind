@@ -2,12 +2,14 @@
 
 use crate::agents::Agents;
 use crate::error::Res;
-use crate::graph::{self, Session};
+use crate::graph::{self, Session, State};
+use crate::keeper::{self, About, Asked};
 use agentmind::ingest::Agent;
 use agentmind::secrets::clean;
 use agentmind::steps::transcript;
 use agentmind::store::{Does, States, Store, does, held};
 use agentmind::todo::checked;
+use agentmind::turns::Why;
 use agentmind_sync::{LiveSession, Near};
 use std::collections::{BTreeMap, HashMap};
 use std::sync::Mutex;
@@ -21,25 +23,29 @@ pub(crate) fn note_states(
     near: &[Near],
     noted: &mut Option<(States, Instant)>,
 ) -> Res<()> {
-    let state = |open: &LiveSession| match open.busy {
-        _ if open.needs_you.is_some() => "Needs you",
-        Some(true) => "Working",
-        Some(false) => "Ready",
-        None => "Open",
-    };
-    let mut now = States { silent: agents.silent().into_keys().map(String::from).collect(), ..States::default() };
-    let note = |now: &mut States, id: String, open: &LiveSession| {
+    let mut now =
+        States { silent: agents.keeper.silent().into_keys().map(String::from).collect(), ..States::default() };
+    let note = |now: &mut States, id: String, open: &LiveSession, paused: Option<Why>, helpers: usize| {
+        let state = keeper::state(&About { open: Some(open), asked: Asked::Yes, starts: false, paused, helpers });
         now.waits.extend(open.needs_you.as_deref().map(|why| (id.clone(), clean(why))));
         now.blocked.extend(graph::refusal(open).map(|why| (id.clone(), clean(&why))));
-        now.open.insert(id, state(open).into());
+        now.open.insert(id, name(state).into());
     };
-    agents.live().iter().for_each(|(id, open)| note(&mut now, id.clone(), open));
+    let live = agents.keeper.live();
+    let paused = agents.paused(store, &live)?;
+    let stands = live.keys().any(|id| paused.contains_key(id));
+    let helpers = if stands { graph::agents_working(&store.conn, &live)? } else { HashMap::new() };
+    for (id, open) in &live {
+        let helpers = helpers.get(id).copied().unwrap_or(0);
+        note(&mut now, id.clone(), open, paused.get(id).map(|pause| pause.why), helpers);
+    }
     for (n, (computer, _)) in store.computers()? {
         match near.iter().find(|near| near.peer.id == computer && near.link.online()) {
             Some(near) => {
                 for open in &near.live.sessions {
                     let id = format!("session:@{n}/{}", open.session);
-                    note(&mut now, id.clone(), open);
+                    let paused = open.paused.as_ref().and_then(|paused| Why::named(&paused.why));
+                    note(&mut now, id.clone(), open, paused, 0);
                     if open.does != Does::default() {
                         now.does.insert(
                             id,
@@ -56,6 +62,19 @@ pub(crate) fn note_states(
         *noted = Some((now, Instant::now()));
     }
     Ok(())
+}
+
+/// The state in a few words. The commands of agents know "Needs you", "Working" and "Stopping", and show the others as they
+/// are.
+fn name(state: State) -> &'static str {
+    match state {
+        State::NeedsYou => "Needs you",
+        State::Working | State::Starting => "Working",
+        State::Stopping => "Stopping",
+        State::Limit => "Limit reached",
+        State::Failed => "Stopped with an error",
+        State::Ready | State::Closed | State::Elsewhere | State::Looking | State::Unknown => "Ready",
+    }
 }
 
 /// Why finished sessions cannot go on, as the board shows it.

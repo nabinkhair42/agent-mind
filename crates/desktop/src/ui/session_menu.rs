@@ -157,7 +157,7 @@ pub fn rows<T: EventEmitter<Asked>>(from: &Entity<T>, session: &Session, shared:
         }
         Some(path) => {
             let fork = forks(session).then(|| item(What::Fork, None, None));
-            let works = session.state == State::Working || session.needs_you.is_some();
+            let works = session.works();
             let accounts = shared.other_accounts(session).into_iter().map(|login| {
                 let (from, id) = (from.clone(), session.id.clone());
                 let asked = Asked { id, what: What::OtherAccount, at: login.id.clone() };
@@ -178,7 +178,7 @@ pub fn rows<T: EventEmitter<Asked>>(from: &Entity<T>, session: &Session, shared:
         }
     }
     if let Some(tree) = session.worktree.as_ref().filter(|tree| there && tree.main.is_some()) {
-        let open = !matches!(session.state, State::Finished | State::Unknown);
+        let open = !session.is_closed() && session.state != State::Unknown;
         rows.push(item(What::BringBack, None, None));
         rows.extend(tree.ours.then(|| item(What::Remove, None, open.then_some("It is open"))));
     }
@@ -186,9 +186,7 @@ pub fn rows<T: EventEmitter<Asked>>(from: &Entity<T>, session: &Session, shared:
     // A teammate's session is theirs to delete, and what happened there only their device knows.
     if session.computer.is_none() {
         rows.push(item(What::Happened, None, None));
-        let works = |session: &Session| {
-            session.state == State::Working || session.needs_you.is_some() || session.agents_working > 0
-        };
+        let works = |session: &Session| session.works() || session.agents_working > 0;
         let works = works(session) || session.earlier_one().is_some_and(|earlier| works(&earlier));
         rows.extend([Row::Rule, item(What::Delete, None, works.then_some("Stop it first"))]);
     }

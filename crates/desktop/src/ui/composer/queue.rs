@@ -10,6 +10,7 @@ use crate::theme;
 use crate::ui::{MoveEarlier, MoveLater, SendNow, parts, secret};
 use agentmind_desktop::app::{Followup, no_answer};
 use agentmind_desktop::graph::State;
+use agentmind_desktop::keeper;
 use agentmind_desktop::words::Notice;
 use agentmind_desktop::{pictures, queue, words};
 use gpui_kit::base::motion::{Transition, transition};
@@ -295,7 +296,7 @@ impl Composer {
 
     /// Gives it to the agent while that works, when the agent can take it.
     fn join(&self, followup: &Followup, cx: &Context<Self>) -> Option<AnyElement> {
-        if !self.session.as_ref().is_some_and(|s| s.joinable) || !queue::joins(followup) {
+        if !self.session.as_ref().is_some_and(|s| keeper::can(s, false).now.yes()) || !queue::joins(followup) {
             return None;
         }
         let id = followup.id;

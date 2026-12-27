@@ -8,6 +8,7 @@ use agentmind::models::is_id;
 use agentmind::steps;
 use agentmind::store::{Store, held};
 use agentmind_messaging as messaging;
+use agentmind_messaging::facts::FIRST;
 use agentmind_sync::{self as sync, Delivery, Near};
 
 impl App {
@@ -21,7 +22,7 @@ impl App {
                 .map_err(|e| hide(&text(e))),
             _ => self.team.ask(computer, async |team| team.models(computer, agent.name()).await).map(their_models),
         };
-        if !matches!(agent, Agent::Claude | Agent::Codex) && models.is_ok() {
+        if !FIRST.contains(&agent) && models.is_ok() {
             // An older AgentMind there says none.
             let found = match computer {
                 HERE => messaging::task_modes(&homes, agent).unwrap_or_default(),
@@ -173,26 +174,11 @@ impl App {
                 _ => return UNKNOWN,
             }
         };
-        match Agent::of_source(&path) {
-            Agent::Copilot if !messaging::of_vscode(&path) => Some("Not in Copilot in a terminal"),
-            // The editor makes the copy.
-            Agent::Copilot if self.agents.open(session).is_none() => Some("Open the session in VS Code first"),
-            Agent::Antigravity => Some("Not in Antigravity"),
-            Agent::Kiro => Some("Not in Kiro"),
-            Agent::Cursor => Some("Not in Cursor"),
-            Agent::Grok => Some("Not in Grok Build"),
-            Agent::Cline => Some("Not in Cline"),
-            Agent::Claude | Agent::Codex | Agent::OpenCode | Agent::Copilot => self
-                .agents
-                .open(session)
-                .is_some_and(|open| open.busy == Some(true) || open.needs_you.is_some())
-                .then_some("While it works"),
-        }
+        let open = self.agents.keeper.open(session);
+        messaging::facts::keeps_messages(&path, open.is_some())
+            .or_else(|| open.is_some_and(|open| open.works()).then_some("While it works"))
     }
 }
-
-/// The agents that a task can start with whatever is known of a computer.
-const FIRST: [Agent; 2] = [Agent::Claude, Agent::Codex];
 
 /// Those that a task from here can start with on another computer.
 pub(super) fn starts_there(near: &Near) -> Vec<Agent> {
