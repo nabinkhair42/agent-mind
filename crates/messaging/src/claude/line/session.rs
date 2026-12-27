@@ -7,7 +7,7 @@ use crate::agents::{QUICK, SLOW, collect, read};
 use crate::claude::{MODE, config, refused, wake};
 use crate::delivery::{Sent, UNSURE};
 use crate::pipe::Pipe;
-use crate::{Agent, Blocked, Command, Error, LiveSession, Res};
+use crate::{Agent, Blocked, Command, Error, LiveSession, Res, signal};
 use agentmind::live::{Answer, Did, now};
 use agentmind::models::Choice;
 use agentmind::secrets::clean;
@@ -121,7 +121,7 @@ impl Session {
                 now.lost();
             }
             held(&reader.waiting).clear();
-            wake(&reader.data, &reader.id);
+            let _ = std::fs::remove_file(signal(&reader.data, &reader.id, "state")); // The engine sees that too.
             reader.news.notify_all();
         });
         let said = session.ask(json!({ "subtype": "initialize" }), SLOW).map_err(|why| {
@@ -361,7 +361,8 @@ impl Session {
                 return;
             }
             now.stops = true;
-            now.notes.push(Note::Silent);
+            let unread = now.unread();
+            now.notes.push(Note::Silent(unread));
         }
         cut_off::over(&self.data, &self.id);
         self.close();
@@ -372,6 +373,10 @@ impl Session {
         let ended = self.pipe.close();
         drop(self.wait(REASON, |now| now.gone)); // Until its last rows are read.
         ended
+    }
+
+    pub fn pid(&self) -> Option<u64> {
+        held(&self.now).pid
     }
 
     /// Whether this process is its program, by what the program says itself: what npm installs is a script around it.

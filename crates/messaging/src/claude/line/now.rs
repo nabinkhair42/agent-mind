@@ -17,12 +17,16 @@ use std::time::{Duration, Instant};
 pub enum Note {
     /// Claude Code wrote down the follow-up with this key.
     Read(String),
-    /// A stop took this one back before Claude Code read it.
+    /// A stop took this one back before Claude Code read it. It knows the key, and would not take it again.
     Back(String),
+    /// A stop came before Claude Code wrote this one down, so the conversation does not have it.
+    Unread(String),
+    /// The turn ended with an error.
+    Failed,
     /// The organization of the account that is signed in now may not go on with the conversation. These words had no answer.
     Refused(String),
-    /// Nothing came for too long, so the turn was ended.
-    Silent,
+    /// Nothing came for too long, so the turn was ended. With the key of the words that the conversation does not have.
+    Silent(Option<String>),
 }
 
 /// Words that Claude Code got.
@@ -30,7 +34,8 @@ struct Prompt {
     id: String,
     key: String,
     words: String,
-    /// It works on them. It can take until the first piece of an answer before it also writes them down.
+    /// It works on them. Only with the first piece of an answer it also writes them down, and until then they are lost when
+    /// its program ends.
     begun: bool,
 }
 
@@ -174,6 +179,7 @@ impl Now {
             "stream_event" if own => self.piece(&row["event"]),
             "result" => {
                 let refused = self.switched && row["api_error_status"] == 403;
+                self.notes.extend((row["is_error"] == true && !self.stops).then_some(Note::Failed));
                 self.notes.extend(refused.then(|| Note::Refused(std::mem::take(&mut self.words))));
                 if !self.tells {
                     self.end();
@@ -220,8 +226,9 @@ impl Now {
     fn end(&mut self) {
         self.tools.clear();
         self.withdraw();
-        // Those that were known from before are written down again, and no turn begins.
-        self.prompts.retain(|prompt| !prompt.begun);
+        while let Some(key) = self.unread() {
+            self.notes.push(if self.stops { Note::Unread(key) } else { Note::Read(key) });
+        }
         if self.turn.is_none() {
             return;
         }
@@ -232,6 +239,9 @@ impl Now {
 
     /// The program is gone, and the turn with it.
     pub fn lost(&mut self) {
+        if !self.stops {
+            while self.unread().is_some() {} // They stay as given, and `cut_off` gives them again.
+        }
         self.end();
         self.gone = true;
         self.pages.clear();
@@ -260,6 +270,12 @@ impl Now {
             self.words = words;
             self.notes.push(Note::Read(key));
         }
+    }
+
+    /// The key of words that it works on and has not written down. It is asked for once.
+    pub fn unread(&mut self) -> Option<String> {
+        let ix = self.prompts.iter().position(|prompt| prompt.begun)?;
+        Some(self.prompts.remove(ix).key)
     }
 
     /// A stop took back these words.

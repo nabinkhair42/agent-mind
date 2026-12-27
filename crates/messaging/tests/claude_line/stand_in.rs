@@ -130,16 +130,17 @@ pub fn claude(args: &[String]) {
                 say(
                     json!({ "type": "system", "subtype": "status", "status": "requesting", "user_message_uuids": [got["uuid"]] }),
                 );
+                turn = Some(json!(text));
+                // Claude Code writes them down and gives them back only with the first piece of an answer.
+                match text.as_str() {
+                    "silent" | "stubborn" => continue,
+                    "die" => exit(1),
+                    _ => say(words),
+                }
                 if transcript.exists() || args.iter().any(|arg| arg == "--session-id") {
                     fs::create_dir_all(transcript.parent().unwrap()).unwrap();
                     let mut file = fs::File::options().append(true).create(true).open(&transcript).unwrap();
                     file.write_all(row(&folder, &mode, &text).as_bytes()).unwrap();
-                }
-                turn = Some(json!(text));
-                match text.as_str() {
-                    "silent" | "stubborn" => continue, // Words come back only with the first piece of an answer.
-                    "die" => exit(1),
-                    _ => say(words),
                 }
                 match text.as_str() {
                     "waits" => {}

@@ -104,6 +104,10 @@ _Avoid_: Patch, edits
 The part of AgentMind that works in the background on one computer, with or without a window.
 _Avoid_: Backend, daemon, server
 
+**Direct line**:
+The way in which AgentMind runs Claude Code itself for one session and hears all that it says, in place of the add-on.
+_Avoid_: Bridge, adapter, harness
+
 **Sub-agent**:
 An agent that a session started for a part of its work. It belongs to that session and takes no follow-ups. It is Working, Finished, or Unfinished when no end was recorded.
 _Avoid_: Child, worker

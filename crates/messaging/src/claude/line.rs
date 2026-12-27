@@ -7,10 +7,11 @@ mod now;
 mod session;
 
 use super::account::REFUSED_THERE;
-use crate::delivery::set_status;
+use crate::delivery::{change, set_status};
 use crate::{Command, LiveSession, Res, SCHEMA, Tell};
 use agentmind::live::{Answer, Did, now};
 use agentmind::store::{Store, held};
+use agentmind::turns::{self, Why};
 pub use cut_off::go_on;
 use now::Note;
 use rusqlite::{OptionalExtension, params};
@@ -56,6 +57,11 @@ pub fn end(data: &Path, session: &str) {
 pub fn end_all() {
     let all = std::mem::take(&mut *held(&OURS));
     std::thread::scope(|scope| all.values().for_each(|session| drop(scope.spawn(|| session.close()))));
+}
+
+/// The sessions that AgentMind runs, with the processes of their programs.
+pub fn programs() -> Vec<(String, u64)> {
+    held(&OURS).values().filter_map(|session| Some((session.id.clone(), session.pid()?))).collect()
 }
 
 /// The sessions that AgentMind runs. Also ends the programs that nobody needs any more, and those that are silent.
@@ -107,8 +113,20 @@ pub fn settle(store: &Store, session: &Session) -> Res<()> {
                     set_status(store, &session.id, row, "waiting")?;
                 }
             }
+            Note::Unread(key) => {
+                if let Some(row) = row(&key)? {
+                    set_status(store, &session.id, row, "waiting")?;
+                }
+            }
+            Note::Failed => change(store, &session.id, |db| turns::stops(db, &session.id, Why::Error))?,
             Note::Refused(words) => cut_off::says(store, &session.id, &words, Some(REFUSED_THERE))?,
-            Note::Silent => cut_off::says(store, &session.id, cut_off::WORDS, Some(SILENT))?,
+            Note::Silent(unread) => match unread.map(|key| row(&key)).transpose()?.flatten() {
+                Some(row) => {
+                    set_status(store, &session.id, row, &format!("failed: {SILENT}"))?;
+                    change(store, &session.id, |db| turns::stops(db, &session.id, Why::Error))?;
+                }
+                None => cut_off::says(store, &session.id, cut_off::WORDS, Some(SILENT))?,
+            },
         }
     }
     Ok(())

@@ -29,6 +29,9 @@ pub fn deliver(store: &Store, homes: &Homes, agent: Agent) -> Res<usize> {
     store.conn.execute_batch(SCHEMA)?;
     // Before the agent is asked: what was read by now is over, or its session says that it works.
     confirm(store)?;
+    if agent == Agent::Claude {
+        claude::line::go_on(store, &homes.data)?;
+    }
     let (mut late, mut any, mut wanted) = (late(store)?, false, Vec::new());
     // The mod in each open Claude Code session asks for its own, so nobody has to know what these do.
     let waiting = if agent == Agent::Claude { Default::default() } else { waiting(store)? };

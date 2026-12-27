@@ -50,11 +50,11 @@ A session can offer fewer modes than its provider has. The menu then ends with o
 
 Its own windows show the mode [at the prompt box](https://code.claude.com/docs/en/permission-modes), and Shift+Tab changes it in a terminal.
 
-- **Set:** `--permission-mode <mode>` (`claude --help`), at a start with `--bg` and beside `--resume <id> --bg`. AgentMind writes `default` for Manual, as the transcript does.
+- **Set:** `--permission-mode <mode>` (`claude --help`), at the start of [its own program](agents.md#the-direct-line-to-claude-code), and `set_permission_mode` while that runs. AgentMind writes `default` for Manual, as the transcript does.
 - **Read:** `permissionMode` on the newest row of the transcript that has one.
-- **In the background,** so also each task that AgentMind started: when it is free, it is taken out of Claude Code's list and started again in the other mode, as the same session. [How, and when not](agents.md#models-and-efforts).
+- **In Claude Code's own background:** when it is free, it is stopped there and goes on in a program of AgentMind in the other mode, as the same session.
 - **Open in a window of the person:** the add-on can turn on Plan with `/plan` and nothing else (tried). Out of Plan, and into any other mode, only Shift+Tab leads. Closing the window to start the session again is no way.
-- Without a choice, a task in the background begins in the person's own default. Since 2.1.283 that is Auto until they choose another.
+- Without a choice, a task begins in the person's own default. Since 2.1.283 that is Auto until they choose another.
 
 ## Codex
 

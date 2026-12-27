@@ -1,11 +1,13 @@
 //! Turns that ended with their program, because AgentMind quit or something crashed. A small file says that a turn runs, and
 //! how often it was begun again without an answer. One that is there without a program goes on with "Continue".
 
-use super::has;
-use crate::delivery::{change, source};
+use super::ours;
+use crate::claude::look_again;
+use crate::delivery::{change, set_status, source};
 use crate::{Res, SCHEMA, is_id};
 use agentmind::store::Store;
 use agentmind::turns::{self, Why};
+use rusqlite::OptionalExtension;
 use std::path::{Path, PathBuf};
 
 pub const WORDS: &str = "Continue";
@@ -30,29 +32,40 @@ pub fn over(data: &Path, session: &str) {
     let _ = std::fs::remove_file(folder(data).join(session));
 }
 
-/// Lets each turn go on that was cut off. What waits for the session anyway goes in place of our word.
+/// Lets each turn go on that was cut off. Words that Claude Code has not written down go again: should it have them after all, it
+/// knows them by their id. Else what waits for the session anyway goes in place of our word.
 pub fn go_on(store: &Store, data: &Path) -> Res<()> {
     let files = std::fs::read_dir(folder(data)).into_iter().flatten().flatten();
-    for session in files.filter_map(|file| file.file_name().into_string().ok()).filter(|name| is_id(name) && !has(name))
-    {
-        // A new session that the reader has not found yet.
-        if source(store, &session)?.is_none() {
+    for session in files.filter_map(|file| file.file_name().into_string().ok()).filter(|name| is_id(name)) {
+        // The reader has not found a new session yet.
+        if ours(&session).is_some_and(|session| session.busy()) || source(store, &session)?.is_none() {
             continue;
         }
-        let sql = "SELECT EXISTS (SELECT 1 FROM follow_up WHERE session = ?1 AND computer IS NULL AND status IN ('waiting', 'sending', 'given'))";
+        let sql = "SELECT EXISTS (SELECT 1 FROM follow_up WHERE session = ?1 AND computer IS NULL AND status IN ('waiting', 'sending'))";
         if store.conn.query_row(sql, [&session], |r| r.get(0))? {
             continue;
         }
-        let file = folder(data).join(&session);
-        let tries: u32 = std::fs::read_to_string(&file).ok().and_then(|text| text.trim().parse().ok()).unwrap_or(0);
         if !store.stands(&format!("session:{session}"))? {
             over(data, &session);
-        } else if tries < TRIES {
-            std::fs::write(file, (tries + 1).to_string())?;
-            says(store, &session, WORDS, None)?;
-        } else {
+            continue;
+        }
+        let sql = "SELECT id FROM follow_up WHERE session = ?1 AND computer IS NULL AND status = 'given' ORDER BY id DESC LIMIT 1";
+        let given: Option<i64> = store.conn.query_row(sql, [&session], |r| r.get(0)).optional()?;
+        let file = folder(data).join(&session);
+        let tries: u32 = std::fs::read_to_string(&file).ok().and_then(|text| text.trim().parse().ok()).unwrap_or(0);
+        let enough = tries >= TRIES;
+        if enough {
             over(data, &session);
-            says(store, &session, WORDS, Some(ENOUGH))?;
+        } else {
+            std::fs::write(file, (tries + 1).to_string())?;
+        }
+        match given {
+            Some(row) if enough => set_status(store, &session, row, &format!("failed: {ENOUGH}"))?,
+            Some(row) => {
+                look_again(&session);
+                set_status(store, &session, row, "waiting")?;
+            }
+            None => says(store, &session, WORDS, enough.then_some(ENOUGH))?,
         }
     }
     Ok(())

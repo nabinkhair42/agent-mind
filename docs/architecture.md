@@ -38,7 +38,7 @@ The first line of every source file says what it holds. A large part is one file
 |---|---|
 | `crates/graph/src/ingest.rs`, the reader | where transcripts are, the project of a folder, commits, one pass over a transcript (`read.rs`), and what the rows of each agent say |
 | `crates/graph/src/store.rs`, the graph | the upgrade of an older graph |
-| `crates/messaging/src/lib.rs` | `queue.rs` for what waits, `delivery.rs` for how it reaches the agent, `outgoing.rs` for other computers, `begin.rs` for new tasks and forks, and one file for each agent |
+| `crates/messaging/src/lib.rs` | `queue.rs` for what waits, `delivery.rs` for how it reaches the agent, `outgoing.rs` for other computers, `begin.rs` for new tasks and forks, and one file for each agent. `acp/` and `claude/line/` run a program for each session, over `pipe.rs` |
 | `crates/engine/src/app.rs`, all that the window can ask | changes, files, conversations, follow-ups, devices, and new tasks |
 | `crates/engine/src/agents.rs`, the work in the background | `read.rs` reads the transcripts, `rounds.rs` sends what waits |
 | `crates/engine/src/team.rs`, the other computers | `here.rs` answers what they ask this one |
@@ -106,7 +106,7 @@ A follow-up is a row in the queue with the status waiting, sending, given, sent 
 - Right before a follow-up may go, `deliver` reads that session's own record, because the reader can be behind, most of all at the start. A session whose record cannot be read keeps its follow-ups. Claude Code's mod says itself that a turn was stopped.
 - While a person edits a waiting row, it and those behind it are held (`held`). That ends by itself 30 seconds after the window last said so.
 - "Send now" (`now`) puts one row before the others and into the running turn, for the person at this computer only: [decision 0007](adr/0007-send-now.md). When the turn has ended by then, it goes as a normal one.
-- A stop (`App::stop_turn`) is no row and never waits. It carries the name of the turn from the live picture (`Live::turn`), so it cannot end the next one: [decision 0014](adr/0014-stop-one-turn.md). For Claude Code it goes through a small file that the child of the mod takes away.
+- A stop (`App::stop_turn`) is no row and never waits. It carries the name of the turn from the live picture (`Live::turn`), so it cannot end the next one: [decision 0014](adr/0014-stop-one-turn.md). For an open Claude Code session it goes through a small file that the child of the mod takes away, and for one that AgentMind runs to its program.
 - What waits for 7 days fails, here as on another computer.
 - A person can give a waiting row another place (`place`, or else its id). Only rows that wait in the same queue change places, in one transaction, so an agent that takes one at that moment gets the first of the old or of the new order. A teammate can only move their own rows among themselves.
 - A row whose text begins with `/` is a command. It goes only when the session's own agent lists it, and never from or for another computer: a follow-up from there begins with who sent it. Claude Code's list is a file, so the engine looks before it queues one. OpenCode and VS Code can take ten seconds to answer, so for them it is queued at once and looked at when it goes.
@@ -121,6 +121,15 @@ A follow-up is a row in the queue with the status waiting, sending, given, sent 
 How each agent receives a message is in [Working with the agents](agents.md).
 
 A branch and an edit at one message (`crates/messaging/src/cut.rs`) have the agent make a copy that ends there, look into it, and put the new words into the copy's queue. A message is named by the place of its row in the transcript. The id that the agent has for it is read there at that moment, and its form is checked before it becomes an argument.
+
+**A program for each session.** AgentMind runs the agents of the Agent Client Protocol itself ([decision 0022](adr/0022-agent-client-protocol.md)), and Claude Code for what it starts and for finished sessions that go on ([decision 0028](adr/0028-a-direct-line-to-claude.md)). For Claude Code `line/session.rs` holds the program, `line/now.rs` makes a picture of its rows, and `line.rs` keeps the list of those that run and takes their notes into the graph.
+
+- The program lives for five minutes after its last turn, and longer while a command goes on behind it. A stop ends it too.
+- What such a session does comes from the program at once. It touches `claude/<id>.state`, as the add-on does in other sessions, so that the engine looks.
+- `claude agents` lists these programs too, and there ours count. One that the person opened in a window as well loses our program when that is free.
+- A file in `claude-line/` stands for each turn that runs. One without a program was cut off, and `cut_off.rs` lets it go on.
+- `claude/account.rs` holds the sessions that ask whose account they go on with. They count as open and as waiting for their person, although no program runs. The yes for one session stays in memory; the yes for all is the file `claude-any-account`.
+- `config` in `claude/trust.rs` is the one place that says which configuration folder Claude Code gets.
 
 ## Questions from one session to another
 

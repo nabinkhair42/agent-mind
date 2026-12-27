@@ -1,7 +1,7 @@
 //! With whose login Claude Code goes on. A session of another account asks its person first, because its whole conversation
 //! goes to the account that is signed in (ADR 0028). Nothing that names an account is stored, shown or logged.
 
-use super::{look_again, wake};
+use super::{look_again, note_job, wake};
 use crate::modes::last;
 use crate::{ANSWERED, Agent, LiveSession, Res, Tell};
 use agentmind::live::{Answer, AskedQuestion, Choice, Did, Permission, now};
@@ -19,7 +19,7 @@ That account gets the whole conversation, and its organization may be able to re
 const GO_ON: [[&str; 2]; 2] = [["once", "Go on"], ["always", "Go on, and do not ask again"]];
 /// What the person gets when Anthropic still refuses the conversation after a yes.
 pub const REFUSED_THERE: &str = "The organization of the account you are signed in with cannot go on with this conversation. \
-Sign in with the account from before, or choose Continue in another agent to go on in a new session.";
+Sign in with the account from before, or choose Continue in another agent and Claude Code there, to go on in a new session.";
 
 /// A session that waits for the yes of its person.
 struct Asking {
@@ -72,6 +72,7 @@ pub fn ask(data: &Path, session: &str, cwd: &str, signed: Option<String>) -> Res
     let question = crate::local::uuid()?;
     let asking = Asking { question, cwd: cwd.into(), signed, since: now() };
     held(&ASKING).entry(session.into()).or_insert(asking);
+    note_job(session, None); // No terminal has this question.
     wake(data, session);
     Ok(())
 }

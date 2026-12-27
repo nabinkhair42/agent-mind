@@ -268,10 +268,13 @@ fn a_stop_is_checked(lab: &mut Lab) {
         assert!(began.elapsed() < Duration::from_secs(longest) && lab.live(&id).is_none(), "{words}");
         assert_eq!((lab.deliver(), lab.last(&id).as_str()), (0, "waiting"), "what waits is for the person to let go");
         assert_eq!(fs::read_dir(lab.homes.data.join("claude-line")).unwrap().count(), 0, "it never goes on by itself");
-        let waits = queued(&lab.store, &id).unwrap().pop().unwrap().id;
-        agentmind_messaging::remove(&lab.store, &id, waits).unwrap();
+        // The conversation has only what Claude Code wrote down.
+        let all = queued(&lab.store, &id).unwrap();
+        let waits: Vec<_> = all.iter().filter(|one| one.status == "waiting").collect();
+        let texts: Vec<_> = waits.iter().map(|one| one.text.as_str()).collect();
+        assert_eq!(texts, if words == "waits" { vec!["behind it"] } else { vec!["stubborn", "behind it"] });
+        waits.iter().for_each(|one| agentmind_messaging::remove(&lab.store, &id, one.id).unwrap());
     }
-    lab.look(&id); // Its transcript has the words that never came back.
     lab.says(&id, "It goes on");
 }
 
@@ -353,25 +356,21 @@ fn what_was_cut_off_goes_on(lab: &mut Lab) {
     lab.rests(&id);
     assert_eq!(said(lab).last().unwrap(), "Continue");
     assert_eq!(lab.deliver(), 0, "once, and it had an answer");
-    // One that never gets an answer is given up.
-    enqueue(&lab.store, &id, "waits").unwrap();
-    assert_eq!(lab.deliver(), 1);
-    lab.turn(&id);
-    let note = lab.homes.data.join("claude-line").join(&id);
-    for tries in ["0", "1", "2", "3"] {
-        assert_eq!(fs::read_to_string(&note).unwrap(), tries);
-        end_ours();
-        fs::write(&note, tries).unwrap(); // The stand-in answers "Continue", and a real one may not.
-        lab.look(&id);
-        if tries == "3" {
-            assert_eq!(lab.deliver(), 0);
-            break;
-        }
-        assert_eq!(lab.deliver(), 1);
-        lab.rests(&id);
-        fs::write(&note, (tries.parse::<u32>().unwrap() + 1).to_string()).unwrap();
+    // Claude Code itself ends in the middle, before it wrote the words down. They go again, and then the person hears of it.
+    enqueue(&lab.store, &id, "die").unwrap();
+    let before = lab.starts();
+    let (note, began) = (lab.homes.data.join("claude-line").join(&id), Instant::now());
+    while !lab.last(&id).starts_with("failed") {
+        lab.deliver();
+        assert!(began.elapsed() < Duration::from_secs(20), "{}", lab.last(&id));
     }
+    assert_eq!(
+        (lab.starts() - before, said(lab).iter().filter(|text| *text == "die").count()),
+        (3, 4),
+        "once, and three times more"
+    );
     assert!(lab.last(&id).contains("cut off three times") && !note.exists());
+    assert_eq!(queued(&lab.store, &id).unwrap().pop().unwrap().text, "die", "it can be sent once more");
 }
 
 fn silence_is_an_error(lab: &mut Lab) {
@@ -381,6 +380,10 @@ fn silence_is_an_error(lab: &mut Lab) {
     assert_eq!(lab.live(&id).unwrap().busy, Some(true));
     SILENCE.store(0, Ordering::Relaxed);
     lab.until(&id, |live| live.is_none());
-    assert_eq!(lab.last(&id), "failed: Claude sent nothing for 10 minutes.");
+    let failed = queued(&lab.store, &id).unwrap().pop().unwrap();
+    assert_eq!(
+        (failed.text.as_str(), failed.status.as_str()),
+        ("silent", "failed: Claude sent nothing for 10 minutes.")
+    );
     assert_eq!(lab.deliver(), 0, "only the person sends it again");
 }

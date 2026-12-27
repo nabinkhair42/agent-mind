@@ -71,11 +71,16 @@ pub fn permit(data: &Path, session: &str, id: &str, answer: &agentmind::live::An
 
 /// The open sessions: those that AgentMind runs, those that wait for a word about the account, and what Claude Code lists.
 pub fn sessions(store: &Store, data: &Path) -> Res<Vec<LiveSession>> {
-    let rows = match claude_rows(&[]) {
+    let ours = line::programs();
+    let mut rows = match claude_rows(&[]) {
         // It does not say what else is open, and never will.
         Err(Error::NoCommand(_) | Error::Blocked(_)) => Ok(Vec::new()),
         rows => rows,
     };
+    if let Ok(rows) = &mut rows {
+        let own = |row: &Value| ours.iter().any(|(id, pid)| row["sessionId"] == id.as_str() && row["pid"] == *pid);
+        rows.retain(|row| !own(row)); // They are known better, also those that end now.
+    }
     let elsewhere = rows.iter().flatten();
     let elsewhere: Vec<_> =
         elsewhere.filter_map(|row| Some((row["sessionId"].as_str()?.to_string(), row["pid"].as_u64()?))).collect();
@@ -126,7 +131,6 @@ struct Quiet {
 /// Hands each session that AgentMind runs its next follow-up, and starts a program for each finished one that has any. One that
 /// is free in Claude Code's own background is taken over when a follow-up needs another mode. Returns how many took one.
 pub fn deliver(store: &Store, homes: &Homes) -> Res<usize> {
-    line::go_on(store, &homes.data)?;
     let waiting = waiting(store)?;
     account::tidy(&waiting);
     let ours = waiting.iter().filter_map(|session| line::ours(session));
