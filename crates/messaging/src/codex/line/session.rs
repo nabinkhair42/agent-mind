@@ -22,8 +22,9 @@ use std::sync::mpsc::Receiver;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::Duration;
 
-/// How long a program is kept after its last turn, for the next follow-up.
-const IDLE: Duration = Duration::from_secs(5 * 60);
+/// How long a program is kept after its last turn, for the next follow-up. Short, because Codex lets nobody else open the
+/// session meanwhile, and a new program is there in half a second.
+const IDLE: Duration = Duration::from_secs(30);
 /// How long a stop waits for the end of the turn. After that the program is ended.
 const STOPS: Duration = Duration::from_secs(10);
 /// How long the reason may take to come after a program ended.
