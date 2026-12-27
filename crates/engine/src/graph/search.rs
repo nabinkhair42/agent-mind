@@ -83,12 +83,13 @@ pub(super) fn marked(name: &str, query: &str) -> String {
     text + &name[from..]
 }
 
-// shortcut: past this many matches a session's lines are no longer counted, nor is a session found that has only weaker
+// shortcut: past this many matches a session's lines are no longer counted, nor is a session found that has only older
 // ones, look up the session of every match if that is ever missed.
 const NAMES: usize = 1_000;
-const MESSAGES: usize = 20_000;
+const MESSAGES: usize = 5_000;
 
-/// Sessions with matching commits or files, newest first, then those with matching messages, best first.
+/// Sessions with matching commits or files, newest first, then those with matching messages: best first, or newest first
+/// for a word that is in very many.
 fn search(conn: &Connection, query: &str, apart: &HashSet<i64>) -> Result<Vec<Found>> {
     let words: Vec<&str> = query.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).collect();
     // One letter matches nearly everything and helps nobody.
@@ -182,18 +183,34 @@ impl Search<'_> {
     }
 
     /// The messages to show, best first.
-    // shortcut: the best match is only known once every match is ranked, about a second for a word in 700,000 messages,
-    // rank only the newest matches if that is too slow, which can miss a better old one.
     fn best_messages(&mut self, terms: &str) -> Result<Vec<Match>> {
+        // Ranking looks at every match, so of too many the newest count. None come from here when there are fewer.
+        let newest = self.matches(
+            terms,
+            &format!(
+                "WITH hit AS MATERIALIZED (SELECT rowid AS key FROM node_fts WHERE node_fts MATCH ?1)
+             SELECT n.rowid, 0.0, e.dst, e.at FROM node n INDEXED BY node_kind_at CROSS JOIN edge e ON e.src = n.id AND e.rel = 'said_in'
+             WHERE n.kind = 'message' AND n.rowid IN (SELECT key FROM hit) ORDER BY n.at DESC
+             LIMIT (SELECT iif(count(*) > {MESSAGES}, {MESSAGES}, 0) FROM hit)"
+            ),
+        )?;
+        if !newest.is_empty() {
+            self.cut = true;
+            return Ok(newest);
+        }
         // The time stands on the edge too, where reading it does not touch the text of the message.
-        let mut stmt = self.conn.prepare_cached(&format!(
+        self.matches(
+            terms,
             "SELECT f.rowid, f.rank, e.dst, e.at FROM node_fts f CROSS JOIN node n ON n.rowid = f.rowid CROSS JOIN edge e ON e.src = n.id AND e.rel = 'said_in'
-         WHERE node_fts MATCH ?1 ORDER BY f.rank LIMIT {MESSAGES}"
-        ))?;
+         WHERE node_fts MATCH ?1 ORDER BY f.rank",
+        )
+    }
+
+    fn matches(&mut self, terms: &str, sql: &str) -> Result<Vec<Match>> {
+        let mut stmt = self.conn.prepare_cached(sql)?;
         let mut rows = stmt.query([terms])?;
-        let (mut read, mut best) = (0, Vec::new());
+        let mut best = Vec::new();
         while let Some(row) = rows.next()? {
-            read += 1;
             let session = row.get_ref(2)?.as_str()?;
             if self.left_out(session) || best.len() == 50 && !self.found.contains_key(session) {
                 continue;
@@ -205,7 +222,6 @@ impl Search<'_> {
                 best.push(Match { rank: row.get(1)?, at: row.get(3)?, key: row.get(0)?, session: session.into() });
             }
         }
-        self.cut |= read == MESSAGES;
         // Of equal ones the newest first.
         best.sort_by(|a, b| a.rank.total_cmp(&b.rank).then_with(|| b.at.cmp(&a.at)));
         Ok(best)
