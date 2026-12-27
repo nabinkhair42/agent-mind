@@ -14,6 +14,7 @@ fn session(id: &str, project: &str, at: i64, state: State) -> Arc<Session> {
         blocked: None,
         folder: None,
         worktree: None,
+        removed: None,
         resumes: false,
         latest: Latest::default(),
         agents_working: 0,

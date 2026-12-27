@@ -102,34 +102,30 @@ pub fn files_open(root: &Path) {
         ana.link() == Some(Link::Online) && ana.app.takes_files(&there).is_ok() && ana.sees(2, 0)
     });
 
-    // A teammate gets none of them, and reads what to do.
-    let name = ana.app.computers()[1].name.clone();
-    let refused = |why: String| {
-        assert_eq!(
-            why,
-            format!(
-                "Only the files that this session changed open here. If {name} is your own device, choose “My device” for this one there, in Settings under Devices."
-            )
-        )
+    // A teammate gets those of the project that hold no keys.
+    fs::write(shop.join(".env"), "made up").unwrap();
+    let list = || {
+        ana.app.session_files(&there).map(|mut all| {
+            all.sort();
+            all
+        })
     };
-    refused(ana.app.session_files(&there).unwrap_err());
-    refused(ana.app.find_file(&there, "", "cart.rs").unwrap_err());
-    refused(ana.app.open_file(&there, "cart.rs", None).unwrap_err());
+    assert_eq!(list().unwrap(), ["cart.rs", "docs/guide.md", "shop.png"]);
+    let find = |from: &str, path: &str| ana.app.find_file(&there, from, path).unwrap();
+    assert_eq!(find("docs/guide.md", "../cart.rs").as_deref(), Some("cart.rs"));
+    let opened = |path: &str| ana.app.open_file(&there, path, None).unwrap();
+    let file = opened("cart.rs");
+    assert!(file.what == What::Text { cut: false } && !String::from_utf8(file.bytes).unwrap().contains("hunter2"));
+    assert_eq!(opened("shop.png").what, What::Picture);
+    for not in [".env", "../outside.rs", &root.join("outside.rs").to_string_lossy()] {
+        assert_eq!(find("", not), None, "{not}");
+        assert!(matches!(opened(not).what, What::Nothing(why) if why.contains("Not shared")), "{not}");
+    }
 
     ben.app.set_mine(&ben.app.computers()[1].id.clone(), true).unwrap();
     assert_eq!((ben.app.overview().unwrap().own, ana.app.overview().unwrap().own), (vec![1], vec![]));
-    until("ben's files open", 20, || {
-        ana.app.find_file(&there, "", "cart.rs").inspect_err(|why| println!("{why}")).is_ok()
-    });
-    // Git lists them. Where this test finds no git, the question still came through.
-    match ana.app.session_files(&there) {
-        Ok(mut all) => {
-            all.sort();
-            assert_eq!(all, ["cart.rs", "docs/guide.md", "shop.png"]);
-        }
-        Err(why) => assert!(why.to_lowercase().contains("git"), "{why}"),
-    }
-    let find = |from: &str, path: &str| ana.app.find_file(&there, from, path).unwrap();
+    until("ben's other files open", 20, || find("", "../outside.rs").is_some());
+    assert_eq!(list().unwrap(), [".env", "cart.rs", "docs/guide.md", "shop.png"]);
     assert_eq!(find("", &shop.join("cart.rs").to_string_lossy()).as_deref(), Some("cart.rs"));
     assert_eq!(find("docs/guide.md", "../shop.png").as_deref(), Some("shop.png"));
     // What the conversation names outside of the project opens too, unless it can hold keys.

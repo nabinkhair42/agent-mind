@@ -34,6 +34,10 @@ _Avoid_: Local, root
 To put the work of a worktree into the main checkout, as changes that are not committed there.
 _Avoid_: Merge, handoff, apply
 
+**Restore**:
+To make a worktree that AgentMind removed again, in its place and with its branch.
+_Avoid_: Undo, recreate
+
 **Task**:
 The first message that starts a new session on a chosen computer.
 _Avoid_: Job, ticket

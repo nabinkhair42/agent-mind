@@ -5,6 +5,7 @@ use super::{App, Followup, Reply, text};
 use crate::graph::{self, Agent, Paused, Session, State, Worktree};
 use crate::states::note_blocked;
 use crate::team::{last_open_on, worktrees_on};
+use crate::worktrees;
 use agentmind::pictures::{self};
 use agentmind::store::Store;
 use agentmind::team::from_computer;
@@ -61,6 +62,7 @@ impl App {
         // Many sessions share a few folders.
         let mut there: HashMap<PathBuf, bool> = HashMap::new();
         let homes = self.folders.homes();
+        let trees = worktrees::removed(&store).map_err(text)?;
         for session in &mut sessions {
             if let Some(tree) = &mut session.worktree {
                 tree.ours = self.made(&tree.root);
@@ -83,6 +85,9 @@ impl App {
                 session.was_open = last.as_ref().is_some_and(|last| last.contains_key(&session.id));
             } else if let (State::Finished, Some(agent)) = (session.state, session.agent) {
                 self.finished_here(session, agent, &store, &rights, &mut there)?;
+            }
+            if session.state == State::Finished && session.computer.is_none() {
+                session.removed = session.folder.as_deref().and_then(|folder| worktrees::left_of(&trees, folder));
             }
             if session.computer.is_none()
                 && let Some(agent) =

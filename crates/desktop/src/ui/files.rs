@@ -166,7 +166,7 @@ impl Files {
         match self.there.get(path) {
             _ if self.changes_of(path).is_some() => "Show its changes".into(),
             Some(Ok(Some(_))) => "Show the file".into(),
-            Some(Ok(None)) => "It is not there, or can hold keys".into(),
+            Some(Ok(None)) => "It is not there, or does not open here".into(),
             Some(Err(why)) => why.clone(),
             None => String::new(),
         }

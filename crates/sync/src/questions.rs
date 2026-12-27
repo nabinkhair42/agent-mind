@@ -33,6 +33,7 @@ pub(crate) const MAX_TEXT: usize = 30_000;
 /// The most characters that are kept of a reason from another computer.
 pub(crate) const MAX_WHY: usize = 300;
 const MAX_ID: usize = 8 * 1024;
+/// What an older AgentMind answers a teammate that asks for a file. Nothing here says it any more.
 pub const ONLY_MINE: &str =
     "files open only for the person's own devices. Choose \"My device\" for this one there, under Devices";
 const NOT_ACCEPTED: &str = "this computer does not accept requests";

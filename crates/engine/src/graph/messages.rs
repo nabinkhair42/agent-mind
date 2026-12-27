@@ -6,7 +6,7 @@ use super::work::commit;
 use agentmind::ingest::Agent;
 use agentmind::steps;
 use agentmind::store::{self, clip};
-use agentmind::team::told_agent;
+use agentmind::team::{teller, told_agent, writer};
 use rusqlite::{Connection, OptionalExtension, Result, params};
 
 pub(crate) const PAGE: usize = 60;
@@ -333,21 +333,31 @@ fn asked_in(conn: &Connection, session: &str, from: Option<i64>) -> Result<Vec<Q
         )?
         .query_map(params![session, from], |r| Ok((r.get(0)?, r.get(1)?)))?
         .collect::<Result<_>>()?;
-    let mut body = conn.prepare_cached("SELECT substr(body, 1, 600) FROM node WHERE rowid = ?1")?;
+    let mut body = conn.prepare_cached("SELECT substr(body, 1, 1500) FROM node WHERE rowid = ?1")?;
     let mut body = |key: i64| body.query_row([key], |r| r.get::<_, String>(0));
-    let asked = said.iter().enumerate().filter(|(_, (_, you))| *you);
-    asked
-        .map(|(ix, &(key, _))| {
-            let ask = body(key)?;
-            let ask = typed(&ask);
-            let answer = said.get(ix + 1).filter(|(_, you)| !you).map_or(Ok(String::new()), |&(key, _)| body(key))?;
-            Ok(Question {
-                key,
-                ask: clip(&lines(ask).next().unwrap_or_else(|| ask.trim().into()), 200),
-                answer: clip(&lines(&answer).collect::<Vec<_>>().join(" "), 300),
-            })
-        })
-        .collect()
+    let mut all: Vec<Question> = Vec::new();
+    // Whether the next words of the agent are the answer to the last question.
+    let mut open = false;
+    for (key, you) in said {
+        if !you {
+            if std::mem::take(&mut open)
+                && let Some(last) = all.last_mut()
+            {
+                last.answer = clip(&lines(&body(key)?).collect::<Vec<_>>().join(" "), 300);
+            }
+            continue;
+        }
+        let ask = body(key)?;
+        // What another agent session wrote is no question of a person, and the answer below it can still be for the one above.
+        if writer(&ask).0.and_then(teller).is_some() {
+            continue;
+        }
+        let ask = typed(&ask);
+        let ask = clip(&lines(ask).next().unwrap_or_else(|| ask.trim().into()), 200);
+        all.push(Question { key, ask, answer: String::new() });
+        open = true;
+    }
+    Ok(all)
 }
 
 /// Reads up to a page from `key` in one direction, and says whether there is more that way.

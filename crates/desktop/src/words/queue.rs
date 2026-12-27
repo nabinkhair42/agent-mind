@@ -6,7 +6,7 @@ use crate::app::{
     ADD_ON_MISSING, ADD_ON_OFF, ADD_ON_RELOAD, ADD_ON_STARTING, Blocked, CLAUDE_SILENT, Followup, Given, REFUSED, Way,
     unsure,
 };
-use crate::graph::{Agent, Kind, Paused, Permission, Rights, Session, State};
+use crate::graph::{Agent, Kind, Paused, Permission, Removed, Rights, Session, State};
 
 /// Why a finished session takes no follow-up.
 fn closed(session: &Session) -> String {
@@ -14,6 +14,9 @@ fn closed(session: &Session) -> String {
     let there = there(session);
     let here = session.computer.is_none();
     match session.agent {
+        _ if session.removed == Some(Removed::Nothing) => {
+            "Its worktree was removed, and its branch is gone too. It cannot go on.".into()
+        }
         _ if session.blocked.is_some() => session.blocked.clone().unwrap_or_default(),
         // Each keeps some of its sessions to itself.
         Some(Agent::Cursor) if here => {
@@ -161,6 +164,8 @@ pub enum Step {
     OpenCode,
     /// Opens the session in the terminal of the app.
     Attach,
+    /// Brings the worktree of the session back.
+    Restore,
 }
 
 /// What the person should know now, beside the agent.
@@ -175,6 +180,14 @@ pub struct Notice {
 /// What stands beside the agent before anything is sent: only what the person cannot see elsewhere, or can do something
 /// about. What a message waits for is said once one waits, see `held`.
 pub fn notice(session: &Session) -> Option<Notice> {
+    if session.removed == Some(Removed::Branch) {
+        return Some(Notice {
+            short: "Its worktree was removed".into(),
+            whole: "Its worktree was removed. The branch is still there, so it can come back, without what was not committed."
+                .into(),
+            step: Some(Step::Restore),
+        });
+    }
     let whole = sending(session).ok()??;
     let (short, step) = match session.state {
         _ if let Some((_, step)) = lacks(session) => {

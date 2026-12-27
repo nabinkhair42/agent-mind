@@ -5,7 +5,7 @@ use agentmind::models::{self, Choice};
 use agentmind::pictures;
 use agentmind::secrets::clean;
 use agentmind::store::{self, Store, clip, held};
-use agentmind::team::{sent_by, told_agent};
+use agentmind::team::{told_agent, writer};
 use agentmind::turns::Why;
 use agentmind::worktree;
 use agentmind_sync::LiveSession;
@@ -73,6 +73,8 @@ pub struct Session {
     pub folder: Option<PathBuf>,
     /// The linked worktree that `folder` is in. Of a teammate's session only the branch is known.
     pub worktree: Option<Worktree>,
+    /// Set when AgentMind removed the worktree that `folder` was in.
+    pub removed: Option<Removed>,
     pub latest: Latest,
     /// How many of its sub-agents work now.
     pub agents_working: usize,
@@ -109,6 +111,14 @@ pub struct Session {
     /// Set when the state is that of an earlier session, because it still works, waits for the person or has follow-ups, and
     /// the newest one does not.
     pub speaks: Option<Arc<Speaks>>,
+}
+
+/// What is left of a worktree that AgentMind removed.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Removed {
+    /// Its branch, so the worktree can come back.
+    Branch,
+    Nothing,
 }
 
 /// The two sessions behind a chat whose state is that of an earlier one.
@@ -228,6 +238,7 @@ impl Graph {
                     blocked: open.and_then(refusal),
                     folder: folder.cloned(),
                     worktree: worktree.clone(),
+                    removed: None,
                     latest: latest.clone(),
                     agents_working: 0,
                     queued: 0,
@@ -357,8 +368,7 @@ fn latest(conn: &Connection, session: &str) -> Result<Latest> {
 
 /// What a person wrote, without what AgentMind put around it.
 pub(super) fn typed(body: &str) -> &str {
-    let words = ["Follow-up", "Task"].into_iter().find_map(|what| sent_by(what, body)).map_or(body, |(_, words)| words);
-    pictures::words(store::own_words(words))
+    pictures::words(store::own_words(writer(body).1))
 }
 
 /// The last sentence of a line too long for a card, so that a question is not cut off.

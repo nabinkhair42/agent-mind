@@ -77,7 +77,7 @@ People run several agents at once, on several computers. They lose track of whic
 | A click on that ring opens the tab Context: what fills the window, such as files, commands, thinking, messages and skills, and how it grew with each answer; also for a session on another device | Built. Seen in the window on macOS with a made-up Claude Code session. Codex, OpenCode and GitHub Copilot only with made-up rows, and not yet between two devices |
 | A card for a link: a pull request or an issue on GitHub with its title, author, age, size and state, through the person's own `gh`; for any other link the icon of its site and its true address | Built. Seen in the window with a stand-in for `gh`, never tried with GitHub itself |
 | Files that an agent names open in the side panel at the line: a changed one under Changes, any other under Files, also outside of the project when they cannot hold keys | Built. Seen in the window with made-up sessions, Windows paths only in tests |
-| All files of the session's folder as a tree, and each one to read, with line numbers and colors, Markdown and pictures; up to 4 MB and 20,000 lines. Also for a session on another computer of the same person, once that one says "My device" | Built. Seen in the window on macOS with made-up files; not tried on Windows and Linux |
+| All files of the session's folder as a tree, and each one to read, with line numbers and colors, Markdown and pictures; up to 4 MB and 20,000 lines. Also for a session on another computer: a teammate gets what git does not ignore and what cannot hold keys, and a computer that says "My device" gives the rest too. An older AgentMind there gives a teammate only the changed files | Built. Seen in the window on macOS with made-up files; not tried on Windows and Linux |
 | [A terminal](adr/0023-terminal.md): the person's own shell in the folder of a session on this device, as a tab of the side panel, with Cmd+J or Ctrl+J. It goes on while other pages are open. More than one for a session, each with a tab; a scrollbar, and Clear | Built. Seen in the window on macOS with zsh and vim; on Windows it only compiles, and it was not tried on Linux |
 | Pictures from the session's folder, and tables that scroll inside themselves | Built and seen in the window with made-up sessions |
 | Pictures that a person sent with a message, for Claude Code, Codex, OpenCode and Copilot, also in a session on another computer | Built. Seen in the window with a made-up Claude Code session, the others and those on another computer only in tests |
@@ -142,8 +142,9 @@ The session view is for reading. It does not edit, stage or undo changes; the pe
 | Keep what was typed for each session and for a new task, also after a restart | Built |
 | Show a message from Enter until the agent's own record has it | Built |
 | Start a task in any folder of this computer, chosen in the folder dialog of the system | Built; the start is tested with a stand-in for Codex, the dialog was not opened yet |
-| Start a task on this computer in a new worktree with a branch of its own, from a branch that the person chooses. What is not committed on the current branch comes along | Built; tested with real git and stand-in agents on macOS |
+| Start a task on this computer in a new worktree with a branch of its own, from a branch that the person chooses. What is not committed on the current branch comes along, and so do ignored files such as `.env` that the project lists in `.worktreeinclude`, as in Claude Code | Built; tested with real git and stand-in agents on macOS |
 | Bring the work of a worktree into the main checkout, all of it or nothing, and remove a worktree that AgentMind made after saying what would be lost | Built; tested with real git on macOS |
+| Restore a worktree that AgentMind removed, from the page of its session, while its branch is there. Without the branch the page says that both are gone | Built; tested with real git on macOS. Worktrees removed with an older version are not offered |
 | Start a new task on a chosen computer, on a page of its own that opens the new session | Built on macOS; tried with stand-in agents on this computer and on a second engine of the same Mac |
 
 Sending was tested with stand-in agents, and with the real Claude Code, OpenCode and VS Code programs connected to a stand-in model. The owner sends follow-ups to real sessions of Claude Code by hand; no test does.
@@ -208,7 +209,7 @@ The app is for macOS, Windows and Linux. On Linux, everything builds and all tes
 - **An OpenCode or VS Code session counts as open for a day** after it last changed, because those programs never close one.
 - **A sub-agent that never wrote how it ended shows as "unfinished".** Older versions of Claude Code did not write it.
 - **AgentMind does not know that a session in a terminal of Copilot, Cursor, Kiro or Grok Build is open,** so a sub-agent of one shows as "unfinished" while it still works there.
-- **A new worktree has only what git keeps.** Files that git ignores, such as `.env`, are not copied, `.worktreeinclude` is not read, no setup script runs, and files of Git LFS are their short stand-ins.
+- **A new worktree has what git keeps, and the ignored files that `.worktreeinclude` lists.** At most 1 GB and 50,000 of them, and no links. No setup script runs, and files of Git LFS are their short stand-ins.
 - **A new task for Copilot needs its program `copilot`, or a VS Code that runs.**
 - **Costs are API prices, not a bill.** The table of prices is part of the program, so a new model has no price until an update. A teammate's tokens have none until that computer has this version too.
 - **What is left is as old as the last answer** on this device. Use on another device or in the browser shows only after the next answer here.
@@ -266,4 +267,5 @@ Search does not meet a target yet. A rare word takes about 20 ms, and a word tha
 - [Another agent goes on in a new session that shows the old one above it](adr/0018-another-agent-goes-on.md)
 - [A conversation that went on with another agent is one chat](adr/0020-one-chat.md)
 - [Delete takes a session out of AgentMind and not from its agent](adr/0021-delete-a-session.md)
+- [A teammate may open the files of a project](adr/0024-files-for-teammates.md)
 - [Pictures that a tool returned show like those of a person](adr/0025-pictures-of-tools.md)

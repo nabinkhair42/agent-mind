@@ -92,7 +92,7 @@ pub fn permit(data: &Path, session: &str, id: &str, answer: &Answer) -> Res<()> 
 }
 
 /// Runs beside one question for as long as the mod waits for its answer, and prints what Claude Code gets for it. The first
-/// line of its input is the question. `plain` is for a mod from before AgentMind 0.5.3, which sends none and takes one word.
+/// line of its input is the question. `plain` is for a mod from before AgentMind 0.5.4, which sends none and takes one word.
 pub fn wait_for_answer(data: &Path, session: &str, id: &str, plain: bool) -> Res<()> {
     let mut asked = String::new();
     if !plain {

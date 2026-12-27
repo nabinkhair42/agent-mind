@@ -51,6 +51,8 @@ pub enum Did {
     Asked,
     /// The person answers in a terminal, which this command opens there.
     Attached(String),
+    /// The person wants the worktree of the session back.
+    Restore,
 }
 
 pub struct Composer {

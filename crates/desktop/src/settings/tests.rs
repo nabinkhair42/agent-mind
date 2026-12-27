@@ -146,6 +146,7 @@ fn session(id: &str, blocked: bool) -> Arc<Session> {
         blocked: blocked.then(|| "made up".into()),
         folder: None,
         worktree: None,
+        removed: None,
         resumes: false,
         latest: Default::default(),
         agents_working: 0,

@@ -16,6 +16,7 @@ pub fn session(id: &str, at: i64, state: State) -> Session {
         blocked: None,
         folder: None,
         worktree: None,
+        removed: None,
         resumes: false,
         latest: Latest::default(),
         agents_working: 0,

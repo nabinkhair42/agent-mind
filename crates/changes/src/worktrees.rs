@@ -1,6 +1,8 @@
 //! Worktrees that AgentMind makes for a task: a second checkout with a branch of its own, so that an agent works beside
 //! the person and not in their files. The only part of AgentMind that writes to a repository, see `docs/adr/0008`.
 
+mod include;
+
 use super::*;
 
 /// The branches that AgentMind makes begin with this. It deletes no other one.
@@ -54,12 +56,13 @@ pub fn starts(folder: &Path) -> Res<Vec<String>> {
 }
 
 /// Makes a worktree at `root` with a new branch that begins at `start`, one of `starts`. When that is checked out in
-/// `folder`, what is not committed there comes along. Returns the folder in it that is the same as `folder`.
+/// `folder`, what is not committed there comes along, and so do the files of `.worktreeinclude`. Returns the folder in it that is the same as `folder`.
 pub fn make(folder: &Path, start: &str, root: &Path, branch: &str) -> Res<PathBuf> {
     let repo = Repo::open(folder)?.patient();
     let commit = repo.commit(start)?.ok_or("That branch is no longer there. Choose another one.")?;
     let current = repo.current()?.unwrap_or("HEAD".into());
     let along = if start == current { Some(repo.snapshot()?) } else { None };
+    let included = repo.included()?;
     if let Some(parent) = root.parent() {
         std::fs::create_dir_all(parent)?;
     }
@@ -77,7 +80,7 @@ pub fn make(folder: &Path, start: &str, root: &Path, branch: &str) -> Res<PathBu
             }
             made.act(&["update-ref", SHARED, tree])?;
         }
-        Ok(())
+        repo.include(&included, &made)
     };
     if let Err(e) = fill() {
         // Nothing is in it that is not in the main checkout, and without force git would refuse otherwise.
@@ -101,8 +104,8 @@ pub fn left(root: &Path) -> Res<Left> {
 }
 
 /// Removes the worktree at `root`, with the work in it that `seen` names and nothing more. `main` is another checkout of
-/// the repository. Commits that no other branch has stay on theirs.
-pub fn remove(main: &Path, root: &Path, seen: &Left) -> Res<()> {
+/// the repository. Commits that no other branch has stay on theirs. Returns the branch when it stays.
+pub fn remove(main: &Path, root: &Path, seen: &Left) -> Res<Option<String>> {
     if left(root)? != *seen {
         return Err("Something changed in the worktree since you were asked. Look again before you remove it.".into());
     }
@@ -118,9 +121,32 @@ pub fn remove(main: &Path, root: &Path, seen: &Left) -> Res<()> {
     repo.act(&[&["worktree", "remove"], force, &["--", to]].concat())?;
     if let Some(name) = seen.branch.as_ref().filter(|name| seen.commits == 0 && name.starts_with(OURS)) {
         // Only while it is where it was looked at. A branch that stays does no harm.
-        let _ = repo.act(&["update-ref", "-d", &format!("refs/heads/{name}"), &tip]);
+        if repo.act(&["update-ref", "-d", &format!("refs/heads/{name}"), &tip]).is_ok() {
+            return Ok(None);
+        }
     }
-    Ok(())
+    Ok(seen.branch.clone())
+}
+
+/// Makes a worktree that was removed again, in the same place and with the same branch, as that is now. Never over
+/// something that is there.
+// shortcut: the notes START and SHARED went with it, so its changes are compared with the default branch, keep them if
+// people restore worktrees that began on another one.
+pub fn restore(main: &Path, root: &Path, branch: &str) -> Res<()> {
+    if root.symlink_metadata().is_ok() {
+        return Err("There is something else in its place now.".into());
+    }
+    let repo = Repo::open(main)?.patient();
+    if repo.commit(&format!("refs/heads/{branch}"))?.is_none() {
+        return Err("Its branch is gone too.".into());
+    }
+    let included = repo.included()?;
+    if let Some(parent) = root.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    let to = root.to_str().ok_or("The name of AgentMind's own folder cannot be given to git.")?;
+    repo.act(&["worktree", "add", "--quiet", "--", to, branch])?;
+    repo.include(&included, &Repo::open(root)?.patient())
 }
 
 /// Removes a worktree that was made a moment ago, when its task did not begin. Only as long as it holds nothing but copies
@@ -132,7 +158,8 @@ pub fn undo(main: &Path, root: &Path) -> Res<()> {
     {
         return Err("Somebody worked in it.".into());
     }
-    remove(main, root, &seen)
+    remove(main, root, &seen)?;
+    Ok(())
 }
 
 /// Brings all work of the worktree at `root` into the main checkout, as changes that are not committed there. Either all of

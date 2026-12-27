@@ -16,6 +16,7 @@ pub fn session(id: &str, title: &str) -> Arc<Session> {
         blocked: None,
         folder: None,
         worktree: None,
+        removed: None,
         resumes: false,
         latest: Default::default(),
         agents_working: 0,

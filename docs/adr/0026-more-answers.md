@@ -38,7 +38,7 @@ In the Claude desktop app a hook cannot set the mode, so nobody could say how th
 
 ## Consequences
 
-- A session keeps the add-on it started with. One from before AgentMind 0.5.3 takes only Allow and Deny.
+- A session keeps the add-on it started with. One from before AgentMind 0.5.4 takes only Allow and Deny.
 - Over the Agent Client Protocol AgentMind now says that it takes forms (`elicitation`). An agent can then ask in one where it asked in its text before. A form that cannot be shown is answered with `cancel` at once, so nothing waits for it.
 - An older AgentMind on another device shows a question as before, and offers no answer for it.
 - A rule longer than 300 characters gets no button, because nobody would read it.

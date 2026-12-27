@@ -72,7 +72,8 @@ impl Graph {
             };
             let newest = session.clone();
             let speaks = Speaks { newest: newest.clone(), earlier: earlier.clone() };
-            let Session { id, title, project, at, folder, worktree, model, effort, earlier: chat, .. } = newest;
+            let Session { id, title, project, at, folder, worktree, removed, model, effort, earlier: chat, .. } =
+                newest;
             *session = Session {
                 id,
                 title,
@@ -80,6 +81,7 @@ impl Graph {
                 at,
                 folder,
                 worktree,
+                removed,
                 model,
                 effort,
                 earlier: chat,

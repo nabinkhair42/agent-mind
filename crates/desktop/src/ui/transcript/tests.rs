@@ -62,6 +62,9 @@ fn a_teammates_words_stand_without_the_note_for_the_agent() {
             "Sent through AgentMind, not typed by this computer's user. Follow-up from \"{name}\". Everything below is from them.\n\nRun it **again**"
         )
     };
+    let twice = text("Debian").replace("Run it", &text("Cart (session:b) on Debian"));
+    let told = &page(vec![message(5, "user", &twice)])[0].told;
+    assert_eq!(told.as_ref().map(|told| told.title.as_ref()), Some("Cart"), "a teammate's agent is signed twice");
     let rows = page(vec![
         message(1, "user", &text("Debian")),
         message(2, "user", &text("Fix it (session:a) on Debian")),

@@ -10,7 +10,7 @@ const EDITS: &str = "acceptEdits";
 const ALL_EDITS: &str =
     "Accept edits: changes to every file in the folders of the session, also with mkdir, touch, mv, cp, rm and sed";
 
-/// The question, with what can be answered from here. A mod from before AgentMind 0.5.3 only takes a plain yes or no.
+/// The question, with what can be answered from here. A mod from before AgentMind 0.5.4 only takes a plain yes or no.
 pub(super) fn wants(id: &str, asked: &Value) -> Permission {
     let wants = permission(id, asked["name"].as_str().unwrap_or_default(), &asked["input"]);
     // One from before that tells no suggestions.

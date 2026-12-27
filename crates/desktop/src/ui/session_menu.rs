@@ -31,6 +31,8 @@ pub enum What {
     BringBack,
     /// Removes its worktree.
     Remove,
+    /// Brings its removed worktree back.
+    Restore,
     /// Takes it out of AgentMind.
     Delete,
 }
@@ -60,6 +62,7 @@ pub fn face(what: What, id: &str, shared: &Shared) -> (&'static str, Icon) {
         What::Archive => ("Archive", IconName::Archive),
         What::BringBack => ("Bring work back", IconName::FolderDown),
         What::Remove => ("Remove worktree", IconName::Trash),
+        What::Restore => ("Restore worktree", IconName::FolderDown),
         What::Delete => ("Delete", IconName::Trash),
     };
     (name, Icon::new(icon))

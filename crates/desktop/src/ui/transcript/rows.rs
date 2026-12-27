@@ -6,12 +6,12 @@ use crate::theme;
 use crate::ui::files::Whose;
 use crate::ui::live::Following;
 use crate::ui::{Backend, secret};
-use agentmind_desktop::app::{Output, QUOTES, Steps, clip, hide, own_words, sender, sent_by, shown_path};
+use agentmind_desktop::app::{Output, QUOTES, Steps, clip, hide, own_words, sender, shown_path, teller, writer};
 use agentmind_desktop::drafts::plain;
 use agentmind_desktop::graph::{Kind, Page, Step};
 use agentmind_desktop::live::{Now, Todo, todo};
 use agentmind_desktop::pictures::split;
-use agentmind_desktop::talk::{Verb, printed as unquoted, talk, teller};
+use agentmind_desktop::talk::{Verb, printed as unquoted, talk};
 use agentmind_desktop::words::Many;
 use agentmind_desktop::{BODY, mention, words};
 use gpui_kit::base::ElementExt as _;
@@ -198,7 +198,7 @@ pub(super) fn rows(page: Page) -> Rows {
     let mut rows = Vec::with_capacity(page.messages.len());
     for m in page.messages {
         let you = m.who == "user";
-        let sent = ["Follow-up", "Task"].into_iter().filter(|_| you).find_map(|what| sent_by(what, &m.body));
+        let sent = Some(writer(&m.body)).filter(|_| you).and_then(|(name, words)| Some((name?, words)));
         let told = sent.and_then(|(name, words)| {
             let (title, by) = teller(name)?;
             let words = words.replace("**", "").replace('`', "");

@@ -2,7 +2,7 @@
 //! holds up nothing else. The bytes come after a message on the same stream, in pieces.
 
 use crate::contact::{cut, receive, send, why_closed, why_not};
-use crate::questions::{Ask, Delivery, Handler, News, ONLY_MINE, Pictures, check, clean, question, said};
+use crate::questions::{Ask, Delivery, Handler, News, Pictures, check, clean, question, said};
 use crate::{ASK, Error, MAX_SHORT, MESSAGE_WAIT, REFUSED, Res, Team};
 use agentmind::attached::{Attached, LARGEST_ALL, LARGEST_FILE, MOST_SHOWN};
 use agentmind::pictures::LARGEST;
@@ -18,7 +18,7 @@ use tokio::time::timeout;
 const PIECE: usize = 128 * 1024;
 /// Until the other computer takes a file. It can still be busy with another one from here.
 const TURN: Duration = Duration::from_secs(10 * 60);
-/// A file below a session's folder, for the same person on another computer.
+/// A file below a session's folder, for another computer.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Opened {
     /// When it was changed last, and its size.
@@ -181,10 +181,7 @@ impl Team {
         let turn = held(&self.carrying).entry((peer.id.clone(), false)).or_default().clone();
         let _one_at_a_time = turn.lock().await;
         let handler = self.handler.clone();
-        let file = tokio::task::spawn_blocking(move || {
-            if handler.trusts(&peer) { handler.open_file(&session, &path, known) } else { Err(ONLY_MINE.into()) }
-        })
-        .await?;
+        let file = tokio::task::spawn_blocking(move || handler.open_file(&session, &path, known, &peer)).await?;
         send(tx, &clean(&file.as_ref().map(|file| (file, file.bytes.len())))?).await?;
         match file {
             Ok(file) => write(tx, &file.bytes).await,

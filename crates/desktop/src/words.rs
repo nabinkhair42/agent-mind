@@ -378,9 +378,13 @@ pub fn agent_facts(agent: &SubAgent, short: bool) -> String {
         .join(" · ")
 }
 
-/// For how long it has worked, or when it was last heard.
+/// For how long it has worked or did, or else when it was last heard.
 pub fn agent_time(agent: &SubAgent, today: &str, now: i64) -> String {
-    if agent.state == SubAgentState::Working { ago(agent.started, now) } else { clock(&agent.last_on, today) }
+    match agent.state {
+        SubAgentState::Working => ago(agent.started, now),
+        SubAgentState::Finished if agent.started > 0 && agent.at >= agent.started => lasts(agent.at - agent.started),
+        _ => clock(&agent.last_on, today),
+    }
 }
 
 /// The commit that a search calls "1a2b3c4 Add the coupon".

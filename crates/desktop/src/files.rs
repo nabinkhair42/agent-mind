@@ -130,7 +130,7 @@ pub enum Shown {
 #[derive(Clone)]
 pub enum Root {
     Here(PathBuf),
-    /// On another computer, which gives them only to the same person. With the session.
+    /// On another computer, which says what of it opens here. With the session.
     There(Arc<App>, String),
 }
 

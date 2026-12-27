@@ -11,7 +11,7 @@ use super::files::{ShowChanged, ShowFile};
 use super::in_context::InContext;
 use super::links::Rich;
 use super::marks::Marks;
-use super::session_menu::Asked;
+use super::session_menu::{Asked, What};
 use super::terminal::Terminals;
 use super::transcript::{Edited, OpenFile, Transcript};
 use super::{OpenSession, Shared, folded, now, still};
@@ -119,6 +119,7 @@ impl SessionView {
                 Did::Read => this.follow(cx),
                 Did::Asked => this.show_context(window, cx),
                 Did::Attached(line) => this.run_in_terminal(line.clone(), window, cx),
+                Did::Restore => cx.emit(Asked { id: this.session.id.clone(), what: What::Restore, at: None }),
                 Did::Moved(id) => cx.emit(OpenSession { id: id.clone(), hit: None }),
             }),
             // The record can show a message that was on its way, in the same moment.

@@ -32,6 +32,12 @@ impl Shell {
             What::Rename => return self.rename(session, window, cx),
             What::BringBack => return self.bring_back(session, window, cx),
             What::Remove => return self.remove_worktree(session, window, cx),
+            What::Restore => {
+                let (backend, id) = (self.shared.backend.clone(), id.clone());
+                let work = move || backend.restore_worktree(&id).map(|_| String::new());
+                let says = ["Restoring the worktree", "Worktree restored", "The worktree was not restored"];
+                return report(work, says, self.changed.clone(), window, cx);
+            }
             What::Delete => return self.delete(session, window, cx),
             What::Fork => {
                 let Some(named) = self.sessions.iter().find(|s| s.id == *id).cloned() else { return };
@@ -166,17 +172,19 @@ impl Shell {
     fn bring_back(&mut self, session: Arc<Session>, window: &mut Window, cx: &mut Context<Self>) {
         let Some(main) = session.worktree.as_ref().and_then(|tree| tree.main.as_ref()) else { return };
         let (backend, name) = (self.shared.backend.clone(), shown_path(&main.to_string_lossy()));
+        let changed = self.changed.clone();
         window.open_alert_dialog(cx, move |alert, _, cx| {
             let backend = backend.clone();
             let session = session.clone();
             let name = name.clone();
+            let changed = changed.clone();
             let what = format!("All work of this worktree goes into {name}, where you can look at it and commit it. If you changed the same places there, nothing happens.");
             parts::asking(alert, "Bring work back?", what, "Bring back", cx).on_ok(move |_, window, cx| {
                 let backend = backend.clone();
                 let id = session.id.clone();
                 let name = name.clone();
                 let work = move || backend.bring_back(&id).map(|files| format!("{} changed in {name}.", words::count(files, "file")));
-                report(work, ["Bringing work back", "Work brought back", "The work was not brought back"], window, cx);
+                report(work, ["Bringing work back", "Work brought back", "The work was not brought back"], changed.clone(), window, cx);
                 true
             })
         });
@@ -197,9 +205,9 @@ impl Shell {
                             .show(window, cx);
                     }
                 };
-                let shared = this.shared.clone();
+                let (shared, changed) = (this.shared.clone(), this.changed.clone());
                 window.open_alert_dialog(cx, move |alert, _, cx| {
-                    let shared = shared.clone();
+                    let (shared, changed) = (shared.clone(), changed.clone());
                     let id = session.id.clone();
                     let left = left.clone();
                     parts::asking_to_lose(alert, "Remove worktree?", words::removing(&left), "Remove", cx).on_ok(
@@ -215,6 +223,7 @@ impl Shell {
                             report(
                                 work,
                                 ["Removing the worktree", "Worktree removed", "The worktree was not removed"],
+                                changed.clone(),
                                 window,
                                 cx,
                             );
@@ -228,10 +237,12 @@ impl Shell {
     }
 }
 
-/// Works away from the window's thread. One toast says that it runs, and then that it worked or failed.
+/// Works away from the window's thread. One toast says that it runs, and then that it worked or failed. With a word in
+/// `changed` the sessions are read again.
 fn report(
     work: impl FnOnce() -> Reply<String> + Send + 'static,
     [runs, good, bad]: [&'static str; 3],
+    changed: async_channel::Sender<()>,
     window: &mut Window,
     cx: &mut App,
 ) {
@@ -242,6 +253,7 @@ fn report(
             Ok(words) => Toast::new(WORKTREE, Tone::Good, good).about(words),
             Err(why) => Toast::new(WORKTREE, Tone::Bad, bad).about(why),
         };
+        let _ = changed.try_send(());
         let _ = cx.update(|window, cx| toast.show(window, cx));
     };
     window.spawn(cx, told).detach();

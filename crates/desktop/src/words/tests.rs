@@ -1,7 +1,7 @@
 use super::queue::held_back;
 use super::*;
 use crate::app::{ADD_ON_MISSING, ADD_ON_OFF, ADD_ON_STARTING, Allowance, Blocked, Followup, REFUSED, Span, Way};
-use crate::graph::{Ended, Rights};
+use crate::graph::{Ended, Removed, Rights};
 
 #[test]
 fn money_and_what_is_left_read_naturally() {
@@ -181,6 +181,19 @@ fn a_reason_is_a_few_words_long() {
         ["Update Claude Code first", "Its folder is gone"]
     );
     assert_eq!([brief("Ben is offline."), brief(REFUSED)], ["Ben is offline", "Only possible at that device"]);
+}
+
+#[test]
+fn a_removed_worktree_comes_back_while_its_branch_is_there() {
+    let session = |removed| Session {
+        blocked: Some(Blocked::FolderGone.to_string()),
+        removed: Some(removed),
+        ..crate::kept::tests::session("a", 0, State::Finished)
+    };
+    assert_eq!(notice(&session(Removed::Branch)).and_then(|notice| notice.step), Some(Step::Restore));
+    let gone = session(Removed::Nothing);
+    assert_eq!(notice(&gone), None);
+    assert_eq!(brief(&sending(&gone).unwrap_err()), "Its worktree was removed, and its branch is gone too");
 }
 
 #[test]
@@ -411,4 +424,27 @@ fn times_and_projects_read_naturally() {
         ["14:05 · 4 min", "30 Jan, 14:05", "6 s"]
     );
     assert_eq!(["shop", "me/shop", "me/shop"], ["local/shop", "github.com/me/shop", "me/shop"].map(project));
+}
+
+#[test]
+fn an_agent_says_how_long_it_took_or_when_it_was_last_heard() {
+    let agent = |state| SubAgent {
+        id: "a".into(),
+        task: "Look".into(),
+        role: String::new(),
+        state,
+        started: 1000,
+        at: 1300,
+        started_on: String::new(),
+        last_on: "2026-01-02 14:05".into(),
+        parent: None,
+        files: 0,
+        commits: 0,
+        doing: None,
+    };
+    let time = |state| agent_time(&agent(state), "2026-01-02", 1600);
+    assert_eq!(
+        [SubAgentState::Working, SubAgentState::Finished, SubAgentState::Unknown].map(time),
+        ["10 min", "5 min", "14:05"]
+    );
 }

@@ -21,7 +21,8 @@ pub use messages::{
 use rusqlite::{InterruptHandle, Result};
 pub use search::{Found, Hit};
 pub use sessions::{
-    Folder, Latest, LiveMap, Paused, Session, Speaks, State, folder, folders, projects, refusal, sources, worktrees,
+    Folder, Latest, LiveMap, Paused, Removed, Session, Speaks, State, folder, folders, projects, refusal, sources,
+    worktrees,
 };
 use std::collections::HashMap;
 use std::path::Path;

@@ -45,6 +45,7 @@ fn an_empty_box_stops_the_turn_that_runs_and_one_with_text_sends(cx: &mut TestAp
         blocked: None,
         folder: None,
         worktree: None,
+        removed: None,
         resumes: false,
         latest: Latest::default(),
         agents_working: 0,
