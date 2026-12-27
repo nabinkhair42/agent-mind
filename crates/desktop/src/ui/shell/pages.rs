@@ -38,7 +38,7 @@ impl Shell {
     pub(super) fn show_board(&mut self, project: Option<String>, window: &mut Window, cx: &mut Context<Self>) {
         let page = project.clone().map_or(Go::Board, Go::Project);
         self.close_settings();
-        self.session = None;
+        self.leave(cx);
         self.project = project;
         self.writing = false;
         self.sidebar.update(cx, |sidebar, cx| sidebar.turn_to(page, cx));
@@ -46,6 +46,12 @@ impl Shell {
         self.board.focus_handle(cx).focus(window, cx);
         self.watch(window, cx);
         cx.notify();
+    }
+
+    /// Nobody sees the open session any more. It stops listening now, and not when the last one lets go of its page: two
+    /// pages of one session take its stream from each other.
+    pub(super) fn leave(&mut self, cx: &mut Context<Self>) {
+        self.session.take().inspect(|view| view.update(cx, |view, cx| view.watch(false, cx)));
     }
 
     pub(super) fn open(&mut self, open: OpenSession, window: &mut Window, cx: &mut Context<Self>) {

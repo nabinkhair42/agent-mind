@@ -59,6 +59,7 @@ fn a_session_that_finished_out_of_sight_is_unread_until_it_works_again() {
         !kept.notice(&theirs(State::Working), &theirs(State::Ready), None, true),
         "a teammate's work is not this person's"
     );
+    assert!(!kept.notice(&busy, &at(State::Unknown), None, true), "its agent is silent, so nobody knows");
     assert!(kept.notice(&busy, &free, Some("seen"), true));
     assert_eq!(kept.unread.iter().collect::<Vec<_>>(), ["a", "b"]);
 

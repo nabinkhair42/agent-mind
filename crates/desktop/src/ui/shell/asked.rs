@@ -92,7 +92,7 @@ impl Shell {
         }
         if gone && self.session.as_ref().is_some_and(|open| open.read(cx).session().id == *id) {
             if self.writing {
-                self.session = None;
+                self.leave(cx);
             } else {
                 self.show_board(self.project.clone(), window, cx);
             }

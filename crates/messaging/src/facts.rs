@@ -103,9 +103,7 @@ pub(crate) fn fact(homes: &Homes, live: LiveSession) -> Fact {
             return Fact { from: Source::List, stops, answers: live.can_send, live };
         }
         // Its open sessions are files with a lock, and only one that its server has loaded can be reached.
-        Agent::Codex => {
-            (if live.joins { Source::Server } else { Source::List }, live.joins)
-        }
+        Agent::Codex => (if live.joins { Source::Server } else { Source::List }, live.joins),
         Agent::OpenCode | Agent::Copilot => (Source::Server, true),
         Agent::Antigravity | Agent::Kiro | Agent::Cursor | Agent::Grok | Agent::Cline => (Source::List, false),
     };

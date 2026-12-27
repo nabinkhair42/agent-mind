@@ -36,6 +36,10 @@ pub fn listen(data: &Path, session: &str, tell: &mut Tell) -> Res<bool> {
         }
         std::thread::sleep(Duration::from_millis(100));
     }
+    // The one before it can end only now, and must not take the file from its successor.
+    if !tell(None) {
+        return Ok(true);
+    }
     let door = Door::open(signal(data, session, "live"))?;
     let ends = Instant::now() + LIMIT;
     let mut stream = loop {
@@ -100,6 +104,11 @@ impl Door {
         Ok(door)
     }
 
+    /// Whether the file still names this one. Another page of the same session has the same file.
+    fn stands(&self) -> bool {
+        std::fs::read_to_string(&self.file).is_ok_and(|text| text.contains(&self.ours))
+    }
+
     /// The child of the mod, once it is there. Any program here can knock.
     fn answer(&self) -> Res<Option<Stream>> {
         let stream = match self.listener.accept() {
@@ -117,7 +126,9 @@ impl Door {
 
 impl Drop for Door {
     fn drop(&mut self) {
-        let _ = std::fs::remove_file(&self.file);
+        if self.stands() {
+            let _ = std::fs::remove_file(&self.file);
+        }
     }
 }
 

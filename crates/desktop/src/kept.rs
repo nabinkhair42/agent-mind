@@ -3,7 +3,7 @@
 
 use crate::app::hide;
 use crate::board::Column;
-use crate::graph::Session;
+use crate::graph::{Session, State};
 use agentmind_engine::Folders;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -167,7 +167,7 @@ impl Kept {
         for session in now {
             if stays(session).is_some() {
                 self.unread.remove(&session.id);
-            } else if worked.contains(session.id.as_str()) {
+            } else if worked.contains(session.id.as_str()) && session.state != State::Unknown {
                 let open = page == Some(&session.id);
                 if !(open && here) {
                     self.unread.insert(session.id.clone());

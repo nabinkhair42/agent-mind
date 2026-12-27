@@ -88,3 +88,15 @@ fn a_page_hears_the_child_while_it_is_open_and_nobody_else() {
     drop(says);
     std::fs::remove_dir_all(data).unwrap();
 }
+
+#[test]
+fn a_page_that_is_opened_again_keeps_its_file() {
+    let file = std::env::temp_dir().join(format!("agentmind-door-{}.live", std::process::id()));
+    let first = Door::open(file.clone()).unwrap();
+    let second = Door::open(file.clone()).unwrap();
+    assert!(!first.stands());
+    drop(first);
+    assert!(second.stands(), "the first one leaves the file of the second");
+    drop(second);
+    assert!(!file.exists());
+}
