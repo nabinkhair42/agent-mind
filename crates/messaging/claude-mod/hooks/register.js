@@ -13,6 +13,7 @@ let turn = [] // What the running turn told since its present answer began, for 
 let shown = '' // What Claude Code's own line says while the turn runs.
 let passed = Promise.resolve() // One piece after the other.
 let ended = Promise.resolve() // AgentMind knows how the last turn ended.
+let isOurs // AgentMind itself runs this session, and hears and asks everything through its input and output.
 const asking = new Set() // The children that each wait for an answer to a question of Claude Code.
 let isPaused = false // Claude Code refuses prompts after a Stop, until the user's next turn.
 // The model and the effort that the person chose in AgentMind. It lasts longer than this module, which can be loaded again.
@@ -23,6 +24,11 @@ async function signal($, session, name) {
   const home = (await $.env.get('USERPROFILE')) ?? (await $.env.get('HOME'))
   const folder = (await $.env.get('AGENTMIND_HOME')) ?? `${home}/.agentmind`
   return `${folder}/claude/${session}.${name}`
+}
+
+async function ours($) {
+  isOurs ??= (await $.env.get('AGENTMIND_LINE')) !== undefined
+  return isOurs
 }
 
 // Tells an open page what the turn does. Nothing here waits for it, so the answer is not held up.
@@ -84,6 +90,12 @@ async function follow($, program) {
 async function tick($, program) {
   if (isFollowed) return
   const turn = beats++
+  if (await ours($)) {
+    // Only this can say what Claude Code tells nobody else.
+    if (turn % 5 !== 1) return
+    await tellSize($, program, await $.session.id()).catch(() => {})
+    return tellLimits($, program).catch(() => {})
+  }
   if (turn % 30 === 0) void follow($, program).catch(() => {})
   // By then a child that works has said something.
   if (turn % 30 === 1 && !isReady) isReady = (await $.process.run([program, 'help'])).exitCode === 0
@@ -290,7 +302,7 @@ export function register(on, options) {
   })
   on('classic.PermissionRequest', async ($, e, next) => {
     const result = await next(e)
-    if (result?.decision) return result
+    if (result?.decision || (await ours($))) return result
     const decision = await ask($, options.program, e).catch(() => undefined)
     return decision === undefined ? result : { ...result, decision }
   })

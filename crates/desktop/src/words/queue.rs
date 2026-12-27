@@ -285,9 +285,8 @@ pub fn brief(why: &str) -> String {
         Some(Blocked::TranscriptGone) => "Claude Code no longer has it".into(),
         Some(Blocked::FolderNotTrusted) => "Its folder is not trusted yet".into(),
         Some(Blocked::OpenElsewhere) => "It is open somewhere else".into(),
-        Some(Blocked::BackgroundOff) => "Background sessions are switched off".into(),
+        Some(Blocked::BackgroundOff) => "Claude Code's list of sessions is off".into(),
         Some(Blocked::OtherRights) => "Open it in Claude Code".into(),
-        Some(Blocked::WarningFirst) => "Accept its warning in Claude Code first".into(),
         _ if why == REFUSED => "Only possible at that device".into(),
         _ => why.split_once(". ").map_or(why.trim_end_matches('.'), |(first, _)| first).into(),
     }

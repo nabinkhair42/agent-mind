@@ -21,12 +21,10 @@ pub enum Blocked {
     TranscriptGone,
     FolderNotTrusted,
     OpenElsewhere,
-    /// The person or their company switched background sessions off.
+    /// The person or their company switched off the list by which one sees what is open.
     BackgroundOff,
-    /// It ran in the background before, and would go on with more rights than it had last.
+    /// It ran in the background before, and would lose what forbids it things.
     OtherRights,
-    /// Claude Code starts its mode without checks only after the person accepted its own warning once.
-    WarningFirst,
 }
 
 /// What `Blocked` says where the mod is what is missing. A follow-up can be written all the same, and waits.
@@ -41,7 +39,7 @@ pub const CLAUDE_SILENT: &str = "Claude Code did not say whether it has the Agen
 impl std::error::Error for Blocked {}
 
 impl Blocked {
-    const ALL: [Self; 14] = [
+    const ALL: [Self; 13] = [
         Self::InstallPlugin,
         Self::UpdateClaude,
         Self::RestartSession,
@@ -55,7 +53,6 @@ impl Blocked {
         Self::OpenElsewhere,
         Self::BackgroundOff,
         Self::OtherRights,
-        Self::WarningFirst,
     ];
 
     /// The one that a sentence stands for, also when it is the reason of a failed follow-up. Then the window can offer
@@ -79,9 +76,8 @@ impl std::fmt::Display for Blocked {
             Self::FolderGone => "The folder of this session is gone, so it cannot go on.",
             Self::FolderNotTrusted => "Claude Code does not trust the folder of this session yet. Run claude there once and say yes, then send this again.",
             Self::OpenElsewhere => "This session is open somewhere else, so your message was not added to it. Write there, or close it and send this again.",
-            Self::BackgroundOff => "Background sessions are switched off in Claude Code, so AgentMind cannot go on with a finished session.",
+            Self::BackgroundOff => "Claude Code's list of sessions is switched off, so AgentMind cannot see whether this one is open. Go on with it in Claude Code.",
             Self::OtherRights => "Claude Code would give this session more rights than it had. Open it in Claude Code to go on.",
-            Self::WarningFirst => "Claude Code wants you to accept its warning about this mode first. Run claude --dangerously-skip-permissions once in a terminal and say yes, then send this again.",
         })
     }
 }

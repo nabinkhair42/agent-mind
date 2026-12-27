@@ -1,16 +1,21 @@
-//! Goes on with finished Claude Code sessions, against a stand-in for `claude`: a copy of this program.
+//! Goes on with finished Claude Code sessions, in which mode and with which options, against a stand-in for `claude`: a copy
+//! of this program. What happens in the program is in `claude_line`.
 
 #![expect(clippy::unwrap_used, reason = "a test ends where something fails")]
+
+#[path = "claude_line/stand_in.rs"]
+mod stand_in;
 
 use agentmind::ingest::Ingester;
 use agentmind::models::Choice;
 use agentmind::store::Store;
 use agentmind::team::Peer;
 use agentmind_messaging::{
-    Agent, Blocked, Homes, KEPT, claude_done, claude_next, deliver, enqueue, enqueue_command, enqueue_from,
+    Agent, Blocked, Homes, KEPT, claude_done, claude_next, deliver, end_ours, enqueue, enqueue_command, enqueue_from,
     enqueue_with, live_sessions, queued, session_models, session_modes, tell,
 };
 use serde_json::json;
+use stand_in::row as said;
 use std::io::Write;
 use std::path::Path;
 use std::process::exit;
@@ -34,11 +39,7 @@ fn main() {
 }
 
 fn row(mode: &str, text: &str) -> String {
-    let now = "SELECT strftime('%Y-%m-%dT%H:%M:%fZ')";
-    let at: String = rusqlite::Connection::open_in_memory().unwrap().query_row(now, [], |r| r.get(0)).unwrap();
-    let project = env::var("PROJECT").unwrap();
-    let row = json!({ "type": "user", "timestamp": at, "permissionMode": mode, "origin": { "kind": "human" }, "cwd": project, "message": { "content": text } });
-    format!("{row}\n")
+    said(Path::new(&env::var("PROJECT").unwrap()), mode, text)
 }
 
 fn claude(args: &[String]) {
@@ -63,40 +64,8 @@ fn claude(args: &[String]) {
             fs::File::options().append(true).create(true).open(file("asked")).unwrap().write_all(b"x").unwrap();
             println!("{}", fs::read_to_string(file("rows")).unwrap());
         }
-        "stop" if file("stays").exists() => fails("made up"),
-        "stop" | "rm" => fs::write(file(if args[0] == "rm" { "removed" } else { "stopped" }), &args[1]).unwrap(),
-        "--resume" => {
-            let here = env::current_dir().unwrap();
-            fs::write(file("started"), json!({ "in": here, "args": args }).to_string()).unwrap();
-            // The mod in the session that starts asks for something to do before this program has ended.
-            let store = Store::open(&file("data/graph.db")).unwrap();
-            assert_eq!([true, false].map(|busy| claude_next(&store, &args[1], busy).unwrap()), [None, None]);
-            match fs::read_to_string(file("answer")).unwrap_or_default().as_str() {
-                "untrusted" => fails(
-                    "Workspace not trusted. Run `claude` in /made/up once and accept the trust prompt, then retry.",
-                ),
-                "warning" => fails(
-                    "--bg with bypassPermissions requires accepting the disclaimer first. Run `claude --dangerously-skip-permissions` once interactively.",
-                ),
-                "copy" => println!("backgrounded · 99999999\n  claude agents"),
-                "silent" => {}
-                answer => {
-                    let bypass = answer != "switched off"
-                        && args.windows(2).any(|two| two == ["--permission-mode", "bypassPermissions"]);
-                    let transcript = file("projects/shop").join(format!("{}.jsonl", args[1]));
-                    fs::File::options()
-                        .append(true)
-                        .open(transcript)
-                        .unwrap()
-                        .write_all(
-                            row(if bypass { "bypassPermissions" } else { "acceptEdits" }, args.last().unwrap())
-                                .as_bytes(),
-                        )
-                        .unwrap();
-                    println!("Starting background service…\nbackgrounded · {} · name\n  claude agents", &args[1][..8]);
-                }
-            }
-        }
+        "stop" => fs::write(file("stopped"), &args[1]).unwrap(),
+        "-p" => stand_in::claude(args),
         other => panic!("{other}"),
     }
 }
@@ -115,6 +84,7 @@ fn a_finished_session_goes_on_once_as_itself() {
     unsafe {
         env::set_var("FAKE", &root);
         env::set_var("PROJECT", &project);
+        env::set_var("CLAUDE_CONFIG_DIR", &root);
         env::set_var("PATH", &bin); // So a real agent can never be found.
         env::set_var("SHELL", bin.join("none"));
     }
@@ -143,141 +113,127 @@ fn a_finished_session_goes_on_once_as_itself() {
     };
     let again = || fs::remove_file(root.join("started")).unwrap();
 
-    // It goes on as itself, in its folder, with the rights it had. It counts as arrived when its transcript shows it.
+    write(
+        ".claude.json",
+        &json!({ "projects": { project.to_str().unwrap(): { "hasTrustDialogAccepted": true } } }).to_string(),
+    );
+    // Waits until Claude Code is through with what it got, and lets its programs end, as after five minutes.
+    let finish = |store: &mut Store, id: &str| {
+        let works = |store: &Store| {
+            let live = live_sessions(store, &homes, Agent::Claude).unwrap();
+            live.iter().any(|live| live.session == id && live.busy == Some(true))
+        };
+        while works(store) {
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        end_ours();
+        Ingester::new().file(store, Agent::Claude, &transcript(id)).unwrap();
+    };
+    let args = || -> Vec<String> { serde_json::from_value(started().unwrap()["args"].clone()).unwrap() };
+    let mode = || args()[args().iter().position(|arg| arg == "--permission-mode").unwrap() + 1].clone();
+
+    // It goes on as itself, in its folder, with the rights it had.
     let text = "--resume \"$(id)\" %PATH%\nsecond line";
     enqueue(&store, IDS[0], text).unwrap();
-    enqueue(&store, IDS[0], "for the mod to collect").unwrap();
     assert_eq!(deliver(&store, &homes, Agent::Claude).unwrap(), 1);
-    let (did, plugin) = (started().unwrap(), homes.data.join("claude-mod"));
-    assert_eq!(Path::new(did["in"].as_str().unwrap()).canonicalize().unwrap(), project.canonicalize().unwrap());
-    let args: Vec<&str> = did["args"].as_array().unwrap().iter().map(|arg| arg.as_str().unwrap()).collect();
+    let plugin = homes.data.join("claude-mod");
+    let folder = started().unwrap()["in"].as_str().map(|folder| Path::new(folder).canonicalize().unwrap());
+    assert_eq!(folder.unwrap(), project.canonicalize().unwrap());
+    let all = "-p --input-format stream-json --output-format stream-json --verbose --include-partial-messages --replay-user-messages --permission-prompt-tool stdio --resume";
+    let mut wanted: Vec<&str> = all.split(' ').collect();
+    wanted.extend([IDS[0], "--permission-mode", "acceptEdits", "--plugin-dir", plugin.to_str().unwrap(), "--settings"]);
     assert_eq!(
-        args[..7],
-        ["--resume", IDS[0], "--bg", "--permission-mode", "acceptEdits", "--plugin-dir", plugin.to_str().unwrap()]
+        (&args()[..wanted.len()], args().len()),
+        (&wanted.iter().map(|arg| arg.to_string()).collect::<Vec<_>>()[..], wanted.len() + 1)
     );
-    assert_eq!(args[7], "--settings");
-    assert_eq!(args[9..], ["--", text]);
     assert!(plugin.join("hooks/register.js").is_file() && plugin.join(".claude-plugin/plugin.json").is_file());
-    assert!(queued(&store, IDS[0]).unwrap()[0].given.is_some(), "nothing shows yet that it arrived");
-    reader.file(&mut store, Agent::Claude, &transcript(IDS[0])).unwrap();
+    finish(&mut store, IDS[0]);
+    let said: String = serde_json::from_str(fs::read_to_string(root.join("said")).unwrap().trim()).unwrap();
+    assert_eq!((said.as_str(), last(&store, IDS[0]).status.as_str()), (text, "sent"));
+
+    // One that is open somewhere else keeps what waits, for the add-on there.
     again();
-    write(
-        "rows",
-        &json!([{ "id": "11111111", "sessionId": IDS[0], "pid": 1, "kind": "background", "status": "busy" }])
-            .to_string(),
-    );
-    assert_eq!(deliver(&store, &homes, Agent::Claude).unwrap(), 0);
-    let statuses: Vec<_> = queued(&store, IDS[0]).unwrap().into_iter().map(|q| q.status).collect();
-    assert_eq!(statuses, ["sent", "waiting"], "it is open now, so its mod takes the other one");
-    let asked = || fs::read_to_string(root.join("asked")).unwrap().len();
-    let before = asked();
-    deliver(&store, &homes, Agent::Claude).unwrap();
-    assert!(started().is_none() && asked() == before, "asking again at once starts no program");
+    for (id, kind) in [(IDS[0], "background"), (IDS[1], "interactive")] {
+        write(
+            "rows",
+            &json!([{ "id": &id[..8], "sessionId": id, "pid": 1, "kind": kind, "status": "idle" }]).to_string(),
+        );
+        enqueue(&store, id, "for the add-on").unwrap();
+        assert_eq!(deliver(&store, &homes, Agent::Claude).unwrap(), 0);
+        assert_eq!((last(&store, id).status.as_str(), started()), ("waiting", None));
+        let asked = || fs::read_to_string(root.join("asked")).unwrap().len();
+        let before = asked();
+        deliver(&store, &homes, Agent::Claude).unwrap();
+        assert_eq!(asked(), before, "asking again at once starts no program");
+        assert!(claude_next(&store, id, false).unwrap().unwrap().contains("for the add-on"));
+        claude_done(&store, last(&store, id).id, "sent", "").unwrap();
+    }
 
-    // It was open after all: Claude Code gave the words to a copy, which is stopped.
-    write("rows", "[]");
-    write("answer", "copy");
-    enqueue(&store, IDS[1], "one").unwrap();
-    assert_eq!(deliver(&store, &homes, Agent::Claude).unwrap(), 0);
-    assert_eq!(
-        (why(&store, IDS[1]), fs::read_to_string(root.join("stopped")).unwrap().as_str()),
-        (Some(Blocked::OpenElsewhere), "99999999")
-    );
-    write("stays", "");
-    enqueue(&store, IDS[1], "it may work on this").unwrap();
-    deliver(&store, &homes, Agent::Claude).unwrap();
-    assert!(agentmind_messaging::unsure(&last(&store, IDS[1]).status), "the copy could not be stopped");
-    write("answer", "untrusted");
-    enqueue(&store, IDS[1], "two").unwrap();
-    deliver(&store, &homes, Agent::Claude).unwrap();
-    assert_eq!(why(&store, IDS[1]), Some(Blocked::FolderNotTrusted));
-    write("answer", "silent");
-    enqueue(&store, IDS[1], "three").unwrap();
-    deliver(&store, &homes, Agent::Claude).unwrap();
-    assert!(agentmind_messaging::unsure(&last(&store, IDS[1]).status));
-
-    // One that ran in the background before takes no options, and does not go on with other rights.
-    write("answer", "");
+    // One that ran in the background before keeps what it was started with, and does not go on without what forbids it things.
     write(
         "rows",
         &json!([{ "id": "33333333", "sessionId": IDS[2], "kind": "background", "state": "stopped" }]).to_string(),
     );
-    again();
     enqueue(&store, IDS[2], "one").unwrap();
     deliver(&store, &homes, Agent::Claude).unwrap();
     assert_eq!((why(&store, IDS[2]), started()), (Some(Blocked::OtherRights), None));
+    assert!(session_models(&store, &homes, IDS[2]).is_err());
     fs::create_dir_all(root.join("jobs/33333333")).unwrap();
-    write("jobs/33333333/state.json", &json!({ "respawnFlags": ["--permission-mode", "acceptEdits"] }).to_string());
+    write(
+        "jobs/33333333/state.json",
+        &json!({ "respawnFlags": ["--permission-mode", "plan", "--add-dir", "/w"] }).to_string(),
+    );
     enqueue(&store, IDS[2], "two").unwrap();
     assert_eq!(deliver(&store, &homes, Agent::Claude).unwrap(), 1);
-    assert_eq!(started().unwrap()["args"], json!(["--resume", IDS[2], "--bg", "--", "two"]));
+    assert_eq!(args()[12..16], ["--add-dir", "/w", "--permission-mode", "acceptEdits"]);
+    finish(&mut store, IDS[2]);
+    write("rows", "[]");
 
-    // With an option it would start a copy, so it leaves the background first. Claude Code would delete a worktree of its own then.
-    again();
+    // Any finished one goes on with a chosen model, and the program that runs takes another one.
     let chosen = Choice::new(Some("opus"), Some("high"));
-    let removed = || fs::read_to_string(root.join("removed")).ok();
-    for (state, kept) in [
-        (json!({ "respawnFlags": ["--permission-mode", "acceptEdits"], "worktreePath": "/made/up" }), None),
-        (json!({ "respawnFlags": ["--dangerously-skip-permissions"] }), None),
-        (json!({ "respawnFlags": ["--plugin-dir", "/made/up"] }), None),
-        (
-            json!({ "respawnFlags": ["--model", "haiku", "--permission-mode=plan", "--plugin-dir", plugin, "--add-dir", "/w"] }),
-            Some(["--add-dir", "/w"]),
-        ),
-    ] {
-        write("jobs/33333333/state.json", &state.to_string());
-        Ingester::new().file(&mut store, Agent::Claude, &transcript(IDS[2])).unwrap();
-        assert_eq!(
-            session_models(&store, &homes, IDS[2]).map_err(|e| e.to_string().contains("keeps the model")).map(drop),
-            kept.map(drop).ok_or(true)
-        );
-        enqueue_with(&store, IDS[2], "three", &chosen).unwrap();
-        assert_eq!(
-            (deliver(&store, &homes, Agent::Claude).unwrap(), removed().is_some()),
-            (kept.is_some() as usize, kept.is_some()),
-            "{state}"
-        );
-        let Some(kept) = kept else {
-            assert!(started().is_none() && last(&store, IDS[2]).status.contains("keeps the model"));
-            continue;
-        };
-        let args: Vec<String> = serde_json::from_value(started().unwrap()["args"].clone()).unwrap();
-        assert_eq!(
-            (&args[..7], removed().as_deref()),
-            (
-                &["--resume", IDS[2], "--bg", kept[0], kept[1], "--permission-mode", "acceptEdits"].map(String::from)[..],
-                Some("33333333")
-            )
-        );
-        assert_eq!(args[args.len() - 4..], ["--model=opus", "--effort=high", "--", "three"]);
-    }
     assert_eq!(session_models(&store, &homes, IDS[3]).unwrap()[0].id, "opus");
-    // Any other finished one begins with it, and nothing else about it changes. What waits behind it may name the same one.
     let other = "99999999-0000-4000-8000-000000000009";
     fs::write(transcript(other), row("acceptEdits", "Fix the cart")).unwrap();
     reader.file(&mut store, Agent::Claude, &transcript(other)).unwrap();
     enqueue_with(&store, other, "one", &chosen).unwrap();
-    enqueue_with(&store, other, "two", &chosen).unwrap();
-    enqueue_with(&store, other, "three", &Choice::new(Some("haiku"), None)).unwrap();
     assert_eq!(deliver(&store, &homes, Agent::Claude).unwrap(), 1);
-    let args: Vec<String> = serde_json::from_value(started().unwrap()["args"].clone()).unwrap();
-    assert_eq!(args[..5], ["--resume", other, "--bg", "--permission-mode", "acceptEdits"]);
-    assert_eq!(args[9..], ["--model=opus", "--effort=high", "--", "one"]);
-    reader.file(&mut store, Agent::Claude, &transcript(other)).unwrap();
-    deliver(&store, &homes, Agent::Claude).unwrap(); // Sees that it arrived.
-    assert!(claude_next(&store, other, false).unwrap().unwrap().contains(r#""text":"two""#));
-    claude_done(&store, queued(&store, other).unwrap()[1].id, "sent", "").unwrap();
-    assert_eq!(claude_next(&store, other, false).unwrap(), None);
-    assert!(last(&store, other).status.contains("/model"), "an open one keeps its model");
+    assert_eq!(args()[18..], ["--model=opus", "--effort=high"]);
+    while live_sessions(&store, &homes, Agent::Claude).unwrap()[0].busy == Some(true) {}
+    again();
+    enqueue_with(
+        &store,
+        other,
+        "two",
+        &Choice { mode: Some("plan".into()), ..Choice::new(Some("haiku"), Some("low")) },
+    )
+    .unwrap();
+    assert_eq!((deliver(&store, &homes, Agent::Claude).unwrap(), started()), (1, None));
+    let got = fs::read_to_string(root.join("got")).unwrap();
+    let got: Vec<serde_json::Value> =
+        got.lines().map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap()["request"].take()).collect();
+    for change in [
+        json!({ "subtype": "set_model", "model": "haiku" }),
+        json!({ "subtype": "apply_flag_settings", "settings": { "effortLevel": "low" } }),
+        json!({ "subtype": "set_permission_mode", "mode": "plan" }),
+    ] {
+        assert!(got.contains(&change), "{change}");
+    }
+    assert_eq!(session_modes(&store, &homes, other).unwrap().now.unwrap().name, "Plan");
+    finish(&mut store, other);
+    // An open one with the add-on takes one there.
+    fs::create_dir_all(homes.data.join("claude")).unwrap();
+    enqueue_with(&store, other, "three", &chosen).unwrap();
     write("data/claude/99999999-0000-4000-8000-000000000009.alive", "");
     assert!(session_models(&store, &homes, other).unwrap_err().to_string().contains("/model"));
+    assert_eq!(claude_next(&store, other, false).unwrap(), None);
+    assert!(last(&store, other).status.contains("/model"), "an old add-on takes no model");
     write("data/claude/99999999-0000-4000-8000-000000000009.alive", "joins 2");
     assert!(session_models(&store, &homes, other).is_ok(), "its mod takes one");
     enqueue_with(&store, other, "four", &Choice::new(Some("haiku"), None)).unwrap();
     assert!(claude_next(&store, other, false).unwrap().unwrap().contains(r#""model":"haiku""#));
     claude_done(&store, last(&store, other).id, "sent", "").unwrap();
 
-    // A chosen mode takes the place of the last one. Those behind it go only while the session is still in it.
+    // A chosen mode takes the place of the last one.
     let plan = |mode: &str| Choice { mode: Some(mode.into()), ..Choice::default() };
     let modes = |store: &Store, id: &str| {
         session_modes(store, &homes, id).map(|modes| (modes.now.map(|mode| mode.name), modes.all.len())).unwrap()
@@ -285,42 +241,17 @@ fn a_finished_session_goes_on_once_as_itself() {
     let another = "99999999-0000-4000-8000-00000000000a";
     fs::write(transcript(another), row("plan", "Fix the cart")).unwrap();
     reader.file(&mut store, Agent::Claude, &transcript(another)).unwrap();
-    assert_eq!(
-        (modes(&store, another), modes(&store, IDS[2])),
-        ((Some("Plan".into()), 5), (Some("Accept edits".into()), 5))
-    );
+    assert_eq!(modes(&store, another), (Some("Plan".into()), 5));
     for never in ["dontAsk", "made-up"] {
-        again();
         enqueue_with(&store, another, "never", &plan(never)).unwrap();
-        assert_eq!(
-            (deliver(&store, &homes, Agent::Claude).unwrap(), last(&store, another).status.contains("does not offer")),
-            (0, true),
-            "{never}"
-        );
-        fs::write(root.join("started"), "null").unwrap();
+        assert_eq!(deliver(&store, &homes, Agent::Claude).unwrap(), 0);
+        assert!(last(&store, another).status.contains("does not offer") && started().is_none(), "{never}");
     }
-    again();
-    for (text, mode) in [("one", "acceptEdits"), ("two", "acceptEdits"), ("three", "plan")] {
-        enqueue_with(&store, another, text, &plan(mode)).unwrap();
-    }
-    assert_eq!(deliver(&store, &homes, Agent::Claude).unwrap(), 1);
-    let args: Vec<String> = serde_json::from_value(started().unwrap()["args"].clone()).unwrap();
-    assert_eq!(
-        (&args[..5], &args[9..]),
-        (
-            &["--resume", another, "--bg", "--permission-mode", "acceptEdits"].map(String::from)[..],
-            &["--".to_string(), "one".into()][..]
-        )
-    );
-    reader.file(&mut store, Agent::Claude, &transcript(another)).unwrap();
-    deliver(&store, &homes, Agent::Claude).unwrap();
-    assert!(claude_next(&store, another, false).unwrap().unwrap().contains(r#""text":"two""#));
-    claude_done(&store, queued(&store, another).unwrap().iter().find(|q| q.text == "two").unwrap().id, "sent", "")
-        .unwrap();
-    assert_eq!(claude_next(&store, another, false).unwrap(), None);
-    assert!(last(&store, another).status.contains("Shift+Tab"), "an open one changes it only there");
+    enqueue_with(&store, another, "one", &plan("acceptEdits")).unwrap();
+    assert_eq!((deliver(&store, &homes, Agent::Claude).unwrap(), mode().as_str()), (1, "acceptEdits"));
+    finish(&mut store, another);
 
-    // Its mod can turn on Plan. For another mode a session in the background starts again, when it is free.
+    // The mod of an open one can turn on Plan. For another mode one in the background is taken over, when it is free.
     let alive = format!("data/claude/{another}.alive");
     write(&alive, "joins 2");
     let open = |kind: &str, status: &str| {
@@ -352,24 +283,20 @@ fn a_finished_session_goes_on_once_as_itself() {
     );
     assert_eq!((last(&store, another).status.as_str(), started()), ("waiting", None), "it works");
     open("background", "idle");
-    fs::remove_file(root.join("stays")).unwrap();
     enqueue(&store, another, "seven").unwrap(); // Asks Claude Code at once.
     assert_eq!(deliver(&store, &homes, Agent::Claude).unwrap(), 1);
-    assert_eq!(
-        (&started().unwrap()["args"][4], fs::read_to_string(root.join("stopped")).unwrap().as_str()),
-        (&json!("auto"), "99999999")
-    );
+    assert_eq!((mode().as_str(), fs::read_to_string(root.join("stopped")).unwrap().as_str()), ("auto", "99999999"));
     write("rows", "[]");
     fs::remove_file(root.join(alive)).unwrap();
+    finish(&mut store, another);
 
-    // Only commands that Claude Code has everywhere, and they leave no words in the transcript.
+    // Only commands that Claude Code has everywhere.
     again();
     enqueue_command(&store, IDS[3], "/compact keep the names", &Choice::default()).unwrap();
     assert_eq!(deliver(&store, &homes, Agent::Claude).unwrap(), 1);
-    assert_eq!(
-        (last(&store, IDS[3]).status.as_str(), &started().unwrap()["args"][10]),
-        ("sent", &json!("/compact keep the names"))
-    );
+    assert!(fs::read_to_string(root.join("got")).unwrap().contains(r#""content":"/compact keep the names""#));
+    assert_eq!(last(&store, IDS[3]).status, "sent");
+    finish(&mut store, IDS[3]);
     again();
     enqueue_command(&store, IDS[3], "/made-up", &Choice::default()).unwrap();
     assert_eq!((deliver(&store, &homes, Agent::Claude).unwrap(), started()), (0, None));
@@ -379,22 +306,25 @@ fn a_finished_session_goes_on_once_as_itself() {
     store.update_team(&["sam".into()], &[]).unwrap();
     let sam = Peer { id: "sam".into(), name: "Sam".into(), synced_at: String::new() };
     enqueue_from(&store, IDS[4], &sam, "one", &Choice::default()).unwrap();
+    assert_eq!((deliver(&store, &homes, Agent::Claude).unwrap(), mode().as_str()), (1, "default"));
+    // What the person writes next may read more, so it gets a program of its own.
+    while live_sessions(&store, &homes, Agent::Claude).unwrap()[0].busy == Some(true) {}
+    let theirs = args().last().unwrap().clone();
+    reader.file(&mut store, Agent::Claude, &transcript(IDS[4])).unwrap();
+    enqueue(&store, IDS[4], "two").unwrap();
     assert_eq!(deliver(&store, &homes, Agent::Claude).unwrap(), 1);
-    assert_eq!(started().unwrap()["args"][4], "default");
-    // The mode without checks, after a yes of the person. Claude Code can want one too, and then nothing is remembered.
+    assert!(theirs.contains("/from-") && !args().last().unwrap().contains("/from-"));
+    finish(&mut store, IDS[4]);
+    // The mode without checks, after a yes of the person.
     let free = "99999999-0000-4000-8000-00000000000d";
     fs::write(transcript(free), row("default", "Fix the cart")).unwrap();
     reader.file(&mut store, Agent::Claude, &transcript(free)).unwrap();
-    let mut goes = |store: &mut Store| {
+    let goes = |store: &mut Store| {
         let _ = fs::remove_file(root.join("started"));
         let given = deliver(store, &homes, Agent::Claude).unwrap();
-        reader.file(store, Agent::Claude, &transcript(free)).unwrap();
-        deliver(store, &homes, Agent::Claude).unwrap(); // Sees that it arrived.
-        started().filter(|_| given == 1).map(|did| did["args"][4].as_str().unwrap().to_string())
+        finish(store, free);
+        started().filter(|_| given == 1).map(|_| mode())
     };
-    write("answer", "warning");
-    enqueue_with(&store, free, "one", &plan("bypassPermissions")).unwrap();
-    assert_eq!((goes(&mut store), why(&store, free)), (None, Some(Blocked::WarningFirst)));
     write("answer", "switched off");
     enqueue_with(&store, free, "two", &plan("bypassPermissions")).unwrap();
     assert_eq!(goes(&mut store).as_deref(), Some("bypassPermissions"));
@@ -459,7 +389,8 @@ fn a_finished_session_goes_on_once_as_itself() {
         enqueue_from(&store, id, &pc, "one", &plan("auto")).unwrap();
         store.set_mine("pc", mine).unwrap();
         assert_eq!(deliver(&store, &homes, Agent::Claude).unwrap(), mine as usize);
-        assert_eq!(started().map(|did| did["args"][4].clone()), mine.then(|| json!("auto")));
+        assert_eq!(started().map(|_| mode()), mine.then(|| "auto".to_string()));
+        finish(&mut store, id);
         fs::write(root.join("started"), "{}").unwrap();
     }
     // Where it asked less, it asks a teammate again. The stricter ones stay.
@@ -472,33 +403,9 @@ fn a_finished_session_goes_on_once_as_itself() {
         fs::write(transcript(&id), row(had, "Fix the cart")).unwrap();
         reader.file(&mut store, Agent::Claude, &transcript(&id)).unwrap();
         enqueue_from(&store, &id, &sam, "one", &Choice::default()).unwrap();
-        assert_eq!(
-            (deliver(&store, &homes, Agent::Claude).unwrap(), &started().unwrap()["args"][4]),
-            (1, &json!(gets)),
-            "{had}"
-        );
+        assert_eq!((deliver(&store, &homes, Agent::Claude).unwrap(), mode().as_str()), (1, gets), "{had}");
+        finish(&mut store, &id);
     }
-    // In the background without a mode of its own it gets the person's present one. Nobody knows here which that is.
-    again();
-    let old = "66666666-0000-4000-8000-000000000006";
-    let mut prompt: serde_json::Value = serde_json::from_str(&row("default", "Fix the cart")).unwrap();
-    prompt["sessionKind"] = json!("bg");
-    fs::write(transcript(old), format!("{prompt}\n")).unwrap();
-    reader.file(&mut store, Agent::Claude, &transcript(old)).unwrap();
-    write(
-        "rows",
-        &json!([{ "id": "66666666", "sessionId": old, "kind": "background", "state": "stopped" }]).to_string(),
-    );
-    fs::create_dir_all(root.join("jobs/66666666")).unwrap();
-    write("jobs/66666666/state.json", &json!({ "respawnFlags": [] }).to_string());
-    enqueue_from(&store, old, &sam, "one", &Choice::default()).unwrap();
-    enqueue(&store, old, "two").unwrap();
-    assert_eq!((deliver(&store, &homes, Agent::Claude).unwrap(), started()), (0, None));
-    let statuses: Vec<_> = queued(&store, old).unwrap().into_iter().map(|q| q.status).collect();
-    assert_eq!(statuses, ["failed: Only the person at that computer can go on with this session.", "waiting"]);
-    enqueue(&store, old, "three").unwrap(); // A new one is not kept waiting for 15 seconds.
-    assert_eq!(deliver(&store, &homes, Agent::Claude).unwrap(), 1, "the person's own was not held up");
-    assert_eq!(started().unwrap()["args"], json!(["--resume", old, "--bg", "--", "two"]));
     again();
     // The person stopped it, and nobody has read that yet.
     let stopped = "77777777-0000-4000-8000-000000000007";
@@ -535,7 +442,7 @@ fn a_finished_session_goes_on_once_as_itself() {
     assert!(!stuck(&store, Blocked::TranscriptGone));
     enqueue(&store, IDS[3], "moved").unwrap();
     assert_eq!(deliver(&store, &homes, Agent::Claude).unwrap(), 1);
-    reader.file(&mut store, Agent::Claude, &transcript(IDS[3])).unwrap();
+    finish(&mut store, IDS[3]);
     again();
     fs::remove_dir_all(&project).unwrap();
     enqueue(&store, IDS[3], "two").unwrap();

@@ -1,11 +1,10 @@
-//! Starts a new session of Claude Code, OpenCode or Codex.
+//! Starts a new session of OpenCode or Codex, and asks Claude Code who is signed in.
 
 use super::run::launch;
-use super::run::run;
-use super::{OPENCODE_OFF, QUICK, SLOW, claude_rows};
+use super::run::{Output, run, run_with};
+use super::{OPENCODE_OFF, QUICK, SLOW};
 use crate::Res;
-use crate::claude::{self, MODE};
-use crate::{codex, free};
+use crate::{claude, codex};
 use agentmind::models::Choice;
 use serde_json::{Value, json};
 use std::fs::{File, OpenOptions};
@@ -16,51 +15,6 @@ use std::time::{Duration, Instant, SystemTime};
 
 /// In the reason for a missing session id when the task runs all the same, so nobody starts it twice.
 pub const RUNNING: &str = "The task is running, so do not start it again.";
-
-/// Uses a background session: Claude Code itself keeps it running after AgentMind closes. When it needs a
-/// permission it waits, and `claude attach` answers it.
-/// `from` is the session that the new one goes on from, as a copy, and `sender` the teammate who starts it.
-pub fn start_claude(
-    data: &Path,
-    folder: &Path,
-    from: Option<&str>,
-    sender: Option<&str>,
-    text: &str,
-    choice: &Choice,
-) -> Res<String> {
-    signed_in()?;
-    // The add-on comes along, so that this session takes follow-ups whether it is installed or not.
-    let with_mod = crate::claude::with_mod(data, sender)?;
-    let mut args = vec!["--bg"];
-    args.extend(with_mod.iter().map(String::as_str));
-    if let Some(session) = from {
-        args.extend(["--resume", session, "--fork-session"]);
-    }
-    if let Some(mode) = &choice.mode {
-        args.extend([MODE, mode]);
-    }
-    let chosen = claude_choice(choice);
-    args.extend(chosen.iter().map(String::as_str));
-    // Everything after `--` is the prompt, even if it looks like an option.
-    args.extend(["--", text]);
-    let printed = run("claude", &args, Some(folder), SLOW)?.checked()?;
-    let short = short(&printed);
-    if free::frees(choice) && !short.is_empty() {
-        free::note(data, short, true)?; // The rest of its id can stay unknown.
-    }
-    let deadline = Instant::now() + SLOW;
-    while !short.is_empty() && Instant::now() < deadline {
-        let rows = claude_rows(&["--all"]).unwrap_or_default();
-        if let Some(id) = rows.iter().find(|row| row["id"] == short).and_then(|row| row["sessionId"].as_str()) {
-            return Ok(id.into());
-        }
-        std::thread::sleep(Duration::from_millis(250));
-    }
-    Err(format!(
-        "{RUNNING} Claude Code did not say which session it is; run claude agents on that computer to find it."
-    )
-    .into())
-}
 
 /// The options with which Claude Code starts a session, new or not, with a chosen model.
 pub(crate) fn claude_choice(choice: &Choice) -> Vec<String> {
@@ -75,17 +29,21 @@ pub fn start_opencode() -> Res<()> {
     if run("opencode", &["service", "start"], None, QUICK)?.ok { Ok(()) } else { Err(OPENCODE_OFF.into()) }
 }
 
-pub(crate) fn signed_in() -> Res<()> {
-    if run("claude", &["auth", "status"], None, QUICK)?.ok {
-        Ok(())
-    } else {
-        Err("Claude Code is not signed in on this computer. Run claude there and sign in.".into())
-    }
+/// Runs a command of Claude Code that is over soon.
+pub(crate) fn claude(args: &[&str], limit: Duration) -> Res<Output> {
+    let folder = claude::config().map(|folder| folder.to_string_lossy().into_owned());
+    let env = folder.as_deref().map(|folder| ("CLAUDE_CONFIG_DIR", folder));
+    run_with("claude", args, None, env.as_slice(), limit)
 }
 
-/// The first part of the id of a session that Claude Code just started in the background. Empty when it did not say it.
-pub(crate) fn short(printed: &str) -> &str {
-    printed.split("backgrounded · ").nth(1).and_then(|rest| rest.split_whitespace().next()).unwrap_or_default()
+/// An error when nobody is signed in to Claude Code. Else the organization of the account, when it has one.
+pub(crate) fn signed_in() -> Res<Option<String>> {
+    let said = claude(&["auth", "status", "--json"], QUICK)?;
+    if !said.ok {
+        return Err("Claude Code is not signed in on this computer. Run claude there and sign in.".into());
+    }
+    let said: Value = serde_json::from_str(&said.out).unwrap_or_default();
+    Ok(said["orgId"].as_str().map(String::from))
 }
 
 /// Codex never asks for a permission in this mode: what the sandbox does not allow fails and the agent carries on.

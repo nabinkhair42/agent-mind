@@ -107,7 +107,7 @@ mod tests {
             around(&data, session, &freed, || done).unwrap_err();
             since(&data, session).is_some()
         };
-        assert!(!after("a", Err(Blocked::WarningFirst.into())), "it was refused");
+        assert!(!after("a", Err(Blocked::OpenElsewhere.into())), "it was refused");
         assert!(after("b", Err("no answer".into())), "it may work in it");
         std::fs::remove_dir_all(data).unwrap();
     }

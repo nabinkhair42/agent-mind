@@ -1,0 +1,386 @@
+//! What a program of Claude Code that AgentMind runs does when all goes well, and when it does not, against a stand-in: a copy
+//! of this program.
+
+#![expect(clippy::unwrap_used, reason = "a test ends where something fails")]
+
+mod stand_in;
+
+use agentmind::ingest::Ingester;
+use agentmind::live::{Answer, Did, Said};
+use agentmind::models::Choice;
+use agentmind::store::Store;
+use agentmind::team::Peer;
+use agentmind_messaging::{
+    Agent, Homes, LiveSession, SILENCE, any_claude_account, commands, deliver, end_ours, enqueue, enqueue_from, listen,
+    live_sessions, permit, queued, send_now, set_any_claude_account, start_in, stop,
+};
+use serde_json::{Value, json};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::Ordering;
+use std::time::{Duration, Instant};
+use std::{env, fs};
+
+const OWNER: &str = "aaaaaaaa-0000-4000-8000-000000000001";
+
+fn main() {
+    let args: Vec<String> = env::args().skip(1).collect();
+    match env::current_exe().unwrap().file_stem().unwrap().to_str().unwrap() {
+        "claude" => claude(&args),
+        _ if args.iter().any(|a| a == "--list") => println!("claude_code_runs_on_a_line_of_ours: test"),
+        _ => claude_code_runs_on_a_line_of_ours(),
+    }
+}
+
+fn claude(args: &[String]) {
+    let file = |name: &str| Path::new(&env::var("FAKE").unwrap()).join(name);
+    match args[0].as_str() {
+        "--version" => println!("2.1.358 (Claude Code)"),
+        "plugin" => println!("[]"),
+        "auth" => println!("{}", json!({ "loggedIn": true, "orgId": fs::read_to_string(file("signed")).unwrap() })),
+        "agents" => println!("{}", fs::read_to_string(file("rows")).unwrap()),
+        "-p" => stand_in::claude(args),
+        other => panic!("{other}"),
+    }
+}
+
+struct Lab {
+    root: PathBuf,
+    homes: Homes,
+    store: Store,
+    count: u32,
+}
+
+impl Lab {
+    fn read(&self, name: &str) -> String {
+        fs::read_to_string(self.root.join(name)).unwrap_or_default()
+    }
+
+    fn write(&self, name: &str, text: &str) {
+        fs::write(self.root.join(name), text).unwrap();
+    }
+
+    /// A finished session, whose transcript ends with these rows.
+    fn finished(&mut self, more: &[Value]) -> String {
+        self.count += 1;
+        let id = format!("99999999-0000-4000-8000-{:012}", self.count);
+        let more: String = more.iter().map(|row| format!("{row}\n")).collect();
+        let text = stand_in::row(&self.root.join("shop"), "acceptEdits", "Fix the cart") + &more;
+        self.write(&format!("projects/shop/{id}.jsonl"), &text);
+        self.look(&id);
+        id
+    }
+
+    fn look(&mut self, id: &str) {
+        let file = self.root.join("projects/shop").join(format!("{id}.jsonl"));
+        Ingester::new().file(&mut self.store, Agent::Claude, &file).unwrap();
+    }
+
+    fn deliver(&self) -> usize {
+        deliver(&self.store, &self.homes, Agent::Claude).unwrap()
+    }
+
+    fn live(&self, id: &str) -> Option<LiveSession> {
+        live_sessions(&self.store, &self.homes, Agent::Claude).unwrap().into_iter().find(|live| live.session == id)
+    }
+
+    /// Waits until the session is as `wanted` says.
+    fn until(&self, id: &str, wanted: impl Fn(Option<&LiveSession>) -> bool) -> Option<LiveSession> {
+        let began = Instant::now();
+        loop {
+            let live = self.live(id);
+            if wanted(live.as_ref()) {
+                return live;
+            }
+            assert!(began.elapsed() < Duration::from_secs(20), "it stays {live:?}");
+            std::thread::sleep(Duration::from_millis(30));
+        }
+    }
+
+    fn rests(&self, id: &str) {
+        self.until(id, |live| live.is_none_or(|live| live.busy == Some(false)));
+    }
+
+    /// Sends words, and waits until Claude Code is through with them.
+    fn says(&self, id: &str, text: &str) {
+        enqueue(&self.store, id, text).unwrap();
+        assert_eq!(self.deliver(), 1, "{text}: {:?}", self.last(id));
+        self.rests(id);
+    }
+
+    fn last(&self, id: &str) -> String {
+        queued(&self.store, id).unwrap().pop().unwrap().status
+    }
+
+    fn starts(&self) -> usize {
+        self.read("starts").lines().count()
+    }
+
+    /// What a page of the session hears until `enough` says so.
+    fn hears(&self, id: &str, enough: impl Fn(&Did) -> bool) -> Vec<Did> {
+        let (mut all, began) = (Vec::new(), Instant::now());
+        let mut tell = |did: Option<(Did, i64)>| {
+            let over = did.as_ref().is_some_and(|(did, _)| enough(did));
+            all.extend(did.map(|(did, _)| did));
+            !over && began.elapsed() < Duration::from_secs(20)
+        };
+        listen(&self.homes, Agent::Claude, id, &mut tell).unwrap();
+        all
+    }
+
+    fn turn(&self, id: &str) -> String {
+        let all = self.hears(id, |did| matches!(did, Did::Turn(_)));
+        all.into_iter().find_map(|did| if let Did::Turn(turn) = did { Some(turn) } else { None }).unwrap()
+    }
+}
+
+// One test in a program of its own, because it changes this process's environment.
+fn claude_code_runs_on_a_line_of_ours() {
+    let root = env::temp_dir().join(format!("agentmind-line-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    let (bin, project) = (root.join("bin"), root.join("shop"));
+    for dir in [&bin, &project, &root.join("projects/shop"), &root.join("data")] {
+        fs::create_dir_all(dir).unwrap();
+    }
+    fs::copy(env::current_exe().unwrap(), bin.join(format!("claude{}", env::consts::EXE_SUFFIX))).unwrap();
+    // SAFETY: this is the only test in this program and no thread is running yet.
+    #[expect(unsafe_code, reason = "no safe way to change what the agents are found by")]
+    unsafe {
+        env::set_var("FAKE", &root);
+        env::set_var("CLAUDE_CONFIG_DIR", &root);
+        env::set_var("PATH", &bin); // So a real agent can never be found.
+        env::set_var("SHELL", bin.join("none"));
+    }
+    let homes = Homes {
+        data: root.join("data"),
+        codex: root.join("codex"),
+        opencode: root.join("opencode"),
+        vscode: root.join("vscode"),
+    };
+    let store = Store::open(&homes.data.join("graph.db")).unwrap();
+    let mut lab = Lab { root: root.clone(), homes, store, count: 0 };
+    lab.write("rows", "[]");
+    lab.write("signed", OWNER);
+    lab.write(
+        ".claude.json",
+        &json!({ "projects": { project.to_str().unwrap(): { "hasTrustDialogAccepted": true } } }).to_string(),
+    );
+
+    a_task_and_what_follows_it(&mut lab, &project);
+    a_question_and_its_answer(&mut lab);
+    a_stop_is_checked(&mut lab);
+    another_account_is_asked_for(&mut lab);
+    what_was_cut_off_goes_on(&mut lab);
+    silence_is_an_error(&mut lab); // Last, because it changes how long that is.
+
+    end_ours();
+    drop(lab); // Windows does not delete an open file.
+    fs::remove_dir_all(&root).unwrap();
+}
+
+fn a_task_and_what_follows_it(lab: &mut Lab, project: &Path) {
+    let id = start_in(&lab.homes, Agent::Claude, project, "Begin", &Choice::default()).unwrap();
+    lab.rests(&id);
+    let live = lab.live(&id).unwrap();
+    assert!(live.can_send && live.joins && live.blocked.is_none());
+    assert!(lab.read("started").contains(r#""ours":true"#), "the add-on in it has to keep still");
+    let names: Vec<_> = commands(&lab.homes, Agent::Claude, &id).into_iter().map(|command| command.name).collect();
+    assert_eq!(names, ["compact", "ship"], "only those of its own that give the agent something to do");
+    lab.look(&id);
+    lab.says(&id, "More");
+    assert_eq!((lab.last(&id).as_str(), lab.starts()), ("sent", 1), "the same program takes it");
+    // One that is sent now goes into the turn that runs, and the next one waits for its end.
+    enqueue(&lab.store, &id, "waits").unwrap();
+    assert_eq!(lab.deliver(), 1);
+    assert_eq!(lab.live(&id).unwrap().busy, Some(true));
+    enqueue(&lab.store, &id, "into it").unwrap();
+    enqueue(&lab.store, &id, "after it").unwrap();
+    assert_eq!(lab.deliver(), 0);
+    send_now(&lab.store, &id, queued(&lab.store, &id).unwrap()[2].id).unwrap();
+    assert_eq!(lab.deliver(), 1);
+    let read = |lab: &Lab| queued(&lab.store, &id).unwrap()[2].status == "sent";
+    lab.until(&id, |_| read(lab));
+    assert_eq!(lab.last(&id), "waiting");
+    let words: Vec<String> = lab.read("said").lines().map(|line| serde_json::from_str(line).unwrap()).collect();
+    assert_eq!(words, ["Begin", "More", "waits", "into it"]);
+    // The person opens it in a window of their own, once it is free.
+    stop(&lab.store, &lab.homes, &id, &lab.turn(&id)).unwrap();
+    assert!(lab.live(&id).is_none(), "nobody needs the program any more");
+    let next = lab.finished(&[]);
+    lab.says(&next, "one");
+    lab.write("rows", &json!([{ "sessionId": next, "pid": 1, "kind": "interactive", "status": "idle" }]).to_string());
+    lab.live(&next);
+    assert!(!lab.live(&next).unwrap().can_send, "it has the add-on's rules now, and our program is gone");
+    lab.write("rows", "[]");
+    // Two that write at once would be worse than words that wait.
+    lab.write(".claude.json", "{}");
+    let id = lab.finished(&[]);
+    enqueue(&lab.store, &id, "one").unwrap();
+    lab.deliver();
+    assert!(lab.last(&id).contains("does not trust the folder"));
+    lab.write(
+        ".claude.json",
+        &json!({ "projects": { project.to_str().unwrap(): { "hasTrustDialogAccepted": true } } }).to_string(),
+    );
+}
+
+fn a_question_and_its_answer(lab: &mut Lab) {
+    let id = lab.finished(&[]);
+    enqueue(&lab.store, &id, "ask").unwrap();
+    assert_eq!(lab.deliver(), 1);
+    let live = lab.until(&id, |live| live.is_some_and(|live| live.needs_you.is_some())).unwrap();
+    assert_eq!(live.needs_you.as_deref(), Some("It needs your permission to continue."));
+    let heard = lab.hears(&id, |did| matches!(did, Did::Wants(_)));
+    let Some(Did::Wants(asked)) = heard.last() else { panic!("{heard:?}") };
+    assert!(asked.open && asked.lasting.is_none() && asked.text.contains("ls"));
+    enqueue(&lab.store, &id, "waits for the answer").unwrap();
+    assert_eq!(lab.deliver(), 0);
+    permit(&lab.store, &lab.homes, &id, &asked.id, &Answer::Allow).unwrap();
+    assert!(permit(&lab.store, &lab.homes, &id, &asked.id, &Answer::Deny).is_err(), "it counts once");
+    lab.rests(&id);
+    let got: Value = lab
+        .read("got")
+        .lines()
+        .rev()
+        .find_map(|line| {
+            let row: Value = serde_json::from_str(line).unwrap();
+            (row["type"] == "control_response").then_some(row)
+        })
+        .unwrap();
+    assert_eq!(
+        got["response"]["response"],
+        json!({ "behavior": "allow", "updatedInput": { "command": "ls" } }),
+        "Claude Code runs it only with its input"
+    );
+    assert_eq!(lab.deliver(), 1);
+    lab.rests(&id);
+}
+
+fn a_stop_is_checked(lab: &mut Lab) {
+    let id = lab.finished(&[]);
+    for (words, longest) in [("waits", 5), ("stubborn", 25)] {
+        enqueue(&lab.store, &id, words).unwrap();
+        assert_eq!(lab.deliver(), 1);
+        let (turn, began) = (lab.turn(&id), Instant::now());
+        enqueue(&lab.store, &id, "behind it").unwrap();
+        stop(&lab.store, &lab.homes, &id, "line-0-0").unwrap();
+        assert!(lab.live(&id).unwrap().busy == Some(true), "that was another turn");
+        stop(&lab.store, &lab.homes, &id, &turn).unwrap();
+        assert!(began.elapsed() < Duration::from_secs(longest) && lab.live(&id).is_none(), "{words}");
+        assert_eq!((lab.deliver(), lab.last(&id).as_str()), (0, "waiting"), "what waits is for the person to let go");
+        assert_eq!(fs::read_dir(lab.homes.data.join("claude-line")).unwrap().count(), 0, "it never goes on by itself");
+        let waits = queued(&lab.store, &id).unwrap().pop().unwrap().id;
+        agentmind_messaging::remove(&lab.store, &id, waits).unwrap();
+    }
+    lab.look(&id); // Its transcript has the words that never came back.
+    lab.says(&id, "It goes on");
+}
+
+fn another_account_is_asked_for(lab: &mut Lab) {
+    let owner =
+        |id: &str| json!({ "type": "session-owner", "accountUuid": "made-up", "organizationUuid": id, "via": "login" });
+    let same = lab.finished(&[owner("another"), owner(OWNER)]);
+    lab.says(&same, "The last row counts");
+    let id = lab.finished(&[owner(OWNER), owner("another")]);
+    let before = lab.starts();
+    let ask = |lab: &Lab, id: &str| {
+        enqueue(&lab.store, id, "Go on").unwrap();
+        assert_eq!((lab.deliver(), lab.last(id).as_str()), (0, "waiting"));
+        assert_eq!((lab.deliver(), lab.last(id).as_str()), (0, "waiting"));
+        assert!(lab.live(id).unwrap().needs_you.is_some());
+        let heard = lab.hears(id, |did| matches!(did, Did::Wants(_)));
+        let Some(Did::Wants(asked)) = heard.last() else { panic!("{heard:?}") };
+        assert!(asked.asks[0].text.contains("another Claude account") && !format!("{asked:?}").contains("shop.test"));
+        asked.id.clone()
+    };
+    let answer = |lab: &Lab, id: &str, asked: &str, pick: usize| {
+        let said = Answer::Says(vec![Said { picks: vec![pick], words: String::new() }]);
+        permit(&lab.store, &lab.homes, id, asked, &said).unwrap();
+        assert_eq!(lab.deliver(), 1);
+        lab.rests(id);
+        assert!(lab.read("started").contains("--allow-account-switch"));
+    };
+    let asked = ask(lab, &id);
+    assert_eq!(lab.starts(), before, "nothing went to the other account");
+    assert!(permit(&lab.store, &lab.homes, &id, &asked, &Answer::Allow).is_err());
+    answer(lab, &id, &asked, 0);
+    // Anthropic can refuse it all the same. The words stay.
+    enqueue(&lab.store, &id, "refused").unwrap();
+    lab.deliver();
+    lab.until(&id, |_| queued(&lab.store, &id).unwrap().last().unwrap().status.starts_with("failed"));
+    let failed = queued(&lab.store, &id).unwrap().pop().unwrap();
+    assert!(failed.text == "refused" && failed.status.contains("Continue in another agent"));
+    // Not every transcript names its account, and then Claude Code itself says it.
+    lab.write("answer", "account");
+    let silent = lab.finished(&[]);
+    let asked = ask(lab, &silent);
+    // Without anything that waits there is nothing to ask.
+    let waits = queued(&lab.store, &silent).unwrap().pop().unwrap().id;
+    agentmind_messaging::remove(&lab.store, &silent, waits).unwrap();
+    lab.deliver();
+    assert!(lab.live(&silent).is_none());
+    assert!(permit(&lab.store, &lab.homes, &silent, &asked, &Answer::Allow).is_err());
+    // What a teammate writes asks the person here, too.
+    lab.store.update_team(&["sam".into()], &[]).unwrap();
+    let sam = Peer { id: "sam".into(), name: "Sam".into(), synced_at: String::new() };
+    let theirs = lab.finished(&[owner("another")]);
+    enqueue_from(&lab.store, &theirs, &sam, "from Sam", &Choice::default()).unwrap();
+    assert_eq!((lab.deliver(), lab.live(&theirs).unwrap().needs_you.is_some()), (0, true));
+    // Once and for all, until the person takes it back in Settings.
+    let asked = ask(lab, &silent);
+    answer(lab, &silent, &asked, 1);
+    assert!(any_claude_account(&lab.homes.data));
+    let next = lab.finished(&[]);
+    lab.says(&next, "No question");
+    set_any_claude_account(&lab.homes.data, false).unwrap();
+    let next = lab.finished(&[]);
+    ask(lab, &next);
+    lab.write("answer", "");
+}
+
+fn what_was_cut_off_goes_on(lab: &mut Lab) {
+    let said = |lab: &Lab| -> Vec<String> {
+        lab.read("said").lines().map(|line| serde_json::from_str(line).unwrap()).collect()
+    };
+    // AgentMind quits in the middle of a turn, and starts again.
+    let id = lab.finished(&[]);
+    enqueue(&lab.store, &id, "waits").unwrap();
+    assert_eq!(lab.deliver(), 1);
+    lab.turn(&id);
+    end_ours();
+    assert!(lab.live(&id).is_none());
+    lab.look(&id);
+    assert_eq!(lab.deliver(), 1);
+    lab.rests(&id);
+    assert_eq!(said(lab).last().unwrap(), "Continue");
+    assert_eq!(lab.deliver(), 0, "once, and it had an answer");
+    // One that never gets an answer is given up.
+    enqueue(&lab.store, &id, "waits").unwrap();
+    assert_eq!(lab.deliver(), 1);
+    lab.turn(&id);
+    let note = lab.homes.data.join("claude-line").join(&id);
+    for tries in ["0", "1", "2", "3"] {
+        assert_eq!(fs::read_to_string(&note).unwrap(), tries);
+        end_ours();
+        fs::write(&note, tries).unwrap(); // The stand-in answers "Continue", and a real one may not.
+        lab.look(&id);
+        if tries == "3" {
+            assert_eq!(lab.deliver(), 0);
+            break;
+        }
+        assert_eq!(lab.deliver(), 1);
+        lab.rests(&id);
+        fs::write(&note, (tries.parse::<u32>().unwrap() + 1).to_string()).unwrap();
+    }
+    assert!(lab.last(&id).contains("cut off three times") && !note.exists());
+}
+
+fn silence_is_an_error(lab: &mut Lab) {
+    let id = lab.finished(&[]);
+    enqueue(&lab.store, &id, "silent").unwrap();
+    assert_eq!(lab.deliver(), 1);
+    assert_eq!(lab.live(&id).unwrap().busy, Some(true));
+    SILENCE.store(0, Ordering::Relaxed);
+    lab.until(&id, |live| live.is_none());
+    assert_eq!(lab.last(&id), "failed: Claude sent nothing for 10 minutes.");
+    assert_eq!(lab.deliver(), 0, "only the person sends it again");
+}

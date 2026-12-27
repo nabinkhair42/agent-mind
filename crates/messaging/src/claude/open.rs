@@ -1,7 +1,7 @@
 //! What the add-on in an open session is asked for: a stop, an answer, and the words that wait.
 
 use super::{JOB, asked, live};
-use crate::agents::{QUICK, claude_rows, run};
+use crate::agents::{QUICK, claude, claude_rows};
 use crate::{Res, plugin_alive, signal};
 use agentmind::live::Answer;
 use agentmind::models::is_id;
@@ -80,7 +80,7 @@ fn put_down(session: &str, row: &Value) -> Res<bool> {
     let short =
         row["id"].as_str().filter(|id| row["kind"] == "background" && session.starts_with(id) && !id.is_empty());
     let Some(short) = short else { return Ok(false) };
-    run("claude", &["stop", short], None, QUICK)?.checked().map(|_| true)
+    claude(&["stop", short], QUICK)?.checked().map(|_| true)
 }
 
 /// A name for [`stop`] for what a session of the background does when nobody named a turn: its mod is an old one, or it waits

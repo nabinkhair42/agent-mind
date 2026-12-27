@@ -2,10 +2,13 @@
 
 #![expect(clippy::unwrap_used, reason = "a test ends where something fails")]
 
+#[path = "claude_line/stand_in.rs"]
+mod line;
+
 use agentmind::ingest::Ingester;
 use agentmind::models::Choice;
 use agentmind::store::Store;
-use agentmind_messaging::{Agent, Homes, edit, fork_at, queued};
+use agentmind_messaging::{Agent, Homes, edit, end_ours, fork_at, queued};
 use serde_json::{Value, json};
 use std::io::{BufRead, Read, Write};
 use std::path::{Path, PathBuf};
@@ -43,10 +46,7 @@ fn agent(name: &str, args: &[String]) {
         ("claude", "plugin") => println!("[]"),
         ("claude", "agents") => println!(r#"[{{"id":"7c5dcf5d","sessionId":"7c5dcf5d-full"}}]"#),
         ("claude", "auth") => {}
-        ("claude", "--bg") => {
-            fs::write(root.join("begun"), args.last().unwrap()).unwrap();
-            println!("backgrounded · 7c5dcf5d · name");
-        }
+        ("claude", "-p") => line::claude(args),
         ("claude", "--safe-mode") => {
             let mut note = String::new();
             std::io::stdin().read_to_string(&mut note).unwrap();
@@ -112,6 +112,7 @@ fn a_copy_goes_on_from_one_message() {
     #[expect(unsafe_code, reason = "no safe way to change what the agents are found by")]
     unsafe {
         env::set_var("FAKE", &root);
+        env::set_var("CLAUDE_CONFIG_DIR", &root);
         env::set_var("SHELL", "/nowhere"); // Never the person's, which knows the real agents.
         env::set_var("PATH", &bin);
     }
@@ -210,8 +211,15 @@ fn a_copy_goes_on_from_one_message() {
         store.conn.query_row("SELECT choice FROM follow_up WHERE session = ?1", [&copy], |r| r.get(0)).unwrap();
     assert_eq!(Choice::from_body(&model), chosen);
     // Nothing stands before the first one, so a new session begins.
-    assert_eq!(edit(&store, &homes, CLAUDE, &key(CLAUDE, "One"), "One, better", &none).unwrap(), "7c5dcf5d-full");
-    assert_eq!(fs::read_to_string(root.join("begun")).unwrap(), "One, better");
+    fs::write(
+        root.join(".claude.json"),
+        json!({ "projects": { project.to_str().unwrap(): { "hasTrustDialogAccepted": true } } }).to_string(),
+    )
+    .unwrap();
+    let new = edit(&store, &homes, CLAUDE, &key(CLAUDE, "One"), "One, better", &none).unwrap();
+    assert!(![CLAUDE, &copy].contains(&&*new) && read("started")["args"].as_array().unwrap().contains(&json!(new)));
+    assert_eq!(read("said"), "One, better");
+    end_ours();
 
     // Codex cuts at a turn.
     assert_eq!(fork_at(&store, &homes, CODEX, &key(CODEX, "First."), "Go on").unwrap(), COPY);

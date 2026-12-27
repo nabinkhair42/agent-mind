@@ -6,7 +6,6 @@ mod run;
 mod start;
 
 use crate::acp;
-use crate::claude;
 use crate::{Agent, AgentState, Blocked, Error, FollowUps, LiveSession, Res};
 pub use add_on::{add_mod, loads_alone, move_mod, remove_mod};
 use add_on::{claude_mod, no_plugin};
@@ -18,8 +17,8 @@ use run::SHELL_PATH;
 pub(crate) use run::{Output, collect, end_all, run, run_with};
 pub use run::{Setup, launch, read};
 use serde_json::Value;
-pub use start::{RUNNING, codex_exec, start_claude, start_codex, start_opencode};
-pub(crate) use start::{claude_choice, short, signed_in};
+pub use start::{RUNNING, codex_exec, start_codex, start_opencode};
+pub(crate) use start::{claude, claude_choice, signed_in};
 use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
@@ -31,11 +30,8 @@ const KEPT: Duration = Duration::from_secs(5);
 /// The first Claude Code that tells the mod whether its session is idle. The mod's plugin.json and README name it too.
 pub const CLAUDE_NEEDED: &str = "2.1.333";
 
-pub fn claude_sessions(data: &Path) -> Res<Vec<LiveSession>> {
-    let rows = match claude_rows(&[]) {
-        Err(Error::NoCommand(_)) => Vec::new(),
-        rows => rows?,
-    };
+/// The open sessions among what `claude_rows` gave.
+pub fn claude_sessions(rows: &[Value], data: &Path) -> Vec<LiveSession> {
     let mut found = rows.iter().filter_map(claude_session).collect::<Vec<_>>();
     for session in &mut found {
         session.can_send = crate::plugin_alive(data, &session.session);
@@ -48,7 +44,7 @@ pub fn claude_sessions(data: &Path) -> Res<Vec<LiveSession>> {
             false => Some(no_plugin()),
         };
     }
-    Ok(found)
+    found
 }
 
 /// Those of Claude Code's own commands that only give the agent something to do. Many others open a dialog in the terminal,
@@ -153,7 +149,7 @@ pub const OPENCODE_OFF: &str = "OpenCode's background server does not start. Ope
 
 /// `claude agents --json` is the documented way to see sessions from outside Claude Code.
 pub(crate) fn claude_rows(extra: &[&str]) -> Res<Vec<Value>> {
-    let output = run("claude", &[&["agents", "--json"], extra].concat(), None, QUICK)?;
+    let output = claude(&[&["agents", "--json"], extra].concat(), QUICK)?;
     if let Some(why) = crate::claude::refused(&output.err).filter(|_| !output.ok) {
         return Err(why.into());
     }
@@ -162,7 +158,7 @@ pub(crate) fn claude_rows(extra: &[&str]) -> Res<Vec<Value>> {
 
 fn claude_session(row: &Value) -> Option<LiveSession> {
     let pid = row["pid"].as_u64()?; // Without a pid it is a background session that is not running.
-    claude::note_job(row["sessionId"].as_str()?, (row["kind"] == "background").then_some(pid));
+    crate::claude::note_job(row["sessionId"].as_str()?, (row["kind"] == "background").then_some(pid));
     Some(LiveSession {
         agent: Agent::Claude,
         session: row["sessionId"].as_str()?.into(),
@@ -238,8 +234,8 @@ mod tests {
         let hidden =
             r#"{"pid":6,"sessionId":"1a2b3c4d-0000-4000-8000-000000000000","kind":"background","id":"1a2b3c4d"}"#;
         let hidden = claude_session(&serde_json::from_str(hidden).unwrap()).unwrap();
-        assert_eq!(claude::attach(&hidden.session).as_deref(), Some("claude attach 1a2b3c4d"));
-        assert_eq!(claude::attach("c"), None);
+        assert_eq!(crate::claude::attach(&hidden.session).as_deref(), Some("claude attach 1a2b3c4d"));
+        assert_eq!(crate::claude::attach("c"), None);
     }
 
     #[test]

@@ -237,8 +237,8 @@ fn spoke(store: &Store, session: &str) -> Res<()> {
     Ok(())
 }
 
-/// Claude sessions are left out: the plugin running inside each one collects its own messages. Each session gets one,
-/// and the next one only when the agent wrote that one down and is free again. After an error an agent can take
+/// Open sessions of Claude Code are not among them: the plugin running inside each one collects its own messages. Each session
+/// gets one, and the next one only when the agent wrote that one down and is free again. After an error an agent can take
 /// everything it has at once and lose it.
 pub(super) fn deliver_to(
     store: &Store,
@@ -246,7 +246,7 @@ pub(super) fn deliver_to(
     send: impl Fn(&LiveSession, &Claimed) -> Res<()>,
 ) -> Res<usize> {
     let mut given = 0;
-    for session in live.iter().filter(|s| s.agent != Agent::Claude && s.can_send) {
+    for session in live.iter().filter(|s| s.can_send) {
         let next = match session.busy {
             _ if free(store, session)? => claim(store, &session.session)?,
             Some(true) if session.joins && session.needs_you.is_none() => claim_now(store, &session.session)?,
@@ -263,6 +263,7 @@ pub(super) fn deliver_to(
                 change(store, &session.session, |db| turns::stops(db, &session.session, Why::Error))?;
                 "waiting".into()
             }
+            Err(Error::OtherAccount) => "waiting".into(),
             Err(e) => format!("failed: {e}"),
         };
         if matches!(result, Err(Error::IdTaken)) {
