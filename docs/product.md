@@ -138,7 +138,7 @@ The session view is for reading. It does not edit, stage or undo changes; the pe
 | Keep what was typed for each session and for a new task, also after a restart | Built |
 | Show a message from Enter until the agent's own record has it | Built |
 | Start a task in any folder of this computer, chosen in the folder dialog of the system | Built; the start is tested with a stand-in for Codex, the dialog was not opened yet |
-| Start a task on this computer in a new worktree with a branch of its own, from a branch that the person chooses. What is not committed on the current branch comes along | Built; tested with real git and stand-in agents on macOS |
+| Start a task on this computer in a new worktree with a branch of its own, from a branch that the person chooses. What is not committed on the current branch comes along, and so do ignored files such as `.env` that the project lists in `.worktreeinclude`, as in Claude Code | Built; tested with real git and stand-in agents on macOS |
 | Bring the work of a worktree into the main checkout, all of it or nothing, and remove a worktree that AgentMind made after saying what would be lost | Built; tested with real git on macOS |
 | Restore a worktree that AgentMind removed, from the page of its session, while its branch is there. Without the branch the page says that both are gone | Built; tested with real git on macOS. Worktrees removed with an older version are not offered |
 | Start a new task on a chosen computer, on a page of its own that opens the new session | Built on macOS; tried with stand-in agents on this computer and on a second engine of the same Mac |
@@ -205,7 +205,7 @@ The app is for macOS, Windows and Linux. On Linux, everything builds and all tes
 - **An OpenCode or VS Code session counts as open for a day** after it last changed, because those programs never close one.
 - **A sub-agent that never wrote how it ended shows as "unfinished".** Older versions of Claude Code did not write it.
 - **AgentMind does not know that a session in a terminal of Copilot, Cursor, Kiro or Grok Build is open,** so a sub-agent of one shows as "unfinished" while it still works there.
-- **A new worktree has only what git keeps.** Files that git ignores, such as `.env`, are not copied, `.worktreeinclude` is not read, no setup script runs, and files of Git LFS are their short stand-ins.
+- **A new worktree has what git keeps, and the ignored files that `.worktreeinclude` lists.** At most 1 GB and 50,000 of them, and no links. No setup script runs, and files of Git LFS are their short stand-ins.
 - **A new task for Copilot needs its program `copilot`, or a VS Code that runs.**
 - **Costs are API prices, not a bill.** The table of prices is part of the program, so a new model has no price until an update. A teammate's tokens have none until that computer has this version too.
 - **What is left is as old as the last answer** on this device. Use on another device or in the browser shows only after the next answer here.

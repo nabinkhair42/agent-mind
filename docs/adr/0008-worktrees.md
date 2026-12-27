@@ -28,5 +28,5 @@ Several agents in one folder change each other's files, and the person's. Codex 
 ## Consequences
 
 - Two notes for each worktree are git references that only that worktree has: `refs/worktree/agentmind-start`, the branch that its changes are compared with, and `refs/worktree/agentmind-shared`, the files it had in common with the main checkout last. Git removes them with the worktree.
-- What git ignores, such as `.env`, is not in a new worktree. Codex and Claude Code copy what `.worktreeinclude` lists; AgentMind does not yet.
+- What git ignores, such as `.env`, is in a new or restored worktree only when `.worktreeinclude` at the top of the project lists it, by [the rules of Claude Code](https://code.claude.com/docs/en/worktrees): patterns as in `.gitignore`, and out of a folder that is ignored as a whole only when a pattern names that folder. A file is copied from the checkout that the task begins in, never a link, never over a file, and not when the branch of the worktree does not ignore it, because the agent would commit it. With more than 1 GB or 50,000 files the task does not start, and a sentence says why.
 - AgentMind remembers which repository a worktree belonged to, so its sessions stay with their project after it is gone.

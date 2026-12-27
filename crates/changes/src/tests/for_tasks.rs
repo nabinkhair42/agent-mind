@@ -200,3 +200,69 @@ fn a_removed_worktree_comes_back_with_its_branch_and_never_over_a_folder() {
     restore(&main, &root, &branch).unwrap();
     assert_eq!((read(root.join("page.rs")).as_str(), tree.git(&["branch", "--show-current"])), ("page\n", branch));
 }
+
+#[test]
+fn ignored_files_come_along_when_the_project_lists_them() {
+    let (t, main, root) = shop();
+    let (shop, tree) = (at(&main), at(&root));
+    // `free.txt` is ignored only from here on, and `out` is a link there.
+    shop.git(&["branch", "old"]);
+    shop.put(".gitignore", "*.secret\n.env\nnode_modules/\nvendor/\nlocal/\nout/\nfree.txt\n");
+    shop.put(".worktreeinclude", "# keys\n.env\nweb/*.secret\nvendor/**/config.json\nloc*/*\nout/\nfree.txt\ndev.rs\nnew.rs\nlink.secret\n!local/not.txt\n");
+    shop.commit();
+    let ignored = [
+        ".env",
+        "web/.env",
+        "web/key.secret",
+        "other.secret",
+        "node_modules/a/.env",
+        "vendor/a/config.json",
+        "vendor/a/big.js",
+        "local/a.txt",
+        "local/not.txt",
+        "out/a.txt",
+        "free.txt",
+    ];
+    for path in ignored.into_iter().chain(["new.rs"]) {
+        shop.put(path, "mine");
+    }
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(main.join("other.secret"), main.join("link.secret")).unwrap();
+    make(&main, "refs/heads/dev", &root, "agentmind/cart").unwrap();
+    let came: Vec<_> = ignored.into_iter().filter(|path| root.join(path).exists()).collect();
+    assert_eq!(
+        came,
+        [".env", "web/.env", "web/key.secret", "vendor/a/config.json", "local/a.txt", "out/a.txt", "free.txt"]
+    );
+    assert!(root.join("link.secret").symlink_metadata().is_err(), "a link can lead anywhere");
+    assert_eq!(left(&root).unwrap().files, 1, "only new.rs, which is not committed in the project either");
+    fs::remove_file(root.join("new.rs")).unwrap();
+
+    // Again when it comes back, and only what is ignored on that branch too.
+    tree.put("page.rs", "page\n");
+    tree.commit();
+    let branch = remove(&main, &root, &left(&root).unwrap()).unwrap().unwrap();
+    restore(&main, &root, &branch).unwrap();
+    assert_eq!(read(root.join(".env")), "mine");
+    #[cfg(unix)]
+    {
+        let away = t.0.join("away");
+        fs::create_dir(&away).unwrap();
+        shop.git(&["worktree", "add", "-q", "../side", "old"]);
+        let side = at(&t.0.join("side"));
+        std::os::unix::fs::symlink(&away, side.0.join("out")).unwrap();
+        side.commit();
+        let other = root.with_file_name("other");
+        make(&main, "refs/heads/old", &other, "agentmind/other").unwrap();
+        assert_eq!(fs::read_dir(&away).unwrap().count(), 0, "nothing is written through a link of the branch");
+        assert!(other.join("web/key.secret").exists() && !other.join("free.txt").exists());
+        assert_eq!(left(&other).unwrap().files, 0);
+    }
+
+    // Too much is said before anything is made.
+    fs::File::create(main.join("local/large")).unwrap().set_len((1 << 30) + 1).unwrap();
+    let much = root.with_file_name("much");
+    let why = make(&main, "refs/heads/dev", &much, "agentmind/much").unwrap_err().to_string();
+    assert!(why.contains("more than 1 GB") && !much.exists(), "{why}");
+    assert_eq!(shop.git(&["branch", "--list", "agentmind/much"]), "");
+}
