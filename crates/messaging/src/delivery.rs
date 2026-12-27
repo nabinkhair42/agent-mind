@@ -6,9 +6,10 @@ mod arrived;
 use super::begin::{REFUSED, may_start};
 use super::queue::{chosen, command, commands, offered};
 use super::{
-    Agent, Error, Homes, LiveSession, Res, SCHEMA, acp, claude, codex, data_folder, free, live_sessions, log, modes,
-    opencode, runs_itself, vscode,
+    Agent, Error, Homes, LiveSession, Res, SCHEMA, acp, claude, codex, cut_off, data_folder, free, live_sessions, log,
+    modes, opencode, runs_itself, vscode,
 };
+use crate::line::has;
 use crate::queue::THEIRS;
 pub use add_on::{CLAUDE_KEEPS, claude_done, claude_next, renew_mods, signs};
 pub(crate) use add_on::{let_go, mod_is_new, plugin_alive, signal};
@@ -29,8 +30,11 @@ pub fn deliver(store: &Store, homes: &Homes, agent: Agent) -> Res<usize> {
     store.conn.execute_batch(SCHEMA)?;
     // Before the agent is asked: what was read by now is over, or its session says that it works.
     confirm(store)?;
-    if agent == Agent::Claude {
-        claude::line::go_on(store, &homes.data)?;
+    // The graph, opened at most once a round: reading a session needs it open for writing, and opening is not cheap.
+    let mut own = None;
+    if matches!(agent, Agent::Claude | Agent::Codex) {
+        let elsewhere = |session: &str| agent == Agent::Codex && codex::is_elsewhere(homes, session);
+        cut_off::go_on(store, &mut own, &homes.data, agent, elsewhere)?;
     }
     let (mut late, mut any, mut wanted) = (late(store)?, false, Vec::new());
     // The mod in each open Claude Code session asks for its own, so nobody has to know what these do.
@@ -43,8 +47,7 @@ pub fn deliver(store: &Store, homes: &Homes, agent: Agent) -> Res<usize> {
             source.filter(|(path, _)| Agent::of_source(path) == agent).map(|(_, folder)| (session.clone(), folder)),
         );
     }
-    // The graph, opened at most once a round: reading a session needs it open for writing, and opening is not cheap.
-    let (mut live, mut own) = (Vec::new(), None);
+    let mut live = Vec::new();
     if any {
         let mut stmt = store.conn.prepare_cached(&format!(
             "SELECT DISTINCT session FROM follow_up WHERE status = 'waiting' AND computer IS NULL AND {THEIRS}"
@@ -87,8 +90,8 @@ pub fn deliver(store: &Store, homes: &Homes, agent: Agent) -> Res<usize> {
     let finished = if agent == Agent::Codex && any { codex::finished(store, &live)? } else { Vec::new() };
     live.retain(|s| caught_up(store, &mut own, &s.session));
     if agent == Agent::Codex {
-        // After a stop, an open one keeps what it gets, and starts it only when the person wrote there.
-        live.retain(|s| !turns::stopped(&store.conn, &s.session).unwrap_or(true));
+        // After a stop, one that is open elsewhere keeps what it gets, and starts it only when the person wrote there.
+        live.retain(|s| has(&s.session) || !turns::stopped(&store.conn, &s.session).unwrap_or(true));
     }
     live.extend(finished.into_iter().filter(|s| caught_up(store, &mut own, &s.session)));
     deliver_to(store, &live, |session, followup| hand_over(store, homes, session, followup))
@@ -127,11 +130,13 @@ fn hand_over(store: &Store, homes: &Homes, session: &LiveSession, followup: &Cla
                 Some((path, _)) => homes.codex_of(&path)?,
                 None => codex::home_of(homes, &session.session),
             };
-            if *now && codex::join(&home, &session.session, key, text)? {
+            if *now && !has(&session.session) && codex::join(&home, &session.session, key, text)? {
                 return Ok(());
             }
             let may_start = followup.sender.is_none() || may_start(store, Agent::Codex, &session.session)?;
-            free::around(&homes.data, &session.session, choice, || codex::send(&home, session, text, may_start, choice))
+            free::around(&homes.data, &session.session, choice, || {
+                codex::send(store, &homes.data, &home, session, followup, may_start)
+            })
         }
         _ if runs_itself(store, &session.session)? => {
             acp::send(store, &homes.data, session, followup, followup.sender.is_none())
@@ -213,10 +218,12 @@ pub(super) fn source(store: &Store, session: &str) -> Res<Option<(String, String
 /// right after the start, and a stop that it has not seen yet would not hold the follow-up back.
 pub(super) fn catch_up(store: &Store, own: &mut Option<Store>, session: &str) -> Res<()> {
     spoke(store, session)?;
+    if goes(&store.conn, session)? { read(store, own, session) } else { Ok(()) }
+}
+
+/// Reads what a session wrote down until now.
+pub(crate) fn read(store: &Store, own: &mut Option<Store>, session: &str) -> Res<()> {
     let Some(graph) = store.conn.path().filter(|path| !path.is_empty()) else { return Ok(()) };
-    if !goes(&store.conn, session)? {
-        return Ok(());
-    }
     let mut stmt = store.conn.prepare_cached("SELECT path FROM source WHERE session = ?1")?;
     let paths = stmt.query_map([session], |r| r.get(0))?.collect::<Result<Vec<String>, _>>()?;
     let mut ingester = Ingester::new();
@@ -322,6 +329,12 @@ pub(super) fn set_status(store: &Store, session: &str, id: i64, status: &str) ->
         }
         Ok(())
     })
+}
+
+/// The follow-up with this key, while its agent has it and nobody knows more.
+pub(super) fn given(store: &Store, session: &str, key: &str) -> Res<Option<i64>> {
+    let sql = "SELECT id FROM follow_up WHERE session = ?1 AND key = ?2 AND status IN ('sending', 'given') ORDER BY id DESC LIMIT 1";
+    Ok(store.conn.query_row(sql, [session, key], |row| row.get(0)).optional()?)
 }
 
 /// The follow-up of session `?1` that goes next. None while its queue is paused, or while somebody edits it.

@@ -1,6 +1,6 @@
-//! What a session of Codex does at this moment, from what its shared server tells.
+//! What a session of Codex does at this moment, from what an app server tells: the shared one, or a program of AgentMind.
 
-use agentmind::live::{self, AskedQuestion, Choice, Did, Permission, Said, now, permission, uses};
+use agentmind::live::{self, Answer, AskedQuestion, Choice, Did, Permission, Said, now, permission, uses};
 use agentmind::steps::Kind;
 use serde_json::{Value, json};
 use std::collections::HashMap;
@@ -16,6 +16,8 @@ pub struct Told {
     asks: HashMap<String, String>,
     /// The folder of the session.
     cwd: String,
+    /// It tries again to reach its server.
+    tries: bool,
 }
 
 impl Told {
@@ -44,7 +46,9 @@ impl Told {
         let params = &message["params"];
         let text = |name: &str| params[name].as_str().unwrap_or_default().to_string();
         let (id, part) = (text("itemId"), format!("{}/{}", text("itemId"), params["summaryIndex"]));
-        let did = match message["method"].as_str().unwrap_or_default() {
+        let method = message["method"].as_str().unwrap_or_default();
+        let reached = method.starts_with("item/") && std::mem::take(&mut self.tries);
+        let mut did = match method {
             "turn/started" => [vec![Did::Began], named(&params["turn"])].concat(),
             "turn/completed" => {
                 *self = Self { cwd: std::mem::take(&mut self.cwd), ..Self::default() };
@@ -81,6 +85,12 @@ impl Told {
                 self.asks.insert(message["id"].to_string(), asked.id.clone());
                 vec![Did::Wants(asked)]
             }
+            // Codex never gives up by itself while it has no connection.
+            "error" if params["willRetry"] == true => {
+                self.tries = true;
+                let words = params["error"]["message"].as_str().unwrap_or("Reconnecting...");
+                vec![Did::Word(words.replace("...", "…"))]
+            }
             // The terminal answers these. Somebody who joins later gets them again.
             method
                 if ["/requestApproval", "/requestUserInput", "/elicitation/request"]
@@ -91,7 +101,17 @@ impl Told {
             }
             _ => Vec::new(),
         };
+        if reached {
+            did.insert(0, Did::Word(String::new()));
+        }
         at(did, &message["emittedAtMs"])
+    }
+
+    /// Something that a sub-agent began. Its question about a change of files only names the change.
+    pub fn helper(&mut self, item: &Value) {
+        if item["type"] == "fileChange" {
+            self.changes.insert(item["id"].as_str().unwrap_or_default().into(), item["changes"].clone());
+        }
     }
 
     /// What it asks, with all that would happen after a yes. No answer from here where a yes would hold for longer.
@@ -203,7 +223,7 @@ impl Told {
                 ))
             }
             "fileChange" => {
-                self.changes.insert(id.into(), item["changes"].clone());
+                self.helper(item);
                 Some(("edit_file".into(), json!({ "path": item["changes"][0]["path"] })))
             }
             "mcpToolCall" => Some((format!("mcp__{}__{}", text("server"), text("tool")), item["arguments"].clone())),
@@ -279,8 +299,21 @@ fn questions(params: &Value) -> Vec<AskedQuestion> {
     all.iter().map(question).collect()
 }
 
+/// What Codex gets for the answer of a person. None when that was not offered.
+pub fn given(asked: &Permission, answer: &Answer) -> Option<Value> {
+    if !asked.takes(answer) {
+        return None;
+    }
+    match answer {
+        Answer::Allow => Some(json!({ "decision": "accept" })),
+        Answer::AllowSession => Some(json!({ "decision": "acceptForSession" })),
+        Answer::Deny => Some(json!({ "decision": "decline" })),
+        Answer::Says(all) => answers(asked, all),
+    }
+}
+
 /// The answers as Codex's own terminal writes them (`request_user_input/mod.rs`): own words are a note.
-pub fn answers(asked: &Permission, said: &[Said]) -> Option<Value> {
+fn answers(asked: &Permission, said: &[Said]) -> Option<Value> {
     let one = |one: live::Told| {
         let mut all: Vec<String> = one.picked.into_iter().map(String::from).collect();
         if !one.words.is_empty() {

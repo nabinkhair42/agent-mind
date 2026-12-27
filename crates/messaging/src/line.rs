@@ -6,7 +6,7 @@ use agentmind::live::{Answer, Did, now};
 use agentmind::store::{Store, held};
 use std::any::Any;
 use std::collections::BTreeMap;
-use std::sync::mpsc::{Receiver, RecvTimeoutError};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -43,6 +43,43 @@ pub trait Line: Any + Send + Sync {
 
     /// Ends the program, also in the middle of a turn. False when it still runs.
     fn close(&self) -> bool;
+}
+
+/// What the turn that runs told so far, and the pages that hear the rest.
+#[derive(Default)]
+pub struct Heard {
+    pub so_far: Vec<Timed>,
+    pages: Vec<Sender<Timed>>,
+}
+
+impl Heard {
+    pub fn tell(&mut self, did: Did, at: i64) {
+        self.pages.retain(|page| page.send((did.clone(), at)).is_ok());
+        // A page that opens later gets the pieces of a text as one.
+        match (&did, self.so_far.last_mut()) {
+            (
+                Did::Says { id, text, more: true } | Did::Thinks { id, text, more: true },
+                Some((Did::Says { id: last, text: all, .. } | Did::Thinks { id: last, text: all, .. }, _)),
+            ) if id == last => all.push_str(text),
+            _ => self.so_far.push((did, at)),
+        }
+    }
+
+    pub fn join(&mut self) -> (Vec<Timed>, Receiver<Timed>) {
+        let (tell, told) = channel();
+        self.pages.push(tell);
+        (self.so_far.clone(), told)
+    }
+
+    /// Another turn begins, or none runs.
+    pub fn clear(&mut self) {
+        self.so_far.clear();
+    }
+
+    /// Nothing comes any more.
+    pub fn leave(&mut self) {
+        self.pages.clear();
+    }
 }
 
 /// The sessions whose programs run.

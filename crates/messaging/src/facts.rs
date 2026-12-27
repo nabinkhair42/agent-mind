@@ -1,7 +1,7 @@
 //! Who says what the sessions of an agent do, and what of that can be changed from here (ADR 0030). The keeper of the engine
 //! weighs it. Whatever differs from one provider to the next for this is asked here, so nobody else asks for a provider.
 
-use crate::{Agent, Error, Homes, LiveSession, Res, claude, codex, line, live_sessions, mod_is_new, vscode};
+use crate::{Agent, Error, Homes, LiveSession, Res, claude, line, live_sessions, mod_is_new, vscode};
 use agentmind::store::Store;
 use std::path::Path;
 
@@ -104,8 +104,7 @@ pub(crate) fn fact(homes: &Homes, live: LiveSession) -> Fact {
         }
         // Its open sessions are files with a lock, and only one that its server has loaded can be reached.
         Agent::Codex => {
-            let reached = live.joins || codex::our_turn(id).is_some();
-            (if reached { Source::Server } else { Source::List }, reached)
+            (if live.joins { Source::Server } else { Source::List }, live.joins)
         }
         Agent::OpenCode | Agent::Copilot => (Source::Server, true),
         Agent::Antigravity | Agent::Kiro | Agent::Cursor | Agent::Grok | Agent::Cline => (Source::List, false),
@@ -113,9 +112,9 @@ pub(crate) fn fact(homes: &Homes, live: LiveSession) -> Fact {
     Fact { from, stops: reached, answers: reached, live }
 }
 
-/// The name of a turn for a stop, when nobody else gave it one: what a program of AgentMind or of the background does.
+/// The name of a turn for a stop, when nobody else gave it one: what a session in the background does.
 pub fn turn_of(session: &str) -> Option<String> {
-    codex::our_turn(session).or_else(|| claude::job_turn(session))
+    claude::job_turn(session)
 }
 
 /// Whether an open session takes nothing after its person stopped it there, until they write in it. `opened` is when it

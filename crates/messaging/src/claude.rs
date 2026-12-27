@@ -16,11 +16,11 @@ use crate::accounts::{Own, own, owns};
 use crate::agents::{BUILT_IN, agent, claude_choice, claude_rows, claude_sessions as theirs, signed_in, works};
 use crate::delivery::{Claimed, deliver_to, waiting, with_pictures};
 use crate::facts::{Fact, Heard, Source, account_fact, fact, own_fact};
-use crate::line::{Line as _, has, keep};
+use crate::line::{Line as _, end, has, keep};
 use crate::modes::NOT_YOURS;
 use crate::{
     Agent, AgentState, Blocked, CLAUDE_KEEPS, Command, Error, FollowUps, Homes, LiveSession, Res, Tell, caught_up,
-    claim, free, mod_is_new, next_mode, offered, plugin_alive, set_status, signal, source,
+    claim, cut_off, free, mod_is_new, next_mode, offered, plugin_alive, set_status, signal, source,
 };
 use agentmind::accounts::note_copy;
 use agentmind::models::Choice;
@@ -304,7 +304,7 @@ fn wake(data: &Path, session: &str) {
 }
 
 /// Something changed for a session that Claude Code does not know.
-fn look_again(session: &str) {
+pub(crate) fn look_again(session: &str) {
     held(&ASKED).get_or_insert_default().remove(session);
 }
 
@@ -525,7 +525,8 @@ pub fn start(data: &Path, folder: &Path, begins: Begins, text: &str, choice: &Ch
         session.say(&text, &pictures, &key, false)
     });
     if begun.is_err() {
-        line::end(data, &id);
+        end(&id);
+        cut_off::over(data, Agent::Claude, &id);
         free::note(data, &id, false)?;
     }
     begun.map(|()| id)

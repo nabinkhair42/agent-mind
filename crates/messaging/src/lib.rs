@@ -10,12 +10,14 @@ mod claude;
 mod cline;
 mod codex;
 mod cut;
+mod cut_off;
 mod delivery;
 mod error;
 pub mod facts;
 mod free;
 pub mod github;
 mod line;
+mod link;
 mod local;
 mod log;
 mod modes;
@@ -44,7 +46,6 @@ pub use blocked::{ADD_ON_MISSING, ADD_ON_OFF, ADD_ON_RELOAD, ADD_ON_STARTING, Bl
 #[doc(hidden)]
 pub use claude::line::SILENCE;
 pub use claude::{attach, follow as claude_follow, in_shell, job_turn as claude_turn, wait_for_answer};
-pub use codex::our_turn as codex_turn;
 pub use cut::{edit, fork_at};
 pub use delivery::{CLAUDE_KEEPS, claude_done, claude_next, deliver, renew_mods, signs};
 use delivery::{
@@ -446,16 +447,7 @@ pub const ASKED: [Agent; 9] = [
 pub fn live_sessions(store: &Store, homes: &Homes, agent: Agent) -> Res<Vec<LiveSession>> {
     match agent {
         Agent::Claude => claude::sessions(store, &homes.data),
-        Agent::Codex => {
-            let mut all = Vec::new();
-            for home in homes.codexes() {
-                let mut live = codex::sessions(&home);
-                codex::note_busy(store, &mut live)?;
-                codex::note_joins(&home, &mut live);
-                all.append(&mut live);
-            }
-            Ok(all)
-        }
+        Agent::Codex => codex::sessions(store, homes),
         Agent::OpenCode => opencode::sessions(&homes.opencode, &[]),
         Agent::Copilot => Ok([vscode::sessions(&homes.vscode, &[])?, line::sessions(store, agent)?].concat()),
         Agent::Antigravity | Agent::Kiro | Agent::Cursor | Agent::Grok => line::sessions(store, agent),
@@ -492,7 +484,8 @@ pub fn program(agent: Agent) -> &'static str {
 /// itself. Every other transcript belongs to its agent and stays. Can take four seconds.
 pub fn delete_ours(data: &Path, session: &str) {
     acp::delete(data, session);
-    claude::line::end(data, session);
+    line::end(session);
+    [Agent::Claude, Agent::Codex].iter().for_each(|agent| cut_off::over(data, *agent, session));
 }
 
 /// Ends the programs that AgentMind runs for sessions, when it ends itself. Can take four seconds.

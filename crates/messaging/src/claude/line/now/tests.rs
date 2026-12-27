@@ -48,7 +48,7 @@ fn a_turn_is_told_piece_by_piece() {
         uses("tool-1", Value::Null),
         result("tool-1", Value::Null, true),
     ]);
-    let told: Vec<Did> = now.so_far.into_iter().map(|(did, _)| did).collect();
+    let told: Vec<Did> = now.heard.so_far.into_iter().map(|(did, _)| did).collect();
     let tool = |about: &str| Did::Uses { id: "tool-1".into(), kind: Kind::Ran, about: about.into() };
     assert_eq!(
         told,
@@ -132,8 +132,8 @@ fn a_question_gets_one_answer_and_only_what_was_offered() {
 /// What the real Claude Code said, see `examples/real_claude.rs`: all that a page hears, whether it asked, and how it ended.
 fn real(name: &str) -> (Vec<Did>, Vec<Option<bool>>, Now) {
     let file = format!("{}/tests/real/claude-2.1.358/{name}.jsonl", env!("CARGO_MANIFEST_DIR"));
-    let (mut now, (tell, told), mut asked) = (heard(&[]), std::sync::mpsc::channel(), Vec::new());
-    now.pages.push(tell);
+    let (mut now, mut asked) = (heard(&[]), Vec::new());
+    let (_, told) = now.heard.join();
     for line in std::fs::read_to_string(file).unwrap().lines() {
         let line: Value = serde_json::from_str(line).unwrap();
         let row = &line["row"];

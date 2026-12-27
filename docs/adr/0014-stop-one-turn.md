@@ -11,7 +11,7 @@ Whoever can send a follow-up to a session can stop it: every computer of the tea
 - **"Stop this session" without a name:** rejected. Over the network it could end the next turn, which nobody meant to stop.
 - **A flag that says what a computer can stop:** rejected. An older AgentMind names no turn, so the button is not there. The same is true for an agent that cannot be stopped.
 - **Only the person at the computer, as with "Send now" (decision 0007):** rejected. The owner's first use was to stop a session on their other computer. AgentMind knows since [decision 0017](0017-my-other-computer.md) which one is theirs, but a second rule for teammates would only make the button come and go: they can already tell the agent to stop.
-- **Ending the agent's process:** rejected. It would close the session of the person, and for a shared server all sessions in it. There are two exceptions, and nobody has a window of either. A `codex exec` that AgentMind started itself holds one turn. A Claude Code session in the background with an old add-on names no turn and can wait for an answer forever; it goes on with the next follow-up.
+- **Ending the agent's process:** rejected. It would close the session of the person, and for a shared server all sessions in it. There are two exceptions, and nobody has a window of either. A program that AgentMind runs for one session ends when its turn does not. A Claude Code session in the background with an old add-on names no turn and can wait for an answer forever; it goes on with the next follow-up.
 
 ## Consequences
 
