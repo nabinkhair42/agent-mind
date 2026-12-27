@@ -1,5 +1,4 @@
 use super::*;
-use crate::graph::Latest;
 
 fn session(id: &str, project: &str, at: i64, state: State) -> Arc<Session> {
     Arc::new(Session {
@@ -7,33 +6,8 @@ fn session(id: &str, project: &str, at: i64, state: State) -> Arc<Session> {
         title: id.into(),
         project: project.into(),
         at: at * 60,
-        agent: None,
-        computer: None,
         state,
-        needs_you: None,
-        blocked: None,
-        folder: None,
-        worktree: None,
-        removed: None,
-        resumes: false,
-        latest: Latest::default(),
-        agents_working: 0,
-        queued: 0,
-        failed: None,
-        followup: None,
-        model: None,
-        effort: None,
-        was_open: false,
-        goes_on: false,
-        needs_app: false,
-        copies: false,
-        others: Vec::new(),
-        joinable: false,
-        attach: None,
-        paused: None,
-        rights: None,
-        earlier: Vec::new(),
-        speaks: None,
+        ..Default::default()
     })
 }
 

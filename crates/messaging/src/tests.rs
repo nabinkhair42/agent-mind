@@ -96,12 +96,15 @@ fn a_transcript_is_read_before_its_follow_up_goes() {
             std::fs::write(&now, packed).unwrap();
             std::fs::remove_file(&file).unwrap();
         }
-        assert!(catch_up(&store, id).is_ok() && !turns::stopped(&store.conn, id).unwrap(), "nothing waits for it");
+        assert!(
+            catch_up(&store, &mut None, id).is_ok() && !turns::stopped(&store.conn, id).unwrap(),
+            "nothing waits for it"
+        );
         enqueue(&store, id, "hi").unwrap();
-        catch_up(&store, id).unwrap();
+        catch_up(&store, &mut None, id).unwrap();
         assert!(turns::stopped(&store.conn, id).unwrap(), "compressed: {compressed}");
         std::fs::remove_file(now).unwrap();
-        assert!(catch_up(&store, id).is_ok(), "one that is gone says nothing more");
+        assert!(catch_up(&store, &mut None, id).is_ok(), "one that is gone says nothing more");
     }
     drop(store);
     std::fs::remove_dir_all(&dir).unwrap();
