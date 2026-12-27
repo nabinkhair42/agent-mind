@@ -5,6 +5,7 @@ mod bar;
 mod input;
 mod keys;
 mod screen;
+mod several;
 mod shell;
 
 use super::parts;
@@ -22,6 +23,7 @@ use gpui_kit::component::{ActiveTheme as _, Icon, IconName};
 use gpui_kit::*;
 use input::Typing;
 use screen::{AROUND, Letters, Paint, Under};
+pub use several::Terminals;
 use shell::{Shell, Size, Told};
 use std::cell::Cell;
 use std::path::PathBuf;
@@ -108,10 +110,6 @@ impl Terminal {
             wheel: 0.,
             held: None,
         }
-    }
-
-    pub fn ended(&self) -> bool {
-        matches!(self.state, State::Ended)
     }
 
     /// Ends the shell and what runs in it.

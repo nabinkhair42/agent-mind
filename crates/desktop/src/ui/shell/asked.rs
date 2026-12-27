@@ -145,7 +145,7 @@ impl Shell {
                         .about(words::plainly(&why))
                         .show(window, cx);
                 }
-                ids.iter().for_each(|id| this.shared.end_terminal(id, cx));
+                ids.iter().for_each(|id| this.shared.end_terminals(id, cx));
                 this.shared.kept().forget(&ids);
                 this.shared.drafts().drop_all(&ids);
                 this.shared.save_kept(cx);
@@ -208,7 +208,7 @@ impl Shell {
                             let id = id.clone();
                             let left = left.clone();
                             // Windows removes no folder that a program is in.
-                            shared.end_terminal(&id, cx);
+                            shared.end_terminals(&id, cx);
                             let work = move || {
                                 backend.remove_worktree(&id, &left).map(|_| "Its session is still here.".into())
                             };

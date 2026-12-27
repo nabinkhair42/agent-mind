@@ -58,7 +58,7 @@ use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
-use terminal::Terminal;
+use terminal::{Terminal, Terminals};
 
 actions!(
     agentmind,
@@ -154,7 +154,7 @@ pub struct Shared {
     pub gone: Rc<RefCell<HashSet<PathBuf>>>,
     pub updates: Entity<updates::Updates>,
     /// The shells that were opened, by session. Outside the window, so they go on when it closes.
-    pub terminals: Rc<RefCell<HashMap<String, Entity<Terminal>>>>,
+    pub terminals: Rc<RefCell<HashMap<String, Entity<Terminals>>>>,
 }
 
 impl Shared {
@@ -190,22 +190,29 @@ impl Shared {
         next_agents(session, &self.starters.borrow())
     }
 
-    /// The shell of a session on this device, which starts now if there is none.
-    pub fn terminal(&self, session: &Session, cx: &mut App) -> Option<Entity<Terminal>> {
+    /// The shells of a session on this device. One starts now if there is none.
+    pub fn terminals(&self, session: &Session, cx: &mut App) -> Option<Entity<Terminals>> {
         let folder = session.folder.clone().filter(|_| session.computer.is_none())?;
         let known = self.terminals.borrow().get(&session.id).filter(|known| !known.read(cx).ended()).cloned();
         Some(known.unwrap_or_else(|| {
-            let new = cx.new(|cx| Terminal::new(folder, cx));
+            let new = cx.new(|cx| Terminals::new(folder, cx));
             self.terminals.borrow_mut().insert(session.id.clone(), new.clone());
             new
         }))
     }
 
+    /// A shell in which nothing ran yet, as the open one of its session.
+    pub fn new_terminal(&self, session: &Session, cx: &mut App) -> Option<Entity<Terminal>> {
+        let known = self.terminals.borrow().get(&session.id).is_some_and(|known| !known.read(cx).ended());
+        let all = self.terminals(session, cx)?;
+        if known { Some(all.update(cx, |all, cx| all.add(cx))) } else { all.read(cx).front() }
+    }
+
     /// The session or its folder goes away.
-    pub fn end_terminal(&self, session: &str, cx: &mut App) {
+    pub fn end_terminals(&self, session: &str, cx: &mut App) {
         let known = self.terminals.borrow_mut().remove(session);
-        if let Some(terminal) = known {
-            terminal.update(cx, |terminal, cx| terminal.end(cx));
+        if let Some(terminals) = known {
+            terminals.update(cx, |terminals, cx| terminals.end(cx));
         }
     }
 

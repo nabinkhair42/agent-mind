@@ -65,7 +65,7 @@ fn what_is_typed_reaches_the_shell_and_escape_too(cx: &mut TestAppContext) {
     cx.simulate_keystrokes(if cfg!(target_os = "macos") { "cmd-v" } else { "ctrl-shift-v" });
     wait(&terminal, "x2y", cx);
     terminal.update(cx, |terminal, cx| terminal.over(cx));
-    assert!(terminal.read_with(cx, |terminal, _| terminal.ended()));
+    assert!(terminal.read_with(cx, |terminal, _| matches!(terminal.state, State::Ended)));
     // Nobody typed in this one: it says so and stays.
     terminal.update(cx, |terminal, cx| {
         terminal.typed = false;

@@ -3,11 +3,11 @@
 
 use super::{SessionView, Tab};
 use crate::theme;
-use crate::ui::in_bar;
+use crate::ui::{in_bar, parts};
 use agentmind_desktop::words;
 use gpui_kit::base::ElementExt as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::{ActiveTheme as _, Icon, Sizable as _, h_flex};
+use gpui_kit::component::{ActiveTheme as _, Icon, IconName, Sizable as _, h_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
@@ -131,7 +131,12 @@ impl SessionView {
         let row = row
             .children((gone > px(0.5)).then(|| fade(90.).left_0()))
             .children((more - gone > px(0.5)).then(|| fade(270.).right_0()));
-        let (buttons, most) = (theme::BUTTON * 2. + theme::APART, self.page_width(window) * SHARE);
+        let another = (self.tab == Tab::Terminal).then(|| {
+            parts::icon("new-terminal", IconName::Plus, "New terminal")
+                .on_click(cx.listener(|this, _, window, cx| drop(this.new_terminal(window, cx))))
+        });
+        let count = 2. + another.is_some() as u8 as f32;
+        let (buttons, most) = (theme::BUTTON * count + theme::APART, self.page_width(window) * SHARE);
         let whole = wide.iter().fold(buttons, |sum, one| sum + *one);
         // Without room for all names, what the open one does not need is for the title.
         let least = if whole <= most { whole } else { most.min(buttons + wide[open] + bare * (wide.len() - 1) as f32) };
@@ -140,6 +145,7 @@ impl SessionView {
             // Beside the title of the page, which is cut before the tabs are.
             .when(self.in_one_row(window), |d| d.flex_1().min_w(least))
             .child(row)
+            .children(another.map(in_bar))
             .children((!self.narrow(window)).then(|| in_bar(self.widen(cx))))
             .child(in_bar(self.toggle(window, cx)))
     }
@@ -199,7 +205,9 @@ impl SessionView {
             Tab::Commits => self.commits.focus_handle(cx).focus(window, cx),
             Tab::Files => self.files.focus_handle(cx).focus(window, cx),
             Tab::Agents => self.agents.focus_handle(cx).focus(window, cx),
-            Tab::Terminal => self.terminal.iter().for_each(|(terminal, _)| terminal.focus_handle(cx).focus(window, cx)),
+            Tab::Terminal => {
+                self.terminals.iter().for_each(|(terminals, _)| terminals.focus_handle(cx).focus(window, cx))
+            }
             Tab::Changes | Tab::Context => {}
         }
         cx.notify();

@@ -7,7 +7,7 @@ use crate::theme;
 use crate::ui::files::ShowFile;
 use crate::ui::parts::{self};
 use crate::ui::still;
-use crate::ui::terminal::Ended;
+use crate::ui::terminal::{Ended, Terminal};
 use agentmind_desktop::app::Link;
 use agentmind_desktop::graph::State;
 use agentmind_desktop::layout::Layout;
@@ -134,18 +134,28 @@ impl SessionView {
     }
 
     pub(super) fn open_terminal(&mut self, cx: &mut Context<Self>) {
-        let Some(terminal) = self.shared.terminal(&self.session, cx) else { return };
-        if self.terminal.as_ref().is_some_and(|(open, _)| *open == terminal) {
+        let Some(terminals) = self.shared.terminals(&self.session, cx) else { return };
+        if self.terminals.as_ref().is_some_and(|(open, _)| *open == terminals) {
             return;
         }
-        let ended = cx.subscribe(&terminal, |this, _, _: &Ended, cx| {
-            this.terminal = None;
+        let ended = cx.subscribe(&terminals, |this, _, _: &Ended, cx| {
+            this.terminals = None;
             if this.tab == Tab::Terminal {
                 this.tab = Tab::Changes;
             }
             cx.notify();
         });
-        self.terminal = Some((terminal, ended));
+        self.terminals = Some((terminals, ended));
+    }
+
+    /// Opens a new terminal in front of the others, with the keyboard in it. None where the session has no folder here.
+    pub fn new_terminal(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<Entity<Terminal>> {
+        let terminal = self.shared.new_terminal(&self.session, cx)?;
+        if !self.changes_seen(window) {
+            self.toggle_changes(window, cx);
+        }
+        self.open_tab(Tab::Terminal, window, cx);
+        Some(terminal)
     }
 
     /// To the terminal, and away from it once it has the keyboard.
@@ -154,7 +164,8 @@ impl SessionView {
             return;
         }
         let seen = self.changes_seen(window);
-        let typing = self.terminal.as_ref().is_some_and(|(terminal, _)| terminal.focus_handle(cx).is_focused(window));
+        let typing =
+            self.terminals.as_ref().is_some_and(|(terminals, _)| terminals.focus_handle(cx).is_focused(window));
         if seen && self.tab == Tab::Terminal && typing {
             return self.toggle_changes(window, cx);
         }
@@ -191,7 +202,7 @@ impl SessionView {
             (Tab::Files, _) => still(&self.files, window),
             (Tab::Agents, _) => still(&self.agents, window),
             (Tab::Terminal, _) => {
-                self.terminal.as_ref().map_or(Empty.into_any_element(), |(terminal, _)| still(terminal, window))
+                self.terminals.as_ref().map_or(Empty.into_any_element(), |(terminals, _)| still(terminals, window))
             }
             (Tab::Context, _) => self.in_context.clone().into_any_element(),
         };
