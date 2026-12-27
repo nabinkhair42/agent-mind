@@ -16,7 +16,7 @@ pub(crate) use offers::{ask, client};
 #[cfg(unix)]
 use run::SHELL_PATH;
 pub(crate) use run::{Output, collect, end_all, run, run_with};
-pub use run::{launch, read};
+pub use run::{Setup, launch, read};
 use serde_json::Value;
 pub use start::{RUNNING, codex_exec, start_claude, start_codex, start_opencode};
 pub(crate) use start::{claude_choice, short, signed_in};

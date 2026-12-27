@@ -17,6 +17,7 @@ mod local;
 mod modes;
 mod opencode;
 mod outgoing;
+mod pipe;
 mod queue;
 mod resets;
 mod sizes;

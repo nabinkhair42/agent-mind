@@ -2,22 +2,16 @@
 
 use super::provider::Provider;
 use crate::Res;
-use crate::agents::{end_all, launch};
+use crate::pipe::Pipe;
 use agentmind::store::held;
 use serde_json::{Value, json};
 use std::collections::HashMap;
-use std::io::{BufRead, BufReader, Read, Write};
 use std::path::Path;
-use std::process::{ChildStdout, Stdio};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::process::ChildStdout;
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{RecvTimeoutError, Sender, channel};
-use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
-
-/// The longest row that is read. A picture in an old conversation comes as one.
-const ROW: u64 = 64 << 20;
-/// How long a program that is told to end may take.
-const ENDS: Duration = Duration::from_secs(2);
+use std::time::Duration;
 
 /// Why a request came to nothing.
 #[derive(Debug, Clone, PartialEq)]
@@ -31,59 +25,25 @@ pub enum Failed {
 }
 
 pub struct Link {
-    program: u32,
-    /// What is written to the program, by a thread of its own: one that does not read holds up nobody. None ends its input.
-    input: Mutex<Option<Sender<String>>>,
+    pipe: Pipe,
     waiting: Mutex<HashMap<u64, Sender<Result<Value, Failed>>>>,
     last: AtomicU64,
-    ended: Arc<AtomicBool>,
 }
 
 impl Link {
     /// Starts the program of a provider in a folder, with some more options. Its output is for `read`.
     pub fn open(provider: &Provider, more: &[&str], folder: &Path) -> Res<(Self, ChildStdout)> {
-        let mut child = launch(&provider.place(), &|command| {
-            command
-                .args(provider.args)
-                .args(more)
-                .current_dir(folder)
-                .stdin(Stdio::piped())
-                .stdout(Stdio::piped())
-                .stderr(Stdio::null());
+        let setup = |command: &mut std::process::Command| {
+            command.args(provider.args).args(more).current_dir(folder);
             Ok(())
-        })?;
-        let (Some(mut stdin), Some(stdout)) = (child.stdin.take(), child.stdout.take()) else {
-            return Err("The program has no input or output.".into());
         };
-        let (input, rows) = channel::<String>();
-        std::thread::spawn(move || {
-            rows.into_iter()
-                .take_while(|row| stdin.write_all(row.as_bytes()).and_then(|()| stdin.flush()).is_ok())
-                .for_each(drop)
-        });
-        let (program, ended) = (child.id(), Arc::new(AtomicBool::new(false)));
-        let over = ended.clone();
-        std::thread::spawn(move || {
-            let _ = child.wait(); // Collects the process when it ends.
-            over.store(true, Ordering::Release);
-        });
-        Ok((
-            Self { program, input: Mutex::new(Some(input)), waiting: Mutex::default(), last: AtomicU64::new(0), ended },
-            stdout,
-        ))
+        let (pipe, stdout) = Pipe::open(&provider.place(), &setup, |_| {})?;
+        Ok((Self { pipe, waiting: Mutex::default(), last: AtomicU64::new(0) }, stdout))
     }
 
     /// Reads until the program ends. An answer to `call` goes there, and everything else to `hear`, in the order it came.
     pub fn read(&self, output: ChildStdout, mut hear: impl FnMut(&Value)) {
-        let (mut output, mut row) = (BufReader::new(output), Vec::new());
-        loop {
-            row.clear();
-            match output.by_ref().take(ROW).read_until(b'\n', &mut row) {
-                Ok(1..) if row.ends_with(b"\n") => {}
-                _ => break,
-            }
-            // A program can print something else in between.
-            let Ok(message) = serde_json::from_slice::<Value>(&row) else { continue };
+        self.pipe.read(output, |message| {
             let asker = message["id"]
                 .as_u64()
                 .filter(|_| message["method"].is_null())
@@ -92,13 +52,13 @@ impl Link {
                 Some(asker) => drop(asker.send(answer(&message))),
                 None => hear(&message),
             }
-        }
+        });
         held(&self.waiting).clear();
         self.close();
     }
 
     fn write(&self, message: Value) -> Result<(), Failed> {
-        held(&self.input).as_ref().and_then(|input| input.send(format!("{message}\n")).ok()).ok_or(Failed::Gone)
+        self.pipe.write(&message).then_some(()).ok_or(Failed::Gone)
     }
 
     /// Sends a request whose answer goes to `hear`, and returns its number. `before` hears that number first.
@@ -131,19 +91,9 @@ impl Link {
             self.write(json!({"jsonrpc": "2.0", "id": id, "error": {"code": -32601, "message": "Method not found"}}));
     }
 
-    /// Ends the program with everything it started. Some do not end when their input does. Can take two seconds.
+    /// Ends the program with everything it started.
     pub fn close(&self) {
-        held(&self.input).take();
-        for how in ["-TERM", "-KILL"] {
-            if self.ended.load(Ordering::Acquire) {
-                return;
-            }
-            end_all(self.program, how);
-            let deadline = Instant::now() + ENDS;
-            while !self.ended.load(Ordering::Acquire) && Instant::now() < deadline {
-                std::thread::sleep(Duration::from_millis(20));
-            }
-        }
+        self.pipe.close();
     }
 }
 
