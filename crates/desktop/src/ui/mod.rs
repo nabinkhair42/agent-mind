@@ -32,7 +32,8 @@ mod shell;
 pub mod sidebar;
 pub mod terminal;
 pub mod transcript;
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux"))]
+#[cfg_attr(target_os = "linux", path = "tray_linux.rs")]
 pub mod tray;
 pub mod updates;
 
