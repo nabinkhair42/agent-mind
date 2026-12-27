@@ -298,6 +298,14 @@ impl Agents {
         messaging::ASKED.into_iter().filter_map(unknown).collect()
     }
 
+    /// Whether a session that no answer names as open can be open all the same: its agent was not asked yet, or is silent and
+    /// had it open before. An engine that was not started asks nobody.
+    pub fn may_be_open(&self, agent: Agent, session: &str) -> bool {
+        let asks = !held(&self.parts).is_empty();
+        let silent = self.silent();
+        silent.get(agent.name()).is_some_and(|last| last.as_ref().map_or(asks, |last| last.contains_key(session)))
+    }
+
     /// Takes in what an agent answered, or that it did not. Returns whether that is new.
     fn hear(&self, agent: Agent, answer: Option<LiveMap>) -> bool {
         let mut all = held(&self.said);

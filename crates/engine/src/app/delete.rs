@@ -23,6 +23,10 @@ impl App {
         }) {
             return Err("It still works. Stop it first, then delete it.".into());
         }
+        let sources = graph::sources(&store.conn).map_err(text)?;
+        if sessions.iter().any(|id| sources.get(id).is_some_and(|(agent, _)| self.agents.may_be_open(*agent, id))) {
+            return Err("Its agent does not say yet whether it still works. Try again in a moment.".into());
+        }
         let ids: Vec<String> = sessions.iter().map(|id| id.trim_start_matches("session:").into()).collect();
         let mut copies = Vec::new();
         for id in sessions {

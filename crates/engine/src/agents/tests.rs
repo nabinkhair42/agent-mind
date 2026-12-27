@@ -239,9 +239,16 @@ fn an_agent_that_does_not_answer_twice_leaves_its_sessions_unknown() {
     assert_eq!(agents.live(), open);
     assert!(agents.hear(Agent::Codex, None) && !agents.hear(Agent::Codex, None));
     assert_eq!((agents.live(), agents.silent()["codex"].clone()), (LiveMap::new(), Some(open)));
+    assert!(agents.may_be_open(Agent::Codex, "session:a") && !agents.may_be_open(Agent::Codex, "session:b"));
     assert!(agents.hear(Agent::OpenCode, None), "it never answered");
     assert_eq!(agents.silent()["opencode"], Some(LiveMap::new()));
     assert!(agents.hear(Agent::Codex, Some(LiveMap::new())) && !agents.silent().contains_key("codex"));
+    assert!(!agents.may_be_open(Agent::Codex, "session:a"), "it says that it is closed");
+    let not_asked = |agents: &Agents| agents.may_be_open(Agent::Claude, "session:a");
+    assert!(!not_asked(&agents), "nobody will ever ask it");
+    let (wake, thread) = (channel().0, spawn(|| {}));
+    held(&agents.parts).push(Running { part: Part::Queue, wake, thread });
+    assert!(not_asked(&agents), "it answers in a moment");
 }
 
 #[test]
