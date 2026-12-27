@@ -92,7 +92,13 @@ fn a_turn_that_nobody_ends_does_not_run_for_ever() {
         let works = |turn| works(turn, Known::Listed, session.as_ref(), 1000 + quiet);
         assert_eq!((works(&runs), works(&rests)), (running, resting), "{busy:?} {quiet}");
     }
-    assert!(works(&runs, Known::Nowhere, None, 1060), "it is an agent without a list");
+    let unlisted = |turn: &Turn, quiet: i64| works(turn, Known::Nowhere, None, 1000 + quiet);
+    assert_eq!([60, 120].map(|quiet| unlisted(&runs, quiet)), [true, false], "it is an agent without a list");
+    let mut waits = Turn::default();
+    waits.take(Did::Uses { id: "a".into(), kind: Kind::Ran, about: "make".into() }, 1000);
+    assert_eq!([120, 3599, 3600].map(|quiet| unlisted(&waits, quiet)), [true, true, false], "its tool takes long");
+    waits.take(Did::Ends("a".into()), 1000);
+    assert!(!unlisted(&waits, 120), "it is silent without a tool");
     let now = 1060;
     assert!(works(&runs, Known::BySession, Some(&open(Some(false), Some(500))), now));
     assert!(!works(&runs, Known::BySession, None, now), "its session was closed");
@@ -246,5 +252,31 @@ fn an_open_page_shows_what_a_session_and_its_sub_agent_do() {
         "a closed page is not followed any more"
     );
     drop((app, store));
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn a_page_does_not_take_an_agent_that_was_not_asked_for_one_that_rests() {
+    let dir = folder("not-asked");
+    let folders = Folders { data: dir.join("data"), ..Folders::default() };
+    fs::create_dir_all(&folders.data).unwrap();
+    let path = dir.join("a.jsonl");
+    let row = json!({ "type": "assistant", "timestamp": { "seconds": now() - 60 }, "message": { "stop_reason": "tool_use",
+        "content": [{ "type": "tool_use", "id": "t", "name": "Bash", "input": { "command": "make" } }] } });
+    fs::write(&path, format!("{row}\n")).unwrap();
+    let store = Store::open(&folders.graph()).unwrap();
+    store
+        .conn
+        .execute(
+            "INSERT INTO source(path, offset, session, cwd, title, custom_title) VALUES (?1, 0, 'a', '/none', '', 0)",
+            [path.to_str().unwrap()],
+        )
+        .unwrap();
+    let (agents, store) = (Agents::default(), Mutex::new(store));
+    let look = || Page::new("session:a").own(&agents, &folders, &store).0.doing;
+    assert_eq!(look(), Some(Doing::Uses(Kind::Ran, "make".into())));
+    agents.set_open("session:b", LiveSession::default());
+    assert_eq!(look(), None, "its agent says that it is closed");
+    drop(store);
     fs::remove_dir_all(dir).unwrap();
 }

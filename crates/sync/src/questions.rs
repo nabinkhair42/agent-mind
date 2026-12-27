@@ -37,6 +37,8 @@ const MAX_ID: usize = 8 * 1024;
 pub const ONLY_MINE: &str =
     "files open only for the person's own devices. Choose \"My device\" for this one there, under Devices";
 const NOT_ACCEPTED: &str = "this computer does not accept requests";
+/// The most requests that one question asks about. The other computer leaves out what is more.
+pub(crate) const MAX_ABOUT: usize = 100;
 /// Follow-ups and tasks from one teammate in a week.
 pub(crate) const MAX_REQUESTS: i64 = 1000;
 

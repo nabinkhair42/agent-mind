@@ -1,6 +1,7 @@
 //! A session is found, looked at, mentioned and handed over.
 
 use super::*;
+use crate::ingest::Agent;
 
 #[test]
 fn stored_text_cannot_pass_for_a_result() {
@@ -498,4 +499,16 @@ fn a_look_at_a_session_says_what_it_does_and_what_was_said_last() {
     );
     drop(store); // Windows does not delete an open file.
     std::fs::remove_dir_all(folder).unwrap();
+}
+
+#[test]
+fn an_agent_that_does_not_answer_on_another_device_leaves_its_sessions_unknown() {
+    let states = States { silent: ["@1 codex".into()].into(), ..States::default() };
+    let state = |session: &str, agent| states.of(session, Some(agent));
+    assert!(state("session:@1/a", Agent::Codex).starts_with("not known"));
+    for (session, agent) in
+        [("session:@1/b", Agent::Claude), ("session:@2/c", Agent::Codex), ("session:d", Agent::Codex)]
+    {
+        assert_eq!(state(session, agent), "Finished", "{session}");
+    }
 }

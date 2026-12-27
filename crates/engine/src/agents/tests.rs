@@ -1,4 +1,5 @@
 use super::*;
+use crate::graph::{SubAgentState, agent_state};
 
 #[test]
 fn delivered_follow_ups_are_hidden_and_failures_say_why() {
@@ -295,4 +296,29 @@ fn a_line_in_a_transcript_asks_claude_code_only_when_none_of_its_sessions_works(
     assert_eq!([asks(Agent::Claude, false), asks(Agent::Claude, true)], [false, true]);
     agents.hear(Agent::Codex, busy(Some(true)));
     assert!(asks(Agent::Codex, false), "its transcript is what says that it is done");
+}
+
+#[test]
+fn a_codex_session_that_was_closed_was_opened_after_that() {
+    let agents = Agents::default();
+    let open = || Some(LiveMap::from([("session:a".to_string(), LiveSession::default())]));
+    let opened = || agents.open("session:a").unwrap().started_at;
+    agents.hear(Agent::Codex, open());
+    assert_eq!(opened(), None, "it can be open for days");
+    let before = now();
+    agents.hear(Agent::Codex, Some(LiveMap::new()));
+    agents.hear(Agent::Codex, None);
+    agents.hear(Agent::Codex, open());
+    let since = opened().unwrap();
+    assert!((before..=now()).contains(&since));
+    agents.hear(Agent::Codex, open());
+    assert_eq!(opened(), Some(since), "it is the same run");
+    // What a crash cut off before that does not work any more.
+    let state = |at| agent_state("1", at, since + 5, agents.open("session:a").as_ref());
+    assert_eq!([state(since - 1), state(since)], [SubAgentState::Unknown, SubAgentState::Working]);
+    // The lists of the others can miss one that is open.
+    for answer in [Some(LiveMap::new()), open()] {
+        agents.hear(Agent::OpenCode, answer);
+    }
+    assert_eq!(held(&agents.said)["opencode"].live["session:a"].started_at, None);
 }

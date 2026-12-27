@@ -8,7 +8,7 @@ use crate::app::{App, no_steps};
 use crate::graph::{SILENT, SubAgentState, agent_state};
 use crate::team::Theirs;
 use agentmind::ingest::{Agent, copilot_helper};
-use agentmind::live::{Did, Turn, now, seconds, told};
+use agentmind::live::{Did, LONGEST_TOOL, Turn, now, seconds, told};
 pub use agentmind::live::{Doing, Live, Now};
 use agentmind::secrets::clean;
 use agentmind::steps::{Kind, inside, transcript};
@@ -43,8 +43,7 @@ const MOST: u64 = 16 << 20;
 const BEHIND: i64 = 10;
 /// How much later than an agent's stream its transcript can be before the stream counts as stuck, in seconds.
 const STUCK: i64 = 5;
-/// How long an agent that nobody lists can be silent and still count as working, in seconds.
-// shortcut: a tool that runs longer looks finished until its next row, find out whether the agent runs if that matters.
+/// How long an agent that nobody lists can be silent between two tools and still count as working, in seconds.
 const UNLISTED: i64 = 120;
 
 /// A page that is followed. Dropping it ends that.
@@ -260,6 +259,8 @@ impl Page {
             _ if self.helper() => Known::BySession,
             // These have no list of open sessions, or only one in VS Code.
             Some(Source { agent: Agent::Copilot | Agent::Antigravity, .. }) => Known::Nowhere,
+            // It was not asked yet, or does not answer.
+            Some(source) if open.is_none() && agents.silent().contains_key(source.agent.name()) => Known::Nowhere,
             _ => Known::Listed,
         };
         let pause = if stream.is_some() { STREAM } else { LOOK };
@@ -511,7 +512,9 @@ fn works(turn: &Turn, known: Known, open: Option<&LiveSession>, now: i64) -> boo
         Some(None) => turn.runs() && quiet < SILENT,
         // Or older than the beginning of one.
         Some(Some(false)) => turn.runs() && quiet < BEHIND,
-        None => turn.runs() && quiet < if known == Known::Listed { BEHIND } else { UNLISTED },
+        None if known == Known::Listed => turn.runs() && quiet < BEHIND,
+        // A tool has no row until it ends. One that a crash cut off never has.
+        None => turn.runs() && quiet < if turn.tools() > 0 { LONGEST_TOOL } else { UNLISTED },
     }
 }
 

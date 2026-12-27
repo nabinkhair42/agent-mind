@@ -23,7 +23,8 @@ const FRESH: i64 = 150;
 pub struct States {
     /// The open sessions of the whole team, by their id here: "Needs you", "Working", "Ready" or "Open".
     pub open: BTreeMap<String, String>,
-    /// The agents that did not answer, by name, and the computers that are offline, as `@2`.
+    /// The agents that did not answer, by name or as `@2 codex` on another computer, and the computers that are offline, as
+    /// `@2`.
     pub silent: BTreeSet<String>,
     /// What those that need their person wait for.
     pub waits: BTreeMap<String, String>,

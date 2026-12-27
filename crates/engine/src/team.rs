@@ -324,12 +324,18 @@ type Open = BTreeMap<String, Option<String>>;
 /// Keeps what is open on a computer, and which of its sessions are in a worktree, for when it is offline, also after a
 /// restart here. `noted` saves writing the same again.
 fn note_open(store: &Store, near: &Near, noted: &mut HashMap<String, String>) {
-    let open: Open =
-        near.live.sessions.iter().map(|s| (s.session.clone(), graph::refusal(s).as_deref().map(clean))).collect();
-    for (what, now) in
-        [("open", serde_json::to_string(&open)), ("worktrees", serde_json::to_string(&near.live.worktrees))]
-    {
-        let (key, Ok(now)) = (format!("{what}:{}", near.peer.id), now) else { continue };
+    let now = near.live.sessions.iter().map(|s| (s.session.clone(), graph::refusal(s).as_deref().map(clean)));
+    let open: Option<Open> = if near.live.looks.is_empty() {
+        Some(now.collect())
+    } else {
+        // Not all agents there have said what is open, so none that was open is taken for closed.
+        last_open_on(store, &near.peer.id).map(|before| before.into_iter().chain(now).collect())
+    };
+    for (what, now) in [
+        ("open", open.and_then(|open| serde_json::to_string(&open).ok())),
+        ("worktrees", serde_json::to_string(&near.live.worktrees).ok()),
+    ] {
+        let (key, Some(now)) = (format!("{what}:{}", near.peer.id), now) else { continue };
         if noted.get(&key) != Some(&now) && store.set_meta(&key, &now).is_ok() {
             noted.insert(key, now);
         }
@@ -361,15 +367,10 @@ fn newly_gone(near: &[Near], gone: &mut HashSet<String>) -> Vec<String> {
 fn never_answered(store: &Store, computer: &str) -> agentmind_messaging::Res<()> {
     let status =
         "failed: That computer no longer knows this one, so it cannot say what became of this. It may have arrived.";
-    loop {
-        let all = messaging::unanswered(store, computer)?;
-        if all.is_empty() {
-            return Ok(());
-        }
-        for request in all {
-            messaging::ended(store, computer, &request, status)?;
-        }
+    for request in messaging::unanswered(store, computer)? {
+        messaging::ended(store, computer, &request, status)?;
     }
+    Ok(())
 }
 
 /// `again` says that an earlier try may have arrived.

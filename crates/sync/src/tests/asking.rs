@@ -497,6 +497,70 @@ async fn a_reason_from_a_teammate_is_short_and_has_its_name_and_only_what_was_as
     );
 }
 
+/// Wants to know the end of these, and notes it.
+#[derive(Clone)]
+struct Many(Arc<Mutex<Vec<String>>>);
+
+impl Handler for Many {
+    fn unanswered(&self, _: &str) -> Vec<String> {
+        self.0.lock().unwrap().clone()
+    }
+    fn ended(&self, _: &str, request: &str, _: Fate) {
+        self.0.lock().unwrap().retain(|open| open != request);
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_end_of_every_request_is_asked_for_a_hundred_at_a_time() {
+    let net = Net::new();
+    let open = Many(Arc::new(Mutex::new((0..250).map(|n| n.to_string()).collect())));
+    let (a, e) = (net.open("ana", open.clone()).await, net.open("eve", ()).await);
+    a.add_peer(e.id(), "eve".into(), addr(&e)).await.unwrap();
+    let (sizes, server) = (Arc::new(Mutex::new(Vec::new())), e.clone());
+    let seen = sizes.clone();
+    tokio::spawn(async move {
+        let conn = server.bound().accept().await.unwrap().await.unwrap();
+        while let Ok((mut tx, mut rx)) = conn.accept_bi().await {
+            let Ask::Live { about } = receive(&mut rx, MAX_ASK, MESSAGE_WAIT).await.unwrap() else { panic!() };
+            seen.lock().unwrap().push(about.len());
+            // The first hundred still wait there.
+            let fate = |request: String| {
+                let waits = request.parse::<usize>().unwrap() < 100;
+                (request, if waits { Fate::Waits } else { Fate::Sent })
+            };
+            let fates: Vec<_> = about.into_iter().map(fate).collect();
+            send(&mut tx, &Ok::<_, String>((Live::default(), 0i64, fates))).await.unwrap();
+        }
+    });
+    let (team, id) = (a.clone(), e.id());
+    let following = tokio::spawn(async move { drop(team.follow(&id, &Notify::new()).await) });
+    let begun = Instant::now();
+    eventually("the end of all the others", async || {
+        open.0.lock().unwrap().iter().all(|request| request.parse::<usize>().unwrap() < 100)
+    })
+    .await;
+    assert!(begun.elapsed() < LIVE / 5);
+    following.abort();
+    assert_eq!(*sizes.lock().unwrap(), [100, 100, 50]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_request_that_cannot_be_looked_up_now_is_not_gone() {
+    let net = Net::new();
+    let a = net.open("ana", ()).await;
+    tokio::spawn(a.clone().run());
+    let b = net.open("ben", ()).await;
+    b.join(&invite(&a)).await.unwrap();
+    let fate = async || {
+        let (conn, peer) = b.connect(&a.id(), ASK).await.unwrap();
+        let ask = Ask::Live { about: vec!["r".into()] };
+        crate::questions::question::<News>(&conn, &peer, &ask).await.unwrap().2.remove(0).1
+    };
+    assert_eq!(fate().await, Fate::Gone);
+    a.db(|s| Ok(s.conn.execute_batch("ALTER TABLE request RENAME TO away")?)).await.unwrap();
+    assert_eq!(fate().await, Fate::Waits);
+}
+
 /// Tells what one agent does, as often as the test says.
 struct Tells(watch::Sender<Picture>);
 
