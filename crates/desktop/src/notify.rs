@@ -29,12 +29,12 @@ pub enum Does {
 /// also for a follow-up that failed, which says nothing about the agent.
 pub fn does(session: &Session) -> Option<Does> {
     Some(match session.state {
-        _ if session.needs_you.is_some() => Does::Waits,
+        State::NeedsYou => Does::Waits,
         State::Elsewhere | State::Looking | State::Unknown => return None,
-        State::Working => Does::Works,
-        State::Ready | State::Open if session.agents_working > 0 => Does::Works,
+        State::Starting | State::Working | State::Stopping => Does::Works,
+        State::Ready if session.agents_working > 0 => Does::Works,
         _ if session.paused == Some(Paused::Stopped) => Does::Stopped,
-        State::Ready | State::Open | State::Finished => Does::Finished,
+        State::Ready | State::Limit | State::Failed | State::Closed => Does::Finished,
     })
 }
 
@@ -64,7 +64,7 @@ pub struct Notice {
 fn notice(session: &Session, today: &str) -> Notice {
     let what = match &session.needs_you {
         Some(what) => words::asks_openly(what).into(),
-        None if session.paused == Some(Paused::Error) => words::BROKE.into(),
+        None if session.state == State::Failed => words::BROKE.into(),
         None => words::out_of_credit(session, today).unwrap_or_else(|| Column::Finished.name().into()),
     };
     Notice {

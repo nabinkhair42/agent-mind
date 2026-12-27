@@ -86,6 +86,9 @@ pub struct Live {
     /// How much of its subscriptions is used. Only the person's own computers hear it.
     #[serde(default)]
     pub limits: Vec<Limit>,
+    /// The sessions whose agent does not answer there, so nobody knows what they do. An older AgentMind leaves them out.
+    #[serde(default)]
+    pub unknown: Vec<String>,
     /// The version of its AgentMind. One from before 0.2 says none.
     #[serde(default)]
     pub version: String,
@@ -114,6 +117,25 @@ pub struct LiveSession {
     /// What it does and still has to do. An older AgentMind does not say.
     #[serde(default)]
     pub does: Does,
+    /// A stop was asked for, and nothing says yet that the turn ended. For an older AgentMind it simply works.
+    #[serde(default)]
+    pub stopping: bool,
+    /// The turn went on after a stop, and what is known about it.
+    #[serde(default)]
+    pub still: Option<String>,
+    /// Its turn can be stopped from another device of its person, and its questions answered. An older AgentMind does not
+    /// say, and then the page finds out.
+    #[serde(default)]
+    pub stops: bool,
+    #[serde(default)]
+    pub answers: bool,
+}
+
+impl LiveSession {
+    /// Whether it is at it, or waits for its person in the middle of it.
+    pub fn works(&self) -> bool {
+        self.busy == Some(true) || self.needs_you.is_some()
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

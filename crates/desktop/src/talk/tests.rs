@@ -94,7 +94,7 @@ fn what_a_command_printed_stands_without_the_signs_for_the_agent() {
 #[test]
 fn a_line_shows_the_name_that_was_used_and_leads_to_the_only_session_with_it() {
     let session = |id: &str, title: &str| {
-        Arc::new(Session { title: title.into(), ..crate::kept::tests::session(id, 0, State::Finished) })
+        Arc::new(Session { title: title.into(), ..crate::kept::tests::session(id, 0, State::Closed) })
     };
     let all = [
         session("session:a", "Fix the sign-in page"),

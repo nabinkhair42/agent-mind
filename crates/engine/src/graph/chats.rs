@@ -10,9 +10,8 @@ use std::sync::Arc;
 /// How much a session has to say about the state of its chat: the smaller, the more urgent.
 fn urgent(session: &Session) -> u8 {
     match session {
-        _ if session.needs_you.is_some() || session.failed.is_some() => 0,
-        _ if session.state == State::Working => 1,
-        _ if matches!(session.state, State::Ready | State::Open) && session.agents_working > 0 => 1,
+        _ if session.state == State::NeedsYou || session.failed.is_some() => 0,
+        _ if session.works() || session.state == State::Ready && session.agents_working > 0 => 1,
         _ if session.queued > 0 => 2,
         _ => 3,
     }

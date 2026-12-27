@@ -21,7 +21,8 @@ const FRESH: i64 = 150;
 #[derive(Serialize, Deserialize, PartialEq, Default, Clone, Debug)]
 #[serde(default)]
 pub struct States {
-    /// The open sessions of the whole team, by their id here: "Needs you", "Working", "Ready" or "Open".
+    /// The open sessions of the whole team, by their id here: "Needs you", "Working", "Stopping", "Ready",
+    /// "Limit reached" or "Stopped with an error".
     pub open: BTreeMap<String, String>,
     /// The agents that did not answer, by name, and the computers that are offline, as `@2`.
     pub silent: BTreeSet<String>,

@@ -4,6 +4,7 @@ use super::begin::starts_there;
 use super::work::shown_path;
 use super::{App, Followup, Reply, text};
 use crate::graph::{self, Agent, Paused, Session, State, Worktree};
+use crate::keeper::{self, About, Asked};
 use crate::states::note_blocked;
 use crate::team::{last_open_on, worktrees_on};
 use crate::worktrees;
@@ -13,7 +14,9 @@ use agentmind::team::from_computer;
 use agentmind::turns::{self, Rights};
 use agentmind_messaging as messaging;
 use agentmind_messaging::Blocked;
+use agentmind_messaging::facts::GoesOn;
 use agentmind_sync::Link;
+use agentmind_sync::LiveSession;
 use agentmind_sync::Near;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::PathBuf;
@@ -42,7 +45,7 @@ impl Overview {
 impl App {
     pub fn overview(&self) -> Reply<Overview> {
         let graph = self.graph()?;
-        let silent = self.agents.silent();
+        let silent = self.agents.keeper.silent();
         let (live, near) = self.live()?;
         let mut sessions = graph.sessions(&live).map_err(text)?;
         let store = graph.list();
@@ -68,38 +71,58 @@ impl App {
             if let Some(tree) = &mut session.worktree {
                 tree.ours = self.made(&tree.root);
             }
-            let theirs = live
-                .get(&session.id)
-                .and_then(|open| open.paused.as_ref())
-                .and_then(|p| Some((turns::Why::named(&p.why)?, p.until)));
-            let pause = paused.get(&session.id).map(|p| (p.why, p.until)).or(theirs);
+            let open = live.get(&session.id);
+            let theirs =
+                open.and_then(|open| open.paused.as_ref()).and_then(|p| Some((turns::Why::named(&p.why)?, p.until, 0)));
+            let pause = paused.get(&session.id).map(|p| (p.why, p.until, p.since)).or(theirs);
             session.paused =
-                pause.map(|(why, until)| Paused::new(&store.conn, why, until)).transpose().map_err(text)?;
-            session.resumes = resumes.contains_key(session.id.trim_start_matches("session:"));
+                pause.map(|(why, until, _)| Paused::new(&store.conn, why, until)).transpose().map_err(text)?;
+            let bare = session.id.trim_start_matches("session:").to_string();
+            session.resumes = resumes.contains_key(&bare);
             session.agents_working = agents_working.get(&session.id).copied().unwrap_or(0);
+            session.waits_there = match (open, pause, session.agent) {
+                (Some(open), Some((turns::Why::Stopped, _, since)), Some(agent)) => {
+                    messaging::facts::waits_there(agent, &bare, open.started_at, since)
+                }
+                _ => false,
+            };
+            let mut asked = Asked::Yes;
             if from_computer(&session.id).and_then(|n| computers.get(&n)).is_some() {
-                teammates.describe(session);
-            } else if session.state == State::Finished
-                && let Some(last) = session.agent.and_then(|agent| silent.get(agent.name()))
-            {
-                session.state = if last.is_some() { State::Unknown } else { State::Looking };
-                session.was_open = last.as_ref().is_some_and(|last| last.contains_key(&session.id));
-            } else if let (State::Finished, Some(agent)) = (session.state, session.agent) {
-                self.finished_here(session, agent, &store, &rights, &mut there)?;
+                asked = teammates.describe(session, open);
+            } else if let (true, Some(agent)) = (session.closed, session.agent) {
+                match silent.get(agent.name()) {
+                    Some(None) => asked = Asked::NotYet,
+                    Some(Some(last)) => {
+                        asked = Asked::Silent;
+                        session.was = last.get(&session.id).map(was);
+                    }
+                    None => self.finished_here(session, agent, &store, &rights, &mut there)?,
+                }
+            } else if session.state == State::Elsewhere {
+                asked = Asked::Away;
             }
-            if session.state == State::Finished && session.computer.is_none() {
-                session.removed = session.folder.as_deref().and_then(|folder| worktrees::left_of(&trees, folder));
+            if session.computer.is_none() {
+                if open.is_none() && asked == Asked::Yes {
+                    session.removed = session.folder.as_deref().and_then(|folder| worktrees::left_of(&trees, folder));
+                }
+                if let Some(agent) = session.agent {
+                    session.copies = messaging::copies(&store, &homes, agent, &bare, open.is_some()).map_err(text)?;
+                }
+            } else if let Some(agent) = session.agent {
+                session.copies = messaging::facts::copies_there(agent, open.is_some()).unwrap_or(false);
             }
-            if session.computer.is_none()
-                && let Some(agent) =
-                    session.agent.filter(|agent| !matches!(agent, Agent::Claude | Agent::Codex | Agent::OpenCode))
-            {
-                let open = live.contains_key(&session.id);
-                session.copies =
-                    messaging::copies(&store, &homes, agent, session.id.trim_start_matches("session:"), open)
-                        .map_err(text)?;
-            }
-            show_queue(session, &queues.remove(&session.id).unwrap_or_default());
+            let queue = queues.remove(&session.id).unwrap_or_default();
+            let about = About {
+                open,
+                asked,
+                starts: queue.iter().any(|q| q.sending && q.given.is_none() && q.to.is_none()),
+                paused: pause.map(|(why, ..)| why),
+                helpers: session.agents_working,
+            };
+            session.state = keeper::state(&about);
+            session.closed = open.is_none();
+            session.needs_you.take_if(|_| session.state != State::NeedsYou);
+            show_queue(session, &queue);
         }
         if let Err(e) = note_blocked(&store, &sessions) {
             eprintln!("agentmind: why sessions cannot go on was not noted: {e}");
@@ -127,11 +150,14 @@ impl App {
     ) -> Reply<()> {
         let id = session.id.trim_start_matches("session:");
         let itself = messaging::runs_itself(store, id).map_err(text)?;
-        if !itself && !matches!(agent, Agent::Claude | Agent::Codex) {
-            session.goes_on = messaging::starts_again(store, id).map_err(text)?;
-            session.needs_app = session.goes_on && agent == Agent::Copilot && !self.agents.vscode_runs();
-            return Ok(());
-        }
+        let needs_file = match messaging::facts::way_on(agent, itself) {
+            GoesOn::Alone(in_vscode) => {
+                session.goes_on = messaging::starts_again(store, id).map_err(text)?;
+                session.needs_app = session.goes_on && in_vscode && !self.agents.vscode_runs();
+                return Ok(());
+            }
+            GoesOn::Together(needs_file) => needs_file,
+        };
         match self.agents.goes_on(agent) {
             Ok(true)
                 if session
@@ -141,7 +167,7 @@ impl App {
             {
                 session.blocked = Some(Blocked::FolderGone.to_string());
             }
-            Ok(true) if agent == Agent::Claude && !messaging::has_transcript(store, id).map_err(text)? => {
+            Ok(true) if needs_file && !messaging::has_transcript(store, id).map_err(text)? => {
                 session.blocked = Some(Blocked::TranscriptGone.to_string());
             }
             Ok(goes_on) => session.goes_on = goes_on,
@@ -172,8 +198,9 @@ struct Teammates<'a> {
 
 impl<'a> Teammates<'a> {
     /// Fills in where a session of another computer runs, and whether it takes a follow-up.
-    fn describe(&mut self, session: &mut Session) {
-        let Some((computer, name)) = from_computer(&session.id).and_then(|n| self.computers.get(&n)) else { return };
+    fn describe(&mut self, session: &mut Session, open: Option<&LiveSession>) -> Asked {
+        let found = from_computer(&session.id).and_then(|n| self.computers.get(&n));
+        let Some((computer, name)) = found else { return Asked::Away };
         let near = self.near.iter().find(|near| near.peer.id == *computer);
         let own = own_id(&session.id);
         let branch = self.worktrees.entry(computer).or_insert_with(|| worktrees_on(self.store, computer)).get(own);
@@ -183,16 +210,26 @@ impl<'a> Teammates<'a> {
             branch: branch.as_deref().map(shown_path),
             ours: false,
         });
-        if session.state == State::Elsewhere {
+        let mut asked = Asked::Yes;
+        if open.is_none() {
             match near.filter(|near| near.link.online()) {
+                Some(near) if near.live.unknown.iter().any(|unknown| unknown == own) => {
+                    (asked, session.was) = (Asked::Silent, Some(State::Ready));
+                }
                 Some(near) => finished_there(session, near),
-                None => session.blocked = self.out_of_reach(own, computer, name, near.map(|near| &near.link)),
+                None => {
+                    asked = Asked::Away;
+                    session.blocked = self.out_of_reach(own, computer, name, near.map(|near| &near.link));
+                }
             }
         }
+        // Only its own person answers it.
+        session.answers &= near.is_some_and(|near| near.mine);
         if let Some(near) = near.filter(|near| near.mine && near.link.online()) {
             session.others = starts_there(near);
         }
         session.computer = Some(name.clone());
+        asked
     }
 
     /// Why nothing can be sent to a session on a computer that is not online.
@@ -213,7 +250,6 @@ impl<'a> Teammates<'a> {
 /// A session that is not open on its computer, which is online: whether it goes on with a follow-up, or why it does not.
 fn finished_there(session: &mut Session, near: &Near) {
     let own = own_id(&session.id);
-    session.state = State::Finished;
     let agent = session.agent.or(numbered(&session.id));
     session.goes_on = agent.is_some_and(|agent| near.live.goes_on.iter().any(|name| name == agent.name()));
     if session.goes_on && near.live.refuses.iter().any(|refused| refused == own) {
@@ -224,6 +260,11 @@ fn finished_there(session: &mut Session, near: &Near) {
         (session.goes_on, session.blocked) = (false, Some(why.to_string()));
     }
     session.goes_on |= near.mine && near.live.again.iter().any(|again| again == own);
+}
+
+/// What a session did when its agent last answered.
+fn was(last: &LiveSession) -> State {
+    keeper::state(&About { open: Some(last), asked: Asked::Yes, starts: false, paused: None, helpers: 0 })
 }
 
 /// The id that a teammate's session has on its own computer.
@@ -241,5 +282,5 @@ pub(super) fn apart(computers: &HashMap<i64, (String, String)>, removed: &[Strin
 // shortcut: this tells Codex from all others and no more, have the computers send the agent when others go on too.
 fn numbered(session: &str) -> Option<Agent> {
     let id = session.rsplit('/').next().unwrap_or_default().as_bytes();
-    (id.len() == 36 && id[14] == b'7').then_some(Agent::Codex)
+    (id.len() == 36 && id[14] == b'7').then_some(messaging::facts::NUMBERS)
 }

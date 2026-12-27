@@ -4,14 +4,20 @@ use super::Composer;
 use crate::ui::model_menu;
 use crate::ui::popup::Row;
 use agentmind_desktop::app::{Mode, from_computer};
+use agentmind_desktop::keeper::{self, Turn};
 use agentmind_desktop::task::Picked;
 use agentmind_desktop::words;
 use gpui_kit::*;
 use std::rc::Rc;
 
 impl Composer {
+    /// The session, when another model or mode can be asked for.
+    fn chooses(&self) -> Option<String> {
+        self.id().filter(|_| self.session.as_ref().is_some_and(|session| keeper::can(session, Turn::Open).choose.yes()))
+    }
+
     pub(super) fn ask_models(&mut self, cx: &mut Context<Self>) {
-        let Some(id) = self.id() else { return };
+        let Some(id) = self.chooses() else { return };
         let backend = self.shared.backend.clone();
         self.asking = cx.spawn(async move |this, cx| {
             let models = cx.background_spawn(async move { backend.session_models(&id) }).await;
@@ -23,7 +29,7 @@ impl Composer {
     }
 
     pub(super) fn ask_modes(&mut self, cx: &mut Context<Self>) {
-        let Some(id) = self.id() else { return };
+        let Some(id) = self.chooses() else { return };
         let (backend, asked) = (self.shared.backend.clone(), id.clone());
         self.asking_modes = cx.spawn(async move |this, cx| {
             // Without an answer nothing is known, and then nothing stands there.

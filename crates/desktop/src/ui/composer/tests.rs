@@ -2,7 +2,7 @@ use super::*;
 use crate::ui::icons;
 use crate::ui::updates::Updates;
 use agentmind_desktop::app::App as Backend;
-use agentmind_desktop::graph::Kind;
+use agentmind_desktop::graph::{Kind, State};
 use gpui_kit::test::TestWindowExt as _;
 use std::cell::Cell;
 use std::rc::Rc;
@@ -53,12 +53,25 @@ fn an_empty_box_stops_the_turn_that_runs_and_one_with_text_sends(cx: &mut TestAp
             composer.input.update(cx, |input, cx| input.set_value(text.to_string(), window, cx));
         });
         cx.run_until_parked();
-        cx.update(|window, _| window.find_all("send")[0].label().unwrap().to_string())
+        cx.update(|window, _| {
+            window.find_all("send").first().map(|button| button.label().unwrap().to_string()).unwrap_or_default()
+        })
     };
     assert_eq!(
         [button(None, ""), button(Some("t"), ""), button(Some("t"), "And the coupon?")],
-        ["Stop it in its agent", "Stop the agent", "Send the follow-up"]
+        ["", "Stop the agent", "Send the follow-up"],
+        "where nobody can stop it from here there is no button"
     );
+    // A stop that is on its way stands there also for a page that was opened since.
+    composer.update_in(cx, |composer, window, cx| {
+        composer.input.update(cx, |input, cx| input.set_value(String::new(), window, cx));
+        let stopping = Session { state: State::Stopping, ..Session::clone(composer.session.as_ref().unwrap()) };
+        composer.show(Arc::new(stopping), window, cx);
+    });
+    cx.run_until_parked();
+    cx.update(|window, _| {
+        assert_eq!(window.find_all("send")[0].label().unwrap().to_string(), "Stop the agent");
+    });
     assert!(icons::Icons.load("stop.svg").unwrap().is_some());
     // What it asks stands above the box, and only who may answer has the buttons.
     let mut asks = |open| {
@@ -73,7 +86,7 @@ fn an_empty_box_stops_the_turn_that_runs_and_one_with_text_sends(cx: &mut TestAp
             asks: Vec::new(),
             reads: Vec::new(),
         };
-        composer.update(cx, |composer, cx| composer.asks(Some(asked), cx));
+        composer.update(cx, |composer, cx| composer.asks(Some(asked), false, cx));
         cx.run_until_parked();
         cx.update(|window, _| {
             (

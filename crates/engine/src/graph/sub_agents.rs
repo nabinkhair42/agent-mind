@@ -40,7 +40,7 @@ pub enum SubAgentState {
 }
 
 /// How long a model may be silent between two rows of a sub-agent's transcript and still count as working.
-pub(crate) const SILENT: i64 = 10 * 60;
+const SILENT: i64 = 10 * 60;
 
 /// `open` is the session, when it is open, and `at` the sub-agent's last activity.
 // shortcut: a sub-agent that a crash cut off in the last ten minutes still counts as working when its session's agent

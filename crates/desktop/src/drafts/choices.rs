@@ -2,7 +2,7 @@
 
 use super::{Drafts, SHOWS};
 use crate::app::{Mode, Model, Modes, Reply};
-use crate::graph::{Session, State};
+use crate::graph::Session;
 use crate::task::Picked;
 use serde::{Deserialize, Serialize};
 
@@ -73,7 +73,7 @@ impl Drafts {
         } else if let Some(at) = chosen.left.filter(|_| list.is_empty()) {
             if failed {
                 chosen.left = None;
-            } else if session.state != State::Working && now - at > SHOWS {
+            } else if !session.works() && now - at > SHOWS {
                 self.modes.remove(&session.id);
             }
         }
@@ -95,7 +95,7 @@ impl Drafts {
         if !list.is_empty() {
         } else if failed && !shows {
             chosen.left = None;
-        } else if shows || other || session.state != State::Working && now - at > SHOWS {
+        } else if shows || other || !session.works() && now - at > SHOWS {
             self.chosen.remove(&session.id);
         }
     }

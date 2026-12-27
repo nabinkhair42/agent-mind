@@ -22,14 +22,13 @@ fn ids(sessions: &[Arc<Session>]) -> Vec<&str> {
 #[test]
 fn sessions_are_sorted_into_columns_by_state() {
     let week = 7 * 24 * 60;
-    let mut asked = session("asked", "shop", 5, State::Working);
-    asked.needs_you = Some("permission".into());
-    let mut undelivered = session("undelivered", "blog", week * 3, State::Finished);
+    let asked = session("asked", "shop", 5, State::NeedsYou);
+    let mut undelivered = session("undelivered", "blog", week * 3, State::Closed);
     undelivered.failed = Some("made up".into());
     let mut leading = session("leading", "blog", 2, State::Ready);
     leading.agents_working = 2;
     let mut silent = session("silent", "api", week * 2, State::Unknown);
-    silent.was_open = true;
+    silent.was = Some(State::Working);
     let sessions = [
         asked,
         undelivered,
@@ -39,20 +38,23 @@ fn sessions_are_sorted_into_columns_by_state() {
         session("looking", "api", 80, State::Looking),
         session("busy", "shop", 1, State::Working),
         session("free", "blog", 9, State::Ready),
-        session("open", "shop", 3, State::Open),
-        session("old", "shop", week, State::Finished),
-        session("done-shop", "shop", 60, State::Finished),
-        session("done-blog", "blog", 50, State::Finished),
+        session("open", "shop", 3, State::Limit),
+        session("old", "shop", week, State::Closed),
+        session("stopping", "shop", 3, State::Stopping),
+        session("starting", "shop", 4, State::Starting),
+        Session { closed: true, ..session("broke", "shop", 90, State::Failed) },
+        session("done-shop", "shop", 60, State::Closed),
+        session("done-blog", "blog", 50, State::Closed),
         session("done-shop-2", "shop", 40, State::Elsewhere),
     ]
     .map(Arc::new);
     let board = columns(&sessions, None, false, NOW);
     assert_eq!(ids(&board[0]), ["asked", "undelivered"]);
-    assert_eq!(ids(&board[1]), ["busy", "leading"], "its agents still work");
+    assert_eq!(ids(&board[1]), ["busy", "leading", "stopping", "starting"], "its agents still work");
     assert_eq!(ids(&board[2]), ["open", "free", "silent"], "the last one was open when its agent last answered");
-    assert_eq!(ids(&board[3]), ["done-shop-2", "done-blog", "done-shop", "unknown", "looking"]);
+    assert_eq!(ids(&board[3]), ["done-shop-2", "done-blog", "done-shop", "unknown", "looking", "broke"]);
     let shop = columns(&sessions, Some("shop"), false, NOW);
-    assert_eq!(ids(&shop[3]), ["done-shop-2", "done-shop", "old"], "a chosen project shows older sessions");
+    assert_eq!(ids(&shop[3]), ["done-shop-2", "done-shop", "broke", "old"], "a chosen project shows older sessions");
     assert!(ids(&columns(&sessions, None, true, NOW)[3]).contains(&"old"));
     assert_eq!(
         [older(&sessions, None, NOW), older(&sessions, Some("shop"), NOW), older(&sessions[..3], None, NOW)],

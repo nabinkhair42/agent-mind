@@ -16,7 +16,7 @@ pub fn run(agents: &Agents, woken: &Receiver<()>) -> Res<()> {
     let (mut worked, mut held) = (None, None);
     loop {
         let now = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |now| now.as_secs() as i64);
-        if agents.live().values().any(|open| open.busy == Some(true))
+        if agents.keeper.live().values().any(|open| open.busy == Some(true))
             || agents.resumes().values().any(|until| until - now < BEFORE)
         {
             worked = Some(Instant::now());

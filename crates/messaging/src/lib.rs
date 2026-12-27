@@ -13,6 +13,7 @@ mod cut;
 mod cut_off;
 mod delivery;
 mod error;
+pub mod facts;
 mod free;
 pub mod github;
 mod line;
@@ -366,7 +367,7 @@ fn ends(store: &Store, session: &str, runs: impl Fn() -> Res<bool>) -> Res<bool>
     let began = Instant::now();
     while runs().unwrap_or(false) {
         if began.elapsed() > ENDS {
-            return Err("It still works. Stop it there.".into());
+            return Err("It is still working. Stop it there.".into());
         }
         std::thread::sleep(Duration::from_millis(250));
     }

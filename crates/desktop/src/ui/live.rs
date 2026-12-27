@@ -51,6 +51,7 @@ pub struct Picture {
     /// What names the turn for a stop.
     pub turn: Option<String>,
     pub permission: Option<Permission>,
+    pub answering: bool,
     /// What it has to do in this turn.
     todos: Vec<Todo>,
 }
@@ -85,6 +86,7 @@ impl Picture {
             waited: live.waited,
             turn: live.turn,
             permission: live.permission,
+            answering: live.answering,
             todos: live.todos,
         }
     }
@@ -188,6 +190,7 @@ impl Following {
                 words: new.words,
                 turn: None,
                 permission: None,
+                answering: false,
                 ..was
             };
         } else if new.rows.len() < was.rows.len() {

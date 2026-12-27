@@ -3,12 +3,13 @@
 use super::folders::Folders;
 use super::{Agents, PAUSE, Part, QUICK, safely, wait};
 use crate::error::Res;
-use crate::graph::{Agent, LiveMap};
+use crate::graph::Agent;
+use crate::keeper::{Fact, kept};
 use crate::live::wants;
 use agentmind::store::{Store, held};
 use agentmind_messaging as messaging;
-use agentmind_sync::LiveSession;
-use std::collections::HashSet;
+use agentmind_messaging::facts::Source;
+use std::collections::{HashMap, HashSet};
 use std::sync::atomic::Ordering;
 use std::sync::mpsc::{Receiver, RecvTimeoutError};
 use std::time::{Duration, Instant};
@@ -26,45 +27,62 @@ pub(super) fn watch(
     let mut asking = HashSet::new();
     loop {
         let asked = Instant::now();
-        let answer = safely(|| Ok(messaging::live_sessions(&store, &folders.homes(), agent)?));
-        if let Ok(open) = &answer {
-            safely(|| Ok(messaging::note_sizes(&store, &folders.homes(), agent, open)?))
+        let heard = safely(|| Ok(messaging::facts::facts(&store, &folders.homes(), agent)));
+        let messaging::facts::Heard { facts, error } = heard.unwrap_or_else(|_| messaging::facts::Heard {
+            error: Some("It was not asked.".into()),
+            ..Default::default()
+        });
+        if error.is_none() {
+            let open: Vec<_> = facts.iter().map(|fact| fact.live.clone()).collect();
+            safely(|| Ok(messaging::note_sizes(&store, &folders.homes(), agent, &open)?))
                 .unwrap_or_else(|e| eprintln!("agentmind: no size of a context window: {e}"));
         }
-        if agent == Agent::Copilot {
+        if agent == messaging::facts::IN_VSCODE {
             let runs = messaging::vscode_runs(&folders.homes());
             if agents.vscode.swap(runs, Ordering::Relaxed) != runs {
                 changed();
             }
         }
-        let rest = asked.elapsed() * if answer.is_ok() { 100 } else { 1 };
-        let answer = answer.map(|sessions| {
-            let named = |s: messaging::LiveSession| (format!("session:{}", s.session), shared(s));
-            let mut live: LiveMap = sessions.into_iter().map(named).collect();
-            for (id, open) in &mut live {
-                if open.needs_you.as_deref() == Some("It needs your permission to continue.") {
-                    open.needs_you = wants(&store.conn, id).or(open.needs_you.take());
-                }
+        let rest = asked.elapsed() * if error.is_none() { 100 } else { 1 };
+        let mut all: HashMap<String, Vec<Fact>> = HashMap::new();
+        for (id, mut fact) in facts.into_iter().map(kept::fact) {
+            if fact.says.needs_you.as_deref() == Some("It needs your permission to continue.") {
+                fact.says.needs_you = wants(&store.conn, &id).or(fact.says.needs_you.take());
             }
-            // For the log, once for each time that it waits.
-            let now: HashSet<String> =
-                live.values().filter(|open| open.needs_you.is_some()).map(|open| open.session.clone()).collect();
-            now.difference(&asking).for_each(|id| messaging::note(&store.conn, id, messaging::What::Asked, ""));
-            asking = now;
-            live
-        });
-        if agents.hear(agent, answer.ok()) {
+            all.entry(id).or_default().push(fact);
+        }
+        for (id, facts) in &all {
+            let says = |ours: bool| {
+                let mut some = facts.iter().filter(|fact| (fact.from == Source::Own) == ours);
+                some.find_map(|fact| Some((fact.from, fact.says.busy?)))
+            };
+            if let (Some(ours), Some(list)) = (says(true), says(false))
+                && let Some(why) = agents.keeper.differs(id, ours, list)
+            {
+                messaging::note(&store.conn, id.trim_start_matches("session:"), messaging::What::Differs, &why);
+            }
+        }
+        if agents.keeper.hear(agent, all, asked, error.is_some()) {
             changed();
             // One of its sessions may be free now.
             agents.wake_parts(&[Part::Send(agent)]);
         }
+        // For the log, once for each time that it waits.
+        let live = agents.keeper.live();
+        let now: HashSet<String> = live
+            .values()
+            .filter(|open| open.agent == agent.name() && open.needs_you.is_some())
+            .map(|open| open.session.clone())
+            .collect();
+        now.difference(&asking).for_each(|id| messaging::note(&store.conn, id, messaging::What::Asked, ""));
+        asking = now;
         // Afterwards, because an agent that does not answer takes ten seconds.
         let now = messaging::goes_on(agent);
         if held(&agents.goes_on).insert(agent.name(), now) != Some(now) {
             changed();
         }
         // These two answer slowly each time, and no other computer asks for them.
-        if !matches!(agent, Agent::Claude | Agent::Codex)
+        if !messaging::facts::FIRST.contains(&agent)
             && agents.note_start(agent, messaging::can_start(&folders.homes(), agent))
         {
             changed();
@@ -72,23 +90,6 @@ pub(super) fn watch(
         if !wait(woken, rest.clamp(PAUSE, 10 * PAUSE)) {
             return Ok(());
         }
-    }
-}
-
-/// In the form that also travels between computers.
-fn shared(s: messaging::LiveSession) -> LiveSession {
-    let (agent, blocked) = (s.agent.name().into(), s.blocked.map(|b| b.to_string()));
-    LiveSession {
-        agent,
-        session: s.session,
-        busy: s.busy,
-        started_at: s.started_at,
-        needs_you: s.needs_you,
-        can_send: s.can_send,
-        blocked,
-        paused: None,
-        joins: s.joins,
-        does: Default::default(),
     }
 }
 
@@ -128,10 +129,7 @@ pub(super) fn tend(
         }
         // Before the first reading, one that went on meanwhile still looks stopped.
         let since = held(&agents.after_reset).filter(|_| agents.caught_up());
-        let works = |session: &str| {
-            let live = agents.live();
-            live.get(&format!("session:{session}")).is_some_and(|s| s.busy == Some(true) || s.needs_you.is_some())
-        };
+        let works = |session: &str| agents.keeper.open(&format!("session:{session}")).is_some_and(|open| open.works());
         let resumes =
             since.map(|since| messaging::go_on_after_reset(&store, since, works)).transpose()?.unwrap_or_default();
         if agents.caught_up() && looked.is_none_or(|at| at.elapsed() > ANSWERS) {

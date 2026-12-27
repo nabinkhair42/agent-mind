@@ -143,27 +143,24 @@ fn sessions_are_newest_first_with_their_state_and_latest_line() {
             agent: "claude".into(),
             session: "b".into(),
             busy: Some(true),
-            started_at: None,
             needs_you: Some("Use password=zebrafish1?".into()),
             can_send: true,
-            blocked: None,
-            paused: None,
             joins: true,
-            does: Default::default(),
+            ..LiveSession::default()
         },
     )]);
     let sessions = graph.sessions(&live).unwrap();
     let used =
         |id: &str| sessions.iter().find(|s| s.id == id).map(|s| (s.model.as_deref(), s.effort.as_deref())).unwrap();
     assert_eq!((used("session:a"), used("session:b")), ((Some("GPT 6 Sol"), Some("high")), (None, None)));
-    assert!(!sessions[0].joinable, "it waits for the person");
-    let got: Vec<_> = sessions.iter().map(|s| (s.id.as_str(), s.project.as_str(), s.state, s.agent)).collect();
+    assert!(sessions[0].joins && !sessions[0].closed);
+    let got: Vec<_> = sessions.iter().map(|s| (s.id.as_str(), s.project.as_str(), s.closed, s.agent)).collect();
     assert_eq!(
         got,
         [
-            ("session:b", "me/new", State::Working, Some(Agent::Claude)),
-            ("session:a", "me/new", State::Finished, Some(Agent::Codex)),
-            ("session:c", "me/old", State::Elsewhere, None),
+            ("session:b", "me/new", false, Some(Agent::Claude)),
+            ("session:a", "me/new", true, Some(Agent::Codex)),
+            ("session:c", "me/old", false, None),
         ]
     );
     assert_eq!(sessions[0].needs_you.as_deref(), Some("Use password=[secret removed: password]"));

@@ -1,4 +1,5 @@
 use super::*;
+use crate::graph::State;
 
 #[test]
 fn a_name_is_neither_empty_nor_too_long() {

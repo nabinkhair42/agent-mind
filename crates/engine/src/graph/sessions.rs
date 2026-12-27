@@ -15,18 +15,27 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
+/// What a session does. Only the `keeper` decides it.
 #[derive(Clone, Copy, PartialEq, Debug, Default)]
 pub enum State {
+    /// AgentMind starts its program again for a follow-up.
+    Starting,
     Working,
+    /// The person stopped it, and nothing says yet that the turn is over.
+    Stopping,
+    /// `needs_you` says for what.
+    NeedsYou,
     Ready,
-    /// Open, but the agent does not say whether it is busy.
-    Open,
-    Finished,
+    /// Its account has no credit left. `paused` says until when, and `closed` whether it is open.
+    Limit,
+    /// Its last turn ended with an error. `closed` says whether it is open.
+    Failed,
+    Closed,
     /// The computer it is on cannot be reached, so this one cannot tell.
     Elsewhere,
     /// AgentMind has just started, and its agent was not asked yet.
     Looking,
-    /// Its agent did not answer, so nobody can tell whether it is open. `was_open` says what was known last.
+    /// Its agent did not answer, so nobody can tell what it does. `was` says what was known last.
     #[default]
     Unknown,
 }
@@ -72,6 +81,8 @@ pub struct Session {
     /// The name of the teammate's computer it is on. None for this one.
     pub computer: Option<String>,
     pub state: State,
+    /// Nobody has it open. Only `State::Limit` and `State::Failed` need it, see `is_closed`.
+    pub closed: bool,
     pub needs_you: Option<String>,
     pub blocked: Option<String>,
     pub folder: Option<PathBuf>,
@@ -92,8 +103,10 @@ pub struct Session {
     pub model: Option<String>,
     /// How hard that model thinks, as its agent calls it, such as `high`.
     pub effort: Option<String>,
-    /// With `State::Unknown`: it was open when its agent last answered.
-    pub was_open: bool,
+    /// With `State::Unknown`: what it did when its agent last answered. None when it was not open.
+    pub was: Option<State>,
+    /// It works on after a stop, and why, which can be empty.
+    pub still: Option<String>,
     /// It is finished, and a follow-up starts it again.
     pub goes_on: bool,
     /// The same, but only VS Code can do it, and it is closed. A follow-up waits until it is open.
@@ -102,8 +115,13 @@ pub struct Session {
     pub copies: bool,
     /// The agents that can go on with its work on the person's own other device, while that is online. Empty for all others.
     pub others: Vec<Agent>,
-    /// `App::send_now` is possible at this moment. Never for a teammate's session.
-    pub joinable: bool,
+    /// Its agent takes a follow-up into a running turn. Never for a teammate's session. What can be done at this moment, only
+    /// `keeper::can` says, also with these two: a stop reaches it from here, and so does an answer.
+    pub joins: bool,
+    pub stops: bool,
+    pub answers: bool,
+    /// Its person stopped it, and it takes nothing until they write where it is open.
+    pub waits_there: bool,
     /// The command that opens it in a terminal. Only while it waits for the person in the background of this computer, where
     /// nobody sees what it asks.
     pub attach: Option<String>,
@@ -135,6 +153,26 @@ pub struct Speaks {
 }
 
 impl Session {
+    /// Whether nobody has it open. False while nobody knows it.
+    pub fn is_closed(&self) -> bool {
+        self.state == State::Closed || self.closed && matches!(self.state, State::Limit | State::Failed)
+    }
+
+    /// Whether it is certain that it is open.
+    pub fn is_open(&self) -> bool {
+        !self.is_closed() && !matches!(self.state, State::Elsewhere | State::Looking | State::Unknown)
+    }
+
+    /// Whether a turn runs, also one that waits for the person or was asked to stop.
+    pub fn works(&self) -> bool {
+        matches!(self.state, State::Starting | State::Working | State::Stopping | State::NeedsYou)
+    }
+
+    /// Whether it could take something at once.
+    pub fn rests(&self) -> bool {
+        matches!(self.state, State::Ready | State::Limit | State::Failed) && !self.is_closed()
+    }
+
     /// Whether this id is one of the chat.
     pub fn is(&self, id: &str) -> bool {
         self.id == id || self.earlier.iter().any(|earlier| earlier == id)
@@ -183,6 +221,7 @@ pub struct Folder {
 
 impl Graph {
     /// Every session, latest activity first. Follow-ups are left for the caller to count.
+    /// `App::overview` fills in what they do.
     pub fn sessions(&self, live: &LiveMap) -> Result<Vec<Session>> {
         let store = self.list();
         let (sources, logins) = (sources(&store.conn)?, accounts::by_session(&store.conn)?);
@@ -234,13 +273,9 @@ impl Graph {
                         .or(source.map(|s| s.0))
                         .or_else(|| told_agent(&body)),
                     account: logins.get(&id).cloned(),
-                    state: match open.map(|o| o.busy) {
-                        Some(Some(true)) => State::Working,
-                        Some(Some(false)) => State::Ready,
-                        Some(None) => State::Open,
-                        None if source.is_some() => State::Finished,
-                        None => State::Elsewhere,
-                    },
+                    // The keeper says the rest once more is known.
+                    state: if source.is_some() || open.is_some() { State::Closed } else { State::Elsewhere },
+                    closed: open.is_none() && source.is_some(),
                     needs_you: open.and_then(|o| o.needs_you.as_deref().map(clean)),
                     blocked: open.and_then(refusal),
                     folder: folder.cloned(),
@@ -253,13 +288,16 @@ impl Graph {
                     followup: None,
                     model: used.model.as_deref().map(models::name),
                     effort: used.effort.clone(),
-                    was_open: false,
+                    was: None,
+                    still: open.filter(|o| o.works()).and_then(|o| o.still.clone()),
                     goes_on: false,
                     needs_app: false,
                     copies: false,
                     others: Vec::new(),
-                    joinable: open
-                        .is_some_and(|o| o.joins && o.can_send && o.busy == Some(true) && o.needs_you.is_none()),
+                    joins: open.is_some_and(|o| o.joins && o.can_send),
+                    stops: open.is_some_and(|o| o.stops),
+                    answers: open.is_some_and(|o| o.answers),
+                    waits_there: false,
                     attach: open
                         .filter(|open| open.needs_you.is_some())
                         .and_then(|open| agentmind_messaging::attach(&open.session)),

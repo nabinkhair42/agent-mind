@@ -99,7 +99,7 @@ impl App {
 
     /// What this computer has of an agent. Can take 10 seconds, but asks the agent's program at most every 5 seconds.
     pub fn agent(&self, agent: Agent) -> AgentState {
-        let restart = self.agents.live().values().any(|s| s.agent == agent.name() && !s.can_send);
+        let restart = self.agents.keeper.live().values().any(|s| s.agent == agent.name() && !s.can_send);
         match agentmind_messaging::agent(&self.folders.data, agent, restart && agent == Agent::Claude) {
             AgentState::Failed(why) => AgentState::Failed(hide(&why)),
             state => state,
@@ -113,7 +113,7 @@ impl App {
         for _ in 0..10 {
             self.agents.wake();
             std::thread::sleep(std::time::Duration::from_millis(1500));
-            if !self.agents.live().values().any(|s| s.agent == Agent::Claude.name() && !s.can_send) {
+            if !self.agents.keeper.live().values().any(|s| s.agent == Agent::Claude.name() && !s.can_send) {
                 break;
             }
         }

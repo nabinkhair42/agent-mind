@@ -303,8 +303,11 @@ pub fn copy_to(store: &Store, homes: &Homes, session: &str, account: Option<&Acc
     noted(store, Agent::Claude, copied())
 }
 
-/// Whether `fork` can go on from a session of Copilot or of an agent of ADR 0022. `open` says that it is open now.
+/// Whether `fork` can go on from a session of this computer. `open` says that it is open now.
 pub fn copies(store: &Store, homes: &Homes, agent: Agent, session: &str, open: bool) -> Res<bool> {
+    if let Some(copies) = crate::facts::copies_there(agent, open) {
+        return Ok(copies);
+    }
     if runs_itself(store, session)? { Ok(acp::copies(&homes.data, agent)) } else { Ok(open && agent == Agent::Copilot) }
 }
 

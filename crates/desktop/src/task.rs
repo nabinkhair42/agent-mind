@@ -1,7 +1,7 @@
 //! What a new task needs before it can start.
 
 use crate::app::{Choice, Computer, GOES_ON, HERE, MAX_BYTES, Model, Reply};
-use crate::graph::{Agent, Folder, Session, State};
+use crate::graph::{Agent, Folder, Session};
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 
@@ -33,12 +33,7 @@ pub fn forks(session: &Session) -> bool {
 
 /// The same on the session's own computer.
 pub fn can_fork(session: &Session) -> bool {
-    match session.agent {
-        Some(Agent::Claude | Agent::Codex) => true,
-        // Its background server makes the copy, and an open session shows that it runs.
-        Some(Agent::OpenCode) => session.state != State::Finished,
-        _ => session.copies,
-    }
+    session.copies
 }
 
 /// The agents that AgentMind can start a task with, in the order of the menu. Which of them can on one computer, `App::can_start`

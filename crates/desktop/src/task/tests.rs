@@ -1,4 +1,5 @@
 use super::*;
+use crate::graph::State;
 
 #[test]
 fn a_choice_that_is_gone_falls_back_to_the_agent() {
@@ -92,23 +93,9 @@ fn an_opened_folder_stands_once_and_can_be_recalled() {
 
 #[test]
 fn only_what_is_certain_to_work_can_be_forked() {
-    let with = |agent, state| Session { agent, ..crate::kept::tests::session("a", 1, state) };
-    assert!(forks(&with(Some(Agent::Claude), State::Finished)) && forks(&with(Some(Agent::Codex), State::Working)));
-    assert!(forks(&with(Some(Agent::OpenCode), State::Ready)) && !forks(&with(Some(Agent::OpenCode), State::Finished)));
-    assert!(
-        [
-            Some(Agent::Copilot),
-            Some(Agent::Antigravity),
-            Some(Agent::Kiro),
-            Some(Agent::Cursor),
-            Some(Agent::Grok),
-            Some(Agent::Cline),
-            None
-        ]
-        .into_iter()
-        .all(|agent| !forks(&with(agent, State::Ready)))
-    );
-    assert!(!forks(&Session { computer: Some("Studio".into()), ..with(Some(Agent::Claude), State::Ready) }));
+    let session = |copies| Session { copies, ..crate::kept::tests::session("a", 1, State::Closed) };
+    assert!(forks(&session(true)) && !forks(&session(false)));
+    assert!(!forks(&Session { computer: Some("Studio".into()), ..session(true) }));
 }
 
 #[test]
@@ -116,7 +103,7 @@ fn another_installed_agent_goes_on_with_a_session_of_this_computer() {
     let of = |agent| Session {
         agent: Some(agent),
         folder: Some("/a/shop".into()),
-        ..crate::kept::tests::session("a", 1, State::Finished)
+        ..crate::kept::tests::session("a", 1, State::Closed)
     };
     let (claude, open_code) = (of(Agent::Claude), of(Agent::OpenCode));
     assert_eq!(next_agent(&claude, &STARTS, "claude"), Some(Agent::Codex));

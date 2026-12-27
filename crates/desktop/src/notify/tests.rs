@@ -15,7 +15,7 @@ fn overview(sessions: Vec<Session>) -> Overview {
 }
 
 fn asks(what: &str) -> Session {
-    Session { needs_you: Some(what.into()), ..session("a", 1, State::Working) }
+    Session { needs_you: Some(what.into()), ..session("a", 1, State::NeedsYou) }
 }
 
 fn plain(state: State) -> Session {
@@ -77,13 +77,13 @@ fn a_session_that_flips_tells_only_its_last_state() {
 #[test]
 fn what_nobody_saw_happen_is_not_told() {
     let nothing = Vec::<String>::new();
-    for first in [plain(State::Ready), plain(State::Finished), asks("It asked you a question.")] {
+    for first in [plain(State::Ready), plain(State::Closed), asks("It asked you a question.")] {
         assert_eq!(told(&[(first.clone(), 9)]), nothing, "it was so when it was first read");
         assert_eq!(told(&[(plain(State::Looking), 9), (first, 9)]), nothing, "AgentMind just started");
     }
     assert_eq!(told(&[(plain(State::Working), 9), (plain(State::Unknown), 9), (plain(State::Working), 9)]), nothing);
     assert_eq!(
-        told(&[(plain(State::Working), 9), (plain(State::Elsewhere), 9), (plain(State::Finished), 9)]),
+        told(&[(plain(State::Working), 9), (plain(State::Elsewhere), 9), (plain(State::Closed), 9)]),
         ["Finished · shop"],
         "its computer is back"
     );
@@ -117,7 +117,11 @@ fn only_sessions_of_this_person_are_told_and_each_once() {
 #[test]
 fn a_locked_screen_shows_the_name_and_plain_words_only() {
     let body = |session: Session| notice(&session, "2026-01-31").body;
-    let paused = |paused| Session { paused: Some(paused), ..plain(State::Ready) };
+    let paused = |paused| Session {
+        state: if paused == Paused::Error { State::Failed } else { State::Limit },
+        paused: Some(paused),
+        ..plain(State::Ready)
+    };
     let credit = |until: Option<&str>| paused(Paused::Credit { until: until.map(String::from) });
     assert_eq!(
         [paused(Paused::Error), credit(Some("2026-01-31 14:05")), credit(None)].map(body),

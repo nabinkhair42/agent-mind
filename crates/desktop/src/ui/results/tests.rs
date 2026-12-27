@@ -9,7 +9,7 @@ pub fn session(id: &str, title: &str) -> Arc<Session> {
         title: title.into(),
         project: String::new(),
         at: 0,
-        state: State::Finished,
+        state: State::Closed,
         ..Default::default()
     })
 }

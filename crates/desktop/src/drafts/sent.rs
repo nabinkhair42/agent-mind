@@ -288,10 +288,6 @@ impl Drafts {
 
 /// Whether a follow-up goes to the agent at once.
 fn free(session: &Session) -> bool {
-    let open = matches!(session.state, State::Ready | State::Open)
-        || (session.state == State::Finished && session.goes_on && !session.needs_app);
-    open && session.agents_working == 0
-        && session.blocked.is_none()
-        && session.needs_you.is_none()
-        && session.paused.is_none()
+    let rests = session.state == State::Ready || session.is_closed() && session.goes_on && !session.needs_app;
+    rests && session.agents_working == 0 && session.blocked.is_none() && session.paused.is_none()
 }

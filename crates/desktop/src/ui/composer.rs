@@ -16,7 +16,7 @@ mod send;
 use asking::Asking;
 pub use asking::Unsent;
 use chooser::{Chooser, Target};
-use drawn::add_on;
+use drawn::{NAMES, add_on};
 pub use pieces::{field, known, problem, refused, send_button, shelf, tipped, writing};
 use pieces::{hint, outline, outside, small_button};
 use queue::Lift;
@@ -26,17 +26,15 @@ use super::popup::Opener;
 use super::{Shared, now};
 use agentmind_desktop::app::{Allowance, Followup, Model, Modes, Reply, Usage};
 use agentmind_desktop::drafts::{Look, Pending};
-use agentmind_desktop::graph::{Agent, Permission, Session, State};
+use agentmind_desktop::graph::{Agent, Permission, Session};
+use agentmind_desktop::keeper::{self, Turn};
 use agentmind_desktop::settings::change_add_on;
 use agentmind_desktop::words::{self, AddOn};
 use gpui_kit::component::input::{InputEvent, TextareaState};
 use gpui_kit::*;
 use std::collections::HashMap;
 use std::sync::Arc;
-use std::time::Duration;
-
-/// How long a turn has to end after a stop. One that still runs then can be stopped again.
-const STOPS: Duration = Duration::from_secs(10);
+use std::time::Instant;
 
 /// What the page of the session has to know.
 pub enum Did {
@@ -105,12 +103,19 @@ pub struct Composer {
     /// The follow-up whose button began that. 0 is Continue, which is for all, and -1 is none.
     pressed: i64,
     checking: Task<()>,
-    /// The turn that runs, when it can be stopped from here, and the one that the person stops.
+    /// The turn that runs, when it can be stopped from here, and the one that the person stopped a moment ago: the session
+    /// says it from then on.
     turn: Option<String>,
+    /// Since when it has none. None while it has one.
+    nameless: Option<Instant>,
+    /// Looks again when it should have one.
+    naming: Task<()>,
     stopping: Option<String>,
     /// What the agent asks, and the question that the person has just answered.
     permission: Option<Permission>,
     answering: Option<String>,
+    /// The engine says that this answer is on its way.
+    answered: bool,
     /// The same when it asks in words, with what the person has said so far.
     asking_words: Option<Entity<Asking>>,
     /// Holds the follow-up that is being edited, and those behind it.
@@ -180,9 +185,12 @@ impl Composer {
             pressed: -1,
             checking: Task::ready(()),
             turn: None,
+            nameless: Some(Instant::now()),
+            naming: Task::ready(()),
             stopping: None,
             permission: None,
             answering: None,
+            answered: false,
             asking_words: None,
             holding: Task::ready(()),
             ringed: false,
@@ -199,8 +207,9 @@ impl Composer {
         let failed = matches!(self.models, Some(Err(_)));
         let ask = other
             || self.session.as_ref().is_some_and(|s| {
-                (s.state == State::Finished) != (session.state == State::Finished)
+                s.is_closed() != session.is_closed()
                     || failed && (s.state != session.state || s.needs_app != session.needs_app)
+                    || keeper::can(s, Turn::Open).choose != keeper::can(&session, Turn::Open).choose
             });
         // A person can change the mode where the session runs, and its transcript shows that with the next turn.
         let moved = other || self.session.as_ref().is_some_and(|s| s.state != session.state);
@@ -225,6 +234,8 @@ impl Composer {
             self.ask_other(cx);
         }
         if moved {
+            // A turn that has just begun is named a moment later.
+            self.look_for_turn(cx);
             self.ask_modes(cx);
         }
         cx.notify();
@@ -234,8 +245,17 @@ impl Composer {
     pub fn works(&mut self, turn: Option<String>, cx: &mut Context<Self>) {
         if self.turn != turn {
             self.turn = turn;
-            cx.notify();
+            self.look_for_turn(cx);
         }
+    }
+
+    fn look_for_turn(&mut self, cx: &mut Context<Self>) {
+        self.nameless = self.turn.is_none().then(Instant::now);
+        self.naming = cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(NAMES).await;
+            let _ = this.update(cx, |_, cx| cx.notify());
+        });
+        cx.notify();
     }
 
     /// Ends the turn that runs, and nothing after it.
@@ -249,10 +269,8 @@ impl Composer {
             let backend = shared.backend.clone();
             let session = id.clone();
             let name = turn.clone();
-            match cx.background_spawn(async move { backend.stop_turn(&session, &name) }).await {
-                Ok(()) => cx.background_executor().timer(STOPS).await,
-                Err(why) => shared.drafts().trouble(&id, format!("It still works. {}", words::plainly(&why))),
-            }
+            // The session itself says how that ends.
+            let _ = cx.background_spawn(async move { backend.stop_turn(&session, &name) }).await;
             let _ = this.update(cx, |this, cx| {
                 this.stopping.take_if(|stopping| *stopping == turn);
                 cx.notify();

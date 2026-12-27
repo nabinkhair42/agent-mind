@@ -175,11 +175,11 @@ impl Store {
         let quiet = now() - time(&said).or(seconds(began)).unwrap_or_default();
         Ok(match state {
             Some("Needs you") => Stand::new("Needs its person", states.waits.get(node).cloned().unwrap_or_default()),
-            Some("Working") => Stand::new("Working", ""),
+            Some("Working" | "Stopping") => Stand::new("Working", ""),
             None if self.silent(states, node)? => {
                 Stand::new("Working", "as far as known, because its device or its agent cannot be asked now")
             }
-            _ if quiet < if exact || state == Some("Open") { SILENT } else { QUIET } => Stand::new("Working", ""),
+            _ if quiet < if exact { SILENT } else { QUIET } => Stand::new("Working", ""),
             _ if said.is_some() => Stand { ended: said, ..Stand::new("Answered", "") },
             None if quiet >= SILENT => {
                 Stand { ended: Some(began.into()), ..Stand::new("Failed", "its session ended without an answer") }
@@ -219,7 +219,7 @@ impl Store {
         }
         let first = match states.open.get(&node).map(String::as_str) {
             Some("Needs you") => "it begins after its person has answered a question there",
-            Some("Working") => "it begins after the turn that runs",
+            Some("Working" | "Stopping") => "it begins after the turn that runs",
             Some(_) => "it begins now",
             None if self.silent(states, &node)? => "its device or its agent cannot be asked now",
             None => "AgentMind starts the finished session again for it",

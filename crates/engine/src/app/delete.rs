@@ -14,14 +14,11 @@ impl App {
         if sessions.iter().any(|id| from_computer(id).is_some()) {
             return Err("Only the device that a session is on can delete it.".into());
         }
-        let live = self.agents.live();
+        let live = self.agents.keeper.live();
         let mut store = self.graph()?.store();
         let helpers = graph::agents_working(&store.conn, &live).map_err(text)?;
-        if sessions.iter().any(|id| {
-            helpers.contains_key(id)
-                || live.get(id).is_some_and(|open| open.busy == Some(true) || open.needs_you.is_some())
-        }) {
-            return Err("It still works. Stop it first, then delete it.".into());
+        if sessions.iter().any(|id| helpers.contains_key(id) || live.get(id).is_some_and(|open| open.works())) {
+            return Err("It is still working. Stop it first, then delete it.".into());
         }
         let ids: Vec<String> = sessions.iter().map(|id| id.trim_start_matches("session:").into()).collect();
         let mut copies = Vec::new();

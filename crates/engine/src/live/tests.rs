@@ -61,44 +61,6 @@ fn of_a_document_of_cline_only_the_new_messages_come() {
 }
 
 #[test]
-fn a_turn_that_nobody_ends_does_not_run_for_ever() {
-    let open = |busy, started_at| LiveSession {
-        agent: "claude".into(),
-        session: "a".into(),
-        busy,
-        started_at,
-        needs_you: None,
-        can_send: true,
-        blocked: None,
-        joins: false,
-        paused: None,
-        does: Default::default(),
-    };
-    let mut runs = Turn::default();
-    runs.take(Did::Began, 1000);
-    let mut rests = Turn::default();
-    rests.take(Did::Over, 1000);
-    for (busy, quiet, running, resting) in [
-        (Some(Some(true)), 5, true, false),
-        (Some(Some(true)), 5000, true, true),
-        (Some(Some(false)), 5, true, false),
-        (Some(Some(false)), 15, false, false),
-        (Some(None), 300, true, false),
-        (Some(None), 5000, false, false),
-        (None, 5, true, false),
-        (None, 15, false, false),
-    ] {
-        let session = busy.map(|busy| open(busy, None));
-        let works = |turn| works(turn, Known::Listed, session.as_ref(), 1000 + quiet);
-        assert_eq!((works(&runs), works(&rests)), (running, resting), "{busy:?} {quiet}");
-    }
-    assert!(works(&runs, Known::Nowhere, None, 1060), "it is an agent without a list");
-    let now = 1060;
-    assert!(works(&runs, Known::BySession, Some(&open(Some(false), Some(500))), now));
-    assert!(!works(&runs, Known::BySession, None, now), "its session was closed");
-}
-
-#[test]
 fn an_open_page_shows_what_a_session_and_its_sub_agent_do() {
     let dir = folder("page");
     let folders = Folders { data: dir.join("data"), claude: dir.join("claude"), ..Folders::default() };
@@ -147,12 +109,8 @@ fn an_open_page_shows_what_a_session_and_its_sub_agent_do() {
             session: lead.into(),
             busy: Some(true),
             started_at: Some(1),
-            needs_you: None,
             can_send: true,
-            blocked: None,
-            joins: false,
-            paused: None,
-            does: Default::default(),
+            ..LiveSession::default()
         },
     );
     assert_eq!(app.keeps_messages(&format!("session:{lead}")), Some("While it works"));

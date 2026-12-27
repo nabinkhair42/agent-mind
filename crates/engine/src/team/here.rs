@@ -66,7 +66,7 @@ impl Handler for Here {
         let sources = graph::sources(&store.conn).map_err(app::text)?;
         let (agent, _) = sources.get(&own(session)).ok_or("that session is not on this computer")?;
         if let Err(why) = self.agents.goes_on(*agent)
-            && !self.agents.live().contains_key(&own(session))
+            && !self.agents.keeper.live().contains_key(&own(session))
         {
             return Err(why.to_string());
         }
@@ -121,19 +121,19 @@ impl Handler for Here {
     }
 
     fn stop(&self, session: &str, turn: &str) -> Reply<()> {
-        stop(&self.folders, session, turn)?;
+        self.agents.keeper.stop(&own(session), || stop(&self.folders, session, turn))?;
         self.agents.wake();
         Ok(())
     }
 
     fn permit(&self, session: &str, id: &str, answer: &Answer) -> Reply<()> {
-        permit(&self.folders, session, id, answer)?;
+        self.agents.keeper.answer(&own(session), id, || permit(&self.folders, session, id, answer))?;
         self.agents.wake();
         Ok(())
     }
 
     fn live(&self) -> Live {
-        let live = self.agents.live();
+        let live = self.agents.keeper.live();
         let mut works = self.works.of(&self.store, live.keys());
         let store = held(&self.store);
         let paused = self.agents.paused(&store, &live).unwrap_or_default();
@@ -170,30 +170,33 @@ impl Handler for Here {
         }
         let Offered { folders, projects, agents, again, stuck, worktrees } =
             offer.as_ref().map(|offer| offer.what.clone()).unwrap_or_default();
-        let goes_on = [Agent::Claude, Agent::Codex]
+        let goes_on = messaging::facts::FIRST
             .into_iter()
             .filter(|agent| self.agents.goes_on(*agent) == Ok(true))
             .map(|agent| agent.name().into());
         let starts = self.agents.starts();
-        // One of OpenCode needs only the program with which tasks start.
         let here = |agent: Agent, vscode: bool| {
             if vscode {
                 self.agents.vscode_runs()
             } else {
-                agent == Agent::OpenCode && starts.contains(&agent) || self.agents.goes_on(agent) == Ok(true)
+                messaging::facts::goes_on_by_start(agent) && starts.contains(&agent)
+                    || self.agents.goes_on(agent) == Ok(true)
             }
         };
         let again = again.into_iter().filter(|one| here(one.agent, one.vscode)).map(|one| one.session).collect();
         let starts = starts
             .iter()
-            .filter(|agent| !matches!(agent, Agent::Claude | Agent::Codex))
+            .filter(|agent| !messaging::facts::FIRST.contains(agent))
             .map(|agent| agent.name().into())
             .collect();
         // Added accounts have an id there and no agent's name. Nothing of them leaves this computer.
         let mut limits = agentmind::usage::limits(&store.conn).unwrap_or_default();
         limits.retain(|limit| Agent::named(&limit.agent).is_some());
+        let silent = self.agents.keeper.silent().into_values().flatten().flatten();
+        let unknown = silent.map(|(_, open)| open.session).collect();
         Live {
             sessions,
+            unknown,
             folders,
             projects,
             agents,

@@ -25,8 +25,8 @@ fn an_archived_session_is_out_of_the_lists_until_something_happens() {
     );
     assert_eq!(columns(&listed, None, false, 300).concat().len(), 1);
 
-    let asks = Session { needs_you: Some("permission".into()), ..open.clone() };
-    for back in [session("open", 201, State::Finished), session("open", 100, State::Working), asks] {
+    let asks = Session { state: State::NeedsYou, ..open.clone() };
+    for back in [session("open", 201, State::Closed), session("open", 100, State::Working), asks] {
         let mut kept = kept.clone();
         assert!(kept.wake(&[Arc::new(back)]) && kept.archived.is_empty());
     }
@@ -38,10 +38,10 @@ fn an_archived_session_is_out_of_the_lists_until_something_happens() {
 fn a_session_that_works_or_needs_the_person_cannot_be_archived() {
     let mut kept = Kept::default();
     kept.archive(&session("a", 1, State::Working), 2);
-    kept.archive(&Session { failed: Some("made up".into()), ..session("b", 1, State::Finished) }, 2);
+    kept.archive(&Session { failed: Some("made up".into()), ..session("b", 1, State::Closed) }, 2);
     kept.archive(&Session { agents_working: 1, ..session("d", 1, State::Ready) }, 2);
     assert_eq!(kept, Kept::default());
-    kept.archive(&session("c", 9, State::Finished), 2);
+    kept.archive(&session("c", 9, State::Closed), 2);
     assert_eq!(kept.archived["c"], 9, "a teammate's clock can be ahead");
 }
 
@@ -59,6 +59,7 @@ fn a_session_that_finished_out_of_sight_is_unread_until_it_works_again() {
         !kept.notice(&theirs(State::Working), &theirs(State::Ready), None, true),
         "a teammate's work is not this person's"
     );
+    assert!(!kept.notice(&busy, &at(State::Unknown), None, true), "its agent is silent, so nobody knows");
     assert!(kept.notice(&busy, &free, Some("seen"), true));
     assert_eq!(kept.unread.iter().collect::<Vec<_>>(), ["a", "b"]);
 

@@ -617,6 +617,13 @@ fn fake_agents_receive_exactly_what_the_user_wrote() {
         assert!(codex("thread/resume")["threadId"] == *id && !turns::paused(&store.conn).unwrap().contains_key(&id));
     }
 
+    // What the person wrote behind Sam's words goes in when that turn is over, and not in the middle of what follows.
+    let began = std::time::Instant::now();
+    while deliver() == 0 {
+        assert!(began.elapsed() < Duration::from_secs(20), "it never went in");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+
     // What a finished one wrote down since the last reading counts: a stop, and the rights of its last turn.
     let rights = |kind: &str| json!({ "type": "turn_context", "payload": { "sandbox_policy": { "type": kind } } });
     let stopped = json!({ "type": "event_msg", "timestamp": "2099-01-01T00:00:00.000Z", "payload": { "type": "turn_aborted", "reason": "interrupted" } });

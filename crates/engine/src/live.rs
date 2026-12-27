@@ -5,7 +5,8 @@ mod tail;
 
 use crate::agents::{Agents, Folders};
 use crate::app::{App, no_steps};
-use crate::graph::{SILENT, SubAgentState, agent_state};
+use crate::graph::{SubAgentState, agent_state};
+use crate::keeper::{self, Fact};
 use crate::team::Theirs;
 use agentmind::ingest::{Agent, copilot_helper};
 use agentmind::live::{Did, Turn, now, seconds, told};
@@ -16,6 +17,7 @@ use agentmind::store::{Store, clip, held};
 pub use agentmind::todo::{self, Todo};
 use agentmind::todo::{List, State, UNKNOWN};
 use agentmind_messaging as messaging;
+use agentmind_messaging::facts::{self, Tells};
 use agentmind_sync::LiveSession;
 use rusqlite::Connection;
 use serde_json::Value;
@@ -43,9 +45,6 @@ const MOST: u64 = 16 << 20;
 const BEHIND: i64 = 10;
 /// How much later than an agent's stream its transcript can be before the stream counts as stuck, in seconds.
 const STUCK: i64 = 5;
-/// How long an agent that nobody lists can be silent and still count as working, in seconds.
-// shortcut: a tool that runs longer looks finished until its next row, find out whether the agent runs if that matters.
-const UNLISTED: i64 = 120;
 
 /// A page that is followed. Dropping it ends that.
 pub struct Following {
@@ -108,6 +107,7 @@ type Stream = (Receiver<(Did, i64)>, Arc<()>);
 
 struct Source {
     agent: Agent,
+    tells: Tells,
     path: String,
     cwd: String,
     /// OpenCode has a database instead.
@@ -181,6 +181,11 @@ impl Page {
         self.id != self.lead
     }
 
+    /// The agent's own id of the session.
+    fn bare(&self) -> &str {
+        self.lead.rsplit(':').next().unwrap_or_default()
+    }
+
     /// The picture now, and how long it is good for. None when AgentMind has ended.
     fn look(&mut self, app: &Weak<App>) -> Option<(Live, Duration)> {
         let app = app.upgrade()?;
@@ -195,7 +200,7 @@ impl Page {
 
     /// The same for one of this computer.
     fn own(&mut self, agents: &Agents, folders: &Folders, store: &Mutex<Store>) -> (Live, Duration) {
-        let open = agents.open(&self.lead);
+        let open = agents.keeper.open(&self.lead);
         self.read(store);
         self.listen(folders, open.is_some());
         let now = now();
@@ -212,47 +217,52 @@ impl Page {
         let late =
             |stream: &Turn| self.file.runs() && self.file.last > stream.last + if stream.runs() { STUCK } else { 0 };
         let stream = self.streamed.as_ref().filter(|stream| !late(stream));
+        if let (Some(stream), Some(busy), false) = (stream, open.as_ref().and_then(|open| open.busy), self.helper()) {
+            let differs =
+                agents.keeper.differs(&self.lead, (facts::Source::Server, stream.runs()), (facts::Source::List, busy));
+            if let Some(why) = differs.filter(|_| !facts::ours(self.bare())) {
+                messaging::note(&held(store).conn, self.bare(), messaging::What::Differs, &why);
+            }
+        }
         // What it said is in its transcript now, so the conversation need not wait for the next round.
         let said = self.said();
         if std::mem::replace(&mut self.said, said) < said {
             agents.read_now();
         }
         let mut live = stream.unwrap_or(&self.file).live(now);
-        // Codex says all of a running turn again to a page that opens, and nobody else does.
-        if let Some(stream) =
-            stream.filter(|stream| stream.runs() && !matches!(self.source, Some(Source { agent: Agent::Codex, .. })))
-        {
+        let tells = self.source.as_ref().map(|source| source.tells);
+        // One that does not say all of a running turn again to a page that opens lacks what came before.
+        if let Some(stream) = stream.filter(|stream| stream.runs() && !tells.is_some_and(|tells| tells.again)) {
             live.steps = stream.steps(Some(&self.file));
         }
-        // Their servers name a step in another way than their files, and those of version 2 of Grok Build lack the rest of it.
-        let without = |source: &Source| match source.agent {
-            Agent::Antigravity | Agent::Kiro => true,
-            Agent::Grok => !source.path.ends_with("updates.jsonl"),
-            _ => false,
-        };
-        if self.source.as_ref().is_some_and(without) {
+        if tells.is_some_and(|tells| !tells.same_names) {
             live.steps.iter_mut().for_each(|now| now.step.id.clear());
         }
         if self.helper() {
             live.turn = None; // A sub-agent ends with the turn of its session.
-        } else if live.turn.is_none()
-            && matches!(self.source, Some(Source { agent: Agent::Claude, .. }))
-            && open.as_ref().is_some_and(|open| open.busy == Some(true) || open.needs_you.is_some())
-        {
-            live.turn = messaging::claude_turn(self.lead.rsplit(':').next().unwrap_or_default());
+        } else if live.turn.is_none() && open.as_ref().is_some_and(LiveSession::works) {
+            live.turn = facts::turn_of(self.bare());
         }
+        let question = live.permission.as_ref().map(|asked| &asked.id);
+        live.answering = question.is_some_and(|id| agents.keeper.answering(&self.lead, id));
         let cwd = self.source.as_ref().map_or("", |source| &source.cwd);
         for now in live.steps.iter_mut().filter(|now| matches!(now.step.kind, Kind::Read | Kind::Changed)) {
             now.step.text = inside(&now.step.text, cwd).into();
         }
-        let known = match &self.source {
-            _ if self.helper() => Known::BySession,
-            // These have no list of open sessions, or only one in VS Code.
-            Some(Source { agent: Agent::Copilot | Agent::Antigravity, .. }) => Known::Nowhere,
-            _ => Known::Listed,
+        let works = if self.helper() {
+            let (file, sub) = (&self.file, SubAgentState::Working);
+            file.runs() && agent_state(&file.tools().to_string(), file.last, now, open.as_ref()) == sub
+        } else {
+            let mut facts = agents.keeper.facts(&self.lead);
+            let gone = self.source.as_ref().filter(|source| source.tells.listed && open.is_none());
+            let gone = gone.and_then(|source| agents.keeper.asked(source.agent));
+            let says = LiveSession { busy: Some(self.file.runs()), ..LiveSession::default() };
+            facts.push(Fact { from: facts::Source::Transcript, age: now - self.file.last, says });
+            keeper::works(&facts, gone)
         };
         let pause = if stream.is_some() { STREAM } else { LOOK };
-        if stream.is_some() || works(&self.file, known, open.as_ref(), now) {
+        // The stream of the agent itself knows it best.
+        if stream.is_some() || works {
             // Nobody saw what it does, only that it is busy.
             let unseen = live.doing.is_none() && stream.is_none();
             let live = if unseen {
@@ -317,7 +327,7 @@ impl Page {
         self.ran = if self.helper() {
             helper_works(&store.conn, &self.id, open)
         } else {
-            open.is_some_and(|open| open.busy == Some(true))
+            open.is_some_and(LiveSession::works)
         };
         self.ran.then(|| Live {
             doing: Some(Doing::Works),
@@ -344,7 +354,7 @@ impl Page {
                 (self.file, self.source) = (Turn::since(self.began), Some(found));
             }
         }
-        let ours = |source: &&Source| source.agent == Agent::OpenCode;
+        let ours = |source: &&Source| source.tells.database;
         if self.source.as_ref().is_some_and(|source| ours(&source)) && !self.streamed.as_ref().is_some_and(Turn::runs) {
             self.todos.clear();
         } else if let Some((db, session)) =
@@ -358,7 +368,7 @@ impl Page {
             self.todos = if mine { todo::checked(&all) } else { Vec::new() };
             self.list.get_or_insert_default().changed = Some(now());
         }
-        let Some(Source { agent, tail: Some(tail), .. }) = &mut self.source else { return };
+        let Some(Source { agent, tells, tail: Some(tail), .. }) = &mut self.source else { return };
         let (anew, rows) = tail.rows();
         if anew {
             (self.file, self.list) = (Turn::since(self.began), None);
@@ -366,8 +376,7 @@ impl Page {
         let mut changed = false;
         let own = self.id.split_once('/').filter(|_| tail.helper).map(|(_, own)| own);
         for row in rows {
-            // Copilot has them all in one file.
-            if *agent == Agent::Copilot && copilot_helper(&row).as_deref() != own {
+            if tells.one_file && copilot_helper(&row).as_deref() != own {
                 continue;
             }
             let at = time(&row).unwrap_or_else(now);
@@ -400,11 +409,12 @@ impl Page {
             self.ask_again = Instant::now() + if self.streamed.take().is_some() { LOST } else { NONE };
             self.said = self.said();
         }
-        let Some(Source { agent, .. }) = self.source.as_ref().filter(|_| open && self.ask_again <= Instant::now())
+        let Some(Source { agent, tells, .. }) =
+            self.source.as_ref().filter(|_| open && self.ask_again <= Instant::now())
         else {
             return;
         };
-        if matches!(agent, Agent::Copilot | Agent::Kiro | Agent::Cursor | Agent::Grok) && self.helper() {
+        if tells.one_stream && self.helper() {
             return; // Its stream is that of the session.
         }
         let (tell, stream) = channel();
@@ -427,8 +437,8 @@ impl Source {
         let (path, helper) = transcript(conn, id).ok()?;
         let path = path?;
         let cwd = conn.query_row("SELECT cwd FROM source WHERE path = ?1", [&path], |row| row.get(0)).ok()?;
-        let agent = Agent::of_source(&path);
-        Some(Self { agent, tail: (agent != Agent::OpenCode).then(|| Tail::new((&path).into(), helper)), path, cwd })
+        let (agent, tells) = (Agent::of_source(&path), facts::tells(&path));
+        Some(Self { agent, tells, tail: (!tells.database).then(|| Tail::new((&path).into(), helper)), path, cwd })
     }
 }
 
@@ -475,33 +485,6 @@ fn helper_works(conn: &Connection, id: &str, open: Option<&LiveSession>) -> bool
 fn time(row: &Value) -> Option<i64> {
     let at = [&row["timestamp"], &row["created_at"]].into_iter().find(|at| !at.is_null())?;
     at.as_str().and_then(seconds).or(at["seconds"].as_i64())
-}
-
-/// Where it stands whether something is open.
-#[derive(Clone, Copy, PartialEq)]
-enum Known {
-    /// A sub-agent: it is open while its session is.
-    BySession,
-    /// The agent lists its open sessions.
-    Listed,
-    Nowhere,
-}
-
-/// Whether it works, when only its transcript and the list of open sessions say something. `open` is the session it belongs
-/// to.
-fn works(turn: &Turn, known: Known, open: Option<&LiveSession>, now: i64) -> bool {
-    let quiet = now - turn.last;
-    if known == Known::BySession {
-        return turn.runs() && agent_state(&turn.tools().to_string(), turn.last, now, open) == SubAgentState::Working;
-    }
-    match open.map(|open| open.busy) {
-        // The list can be a little older than the end of a turn.
-        Some(Some(true)) => turn.runs() || quiet > BEHIND,
-        Some(None) => turn.runs() && quiet < SILENT,
-        // Or older than the beginning of one.
-        Some(Some(false)) => turn.runs() && quiet < BEHIND,
-        None => turn.runs() && quiet < if known == Known::Listed { BEHIND } else { UNLISTED },
-    }
 }
 
 #[cfg(test)]

@@ -19,17 +19,17 @@ pub const COLUMNS: [Column; 4] = [Column::NeedsYou, Column::Working, Column::Rea
 
 impl Column {
     pub fn of(session: &Session) -> Self {
-        if session.needs_you.is_some() || session.failed.is_some() {
-            return Self::NeedsYou;
-        }
         match session.state {
-            State::Working => Self::Working,
+            State::NeedsYou => Self::NeedsYou,
+            _ if session.failed.is_some() => Self::NeedsYou,
+            State::Starting | State::Working | State::Stopping => Self::Working,
             // Its agents go on without the person, and it goes on by itself when they are done.
-            State::Ready | State::Open if session.agents_working > 0 => Self::Working,
-            State::Ready | State::Open => Self::Ready,
+            State::Ready if session.agents_working > 0 => Self::Working,
+            State::Limit | State::Failed if session.is_closed() => Self::Finished,
+            State::Ready | State::Limit | State::Failed => Self::Ready,
             // It stays where it was, so no card moves while its agent gives no answer.
-            State::Unknown if session.was_open => Self::Ready,
-            State::Finished | State::Elsewhere | State::Looking | State::Unknown => Self::Finished,
+            State::Unknown if session.was.is_some() => Self::Ready,
+            State::Closed | State::Elsewhere | State::Looking | State::Unknown => Self::Finished,
         }
     }
 

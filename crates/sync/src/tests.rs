@@ -77,6 +77,7 @@ impl Handler for App {
     fn live(&self) -> Live {
         let session = LiveSession { session: "s".into(), busy: Some(true), can_send: true, ..LiveSession::default() };
         Live {
+            unknown: Vec::new(),
             sessions: vec![session],
             folders: vec!["/work/shop".into()],
             projects: vec!["acme/shop".into()],

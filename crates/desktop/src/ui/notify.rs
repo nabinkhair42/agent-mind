@@ -84,7 +84,7 @@ mod tests {
             cx.update(|cx| super::see(&overview(state, needs_you), &layout, &kept, cx))
         };
         see(cx, State::Working, None);
-        see(cx, State::Working, Some("Wants to run rm -r made-up"));
+        see(cx, State::NeedsYou, Some("Wants to run rm -r made-up"));
         see(cx, State::Ready, None);
         assert!(cx.shown_system_notifications().is_empty());
         cx.executor().advance_clock(STILL);

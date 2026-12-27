@@ -91,6 +91,7 @@ impl App {
         let sources = graph::sources(&self.graph()?.list().conn).map_err(text)?;
         if self
             .agents
+            .keeper
             .live()
             .keys()
             .any(|open| sources.get(open).is_some_and(|(_, folder)| folder.starts_with(&tree.root)))
