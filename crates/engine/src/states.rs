@@ -160,7 +160,9 @@ mod tests {
         assert!(works.of(&store, [].iter()).is_empty());
 
         let mut told = serde_json::to_value(LiveSession { does, ..LiveSession::default() }).unwrap();
-        told.as_object_mut().unwrap().remove("does");
+        for new in ["does", "stopping", "still", "stops", "answers"] {
+            told.as_object_mut().unwrap().remove(new).unwrap();
+        }
         assert_eq!(
             serde_json::from_value::<LiveSession>(told).unwrap().does,
             Does::default(),

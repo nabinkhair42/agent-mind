@@ -13,7 +13,7 @@ use crate::ui::popup::Opens;
 use crate::ui::{SendNow, StopEditing, folder, icons, session_menu};
 use agentmind_desktop::app::Mode;
 use agentmind_desktop::graph::{Agent, Paused, Session, State};
-use agentmind_desktop::keeper::{self, Able};
+use agentmind_desktop::keeper::{self, Able, Turn};
 use agentmind_desktop::task::Picked;
 use agentmind_desktop::words::{self, AddOn, Notice, Step};
 use gpui_kit::component::{
@@ -22,6 +22,7 @@ use gpui_kit::component::{
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use std::sync::Arc;
+use std::time::Duration;
 
 impl Composer {
     /// The button for the one thing that can be done about what the line says.
@@ -93,6 +94,9 @@ struct Now {
     sentence: Option<String>,
     takes: bool,
 }
+
+/// How long the page of a session takes to hear what the turn that runs is called.
+pub(super) const NAMES: Duration = Duration::from_secs(3);
 
 fn chip() -> Div {
     h_flex().min_w_0().gap(px(6.))
@@ -306,9 +310,15 @@ impl Composer {
     fn sends(&self, now: &Now, cx: &Context<Self>) -> AnyElement {
         let Now { session, other, editing, open, empty, .. } = now;
         let (editing, open, empty) = (*editing, *open, *empty);
-        let stop = keeper::can(session, self.turn.is_some()).stop;
+        let turn = match self.nameless {
+            None => Turn::Named,
+            Some(since) if since.elapsed() < NAMES => Turn::Open,
+            Some(_) => Turn::Nameless,
+        };
+        let stop = keeper::can(session, turn).stop;
         let free = empty && !editing && other.is_none();
-        let stops = free && (stop.yes() || self.is_stopping());
+        // Until the page knows the turn, there is no button for it.
+        let stops = free && (stop.yes() && self.turn.is_some() || self.is_stopping());
         if free && !stops && stop == Able::There {
             let there = SharedString::from(words::stop_there(session));
             let words = div().max_w(theme::COMPUTER).text_size(theme::SMALL).text_color(cx.theme().muted_foreground);
@@ -441,7 +451,7 @@ impl Render for Composer {
             .on_prepaint(move |bounds, _, cx| Self::measure(&this, bounds, cx));
         let both = v_flex()
             .key_context("Prompt")
-            .when(keeper::can(&now.session, false).now.yes() && !editing, |d| {
+            .when(keeper::can(&now.session, Turn::Open).now.yes() && !editing, |d| {
                 d.on_action(cx.listener(|this, _: &SendNow, window, cx| this.send_at_once(window, cx)))
             })
             .w_full()

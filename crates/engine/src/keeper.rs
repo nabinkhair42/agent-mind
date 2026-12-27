@@ -93,10 +93,10 @@ pub fn state(about: &About) -> State {
         (Some(open), _) if open.stopping && open.works() => State::Stopping,
         (Some(open), _) if open.needs_you.is_some() => State::NeedsYou,
         (Some(open), _) if open.busy == Some(true) => State::Working,
-        (None, _) if about.starts => State::Starting,
         (None, Asked::NotYet) => State::Looking,
         (None, Asked::Silent) => State::Unknown,
         (None, Asked::Away) => State::Elsewhere,
+        (None, Asked::Yes) if about.starts => State::Starting,
         // Its agents go on, and so does it when they are done.
         (Some(_), _) if about.helpers > 0 => State::Ready,
         (open, _) => match about.paused {
@@ -143,8 +143,17 @@ pub struct Can {
     pub go_on: Able,
 }
 
-/// `named` says that its page was told the name of the turn that runs, so that a stop reaches it for certain.
-pub fn can(session: &Session, named: bool) -> Can {
+/// Whether the page of a session was told the name of the turn that runs, by which a stop reaches it.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Turn {
+    Named,
+    /// Nobody has asked for it, or a moment ago.
+    Open,
+    /// The page waited for it in vain.
+    Nameless,
+}
+
+pub fn can(session: &Session, turn: Turn) -> Can {
     let here = session.computer.is_none();
     let runs = matches!(session.state, State::Working | State::NeedsYou);
     let asks = session.state == State::NeedsYou;
@@ -154,7 +163,7 @@ pub fn can(session: &Session, named: bool) -> Can {
         stop: match () {
             _ if session.state == State::Stopping => Able::No("Stopping".into()),
             _ if !runs => Able::nothing(),
-            _ if named || session.stops => Able::Yes,
+            _ if turn == Turn::Named || turn == Turn::Open && session.stops => Able::Yes,
             // AgentMind asks for the account, and nothing runs yet.
             _ if asks && session.answers => Able::nothing(),
             _ => Able::There,

@@ -7,7 +7,7 @@ use crate::app::{
     no_answer, unsure,
 };
 use crate::graph::{Kind, Paused, Permission, Removed, Rights, Session, State};
-use crate::keeper::{self, Able, Can, takes_nothing};
+use crate::keeper::{self, Able, Can, Turn, takes_nothing};
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum AddOn {
@@ -51,7 +51,7 @@ fn rights(rights: Rights) -> &'static str {
 
 /// Without the name of a turn, which only the page of the session has.
 fn can(session: &Session) -> Can {
-    keeper::can(session, false)
+    keeper::can(session, Turn::Open)
 }
 
 /// Where the person can stop what cannot be stopped from here.
@@ -62,7 +62,10 @@ pub fn stop_there(session: &Session) -> String {
 /// What the person hears when it works on after a stop: why, or else where they can stop it.
 pub fn still(session: &Session) -> Option<String> {
     let why = session.still.as_ref()?.trim_start_matches(STILL).trim();
-    Some(if why.is_empty() { format!("{STILL} {}.", stop_there(session)) } else { format!("{STILL} {}", plainly(why)) })
+    // Some reasons say already what to do.
+    let says = ["there.", "yourself."].iter().any(|end| why.ends_with(end));
+    let there = if says { String::new() } else { format!("{}.", stop_there(session)) };
+    Some([STILL, &plainly(why), &there].into_iter().filter(|part| !part.is_empty()).collect::<Vec<_>>().join(" "))
 }
 
 const STILL: &str = "It still works.";

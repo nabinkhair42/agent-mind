@@ -4,7 +4,7 @@ use super::Composer;
 use crate::ui::model_menu;
 use crate::ui::popup::Row;
 use agentmind_desktop::app::{Mode, from_computer};
-use agentmind_desktop::keeper;
+use agentmind_desktop::keeper::{self, Turn};
 use agentmind_desktop::task::Picked;
 use agentmind_desktop::words;
 use gpui_kit::*;
@@ -13,7 +13,7 @@ use std::rc::Rc;
 impl Composer {
     /// The session, when another model or mode can be asked for.
     fn chooses(&self) -> Option<String> {
-        self.id().filter(|_| self.session.as_ref().is_some_and(|session| keeper::can(session, false).choose.yes()))
+        self.id().filter(|_| self.session.as_ref().is_some_and(|session| keeper::can(session, Turn::Open).choose.yes()))
     }
 
     pub(super) fn ask_models(&mut self, cx: &mut Context<Self>) {

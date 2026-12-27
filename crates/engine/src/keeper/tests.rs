@@ -96,43 +96,60 @@ fn a_state_is_what_the_person_has_to_know_first() {
     assert_eq!(paused(Some(&busy), Why::Error), State::Working, "that was the turn before");
     let about = |open| About { starts: true, helpers: 1, paused: Some(Why::Error), ..about(open, Asked::Yes) };
     assert_eq!([state(&about(None)), state(&about(Some(&free)))], [State::Starting, State::Ready]);
+    let silent = About { asked: Asked::Silent, ..about(None) };
+    assert_eq!(state(&silent), State::Unknown, "nobody knows whether it is closed");
 }
 
 #[test]
 fn a_button_is_there_only_where_it_works() {
-    let stops = |session: &Session, named| can(session, named).stop;
+    let stops = |session: &Session, turn| can(session, turn).stop;
     let works = session(State::Working);
-    assert_eq!([stops(&works, false), stops(&works, true)], [Able::There, Able::Yes]);
-    assert_eq!(stops(&Session { stops: true, ..works.clone() }, false), Able::Yes);
-    assert_eq!(stops(&Session { stops: true, ..session(State::Stopping) }, true), Able::No("Stopping".into()));
-    assert_eq!(stops(&Session { stops: true, ..session(State::Ready) }, false), Able::No(String::new()));
+    assert_eq!([stops(&works, Turn::Open), stops(&works, Turn::Named)], [Able::There, Able::Yes]);
+    let reached = Session { stops: true, ..works.clone() };
+    assert_eq!([stops(&reached, Turn::Open), stops(&reached, Turn::Nameless)], [Able::Yes, Able::There]);
+    assert_eq!(stops(&Session { stops: true, ..session(State::Stopping) }, Turn::Named), Able::No("Stopping".into()));
+    assert_eq!(stops(&Session { stops: true, ..session(State::Ready) }, Turn::Open), Able::No(String::new()));
 
     let asks = session(State::NeedsYou);
     let ours = Session { answers: true, ..asks.clone() };
-    assert_eq!([can(&asks, false).answer, can(&ours, false).answer], [Able::There, Able::Yes]);
-    assert!(can(&ours, false).stop == Able::No(String::new()), "AgentMind asks before anything runs");
+    assert_eq!([can(&asks, Turn::Open).answer, can(&ours, Turn::Open).answer], [Able::There, Able::Yes]);
+    assert!(can(&ours, Turn::Open).stop == Able::No(String::new()), "AgentMind asks before anything runs");
 
     let joins = Session { joins: true, ..works.clone() };
-    assert!(can(&joins, false).now.yes() && !can(&works, false).now.yes());
-    assert!(!can(&Session { joins: true, ..asks }, false).now.yes(), "it waits for the person");
+    assert!(can(&joins, Turn::Open).now.yes() && !can(&works, Turn::Open).now.yes());
+    assert!(!can(&Session { joins: true, ..asks }, Turn::Open).now.yes(), "it waits for the person");
 
     let cline = Session { agent: Some(Agent::Cline), ..works };
-    assert_eq!([can(&cline, false).send, can(&cline, false).choose], [Able::There, Able::There]);
+    assert_eq!([can(&cline, Turn::Open).send, can(&cline, Turn::Open).choose], [Able::There, Able::There]);
 
     let paused = Session { paused: Some(crate::graph::Paused::Stopped), ..session(State::Ready) };
     let there = Session { waits_there: true, ..paused.clone() };
     let away = Session { computer: Some("Ben".into()), ..paused.clone() };
     assert_eq!(
-        [&paused, &there, &away].map(|session| can(session, false).go_on),
+        [&paused, &there, &away].map(|session| can(session, Turn::Open).go_on),
         [Able::Yes, Able::There, Able::There]
     );
-    assert!(!can(&Session { state: State::Closed, ..paused }, false).go_on.yes(), "nothing starts it again");
+    assert!(!can(&Session { state: State::Closed, ..paused }, Turn::Open).go_on.yes(), "nothing starts it again");
 }
 
 /// Asks the keeper as the engine does, with what the list says now.
 fn hears(keeper: &Keeper, busy: Option<bool>) -> LiveMap {
     keeper.hear(Agent::Claude, HashMap::from([(ID.into(), vec![says(Source::List, 0, busy)])]), Instant::now(), false);
     keeper.live()
+}
+
+#[test]
+fn an_add_on_that_is_gone_in_the_middle_of_a_turn_takes_its_button_along() {
+    let keeper = Keeper::default();
+    let hears = |there: bool| {
+        let mut fact = says(Source::List, 0, Some(true));
+        (fact.says.stops, fact.says.answers, fact.says.can_send) = (there, there, there);
+        keeper.hear(Agent::Claude, HashMap::from([(ID.into(), vec![fact])]), Instant::now(), false);
+        let open = keeper.open(ID).unwrap();
+        let session = Session { stops: open.stops, ..session(state(&about(Some(&open), Asked::Yes))) };
+        (session.state, can(&session, Turn::Open).stop)
+    };
+    assert_eq!([hears(true), hears(false)], [(State::Working, Able::Yes), (State::Working, Able::There)]);
 }
 
 #[test]
