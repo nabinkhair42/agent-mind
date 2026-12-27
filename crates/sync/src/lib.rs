@@ -10,6 +10,7 @@ mod exchange;
 mod files;
 mod hello;
 mod invites;
+mod kept;
 mod key;
 mod name;
 mod nearby;
@@ -25,7 +26,9 @@ use agentmind::store::{Store, held};
 use agentmind::team::{Apart, Peer};
 use exchange::Told;
 use invites::Made;
-use iroh::endpoint::{Builder, QuicTransportConfig, VarInt, WeakConnectionHandle, default_relay_mode, presets};
+use iroh::endpoint::{
+    Builder, Connection, QuicTransportConfig, VarInt, WeakConnectionHandle, default_relay_mode, presets,
+};
 use iroh::{Endpoint, RelayMode, Watcher};
 use key::machine_key;
 pub use key::{lock, random_id};
@@ -35,7 +38,7 @@ use std::collections::HashMap;
 use std::fs::File;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tokio::sync::{Notify, Semaphore, watch};
 
 // A higher number whenever the messages change, so that an older AgentMind is recognized instead of misread.
@@ -216,6 +219,8 @@ pub struct Team {
     near: Mutex<HashMap<String, Touch>>,
     /// Connections to peers, so that they can be counted, and closed when a peer is removed.
     open: Mutex<Vec<(String, WeakConnectionHandle)>>,
+    /// For the next question to a computer, and since when. See `kept.rs`.
+    kept: Mutex<HashMap<String, (Connection, Instant)>>,
     /// Reading a peer twice at once would fetch the same data twice.
     pulls: Mutex<HashMap<String, Turn>>,
     /// The tasks of one computer run one at a time, and so do its follow-ups. So a retry waits for the first try to
@@ -255,6 +260,7 @@ impl Team {
             invites: Mutex::default(),
             near: Mutex::default(),
             open: Mutex::default(),
+            kept: Mutex::default(),
             pulls: Mutex::default(),
             requests: Mutex::default(),
             carrying: Mutex::default(),

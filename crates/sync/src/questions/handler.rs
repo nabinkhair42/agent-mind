@@ -79,6 +79,10 @@ pub struct Live {
     /// Its sessions answer questions. An older AgentMind would only hang up.
     #[serde(default)]
     pub answers: bool,
+    /// Another agent can go on with a session of it, for a computer of the same person. An older AgentMind would only hang
+    /// up.
+    #[serde(default)]
+    pub hands_over: bool,
     /// How much of its subscriptions is used. Only the person's own computers hear it.
     #[serde(default)]
     pub limits: Vec<Limit>,
@@ -157,6 +161,18 @@ pub trait Handler: Send + Sync + 'static {
         &self,
         _agent: &str,
         _folder: &str,
+        _text: &str,
+        _choice: &Choice,
+        _sender: &Peer,
+    ) -> Result<String, String> {
+        Err(NOT_ACCEPTED.into())
+    }
+    /// Has another agent go on with the work of a session, in the folder of that one, and returns the new session id. Only
+    /// asked for a computer that this one `trusts`.
+    fn go_on(
+        &self,
+        _session: &str,
+        _agent: &str,
         _text: &str,
         _choice: &Choice,
         _sender: &Peer,

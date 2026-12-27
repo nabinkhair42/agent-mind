@@ -8,7 +8,7 @@ use agentmind::models::is_id;
 use agentmind::steps;
 use agentmind::store::{Store, held};
 use agentmind_messaging as messaging;
-use agentmind_sync::{self as sync, Delivery};
+use agentmind_sync::{self as sync, Delivery, Near};
 
 impl App {
     /// The models that an agent on a computer offers for a new task. Empty means that the agent decides. Takes a few seconds
@@ -51,25 +51,20 @@ impl App {
         asked.unwrap_or_else(|| messaging::start_modes(agent))
     }
 
+    /// The models for an agent that is to go on with the work of a session, on the computer of that one. The error also says
+    /// why it cannot.
+    pub fn next_models(&self, session: &str, agent: Agent) -> Reply<Vec<Model>> {
+        let Some((computer, _)) = self.elsewhere(session)? else { return self.models(HERE, agent) };
+        self.team.ask(&computer, async |team| team.hands_over(&computer).await)?;
+        self.models(&computer, agent)
+    }
+
     /// Whether a new task can start with an agent on a computer. With the others than Claude Code and Codex only its person
     /// can. Only looks at what is in memory, like `modes`, and names those two where nothing is known.
     pub fn can_start(&self, computer: &str, agent: Agent) -> bool {
-        const FIRST: [Agent; 2] = [Agent::Claude, Agent::Codex];
         let starts: Vec<Agent> = match computer {
             HERE => self.agents.starts(),
-            _ => match self.team.near().iter().find(|near| near.peer.id == computer) {
-                Some(near) => {
-                    let beside = near.live.starts.iter().filter(|_| near.mine);
-                    near.live
-                        .agents
-                        .iter()
-                        .filter(|name| FIRST.iter().any(|agent| agent.name() == *name))
-                        .chain(beside)
-                        .filter_map(|name| Agent::named(name))
-                        .collect()
-                }
-                None => Vec::new(),
-            },
+            _ => self.team.near().iter().find(|near| near.peer.id == computer).map(starts_there).unwrap_or_default(),
         };
         starts.contains(&agent) || starts.is_empty() && FIRST.contains(&agent)
     }
@@ -96,23 +91,46 @@ impl App {
     /// Can take half a minute: the agent has to start before it says which session it is.
     pub fn start_task(&self, computer: &str, agent: Agent, folder: &str, task: &str, choice: &Choice) -> Reply<String> {
         if computer != HERE {
-            self.can_go(computer, task)?;
-            let start = async |team: &sync::Team, id: &str| {
-                let given = give(team, &self.folders.data, computer, task).await;
-                let task = given.map_err(|not_given| match not_given {
-                    Delivery::Refused(why) => sync::Error::Told(why),
-                    // An earlier try may have started it, so the next one has to be the same request.
-                    _ => sync::Error::Unsure("The files of this task did not arrive.".into()),
-                })?;
-                team.new_task(computer, id, agent.name(), folder, &task, choice).await
-            };
-            let session = self.team.send([computer, folder, task], start)?;
-            return self.graph()?.store().theirs(computer, &session).map_err(text);
+            return self.start_there([computer, folder, task], async |team, id, task| {
+                team.new_task(computer, id, agent.name(), folder, task, choice).await
+            });
         }
         // Any folder, because the person at this computer chose it.
         let folder = there(folder)?;
         // The reason can repeat what the agent printed.
         self.agents.start_in(&self.folders, agent, folder, task, choice).map_err(|e| hide(&text(e)))
+    }
+
+    /// Has another agent go on with the work of a session, in its folder and on its computer, and returns the new session.
+    /// `task` has what `hand_over` says. Can take as long as `start_task`.
+    pub fn go_on_with(&self, session: &str, agent: Agent, task: &str, choice: &Choice) -> Reply<String> {
+        let Some((computer, there)) = self.elsewhere(session)? else {
+            let folder = super::folder(&self.graph()?.main, session)?;
+            return self.start_task(HERE, agent, &folder.to_string_lossy(), task, choice);
+        };
+        self.start_there([&computer, &there, task], async |team, id, task| {
+            team.go_on(&computer, id, &there, agent.name(), task, choice).await
+        })
+    }
+
+    /// Brings the files of a task to a computer, and starts it there. `to` is that computer, the place there and the task.
+    fn start_there(
+        &self,
+        to: [&str; 3],
+        start: impl AsyncFnOnce(&sync::Team, &str, &str) -> sync::Res<String>,
+    ) -> Reply<String> {
+        let [computer, _, task] = to;
+        self.can_go(computer, task)?;
+        let session = self.team.send(to, async |team, id| {
+            let given = give(team, &self.folders.data, computer, task).await;
+            let task = given.map_err(|not_given| match not_given {
+                Delivery::Refused(why) => sync::Error::Told(why),
+                // An earlier try may have started it, so the next one has to be the same request.
+                _ => sync::Error::Unsure("The files of this task did not arrive.".into()),
+            })?;
+            start(team, id, &task).await
+        })?;
+        self.graph()?.store().theirs(computer, &session).map_err(text)
     }
 
     /// Starts a new session that knows this one up to and with the message `at`, and begins with `task`. None: the whole
@@ -159,6 +177,15 @@ impl App {
                 .then_some("While it works"),
         }
     }
+}
+
+/// The agents that a task can start with whatever is known of a computer.
+const FIRST: [Agent; 2] = [Agent::Claude, Agent::Codex];
+
+/// Those that a task from here can start with on another computer.
+pub(super) fn starts_there(near: &Near) -> Vec<Agent> {
+    let first = near.live.agents.iter().filter(|name| FIRST.iter().any(|agent| agent.name() == *name));
+    first.chain(near.live.starts.iter().filter(|_| near.mine)).filter_map(|name| Agent::named(name)).collect()
 }
 
 fn their_modes(modes: Modes) -> Modes {

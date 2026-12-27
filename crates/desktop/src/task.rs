@@ -54,15 +54,19 @@ pub const STARTS: [Agent; 8] = [
     Agent::Copilot,
 ];
 
-/// The other agents that can go on with the work of a session of this computer, of those that are installed.
+/// The other agents that can go on with the work of a session, on its own computer. `installed` are those of this one.
 pub fn next_agents(session: &Session, installed: &[Agent]) -> Vec<Agent> {
-    let can = session.folder.is_some() && session.computer.is_none();
-    installed.iter().copied().filter(|agent| can && Some(*agent) != session.agent).collect()
+    let there = match (&session.computer, &session.folder) {
+        (Some(_), _) => &session.others,
+        (None, Some(_)) => installed,
+        (None, None) => return Vec::new(),
+    };
+    STARTS.into_iter().filter(|agent| there.contains(agent) && Some(*agent) != session.agent).collect()
 }
 
-/// One of them: the one that the person chose last comes first.
+/// One of them for a session of this computer: the one that the person chose last comes first.
 pub fn next_agent(session: &Session, installed: &[Agent], last: &str) -> Option<Agent> {
-    let others = next_agents(session, installed);
+    let others = if session.computer.is_none() { next_agents(session, installed) } else { Vec::new() };
     others.iter().find(|agent| agent.name() == last).or(others.first()).copied()
 }
 

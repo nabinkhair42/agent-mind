@@ -87,6 +87,18 @@ impl Handler for Here {
         Ok(id)
     }
 
+    fn go_on(&self, session: &str, agent: &str, text: &str, choice: &Choice, sender: &Peer) -> Reply<String> {
+        let folder = app::folder(&self.store, &own(session))?;
+        if !folder.is_dir() {
+            return Err(app::GONE.into());
+        }
+        let text = attached::unpack(&self.folders.data, &sender.id, text).map_err(app::text)?;
+        let id = messaging::start_in(&self.folders.homes(), known(agent)?, &folder, &text, choice)
+            .map_err(|e| clean(&app::text(e)))?;
+        self.agents.wake();
+        Ok(id)
+    }
+
     fn models(&self, agent: &str) -> Reply<Vec<Model>> {
         messaging::task_models(&self.folders.homes(), known(agent)?).map_err(text)
     }

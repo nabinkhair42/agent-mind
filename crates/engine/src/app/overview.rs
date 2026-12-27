@@ -1,5 +1,6 @@
 //! Everything the first screen shows at once.
 
+use super::begin::starts_there;
 use super::work::shown_path;
 use super::{App, Followup, Reply, text};
 use crate::graph::{self, Agent, Paused, Session, State, Worktree};
@@ -187,6 +188,9 @@ impl<'a> Teammates<'a> {
                 Some(near) => finished_there(session, near),
                 None => session.blocked = self.out_of_reach(own, computer, name, near.map(|near| &near.link)),
             }
+        }
+        if let Some(near) = near.filter(|near| near.mine && near.link.online()) {
+            session.others = starts_there(near);
         }
         session.computer = Some(name.clone());
     }
