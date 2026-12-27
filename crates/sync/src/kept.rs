@@ -49,7 +49,9 @@ impl Asked {
 impl Team {
     /// Puts a question on the kept connection, or else on a new one. An error says that the computer was not reached.
     pub(crate) async fn put(&self, computer: &str, ask: &Ask) -> Res<Asked> {
-        let kept = held(&self.kept).remove(computer).map(|(conn, _)| conn);
+        // Asked twice, a session would answer twice, and that costs credit.
+        let once = matches!(ask, Ask::Question { .. });
+        let kept = (!once).then(|| held(&self.kept).remove(computer)).flatten().map(|(conn, _)| conn);
         let mut silent = None;
         if let Some(conn) = kept.filter(|conn| conn.close_reason().is_none()) {
             let peer = self.may_call(computer).await?;
