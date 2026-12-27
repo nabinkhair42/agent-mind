@@ -41,6 +41,28 @@ pub struct ShowFile {
     pub line: Option<u32>,
 }
 
+/// Whose small pictures these are.
+#[derive(Clone, PartialEq, Eq, Hash, Debug)]
+pub enum Whose {
+    /// A message of a person. Below zero it is one that no agent has written down yet.
+    Message(i64),
+    /// A step: the session or sub-agent, and the agent's id of the step.
+    Step(Arc<(String, String)>),
+}
+
+impl Whose {
+    fn read(&self, backend: &Backend) -> Result<Option<Vec<Sent>>, String> {
+        match self {
+            Self::Message(message) => backend.pictures(*message),
+            Self::Step(step) => backend.step_pictures(&step.0, &step.1).map(Some),
+        }
+    }
+
+    fn pending(&self) -> bool {
+        matches!(self, Self::Message(..0))
+    }
+}
+
 /// A picture was read, so its text has another height: the text of an agent, or this message of a person.
 pub struct PictureRead(pub Option<i64>);
 
@@ -61,8 +83,8 @@ pub struct Files {
     failed: HashMap<String, Instant>,
     /// The teammate's computer that the session is on.
     computer: Option<String>,
-    /// The small pictures of the person's messages.
-    sent: HashMap<i64, Small>,
+    /// The small pictures of the person's messages, and those that came back from steps.
+    small: HashMap<Whose, Small>,
     /// A teammate's computer is asked for those of one message at a time.
     asking: bool,
 }
@@ -99,7 +121,7 @@ impl EventEmitter<PictureRead> for Files {}
 impl Files {
     /// `computer` is the name of the teammate's computer that the session is on.
     pub fn open(&mut self, at: Option<Root>, computer: Option<String>, cx: &mut Context<Self>) {
-        let sent = std::mem::take(&mut self.sent).into_values().filter_map(|small| small.pictures).flatten().flatten();
+        let sent = std::mem::take(&mut self.small).into_values().filter_map(|small| small.pictures).flatten().flatten();
         for picture in self.pictures.drain().filter_map(|(_, picture)| picture?.image).chain(sent) {
             cx.drop_image(picture, None);
         }
@@ -239,7 +261,7 @@ impl Files {
         let (backend, there) = (backend.clone(), self.computer.is_some());
         // Without an answer from there its words stay.
         self.prepare_these(
-            message,
+            Whose::Message(message),
             move || {
                 backend
                     .pictures(message)
@@ -249,11 +271,17 @@ impl Files {
         );
     }
 
+    /// The same for what came back from a step.
+    pub fn prepare_step(&mut self, step: &Whose, backend: &Arc<Backend>, cx: &mut Context<Self>) {
+        let (step, backend) = (step.clone(), backend.clone());
+        self.prepare_these(step.clone(), move || Some(step.read(&backend).ok().flatten().unwrap_or_default()), cx);
+    }
+
     /// The same for one that no agent has written down yet, by the copies that its text names.
     pub fn prepare_pending(&mut self, key: i64, text: String, backend: &Arc<Backend>, cx: &mut Context<Self>) {
         let backend = backend.clone();
         self.prepare_these(
-            key,
+            Whose::Message(key),
             move || {
                 Some(backend.copies(&text).into_iter().map(|(_, copy)| copy.map_or(Sent::Gone, Sent::File)).collect())
             },
@@ -264,12 +292,12 @@ impl Files {
     /// Nothing from `find` when nobody knows them yet.
     fn prepare_these(
         &mut self,
-        message: i64,
+        whose: Whose,
         find: impl FnOnce() -> Option<Vec<Sent>> + Send + 'static,
         cx: &mut Context<Self>,
     ) {
-        let (now, there) = (Instant::now(), self.computer.is_some() && message >= 0);
-        let small = self.sent.entry(message).or_default();
+        let (now, there) = (Instant::now(), self.computer.is_some() && !whose.pending());
+        let small = self.small.entry(whose.clone()).or_default();
         small.near = Some(now);
         if small.reading || small.whole() || small.asked.is_some_and(|at| at + AGAIN > now) || there && self.asking {
             return;
@@ -283,7 +311,7 @@ impl Files {
             let read = cx.background_spawn(read).await;
             let _ = this.update(cx, |this, cx| {
                 // Another session may be here.
-                let Some(small) = this.sent.get_mut(&message) else { return };
+                let Some(small) = this.small.get_mut(&whose) else { return };
                 small.reading = false;
                 if there {
                     this.asking = false;
@@ -298,7 +326,10 @@ impl Files {
                         .flatten()
                         .for_each(|old| cx.drop_image(old, None));
                     this.forget_small(now, cx);
-                    cx.emit(PictureRead(Some(message)));
+                    // Those of a step have their places from the start.
+                    if let Whose::Message(message) = whose {
+                        cx.emit(PictureRead(Some(message)));
+                    }
                 }
                 cx.notify();
             });
@@ -309,11 +340,11 @@ impl Files {
     /// Lets go of the small ones that were near the screen the longest time ago, when there are too many.
     fn forget_small(&mut self, now: Instant, cx: &mut Context<Self>) {
         let count = |small: &Small| small.pictures.iter().flatten().flatten().count();
-        let mut held: usize = self.sent.values().map(count).sum();
+        let mut held: usize = self.small.values().map(count).sum();
         while held > SMALL_KEPT {
             // Those that no agent has written down yet are only prepared once.
-            let far = self.sent.iter_mut().filter(|(key, small)| {
-                **key >= 0 && small.pictures.is_some() && small.near.is_some_and(|near| near + DRAWN < now)
+            let far = self.small.iter_mut().filter(|(key, small)| {
+                !key.pending() && small.pictures.is_some() && small.near.is_some_and(|near| near + DRAWN < now)
             });
             let Some((_, oldest)) = far.min_by_key(|(_, small)| small.near) else { return };
             held -= count(oldest);
@@ -348,29 +379,31 @@ impl Files {
     }
 }
 
-/// One of the pictures that a person sent.
-fn shot(backend: &Arc<Backend>, (message, ix): (i64, usize), name: String) -> Shot {
-    let backend = backend.clone();
+/// One of these pictures.
+fn shot(backend: &Arc<Backend>, (whose, ix): (&Whose, usize), name: String) -> Shot {
+    let (backend, whose) = (backend.clone(), whose.clone());
     Shot::new(name, false, move || {
-        Ok(backend.pictures(message)?.and_then(|found| found.into_iter().nth(ix)).unwrap_or(Sent::Gone))
+        Ok(whose.read(&backend)?.and_then(|found| found.into_iter().nth(ix)).unwrap_or(Sent::Gone))
     })
 }
 
-/// The `count` pictures that a person sent with a message. Each has its place from the start, so nothing jumps. Those on
+/// The `count` pictures that a person sent with a message, or that came back from a step. Each has its place from the start, so nothing jumps. Those on
 /// another computer are words until it gave them.
-pub fn sent_pictures(
+pub fn small_pictures(
     files: &Entity<Files>,
     backend: &Arc<Backend>,
-    message: i64,
+    whose: &Whose,
     count: usize,
     cx: &App,
 ) -> Stateful<Div> {
     // Else the pictures of two messages have the same ids, and one takes the clicks of the other.
-    let row =
-        h_flex().id(("pictures", message as u64)).max_w(relative(0.82)).flex_wrap().justify_end().gap(theme::CLOSE);
-    let read = files.read(cx).sent.get(&message);
-    if let Some(computer) =
-        files.read(cx).computer.as_ref().filter(|_| message >= 0 && !read.is_some_and(|read| read.known))
+    let row = h_flex().id(ElementId::from(format!("pictures-{whose:?}"))).flex_wrap().gap(theme::CLOSE);
+    let read = files.read(cx).small.get(whose);
+    if let Some(computer) = files
+        .read(cx)
+        .computer
+        .as_ref()
+        .filter(|_| matches!(whose, Whose::Message(0..)) && !read.is_some_and(|read| read.known))
     {
         let what = if count == 1 { "Picture".into() } else { format!("{count} pictures") };
         let words = format!("{what} on {}", shown_path(computer));
@@ -397,10 +430,10 @@ pub fn sent_pictures(
         match read.map(|read| read.get(ix).cloned().flatten()) {
             None => tile,
             Some(Some(image)) => {
-                let shot = shot(backend, (message, ix), label);
+                let shot = shot(backend, (whose, ix), label);
                 let open = shot.clone();
                 // It can be read again once the agent has written it down.
-                tile.when(message >= 0, |d| {
+                tile.when(!whose.pending(), |d| {
                     shot.menu(d.cursor_pointer().on_click(move |_, window, cx| open.enlarge(window, cx)), None)
                 })
                 .child(img(image).size_full().object_fit(ObjectFit::Cover).rounded(theme::SURFACE_RADIUS))

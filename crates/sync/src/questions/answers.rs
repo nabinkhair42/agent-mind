@@ -35,7 +35,11 @@ impl Team {
                     continue;
                 }
                 Ok(()) if let Ask::Pictures { message } = ask => {
-                    self.show(&mut tx, message, &peer).await?;
+                    self.show(&mut tx, move |handler| handler.pictures(&message), &peer).await?;
+                    continue;
+                }
+                Ok(()) if let Ask::StepPictures { id, step } = ask => {
+                    self.show(&mut tx, move |handler| handler.step_pictures(&id, &step), &peer).await?;
                     continue;
                 }
                 Ok(()) if let Ask::OpenFile { session, path, known } = ask => {

@@ -2,7 +2,7 @@
 //! holds up nothing else. The bytes come after a message on the same stream, in pieces.
 
 use crate::contact::{cut, receive, send, why_closed, why_not};
-use crate::questions::{Ask, Delivery, News, ONLY_MINE, check, clean, question, said};
+use crate::questions::{Ask, Delivery, Handler, News, ONLY_MINE, Pictures, check, clean, question, said};
 use crate::{ASK, Error, MAX_SHORT, MESSAGE_WAIT, REFUSED, Res, Team};
 use agentmind::attached::{Attached, LARGEST_ALL, LARGEST_FILE, MOST_SHOWN};
 use agentmind::pictures::LARGEST;
@@ -101,7 +101,15 @@ impl Team {
 
     /// The pictures of a message on another computer, whose id there this is. None for one that is gone.
     pub async fn pictures(&self, computer: &str, message: &str) -> Res<Vec<Option<Vec<u8>>>> {
-        let ask = Ask::Pictures { message: message.into() };
+        self.shown(computer, Ask::Pictures { message: message.into() }).await
+    }
+
+    /// Those that came back from a step there.
+    pub async fn step_pictures(&self, computer: &str, id: &str, step: &str) -> Res<Vec<Option<Vec<u8>>>> {
+        self.shown(computer, Ask::StepPictures { id: id.into(), step: step.into() }).await
+    }
+
+    async fn shown(&self, computer: &str, ask: Ask) -> Res<Vec<Option<Vec<u8>>>> {
         check(&ask)?;
         let (conn, peer) = self.connect(computer, ASK).await?;
         let got: Res<Result<_, String>> = async {
@@ -184,12 +192,17 @@ impl Team {
         }
     }
 
-    /// The other side of `pictures`.
-    pub(crate) async fn show(&self, tx: &mut SendStream, message: String, peer: &Peer) -> Res<()> {
+    /// The other side of `pictures` and `step_pictures`.
+    pub(crate) async fn show(
+        &self,
+        tx: &mut SendStream,
+        read: impl FnOnce(&dyn Handler) -> Pictures + Send + 'static,
+        peer: &Peer,
+    ) -> Res<()> {
         let turn = held(&self.carrying).entry((peer.id.clone(), false)).or_default().clone();
         let _one_at_a_time = turn.lock().await;
         let handler = self.handler.clone();
-        let pictures = tokio::task::spawn_blocking(move || handler.pictures(&message)).await?;
+        let pictures = tokio::task::spawn_blocking(move || read(&*handler)).await?;
         let sizes = pictures.as_ref().map(|all| all.iter().map(|one| one.as_ref().map(Vec::len)).collect::<Vec<_>>());
         send(tx, &clean(&sizes)?).await?;
         for bytes in pictures.into_iter().flatten().flatten() {

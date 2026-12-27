@@ -1,6 +1,6 @@
 //! Asks for the messages in the background, and gets them ready to draw.
 
-use super::rows::{Row, Rows, renewed, rows, said};
+use super::rows::{Row, Rows, What, renewed, rows, said};
 use super::{AHEAD, Transcript, land};
 use crate::ui::live::Following;
 use agentmind_desktop::files::pictures;
@@ -198,13 +198,18 @@ impl Transcript {
         for row in rows[near.clone()].iter().filter(|row| row.pictures > 0) {
             self.rich.files.update(cx, |files, cx| files.prepare_sent(row.key, &self.shared.backend, cx));
         }
+        let steps = self.live.as_ref().map(|live| live.steps(&said(&rows))).unwrap_or_default();
+        for row in rows[near.clone()].iter().chain(&steps) {
+            if let Some(What::Printed { pictures: Some((step, _)), .. }) = row.done.as_ref().map(|done| &done.what) {
+                self.rich.files.update(cx, |files, cx| files.prepare_step(step, &self.shared.backend, cx));
+            }
+        }
         let mut wanted: Vec<_> =
             rows[near].iter().filter(|row| !row.body.is_empty()).map(|row| (row.id(), row.body.clone())).collect();
         wanted.extend(self.live.iter().flat_map(|live| {
             live.new_words(&said(&rows)).map(|(key, words)| ((key, 0), words.clone())).collect::<Vec<_>>()
         }));
-        let steps = self.live.iter().flat_map(|live| live.steps(&said(&rows)));
-        wanted.extend(steps.filter(|row| !row.body.is_empty()).map(|row| (row.id(), row.body)));
+        wanted.extend(steps.into_iter().filter(|row| !row.body.is_empty()).map(|row| (row.id(), row.body)));
         let ids: HashSet<_> = wanted.iter().map(|(id, _)| *id).collect();
         self.texts.retain(|id, _| ids.contains(id));
         for (id, body) in wanted {

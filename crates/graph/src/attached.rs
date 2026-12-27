@@ -259,7 +259,7 @@ pub fn received(pictures: Vec<Option<Vec<u8>>>) -> Vec<Picture> {
         .collect()
 }
 
-/// The most pictures of one message that another computer tells about.
+/// The most pictures of one message or one step that another computer tells about.
 pub const MOST_SHOWN: usize = 100;
 
 #[cfg(test)]

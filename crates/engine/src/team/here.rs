@@ -235,6 +235,16 @@ impl Handler for Here {
         record.map_or(Ok(None), |record| record.output(step).map_err(text))
     }
 
+    fn step_pictures(&self, id: &str, step: &str) -> Reply<Vec<Option<Vec<u8>>>> {
+        let record = {
+            let store = held(&self.store);
+            row(&store, id, ["session", "subagent"])?;
+            record(&store.conn, id).map_err(text)?
+        };
+        let pictures = record.map(|record| record.pictures(step)).transpose().map_err(text)?;
+        Ok(attached::sendable(pictures.unwrap_or_default()))
+    }
+
     fn context(&self, session: &str) -> Reply<Option<Breakdown>> {
         let written = {
             let store = held(&self.store);

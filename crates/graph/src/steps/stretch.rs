@@ -4,11 +4,13 @@ use super::{
     Item, Kind, Res, Step, codex_item, copilot_end, exits_badly, file, inside, nothing, shown, texts, thought,
     thought_id, tool, transcript,
 };
+use crate::attached::MOST_SHOWN;
 use crate::cursor;
 use crate::grok;
 use crate::ingest::{Agent, copilot_helper, open};
 use crate::kiro;
 use crate::opencode;
+use crate::pictures;
 use crate::todo;
 use rusqlite::{Connection, OptionalExtension, Result, params};
 use serde_json::Value;
@@ -165,6 +167,7 @@ impl Found {
                     match part["type"].as_str() {
                         Some("tool_use") => drop(self.begin(&part["id"], at, part["name"].as_str(), &part["input"])),
                         Some("tool_result") => {
+                            self.gave(&part["tool_use_id"], &part["content"]);
                             self.end(&part["tool_use_id"], at, part["is_error"] == true, texts(&part["content"]))
                         }
                         _ => {}
@@ -247,6 +250,7 @@ impl Found {
                 let ended = [&time["completed"], &state["time"]["end"]].into_iter().find_map(Value::as_f64);
                 let ms = began.zip(ended).map(|(began, ended)| (ended - began) as i64);
                 self.finish(range, failed, opencode::output(state), ms);
+                self.gave(opencode::call_id(row), &opencode::given(state));
             }
             Agent::OpenCode => {}
         }
@@ -263,6 +267,7 @@ impl Found {
             }
             (Some("response_item"), Some("function_call_output" | "custom_tool_call_output")) => {
                 let output = texts(&p["output"]);
+                self.gave(&p["call_id"], &p["output"]);
                 self.end(&p["call_id"], at, exits_badly(&output), output);
             }
             (Some("event_msg"), Some("web_search_end")) => drop(self.begin(&Value::Null, at, Some("search"), p)),
@@ -280,6 +285,7 @@ impl Found {
                 }
                 let ms = p["completed_at_ms"].as_i64().zip(p["started_at_ms"].as_i64()).map(|(to, from)| to - from);
                 self.finish(range, matches!(item["status"].as_str(), Some("failed" | "declined")), output.into(), ms);
+                self.gave(id, &item["result"]["content"]);
             }
             _ => {}
         }
@@ -330,6 +336,14 @@ impl Found {
         for step in &mut self.steps[range] {
             (step.ms, step.failed) = (ms, failed);
             step.more = if failed { output.clone() } else { String::new() };
+        }
+    }
+
+    /// The pictures among what came back.
+    fn gave(&mut self, id: &Value, content: &Value) {
+        let count = pictures::returned(content).count();
+        if let Some((range, _)) = id.as_str().and_then(|id| self.known.get(id)).filter(|_| count > 0) {
+            self.steps[range.clone()].iter_mut().for_each(|step| step.pictures = count.min(MOST_SHOWN));
         }
     }
 

@@ -8,6 +8,7 @@ mod stretch;
 mod thoughts;
 mod tools;
 
+use crate::attached::MOST_SHOWN;
 use crate::error::Res;
 use crate::ingest::{Agent, can_commit};
 use crate::secrets::clean;
@@ -55,16 +56,20 @@ pub struct Step {
     /// The agent's own id of it, by which `Record::output` finds the rest. Empty when there is none.
     #[serde(default)]
     pub id: String,
+    /// How many pictures came back from it.
+    #[serde(default)]
+    pub pictures: usize,
 }
 
 impl Step {
     pub fn new(kind: Kind, text: &str) -> Self {
-        Self { kind, text: text.into(), more: String::new(), ms: None, failed: false, id: String::new() }
+        Self { kind, text: text.into(), more: String::new(), ms: None, failed: false, id: String::new(), pictures: 0 }
     }
 
-    /// Whether it opens to what came back. A changed file opens its diff instead, and a file that was read is in the project.
+    /// Whether it opens to what came back. A changed file opens its diff instead, and a file that was read is in the project,
+    /// unless it is a picture.
     pub fn opens(&self) -> bool {
-        !self.id.is_empty() && returns(self.kind)
+        !self.id.is_empty() && (returns(self.kind) || self.kind == Kind::Read && self.pictures > 0)
     }
 }
 
@@ -131,7 +136,8 @@ pub(crate) fn shown(mut step: Step) -> Step {
 pub fn checked(step: Step) -> Step {
     let text = clip(&clean(&step.text).split_whitespace().collect::<Vec<_>>().join(" "), 300);
     let id = Some(step.id).filter(|id| id.len() <= 200).unwrap_or_default();
-    Step { text, more: clean_body(&step.more), ms: step.ms.filter(|ms| (0..LONGEST).contains(ms)), id, ..step }
+    let ms = step.ms.filter(|ms| (0..LONGEST).contains(ms));
+    Step { text, more: clean_body(&step.more), ms, id, pictures: step.pictures.min(MOST_SHOWN), ..step }
 }
 
 /// A thought of which nothing is known.

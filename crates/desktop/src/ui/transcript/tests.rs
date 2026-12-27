@@ -173,7 +173,8 @@ fn a_step_opens_to_what_came_back_when_it_is_over() {
     let mut following = Following::fixed(live(&list));
     assert_eq!(following.unfold_step(2), Some(("a".into(), 1)));
     let output = |text: Option<&str>, cut| {
-        came_back(Ok(Some(Output { asked: "make all".into(), text: text.map(Into::into), cut })))
+        let output = Output { asked: "make all".into(), text: text.map(Into::into), cut, ..Output::default() };
+        came_back(Ok(Some(output)), Default::default())
     };
     following.printed(2, vec![row(NOW, 3, 2, output(Some("ok"), 120), Vec::new())]);
     assert_eq!(read(&following.steps(&[]))[..2], ["  Ran make >", "    make all | … 120 earlier lines | ok"]);
@@ -182,8 +183,13 @@ fn a_step_opens_to_what_came_back_when_it_is_over() {
     assert_eq!(read(&following.steps(&[])).len(), 8);
     assert_eq!(following.unfold_step(2), None);
     assert_eq!(read(&following.steps(&[])).len(), 7);
+    let shot = Output { text: Some(String::new()), pictures: 2, ..Output::default() };
+    let shot = came_back(Ok(Some(shot)), ("session:s".into(), "a".into()));
+    assert!(matches!(shot, What::Printed { quiet, pictures: Some((_, 2)), .. } if quiet.is_empty()));
     assert!(matches!(output(None, 0), What::Printed { quiet, .. } if quiet.contains("does not say")));
-    assert!(matches!(came_back(Err("ben is offline.".into())), What::Note(why) if *why == *"ben is offline."));
+    assert!(
+        matches!(came_back(Err("ben is offline.".into()), Default::default()), What::Note(why) if *why == *"ben is offline.")
+    );
 }
 
 #[test]
@@ -233,8 +239,10 @@ fn what_sessions_say_to_each_other_reads_as_that() {
             Some("tell:42")
         ]
     );
-    let output =
-        |asked: &str, text: String| came_back(Ok(Some(Output { asked: asked.into(), text: Some(text), cut: 0 })));
+    let output = |asked: &str, text: String| {
+        let output = Output { asked: asked.into(), text: Some(text), ..Output::default() };
+        came_back(Ok(Some(output)), Default::default())
+    };
     let What::Printed { asked, text, said: true, .. } =
         output("agentmind ask session:b 'Why cents?'", format!("{QUOTES}\n\n{ANSWERS}\n> To round once."))
     else {

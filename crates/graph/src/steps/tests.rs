@@ -1,3 +1,5 @@
+mod pictures;
+
 use super::stretch::Found;
 use super::*;
 use crate::ingest::{Agent, Ingester};

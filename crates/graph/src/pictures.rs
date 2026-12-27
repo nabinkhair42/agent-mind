@@ -317,6 +317,31 @@ fn named(agent: Agent, row: &Value) -> Vec<Named<'_>> {
     }
 }
 
+/// The pictures that a tool gave back, as base64. A tool can name any file and any address, and none of them is opened:
+/// such a picture is an empty text.
+pub(crate) fn returned(content: &Value) -> impl Iterator<Item = &str> {
+    content.as_array().into_iter().flatten().filter_map(|part| {
+        let mime = part["mime"].as_str().is_some_and(|mime| mime.starts_with("image/"));
+        let data = match part["type"].as_str() {
+            // That of Claude Code, and that of an MCP server as Codex has it.
+            Some("image") => part["source"]["data"].as_str().or(part["data"].as_str()),
+            Some("input_image") => part["image_url"].as_str(),
+            Some("file") if mime => part["uri"].as_str().or(part["url"].as_str()),
+            _ => return None,
+        };
+        Some(data.filter(|data| !data.contains("://")).unwrap_or_default())
+    })
+}
+
+/// Base64, also with `data:image/png;base64,` before it. None when it is longer than a picture may be.
+pub(crate) fn decoded(text: &str) -> Option<Vec<u8>> {
+    let data = text.split_once(";base64,").map_or(text, |(_, data)| data);
+    if data.len() as u64 > LARGEST.div_ceil(3) * 4 {
+        return None;
+    }
+    data_encoding::BASE64.decode(data.as_bytes()).ok()
+}
+
 pub(crate) fn count(agent: Agent, row: &Value) -> usize {
     named(agent, row).len()
 }
@@ -408,16 +433,13 @@ impl Place {
     }
 
     fn picture(&self, one: Named, transcript: &Path, start: u64) -> Picture {
-        let bytes = |text: &str| {
-            data_encoding::BASE64.decode(text.split_once(";base64,").map_or(text, |(_, data)| data).as_bytes()).ok()
-        };
         let found = match one {
-            Named::Here(text) => bytes(text).map(Picture::Bytes),
+            Named::Here(text) => decoded(text).map(Picture::Bytes),
             Named::File(path) => local(path).map(Picture::File),
             Named::Asset(id) => asset(transcript, id, start)
                 .ok()
                 .flatten()
-                .and_then(|row| bytes(row["data"]["data"].as_str()?))
+                .and_then(|row| decoded(row["data"]["data"].as_str()?))
                 .map(Picture::Bytes),
             Named::Away => None,
         };

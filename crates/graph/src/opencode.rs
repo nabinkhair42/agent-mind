@@ -257,6 +257,11 @@ pub(crate) fn output(state: &Value) -> String {
     output.map_or_else(|| texts(&state["content"]), String::from)
 }
 
+/// All that it gave back, with its pictures. Version 1 has those in a list of their own.
+pub(crate) fn given(state: &Value) -> Value {
+    [&state["content"], &state["attachments"]].into_iter().filter_map(Value::as_array).flatten().cloned().collect()
+}
+
 /// The message that comes after another one. None after the last one, and an error when that one is gone.
 pub fn next(db: &Path, session: &str, message: &str) -> Res<Option<String>> {
     let Database { theirs, tables, .. } = Database::open(db)?.ok_or("OpenCode's database is gone.")?;
