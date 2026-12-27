@@ -39,14 +39,21 @@ const ALL: [Check; 8] = [
 
 fn main() {
     let args: Vec<String> = env::args().skip(1).collect();
-    let first = args.first().expect("a new folder").as_str();
+    // Only the first run has no folder in the environment. It hands the folder on that way and not in the arguments again, so
+    // a folder of any name cannot be taken for one of the add-on's own words.
+    let Some(root) = env::var_os("REAL_ROOT") else {
+        exit(alone(Path::new(args.first().expect("a new folder")), &args))
+    };
+    let claude = PathBuf::from(env::var_os("CLAUDE_CONFIG_DIR").expect("a made-up folder for Claude Code"));
+    assert!(
+        claude.starts_with(&root),
+        "REAL_ROOT was set by hand: run it without, so nothing of the person's is touched"
+    );
+    let first = args.first().map(String::as_str).unwrap_or_default();
     if first.starts_with("claude-") || first == "help" {
         return plays_agentmind(&args);
     }
-    if env::var_os("REAL_ROOT").is_none() {
-        exit(alone(Path::new(first), &args));
-    }
-    for (name, check) in ALL.into_iter().filter(|(name, _)| args.len() == 1 || args[1..].iter().any(|arg| arg == name)) {
+    for (name, check) in ALL.into_iter().filter(|(name, _)| args.is_empty() || args.iter().any(|arg| arg == name)) {
         println!("== {name}");
         check(&mut Lab::open(name));
     }
@@ -60,9 +67,13 @@ fn alone(root: &Path, args: &[String]) -> i32 {
         fs::create_dir_all(root.join(dir)).unwrap();
     }
     for file in ["hooks/hooks.json", "hooks/register.js", ".claude-plugin/plugin.json"] {
-        fs::copy(Path::new(env!("CARGO_MANIFEST_DIR")).join("claude-mod").join(file), root.join("mod").join(file)).unwrap();
+        fs::copy(Path::new(env!("CARGO_MANIFEST_DIR")).join("claude-mod").join(file), root.join("mod").join(file))
+            .unwrap();
     }
     let shop = root.join("shop");
+    if let Some(debug) = env::var_os("MOD") {
+        fs::copy(debug, root.join("mod/hooks/register.js")).unwrap();
+    }
     let known = json!({
         "hasCompletedOnboarding": true, "customApiKeyResponses": { "approved": ["made-up"], "rejected": [] },
         "projects": { shop.to_str().unwrap(): { "hasTrustDialogAccepted": true } }
@@ -76,8 +87,15 @@ fn alone(root: &Path, args: &[String]) -> i32 {
         }
     });
     let mut me = Command::new(env::current_exe().unwrap());
-    me.args(args).env_clear().env("PATH", env::var_os("PATH").unwrap()).env("REAL_ROOT", &root);
-    for (name, folder) in [("HOME", "home"), ("USERPROFILE", "home"), ("TMPDIR", "tmp"), ("CLAUDE_CODE_TMPDIR", "tmp"), ("CLAUDE_CONFIG_DIR", "claude"), ("AGENTMIND_HOME", "data")] {
+    me.args(&args[1..]).env_clear().env("PATH", env::var_os("PATH").unwrap()).env("REAL_ROOT", &root);
+    for (name, folder) in [
+        ("HOME", "home"),
+        ("USERPROFILE", "home"),
+        ("TMPDIR", "tmp"),
+        ("CLAUDE_CODE_TMPDIR", "tmp"),
+        ("CLAUDE_CONFIG_DIR", "claude"),
+        ("AGENTMIND_HOME", "data"),
+    ] {
         me.env(name, root.join(folder));
     }
     for (name, value) in [
@@ -131,6 +149,7 @@ fn plays_the_server(stream: TcpStream) -> Option<()> {
         return write!(out, "HTTP/1.1 404 Not Found\r\ncontent-length: 2\r\nconnection: close\r\n\r\n{{}}").ok();
     }
     let last = asked["messages"].as_array()?.iter().rfind(|one| one["role"] == "user")?["content"].to_string();
+    // shortcut: only the main agent is given more than five tools, upgrade when a check needs a sub-agent of its own.
     let main = asked["tools"].as_array().is_some_and(|tools| tools.len() > 5);
     let has = |word: &str| main && !last.contains("tool_result") && last.contains(word);
     let bash = |command: &str| ("Bash", json!({ "command": command, "description": "made up" }));
@@ -138,26 +157,44 @@ fn plays_the_server(stream: TcpStream) -> Option<()> {
         _ if has("COMMAND") => vec![bash("touch made && sleep 30")],
         _ if has("TWO") => vec![bash("touch one"), bash("touch two")],
         _ if has("TOUCH") => vec![bash("touch one")],
-        _ if has("COLOR") => vec![("AskUserQuestion", json!({ "questions": [{ "question": "Which color?", "header": "Color", "multiSelect": false, "options": [{ "label": "Red", "description": "Warm" }, { "label": "Blue", "description": "Cold" }] }] }))],
+        _ if has("COLOR") => vec![(
+            "AskUserQuestion",
+            json!({ "questions": [{ "question": "Which color?", "header": "Color", "multiSelect": false, "options": [{ "label": "Red", "description": "Warm" }, { "label": "Blue", "description": "Cold" }] }] }),
+        )],
         _ => Vec::new(),
     };
+    if has("LATE") {
+        std::thread::sleep(Duration::from_secs(8));
+    }
     write!(out, "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\nconnection: close\r\n\r\n").ok()?;
-    let mut say = |row: Value| write!(out, "event: {}\ndata: {row}\n\n", row["type"].as_str().unwrap()).and_then(|()| out.flush()).ok();
+    let mut say = |row: Value| {
+        write!(out, "event: {}\ndata: {row}\n\n", row["type"].as_str().unwrap()).and_then(|()| out.flush()).ok()
+    };
     let id = agentmind::live::now();
-    say(json!({ "type": "message_start", "message": { "id": format!("msg_{id}"), "type": "message", "role": "assistant", "model": asked["model"], "content": [], "stop_reason": null, "stop_sequence": null, "usage": { "input_tokens": 5, "output_tokens": 1 } } }))?;
+    say(
+        json!({ "type": "message_start", "message": { "id": format!("msg_{id}"), "type": "message", "role": "assistant", "model": asked["model"], "content": [], "stop_reason": null, "stop_sequence": null, "usage": { "input_tokens": 5, "output_tokens": 1 } } }),
+    )?;
     say(json!({ "type": "content_block_start", "index": 0, "content_block": { "type": "text", "text": "" } }))?;
     for _ in 0..if has("SLOW") { 100 } else { 1 } {
-        say(json!({ "type": "content_block_delta", "index": 0, "delta": { "type": "text_delta", "text": "made up " } }))?;
+        say(
+            json!({ "type": "content_block_delta", "index": 0, "delta": { "type": "text_delta", "text": "made up " } }),
+        )?;
         std::thread::sleep(Duration::from_millis(200));
     }
     say(json!({ "type": "content_block_stop", "index": 0 }))?;
     for (at, (name, input)) in uses.iter().enumerate().map(|(at, one)| (at + 1, one)) {
-        say(json!({ "type": "content_block_start", "index": at, "content_block": { "type": "tool_use", "id": format!("toolu_{id}{at}"), "name": name, "input": {} } }))?;
-        say(json!({ "type": "content_block_delta", "index": at, "delta": { "type": "input_json_delta", "partial_json": input.to_string() } }))?;
+        say(
+            json!({ "type": "content_block_start", "index": at, "content_block": { "type": "tool_use", "id": format!("toolu_{id}{at}"), "name": name, "input": {} } }),
+        )?;
+        say(
+            json!({ "type": "content_block_delta", "index": at, "delta": { "type": "input_json_delta", "partial_json": input.to_string() } }),
+        )?;
         say(json!({ "type": "content_block_stop", "index": at }))?;
     }
     let why = if uses.is_empty() { "end_turn" } else { "tool_use" };
-    say(json!({ "type": "message_delta", "delta": { "stop_reason": why, "stop_sequence": null }, "usage": { "output_tokens": 4 } }))?;
+    say(
+        json!({ "type": "message_delta", "delta": { "stop_reason": why, "stop_sequence": null }, "usage": { "output_tokens": 4 } }),
+    )?;
     say(json!({ "type": "message_stop" }))
 }
 
@@ -188,18 +225,32 @@ impl Lab {
         let words = ["sh", "-c", "stty rows 40 cols 120; exec claude \"$@\"", "sh", "--plugin-dir"];
         let mut terminal = Command::new("script");
         if cfg!(target_os = "macos") {
-            terminal.args(["-q", "/dev/null"]).args(words).arg(root.join("mod")).args(["--settings", &settings]);
+            terminal.args(["-q", "/dev/null"]).args(words).arg(root.join("mod")).args([
+                "--permission-mode",
+                "default",
+                "--settings",
+                &settings,
+            ]);
         } else {
-            let line = format!("stty rows 40 cols 120; exec claude --plugin-dir '{}' --settings '{settings}'", root.join("mod").display());
+            let line = format!(
+                "stty rows 40 cols 120; exec claude --plugin-dir '{}' --permission-mode default --settings '{settings}'",
+                root.join("mod").display()
+            );
             terminal.args(["-qec", &line, "/dev/null"]);
         }
         let screen = fs::File::create(root.join(format!("{name}.screen"))).unwrap();
         terminal.current_dir(root.join("shop")).stdin(Stdio::piped()).stdout(screen).stderr(Stdio::null());
         let folder = |name: &str| root.join(name);
-        let homes = Homes { data: folder("data"), codex: folder("codex"), opencode: folder("opencode"), vscode: folder("vscode") };
+        let homes = Homes {
+            data: folder("data"),
+            codex: folder("codex"),
+            opencode: folder("opencode"),
+            vscode: folder("vscode"),
+        };
         let store = Store::open(&homes.data.join("graph.db")).unwrap();
         let (tell, hears) = channel();
-        let mut lab = Self { terminal: terminal.spawn().unwrap(), homes, store, id: String::new(), hears, heard: Vec::new() };
+        let mut lab =
+            Self { terminal: terminal.spawn().unwrap(), homes, store, id: String::new(), hears, heard: Vec::new() };
         let began = Instant::now();
         while lab.id.is_empty() {
             assert!(began.elapsed() < LONGEST, "Claude Code did not open, see {name}.screen");
@@ -235,7 +286,11 @@ impl Lab {
     /// Reads the transcript, as the engine does all the time.
     fn look(&mut self) {
         let projects = PathBuf::from(env::var_os("CLAUDE_CONFIG_DIR").unwrap()).join("projects");
-        let files = fs::read_dir(projects).into_iter().flatten().flatten().map(|dir| dir.path().join(format!("{}.jsonl", self.id)));
+        let files = fs::read_dir(projects)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .map(|dir| dir.path().join(format!("{}.jsonl", self.id)));
         for file in files.filter(|file| file.is_file()) {
             Ingester::new().file(&mut self.store, Agent::Claude, &file).unwrap();
         }
@@ -251,7 +306,11 @@ impl Lab {
     }
 
     fn status(&self) -> String {
-        queued(&self.store, &self.id).unwrap().pop().map(|last| format!("{} {:?}", last.status, last.given)).unwrap_or_default()
+        queued(&self.store, &self.id)
+            .unwrap()
+            .pop()
+            .map(|last| format!("{} {:?}", last.status, last.given))
+            .unwrap_or_default()
     }
 
     fn says(&self, ok: bool, what: &str) {
@@ -270,7 +329,10 @@ impl Lab {
             }
             std::thread::sleep(Duration::from_millis(100));
         }
-        self.says(false, &format!("{what}: {:?}, {}", self.live().map(|live| (live.busy, live.needs_you)), self.status()));
+        self.says(
+            false,
+            &format!("{what}: {:?}, {}", self.live().map(|live| (live.busy, live.needs_you)), self.status()),
+        );
         false
     }
 
@@ -295,20 +357,27 @@ impl Lab {
     }
 
     fn turn(&mut self) -> String {
-        self.hears("the name of the turn", |did| if let Did::Turn(turn) = did { Some(turn.clone()) } else { None }).unwrap_or_default()
+        self.hears("the name of the turn", |did| if let Did::Turn(turn) = did { Some(turn.clone()) } else { None })
+            .unwrap_or_default()
     }
 
     fn asked(&mut self) -> Permission {
-        self.hears("the question", |did| if let Did::Wants(asked) = did { Some(asked.clone()) } else { None }).expect("a question")
+        self.hears("the question", |did| if let Did::Wants(asked) = did { Some(asked.clone()) } else { None })
+            .expect("a question")
     }
 
     fn stops(&mut self, turn: &str) {
+        self.look();
         let began = Instant::now();
         let done = stop(&self.store, &self.homes, &self.id, turn);
-        self.says(done.is_ok(), &format!("the stop came back ({:.1} s) {:?}", began.elapsed().as_secs_f32(), done.err()));
+        self.says(
+            done.is_ok(),
+            &format!("the stop came back ({:.1} s) {:?}", began.elapsed().as_secs_f32(), done.err()),
+        );
     }
 
     fn answers(&mut self, asked: &str, answer: &Answer) -> bool {
+        self.look();
         let began = Instant::now();
         let done = permit(&self.store, &self.homes, &self.id, asked, answer);
         println!("         the answer came back ({:.1} s) {:?}", began.elapsed().as_secs_f32(), done);
@@ -317,11 +386,20 @@ impl Lab {
 
     fn log(&self) {
         let all = events(&self.store, Some(&self.id), 0).unwrap_or_default();
-        println!("   log   {}", all.iter().rev().map(|event| format!("{:?}", event.what)).collect::<Vec<_>>().join(", "));
+        println!(
+            "   log   {}",
+            all.iter().rev().map(|event| format!("{:?}", event.what)).collect::<Vec<_>>().join(", ")
+        );
     }
 }
 
 fn sends(lab: &mut Lab) {
+    lab.sends("LATE made up");
+    lab.until("sent", |lab| lab.status().starts_with("sent"));
+    lab.busy(true);
+    let sql = "SELECT count(*) FROM node WHERE label = 'user' AND body LIKE 'LATE%'";
+    lab.until("written down", |lab| lab.store.conn.query_row(sql, [], |r| r.get::<_, i64>(0)).unwrap() > 0);
+    lab.busy(false);
     lab.sends("made up one");
     lab.until("a follow-up while it rests is sent", |lab| lab.status().starts_with("sent"));
     lab.busy(false);
