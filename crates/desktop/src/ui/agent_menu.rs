@@ -5,10 +5,12 @@ use super::model_menu::{self, Pick, PickMode, Shown};
 use super::picker::{self, Chosen, Looks};
 use super::popup::{Item, Opener, Opens, Row};
 use super::{Shared, icons};
-use agentmind_desktop::app::{Choice, HERE, Mode, Model, Reply, unchecked};
+use agentmind_desktop::app::{Choice, HERE, Login, Mode, Model, Reply, unchecked};
 use agentmind_desktop::graph::Agent;
 use agentmind_desktop::task::{Picked, STARTS};
 use agentmind_desktop::words;
+use gpui_kit::assets::IconName;
+use gpui_kit::component::h_flex;
 use gpui_kit::*;
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -18,14 +20,17 @@ pub struct AgentMenu {
     agent: Agent,
     /// Models are listed by the agent's program on the computer that the task is for.
     computer: String,
-    /// By computer and agent.
-    lists: HashMap<(String, &'static str), Reply<Vec<Model>>>,
+    /// By computer, agent and account.
+    lists: HashMap<Key, Reply<Vec<Model>>>,
     reading: Task<()>,
     opener: Entity<Opener>,
     modes: Entity<Opener>,
     /// The mode without checks, only for the next task with this agent on this computer.
-    free: Option<((String, &'static str), String)>,
+    free: Option<(Key, String)>,
+    accounts: Entity<Opener>,
 }
+
+type Key = (String, &'static str, Option<String>);
 
 impl EventEmitter<Chosen> for AgentMenu {}
 
@@ -42,6 +47,7 @@ impl AgentMenu {
             opener: cx.new(Opener::new),
             modes: cx.new(Opener::new),
             free: None,
+            accounts: cx.new(Opener::new),
         };
         this.read(cx);
         this
@@ -73,10 +79,10 @@ impl AgentMenu {
     fn read(&mut self, cx: &mut Context<Self>) {
         let backend = self.shared.backend.clone();
         let key = self.key();
-        let agent = self.agent;
+        let (agent, account) = (self.agent, self.account());
         self.reading = cx.spawn(async move |this, cx| {
             let computer = key.0.clone();
-            let list = cx.background_spawn(async move { backend.models(&computer, agent) }).await;
+            let list = cx.background_spawn(async move { backend.models(&computer, agent, account.as_deref()) }).await;
             let _ = this.update(cx, |this, cx| {
                 if this.lists.get(&key) != Some(&list) {
                     this.lists.insert(key, list);
@@ -87,8 +93,32 @@ impl AgentMenu {
         cx.notify();
     }
 
-    fn key(&self) -> (String, &'static str) {
-        (self.computer.clone(), self.agent.name())
+    fn key(&self) -> Key {
+        (self.computer.clone(), self.agent.name(), self.account())
+    }
+
+    /// Those of the agent, when there is something to choose. Another computer never hears of them.
+    fn logins(&self) -> Vec<Login> {
+        let all = if self.computer == HERE { self.shared.backend.accounts(self.agent) } else { Vec::new() };
+        if all.len() > 1 { all } else { Vec::new() }
+    }
+
+    /// The account that the task starts with, the one that was chosen last. None is the usual one.
+    pub fn account(&self) -> Option<String> {
+        let last = self.shared.last.borrow().accounts.get(self.agent.name()).cloned()?;
+        self.logins().into_iter().filter_map(|login| login.id).find(|id| *id == last)
+    }
+
+    fn pick_account(&mut self, account: Option<String>, cx: &mut Context<Self>) {
+        {
+            let (mut last, agent) = (self.shared.last.borrow_mut(), self.agent.name().to_string());
+            match account {
+                Some(id) => last.accounts.insert(agent, id),
+                None => last.accounts.remove(&agent),
+            };
+        }
+        self.read(cx);
+        cx.emit(Chosen);
     }
 
     fn list(&self) -> Option<&Reply<Vec<Model>>> {
@@ -172,6 +202,22 @@ impl AgentMenu {
         Opens::new("agent", "Agent", this, rows, button).opener(&menu.opener).anchor(Anchor::BottomLeft).aside()
     }
 
+    /// Nothing where the agent has only one account.
+    pub fn draw_account(this: &Entity<Self>, disabled: bool, cx: &App) -> Option<impl IntoElement + use<>> {
+        let menu = this.read(cx);
+        let (account, logins) = (menu.account(), menu.logins());
+        let name = logins.into_iter().find(|login| login.id == account)?.name;
+        let looks = Looks { bright: true, small: true, open: menu.accounts.read(cx).is_open(), disabled };
+        let words = h_flex().min_w_0().child(div().min_w_0().truncate().child(name.clone()));
+        let button = picker::button("Account", IconName::User.into(), words, looks, cx)
+            .accessibility_label(format!("Account: {name}"));
+        Some(
+            Opens::new("account", "Account", this, account_rows, button)
+                .opener(&menu.accounts)
+                .anchor(Anchor::BottomLeft),
+        )
+    }
+
     /// Nothing where no mode can be chosen.
     pub fn draw_mode(this: &Entity<Self>, disabled: bool, cx: &App) -> Option<impl IntoElement + use<>> {
         let menu = this.read(cx);
@@ -183,6 +229,17 @@ impl AgentMenu {
         let shown = Shown { id: mode.as_ref().map(|mode| mode.id.as_str()), name, narrow: false, disabled };
         Some(model_menu::mode_button(&menu.modes, this, mode_rows, shown, cx))
     }
+}
+
+fn account_rows(this: &Entity<AgentMenu>, cx: &mut App) -> Vec<Row> {
+    let menu = this.read(cx);
+    let now = menu.account();
+    let row = |login: Login| {
+        let (this, id) = (this.clone(), login.id.clone());
+        let take = move |_: &mut Window, cx: &mut App| this.update(cx, |this, cx| this.pick_account(id.clone(), cx));
+        Row::Item(Item { name: login.name.into(), now: login.id == now, take: Some(Rc::new(take)), ..Item::default() })
+    };
+    menu.logins().into_iter().map(row).collect()
 }
 
 fn mode_rows(this: &Entity<AgentMenu>, cx: &mut App) -> Vec<Row> {

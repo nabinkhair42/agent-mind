@@ -3,6 +3,7 @@
 use super::create_private;
 use crate::error::Res;
 use crate::graph::Agent;
+use agentmind::accounts;
 use agentmind::ingest::{Ingester, transcripts};
 use agentmind_messaging as messaging;
 use std::path::PathBuf;
@@ -77,7 +78,8 @@ impl Folders {
 
     /// Every transcript file the agents keep here.
     pub fn transcripts(&self) -> Vec<(Agent, PathBuf)> {
-        let mut all = transcripts(&[
+        let added = accounts::all(&self.data);
+        let mut folders = vec![
             (Agent::Claude, &self.claude),
             (Agent::Codex, &self.codex),
             (Agent::Copilot, &self.copilot),
@@ -86,7 +88,10 @@ impl Folders {
             (Agent::Cursor, &self.cursor),
             (Agent::Grok, &self.grok),
             (Agent::Cline, &self.cline),
-        ]);
+        ];
+        folders.extend(added.iter().map(|account| (account.agent, &account.folder)));
+        let mut all =
+            transcripts(&folders.iter().map(|(agent, folder)| (*agent, folder.as_path())).collect::<Vec<_>>());
         // AgentMind writes one down only because Cursor does not. If it ever does, that one counts.
         let mut ours = transcripts(&[(Agent::Cursor, &self.data.join("cursor"))]);
         ours.retain(|(_, file)| {

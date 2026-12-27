@@ -46,7 +46,7 @@ impl Board {
     /// What a card says beside the agent's mark. On the board of one project its name would be on every card.
     pub(super) fn place_name(&self, session: &Session) -> String {
         let agent = words::agent(session.agent).filter(|_| self.project.is_some());
-        agent.unwrap_or_else(|| words::project(&session.project)).into()
+        words::with_account(agent.unwrap_or_else(|| words::project(&session.project)), session.account.as_ref())
     }
 
     pub(super) fn card(
@@ -59,10 +59,21 @@ impl Board {
         let size = self.sizes.get(&session.id).and_then(|(_, size)| *size);
         let credit = words::out_of_credit(session, &self.today);
         let silent = session.needs_you.is_none() && session.failed.as_deref().is_some_and(no_answer);
-        let next = match credit.as_ref().and_then(|_| self.shared.next_agent(session)) {
-            _ if silent => Some(self.way_out(What::SendAgain, session, cx)),
-            next => next.map(|_| self.way_out(What::HandOver, session, cx)),
+        let ask = |what| Asked { id: session.id.clone(), what, at: None };
+        let ways = match credit {
+            _ if silent => vec![self.way_out(ask(What::SendAgain), None, cx)],
+            None => Vec::new(),
+            Some(_) => {
+                let accounts = self.shared.other_accounts(session).into_iter().map(|login| {
+                    (Asked { at: login.id.clone(), ..ask(What::OtherAccount) }, Some(words::go_on_as(&login)))
+                });
+                let next = self.shared.next_agent(session).map(|_| (ask(What::HandOver), None));
+                accounts.chain(next).map(|(asked, name)| self.way_out(asked, name, cx)).collect()
+            }
         };
+        // Their words begin where those above them do. A line of its own, because a card has no room for both in one.
+        let ways = (!ways.is_empty())
+            .then(|| h_flex().flex_wrap().px(theme::NEAR - theme::TIGHT).pb(theme::TIGHT).children(ways));
         let theme = cx.theme();
         let quiet = theme.muted_foreground;
         let latest = &session.latest;
@@ -139,26 +150,24 @@ impl Board {
                         .children(line),
                 )
                 .children(footer.map(|f| f.pt(px(7.)).pb(theme::TIGHT)))
-                .children(next)
+                .children(ways)
                 .when(selected, |d| d.child(ring())),
         )
     }
 
     /// The way out of used-up credit or of silence, in words as quiet as those above it.
-    fn way_out(&self, what: What, session: &Session, cx: &mut Context<Self>) -> AnyElement {
-        let (id, quiet) = (session.id.clone(), cx.theme().muted_foreground);
-        let (name, _) = session_menu::face(what, &id, &self.shared);
-        let button = parts::quiet("way-out", name)
+    fn way_out(&self, asked: Asked, name: Option<String>, cx: &mut Context<Self>) -> Div {
+        let quiet = cx.theme().muted_foreground;
+        let name = name.unwrap_or_else(|| session_menu::face(asked.what, &asked.id, &self.shared).0.into());
+        let button = parts::quiet(SharedString::from(name.clone()), name)
             .xsmall()
             .h(px(20.))
             .px(theme::TIGHT)
             .rounded(theme::MENU_ROW_RADIUS)
             .text_color(quiet);
-        let button = button.on_click(cx.listener(move |_, _, _, cx| cx.emit(Asked { id: id.clone(), what, at: None })));
+        let button = button.on_click(cx.listener(move |_, _, _, cx| cx.emit(asked.clone())));
         // A click here is not one on the card.
-        let button = div().on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation()).child(button);
-        // Its words begin where those above them do. A line of its own, because a card has no room for both in one.
-        h_flex().px(theme::NEAR - theme::TIGHT).pb(theme::TIGHT).child(button).into_any_element()
+        div().on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation()).child(button)
     }
 
     pub(super) fn with_menu(
@@ -177,6 +186,7 @@ fn pressable(session: &Session, more: &[&str]) -> Stateful<Div> {
     let ago = words::ago(session.at, now());
     let mut label = vec![session.title.as_str(), words::project(&session.project), &ago];
     label.extend(words::agent(session.agent));
+    label.extend(session.account.as_ref().map(|account| &*account.name));
     label.extend(words::computer(session));
     let worktree = words::worktree(session);
     label.extend(worktree.as_deref());

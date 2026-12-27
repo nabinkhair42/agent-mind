@@ -142,6 +142,8 @@ pub struct LastTask {
     pub picked: BTreeMap<String, Picked>,
     /// By agent: the id of its mode.
     pub modes: BTreeMap<String, String>,
+    /// By agent: the id of an account that the person added. None is the usual one.
+    pub accounts: BTreeMap<String, String>,
 }
 
 impl LastTask {

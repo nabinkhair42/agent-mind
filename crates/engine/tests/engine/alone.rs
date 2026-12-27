@@ -154,7 +154,7 @@ pub fn a_stop_holds_up_the_queue(here: &Here) {
 pub fn a_task_begins_in_any_folder(here: &Here) {
     let Here { root, app, .. } = here;
     let new = root.join("new");
-    let task = || app.start_task(HERE, Agent::Codex, new.to_str().unwrap(), "Begin a shop", &Default::default());
+    let task = || app.start_task(HERE, Agent::Codex, None, new.to_str().unwrap(), "Begin a shop", &Default::default());
     assert!(task().is_err_and(|e| e.contains("no longer there")));
     fs::create_dir(&new).unwrap();
     task().unwrap();
@@ -171,7 +171,7 @@ pub fn a_task_has_a_worktree_of_its_own(here: &Here) -> PathBuf {
     fs::write(shop.join("draft.rs"), "draft\n").unwrap();
     let starts = app.starts(cwd).unwrap();
     assert!(starts[0].starts_with("refs/heads/"), "{starts:?}");
-    let task = |text: &str| app.start_in_worktree(Agent::Codex, cwd, &starts[0], text, &Default::default());
+    let task = |text: &str| app.start_in_worktree(Agent::Codex, None, cwd, &starts[0], text, &Default::default());
     fs::write(root.join("refuse"), "").unwrap();
     assert!(task("Will not start").is_err());
     fs::remove_file(root.join("refuse")).unwrap();

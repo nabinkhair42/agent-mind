@@ -7,6 +7,7 @@ use crate::ingest::Agent;
 use crate::store::held;
 use rusqlite::Connection;
 use serde_json::{Value, json};
+use std::collections::HashMap;
 use std::fs;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
@@ -39,6 +40,48 @@ pub struct Account {
 #[derive(Clone, Copy, PartialEq, Debug, thiserror::Error)]
 #[error("The account of this session was removed from AgentMind.")]
 pub struct Removed;
+
+/// One of the accounts of an agent, as the window names it.
+#[derive(Clone, PartialEq, Debug)]
+pub struct Login {
+    /// None is the one that the agent has anyway.
+    pub id: Option<String>,
+    pub name: String,
+}
+
+/// The list as it was when it was read, for whoever looks up many sessions.
+pub struct Accounts {
+    data: PathBuf,
+    all: Vec<Account>,
+}
+
+impl Accounts {
+    pub fn read(data: &Path) -> Self {
+        Self { data: data.into(), all: all(data) }
+    }
+
+    /// The accounts of an agent, the usual one first.
+    pub fn logins(&self, agent: Agent) -> Vec<Login> {
+        let added = self.all.iter().filter(|account| account.agent == agent);
+        let added = added.map(|account| Login { id: Some(account.id.clone()), name: account.name.clone() });
+        std::iter::once(Login { id: None, name: USUAL.into() }).chain(added).collect()
+    }
+
+    pub fn of(&self, transcript: &Path) -> Result<Option<&Account>, Removed> {
+        let known = self.all.iter().find(|account| transcript.starts_with(&account.folder));
+        if known.is_none() && transcript.starts_with(folders(&self.data)) { Err(Removed) } else { Ok(known) }
+    }
+
+    pub fn account(&self, id: &str) -> Option<&Account> {
+        self.all.iter().find(|account| account.id == id)
+    }
+
+    /// The one with this id. None when its agent has only the usual one, because then nobody has to know which one it is.
+    pub fn login(&self, agent: Agent, id: Option<&str>) -> Option<Login> {
+        let logins = self.logins(agent);
+        if logins.len() < 2 { None } else { logins.into_iter().find(|login| login.id.as_deref() == id) }
+    }
+}
 
 /// Held while the list changes.
 static CHANGING: Mutex<()> = Mutex::new(());
@@ -151,10 +194,7 @@ pub fn remove(data: &Path, id: &str) -> Res<()> {
 
 /// Whose a transcript is, by the folder that it lies in. None is the account that its agent has anyway.
 pub fn of(data: &Path, transcript: &Path) -> Result<Option<Account>, Removed> {
-    if !transcript.starts_with(folders(data)) {
-        return Ok(None);
-    }
-    all(data).into_iter().find(|account| transcript.starts_with(&account.folder)).map(Some).ok_or(Removed)
+    Accounts::read(data).of(transcript).map(|account| account.cloned())
 }
 
 /// The same for whoever has only the graph. One in memory has no accounts.
@@ -162,6 +202,25 @@ pub(crate) fn of_graph(conn: &Connection, transcript: &Path) -> Result<Option<Ac
     folder_of(conn).map_or(Ok(None), |data| of(data, transcript))
 }
 
+/// The account of every session here whose agent has several.
+pub fn by_session(conn: &Connection) -> rusqlite::Result<HashMap<String, Login>> {
+    let Some(known) = folder_of(conn).map(Accounts::read).filter(|known| !known.all.is_empty()) else {
+        return Ok(HashMap::new());
+    };
+    let login = |path: &str| {
+        let account = known.of(Path::new(path)).ok()?;
+        known.login(Agent::of_source(path), account.map(|account| &*account.id))
+    };
+    let mut rows = conn.prepare_cached("SELECT session, path FROM source ORDER BY modified")?;
+    let mut found = HashMap::new();
+    for row in rows.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))? {
+        let (session, path) = row?;
+        found.extend(login(&path).map(|login| (format!("session:{session}"), login)));
+    }
+    Ok(found)
+}
+
+/// AgentMind's folder, from its graph.
 fn folder_of(conn: &Connection) -> Option<&Path> {
     Path::new(conn.path()?).parent().filter(|path| !path.as_os_str().is_empty())
 }

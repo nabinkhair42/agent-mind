@@ -34,13 +34,14 @@ impl SessionView {
         if room >= theme::WITH_STATE {
             return beside
                 .child(mark(session.agent, cx))
+                .children(session.account.as_ref().map(|account| div().child(account.name.clone())))
                 .child(parts::badge(tone, words::state(session), cx))
                 .children(show)
                 .into_any_element();
         }
         let words = SharedString::from(format!(
             "{} · {}",
-            words::agent(session.agent).unwrap_or("Unknown agent"),
+            words::with_account(words::agent(session.agent).unwrap_or("Unknown agent"), session.account.as_ref()),
             words::state(session)
         ));
         let beside = beside

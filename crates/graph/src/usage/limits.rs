@@ -70,6 +70,11 @@ pub(super) fn keep(tx: &Transaction, mut limits: Vec<Limit>, account: Option<Acc
     limits.iter().try_for_each(|l| put.execute(params![l.agent, l.minutes, l.used, l.until, l.at]).map(drop))
 }
 
+/// Those of an account that the person removed.
+pub fn forget_limits(conn: &Connection, account: &str) -> Result<()> {
+    conn.execute("DELETE FROM allowance WHERE agent = ?1", [account]).map(drop)
+}
+
 /// By agent, the shortest window first and a limit of money last.
 pub fn limits(conn: &Connection) -> Result<Vec<Limit>> {
     conn.prepare_cached("SELECT agent, minutes, used, until, at FROM allowance ORDER BY agent, minutes = 0, minutes")?

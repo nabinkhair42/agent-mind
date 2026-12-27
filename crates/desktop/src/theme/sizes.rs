@@ -192,6 +192,8 @@ pub const OVERLAP: Pixels = COMPOSER_RADIUS;
 /// In Settings: the least a row's text takes before its control goes below it, and a field.
 pub const SETTING: Pixels = px(120.);
 pub const SETTING_ROW: Pixels = px(60.);
+/// The terminal in which a person signs in to an account.
+pub const SIGN_IN: Pixels = px(240.);
 pub const SETTING_TITLE: Pixels = px(30.);
 pub const FIELD: Pixels = px(240.);
 /// The page Usage is wider than the others: its column, the total at the left of its chart, and the chart with the room for

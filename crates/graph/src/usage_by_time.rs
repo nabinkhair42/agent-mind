@@ -1,5 +1,6 @@
 //! The tokens of all sessions by hour or by day, for the page Usage. See `usage` for where the numbers come from.
 
+use crate::accounts;
 use crate::live;
 use crate::usage::{APART, SPENT, Spent, waits};
 use rusqlite::{Connection, Result, params};
@@ -27,7 +28,7 @@ pub struct Used {
 pub struct Part {
     /// Its number as in `Store::computers`, or `HERE`.
     pub computer: i64,
-    /// `Agent::name`.
+    /// `Agent::name`, and behind a `/` the name of the account when the agent has several on this computer.
     pub agent: String,
     /// Empty for an unknown one.
     pub model: String,
@@ -71,7 +72,9 @@ impl Used {
             sums.total += part.spent;
             sums.times[part.time] += part.spent;
             agents.entry(&part.agent).or_default().0 += part.spent;
-            *models.entry((&part.agent, &part.model)).or_default() += part.spent;
+            // An account has the same models.
+            let agent = part.agent.split('/').next().unwrap_or_default();
+            *models.entry((agent, &part.model)).or_default() += part.spent;
         }
         for of in self.sessions.iter().filter(|of| shown(of.computer, &of.agent)) {
             sums.sessions += of.count;
@@ -79,7 +82,7 @@ impl Used {
         }
         sums.agents = agents.into_iter().map(|(agent, (spent, count))| (agent.clone(), spent, count)).collect();
         sums.models =
-            models.into_iter().map(|((agent, model), spent)| ((agent.clone(), model.clone()), spent)).collect();
+            models.into_iter().map(|((agent, model), spent)| ((agent.to_string(), model.clone()), spent)).collect();
         sums.agents.sort_by_key(|(_, spent, _)| -spent.tokens.total());
         sums.models.sort_by_key(|(_, spent)| -spent.tokens.total());
         sums
@@ -119,11 +122,14 @@ fn at(conn: &Connection, past: Past, now: i64, apart: impl Fn(i64) -> bool) -> R
          SELECT session, n, agent, model, {} FROM time CROSS JOIN usage ON at >= begins AND at < ends GROUP BY session, n, agent, model, {APART}",
         *SPENT
     ))?;
-    let mut rows = rows.query([format!("{begins:?}")])?;
+    let (logins, mut rows) = (accounts::by_session(conn)?, rows.query([format!("{begins:?}")])?);
     let (mut parts, mut seen) =
         (BTreeMap::<(i64, String, String, usize), Spent>::new(), HashSet::<(i64, String, String)>::new());
     while let Some(row) = rows.next()? {
-        let (session, agent): (String, String) = (row.get(0)?, row.get(2)?);
+        let (session, mut agent): (String, String) = (row.get(0)?, row.get(2)?);
+        if let Some(login) = logins.get(&session) {
+            agent = format!("{agent}/{}", login.name);
+        }
         let computer = crate::team::from_computer(&session).unwrap_or(HERE);
         if computer != HERE && apart(computer) {
             continue;

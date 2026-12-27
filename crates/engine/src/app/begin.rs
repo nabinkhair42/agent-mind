@@ -13,10 +13,12 @@ use agentmind_sync::{self as sync, Delivery, Near};
 impl App {
     /// The models that an agent on a computer offers for a new task. Empty means that the agent decides. Takes a few seconds
     /// the first time, and 10 at most here. After it `modes` knows those of this agent too.
-    pub fn models(&self, computer: &str, agent: Agent) -> Reply<Vec<Model>> {
+    /// `account` is one of `accounts` of this computer, or None for the usual one.
+    pub fn models(&self, computer: &str, agent: Agent, account: Option<&str>) -> Reply<Vec<Model>> {
         let homes = self.folders.homes();
         let models = match computer {
-            HERE => messaging::task_models(&homes, agent).map_err(|e| hide(&text(e))),
+            HERE => messaging::task_models(&homes, agent, self.account(agent, account)?.as_ref())
+                .map_err(|e| hide(&text(e))),
             _ => self.team.ask(computer, async |team| team.models(computer, agent.name()).await).map(their_models),
         };
         if !matches!(agent, Agent::Claude | Agent::Codex) && models.is_ok() {
@@ -54,9 +56,9 @@ impl App {
     /// The models for an agent that is to go on with the work of a session, on the computer of that one. The error also says
     /// why it cannot.
     pub fn next_models(&self, session: &str, agent: Agent) -> Reply<Vec<Model>> {
-        let Some((computer, _)) = self.elsewhere(session)? else { return self.models(HERE, agent) };
+        let Some((computer, _)) = self.elsewhere(session)? else { return self.models(HERE, agent, None) };
         self.team.ask(&computer, async |team| team.hands_over(&computer).await)?;
-        self.models(&computer, agent)
+        self.models(&computer, agent, None)
     }
 
     /// Whether a new task can start with an agent on a computer. With the others than Claude Code and Codex only its person
@@ -88,17 +90,26 @@ impl App {
         crate::team::session_models(&self.folders, session.trim_start_matches("session:"))
     }
 
-    /// Can take half a minute: the agent has to start before it says which session it is.
-    pub fn start_task(&self, computer: &str, agent: Agent, folder: &str, task: &str, choice: &Choice) -> Reply<String> {
+    /// Can take half a minute: the agent has to start before it says which session it is. `account` is as in `models`. Another
+    /// computer never hears of one.
+    pub fn start_task(
+        &self,
+        computer: &str,
+        agent: Agent,
+        account: Option<&str>,
+        folder: &str,
+        task: &str,
+        choice: &Choice,
+    ) -> Reply<String> {
         if computer != HERE {
             return self.start_there([computer, folder, task], async |team, id, task| {
                 team.new_task(computer, id, agent.name(), folder, task, choice).await
             });
         }
         // Any folder, because the person at this computer chose it.
-        let folder = there(folder)?;
+        let (folder, account) = (there(folder)?, self.account(agent, account)?);
         // The reason can repeat what the agent printed.
-        self.agents.start_in(&self.folders, agent, folder, task, choice).map_err(|e| hide(&text(e)))
+        self.agents.start_in(&self.folders, agent, account.as_ref(), folder, task, choice).map_err(|e| hide(&text(e)))
     }
 
     /// Has another agent go on with the work of a session, in its folder and on its computer, and returns the new session.
@@ -106,7 +117,7 @@ impl App {
     pub fn go_on_with(&self, session: &str, agent: Agent, task: &str, choice: &Choice) -> Reply<String> {
         let Some((computer, there)) = self.elsewhere(session)? else {
             let folder = super::folder(&self.graph()?.main, session)?;
-            return self.start_task(HERE, agent, &folder.to_string_lossy(), task, choice);
+            return self.start_task(HERE, agent, None, &folder.to_string_lossy(), task, choice);
         };
         self.start_there([&computer, &there, task], async |team, id, task| {
             team.go_on(&computer, id, &there, agent.name(), task, choice).await

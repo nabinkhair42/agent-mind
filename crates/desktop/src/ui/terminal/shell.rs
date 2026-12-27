@@ -105,13 +105,20 @@ pub struct Shell {
 
 impl Shell {
     /// Starts a program, so never on the window's thread.
-    pub fn start(folder: &Path, size: Size, dark: bool, told: async_channel::Sender<Told>) -> io::Result<Self> {
-        Self::start_with(login_shell(), folder, size, dark, told)
+    pub fn start(
+        folder: &Path,
+        more: &[(String, String)],
+        size: Size,
+        dark: bool,
+        told: async_channel::Sender<Told>,
+    ) -> io::Result<Self> {
+        Self::start_with(login_shell(), folder, more, size, dark, told)
     }
 
     fn start_with(
         program: Option<tty::Shell>,
         folder: &Path,
+        more: &[(String, String)],
         size: Size,
         dark: bool,
         told: async_channel::Sender<Told>,
@@ -127,7 +134,7 @@ impl Shell {
         let options = Options {
             shell: program,
             working_directory: Some(folder.into()),
-            env: environment(|name| std::env::var_os(name).is_some()),
+            env: environment(|name| std::env::var_os(name).is_some()).into_iter().chain(more.iter().cloned()).collect(),
             ..Options::default()
         };
         let program = tty::new(&options, size.into(), 0)?;
@@ -142,7 +149,7 @@ impl Shell {
     /// `sh` reads no file of the person who runs the tests.
     #[cfg(all(test, unix))]
     pub fn start_in_sh(folder: &Path, size: Size, told: async_channel::Sender<Told>) -> io::Result<Self> {
-        Self::start_with(Some(tty::Shell::new("/bin/sh".into(), vec![])), folder, size, true, told)
+        Self::start_with(Some(tty::Shell::new("/bin/sh".into(), vec![])), folder, &[], size, true, told)
     }
 
     pub fn write(&self, bytes: impl Into<Cow<'static, [u8]>>) {

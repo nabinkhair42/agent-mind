@@ -18,7 +18,7 @@ use super::{OpenSession, Shared, folded, now, still};
 use crate::changes_view::{Arranged, Changes, Unchanged};
 use crate::files_view::FilesView;
 use crate::theme;
-use agentmind_desktop::app::Detail;
+use agentmind_desktop::app::{Allowance, Detail};
 use agentmind_desktop::files::Root;
 use agentmind_desktop::graph::{Hit, Session, State};
 use agentmind_desktop::words;
@@ -120,6 +120,9 @@ impl SessionView {
                 Did::Asked => this.show_context(window, cx),
                 Did::Attached(line) => this.run_in_terminal(line.clone(), window, cx),
                 Did::Restore => cx.emit(Asked { id: this.session.id.clone(), what: What::Restore, at: None }),
+                Did::OtherAccount(at) => {
+                    cx.emit(Asked { id: this.session.id.clone(), what: What::OtherAccount, at: at.clone() })
+                }
                 Did::Moved(id) => cx.emit(OpenSession { id: id.clone(), hit: None }),
             }),
             // The record can show a message that was on its way, in the same moment.
@@ -327,7 +330,9 @@ impl SessionView {
             let _ = this.update_in(cx, |this, window, cx| match detail {
                 Ok(detail) => {
                     let agent = this.session.agent;
-                    let left = detail.left.iter().find(|left| Some(left.agent) == agent).cloned();
+                    let account = &this.session.account;
+                    let own = |left: &&Allowance| Some(left.agent) == agent && left.account == *account;
+                    let left = detail.left.iter().find(own).cloned();
                     this.composer.update(cx, |c, _| (c.usage, c.left) = (detail.usage.clone(), left));
                     this.composer
                         .update(cx, |c, cx| c.show_queue(detail.queue.clone(), known, &detail.today, window, cx));

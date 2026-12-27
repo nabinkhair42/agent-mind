@@ -14,7 +14,7 @@ pub use steps::{Many, bare, doing, looked, said, step};
 pub use time::{ago, clock, ended, lasts, moment, thinking, time, time_short, took, worked};
 pub use usage::{left, money, money_short, span, told, used};
 
-use crate::app::{Part, Tokens, Window, no_answer, shown_path, unsure};
+use crate::app::{Login, Part, Tokens, Window, no_answer, shown_path, unsure};
 use crate::board::Column;
 use crate::graph::{Agent, Commit, Paused, Session, State, SubAgent, SubAgentState};
 use crate::worktrees::Left;
@@ -37,6 +37,26 @@ pub fn agent(agent: Option<Agent>) -> Option<&'static str> {
 /// The name beside what it says in the conversation.
 pub fn speaker(agent: Option<Agent>) -> &'static str {
     agent.map_or("Agent", crate::app::speaker)
+}
+
+/// An agent with the name of its account, when it has several: "Claude Code · Work".
+pub fn with_account(name: &str, account: Option<&Login>) -> String {
+    account.map_or(name.into(), |account| format!("{name} · {}", account.name))
+}
+
+/// The button for that.
+pub fn go_on_as(login: &Login) -> String {
+    format!("Continue with {}", login.name)
+}
+
+/// What the person has to know before another account goes on with a session.
+pub fn other_account(name: &str, agent: Option<Agent>) -> String {
+    let how = match agent {
+        Some(Agent::Claude) => format!("{name} gets the whole conversation"),
+        // There is no way to give Codex a session of another folder.
+        _ => format!("{name} gets a summary of this conversation and its last messages"),
+    };
+    format!("{how}, and its organization may be able to read it.")
 }
 
 /// What a mode without checks means, for the question before it is turned on. `here` is for this device.

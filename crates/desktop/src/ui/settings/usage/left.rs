@@ -15,15 +15,16 @@ pub fn cards(all: Vec<&Allowance>, now: i64, cx: &App) -> Vec<impl IntoElement +
 }
 
 fn card(left: &Allowance, now: i64, cx: &App) -> impl IntoElement + use<> {
-    let name = words::agent(Some(left.agent)).unwrap_or_default();
+    let name = words::with_account(words::agent(Some(left.agent)).unwrap_or_default(), left.account.as_ref());
+    let [id, label] = [format!("left-{name}"), format!("What is left of {name}")];
     let told = words::told(left, now).map(|told| div().flex_none().child(told).into_any_element());
     let title =
         h_flex().min_w_0().gap(theme::CLOSE).child(sign(Some(left.agent), cx)).child(div().truncate().child(name));
     let rows = left.windows.iter().map(|window| row(window, now, cx));
     panel::tray(cx)
-        .id(SharedString::from(format!("left-{}", left.agent.name())))
+        .id(SharedString::from(id))
         .role(Role::Group)
-        .aria_label(format!("What is left of {name}"))
+        .aria_label(label)
         .flex_1()
         .min_w(theme::LEFT_CARD)
         .child(named(title, told, cx))

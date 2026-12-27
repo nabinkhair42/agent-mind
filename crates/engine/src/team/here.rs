@@ -94,14 +94,14 @@ impl Handler for Here {
         }
         let text = attached::unpack(&self.folders.data, &sender.id, text).map_err(app::text)?;
         let store = Store::open(&self.folders.graph()).map_err(app::text)?;
-        let id = messaging::start_in(&store, &self.folders.homes(), known(agent)?, &folder, &text, choice)
+        let id = messaging::start_in(&store, &self.folders.homes(), known(agent)?, &folder, None, &text, choice)
             .map_err(|e| clean(&app::text(e)))?;
         self.agents.wake();
         Ok(id)
     }
 
     fn models(&self, agent: &str) -> Reply<Vec<Model>> {
-        messaging::task_models(&self.folders.homes(), known(agent)?).map_err(text)
+        messaging::task_models(&self.folders.homes(), known(agent)?, None).map_err(text)
     }
 
     fn task_modes(&self, agent: &str) -> Reply<Modes> {
@@ -189,6 +189,9 @@ impl Handler for Here {
             .filter(|agent| !matches!(agent, Agent::Claude | Agent::Codex))
             .map(|agent| agent.name().into())
             .collect();
+        // Added accounts have an id there and no agent's name. Nothing of them leaves this computer.
+        let mut limits = agentmind::usage::limits(&store.conn).unwrap_or_default();
+        limits.retain(|limit| Agent::named(&limit.agent).is_some());
         Live {
             sessions,
             folders,
@@ -204,7 +207,7 @@ impl Handler for Here {
             switches: true,
             modes: true,
             takes_files: true,
-            limits: agentmind::usage::limits(&store.conn).unwrap_or_default(),
+            limits,
             version: crate::start::VERSION.into(),
             ..Default::default()
         }
