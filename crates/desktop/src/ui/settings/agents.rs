@@ -2,7 +2,7 @@
 
 use super::super::parts::{self, Tone};
 use super::super::{Shared, icons::mark};
-use super::{Page, card, heading, still_loading};
+use super::{Page, card, heading, row, still_loading};
 use crate::theme;
 use agentmind_desktop::app::AgentState;
 use agentmind_desktop::graph::{Agent, Session};
@@ -10,6 +10,7 @@ use agentmind_desktop::settings::{Standing, absent, change_add_on, standing};
 use agentmind_desktop::words::{self, AddOn};
 use gpui_kit::component::button::Button;
 use gpui_kit::component::clipboard::Clipboard;
+use gpui_kit::component::switch::Switch;
 use gpui_kit::component::{ActiveTheme as _, IconName, Sizable as _, WindowExt as _, h_flex, v_flex};
 use gpui_kit::*;
 use std::sync::Arc;
@@ -26,6 +27,8 @@ const AGENTS: [Agent; 9] = [
     Agent::Cline,
 ];
 
+const ANY_ACCOUNT: &str = "Go on with another account";
+
 pub struct Agents {
     shared: Shared,
     sessions: Vec<Arc<Session>>,
@@ -35,6 +38,8 @@ pub struct Agents {
     /// The add-on is being added or removed, and why that did not work the last time.
     changing: bool,
     failed: Option<String>,
+    /// Sessions of Claude Code go on with whoever is signed in, because the person said so once.
+    any_account: bool,
     _watch: Subscription,
 }
 
@@ -53,6 +58,7 @@ impl Agents {
             checking: false,
             changing: false,
             failed: None,
+            any_account: false,
             _watch: watch,
         };
         this.check(cx);
@@ -71,11 +77,15 @@ impl Agents {
         }
         self.checking = true;
         cx.notify();
+        let backend = self.shared.backend.clone();
+        let any = cx.background_spawn(async move { backend.any_claude_account() });
         let ask = AGENTS.map(|agent| {
             let backend = self.shared.backend.clone();
             cx.background_spawn(async move { backend.agent(agent) })
         });
         cx.spawn(async move |this, cx| {
+            let any = any.await;
+            let _ = this.update(cx, |this, _| this.any_account = any);
             for (ix, answer) in ask.into_iter().enumerate() {
                 let answer = answer.await;
                 let _ = this.update(cx, |this, cx| {
@@ -111,6 +121,20 @@ impl Agents {
             let done = cx.background_spawn(async move { change_add_on(&backend, change) }).await;
             let _ = this.update(cx, |this, cx| {
                 (this.changing, this.failed) = (false, done.err());
+                this.check(cx);
+            });
+        })
+        .detach();
+    }
+
+    fn ask_for_account(&mut self, cx: &mut Context<Self>) {
+        self.any_account = false;
+        cx.notify();
+        let backend = self.shared.backend.clone();
+        cx.spawn(async move |this, cx| {
+            let done = cx.background_spawn(async move { backend.set_any_claude_account(false) }).await;
+            let _ = this.update(cx, |this, cx| {
+                this.failed = done.err();
                 this.check(cx);
             });
         })
@@ -185,7 +209,17 @@ impl Agents {
             .child(h_flex().flex_wrap().gap_x(theme::APART).gap_y(theme::NEAR).child(text).children(add_on))
             .children(command)
             .children(failed);
-        card(name, Some(state.into_any_element()), [said.into_any_element()], None, cx)
+        // Only the question in a session switches it on.
+        let any = (agent == Agent::Claude && self.any_account).then(|| {
+            let switch = Switch::new("any-account")
+                .accessibility_label(ANY_ACCOUNT)
+                .checked(true)
+                .on_click(cx.listener(|this, _, _, cx| this.ask_for_account(cx)));
+            let note =
+                "Sessions of another Claude account go on with the one you are signed in with, without a question.";
+            row("any-account-note", ANY_ACCOUNT, Ok(note.into()), switch, cx).into_any_element()
+        });
+        card(name, Some(state.into_any_element()), std::iter::once(said.into_any_element()).chain(any), None, cx)
     }
 }
 

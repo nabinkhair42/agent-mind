@@ -4,7 +4,8 @@ use super::delivery::with_pictures;
 use super::modes::NOT_YOURS;
 use super::queue::{check, enqueue, may_choose, named};
 use super::{
-    Agent, AgentState, Blocked, Homes, Res, What, acp, agents, free, is_id, note_of, opencode, runs_itself, vscode,
+    Agent, AgentState, Blocked, Homes, Res, What, acp, agents, claude, free, is_id, note_of, opencode, runs_itself,
+    vscode,
 };
 use agentmind::models::{Choice, Model};
 use agentmind::modes::{self, Mode};
@@ -127,7 +128,7 @@ fn starts(
     }
     let taken = || with_pictures(&homes.data, text, sender);
     let session = match agent {
-        Agent::Claude => agents::start_claude(&homes.data, folder, None, sender, text, choice),
+        Agent::Claude => claude::start(&homes.data, folder, None, sender, text, choice),
         Agent::Codex => agents::start_codex(folder, None, text, choice),
         // A teammate's task would run with nobody beside it who can answer what the agent asks.
         _ if sender.is_some() => Err("Only the person at that computer can start this agent.".into()),
@@ -246,9 +247,7 @@ fn forked(store: &Store, homes: &Homes, agent: Agent, session: &str, text: &str)
         return Err(Blocked::TranscriptGone.into());
     }
     match agent {
-        Agent::Claude => {
-            agents::start_claude(&homes.data, &known_project(store, cwd)?, Some(session), None, text, &choice)
-        }
+        Agent::Claude => claude::start(&homes.data, &known_project(store, cwd)?, Some(session), None, text, &choice),
         Agent::Codex => agents::start_codex(&known_project(store, cwd)?, Some(session), text, &choice),
         Agent::OpenCode => {
             let copy = opencode::fork(&homes.opencode, session, None)?;

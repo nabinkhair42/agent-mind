@@ -1,22 +1,22 @@
-//! Goes on with a finished Claude Code session: starts it again in the background with the follow-up that waits for it.
-//!
-//! Claude Code never writes to a session that is open somewhere else. It starts a copy instead, reports success, and
-//! gives the words to the copy. So its answer is not believed: the id it prints has to be the session's own, and the
-//! follow-up counts as arrived only when the session's transcript shows it.
+//! Claude Code. A task that AgentMind starts and a finished session that it goes on with run in a program of its own
+//! (`line.rs`). A session that is open in a window of the person, or in Claude Code's own background, takes its follow-ups
+//! through the add-on.
 
+pub mod account;
 mod asked;
+pub mod line;
 mod live;
 mod mode;
 mod open;
 mod settings;
+mod trust;
 
-pub use live::listen;
-
-use crate::agents::{BUILT_IN, QUICK, SLOW, agent, claude_choice, claude_rows, run, signed_in};
+use crate::agents::{BUILT_IN, QUICK, agent, claude, claude_choice, claude_rows, claude_sessions as theirs, signed_in};
+use crate::delivery::{Claimed, deliver_to, waiting, with_pictures};
 use crate::modes::NOT_YOURS;
 use crate::{
-    Agent, AgentState, Blocked, CLAUDE_KEEPS, Command, Error, FollowUps, Homes, REFUSED, Res, UNSURE, caught_up, claim,
-    command, free, mod_is_new, next_mode, offered, plugin_alive, set_status,
+    Agent, AgentState, Blocked, CLAUDE_KEEPS, Command, Error, FollowUps, Homes, LiveSession, Res, Tell, caught_up,
+    claim, free, mod_is_new, next_mode, offered, plugin_alive, set_status, signal, source,
 };
 use agentmind::models::Choice;
 use agentmind::modes;
@@ -24,10 +24,11 @@ use agentmind::modes::BYPASS;
 use agentmind::store::{Store, held};
 use agentmind::team::NOT_TYPED;
 use agentmind::turns::PAUSED;
-use mode::{keeps, mode, modes};
+use line::{Opens, Rights, Session, in_mode};
 pub(crate) use mode::{last_mode, present};
+use mode::{mode, modes};
 pub(crate) use open::note_job;
-pub use open::{attach, follow, job_turn, permit, stop, wait_for_answer};
+pub use open::{attach, follow, job_turn, wait_for_answer};
 use serde_json::Value;
 pub use settings::in_shell;
 pub(crate) use settings::{renew_copy, server, with_mod};
@@ -35,6 +36,8 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
+pub(crate) use trust::config;
+use trust::trusted;
 
 /// How long a follow-up for a session that is open, but cannot take it, waits before Claude Code is asked again.
 const REST: Duration = Duration::from_secs(15);
@@ -43,6 +46,52 @@ const ASKS: &str = "default";
 /// The one mode that the mod can turn on in a session that is open.
 pub(crate) const PLAN: &str = "plan";
 pub(crate) const MODE: &str = "--permission-mode";
+
+/// As `messaging::listen`.
+pub fn listen(data: &Path, session: &str, tell: &mut Tell) -> Res<bool> {
+    match () {
+        _ if line::has(session) => line::listen(session, tell),
+        _ if account::asks(session) => account::listen(session, tell),
+        _ => live::listen(data, session, tell),
+    }
+}
+
+/// As `messaging::stop`. True when nobody else says how the turn ended.
+pub fn stop(data: &Path, session: &str, turn: &str) -> Res<bool> {
+    if line::has(session) { line::stop(session, turn) } else { open::stop(data, session, turn) }
+}
+
+pub fn permit(data: &Path, session: &str, id: &str, answer: &agentmind::live::Answer) -> Res<()> {
+    match () {
+        _ if line::has(session) => line::permit(session, id, answer),
+        _ if account::asks(session) => account::permit(data, session, id, answer),
+        _ => open::permit(data, session, id, answer),
+    }
+}
+
+/// The open sessions: those that AgentMind runs, those that wait for a word about the account, and what Claude Code lists.
+pub fn sessions(store: &Store, data: &Path) -> Res<Vec<LiveSession>> {
+    let ours = line::programs();
+    let mut rows = match claude_rows(&[]) {
+        // It does not say what else is open, and never will.
+        Err(Error::NoCommand(_) | Error::Blocked(_)) => Ok(Vec::new()),
+        rows => rows,
+    };
+    if let Ok(rows) = &mut rows {
+        let own = |row: &Value| ours.iter().any(|(id, pid)| row["sessionId"] == id.as_str() && row["pid"] == *pid);
+        rows.retain(|row| !own(row)); // They are known better, also those that end now.
+    }
+    let elsewhere = rows.iter().flatten();
+    let elsewhere: Vec<_> =
+        elsewhere.filter_map(|row| Some((row["sessionId"].as_str()?.to_string(), row["pid"].as_u64()?))).collect();
+    let mut found = line::sessions(store, &elsewhere)?;
+    for session in account::sessions().into_iter().chain(theirs(&rows?, data)) {
+        if found.iter().all(|known| known.session != session.session) {
+            found.push(session);
+        }
+    }
+    Ok(found)
+}
 
 /// Whether a finished session goes on with a follow-up here, or why Claude Code cannot do that. False without Claude Code.
 pub fn goes_on() -> Result<bool, Blocked> {
@@ -79,14 +128,21 @@ struct Quiet {
     other_mode: bool,
 }
 
-/// Starts each finished session that a follow-up waits for, and returns how many took one. The mod in the session then
-/// collects the others. One that is free in the background is started again as well when a follow-up needs another mode.
+/// Hands each session that AgentMind runs its next follow-up, and starts a program for each finished one that has any. One that
+/// is free in Claude Code's own background is taken over when a follow-up needs another mode. Returns how many took one.
 pub fn deliver(store: &Store, homes: &Homes) -> Res<usize> {
-    let quiet = due(quiet(store, &homes.data)?);
-    if quiet.is_empty() {
-        return Ok(0);
+    let waiting = waiting(store)?;
+    account::tidy(&waiting);
+    let ours = waiting.iter().filter_map(|session| line::ours(session));
+    let mut live = Vec::new();
+    for session in ours {
+        line::settle(store, &session)?;
+        live.push(session.live());
     }
-    let rows = match claude_rows(&["--all"]) {
+    let new = quiet(store, &homes.data)?.into_iter().filter(|q| !line::has(&q.session) && !account::asks(&q.session));
+    let (quiet, mut jobs) = (due(new.collect()), HashMap::new());
+    let rows = if quiet.is_empty() { Ok(Vec::new()) } else { claude_rows(&["--all"]) };
+    let rows = match rows {
         Ok(rows) => rows,
         // It says so each time, so nothing would ever arrive.
         Err(e @ (Error::Blocked(_) | Error::NoCommand(_))) => {
@@ -95,39 +151,50 @@ pub fn deliver(store: &Store, homes: &Homes) -> Res<usize> {
                     set_status(store, session, followup.id, &format!("failed: {e}"))?;
                 }
             }
-            return Ok(0);
+            Vec::new()
         }
         // It may be open, so nothing may be started.
-        Err(_) => return Ok(0),
+        Err(_) => return deliver_ours(store, homes, live, &jobs),
     };
-    let mut given = 0;
     for quiet in quiet {
         let mut rows = rows.iter().filter(|row| row["sessionId"] == quiet.session.as_str());
         let free = |row: &Value| quiet.other_mode && row["kind"] == "background" && row["status"] == "idle";
         if rows.clone().any(|row| row["pid"].is_u64() && !free(row)) {
             continue;
         }
-        if !caught_up(store, &quiet.session) {
-            continue;
-        }
-        let Some(followup) = claim(store, &quiet.session)? else { continue };
-        // Before it starts: the mod in the session can ask for the next one while Claude Code is still starting, and it
-        // takes one that is "sending" for one that it lost. After that, the transcript has the last word, see `confirm`.
-        set_status(store, &quiet.session, followup.id, "given")?;
-        let give =
-            || go_on(&homes.data, &quiet, rows.next(), &followup.text, followup.sender.as_deref(), &followup.choice);
-        let result = free::check(store, homes, Agent::Claude, &quiet.session, &followup)
-            .and_then(|()| free::around(&homes.data, &quiet.session, &followup.choice, give));
-        match &result {
-            Ok(()) if followup.sender.is_none() && command(&followup.text).is_some() => {
-                set_status(store, &quiet.session, followup.id, "sent")?
-            } // It leaves no words.
-            Ok(()) => {}
-            Err(e) => set_status(store, &quiet.session, followup.id, &format!("failed: {e}"))?,
-        }
-        given += result.is_ok() as usize;
+        jobs.extend(rows.next().map(|row| (quiet.session.clone(), row.clone())));
+        live.push(LiveSession {
+            agent: Agent::Claude,
+            session: quiet.session,
+            cwd: quiet.folder.to_string_lossy().into_owned(),
+            busy: Some(false),
+            started_at: None,
+            needs_you: None,
+            can_send: true,
+            blocked: None,
+            joins: false,
+        });
     }
-    Ok(given)
+    deliver_ours(store, homes, live, &jobs)
+}
+
+/// `jobs` has what Claude Code keeps of those that ran in its background before.
+fn deliver_ours(store: &Store, homes: &Homes, mut live: Vec<LiveSession>, jobs: &HashMap<String, Value>) -> Res<usize> {
+    live.retain(|session| caught_up(store, &session.session));
+    deliver_to(store, &live, |live, followup| {
+        if !followup.by_person() && followup.choice.mode.is_some() {
+            return Err(NOT_YOURS.into());
+        }
+        free::check(store, homes, Agent::Claude, &live.session, followup)?;
+        let job = jobs.get(&live.session);
+        let done = free::around(&homes.data, &live.session, &followup.choice, || {
+            go_on(store, &homes.data, live, job, followup)
+        });
+        if let Some(session) = line::ours(&live.session) {
+            line::settle(store, &session)?;
+        }
+        done
+    })
 }
 
 fn quiet(store: &Store, data: &Path) -> Res<Vec<Quiet>> {
@@ -161,9 +228,22 @@ fn quiet(store: &Store, data: &Path) -> Res<Vec<Quiet>> {
     Ok(found)
 }
 
+/// The sessions that were looked at a moment ago, and the last follow-up that each had then.
+static ASKED: Mutex<Option<HashMap<String, (i64, Instant)>>> = Mutex::new(None);
+
+/// Lets the engine ask at once what a session does. It looks at these files, see `signs`.
+fn wake(data: &Path, session: &str) {
+    let file = signal(data, session, "state");
+    let _ = std::fs::create_dir_all(data.join("claude")).and_then(|()| std::fs::write(file, ""));
+}
+
+/// Something changed for a session that Claude Code does not know.
+fn look_again(session: &str) {
+    held(&ASKED).get_or_insert_default().remove(session);
+}
+
 /// Leaves out those that were looked at a moment ago for the same follow-ups, because each question starts a program.
 fn due(quiet: Vec<Quiet>) -> Vec<Quiet> {
-    static ASKED: Mutex<Option<HashMap<String, (i64, Instant)>>> = Mutex::new(None);
     let mut asked = held(&ASKED);
     let asked = asked.get_or_insert_default();
     asked.retain(|_, (_, at)| at.elapsed() < REST);
@@ -179,8 +259,6 @@ fn due(quiet: Vec<Quiet>) -> Vec<Quiet> {
         .collect()
 }
 
-const KEEPS_MODEL: &str = "Claude Code keeps the model and the mode of this session. Open it there to change them.";
-
 /// Whether a follow-up can choose a model for a session: the mod in an open one takes it, and else the start of a finished one.
 pub fn can_choose(data: &Path, session: &str, transcript: &Path) -> Res<()> {
     if plugin_alive(data, session) {
@@ -189,8 +267,11 @@ pub fn can_choose(data: &Path, session: &str, transcript: &Path) -> Res<()> {
     can_start(data, session, transcript)
 }
 
-/// Whether a session can be started, or started again, with other options.
+/// Whether a session can be started, or started again, with other options. One that AgentMind runs takes all of them.
 fn can_start(data: &Path, session: &str, transcript: &Path) -> Res<()> {
+    if line::has(session) {
+        return Ok(());
+    }
     if let Err(why) = goes_on() {
         return Err(why.into());
     }
@@ -200,7 +281,7 @@ fn can_start(data: &Path, session: &str, transcript: &Path) -> Res<()> {
         Some(row) if row["pid"].is_u64() && !(row["kind"] == "background" && plugin_alive(data, session)) => {
             Err(CLAUDE_KEEPS.into())
         }
-        Some(row) => carried(data, transcript, row, &Choice::default()).map(drop).ok_or(KEEPS_MODEL.into()),
+        Some(row) => carried(data, transcript, row, &Choice::default()).map(drop),
         None => Ok(()),
     }
 }
@@ -208,7 +289,8 @@ fn can_start(data: &Path, session: &str, transcript: &Path) -> Res<()> {
 /// The mode of a session, and those that a follow-up can choose.
 pub fn choices(data: &Path, session: &str, transcript: &Path) -> modes::Modes {
     let (all, last) = (modes::offered(Agent::Claude), modes(transcript).unwrap_or_default());
-    let now = last.last().map(|mode| mode.name.as_str());
+    let runs = line::ours(session).and_then(|session| session.mode());
+    let now = runs.as_deref().or(last.last().map(|mode| mode.name.as_str()));
     let known = |id: Option<&str>| id.and_then(|id| modes::known(Agent::Claude, id));
     let given = free::since(data, session);
     match can_start(data, session, transcript) {
@@ -254,139 +336,168 @@ pub(crate) fn jobs() -> Vec<String> {
         .collect()
 }
 
-/// The options that a session from the background was started with and keeps when it goes on with others. None where it would
-/// lose something: Claude Code deletes a worktree that it made for the session, and settings of the person can forbid what is
-/// allowed without them.
-fn carried(data: &Path, transcript: &Path, row: &Value, choice: &Choice) -> Option<Vec<String>> {
-    let job = job(transcript, row)?;
-    let (mut flags, mut kept, ours) = (flags(&job)?.into_iter(), Vec::new(), data.join("claude-mod"));
-    if job["worktreePath"].is_string() {
-        return None;
+/// The options that a session from the background was started with, as far as they still count: the mode is always given anew.
+/// An error where it would lose something that forbids it things.
+fn carried(data: &Path, transcript: &Path, row: &Value, choice: &Choice) -> Res<Vec<String>> {
+    if row["kind"] != "background" {
+        return Ok(Vec::new());
     }
+    let flags = job(transcript, row).and_then(|job| flags(&job)).ok_or(Blocked::OtherRights)?;
+    let (mut flags, mut kept, ours) = (flags.into_iter(), Vec::new(), data.join("claude-mod"));
     while let Some(flag) = flags.next() {
         let (name, value) =
             flag.split_once('=').map_or((flag.as_str(), None), |(name, value)| (name, Some(value.to_string())));
         if name.contains("skip-permissions") {
-            return None;
+            continue;
         }
         if !["--plugin-dir", "--settings", MODE, "--model", "--effort"].contains(&name) {
             kept.push(flag);
             continue;
         }
-        let (name, value) = (name.to_string(), value.or_else(|| flags.next())?);
+        let (name, value) = (name.to_string(), value.or_else(|| flags.next()).ok_or(Blocked::OtherRights)?);
         match name.as_str() {
-            "--plugin-dir" if Path::new(&value) != ours => return None,
-            "--settings" if !value.contains("agentmind@inline") => return None,
+            "--plugin-dir" if Path::new(&value) != ours => kept.push(format!("{name}={value}")),
+            // Claude Code takes only one of them, and theirs can forbid something.
+            "--settings" if !value.contains("agentmind@inline") => return Err(Blocked::OtherRights.into()),
             "--model" if choice.model.is_none() => kept.push(format!("{name}={value}")),
             "--effort" if choice.effort.is_none() => kept.push(format!("{name}={value}")),
             _ => {}
         }
     }
-    Some(kept)
+    Ok(kept)
 }
 
-/// Takes a session out of Claude Code's list of those in the background. Only then does it go on under its own id with other
-/// options. Its conversation stays.
+/// Ends a session in Claude Code's own background. Its conversation stays, and it goes on in a program of ours.
 fn put_down(session: &str, row: &Value) -> Res<()> {
-    let short = row["id"].as_str().filter(|id| session.starts_with(id) && !id.is_empty()).ok_or(KEEPS_MODEL)?;
-    if row["pid"].is_u64() {
-        run("claude", &["stop", short], None, QUICK)?.checked()?;
-    }
-    run("claude", &["rm", short], None, QUICK)?.checked().map(drop)
+    let short =
+        row["id"].as_str().filter(|id| session.starts_with(id) && !id.is_empty()).ok_or(Blocked::OpenElsewhere)?;
+    claude(&["stop", short], QUICK)?.checked().map(drop)
 }
 
-/// `row` is what Claude Code keeps of a session that ran in the background before. `sender` is the teammate whose follow-up it is.
-fn go_on(
-    data: &Path,
-    quiet: &Quiet,
-    row: Option<&Value>,
-    text: &str,
-    sender: Option<&str>,
-    choice: &Choice,
-) -> Res<()> {
-    if sender.is_some() && choice.mode.is_some() {
-        return Err(NOT_YOURS.into());
+/// Gives a session a follow-up, and starts its program first when it has none. `job` is what Claude Code keeps of one that ran
+/// in its background before. An error says that nothing was sent, or that nobody knows.
+fn go_on(store: &Store, data: &Path, live: &LiveSession, job: Option<&Value>, followup: &Claimed) -> Res<()> {
+    let Claimed { text, sender, choice, .. } = followup;
+    let (id, sender, folder) = (live.session.as_str(), sender.as_deref(), Path::new(&live.cwd));
+    let mut runs = line::ours(id);
+    let built_in = || BUILT_IN.map(|name| Command { name: name.into(), about: String::new() }).into();
+    offered(text, || runs.as_ref().map_or_else(built_in, |session| session.commands()))?;
+    let (text, pictures) = with_pictures(data, text, sender)?;
+    if let Some(session) = runs.as_ref().filter(|session| followup.now && session.busy()) {
+        return session.say(&text, &pictures, &followup.key, true);
     }
-    // No mod says here what the session has besides.
-    offered(text, || BUILT_IN.map(|name| Command { name: name.into(), about: String::new() }).into())?;
-    if !quiet.folder.is_dir() {
+    let transcript = PathBuf::from(source(store, id)?.unwrap_or_default().0);
+    if !folder.is_dir() {
         return Err(Blocked::FolderGone.into());
     }
-    if !quiet.transcript.exists() {
+    if !transcript.exists() {
         return Err(Blocked::TranscriptGone.into());
     }
-    if let Err(why) = goes_on() {
-        return Err(why.into());
-    }
+    goes_on()?;
     modes::check(Agent::Claude, choice.mode.as_deref())?;
-    signed_in()?;
-    let modes = modes(&quiet.transcript)?;
+    let signed = signed_in()?;
+    trusted(folder)?;
+    let (agreed, other) =
+        (account::agreed(data, id, signed.as_deref()), account::differs(&transcript, signed.as_deref()));
+    if other && !agreed {
+        account::ask(data, id, &live.cwd, signed)?;
+        return Err(Error::OtherAccount);
+    }
+    let modes = modes(&transcript)?;
     // What another session here wrote gives no right to read what a person sent: nothing is from "".
     let reader = sender.or(text.starts_with(NOT_TYPED).then_some(""));
-    let freed = reader.is_none() && free::since(data, &quiet.session).is_some();
-    // It would wake without checks again, and the person turned that on only in Claude Code.
-    let lowers = reader.is_none() && !freed && modes.last().is_some_and(|mode| mode.name == BYPASS);
-    let mut carries = Vec::new();
-    let row = match row {
-        Some(row) if *choice != Choice::default() || lowers => {
-            carries = carried(data, &quiet.transcript, row, choice).ok_or(KEEPS_MODEL)?;
-            put_down(&quiet.session, row)?;
-            None
+    let freed = reader.is_none() && free::since(data, id).is_some();
+    let rights = Rights {
+        reader: reader.map(String::from),
+        free: choice.mode.as_deref().map_or(freed, |mode| mode == BYPASS),
+        switched: other,
+    };
+    // Another program for other rights. What goes on in the background keeps the one it has, like a session that is open
+    // elsewhere, unless the person chose what that one cannot do.
+    let fits = |session: &Session| {
+        (session.rights.free || !rights.free)
+            && (session.rights.switched || !rights.switched)
+            && (session.rights.reader == rights.reader || session.works_behind())
+    };
+    if let Some(other) = runs.take_if(|session| !fits(session)) {
+        other.close();
+        line::settle(store, &other)?;
+    }
+    let session = match runs {
+        Some(session) => {
+            session.choose(choice)?;
+            session
         }
-        row => row,
-    };
-    let mode = match choice.mode.as_deref().unwrap_or(mode(&modes, freed)) {
-        // Limits such as `--disallowedTools` are lost with this start, and the person does not see a teammate's words.
-        "acceptEdits" | "auto" if sender.is_some() && row.is_none() => ASKS,
-        mode => mode,
-    };
-    let (with_mod, chosen) = (with_mod(data, reader)?, claude_choice(choice));
-    let mut args = vec!["--resume", &quiet.session, "--bg"];
-    match row {
-        // Without the mode, a second start would go on in the one of new sessions, which can allow more. The mod comes
-        // along for the next follow-up: the only other way in needs a terminal. When it is installed as well, one runs.
-        None => args.extend(
-            carries
-                .iter()
-                .map(String::as_str)
-                .chain([MODE, mode])
-                .chain(with_mod.iter().chain(&chosen).map(String::as_str)),
-        ),
-        // With any option it would start a copy, so it has to go on with those it was started with.
-        Some(row) => {
-            let kept = job(&quiet.transcript, row)
-                .and_then(|job| flags(&job))
-                .filter(|kept| keeps(kept, &modes, mode))
-                .ok_or(Blocked::OtherRights)?;
-            // It wakes in the person's present default mode, which can be the one without any check.
-            if sender.is_some() && !kept.iter().any(|flag| flag == MODE) {
-                return Err(REFUSED.into());
+        None => {
+            let kept = job.map(|job| carried(data, &transcript, job, choice)).transpose()?;
+            if let Some(job) = job.filter(|job| job["pid"].is_u64()) {
+                put_down(id, job)?;
             }
+            let mode = match choice.mode.as_deref().unwrap_or(mode(&modes, freed)) {
+                // Limits such as `--disallowedTools` are lost with this start, and the person does not see a teammate's words.
+                "acceptEdits" | "auto" if sender.is_some() && job.is_none() => ASKS,
+                mode => mode,
+            };
+            let options =
+                [kept.unwrap_or_default(), in_mode(mode).into(), with_mod(data, reader)?.into(), claude_choice(choice)]
+                    .concat();
+            let open = |rights| Session::open(data, folder, id, Opens::Old, rights, &options);
+            // Claude Code has the last word: not every session names its account.
+            let session = match open(rights.clone()) {
+                Err(Error::OtherAccount) if agreed && !other => open(Rights { switched: true, ..rights }),
+                Err(Error::OtherAccount) => {
+                    account::ask(data, id, &live.cwd, signed)?;
+                    Err(Error::OtherAccount)
+                }
+                session => session,
+            }?;
+            line::keep(&session);
+            session
         }
+    };
+    session.say(&text, &pictures, &followup.key, false)
+}
+
+/// Starts a session with a task, or a copy of the session `from`, and returns its id. `sender` is the teammate who starts it.
+/// Can take a minute.
+pub fn start(
+    data: &Path,
+    folder: &Path,
+    from: Option<&str>,
+    sender: Option<&str>,
+    text: &str,
+    choice: &Choice,
+) -> Res<String> {
+    signed_in()?;
+    trusted(folder)?;
+    let (id, key) = (crate::local::uuid()?, crate::local::uuid()?.replace('-', ""));
+    let (text, pictures) = with_pictures(data, text, sender)?;
+    let free = free::frees(choice);
+    if free {
+        free::note(data, &id, true)?;
     }
-    // Everything after `--` is the prompt, even if it looks like an option.
-    args.extend(["--", text]);
-    let done = run("claude", &args, Some(&quiet.folder), SLOW)?;
-    if !done.ok {
-        return Err(refused(&done.err).map_or_else(|| done.checked().map(drop).expect_err("it failed"), Into::into));
+    let mode = choice.mode.as_deref().map(|mode| in_mode(mode).to_vec()).unwrap_or_default();
+    let options = [mode, with_mod(data, sender)?.into(), claude_choice(choice)].concat();
+    let rights = Rights { reader: sender.map(String::from), free, switched: false };
+    let begun = Session::open(data, folder, &id, from.map_or(Opens::New, Opens::Copy), rights, &options);
+    let begun = begun.and_then(|session| {
+        line::keep(&session);
+        session.say(&text, &pictures, &key, false)
+    });
+    if begun.is_err() {
+        line::end(data, &id);
+        free::note(data, &id, false)?;
     }
-    match crate::agents::short(&done.out) {
-        "" => Err(UNSURE.into()),
-        short if quiet.session.starts_with(short) => Ok(()),
-        copy => match run("claude", &["stop", copy], None, QUICK) {
-            Ok(done) if done.ok => Err(Blocked::OpenElsewhere.into()),
-            _ => Err(UNSURE.into()), // The copy may go on working with the words.
-        },
-    }
+    begun.map(|()| id)
 }
 
 /// What Claude Code says when it cannot go on, as far as somebody can do something about it.
 pub fn refused(err: &str) -> Option<Blocked> {
     let says = |words: &str| err.contains(words);
     match () {
-        _ if says("requires accepting the disclaimer") => Some(Blocked::WarningFirst),
-        _ if says("Workspace not trusted") => Some(Blocked::FolderNotTrusted),
         _ if says("is disabled by") => Some(Blocked::BackgroundOff),
+        _ if says("is running in the background") => Some(Blocked::OpenElsewhere),
+        _ if says("No conversation found") => Some(Blocked::TranscriptGone),
         _ => None,
     }
 }

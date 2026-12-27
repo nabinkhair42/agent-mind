@@ -181,7 +181,7 @@ fn greet(said: &str) -> Option<Stream> {
 
 /// Makes one picture of the pieces of an answer.
 #[derive(Default)]
-struct Told {
+pub(super) struct Told {
     /// Which answer of the turn it is.
     step: u64,
     /// The part that is being written. The next one ends it.
@@ -201,7 +201,7 @@ enum Part {
 }
 
 impl Told {
-    fn row(&mut self, row: &Value) -> Vec<Did> {
+    pub(super) fn row(&mut self, row: &Value) -> Vec<Did> {
         let text = |name: &str| row[name].as_str().unwrap_or_default().to_string();
         let mut out = Vec::new();
         match row["kind"].as_str().unwrap_or_default() {

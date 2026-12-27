@@ -18,28 +18,31 @@ fn read(rows: &[Value]) -> Vec<Mode> {
     modes
 }
 
-fn prompt(mode: &str, kind: Option<&str>) -> Value {
-    json!({ "type": "user", "permissionMode": mode, "sessionKind": kind, "message": { "content": "made up" } })
+fn prompt(mode: &str) -> Value {
+    json!({ "type": "user", "permissionMode": mode, "message": { "content": "made up" } })
 }
 
 #[test]
 fn an_answer_reaches_only_the_question_it_is_for() {
     let data = std::env::temp_dir().join(format!("agentmind-answers-{}", std::process::id()));
     std::fs::create_dir_all(data.join("claude")).unwrap();
-    assert!(permit(&data, "s", "q1", &Answer::Allow).is_err(), "nobody is there");
+    assert!(open::permit(&data, "s", "q1", &Answer::Allow).is_err(), "nobody is there");
     std::fs::write(signal(&data, "s", "alive"), "joins 2").unwrap();
     let file = signal(&data, "s", "answer");
     let (one, two) = (file.clone(), file.clone());
     std::thread::spawn(move || answered(&one, "q", None)); // The beginning of the name of another one.
     let waits = std::thread::spawn(move || answered(&two, "q1", None));
-    assert!(permit(&data, "s", "q1", &Answer::AllowSession).is_err(), "an old mod did not offer that");
-    permit(&data, "s", "q1", &Answer::Deny).unwrap();
+    assert!(open::permit(&data, "s", "q1", &Answer::AllowSession).is_err(), "an old mod did not offer that");
+    open::permit(&data, "s", "q1", &Answer::Deny).unwrap();
     assert_eq!(waits.join().unwrap(), "deny");
-    assert!(permit(&data, "s", "q2", &Answer::Allow).is_err() && !file.exists(), "a late answer stays for nobody");
+    assert!(
+        open::permit(&data, "s", "q2", &Answer::Allow).is_err() && !file.exists(),
+        "a late answer stays for nobody"
+    );
     let two = file.clone();
     let asked = json!({ "name": "Write", "suggestions": [{ "type": "setMode", "mode": "acceptEdits" }] });
     let waits = std::thread::spawn(move || answered(&two, "q3", Some(&asked)));
-    permit(&data, "s", "q3", &Answer::AllowSession).unwrap();
+    open::permit(&data, "s", "q3", &Answer::AllowSession).unwrap();
     assert!(waits.join().unwrap().contains(r#""destination":"session""#));
 
     // Only one in the background can be stopped as a whole.
@@ -54,17 +57,17 @@ fn an_answer_reaches_only_the_question_it_is_for() {
 fn it_goes_on_in_the_last_mode_and_never_without_any_check() {
     let mode = |modes: &[Mode]| super::mode(modes, false).to_string();
     assert_eq!(mode(&[]), "default");
-    assert_eq!(mode(&read(&[prompt("auto", None), prompt("acceptEdits", None)])), "acceptEdits");
+    assert_eq!(mode(&read(&[prompt("auto"), prompt("acceptEdits")])), "acceptEdits");
     // Chosen after the last prompt. What a person writes about modes is not one.
     let chosen = json!({ "type": "permission-mode", "permissionMode": "plan" });
     let said = json!({ "type": "assistant", "message": { "content": r#"{"permissionMode":"auto"}"# } });
-    let mut helper = prompt("auto", None);
+    let mut helper = prompt("auto");
     helper["isSidechain"] = json!(true);
-    assert_eq!(mode(&read(&[prompt("auto", None), chosen, said, helper])), "plan");
+    assert_eq!(mode(&read(&[prompt("auto"), chosen, said, helper])), "plan");
     for other in ["bypassPermissions", "somethingNew"] {
-        assert_eq!(mode(&read(&[prompt("auto", None), prompt(other, None)])), "default");
+        assert_eq!(mode(&read(&[prompt("auto"), prompt(other)])), "default");
     }
-    assert_eq!(super::mode(&read(&[prompt(BYPASS, None)]), true), BYPASS, "only after a yes of the person");
+    assert_eq!(super::mode(&read(&[prompt(BYPASS)]), true), BYPASS, "only after a yes of the person");
 }
 
 #[test]
@@ -135,33 +138,39 @@ fn a_stop_that_nobody_takes_is_gone() {
 }
 
 #[test]
-fn a_background_session_is_not_woken_with_more_rights() {
+fn a_session_of_the_background_keeps_the_options_that_forbid_it_things() {
     let home = std::env::temp_dir().join(format!("agentmind-jobs-{}", std::process::id()));
     std::fs::create_dir_all(home.join("jobs/short")).unwrap();
-    let (transcript, row) = (home.join("projects/w/id.jsonl"), json!({ "id": "short" }));
-    let wakes = |flags: Value, rows: &[Value]| {
-        std::fs::write(home.join("jobs/short/state.json"), json!({ "respawnFlags": flags }).to_string()).unwrap();
-        let modes = read(rows);
-        keeps(&job(&transcript, &row).and_then(|job| super::flags(&job)).unwrap(), &modes, mode(&modes, false))
+    let (transcript, data) = (home.join("projects/w/id.jsonl"), home.join("data"));
+    let row = json!({ "id": "short", "kind": "background" });
+    let kept = |state: &str, model: Option<&str>| {
+        std::fs::write(home.join("jobs/short/state.json"), state).unwrap();
+        carried(&data, &transcript, &row, &Choice::new(model, None)).map_err(|e| e.to_string())
     };
-    let (bg, saved) = (Some("bg"), |mode: &str| json!(["--permission-mode", mode]));
-    assert!(wakes(saved("acceptEdits"), &[prompt("acceptEdits", bg)]));
-    assert!(wakes(saved("default"), &[prompt("auto", bg)]), "it gets fewer");
-    assert!(
-        !wakes(saved("auto"), &[prompt("default", bg)])
-            && !wakes(saved("bypassPermissions"), &[prompt("bypassPermissions", bg)])
-    );
-    assert!(!wakes(json!(["--dangerously-skip-permissions"]), &[prompt("default", bg)]));
-    // Without a saved mode it gets that of new sessions, which is what it had only if it began this way.
-    assert!(wakes(json!([]), &[prompt("auto", bg), prompt("auto", bg)]));
-    assert!(!wakes(json!([]), &[prompt("default", None), prompt("default", bg)]));
-    assert!(!wakes(json!([]), &[prompt("auto", bg), prompt("default", bg)]) && !wakes(json!([]), &[]));
-    for text in ["{", "{}"] {
-        std::fs::write(home.join("jobs/short/state.json"), text).unwrap();
-        assert!(job(&transcript, &row).and_then(|job| flags(&job)).is_none(), "what cannot be read says nothing");
+    let flags = |flags: Value| json!({ "respawnFlags": flags }).to_string();
+    let ours = data.join("claude-mod");
+    let all = json!([
+        "--model",
+        "haiku",
+        "--permission-mode=plan",
+        "--dangerously-skip-permissions",
+        "--plugin-dir",
+        ours,
+        "--settings",
+        "{agentmind@inline}",
+        "--disallowedTools",
+        "Bash"
+    ]);
+    assert_eq!(kept(&flags(all.clone()), None).unwrap(), ["--model=haiku", "--disallowedTools", "Bash"]);
+    assert_eq!(kept(&flags(all), Some("opus")).unwrap(), ["--disallowedTools", "Bash"]);
+    let refused = Err(Blocked::OtherRights.to_string());
+    for state in ["{", "{}", &flags(json!(["--settings", "theirs.json"])), &flags(json!(["--model"]))] {
+        assert_eq!(kept(state, None), refused, "{state}");
     }
     std::fs::remove_file(home.join("jobs/short/state.json")).unwrap();
-    assert!(job(&transcript, &row).and_then(|job| flags(&job)).is_none());
+    assert!(carried(&data, &transcript, &row, &Choice::default()).is_err());
+    let open = json!({ "kind": "interactive" });
+    assert!(carried(&data, &transcript, &open, &Choice::default()).unwrap().is_empty());
     std::fs::remove_dir_all(home).unwrap();
 }
 

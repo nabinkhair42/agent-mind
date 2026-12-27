@@ -19,6 +19,9 @@ pub enum Error {
     /// somebody does that, it starts nothing that waits there, so nothing was sent.
     #[error("The last turn ended with an error.")]
     LastTurnFailed,
+    /// The session asks its person about the account first, so nothing was sent.
+    #[error("This session was started with another Claude account.")]
+    OtherAccount,
     /// From the knowledge graph.
     #[error(transparent)]
     Graph(#[from] agentmind::Error),

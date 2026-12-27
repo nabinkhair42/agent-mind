@@ -18,6 +18,7 @@ mod log;
 mod modes;
 mod opencode;
 mod outgoing;
+mod pipe;
 mod queue;
 mod resets;
 mod silent;
@@ -33,12 +34,14 @@ pub use begin::{
     stuck, task_models, task_modes,
 };
 pub use blocked::{ADD_ON_MISSING, ADD_ON_OFF, ADD_ON_RELOAD, ADD_ON_STARTING, Blocked, CLAUDE_SILENT};
+#[doc(hidden)]
+pub use claude::line::SILENCE;
 pub use claude::{attach, follow as claude_follow, in_shell, job_turn as claude_turn, wait_for_answer};
 pub use codex::our_turn as codex_turn;
 pub use cut::{edit, fork_at};
 pub use delivery::{CLAUDE_KEEPS, claude_done, claude_next, deliver, renew_mods, signs};
 use delivery::{
-    Sent, UNSURE, Words, caught_up, change, claim, mod_is_new, next_mode, plugin_alive, set_status, signal, source,
+    Sent, Words, caught_up, change, claim, mod_is_new, next_mode, plugin_alive, set_status, signal, source,
 };
 pub use error::{Error, Res};
 pub use free::KEPT;
@@ -295,6 +298,7 @@ pub fn stop(store: &Store, homes: &Homes, session: &str, turn: &str) -> Res<()> 
         return Err("That turn does not exist.".into());
     }
     note(&store.conn, session, What::StopAsked, "");
+    let line = claude::line::has(session);
     let done = stop_there(store, homes, session, turn);
     match &done {
         Ok(true) => {
@@ -303,7 +307,9 @@ pub fn stop(store: &Store, homes: &Homes, session: &str, turn: &str) -> Res<()> 
             note(&store.conn, session, What::Stopped, "");
         }
         // The add-on takes the stop, and says itself how the turn ended.
-        Ok(false) if source(store, session)?.is_some_and(|(path, _)| Agent::of_source(&path) == Agent::Claude) => {
+        Ok(false)
+            if !line && source(store, session)?.is_some_and(|(path, _)| Agent::of_source(&path) == Agent::Claude) =>
+        {
             note(&store.conn, session, What::StopTaken, "")
         }
         Ok(false) => note(&store.conn, session, What::StopLate, ""),
@@ -316,8 +322,9 @@ pub fn stop(store: &Store, homes: &Homes, session: &str, turn: &str) -> Res<()> 
 fn stop_there(store: &Store, homes: &Homes, session: &str, turn: &str) -> Res<bool> {
     // Only this computer's own sessions have one.
     Ok(match source(store, session)?.map(|(path, _)| Agent::of_source(&path)) {
-        // It can be too new for the graph.
+        // These can be too new for the graph.
         _ if acp::has(session) => acp::stop(session, turn),
+        _ if claude::line::has(session) => claude::stop(&homes.data, session, turn)?,
         // Its mod says how a turn ended that it stopped, see `claude_ended`.
         Some(Agent::Claude) => claude::stop(&homes.data, session, turn)?,
         Some(Agent::Codex) => {
@@ -380,6 +387,9 @@ fn permit_there(store: &Store, homes: &Homes, session: &str, id: &str, answer: &
     if acp::has(session) {
         return acp::permit(session, id, answer);
     }
+    if claude::line::has(session) {
+        return claude::permit(&homes.data, session, id, answer);
+    }
     let (path, _) = source(store, session)?.ok_or("That session is not on this computer.")?;
     match Agent::of_source(&path) {
         Agent::Claude => claude::permit(&homes.data, session, id, answer),
@@ -427,7 +437,7 @@ pub const ASKED: [Agent; 9] = [
 /// Code, which can be asked three things.
 pub fn live_sessions(store: &Store, homes: &Homes, agent: Agent) -> Res<Vec<LiveSession>> {
     match agent {
-        Agent::Claude => agents::claude_sessions(&homes.data),
+        Agent::Claude => claude::sessions(store, &homes.data),
         Agent::Codex => {
             let mut live = codex::sessions(&homes.codex);
             codex::note_busy(store, &mut live)?;
@@ -470,11 +480,24 @@ pub fn program(agent: Agent) -> &'static str {
 /// itself. Every other transcript belongs to its agent and stays. Can take four seconds.
 pub fn delete_ours(data: &Path, session: &str) {
     acp::delete(data, session);
+    claude::line::end(data, session);
 }
 
 /// Ends the programs that AgentMind runs for sessions, when it ends itself. Can take four seconds.
 pub fn end_ours() {
-    acp::end();
+    std::thread::scope(|scope| {
+        scope.spawn(acp::end);
+        scope.spawn(claude::line::end_all);
+    });
+}
+
+/// Whether sessions of Claude Code go on with the account that is signed in without a question, see `claude::account`.
+pub fn any_claude_account(data: &Path) -> bool {
+    claude::account::any(data)
+}
+
+pub fn set_any_claude_account(data: &Path, on: bool) -> Res<()> {
+    claude::account::set_any(data, on)
 }
 
 /// Whether VS Code runs. Without it a finished session of Copilot cannot go on. Can take ten seconds.

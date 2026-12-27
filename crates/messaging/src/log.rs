@@ -180,7 +180,8 @@ fn way(db: &Connection, agent: Agent, session: &str, path: &str) -> &'static str
     match agent {
         _ if acp::has(session) || acp::takes(path) => "a program of AgentMind",
         Agent::Claude if data_folder_of(db).is_some_and(|data| plugin_alive(data, session)) => "the add-on",
-        Agent::Claude => "Claude Code in the background",
+        // One without the add-on goes on only this way.
+        Agent::Claude => "a program of AgentMind",
         Agent::Codex => "Codex's own server",
         Agent::OpenCode => "OpenCode's server",
         Agent::Copilot if path.is_empty() || vscode::wrote(Path::new(path)) => "VS Code",

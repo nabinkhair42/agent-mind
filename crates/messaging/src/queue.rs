@@ -3,8 +3,8 @@
 use super::delivery::{change, confirm, fail_abandoned, goes, signal, waiting};
 use super::outgoing::fail_old;
 use super::{
-    Agent, Command, Given, Homes, MAX_BYTES, Queued, Res, SCHEMA, acp, agents, codex, data_folder, is_id, log, modes,
-    opencode, vscode,
+    Agent, Command, Given, Homes, MAX_BYTES, Queued, Res, SCHEMA, acp, agents, claude, codex, data_folder, is_id, log,
+    modes, opencode, vscode,
 };
 use crate::outgoing::LONGEST;
 use agentmind::models::Choice;
@@ -85,6 +85,7 @@ pub fn enqueue_command(store: &Store, session: &str, text: &str, choice: &Choice
 pub fn commands(homes: &Homes, agent: Agent, session: &str) -> Vec<Command> {
     match agent {
         _ if acp::has(session) => acp::commands(session),
+        Agent::Claude if claude::line::has(session) => claude::line::commands(session),
         Agent::Claude => agents::claude_commands(&homes.data, session),
         Agent::OpenCode => opencode::commands(&homes.opencode, session).unwrap_or_default(),
         Agent::Copilot => vscode::commands(&homes.vscode, session),

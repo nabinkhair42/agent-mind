@@ -3,7 +3,7 @@
 use serde_json::{Value, json};
 use std::io::{BufRead, Read, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Command, exit};
+use std::process::exit;
 use std::time::Duration;
 use std::{env, fs};
 
@@ -17,7 +17,6 @@ pub fn agent(name: &str, args: &[String]) {
     }
     match (name, args[0].as_str()) {
         ("shell", _) => print!("welcome\n{}", file("bin").display()),
-        ("service", _) => std::thread::sleep(Duration::from_secs(2)),
         ("claude", "auth") | ("codex", "login") => exit(file("signed-out").exists() as i32),
         ("claude", "plugin") if args[1..] == ["marketplace", "list", "--json"] => {
             print!("{}", fs::read_to_string(file("markets")).unwrap())
@@ -71,14 +70,7 @@ pub fn agent(name: &str, args: &[String]) {
         ("claude", "agents") => println!(
             r#"[{{"id":"7c5dcf5d","sessionId":"7c5dcf5d-full","cwd":"/w","kind":"background","pid":1,"state":"working","status":"busy"}}]"#
         ),
-        ("claude", "--bg") => {
-            fs::write(file("claude-start"), format!("{here}|{got}")).unwrap();
-            // Like the background service, this keeps the pipe open.
-            let service = file("bin").join(format!("service{}", env::consts::EXE_SUFFIX));
-            #[expect(clippy::zombie_processes, reason = "it outlives this program")]
-            Command::new(service).arg("run").spawn().unwrap();
-            println!("Starting background service…\nbackgrounded · 7c5dcf5d · name\n  claude agents");
-        }
+        ("claude", "-p") => crate::line::claude(args),
         ("codex", "queue") => {
             fs::File::options()
                 .append(true)

@@ -2,6 +2,8 @@
 
 #![expect(clippy::unwrap_used, reason = "a test ends where something fails")]
 
+#[path = "../claude_line/stand_in.rs"]
+mod line;
 mod stand_in;
 
 use agentmind::ingest::Ingester;
@@ -12,9 +14,9 @@ use agentmind::team::Peer;
 use agentmind::turns;
 use agentmind_messaging::{
     ASKED, Agent, AgentState, Blocked, FollowUps, Given, Homes, KEPT, add_mod, agent as state_of, can_start,
-    claude_next, codex_turn, deliver, enqueue, enqueue_from, enqueue_with, fork, listen, live_sessions, models,
-    move_mod, permit, queued, remove_mod, renew_mods, send_now, session_models, session_modes, start, start_from, stop,
-    task_modes, tell, unsure,
+    claude_next, codex_turn, deliver, end_ours, enqueue, enqueue_from, enqueue_with, fork, listen, live_sessions,
+    models, move_mod, permit, queued, remove_mod, renew_mods, send_now, session_models, session_modes, start,
+    start_from, stop, task_modes, tell, unsure,
 };
 use serde_json::{Value, json};
 use stand_in::agent;
@@ -27,7 +29,7 @@ fn main() {
     let args: Vec<String> = env::args().skip(1).collect();
     match me.file_stem().unwrap().to_str().unwrap() {
         "node" => agent(Path::new(&args[0]).file_stem().unwrap().to_str().unwrap(), &args[1..]), // As npm installs codex on Windows.
-        name @ ("claude" | "codex" | "shell" | "service") => agent(name, &args),
+        name @ ("claude" | "codex" | "shell") => agent(name, &args),
         _ if args.iter().any(|a| a == "--list") => println!("fake_agents_receive_exactly_what_the_user_wrote: test"),
         _ => fake_agents_receive_exactly_what_the_user_wrote(),
     }
@@ -44,7 +46,7 @@ fn fake_agents_receive_exactly_what_the_user_wrote() {
     let install = |folder: &Path, name: &str| {
         fs::copy(env::current_exe().unwrap(), folder.join(format!("{name}{}", env::consts::EXE_SUFFIX))).unwrap();
     };
-    for name in ["shell", "service", "claude"] {
+    for name in ["shell", "claude"] {
         install(&bin, name);
     }
     if cfg!(windows) {
@@ -61,6 +63,7 @@ fn fake_agents_receive_exactly_what_the_user_wrote() {
     #[expect(unsafe_code, reason = "no safe way to change what the agents are found by")]
     unsafe {
         env::set_var("FAKE", &root);
+        env::set_var("CLAUDE_CONFIG_DIR", &root);
         // The stand-in shell stands for the user's, so a missing program can never lead to a real agent.
         env::set_var("SHELL", bin.join("shell"));
         // Without the agents, like an app opened from the Dock. Windows apps get the user's own PATH.
@@ -179,20 +182,33 @@ fn fake_agents_receive_exactly_what_the_user_wrote() {
         .to_string()
     });
 
-    // The mod comes along each time. The rest is what the person chose.
-    let with_mod = || {
-        let (all, plugin) = (read("claude-start"), root.join("claude-mod"));
-        let (before, after) = all.split_once(&format!("--plugin-dir|{}|--settings|", plugin.display())).unwrap();
-        let (settings, after) = after.split_once('|').unwrap();
+    // The mod comes along each time. The rest is what the person chose. The id is ours, so it is known at once.
+    let begun = |id: String| {
+        let started: Value = serde_json::from_str(&read("started")).unwrap();
+        assert_eq!(Path::new(started["in"].as_str().unwrap()).canonicalize().unwrap().display().to_string(), here);
+        let args: Vec<String> = serde_json::from_value(started["args"].clone()).unwrap();
+        let at = args.iter().position(|arg| arg == "--plugin-dir").unwrap();
+        let plugin = root.join("claude-mod");
         assert!(
-            settings.contains("agentmind@inline")
+            args[at + 1] == plugin.to_str().unwrap()
+                && args[at + 3].contains("agentmind@inline")
                 && plugin.join("hooks/register.js").is_file()
                 && plugin.join("skills/sessions/SKILL.md").is_file()
         );
-        format!("{before}{after}")
+        let said: String = serde_json::from_str(read("said").lines().last().unwrap()).unwrap();
+        assert_eq!(said, text);
+        // What every session gets stands before it.
+        let (from, to) = (args[10..at].join("|"), args[at + 4..].join("|"));
+        format!("{from}|{to}").replace(&id, "new")
     };
-    assert_eq!(start(&store, &homes, Agent::Claude, cwd, text, &none).unwrap(), "7c5dcf5d-full");
-    assert_eq!(with_mod(), format!("{here}|--bg|--|{text}|"));
+    let begin = |choice: &Choice| begun(start(&store, &homes, Agent::Claude, cwd, text, choice).unwrap());
+    assert!(error(Agent::Claude, cwd).contains("does not trust the folder"));
+    fs::write(
+        root.join(".claude.json"),
+        json!({ "projects": { cwd: { "hasTrustDialogAccepted": true } } }).to_string(),
+    )
+    .unwrap();
+    assert_eq!(begin(&none), "--session-id|new|");
     assert_eq!(start(&store, &homes, Agent::Codex, cwd, text, &none).unwrap(), "new-thread");
     assert_eq!(read("codex-start"), format!("{here}|exec|--json|-|{text}"));
 
@@ -208,8 +224,7 @@ fn fake_agents_receive_exactly_what_the_user_wrote() {
         .unwrap();
     assert!(go_on(Agent::Claude, "old-1").unwrap_err().contains("no longer has"));
     fs::write(&transcript, "").unwrap();
-    assert_eq!(go_on(Agent::Claude, "old-1").unwrap(), "7c5dcf5d-full");
-    assert_eq!(with_mod(), format!("{here}|--bg|--resume|old-1|--fork-session|--|{text}|"));
+    assert_eq!(begun(go_on(Agent::Claude, "old-1").unwrap()), "--resume|old-1|--fork-session|--session-id|new|");
     assert_eq!(go_on(Agent::Codex, "old-1").unwrap(), "new-thread");
     assert_eq!(read("codex-start"), format!("{here}|exec|--json|fork|old-1|-|{text}"));
     assert!(go_on(Agent::Copilot, "old-1").unwrap_err().contains("Open this session in VS Code"));
@@ -217,8 +232,7 @@ fn fake_agents_receive_exactly_what_the_user_wrote() {
     assert!(root.join("finished").exists(), "the task keeps running after start returns");
 
     let chosen = Choice::new(Some("opus[1m]"), Some("high"));
-    start(&store, &homes, Agent::Claude, cwd, text, &chosen).unwrap();
-    assert_eq!(with_mod(), format!("{here}|--bg|--model=opus[1m]|--effort=high|--|{text}|"));
+    assert_eq!(begin(&chosen), "--session-id|new|--model=opus[1m]|--effort=high");
     start(&store, &homes, Agent::Codex, cwd, text, &chosen).unwrap();
     assert_eq!(
         read("codex-start"),
@@ -229,8 +243,9 @@ fn fake_agents_receive_exactly_what_the_user_wrote() {
         let asks = if sandbox == "danger-full-access" { "never" } else { "on-request" };
         format!("-c|sandbox_mode=\"{sandbox}\"|-c|approval_policy=\"{asks}\"|-c|approvals_reviewer=\"{reviewer}\"|")
     };
-    start(&store, &homes, Agent::Claude, cwd, text, &Choice { mode: Some("plan".into()), ..chosen.clone() }).unwrap();
-    assert_eq!(with_mod(), format!("{here}|--bg|--permission-mode|plan|--model=opus[1m]|--effort=high|--|{text}|"));
+    let planned = begin(&Choice { mode: Some("plan".into()), ..chosen.clone() });
+    assert_eq!(planned, "--session-id|new|--permission-mode|plan|--model=opus[1m]|--effort=high");
+    end_ours(); // Below, only the one is open that Claude Code itself runs.
     for (id, sandbox, reviewer) in [
         ("read-only", "read-only", "user"),
         ("workspace", "workspace-write", "user"),
@@ -255,7 +270,7 @@ fn fake_agents_receive_exactly_what_the_user_wrote() {
     let theirs =
         start_from(&store, &homes, Agent::Codex, cwd, &sam, "odd", &mode("read-only")).unwrap_err().to_string();
     assert!(theirs.contains("Only the person at that computer"), "{theirs}");
-    assert!(!read("claude-start").contains("odd"));
+    assert!(!read("said").contains("odd"));
     for odd in ["--yolo", "a b", "high\"\nsandbox_mode=\"danger-full-access"] {
         let odd = Choice { effort: Some(odd.into()), ..Choice::default() };
         assert_eq!(

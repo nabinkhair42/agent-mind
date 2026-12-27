@@ -36,3 +36,7 @@ harness = false
 [[test]]
 name = "acp"
 harness = false
+
+[[test]]
+name = "claude_line"
+harness = false

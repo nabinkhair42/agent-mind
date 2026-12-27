@@ -1,6 +1,6 @@
 //! In which mode a session goes on.
 
-use super::{ASKS, MODE};
+use super::ASKS;
 use crate::Res;
 use agentmind::ingest;
 use agentmind::modes::BYPASS;
@@ -8,10 +8,9 @@ use serde_json::Value;
 use std::io::BufRead;
 use std::path::Path;
 
-/// The mode of a session at one moment, and whether it ran in the background then.
+/// The mode of a session at one moment.
 pub(super) struct Mode {
     pub(super) name: String,
-    background: bool,
     /// The row is a prompt, so the mode was used.
     pub(super) prompt: bool,
     pub(super) at: i64,
@@ -30,7 +29,6 @@ pub(super) fn modes(transcript: &Path) -> Res<Vec<Mode>> {
         if let Some(name) = row["permissionMode"].as_str().filter(|_| row["isSidechain"] != true) {
             modes.push(Mode {
                 name: name.into(),
-                background: row["sessionKind"] == "bg",
                 prompt: row["type"] == "user",
                 at: row["timestamp"].as_str().and_then(agentmind::live::seconds).unwrap_or(0),
             });
@@ -58,19 +56,4 @@ pub(super) fn mode(modes: &[Mode], freed: bool) -> &str {
 
 pub(crate) fn last_mode(transcript: &Path) -> Res<String> {
     Ok(mode(&modes(transcript)?, false).into())
-}
-
-/// Whether a background session that is started again without any option has no more rights than it had last. That holds
-/// for the mode in the options it was started with. Without one it gets the mode of new sessions, which it had from the
-/// start if it always ran in the background and never changed.
-pub(super) fn keeps(kept: &[String], modes: &[Mode], mode: &str) -> bool {
-    if kept.iter().any(|flag| flag.contains("skip-permissions")) {
-        return false;
-    }
-    match kept.iter().position(|flag| flag == MODE) {
-        Some(at) => kept.get(at + 1).is_some_and(|kept| [mode, ASKS, "manual"].contains(&kept.as_str())),
-        None => {
-            modes.iter().filter(|m| m.prompt).all(|m| m.background && m.name == mode) && modes.iter().any(|m| m.prompt)
-        }
-    }
 }

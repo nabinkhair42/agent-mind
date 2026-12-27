@@ -166,7 +166,7 @@ Known of `agent-name`: `claude -n <name> -p …` of version 2.1.352, run with a 
 
 | Agent | Source | Tells us |
 |---|---|---|
-| Claude Code | `claude agents --json` | open sessions, whether each is busy, what it waits for (`waitingFor`), and when this run of it began (`startedAt`, in milliseconds) |
+| Claude Code | the program itself for a session that [AgentMind runs](#the-direct-line-to-claude-code), and `claude agents --json` for all others | open sessions, whether each is busy, what it waits for (`waitingFor`), and when this run of it began (`startedAt`, in milliseconds) |
 | Codex | a lock on `~/.codex/thread-writer-locks/<id>.lock`, and the rows of the transcript | that the session is open; whether a turn runs (`task_started` without `task_complete` or `turn_aborted`), and why the last one stopped. Nothing says that it waits for a permission |
 | OpenCode | its background server | whether each session is busy, and whether it waits for a permission or an answer |
 | Copilot in VS Code | VS Code's agent host | whether each session is busy, and whether it waits for the user |
@@ -179,6 +179,7 @@ The page on screen, and nothing else, also follows what its agent does at this m
 
 | Agent | Source | Thinking | Words while they are written | Steps |
 |---|---|---|---|---|
+| Claude Code, while AgentMind runs it | the rows of its program | while it thinks, where Claude Code has the text | yes | yes |
 | Claude Code with the add-on | the add-on in the session | while it thinks, where Claude Code has the text | yes | yes |
 | Claude Code without it, also a session that began before the add-on, and its sub-agents | the end of the transcript | when the answer it belongs to is done | no, whole messages | yes |
 | Codex, in its shared server | that server | the summary, while it is written | yes | yes |
@@ -288,7 +289,7 @@ That an agent took a message does not say that it will read it. A follow-up is "
 
 | Agent | What starts it again |
 |---|---|
-| Claude Code | `claude --resume` in the background, [as below](#after-a-stop-an-error-or-used-up-credit) |
+| Claude Code | `claude -p --resume` in a program of its own, [as below](#the-direct-line-to-claude-code) |
 | Codex | `codex exec resume`, [as above](#sending-a-follow-up), with the rights the session had |
 | OpenCode | The same request. When no server runs, `opencode service start` starts one without a window, only when a follow-up goes out. It does not when the person switched the service off |
 | Copilot in VS Code | The same action. The host loads the old chat by itself, but only while VS Code runs. With VS Code closed the follow-up waits. `code agent host` is no way around that: it keeps other sessions and has no login |
@@ -350,21 +351,45 @@ Claude Code has no stream of its own for a session that is open in a terminal, b
 - **Not confirmed for Grok Build:** how one sees that a session of version 2 is open in a terminal, so only those that began in AgentMind go on; whether the server of version 2 finds those of a terminal at all; which modes it names; and whether `--no-auto-update` may still stand before `agent stdio`. `grok agent --always-approve`, without checks, stands only in the guide of version 1, so it is not offered.
 - **Antigravity** also has `agentapi send-message`, from a small program that its app starts after the person allows it. By one user's report that joins the running turn of an open session. Not built.
 
-**Going on with a finished Claude Code session** (`crates/messaging/src/claude.rs`, tried with 2.1.352 on macOS with a stand-in model): `claude --resume <full id> --bg --permission-mode <last mode> --plugin-dir <copy of the mod> --settings <where agentmind is> -- "<words>"`, in the session's own folder. It stays the same session with the same model, and the words count as the person's. A leading `/compact` runs as a command.
+### The direct line to Claude Code
 
+`crates/messaging/src/claude/line` runs one program for each session that AgentMind starts or goes on with ([ADR 0028](adr/0028-a-direct-line-to-claude.md)):
+
+`claude -p --input-format stream-json --output-format stream-json --verbose --include-partial-messages --replay-user-messages --permission-prompt-tool stdio`, with `--session-id <new id>`, `--resume <id>` or `--resume <id> --fork-session --session-id <new id>`, in the session's own folder. Behind it stand the mode, the model, the effort, the add-on and its settings.
+
+Everything here was tried with the real program 2.1.358 on macOS, a made-up home, no login and a stand-in for the server, unless it says otherwise. The names of the requests are in the types of the Agent SDK 0.3.358 (`sdk.d.ts`).
+
+| What | How it goes |
+|---|---|
+| Begin | `control_request` with `initialize`. The answer has `commands` (`builtin` for its own), `pid`, `current_permission_mode` and `models` |
+| A message | `{"type":"user","message":{"role":"user","content":…},"uuid":…}`. Text as a string, or a list of blocks with pictures. A command works only as a string |
+| It works on it | `system/status` with `requesting` names the `uuid` in `user_message_uuids`, at once |
+| It wrote it down | the same row comes back with `isReplay`. That can wait for the first piece of an answer, also while it tries a busy server again. When the program ends before that, the conversation does not have the words, so AgentMind gives them again |
+| The same `uuid` again | it comes back and begins no turn, also in a program that starts later. So the id is made from the key of the follow-up, and one whose fate is not known can be sent again without harm |
+| Into the running turn | a message with `priority: "next"` is read after the present step. When the turn is over by then, it begins its own |
+| A turn | `session_state_changed` with `running`, `requires_action` and `idle`, only with `CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS=1`. A turn also begins by itself when a command in the background has ended |
+| A question | `control_request` with `can_use_tool`: `tool_name`, `input`, `permission_suggestions`. `AskUserQuestion` and `ExitPlanMode` come the same way. The answer is a `control_response` with the decision that a hook gives too (`claude/asked.rs`). `control_cancel_request` takes it back |
+| Stop | `interrupt`. The turn ends with a `result` whose `terminal_reason` begins with `aborted`, and the transcript gets `[Request interrupted by user]`. With `cancel_queued` it also gives back what waited for the next step |
+| Model, effort, mode | `set_model`, `apply_flag_settings` with `effortLevel`, `set_permission_mode`. No settings file changes. `bypassPermissions` is refused in a program that did not start with it, so AgentMind starts another one |
+| Used-up limit | an answer with `is_api_error_message` and `error: "rate_limit"`, and a `result` with `api_error_status` 429. Its transcript gets the usual row, so the queue pauses as before. `system/api_retry` with `usage_limit` says that it waits for the reset (from the types; without a login it cannot be seen) |
+| Commands in the background | `background_tasks_changed` lists them. They end with the program, so AgentMind keeps it as long as there are any |
+| The end | when its input ends, after its turn; at once with SIGTERM. A running command is then ended too, and its result says so |
+
+- **Two programs can write into one session.** `claude -p --resume` refuses only one that runs in Claude Code's own background ("is running in the background"). So AgentMind looks into `claude agents --json --all` first, and ends its own free program when the person opens the session in a window.
+- **`-p` does not ask whether a folder is trusted** and starts the hooks and servers of the project all the same ([documentation](https://code.claude.com/docs/en/permissions#what-runs-before-you-trust-a-folder)). `claude --bg` refused such a folder, and AgentMind still does: it reads `projects["<path>"].hasTrustDialogAccepted` in `.claude.json`, which is documented there.
+- **`-p` does not want the warning about `bypassPermissions` accepted,** which `--bg` did. AgentMind passes it only after its own question ([modes](modes.md#without-checks)). Where the settings have `disableBypassPermissionsMode`, a session starts in another mode without a word, so AgentMind looks at the mode afterwards.
+- **The add-on runs in these programs too,** and keeps still because of `AGENTMIND_LINE`. It only tells the size of the context window and what is left of the subscription, which no row says.
+- **Silence:** when the program waits for its server, no tool runs, nothing is asked and nothing came for ten minutes, AgentMind ends it. The follow-up stands there as failed with "Claude sent nothing for 10 minutes.", or the word "Continue" when Claude Code had written it down.
+- **Cut off:** a file in `claude-line/` of the data folder says that a turn runs. When it is there without a program, after a quit or a crash, the words go again that Claude Code did not write down, or else "Continue", three times at most without an answer.
 - **A session can move to another folder.** Claude Code then puts its transcript into the folder of that place and writes a row `relocated` with `relocatedCwd`. The rows from before keep their old `cwd`, and the first folder can be gone, for example a scratch folder of its app. The last such row names the folder that the transcript lies in (seen in all seven moved transcripts on one Mac; not documented), so the session belongs to that project and goes on from there. Not tried with the real program after a move.
-- **Always give the mode the first time.** It is `permissionMode` on the newest row that has one, of any type: a row `permission-mode` appears when the person chooses a mode without writing. Without it, sessions in Manual and in Accept edits ran in Auto after a stop and a second resume, which is more than the person allowed. AgentMind passes `bypassPermissions` only where the person chose it in AgentMind for this session ([modes](modes.md#without-checks)): any other session that was in it, and one whose mode is not known, goes on in `default`, where it asks before each change.
-- **`--bg` with `bypassPermissions` needs the warning accepted once** (tried). Without that it prints "requires accepting the disclaimer first" and ends with 1. Where the settings have `disableBypassPermissionsMode`, it starts all the same, in another mode and without a word, so AgentMind looks at the mode afterwards. A copy made with `--fork-session` does not take the mode over.
-- **Pass no flags once the session has a row in `claude agents --json --all`**, because flags make a copy. It then gets the mode it was started with, which Claude Code keeps as `respawnFlags` in `jobs/<short id>/state.json` of its folder. That file is not documented. When it allows more than the session had last, or cannot be read, AgentMind does not start the session and says so.
-- An old background session that was started without a mode wakes in today's default mode, not in the one from then (tried: begun in Manual, and in Accept edits after the setting was changed). That is accepted: the person chose this default for their sessions.
-- **Limits given as options of a start are lost for a session from a terminal.** After `--disallowedTools Bash` or `--tools Read`, the session that goes on has Bash again (tried); the mode still decides whether it asks first. AgentMind cannot say so, because the transcript has no documented place for such options. Rules in a settings file stay, and a session that ran in the background keeps its options.
-- For a teammate's follow-up, a session from a terminal goes on in `default` when it was in `acceptEdits` or `auto`, because of those lost limits. `plan` and `dontAsk` stay.
-- A teammate's follow-up starts a finished session only where AgentMind knows that the session then has no full access (`may_start` in `crates/messaging/src/begin.rs`): in Claude Code, because the mode is always given and a session that the person set to `bypassPermissions` is refused, and in Codex with known rights that are not full access. In OpenCode and Copilot nothing tells the rights, so there it never does. The same goes for a Claude Code session that would wake in today's default mode.
-- When Claude Code gave the words to a copy and the copy cannot be stopped, the follow-up says that it may have arrived.
-- If the session is open after all, Claude Code sends the words to a copy with another id and still exits with 0. AgentMind compares the id it prints with the session's, and stops the copy.
-- Exit code 0 proves nothing. Of two starts at the same moment both reported success and one message was lost. AgentMind starts one at a time, and a follow-up is sent only when the transcript has its words.
-- **The mod comes along for the next follow-up.** The session is open then, in the background, and without the mod the only ways in are a made-up terminal, or a stop and a new start, which cuts off work in the background. `--plugin-dir` makes Claude Code write into the folder of the mod, so it gets a copy in AgentMind's data folder, never the one inside the signed app. When the mod is installed as well, only the one given this way runs.
-- It cannot go on when Claude Code says `Workspace not trusted`, or that `--bg` `is disabled by` a setting or a variable. `Blocked` in `crates/messaging/src/blocked.rs` has a value for each reason.
+- **The mode is always given.** It is `permissionMode` on the newest row that has one, of any type: a row `permission-mode` appears when the person chooses a mode without writing. A session that was in `bypassPermissions` without a yes in AgentMind, and one whose mode is not known, goes on in `default`, where it asks before each change.
+- **Limits given as options of a start are lost for a session from a terminal.** After `--disallowedTools Bash` or `--tools Read`, the session that goes on has Bash again (tried); the mode still decides whether it asks first. AgentMind cannot say so, because the transcript has no documented place for such options. Rules in a settings file stay. A session that ran in Claude Code's background keeps its options: `respawnFlags` in `jobs/<short id>/state.json` of its folder, which is not documented. When that cannot be read, or names settings of its own, AgentMind does not start the session and says so.
+- For a teammate's follow-up, a session from a terminal goes on in `default` when it was in `acceptEdits` or `auto`, because of those lost limits. `plan` and `dontAsk` stay. The person's next follow-up gets a program of its own, because it may read other pictures and files.
+- A teammate's follow-up starts a finished session only where AgentMind knows that the session then has no full access (`may_start` in `crates/messaging/src/begin.rs`): in Claude Code, because the mode is always given and a session that the person set to `bypassPermissions` is refused, and in Codex with known rights that are not full access. In OpenCode and Copilot nothing tells the rights, so there it never does.
+- A session that is free in Claude Code's own background is taken over when a follow-up needs a mode that only a new start can give: `claude stop <short id>`, then the direct line. The id and the conversation stay.
+- **No automatic worktree:** `claude --bg` moved into a worktree below `.claude/worktrees/` before its first edit. `-p` works in the folder that the person chose, like Codex.
+
+**Another account.** Since 2.1.341, `claude -p --resume` can stop with `This session was started with <sign-in>, and this run would send its history using …` ([errors](https://code.claude.com/docs/en/errors), [`--allow-account-switch`](https://code.claude.com/docs/en/cli-reference#cli-flags)). Its changelog calls that "rolling out", and without a login it could not be brought about here. So AgentMind also compares by itself: the last row `session-owner` of the transcript has `accountUuid`, `organizationUuid`, `via` and `sessionId`, and `claude auth status --json` has `orgId`. Neither is documented, and whether the two always agree for one account was not checked. A session without such a row, or a login without an `orgId`, says nothing, and then the refusal counts. The person is asked in AgentMind (`claude/account.rs`), and only their yes adds the option. The ids stay in memory and are never shown. With another organization Anthropic can still [refuse the conversation with 403](https://platform.claude.com/docs/en/build-with-claude/preserved-thinking#another-organization-403): then the follow-up stands there as failed, with the way to go on in a new session.
 
 Thinking is in the transcript with its time (`thinkingDurationMs`), but its text is empty unless the person switched on `showThinkingSummaries`. A turn's time is `durationMs` on a `system` row with the subtype `turn_duration`.
 
@@ -374,7 +399,8 @@ Whether a follow-up such as `/compact` is run or read as plain text:
 
 | Agent | What happens to a leading `/` | What AgentMind does |
 |---|---|---|
-| Claude Code | `$.prompt.submit` refuses it. A mod can run it with [`$.command.run`](https://code.claude.com/docs/en/plugins/mods/api.md), "as if the person typed" it, once the session is idle | The mod runs it |
+| Claude Code, while AgentMind runs it | A message whose content is a string runs as a command (tried with `/compact`) | Sends it like any follow-up. The list is `commands` of `initialize` |
+| Claude Code elsewhere | `$.prompt.submit` refuses it. A mod can run it with [`$.command.run`](https://code.claude.com/docs/en/plugins/mods/api.md), "as if the person typed" it, once the session is idle | The mod runs it |
 | Codex 0.178.0 | `codex queue` ["accepts text only"](https://learn.chatgpt.com/docs/developer-commands.md?surface=cli). Only the terminal's own input box reads commands ([source](https://github.com/openai/codex/blob/rust-v0.178.0/codex-rs/cli/src/queue_cmd.rs)) | Offers its skills, and `/compact` and `/review` for a session in its shared server |
 | OpenCode 2.6.4 | Plain text in a prompt. Commands have [a request of their own](https://github.com/anomalyco/opencode/blob/v2.6.4/packages/protocol/src/groups/session.ts), `POST /api/session/<id>/command` | Uses that request |
 | Copilot in VS Code 1.151.1 | The host reads it and runs commands and skills it knows ([source](https://github.com/microsoft/vscode/blob/1.151.1/src/vs/platform/agentHost/node/copilot/copilotAgentSession.ts)). An unknown name goes to the model as text | Sends it like any follow-up |
@@ -397,11 +423,12 @@ AgentMind copies each picture into its data folder ([decision 0011](adr/0011-pic
 | OpenCode 2.6.4 | The picture itself. The same prompt request has [`files: [{uri, name}]`](https://github.com/anomalyco/opencode/blob/v2.6.4/packages/schema/src/prompt-input.ts), where `uri` can be a `data:` address, up to 20 MB, also with `delivery: "queue"` |
 | Copilot in VS Code | The picture itself. By its source, a message has [`attachments`](https://microsoft.github.io/agent-host-protocol/reference/chat.html) of the type `embeddedResource` with base64 `data` |
 | Copilot in the terminal, Cursor, Antigravity, Kiro, Grok Build | The picture itself, as a part `image` of the [prompt](https://agentclientprotocol.com/protocol/content), where the server says that it takes them. Else a path in the text |
-| Claude Code | A path in the text, which it reads with its own tool. A mod's prompt is text, and pasted pictures and `@file` "are not expanded" in it |
+| Claude Code, while AgentMind runs it | The picture itself, as a block `image` of the message (tried) |
+| Claude Code elsewhere | A path in the text, which it reads with its own tool. A mod's prompt is text, and pasted pictures and `@file` "are not expanded" in it |
 | Codex | A path in the text, which it opens with its tool `view_image`. `codex queue` "does not support image attachments". Its app server does, but is experimental |
 
 - **A command** such as `/review` has no place for pictures, so there the path stays in the text for every agent.
-- **Claude Code and files outside of its folder:** it reads without a question only [in its working folder and those that were added](https://code.claude.com/docs/en/permissions). In the mode that asks, it asks once; a background session would wait for that answer. Sessions that AgentMind starts or continues therefore get the rules `Read(//<data folder>/pictures/**)` and `Read(//<data folder>/files/**)` through `--settings`. One that a teammate starts gets them only for the folders of what that teammate sent. Two slashes begin a path from the root, and Windows writes `//c/Users/…`. A session that the person opened asks. Other files outside of the folder are not allowed ahead for any session, because a pasted text could name one.
+- **Claude Code and files outside of its folder:** it reads without a question only [in its working folder and those that were added](https://code.claude.com/docs/en/permissions). In the mode that asks, it asks once. Sessions that AgentMind starts or continues therefore get the rules `Read(//<data folder>/pictures/**)` and `Read(//<data folder>/files/**)` through `--settings`. One that a teammate starts gets them only for the folders of what that teammate sent. Two slashes begin a path from the root, and Windows writes `//c/Users/…`. A session that the person opened asks. Other files outside of the folder are not allowed ahead for any session, because a pasted text could name one.
 - **OpenCode** allows other folders by default. A person can have it ask with `external_directory`.
 
 Where each agent keeps a picture that a person sent, which `crates/graph/src/pictures.rs` reads again when the message is shown. Learnt from their public source and never tried with a real session, except that the form of Claude Code is its API's:
@@ -499,7 +526,8 @@ Read in the public source and types in December 2026, and tried with stand-ins o
 
 | Agent | How | What it checks |
 |---|---|---|
-| Claude Code | `$.turn.abort({ turnId })` in the add-on, with the `turnId` of `turn.start`. Running tools are stopped. It leaves no row `[Request interrupted`, so only the add-on says that the turn was stopped (`turn.complete` with the reason `aborted`). AgentMind then looks in `claude agents --json` whether it ended. A session of the background that still works after five seconds, or that waits before a turn began, for example with the question whose account it belongs to, is put down with `claude stop`; the next follow-up starts it again. For one in a window the page says that it works on | Refuses when another turn runs |
+| Claude Code, while AgentMind runs it | `interrupt` on [its line](#the-direct-line-to-claude-code). When the turn still runs after ten seconds, AgentMind ends the program and makes sure that it is gone. The session stays | AgentMind names the turns, and a name from an earlier program fits none |
+| Claude Code elsewhere | `$.turn.abort({ turnId })` in the add-on, with the `turnId` of `turn.start`. Running tools are stopped. It leaves no row `[Request interrupted`, so only the add-on says that the turn was stopped (`turn.complete` with the reason `aborted`). AgentMind then looks in `claude agents --json` whether it ended. A session of the background that still works after five seconds, or that waits before a turn began, for example with the question whose account it belongs to, is put down with `claude stop`; the next follow-up starts it again. For one in a window the page says that it works on | Refuses when another turn runs |
 | Codex, a task or a finished session that this AgentMind started | It runs as `codex exec`, which takes no word from outside, so AgentMind ends that program: first as Ctrl+C does, which lets Codex note it, and after four seconds for good. On Windows only for good. After a restart AgentMind no longer knows the program, and then the button is not there | The turn is named by the process id, and the process is still ours |
 | Codex | `turn/interrupt` with `threadId` and `turnId`, in its [shared server](https://github.com/openai/codex/blob/rust-v0.178.0/codex-rs/app-server/README.md). It answers when the turn is over. An empty `turnId` stops a session that starts, so AgentMind never sends one | Refuses when another turn runs |
 | OpenCode 2 | [`POST /api/session/<id>/interrupt`](https://github.com/anomalyco/opencode/blob/v2.6.4/packages/core/src/plugin/skill/opencode/api/session/interrupt.md). With `resume=true` it would go on with what waits, so AgentMind leaves that out | Nothing: a turn has no name. AgentMind names it by the `idle` message before it, and looks right before whether that is still the last one |
@@ -515,7 +543,7 @@ Claude Code also ends a turn that waits for a permission (tried with 2.1.352).
 
 | Agent | What it asks | The answer | Not from here |
 |---|---|---|---|
-| Claude Code | the add-on, see below | the add-on | a plan in the desktop app |
+| Claude Code | `can_use_tool` on [its line](#the-direct-line-to-claude-code), and elsewhere the add-on, see below | the same way back | a plan in the desktop app |
 | Codex, in its shared server | `item/commandExecution/requestApproval` and `item/fileChange/requestApproval`. A client that joins the session with `thread/resume` gets the open ones again | the result `accept` or `decline` to that request. The [server](https://github.com/openai/codex/blob/rust-v0.178.0/codex-rs/app-server/src/outgoing_message.rs) takes the first answer of any client and tells the others with `serverRequest/resolved` | a session in a program of its own, tools of MCP servers, wider rights for a whole turn, input for a running command |
 | OpenCode | `permission.asked` and `form.created`, and `GET /api/session/<id>/permission` for a page that opens later | `POST …/permission/<request>/reply` with `once` or `reject`. A `reject` without a message ends the turn, so AgentMind sends one | what a helper agent asks |
 | Copilot in VS Code | a tool call with the status `pending-confirmation` | `chat/toolCallConfirmed` with the first option for a yes that has no `group`, or the first for a no | a call with an input that is only named, or for which VS Code offers no yes for once |
@@ -567,14 +595,14 @@ The add-on's module does not load when it reads `$.turn.abort` without calling i
 
 | Agent | Command | Limit |
 |---|---|---|
-| Claude Code | `claude --bg --plugin-dir <copy of the mod> --settings <where agentmind is> [--model=…] [--effort=…] -- <text>`, so that it takes follow-ups also where the mod is not installed | stops at a permission question until someone answers it in AgentMind or runs `claude attach` |
+| Claude Code | [the direct line](#the-direct-line-to-claude-code) with `--session-id <new id>` | only in a folder that the person trusts in Claude Code. The turn ends when AgentMind quits, and goes on at the next start |
 | Codex | `codex exec --json [--model=…] [-c model_reasoning_effort="…"] -` | can only read files in a folder that the person has not trusted in Codex; in a trusted one it can write (tried). Codex leaves these tasks out of its own lists |
 | OpenCode | its server: `POST /api/session` with `location.directory`, `agent` and `model`, then the prompt. When no server runs, `opencode service start` first | a folder that the server has not opened yet lists no models and agents for up to half a second, so AgentMind asks until the lists stay the same. It takes an unknown model without a word, so AgentMind looks first. A session whose prompt was refused is deleted again |
 | Copilot in VS Code | only where its program `copilot` is missing, otherwise that program starts it over ACP. The agent host: `createSession` with the folder, model and mode, then the message into the queue of its chat | VS Code has to run and have a model for Copilot, so a login. Without `isolation: "folder"` the host makes a worktree of its own. Copilot's own id, which names its files, comes with its first answer (`chat/usage`), so AgentMind waits up to 30 seconds for it |
 
 For OpenCode and Copilot tried with OpenCode 2.6.4 and the agent host of VS Code 1.151.1, a made-up home and a stand-in model: a task with and without a model, strength and mode, an unknown model and mode, and no login. The New task page lists OpenCode's models and agents as they are outside a project, so those that only one project has are not offered there.
 
-**In a worktree.** A task that begins in a linked worktree stays there. `claude --bg` otherwise moves into one below `.claude/worktrees/` before its first edit, [by its documentation](https://code.claude.com/docs/en/agent-view.md); AgentMind then shows that worktree, but goes on from the folder that holds the transcript, because Claude Code finds it only there ([a session that moves](#a-finished-session)). Claude Code trusts a worktree when its main checkout is trusted. Codex is expected to do the same, which was not tried: else a task in a new worktree can only read.
+**In a worktree.** Claude Code trusts a worktree when its main checkout is trusted. Codex is expected to do the same, which was not tried: else a task in a new worktree can only read.
 
 ## Models and efforts
 
@@ -620,7 +648,8 @@ For OpenCode and Copilot tried with OpenCode 2.6.4 and the agent host of VS Code
 | Agent | When | How |
 |---|---|---|
 | Claude Code | Open, with the add-on | The add-on changes `model` and `effort` of each `turn.step`. Tried with 2.1.352: the request goes to the other model and the transcript names it, while the line at the bottom of Claude Code still shows the own one. When the person changes it there, theirs counts |
-| Claude Code | A finished session | `--model=<id> --effort=<effort>` beside `--resume <id> --bg`. ["To resume on a model you choose, pass `--model`"](https://code.claude.com/docs/en/model-config) |
+| Claude Code | While AgentMind runs it | `set_model` and `apply_flag_settings` on [its line](#the-direct-line-to-claude-code) |
+| Claude Code | A finished session | `--model=<id> --effort=<effort>` beside `--resume <id>`. ["To resume on a model you choose, pass `--model`"](https://code.claude.com/docs/en/model-config) |
 | Codex | A finished session | `codex exec resume` with `--model=<id>` and `-c model_reasoning_effort="<effort>"` |
 | Codex | Open in Codex's shared server | [`thread/settings/update`](https://github.com/openai/codex/blob/rust-v0.178.0/codex-rs/app-server/README.md) with `model` and `effort`, and `codex queue` only after its answer. It is marked experimental |
 | OpenCode 2 | Free, while its server runs | [`POST /api/session/<id>/model`](https://github.com/anomalyco/opencode/blob/v2.6.4/packages/protocol/src/groups/session.ts), then the message. The list is `GET /api/model` for the session's folder |
@@ -629,11 +658,8 @@ For OpenCode and Copilot tried with OpenCode 2.6.4 and the agent host of VS Code
 Not possible, and the window says so:
 
 - **An open Claude Code session without the add-on**, or with one from before 0.3.1. `/model <name>`, also when the mod runs it, [becomes the person's default for new sessions](https://code.claude.com/docs/en/agent-view), so AgentMind never does that.
-- **A Claude Code session in the background with a worktree that Claude Code made itself**, for what only a new start can change. See below.
 - **A Codex session that is open in a program of its own.** `codex queue` refuses `--model`, and a second server must not write to a session that is locked.
 - **Copilot in the terminal, Antigravity, Kiro, Cursor and Grok Build** in a window of their own. In a session that AgentMind runs or starts again, the server names what can be chosen.
-
-**A Claude Code session from the background goes on with other options only after it left the list there.** Any option beside `--resume` [makes a copy](https://code.claude.com/docs/en/agent-view) of a session that is still in it. So AgentMind runs `claude stop <short id>`, `claude rm <short id>` and then `claude --resume <id> --bg` with the options. Tried with 2.1.352: the id and the conversation stay, and it takes about three seconds. `claude rm` deletes a worktree that Claude Code made for the session, so there AgentMind refuses. It refuses too when the session was started without any check, or with a mod or settings that are not ours.
 
 What surprised:
 
@@ -703,7 +729,7 @@ A fork is a new session that goes on from another one, which stays as it is. Age
 
 | Agent | How | Source |
 |---|---|---|
-| Claude Code | `claude --bg --resume <id> --fork-session -- <text>` in the session's folder. Only together with a prompt: `/fork` without one needs a person in the terminal | [command line](https://code.claude.com/docs/en/cli-reference), [background sessions](https://code.claude.com/docs/en/agent-view), [sessions](https://code.claude.com/docs/en/sessions) |
+| Claude Code | [the direct line](#the-direct-line-to-claude-code) with `--resume <id> --fork-session --session-id <new id>` in the session's folder | [command line](https://code.claude.com/docs/en/cli-reference), [sessions](https://code.claude.com/docs/en/sessions) |
 | Codex | `codex exec --json fork <id> -` in the session's folder, with the text on stdin. `thread.started` names the copy | [command line](https://learn.chatgpt.com/docs/developer-commands.md?surface=cli), [source of 0.178.0](https://github.com/openai/codex/blob/rust-v0.178.0/codex-rs/exec/src/cli.rs) |
 | OpenCode | `POST /api/session/<id>/fork` with `{}` copies the session, and `data.id` is the copy. It asks no model. The text follows through the queue | [server](https://opencode.ai/docs/server/), [source of 2.6.4](https://github.com/anomalyco/opencode/blob/v2.6.4/packages/protocol/src/groups/session.ts) |
 | Copilot in VS Code | `createChat` with `source: {kind: "fork", chat, turnId}` in the session of that chat, then `moveChat` to a session of its own. The text follows like the first one of a task | [the protocol](https://microsoft.github.io/agent-host-protocol/reference/chat.html), and the program of 1.151.1 |

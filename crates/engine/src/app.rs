@@ -321,6 +321,16 @@ impl App {
         self.agents.go_on_after_reset(since);
     }
 
+    /// Whether sessions of Claude Code here go on with the account that is signed in without a question. The person says so in
+    /// answer to that question.
+    pub fn any_claude_account(&self) -> bool {
+        agentmind_messaging::any_claude_account(&self.folders.data)
+    }
+
+    pub fn set_any_claude_account(&self, on: bool) -> Reply<()> {
+        agentmind_messaging::set_any_claude_account(&self.folders.data, on).map_err(text)
+    }
+
     pub fn detail(&self, session: &str) -> Reply<Detail> {
         let computer = self.elsewhere(session)?.map(|(computer, _)| computer);
         let store = self.graph()?.store();
