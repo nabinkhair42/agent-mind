@@ -46,7 +46,7 @@ impl Board {
     /// What a card says beside the agent's mark. On the board of one project its name would be on every card.
     pub(super) fn place_name(&self, session: &Session) -> String {
         let agent = words::agent(session.agent).filter(|_| self.project.is_some());
-        words::with_account(agent.unwrap_or_else(|| words::project(&session.project)), session.account.as_ref())
+        agent.unwrap_or_else(|| words::project(&session.project)).into()
     }
 
     pub(super) fn card(
@@ -126,7 +126,7 @@ impl Board {
                                 .flex_1()
                                 .min_w_0()
                                 .gap(px(6.))
-                                .child(name_of(self.place_name(session), device.is_some()))
+                                .child(name_of(self.place_name(session), device.is_some(), session))
                                 .children(icons::worktree(session, cx))
                                 .children(device.map(|device| computer(device, cx))),
                         )
@@ -201,9 +201,17 @@ fn pressable(session: &Session, more: &[&str]) -> Stateful<Div> {
         .cursor_pointer()
 }
 
-/// The project keeps its room; the computer beside it is cut first.
-fn name_of(place: String, shares: bool) -> Div {
-    div().min_w_0().when(shares, |d| d.flex_none().max_w(relative(0.7))).truncate().child(place)
+/// The project keeps its room; the computer beside it is cut first. The account is never cut away.
+fn name_of(place: String, shares: bool, session: &Session) -> Div {
+    let account = session.account.as_ref().map(|account| format!("· {}", account.name));
+    let name = div().min_w_0().truncate().child(place);
+    let account = account.map(|account| div().flex_none().max_w(theme::BRANCH).truncate().child(account));
+    h_flex()
+        .min_w_0()
+        .when(shares, |d| d.flex_none().max_w(relative(0.7)))
+        .gap(theme::TIGHT)
+        .child(name)
+        .children(account)
 }
 
 pub(super) fn computer(Device { here, name }: Device, cx: &App) -> impl IntoElement + use<> {
@@ -269,7 +277,7 @@ pub(super) fn finished(
                                 .flex_1()
                                 .min_w_0()
                                 .gap(px(6.))
-                                .child(name_of(place, device.is_some()))
+                                .child(name_of(place, device.is_some(), session))
                                 .children(icons::worktree(session, cx))
                                 .children(device.map(|device| computer(device, cx))),
                         )

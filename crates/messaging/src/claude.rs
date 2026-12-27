@@ -4,6 +4,7 @@
 
 pub mod account;
 mod asked;
+mod background;
 pub mod line;
 mod live;
 mod mode;
@@ -12,7 +13,7 @@ mod settings;
 mod trust;
 
 use crate::accounts::{Own, own, owns};
-use crate::agents::{BUILT_IN, QUICK, agent, claude, claude_choice, claude_rows, claude_sessions as theirs, signed_in};
+use crate::agents::{BUILT_IN, agent, claude_choice, claude_rows, claude_sessions as theirs, signed_in};
 use crate::delivery::{Claimed, deliver_to, waiting, with_pictures};
 use crate::modes::NOT_YOURS;
 use crate::{
@@ -26,6 +27,7 @@ use agentmind::modes::BYPASS;
 use agentmind::store::{Store, held};
 use agentmind::team::NOT_TYPED;
 use agentmind::turns::PAUSED;
+use background::{carried, put_down};
 use line::{Opens, Rights, Session, in_mode};
 pub(crate) use mode::{last_mode, present};
 use mode::{mode, modes};
@@ -349,44 +351,6 @@ pub(crate) fn jobs(data: &Path) -> Vec<String> {
         .collect()
 }
 
-/// The options that a session from the background was started with, as far as they still count: the mode is always given anew.
-/// An error where it would lose something that forbids it things.
-fn carried(data: &Path, transcript: &Path, row: &Value, choice: &Choice) -> Res<Vec<String>> {
-    if row["kind"] != "background" {
-        return Ok(Vec::new());
-    }
-    let flags = job(transcript, row).and_then(|job| flags(&job)).ok_or(Blocked::OtherRights)?;
-    let (mut flags, mut kept, ours) = (flags.into_iter(), Vec::new(), data.join("claude-mod"));
-    while let Some(flag) = flags.next() {
-        let (name, value) =
-            flag.split_once('=').map_or((flag.as_str(), None), |(name, value)| (name, Some(value.to_string())));
-        if name.contains("skip-permissions") {
-            continue;
-        }
-        if !["--plugin-dir", "--settings", MODE, "--model", "--effort"].contains(&name) {
-            kept.push(flag);
-            continue;
-        }
-        let (name, value) = (name.to_string(), value.or_else(|| flags.next()).ok_or(Blocked::OtherRights)?);
-        match name.as_str() {
-            "--plugin-dir" if Path::new(&value) != ours => kept.push(format!("{name}={value}")),
-            // Claude Code takes only one of them, and theirs can forbid something.
-            "--settings" if !value.contains("agentmind@inline") => return Err(Blocked::OtherRights.into()),
-            "--model" if choice.model.is_none() => kept.push(format!("{name}={value}")),
-            "--effort" if choice.effort.is_none() => kept.push(format!("{name}={value}")),
-            _ => {}
-        }
-    }
-    Ok(kept)
-}
-
-/// Ends a session in Claude Code's own background. Its conversation stays, and it goes on in a program of ours.
-fn put_down(own: Own, session: &str, row: &Value) -> Res<()> {
-    let short =
-        row["id"].as_str().filter(|id| session.starts_with(id) && !id.is_empty()).ok_or(Blocked::OpenElsewhere)?;
-    claude(own, &["stop", short], QUICK)?.checked().map(drop)
-}
-
 /// Gives a session a follow-up, and starts its program first when it has none. `job` is what Claude Code keeps of one that ran
 /// in its background before. An error says that nothing was sent, or that nobody knows.
 fn go_on(store: &Store, data: &Path, live: &LiveSession, job: Option<&Value>, followup: &Claimed) -> Res<()> {
@@ -524,19 +488,6 @@ pub fn refused(err: &str) -> Option<Blocked> {
         _ if says("No conversation found") => Some(Blocked::TranscriptGone),
         _ => None,
     }
-}
-
-/// What Claude Code notes of a session in the background (tried with 2.1.352).
-// shortcut: that file is not documented. When it changes, such a session has to be opened in Claude Code.
-fn job(transcript: &Path, row: &Value) -> Option<Value> {
-    let folder = transcript.ancestors().nth(3)?; // `<folder>/projects/<project>/<id>.jsonl`
-    let state = std::fs::read(folder.join("jobs").join(row["id"].as_str()?).join("state.json")).ok()?;
-    serde_json::from_slice(&state).ok()
-}
-
-/// The options that it was started with. Empty when there were none.
-fn flags(job: &Value) -> Option<Vec<String>> {
-    Some(job["respawnFlags"].as_array()?.iter().filter_map(Value::as_str).map(String::from).collect())
 }
 
 const JOB: &str = "job-";

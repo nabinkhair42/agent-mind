@@ -132,7 +132,13 @@ A branch and an edit at one message (`crates/messaging/src/cut.rs`) have the age
 - `claude agents` lists these programs too, and there ours count. One that the person opened in a window as well loses our program when that is free.
 - A file in `claude-line/` stands for each turn that runs. One without a program was cut off, and `cut_off.rs` lets it go on.
 - `claude/account.rs` holds the sessions that ask whose account they go on with. They count as open and as waiting for their person, although no program runs. The yes for one session stays in memory; the yes for all is the file `claude-any-account`.
-- `config` in `claude/trust.rs` is the one place that says which configuration folder Claude Code gets.
+
+**Several accounts of one agent** ([decision 0029](adr/0029-several-accounts.md)). `crates/graph/src/accounts.rs` has the list and says whose a transcript is. `crates/messaging/src/accounts.rs` has `enter`, the one place that gives a program the folder of an account and takes logins out of its environment.
+
+- Every function that starts Claude Code or Codex takes the folder of the account, or None for the usual one. Codex's functions take its home folder, and `accounts::codex` says whether that has to be named.
+- `claude agents`, the add-on, the models and the locks of Codex are asked for each account. When one does not answer, the state of all sessions of that agent is unknown.
+- `allowance` has the limits of an added account under its id, and `usage_by_time` puts the name of the account behind that of the agent. Another device gets the limits of the usual account only.
+- Another agent is one line in `SEVERAL`, once two logins were tried there.
 
 ## Activity log
 
@@ -165,4 +171,4 @@ The window's thread only draws. It asks the engine in the background and gets fi
 
 ## Data on disk
 
-Everything is in `~/.agentmind`, or in `AGENTMIND_HOME` when that is set. On macOS and Linux only the owner can open the folder.
+Everything is in `~/.agentmind`, or in `AGENTMIND_HOME` when that is set. On macOS and Linux only the owner can open the folder. `accounts/` has a folder for each account that the person added; the agent's own program writes its login, its settings and its sessions there, and AgentMind reads only the sessions.

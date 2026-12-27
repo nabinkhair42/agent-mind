@@ -37,7 +37,7 @@ fn what_is_typed_reaches_the_shell_and_escape_too(cx: &mut TestAppContext) {
     let mut made = None;
     let (_, cx) = cx.add_window_view(|window, cx| {
         let terminal = cx.new(|cx| {
-            let mut terminal = Terminal::new(folder.clone(), cx);
+            let mut terminal = Terminal::new(folder.clone(), std::sync::Arc::new(Vec::new), cx);
             let size = Size { columns: 40, lines: 10, cell: (8, 16) };
             let shell = Shell::start_in_sh(&folder, size, async_channel::unbounded().0).unwrap();
             (terminal.state, terminal.size) = (State::Runs(shell), Some(size));

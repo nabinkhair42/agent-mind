@@ -104,6 +104,10 @@ _Avoid_: Patch, edits
 The part of AgentMind that works in the background on one computer, with or without a window.
 _Avoid_: Backend, daemon, server
 
+**Account**:
+One login of an agent on this computer, with the folder that its settings and sessions are in. The one that was there before AgentMind knew of accounts is called Default.
+_Avoid_: Profile, instance, user
+
 **Direct line**:
 The way in which AgentMind runs Claude Code itself for one session and hears all that it says, in place of the add-on.
 _Avoid_: Bridge, adapter, harness

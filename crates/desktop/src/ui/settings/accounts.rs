@@ -224,17 +224,19 @@ impl Accounts {
                 ]
             };
             let button = parts::icon(("account-menu", ix), IconName::Ellipsis, format!("More for {}", login.name));
-            Opens::new(("account-more", ix), "Account", &cx.entity(), rows, button)
+            Opens::new(("account-more", ix), "Account", &cx.entity(), rows, button).anchor(Anchor::TopRight)
         });
         let control = h_flex().gap(theme::CLOSE).children(button).children(menu);
         let terminal = self.signing.as_ref().filter(|_| signing).map(|(_, terminals, _)| {
             div()
                 .h(theme::SIGN_IN)
                 .mb(theme::NEAR)
+                // The terminal paints its corners too, so it stays away from the round ones.
+                .p(theme::TIGHT)
+                .bg(cx.theme().background)
                 .rounded(theme::RADIUS)
                 .border_1()
                 .border_color(cx.theme().border)
-                .overflow_hidden()
                 .child(terminals.clone())
         });
         // One line for each, so that several still read as a list.

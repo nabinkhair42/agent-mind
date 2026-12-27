@@ -121,16 +121,24 @@ impl Composer {
     fn line(&self, now: &Now, notice: Option<Notice>, cx: &mut Context<Self>) -> Option<Div> {
         let credit = matches!(now.session.paused, Some(Paused::Credit { .. })) && now.session.earlier_one().is_none();
         let accounts = if credit { self.shared.other_accounts(&now.session) } else { Vec::new() };
+        // There is room for two. The menu of the title has all of them.
         let accounts: Vec<_> = accounts
             .into_iter()
+            .take(2)
             .map(|login| {
                 let name = SharedString::from(words::go_on_as(&login));
                 small_button(name.clone(), name, cx)
                     .on_click(cx.listener(move |_, _, _, cx| cx.emit(Did::OtherAccount(login.id.clone()))))
             })
             .collect();
-        let out = || Notice { short: "Out of credit".into(), whole: "Out of credit".into(), step: None };
-        let notice = if accounts.is_empty() { notice } else { Some(notice.unwrap_or_else(out)) };
+        let notice = match words::out_of_credit(&now.session, &self.today) {
+            Some(out) if !accounts.is_empty() => {
+                // The buttons need the room. The pointer shows until when.
+                let step = notice.and_then(|notice| notice.step);
+                Some(Notice { short: "Out of credit".into(), whole: out, step })
+            }
+            _ => notice,
+        };
         let Notice { short, whole, step } = match notice {
             _ if let Some(note) = &now.note => Notice { short: note.to_string(), whole: note.to_string(), step: None },
             _ if self.is_stopping() => Notice { short: "Stopping".into(), whole: "Stopping".into(), step: None },

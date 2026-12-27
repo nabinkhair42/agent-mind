@@ -391,6 +391,25 @@ Everything here was tried with the real program 2.1.358 on macOS, a made-up home
 
 **Another account.** Since 2.1.341, `claude -p --resume` can stop with `This session was started with <sign-in>, and this run would send its history using …` ([errors](https://code.claude.com/docs/en/errors), [`--allow-account-switch`](https://code.claude.com/docs/en/cli-reference#cli-flags)). Its changelog calls that "rolling out", and without a login it could not be brought about here. So AgentMind also compares by itself: the last row `session-owner` of the transcript has `accountUuid`, `organizationUuid`, `via` and `sessionId`, and `claude auth status --json` has `orgId`. Neither is documented, and whether the two always agree for one account was not checked. A session without such a row, or a login without an `orgId`, says nothing, and then the refusal counts. The person is asked in AgentMind (`claude/account.rs`), and only their yes adds the option. The ids stay in memory and are never shown. With another organization Anthropic can still [refuse the conversation with 403](https://platform.claude.com/docs/en/build-with-claude/preserved-thinking#another-organization-403): then the follow-up stands there as failed, with the way to go on in a new session.
 
+### Several accounts
+
+Two accounts of one agent are two folders ([ADR 0029](adr/0029-several-accounts.md)). Tried with Claude Code 2.1.358 on macOS, a made-up home, no login and a stand-in for the server, unless it says otherwise.
+
+| | Claude Code | Codex |
+|---|---|---|
+| Folder | `CLAUDE_CONFIG_DIR` ([several accounts](https://code.claude.com/docs/en/authentication#log-in-with-multiple-accounts)) | `CODEX_HOME`, which has to exist ([variables](https://learn.chatgpt.com/docs/config-file/environment-variables)) |
+| Sign in, and ask | `claude auth login`; `claude auth status --json` ends with 1 when nobody is signed in | `codex login`; `codex login status` (documentation only) |
+| What beats the folder | `CLAUDE_CODE_OAUTH_TOKEN`, `ANTHROPIC_AUTH_TOKEN`, `ANTHROPIC_API_KEY` | `CODEX_ACCESS_TOKEN`, `CODEX_API_KEY`, `OPENAI_API_KEY` (not tried) |
+| Goes on in another folder | `--resume <full path of the transcript> --fork-session --session-id <new id>` works, also in a folder where nothing ran before | no documented way |
+
+- **Never set the variable for the usual account.** With the usual folder named, Claude Code looks for [another entry in the keychain](https://github.com/anthropics/claude-code/issues/92252) (a user's report).
+- **A copy does not say that it is one.** The rows from before stand in the new transcript with their old times and without `forkedFrom`. So AgentMind notes when it began.
+- In an empty folder without a login, `claude agents --json --all` gives an empty list, and `claude plugin install` works.
+- The add-on's program gets the variable from Claude Code. By that AgentMind knows whose limits it tells.
+- `.claude.json` with the folders that a person trusts is separate too. A yes in the usual account counts for the added ones: the person trusts a folder, not an account.
+- Asking for the login often can [end it](https://github.com/pingdotgg/t3code/issues/40466) (a user's report about T3 Code). AgentMind asks when the page opens, after a click, and before it starts something.
+- Not tried: two real accounts, a refusal with 403 between them, and everything about Codex with a real login.
+
 Thinking is in the transcript with its time (`thinkingDurationMs`), but its text is empty unless the person switched on `showThinkingSummaries`. A turn's time is `durationMs` on a `system` row with the subtype `turn_duration`.
 
 ### Commands

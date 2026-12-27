@@ -10,7 +10,6 @@ use agentmind_desktop::graph::Agent;
 use agentmind_desktop::task::{Picked, STARTS};
 use agentmind_desktop::words;
 use gpui_kit::assets::IconName;
-use gpui_kit::component::h_flex;
 use gpui_kit::*;
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -208,7 +207,7 @@ impl AgentMenu {
         let (account, logins) = (menu.account(), menu.logins());
         let name = logins.into_iter().find(|login| login.id == account)?.name;
         let looks = Looks { bright: true, small: true, open: menu.accounts.read(cx).is_open(), disabled };
-        let words = h_flex().min_w_0().child(div().min_w_0().truncate().child(name.clone()));
+        let words = model_menu::label(name.clone(), None, cx);
         let button = picker::button("Account", IconName::User.into(), words, looks, cx)
             .accessibility_label(format!("Account: {name}"));
         Some(
