@@ -3,6 +3,8 @@
 mod asked;
 mod drawn;
 mod pages;
+#[cfg(test)]
+mod tests;
 mod window_buttons;
 
 use super::board::Board;
@@ -39,6 +41,9 @@ const TOLD: Duration = Duration::from_millis(50);
 
 /// How often new sessions appear while the first reading runs.
 const FILLS: Duration = Duration::from_secs(1);
+
+/// After this time a dialog that has closed has given the keyboard back.
+const GIVES_BACK: Duration = Duration::from_millis(300);
 
 /// How long the window stays where it is before its place is kept.
 const RESTS: Duration = Duration::from_millis(500);
@@ -137,6 +142,7 @@ impl Shell {
             }),
         ];
         watch.extend(Self::watch_window(&shared, window, cx));
+        watch.push(cx.on_focus_lost(window, Self::regain));
         // A Mac and Windows know the look by now; on Linux this and the call above are what reads it.
         theme::show(layout.look, Some(window), cx);
         board.focus_handle(cx).focus(window, cx);
@@ -509,6 +515,27 @@ impl Shell {
             (None, None) => true,
         };
         self.listed.iter().filter(|s| Column::of(s) == Column::NeedsYou && !here(s)).count()
+    }
+
+    /// What had the keyboard is gone from the window, such as a button that went away with its row. Without it no key would
+    /// work, so the page gets it.
+    fn regain(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        cx.spawn_in(window, async move |this, cx| {
+            cx.background_executor().timer(GIVES_BACK).await;
+            let _ = this.update_in(cx, |this, window, cx| {
+                let there = window.focused(cx).is_some_and(|focus| focus.is_rendered(window));
+                if there || window.has_active_dialog(cx) {
+                    return;
+                }
+                match (&this.settings, &this.session) {
+                    (Some(settings), _) => settings.focus_handle(cx).focus(window, cx),
+                    _ if this.writing => this.task.update(cx, |task, cx| task.focus(window, cx)),
+                    (None, Some(session)) => session.update(cx, |session, cx| session.regain(window, cx)),
+                    (None, None) => this.board.focus_handle(cx).focus(window, cx),
+                }
+            });
+        })
+        .detach();
     }
 
     /// The keyboard would be lost with the sidebar, so its button takes over.

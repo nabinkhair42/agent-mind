@@ -18,7 +18,7 @@ pub use asking::Unsent;
 use chooser::{Chooser, Target};
 use drawn::add_on;
 pub use pieces::{field, known, problem, refused, send_button, shelf, tipped, writing};
-use pieces::{hint, outline, outside, small_button};
+use pieces::{hint, outside, small_button};
 use queue::Lift;
 
 use super::in_context::InContext;
@@ -113,6 +113,8 @@ pub struct Composer {
     /// What the agent asks, and the question that the person has just answered.
     permission: Option<Permission>,
     answering: Option<String>,
+    /// How far the text of what it asks is scrolled.
+    asked: ScrollHandle,
     /// The same when it asks in words, with what the person has said so far.
     asking_words: Option<Entity<Asking>>,
     /// Holds the follow-up that is being edited, and those behind it.
@@ -186,6 +188,7 @@ impl Composer {
             ended: false,
             permission: None,
             answering: None,
+            asked: ScrollHandle::new(),
             asking_words: None,
             holding: Task::ready(()),
             ringed: false,

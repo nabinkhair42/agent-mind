@@ -7,8 +7,8 @@ use crate::ui::parts::{self, Tone};
 use crate::ui::settings::Page;
 use crate::ui::sidebar::Go;
 use crate::ui::{
-    Back, NewTask, NextQuestion, NextSession, OpenSettings, PreviousQuestion, PreviousSession, Search, ToggleChanges,
-    ToggleSidebar, ToggleTerminal, folded, header, in_bar, still, toggle_at,
+    Back, NewTask, NextQuestion, NextSession, OpenSettings, PAGE, PageDown, PageUp, PreviousQuestion, PreviousSession,
+    Search, ToggleChanges, ToggleSidebar, ToggleTerminal, folded, header, in_bar, still, toggle_at,
 };
 use agentmind_desktop::board::Column;
 use agentmind_desktop::settings::look;
@@ -198,6 +198,8 @@ impl Render for Shell {
             .when(now.next, |d| d.on_action(cx.listener(|this, _: &NextSession, window, cx| this.step(1, window, cx))))
             .on_action(cx.listener(|this, _: &PreviousQuestion, window, cx| this.step_question(-1, window, cx)))
             .on_action(cx.listener(|this, _: &NextQuestion, window, cx| this.step_question(1, window, cx)))
+            .on_action(cx.listener(|this, _: &PageUp, window, cx| this.scroll(-PAGE, window, cx)))
+            .on_action(cx.listener(|this, _: &PageDown, window, cx| this.scroll(PAGE, window, cx)))
             .on_action(cx.listener(|this, _: &ToggleSidebar, window, cx| this.fold(window, cx)))
             .when(now.changes.is_some(), |d| {
                 d.on_action(cx.listener(|this, _: &ToggleChanges, window, cx| {

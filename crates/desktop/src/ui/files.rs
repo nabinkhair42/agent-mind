@@ -3,6 +3,7 @@
 
 mod in_text;
 
+use super::parts;
 use super::picture::{Shot, with_menu};
 use super::popup::{Item, Row};
 use crate::theme;
@@ -434,7 +435,8 @@ pub fn small_pictures(
                 let open = shot.clone();
                 // It can be read again once the agent has written it down.
                 tile.when(!whose.pending(), |d| {
-                    shot.menu(d.cursor_pointer().on_click(move |_, window, cx| open.enlarge(window, cx)), None)
+                    let d = parts::reached(d, cx).cursor_pointer();
+                    shot.menu(d.on_click(move |_, window, cx| open.enlarge(window, cx)), None)
                 })
                 .child(img(image).size_full().object_fit(ObjectFit::Cover).rounded(theme::SURFACE_RADIUS))
             }
@@ -488,7 +490,7 @@ fn tip(whole: String, says: impl Fn(&App) -> String + 'static) -> impl Fn(&mut W
 }
 
 /// What names a file: the pointer on it says what a click does, and the click does it.
-pub fn leads(files: &Entity<Files>, path: String, line: Option<u32>, on: Stateful<Div>) -> Stateful<Div> {
+pub fn leads(files: &Entity<Files>, path: String, line: Option<u32>, on: Stateful<Div>, cx: &App) -> Stateful<Div> {
     let shown = shown_path(&path);
     let whole = line.map_or(shown.clone(), |line| format!("{shown}:{line}"));
     let look = files.clone();
@@ -497,7 +499,7 @@ pub fn leads(files: &Entity<Files>, path: String, line: Option<u32>, on: Statefu
     let hovered = path.clone();
     let asked = path.clone();
     let copied = (files.clone(), path.clone());
-    let on = with_menu(on, "File", None, move || {
+    let on = with_menu(parts::reached(on, cx), "File", None, move || {
         let (files, path) = copied.clone();
         vec![Row::Item(Item::new("Copy path", IconName::Copy, move |_, cx| {
             let whole = files.read(cx).whole(&path);

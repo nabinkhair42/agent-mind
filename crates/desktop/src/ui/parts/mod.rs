@@ -155,6 +155,32 @@ impl Render for Outside {
     }
 }
 
+/// Around a box or a part of a text that has the keyboard, and around a box that files are held over.
+pub fn outline(cx: &App) -> BoxShadow {
+    BoxShadow {
+        color: cx.theme().ring,
+        offset: point(px(0.), px(0.)),
+        blur_radius: px(0.),
+        spread_radius: px(1.5),
+        inset: false,
+    }
+}
+
+/// What a click opens and is no button, such as a file named in a text: Tab comes to it too, and Enter does what the click
+/// does. A click leaves the keyboard where the person writes.
+pub fn reached<E: StatefulInteractiveElement>(part: E, cx: &App) -> E {
+    part.tab_index(0)
+        .key_context("Opens")
+        .focus_visible(|part| part.shadow(vec![outline(cx)]))
+        .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
+}
+
+/// The ring around a page that has the keyboard itself, to scroll it.
+pub fn ringed(focus: &FocusHandle, window: &Window, cx: &App) -> Option<Div> {
+    let ringed = focus.is_focused(window) && window.last_input_was_keyboard();
+    ringed.then(|| div().absolute().inset_0().border_1().border_color(cx.theme().ring))
+}
+
 /// The one row above something that was opened from a list: the way back, what it is, and what stands at its end. Only the
 /// title gives way. `about` says more in its tooltip, and `within` stands beside it while there is room.
 pub fn opened(

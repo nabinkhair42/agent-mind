@@ -6,7 +6,7 @@ use super::{OpenFile, Transcript, todos};
 use crate::theme;
 use crate::ui::files::{leads, small_pictures};
 use crate::ui::preview::on_rest;
-use crate::ui::{OpenSession, icons, secret};
+use crate::ui::{OpenSession, icons, parts, secret};
 use agentmind_desktop::graph::Kind;
 use agentmind_desktop::talk;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
@@ -190,9 +190,10 @@ fn step(place: Div, step: &Shown, rows: &[Row], ix: usize, done: &Done, view: &E
     let words = match &step.file {
         _ if done.open.is_some() => unfolds(row, done, view, label).child(words).into_any_element(),
         Some(path) if step.kind == Kind::Read => {
-            let named =
-                div().id("read").min_w_0().child(unfolds(row, done, view, format!("Show {}", step.text)).child(words));
-            leads(&view.read(cx).rich.files, path.clone(), None, named).into_any_element()
+            // The keyboard comes to what is around it, which has the click.
+            let button = unfolds(row, done, view, format!("Show {}", step.text)).tab_stop(false);
+            let named = div().id("read").min_w_0().rounded(theme::RADIUS).child(button.child(words));
+            leads(&view.read(cx).rich.files, path.clone(), None, named, cx).into_any_element()
         }
         Some(path) => {
             let (from, path) = (view.clone(), path.clone());
@@ -245,7 +246,7 @@ pub(super) fn to_session(
     let name = div().id("to-session").min_w_0().text_color(cx.theme().foreground).child(secret::line("to", &title, cx));
     let Some(session) = session else { return name.into_any_element() };
     let (view, open) = (view.clone(), OpenSession { id: session.id.clone(), hit: None });
-    let name = on_rest(name, session, shared, false)
+    let name = parts::reached(on_rest(name, session, shared, false), cx)
         .test_support()
         .role(Role::Link)
         .aria_label(title)

@@ -33,17 +33,6 @@ pub fn shelf(cx: &App) -> Div {
         .bg(theme::tray(theme))
 }
 
-/// Around the box when the keyboard is in it, or files are held over it.
-pub(super) fn outline(cx: &App) -> BoxShadow {
-    BoxShadow {
-        color: cx.theme().ring,
-        offset: point(px(0.), px(0.)),
-        blur_radius: px(0.),
-        spread_radius: px(1.5),
-        inset: false,
-    }
-}
-
 /// The box that a follow-up or a task is written in.
 pub fn field(ringed: bool, cx: &App) -> Div {
     let theme = cx.theme();
@@ -55,7 +44,7 @@ pub fn field(ringed: bool, cx: &App) -> Div {
         .p(theme::CLOSE)
         .rounded(theme::COMPOSER_RADIUS)
         .bg(theme::composer(theme))
-        .when(ringed, |d| d.shadow(vec![outline(cx)]))
+        .when(ringed, |d| d.shadow(vec![parts::outline(cx)]))
 }
 
 /// The text itself, as high as the words that stand there when nobody can write. It takes pictures and files while it is

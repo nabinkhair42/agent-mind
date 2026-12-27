@@ -137,7 +137,7 @@ impl Sidebar {
         cx.notify();
     }
 
-    /// The pointer came to a session or left one. An open card changes to the next session at once.
+    /// The pointer or the arrow keys came to a session or left one. An open card changes to the next session at once.
     fn rest(&mut self, on: Option<String>, window: &mut Window, cx: &mut Context<Self>) {
         if on.is_some() && self.card.is_some() {
             (self.card, self.resting) = (on, Task::ready(()));
@@ -151,6 +151,11 @@ impl Sidebar {
                 cx.notify();
             });
         });
+    }
+
+    #[cfg(test)]
+    pub fn has_card(&self) -> bool {
+        self.card.is_some()
     }
 
     /// Closes the card, until the pointer comes to a session again.
@@ -200,7 +205,7 @@ impl Sidebar {
         }
     }
 
-    fn move_by(&mut self, step: isize, cx: &mut Context<Self>) {
+    fn move_by(&mut self, step: isize, window: &mut Window, cx: &mut Context<Self>) {
         let mut rows = vec![Go::NewTask, Go::Search, Go::Board];
         if self.in_settings() {
             rows = vec![Go::Back];
@@ -212,6 +217,7 @@ impl Sidebar {
         if let Some(row) = at.checked_add_signed(step).and_then(|ix| rows.get(ix)) {
             (self.cursor, self.button) = (row.clone(), None);
             self.reveal();
+            self.rest(self.chosen().map(|session| session.id.clone()), window, cx);
             cx.notify();
         }
     }
@@ -341,10 +347,11 @@ impl Render for Sidebar {
         let view = v_flex()
             .id("sidebar")
             .child(self.menus.at.clone())
-            .key_context("Cards")
+            // Only then, because Enter also presses the buttons at its foot.
+            .when(self.focus.is_focused(window), |d| d.key_context("Cards"))
             .track_focus(&self.focus)
-            .on_action(cx.listener(|this, _: &Up, _, cx| this.move_by(-1, cx)))
-            .on_action(cx.listener(|this, _: &Down, _, cx| this.move_by(1, cx)))
+            .on_action(cx.listener(|this, _: &Up, window, cx| this.move_by(-1, window, cx)))
+            .on_action(cx.listener(|this, _: &Down, window, cx| this.move_by(1, window, cx)))
             .on_action(cx.listener(|this, _: &Left, _, cx| this.across(-1, cx)))
             .on_action(cx.listener(|this, _: &Right, _, cx| this.across(1, cx)))
             .on_action(cx.listener(|this, _: &Open, _, cx| this.enter(cx)))
