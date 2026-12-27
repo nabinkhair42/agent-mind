@@ -458,6 +458,10 @@ fn fake_agents_receive_exactly_what_the_user_wrote() {
         permit(&store, &homes, id, "ask/9/c1", &Answer::Allow).is_err() && read("decision") == "decline",
         "it does not ask this"
     );
+    fs::write(root.join("unsure"), "").unwrap();
+    let unsure = permit(&store, &homes, id, &asked.id, &Answer::Deny).unwrap_err().to_string();
+    assert!(unsure.contains("did not say that it took"), "{unsure}");
+    fs::remove_file(root.join("unsure")).unwrap();
     let stops = |turn: &str| {
         stop(&store, &homes, id, turn).unwrap();
         (root.join("turn").exists(), turns::stopped(&store.conn, id).unwrap())

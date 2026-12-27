@@ -21,6 +21,32 @@ impl Look {
     pub const ALL: [(&str, Self); 3] = [("System", Self::System), ("Light", Self::Light), ("Dark", Self::Dark)];
 }
 
+/// The one color beside the greys.
+#[derive(Clone, Copy, PartialEq, Debug, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Accent {
+    Violet,
+    Pink,
+    Orange,
+    Teal,
+    Graphite,
+    /// Also what a value from a later version means here.
+    #[default]
+    #[serde(other)]
+    Blue,
+}
+
+impl Accent {
+    pub const ALL: [(&str, Self); 6] = [
+        ("Blue", Self::Blue),
+        ("Violet", Self::Violet),
+        ("Pink", Self::Pink),
+        ("Orange", Self::Orange),
+        ("Teal", Self::Teal),
+        ("Graphite", Self::Graphite),
+    ];
+}
+
 /// When the system tells that a session finished.
 #[derive(Clone, Copy, PartialEq, Debug, Default, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -72,6 +98,7 @@ impl Place {
 #[serde(default)]
 pub struct Layout {
     pub look: Look,
+    pub accent: Accent,
     pub sidebar_open: bool,
     pub sidebar_width: f32,
     /// The side panel. Its old name, `changes_shown`, said yes for people who had never chosen.
@@ -102,6 +129,7 @@ impl Default for Layout {
     fn default() -> Self {
         Self {
             look: Look::System,
+            accent: Accent::Blue,
             sidebar_open: true,
             sidebar_width: 257.,
             panel_open: false,
@@ -212,6 +240,11 @@ mod tests {
         for (file, width) in [(r#"{"changes_width":300}"#, 300.), (r#"{"look":"sepia","changes_width":310}"#, 310.)] {
             let layout: Layout = serde_json::from_str(file).unwrap();
             assert_eq!((layout.look, layout.changes_width), (Look::System, width));
+        }
+        for (name, accent) in Accent::ALL {
+            let saved = serde_json::to_string(&Layout { accent, ..Layout::default() }).unwrap();
+            assert!(saved.contains(&format!("\"accent\":\"{}\"", name.to_lowercase())), "{saved}");
+            assert_eq!(serde_json::from_str::<Layout>(&saved).unwrap().accent, accent);
         }
     }
 }

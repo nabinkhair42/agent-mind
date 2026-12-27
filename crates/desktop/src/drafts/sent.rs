@@ -31,6 +31,8 @@ pub(super) struct Sent {
     after: Option<i64>,
     /// It stood in the conversation already, and does not go back to the tray for a moment.
     near: bool,
+    /// The agent rested when it went out, so the next turn is about it.
+    begins: bool,
     /// The agent's own record shows it.
     seen: bool,
     /// Since when the queue no longer has it.
@@ -66,6 +68,17 @@ pub struct Pending {
     pub text: String,
     /// Its state. Empty when the agent has it.
     pub says: String,
+    /// As in `Sent`, and when it was written.
+    pub begins: bool,
+    pub at: i64,
+}
+
+impl Pending {
+    /// Whether what the agent does now is about it, in a turn that runs since `since`. The agent often starts on it before
+    /// it says that it has it.
+    pub fn is_of(&self, since: Option<i64>) -> bool {
+        self.says.is_empty() || self.begins || since.is_some_and(|since| since >= self.at)
+    }
 }
 
 impl Drafts {
@@ -101,6 +114,7 @@ impl Drafts {
             at,
             after: None,
             near: now,
+            begins: false,
             seen: false,
             gone: None,
         };
@@ -194,6 +208,7 @@ impl Drafts {
                 at,
                 after: None,
                 near: false,
+                begins: false,
                 seen: false,
                 gone: None,
             });
@@ -227,7 +242,8 @@ impl Drafts {
         list.retain(|s| s.gone.is_none_or(|at| !s.seen && now - at < SOON));
 
         let sending = format!("Sending to {}", words::speaker(session.agent));
-        let pending = |s: &Sent, says: String| Pending { key: -s.nr, text: s.shown.clone(), says };
+        let pending =
+            |s: &Sent, says: String| Pending { key: -s.nr, text: s.shown.clone(), says, begins: s.begins, at: s.at };
         let mut said: Vec<Pending> =
             list.iter().filter(|s| s.gone.is_some()).map(|s| pending(s, String::new())).collect();
         let free = free(session);
@@ -249,6 +265,7 @@ impl Drafts {
             // What the agent asks first can keep it for long.
             let soon = now - sent.at < SOON && session.needs_you.is_none();
             sent.near = edited != Some(q.id) && (taken || (soon && (sent.near || (free && !waits))));
+            sent.begins |= sent.near && free;
             waits |= !taken;
             if sent.near {
                 said.push(pending(sent, if taken { words::waits(q, session, look.today) } else { sending.clone() }));
@@ -258,6 +275,7 @@ impl Drafts {
         }
         for sent in list.iter_mut().filter(|s| s.gone.is_none() && row(s.id).is_none()) {
             sent.near |= free && !waits;
+            sent.begins |= sent.near && free;
             waits = true;
             if sent.near {
                 said.push(pending(sent, sending.clone()));

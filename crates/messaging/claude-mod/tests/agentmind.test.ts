@@ -4,7 +4,7 @@ type Child = { say: (text: string) => void, pieces: string[], heard?: (text: str
 
 // Stands in for Claude Code and for the agentmind program.
 function fakes(on, { drop = undefined, status = 'idle' as string | undefined } = {}) {
-  const world = { clock: mock.clock(on), queue: [] as object[], runs: [] as string[][], submitted: [] as object[], beats: 0, signs: [] as string[], commands: undefined as string | undefined, ran: [] as object[], refusal: undefined as string | undefined, drop, status, child: undefined as Child | undefined, told: '', opened: [] as string[][], id: 's1', asked: undefined as string[] | undefined, answer: undefined as ((piece: object) => void) | undefined }
+  const world = { clock: mock.clock(on), queue: [] as object[], runs: [] as string[][], submitted: [] as object[], beats: 0, signs: [] as string[], wrote: [] as string[][], commands: undefined as string | undefined, ran: [] as object[], refusal: undefined as string | undefined, drop, status, child: undefined as Child | undefined, told: '', opened: [] as string[][], id: 's1', asked: undefined as string[] | undefined, answer: undefined as ((piece: object) => void) | undefined }
   mock.env(on, { HOME: '/home/me' })
   on('session.start', () => ({ cwd: '/work' }))
   on('session.id', () => ({ value: world.id }))
@@ -36,6 +36,7 @@ function fakes(on, { drop = undefined, status = 'idle' as string | undefined } =
   on('session.info', () => ({ value: world.status === undefined ? {} : { state: { status: world.status } } }))
   on('fs.exists', ($, e) => ({ value: e.path.endsWith('/.agentmind/claude/s1.waiting') && world.queue.length > 0 }))
   on('fs.write', ($, e) => {
+    world.wrote.push([e.path.split('.').at(-1)!, e.text])
     if (e.path.endsWith('/.agentmind/claude/s1.alive') && e.text === 'joins 2') world.beats++
     if (e.path.endsWith('.state')) world.signs.push(e.path)
     if (e.path.endsWith('/.agentmind/claude/s1.commands')) world.commands = e.text
@@ -128,9 +129,11 @@ test('AgentMind gets a sign when the session does something else, and none is le
   const world = fakes(on)
   await $.session.start(start)
   await world.clock.advance(2000)
-  expect(world.signs).toEqual([])
+  // No event says that it is idle at first.
+  expect(world.wrote).toContainEqual(['state', 'idle'])
   await $.session.state({ status: 'waiting', waitingFor: 'permission prompt' })
-  expect(world.signs).toEqual(['/home/me/.agentmind/claude/s1.state'])
+  expect(world.wrote.at(-1)).toEqual(['state', 'waiting'])
+  expect(world.signs).toContain('/home/me/.agentmind/claude/s1.state')
   await $.session.end({ sessionId: 's1', reason: 'other' })
   expect(world.signs).toEqual([])
 })
@@ -363,6 +366,38 @@ test('a stop names the running turn, and Claude Code is asked for that one only'
   said.say('quiet\nlive\n')
   await world.clock.advance(1)
   expect(world.told.match(/rested/g)).toHaveLength(2)
+})
+
+test('a stop is confirmed when the turn is over, and what it left in the background ends too', async ($, on) => {
+  const world = fakes(on)
+  const said = child(world)
+  const ended: unknown[] = []
+  // As Claude Code 2.1.358 answers for a command that a stop of a mod cut off.
+  on('tool.call', ($, e) => {
+    if (e.tool === 'TaskStop') ended.push((e as { task_id?: string }).task_id)
+    return { result: e.tool === 'Bash' ? { stdout: '', stderr: '', interrupted: false, backgroundTaskId: 'b1', backgroundedByTurnAbort: true } : {} } as never
+  })
+  on('turn.abort', ($, e) => {
+    if (e.turnId !== 't2') throw new Error('another turn runs')
+    return { value: undefined }
+  })
+  const stopped = () => world.wrote.filter(([name]) => name === 'stopped').map(([, text]) => text)
+  await $.session.start(start)
+  said.say('beat\n')
+  await world.clock.advance(1)
+  expect(world.wrote).toContainEqual(['state', 'idle'])
+  await $.session.state({ status: 'busy' })
+  expect(world.wrote).toContainEqual(['state', 'busy'])
+  await $.turn.start({ turnId: 't2', text: 'x' })
+  said.say('stop t1\nstop t2\n')
+  await world.clock.advance(1)
+  expect(stopped()).toEqual(['t1']) // It was over before.
+  await $.tool.call({ tool: 'Bash', command: 'made up' } as never)
+  expect(ended).toEqual([])
+  await $.turn.complete({ turnId: 't2', reason: 'aborted', answer: '', durationMs: 0, isAborted: true })
+  await world.clock.advance(1)
+  expect(ended).toEqual(['b1'])
+  expect(stopped()).toEqual(['t1', 't2'])
 })
 
 test('the word of Claude Code itself is told when it changes, and its line stays as it is', async ($, on) => {

@@ -1,6 +1,8 @@
 //! The colors that people have to tell apart.
 
+use super::super::accents::colors;
 use super::*;
+use agentmind_desktop::layout::Accent;
 // The kit has a `test` of its own.
 use core::prelude::v1::test;
 
@@ -25,7 +27,9 @@ fn contrast(text: [f32; 4], below: [f32; 4]) -> f32 {
 
 #[test]
 fn text_can_be_read_wherever_it_stands() {
-    for (look, c) in [("light", &LIGHT), ("dark", &DARK)] {
+    let looks = Accent::ALL.into_iter().flat_map(|(_, accent)| [("light", accent), ("dark", accent)]);
+    for (look, accent) in looks {
+        let c = &colors(accent, look == "dark");
         let clear = "#00000000";
         let mut pairs = vec![(c.ink, c.bubble, clear), (c.quiet, c.composer, clear)];
         pairs.extend(

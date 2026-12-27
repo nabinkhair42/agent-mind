@@ -36,6 +36,10 @@ pub fn claude_sessions(rows: &[Value], data: &Path, own: Own) -> Vec<LiveSession
     let mut found = rows.iter().filter_map(|row| claude_session(row, own)).collect::<Vec<_>>();
     for session in &mut found {
         session.can_send = crate::plugin_alive(data, &session.session);
+        // The list calls it busy as long as a command runs in the background. The mod knows better, and hears it first.
+        if session.needs_you.is_none() && crate::mod_says(data, &session.session).as_deref() == Some("idle") {
+            session.busy = Some(false);
+        }
         // Written by the first mod that asks for something new while a turn runs.
         session.joins = session.can_send
             && std::fs::read(crate::signal(data, &session.session, "alive"))

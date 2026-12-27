@@ -236,7 +236,13 @@ fn account_rows(this: &Entity<AgentMenu>, cx: &mut App) -> Vec<Row> {
     let row = |login: Login| {
         let (this, id) = (this.clone(), login.id.clone());
         let take = move |_: &mut Window, cx: &mut App| this.update(cx, |this, cx| this.pick_account(id.clone(), cx));
-        Row::Item(Item { name: login.name.into(), now: login.id == now, take: Some(Rc::new(take)), ..Item::default() })
+        Row::Item(Item {
+            name: login.title().to_string().into(),
+            about: login.email().map(|email| email.to_string().into()),
+            now: login.id == now,
+            take: Some(Rc::new(take)),
+            ..Item::default()
+        })
     };
     menu.logins().into_iter().map(row).collect()
 }

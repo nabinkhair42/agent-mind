@@ -54,8 +54,10 @@ fn main() {
         gpui_kit::init(cx);
         cx.set_app_identity(APP_ID, "AgentMind");
         // Before the window opens, so it never shows the wrong look first.
+        let layout = Layout::load();
         theme::apply(cx);
-        theme::show(Layout::load().look, None, cx);
+        theme::paint(layout.accent, cx);
+        theme::show(layout.look, None, cx);
         changes_view::bind_keys(cx);
         ui::bind_keys(cx);
         ui::menu::handle(cx);

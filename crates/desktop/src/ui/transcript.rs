@@ -63,13 +63,6 @@ struct Tail {
     working: Option<String>,
 }
 
-impl Tail {
-    /// How many of the messages the agent has. What it does now is about them.
-    fn taken(&self) -> usize {
-        self.sent.iter().take_while(|(_, says)| says.is_empty()).count()
-    }
-}
-
 /// Where the conversation starts and ends on the screen, and where each row on it does.
 #[derive(Default)]
 struct Drawn {
@@ -261,6 +254,13 @@ impl Transcript {
     pub fn asked(&self) -> Option<Vec<(i64, Arc<str>)>> {
         let whole = matches!(self.answer, Some(Ok(()))) && !self.newer;
         whole.then(|| self.rows.iter().filter_map(|row| Some((row.key, row.plain.clone()?))).collect())
+    }
+
+    /// How many of the messages on their way stand above what the agent does now, because that is about them.
+    fn taken(&self) -> usize {
+        let turn = self.live.as_ref().and_then(Following::turn);
+        let of = |sent: &&Pending| turn.map_or(sent.says.is_empty(), |since| sent.is_of(since));
+        self.pending.iter().take_while(of).count()
     }
 
     /// What stands below the last message now.

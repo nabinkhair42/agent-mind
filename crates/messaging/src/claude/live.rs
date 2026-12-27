@@ -57,7 +57,9 @@ pub fn listen(data: &Path, session: &str, tell: &mut Tell) -> Res<bool> {
     };
     let mut told: Option<Told> = None;
     while wait(&mut stream, Duration::MAX, || tell(None))? {
-        let row: Value = serde_json::from_str(&line(&mut stream)?)?;
+        let row = serde_json::from_str::<Value>(&line(&mut stream)?);
+        // The child of an older AgentMind says a little more in the beginning when several pages listen.
+        let row = if told.is_none() { row.unwrap_or_default() } else { row? };
         if row["kind"] == "rested" {
             told = Some(Told::default());
         }
@@ -82,8 +84,29 @@ fn line(stream: &mut Stream) -> Res<String> {
 struct Door {
     file: PathBuf,
     listener: TcpListener,
+    /// Its line in the file.
+    line: String,
     ours: String,
     theirs: String,
+}
+
+/// The lines of all pages, the newest first. The same session can be open here and on another device, whose page is followed from here too.
+static DOORS: Mutex<Vec<(PathBuf, String)>> = Mutex::new(Vec::new());
+
+/// Writes the lines for one session, and nothing that a killed AgentMind left there. The child never sees half of them.
+fn write(file: &Path, doors: &[(PathBuf, String)]) -> Res<()> {
+    let lines: Vec<&str> = doors.iter().filter(|(of, _)| of == file).map(|(_, line)| line.as_str()).collect();
+    if lines.is_empty() {
+        return Ok(std::fs::remove_file(file)?);
+    }
+    let new = file.with_extension("live-new");
+    let _ = std::fs::remove_file(&new);
+    let mut options = OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    options.open(&new)?.write_all(lines.join("\n").as_bytes())?;
+    Ok(std::fs::rename(new, file)?)
 }
 
 impl Door {
@@ -93,20 +116,13 @@ impl Door {
         let words = "SELECT lower(hex(randomblob(16))), lower(hex(randomblob(16)))";
         let (ours, theirs): (String, String) =
             Connection::open_in_memory()?.query_row(words, [], |r| Ok((r.get(0)?, r.get(1)?)))?;
-        let _ = std::fs::remove_file(&file); // Left behind by one that was killed.
-        let mut options = OpenOptions::new();
-        options.write(true).create_new(true);
-        #[cfg(unix)]
-        std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-        let text = format!("{} {ours} {theirs}", listener.local_addr()?);
-        let door = Self { file, listener, ours, theirs };
-        options.open(&door.file)?.write_all(text.as_bytes())?;
-        Ok(door)
-    }
-
-    /// Whether the file still names this one. Another page of the same session has the same file.
-    fn stands(&self) -> bool {
-        std::fs::read_to_string(&self.file).is_ok_and(|text| text.contains(&self.ours))
+        let line = format!("{} {ours} {theirs}", listener.local_addr()?);
+        let mut doors = held(&DOORS);
+        doors.insert(0, (file.clone(), line.clone()));
+        let written = write(&file, &doors);
+        drop(doors);
+        let door = Self { file, listener, line, ours, theirs };
+        written.map(|()| door)
     }
 
     /// The child of the mod, once it is there. Any program here can knock.
@@ -126,13 +142,13 @@ impl Door {
 
 impl Drop for Door {
     fn drop(&mut self) {
-        if self.stands() {
-            let _ = std::fs::remove_file(&self.file);
-        }
+        let mut doors = held(&DOORS);
+        doors.retain(|(_, line)| *line != self.line);
+        let _ = write(&self.file, &doors);
     }
 }
 
-/// The side of the child: the page that follows its session, if there is one.
+/// The side of the child: the pages that follow its session, if there are any.
 #[derive(Clone)]
 pub struct Page {
     file: PathBuf,
@@ -143,7 +159,8 @@ pub struct Page {
 struct Now {
     /// What the file said when it was last looked at.
     said: String,
-    stream: Option<Stream>,
+    /// Each with its line in the file.
+    streams: Vec<(String, Stream)>,
     /// The mod tells what the session does.
     live: bool,
 }
@@ -158,25 +175,30 @@ impl Page {
         let said = std::fs::read_to_string(&self.file).unwrap_or_default();
         let mut now = held(&self.now);
         if said != now.said {
-            now.stream = greet(&said);
+            now.streams.retain(|(door, _)| said.lines().any(|line| line == door));
+            let before = now.streams.len();
+            for door in said.lines() {
+                if now.streams.iter().all(|(known, _)| known != door) {
+                    now.streams.extend(greet(door).map(|stream| (door.to_string(), stream)));
+                }
+            }
             now.said = said;
-            now.live |= now.stream.is_some();
-            if now.stream.is_some() {
+            // Then the mod tells all again, and each page begins anew.
+            if now.streams.len() > before {
+                now.live = true;
                 return Some("live");
             }
         }
-        let over = now.live && now.stream.is_none();
+        let over = now.live && now.streams.is_empty();
         now.live &= !over;
         over.then_some("quiet")
     }
 
     pub fn pass(&self, told: &[u8]) {
-        let mut now = held(&self.now);
-        let Some(stream) = &mut now.stream else { return };
-        stream.get_mut().until(Instant::now() + LIMIT);
-        if stream.get_mut().write_all(&[told, b"\n"].concat()).is_err() {
-            now.stream = None;
-        }
+        held(&self.now).streams.retain_mut(|(_, stream)| {
+            stream.get_mut().until(Instant::now() + LIMIT);
+            stream.get_mut().write_all(&[told, b"\n"].concat()).is_ok()
+        });
     }
 }
 

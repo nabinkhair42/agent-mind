@@ -105,7 +105,7 @@ The part of AgentMind that works in the background on one computer, with or with
 _Avoid_: Backend, daemon, server
 
 **Account**:
-One login of an agent on this computer, with the folder that its settings and sessions are in. The one that was there before AgentMind knew of accounts is called Default.
+One login of an agent on this computer, with the folder that its settings and sessions are in. The one that was there before AgentMind knew of accounts is called Default until AgentMind knows whose login it is.
 _Avoid_: Profile, instance, user
 
 **Direct line**:

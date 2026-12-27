@@ -5,16 +5,17 @@ use super::super::updates::State;
 use super::super::{RestartToUpdate, Shared, parts, updates};
 use super::{Page, Settings, card, choice, heading, line, row};
 use crate::theme;
-use agentmind_desktop::layout::{Look, Tell};
+use agentmind_desktop::layout::{Accent, Look, Tell};
 use agentmind_desktop::settings::closing;
 use agentmind_desktop::update::RELEASES;
 use gpui_kit::component::button::{Toggle, ToggleGroup};
 use gpui_kit::component::switch::Switch;
-use gpui_kit::component::v_flex;
+use gpui_kit::component::{ActiveTheme as _, v_flex};
 use gpui_kit::*;
 use std::rc::Rc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
+const ACCENT: &str = "Accent color";
 const AWAKE: &str = "Keep this device awake";
 const AFTER_RESET: &str = "Continue after a limit resets";
 const FINISHED: &str = "Finished turns";
@@ -31,7 +32,8 @@ pub fn page(shared: &Shared, page: &Entity<Settings>, cx: &App) -> Div {
 }
 
 fn window(shared: Shared, cx: &App) -> Div {
-    let now = shared.layout.get().look;
+    let (now, accent) = (shared.layout.get().look, shared.layout.get().accent);
+    let kept = shared.clone();
     let looks = ToggleGroup::new("look")
         .accessibility_label("Look")
         .children(Look::ALL.map(|(name, look)| Toggle::new(name).label(name).checked(look == now)))
@@ -42,10 +44,25 @@ fn window(shared: Shared, cx: &App) -> Div {
             }
         });
     let look = line("Look", div(), choice(looks, cx));
+    let color = |(name, one)| {
+        let color = theme::swatch(one, cx.theme());
+        Toggle::new(name)
+            .tooltip(name)
+            .checked(one == accent)
+            .child(div().size(theme::SMALL_ICON).rounded_full().bg(color))
+    };
+    let accents = ToggleGroup::new("accent").accessibility_label(ACCENT).children(Accent::ALL.map(color)).on_click(
+        move |chosen, window, cx| {
+            if let Some(ix) = chosen.iter().position(|chosen| *chosen) {
+                kept.accent(Accent::ALL[ix].1, window, cx);
+            }
+        },
+    );
+    let accent = line(ACCENT, div(), choice(accents, cx));
     // On a Mac it does what every Mac app does.
     let closing = (!cfg!(target_os = "macos"))
         .then(|| row("closing-note", "Closing the window", Ok(closing().into()), div(), cx));
-    card("Window", None, std::iter::once(look).chain(closing).map(IntoElement::into_any_element), None, cx)
+    card("Window", None, [look, accent].into_iter().chain(closing).map(IntoElement::into_any_element), None, cx)
 }
 
 fn sessions(shared: Shared, cx: &App) -> Div {

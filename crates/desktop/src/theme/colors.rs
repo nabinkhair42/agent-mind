@@ -74,6 +74,18 @@ pub(super) struct Colors {
     bubble: &'static str,
 }
 
+impl Colors {
+    /// With another accent: `accent`, `filled`, `filled_top`, `filled_hover`, `filled_hover_top` and `bubble`.
+    pub(super) fn with(self, shades: [&'static str; 6]) -> Self {
+        let [accent, filled, filled_top, filled_hover, filled_hover_top, bubble] = shades;
+        Self { accent, filled, filled_top, filled_hover, filled_hover_top, bubble, ..self }
+    }
+
+    pub(super) fn accent(&self) -> &'static str {
+        self.accent
+    }
+}
+
 pub(super) const LIGHT: Colors = Colors {
     canvas: "#ffffff",
     side: "#f5f6f7",

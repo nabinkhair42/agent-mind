@@ -136,7 +136,7 @@ pub fn claude_done(store: &Store, id: i64, outcome: &str, reason: &str) -> Res<b
 }
 
 /// Is another one whenever the plugin starts in a Claude Code session, or says that it does something else now or has ended. What it
-/// does, only `live_sessions` knows.
+/// does, `live_sessions` knows.
 pub fn signs(data: &Path) -> (usize, Option<SystemTime>) {
     let files = std::fs::read_dir(data.join("claude")).into_iter().flatten().flatten();
     files.fold((0, None), |(count, last), file| match file.path().extension().and_then(|end| end.to_str()) {
@@ -147,7 +147,8 @@ pub fn signs(data: &Path) -> (usize, Option<SystemTime>) {
     })
 }
 
-/// The files the Claude plugin shares with AgentMind: `.waiting`, `.alive`, `.state`, `.commands`, `.live`, `.stop`, `.answer` and `.renew`.
+/// The files the Claude plugin shares with AgentMind: `.waiting`, `.alive`, `.state`, `.commands`, `.live`, `.stop`,
+/// `.stopped`, `.answer` and `.renew`.
 pub(crate) fn signal(data: &Path, session: &str, name: &str) -> PathBuf {
     data.join("claude").join(format!("{session}.{name}"))
 }
@@ -156,6 +157,13 @@ pub(crate) fn signal(data: &Path, session: &str, name: &str) -> PathBuf {
 pub(crate) fn plugin_alive(data: &Path, session: &str) -> bool {
     let written = signal(data, session, "alive").metadata().and_then(|m| m.modified());
     written.is_ok_and(|at| at.elapsed().is_ok_and(|age| age < Duration::from_secs(30)))
+}
+
+/// What the mod last said that the session does: `busy`, `waiting` or `idle`. None without a mod, or with
+/// an older one.
+pub(crate) fn mod_says(data: &Path, session: &str) -> Option<String> {
+    let said = std::fs::read_to_string(signal(data, session, "state")).ok()?;
+    (plugin_alive(data, session) && !said.is_empty()).then_some(said)
 }
 
 /// Whether that is one which names its turns and takes a model, see `beat` in the mod.

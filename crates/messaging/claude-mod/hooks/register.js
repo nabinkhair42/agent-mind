@@ -13,6 +13,10 @@ let turn = [] // What the running turn told since its present answer began, for 
 let shown = '' // What Claude Code's own line says while the turn runs.
 let passed = Promise.resolve() // One piece after the other.
 let ended = Promise.resolve() // AgentMind knows how the last turn ended.
+let over // Says that the turn has ended.
+let isOver = new Promise((resolve) => { over = resolve })
+let behind = [] // The commands of the turn that a stop from here did not end.
+let does = '' // What AgentMind knows that the session does. Empty before anybody said it.
 let isOurs // AgentMind itself runs this session, and hears and asks everything through its input and output.
 const asking = new Set() // The children that each wait for an answer to a question of Claude Code.
 let isPaused = false // Claude Code refuses prompts after a Stop, until the user's next turn.
@@ -62,8 +66,7 @@ async function follow($, program) {
       }
       for (const line of lines) {
         if (line.startsWith('stop ')) {
-          // Claude Code refuses when another turn runs by now, and then there is nothing to do.
-          void $.turn.abort({ turnId: line.slice(5) }).catch(() => {})
+          void stop($, session, line.slice(5)).catch(() => {})
           continue
         }
         // An older agentmind prints its help instead.
@@ -83,6 +86,27 @@ async function follow($, program) {
     page = undefined
     await $.process.close({ token }).catch(() => {})
   }
+}
+
+// Ends a turn and says so. Without a word from here AgentMind asks Claude Code whether the turn still runs.
+async function stop($, session, turnId) {
+  const itsEnd = isOver
+  try {
+    await $.turn.abort({ turnId })
+    await itsEnd
+  } catch (error) {
+    // Claude Code refuses when another turn runs by now, or none.
+    if (turn.some((told) => told.turn === turnId)) throw error
+  }
+  // Claude Code only puts these into the background. After Escape there it ends them.
+  for (const id of behind.splice(0)) await $.tool.call({ tool: 'TaskStop', task_id: id }).catch(() => {})
+  await $.fs.write(await signal($, session, 'stopped'), turnId)
+}
+
+// What the session does. The list of Claude Code calls it busy as long as a command runs in the background.
+async function tellState($, session, status) {
+  does = status
+  await $.fs.write(await signal($, session, 'state'), status)
 }
 
 // Starts the child, and does its work while there is none: then it looks for one small file every two seconds, and
@@ -144,11 +168,13 @@ async function ask($, program, { tool_name: name, tool_input: input, permission_
 
 // AgentMind offers "send" only for sessions whose file was written in the last 30 seconds.
 async function beat($, program, session) {
+  const { state } = await $.session.info()
   // Without it nothing could ever be sent, as in Claude Code before 2.1.333.
-  if ((await $.session.info()).state === undefined) return
+  if (state === undefined) return
   // It can write into a running turn, and `2` says that it names each turn and takes a model. AgentMind lets a session load
   // the mod again that says less.
   await $.fs.write(await signal($, session, 'alive'), 'joins 2')
+  if (does === '') await tellState($, session, state.status).catch(() => {}) // No event says what it did before.
   await tellCommands($, session).catch(() => {}) // Without them only commands cannot be sent.
   await tellSize($, program, session).catch(() => {})
   await tellLimits($, program).catch(() => {})
@@ -252,6 +278,8 @@ export function register(on, options) {
   on('turn.start', async ($, e, next) => {
     if (e.agentId === undefined) {
       turn = []
+      behind = []
+      isOver = new Promise((resolve) => { over = resolve })
       shown = ''
       // AgentMind offers a stop only for a turn whose name it knows.
       tell($, { kind: 'began', at: await $.clock.now(), turn: e.turnId })
@@ -275,6 +303,11 @@ export function register(on, options) {
     turn = turn.filter(({ kind }) => kind !== 'thinking' && kind !== 'text')
     return await answer.result
   })
+  on('tool.call', async ($, e, next) => {
+    const answer = await next(e)
+    if (answer.result?.backgroundedByTurnAbort) behind.push(answer.result.backgroundTaskId)
+    return answer
+  })
   // The line that Claude Code draws while it works. A sub-agent has one of its own, and nothing here changes any.
   on('ui.render', { component: 'Spinner' }, ($, e, next) => {
     const { word, message, suffix } = e.props
@@ -292,6 +325,7 @@ export function register(on, options) {
       isRead = true
       tell($, { kind: 'over' })
       turn = []
+      over()
       isPaused = false
       // After a stop or an error the follow-ups wait for the person, so AgentMind hears of it before the next one.
       if (isReady && e.reason !== 'answer') {
@@ -306,10 +340,9 @@ export function register(on, options) {
     const decision = await ask($, options.program, e).catch(() => undefined)
     return decision === undefined ? result : { ...result, decision }
   })
-  // Only a sign that AgentMind should look now. What the session does, it asks `claude agents --json`.
   on('session.state', async ($, e, next) => {
     const session = await $.session.id()
-    if (isReady) await $.fs.write(await signal($, session, 'state'), '').catch(() => {})
+    if (isReady) await tellState($, session, e.status).catch(() => {})
     // Somebody answered in Claude Code.
     if (e.status !== 'waiting') {
       for (const token of asking) void $.process.close({ token }).catch(() => {})
@@ -320,9 +353,9 @@ export function register(on, options) {
     return result
   })
   on('session.end', async ($, e, next) => {
-    listed = ''
+    listed = does = ''
     turn = []
-    for (const name of ['alive', 'state', 'commands']) await $.fs.remove(await signal($, e.sessionId, name)).catch(() => {})
+    for (const name of ['alive', 'state', 'commands', 'stopped']) await $.fs.remove(await signal($, e.sessionId, name)).catch(() => {})
     return next(e)
   })
 }

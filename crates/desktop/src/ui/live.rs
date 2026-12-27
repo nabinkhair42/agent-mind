@@ -200,6 +200,11 @@ impl Following {
         self.picture = new;
     }
 
+    /// Since when the turn runs that it shows, if that is known. None when none runs.
+    pub fn turn(&self) -> Option<Option<i64>> {
+        (self.picture.line.is_some() && self.over.is_none()).then_some(self.picture.since)
+    }
+
     /// The message is here, so the line has nothing left to wait for.
     pub fn arrived(&mut self) {
         self.came = Some(Instant::now());

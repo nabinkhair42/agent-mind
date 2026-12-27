@@ -1,12 +1,14 @@
 //! Every size, space and color the window uses. Change the look here and nowhere else.
 
+mod accents;
 mod colors;
 mod sizes;
 mod terminal;
 
-use agentmind_desktop::layout::Look;
+pub use accents::swatch;
+use agentmind_desktop::layout::{Accent, Look};
+use colors::config;
 pub use colors::*;
-use colors::{DARK, LIGHT, config};
 use gpui_kit::base::Edges;
 use gpui_kit::component::{Theme, ThemeMode};
 use gpui_kit::{Anchor, App, FontFeatures, Window, WindowAppearance};
@@ -16,7 +18,15 @@ use std::rc::Rc;
 use std::sync::Arc;
 pub use terminal::terminal;
 
-/// Gives both looks and the fonts to the kit. Call `show` next.
+/// Gives both looks to the kit, with this accent color. Call `show` next.
+pub fn paint(accent: Accent, cx: &mut App) {
+    Theme::update(cx, |theme| {
+        theme.light_theme = Rc::new(config(&accents::colors(accent, false), ThemeMode::Light));
+        theme.dark_theme = Rc::new(config(&accents::colors(accent, true), ThemeMode::Dark));
+    });
+}
+
+/// Gives the fonts and what else never changes to the kit. Call `show` next.
 pub fn apply(cx: &mut App) {
     let fonts = [
         include_bytes!("../../fonts/Geist-Regular.ttf").as_slice(),
@@ -27,9 +37,8 @@ pub fn apply(cx: &mut App) {
     if let Err(e) = cx.text_system().add_fonts(fonts.map(Cow::Borrowed).into()) {
         eprintln!("agentmind: the system's own font is used: {e}");
     }
+    paint(Accent::default(), cx);
     Theme::update(cx, |theme| {
-        theme.light_theme = Rc::new(config(&LIGHT, ThemeMode::Light));
-        theme.dark_theme = Rc::new(config(&DARK, ThemeMode::Dark));
         let toasts = &mut theme.notification;
         toasts.placement = Anchor::BottomRight;
         toasts.max_items = 3;
