@@ -7,7 +7,7 @@ use crate::ui::parts::{self, Tone, sign};
 use crate::ui::preview::here;
 use crate::ui::session_menu::{self, Asked, What};
 use crate::ui::{now, panel, secret};
-use agentmind_desktop::app::Size as Changed;
+use agentmind_desktop::app::{Size as Changed, no_answer};
 use agentmind_desktop::board::Column;
 use agentmind_desktop::graph::{Session, State};
 use agentmind_desktop::words;
@@ -58,7 +58,11 @@ impl Board {
     ) -> Stateful<Div> {
         let size = self.sizes.get(&session.id).and_then(|(_, size)| *size);
         let credit = words::out_of_credit(session, &self.today);
-        let next = credit.as_ref().and_then(|_| self.shared.next_agent(session)).map(|_| self.hand_over(session, cx));
+        let silent = session.needs_you.is_none() && session.failed.as_deref().is_some_and(no_answer);
+        let next = match credit.as_ref().and_then(|_| self.shared.next_agent(session)) {
+            _ if silent => Some(self.way_out(What::SendAgain, session, cx)),
+            next => next.map(|_| self.way_out(What::HandOver, session, cx)),
+        };
         let theme = cx.theme();
         let quiet = theme.muted_foreground;
         let latest = &session.latest;
@@ -140,19 +144,17 @@ impl Board {
         )
     }
 
-    /// The way out of used-up credit, in words as quiet as those above it. The menu of the card has it too.
-    fn hand_over(&self, session: &Session, cx: &mut Context<Self>) -> AnyElement {
+    /// The way out of used-up credit or of silence, in words as quiet as those above it.
+    fn way_out(&self, what: What, session: &Session, cx: &mut Context<Self>) -> AnyElement {
         let (id, quiet) = (session.id.clone(), cx.theme().muted_foreground);
-        let (name, _) = session_menu::face(What::HandOver, &id, &self.shared);
-        let button = parts::quiet("hand-over", name)
+        let (name, _) = session_menu::face(what, &id, &self.shared);
+        let button = parts::quiet("way-out", name)
             .xsmall()
             .h(px(20.))
             .px(theme::TIGHT)
             .rounded(theme::MENU_ROW_RADIUS)
             .text_color(quiet);
-        let button = button.on_click(
-            cx.listener(move |_, _, _, cx| cx.emit(Asked { id: id.clone(), what: What::HandOver, at: None })),
-        );
+        let button = button.on_click(cx.listener(move |_, _, _, cx| cx.emit(Asked { id: id.clone(), what, at: None })));
         // A click here is not one on the card.
         let button = div().on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation()).child(button);
         // Its words begin where those above them do. A line of its own, because a card has no room for both in one.

@@ -3,6 +3,7 @@
 mod agents;
 mod archived;
 mod computers;
+mod diagnostics;
 mod general;
 mod import;
 mod usage;
@@ -16,6 +17,7 @@ use agentmind_desktop::graph::Session;
 use agents::Agents;
 use archived::Archived;
 use computers::Computers;
+use diagnostics::Diagnostics;
 use gpui_kit::component::button::{Button, ToggleGroup};
 use gpui_kit::component::scroll::Scrollbar;
 use gpui_kit::component::{ActiveTheme as _, Icon, IconName, h_flex, v_flex};
@@ -33,11 +35,12 @@ pub enum Page {
     Usage,
     Import,
     Archived,
+    Diagnostics,
 }
 
 impl Page {
-    pub const ALL: [Self; 6] =
-        [Self::General, Self::Usage, Self::Computers, Self::Agents, Self::Import, Self::Archived];
+    pub const ALL: [Self; 7] =
+        [Self::General, Self::Usage, Self::Computers, Self::Agents, Self::Import, Self::Archived, Self::Diagnostics];
 
     pub fn name(self) -> &'static str {
         match self {
@@ -47,6 +50,7 @@ impl Page {
             Self::Usage => "Usage",
             Self::Import => "Import",
             Self::Archived => "Archived sessions",
+            Self::Diagnostics => "Diagnostics",
         }
     }
 
@@ -55,7 +59,7 @@ impl Page {
         match self {
             Self::Computers | Self::Agents => "Connections",
             Self::General | Self::Usage => "App",
-            Self::Import | Self::Archived => "Data & privacy",
+            Self::Import | Self::Archived | Self::Diagnostics => "Data & privacy",
         }
     }
 
@@ -73,6 +77,7 @@ impl Page {
             Self::Usage => Icon::new(assets::IconName::ChartColumn),
             Self::Import => Icon::new(assets::IconName::Download),
             Self::Archived => Icon::new(assets::IconName::Archive),
+            Self::Diagnostics => Icon::new(assets::IconName::Activity),
         }
     }
 }
@@ -84,6 +89,7 @@ enum View {
     Usage(Entity<Usage>),
     Import(Entity<Imports>),
     Archived(Entity<Archived>),
+    Diagnostics(Entity<Diagnostics>),
 }
 
 /// Only the page on screen exists, so an invite is forgotten when its page closes.
@@ -141,15 +147,26 @@ impl Settings {
                 cx.subscribe(&archived, |_, _, asked: &Asked, cx| cx.emit(asked.clone())).detach();
                 View::Archived(archived)
             }
+            Page::Diagnostics => {
+                View::Diagnostics(cx.new(|cx| Diagnostics::new(self.shared.clone(), self.sessions.clone(), window, cx)))
+            }
         };
         (self.page, self.scroll) = (page, ScrollHandle::new());
         cx.notify();
+    }
+
+    /// What happened in one session, on the page Diagnostics.
+    pub fn happened(&mut self, id: &str, cx: &mut Context<Self>) {
+        if let View::Diagnostics(page) = &self.view {
+            page.update(cx, |page, cx| page.of_session(Some(id.into()), cx));
+        }
     }
 
     pub fn show(&mut self, sessions: Vec<Arc<Session>>, cx: &mut Context<Self>) {
         match &self.view {
             View::Agents(agents) => agents.update(cx, |agents, cx| agents.show(sessions.clone(), cx)),
             View::Archived(archived) => archived.update(cx, |archived, cx| archived.show(sessions.clone(), cx)),
+            View::Diagnostics(page) => page.update(cx, |page, cx| page.show(sessions.clone(), cx)),
             View::Computers(_) | View::General | View::Usage(_) | View::Import(_) => {}
         }
         self.sessions = sessions;
@@ -175,6 +192,7 @@ impl Render for Settings {
             View::General => scrolling(general::page(&self.shared, &cx.entity(), cx).into_any_element()),
             View::Usage(view) => scrolling(view.clone().into_any_element()),
             View::Import(view) => scrolling(view.clone().into_any_element()),
+            View::Diagnostics(view) => scrolling(view.clone().into_any_element()),
             // It can be long, so it is a list, which scrolls by itself.
             View::Archived(view) => view.clone().into_any_element(),
         };

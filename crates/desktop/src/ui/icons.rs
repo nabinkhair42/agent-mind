@@ -21,6 +21,7 @@ struct Marks;
 gpui_kit::assets::icon_assets!(
     More,
     [
+        Activity,
         Archive,
         ArchiveRestore,
         ArrowUpRight,

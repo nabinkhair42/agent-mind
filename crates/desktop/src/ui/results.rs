@@ -50,7 +50,7 @@ struct Command {
     does: Does,
 }
 
-static COMMANDS: [Command; 10] = [
+static COMMANDS: [Command; 11] = [
     Command { name: "New task", also: "start", does: Does::NewTask },
     Command {
         name: "Settings: General",
@@ -63,6 +63,11 @@ static COMMANDS: [Command; 10] = [
     Command { name: "Settings: Providers", also: "preferences agents add-on", does: Does::Settings(Page::Agents) },
     Command { name: "Settings: Import", also: "preferences data folder", does: Does::Settings(Page::Import) },
     Command { name: "Settings: Archived sessions", also: "preferences", does: Does::Settings(Page::Archived) },
+    Command {
+        name: "Settings: Diagnostics",
+        also: "preferences log events problems errors report",
+        does: Does::Settings(Page::Diagnostics),
+    },
     Command { name: "Light look", also: "theme", does: Does::Look(Look::Light) },
     Command { name: "Dark look", also: "theme", does: Does::Look(Look::Dark) },
     Command { name: "System look", also: "theme", does: Does::Look(Look::System) },

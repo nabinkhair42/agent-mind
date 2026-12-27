@@ -8,7 +8,7 @@ use moving::Lifted;
 use super::{Composer, hint, refused, shelf, small_button};
 use crate::theme;
 use crate::ui::{MoveEarlier, MoveLater, SendNow, parts, secret};
-use agentmind_desktop::app::Followup;
+use agentmind_desktop::app::{Followup, no_answer};
 use agentmind_desktop::graph::State;
 use agentmind_desktop::words::Notice;
 use agentmind_desktop::{pictures, queue, words};
@@ -56,6 +56,7 @@ impl Composer {
             None => String::new(),
         };
         let says = match &followup.failed {
+            Some(why) if no_answer(why) => "No answer".to_string(),
             Some(_) if followup.unsure => "May not have arrived".to_string(),
             Some(_) => "Not delivered".to_string(),
             None => waits.clone(),
