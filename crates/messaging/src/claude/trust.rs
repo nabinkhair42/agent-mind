@@ -2,6 +2,8 @@
 
 use crate::accounts::Own;
 use crate::{Blocked, Res};
+use agentmind::accounts::MAX_NAME;
+use agentmind::store::clip;
 use agentmind::worktree;
 use serde_json::Value;
 use std::path::{Path, PathBuf};
@@ -18,13 +20,22 @@ fn config() -> Option<PathBuf> {
 ///
 /// A person trusts a folder and not an account, so what they said in the usual one counts for those that they added too.
 pub fn trusted(own: Own, folder: &Path) -> Res<()> {
-    let usual = config().or_else(std::env::home_dir).unwrap_or_default();
-    let trusts = |home: &Path| {
-        let text = std::fs::read(home.join(".claude.json")).ok();
-        let known: Value = text.and_then(|text| serde_json::from_slice(&text).ok()).unwrap_or_default();
-        trusts(&known, folder)
-    };
-    if own.is_some_and(trusts) || trusts(&usual) { Ok(()) } else { Err(Blocked::FolderNotTrusted.into()) }
+    let trusts = |own: Own| trusts(&known(own), folder);
+    if own.is_some() && trusts(own) || trusts(None) { Ok(()) } else { Err(Blocked::FolderNotTrusted.into()) }
+}
+
+fn known(own: Own) -> Value {
+    let usual = || config().or_else(std::env::home_dir).unwrap_or_default();
+    let text = std::fs::read(own.map_or_else(usual, PathBuf::from).join(".claude.json")).ok();
+    text.and_then(|text| serde_json::from_slice(&text).ok()).unwrap_or_default()
+}
+
+/// The name of the person with this address. Claude Code notes it when somebody signs in, and has no command that says it.
+pub fn person(own: Own, email: &str) -> String {
+    let login = &known(own)["oauthAccount"];
+    let same = !email.is_empty() && login["emailAddress"] == email;
+    let names = ["fullName", "displayName"].into_iter().filter_map(|key| login[key].as_str()).map(str::trim);
+    clip(names.into_iter().find(|name| same && !name.is_empty()).unwrap_or_default(), MAX_NAME)
 }
 
 /// A repository counts as a whole, and a worktree by its main checkout. Any other folder also counts with one above it.

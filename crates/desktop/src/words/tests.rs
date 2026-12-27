@@ -1,7 +1,7 @@
 use super::queue::held_back;
 use super::*;
 use crate::app::{
-    ADD_ON_MISSING, ADD_ON_OFF, ADD_ON_STARTING, Allowance, Blocked, Followup, Login, REFUSED, Span, Way,
+    ADD_ON_MISSING, ADD_ON_OFF, ADD_ON_STARTING, Allowance, Blocked, Followup, Login, REFUSED, Span, Way, Who,
 };
 use crate::graph::{Ended, Removed, Rights};
 
@@ -477,8 +477,12 @@ fn an_agent_says_how_long_it_took_or_when_it_was_last_heard() {
 
 #[test]
 fn another_account_is_named_and_the_person_hears_what_it_gets() {
-    let work = Login { id: Some("claude-2".into()), name: "Work".into() };
-    assert_eq!([with_account("Codex", Some(&work)), with_account("Codex", None)], ["Codex · Work", "Codex"]);
+    let who = Who { name: "Ana Lee".into(), email: "ana@shop.test".into() };
+    let work = Login { id: Some("claude-2".into()), name: "Work".into(), given: true, who };
+    assert_eq!(
+        [with_account("Codex", Some(&work)), with_account("Codex", None)],
+        ["Codex · Work (ana@shop.test)", "Codex"]
+    );
     let whole = "Work gets the whole conversation, and its organization may be able to read it.";
     assert_eq!(other_account("Work", Some(Agent::Claude)), whole);
     assert!(other_account("Work", Some(Agent::Codex)).starts_with("Work gets a summary"));

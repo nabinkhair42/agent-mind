@@ -39,9 +39,9 @@ pub fn speaker(agent: Option<Agent>) -> &'static str {
     agent.map_or("Agent", crate::app::speaker)
 }
 
-/// An agent with the name of its account, when it has several: "Claude Code · Work".
+/// An agent with its account, when it has several: "Claude Code · Work (ana@shop.test)".
 pub fn with_account(name: &str, account: Option<&Login>) -> String {
-    account.map_or(name.into(), |account| format!("{name} · {}", account.name))
+    account.map_or(name.into(), |account| format!("{name} · {}", account.full()))
 }
 
 /// The button for that.

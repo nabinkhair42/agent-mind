@@ -1,9 +1,10 @@
 //! With which account a program of an agent runs (ADR 0029). For the one that the agent has anyway nothing is set. For one that
 //! the person added its folder is named, and what would beat the login in there is left out.
 
-use crate::agents::{Output, QUICK, run_set};
+use crate::agents::{Output, QUICK, ask, client, run_set};
 use crate::{Agent, Homes, Res};
-pub use agentmind::accounts::{Account, Removed, USUAL, add, all, of, remove, rename, variable};
+pub use agentmind::accounts::{Account, Removed, USUAL, Who, add, all, note_who, of, remove, rename, variable};
+use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Duration;
@@ -50,8 +51,31 @@ pub fn sign_in(agent: Agent) -> &'static str {
 
 /// Asks the agent's program whether somebody is signed in. Only when the person looks: asking often can end a login.
 pub fn signed_in(agent: Agent, own: Own) -> Res<bool> {
+    Ok(status(agent, own)?.ok)
+}
+
+fn status(agent: Agent, own: Own) -> Res<Output> {
     let args: &[&str] = if agent == Agent::Codex { &["login", "status"] } else { &["auth", "status", "--json"] };
-    Ok(run_as(agent, own, args, QUICK)?.ok)
+    run_as(agent, own, args, QUICK)
+}
+
+/// The same, and whose login it is. None when nobody is signed in. A login by a key belongs to nobody.
+pub fn who(agent: Agent, own: Own) -> Res<Option<Who>> {
+    let said = status(agent, own)?;
+    if !said.ok {
+        return Ok(None);
+    }
+    let answer = if agent == Agent::Codex {
+        let [begin, begun] = client();
+        let asks = [begin, begun, json!({ "id": 1, "method": "account/read", "params": { "refreshToken": false } })];
+        let row = ask((agent, own), &["app-server"], &asks, QUICK, |row| row["id"] == 1 && row["method"].is_null());
+        row.map(|mut row| row["result"]["account"].take()).unwrap_or_default()
+    } else {
+        serde_json::from_str::<Value>(&said.out).unwrap_or_default()
+    };
+    let email = answer["email"].as_str().filter(|email| email.contains('@') && email.len() < 255).unwrap_or_default();
+    let name = if agent == Agent::Claude { crate::claude::person(own, email) } else { String::new() };
+    Ok(Some(Who { name, email: email.into() }))
 }
 
 /// Runs a command of an agent that is over soon.

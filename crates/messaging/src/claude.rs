@@ -42,6 +42,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
+pub(crate) use trust::person;
 use trust::trusted;
 
 /// How long a follow-up for a session that is open, but cannot take it, waits before Claude Code is asked again.

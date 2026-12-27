@@ -4,13 +4,14 @@ People have a login for work and one of their own with the same provider. Claude
 
 ## How it behaves
 
-- **AgentMind knows an id, the agent, a name and the folder,** in `accounts.json` of its data folder. Never an address, a login, a token or a password. It never opens a login file. The provider's own program signs in, in a terminal in Settings.
+- **AgentMind knows an id, the agent, a name and the folder,** in `accounts.json` of its data folder. Never a login, a token or a password. It never opens a login file. The provider's own program signs in, in a terminal in Settings.
+- **It also knows whose login it is,** in `logins.json` beside it, since 27 December 2026: the owner had "Work", "Work 1" and "Work 2" and could not tell them apart. The address comes from the provider's program (`claude auth status --json`, `account/read` of `codex app-server`), and the person's name from `.claude.json`; Codex does not say one. Both are shown in this window only. A person can give an account another name, and the address stays beside it.
 - **The account that was there before has no folder.** For it AgentMind sets no variable: Claude Code looks for another entry in the keychain when the variable names its usual folder.
 - **The folder of its transcript says which account a session has.** Nothing is stored for each session. Whoever starts, asks, stops or reads takes the folder from there, so two accounts can work at the same time and never mix.
 - **A login in the environment beats every folder.** For an added account AgentMind takes such a variable out. For the usual one Settings names it.
 - **Another account goes on only after a click,** and after the sentence that it gets the conversation. With Claude Code that is a copy in the other folder (`--resume <path of the transcript> --fork-session`), and both are one chat ([decision 0020](0020-one-chat.md)). Codex has no way between two folders, so there it is the hand-over of [decision 0018](0018-another-agent-goes-on.md).
 - **Removing an account only forgets it.** The folder stays, and its sessions can still be read. A follow-up to one fails with the reason, and never goes to another account.
-- **Accounts stay on this device.** Neither names nor limits of an added account go to another device, also not to the person's own. A teammate's task starts with the usual account.
+- **Accounts stay on this device.** Neither names, addresses nor limits of an added account go to another device, also not to the person's own. A teammate's task starts with the usual account.
 
 ## Considered options
 

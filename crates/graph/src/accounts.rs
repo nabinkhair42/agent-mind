@@ -1,6 +1,6 @@
 //! The accounts that the person added to an agent, beside the one that it has anyway (ADR 0029). Each one is a folder in which the
-//! agent's own program keeps its login, its settings and its sessions. AgentMind only knows the name and the folder. It
-//! never looks for a login there.
+//! agent's own program keeps its login, its settings and its sessions. AgentMind only knows the folder, the name, and whose
+//! login it is as that program says it. It never looks for a login there.
 
 use crate::error::Res;
 use crate::ingest::Agent;
@@ -20,8 +20,10 @@ const SEVERAL: [(Agent, &str); 2] = [(Agent::Claude, "CLAUDE_CONFIG_DIR"), (Agen
 
 /// Longest name, in characters.
 pub const MAX_NAME: usize = 30;
-/// What the account is called that an agent has anyway.
+/// What the account is called that an agent has anyway, until it is known whose it is.
 pub const USUAL: &str = "Default";
+/// The same for one that was added.
+const NEW: &str = "New account";
 
 pub fn variable(agent: Agent) -> Option<&'static str> {
     SEVERAL.iter().find(|(known, _)| *known == agent).map(|(_, variable)| *variable)
@@ -32,8 +34,17 @@ pub struct Account {
     /// Also the name of its folder. No agent is called like this.
     pub id: String,
     pub agent: Agent,
+    /// Empty when the person gave it none.
     pub name: String,
     pub folder: PathBuf,
+}
+
+/// Whose login an account is, as the agent's program said it last.
+#[derive(Clone, PartialEq, Debug, Default)]
+pub struct Who {
+    /// Empty when it does not say.
+    pub name: String,
+    pub email: String,
 }
 
 /// A session is in the folder of an account that the person removed.
@@ -46,25 +57,58 @@ pub struct Removed;
 pub struct Login {
     /// None is the one that the agent has anyway.
     pub id: Option<String>,
+    /// What tells it from the others: the name that the person gave it, or else its address.
     pub name: String,
+    pub given: bool,
+    pub who: Who,
+}
+
+impl Login {
+    fn new(id: Option<String>, given: &str, who: Who) -> Self {
+        let unknown = if id.is_some() { NEW } else { USUAL };
+        let name = [given, &who.email].into_iter().find(|name| !name.is_empty()).unwrap_or(unknown).into();
+        Self { id, name, given: !given.is_empty(), who }
+    }
+
+    /// Its name where the address stands beside it. Two accounts of one person have the same one.
+    pub fn title(&self) -> &str {
+        if self.given || self.who.name.is_empty() { &self.name } else { &self.who.name }
+    }
+
+    /// The address, unless it is the title already.
+    pub fn email(&self) -> Option<&str> {
+        Some(&*self.who.email).filter(|email| !email.is_empty() && *email != self.title())
+    }
+
+    /// For one line: "Work (ana@shop.test)", or only the address.
+    pub fn full(&self) -> String {
+        let given = self.email().filter(|_| self.given);
+        given.map_or(self.name.clone(), |email| format!("{} ({email})", self.name))
+    }
 }
 
 /// The list as it was when it was read, for whoever looks up many sessions.
 pub struct Accounts {
     data: PathBuf,
     all: Vec<Account>,
+    logins: Value,
 }
 
 impl Accounts {
     pub fn read(data: &Path) -> Self {
-        Self { data: data.into(), all: all(data) }
+        Self { data: data.into(), all: all(data), logins: logins(data) }
     }
 
     /// The accounts of an agent, the usual one first.
     pub fn logins(&self, agent: Agent) -> Vec<Login> {
+        let who = |key: &str| {
+            let of = |what: &str| self.logins[key][what].as_str().unwrap_or_default().to_string();
+            Who { name: of("name"), email: of("email") }
+        };
+        let usual = Login::new(None, given(&self.logins, agent), who(agent.name()));
         let added = self.all.iter().filter(|account| account.agent == agent);
-        let added = added.map(|account| Login { id: Some(account.id.clone()), name: account.name.clone() });
-        std::iter::once(Login { id: None, name: USUAL.into() }).chain(added).collect()
+        let added = added.map(|account| Login::new(Some(account.id.clone()), &account.name, who(&account.id)));
+        std::iter::once(usual).chain(added).collect()
     }
 
     pub fn of(&self, transcript: &Path) -> Result<Option<&Account>, Removed> {
@@ -92,6 +136,37 @@ fn list(data: &Path) -> PathBuf {
 
 fn folders(data: &Path) -> PathBuf {
     data.join("accounts")
+}
+
+/// Whose each login is, by the id of the account, or by the agent for the usual one, which also has its given name here.
+/// Only for the eyes of this person: it never leaves the computer.
+fn logins(data: &Path) -> Value {
+    fs::read(data.join("logins.json")).ok().and_then(|text| serde_json::from_slice(&text).ok()).unwrap_or_default()
+}
+
+/// The name that the person gave the usual account.
+fn given(logins: &Value, agent: Agent) -> &str {
+    logins[agent.name()]["given"].as_str().unwrap_or_default()
+}
+
+/// Changes what is known about one login. Returns whether anything is new.
+fn note(data: &Path, key: &str, change: impl FnOnce(&mut Value)) -> Res<bool> {
+    let before = logins(data);
+    let mut now = if before.is_object() { before.clone() } else { json!({}) };
+    change(&mut now[key]);
+    if now != before {
+        replace(&data.join("logins.json"), &serde_json::to_vec_pretty(&now)?)?;
+    }
+    Ok(now != before)
+}
+
+/// Keeps whose login an account is. None is the usual one.
+pub fn note_who(data: &Path, agent: Agent, id: Option<&str>, who: &Who) -> Res<bool> {
+    let _one = held(&CHANGING);
+    note(data, id.unwrap_or(agent.name()), |login| {
+        login["name"] = who.name.as_str().into();
+        login["email"] = who.email.as_str().into();
+    })
 }
 
 /// In the order in which they were added. `data` is AgentMind's folder.
@@ -122,36 +197,40 @@ fn read(data: &Path) -> Res<Vec<Account>> {
 
 fn write(data: &Path, accounts: &[Account]) -> Res<()> {
     let row = |account: &Account| json!({ "id": account.id, "agent": account.agent.name(), "name": account.name, "folder": account.folder });
-    let new = list(data).with_extension("new");
-    fs::write(&new, serde_json::to_vec_pretty(&accounts.iter().map(row).collect::<Vec<_>>())?)?;
-    Ok(fs::rename(new, list(data))?)
+    replace(&list(data), &serde_json::to_vec_pretty(&accounts.iter().map(row).collect::<Vec<_>>())?)
 }
 
-/// The name as it is kept, or why it cannot be one. `but` is the account that has it already.
-fn named(accounts: &[Account], agent: Agent, name: &str, but: Option<&str>) -> Res<String> {
+/// Nobody ever reads half of it.
+fn replace(file: &Path, text: &[u8]) -> Res<()> {
+    let new = file.with_extension("new");
+    fs::write(&new, text)?;
+    Ok(fs::rename(new, file)?)
+}
+
+/// The name as it is kept, or why it cannot be one. An empty one takes the given name away. `id` is the account that gets it.
+fn named(data: &Path, accounts: &[Account], agent: Agent, name: &str, id: Option<&str>) -> Res<String> {
     let name = name.split_whitespace().collect::<Vec<_>>().join(" ");
-    let taken = |account: &Account| {
-        account.agent == agent && Some(&*account.id) != but && account.name.to_lowercase() == name.to_lowercase()
-    };
+    let same = |other: &str| other.to_lowercase() == name.to_lowercase();
+    let taken = |account: &Account| account.agent == agent && Some(&*account.id) != id && same(&account.name);
     match name.chars().count() {
-        0 => Err("Write a name, such as Work.".into()),
+        0 => Ok(name),
         n if n > MAX_NAME => Err(format!("A name can have {MAX_NAME} characters. This one has {n}.").into()),
         _ if name.contains('@') => Err("Use a name such as Work, not an address.".into()),
-        _ if accounts.iter().any(taken) || name.eq_ignore_ascii_case(USUAL) => {
+        _ if accounts.iter().any(taken) || id.is_some() && (same(USUAL) || same(given(&logins(data), agent))) => {
             Err("Another account has this name already.".into())
         }
         _ => Ok(name),
     }
 }
 
-/// Adds an account with an empty folder that only this person can open.
+/// Adds an account with an empty folder that only this person can open. Without a name it is called by its login.
 pub fn add(data: &Path, agent: Agent, name: &str) -> Res<Account> {
     let _one = held(&CHANGING);
     let mut accounts = read(data)?;
     if variable(agent).is_none() {
         return Err("This agent works with one account.".into());
     }
-    let name = named(&accounts, agent, name, None)?;
+    let name = named(data, &accounts, agent, name, Some(""))?;
     fs::create_dir_all(folders(data))?;
     let mut number = 2;
     let (id, folder) = loop {
@@ -180,11 +259,16 @@ fn create_private(folder: &Path) -> std::io::Result<()> {
     create.create(folder)
 }
 
-pub fn rename(data: &Path, id: &str, name: &str) -> Res<()> {
+/// None is the usual account.
+pub fn rename(data: &Path, agent: Agent, id: Option<&str>, name: &str) -> Res<()> {
     let _one = held(&CHANGING);
     let mut accounts = read(data)?;
+    let Some(id) = id else {
+        let name = named(data, &accounts, agent, name, None)?;
+        return note(data, agent.name(), |login| login["given"] = name.into()).map(drop);
+    };
     let at = accounts.iter().position(|account| account.id == id).ok_or(Removed)?;
-    accounts[at].name = named(&accounts, accounts[at].agent, name, Some(id))?;
+    accounts[at].name = named(data, &accounts, accounts[at].agent, name, Some(id))?;
     write(data, &accounts)
 }
 
@@ -193,7 +277,8 @@ pub fn remove(data: &Path, id: &str) -> Res<()> {
     let _one = held(&CHANGING);
     let mut accounts = read(data)?;
     accounts.retain(|account| account.id != id);
-    write(data, &accounts)
+    write(data, &accounts)?;
+    note(data, id, |login| *login = Value::Null).map(drop)
 }
 
 /// Whose a transcript is, by the folder that it lies in. None is the account that its agent has anyway.
@@ -267,21 +352,42 @@ mod tests {
         );
         for (agent, name) in [
             (Agent::Claude, "work"),
-            (Agent::Claude, " "),
             (Agent::Claude, "default"),
             (Agent::Claude, "ana@shop.test"),
             (Agent::Copilot, "Other"),
         ] {
             assert!(add(&data, agent, name).is_err(), "{name}");
         }
-        rename(&data, &work.id, "Client").unwrap();
-        rename(&data, &work.id, "client").unwrap();
-        assert!(rename(&data, "claude-9", "Nobody").is_err());
+        let id = Some(&*work.id);
+        rename(&data, Agent::Claude, id, "Client").unwrap();
+        rename(&data, Agent::Claude, id, "client").unwrap();
+        assert!(rename(&data, Agent::Claude, Some("claude-9"), "Nobody").is_err());
 
         let transcript = work.folder.join("projects/shop/a.jsonl");
         assert_eq!(of(&data, &transcript).unwrap().unwrap().name, "client");
         assert_eq!(of(&data, Path::new("/home/ana/.claude/projects/shop/a.jsonl")), Ok(None));
+
+        // Whose login it is stands beside a given name, and in place of one that nobody gave.
+        let shown = || {
+            let logins = Accounts::read(&data).logins(Agent::Claude);
+            logins.iter().map(|login| (login.name.clone(), login.full())).collect::<Vec<_>>()
+        };
+        let both = |name: &str, full: &str| (name.to_string(), full.to_string());
+        assert_eq!(shown(), [both("Default", "Default"), both("client", "client")]);
+        let who = |name: &str, email: &str| Who { name: name.into(), email: email.into() };
+        assert!(note_who(&data, Agent::Claude, None, &who("Ana Lee", "ana@home.test")).unwrap());
+        assert!(!note_who(&data, Agent::Claude, None, &who("Ana Lee", "ana@home.test")).unwrap());
+        assert!(note_who(&data, Agent::Claude, id, &who("Ana Lee", "ana@shop.test")).unwrap());
+        assert_eq!(shown(), [both("ana@home.test", "ana@home.test"), both("client", "client (ana@shop.test)")]);
+        let usual = Accounts::read(&data).logins(Agent::Claude).remove(0);
+        assert_eq!((usual.title(), usual.email()), ("Ana Lee", Some("ana@home.test")));
+        rename(&data, Agent::Claude, id, " ").unwrap();
+        rename(&data, Agent::Claude, None, "Home").unwrap();
+        assert!(rename(&data, Agent::Claude, id, "home").is_err());
+        assert_eq!(shown(), [both("Home", "Home (ana@home.test)"), both("ana@shop.test", "ana@shop.test")]);
+
         remove(&data, &work.id).unwrap();
+        assert!(!fs::read_to_string(data.join("logins.json")).unwrap().contains("shop.test"));
         assert_eq!(of(&data, &transcript), Err(Removed));
         assert!(work.folder.is_dir(), "it stays on the disk");
         assert_eq!(add(&data, Agent::Claude, "Work").unwrap().id, "claude-3", "it gets no folder with old sessions");

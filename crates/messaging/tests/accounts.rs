@@ -12,7 +12,7 @@ use agentmind::accounts::{add, remove};
 use agentmind::ingest::Ingester;
 use agentmind::models::Choice;
 use agentmind::store::Store;
-use agentmind_messaging::accounts::{environment, signed_in, token};
+use agentmind_messaging::accounts::{Who, environment, signed_in, token, who};
 use agentmind_messaging::{
     Agent, Homes, attach, copy_to, deliver, end_ours, enqueue, live_sessions, models, queued, start_in, stop,
 };
@@ -52,14 +52,17 @@ fn agent(name: &str, args: &[String]) {
         ("codex", "--version") => println!("codex-cli 0.178.0"),
         ("claude", "plugin") => println!("[]"),
         ("claude", "auth") if folder.join("signed-out").exists() => std::process::exit(1),
-        ("claude", "auth") => println!("{}", json!({ "loggedIn": true })),
+        ("claude", "auth") => println!("{}", json!({ "loggedIn": true, "email": "ana@home.test" })),
         ("claude", "agents") => println!("{}", fs::read_to_string(folder.join("rows")).unwrap_or("[]".into())),
         ("claude", "stop") | ("codex", "login") => {}
         ("claude", "-p") => stand_in::claude(args),
         ("codex", "app-server") if env::current_dir().unwrap().ends_with("shop") => codex::app_server(args, folder),
         ("codex", "app-server") => {
             let model = if account.is_some() { "gpt-work" } else { "gpt-usual" };
-            println!("{}", json!({ "id": 1, "result": { "data": [{ "model": model }] } }));
+            println!(
+                "{}",
+                json!({ "id": 1, "result": { "data": [{ "model": model }], "account": { "type": "chatgpt", "email": "ana@shop.test" } } })
+            );
         }
         other => panic!("{other:?}"),
     }
@@ -221,6 +224,14 @@ fn two_accounts_never_mix() {
 
     fs::write(work.folder.join("signed-out"), "").unwrap();
     assert!(signed_in(Agent::Claude, None).unwrap() && !signed_in(Agent::Claude, Some(&work.folder)).unwrap());
+    let is = |name: &str, email: &str| Some(Who { name: name.into(), email: email.into() });
+    assert_eq!(who(Agent::Claude, Some(&work.folder)).unwrap(), None);
+    assert_eq!(who(Agent::Codex, Some(&codex.folder)).unwrap(), is("", "ana@shop.test"));
+    for (noted, name) in [("ana@home.test", "Ana Lee"), ("ben@home.test", "")] {
+        let known = json!({ "oauthAccount": { "emailAddress": noted, "fullName": "Ana Lee" } });
+        fs::write(root.join(".claude.json"), known.to_string()).unwrap();
+        assert_eq!(who(Agent::Claude, None).unwrap(), is(name, "ana@home.test"), "a name counts only with its address");
+    }
 
     // Nothing of a removed account goes to another one, and its sessions can still be read.
     end_ours();

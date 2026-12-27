@@ -114,7 +114,7 @@ impl Shell {
         let this = cx.weak_entity();
         window.open_alert_dialog(cx, move |alert, _, cx| {
             let (this, session, login) = (this.clone(), session.clone(), login.clone());
-            let about = words::other_account(&login.name, session.agent);
+            let about = words::other_account(&login.full(), session.agent);
             parts::asking(alert, words::go_on_as(&login) + "?", about, "Continue", cx).on_ok(move |_, window, cx| {
                 let _ = this.update(cx, |this, cx| this.go_on_as(&session, login.clone(), window, cx));
                 true

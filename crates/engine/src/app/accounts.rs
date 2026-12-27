@@ -9,7 +9,7 @@ use agentmind_messaging as messaging;
 use agentmind_messaging::accounts;
 use std::path::{Path, PathBuf};
 
-pub use agentmind::accounts::{Accounts, Login};
+pub use agentmind::accounts::{Accounts, Login, Who};
 
 impl App {
     /// The accounts of an agent, the usual one first. With only that one there is nothing to choose. Only looks at what is in
@@ -28,22 +28,23 @@ impl App {
         accounts::variable(agent).is_some()
     }
 
-    /// Adds an account with a folder of its own. Nobody is signed in to it yet. `place` is as in `messaging::add_mod`: a new
+    /// Adds an account with a folder of its own. Nobody is signed in to it yet, and until then it has no name. `place` is as in `messaging::add_mod`: a new
     /// account of Claude Code gets the add-on when the usual one has it. That can take a minute, and the account is there
     /// also when it fails.
-    pub fn add_account(&self, agent: Agent, name: &str, place: Option<(&Path, &Path)>) -> Reply<Login> {
-        let account = accounts::add(&self.folders.data, agent, name).map_err(text)?;
+    pub fn add_account(&self, agent: Agent, place: Option<(&Path, &Path)>) -> Reply<String> {
+        let account = accounts::add(&self.folders.data, agent, "").map_err(text)?;
         self.changed_accounts();
         if agent == Agent::Claude
             && let Err(e) = messaging::add_mod_to_new(&account.folder, place)
         {
             eprintln!("agentmind: a new account did not get the add-on: {}", hide(&text(e)));
         }
-        Ok(Login { id: Some(account.id), name: account.name })
+        Ok(account.id)
     }
 
-    pub fn rename_account(&self, id: &str, name: &str) -> Reply<()> {
-        accounts::rename(&self.folders.data, id, name).map_err(text)?;
+    /// An empty name leaves it to the login. None is the usual account.
+    pub fn rename_account(&self, agent: Agent, id: Option<&str>, name: &str) -> Reply<()> {
+        accounts::rename(&self.folders.data, agent, id, name).map_err(text)?;
         self.changed_accounts();
         Ok(())
     }
@@ -65,11 +66,17 @@ impl App {
         accounts::chosen(&self.folders.data, agent, id).map_err(text)
     }
 
-    /// Asks the agent's own program whether somebody is signed in to an account. Can take ten seconds. Only when the person
+    /// Asks the agent's own program whether somebody is signed in to an account, and keeps whose login it is. Can take ten seconds. Only when the person
     /// looks, because asking often can end a login.
     pub fn signed_in(&self, agent: Agent, id: Option<&str>) -> Reply<bool> {
         let account = self.account(agent, id)?;
-        accounts::signed_in(agent, account.as_ref().map(|account| &*account.folder)).map_err(|e| hide(&text(e)))
+        let who = accounts::who(agent, account.as_ref().map(|account| &*account.folder)).map_err(|e| hide(&text(e)))?;
+        if let Some(who) = &who
+            && accounts::note_who(&self.folders.data, agent, id, who).map_err(text)?
+        {
+            self.changed_accounts();
+        }
+        Ok(who.is_some())
     }
 
     /// What a terminal needs so that programs in it work with the account of a session. Empty for the usual one.
@@ -171,7 +178,8 @@ mod tests {
 
         write(&folders.codex, "11111111-0000-4000-8000-000000000001", 10);
         assert_eq!(read(), (vec![None], vec![(None, Some(10))]));
-        let work = app.add_account(Agent::Codex, "Zebra", None).unwrap().id.unwrap();
+        let work = app.add_account(Agent::Codex, None).unwrap();
+        app.rename_account(Agent::Codex, Some(&work), "Zebra").unwrap();
         write(&app.account_folder(Agent::Codex, &work).unwrap(), "11111111-0000-4000-8000-000000000002", 20);
         let both = [name("Default"), name("Zebra")];
         assert_eq!(read(), (both.to_vec(), vec![(name("Default"), Some(10)), (name("Zebra"), Some(20))]));

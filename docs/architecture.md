@@ -142,7 +142,7 @@ A branch and an edit at one message (`crates/messaging/src/cut.rs`) have the age
 - A file in `claude-line/` or `codex-line/` stands for each turn that runs. One without a program was cut off, and `cut_off.rs` lets it go on, after it read what the transcript has of it.
 - `claude/account.rs` holds the sessions that ask whose account they go on with. They count as open and as waiting for their person, although no program runs. The yes for one session stays in memory; the yes for all is the file `claude-any-account`.
 
-**Several accounts of one agent** ([decision 0029](adr/0029-several-accounts.md)). `crates/graph/src/accounts.rs` has the list and says whose a transcript is. `crates/messaging/src/accounts.rs` has `enter`, the one place that gives a program the folder of an account and takes logins out of its environment.
+**Several accounts of one agent** ([decision 0029](adr/0029-several-accounts.md)). `crates/graph/src/accounts.rs` has the list, whose login each one is (`logins.json`, which never leaves the computer), and says whose a transcript is. `crates/messaging/src/accounts.rs` has `enter`, the one place that gives a program the folder of an account and takes logins out of its environment.
 
 - Every function that starts Claude Code or Codex takes the folder of the account, or None for the usual one. Codex's functions take its home folder, and `accounts::codex` says whether that has to be named.
 - `claude agents`, the add-on, the models and the locks of Codex are asked for each account. When one does not answer twice in a row, the state of its sessions is unknown; an added account that is silent counts as it last was.
