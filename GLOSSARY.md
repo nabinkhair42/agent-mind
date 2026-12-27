@@ -134,7 +134,7 @@ _Avoid_: Idle, waiting
 AgentMind starts the program of a finished session again, for a follow-up.
 
 **Stopping**:
-A person stopped the turn, and nothing says yet that it is over. It ends with "It still works" when nobody confirms it in 15 seconds.
+A person stopped the turn, and nothing says yet that it is over. It ends with "It is still working" when nobody confirms it in 15 seconds.
 _Avoid_: Stopped, cancelling
 
 **Limit reached**:

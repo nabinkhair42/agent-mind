@@ -18,7 +18,7 @@ impl App {
         let mut store = self.graph()?.store();
         let helpers = graph::agents_working(&store.conn, &live).map_err(text)?;
         if sessions.iter().any(|id| helpers.contains_key(id) || live.get(id).is_some_and(|open| open.works())) {
-            return Err("It still works. Stop it first, then delete it.".into());
+            return Err("It is still working. Stop it first, then delete it.".into());
         }
         let ids: Vec<String> = sessions.iter().map(|id| id.trim_start_matches("session:").into()).collect();
         let mut copies = Vec::new();

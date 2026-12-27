@@ -85,7 +85,7 @@ A node has an id, a kind, a label, a body and a time. An edge joins two nodes.
   - **Age:** what our own program says is read at that moment. The answer of a provider counts for 60 seconds, because it is asked again after 30 at the latest and can take 30, and it no longer counts after two questions without an answer. An agent that nobody lists counts as working for two minutes after its last row. Then the session is Unknown, and `Session::was` has what it did before.
   - **Contradictions:** when two sources say different things for ten seconds, the better one counts and the activity log notes it once, "Two answers about what Claude does".
   - **What can be done:** `can` answers yes, "only where it runs", or no with the reason, for a follow-up, Send now, a stop, an answer, another model or mode, and Continue. The window has a button only for a yes. A stop needs the name of the turn: when the page did not hear it within three seconds, the button gives way to the words that say where.
-  - **A stop** is Stopping from the click until the provider confirms it, also on a page that was opened since and on the other device. After 15 seconds, or when the provider says why, the session works again and `Session::still` has what the page says: "It still works. Stop it in Claude Code." An answer is on its way until the question is gone, for 15 seconds at most.
+  - **A stop** is Stopping from the click until the provider confirms it, also on a page that was opened since and on the other device. After 15 seconds, or when the provider says why, the session works again and `Session::still` has what the page says: "It is still working. Stop it in Claude Code." An answer is on its way until the question is gone, for 15 seconds at most.
   - **Other devices** get the facts with `LiveSession` (`stopping`, `still`, `stops`, `answers`) and `Live::unknown`. An older AgentMind ignores them and sees a session that works, and what an older one says is understood as before.
   - **What differs from one provider to the next** stands in `crates/messaging/src/facts.rs`. In the engine and the window a provider is only asked for its name, its icon and its settings.
 - **What an agent does right now never gets into the graph.** `App::follow` in `crates/engine/src/live.rs` follows one open page on a thread of its own and tells the window each new picture: the thought, the step, the unfinished words and since when. It ends when the window drops what it got. So search and MCP see only what was said to its end. A page of a teammate's session or sub-agent is followed on the computer where the agent runs (`follow_here`): one question stays open, and each answer has only the steps that are new, at most four times a second and none while nothing changes. Both sides forget it when the page closes.
@@ -128,7 +128,7 @@ A follow-up is a row in the queue with the status waiting, sending, given, sent 
 - A task can only start in a folder where an agent has already worked.
 
 - A message that an agent took and did not answer for five minutes comes back into the queue as one that failed (`silent.rs`), with the words that the graph has of it. When a secret, a picture or the end was left out of these, or somebody else wrote them, "Send again" sends "Continue". The rule asks what the session does: one that nobody can ask is left alone, and a closed one counts only when AgentMind gave it the message. An answer takes the row away again. The same rule and the same row serve a session whose limit is over (`resets.rs`).
-- After a stop, AgentMind looks for five seconds whether the turn ended in Codex, OpenCode and VS Code, and says "It still works" when it did not.
+- After a stop, AgentMind looks for five seconds whether the turn ended in Codex, OpenCode and VS Code, and says "It is still working" when it did not.
 
 How each agent receives a message is in [Working with the agents](agents.md).
 
@@ -145,7 +145,7 @@ A branch and an edit at one message (`crates/messaging/src/cut.rs`) have the age
 **Several accounts of one agent** ([decision 0029](adr/0029-several-accounts.md)). `crates/graph/src/accounts.rs` has the list and says whose a transcript is. `crates/messaging/src/accounts.rs` has `enter`, the one place that gives a program the folder of an account and takes logins out of its environment.
 
 - Every function that starts Claude Code or Codex takes the folder of the account, or None for the usual one. Codex's functions take its home folder, and `accounts::codex` says whether that has to be named.
-- `claude agents`, the add-on, the models and the locks of Codex are asked for each account. When one does not answer, the state of all sessions of that agent is unknown.
+- `claude agents`, the add-on, the models and the locks of Codex are asked for each account. When one does not answer twice in a row, the state of its sessions is unknown; an added account that is silent counts as it last was.
 - `allowance` has the limits of an added account under its id, and `usage_by_time` puts the name of the account behind that of the agent. Another device gets the limits of the usual account only.
 - Another agent is one line in `SEVERAL`, once two logins were tried there.
 

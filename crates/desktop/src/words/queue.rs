@@ -68,7 +68,7 @@ pub fn still(session: &Session) -> Option<String> {
     Some([STILL, &plainly(why), &there].into_iter().filter(|part| !part.is_empty()).collect::<Vec<_>>().join(" "))
 }
 
-const STILL: &str = "It still works.";
+const STILL: &str = "It is still working.";
 
 /// Who asks, and for what: "Claude wants to run this on Studio".
 pub fn wants(asked: &Permission, session: &Session) -> String {

@@ -350,12 +350,12 @@ fn a_stop_that_changed_nothing_says_what_else_can_be_done() {
         still: Some(still.into()),
         ..crate::kept::tests::session("a", 0, State::Working)
     };
-    assert_eq!(still(&session("")).unwrap(), "It still works. Stop it in VS Code.");
-    assert_eq!(still(&session("It still works. Stop it there.")).unwrap(), "It still works. Stop it there.");
-    assert_eq!(still(&session("Press Esc there.")).unwrap(), "It still works. Press Esc there.");
+    assert_eq!(still(&session("")).unwrap(), "It is still working. Stop it in VS Code.");
+    assert_eq!(still(&session("It is still working. Stop it there.")).unwrap(), "It is still working. Stop it there.");
+    assert_eq!(still(&session("Press Esc there.")).unwrap(), "It is still working. Press Esc there.");
     assert_eq!(
         still(&session("VS Code did not answer.")).unwrap(),
-        "It still works. VS Code did not answer. Stop it in VS Code."
+        "It is still working. VS Code did not answer. Stop it in VS Code."
     );
     let away = Session { computer: Some("Studio".into()), agent: Some(Agent::Claude), ..session("") };
     assert_eq!(stop_there(&away), "Stop it in Claude Code on Studio");

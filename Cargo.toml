@@ -4,7 +4,7 @@ members = ["crates/graph", "crates/messaging", "crates/sync", "crates/engine", "
 
 # The one place for the version: the app, its packages and the programs take it from here.
 [workspace.package]
-version = "0.7.0"
+version = "0.8.0"
 
 [workspace.dependencies]
 agentmind = { path = "crates/graph" }
