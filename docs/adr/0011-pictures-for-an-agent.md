@@ -18,4 +18,6 @@ The lines are part of the text in the draft, in the queue and at the agent. So a
 - Claude Code asks once before it reads the copy in a session that the person opened in a terminal in the mode that asks. The same holds for any file outside of the session's folder.
 - The rule holds for the whole folder and as long as the session lives. A teammate who writes to that session later could have the agent describe a picture there, if they knew its random name or had it list the folder. A session that a teammate starts does not get the rule.
 - Copies are deleted 30 days after they were made, when AgentMind starts. Messages of Claude Code and Codex then say "Not shown", and a message that waited longer has lost its picture.
+- No agent takes the HEIC photos of an iPhone, so the copy is a JPEG. macOS makes it with `/usr/bin/sips`. A decoder of our own is out: libheif is LGPL, and HEVC has patents. On Windows and Linux a sentence says that such a photo opens only on a Mac.
+- The copy of a photo stands upright. As the camera wrote it, it can lie on its side with only a note about that, which few programs read.
 - Crossing a picture out leaves its copy until then.

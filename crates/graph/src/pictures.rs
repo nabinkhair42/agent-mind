@@ -6,6 +6,8 @@
 //! names the copy on a line of its own, see [`with`]. The path never leaves this computer: [`noted`] makes such a line a
 //! sign. How a copy gets to another computer is in [`crate::attached`].
 
+pub mod heic;
+
 use crate::attached::{self, THEIRS};
 use crate::error::Res;
 use crate::ingest::{Agent, open};
