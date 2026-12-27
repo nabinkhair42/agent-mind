@@ -1,3 +1,4 @@
+mod opened;
 mod pictures;
 
 use super::stretch::Found;

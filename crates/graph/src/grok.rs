@@ -302,13 +302,14 @@ pub(crate) fn tools(row: &Value) -> impl Iterator<Item = Tool<'_>> {
     cursor::tools(row).map(|tool| Tool { id: "", ..tool }).chain(used(row))
 }
 
-/// How a tool of version 1 ended.
+/// How a tool ended.
 pub(crate) struct End<'a> {
     pub id: &'a str,
     pub failed: bool,
     pub output: String,
 }
 
+/// Only version 1 says it.
 pub(crate) fn ended(row: &Value) -> Option<End<'_>> {
     let u = update(row);
     let over = u["sessionUpdate"] == "tool_call_update" && matches!(u["status"].as_str(), Some("completed" | "failed"));

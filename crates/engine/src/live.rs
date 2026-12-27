@@ -224,7 +224,7 @@ impl Page {
         {
             live.steps = stream.steps(Some(&self.file));
         }
-        // The files of these do not have it, and those of version 2 of Grok Build neither.
+        // Their servers name a step in another way than their files, and those of version 2 of Grok Build lack the rest of it.
         let without = |source: &Source| match source.agent {
             Agent::Antigravity | Agent::Kiro => true,
             Agent::Grok => !source.path.ends_with("updates.jsonl"),

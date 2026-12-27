@@ -23,7 +23,7 @@ The goal is one row of "yes" for every feature. "no" means not built yet, "impos
 | Pictures and files | yes | yes | yes | yes | yes | yes | yes | yes | yes |
 | Fork | yes | yes | yes | yes⁸ | impossible⁸ | impossible⁸ | yes⁸ | impossible⁸ | impossible⁸ |
 | Edit a message, branch at an answer | yes | yes | yes | yes⁸ | impossible⁸ | impossible⁸ | impossible⁸ | impossible⁸ | impossible⁸ |
-| Its steps open | yes | yes | yes | yes | yes | yes | no² | no² | version 1² |
+| Its steps open | yes | yes | yes | yes | yes | yes | yes² | yes² | version 1² |
 | Its sub-agents | yes | yes | yes | yes | yes | yes¹⁰ | no¹⁰ | yes¹⁰ | yes¹⁰ |
 | Tokens | yes | yes | yes | yes | yes | impossible³ | no³ | impossible³ | yes |
 | How full its context window is, in percent | yes | yes | yes⁵ | yes⁵ | yes⁵ | yes⁵ | yes⁵ | yes⁵ | yes⁵ |
@@ -41,7 +41,7 @@ Copilot in a terminal, Cursor, Antigravity, Kiro and Grok Build each have a serv
 The notes in the table:
 
 - ¹ In Cursor a second message ends the running turn, so it waits instead. For Grok Build only the guide of version 1 says what a second prompt does.
-- ² Their files do not say what came back from a tool, or only one source says so. While AgentMind follows an answer, its steps are shown. Their servers tell all of it again, but only to a program that opens the session, and AgentMind does not open one just to show a step.
+- ² Of Antigravity and Kiro when the turn is over, as [other programs that read their files](agents.md#transcripts) say, never tried with a real one. The files of version 2 of Grok Build do not say what came back from a tool, and AgentMind does not open a session just to show a step.
 - ³ Cursor and Antigravity do not write tokens down, and Kiro counts credits. Antigravity's server tells those of a turn, but not of the turns before, so a sum would be wrong.
 - ⁴ A new task for Copilot goes to its program `copilot`, which needs no open window. Where that is not installed, VS Code takes it, and has to run.
 - ⁵ OpenCode and VS Code tell the size of the window only while the session is open there. Of the other five, AgentMind hears it in sessions that it runs, where the provider's server says it.

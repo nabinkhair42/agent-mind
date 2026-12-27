@@ -20,9 +20,7 @@ pub(crate) use pass::{Pass, iso, said_in};
 pub(crate) use project::Project;
 pub use project::main_of_removed;
 use read::Transcript;
-pub(crate) use rows::{
-    Event, calls, claude_running, last_used, letter, patched, returned, said, texts, unescape_patch,
-};
+pub(crate) use rows::{Event, calls, claude_running, last_used, letter, patched, said, texts, unescape_patch};
 
 use crate::error::Res;
 use crate::grok;
