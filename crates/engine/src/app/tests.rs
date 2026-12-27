@@ -121,3 +121,40 @@ fn a_secret_over_several_lines_keeps_every_other_line_in_place() {
     assert_eq!(covered(&key[2..]), [true, true, true, false]);
     assert_eq!(covered(&key[..4]), [false, true, true, true]);
 }
+
+#[test]
+fn a_finished_session_is_looked_for_until_its_agent_said_whether_it_goes_on() {
+    let root = std::env::temp_dir().join(format!("agentmind-goes-on-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let folders = Folders { data: root.join("data"), ..Default::default() };
+    std::fs::create_dir_all(&folders.data).unwrap();
+    let transcript = root.join("a.jsonl");
+    std::fs::write(&transcript, "").unwrap();
+    // Never started, so it asks no agent and reaches nobody.
+    let app = App::open_on(folders, Arc::new(|_| unreachable!("no team"))).unwrap();
+    app.graph()
+        .unwrap()
+        .store()
+        .conn
+        .execute_batch(&format!(
+            "INSERT INTO node(id, kind, label, body, at) VALUES ('project:p', 'project', 'p', '', ''), ('session:a', 'session', 'Cart', '', '');
+             INSERT INTO edge VALUES ('session:a', 'in', 'project:p', '');
+             INSERT INTO source(path, offset, session, cwd, title, custom_title) VALUES ('{}', 0, 'a', '{}', '', 0)",
+            transcript.display(),
+            root.display()
+        ))
+        .unwrap();
+    let now = || {
+        let session = app.overview().unwrap().sessions[0].clone();
+        (session.state, session.goes_on)
+    };
+    assert_eq!(now(), (graph::State::Looking, false), "nobody was asked");
+    app.agents.set_open("session:b", Default::default());
+    assert_eq!(now(), (graph::State::Looking, false), "it is closed, and whether it goes on is not known");
+    app.agents.set_goes_on(graph::Agent::Claude, Ok(true));
+    assert_eq!(now(), (graph::State::Finished, true));
+    app.agents.set_goes_on(graph::Agent::Claude, Ok(false));
+    assert_eq!(now(), (graph::State::Finished, false));
+    drop(app);
+    std::fs::remove_dir_all(root).unwrap();
+}

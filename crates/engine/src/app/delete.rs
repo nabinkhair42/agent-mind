@@ -29,7 +29,7 @@ impl App {
             copies.extend(pictures::copies_of(&store.conn, id).map_err(text)?);
         }
         store.delete(&ids).map_err(text)?;
-        held(&self.known).take_if(|(of, _)| sessions.contains(of));
+        held(&self.known).take_if(|(of, ..)| sessions.contains(of));
         for id in &ids {
             let waited = messaging::forget(&store, id).map_err(text)?;
             copies.extend(

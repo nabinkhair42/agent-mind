@@ -232,7 +232,7 @@ The app is for macOS, Windows and Linux. On Linux, everything builds and all tes
 | Opening another session | Under 100 ms |
 | Drawing one frame | Under 8.3 ms, which allows 120 frames a second |
 
-These are targets. The window has not been measured against them.
+These are targets. How long the window takes to draw has not been measured. Before it draws, it takes over a new board of 1,800 sessions in about 1 ms.
 
 A new message should show on every computer of a team within 2 seconds. With ten engines on one Mac the longest took 1.7 seconds, and with two 1.9. Real networks were not measured. Issue 05 has all numbers.
 

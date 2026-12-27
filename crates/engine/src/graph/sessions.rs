@@ -23,7 +23,7 @@ pub enum State {
     Finished,
     /// The computer it is on cannot be reached, so this one cannot tell.
     Elsewhere,
-    /// AgentMind has just started, and its agent was not asked yet.
+    /// AgentMind has just started, and its agent was not asked yet whether it is open, or whether it can go on.
     Looking,
     /// Its agent did not answer, so nobody can tell whether it is open. `was_open` says what was known last.
     Unknown,

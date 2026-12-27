@@ -72,17 +72,22 @@ fn an_empty_box_stops_the_turn_that_runs_and_one_with_text_sends(cx: &mut TestAp
         composer.show(Arc::new(session), window, cx);
         composer
     });
-    let mut button = |turn: Option<&str>, text: &str| {
+    let mut button = |turn: Option<&str>, ended: bool, text: &str| {
         composer.update_in(cx, |composer, window, cx| {
-            composer.works(turn.map(String::from), cx);
+            composer.works(turn.map(String::from), ended, cx);
             composer.input.update(cx, |input, cx| input.set_value(text.to_string(), window, cx));
         });
         cx.run_until_parked();
         cx.update(|window, _| window.find_all("send")[0].label().unwrap().to_string())
     };
     assert_eq!(
-        [button(None, ""), button(Some("t"), ""), button(Some("t"), "And the coupon?")],
+        [button(None, false, ""), button(Some("t"), false, ""), button(Some("t"), false, "And the coupon?")],
         ["Stop it in its agent", "Stop the agent", "Send the follow-up"]
+    );
+    assert_eq!(
+        button(None, true, ""),
+        "Send the follow-up",
+        "the page saw the end before the list of sessions says it"
     );
     assert!(icons::Icons.load("stop.svg").unwrap().is_some());
     // What it asks stands above the box, and only who may answer has the buttons.

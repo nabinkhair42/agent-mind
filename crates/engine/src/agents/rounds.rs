@@ -14,7 +14,8 @@ use std::sync::mpsc::{Receiver, RecvTimeoutError};
 use std::time::{Duration, Instant};
 
 /// Asks an agent again when one of its sessions did something, or when the mod in one says so. Otherwise it rests a
-/// hundred times as long as the agent took to answer, because a question can start its whole program.
+/// hundred times as long as the agent took to answer, because a question can start its whole program. While one works it
+/// rests shorter: not every session says when its turn ends.
 pub(super) fn watch(
     agent: Agent,
     folders: &Folders,
@@ -37,7 +38,8 @@ pub(super) fn watch(
                 changed();
             }
         }
-        let rest = asked.elapsed() * if answer.is_ok() { 100 } else { 1 };
+        let took = asked.elapsed();
+        let rest = took * if answer.is_ok() { 100 } else { 1 };
         let answer = answer.map(|sessions| {
             let named = |s: messaging::LiveSession| (format!("session:{}", s.session), shared(s));
             let mut live: LiveMap = sessions.into_iter().map(named).collect();
@@ -69,7 +71,8 @@ pub(super) fn watch(
         {
             changed();
         }
-        if !wait(woken, rest.clamp(PAUSE, 10 * PAUSE)) {
+        let longest = if agents.works(agent) { (took * 4).clamp(PAUSE, 10 * PAUSE) } else { 10 * PAUSE };
+        if !wait(woken, rest.clamp(PAUSE, longest)) {
             return Ok(());
         }
     }

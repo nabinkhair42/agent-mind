@@ -131,6 +131,8 @@ struct Page {
     ask_again: Instant,
     /// It waits for the person, as the list of sessions has it.
     asks: bool,
+    /// A turn ran at the last look.
+    runs: bool,
     said: u32,
     /// What the computer tells where the agent runs, when that is another one.
     theirs: Option<Theirs>,
@@ -167,6 +169,7 @@ impl Page {
             streamed: None,
             ask_again: now,
             asks: false,
+            runs: false,
             said: 0,
             theirs: None,
             without: Live::default(),
@@ -212,6 +215,12 @@ impl Page {
         let late =
             |stream: &Turn| self.file.runs() && self.file.last > stream.last + if stream.runs() { STUCK } else { 0 };
         let stream = self.streamed.as_ref().filter(|stream| !late(stream));
+        let runs = stream.unwrap_or(&self.file).runs();
+        if std::mem::replace(&mut self.runs, runs) != runs
+            && let Some(source) = self.source.as_ref().filter(|_| self.id == self.lead)
+        {
+            agents.turned(source.agent);
+        }
         // What it said is in its transcript now, so the conversation need not wait for the next round.
         let said = self.said();
         if std::mem::replace(&mut self.said, said) < said {

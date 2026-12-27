@@ -254,9 +254,9 @@ impl SessionView {
     /// Puts each message of the person where it stands now: on the tray, or below the conversation.
     fn follow(&mut self, cx: &mut Context<Self>) {
         let (asked, turn) = (self.transcript.read(cx).asked(), self.transcript.read(cx).turn());
-        let permission = self.transcript.read(cx).permission();
+        let (permission, ended) = (self.transcript.read(cx).permission(), self.transcript.read(cx).ended());
         self.composer.update(cx, |c, cx| {
-            c.works(turn, cx);
+            c.works(turn, ended, cx);
             c.asks(permission, cx);
         });
         let pending = self.composer.update(cx, |c, cx| c.arrange(asked.as_deref(), cx));

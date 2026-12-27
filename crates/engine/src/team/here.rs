@@ -65,7 +65,7 @@ impl Handler for Here {
         let store = held(&self.store);
         let sources = graph::sources(&store.conn).map_err(app::text)?;
         let (agent, _) = sources.get(&own(session)).ok_or("that session is not on this computer")?;
-        if let Err(why) = self.agents.goes_on(*agent)
+        if let Some(Err(why)) = self.agents.goes_on(*agent)
             && !self.agents.live().contains_key(&own(session))
         {
             return Err(why.to_string());
@@ -172,7 +172,7 @@ impl Handler for Here {
             offer.as_ref().map(|offer| offer.what.clone()).unwrap_or_default();
         let goes_on = [Agent::Claude, Agent::Codex]
             .into_iter()
-            .filter(|agent| self.agents.goes_on(*agent) == Ok(true))
+            .filter(|agent| self.agents.goes_on(*agent) == Some(Ok(true)))
             .map(|agent| agent.name().into());
         let starts = self.agents.starts();
         // One of OpenCode needs only the program with which tasks start.
@@ -180,7 +180,7 @@ impl Handler for Here {
             if vscode {
                 self.agents.vscode_runs()
             } else {
-                agent == Agent::OpenCode && starts.contains(&agent) || self.agents.goes_on(agent) == Ok(true)
+                agent == Agent::OpenCode && starts.contains(&agent) || self.agents.goes_on(agent) == Some(Ok(true))
             }
         };
         let again = again.into_iter().filter(|one| here(one.agent, one.vscode)).map(|one| one.session).collect();

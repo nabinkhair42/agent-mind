@@ -121,7 +121,7 @@ fn another_look_finds_what_is_new_and_stores_nothing_twice() {
     let agents = Arc::new(Agents::default());
     assert!(agents.import().reading, "nothing was looked at yet");
     let (f, a) = (folders.clone(), agents.clone());
-    let (wake, thread) = keep("a test", move |woken| read(&f, &a, &|_| {}, &|| {}, woken));
+    let (wake, thread) = keep("a test", move |woken| read(&f, &a, &|_, _| {}, &|| {}, woken));
     held(&agents.parts).push(Running { part: Part::Read, wake, thread });
     let look = || {
         let begun = Instant::now();
@@ -201,13 +201,14 @@ fn a_sign_of_the_mod_has_the_agents_asked_at_once() {
     std::fs::write(sign.with_file_name("crashed.state"), "").unwrap(); // Nobody ever removes it.
     let ((wake, woken), (worked, asked)) = (channel(), channel());
     let reading = spawn(move || {
-        read(&folders, &Agents::default(), &|who| worked.send(who.to_vec()).unwrap(), &|| {}, &woken).is_ok()
+        read(&folders, &Agents::default(), &|who, signed| worked.send((who.to_vec(), signed)).unwrap(), &|| {}, &woken)
+            .is_ok()
     });
     let soon = || {
         wake.send(()).unwrap();
-        asked.recv_timeout(PAUSE).is_ok_and(|who: Vec<Agent>| who == [Agent::Claude])
+        asked.recv_timeout(PAUSE).is_ok_and(|told: (Vec<Agent>, bool)| told == (vec![Agent::Claude], true))
     };
-    assert_eq!(asked.recv_timeout(4 * PAUSE).unwrap(), messaging::ASKED); // Everything was read once.
+    assert_eq!(asked.recv_timeout(4 * PAUSE).unwrap(), (messaging::ASKED.to_vec(), true)); // Everything was read once.
     assert!(!soon(), "nothing happened, and a sign that is only left behind says nothing");
     std::fs::write(&sign, "").unwrap();
     assert!(soon(), "a session waits");
@@ -280,4 +281,18 @@ fn what_another_process_takes_from_the_queue_shows_at_once() {
     assert!(tending.join().unwrap());
     drop(theirs);
     std::fs::remove_dir_all(&root).unwrap();
+}
+
+#[test]
+fn a_line_in_a_transcript_asks_claude_code_only_when_none_of_its_sessions_works() {
+    let agents = Agents::default();
+    let busy = |busy| Some(LiveMap::from([("session:a".to_string(), LiveSession { busy, ..Default::default() })]));
+    let asks = |agent, signed| agents.asks(agent, signed);
+    assert!(asks(Agent::Claude, false), "nothing is known");
+    agents.hear(Agent::Claude, busy(Some(false)));
+    assert!(asks(Agent::Claude, false), "a turn may begin");
+    agents.hear(Agent::Claude, busy(Some(true)));
+    assert_eq!([asks(Agent::Claude, false), asks(Agent::Claude, true)], [false, true]);
+    agents.hear(Agent::Codex, busy(Some(true)));
+    assert!(asks(Agent::Codex, false), "its transcript is what says that it is done");
 }

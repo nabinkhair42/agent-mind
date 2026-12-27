@@ -21,13 +21,17 @@ fn the_line_waits_for_the_message_and_its_time_stands_still() {
     assert!(matches!(live.seconds(), Some(60..90)) && live.second());
     live.show(Picture::of(Live { doing: Some(Doing::Asks), ..works.clone() }));
     assert!(live.seconds().is_none() && !live.second(), "the person's time does not count");
-    live.show(Picture::of(works));
+    live.show(Picture::of(works.clone()));
+    assert!(!live.ended);
     live.show(Picture::of(Live { words: vec!["Done.".into()], ..Live::default() }));
+    assert!(live.ended);
     assert!(live.there(&["Done."]) && !live.second());
     live.arrived();
     assert!(!live.there(&["Done."]) && live.there(&[]));
     live.show(Picture::default());
-    assert!(!live.there(&[]));
+    assert!(!live.there(&[]) && live.ended);
+    live.show(Picture::of(works));
+    assert!(!live.ended, "the next turn runs");
 
     // Here the message comes first, and then the end of the turn.
     let mut live = Following::fixed(Live { doing: Some(Doing::Works), ..Live::default() });

@@ -42,6 +42,9 @@ fn of_session(t: &Temp, commits: &[&str]) -> Vec<String> {
         all.iter().all(|diff| !diff.as_ref().unwrap().hunks.is_empty()),
         "the diffs have the same start as the list"
     );
+    let (once, same) = super::of_session(&t.0, &commits, &edited).unwrap();
+    assert!(same == files && matches!(once, Scope::Between { .. }), "one look finds the same");
+    assert_eq!(diffs(&t.0, &once, &same).unwrap(), all);
     files.iter().map(short).collect()
 }
 

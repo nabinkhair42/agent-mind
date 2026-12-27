@@ -336,6 +336,11 @@ impl Transcript {
         self.live.as_ref()?.picture.turn.clone()
     }
 
+    /// The agent was seen to end its turn, and has begun no other one.
+    pub fn ended(&self) -> bool {
+        self.live.as_ref().is_some_and(|live| live.ended)
+    }
+
     /// What the agent asks at this moment.
     pub fn permission(&self) -> Option<Permission> {
         self.live.as_ref()?.picture.permission.clone()

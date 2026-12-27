@@ -8,7 +8,7 @@ use gpui_kit::component::diff::{DiffLinePosition, DiffSide};
 use gpui_kit::*;
 use std::collections::HashSet;
 use std::rc::Rc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// Old content stays this long while new content is read, so quick answers never flicker.
 const PATIENCE: Duration = Duration::from_millis(200);
@@ -30,6 +30,7 @@ impl Changes {
         let open = |f: &&File| !first && f.closed.is_some() && !diff.is_file_collapsed(f.diff.path());
         let open: HashSet<String> = self.files().iter().filter(open).map(|f| f.row.file.path.clone()).collect();
         (self.reading, self.again) = (true, false);
+        (self.asked, self.later) = (Some(Instant::now()), Task::ready(()));
         self.wait(cx);
         self.read_task = cx.spawn_in(window, async move |this, cx| {
             let ask = (backend.clone(), session.clone(), compare.clone());
@@ -85,7 +86,7 @@ impl Changes {
                 self.focus.focus(window, cx);
             }
         }
-        self.read_counts(cx);
+        self.read_counts(true, cx);
         self.unchanged(cx);
         cx.notify();
     }
@@ -100,7 +101,12 @@ impl Changes {
     fn prepare(&mut self, new: Shown, last: bool, window: &mut Window, cx: &mut Context<Self>) {
         if last {
             self.reading = false;
-            self.read_counts(cx);
+            // Each count asks git as much as the changes do, so after the first time only the open menu asks for them.
+            let known = |(ix, scope): (usize, words::Scope)| scope.compare == self.compare || self.counts[ix].is_some();
+            let all = !words::scopes().into_iter().enumerate().all(known);
+            if all || self.compare == Compare::Branch {
+                self.read_counts(all, cx);
+            }
         }
         let before = self.content().filter(|_| !self.outdated).cloned();
         if self.next.is_none() && before.as_ref().is_some_and(|before| before.same(&new)) {
@@ -199,8 +205,8 @@ impl Changes {
         Some(Ok(DiffLinePosition::new(top.path().clone(), at.side(), line)))
     }
 
-    /// Asks for the numbers in the menu, so that they are there before it opens.
-    pub(super) fn read_counts(&mut self, cx: &mut Context<Self>) {
+    /// Asks for the names of the branches and, with `all`, for the numbers in the menu.
+    pub(super) fn read_counts(&mut self, all: bool, cx: &mut Context<Self>) {
         let Some(session) = self.session().filter(|_| !matches!(self.compare, Compare::Commit(_))) else { return };
         let (backend, now) = (self.backend.clone(), self.compare.clone());
         self.counts_task = cx.spawn(async move |this, cx| {
@@ -211,7 +217,7 @@ impl Changes {
                 cx.notify();
             });
             for (ix, words::Scope { compare, .. }) in
-                words::scopes().into_iter().enumerate().filter(|(_, scope)| scope.compare != now)
+                words::scopes().into_iter().enumerate().filter(|(_, scope)| all && scope.compare != now)
             {
                 let (backend, session) = (backend.clone(), session.clone());
                 let read = cx

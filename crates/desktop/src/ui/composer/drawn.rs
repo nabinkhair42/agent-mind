@@ -289,6 +289,7 @@ impl Composer {
             && open
             && !editing
             && other.is_none()
+            && !self.ended
             && (session.state == State::Working || session.needs_you.is_some());
         let sends: SharedString = match other {
             _ if stops => "Stop the agent".into(),

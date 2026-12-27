@@ -112,8 +112,13 @@ impl Agents {
             add(Part::Send(agent), keep("sending follow-ups", move |woken| deliver(agent, &f, &agents, woken)));
         }
         let (f, agents, tell) = (folders.clone(), self.clone(), tell_all);
-        let worked = move |who: &[Agent]| {
-            who.iter().for_each(|agent| agents.wake_parts(&[Part::Watch(*agent), Part::Send(*agent)]));
+        let worked = move |who: &[Agent], signed: bool| {
+            for agent in who {
+                if agents.asks(*agent, signed) {
+                    agents.wake_parts(&[Part::Watch(*agent)]);
+                }
+                agents.wake_parts(&[Part::Send(*agent)]);
+            }
             agents.wake_parts(&[Part::Queue]);
         };
         let agents = self.clone();
@@ -163,6 +168,22 @@ impl Agents {
         for running in held(&self.parts).iter().filter(|running| these.contains(&running.part)) {
             let _ = running.wake.send(());
         }
+    }
+
+    /// A page saw a turn begin or end, which the agent's own list may say much later.
+    pub fn turned(&self, agent: Agent) {
+        self.wake_parts(&[Part::Watch(agent), Part::Send(agent)]);
+    }
+
+    /// Whether an agent that did something is asked at once what its sessions do. Each question starts Claude Code's
+    /// program, and a line in a transcript says nothing new while one is known to work: `watch` asks every few seconds then.
+    fn asks(&self, agent: Agent, signed: bool) -> bool {
+        agent != Agent::Claude || signed || !self.works(agent)
+    }
+
+    /// Whether a session of this agent worked when it was last asked.
+    fn works(&self, agent: Agent) -> bool {
+        held(&self.said).get(agent.name()).is_some_and(|said| said.live.values().any(|open| open.busy == Some(true)))
     }
 
     pub fn caught_up(&self) -> bool {
@@ -292,10 +313,15 @@ impl Agents {
         new
     }
 
-    /// Whether the finished sessions of an agent here go on with a follow-up, or why it cannot do that yet. False while
-    /// nobody has asked it.
-    pub fn goes_on(&self, agent: Agent) -> Result<bool, messaging::Blocked> {
-        held(&self.goes_on).get(agent.name()).copied().unwrap_or(Ok(false))
+    /// Whether the finished sessions of an agent here go on with a follow-up, or why it cannot do that yet. None while
+    /// nobody has asked it, which is no "no".
+    pub fn goes_on(&self, agent: Agent) -> Option<Result<bool, messaging::Blocked>> {
+        held(&self.goes_on).get(agent.name()).copied()
+    }
+
+    #[cfg(test)]
+    pub fn set_goes_on(&self, agent: Agent, goes_on: Result<bool, messaging::Blocked>) {
+        held(&self.goes_on).insert(agent.name(), goes_on);
     }
 
     /// The agents that a new task can start with here, as far as they were asked.

@@ -115,8 +115,8 @@ impl App {
         Ok(Overview { sessions, apart, projects, today, own })
     }
 
-    /// Whether a finished session of this computer goes on with a follow-up, or why it does not. `there` remembers which
-    /// folders exist.
+    /// Whether a finished session of this computer goes on with a follow-up, or why it does not. Until its agent has said
+    /// that, nobody may read a "no" from it. `there` remembers which folders exist.
     fn finished_here(
         &self,
         session: &mut Session,
@@ -132,7 +132,11 @@ impl App {
             session.needs_app = session.goes_on && agent == Agent::Copilot && !self.agents.vscode_runs();
             return Ok(());
         }
-        match self.agents.goes_on(agent) {
+        let Some(goes_on) = self.agents.goes_on(agent) else {
+            session.state = State::Looking;
+            return Ok(());
+        };
+        match goes_on {
             Ok(true)
                 if session
                     .folder

@@ -106,6 +106,8 @@ pub struct Composer {
     /// The turn that runs, when it can be stopped from here, and the one that the person stops.
     turn: Option<String>,
     stopping: Option<String>,
+    /// The page saw the turn end, also while the session still counts as working.
+    ended: bool,
     /// What the agent asks, and the question that the person has just answered.
     permission: Option<Permission>,
     answering: Option<String>,
@@ -179,6 +181,7 @@ impl Composer {
             checking: Task::ready(()),
             turn: None,
             stopping: None,
+            ended: false,
             permission: None,
             answering: None,
             asking_words: None,
@@ -228,10 +231,10 @@ impl Composer {
         cx.notify();
     }
 
-    /// Which turn runs, as the live line has it.
-    pub fn works(&mut self, turn: Option<String>, cx: &mut Context<Self>) {
-        if self.turn != turn {
-            self.turn = turn;
+    /// Which turn runs, as the live line has it, and whether that saw the last one end.
+    pub fn works(&mut self, turn: Option<String>, ended: bool, cx: &mut Context<Self>) {
+        if self.turn != turn || self.ended != ended {
+            (self.turn, self.ended) = (turn, ended);
             cx.notify();
         }
     }
