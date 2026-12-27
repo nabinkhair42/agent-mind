@@ -23,6 +23,8 @@ pub enum Note {
     Unread(String),
     /// The turn ended with an error.
     Failed,
+    /// Claude Code gave up to reach its server. The conversation has the words, and no answer to them.
+    Unreached,
     /// The organization of the account that is signed in now may not go on with the conversation. These words had no answer.
     Refused(String),
     /// Only for the log: its program, and that a stop had to end it.
@@ -60,6 +62,8 @@ pub struct Now {
     pub background: bool,
     /// It waits until a used-up limit is over.
     limit: bool,
+    /// It tries again to reach its server.
+    retries: bool,
     /// The session goes on with another account than the one it began with.
     pub switched: bool,
     /// Somebody ends the turn.
@@ -96,6 +100,7 @@ impl Now {
             tools: HashSet::new(),
             background: false,
             limit: false,
+            retries: false,
             switched,
             stops: false,
             answered: false,
@@ -178,10 +183,18 @@ impl Now {
                         .filter_map(|part| Some(part["id"].as_str()?.into())),
                 );
             }
-            "stream_event" if own => self.piece(&row["event"]),
+            "stream_event" if own => {
+                if std::mem::take(&mut self.retries) {
+                    self.tell(Did::Word(String::new()));
+                }
+                self.piece(&row["event"]);
+            }
             "result" => {
                 let refused = self.switched && row["api_error_status"] == 403;
-                self.notes.extend((row["is_error"] == true && !self.stops).then_some(Note::Failed));
+                // Seen with 2.1.358 after ten tries in three minutes.
+                let unreached = row["api_error"] == "connection_failed";
+                let failed = if unreached { Note::Unreached } else { Note::Failed };
+                self.notes.extend((row["is_error"] == true && !self.stops).then_some(failed));
                 self.notes.extend(refused.then(|| Note::Refused(std::mem::take(&mut self.words))));
                 if !self.tells {
                     self.end();
@@ -205,7 +218,16 @@ impl Now {
             "background_tasks_changed" => {
                 self.background = row["tasks"].as_array().is_some_and(|tasks| !tasks.is_empty());
             }
-            "api_retry" => self.limit = row["usage_limit"].is_object(),
+            "api_retry" => {
+                self.limit = row["usage_limit"].is_object();
+                if !self.limit {
+                    self.retries = true;
+                    self.tell(Did::Word(format!(
+                        "No answer from Claude, try {} of {}",
+                        row["attempt"], row["max_retries"]
+                    )));
+                }
+            }
             _ => {}
         }
     }

@@ -15,6 +15,7 @@ mod trust;
 use crate::accounts::{Own, own, owns};
 use crate::agents::{BUILT_IN, agent, claude_choice, claude_rows, claude_sessions as theirs, signed_in};
 use crate::delivery::{Claimed, deliver_to, waiting, with_pictures};
+use crate::line::{Line as _, has, keep};
 use crate::modes::NOT_YOURS;
 use crate::{
     Agent, AgentState, Blocked, CLAUDE_KEEPS, Command, Error, FollowUps, Homes, LiveSession, Res, Tell, caught_up,
@@ -53,7 +54,6 @@ pub(crate) const MODE: &str = "--permission-mode";
 /// As `messaging::listen`.
 pub fn listen(data: &Path, session: &str, tell: &mut Tell) -> Res<bool> {
     match () {
-        _ if line::has(session) => line::listen(session, tell),
         _ if account::asks(session) => account::listen(session, tell),
         _ => live::listen(data, session, tell),
     }
@@ -61,12 +61,11 @@ pub fn listen(data: &Path, session: &str, tell: &mut Tell) -> Res<bool> {
 
 /// As `messaging::stop`. True when nobody else says how the turn ended.
 pub fn stop(data: &Path, own: Own, session: &str, turn: &str) -> Res<bool> {
-    if line::has(session) { line::stop(session, turn) } else { open::stop(data, own, session, turn) }
+    open::stop(data, own, session, turn)
 }
 
 pub fn permit(store: &Store, data: &Path, session: &str, id: &str, answer: &agentmind::live::Answer) -> Res<()> {
     match () {
-        _ if line::has(session) => line::permit(session, id, answer),
         _ if account::asks(session) => account::permit(store, data, session, id, answer),
         _ => open::permit(data, session, id, answer),
     }
@@ -165,10 +164,10 @@ pub fn deliver(store: &Store, homes: &Homes) -> Res<usize> {
     let ours = waiting.iter().filter_map(|session| line::ours(session));
     let mut live = Vec::new();
     for session in ours {
-        line::settle(store, &session)?;
+        session.settle(store)?;
         live.push(session.live());
     }
-    let new = quiet(store, &homes.data)?.into_iter().filter(|q| !line::has(&q.session) && !account::asks(&q.session));
+    let new = quiet(store, &homes.data)?.into_iter().filter(|q| !has(&q.session) && !account::asks(&q.session));
     let (quiet, mut jobs, mut listed) = (due(new.collect()), HashMap::new(), BTreeMap::new());
     for quiet in quiet {
         let own = own(&homes.data, &quiet.transcript).map_err(Error::from);
@@ -221,7 +220,7 @@ fn deliver_ours(store: &Store, homes: &Homes, mut live: Vec<LiveSession>, jobs: 
             go_on(store, &homes.data, live, job, followup)
         });
         if let Some(session) = line::ours(&live.session) {
-            line::settle(store, &session)?;
+            session.settle(store)?;
         }
         done
     })
@@ -299,7 +298,7 @@ pub fn can_choose(data: &Path, session: &str, transcript: &Path) -> Res<()> {
 
 /// Whether a session can be started, or started again, with other options. One that AgentMind runs takes all of them.
 fn can_start(data: &Path, session: &str, transcript: &Path) -> Res<()> {
-    if line::has(session) {
+    if has(session) {
         return Ok(());
     }
     if let Err(why) = goes_on() {
@@ -416,7 +415,7 @@ fn go_on(store: &Store, data: &Path, live: &LiveSession, job: Option<&Value>, fo
     };
     if let Some(other) = runs.take_if(|session| !fits(session)) {
         other.close();
-        line::settle(store, &other)?;
+        other.settle(store)?;
     }
     let session = match runs {
         Some(session) => {
@@ -446,7 +445,7 @@ fn go_on(store: &Store, data: &Path, live: &LiveSession, job: Option<&Value>, fo
                 }
                 session => session,
             }?;
-            line::keep(&session);
+            keep(session.clone());
             session
         }
     };
@@ -485,7 +484,7 @@ pub fn start(data: &Path, folder: &Path, begins: Begins, text: &str, choice: &Ch
     let rights = Rights { reader: sender.map(String::from), free, switched, own: own.map(PathBuf::from) };
     let begun = Session::open(data, folder, &id, from.map_or(Opens::New, Opens::Copy), rights, &options);
     let begun = begun.and_then(|session| {
-        line::keep(&session);
+        keep(session.clone());
         session.say(&text, &pictures, &key, false)
     });
     if begun.is_err() {

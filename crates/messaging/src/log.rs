@@ -178,7 +178,7 @@ fn write(
 /// How AgentMind reaches a session.
 fn way(db: &Connection, agent: Agent, session: &str, path: &str) -> &'static str {
     match agent {
-        _ if acp::has(session) || acp::takes(path) => "a program of AgentMind",
+        _ if crate::line::has(session) || acp::takes(path) => "a program of AgentMind",
         Agent::Claude if data_folder_of(db).is_some_and(|data| plugin_alive(data, session)) => "the add-on",
         // One without the add-on goes on only this way.
         Agent::Claude => "a program of AgentMind",

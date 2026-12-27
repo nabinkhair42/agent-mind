@@ -151,7 +151,7 @@ fn hand_over(store: &Store, homes: &Homes, session: &LiveSession, followup: &Cla
 
 /// The sessions whose programs AgentMind runs, and the finished ones of `start` that it can run again.
 fn over_acp(store: &Store, agent: Agent, start: &[(String, String)]) -> Res<Vec<LiveSession>> {
-    Ok([acp::sessions(store, agent)?, acp::finished(store, agent, start)?].concat())
+    Ok([crate::line::sessions(store, agent)?, acp::finished(store, agent, start)?].concat())
 }
 
 /// A picture for an agent that takes it itself: its kind and its bytes in base64.

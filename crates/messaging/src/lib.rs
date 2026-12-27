@@ -14,6 +14,7 @@ mod delivery;
 mod error;
 mod free;
 pub mod github;
+mod line;
 mod local;
 mod log;
 mod modes;
@@ -284,7 +285,7 @@ CREATE INDEX IF NOT EXISTS event_session ON event(session, id);
 /// gives false, and then this is Ok(true). Ok(false) means that there is no stream, and an error that the stream ended.
 pub fn listen(homes: &Homes, agent: Agent, session: &str, tell: &mut Tell) -> Res<bool> {
     match agent {
-        _ if acp::has(session) => acp::listen(session, tell),
+        _ if line::has(session) => line::listen(session, tell),
         Agent::Claude => claude::listen(&homes.data, session, tell),
         Agent::Copilot => vscode::listen(&homes.vscode, session, tell),
         Agent::Codex => codex::listen(&codex::home_of(homes, session), session, tell),
@@ -303,7 +304,7 @@ pub fn stop(store: &Store, homes: &Homes, session: &str, turn: &str) -> Res<()> 
         return Err("That turn does not exist.".into());
     }
     note(&store.conn, session, What::StopAsked, "");
-    let line = claude::line::has(session);
+    let ours = line::has(session);
     let done = stop_there(store, homes, session, turn);
     match &done {
         Ok(true) => {
@@ -313,7 +314,7 @@ pub fn stop(store: &Store, homes: &Homes, session: &str, turn: &str) -> Res<()> 
         }
         // The add-on takes the stop, and says itself how the turn ended.
         Ok(false)
-            if !line && source(store, session)?.is_some_and(|(path, _)| Agent::of_source(&path) == Agent::Claude) =>
+            if !ours && source(store, session)?.is_some_and(|(path, _)| Agent::of_source(&path) == Agent::Claude) =>
         {
             note(&store.conn, session, What::StopTaken, "")
         }
@@ -327,11 +328,8 @@ pub fn stop(store: &Store, homes: &Homes, session: &str, turn: &str) -> Res<()> 
 fn stop_there(store: &Store, homes: &Homes, session: &str, turn: &str) -> Res<bool> {
     // Only this computer's own sessions have one.
     // These can be too new for the graph.
-    if acp::has(session) {
-        return Ok(acp::stop(session, turn));
-    }
-    if claude::line::has(session) {
-        return claude::stop(&homes.data, None, session, turn);
+    if let Some(line) = line::ours(session) {
+        return line.stop(turn);
     }
     let path = source(store, session)?.ok_or("That session is not on this computer.")?.0;
     Ok(match Agent::of_source(&path) {
@@ -396,11 +394,8 @@ pub fn permit(store: &Store, homes: &Homes, session: &str, id: &str, answer: &An
 }
 
 fn permit_there(store: &Store, homes: &Homes, session: &str, id: &str, answer: &Answer) -> Res<()> {
-    if acp::has(session) {
-        return acp::permit(session, id, answer);
-    }
-    if claude::line::has(session) {
-        return claude::permit(store, &homes.data, session, id, answer);
+    if let Some(line) = line::ours(session) {
+        return line.permit(id, answer);
     }
     let (path, _) = source(store, session)?.ok_or("That session is not on this computer.")?;
     match Agent::of_source(&path) {
@@ -461,8 +456,8 @@ pub fn live_sessions(store: &Store, homes: &Homes, agent: Agent) -> Res<Vec<Live
             Ok(all)
         }
         Agent::OpenCode => opencode::sessions(&homes.opencode, &[]),
-        Agent::Copilot => Ok([vscode::sessions(&homes.vscode, &[])?, acp::sessions(store, agent)?].concat()),
-        Agent::Antigravity | Agent::Kiro | Agent::Cursor | Agent::Grok => acp::sessions(store, agent),
+        Agent::Copilot => Ok([vscode::sessions(&homes.vscode, &[])?, line::sessions(store, agent)?].concat()),
+        Agent::Antigravity | Agent::Kiro | Agent::Cursor | Agent::Grok => line::sessions(store, agent),
         Agent::Cline => cline::sessions(store),
     }
 }
@@ -501,10 +496,7 @@ pub fn delete_ours(data: &Path, session: &str) {
 
 /// Ends the programs that AgentMind runs for sessions, when it ends itself. Can take four seconds.
 pub fn end_ours() {
-    std::thread::scope(|scope| {
-        scope.spawn(acp::end);
-        scope.spawn(claude::line::end_all);
-    });
+    line::end_all();
 }
 
 /// Whether sessions of Claude Code go on with the account that is signed in without a question, see `claude::account`.

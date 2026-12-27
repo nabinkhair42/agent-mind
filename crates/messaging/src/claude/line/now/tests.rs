@@ -128,3 +128,44 @@ fn a_question_gets_one_answer_and_only_what_was_offered() {
     let other = now.hear(&json!({ "type": "control_request", "request_id": "r", "request": { "subtype": "new" } }));
     assert_eq!(other.unwrap()["response"]["subtype"], "error");
 }
+
+/// What the real Claude Code said, see `examples/real_claude.rs`: all that a page hears, whether it asked, and how it ended.
+fn real(name: &str) -> (Vec<Did>, Vec<Option<bool>>, Now) {
+    let file = format!("{}/tests/real/claude-2.1.358/{name}.jsonl", env!("CARGO_MANIFEST_DIR"));
+    let (mut now, (tell, told), mut asked) = (heard(&[]), std::sync::mpsc::channel(), Vec::new());
+    now.pages.push(tell);
+    for line in std::fs::read_to_string(file).unwrap().lines() {
+        let line: Value = serde_json::from_str(line).unwrap();
+        let row = &line["row"];
+        if line["side"] == "out" {
+            now.hear(row);
+        } else if row["type"] == "user" {
+            now.prompted(row["uuid"].as_str().unwrap(), "key", row["message"]["content"].as_str().unwrap());
+        } else if row["request"]["subtype"] == "interrupt" {
+            now.stops = true;
+        }
+        asked.push(now.asks());
+    }
+    (told.try_iter().map(|(did, _)| did).collect(), asked, now)
+}
+
+#[test]
+fn the_real_program_is_understood() {
+    let ended = |name: &str| {
+        let (told, asked, now) = real(name);
+        assert!(!now.busy() && told.last() == Some(&Did::Over), "{name}: {told:?}");
+        (told, asked, now.notes)
+    };
+    let (told, _, notes) = ended("start");
+    assert_eq!(notes, [Note::Read("key".into()), Note::Read("key".into())]);
+    assert!(told.iter().any(|did| matches!(did, Did::Says { text, .. } if text.contains("ready"))), "{told:?}");
+    let (_, asked, notes) = ended("question");
+    assert!(asked.contains(&Some(true)) && !notes.contains(&Note::Failed));
+    let (_, asked, notes) = ended("stop-in-command");
+    assert!(asked.contains(&Some(false)) && !notes.contains(&Note::Failed));
+    assert!(!ended("stop").2.contains(&Note::Failed));
+    // It tries for three minutes, says so each time, and gives up.
+    let (told, _, notes) = ended("offline");
+    assert!(told.contains(&Did::Word("No answer from Claude, try 9 of 10".into())), "{told:?}");
+    assert!(notes.contains(&Note::Unreached) && !notes.contains(&Note::Failed), "{notes:?}");
+}

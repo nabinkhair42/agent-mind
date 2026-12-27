@@ -7,12 +7,13 @@ use super::now::{Note, Now, Prompt, What};
 use super::provider::{Provider, Steers};
 use crate::agents::{QUICK, SLOW};
 use crate::delivery::{Claimed, Sent, UNSURE};
+use crate::line::Line;
 use crate::queue::offered;
 use crate::{Agent, Command, LiveSession, Res, is_id};
 use agentmind::live::{Answer, Did, now};
 use agentmind::models::{Choice, Model};
 use agentmind::modes::{self, Modes};
-use agentmind::store::held;
+use agentmind::store::{Store, held};
 use serde_json::{Value, json};
 use std::path::Path;
 use std::sync::mpsc::{Receiver, channel};
@@ -62,7 +63,9 @@ impl Session {
             now.lost(reader.link.code());
             reader.news.notify_all();
         });
-        session.begin(what).inspect_err(|_| session.link.close())?;
+        session.begin(what).inspect_err(|_| {
+            session.link.close();
+        })?;
         Ok(session)
     }
 
@@ -268,44 +271,6 @@ impl Session {
         }
     }
 
-    /// Ends the turn with this name. False when it was over before. Can take ten seconds.
-    pub fn stop(&self, turn: &str) -> bool {
-        let runs = |now: &Now| now.turn.as_deref() == Some(turn);
-        {
-            let mut now = held(&self.now);
-            if !runs(&now) {
-                return false;
-            }
-            self.link.tell("session/cancel", json!({"sessionId": now.id}));
-            now.withdraw().into_iter().for_each(|given| self.link.answer(&given.request, given.result));
-        }
-        if runs(&self.wait(STOPS, |now| !runs(now))) {
-            held(&self.now).notes.push(Note::Log(crate::What::Forced, String::new()));
-            self.link.close(); // The session goes on from what the agent wrote down.
-        }
-        true
-    }
-
-    /// Answers what the agent asks. An answer counts once.
-    pub fn permit(&self, id: &str, answer: &Answer) -> Res<()> {
-        let given = held(&self.now).permitted(id, answer);
-        let given = given.ok_or("This was answered already, or it is no longer asked.")?;
-        self.link.answer(&given.request, given.result);
-        Ok(())
-    }
-
-    /// What the turn did so far, and then each new thing.
-    pub fn join(&self) -> (Vec<Timed>, Receiver<Timed>) {
-        let (tell, told) = channel();
-        let mut now = held(&self.now);
-        now.pages.push(tell);
-        (now.told.clone(), told)
-    }
-
-    pub fn id(&self) -> String {
-        held(&self.now).id.clone()
-    }
-
     /// Whether it works without checks, because the person chose that.
     pub fn free(&self) -> bool {
         held(&self.now).free
@@ -320,10 +285,6 @@ impl Session {
         held(&self.now).copies
     }
 
-    pub fn commands(&self) -> Vec<Command> {
-        held(&self.now).commands.clone()
-    }
-
     pub fn models(&self) -> Vec<Model> {
         held(&self.now).models()
     }
@@ -332,15 +293,23 @@ impl Session {
         held(&self.now).modes()
     }
 
-    pub fn gone(&self) -> bool {
-        held(&self.now).gone
-    }
-
     pub fn notes(&self) -> Vec<Note> {
         std::mem::take(&mut held(&self.now).notes)
     }
 
-    pub fn live(&self) -> LiveSession {
+    /// Removes a session that was only there to ask, where the program can do that, and ends the program.
+    pub fn forget(&self) {
+        let _ = self.link.call("session/delete", json!({"sessionId": self.id()}), Duration::from_secs(2));
+        self.link.close();
+    }
+}
+
+impl Line for Session {
+    fn id(&self) -> String {
+        held(&self.now).id.clone()
+    }
+
+    fn live(&self) -> LiveSession {
         let now = held(&self.now);
         let (busy, joins, asks) = (now.turn.is_some(), now.steers != Steers::No, now.asks());
         LiveSession {
@@ -362,21 +331,56 @@ impl Session {
         }
     }
 
-    /// Whether nobody needs its program any more.
-    pub fn rests(&self) -> bool {
+    fn stop(&self, turn: &str) -> Res<bool> {
+        let runs = |now: &Now| now.turn.as_deref() == Some(turn);
+        {
+            let mut now = held(&self.now);
+            if !runs(&now) {
+                return Ok(false);
+            }
+            self.link.tell("session/cancel", json!({"sessionId": now.id}));
+            now.withdraw().into_iter().for_each(|given| self.link.answer(&given.request, given.result));
+        }
+        if runs(&self.wait(STOPS, |now| !runs(now))) {
+            held(&self.now).notes.push(Note::Log(crate::What::Forced, String::new()));
+            self.link.close(); // The session goes on from what the agent wrote down.
+        }
+        Ok(true)
+    }
+
+    fn permit(&self, id: &str, answer: &Answer) -> Res<()> {
+        let given = held(&self.now).permitted(id, answer);
+        let given = given.ok_or("This was answered already, or it is no longer asked.")?;
+        self.link.answer(&given.request, given.result);
+        Ok(())
+    }
+
+    fn join(&self) -> (Vec<Timed>, Receiver<Timed>) {
+        let (tell, told) = channel();
+        let mut now = held(&self.now);
+        now.pages.push(tell);
+        (now.told.clone(), told)
+    }
+
+    fn commands(&self) -> Vec<Command> {
+        held(&self.now).commands.clone()
+    }
+
+    fn settle(&self, store: &Store) -> Res<()> {
+        super::settle(store, self)
+    }
+
+    fn rests(&self) -> bool {
         let now = held(&self.now);
         now.turn.is_none() && now.last.elapsed() > IDLE
     }
 
-    /// Ends the program. A turn that runs ends with it.
-    pub fn close(&self) {
-        self.link.close();
+    fn gone(&self) -> bool {
+        held(&self.now).gone
     }
 
-    /// Removes a session that was only there to ask, where the program can do that, and ends the program.
-    pub fn forget(&self) {
-        let _ = self.link.call("session/delete", json!({"sessionId": self.id()}), Duration::from_secs(2));
-        self.link.close();
+    fn close(&self) -> bool {
+        self.link.close()
     }
 }
 

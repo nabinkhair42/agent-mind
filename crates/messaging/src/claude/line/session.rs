@@ -7,12 +7,13 @@ use crate::accounts;
 use crate::agents::{QUICK, SLOW, collect, read};
 use crate::claude::{MODE, refused, wake};
 use crate::delivery::{Sent, UNSURE};
+use crate::line::Line;
 use crate::pipe::Pipe;
 use crate::{Agent, Blocked, Command, Error, LiveSession, Res, What, signal};
 use agentmind::live::{Answer, Did, now};
 use agentmind::models::Choice;
 use agentmind::secrets::clean;
-use agentmind::store::{clip, held};
+use agentmind::store::{Store, clip, held};
 use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -266,9 +267,72 @@ impl Session {
         if now.gone && now.waits(&id) { Err(UNSURE.into()) } else { Ok(()) }
     }
 
-    /// Ends the turn with this name, and waits until it is over. A turn that goes on ends with its program. False when it was
-    /// over before. Can take fifteen seconds.
-    pub fn stop(&self, turn: &str) -> Res<bool> {
+    pub fn mode(&self) -> Option<String> {
+        held(&self.now).mode.clone()
+    }
+
+    /// Whether commands or agents go on behind the turn, which would end with the program.
+    pub fn works_behind(&self) -> bool {
+        held(&self.now).background
+    }
+
+    pub fn busy(&self) -> bool {
+        held(&self.now).busy()
+    }
+
+    pub fn notes(&self) -> Vec<Note> {
+        std::mem::take(&mut held(&self.now).notes)
+    }
+
+    /// Ends the program when Claude Code waits for its server and heard nothing for so long. The turn has failed then.
+    pub fn gives_up(&self, limit: Duration) {
+        {
+            let mut now = held(&self.now);
+            if !now.silent(limit) {
+                return;
+            }
+            now.stops = true;
+            let unread = now.unread();
+            now.notes.push(Note::Silent(unread));
+        }
+        cut_off::over(&self.data, &self.id);
+        self.close();
+    }
+
+    pub fn pid(&self) -> Option<u64> {
+        held(&self.now).pid
+    }
+
+    /// Whether this process is its program, by what the program says itself: what npm installs is a script around it.
+    pub fn is(&self, pid: u64) -> bool {
+        held(&self.now).pid.is_none_or(|own| own == pid)
+    }
+}
+
+impl Line for Session {
+    fn id(&self) -> String {
+        self.id.clone()
+    }
+
+    fn live(&self) -> LiveSession {
+        let now = held(&self.now);
+        let needs_you = now.asks().map(|question| {
+            if question { "It asked you a question." } else { "It needs your permission to continue." }.into()
+        });
+        LiveSession {
+            agent: Agent::Claude,
+            session: self.id.clone(),
+            cwd: self.cwd.clone(),
+            busy: Some(now.busy()),
+            started_at: Some(self.started_at),
+            needs_you,
+            can_send: true,
+            blocked: None::<Blocked>,
+            joins: true,
+        }
+    }
+
+    fn stop(&self, turn: &str) -> Res<bool> {
         let runs = |now: &Now| now.turn.as_deref() == Some(turn);
         {
             let mut now = held(&self.now);
@@ -299,99 +363,40 @@ impl Session {
         if keeps || self.close() { Ok(true) } else { Err("Claude Code does not end. End its program yourself.".into()) }
     }
 
-    /// Answers what Claude Code asks. An answer counts once.
-    pub fn permit(&self, id: &str, answer: &Answer) -> Res<()> {
+    fn permit(&self, id: &str, answer: &Answer) -> Res<()> {
         let given = held(&self.now).permitted(id, answer);
         let given = given.ok_or("This was answered already, or it is no longer asked.")?;
         if self.pipe.write(&given) { Ok(()) } else { Err(ENDED.into()) }
     }
 
-    /// What the turn did so far, and then each new thing.
-    pub fn join(&self) -> (Vec<Timed>, Receiver<Timed>) {
+    fn join(&self) -> (Vec<Timed>, Receiver<Timed>) {
         let (tell, told) = channel();
         let mut now = held(&self.now);
         now.pages.push(tell);
         (now.so_far.clone(), told)
     }
 
-    pub fn commands(&self) -> Vec<Command> {
+    fn commands(&self) -> Vec<Command> {
         held(&self.now).commands.clone()
     }
 
-    pub fn mode(&self) -> Option<String> {
-        held(&self.now).mode.clone()
+    fn settle(&self, store: &Store) -> Res<()> {
+        super::settle(store, self)
     }
 
-    /// Whether commands or agents go on behind the turn, which would end with the program.
-    pub fn works_behind(&self) -> bool {
-        held(&self.now).background
-    }
-
-    pub fn busy(&self) -> bool {
-        held(&self.now).busy()
-    }
-
-    pub fn gone(&self) -> bool {
-        held(&self.now).gone
-    }
-
-    pub fn notes(&self) -> Vec<Note> {
-        std::mem::take(&mut held(&self.now).notes)
-    }
-
-    pub fn live(&self) -> LiveSession {
-        let now = held(&self.now);
-        let needs_you = now.asks().map(|question| {
-            if question { "It asked you a question." } else { "It needs your permission to continue." }.into()
-        });
-        LiveSession {
-            agent: Agent::Claude,
-            session: self.id.clone(),
-            cwd: self.cwd.clone(),
-            busy: Some(now.busy()),
-            started_at: Some(self.started_at),
-            needs_you,
-            can_send: true,
-            blocked: None::<Blocked>,
-            joins: true,
-        }
-    }
-
-    /// Whether nobody needs its program any more.
-    pub fn rests(&self) -> bool {
+    fn rests(&self) -> bool {
         let now = held(&self.now);
         !now.busy() && !now.background && now.last.elapsed() > IDLE
     }
 
-    /// Ends the program when Claude Code waits for its server and heard nothing for so long. The turn has failed then.
-    pub fn gives_up(&self, limit: Duration) {
-        {
-            let mut now = held(&self.now);
-            if !now.silent(limit) {
-                return;
-            }
-            now.stops = true;
-            let unread = now.unread();
-            now.notes.push(Note::Silent(unread));
-        }
-        cut_off::over(&self.data, &self.id);
-        self.close();
+    fn gone(&self) -> bool {
+        held(&self.now).gone
     }
 
-    /// Ends the program, also in the middle of a turn. False when it still runs.
-    pub fn close(&self) -> bool {
+    fn close(&self) -> bool {
         let ended = self.pipe.close();
         drop(self.wait(REASON, |now| now.gone)); // Until its last rows are read.
         ended
-    }
-
-    pub fn pid(&self) -> Option<u64> {
-        held(&self.now).pid
-    }
-
-    /// Whether this process is its program, by what the program says itself: what npm installs is a script around it.
-    pub fn is(&self, pid: u64) -> bool {
-        held(&self.now).pid.is_none_or(|own| own == pid)
     }
 }
 

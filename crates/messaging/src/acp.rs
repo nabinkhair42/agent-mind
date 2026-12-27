@@ -12,8 +12,8 @@ mod told;
 
 use crate::agents::{self, QUICK};
 use crate::delivery::{Claimed, change, set_status, with_pictures};
-use crate::{Agent, Blocked, Command, LiveSession, REFUSED, Res, Tell, free, note_of};
-use agentmind::live::{Answer, Did, now};
+use crate::line::{self, Line as _};
+use crate::{Agent, Blocked, LiveSession, REFUSED, Res, free, note_of};
 use agentmind::models::{Choice, Model};
 use agentmind::modes::{self, Modes};
 use agentmind::store::{Store, held};
@@ -23,22 +23,12 @@ use provider::provider;
 pub use provider::{running, takes};
 use rusqlite::{OptionalExtension, params};
 use session::{Opens, Session};
-use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-use std::sync::mpsc::RecvTimeoutError;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime};
 
-/// The sessions whose programs run.
-static OURS: Mutex<BTreeMap<String, Arc<Session>>> = Mutex::new(BTreeMap::new());
-
 fn ours(session: &str) -> Option<Arc<Session>> {
-    held(&OURS).get(session).filter(|session| !session.gone()).cloned()
-}
-
-/// Whether AgentMind runs this session itself.
-pub fn has(session: &str) -> bool {
-    ours(session).is_some()
+    line::own(session)
 }
 
 /// Whether an agent speaks the protocol. Copilot does so only in the terminal.
@@ -73,7 +63,7 @@ pub fn start(data: &Path, agent: Agent, folder: &Path, from: Option<&str>, text:
         session.say(&text, &pictures, "")
     });
     if let Err(e) = begun {
-        held(&OURS).remove(&session.id());
+        line::end(&session.id());
         session.close();
         return Err(e);
     }
@@ -86,7 +76,7 @@ fn begin(data: &Path, session: &Arc<Session>) -> Res<()> {
     }
     provider::note_ours(data, session.provider.agent, &session.id())?;
     note_copies(data, session);
-    held(&OURS).insert(session.id(), session.clone());
+    line::keep(session.clone());
     Ok(())
 }
 
@@ -119,7 +109,7 @@ pub fn send(store: &Store, data: &Path, live: &LiveSession, followup: &Claimed, 
     let again = running.take_if(|session| session.provider.opens_free() && session.free() != free);
     if let Some(session) = &again {
         session.close();
-        held(&OURS).remove(&live.session);
+        line::end(&live.session);
     }
     let session = match running {
         Some(session) => session,
@@ -134,7 +124,9 @@ pub fn send(store: &Store, data: &Path, live: &LiveSession, followup: &Claimed, 
                 provider.alone(data, &live.session, Path::new(&path))?;
             }
             let session = Session::open(provider, folder, Opens::Old(&live.session), free && provider.opens_free())?;
-            begin(data, &session).inspect_err(|_| session.close())?;
+            begin(data, &session).inspect_err(|_| {
+                session.close();
+            })?;
             session
         }
     };
@@ -151,12 +143,13 @@ pub fn send(store: &Store, data: &Path, live: &LiveSession, followup: &Claimed, 
     if done.is_ok() {
         free::note(data, &live.session, session.free())?;
     }
-    settle(store, &live.session, &session)?;
+    session.settle(store)?;
     done
 }
 
 /// Takes what the program of a session said into the graph: what the agent started on, and that its turn broke off.
-fn settle(store: &Store, id: &str, session: &Session) -> Res<()> {
+fn settle(store: &Store, session: &Session) -> Res<()> {
+    let id = &session.id();
     let notes = session.notes();
     if !notes.is_empty() {
         store.conn.execute_batch(crate::SCHEMA)?;
@@ -177,36 +170,10 @@ fn settle(store: &Store, id: &str, session: &Session) -> Res<()> {
     Ok(())
 }
 
-/// The sessions of an agent that AgentMind runs. Also ends the programs that nobody needs any more.
-pub fn sessions(store: &Store, agent: Agent) -> Res<Vec<LiveSession>> {
-    let all: Vec<_> = held(&OURS)
-        .iter()
-        .filter(|(_, session)| session.provider.agent == agent)
-        .map(|(id, session)| (id.clone(), session.clone()))
-        .collect();
-    let mut live = Vec::new();
-    for (id, session) in all {
-        settle(store, &id, &session)?;
-        if session.rests() {
-            session.close();
-        }
-        if session.gone() {
-            settle(store, &id, &session)?; // What it said meanwhile would be lost.
-            let mut ours = held(&OURS);
-            if ours.get(&id).is_some_and(|now| Arc::ptr_eq(now, &session)) {
-                ours.remove(&id);
-            }
-        } else {
-            live.push(session.live());
-        }
-    }
-    Ok(live)
-}
-
 /// Those of `wanted`, sessions with their folders, that have no program and can go on. Each has a follow-up.
 pub fn finished(store: &Store, agent: Agent, wanted: &[(String, String)]) -> Res<Vec<LiveSession>> {
     let mut found = Vec::new();
-    for (session, cwd) in wanted.iter().filter(|(session, _)| !has(session)) {
+    for (session, cwd) in wanted.iter().filter(|(session, _)| !line::has(session)) {
         if crate::source(store, session)?.is_some_and(|(path, _)| takes(&path)) {
             found.push(LiveSession {
                 agent,
@@ -224,39 +191,6 @@ pub fn finished(store: &Store, agent: Agent, wanted: &[(String, String)]) -> Res
     // Asked last, because it can start a program.
     found.retain(|_| agents::is_here(agent));
     Ok(found)
-}
-
-/// As `messaging::listen`.
-pub fn listen(session: &str, tell: &mut Tell) -> Res<bool> {
-    let Some(session) = ours(session) else { return Ok(false) };
-    let (so_far, news) = session.join();
-    drop(session);
-    if !std::iter::once((Did::Rested, now())).chain(so_far).all(|did| tell(Some(did))) {
-        return Ok(true);
-    }
-    loop {
-        let on = match news.recv_timeout(Duration::from_secs(1)) {
-            Ok(did) => tell(Some(did)),
-            Err(RecvTimeoutError::Timeout) => tell(None),
-            Err(RecvTimeoutError::Disconnected) => return Ok(false), // Its program has ended.
-        };
-        if !on {
-            return Ok(true);
-        }
-    }
-}
-
-/// Ends the turn with this name. False when it was over before.
-pub fn stop(session: &str, turn: &str) -> bool {
-    ours(session).is_some_and(|session| session.stop(turn))
-}
-
-pub fn permit(session: &str, id: &str, answer: &Answer) -> Res<()> {
-    ours(session).ok_or("This session is closed.")?.permit(id, answer)
-}
-
-pub fn commands(session: &str) -> Vec<Command> {
-    ours(session).map(|session| session.commands()).unwrap_or_default()
 }
 
 /// The models that a session can go on with. A finished one has those that the agent named last.
@@ -328,16 +262,7 @@ fn remember(data: &Path, agent: Agent, models: &[Model]) {
 
 /// Ends the program of a session that the person deleted, and removes what AgentMind wrote down about it.
 pub fn delete(data: &Path, session: &str) {
-    let open = held(&OURS).remove(session);
-    if let Some(session) = open {
-        session.close();
-    }
+    line::end(session);
     log::remove(data, session);
     provider::forget_ours(data, session);
-}
-
-/// Ends every program, when AgentMind ends. What their agents wrote down stays, and so does each session.
-pub fn end() {
-    let all = std::mem::take(&mut *held(&OURS));
-    std::thread::scope(|scope| all.values().for_each(|session| drop(scope.spawn(|| session.close()))));
 }

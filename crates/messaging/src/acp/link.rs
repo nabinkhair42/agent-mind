@@ -97,8 +97,8 @@ impl Link {
     }
 
     /// Ends the program with everything it started.
-    pub fn close(&self) {
-        self.pipe.close();
+    pub fn close(&self) -> bool {
+        self.pipe.close()
     }
 }
 
