@@ -9,7 +9,7 @@ use crate::agents::{QUICK, SLOW};
 use crate::delivery::{Claimed, Sent, UNSURE};
 use crate::queue::offered;
 use crate::{Agent, Command, LiveSession, Res, is_id};
-use agentmind::live::{Did, now};
+use agentmind::live::{Answer, Did, now};
 use agentmind::models::{Choice, Model};
 use agentmind::modes::{self, Modes};
 use agentmind::store::held;
@@ -280,7 +280,13 @@ impl Session {
     }
 
     /// Answers what the agent asks. An answer counts once.
-    pub fn permit(&self, id: &str, yes: bool) -> Res<()> {
+    pub fn permit(&self, id: &str, answer: &Answer) -> Res<()> {
+        let yes = match answer {
+            Answer::Allow => true,
+            Answer::Deny => false,
+            // The protocol leaves it to the agent how long an "always" lasts, and none of the five says that it ends.
+            Answer::AllowSession => return Err(crate::ONLY_ONCE.into()),
+        };
         let (asked, option) =
             held(&self.now).permitted(id, yes).ok_or("This was answered already, or it is no longer asked.")?;
         self.link.answer(&asked, json!({"outcome": {"outcome": "selected", "optionId": option}}));

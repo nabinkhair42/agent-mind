@@ -89,6 +89,12 @@ fn a_question_waits_until_the_terminal_answered_it() {
         "a yes would hold for longer"
     );
     assert!(!asks(run, json!({ "command": "ls", "kind": "writeStdin" })).1);
+    let lasting = |params: Value| Told::default().wants("a".into(), &params, true).lasting;
+    let mut both = json!({ "command": "ls", "availableDecisions": ["accept", "acceptForSession"] });
+    assert_eq!(lasting(both.clone()).as_deref(), Some("This same command in the same folder"));
+    both["networkApprovalContext"] = json!({ "host": "shop.test", "protocol": "https" });
+    assert_eq!(lasting(both).as_deref(), Some("Connections to https://shop.test"));
+    assert_eq!(lasting(json!({ "command": "ls", "availableDecisions": ["accept"] })), None);
     let change = "item/fileChange/requestApproval";
     assert!(!asks(change, json!({ "itemId": "f" })).1, "nobody knows what it changes");
     let file = json!([{ "path": "cart.rs", "kind": { "type": "update" }, "diff": "-one\n+two" }]);
@@ -98,5 +104,6 @@ fn a_question_waits_until_the_terminal_answered_it() {
     else {
         panic!()
     };
+    assert_eq!(asked.lasting.as_deref(), Some("All changes to cart.rs"));
     assert_eq!((asked.open, asked.about, asked.text), (true, "cart.rs".into(), "update cart.rs\n-one\n+two".into()));
 }

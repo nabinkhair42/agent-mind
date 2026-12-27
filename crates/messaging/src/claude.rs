@@ -4,6 +4,7 @@
 //! gives the words to the copy. So its answer is not believed: the id it prints has to be the session's own, and the
 //! follow-up counts as arrived only when the session's transcript shows it.
 
+mod asked;
 mod live;
 mod mode;
 mod open;

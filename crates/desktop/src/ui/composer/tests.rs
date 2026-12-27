@@ -86,6 +86,7 @@ fn an_empty_box_stops_the_turn_that_runs_and_one_with_text_sends(cx: &mut TestAp
         let asked = Permission {
             id: "p".into(),
             open,
+            lasting: open.then(|| "Bash(cargo *)".into()),
             question: false,
             kind: Kind::Ran,
             about: "cargo publish".into(),
@@ -96,11 +97,13 @@ fn an_empty_box_stops_the_turn_that_runs_and_one_with_text_sends(cx: &mut TestAp
         cx.update(|window, _| {
             (
                 window.find_all("permission")[0].label().unwrap().to_string(),
-                window.find_all("allow").len(),
+                window.find_all("allow").len()
+                    + window.find_all("allow-session").len()
+                    + window.find_all("lasting").len(),
                 window.find_all("deny").len(),
             )
         })
     };
-    assert_eq!([asks(true), asks(false)], [1, 0].map(|n| ("The agent wants to run this".to_string(), n, n)));
+    assert_eq!([asks(true), asks(false)], [1, 0].map(|n| ("The agent wants to run this".to_string(), 3 * n, n)));
     std::fs::remove_dir_all(data).unwrap();
 }

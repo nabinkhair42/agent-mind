@@ -12,7 +12,7 @@ mod told;
 use crate::agents::{self, QUICK};
 use crate::delivery::{Claimed, change, set_status, with_pictures};
 use crate::{Agent, Blocked, Command, LiveSession, REFUSED, Res, Tell, free};
-use agentmind::live::{Did, now};
+use agentmind::live::{Answer, Did, now};
 use agentmind::models::{Choice, Model};
 use agentmind::modes::{self, Modes};
 use agentmind::store::{Store, held};
@@ -248,8 +248,8 @@ pub fn stop(session: &str, turn: &str) -> bool {
     ours(session).is_some_and(|session| session.stop(turn))
 }
 
-pub fn permit(session: &str, id: &str, yes: bool) -> Res<()> {
-    ours(session).ok_or("This session is closed.")?.permit(id, yes)
+pub fn permit(session: &str, id: &str, answer: &Answer) -> Res<()> {
+    ours(session).ok_or("This session is closed.")?.permit(id, answer)
 }
 
 pub fn commands(session: &str) -> Vec<Command> {

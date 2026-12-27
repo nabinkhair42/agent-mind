@@ -7,7 +7,7 @@ mod sessions;
 mod sub_agents;
 mod work;
 
-pub use agentmind::live::{Doing, Permission};
+pub use agentmind::live::{Answer, Doing, Permission};
 pub use agentmind::steps::{Kind, Step};
 use agentmind::store::{Store, held};
 pub use agentmind::turns::Rights;

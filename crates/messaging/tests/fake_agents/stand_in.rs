@@ -199,7 +199,7 @@ fn shared_server(file: &dyn Fn(&str) -> PathBuf) {
         );
         say(json!({ "id": got["id"], "result": answer }));
         if got["method"] == "thread/resume" {
-            let asked = json!({ "threadId": shared, "itemId": "c1", "command": "make", "availableDecisions": ["accept", "cancel"] });
+            let asked = json!({ "threadId": shared, "itemId": "c1", "command": "make", "availableDecisions": ["accept", "acceptForSession", "cancel"] });
             say(json!({ "id": 0, "method": "item/commandExecution/requestApproval", "params": asked }));
         }
     }

@@ -1,10 +1,12 @@
 //! What the add-on in an open session is asked for: a stop, an answer, and the words that wait.
 
-use super::{JOB, live};
+use super::{JOB, asked, live};
 use crate::agents::{QUICK, claude_rows, run};
 use crate::{Res, mod_is_new, plugin_alive, signal};
+use agentmind::live::Answer;
 use agentmind::models::is_id;
 use agentmind::store::held;
+use serde_json::Value;
 use std::collections::BTreeMap;
 use std::io::{BufRead, Write};
 use std::path::Path;
@@ -72,30 +74,56 @@ pub(crate) fn note_job(session: &str, pid: Option<u64>) {
 }
 
 /// Answers a question of Claude Code, see `Permission`. Nothing happens when it was answered there meanwhile.
-pub fn permit(data: &Path, session: &str, id: &str, yes: bool) -> Res<()> {
-    hand(data, session, "answer", &format!("{id} {}", if yes { "allow" } else { "deny" }))
+pub fn permit(data: &Path, session: &str, id: &str, answer: &Answer) -> Res<()> {
+    let answer = match answer {
+        // Also for a child that is as old as its session.
+        Answer::Allow => "allow".into(),
+        Answer::Deny => "deny".into(),
+        other => serde_json::to_string(other)?,
+    };
+    hand(data, session, "answer", &format!("{id} {answer}"))
 }
 
-/// Runs beside one question for as long as the mod waits for its answer, and prints that.
-pub fn wait_for_answer(data: &Path, session: &str, id: &str) -> Res<()> {
+/// Runs beside one question for as long as the mod waits for its answer, and prints what Claude Code gets for it. The first
+/// line of its input is the question. `plain` is for a mod from before AgentMind 0.5.3, which sends none and takes one word.
+pub fn wait_for_answer(data: &Path, session: &str, id: &str, plain: bool) -> Res<()> {
+    let mut asked = String::new();
+    if !plain {
+        std::io::stdin().lock().read_line(&mut asked)?;
+    }
+    let asked = (!plain).then(|| serde_json::from_str::<Value>(&asked)).transpose()?;
     std::thread::spawn(|| {
         let _ = std::io::copy(&mut std::io::stdin().lock(), &mut std::io::sink());
         // Claude Code is gone, also when it was killed.
         std::process::exit(0);
     });
-    println!("{}", answered(&signal(data, session, "answer"), id));
+    println!("{}", answered(&signal(data, session, "answer"), id, asked.as_ref()));
     Ok(())
 }
 
-pub(super) fn answered(file: &Path, id: &str) -> &'static str {
+pub(super) fn answered(file: &Path, id: &str, asked: Option<&Value>) -> String {
     loop {
         let said = std::fs::read_to_string(file).unwrap_or_default();
-        for answer in ["allow", "deny"] {
-            if said.strip_prefix(id) == Some(&format!(" {answer}")) && std::fs::remove_file(file).is_ok() {
-                return answer;
-            }
+        let said = said.strip_prefix(id).and_then(|said| said.strip_prefix(' '));
+        // Half of an answer that is still being written is none.
+        if let Some(gives) = said.and_then(|said| gives(said, asked))
+            && std::fs::remove_file(file).is_ok()
+        {
+            return gives;
         }
         std::thread::sleep(Duration::from_millis(200));
+    }
+}
+
+fn gives(said: &str, asked: Option<&Value>) -> Option<String> {
+    let answer = match said {
+        "allow" => Answer::Allow,
+        "deny" => Answer::Deny,
+        other => serde_json::from_str(other).ok()?,
+    };
+    match asked {
+        Some(asked) => asked::decision(asked, &answer).map(|decision| decision.to_string()),
+        None => matches!(answer, Answer::Allow | Answer::Deny).then(|| said.into()),
     }
 }
 

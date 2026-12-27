@@ -7,7 +7,7 @@ use crate::agents::{launch, read};
 use crate::local::{LIMIT, Until, wait};
 use crate::vscode::Host;
 use crate::{LiveSession, Res, Tell};
-use agentmind::live::Did;
+use agentmind::live::{Answer, Did};
 use agentmind::models::Choice;
 use serde_json::{Value, json};
 use std::io::{ErrorKind, Read, Write};
@@ -198,9 +198,14 @@ fn joins(host: &mut Host, session: &str) -> Res<(Told, Value)> {
     Ok((told, got["initialTurnsPage"]["data"][0].take()))
 }
 
-/// Answers what the session asks, only this once. Codex sends an open question to every client that joins the session, and
+/// Answers what the session asks. Codex sends an open question to every client that joins the session, and
 /// takes the first answer (`replay_requests_to_connection` and `notify_client_response` of its app server).
-pub fn permit(home: &Path, session: &str, id: &str, yes: bool) -> Res<()> {
+pub fn permit(home: &Path, session: &str, id: &str, answer: &Answer) -> Res<()> {
+    let decision = match answer {
+        Answer::Allow => "accept",
+        Answer::AllowSession => "acceptForSession",
+        Answer::Deny => "decline",
+    };
     let mut host =
         with(home, session)?.ok_or("This session is open in a program that AgentMind cannot reach. Answer there.")?;
     let (mut told, last) = joins(&mut host, session)?;
@@ -219,12 +224,9 @@ pub fn permit(home: &Path, session: &str, id: &str, yes: bool) -> Res<()> {
         {
             break true;
         }
-        let asks = |(did, _): &(Did, i64)| matches!(did, Did::Wants(asked) if asked.id == id && asked.open);
+        let asks = |(did, _): &(Did, i64)| matches!(did, Did::Wants(asked) if asked.id == id && asked.takes(answer));
         if answered.is_none() && told.message(&message).iter().any(asks) {
-            host.write(
-                &json!({ "id": message["id"], "result": { "decision": if yes { "accept" } else { "decline" } } })
-                    .to_string(),
-            )?;
+            host.write(&json!({ "id": message["id"], "result": { "decision": decision } }).to_string())?;
             answered = Some(message["id"].clone());
         }
     };

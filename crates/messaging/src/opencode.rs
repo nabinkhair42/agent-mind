@@ -13,6 +13,7 @@ pub use size::sizes;
 
 use crate::local::{LIMIT, Timed, coded, connect, gone};
 use crate::{Agent, Error, LiveSession, Res, Words};
+use agentmind::live::Answer;
 use agentmind::models::{self, Choice, Model, is_id};
 use agentmind::modes::{Mode, Modes};
 use agentmind::secrets::clean;
@@ -355,18 +356,19 @@ pub fn stop(state: &Path, session: &str, turn: &str) -> Res<bool> {
     }
 }
 
-/// Answers what the session asks, only this once. After a no it goes on without it.
-pub fn permit(state: &Path, session: &str, id: &str, yes: bool) -> Res<()> {
+/// Answers what the session asks, only this once: OpenCode keeps an `always` for the project, also for later sessions. After
+/// a no it goes on without it.
+pub fn permit(state: &Path, session: &str, id: &str, answer: &Answer) -> Res<()> {
     let server = server(state).ok_or("OpenCode's background server is not running on this computer.")?;
     let asks = server.get(&format!("/api/session/{session}/permission"))?;
     if !asks["data"].as_array().into_iter().flatten().any(|ask| ask["id"] == id) {
         return Err(crate::ANSWERED.into());
     }
-    // Without a message a no would end the turn.
-    let answer = if yes {
-        json!({ "decision": "once" })
-    } else {
-        json!({ "decision": "reject", "message": "The user denied this." })
+    let answer = match answer {
+        Answer::Allow => json!({ "decision": "once" }),
+        Answer::AllowSession => return Err(crate::ONLY_ONCE.into()),
+        // Without a message a no would end the turn.
+        Answer::Deny => json!({ "decision": "reject", "message": "The user denied this." }),
     };
     let (status, answer) =
         server.request("POST", &format!("/api/session/{session}/permission/{id}/reply"), Some(&answer.to_string()))?;

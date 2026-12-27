@@ -3,7 +3,7 @@
 use super::NOT_ACCEPTED;
 use crate::files::Opened;
 use agentmind::attached::Attached;
-use agentmind::live::Live as Picture;
+use agentmind::live::{Answer, Live as Picture};
 use agentmind::models::{Choice, Model};
 use agentmind::modes::Modes;
 use agentmind::steps::{Output, Step};
@@ -180,8 +180,8 @@ pub trait Handler: Send + Sync + 'static {
     fn stop(&self, _session: &str, _turn: &str) -> Result<(), String> {
         Err(NOT_ACCEPTED.into())
     }
-    /// Allows or denies what a picture from `follow` said that the agent asks. Only asked for a computer that this one `trusts`.
-    fn permit(&self, _session: &str, _id: &str, _yes: bool) -> Result<(), String> {
+    /// Answers what a picture from `follow` said that the agent asks. Only asked for a computer that this one `trusts`.
+    fn permit(&self, _session: &str, _id: &str, _answer: &Answer) -> Result<(), String> {
         Err(NOT_ACCEPTED.into())
     }
     fn live(&self) -> Live {

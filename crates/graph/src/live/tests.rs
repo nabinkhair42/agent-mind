@@ -1,6 +1,7 @@
 use super::turn::KEPT;
 use super::*;
 use crate::ingest::Agent;
+use crate::store::BODY;
 use serde_json::{Value, json};
 
 fn thinks(id: &str, text: &str, more: bool) -> Did {

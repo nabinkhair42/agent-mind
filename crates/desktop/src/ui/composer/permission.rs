@@ -1,10 +1,10 @@
-//! What the agent asks before it goes on, at the top of the tray, with the two answers.
+//! What the agent asks before it goes on, at the top of the tray, with the answers.
 
 use super::Composer;
 use super::pieces::small_button;
 use crate::theme;
 use crate::ui::secret;
-use agentmind_desktop::graph::{Permission, Session};
+use agentmind_desktop::graph::{Answer, Permission, Session};
 use agentmind_desktop::words;
 use gpui_kit::component::button::ButtonVariants as _;
 use gpui_kit::component::{ActiveTheme as _, Disableable as _, h_flex, v_flex};
@@ -20,7 +20,7 @@ impl Composer {
         }
     }
 
-    fn permit(&mut self, yes: bool, cx: &mut Context<Self>) {
+    fn permit(&mut self, answer: Answer, cx: &mut Context<Self>) {
         let Some((session, asked)) = self.id().zip(self.permission.as_ref().map(|asked| asked.id.clone())) else {
             return;
         };
@@ -32,7 +32,7 @@ impl Composer {
             let backend = shared.backend.clone();
             let to = session.clone();
             let id = asked.clone();
-            if let Err(why) = cx.background_spawn(async move { backend.permit(&to, &id, yes) }).await {
+            if let Err(why) = cx.background_spawn(async move { backend.permit(&to, &id, &answer) }).await {
                 shared.drafts().trouble(&session, format!("Your answer did not arrive. {}", words::plainly(&why)));
                 let _ = this.update(cx, |this, cx| {
                     this.answering.take_if(|answering| *answering == asked);
@@ -64,20 +64,40 @@ impl Composer {
                 })
                 .child(secret::whole("asked-text", &asked.text, cx))
         });
+        // It can be more than this one time, so it stands there before anybody clicks.
+        let lasting = asked.lasting.as_ref().map(|rule| {
+            h_flex()
+                .id("lasting")
+                .test_support()
+                .role(Role::Status)
+                .aria_label(format!("For this session: {rule}"))
+                .items_start()
+                .gap(theme::CLOSE)
+                .text_size(theme::SMALL)
+                .text_color(theme.muted_foreground)
+                .child(div().flex_none().child("For this session:"))
+                .child(div().flex_1().min_w_0().child(secret::whole("lasting-rule", rule, cx)))
+        });
         let answers = asked.open.then(|| {
             h_flex()
                 .justify_end()
+                .flex_wrap()
                 .gap(theme::CLOSE)
                 .child(
                     small_button("deny", "Deny", cx)
                         .disabled(done)
-                        .on_click(cx.listener(|this, _, _, cx| this.permit(false, cx))),
+                        .on_click(cx.listener(|this, _, _, cx| this.permit(Answer::Deny, cx))),
                 )
+                .children(asked.lasting.is_some().then(|| {
+                    small_button("allow-session", "Allow for this session", cx)
+                        .disabled(done)
+                        .on_click(cx.listener(|this, _, _, cx| this.permit(Answer::AllowSession, cx)))
+                }))
                 .child(
                     small_button("allow", "Allow", cx)
                         .primary()
                         .disabled(done)
-                        .on_click(cx.listener(|this, _, _, cx| this.permit(true, cx))),
+                        .on_click(cx.listener(|this, _, _, cx| this.permit(Answer::Allow, cx))),
                 )
         });
         let card = v_flex()
@@ -90,6 +110,7 @@ impl Composer {
         let card = card
             .child(div().text_size(theme::BODY).child(secret::line("asked-title", &title, cx)))
             .children(text)
+            .children(lasting)
             .children(answers);
         Some(card.when(!self.queue.is_empty(), |d| d.border_b_1().border_color(cx.theme().border)).into_any_element())
     }

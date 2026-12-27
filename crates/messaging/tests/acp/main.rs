@@ -6,7 +6,7 @@
 mod stand_in;
 
 use agentmind::ingest::{Ingester, transcripts};
-use agentmind::live::{Did, Permission};
+use agentmind::live::{Answer, Did, Permission};
 use agentmind::models::Choice;
 use agentmind::modes::Mode;
 use agentmind::store::Store;
@@ -209,8 +209,9 @@ fn sessions_run_over_the_protocol() {
         });
         assert_eq!((asked.open, asked.text.as_str()), (true, "ls -la"));
         assert!(live_sessions(&store, &homes, agent).unwrap()[0].needs_you.is_some());
-        permit(&store, &homes, session, &asked.id, true).unwrap();
-        assert!(permit(&store, &homes, session, &asked.id, true).is_err());
+        assert!(permit(&store, &homes, session, &asked.id, &Answer::AllowSession).is_err(), "nobody knows how long");
+        permit(&store, &homes, session, &asked.id, &Answer::Allow).unwrap();
+        assert!(permit(&store, &homes, session, &asked.id, &Answer::Allow).is_err());
         next();
         let rest: Vec<Did> = page.try_iter().collect();
         assert!(

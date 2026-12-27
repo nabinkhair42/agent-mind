@@ -6,6 +6,7 @@ use crate::files;
 use crate::graph;
 use crate::states::Works;
 use agentmind::attached::{self, Attached};
+use agentmind::live::Answer;
 use agentmind::models::{Choice, Model};
 use agentmind::modes::Modes;
 use agentmind::pictures;
@@ -112,8 +113,8 @@ impl Handler for Here {
         Ok(())
     }
 
-    fn permit(&self, session: &str, id: &str, yes: bool) -> Reply<()> {
-        permit(&self.folders, session, id, yes)?;
+    fn permit(&self, session: &str, id: &str, answer: &Answer) -> Reply<()> {
+        permit(&self.folders, session, id, answer)?;
         self.agents.wake();
         Ok(())
     }
@@ -360,9 +361,9 @@ pub(crate) fn stop(folders: &Folders, session: &str, turn: &str) -> Reply<()> {
 }
 
 /// The same for an answer to what an agent asks.
-pub(crate) fn permit(folders: &Folders, session: &str, id: &str, yes: bool) -> Reply<()> {
+pub(crate) fn permit(folders: &Folders, session: &str, id: &str, answer: &Answer) -> Reply<()> {
     let store = Store::open(&folders.graph()).map_err(app::text)?;
-    messaging::permit(&store, &folders.homes(), session, id, yes).map_err(|e| clean(&app::text(e)))
+    messaging::permit(&store, &folders.homes(), session, id, answer).map_err(|e| clean(&app::text(e)))
 }
 
 fn known(agent: &str) -> Reply<Agent> {

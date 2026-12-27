@@ -130,12 +130,15 @@ impl Told {
                 .chain(params["cwd"].as_str().filter(|cwd| *cwd != self.cwd).map(|cwd| format!("cwd: {cwd}")))
                 .collect::<Vec<_>>()
                 .join("\n");
-            let once = params["availableDecisions"].as_array().is_none_or(|all| all.iter().any(|one| one == "accept"));
+            let offers =
+                |what: &str| params["availableDecisions"].as_array().map(|all| all.iter().any(|one| one == what));
+            let once = offers("accept").unwrap_or(true);
             let plain = matches!(params["kind"].as_str(), None | Some("command"))
                 && (line.is_some() || !params["networkApprovalContext"].is_null());
             return Permission {
                 id,
                 open: once && plain,
+                lasting: (offers("acceptForSession") == Some(true)).then(|| same(params)),
                 question: false,
                 kind: Kind::Ran,
                 about: line.unwrap_or_default().into(),
@@ -165,6 +168,7 @@ impl Told {
         Permission {
             id,
             open: !files.is_empty() && params["grantRoot"].is_null(),
+            lasting: Some(format!("All changes to {}", paths.join(", "))),
             question: false,
             kind: Kind::Changed,
             about: paths.join(", "),
@@ -243,6 +247,16 @@ impl Told {
     fn cut(&mut self) -> Vec<Did> {
         let Some(id) = self.writes.take() else { return Vec::new() };
         vec![Did::Says { id: id.clone(), text: String::new(), more: false }, Did::Ends(id)]
+    }
+}
+
+/// What Codex does not ask again in this session, which it only keeps in memory: the cache of its `sandboxing.rs`, and the
+/// hosts of its `network_approval.rs`.
+fn same(params: &Value) -> String {
+    let network = &params["networkApprovalContext"];
+    match (network["protocol"].as_str(), network["host"].as_str()) {
+        (Some(protocol), Some(host)) => format!("Connections to {protocol}://{host}"),
+        _ => "This same command in the same folder".into(),
     }
 }
 

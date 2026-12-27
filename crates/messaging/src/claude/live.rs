@@ -2,9 +2,10 @@
 //! it on to a page of AgentMind that is open. It holds the conversation, so it never gets into a file: a file only says
 //! where the page listens on this computer, and holds a word from each side by which they know one another.
 
+use super::asked::wants;
 use crate::local::{LIMIT, Timed, Until, connect, wait};
 use crate::{Res, Tell, plugin_alive, signal};
-use agentmind::live::{Did, now, permission, uses};
+use agentmind::live::{Did, now, uses};
 use agentmind::store::held;
 use rusqlite::Connection;
 use serde_json::Value;
@@ -210,7 +211,7 @@ impl Told {
                 // Without a name this Claude Code cannot stop a turn from a mod.
                 out.extend(row["turn"].as_str().map(|turn| Did::Turn(turn.into())));
             }
-            "asks" => out.push(Did::Wants(permission(&text("id"), &text("name"), &row["input"]))),
+            "asks" => out.push(Did::Wants(wants(&text("id"), row))),
             "answered" => out.push(Did::Ends(text("id"))),
             "word" => out.push(Did::Word(text("text"))),
             "step" => {

@@ -3,7 +3,7 @@
 use super::find;
 use crate::local::wait;
 use crate::{Res, Tell};
-use agentmind::live::{Did, Permission, now, permission, seconds, uses};
+use agentmind::live::{Answer, Did, Permission, now, permission, seconds, uses};
 use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::collections::hash_map::DefaultHasher;
@@ -175,8 +175,9 @@ pub(super) fn wants(id: &str, name: &str, call: &Value) -> Permission {
         .map(|name| call[name].to_string())
         .hash(&mut hash);
     let mut asked = permission(&format!("ask/{id}/{:x}", hash.finish()), name, &fields(&call["toolInput"]));
-    // A long input is only named. And a yes that holds for longer is given in VS Code.
-    asked.open &= call["toolInput"].is_string() && option(call, "approve").is_some();
+    // A long input is only named. And a yes that outlives the session is given in VS Code.
+    asked.open &= call["toolInput"].is_string() && option(call, &Answer::Allow).is_some();
+    asked.lasting = option(call, &Answer::AllowSession).and_then(|id| session_rules(id.as_str()?, name));
     // They say when the call wants more than its input shows, such as to run outside of the sandbox.
     for said in [words("confirmationTitle"), words("invocationMessage")] {
         if !said.is_empty() && !asked.text.contains(said) {
@@ -186,12 +187,30 @@ pub(super) fn wants(id: &str, name: &str, call: &Value) -> Permission {
     asked
 }
 
-/// The choice that VS Code offers for a yes or a no that counts once: `group` stands at those that hold for longer. Null when
-/// it offers none at all, which means the same.
-pub(super) fn option(call: &Value, kind: &str) -> Option<Value> {
-    let Some(all) = call["options"].as_array().filter(|all| !all.is_empty()) else { return Some(Value::Null) };
-    let fits = |one: &&Value| one["kind"] == kind && (kind == "deny" || one["group"].is_null());
+/// The choice that VS Code offers for an answer: `group` stands at those that hold for longer than once. Null when it offers
+/// none at all, which means the same as a plain yes or no.
+pub(super) fn option(call: &Value, answer: &Answer) -> Option<Value> {
+    let Some(all) = call["options"].as_array().filter(|all| !all.is_empty()) else {
+        return (*answer != Answer::AllowSession).then_some(Value::Null);
+    };
+    let fits = |one: &&Value| match answer {
+        Answer::Allow => one["kind"] == "approve" && one["group"].is_null(),
+        Answer::AllowSession => {
+            one["kind"] == "approve" && one["id"].as_str().is_some_and(|id| session_rules(id, "").is_some())
+        }
+        Answer::Deny => one["kind"] == "deny",
+    };
     all.iter().find(fits).map(|one| one["id"].clone())
+}
+
+/// What one of VS Code's choices allows until the session ends, from the id that its host gives it (`sessionPermissions.ts`).
+/// None for every other choice, most of all for one that it would keep in its settings.
+fn session_rules(id: &str, tool: &str) -> Option<String> {
+    if id == "allow-session" {
+        return Some(format!("Every use of {tool}"));
+    }
+    let rules: Vec<String> = serde_json::from_str(id.strip_prefix("allow-session-rules:")?).ok()?;
+    (!rules.is_empty()).then(|| rules.join("\n"))
 }
 
 fn began(turn: &Value) -> Vec<Did> {

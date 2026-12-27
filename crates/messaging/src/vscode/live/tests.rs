@@ -4,12 +4,19 @@ use agentmind::steps::Kind;
 
 #[test]
 fn a_question_is_shown_whole_and_only_a_yes_for_once_is_given_from_here() {
-    let options = |first: &str, group: Value| json!([{ "id": first, "kind": "approve", "group": group }, { "id": "skip", "kind": "deny", "group": 2 }]);
+    let options = |first: &str, group: Value| json!([{ "id": first, "kind": "approve", "group": group }, { "id": "allow-always-rules:[\"Shell(rm:*)\"]", "kind": "approve", "group": 1 }, { "id": "skip", "kind": "deny", "group": 2 }]);
     let ask = |options: Value| json!({ "type": "chat/toolCallReady", "toolCallId": "a", "toolInput": "rm cart.rs", "confirmationTitle": "Run outside of the sandbox", "invocationMessage": { "markdown": "Clean up" }, "options": options });
     let (once, longer) = (ask(options("allow-once", Value::Null)), ask(options("allow-session", 1.into())));
     let asked = wants("a", "bash", &once);
     assert_eq!((asked.open, asked.text.as_str()), (true, "Clean up\nRun outside of the sandbox\nrm cart.rs"));
-    assert_eq!([option(&once, "approve"), option(&once, "deny")], [Some("allow-once".into()), Some("skip".into())]);
+    assert_eq!(
+        [Answer::Allow, Answer::Deny, Answer::AllowSession].map(|answer| option(&once, &answer)),
+        [Some("allow-once".into()), Some("skip".into()), None],
+        "never what VS Code would keep"
+    );
+    assert_eq!(option(&longer, &Answer::AllowSession), Some("allow-session".into()));
+    assert_eq!(wants("a", "bash", &longer).lasting.as_deref(), Some("Every use of bash"));
+    assert_eq!(session_rules(r#"allow-session-rules:["Shell(rm:*)"]"#, "bash").as_deref(), Some("Shell(rm:*)"));
     assert!(!wants("a", "bash", &longer).open && wants("a", "bash", &ask(Value::Null)).open);
     assert_ne!(asked.id, wants("a", "bash", &longer).id, "one call can ask twice");
     assert!(!wants("a", "bash", &json!({ "toolInput": { "uri": "made-up:/long" } })).open, "nobody sees all of it");
