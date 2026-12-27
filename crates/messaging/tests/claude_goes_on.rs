@@ -542,6 +542,42 @@ fn a_finished_session_goes_on_once_as_itself() {
     deliver(&store, &homes, Agent::Claude).unwrap();
     assert_eq!((why(&store, IDS[3]), started()), (Some(Blocked::FolderGone), None));
     assert!(stuck(&store, Blocked::FolderGone));
+    // A stop that the mod takes, and Claude Code does not follow.
+    let took = |id: &str| {
+        let _ = fs::remove_file(root.join("stopped"));
+        let file = |name: &str| homes.data.join("claude").join(format!("{id}.{name}"));
+        fs::write(file("alive"), "joins 2").unwrap();
+        let (stop, turn) = (file("stop"), "aaaaaaaa-0000-4000-8000-000000000001");
+        let mod_takes = std::thread::spawn(move || {
+            while fs::read_to_string(&stop).unwrap_or_default().is_empty() {
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            fs::remove_file(stop).unwrap();
+        });
+        let said = agentmind_messaging::stop(&store, &homes, id, turn).map_err(|e| e.to_string());
+        mod_takes.join().unwrap();
+        (said.is_ok(), fs::read_to_string(root.join("stopped")).ok())
+    };
+    fs::create_dir_all(homes.data.join("claude")).unwrap();
+    let runs = |kind: &str, status: &str| {
+        write(
+            "rows",
+            &json!([{ "id": &IDS[0][..8], "sessionId": IDS[0], "pid": 1, "kind": kind, "status": status }]).to_string(),
+        );
+    };
+    runs("background", "idle");
+    assert_eq!(took(IDS[0]), (true, None), "it ended");
+    runs("background", "busy");
+    assert_eq!(took(IDS[0]), (true, Some(IDS[0][..8].into())), "nobody sees it, so it is put down as a whole");
+    runs("interactive", "busy");
+    assert_eq!(took(IDS[0]), (false, None), "the window of a person stays, and they hear of it");
+    // It waits before a turn began, so no turn has a name.
+    runs("background", "waiting");
+    live_sessions(&store, &homes, Agent::Claude).unwrap();
+    let turn = agentmind_messaging::claude_turn(IDS[0]).unwrap();
+    agentmind_messaging::stop(&store, &homes, IDS[0], &turn).unwrap();
+    assert!(fs::remove_file(root.join("stopped")).is_ok());
+    write("rows", "[]");
     // Claude Code was taken off this computer.
     fs::remove_file(bin.join(format!("claude{}", env::consts::EXE_SUFFIX))).unwrap();
     assert_eq!(live_sessions(&store, &homes, Agent::Claude).unwrap(), []);

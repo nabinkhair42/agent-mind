@@ -42,13 +42,11 @@ fn an_answer_reaches_only_the_question_it_is_for() {
     permit(&data, "s", "q3", &Answer::AllowSession).unwrap();
     assert!(waits.join().unwrap().contains(r#""destination":"session""#));
 
-    // Only an old mod in the background is stopped as a whole.
+    // Only one in the background can be stopped as a whole.
     note_job("s", Some(7));
-    assert_eq!(job_turn(&data, "s"), None);
-    std::fs::write(signal(&data, "s", "alive"), "joins").unwrap();
-    assert_eq!(job_turn(&data, "s").as_deref(), Some("job-7"));
+    assert_eq!(job_turn("s").as_deref(), Some("job-7"));
     note_job("s", None);
-    assert_eq!(job_turn(&data, "s"), None);
+    assert_eq!(job_turn("s"), None);
     std::fs::remove_dir_all(data).unwrap();
 }
 

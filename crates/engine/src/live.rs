@@ -237,8 +237,11 @@ impl Page {
             live.turn = None; // A sub-agent ends with the turn of its session.
         } else if live.turn.is_none() && matches!(self.source, Some(Source { agent: Agent::Codex, .. })) {
             live.turn = messaging::codex_turn(self.lead.rsplit(':').next().unwrap_or_default());
-        } else if live.turn.is_none() && matches!(self.source, Some(Source { agent: Agent::Claude, .. })) {
-            live.turn = messaging::claude_turn(&folders.data, self.lead.rsplit(':').next().unwrap_or_default());
+        } else if live.turn.is_none()
+            && matches!(self.source, Some(Source { agent: Agent::Claude, .. }))
+            && open.as_ref().is_some_and(|open| open.busy == Some(true) || open.needs_you.is_some())
+        {
+            live.turn = messaging::claude_turn(self.lead.rsplit(':').next().unwrap_or_default());
         }
         let cwd = self.source.as_ref().map_or("", |source| &source.cwd);
         for now in live.steps.iter_mut().filter(|now| matches!(now.step.kind, Kind::Read | Kind::Changed)) {

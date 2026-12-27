@@ -2,7 +2,7 @@
 
 use super::{JOB, asked, live};
 use crate::agents::{QUICK, claude_rows, run};
-use crate::{Res, mod_is_new, plugin_alive, signal};
+use crate::{Res, plugin_alive, signal};
 use agentmind::live::Answer;
 use agentmind::models::is_id;
 use agentmind::store::held;
@@ -16,6 +16,9 @@ use std::time::{Duration, Instant};
 /// How long the mod has to take a stop or an answer. It looks five times a second.
 const STOPS: Duration = Duration::from_secs(3);
 const SILENT: &str = "Claude Code did not answer.";
+/// How long a turn has to end after its mod took the stop. Running tools are ended first.
+const ENDS: Duration = Duration::from_secs(5);
+const GOES_ON: &str = "Claude Code took the stop and works on. Press Esc there.";
 
 /// Runs beside one open session for as long as the mod in it holds it, and tells the mod when to do something: `beat`
 /// every ten seconds, `look` when its follow-ups changed, and `again` every two seconds while one waits.
@@ -41,25 +44,49 @@ pub fn follow(data: &Path, session: &str, out: impl Write) -> Res<()> {
 /// Hands the name of a turn to the mod, which stops it if it still runs. The child of the mod takes the file away, so
 /// one that nobody took is gone again and stops nothing later.
 ///
-/// True when no mod says how the turn ended: then the session itself was put down, see [`job_turn`].
+/// That the mod took it does not say that the turn ended, so Claude Code is asked. A session of the background that works on
+/// is put down as a whole: nobody has a window of it that would close, and it goes on with the next follow-up. True then,
+/// because no mod says how the turn ended.
 pub fn stop(data: &Path, session: &str, turn: &str) -> Res<bool> {
-    let Some(pid) = turn.strip_prefix(JOB) else { return hand(data, session, "stop", turn).map(|()| false) };
-    let rows = claude_rows(&[])?;
-    let row = rows.iter().find(|row| {
-        row["sessionId"] == session && row["kind"] == "background" && row["pid"].as_u64() == pid.parse().ok()
-    });
-    let Some(short) = row.and_then(|row| row["id"].as_str()).filter(|id| session.starts_with(id) && !id.is_empty())
-    else {
-        return Ok(false);
+    if let Some(pid) = turn.strip_prefix(JOB) {
+        let row = open(session)?.filter(|row| row["pid"].as_u64() == pid.parse().ok());
+        return row.map_or(Ok(false), |row| put_down(session, &row));
+    }
+    let taken = hand(data, session, "stop", turn);
+    let began = Instant::now();
+    let row = loop {
+        std::thread::sleep(Duration::from_millis(300));
+        // Without an answer nobody knows more than the mod said.
+        let Ok(row) = open(session) else { return taken.map(|()| false) };
+        let Some(row) = row.filter(|row| matches!(row["status"].as_str(), Some("busy" | "waiting"))) else {
+            return Ok(false);
+        };
+        if taken.is_err() || began.elapsed() > ENDS {
+            break row;
+        }
     };
+    if row["kind"] == "background" {
+        return put_down(session, &row);
+    }
+    taken.and(Err(GOES_ON.into()))
+}
+
+/// What Claude Code says about a session that is open.
+fn open(session: &str) -> Res<Option<Value>> {
+    Ok(claude_rows(&[])?.into_iter().find(|row| row["sessionId"] == session && row["pid"].is_u64()))
+}
+
+fn put_down(session: &str, row: &Value) -> Res<bool> {
+    let short =
+        row["id"].as_str().filter(|id| row["kind"] == "background" && session.starts_with(id) && !id.is_empty());
+    let Some(short) = short else { return Ok(false) };
     run("claude", &["stop", short], None, QUICK)?.checked().map(|_| true)
 }
 
-/// The name of the turn that runs in a session of the background, for [`stop`], when its mod is an old one that tells none.
-/// It can wait for an answer that nobody sees there, and then it never gets the new mod. Nobody has a window of it that
-/// would close, and it goes on with the next follow-up.
-pub fn job_turn(data: &Path, session: &str) -> Option<String> {
-    held(&JOBS).get(session).filter(|_| !mod_is_new(data, session)).map(|pid| format!("{JOB}{pid}"))
+/// A name for [`stop`] for what a session of the background does when nobody named a turn: its mod is an old one, or it waits
+/// before a turn begins, as with the question whose account it belongs to.
+pub fn job_turn(session: &str) -> Option<String> {
+    held(&JOBS).get(session).map(|pid| format!("{JOB}{pid}"))
 }
 
 /// The sessions of the background with their programs, as Claude Code listed them last.
