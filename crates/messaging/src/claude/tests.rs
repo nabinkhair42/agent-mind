@@ -1,5 +1,5 @@
 use super::mode::Mode;
-use super::open::{answered, says};
+use super::open::{answered, hand, says};
 use super::settings::{quoted, reads, settings};
 use super::*;
 use crate::signal;
@@ -124,12 +124,12 @@ fn a_stop_that_nobody_takes_is_gone() {
     let data = std::env::temp_dir().join(format!("agentmind-claude-stop-{}", std::process::id()));
     std::fs::create_dir_all(data.join("claude")).unwrap();
     let file = signal(&data, "s", "stop");
-    assert!(stop(&data, "s", "t").is_err() && !file.exists(), "there is no add-on");
+    assert!(hand(&data, "s", "stop", "t").is_err() && !file.exists(), "there is no add-on");
     std::fs::write(signal(&data, "s", "alive"), "").unwrap();
-    assert!(stop(&data, "s", "t").is_err() && !file.exists());
+    assert!(hand(&data, "s", "stop", "t").is_err() && !file.exists());
     let taken = file.clone();
     let child = std::thread::spawn(move || while std::fs::remove_file(&taken).is_err() {});
-    stop(&data, "s", "t").unwrap();
+    hand(&data, "s", "stop", "t").unwrap();
     child.join().unwrap();
     std::fs::remove_dir_all(&data).unwrap();
 }

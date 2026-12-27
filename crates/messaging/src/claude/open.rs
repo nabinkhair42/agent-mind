@@ -162,7 +162,7 @@ fn gives(said: &str, asked: Option<&Value>) -> Option<String> {
 }
 
 /// Leaves something for a child of the mod, which takes the file away.
-fn hand(data: &Path, session: &str, name: &str, text: &str) -> Res<()> {
+pub(super) fn hand(data: &Path, session: &str, name: &str, text: &str) -> Res<()> {
     if !plugin_alive(data, session) {
         return Err(SILENT.into());
     }
