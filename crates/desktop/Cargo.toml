@@ -36,6 +36,12 @@ objc2-app-kit = { version = "0.3", features = ["NSApplication", "NSPanel", "NSRe
 # The icon beside the clock, behind which AgentMind goes on without a window.
 [target.'cfg(windows)'.dependencies]
 tray-icon = { version = "0.21", default-features = false }
+# The version in the list of installed apps.
+windows-registry = "0.6.1"
+
+# The same for the tray of a Linux desktop, over D-Bus and without GTK. Its zbus comes with the window library anyway.
+[target.'cfg(target_os = "linux")'.dependencies]
+ksni = { version = "0.3.9", default-features = false, features = ["async-io"] }
 
 [build-dependencies]
 embed-resource = "3.0"

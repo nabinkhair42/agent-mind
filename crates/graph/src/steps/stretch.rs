@@ -1,8 +1,8 @@
 //! Reads the steps between two messages from the agent's transcript.
 
 use super::{
-    Item, Kind, Res, Step, codex_item, copilot_end, exits_badly, file, inside, nothing, shown, texts, thought,
-    thought_id, tool, transcript,
+    Item, Kind, Res, Step, antigravity_call, codex_item, copilot_end, exits_badly, file, inside, nothing, shown, texts,
+    thought, thought_id, tool, transcript,
 };
 use crate::attached::MOST_SHOWN;
 use crate::cursor;
@@ -118,6 +118,10 @@ impl Stretch {
             if self.agent == Agent::Copilot && copilot_helper(&row) != self.helper {
                 row = Value::Null; // It belongs to another one of the same transcript.
             }
+            // A call of Antigravity's has no id, so its place is one, for `Record::output`.
+            for (n, call) in row["tool_calls"].as_array_mut().into_iter().flatten().enumerate() {
+                call["id"] = format!("{place}.{n}").into();
+            }
             let number = row["step_index"].as_i64().filter(|_| to.is_none()).map(|n| format!("s{n}"));
             if number.as_ref() == Some(&self.from) {
                 *found = Found { helper: self.helper.is_some(), ..Found::default() };
@@ -188,18 +192,22 @@ impl Found {
                     _ => {}
                 }
             }
-            // Its rows do not say how a tool ended.
+            // Its rows do not say whether a tool failed.
             Agent::Antigravity => {
                 for call in list(&row["tool_calls"]) {
-                    let input =
-                        ["args", "parameters", "input"].iter().map(|name| &call[*name]).find(|input| input.is_object());
-                    self.begin(&Value::Null, at, call["name"].as_str(), input.unwrap_or(&Value::Null));
+                    let (name, input) = antigravity_call(&call);
+                    self.begin(&call["id"], at, Some(name), input);
                 }
             }
-            // Whether one failed is known from a single source only, see `docs/agents.md`, and its row comes when it has ended.
+            // The row of a call comes when it has ended, so nothing says how long it took.
             Agent::Kiro => {
-                for (name, input) in kiro::tools(row) {
-                    self.begin(&Value::Null, at, Some(name), input);
+                for cursor::Tool { id, name, input } in kiro::tools(row) {
+                    self.begin(&Value::from(Some(id).filter(|id| !id.is_empty())), at, Some(name), input);
+                }
+                for grok::End { id, failed, output } in kiro::ended(row) {
+                    if let Some((range, _)) = self.known.get(id).cloned() {
+                        self.finish(range, failed, output, None);
+                    }
                 }
             }
             // Only the rows that AgentMind wrote for it have ids, and say what came back.

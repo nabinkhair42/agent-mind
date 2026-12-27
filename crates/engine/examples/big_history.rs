@@ -414,6 +414,13 @@ fn main() {
         let hits = timed(&format!("search {query:?}"), 3, || app.search(query).unwrap());
         println!("  {} sessions", hits.len());
     }
+    let (first, wait) = std::thread::scope(|s| {
+        s.spawn(|| app.search("ka"));
+        std::thread::sleep(Duration::from_millis(20));
+        let begun = Instant::now();
+        (app.search("kalo").unwrap().len(), begun.elapsed())
+    });
+    println!("search \"kalo\" typed while \"ka\" still runs: {wait:.1?}, {first} sessions");
     println!("memory: {} kB", memory_kb());
 
     // Reads while another thread searches, then while it reads a changed transcript.

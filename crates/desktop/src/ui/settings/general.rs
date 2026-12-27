@@ -6,7 +6,7 @@ use super::super::{RestartToUpdate, Shared, parts, updates};
 use super::{Page, Settings, card, choice, heading, line, row};
 use crate::theme;
 use agentmind_desktop::layout::{Look, Tell};
-use agentmind_desktop::settings::CLOSING;
+use agentmind_desktop::settings::closing;
 use agentmind_desktop::update::RELEASES;
 use gpui_kit::component::button::{Toggle, ToggleGroup};
 use gpui_kit::component::switch::Switch;
@@ -43,8 +43,8 @@ fn window(shared: Shared, cx: &App) -> Div {
         });
     let look = line("Look", div(), choice(looks, cx));
     // On a Mac it does what every Mac app does.
-    let closing =
-        (!cfg!(target_os = "macos")).then(|| row("closing-note", "Closing the window", Ok(CLOSING.into()), div(), cx));
+    let closing = (!cfg!(target_os = "macos"))
+        .then(|| row("closing-note", "Closing the window", Ok(closing().into()), div(), cx));
     card("Window", None, std::iter::once(look).chain(closing).map(IntoElement::into_any_element), None, cx)
 }
 

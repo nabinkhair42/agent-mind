@@ -1,7 +1,9 @@
 //! Kiro's sessions, which its editor and its command line write in two forms. Neither is documented, and the reader was
 //! never tried with a real Kiro: it knows what `docs/agents.md` lists, and leaves out everything else.
 
-use crate::ingest::{Agent, Event, Pass, calls, iso, returned, said, said_in, texts};
+use crate::cursor::Tool;
+use crate::grok::End;
+use crate::ingest::{Agent, Event, Pass, calls, iso, said, said_in, texts};
 use crate::secrets::clean;
 use crate::steps::thought;
 use crate::store::clip;
@@ -224,7 +226,6 @@ pub(crate) fn events(row: &Value) -> Vec<Event> {
             Some(ANSWER) => out.extend(p["args"]["response"].as_str().and_then(|text| said("assistant", text, false))),
             _ => {}
         },
-        Some("tool_result") => out.extend(returned(&p["toolCallId"], &p["content"])),
         _ => {}
     }
     let written = || parts(row, "text").filter_map(Value::as_str).collect::<Vec<_>>().join("\n\n");
@@ -236,19 +237,9 @@ pub(crate) fn events(row: &Value) -> Vec<Event> {
                 parts(row, "toolUse").filter(|tool| matches!(tool["name"].as_str(), Some("write" | "fs_write")));
             out.extend(writes.filter_map(|tool| edited(&tool["input"]["path"])));
         }
-        Some("ToolResults") => {
-            for result in parts(row, "toolResult") {
-                let printed = result["content"].as_array().into_iter().flatten().map(|part| &part["data"]);
-                let printed: Vec<&str> = printed.filter_map(|data| data.as_str().or(data["stdout"].as_str())).collect();
-                out.extend(
-                    result["toolUseId"]
-                        .as_str()
-                        .map(|id| Event::Returned { id: id.into(), output: printed.join("\n") }),
-                );
-            }
-        }
         _ => {}
     }
+    out.extend(ended(row).map(|end| Event::Returned { id: end.id.into(), output: end.output }));
     out.extend(tools(row).next().map(|_| Event::Worked));
     out.extend(calls(row).map(|(id, _)| Event::Called(id.into())));
     out
@@ -264,15 +255,41 @@ fn parts<'a>(row: &'a Value, kind: &'static str) -> impl Iterator<Item = &'a Val
         .map(|part| &part["data"])
 }
 
-/// The tools that one row says were used, with their input.
-pub(crate) fn tools(row: &Value) -> impl Iterator<Item = (&str, &Value)> {
+/// The tools that one row says were used.
+pub(crate) fn tools(row: &Value) -> impl Iterator<Item = Tool<'_>> {
+    fn used<'a>(id: &'a Value, name: &'a str, input: &'a Value) -> Tool<'a> {
+        Tool { id: id.as_str().unwrap_or_default(), name, input }
+    }
     let p = &row["payload"];
     let one = p["toolName"]
         .as_str()
         .filter(|name| p["type"] == "tool_call" && *name != ANSWER)
-        .map(|name| (name, &p["args"]));
-    let one = one.or_else(|| (p["type"] == "sub_agent_start").then_some(("subagent", p)));
-    one.into_iter().chain(parts(row, "toolUse").filter_map(|tool| Some((tool["name"].as_str()?, &tool["input"]))))
+        .map(|name| used(&p["toolCallId"], name, &p["args"]));
+    let one = one.or_else(|| (p["type"] == "sub_agent_start").then(|| used(&p["subSessionId"], "subagent", p)));
+    let older = parts(row, "toolUse");
+    one.into_iter()
+        .chain(older.filter_map(|tool| Some(used(&tool["toolUseId"], tool["name"].as_str()?, &tool["input"]))))
+}
+
+/// The tools that one row says are over, and what came back.
+pub(crate) fn ended(row: &Value) -> impl Iterator<Item = End<'_>> {
+    let p = &row["payload"];
+    let printed = |output: &Value| texts(output).collect::<Vec<_>>().join("\n");
+    let one = match p["type"].as_str() {
+        Some("tool_result") => {
+            p["toolCallId"].as_str().map(|id| End { id, failed: p["success"] == false, output: printed(&p["content"]) })
+        }
+        Some("sub_agent_complete") => p["subSessionId"].as_str().map(|id| {
+            let failed = p["status"] == "error";
+            End { id, failed, output: printed(&p[if failed { "errorMessage" } else { "response" }]) }
+        }),
+        _ => None,
+    };
+    one.into_iter().chain(parts(row, "toolResult").filter_map(|result| {
+        let printed = result["content"].as_array().into_iter().flatten().map(|part| &part["data"]);
+        let printed: Vec<&str> = printed.filter_map(|data| data.as_str().or(data["stdout"].as_str())).collect();
+        Some(End { id: result["toolUseId"].as_str()?, failed: false, output: printed.join("\n") })
+    }))
 }
 
 /// The commands in one row, with their ids.

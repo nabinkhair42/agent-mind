@@ -20,7 +20,7 @@ pub fn tool(name: &str, input: &Value) -> (Kind, String) {
     let field = |names: &[&str]| names.iter().find_map(|name| fields[*name].as_str()).unwrap_or_default().to_string();
     let (kind, text) = match name.to_ascii_lowercase().replace(['_', '-'], "").as_str() {
         "bash" | "shell" | "powershell" | "execcommand" | "shellcommand" | "localshell" | "runcommand"
-        | "executebash" | "runterminalcommand" | "runterminalcmd" => {
+        | "executebash" | "executepwsh" | "runterminalcommand" | "runterminalcmd" => {
             // As a list it is a program and its arguments, mostly a shell and what it runs.
             let list: Vec<&str> =
                 fields["command"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
@@ -33,7 +33,9 @@ pub fn tool(name: &str, input: &Value) -> (Kind, String) {
             };
             (Kind::Ran, text)
         }
-        "read" | "readfile" | "view" | "viewfile" | "notebookread" | "webfetch" => (
+        // What was in a file never opens, so no tool that reads one may be missing here.
+        "read" | "readfile" | "readfiles" | "readmultiplefiles" | "readcode" | "code" | "fsread" | "view"
+        | "viewfile" | "notebookread" | "webfetch" => (
             Kind::Read,
             field(&["file_path", "filePath", "path", "Path", "AbsolutePath", "notebook_path", "url", "target_file"]),
         ),
@@ -48,9 +50,26 @@ pub fn tool(name: &str, input: &Value) -> (Kind, String) {
                 .unwrap_or_default();
             (Kind::Changed, patched(&unescape_patch(patch)).collect::<Vec<_>>().join(", "))
         }
-        "edit" | "multiedit" | "write" | "notebookedit" | "editfile" | "writefile" | "create" | "strreplace"
-        | "fswrite" | "fsappend" | "deletefile" | "delete" | "editnotebook" | "multistrreplace" | "searchreplace"
-        | "hashlineedit" => (
+        "edit"
+        | "multiedit"
+        | "write"
+        | "notebookedit"
+        | "editfile"
+        | "writefile"
+        | "create"
+        | "strreplace"
+        | "fswrite"
+        | "fsappend"
+        | "deletefile"
+        | "delete"
+        | "editnotebook"
+        | "multistrreplace"
+        | "searchreplace"
+        | "hashlineedit"
+        | "writetofile"
+        | "replacefilecontent"
+        | "multireplacefilecontent"
+        | "sedfile" => (
             Kind::Changed,
             field(&[
                 "file_path",
@@ -59,6 +78,7 @@ pub fn tool(name: &str, input: &Value) -> (Kind, String) {
                 "Path",
                 "notebook_path",
                 "targetFile",
+                "TargetFile",
                 "target_file",
                 "target_notebook",
             ]),
@@ -104,6 +124,12 @@ pub fn tool(name: &str, input: &Value) -> (Kind, String) {
     } else {
         (kind, text)
     }
+}
+
+/// The name and the input of one call of Antigravity's.
+pub(crate) fn antigravity_call(call: &Value) -> (&str, &Value) {
+    let input = ["args", "parameters", "input"].iter().map(|name| &call[*name]).find(|input| input.is_object());
+    (call["name"].as_str().unwrap_or("a tool"), input.unwrap_or(&Value::Null))
 }
 
 /// One finished step of Codex.

@@ -1,11 +1,12 @@
 //! What came back from one step, looked up in the agent's transcript, and how much of it is shown.
 
 use super::tools::TELLS;
-use super::{Item, Kind, Res, codex_item, copilot_end, file, returns, texts, tool, transcript};
+use super::{Item, Kind, Res, antigravity_call, codex_item, copilot_end, file, returns, texts, tool, transcript};
 use crate::attached::MOST_SHOWN;
 use crate::cursor;
 use crate::grok;
 use crate::ingest::{Agent, open};
+use crate::kiro;
 use crate::opencode;
 use crate::pictures::{self, Picture};
 use crate::secrets::clean;
@@ -102,6 +103,9 @@ impl Record {
             });
         }
         let Some(path) = file(&self.path).filter(|_| !id.is_empty()) else { return Ok(found) };
+        if self.agent == Agent::Antigravity {
+            return after_call(&path, id);
+        }
         let (mut reader, mut line) = (open(&path, 0)?, Vec::new());
         let Found { asked, back, given } = &mut found;
         loop {
@@ -181,7 +185,15 @@ impl Record {
                         (*back, over) = (Some(end.output), true);
                     }
                 }
-                _ => break,
+                Agent::Kiro => {
+                    if let Some(cursor::Tool { name, input, .. }) = kiro::tools(&row).find(|tool| tool.id == id) {
+                        *asked = Some(tool(name, input));
+                    }
+                    if let Some(end) = kiro::ended(&row).find(|end| end.id == id) {
+                        (*back, over) = (Some(end.output), true);
+                    }
+                }
+                Agent::Antigravity | Agent::OpenCode => break, // See above.
             }
             if over {
                 break;
@@ -189,6 +201,42 @@ impl Record {
         }
         Ok(found)
     }
+}
+
+/// A call of Antigravity's, whose id is where its row starts and which one in it. What came back has a row for each call,
+/// in their order, before the agent says something again.
+fn after_call(path: &Path, id: &str) -> Res<Found> {
+    let place = id.split_once('.').and_then(|(row, nth)| Some((row.parse().ok()?, nth.parse::<usize>().ok()?)));
+    let Some((start, nth)) = place else { return Ok(Found::default()) };
+    let mut rows = open(path, start)?
+        .split(b'\n')
+        .map(|line| -> Res<Value> { Ok(serde_json::from_str(&String::from_utf8_lossy(&line?)).unwrap_or_default()) });
+    let Some(row) = rows.next().transpose()? else { return Ok(Found::default()) };
+    let Some(call) = row["tool_calls"].get(nth) else { return Ok(Found::default()) };
+    let (name, input) = antigravity_call(call);
+    let mut found = Found { asked: Some(tool(name, input)), ..Found::default() };
+    let mut before = nth;
+    for row in rows {
+        let row = row?;
+        if row["type"] == "PLANNER_RESPONSE" || row["source"] == "USER_EXPLICIT" {
+            break;
+        }
+        if row["source"] == "MODEL" {
+            if before == 0 {
+                found.back = Some(without_times(row["content"].as_str().unwrap_or_default()).into());
+                break;
+            }
+            before -= 1;
+        }
+    }
+    Ok(found)
+}
+
+/// Antigravity puts two lines before what a tool printed.
+fn without_times(output: &str) -> &str {
+    ["Created At: ", "Completed At: "].iter().fold(output, |output, head| {
+        output.strip_prefix(head).map_or(output, |rest| rest.split_once('\n').map_or("", |(_, rest)| rest))
+    })
 }
 
 /// As much of a step as may be shown.

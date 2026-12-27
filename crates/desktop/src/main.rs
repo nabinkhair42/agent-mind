@@ -153,9 +153,9 @@ impl Main {
             async {}
         })
         .detach();
-        // Closing the window quits on Linux. On a Mac the Dock opens it again, and on Windows the icon beside the clock.
+        // On a Mac the Dock opens a closed window again, and elsewhere the icon in the tray. Without one, closing quits.
         cx.set_quit_mode(QuitMode::Default);
-        #[cfg(windows)]
+        #[cfg(any(windows, target_os = "linux"))]
         {
             let main = self.clone();
             ui::tray::show(move |cx| main.show(None, cx), cx);

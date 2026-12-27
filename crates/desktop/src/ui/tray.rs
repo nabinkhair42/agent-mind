@@ -1,7 +1,9 @@
 //! The icon beside the clock on Windows. AgentMind goes on behind it when its window is closed, so there has to be a way to
 //! open it again and to quit it.
 
+use agentmind_desktop::settings::IN_TRAY;
 use gpui_kit::{App, QuitMode};
+use std::sync::atomic::Ordering;
 use tray_icon::menu::{Menu, MenuEvent, MenuItem};
 use tray_icon::{Icon, MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent};
 
@@ -34,6 +36,7 @@ pub fn show(open: impl Fn(&mut App) + 'static, cx: &mut App) {
     })
     .detach();
     cx.set_quit_mode(QuitMode::Explicit);
+    IN_TRAY.store(true, Ordering::Relaxed);
 }
 
 const QUIT: &str = "quit";

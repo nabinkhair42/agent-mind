@@ -163,7 +163,7 @@ Sending was tested with stand-in agents, and with the real Claude Code, OpenCode
 | Agents ask it questions through MCP: recent work, finding a session, search, and reading one session | Built |
 | Updates by itself while the app runs | Built |
 | Keeps working on a computer without a screen, with `agentmind run` | Built, tried on macOS and Linux, not on a real Windows computer |
-| Keeps working when the window is closed, until the person quits | Built on macOS and on Windows, there with an icon beside the clock that nobody has tried yet. On Linux, closing the window quits |
+| Keeps working when the window is closed, until the person quits | Built on macOS and on Windows, there with an icon beside the clock that nobody has tried yet. On Linux built with an icon in the tray, which was only checked by the compiler; where no tray shows it, closing the window quits |
 | Keeps the computer awake while an agent works on it, for a minute after, and for the last five hours before a session goes on by itself, when the person turns that on in Settings > General. The screen can turn off. Closing the lid still puts it to sleep, and Windows on battery can too. `agentmind run` without a window does not do it | Built; tested on macOS, only compiled for Windows, not tried on Linux, where it needs systemd |
 | A notification of the system when a session finished, stopped with an error or without credit, or needs the person, on this device and on those marked "My device"; a click opens the session, also when the window was closed. Settings > General says when they come. Codex does not say that it waits for a permission, so nothing can tell that | Built; tested with a stand-in for the system, and the settings were looked at on macOS. No real notification was seen yet on macOS, Windows or Linux. On Linux closing the window quits, so they come only while it is open |
 | Reads OpenCode sessions, versions 1 and 2 | Built |
@@ -236,7 +236,16 @@ The engine meets these targets with 9,000 sessions and 900,000 messages from fiv
 | Reading a session's page, or its commits and files | Under 30 ms |
 | Looking for new transcript text when there is none | Under 100 ms |
 
-Search does not meet a target yet. A rare word takes about 20 ms, and a word that is in most messages up to a second. To measure again, run the example `big_history` in `crates/engine`.
+Search has no target yet. With 1,800 sessions and 180,000 messages from five computers, on one Mac, the best of three:
+
+| Search | Before 27 December 2026 | Now |
+|---|---|---|
+| A word in 3,000 messages | 12 ms | 12 ms |
+| A word in 86,000 messages | 86 ms | 22 ms |
+| The beginning of a word in 141,000 messages | 266 ms | 101 ms |
+| Two such words, both in 16,000 messages | 211 ms | 94 ms |
+
+Of a word in more than 5,000 messages the newest ones show, not the best ones. A letter typed meanwhile ends the search before it. To measure again, run the example `big_history` in `crates/engine` with the scale 5.
 
 ## Out of scope
 

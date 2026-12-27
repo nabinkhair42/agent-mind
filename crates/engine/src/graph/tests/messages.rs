@@ -231,6 +231,26 @@ fn a_long_session_does_not_hide_the_others() {
 }
 
 #[test]
+fn of_a_word_in_very_many_messages_the_newest_count() {
+    let graph = graph("common");
+    let mut store = graph.store();
+    let tx = store.conn.transaction().unwrap();
+    // The newest one is not the last one read, and would be the weakest.
+    let many = (0..5_000).map(|i| ("b", i, "basket".to_string(), "2026-01-02"));
+    let newest = ("c", 0, format!("basket {}", "and more ".repeat(200)), "2026-01-03");
+    for (session, i, text, at) in std::iter::once(newest).chain(many) {
+        let id = format!("message:{session}:{i}");
+        put_node(&tx, &id, "message", "user", &text, at).unwrap();
+        put_edge(&tx, &id, "said_in", &format!("session:{session}"), at).unwrap();
+    }
+    tx.commit().unwrap();
+    drop(store);
+    let found = graph.search("basket", &HashSet::new()).unwrap();
+    let found: Vec<_> = found.iter().map(|f| (f.session.as_str(), f.hits.len(), f.more)).collect();
+    assert_eq!(found, [("session:c", 1, Some(0)), ("session:b", 3, None)]);
+}
+
+#[test]
 fn commits_are_split_into_hash_and_message() {
     let graph = graph("commits");
     let store = graph.store();

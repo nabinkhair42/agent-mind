@@ -12,14 +12,22 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
-/// What the window's close button does, which `main.rs` decides. Not on a Mac, where AgentMind goes on.
-pub const CLOSING: &str = if cfg!(windows) {
-    "AgentMind goes on beside the clock. Quit it there."
-} else {
-    "Closing the window quits AgentMind. Follow-ups wait, and this device is offline for your team until you open it again."
-};
+/// Whether AgentMind has an icon in the tray, behind which it goes on without a window. `ui/tray.rs` keeps it.
+pub static IN_TRAY: AtomicBool = AtomicBool::new(false);
+
+/// What the window's close button does. Not on a Mac, where AgentMind goes on.
+pub fn closing() -> &'static str {
+    match IN_TRAY.load(Ordering::Relaxed) {
+        true if cfg!(windows) => "AgentMind goes on beside the clock. Quit it there.",
+        true => "AgentMind goes on in the tray. Quit it there.",
+        false => {
+            "Closing the window quits AgentMind. Follow-ups wait, and this device is offline for your team until you open it again."
+        }
+    }
+}
 
 /// How many bytes the files in a folder have. It reads the disk.
 pub fn folder_size(folder: &Path) -> std::io::Result<u64> {
