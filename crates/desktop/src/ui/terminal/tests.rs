@@ -57,6 +57,10 @@ fn what_is_typed_reaches_the_shell_and_escape_too(cx: &mut TestAppContext) {
     cx.simulate_keystrokes("enter escape tab enter");
     wait(&terminal, "^[", cx);
     cx.simulate_keystrokes("ctrl-c");
+    if cfg!(target_os = "macos") {
+        cx.simulate_keystrokes("cmd-k");
+        assert!(!shows(&terminal, cx).contains("a42b"));
+    }
     cx.update(|_, cx| cx.write_to_clipboard(ClipboardItem::new_string("echo x$((1+1))y\n".into())));
     cx.simulate_keystrokes(if cfg!(target_os = "macos") { "cmd-v" } else { "ctrl-shift-v" });
     wait(&terminal, "x2y", cx);

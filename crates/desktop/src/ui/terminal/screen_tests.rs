@@ -73,3 +73,15 @@ fn a_frame_goes_on_into_the_next_line() {
     let of = |letter| arms(letter).map(|(stroke, _)| stroke).collect::<String>();
     assert_eq!(['│', '╭', '╯', '─', 'a'].map(of), ["╵╷", "╷", "╵", "", ""]);
 }
+
+#[test]
+fn clearing_keeps_only_the_command() {
+    let mut term = term(10, "1\r\n2\r\n3\r\n4\r\n$ a long command");
+    clear(&mut term);
+    let shown = read(&term, PAINT);
+    let rows: Vec<_> = shown.rows.iter().filter(|row| !row.pieces.is_empty()).map(|row| texts(row)[0].1).collect();
+    assert_eq!((rows, term.history_size()), (vec!["$ a long c", "ommand"], 0));
+    let cursor = shown.cursor.unwrap();
+    // On Windows the line stays where it is.
+    assert_eq!((cursor.line, cursor.column), (if cfg!(windows) { 3 } else { 1 }, 6));
+}

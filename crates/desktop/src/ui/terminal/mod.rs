@@ -38,7 +38,13 @@ pub fn bind_keys(cx: &mut App) {
     let ctrl = ["ctrl-b", "ctrl-k", "ctrl-n", "ctrl-[", "ctrl-/", "ctrl-q"];
     let ctrl = if cfg!(target_os = "macos") { &[][..] } else { &ctrl };
     cx.bind_keys(everywhere.iter().chain(ctrl).map(|keys| KeyBinding::new(keys, NoAction, Some("Terminal"))));
+    // Elsewhere VS Code has no key for it either: Ctrl+K belongs to the shell.
+    if cfg!(target_os = "macos") {
+        cx.bind_keys([KeyBinding::new("cmd-k", Clear, Some("Terminal"))]);
+    }
 }
+
+actions!(terminal, [Clear]);
 
 /// The shell has ended, by its own `exit` or because its session went away.
 pub struct Ended;
@@ -209,6 +215,13 @@ impl Terminal {
         }
     }
 
+    /// A program with a page of its own draws that itself.
+    fn clear(&mut self, cx: &mut Context<Self>) {
+        if !self.mode().contains(TermMode::ALT_SCREEN) {
+            self.select(screen::clear, cx);
+        }
+    }
+
     fn key(&mut self, event: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
         let keys = &event.keystroke;
         let held = &keys.modifiers;
@@ -366,13 +379,16 @@ impl Terminal {
         }
     }
 
-    fn rows(this: &Entity<Self>, selected: impl Fn() -> bool) -> Vec<Row> {
+    fn rows(this: &Entity<Self>, selected: bool, keys: Option<Keystroke>) -> Vec<Row> {
         let item = |name: &'static str, icon: Icon, act: fn(&mut Self, &mut Context<Self>)| {
             let this = this.clone();
             Item::new(name, icon, move |_, cx| this.update(cx, act))
         };
-        let copy = Item { off: !selected(), ..item("Copy", IconName::Copy.into(), Self::copy) };
-        vec![Row::Item(copy), Row::Item(item("Paste", assets::IconName::ClipboardPaste.into(), Self::paste))]
+        vec![
+            Row::Item(Item { off: !selected, ..item("Copy", IconName::Copy.into(), Self::copy) }),
+            Row::Item(item("Paste", assets::IconName::ClipboardPaste.into(), Self::paste)),
+            Row::Item(Item { keys, ..item("Clear", assets::IconName::Eraser.into(), Self::clear) }),
+        ]
     }
 }
 
@@ -429,6 +445,7 @@ impl Render for Terminal {
             .cursor_text()
             .on_action(cx.listener(|this, _: &Copy, _, cx| this.copy(cx)))
             .on_action(cx.listener(|this, _: &Paste, _, cx| this.paste(cx)))
+            .on_action(cx.listener(|this, _: &Clear, _, cx| this.clear(cx)))
             .on_key_down(cx.listener(Self::key))
             .on_mouse_down(MouseButton::Left, cx.listener(Self::press))
             .on_mouse_move(cx.listener(Self::drag))
@@ -438,8 +455,12 @@ impl Render for Terminal {
             .child(draws.size_full())
             .children(lines.map(|lines| Scrollbar::vertical(&lines)));
         let (this, screen) = (cx.entity(), self.shell().map(|shell| shell.screen.clone()));
-        let selected = move || screen.as_ref().is_some_and(|screen| screen.lock().selection.is_some());
-        with_menu(page, "Terminal", None, move || Self::rows(&this, &selected)).into_any_element()
+        let keys = parts::keys(&Clear, cx);
+        let rows = move || {
+            let selected = screen.as_ref().is_some_and(|screen| screen.lock().selection.is_some());
+            Self::rows(&this, selected, keys.clone())
+        };
+        with_menu(page, "Terminal", None, rows).into_any_element()
     }
 }
 
