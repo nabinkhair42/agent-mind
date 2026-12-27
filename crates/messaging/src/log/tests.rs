@@ -176,6 +176,33 @@ fn a_message_without_an_answer_comes_back_with_a_reason() {
 }
 
 #[test]
+fn an_error_after_words_of_agentmind_is_told_with_its_reason() {
+    let store = memory();
+    for id in ["ours", "theirs", "went_on"] {
+        session(&store, id);
+        said(&store, id, "user", "hello", 20);
+        turns::stops(&store.conn, id, Why::Error).unwrap();
+    }
+    ["ours", "went_on"].iter().for_each(|id| note(&store.conn, id, What::Started, ""));
+    turns::go_on(&store.conn, "went_on").unwrap();
+    store.conn.execute("UPDATE turn SET said = 'The model broke.'", []).unwrap();
+    (0..2).for_each(|_| tell_silent(&store, true, |_| Does::Rests).unwrap());
+    let all = |id: &str| queued(&store, id).unwrap().into_iter().map(|f| (f.text, f.status)).collect::<Vec<_>>();
+    let told = ("Continue".to_string(), "failed: It stopped with an error. The model broke.".to_string());
+    assert_eq!([all("ours"), all("theirs"), all("went_on")], [vec![told.clone()], vec![], vec![]]);
+    // The same again after "Send again".
+    send_again(&store, "ours", queued(&store, "ours").unwrap()[0].id).unwrap();
+    store.conn.execute("UPDATE follow_up SET at = at - 60", []).unwrap();
+    let id = claim(&store, "ours").unwrap().unwrap().id;
+    set_status(&store, "ours", id, "sent").unwrap();
+    said(&store, "ours", "user", "Continue", 0);
+    turns::stops(&store.conn, "ours", Why::Error).unwrap();
+    store.conn.execute("UPDATE turn SET said = 'The model broke.' WHERE session = 'ours'", []).unwrap();
+    tell_silent(&store, true, |_| Does::Rests).unwrap();
+    assert_eq!(all("ours").last(), Some(&told));
+}
+
+#[test]
 fn a_report_names_no_session_and_no_device() {
     let mut store = memory();
     store.update_team(&["ben".into()], &[]).unwrap();

@@ -1,0 +1,35 @@
+{"id":"evt_1","created":1798000000002,"type":"session.inbox.enqueued","data":{"inboxID":"msg_ours","sessionID":"ses_1","item":{"type":"user","payload":{"text":"Ask me a question"},"delivery":"queue"}}}
+{"id":"evt_2","created":1798000000003,"type":"session.execution.started","data":{"sessionID":"ses_1"}}
+{"id":"evt_3","created":1798000000008,"type":"session.inbox.delivered","data":{"sessionID":"ses_1","inboxID":"msg_ours"}}
+{"id":"evt_4","created":1798000000015,"type":"session.step.started","data":{"sessionID":"ses_1","agent":"build","model":{"id":"m","providerID":"made","variant":"default"},"assistantMessageID":"msg_1"}}
+{"id":"evt_5","created":1798000000016,"type":"session.step.first-token","data":{"sessionID":"ses_1","assistantMessageID":"msg_1"}}
+{"id":"evt_6","created":1798000000016,"type":"session.tool.input.started","data":{"sessionID":"ses_1","assistantMessageID":"msg_1","id":"call_2","name":"question"}}
+{"id":"evt_7","created":1798000000017,"type":"session.tool.input.ended","data":{"sessionID":"ses_1","assistantMessageID":"msg_1","id":"call_2","text":"{\"questions\":[{\"question\":\"Which unit?\",\"header\":\"Unit\",\"options\":[{\"label\":\"Cents\",\"description\":\"Whole\"},{\"label\":\"Euros\",\"description\":\"Parts\"}]}]}"}}
+{"id":"evt_8","created":1798000000017,"type":"session.tool.called","data":{"sessionID":"ses_1","assistantMessageID":"msg_1","id":"call_2","input":{"questions":[{"question":"Which unit?","header":"Unit","options":[{"label":"Cents","description":"Whole"},{"label":"Euros","description":"Parts"}]}]},"executed":false}}
+{"id":"evt_9","created":1798000000018,"type":"session.step.streamed","data":{"sessionID":"ses_1","assistantMessageID":"msg_1"}}
+{"id":"evt_10","created":1798000000019,"type":"form.created","data":{"form":{"id":"frm_1","sessionID":"ses_1","title":"Questions","metadata":{"kind":"question","tool":{"messageID":"msg_1","id":"call_2"}},"fields":[{"key":"q0","title":"Unit","description":"Which unit?","type":"string","options":[{"value":"Cents","label":"Cents","description":"Whole"},{"value":"Euros","label":"Euros","description":"Parts"}],"custom":true}]}}}
+{"id":"evt_11","created":1798000000024,"type":"form.replied","data":{"id":"frm_1","sessionID":"ses_1","answer":{"q0":"Cents"}}}
+{"id":"evt_12","created":1798000000024,"type":"session.tool.success","data":{"sessionID":"ses_1","assistantMessageID":"msg_1","id":"call_2","content":[{"type":"text","text":"User has answered your questions: \"Which unit?\"=\"Cents\". You can now continue with the user's answers in mind."}],"metadata":{"answers":[["Cents"]],"truncated":false},"executed":false}}
+{"id":"evt_13","created":1798000000025,"type":"session.step.ended","data":{"sessionID":"ses_1","assistantMessageID":"msg_1","finish":"tool-calls","rawFinish":"tool_calls","tokens":{"input":0,"output":0,"reasoning":0,"cache":{"read":0,"write":0}},"cost":0}}
+{"id":"evt_14","created":1798000000030,"type":"session.step.started","data":{"sessionID":"ses_1","agent":"build","model":{"id":"m","providerID":"made","variant":"default"},"assistantMessageID":"msg_2"}}
+{"id":"evt_15","created":1798000000031,"type":"session.step.first-token","data":{"sessionID":"ses_1","assistantMessageID":"msg_2"}}
+{"id":"evt_16","created":1798000000031,"type":"session.text.started","data":{"sessionID":"ses_1","assistantMessageID":"msg_2","ordinal":0}}
+{"id":"evt_17","created":1798000000031,"type":"session.text.delta","data":{"sessionID":"ses_1","assistantMessageID":"msg_2","ordinal":0,"delta":"ready 0 "}}
+{"id":"evt_18","created":1798000000085,"type":"session.text.ended","data":{"sessionID":"ses_1","assistantMessageID":"msg_2","ordinal":0,"text":"ready 0 "}}
+{"id":"evt_19","created":1798000000087,"type":"session.step.streamed","data":{"sessionID":"ses_1","assistantMessageID":"msg_2"}}
+{"id":"evt_20","created":1798000000087,"type":"session.step.ended","data":{"sessionID":"ses_1","assistantMessageID":"msg_2","finish":"stop","rawFinish":"stop","tokens":{"input":0,"output":0,"reasoning":0,"cache":{"read":0,"write":0}},"cost":0}}
+{"id":"evt_21","created":1798000000089,"type":"session.execution.succeeded","data":{"sessionID":"ses_1"}}
+{"id":"evt_22","created":1798000000153,"type":"session.inbox.enqueued","data":{"inboxID":"msg_3","sessionID":"ses_1","item":{"type":"user","payload":{"text":"Ask me another question"},"delivery":"queue"}}}
+{"id":"evt_23","created":1798000000154,"type":"session.execution.started","data":{"sessionID":"ses_1"}}
+{"id":"evt_24","created":1798000000158,"type":"session.inbox.delivered","data":{"sessionID":"ses_1","inboxID":"msg_3"}}
+{"id":"evt_25","created":1798000000167,"type":"session.step.started","data":{"sessionID":"ses_1","agent":"build","model":{"id":"m","providerID":"made","variant":"default"},"assistantMessageID":"msg_4"}}
+{"id":"evt_26","created":1798000000169,"type":"session.step.first-token","data":{"sessionID":"ses_1","assistantMessageID":"msg_4"}}
+{"id":"evt_27","created":1798000000170,"type":"session.tool.input.started","data":{"sessionID":"ses_1","assistantMessageID":"msg_4","id":"call_6","name":"question"}}
+{"id":"evt_28","created":1798000000170,"type":"session.tool.input.ended","data":{"sessionID":"ses_1","assistantMessageID":"msg_4","id":"call_6","text":"{\"questions\":[{\"question\":\"Which unit?\",\"header\":\"Unit\",\"options\":[{\"label\":\"Cents\",\"description\":\"Whole\"},{\"label\":\"Euros\",\"description\":\"Parts\"}]}]}"}}
+{"id":"evt_29","created":1798000000171,"type":"session.tool.called","data":{"sessionID":"ses_1","assistantMessageID":"msg_4","id":"call_6","input":{"questions":[{"question":"Which unit?","header":"Unit","options":[{"label":"Cents","description":"Whole"},{"label":"Euros","description":"Parts"}]}]},"executed":false}}
+{"id":"evt_30","created":1798000000171,"type":"session.step.streamed","data":{"sessionID":"ses_1","assistantMessageID":"msg_4"}}
+{"id":"evt_31","created":1798000000172,"type":"form.created","data":{"form":{"id":"frm_2","sessionID":"ses_1","title":"Questions","metadata":{"kind":"question","tool":{"messageID":"msg_4","id":"call_6"}},"fields":[{"key":"q0","title":"Unit","description":"Which unit?","type":"string","options":[{"value":"Cents","label":"Cents","description":"Whole"},{"value":"Euros","label":"Euros","description":"Parts"}],"custom":true}]}}}
+{"id":"evt_32","created":1798000000180,"type":"form.cancelled","data":{"id":"frm_2","sessionID":"ses_1"}}
+{"id":"evt_33","created":1798000000180,"type":"session.tool.failed","data":{"sessionID":"ses_1","assistantMessageID":"msg_4","id":"call_6","error":{"type":"aborted","message":"Tool execution interrupted"},"executed":false}}
+{"id":"evt_34","created":1798000000181,"type":"session.step.failed","data":{"sessionID":"ses_1","assistantMessageID":"msg_4","error":{"type":"aborted","message":"Step interrupted"},"rawFinish":"tool_calls","tokens":{"input":0,"output":0,"reasoning":0,"cache":{"read":0,"write":0}},"cost":0}}
+{"id":"evt_35","created":1798000000181,"type":"session.execution.interrupted","data":{"sessionID":"ses_1","reason":"user"}}

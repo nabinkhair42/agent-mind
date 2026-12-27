@@ -361,17 +361,23 @@ fn stop_there(store: &Store, homes: &Homes, session: &str, turn: &str) -> Res<bo
 /// How long a turn may take to end after its agent took the stop.
 const ENDS: Duration = Duration::from_secs(5);
 
-/// Waits until a turn that was stopped is over. Without an answer nobody knows more than that the agent took the stop.
+/// Waits until a turn that was stopped is over, as its agent says it.
 fn ends(store: &Store, session: &str, runs: impl Fn() -> Res<bool>) -> Res<bool> {
     note(&store.conn, session, What::StopTaken, "");
     let began = Instant::now();
-    while runs().unwrap_or(false) {
+    loop {
+        let runs = runs();
+        if matches!(runs, Ok(false)) {
+            return Ok(true);
+        }
         if began.elapsed() > ENDS {
-            return Err("It is still working. Stop it there.".into());
+            return Err(match runs {
+                Ok(_) => "It is still working. Stop it there.".into(),
+                Err(_) => "Nobody says whether it stopped. Look at the session there.".into(),
+            });
         }
         std::thread::sleep(Duration::from_millis(250));
     }
-    Ok(true)
 }
 
 /// Answers what an agent in a session of this computer asks, see `agentmind::live::Permission`. Only for the person of this
@@ -485,7 +491,7 @@ pub fn program(agent: Agent) -> &'static str {
 pub fn delete_ours(data: &Path, session: &str) {
     acp::delete(data, session);
     line::end(session);
-    [Agent::Claude, Agent::Codex].iter().for_each(|agent| cut_off::over(data, *agent, session));
+    ASKED.iter().for_each(|agent| cut_off::over(data, *agent, session));
 }
 
 /// Ends the programs that AgentMind runs for sessions, when it ends itself. Can take four seconds.

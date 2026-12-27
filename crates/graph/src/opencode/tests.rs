@@ -552,6 +552,14 @@ fn sessions_and_subagents_are_read_from_the_database_as_they_grow() {
         json!({"outcome":"failed","error":{"type":"provider.transport","message":"made up","retryAfterMs":60000}}),
     );
     assert_eq!(waits(), ["ses_three error "]);
+    let said = column(&store, "SELECT session || ' ' || said FROM turn WHERE said IS NOT NULL");
+    assert_eq!(said, ["ses_three made up"], "not of used-up credit");
+    let told = || crate::turns::take_errors(&store.conn).unwrap();
+    assert!(told().is_empty(), "after a day nobody has to hear it");
+    let sql = "UPDATE turn SET paused = strftime('%Y-%m-%dT%H:%M:%SZ'), said = 'made up' WHERE session = 'ses_three'";
+    store.conn.execute(sql, []).unwrap();
+    assert_eq!(told(), [("ses_three".to_string(), "made up".to_string())]);
+    assert!(told().is_empty(), "it comes once");
 
     message("msg_u2", "ses_one", "user", 4, 1798091500000, json!({"text":"And expiry dates"}));
     session("ses_one", None, "Add coupons", 1798091500000);

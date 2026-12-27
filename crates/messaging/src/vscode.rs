@@ -313,7 +313,8 @@ pub fn send(user_data: &Path, session: &str, words: &Words, go_on: bool) -> Res<
         Some(Ok(false)) => Err(Error::LastTurnFailed),
         Some(Err(why)) => Err(why.into()),
         None if !sent.load(Ordering::SeqCst) => {
-            Err("VS Code is not running this session now. Open it there to send a follow-up.".into())
+            Err("VS Code did not open this session in time, so nothing was sent. Open it there, then send this again."
+                .into())
         }
         None if has(user_data, session, key, text) => Ok(()),
         None => Err("VS Code did not answer in time, so this may have arrived. Check before you try again.".into()),
@@ -339,7 +340,7 @@ pub fn stop(user_data: &Path, session: &str, turn: &str) -> Res<bool> {
         };
         Some(stop().map_err(|e| e.to_string()))
     };
-    let mut last = Err("VS Code is not running this session now. Stop it there.".to_string());
+    let mut last = Err("VS Code does not answer for this session. Stop it there.".to_string());
     // Two hosts can list the same session, and only one of them runs it.
     for answer in ask(user_data, Instant::now() + LIMIT, stop) {
         last = answer;
@@ -350,16 +351,24 @@ pub fn stop(user_data: &Path, session: &str, turn: &str) -> Res<bool> {
     Ok(last?)
 }
 
-/// Whether the turn with this name still runs in the session's chat.
+/// Whether the turn with this name still runs in the session's chat. None does without VS Code.
 pub fn runs_turn(user_data: &Path, session: &str, turn: &str) -> Res<bool> {
     let (session, turn) = (session.to_string(), turn.to_string());
+    let hosts = endpoints(user_data).len();
     let runs = move |host: Res<Host>| {
-        let mut host = host.ok()?;
+        let mut host = match host {
+            Err(why) if gone(&why) => return Some(None),
+            host => host.ok()?,
+        };
         let chat = host.chat(&session)?;
         let got = host.call("subscribe", json!({ "channel": chat, "view": { "turns": 1 } })).ok()?;
-        Some(got["snapshot"]["state"]["activeTurn"]["id"] == *turn)
+        Some(Some(got["snapshot"]["state"]["activeTurn"]["id"] == *turn))
     };
-    Ok(ask(user_data, Instant::now() + LIMIT, runs).any(|runs| runs))
+    let answers: Vec<Option<bool>> = ask(user_data, Instant::now() + LIMIT, runs).collect();
+    match answers.iter().flatten().max() {
+        None if answers.len() < hosts => Err("VS Code does not answer.".into()),
+        runs => Ok(runs == Some(&true)),
+    }
 }
 
 /// Answers what the session asks before it uses a tool.
@@ -386,7 +395,7 @@ pub fn permit(user_data: &Path, session: &str, id: &str, answer: &Answer) -> Res
         };
         Some(answer().map_err(|e| e.to_string()))
     };
-    let mut last = Err("VS Code is not running this session now. Answer there.".to_string());
+    let mut last = Err("VS Code does not answer for this session. Answer there.".to_string());
     // Two hosts can list the same session, and only one of them runs it.
     for answer in ask(user_data, Instant::now() + LIMIT, answer) {
         last = answer;

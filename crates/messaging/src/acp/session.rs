@@ -144,6 +144,11 @@ impl Session {
         Ok(())
     }
 
+    /// From now on it is noted that a turn runs, so that one which AgentMind cuts off is told.
+    pub fn noted_in(&self, data: &Path) {
+        held(&self.now).data = Some(data.into());
+    }
+
     fn hear(&self, message: &Value) {
         let (id, params) = (&message["id"], &message["params"]);
         let mut now = held(&self.now);
@@ -221,7 +226,10 @@ impl Session {
         match now.failed.take() {
             _ if now.gone && now.waits(number) => Err(UNSURE.into()),
             Some((failed, failure)) if failed == number => Err(self.provider.why(failure, "take this").into()),
-            _ => Ok(()),
+            _ => {
+                now.prompts.entry(number).and_modify(|prompt| prompt.watched = false);
+                Ok(())
+            }
         }
     }
 
@@ -231,10 +239,11 @@ impl Session {
         let (params, mut number) = (json!({"sessionId": now.id, "prompt": prompt}), 0);
         let sent = self.link.ask("session/prompt", params, |id| {
             number = id;
-            now.prompts.insert(id, Prompt { waits: Some((key.into(), text.into())), steers });
+            now.prompts.insert(id, Prompt { waits: Some((key.into(), text.into())), steers, watched: !steers });
         });
         if let Err(failed) = sent {
             now.prompts.remove(&number);
+            now.settled();
             now.end();
             return Err(format!("Nothing was sent: {}", self.provider.why(failed, "take this")).into());
         }
@@ -341,12 +350,17 @@ impl Line for Session {
             if !runs(&now) {
                 return Ok(false);
             }
+            now.stops = true;
+            now.settled();
             self.link.tell("session/cancel", json!({"sessionId": now.id}));
             now.withdraw().into_iter().for_each(|given| self.link.answer(&given.request, given.result));
         }
         if runs(&self.wait(STOPS, |now| !runs(now))) {
             held(&self.now).notes.push(Note::Log(crate::What::Forced, String::new()));
-            self.link.close(); // The session goes on from what the agent wrote down.
+            // The session goes on from what the agent wrote down.
+            if !self.link.close() {
+                return Err(format!("{} does not end. End its program yourself.", self.provider.name).into());
+            }
         }
         Ok(true)
     }
@@ -380,6 +394,7 @@ impl Line for Session {
     }
 
     fn close(&self) -> bool {
+        held(&self.now).closes = true;
         self.link.close()
     }
 }

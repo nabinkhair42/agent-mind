@@ -275,7 +275,7 @@ pub(super) fn copilot_events(row: &Value, pass: &mut Pass) -> Vec<Event> {
         Some("session.error") => {
             let kind = (d["errorType"].as_str(), d["errorCode"].as_str());
             let credit = matches!(kind, (Some("quota"), _) | (Some("rate_limit"), Some("user_weekly_rate_limited")));
-            pass.last.stops(at, if credit { Why::Credit } else { Why::Error }, None);
+            pass.last.fails(at, if credit { Why::Credit } else { Why::Error }, None, &d["message"]);
         }
         Some("abort") => {
             out.push(Event::Ended(None));

@@ -214,7 +214,7 @@ fn idle(tx: &Transaction, pass: &mut Pass, message: &Message, at: &str) -> Res<(
             let credit = error["type"].as_str().is_some_and(|kind| NO_CREDIT.contains(&kind));
             let until =
                 error["retryAfterMs"].as_i64().filter(|_| credit).map(|ms| (message.created.saturating_add(ms)) / 1000);
-            pass.last.stops(at, if credit { Why::Credit } else { Why::Error }, until)
+            pass.last.fails(at, if credit { Why::Credit } else { Why::Error }, until, &error["message"])
         }
     }
     Ok(())

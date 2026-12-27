@@ -1,6 +1,8 @@
 //! When the last turn of a session on this computer began and ended, and why the follow-ups behind it wait although the
 //! session is free. The reader writes this from the transcripts. It is private to this computer, like `source`.
 
+use crate::secrets::clean;
+use crate::store::clip;
 use rusqlite::{Connection, OptionalExtension, Result, Row, params};
 use serde_json::Value;
 use std::collections::HashMap;
@@ -15,7 +17,8 @@ CREATE TABLE IF NOT EXISTS turn(
   until INTEGER, -- when there is credit again, in seconds since 1970, if the agent said it
   full INTEGER, -- when a used-up limit of Codex ends: it says that before it refuses
   rights TEXT, -- read, write or full: what the session goes on with, empty when its agent does not say, NULL when nobody looked
-  go_on INTEGER) WITHOUT ROWID; -- when the person let them go on, in seconds since 1970
+  go_on INTEGER, -- when the person let them go on, in seconds since 1970
+  said TEXT) WITHOUT ROWID; -- why the last turn ended with an error, in the agent's words, until `take_errors` told it
 ";
 
 /// Why the follow-ups of a session wait.
@@ -109,6 +112,7 @@ pub(crate) struct Turn {
     pub full: Option<i64>,
     /// The outer one is None when nobody looked, as in a graph from before this was kept.
     pub rights: Option<Option<Rights>>,
+    said: Option<String>,
 }
 
 impl Turn {
@@ -124,10 +128,13 @@ impl Turn {
                 until: r.get(4)?,
                 full: r.get(5)?,
                 rights: rights.as_deref().map(Rights::named),
+                said: r.get(7)?,
             })
         };
         let known = conn
-            .prepare_cached("SELECT started, ended, paused, why, until, full, rights FROM turn WHERE session = ?1")?
+            .prepare_cached(
+                "SELECT started, ended, paused, why, until, full, rights, said FROM turn WHERE session = ?1",
+            )?
             .query_row([session], row)
             .optional()?;
         Ok(known.unwrap_or_default())
@@ -135,11 +142,11 @@ impl Turn {
 
     pub fn save(&self, conn: &Connection, session: &str) -> Result<()> {
         conn.prepare_cached(
-            "INSERT INTO turn(session, started, ended, paused, why, until, full, rights) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
+            "INSERT INTO turn(session, started, ended, paused, why, until, full, rights, said) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
              ON CONFLICT(session) DO UPDATE SET started = excluded.started, ended = excluded.ended, paused = excluded.paused,
-               why = excluded.why, until = excluded.until, full = excluded.full, rights = excluded.rights",
+               why = excluded.why, until = excluded.until, full = excluded.full, rights = excluded.rights, said = excluded.said",
         )?
-        .execute(params![session, self.started, self.ended, self.paused, self.why.map(Why::name), self.until, self.full, self.rights.map(|rights| rights.map_or("", Rights::name))])?;
+        .execute(params![session, self.started, self.ended, self.paused, self.why.map(Why::name), self.until, self.full, self.rights.map(|rights| rights.map_or("", Rights::name)), self.said])?;
         Ok(())
     }
 
@@ -148,12 +155,19 @@ impl Turn {
         // The mod of Claude Code can have said it before the transcript was read, and then the reason here is the better one.
         let since = self.paused.take().filter(|since| since.as_str() > at);
         (self.paused, self.why, self.until) = (Some(since.unwrap_or_else(|| at.into())), Some(why), until);
+        self.said = None;
+    }
+
+    /// The same for an error, with what the agent said about it. That credit is used up needs no more words.
+    pub fn fails(&mut self, at: &str, why: Why, until: Option<i64>, words: &Value) {
+        self.stops(at, why, until);
+        self.said = words.as_str().filter(|_| why == Why::Error).map(|words| clip(&clean(words.trim()), 300));
     }
 
     /// The agent answered at `at`, so nothing holds it back any more.
     pub fn answers(&mut self, at: &str) {
         if self.paused.as_deref().is_some_and(|since| since < at) {
-            (self.paused, self.why, self.until) = (None, None, None);
+            (self.paused, self.why, self.until, self.said) = (None, None, None, None);
         }
     }
 }
@@ -236,11 +250,24 @@ pub fn went_on(conn: &Connection, session: &str) -> Result<bool> {
 pub fn stops(conn: &Connection, session: &str, why: Why) -> Result<()> {
     conn.prepare_cached(
         "INSERT INTO turn(session, paused, why) VALUES (?1, strftime('%Y-%m-%dT%H:%M:%fZ'), ?2)
-         ON CONFLICT(session) DO UPDATE SET paused = excluded.paused, why = excluded.why, until = NULL, go_on = NULL
+         ON CONFLICT(session) DO UPDATE SET paused = excluded.paused, why = excluded.why, until = NULL, go_on = NULL, said = NULL
          WHERE NOT (excluded.why = 'error' AND paused IS NOT NULL AND coalesce(why, '') = 'credit' AND go_on IS NULL AND unixepoch(paused) > unixepoch() - 300)",
     )?
     .execute(params![session, why.name()])?;
     Ok(())
+}
+
+/// The sessions here whose last turn ended with an error that nobody was told, with the words of their agents. Each comes once.
+pub fn take_errors(conn: &Connection) -> Result<Vec<(String, String)>> {
+    // After a day, or when the person let it go on, nobody has to hear it any more.
+    let sql = "SELECT session, said, coalesce(go_on, 0) <= unixepoch(paused) AND unixepoch(paused) > unixepoch() - 86400 FROM turn WHERE said IS NOT NULL";
+    let mut stmt = conn.prepare_cached(sql)?;
+    let row = |r: &Row| Ok(((r.get(0)?, r.get(1)?), r.get(2)?));
+    let all = stmt.query_map([], row)?.collect::<Result<Vec<((String, String), bool)>>>()?;
+    for ((session, said), _) in &all {
+        conn.execute("UPDATE turn SET said = NULL WHERE session = ?1 AND said = ?2", [session, said])?;
+    }
+    Ok(all.into_iter().filter(|(_, new)| *new).map(|(error, _)| error).collect())
 }
 
 /// The person lets the follow-ups of a session go on.

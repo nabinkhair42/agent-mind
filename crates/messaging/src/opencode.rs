@@ -34,6 +34,17 @@ const RECENT: Duration = Duration::from_secs(24 * 3600);
 /// that waits in its queue.
 static COPIES: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
 
+const OFF: &str = "OpenCode's background server is not running on this computer.";
+
+/// What went wrong between AgentMind and the server, for a person.
+fn plain(why: Error) -> Error {
+    match why {
+        why if gone(&why) => OFF.into(),
+        Error::Io(_) => "OpenCode's background server does not answer.".into(),
+        why => why,
+    }
+}
+
 /// The largest answer that is read. Fifty sessions take a few hundred kilobytes.
 const LARGEST: u64 = 16 << 20;
 
@@ -139,11 +150,11 @@ pub fn commands(state: &Path, session: &str) -> Res<Vec<crate::Command>> {
 
 /// A session, and what the server offers in its folder.
 fn offers(state: &Path, session: &str, what: &str) -> Res<(Value, Value)> {
-    let server = server(state).ok_or("OpenCode's background server is not running on this computer.")?;
-    let found = server.get(&format!("/api/session/{session}"))?;
+    let server = server(state).ok_or(OFF)?;
+    let found = server.get(&format!("/api/session/{session}")).map_err(plain)?;
     let folder =
         found["data"]["location"]["directory"].as_str().ok_or("OpenCode does not say where this session is")?;
-    let listed = server.get(&of_folder(what, folder))?;
+    let listed = server.get(&of_folder(what, folder)).map_err(plain)?;
     Ok((found, listed))
 }
 
@@ -343,31 +354,38 @@ pub fn send(state: &Path, session: &str, words: &Words) -> Res<()> {
 /// one. False when it was over before.
 // shortcut: a turn that begins between the two questions would be stopped, name the turn when OpenCode takes one.
 pub fn stop(state: &Path, session: &str, turn: &str) -> Res<bool> {
-    let server = server(state).ok_or("OpenCode's background server is not running on this computer.")?;
-    if server.turn(session)? != turn {
+    let server = server(state).ok_or(OFF)?;
+    if server.turn(session).map_err(plain)? != turn {
         return Ok(false);
     }
-    let (status, answer) = server.request("POST", &format!("/api/session/{session}/interrupt"), Some("{}"))?;
+    let Ok((status, answer)) = server.request("POST", &format!("/api/session/{session}/interrupt"), Some("{}")) else {
+        return Ok(true); // It can have arrived all the same, so `runs` has to say it.
+    };
     match status {
-        200..=299 => Ok(answer["interrupted"] == true),
+        // It also says no when somebody else stops the turn just now.
+        200..=299 => Ok(answer["interrupted"] == true || runs(state, session, turn)?),
         _ => {
             Err(format!("OpenCode did not stop ({status}): {}", answer["message"].as_str().unwrap_or_default()).into())
         }
     }
 }
 
-/// Whether the turn that `Server::turn` named still runs.
+/// Whether the turn that `Server::turn` named still runs. None does without a server.
 pub fn runs(state: &Path, session: &str, turn: &str) -> Res<bool> {
-    let server = server(state).ok_or("OpenCode's background server is not running on this computer.")?;
-    Ok(!server.get("/api/session/active")?["data"][session].is_null() && server.turn(session)? == turn)
+    let Some(server) = server(state) else { return Ok(false) };
+    let active = match server.get("/api/session/active") {
+        Err(why) if gone(&why) => return Ok(false),
+        active => active.map_err(plain)?,
+    };
+    Ok(!active["data"][session].is_null() && server.turn(session).map_err(plain)? == turn)
 }
 
 /// Answers what the session asks, only this once: OpenCode keeps an `always` for the project, also for later sessions. After
 /// a no it goes on without it.
 pub fn permit(state: &Path, session: &str, id: &str, answer: &Answer) -> Res<()> {
-    let server = server(state).ok_or("OpenCode's background server is not running on this computer.")?;
+    let server = server(state).ok_or(OFF)?;
     let what = if matches!(answer, Answer::Says(_)) { "form" } else { "permission" };
-    let asks = server.get(&format!("/api/session/{session}/{what}"))?;
+    let asks = server.get(&format!("/api/session/{session}/{what}")).map_err(plain)?;
     if !asks["data"].as_array().into_iter().flatten().any(|ask| ask["id"] == id) {
         return Err(crate::ANSWERED.into());
     }
@@ -389,8 +407,9 @@ pub fn permit(state: &Path, session: &str, id: &str, answer: &Answer) -> Res<()>
             json!({ "answer": told.into_iter().filter_map(one).collect::<serde_json::Map<_, _>>() })
         }
     };
-    let (status, answer) =
-        server.request("POST", &format!("/api/session/{session}/{what}/{id}/reply"), Some(&answer.to_string()))?;
+    let (status, answer) = server
+        .request("POST", &format!("/api/session/{session}/{what}/{id}/reply"), Some(&answer.to_string()))
+        .map_err(|_| "OpenCode did not say that it took the answer. Look at the session.")?;
     match status {
         200..=299 => Ok(()),
         404 | 409 => Err(crate::ANSWERED.into()),
@@ -482,12 +501,12 @@ impl Server {
         let mut stream = connect(address, self.ends)?;
         let auth = data_encoding::BASE64.encode(format!("opencode:{}", self.password).as_bytes());
         let body = body.unwrap_or_default();
-        let head = format!(
-            "{method} {path} HTTP/1.1\r\nHost: {address}\r\nAuthorization: Basic {auth}\r\nConnection: close\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n",
+        let all = format!(
+            "{method} {path} HTTP/1.1\r\nHost: {address}\r\nAuthorization: Basic {auth}\r\nConnection: close\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
             body.len()
         );
-        stream.write_all(head.as_bytes())?;
-        stream.write_all(body.as_bytes())?;
+        // At once: the server answers some requests without waiting for the body, and closes. Its answer would be lost then.
+        stream.write_all(all.as_bytes())?;
         Ok(stream)
     }
 }

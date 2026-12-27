@@ -71,7 +71,7 @@ pub fn agent(name: &str, args: &[String]) {
     let says = |text: &str| {
         update(json!({ "sessionUpdate": "agent_message_chunk", "content": { "type": "text", "text": text } }))
     };
-    let mut signed_in = name != "grok";
+    let (mut signed_in, mut deaf) = (name != "grok", false);
     let (mut now, mut turn) = ((modes[0].to_string(), "small".to_string()), Value::Null);
     for line in std::io::stdin().lock().lines().map_while(Result::ok) {
         let got: Value = serde_json::from_str(&line).unwrap();
@@ -144,7 +144,17 @@ pub fn agent(name: &str, args: &[String]) {
                 match text {
                     "refuse" => refuse(-32602, "made up"),
                     "die" => std::process::exit(1),
-                    "wait" => {
+                    "break" | "crash" => {
+                        update(
+                            json!({ "sessionUpdate": "agent_thought_chunk", "content": { "type": "text", "text": "Hm" } }),
+                        );
+                        if text == "crash" {
+                            std::process::exit(1);
+                        }
+                        refuse(-32603, "The made-up model broke.");
+                    }
+                    "wait" | "deaf" => {
+                        deaf = text == "deaf";
                         turn = id.clone();
                         update(
                             json!({ "sessionUpdate": "agent_thought_chunk", "content": { "type": "text", "text": "Hm" } }),
@@ -176,6 +186,7 @@ pub fn agent(name: &str, args: &[String]) {
                     }
                 }
             }
+            "session/cancel" if deaf => {}
             "session/cancel" => {
                 say(json!({ "jsonrpc": "2.0", "id": turn.take(), "result": { "stopReason": "cancelled" } }))
             }

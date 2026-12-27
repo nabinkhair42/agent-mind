@@ -65,7 +65,7 @@ fn sessions_are_listed_and_follow_ups_queued_through_the_editor() {
         send(&dir, "nope", "k2", "hello", false, &[], &Choice::default())
             .unwrap_err()
             .to_string()
-            .contains("not running")
+            .contains("nothing was sent")
     );
     send(&dir, "sdk-2", "k3", "stop there", true, &[], &Choice::default()).unwrap();
     send(&dir, "sdk-6", "k4", "go on", false, &[("image/png", "b25l".into())], &Choice::default()).unwrap();
@@ -429,4 +429,23 @@ fn a_copy_ends_at_a_turn_and_goes_on_with_other_words() {
         (&sent["params"]["channel"], &sent["params"]["action"]["message"]["text"]),
         (&made[1]["chat"], &json!("three"))
     );
+}
+
+#[test]
+fn no_answer_does_not_say_that_a_turn_is_over() {
+    let dir = std::env::temp_dir().join(format!("agentmind-vscode-silent-{}", std::process::id()));
+    let entries = dir.join("agent-host").join("local-endpoint").join("entries");
+    std::fs::create_dir_all(&entries).unwrap();
+    let entry = |name: &str, port: u16| {
+        let endpoint = json!({ "schemaVersion": 2, "connectionToken": "quokka-77", "endpoint": { "type": "tcp", "host": "127.0.0.1", "port": port } });
+        std::fs::write(entries.join(name), endpoint.to_string()).unwrap();
+    };
+    entry("stale.json", 1);
+    assert!(!runs_turn(&dir, "sdk-1", "t").unwrap(), "VS Code has quit, and its turns with it");
+    // One that closes each connection without a word.
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    entry("live.json", listener.local_addr().unwrap().port());
+    std::thread::spawn(move || listener.incoming().for_each(drop));
+    assert!(runs_turn(&dir, "sdk-1", "t").is_err());
+    std::fs::remove_dir_all(&dir).unwrap();
 }
