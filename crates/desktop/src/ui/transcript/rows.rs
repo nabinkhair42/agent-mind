@@ -198,7 +198,7 @@ pub(super) fn rows(page: Page) -> Rows {
     let mut rows = Vec::with_capacity(page.messages.len());
     for m in page.messages {
         let you = m.who == "user";
-        let sent = Some(writer(&m.body)).filter(|_| you).and_then(|(name, words)| Some((name?, words)));
+        let sent = you.then(|| writer(&m.body)).and_then(|(name, words)| Some((name?, words)));
         let told = sent.and_then(|(name, words)| {
             let (title, by) = teller(name)?;
             let words = words.replace("**", "").replace('`', "");
