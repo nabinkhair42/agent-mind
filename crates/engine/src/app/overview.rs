@@ -215,10 +215,14 @@ impl<'a> Teammates<'a> {
 }
 
 /// A session that is not open on its computer, which is online: whether it goes on with a follow-up, or why it does not.
-fn finished_there(session: &mut Session, near: &Near) {
+pub(super) fn finished_there(session: &mut Session, near: &Near) {
     let own = own_id(&session.id);
-    session.state = State::Finished;
     let agent = session.agent.or(numbered(&session.id));
+    if agent.is_some_and(|agent| near.live.looks.iter().any(|name| name == agent.name())) {
+        session.state = State::Looking;
+        return;
+    }
+    session.state = State::Finished;
     session.goes_on = agent.is_some_and(|agent| near.live.goes_on.iter().any(|name| name == agent.name()));
     if session.goes_on && near.live.refuses.iter().any(|refused| refused == own) {
         (session.goes_on, session.blocked) = (false, Some(messaging::REFUSED.into()));

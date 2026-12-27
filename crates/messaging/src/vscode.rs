@@ -37,11 +37,20 @@ const IN_PROGRESS: u64 = 8;
 const INPUT_NEEDED: u64 = 24;
 const ARCHIVED: u64 = 64;
 
+/// The sessions that each editor listed last, by where it listens.
+static LAST: Mutex<BTreeMap<String, Vec<LiveSession>>> = Mutex::new(BTreeMap::new());
+
 /// Where one running editor or agent host listens. The token is a secret and is never written anywhere.
 struct Endpoint {
     path: Option<String>,
     address: Option<String>,
     token: String,
+}
+
+impl Endpoint {
+    fn place(&self) -> String {
+        self.path.clone().or(self.address.clone()).unwrap_or_default()
+    }
 }
 
 /// Every endpoint the editor published, from `agent-host/local-endpoint/entries/*.json`. A stale entry fails to
@@ -86,36 +95,50 @@ pub fn runs(user_data: &Path) -> bool {
 }
 
 /// The Copilot sessions every running editor lists, with what they are doing. An error when none of those that run answers.
+/// Of one that is silent while another answers, those that it listed last are still open, and nobody knows what they do.
 /// Those in `finished`, with their folders, come too when the editor still has them.
-// shortcut: the sessions of one that does not answer count as finished while another one answers.
 pub fn sessions(user_data: &Path, finished: &[(String, String)]) -> Res<Vec<LiveSession>> {
-    let (hosts, finished) = (endpoints(user_data).len(), finished.to_vec());
-    let answers: Vec<_> = ask(user_data, Instant::now() + LIMIT, move |host| match host {
-        Ok(mut host) => Some(host.sessions(&finished).ok()),
-        Err(e) => Some(gone(&e).then(Vec::new)),
-    })
-    .collect();
-    if hosts > 0
-        && !answers.iter().flatten().any(|listed| !listed.is_empty())
-        && answers.iter().flatten().count() < hosts
-    {
+    let (hosts, finished) = (endpoints(user_data), finished.to_vec());
+    let all = finished.is_empty();
+    let answers: BTreeMap<String, Vec<LiveSession>> =
+        ask_each(user_data, Instant::now() + LIMIT, move |host| match host {
+            Ok(mut host) => host.sessions(&finished).ok(),
+            Err(e) => gone(&e).then(Vec::new),
+        })
+        .map(|(place, listed)| (place, listed.into_iter().map(live).collect()))
+        .collect();
+    if answers.values().all(Vec::is_empty) && answers.len() < hosts.len() {
         return Err("VS Code does not answer.".into());
     }
-    let live = answers.into_iter().flatten().flatten().map(|Listed { item, id: session, .. }| {
-        let status = item["status"].as_u64().unwrap_or(0);
-        LiveSession {
-            agent: Agent::Copilot,
-            session,
-            cwd: item["workingDirectories"][0].as_str().map(file_path).unwrap_or_default(),
-            busy: Some(status & IN_PROGRESS != 0),
-            started_at: None,
-            needs_you: (status & INPUT_NEEDED == INPUT_NEEDED).then(|| "It needs you before it can continue.".into()),
-            can_send: true,
-            blocked: None,
-            joins: true,
+    let mut last = held(&LAST);
+    let silent = hosts.iter().map(Endpoint::place).filter(|place| !answers.contains_key(place));
+    let silent: Vec<_> = silent.filter_map(|place| last.get(&place)).flatten().cloned().collect();
+    if all {
+        // Else some of them are finished.
+        last.extend(answers.clone());
+    }
+    let mut found: Vec<_> = answers.into_values().flatten().collect();
+    for session in silent {
+        if found.iter().all(|known| known.session != session.session) {
+            found.push(LiveSession { busy: None, joins: false, ..session });
         }
-    });
-    Ok(live.collect())
+    }
+    Ok(found)
+}
+
+fn live(Listed { item, id: session, .. }: Listed) -> LiveSession {
+    let status = item["status"].as_u64().unwrap_or(0);
+    LiveSession {
+        agent: Agent::Copilot,
+        session,
+        cwd: item["workingDirectories"][0].as_str().map(file_path).unwrap_or_default(),
+        busy: Some(status & IN_PROGRESS != 0),
+        started_at: None,
+        needs_you: (status & INPUT_NEEDED == INPUT_NEEDED).then(|| "It needs you before it can continue.".into()),
+        can_send: true,
+        blocked: None,
+        joins: true,
+    }
 }
 
 /// Asks every host at the same time and gives the answers as they come. They share one limit, so one that hangs neither
@@ -125,10 +148,19 @@ fn ask<T: Send + 'static>(
     ends: Instant,
     question: impl Fn(Res<Host>) -> Option<T> + Clone + Send + 'static,
 ) -> impl Iterator<Item = T> {
+    ask_each(user_data, ends, question).map(|(_, answer)| answer)
+}
+
+/// The same, with the place of the host that each answer is from.
+fn ask_each<T: Send + 'static>(
+    user_data: &Path,
+    ends: Instant,
+    question: impl Fn(Res<Host>) -> Option<T> + Clone + Send + 'static,
+) -> impl Iterator<Item = (String, T)> {
     let (tell, told) = channel();
     for endpoint in endpoints(user_data) {
         let (tell, question) = (tell.clone(), question.clone());
-        std::thread::spawn(move || tell.send(question(Host::connect(&endpoint, ends))?).ok());
+        std::thread::spawn(move || tell.send((endpoint.place(), question(Host::connect(&endpoint, ends))?)).ok());
     }
     std::iter::from_fn(move || told.recv_timeout(ends.saturating_duration_since(Instant::now())).ok())
 }

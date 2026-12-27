@@ -349,15 +349,14 @@ impl Shell {
                 self.shared.save_kept(cx);
             }
         }
-        if let (Some(Ok(before)), Ok(now)) = (&self.overview, &overview)
-            && self.shared.kept().notice(
-                &before.sessions,
-                &now.sessions,
-                self.on_screen(cx).as_deref(),
-                window.is_window_active(),
-            )
-        {
-            self.shared.save_kept(cx);
+        if let (Some(Ok(before)), Ok(now)) = (&self.overview, &overview) {
+            let (page, here) = (self.on_screen(cx), window.is_window_active());
+            let mut kept = self.shared.kept();
+            let moved = kept.moved(&before.sessions, &now.sessions);
+            if kept.notice(&before.sessions, &now.sessions, page.as_deref(), here) || moved {
+                drop(kept);
+                self.shared.save_kept(cx);
+            }
         }
         let first = self.overview.is_none();
         self.overview = Some(overview);

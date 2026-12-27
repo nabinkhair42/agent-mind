@@ -91,6 +91,7 @@ impl Handler for App {
             takes_files: true,
             hands_over: true,
             goes_on: vec!["codex".into()],
+            looks: Vec::new(),
             refuses: vec!["old".into()],
             stuck: [("Gone.".into(), vec!["old".into()])].into(),
             again: vec!["done".into()],

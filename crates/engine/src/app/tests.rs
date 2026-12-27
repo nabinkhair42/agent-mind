@@ -1,6 +1,7 @@
 use super::begin::their_models;
 use super::devices::older;
 use super::files::{showable, their_folders};
+use super::overview::finished_there;
 use super::queue::{MAX_ABOUT, offered};
 use super::work::{as_text, hide_lines};
 use super::*;
@@ -155,6 +156,18 @@ fn a_finished_session_is_looked_for_until_its_agent_said_whether_it_goes_on() {
     assert_eq!(now(), (graph::State::Finished, true));
     app.agents.set_goes_on(graph::Agent::Claude, Ok(false));
     assert_eq!(now(), (graph::State::Finished, false));
+    // The same for one on another computer, where AgentMind has just started.
+    let there = |looks: &[&str], goes_on: &[&str]| {
+        let names = |names: &[&str]| names.iter().map(|name| name.to_string()).collect();
+        let live = sync::Live { looks: names(looks), goes_on: names(goes_on), ..Default::default() };
+        let peer = agentmind::team::Peer { id: "ben".into(), name: "Ben".into(), synced_at: String::new() };
+        let mut session = graph::Session::clone(&app.overview().unwrap().sessions[0]);
+        finished_there(&mut session, &Near { peer, mine: false, link: Link::Online, live });
+        (session.state, session.goes_on)
+    };
+    assert_eq!(there(&["claude"], &[]), (graph::State::Looking, false));
+    assert_eq!(there(&["codex"], &["claude"]), (graph::State::Finished, true));
+    assert_eq!(there(&[], &[]), (graph::State::Finished, false), "it was asked, or its AgentMind is older");
     drop(app);
     std::fs::remove_dir_all(root).unwrap();
 }

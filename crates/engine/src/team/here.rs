@@ -174,6 +174,7 @@ impl Handler for Here {
             .into_iter()
             .filter(|agent| self.agents.goes_on(*agent) == Some(Ok(true)))
             .map(|agent| agent.name().into());
+        let looks = messaging::ASKED.into_iter().filter(|agent| self.agents.goes_on(*agent).is_none());
         let starts = self.agents.starts();
         // One of OpenCode needs only the program with which tasks start.
         let here = |agent: Agent, vscode: bool| {
@@ -199,6 +200,7 @@ impl Handler for Here {
             worktrees,
             starts,
             goes_on: goes_on.collect(),
+            looks: looks.map(|agent| agent.name().into()).collect(),
             refuses: messaging::refuses(&store).unwrap_or_default(),
             chooses: true,
             switches: true,
