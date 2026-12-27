@@ -207,9 +207,23 @@ fn stage(app: &Path) -> Option<PathBuf> {
 
 /// Removes what the last update left. Windows cannot do that while the old version still runs.
 pub fn clean() {
-    if let Some(stage) = std::env::current_exe().ok().and_then(|program| stage(&root(&program)?)) {
+    let Some(app) = std::env::current_exe().ok().and_then(|program| root(&program)) else { return };
+    if let Some(stage) = stage(&app) {
         let _ = fs::remove_dir_all(stage);
     }
+    #[cfg(windows)]
+    let _ = list_version(&app);
+}
+
+/// Puts this version into Windows' list of apps, where packaging/windows/agentmind.nsi wrote the one that it installed.
+/// Not for a copy in another folder, and None without an installer's entry.
+#[cfg(windows)]
+fn list_version(app: &Path) -> Option<()> {
+    let list = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\AgentMind";
+    let entry = windows_registry::CURRENT_USER.options().read().write().open(list).ok()?;
+    let installed = fs::canonicalize(entry.get_string("InstallLocation").ok()?).ok()?;
+    (installed == fs::canonicalize(app).ok()?).then_some(())?;
+    entry.set_string("DisplayVersion", VERSION).ok()
 }
 
 impl Ready {
