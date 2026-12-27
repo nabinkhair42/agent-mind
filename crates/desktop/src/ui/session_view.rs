@@ -53,7 +53,7 @@ pub struct SessionView {
     detail_task: Task<()>,
     /// Counts the seconds while the agent works or takes a message.
     clock: Option<Task<()>>,
-    transcript: Entity<Transcript>,
+    pub transcript: Entity<Transcript>,
     /// What the texts of both conversations share.
     rich: Rich,
     marks: Entity<Marks>,

@@ -65,7 +65,7 @@ pub struct Shell {
     board: Entity<Board>,
     results: Entity<Results>,
     /// The session that is open, in place of the board.
-    session: Option<Entity<SessionView>>,
+    pub session: Option<Entity<SessionView>>,
     /// The one to open once the sessions are read.
     wanted: Option<OpenSession>,
     /// In front of the board or the session, which stay as they are.
@@ -332,7 +332,7 @@ impl Shell {
         ))
     }
 
-    fn show(&mut self, overview: Result<Overview, String>, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn show(&mut self, overview: Result<Overview, String>, window: &mut Window, cx: &mut Context<Self>) {
         self.trying = false;
         // What was read before is worth more than an error in its place.
         self.stale = overview.as_ref().err().filter(|_| matches!(self.overview, Some(Ok(_)))).cloned();
