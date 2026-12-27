@@ -92,6 +92,37 @@ impl Team {
         self.ask(computer, &Ask::NewTask { request, agent, folder, text, choice }).await
     }
 
+    /// Whether another agent can go on with a session on one computer when this one asks. The error says why not.
+    pub async fn hands_over(&self, computer: &str) -> Res<()> {
+        let live = self.live(computer).await?;
+        if live.hands_over && live.modes {
+            return Ok(());
+        }
+        let name = self.name_of(computer).await;
+        Err(match live.hands_over {
+            true => format!("{name} does not know that this device is yours. Choose “My device” for this one there."),
+            false => format!("{name} has an older AgentMind that cannot do this. Update it there."),
+        }
+        .into())
+    }
+
+    /// Has another agent go on with the work of a session there, and returns the new session id. `request` works as in
+    /// `follow_up`.
+    pub async fn go_on(
+        &self,
+        computer: &str,
+        request: &str,
+        session: &str,
+        agent: &str,
+        text: &str,
+        choice: &Choice,
+    ) -> Res<String> {
+        self.hands_over(computer).await?;
+        let (request, session, agent, text, choice) =
+            (request.into(), session.into(), agent.into(), text.into(), choice.clone());
+        self.ask(computer, &Ask::GoOn { request, session, agent, text, choice }).await
+    }
+
     /// The models that an agent on one computer offers for a new task. None from an older AgentMind.
     pub async fn models(&self, computer: &str, agent: &str) -> Res<Vec<Model>> {
         if !self.live(computer).await?.chooses {

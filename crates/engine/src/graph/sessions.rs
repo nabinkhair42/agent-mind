@@ -96,6 +96,8 @@ pub struct Session {
     pub needs_app: bool,
     /// A new session can begin as a copy of it. Not said for Claude Code, Codex and OpenCode, and never for a teammate's session.
     pub copies: bool,
+    /// The agents that can go on with its work on the person's own other device, while that is online. Empty for all others.
+    pub others: Vec<Agent>,
     /// `App::send_now` is possible at this moment. Never for a teammate's session.
     pub joinable: bool,
     /// The command that opens it in a terminal. Only while it waits for the person in the background of this computer, where
@@ -250,6 +252,7 @@ impl Graph {
                     goes_on: false,
                     needs_app: false,
                     copies: false,
+                    others: Vec::new(),
                     joinable: open
                         .is_some_and(|o| o.joins && o.can_send && o.busy == Some(true) && o.needs_you.is_none()),
                     attach: open

@@ -125,6 +125,14 @@ fn another_installed_agent_goes_on_with_a_session_of_this_computer() {
         [Some(Agent::Codex), Some(Agent::Claude)]
     );
     assert_eq!(next_agent(&Session { computer: Some("Studio".into()), ..claude.clone() }, &STARTS, ""), None);
+    let there = Session {
+        computer: Some("Studio".into()),
+        folder: None,
+        others: vec![Agent::OpenCode, Agent::Codex, Agent::Claude],
+        ..claude.clone()
+    };
+    assert_eq!(next_agents(&there, &STARTS), [Agent::Codex, Agent::OpenCode], "those of its own device");
+    assert_eq!(next_agent(&there, &STARTS, ""), None, "a new task takes the work of this device only");
     assert_eq!(next_agent(&Session { folder: None, ..claude }, &STARTS, ""), None);
 }
 

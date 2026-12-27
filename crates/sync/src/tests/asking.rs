@@ -58,7 +58,7 @@ async fn requests_reach_one_computer_once() {
     assert!(cat.move_follow_up(&id, "r8", Some("unknown")).await.unwrap_err().to_string().contains("does not know"));
     assert!(cat.move_follow_up(&id, "unknown", None).await.unwrap_err().to_string().contains("does not know"));
     let older: Live = serde_json::from_str(r#"{"sessions":[],"folders":[],"agents":[]}"#).unwrap();
-    assert!(!older.lists_and_moves && older.goes_on.is_empty() && older.refuses.is_empty());
+    assert!(!older.lists_and_moves && !older.hands_over && older.goes_on.is_empty() && older.refuses.is_empty());
 
     stop(a, running).await;
     assert_eq!(cat.follow_up(&id, "r7", "s", "hi", &Choice::default()).await, Delivery::NotSent(Link::Offline));
@@ -131,6 +131,21 @@ async fn a_mode_goes_only_to_a_computer_that_calls_this_one_its_own() {
     cat.new_task(&ana.id(), "r2", "claude", "/work/shop", "hi", &plan).await.unwrap();
     assert_eq!(*got.0.lock().unwrap(), ["cat to s with plan: hi", "cat started claude in /work/shop with plan: hi"]);
 
+    let go_on = |request: &str| Ask::GoOn {
+        request: request.into(),
+        session: "s".into(),
+        agent: "codex".into(),
+        text: "taxes".into(),
+        choice: Choice::default(),
+    };
+    for _ in 0..2 {
+        assert_eq!(cat.ask::<String>(&ana.id(), &go_on("r3")).await.unwrap(), "next");
+    }
+    assert!(dan.ask::<String>(&ana.id(), &go_on("r3")).await.is_err(), "ana checks it herself");
+    let refused = dan.go_on(&ana.id(), "r4", "s", "codex", "taxes", &Choice::default()).await.unwrap_err();
+    assert!(refused.to_string().contains("does not know that this device is yours"), "{refused}");
+    assert_eq!(got.0.lock().unwrap().split_off(2), ["cat has codex go on with s: taxes"]);
+
     cat.permit(&ana.id(), "s", "p1", &Answer::Allow).await.unwrap();
     cat.permit(&ana.id(), "s", "p1", &Answer::AllowSession).await.unwrap();
     let says = |words: &str| Answer::Says(vec![Said { picks: vec![0], words: words.into() }]);
@@ -188,6 +203,10 @@ impl Handler for Models {
         sender: &Peer,
     ) -> Result<String, String> {
         self.0.new_task(agent, folder, text, choice, sender)
+    }
+    fn go_on(&self, session: &str, agent: &str, text: &str, _: &Choice, sender: &Peer) -> Result<String, String> {
+        self.0.0.lock().unwrap().push(format!("{} has {agent} go on with {session}: {text}", sender.name));
+        Ok("next".into())
     }
     fn models(&self, agent: &str) -> Result<Vec<Model>, String> {
         Ok(vec![Model { id: "opus".into(), name: format!("Opus of {agent}"), ..Model::default() }])

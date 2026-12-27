@@ -159,6 +159,7 @@ fn session(id: &str, blocked: bool) -> Arc<Session> {
         goes_on: false,
         needs_app: false,
         copies: false,
+        others: Vec::new(),
         joinable: false,
         attach: None,
         paused: None,

@@ -1,11 +1,12 @@
 //! What two computers of a team do together. `here` belongs to ana, and the other one to ben.
 
-use super::{ASKS, Here, OPEN, agents, credit, is_open, listed, said, until_true, wait_for, words};
+use super::{ASKS, Find, Here, OPEN, TASK, agents, credit, is_open, listed, said, until_true, wait_for, words};
 use agentmind::store::Store;
 use agentmind_engine::app::{App, Blocked, Choice, Compare, FileChange, GONE, HERE, Link, Way};
 use agentmind_engine::graph::{Agent, Page, Place, State, SubAgentState};
 use agentmind_engine::live::Doing;
 use agentmind_engine::{Folders, Network};
+use serde_json::{Value, json};
 use std::fs::{self, File};
 use std::path::PathBuf;
 use std::process::Command;
@@ -507,6 +508,61 @@ pub fn it_follows_the_agents_of_a_session_here(here: &Here, other: &Arc<App>, th
     wait_for(other, their_changes, 40, &|find| find(&shared).is_some_and(|s| s.agents_working == 0));
     assert_eq!(agents(other, &format!("session:{shared}")), listed("@1/", SubAgentState::Unknown));
     assert!(app.sub_agents(asks).unwrap().complete, "everything was read once");
+}
+
+/// The other device has Codex go on here with a session of Claude Code. Both persons have to call the other device theirs.
+pub fn another_agent_goes_on_for_an_own_device(here: &Here, other: &Arc<App>, their_changes: &Receiver<()>) {
+    let Here { root, shop, project, day, app, .. } = here;
+    let [first, next] = ["5", "6"].map(|n| format!("{0}-{1}-{1}-{1}-{2}", n.repeat(8), n.repeat(4), n.repeat(12)));
+    let row = |who: &str, second: u8, content: Value| {
+        json!({ "type": who, "timestamp": format!("2026-01-02T03:04:0{second}Z"), "cwd": shop, "message": { "content": content } })
+            .to_string()
+            + "\n"
+    };
+    let done = json!([{ "type": "text", "text": "Added, password=zebrafish1" }]);
+    let said_there = row("user", 1, json!("Add gift cards")) + &row("assistant", 2, done);
+    fs::write(project.join(format!("{first}.jsonl")), said_there).unwrap();
+    let (theirs, there) = (format!("@1/{first}"), format!("session:@1/{first}"));
+    let offers = |codex: bool| {
+        wait_for(other, their_changes, 40, &|find| {
+            find(&theirs)
+                .is_some_and(|s| s.latest.line.starts_with("Added") && s.others.contains(&Agent::Codex) == codex)
+        })
+    };
+    offers(false);
+    let quote = other.hand_over(&there, 0).unwrap();
+    let task = format!("Continue the work of @x \n\nNow taxes\n\n@x\n{quote}");
+    let start = || other.go_on_with(&there, Agent::Codex, &task, &Choice::default());
+    let (ana, ben) = (other.computers()[1].id.clone(), app.computers()[1].id.clone());
+    other.set_mine(&ana, true).unwrap();
+    offers(true);
+    for refused in [start().unwrap_err(), other.next_models(&there, Agent::Codex).unwrap_err()] {
+        assert!(refused.contains("does not know that this device is yours"), "{refused}");
+    }
+    app.set_mine(&ben, true).unwrap();
+    assert_eq!(start().unwrap(), format!("session:@1/{TASK}"));
+    let ran_in = fs::read_to_string(root.join("codex-in")).unwrap();
+    assert_eq!(fs::canonicalize(ran_in.trim()).unwrap(), fs::canonicalize(shop).unwrap());
+    let got = fs::read_to_string(root.join("codex-task")).unwrap();
+    assert!(got.starts_with("Continue the work of @x \n\nNow taxes\n"), "as if it was typed here: {got}");
+    assert!(got.contains(&format!("\n> session: session:{first}\n")) && got.contains("\n> user: Add gift cards\n"));
+    assert!(got.contains("\n> assistant: Added") && !got.contains("zebrafish1"), "{got}");
+
+    // Its transcript, as Codex would write it. The two are one chat on both devices.
+    let rows = [
+        json!({ "type": "session_meta", "payload": { "cwd": shop, "source": "cli" } }),
+        json!({ "type": "response_item", "timestamp": "2026-01-02T03:04:09Z", "payload": { "type": "message", "role": "user", "content": [{ "text": got }] } }),
+    ];
+    let written = day.join(format!("rollout-2026-01-02T03-04-09-{next}.jsonl"));
+    fs::write(written, rows.map(|row| format!("{row}\n")).concat()).unwrap();
+    let one = |find: Find, next: &str, first: &str| {
+        find(next).is_some_and(|s| s.earlier == [format!("session:{first}")] && s.title == "Add gift cards")
+            && find(first).is_none()
+    };
+    here.until(40, &|find| one(find, &next, &first));
+    wait_for(other, their_changes, 40, &|find| one(find, &format!("@1/{next}"), &theirs));
+    app.set_mine(&ben, false).unwrap();
+    other.set_mine(&ana, false).unwrap();
 }
 
 /// A computer that is removed leaves the lists of both, and nothing goes out any more.

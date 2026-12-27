@@ -202,6 +202,9 @@ impl Composer {
         // A person can change the mode where the session runs, and its transcript shows that with the next turn.
         let moved = other || self.session.as_ref().is_some_and(|s| s.state != session.state);
         self.chooser.update(cx, |chooser, cx| chooser.aim(Some(Target::session(&session)), window, cx));
+        if self.session.as_ref().is_some_and(|s| s.computer != session.computer) {
+            self.others.clear(); // An agent can offer other models there.
+        }
         self.session = Some(session);
         if other {
             self.all = Vec::new();

@@ -175,7 +175,8 @@ impl App {
         Ok(hide(&mention).lines().map(changes::visible).collect::<Vec<_>>().join("\n"))
     }
 
-    /// The text with which another agent goes on with the work of a session of this computer. Asks git for the branch.
+    /// The text with which another agent goes on with the work of a session. Asks git for the branch. The folder and the
+    /// branch are only known for a session of this computer.
     /// `beside` is how many bytes the task has without it, so that the two fit into one.
     pub fn hand_over(&self, session: &str, beside: usize) -> Reply<String> {
         let place = folder(&self.graph()?.main, session)

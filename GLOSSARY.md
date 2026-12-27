@@ -172,7 +172,7 @@ What an agent does to give another session work, when its person wants that. It 
 _Avoid_: Delegate, hand off, job
 
 **Continue in another agent**:
-To start a new task in which another agent goes on with the work of a session, told by the knowledge graph what happened there. Both are one chat from then on.
+To start a new task in which another agent goes on with the work of a session, in the folder and on the computer of that session, told by the knowledge graph what happened there. Both are one chat from then on.
 _Avoid_: Hand-over, migrate, transfer, switch
 
 ### Screens

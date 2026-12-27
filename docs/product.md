@@ -47,7 +47,7 @@ People run several agents at once, on several computers. They lose track of whic
 | Continue in another agent: a new task in the same folder, with the conversation as far as it fits, the edited files and the commits of the session. From the session menu, and from a card that is out of credit | Built; looked at on macOS with made-up sessions, tried with stand-in agents only |
 | [One chat](adr/0020-one-chat.md): a conversation that goes on with another provider in the prompt box stays one row in every list, with the whole conversation on its page | Built; looked at on macOS with made-up sessions, tried with stand-in agents only |
 | [Delete a session](adr/0021-delete-a-session.md) from AgentMind, here and for the team. The provider keeps its transcript | Built; looked at on macOS with made-up sessions |
-| Change the agent inside the prompt box of a session of this device: the next message goes to another provider that can start a task, the page goes on there, and the old conversation stands above | Built; looked at on macOS with made-up sessions, tried with stand-in agents only |
+| Change the agent inside the prompt box of a session of this device, or of another one that the person called theirs while it is online: the next message goes to another provider that can start a task there, the page goes on with it, and the old conversation stands above | Built; looked at on macOS with made-up sessions, tried with stand-in agents only |
 | Show the agents a session started: their task, state, conversation and edited files | Built on macOS for Claude Code and OpenCode |
 | Search sessions, messages, commits and files from every page | Built: each session once with its three best lines, and commands such as New task |
 | A session that stopped with an error says so in red on its card and on its page | Built; looked at on macOS |
@@ -269,3 +269,4 @@ Search does not meet a target yet. A rare word takes about 20 ms, and a word tha
 - [Delete takes a session out of AgentMind and not from its agent](adr/0021-delete-a-session.md)
 - [A teammate may open the files of a project](adr/0024-files-for-teammates.md)
 - [Pictures that a tool returned show like those of a person](adr/0025-pictures-of-tools.md)
+- [Another agent goes on with a session on the person's other device, there](adr/0027-another-agent-on-my-other-device.md)

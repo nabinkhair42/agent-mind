@@ -29,6 +29,7 @@ fn session(id: &str, project: &str, minutes_ago: i64, state: State) -> Session {
         goes_on: false,
         needs_app: false,
         copies: false,
+        others: Vec::new(),
         joinable: false,
         attach: None,
         paused: None,

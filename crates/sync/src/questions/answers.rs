@@ -46,7 +46,7 @@ impl Team {
                     self.show_file(&mut tx, (session, path), known, peer).await?;
                     continue;
                 }
-                Ok(()) if matches!(ask, Ask::FollowUp { .. } | Ask::NewTask { .. }) => {
+                Ok(()) if matches!(ask, Ask::FollowUp { .. } | Ask::NewTask { .. } | Ask::GoOn { .. }) => {
                     self.carry_out(ask, peer).await?.map(Value::from)
                 }
                 Ok(()) => {
@@ -103,11 +103,11 @@ impl Team {
 
     /// The request is written down before the handler runs, so a crash can lose it but never repeat it.
     pub(crate) async fn carry_out(&self, ask: Ask, peer: Peer) -> Res<Result<String, String>> {
-        let (Ask::FollowUp { request, .. } | Ask::NewTask { request, .. }) = &ask else {
+        let (Ask::FollowUp { request, .. } | Ask::NewTask { request, .. } | Ask::GoOn { request, .. }) = &ask else {
             return Err("not a message".into());
         };
         let (id, request) = (peer.id.clone(), request.clone());
-        let kind = (id.clone(), matches!(ask, Ask::NewTask { .. }));
+        let kind = (id.clone(), !matches!(ask, Ask::FollowUp { .. }));
         let lock = held(&self.requests).entry(kind).or_default().clone();
         let _one_at_a_time = lock.lock().await;
         let (i, r) = (id.clone(), request.clone());
@@ -142,6 +142,8 @@ impl Team {
                 }
                 handler.new_task(agent, folder, text, choice, &peer)
             }
+            Ask::GoOn { .. } if !handler.trusts(&peer) => Err(NOT_ACCEPTED.into()),
+            Ask::GoOn { session, agent, text, choice, .. } => handler.go_on(session, agent, text, choice, &peer),
             Ask::FollowUp { session, text, choice, .. } => handler.follow_up(session, text, choice, &peer),
             _ => Err(NOT_ACCEPTED.into()),
         })
@@ -186,6 +188,7 @@ fn look_up(
                     tells_steps: true,
                     tells_context: true,
                     answers: true,
+                    hands_over: true,
                     refuses,
                     limits,
                     modes: mine && live.modes,

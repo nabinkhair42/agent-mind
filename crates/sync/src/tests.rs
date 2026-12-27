@@ -89,6 +89,7 @@ impl Handler for App {
             tells_steps: true,
             tells_context: true,
             takes_files: true,
+            hands_over: true,
             goes_on: vec!["codex".into()],
             refuses: vec!["old".into()],
             stuck: [("Gone.".into(), vec!["old".into()])].into(),

@@ -1,10 +1,10 @@
-//! The same work with another agent: the next message starts that one in the folder of the session, with all it needs to know,
-//! and the page goes on with it.
+//! The same work with another agent: the next message starts that one on the computer of the session and in its folder, with
+//! all it needs to know, and the page goes on with it.
 
 use super::{Composer, Did};
 use crate::ui::popup::{Item, Row};
 use crate::ui::{icons, model_menu};
-use agentmind_desktop::app::{HERE, Model, RUNNING, Reply, hide};
+use agentmind_desktop::app::{Model, RUNNING, Reply, hide};
 use agentmind_desktop::drafts::{Mentioned, whole};
 use agentmind_desktop::graph::Agent;
 use agentmind_desktop::mention;
@@ -27,15 +27,18 @@ impl Composer {
 
     /// Those that could go on with the work of this session.
     pub(super) fn others(&self) -> Vec<Agent> {
-        self.session.as_ref().map(|session| self.shared.next_agents(session)).unwrap_or_default()
+        let mut others = self.session.as_ref().map(|session| self.shared.next_agents(session)).unwrap_or_default();
+        // One that was chosen can be taken back, also when its device has gone offline since.
+        others.extend(self.other().map(|(agent, _)| agent).filter(|agent| !others.contains(agent)));
+        others
     }
 
     /// Asks for the models of the one that is chosen. Each of them starts a program, so not of all.
     pub(super) fn ask_other(&mut self, cx: &mut Context<Self>) {
-        let Some((agent, _)) = self.other() else { return };
+        let Some(((agent, _), id)) = self.other().zip(self.id()) else { return };
         let backend = self.shared.backend.clone();
         self.asking_other = cx.spawn(async move |this, cx| {
-            let models = cx.background_spawn(async move { backend.models(HERE, agent) }).await;
+            let models = cx.background_spawn(async move { backend.next_models(&id, agent) }).await;
             let _ = this.update(cx, |this, cx| {
                 this.others.retain(|(other, _)| *other != agent);
                 this.others.push((agent, models));
@@ -66,7 +69,6 @@ impl Composer {
         cx: &mut Context<Self>,
     ) {
         let Some(session) = self.session.clone() else { return };
-        let Some(folder) = session.folder.as_ref().map(|folder| folder.to_string_lossy().into_owned()) else { return };
         let (id, name) = (session.id.clone(), mention::mention(&hide(&mention::title(&session.title))));
         let task = task::go_on_with(&name, &text, None);
         named.retain(|known| known.id != id);
@@ -82,13 +84,13 @@ impl Composer {
         cx.notify();
         let shared = self.shared.clone();
         cx.spawn_in(window, async move |this, cx| {
-            let (backend, old) = (shared.backend.clone(), id.clone());
+            let (backend, old, here) = (shared.backend.clone(), id.clone(), session.computer.is_none());
             let started = cx
                 .background_spawn(async move {
                     let task = whole(&task, &named, |id| {
-                        if id == old { backend.hand_over(id, task.len()) } else { backend.mention(id, true) }
+                        if id == old { backend.hand_over(id, task.len()) } else { backend.mention(id, here) }
                     })?;
-                    backend.start_task(HERE, agent, &folder, &task, &picked.choice())
+                    backend.go_on_with(&old, agent, &task, &picked.choice())
                 })
                 .await;
             let since = Instant::now();

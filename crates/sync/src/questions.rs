@@ -75,6 +75,14 @@ pub(crate) enum Ask {
         #[serde(default)]
         choice: Choice,
     },
+    /// Another agent goes on with the work of a session, in its folder. Only for a computer that says `hands_over`.
+    GoOn {
+        request: String,
+        session: String,
+        agent: String,
+        text: String,
+        choice: Choice,
+    },
     /// Only for a computer that `chooses`.
     Models {
         agent: String,
@@ -316,9 +324,10 @@ pub(crate) fn check(ask: &Ask) -> Res<()> {
             choice.check()?;
             (request, text, session.len())
         }
-        Ask::NewTask { request, agent, folder, text, choice } => {
+        Ask::NewTask { request, agent, folder: at, text, choice }
+        | Ask::GoOn { request, agent, session: at, text, choice } => {
             choice.check()?;
-            (request, text, agent.len() + folder.len())
+            (request, text, agent.len() + at.len())
         }
     };
     if text.trim().is_empty() {
