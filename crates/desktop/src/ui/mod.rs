@@ -45,7 +45,7 @@ use agentmind_desktop::app::{App as Backend, Login};
 use agentmind_desktop::drafts::Drafts;
 use agentmind_desktop::graph::{Agent, Hit, Session};
 use agentmind_desktop::kept::Kept;
-use agentmind_desktop::layout::{LastTask, Layout, Look};
+use agentmind_desktop::layout::{Accent, LastTask, Layout, Look};
 use agentmind_desktop::task::{next_agent, next_agents};
 use agentmind_desktop::working::Working;
 use gpui_kit::component::menu::ShowContextMenu;
@@ -250,6 +250,12 @@ impl Shared {
     pub fn look(&self, look: Look, window: &mut Window, cx: &mut App) {
         self.keep_layout(|layout| layout.look = look, cx);
         theme::show(look, Some(window), cx);
+    }
+
+    pub fn accent(&self, accent: Accent, window: &mut Window, cx: &mut App) {
+        self.keep_layout(|layout| layout.accent = accent, cx);
+        theme::paint(accent, cx);
+        theme::show(self.layout.get().look, Some(window), cx);
     }
 }
 

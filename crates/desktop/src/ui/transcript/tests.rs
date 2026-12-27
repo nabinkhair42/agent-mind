@@ -484,19 +484,35 @@ fn the_message_takes_the_place_of_the_live_words(cx: &mut TestAppContext) {
 fn what_the_agent_does_stands_between_the_messages_it_has_and_those_that_wait(cx: &mut TestAppContext) {
     let (view, cx) =
         window("order", Live { doing: Some(Doing::Works), words: vec!["I look.".into()], ..Live::default() }, cx);
-    let sent = |key, says: &str| Pending { key, text: "And the coupon?".into(), says: says.into() };
+    let sent =
+        |key, says: &str| Pending { key, text: "And the coupon?".into(), says: says.into(), begins: false, at: 60 };
     view.update(cx, |view, cx| view.follow(vec![sent(-1, ""), sent(-2, "Sending")], Some("Working · 2 s".into()), cx));
     cx.run_until_parked();
-    let live = words_at(cx).0;
-    let sent = cx.update(|window, _| {
-        window
-            .find_all("said")
-            .iter()
-            .filter(|said| said.label().is_some_and(|label| label == "You, Now"))
-            .map(|said| said.bounds().top())
-            .collect::<Vec<_>>()
-    });
-    assert!(live.len() == 1 && sent.len() == 2 && sent[0] < live[0] && live[0] < sent[1], "{sent:?} around {live:?}");
+    let yours = |cx: &mut VisualTestContext| {
+        cx.update(|window, _| {
+            window
+                .find_all("said")
+                .iter()
+                .filter(|said| said.label().is_some_and(|label| label == "You, Now"))
+                .map(|said| said.bounds().top())
+                .collect::<Vec<_>>()
+        })
+    };
+    let (live, both) = (words_at(cx).0, yours(cx));
+    assert!(live.len() == 1 && both.len() == 2 && both[0] < live[0] && live[0] < both[1], "{both:?} around {live:?}");
+
+    // The agent works on a message before it says that it has it: one that found it at rest, or that is older than the turn.
+    for (begins, since, above) in [(true, None, true), (false, Some(60), true), (false, Some(59), false)] {
+        view.update(cx, |view, cx| {
+            let live = Live { doing: Some(Doing::Works), words: vec!["I look.".into()], since, ..Live::default() };
+            view.live = Some(Following::fixed(live));
+            view.follow(vec![Pending { begins, ..sent(-3, "Sending") }], None, cx);
+            view.follow(vec![Pending { begins, ..sent(-4, "Sending") }], None, cx);
+        });
+        cx.run_until_parked();
+        let (live, one) = (words_at(cx).0, yours(cx));
+        assert_eq!((one.len(), one[0] < live[0]), (1, above), "{begins} {since:?}");
+    }
 }
 
 #[gpui_kit::test]

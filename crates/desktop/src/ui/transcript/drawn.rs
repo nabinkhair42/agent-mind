@@ -110,14 +110,15 @@ pub(super) fn tail(
     };
     let this = view.read(cx);
     let now = this.live.as_ref().filter(|_| this.lives);
-    let (count, taken) = (tail.sent.len(), tail.taken());
-    let before = if now.is_some() { taken } else { count };
+    let (count, lives) = (tail.sent.len(), now.is_some());
+    let before = if lives { this.taken() } else { count };
     let sent = |(ix, (row, says)): (usize, &(Row, String))| {
         let next = tail.sent.get(ix + 1).map(|(_, next)| next);
         // One line is enough for those that wait for the same.
         let says = says.clone();
-        let own = (ix + 1 < count && !says.is_empty() && next != Some(&says)).then(|| line(says, true));
-        let space = if ix + 1 < count || now.is_some() && ix < before { theme::AFTER_YOU } else { px(0.) };
+        let own = (ix + 1 < count && !says.is_empty() && next != Some(&says) && !(lives && ix < before))
+            .then(|| line(says, true));
+        let space = if ix + 1 < count || lives && ix < before { theme::AFTER_YOU } else { px(0.) };
         let text = message(std::slice::from_ref(row), 0, (names.0, None), view, window, cx);
         // What is in them has the same ids in each, and in the live words beside them.
         v_flex()
@@ -137,7 +138,8 @@ pub(super) fn tail(
     let working = tail.working.clone().filter(|_| now.is_none_or(|now| now.picture.line.is_none()));
     let now = now.map(|now| live(rows, now, names, view, window, cx));
     let gap = now.as_ref().filter(|_| !waiting.is_empty()).map_or(px(0.), |(_, space)| theme::BEFORE_YOU - *space);
-    let says = tail.sent.last().map(|(_, says)| says.clone()).filter(|says| !says.is_empty());
+    let says =
+        tail.sent.last().map(|(_, says)| says.clone()).filter(|says| !says.is_empty() && !(lives && before == count));
     let below = line(says.clone().or(working).unwrap_or_default(), says.is_some());
     let first = first.into_iter().map(sent).collect::<Vec<_>>();
     let waiting = waiting.into_iter().map(sent).collect::<Vec<_>>();
@@ -171,7 +173,7 @@ pub(super) fn message(
     }
     // While the agent goes on, its last message is no answer yet, and the next one follows it.
     let this = view.read(cx);
-    let goes_on = row.key >= 0 && ix + 1 == rows.len() && this.lives && this.tail.taken() == 0;
+    let goes_on = row.key >= 0 && ix + 1 == rows.len() && this.lives && this.taken() == 0;
     let copy = copied(rows, ix).filter(|_| row.you || !goes_on);
     let below =
         rows.get(ix + 1).map(Row::asks).or(goes_on.then_some(false)).map_or(px(0.), |next| between(row.you, next));
