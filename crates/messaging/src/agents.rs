@@ -235,6 +235,11 @@ mod tests {
         assert_eq!(claude_session(&rows[0]).unwrap().started_at, Some(1798091000));
         assert_eq!(needs_you(&rows[2]).unwrap(), "It needs your permission to continue.");
         assert_eq!(needs_you(&rows[0]), None);
+        let hidden =
+            r#"{"pid":6,"sessionId":"1a2b3c4d-0000-4000-8000-000000000000","kind":"background","id":"1a2b3c4d"}"#;
+        let hidden = claude_session(&serde_json::from_str(hidden).unwrap()).unwrap();
+        assert_eq!(claude::attach(&hidden.session).as_deref(), Some("claude attach 1a2b3c4d"));
+        assert_eq!(claude::attach("c"), None);
     }
 
     #[test]

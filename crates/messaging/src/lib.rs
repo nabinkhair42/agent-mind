@@ -30,7 +30,7 @@ pub use begin::{
     stuck, task_models, task_modes,
 };
 pub use blocked::{ADD_ON_MISSING, ADD_ON_OFF, ADD_ON_RELOAD, ADD_ON_STARTING, Blocked, CLAUDE_SILENT};
-pub use claude::{follow as claude_follow, in_shell, job_turn as claude_turn, wait_for_answer};
+pub use claude::{attach, follow as claude_follow, in_shell, job_turn as claude_turn, wait_for_answer};
 pub use codex::our_turn as codex_turn;
 pub use cut::{edit, fork_at};
 pub use delivery::{CLAUDE_KEEPS, claude_done, claude_next, deliver, renew_mods, signs};

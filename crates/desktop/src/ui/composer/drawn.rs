@@ -49,6 +49,12 @@ impl Composer {
                 )
                 .into_any_element()
             }
+            Step::Attach => {
+                let line = session.attach.clone()?;
+                small_button("attach", "Answer in the terminal", cx)
+                    .on_click(cx.listener(move |_, _, _, cx| cx.emit(Did::Attached(line.clone()))))
+                    .into_any_element()
+            }
             Step::OpenCode => {
                 let path = path.filter(|_| folder::has_code())?;
                 small_button("open-code", "Open VS Code", cx)

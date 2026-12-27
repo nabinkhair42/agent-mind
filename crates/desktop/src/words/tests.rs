@@ -275,6 +275,8 @@ fn the_box_says_only_what_changes_what_happens_to_a_message() {
 
     let asked = Session { needs_you: Some("It needs your permission to continue.".into()), ..session(State::Working) };
     assert_eq!((state(&asked), short(&asked)), ("Needs your permission", Some("Answer it in Claude Code".into())));
+    let hidden = Session { attach: Some("claude attach 1a2b3c4d".into()), ..asked.clone() };
+    assert_eq!(notice(&hidden).map(|n| (n.short, n.step)), Some(("Waits for you".into(), Some(Step::Attach))));
     let away = Session { computer: Some("Ben".into()), ..asked };
     assert_eq!(sending(&away).unwrap().unwrap(), "Needs your permission. Answer it in Claude Code on Ben.");
     assert_eq!(short(&away), Some("Answer it there".into()), "the device stands right before it");

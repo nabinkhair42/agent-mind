@@ -84,6 +84,7 @@ mod tests {
             needs_app: false,
             copies: false,
             joinable: false,
+            attach: None,
             paused: None,
             rights: None,
             earlier: Vec::new(),

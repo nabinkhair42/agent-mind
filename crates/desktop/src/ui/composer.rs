@@ -47,6 +47,8 @@ pub enum Did {
     Moved(String),
     /// The person wants to see what stands in the context window.
     Asked,
+    /// The person answers in a terminal, which this command opens there.
+    Attached(String),
 }
 
 pub struct Composer {

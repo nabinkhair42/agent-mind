@@ -118,6 +118,7 @@ impl SessionView {
                 Did::Sent => this.read(window, cx),
                 Did::Read => this.follow(cx),
                 Did::Asked => this.show_context(window, cx),
+                Did::Attached(line) => this.run_in_terminal(line.clone(), window, cx),
                 Did::Moved(id) => cx.emit(OpenSession { id: id.clone(), hit: None }),
             }),
             // The record can show a message that was on its way, in the same moment.

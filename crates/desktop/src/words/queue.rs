@@ -133,6 +133,9 @@ pub fn sending(session: &Session) -> Result<Option<String>, String> {
             "{} is offline. Your follow-up waits here for up to 7 days, until AgentMind and the session are open there.",
             computer(session).unwrap_or("Its device")
         ),
+        _ if session.attach.is_some() => {
+            format!("{}. It runs in the background, and only a terminal shows it.", asks(session).unwrap_or_default())
+        }
         _ if session.needs_you.is_some() => {
             format!("{}. Answer it in {}{}.", asks(session).unwrap_or_default(), program(session), there(session))
         }
@@ -155,6 +158,8 @@ pub enum Step {
     OpenIn,
     /// Starts VS Code.
     OpenCode,
+    /// Opens the session in the terminal of the app.
+    Attach,
 }
 
 /// What the person should know now, beside the agent.
@@ -190,6 +195,7 @@ pub fn notice(session: &Session) -> Option<Notice> {
         State::Elsewhere => ("Waits until it is online".into(), None),
         // What it asks stands beside the title, and the name of another device right before.
         _ if session.needs_you.is_some() && session.computer.is_some() => ("Answer it there".into(), None),
+        _ if session.attach.is_some() => ("Waits for you".into(), Some(Step::Attach)),
         _ if session.needs_you.is_some() => (format!("Answer it in {}", program(session)), None),
         _ => return None,
     };

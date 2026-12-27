@@ -96,6 +96,9 @@ pub struct Session {
     pub copies: bool,
     /// `App::send_now` is possible at this moment. Never for a teammate's session.
     pub joinable: bool,
+    /// The command that opens it in a terminal. Only while it waits for the person in the background of this computer, where
+    /// nobody sees what it asks.
+    pub attach: Option<String>,
     pub paused: Option<Paused>,
     /// It goes on by itself when it has credit again, because the person wants that.
     pub resumes: bool,
@@ -238,6 +241,9 @@ impl Graph {
                     copies: false,
                     joinable: open
                         .is_some_and(|o| o.joins && o.can_send && o.busy == Some(true) && o.needs_you.is_none()),
+                    attach: open
+                        .filter(|open| open.needs_you.is_some())
+                        .and_then(|open| agentmind_messaging::attach(&open.session)),
                     paused: None,
                     resumes: false,
                     rights: None,

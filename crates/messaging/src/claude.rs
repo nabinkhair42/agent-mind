@@ -26,7 +26,7 @@ use agentmind::turns::PAUSED;
 use mode::{keeps, mode, modes};
 pub(crate) use mode::{last_mode, present};
 pub(crate) use open::note_job;
-pub use open::{follow, job_turn, permit, stop, wait_for_answer};
+pub use open::{attach, follow, job_turn, permit, stop, wait_for_answer};
 use serde_json::Value;
 pub use settings::in_shell;
 pub(crate) use settings::{renew_copy, server, with_mod};

@@ -54,6 +54,8 @@ pub struct Terminal {
     work: Task<()>,
     /// The person has typed in this shell.
     typed: bool,
+    /// What `run` types when the shell is there.
+    first: Option<String>,
     size: Option<Size>,
     /// Where its first letter was drawn, and how large a letter is.
     drawn: Option<(Point<Pixels>, Letters)>,
@@ -87,6 +89,7 @@ impl Terminal {
             state: State::New,
             work: Task::ready(()),
             typed: false,
+            first: None,
             size: None,
             drawn: None,
             focus: cx.focus_handle(),
@@ -114,6 +117,12 @@ impl Terminal {
         }
         self.state = State::Failed("Your shell ended by itself right after it started.".into());
         cx.notify();
+    }
+
+    /// Types a command, once the shell is there.
+    pub fn run(&mut self, line: String, cx: &mut Context<Self>) {
+        let line = line + "\r";
+        if self.shell().is_some() { self.send(line.into_bytes(), cx) } else { self.first = Some(line) }
     }
 
     fn shell(&self) -> Option<&Shell> {
@@ -158,6 +167,9 @@ impl Terminal {
                     }
                     Err(e) => State::Failed(e.to_string().into()),
                 };
+                if let Some(line) = this.first.take_if(|_| matches!(this.state, State::Runs(_))) {
+                    this.send(line.into_bytes(), cx);
+                }
                 cx.notify();
             });
             while let Ok(told) = told.recv().await {

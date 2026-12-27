@@ -58,6 +58,7 @@ fn an_empty_box_stops_the_turn_that_runs_and_one_with_text_sends(cx: &mut TestAp
         needs_app: false,
         copies: false,
         joinable: false,
+        attach: None,
         paused: None,
         rights: None,
         earlier: Vec::new(),

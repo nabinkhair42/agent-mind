@@ -493,6 +493,8 @@ Claude Code raises `classic.PermissionRequest` for a mod when it asks for a perm
 
 The add-on's module does not load when it reads `$.turn.abort` without calling it. The call exists in every Claude Code that takes the add-on and was tried here (2.1.337, 2.1.345 and 2.1.352).
 
+**A dialog in the background:** a session that Claude Code runs in the background can also wait in a dialog of its own, which no add-on hears of. `waitingFor` is then `dialog open`. Seen on 27 December 2026 with 2.1.358: after the person signed in with another account, each older session asks "This session belongs to another account" before it goes on, with a choice to go on and not to be asked again. The desktop app says only that the session runs in a terminal. So the page has the button "Answer in the terminal", which types `claude attach <id>` into the tab Terminal. The id is the first eight characters of that of the session. On another device nobody can open it that way.
+
 ## Starting a task
 
 | Agent | Command | Limit |

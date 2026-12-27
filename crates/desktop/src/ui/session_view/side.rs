@@ -148,6 +148,17 @@ impl SessionView {
         self.terminal = Some((terminal, ended));
     }
 
+    /// Shows the terminal and types a command there.
+    pub(super) fn run_in_terminal(&mut self, line: String, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.changes_seen(window) {
+            self.toggle_changes(window, cx);
+        }
+        self.open_tab(Tab::Terminal, window, cx);
+        if let Some((terminal, _)) = &self.terminal {
+            terminal.update(cx, |terminal, cx| terminal.run(line, cx));
+        }
+    }
+
     /// To the terminal, and away from it once it has the keyboard.
     pub fn toggle_terminal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.session.folder.is_none() || self.session.computer.is_some() {

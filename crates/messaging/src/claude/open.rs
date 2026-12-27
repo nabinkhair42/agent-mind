@@ -71,6 +71,13 @@ pub(crate) fn note_job(session: &str, pid: Option<u64>) {
     };
 }
 
+/// The command by which the person opens a session of the background in a terminal, to see what it waits for. Claude Code
+/// names it by the beginning of its id.
+pub fn attach(session: &str) -> Option<String> {
+    let short = session.get(..8).filter(|short| short.bytes().all(|c| c.is_ascii_alphanumeric()))?;
+    held(&JOBS).contains_key(session).then(|| format!("claude attach {short}"))
+}
+
 /// Answers a question of Claude Code, see `Permission`. Nothing happens when it was answered there meanwhile.
 pub fn permit(data: &Path, session: &str, id: &str, yes: bool) -> Res<()> {
     hand(data, session, "answer", &format!("{id} {}", if yes { "allow" } else { "deny" }))

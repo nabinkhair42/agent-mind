@@ -27,6 +27,7 @@ fn session(id: &str, project: &str, at: i64, state: State) -> Arc<Session> {
         needs_app: false,
         copies: false,
         joinable: false,
+        attach: None,
         paused: None,
         rights: None,
         earlier: Vec::new(),
