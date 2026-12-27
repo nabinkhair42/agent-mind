@@ -1,7 +1,7 @@
 use super::*;
 use crate::ui::icons;
 use crate::ui::updates::Updates;
-use agentmind_desktop::app::App as Backend;
+use agentmind_desktop::app::{App as Backend, Blocked};
 use agentmind_desktop::graph::{Kind, Latest};
 use gpui_kit::test::TestWindowExt as _;
 use std::cell::Cell;
@@ -70,7 +70,7 @@ fn an_empty_box_stops_the_turn_that_runs_and_one_with_text_sends(cx: &mut TestAp
     };
     let (composer, cx) = cx.add_window_view(|window, cx| {
         let mut composer = Composer::new(shared, window, cx);
-        composer.show(Arc::new(session), window, cx);
+        composer.show(Arc::new(session.clone()), window, cx);
         composer
     });
     let mut button = |turn: Option<&str>, ended: bool, text: &str| {
@@ -117,5 +117,25 @@ fn an_empty_box_stops_the_turn_that_runs_and_one_with_text_sends(cx: &mut TestAp
         })
     };
     assert_eq!([asks(true), asks(false)], [1, 0].map(|n| ("The agent wants to run this".to_string(), 3 * n, n)));
+
+    // A closed box says why, and where the person can go on. Not into a folder that is gone.
+    let mut way = |blocked: Option<Blocked>| {
+        let blocked = blocked.map(|why| why.to_string());
+        let closed = Session {
+            state: State::Finished,
+            agent: Some(Agent::Codex),
+            folder: Some("/none/shop".into()),
+            blocked,
+            ..session.clone()
+        };
+        composer.update_in(cx, |composer, window, cx| {
+            composer.input.update(cx, |input, cx| input.set_value("", window, cx));
+            composer.show(Arc::new(closed), window, cx);
+            assert!(!composer.open());
+        });
+        cx.run_until_parked();
+        cx.update(|window, _| window.find_all("open-in").len())
+    };
+    assert_eq!([way(None), way(Some(Blocked::UpdateCodex)), way(Some(Blocked::FolderGone))], [1, 1, 0]);
     std::fs::remove_dir_all(data).unwrap();
 }

@@ -189,7 +189,7 @@ The page on screen, and nothing else, also follows what its agent does at this m
 | Copilot in the terminal and Antigravity elsewhere | the end of the transcript | when it is over | no | yes |
 | Cline, not its sub-agents | its whole file, after each step | when the step is over | no | yes, when they are over |
 | OpenCode, also its sub-agents | `GET /api/event` of its background server | while it thinks | yes | yes |
-| A teammate's session | that computer's list of open sessions | no | no | only that it works |
+| A teammate's session | the computer where the agent runs, which follows it for this page | as there | as there | as there. With an older AgentMind there, only that it works |
 
 - **VS Code:** `subscribe` with `view: {turns: 1}` gives the running turn so far, and then an `action` for each piece. The first piece of a text comes in `chat/responsePart`, the others as deltas. While somebody is subscribed, the host keeps the session loaded and warns whoever opens it in a terminal, so AgentMind unsubscribes when the page closes or another one covers it. A host may ping while a chat rests, and that is no message. The input of a tool with the status `streaming` is only half of it and is not shown. Each connection needs a `clientId` of its own. The first turn of a new chat has no stream, because the host names Copilot's id only after the first answer. The same host also runs Claude and Codex chats. They have no stream here, because their ids are not known to be those of the transcripts.
 - **OpenCode:** nothing is sent again after a lost connection, so the stream is opened first and the messages are read after that. For a thought that began before, the text is empty there until it ends, so only "Thinking" shows until then. Words that began before are read again once a second.
@@ -428,7 +428,7 @@ Whether a follow-up such as `/compact` is run or read as plain text:
 - **Codex names its skills, not its commands.** Its app server answers [`skills/list`](https://learn.chatgpt.com/docs/app-server.md) for a folder, and Codex begins a skill that a text names with `$`. So `/<skill>` goes to it as `$<skill>`, in every session. `thread/compact/start` and `review/start` are requests for a session that the server has open; `/review` with words behind it reviews by these. Its other commands belong to the terminal and stand in no list, and neither do the prompts in `~/.codex/prompts`, which Codex calls deprecated. All of this was tried with a stand-in model.
 - The mod writes Claude Code's list to `claude/<id>.commands`, only when it changed. Of Claude Code's own commands only those that give the agent something to do are offered (`BUILT_IN` in `crates/messaging/src/agents.rs`): others open a dialog in the terminal, or change what the agent may do.
 - That Claude Code runs a command this way comes from its documentation. The mod was tried only with the stand-ins of `claude plugin test`, not yet in a session with a stand-in model.
-- An installed mod before 0.2.0 writes no list, so nothing is offered until the person updates it and types `/reload-plugins`.
+- An installed mod before 0.2.0 writes no list, so nothing is offered until AgentMind has updated it, which the installed app does at its start.
 - OpenCode's command request takes no message id. When its answer is lost, the follow-up says that it may have arrived, and is not sent again by itself.
 - VS Code's host waits only 300 ms for its list, so the first answer after its start can be empty. Entries that switch a permission or a mode work only in the editor and are left out. All of this is read from the source, not tried in VS Code.
 - For a teammate's session no command is offered. A follow-up there begins with who sent it, and nobody should run commands on somebody else's computer.
@@ -639,7 +639,7 @@ For OpenCode and Copilot tried with OpenCode 2.6.4 and the agent host of VS Code
 
 **Starting with a choice.** Claude Code gets `--model=<id>` and `--effort=<effort>`, Codex `--model=<id>` and `-c model_reasoning_effort="<effort>"`, because `codex exec` has no option for the effort. Without a choice the commands are the same as before.
 
-- An id has at most 100 letters, digits and `.-_:/[]@`, and does not start with `-`. Everything else is refused, here and on a teammate's computer.
+- An id has at most 100 letters, digits and `.-_:/[]@~`, and does not start with `-`. Everything else is refused, here and on a teammate's computer.
 - Claude Code [does not refuse a wrong model at the start](https://code.claude.com/docs/en/model-config): the session begins, and its first answer says what is wrong. It lowers an effort that the model does not have.
 
 **Modes** go the same ways as models. [Modes of the agents](modes.md) has the names, the options and what surprised.
@@ -797,7 +797,7 @@ A branch and an edit begin with a copy that ends at one message (`crates/messagi
 - Codex puts a patch in its transcript as it is or inside JSON, where every backslash of a Windows path is doubled.
 - When a Codex installed with npm does not answer in time, AgentMind ends the Node program it started. The Codex program behind it can go on, also on macOS and Linux.
 
-- OpenCode's folders on Windows are taken to be the same as on Linux, and VS Code's local connection to be a named pipe or a port. Neither was tried there. A single read from a pipe has no time limit yet: an editor that accepts a connection and then stays silent leaves a waiting thread behind each time it is asked.
+- OpenCode's folders on Windows are taken to be the same as on Linux, and VS Code's local connection to be a named pipe or a port. Neither was tried there. A read from a pipe has a time limit. A write has none, but the questions are small and fit into the pipe.
 
 ## Rules for testing
 

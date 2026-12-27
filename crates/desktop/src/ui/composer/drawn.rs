@@ -11,7 +11,7 @@ use crate::ui::parts::{self, Tone};
 use crate::ui::picker::{self, Looks};
 use crate::ui::popup::Opens;
 use crate::ui::{SendNow, StopEditing, folder, icons, session_menu};
-use agentmind_desktop::app::Mode;
+use agentmind_desktop::app::{Blocked, Mode};
 use agentmind_desktop::graph::{Agent, Paused, Session, State};
 use agentmind_desktop::task::Picked;
 use agentmind_desktop::words::{self, AddOn, Notice, Step};
@@ -113,6 +113,11 @@ fn computer(session: &Session) -> Option<Div> {
 }
 
 impl Composer {
+    /// There is no folder left in which an agent could go on.
+    fn is_gone(session: &Session) -> bool {
+        session.removed.is_some() || session.blocked.as_deref().and_then(Blocked::named) == Some(Blocked::FolderGone)
+    }
+
     fn is_stopping(&self) -> bool {
         self.turn.is_some() && self.stopping == self.turn
     }
@@ -150,12 +155,15 @@ impl Composer {
                 step: None,
             },
             Some(notice) => notice,
-            // Where the reason would stand is a text that was typed before.
-            None => now.sentence.clone().filter(|_| !now.takes && !now.empty).map(|why| Notice {
-                short: words::brief(&why),
-                whole: why,
-                step: None,
-            })?,
+            None => {
+                let why = now.sentence.clone().filter(|_| !now.takes)?;
+                let step = Some(Step::OpenIn).filter(|_| !now.starting && !Self::is_gone(&now.session));
+                // The reason stands above already, unless a text that was typed before is there.
+                if now.empty {
+                    return Some(div().child(self.step_button(step?, &now.session, cx)?));
+                }
+                Notice { short: words::brief(&why), whole: why, step }
+            }
         };
         let step = step.and_then(|step| self.step_button(step, &now.session, cx));
         let words = match self.narrow && now.note.is_none() {

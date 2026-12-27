@@ -30,7 +30,7 @@ flowchart LR
 | Team sync | `crates/sync/` | the graph, changes, iroh |
 | Engine | `crates/engine/` | all parts above |
 | Window | `crates/desktop/` | the engine |
-| Command line | `crates/cli/` | the engine, and the graph for agents |
+| Command line | `crates/cli/` | the engine, the follow-ups, and the graph for agents |
 
 The first line of every source file says what it holds. A large part is one file with a folder of the same name beside it, and tests of some length are in a `tests.rs` there, by topic in `tests/` when they are many:
 
@@ -93,7 +93,7 @@ A node has an id, a kind, a label, a body and a time. An edge joins two nodes.
 - **A small addition needs no new protocol.** `Live::chooses` tells that a computer takes a model for a task, and `Live::switches` that it takes one with a follow-up. One that does not say so gets the task only without a choice, and otherwise the person is told to update it. `Live::modes` tells that it takes a mode, and it says so only to a device that its person called theirs ([decision 0016](adr/0016-modes.md)). `Live::answers` tells that its sessions answer questions, and `Live::hands_over` that another agent can go on with them ([decision 0027](adr/0027-another-agent-on-my-other-device.md)). `Live::version` is what Settings shows for a computer with an older AgentMind.
 - **All computers of a team need the same protocol.** Raise the numbers in `crates/sync/src/lib.rs` (`JOIN`, `SYNC`, `ASK`), or `NEARBY` in `nearby.rs`, when a message changes. Then an older and a newer AgentMind tell the person to update instead of saying "offline".
 - **One rule says who is in the team**: `Store::team`. It is what the counts use, and what a computer tells the others. `Store::peers` is the longer list that the person sees, also with computers that refused this one. `Store::former` are those of them that get nothing any more, because somebody new joined since.
-- **Without a team nothing contacts a server, except for the card of a GitHub link** (see [What must not be trusted](#what-must-not-be-trusted)). The first invite, made or used, opens the connection of a team. After "Look for devices", a second endpoint with a throwaway key is open for at most ten minutes, for this network only: `crates/sync/src/nearby.rs`. Two ways to find computers run beside it, mDNS and `hello.rs`. An attempt that both people confirmed is finished by the engine, also when the page is closed.
+- **Without a team nothing contacts a server, except for the card of a link** (see [What must not be trusted](#what-must-not-be-trusted)). The first invite, made or used, opens the connection of a team. After "Look for devices", a second endpoint with a throwaway key is open for at most ten minutes, for this network only: `crates/sync/src/nearby.rs`. Two ways to find computers run beside it, mDNS and `hello.rs`. An attempt that both people confirmed is finished by the engine, also when the page is closed.
 - **A second process cannot use the network**, because the computer's key belongs to the running engine. So `agentmind invite` and `agentmind join` are engines themselves, and refuse to start beside another one. `agentmind team` and `agentmind remove` only need the graph and work at any time.
 
 ## Follow-ups
@@ -118,7 +118,7 @@ A follow-up is a row in the queue with the status waiting, sending, given, sent 
 - The row stays in the sender's queue until the other computer says that the agent has the message, or why not.
 - A follow-up from another computer names its sender, and does not count as the words of the person at this one, unless they called that computer theirs too ([decision 0017](adr/0017-my-other-computer.md)). The note `mine:<id>` in `meta` says so, and is never shared.
 - `agentmind tell` writes such a row for another agent session (`told`, the id of the session that wrote it). It goes by the rules for what the person here writes, but it never counts as their words: it ends no pause, it cannot go into a running turn, and the person can only remove it.
-- A task can only start in a folder where an agent has already worked.
+- A task from another computer can only start in a folder where an agent has already worked. The person at this one can choose any folder.
 
 - A message that an agent took and did not answer for five minutes comes back into the queue as one that failed (`silent.rs`), with the words that the graph has of it. When a secret, a picture or the end was left out of these, or somebody else wrote them, "Send again" sends "Continue". The rule asks what the session does: one that nobody can ask is left alone, and a closed one counts only when AgentMind gave it the message. An answer takes the row away again. The same rule and the same row serve a session whose limit is over (`resets.rs`).
 - After a stop, AgentMind looks for five seconds whether the turn ended in Codex, OpenCode and VS Code, and says "It still works" when it did not.
