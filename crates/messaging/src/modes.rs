@@ -25,7 +25,8 @@ pub fn session_modes(store: &Store, homes: &Homes, session: &str) -> Res<Modes> 
     match agent {
         Agent::Claude => Ok(claude::choices(&homes.data, session, path)),
         Agent::Codex => {
-            let can = codex::can_choose(&homes.codex, session).map_err(|why| why.to_string());
+            let home = homes.codex_of(&path.to_string_lossy())?;
+            let can = codex::can_choose(&home, session).map_err(|why| why.to_string());
             let found = modes(codex::present(path), can.is_ok());
             let open = can.is_err_and(|why| why == codex::ELSEWHERE);
             Ok(if open {

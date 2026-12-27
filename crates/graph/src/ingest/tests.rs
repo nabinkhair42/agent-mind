@@ -407,3 +407,25 @@ fn an_edit_keeps_its_own_time() {
     drop(store); // Windows does not delete an open file.
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+/// Claude Code copies the rows with their times, and says nowhere that they are copies.
+#[test]
+fn a_copy_for_another_account_has_only_what_was_said_in_it() {
+    let (dir, mut store) = setup("account-copy");
+    let (old, new) = ("old", "44444444-4444-4444-4444-444444444444");
+    crate::accounts::note_copy(&dir, new).unwrap();
+    std::thread::sleep(Duration::from_millis(5));
+    let words = crate::store::same_work("@\"Fix the cart\"", &format!("session:{old}"), "Continue");
+    let before = user("2026-01-01T00:00:00.000Z", "Fix the cart");
+    let rows = [before.clone(), user(&now(&store), &words)];
+    for (id, rows) in [(old, &rows[..1]), (new, &rows[..])] {
+        let path = dir.join(format!("{id}.jsonl"));
+        write(&path, rows);
+        Ingester::new().file(&mut store, Agent::Claude, &path).unwrap();
+    }
+    assert_eq!(messages(&store), [words.clone(), "Fix the cart".into()]);
+    let known = crate::store::before(&store.conn, &format!("session:{new}")).unwrap().unwrap().0;
+    assert_eq!((&*known, crate::store::own_words(&words)), ("session:old", "Continue"));
+    drop(store); // Windows does not delete an open file.
+    std::fs::remove_dir_all(dir).unwrap();
+}

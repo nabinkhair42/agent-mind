@@ -1,6 +1,7 @@
 //! What the add-on in an open session is asked for: a stop, an answer, and the words that wait.
 
 use super::{JOB, asked, live};
+use crate::accounts::Own;
 use crate::agents::{QUICK, claude, claude_rows};
 use crate::{Res, plugin_alive, signal};
 use agentmind::live::Answer;
@@ -9,7 +10,7 @@ use agentmind::store::held;
 use serde_json::Value;
 use std::collections::BTreeMap;
 use std::io::{BufRead, Write};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
@@ -47,17 +48,17 @@ pub fn follow(data: &Path, session: &str, out: impl Write) -> Res<()> {
 /// That the mod took it does not say that the turn ended, so Claude Code is asked. A session of the background that works on
 /// is put down as a whole: nobody has a window of it that would close, and it goes on with the next follow-up. True then,
 /// because no mod says how the turn ended.
-pub fn stop(data: &Path, session: &str, turn: &str) -> Res<bool> {
+pub fn stop(data: &Path, own: Own, session: &str, turn: &str) -> Res<bool> {
     if let Some(pid) = turn.strip_prefix(JOB) {
-        let row = open(session)?.filter(|row| row["pid"].as_u64() == pid.parse().ok());
-        return row.map_or(Ok(false), |row| put_down(session, &row));
+        let row = open(own, session)?.filter(|row| row["pid"].as_u64() == pid.parse().ok());
+        return row.map_or(Ok(false), |row| put_down(own, session, &row));
     }
     let taken = hand(data, session, "stop", turn);
     let began = Instant::now();
     let row = loop {
         std::thread::sleep(Duration::from_millis(300));
         // Without an answer nobody knows more than the mod said.
-        let Ok(row) = open(session) else { return taken.map(|()| false) };
+        let Ok(row) = open(own, session) else { return taken.map(|()| false) };
         let Some(row) = row.filter(|row| matches!(row["status"].as_str(), Some("busy" | "waiting"))) else {
             return Ok(false);
         };
@@ -66,36 +67,38 @@ pub fn stop(data: &Path, session: &str, turn: &str) -> Res<bool> {
         }
     };
     if row["kind"] == "background" {
-        return put_down(session, &row);
+        return put_down(own, session, &row);
     }
     taken.and(Err(GOES_ON.into()))
 }
 
 /// What Claude Code says about a session that is open.
-fn open(session: &str) -> Res<Option<Value>> {
-    Ok(claude_rows(&[])?.into_iter().find(|row| row["sessionId"] == session && row["pid"].is_u64()))
+fn open(own: Own, session: &str) -> Res<Option<Value>> {
+    Ok(claude_rows(own, &[])?.into_iter().find(|row| row["sessionId"] == session && row["pid"].is_u64()))
 }
 
-fn put_down(session: &str, row: &Value) -> Res<bool> {
+fn put_down(own: Own, session: &str, row: &Value) -> Res<bool> {
     let short =
         row["id"].as_str().filter(|id| row["kind"] == "background" && session.starts_with(id) && !id.is_empty());
     let Some(short) = short else { return Ok(false) };
-    claude(&["stop", short], QUICK)?.checked().map(|_| true)
+    claude(own, &["stop", short], QUICK)?.checked().map(|_| true)
 }
 
 /// A name for [`stop`] for what a session of the background does when nobody named a turn: its mod is an old one, or it waits
 /// before a turn begins, as with the question whose account it belongs to.
 pub fn job_turn(session: &str) -> Option<String> {
-    held(&JOBS).get(session).map(|pid| format!("{JOB}{pid}"))
+    held(&JOBS).get(session).map(|(pid, _)| format!("{JOB}{pid}"))
 }
 
-/// The sessions of the background with their programs, as Claude Code listed them last.
-static JOBS: Mutex<BTreeMap<String, u64>> = Mutex::new(BTreeMap::new());
+/// The program of a session in the background, and the folder of its account when the person added that one.
+type Job = (u64, Option<PathBuf>);
+/// These sessions, as Claude Code listed them last.
+static JOBS: Mutex<BTreeMap<String, Job>> = Mutex::new(BTreeMap::new());
 
-pub(crate) fn note_job(session: &str, pid: Option<u64>) {
+pub(crate) fn note_job(session: &str, job: Option<Job>) {
     let mut jobs = held(&JOBS);
-    match pid {
-        Some(pid) => jobs.insert(session.into(), pid),
+    match job {
+        Some(job) => jobs.insert(session.into(), job),
         None => jobs.remove(session),
     };
 }

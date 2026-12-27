@@ -3,15 +3,17 @@
 //! AgentMind never starts this server, and asks only for sessions that are open in it.
 
 use super::told::{Told, answers};
+use crate::accounts::{codex, enter};
 use crate::agents::{launch, read};
 use crate::local::{LIMIT, Until, wait};
 use crate::vscode::Host;
-use crate::{LiveSession, Res, Tell};
+use crate::{Agent, LiveSession, Res, Tell};
 use agentmind::live::{Answer, Did};
 use agentmind::models::Choice;
 use serde_json::{Value, json};
+use std::collections::BTreeMap;
 use std::io::{ErrorKind, Read, Write};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Stdio};
 use std::sync::Mutex;
 use std::sync::mpsc::{Receiver, RecvTimeoutError};
@@ -73,6 +75,7 @@ fn connect(home: &Path) -> Res<Option<Host>> {
         return Ok(None);
     }
     let mut child = launch("codex", &|command| {
+        enter(command, Agent::Codex, codex(home));
         command.args(["app-server", "proxy", "--sock"]).arg(&socket);
         command.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null());
         Ok(())
@@ -122,8 +125,11 @@ pub fn switch(home: &Path, session: &str, choice: &Choice) -> Res<()> {
 
 /// Notes which open sessions are in this server, and so take words into a running turn.
 pub fn note_joins(home: &Path, live: &mut [LiveSession]) {
-    static LAST: Mutex<(Option<Instant>, Vec<String>)> = Mutex::new((None, Vec::new()));
+    /// When each account's server was asked, and what it had open.
+    type Asked = BTreeMap<PathBuf, (Option<Instant>, Vec<String>)>;
+    static LAST: Mutex<Asked> = Mutex::new(BTreeMap::new());
     let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
+    let last = last.entry(home.into()).or_default();
     last.1.retain(|known| live.iter().any(|session| session.session == *known));
     // A session stays where it was opened. Each question starts a program, so one that is elsewhere is not asked for all the time.
     let new = live.iter().any(|session| session.busy == Some(true) && !last.1.contains(&session.session));

@@ -8,6 +8,7 @@ The goal is one row of "yes" for every feature. "no" means not built yet, "impos
 | Follow an answer as it is written | yes | yes | yes | yes | yes | yes | yes | yes | yes | after each step¹⁷ |
 | Start a task | yes | yes | yes | yes⁴ | yes | yes | yes | yes | yes | no¹⁸ |
 | Another provider's chat goes on in it | yes | yes | yes | yes⁴ | yes | yes | yes | yes | yes | no¹⁸ |
+| Several accounts at the same time | yes | yes | impossible¹⁹ | impossible¹⁹ | impossible¹⁹ | impossible¹⁹ | impossible¹⁹ | no¹⁹ | no¹⁹ | no¹⁹ |
 | Send a follow-up | yes | yes | yes | yes | yes | yes | yes | yes | yes | no¹⁸ |
 | Go on with a finished session from "My device" | yes | yes | yes | yes | yes | yes | yes | yes | yes | no¹⁸ |
 | Send now, into the running turn | yes | yes | yes | yes | yes | impossible¹ | yes | yes | no¹ | no¹⁸ |
@@ -58,3 +59,4 @@ The notes in the table:
 - ¹⁶ In the Claude desktop app the plan is approved in the app, and only words go from here. Codex and OpenCode have no request for a plan: the next message goes on after it. The Agent Client Protocol names none either; what one of its five providers adds of its own was not looked into.
 - ¹⁷ Those of the command line, the desktop app and the new code of the extension, [from Cline's public source](agents.md#transcripts), never tried with a real one. Older tasks of the extension are in another format and are not read. Cline writes a session down after each step, so nothing shows in between.
 - ¹⁸ Cline has a server for the same protocol, but [important parts of it are broken](agents.md#why-nothing-is-sent-to-cline). Until they are repaired, its sessions are only shown, and another provider can go on with them.
+- ¹⁹ OpenCode has one active login for the whole computer, and its terms forbid several to get around limits. Antigravity has one login in the system's keychain, Cursor documents no second one, and Copilot only with a token that AgentMind would have to keep. Kiro and Grok Build have a folder that can be another one, but two logins there were not tried yet. Of Cline nothing was looked up. [More](agents.md#several-accounts)

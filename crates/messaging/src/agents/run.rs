@@ -36,11 +36,20 @@ pub(crate) fn run_with(
     env: &[(&str, &str)],
     limit: Duration,
 ) -> Res<Output> {
-    let mut child = launch(program, &|command| {
-        command.args(args).envs(env.iter().copied()).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
+    let set = |command: &mut Command| {
+        command.envs(env.iter().copied());
         if let Some(folder) = folder {
             command.current_dir(folder);
         }
+    };
+    run_set(program, args, &set, limit)
+}
+
+/// `set` changes the command before it starts.
+pub(crate) fn run_set(program: &str, args: &[&str], set: &dyn Fn(&mut Command), limit: Duration) -> Res<Output> {
+    let mut child = launch(program, &|command| {
+        command.args(args).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
+        set(command);
         Ok(())
     })?;
     let (out, err) = (read(child.stdout.take()), read(child.stderr.take()));

@@ -65,6 +65,7 @@ fn an_empty_box_stops_the_turn_that_runs_and_one_with_text_sends(cx: &mut TestAp
         paused: None,
         rights: None,
         earlier: Vec::new(),
+        account: None,
         speaks: None,
     };
     let (composer, cx) = cx.add_window_view(|window, cx| {

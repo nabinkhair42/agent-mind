@@ -1,8 +1,10 @@
 //! What is left of the subscriptions, on this computer and on the person's other ones.
 
-use super::{App, Reply, text};
+use super::accounts::Accounts;
+use super::{App, Login, Reply, text};
 use crate::graph::Agent;
 use agentmind::live;
+use agentmind::store::held;
 use agentmind::usage::{self, Limit};
 use agentmind::usage_by_time::HERE;
 use rusqlite::{Connection, Result};
@@ -11,10 +13,20 @@ use rusqlite::{Connection, Result};
 #[derive(Clone, PartialEq, Debug)]
 pub struct Allowance {
     pub agent: Agent,
+    /// Whose it is, when the agent has several accounts on this computer.
+    pub account: Option<Login>,
     /// When that was, in seconds since 1970.
     pub at: i64,
     /// The shortest one first.
     pub windows: Vec<Span>,
+}
+
+impl Allowance {
+    /// As `usage_by_time::Part` names the same one.
+    pub fn provider(&self) -> String {
+        let agent = self.agent.name();
+        self.account.as_ref().map_or(agent.into(), |account| format!("{agent}/{}", account.name))
+    }
 }
 
 /// One window of a subscription.
@@ -55,25 +67,30 @@ impl App {
                 near.map(|near| near.live.limits.into_iter().take(20).map(Limit::checked).collect()).unwrap_or_default()
             }
         };
-        read(conn, limits).map_err(text)
+        // Those of another computer never name an account.
+        let known = computer.is_none().then(|| held(&self.accounts));
+        read(conn, limits, known.as_deref()).map_err(text)
     }
 }
 
-/// `limits` are by agent.
-fn read(conn: &Connection, limits: Vec<Limit>) -> Result<Vec<Allowance>> {
+/// `limits` are by agent and account.
+fn read(conn: &Connection, limits: Vec<Limit>, known: Option<&Accounts>) -> Result<Vec<Allowance>> {
     let now = live::now();
     let mut clock = conn.prepare_cached("SELECT strftime('%Y-%m-%d %H:%M', ?1, 'unixepoch', 'localtime')")?;
     let mut all: Vec<Allowance> = Vec::new();
     for limit in limits {
-        let Some(agent) = Agent::named(&limit.agent) else { continue };
+        let of = Agent::named(&limit.agent).map(|agent| (agent, None));
+        let added = || known?.account(&limit.agent).map(|account| (account.agent, Some(&*account.id)));
+        let Some((agent, id)) = of.or_else(added) else { continue };
+        let account = known.and_then(|known| known.login(agent, id));
         let until = limit
             .until
             .map(|until| Ok::<_, rusqlite::Error>((until, clock.query_row([until], |r| r.get(0))?)))
             .transpose()?;
         let window = Span { minutes: limit.minutes, used: (!limit.is_over(now)).then_some(limit.used as i64), until };
-        match all.last_mut().filter(|left| left.agent == agent) {
+        match all.last_mut().filter(|left| left.agent == agent && left.account == account) {
             Some(left) => left.windows.push(window),
-            None => all.push(Allowance { agent, at: limit.at, windows: vec![window] }),
+            None => all.push(Allowance { agent, account, at: limit.at, windows: vec![window] }),
         }
     }
     Ok(all)

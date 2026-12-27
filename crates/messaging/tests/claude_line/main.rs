@@ -178,7 +178,7 @@ fn claude_code_runs_on_a_line_of_ours() {
 }
 
 fn a_task_and_what_follows_it(lab: &mut Lab, project: &Path) {
-    let id = start_in(&lab.store, &lab.homes, Agent::Claude, project, "Begin", &Choice::default()).unwrap();
+    let id = start_in(&lab.store, &lab.homes, Agent::Claude, project, None, "Begin", &Choice::default()).unwrap();
     lab.rests(&id);
     let live = lab.live(&id).unwrap();
     assert!(live.can_send && live.joins && live.blocked.is_none());

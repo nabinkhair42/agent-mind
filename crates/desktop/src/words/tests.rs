@@ -1,6 +1,8 @@
 use super::queue::held_back;
 use super::*;
-use crate::app::{ADD_ON_MISSING, ADD_ON_OFF, ADD_ON_STARTING, Allowance, Blocked, Followup, REFUSED, Span, Way};
+use crate::app::{
+    ADD_ON_MISSING, ADD_ON_OFF, ADD_ON_STARTING, Allowance, Blocked, Followup, Login, REFUSED, Span, Way,
+};
 use crate::graph::{Ended, Removed, Rights};
 
 #[test]
@@ -20,7 +22,7 @@ fn money_and_what_is_left_read_naturally() {
     let week = window(10_080, Some(31), 3 * 86_400, "2027-01-22 09:00");
     assert_eq!([&five, &week].map(|w| used(w, now)), ["62% used, new at 14:05", "31% used, new on Friday"]);
     assert_eq!(used(&window(43_200, Some(5), 20 * 86_400, "2027-02-04 09:00"), now), "5% used, new on 4 Feb");
-    let mut both = Allowance { agent: Agent::Claude, at: now - 60, windows: vec![five, week] };
+    let mut both = Allowance { agent: Agent::Claude, account: None, at: now - 60, windows: vec![five, week] };
     assert_eq!(left(&both, now).unwrap(), "5 hours 62%, week 31% used");
     (both.at, both.windows[0].used) = (now - 3 * 3600, None);
     assert_eq!(
@@ -453,4 +455,13 @@ fn an_agent_says_how_long_it_took_or_when_it_was_last_heard() {
         [SubAgentState::Working, SubAgentState::Finished, SubAgentState::Unknown].map(time),
         ["10 min", "5 min", "14:05"]
     );
+}
+
+#[test]
+fn another_account_is_named_and_the_person_hears_what_it_gets() {
+    let work = Login { id: Some("claude-2".into()), name: "Work".into() };
+    assert_eq!([with_account("Codex", Some(&work)), with_account("Codex", None)], ["Codex · Work", "Codex"]);
+    let whole = "Work gets the whole conversation, and its organization may be able to read it.";
+    assert_eq!(other_account("Work", Some(Agent::Claude)), whole);
+    assert!(other_account("Work", Some(Agent::Codex)).starts_with("Work gets a summary"));
 }

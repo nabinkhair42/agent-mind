@@ -54,6 +54,8 @@ pub enum Did {
     Attached(String),
     /// The person wants the worktree of the session back.
     Restore,
+    /// The person wants another account to go on, with the id that `Login` has.
+    OtherAccount(Option<String>),
 }
 
 pub struct Composer {

@@ -1,6 +1,7 @@
 //! The list of sessions, with the state and the latest line of each, and the projects and folders they work in.
 
 use super::{Agent, Graph, Known, Rights, Worktree};
+use agentmind::accounts::{self, Login};
 use agentmind::models::{self, Choice};
 use agentmind::pictures;
 use agentmind::secrets::clean;
@@ -65,6 +66,8 @@ pub struct Session {
     pub at: i64,
     /// Not known for a teammate's session that is not open, when an older AgentMind sent it.
     pub agent: Option<Agent>,
+    /// Which of the accounts of its agent it has. None when there is only one, when it was removed, and on another computer.
+    pub account: Option<Login>,
     /// The name of the teammate's computer it is on. None for this one.
     pub computer: Option<String>,
     pub state: State,
@@ -181,7 +184,7 @@ impl Graph {
     /// Every session, latest activity first. Follow-ups are left for the caller to count.
     pub fn sessions(&self, live: &LiveMap) -> Result<Vec<Session>> {
         let store = self.list();
-        let sources = sources(&store.conn)?;
+        let (sources, logins) = (sources(&store.conn)?, accounts::by_session(&store.conn)?);
         let mut known = held(&self.latest);
         // The projects of every session first, from the few project nodes: a join from each session would look up
         // two rows at random for each of them. The plus keeps SQLite from walking every node in the order of ids.
@@ -229,6 +232,7 @@ impl Graph {
                         .and_then(|o| Agent::named(&o.agent))
                         .or(source.map(|s| s.0))
                         .or_else(|| told_agent(&body)),
+                    account: logins.get(&id).cloned(),
                     state: match open.map(|o| o.busy) {
                         Some(Some(true)) => State::Working,
                         Some(Some(false)) => State::Ready,

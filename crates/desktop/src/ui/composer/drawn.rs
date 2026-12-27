@@ -12,7 +12,7 @@ use crate::ui::picker::{self, Looks};
 use crate::ui::popup::Opens;
 use crate::ui::{SendNow, StopEditing, folder, icons, session_menu};
 use agentmind_desktop::app::Mode;
-use agentmind_desktop::graph::{Agent, Session, State};
+use agentmind_desktop::graph::{Agent, Paused, Session, State};
 use agentmind_desktop::task::Picked;
 use agentmind_desktop::words::{self, AddOn, Notice, Step};
 use gpui_kit::component::{
@@ -119,6 +119,26 @@ impl Composer {
 
     /// A few words below the text, all of it for the pointer, and what can be done about it.
     fn line(&self, now: &Now, notice: Option<Notice>, cx: &mut Context<Self>) -> Option<Div> {
+        let credit = matches!(now.session.paused, Some(Paused::Credit { .. })) && now.session.earlier_one().is_none();
+        let accounts = if credit { self.shared.other_accounts(&now.session) } else { Vec::new() };
+        // There is room for one. The menu of the title has all of them.
+        let accounts: Vec<_> = accounts
+            .into_iter()
+            .take(1)
+            .map(|login| {
+                let name = SharedString::from(words::go_on_as(&login));
+                small_button(name.clone(), name, cx)
+                    .on_click(cx.listener(move |_, _, _, cx| cx.emit(Did::OtherAccount(login.id.clone()))))
+            })
+            .collect();
+        let notice = match words::out_of_credit(&now.session, &self.today) {
+            Some(out) if !accounts.is_empty() => {
+                // The buttons need the room. The pointer shows until when.
+                let step = notice.and_then(|notice| notice.step);
+                Some(Notice { short: "Out of credit".into(), whole: out, step })
+            }
+            _ => notice,
+        };
         let Notice { short, whole, step } = match notice {
             _ if let Some(note) = &now.note => Notice { short: note.to_string(), whole: note.to_string(), step: None },
             _ if self.is_stopping() => Notice { short: "Stopping".into(), whole: "Stopping".into(), step: None },
@@ -146,7 +166,7 @@ impl Composer {
             }
             false => known(short, whole).into_any_element(),
         };
-        Some(h_flex().min_w_0().gap(theme::CLOSE).child(words).children(step))
+        Some(h_flex().min_w_0().gap(theme::CLOSE).child(words).children(step).children(accounts))
     }
 
     /// Who receives the text: a menu, or only words where nothing can be chosen.

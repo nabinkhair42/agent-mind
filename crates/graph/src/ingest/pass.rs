@@ -22,6 +22,8 @@ pub(crate) struct Pass {
     pub subagent: bool,
     /// The sub-agent itself. None for a session, and for a helper of Claude Code that nobody started.
     pub agent: Option<Subagent>,
+    /// Set for a copy that goes on with another account: when it began. The rows from before are those of the other session.
+    pub(super) since: Option<String>,
     /// Set for a thread Codex imported from Claude Code: whether the original can still be read.
     pub(super) imported: Option<bool>,
     /// When the current Codex turn started, in seconds. Imported rows carry the import date instead.
@@ -91,6 +93,7 @@ impl Pass {
             subagent: parent.is_some(),
             agent: None,
             session,
+            since: None,
             imported: None,
             turn: None,
             last: Turn::default(),

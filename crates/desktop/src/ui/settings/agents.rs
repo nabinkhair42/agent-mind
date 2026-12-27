@@ -2,9 +2,10 @@
 
 use super::super::parts::{self, Tone};
 use super::super::{Shared, icons::mark};
+use super::accounts::Accounts;
 use super::{Page, card, heading, row, still_loading};
 use crate::theme;
-use agentmind_desktop::app::AgentState;
+use agentmind_desktop::app::{AgentState, App as Backend};
 use agentmind_desktop::graph::{Agent, Session};
 use agentmind_desktop::settings::{Standing, absent, change_add_on, standing};
 use agentmind_desktop::words::{self, AddOn};
@@ -40,6 +41,8 @@ pub struct Agents {
     failed: Option<String>,
     /// Sessions of Claude Code go on with whoever is signed in, because the person said so once.
     any_account: bool,
+    /// Those that can have several.
+    accounts: Vec<(Agent, Entity<Accounts>)>,
     _watch: Subscription,
 }
 
@@ -49,8 +52,11 @@ impl Agents {
         let watch = cx.observe_window_activation(window, |this, window, cx| {
             if window.is_window_active() {
                 this.check(cx);
+                this.accounts.iter().for_each(|(_, accounts)| accounts.update(cx, |accounts, cx| accounts.back(cx)));
             }
         });
+        let several = AGENTS.into_iter().filter(|agent| Backend::takes_accounts(*agent));
+        let accounts = several.map(|agent| (agent, cx.new(|cx| Accounts::new(shared.clone(), agent, cx)))).collect();
         let mut this = Self {
             shared,
             sessions,
@@ -59,6 +65,7 @@ impl Agents {
             changing: false,
             failed: None,
             any_account: false,
+            accounts,
             _watch: watch,
         };
         this.check(cx);
@@ -219,7 +226,12 @@ impl Agents {
                 "Sessions of another Claude account go on with the one you are signed in with, without a question.";
             row("any-account-note", ANY_ACCOUNT, Ok(note.into()), switch, cx).into_any_element()
         });
-        card(name, Some(state.into_any_element()), std::iter::once(said.into_any_element()).chain(any), None, cx)
+        // Without its program nobody can sign in.
+        let found = matches!(self.found[ix], Some(AgentState::Found { .. }));
+        let accounts = self.accounts.iter().find(|(of, _)| *of == agent && found);
+        let accounts = accounts.map(|(_, accounts)| accounts.clone().into_any_element());
+        let rows = std::iter::once(said.into_any_element()).chain(accounts).chain(any);
+        card(name, Some(state.into_any_element()), rows, None, cx)
     }
 }
 
@@ -262,5 +274,13 @@ impl Render for Agents {
             .w_full()
             .child(heading(Page::Agents, cx))
             .child(v_flex().gap(theme::NEAR).children(here).children(last))
+            .child(
+                div()
+                    .pt(theme::NEAR)
+                    .px(theme::NEAR)
+                    .text_size(theme::SMALL)
+                    .text_color(cx.theme().muted_foreground)
+                    .child("Only Claude Code and Codex can have two accounts here at the same time."),
+            )
     }
 }

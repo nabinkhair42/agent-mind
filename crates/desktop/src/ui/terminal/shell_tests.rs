@@ -13,7 +13,7 @@ fn only_a_mac_without_a_language_gets_one() {
 
 #[test]
 fn a_folder_that_is_gone_is_said() {
-    let started = Shell::start(Path::new("/none/at/all"), SIZE, true, async_channel::unbounded().0);
+    let started = Shell::start(Path::new("/none/at/all"), &[], SIZE, true, async_channel::unbounded().0);
     assert_eq!(started.err().map(|e| e.kind()), Some(io::ErrorKind::NotFound));
 }
 

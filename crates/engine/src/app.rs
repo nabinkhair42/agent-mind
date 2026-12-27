@@ -1,6 +1,7 @@
 //! Everything the engine can be asked for. All calls but `open` and `start` touch the disk or wait for a program,
 //! so never make them on the window's thread.
 
+mod accounts;
 mod begin;
 mod delete;
 mod devices;
@@ -13,6 +14,8 @@ mod talk;
 mod work;
 mod wrote;
 
+use accounts::Accounts;
+pub use accounts::Login;
 use devices::too_old;
 pub(crate) use files::there;
 pub use log::Log;
@@ -76,6 +79,8 @@ pub struct App {
     known: Mutex<Option<(String, PathBuf, Compare)>>,
     /// By the computer and the agent, the modes for a new task of an agent that has to be asked for them.
     task_modes: Mutex<HashMap<(String, &'static str), Vec<Mode>>>,
+    /// Those that the person added. Only this engine changes them.
+    accounts: Mutex<Accounts>,
     /// The system frees it when the program ends, also after a crash.
     _lock: File,
 }
@@ -227,6 +232,7 @@ impl App {
 
     fn with(folders: Folders, network: Network, lock: File) -> Self {
         Self {
+            accounts: Mutex::new(Accounts::read(&folders.data)),
             folders,
             graph: OnceLock::new(),
             agents: Arc::default(),

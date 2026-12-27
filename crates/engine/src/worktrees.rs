@@ -40,12 +40,14 @@ impl App {
     pub fn start_in_worktree(
         &self,
         agent: Agent,
+        account: Option<&str>,
         project: &str,
         start: &str,
         task: &str,
         choice: &Choice,
     ) -> Reply<String> {
         there(project)?;
+        let account = self.account(agent, account)?;
         let store = Store::open(&self.folders.graph()).map_err(text)?;
         let id: String = store.conn.query_row("SELECT lower(hex(randomblob(4)))", [], |r| r.get(0)).map_err(text)?;
         let repository = Path::new(project)
@@ -55,7 +57,10 @@ impl App {
         let main = worktree::of(repository).and_then(|tree| tree.main).unwrap_or_else(|| repository.into());
         let root = self.own_worktrees().join(&id).join(folder_name(&main));
         let place = git::make(Path::new(project), start, &root, &branch_name(task, &id)).map_err(text)?;
-        let started = self.agents.start_in(&self.folders, agent, &place, task, choice).map_err(|e| clean(&text(e)));
+        let started = self
+            .agents
+            .start_in(&self.folders, agent, account.as_ref(), &place, task, choice)
+            .map_err(|e| clean(&text(e)));
         if started.as_ref().is_err_and(|why| !why.contains(RUNNING)) {
             // When somebody has worked there after all, it stays.
             let _ = git::undo(&main, &root);

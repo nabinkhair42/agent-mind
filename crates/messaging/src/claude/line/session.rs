@@ -3,8 +3,9 @@
 
 use super::cut_off;
 use super::now::{Note, Now};
+use crate::accounts;
 use crate::agents::{QUICK, SLOW, collect, read};
-use crate::claude::{MODE, config, refused, wake};
+use crate::claude::{MODE, refused, wake};
 use crate::delivery::{Sent, UNSURE};
 use crate::pipe::Pipe;
 use crate::{Agent, Blocked, Command, Error, LiveSession, Res, What, signal};
@@ -40,7 +41,7 @@ type Timed = (Did, i64);
 pub enum Opens<'a> {
     New,
     Old,
-    /// A new session that knows what this one does.
+    /// A new session that knows what this one does. Of another account it is named by its transcript.
     Copy(&'a str),
 }
 
@@ -53,6 +54,8 @@ pub struct Rights {
     pub free: bool,
     /// It may go on with another account, because the person said yes.
     pub switched: bool,
+    /// The folder of its account, when the person added that one.
+    pub own: Option<PathBuf>,
 }
 
 pub struct Session {
@@ -88,11 +91,12 @@ impl Session {
                 Opens::Old => command.args(["--resume", id]),
                 Opens::Copy(from) => command.args(["--resume", from, "--fork-session", "--session-id", id]),
             };
-            if rights.switched {
+            // A copy needs no such word.
+            if rights.switched && !matches!(opens, Opens::Copy(_)) {
                 command.arg("--allow-account-switch");
             }
             command.args(options).current_dir(folder).stderr(Stdio::piped()).env(OURS, "1").env(STATES, "1");
-            command.envs(config().map(|folder| ("CLAUDE_CONFIG_DIR", folder)));
+            accounts::enter(command, Agent::Claude, rights.own.as_deref());
             Ok(())
         };
         let (pipe, output) = Pipe::open("claude", &setup, |child| errors = child.stderr.take())?;

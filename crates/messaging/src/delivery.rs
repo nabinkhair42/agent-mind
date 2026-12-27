@@ -114,12 +114,17 @@ fn hand_over(store: &Store, homes: &Homes, session: &LiveSession, followup: &Cla
         // The person took "My device" back while it waited.
         _ if !followup.by_person() && choice.mode.is_some() => Err(modes::NOT_YOURS.into()),
         agent if let Err(why) = free::check(store, homes, agent, &session.session, followup) => Err(why),
-        Agent::Codex if *now && codex::join(&homes.codex, &session.session, key, text)? => Ok(()),
         Agent::Codex => {
+            // One that is not read yet is open, and its account is found by that.
+            let home = match source(store, &session.session)? {
+                Some((path, _)) => homes.codex_of(&path)?,
+                None => codex::home_of(homes, &session.session),
+            };
+            if *now && codex::join(&home, &session.session, key, text)? {
+                return Ok(());
+            }
             let may_start = followup.sender.is_none() || may_start(store, Agent::Codex, &session.session)?;
-            free::around(&homes.data, &session.session, choice, || {
-                codex::send(&homes.codex, session, text, may_start, choice)
-            })
+            free::around(&homes.data, &session.session, choice, || codex::send(&home, session, text, may_start, choice))
         }
         _ if runs_itself(store, &session.session)? => {
             acp::send(store, &homes.data, session, followup, followup.sender.is_none())

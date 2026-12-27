@@ -1,5 +1,6 @@
 //! Finds running agent sessions, delivers queued follow-ups to them and starts new ones.
 
+pub mod accounts;
 mod acp;
 mod agents;
 mod ask;
@@ -26,12 +27,16 @@ mod sizes;
 mod tell;
 mod vscode;
 
-pub use agents::{CLAUDE_NEEDED, RUNNING, add_mod, agent, loads_alone, models, move_mod, remove_mod};
+pub use accounts::Account;
+pub use agents::{
+    CLAUDE_NEEDED, RUNNING, add_mod, add_mod_to_new, agent_with_accounts as agent, loads_alone, models, move_mod,
+    remove_mod,
+};
 pub use ask::{ANSWER_TIME, ANSWERS, Asked, COPY, answer, answer_there, answered, questions, told};
 use begin::known_project;
 pub use begin::{
-    Again, REFUSED, again, can_start, copies, fork, has_transcript, refuses, start, start_from, start_in, start_modes,
-    stuck, task_models, task_modes,
+    Again, REFUSED, again, can_start, copies, copy_to, fork, has_transcript, refuses, start, start_from, start_in,
+    start_modes, stuck, task_models, task_modes,
 };
 pub use blocked::{ADD_ON_MISSING, ADD_ON_OFF, ADD_ON_RELOAD, ADD_ON_STARTING, Blocked, CLAUDE_SILENT};
 #[doc(hidden)]
@@ -282,7 +287,7 @@ pub fn listen(homes: &Homes, agent: Agent, session: &str, tell: &mut Tell) -> Re
         _ if acp::has(session) => acp::listen(session, tell),
         Agent::Claude => claude::listen(&homes.data, session, tell),
         Agent::Copilot => vscode::listen(&homes.vscode, session, tell),
-        Agent::Codex => codex::listen(&homes.codex, session, tell),
+        Agent::Codex => codex::listen(&codex::home_of(homes, session), session, tell),
         Agent::OpenCode => opencode::listen(&homes.opencode, session, tell),
         _ => Ok(false),
     }
@@ -321,28 +326,35 @@ pub fn stop(store: &Store, homes: &Homes, session: &str, turn: &str) -> Res<()> 
 /// False when the turn was over before.
 fn stop_there(store: &Store, homes: &Homes, session: &str, turn: &str) -> Res<bool> {
     // Only this computer's own sessions have one.
-    Ok(match source(store, session)?.map(|(path, _)| Agent::of_source(&path)) {
-        // These can be too new for the graph.
-        _ if acp::has(session) => acp::stop(session, turn),
-        _ if claude::line::has(session) => claude::stop(&homes.data, session, turn)?,
+    // These can be too new for the graph.
+    if acp::has(session) {
+        return Ok(acp::stop(session, turn));
+    }
+    if claude::line::has(session) {
+        return claude::stop(&homes.data, None, session, turn);
+    }
+    let path = source(store, session)?.ok_or("That session is not on this computer.")?.0;
+    Ok(match Agent::of_source(&path) {
         // Its mod says how a turn ended that it stopped, see `claude_ended`.
-        Some(Agent::Claude) => claude::stop(&homes.data, session, turn)?,
-        Some(Agent::Codex) => {
-            codex::stop(&homes.codex, session, turn)?
-                && ends(store, session, || codex::runs(&homes.codex, session, turn))?
+        Agent::Claude => {
+            let own = accounts::own(&homes.data, Path::new(&path))?;
+            claude::stop(&homes.data, own.as_deref(), session, turn)?
         }
-        Some(Agent::OpenCode) => {
+        Agent::Codex => {
+            let home = homes.codex_of(&path)?;
+            codex::stop(&home, session, turn)? && ends(store, session, || codex::runs(&home, session, turn))?
+        }
+        Agent::OpenCode => {
             opencode::stop(&homes.opencode, session, turn)?
                 && ends(store, session, || opencode::runs(&homes.opencode, session, turn))?
         }
-        Some(Agent::Copilot) => {
+        Agent::Copilot => {
             vscode::stop(&homes.vscode, session, turn)?
                 && ends(store, session, || vscode::runs_turn(&homes.vscode, session, turn))?
         }
-        Some(Agent::Antigravity | Agent::Kiro | Agent::Cursor | Agent::Grok | Agent::Cline) => {
+        Agent::Antigravity | Agent::Kiro | Agent::Cursor | Agent::Grok | Agent::Cline => {
             return Err("AgentMind does not run this session, so it cannot stop it.".into());
         }
-        None => return Err("That session is not on this computer.".into()),
     })
 }
 
@@ -393,7 +405,7 @@ fn permit_there(store: &Store, homes: &Homes, session: &str, id: &str, answer: &
     let (path, _) = source(store, session)?.ok_or("That session is not on this computer.")?;
     match Agent::of_source(&path) {
         Agent::Claude => claude::permit(store, &homes.data, session, id, answer),
-        Agent::Codex => codex::permit(&homes.codex, session, id, answer),
+        Agent::Codex => codex::permit(&homes.codex_of(&path)?, session, id, answer),
         Agent::OpenCode => opencode::permit(&homes.opencode, session, id, answer),
         Agent::Copilot => vscode::permit(&homes.vscode, session, id, answer),
         Agent::Antigravity | Agent::Kiro | Agent::Cursor | Agent::Grok | Agent::Cline => {
@@ -439,10 +451,14 @@ pub fn live_sessions(store: &Store, homes: &Homes, agent: Agent) -> Res<Vec<Live
     match agent {
         Agent::Claude => claude::sessions(store, &homes.data),
         Agent::Codex => {
-            let mut live = codex::sessions(&homes.codex);
-            codex::note_busy(store, &mut live)?;
-            codex::note_joins(&homes.codex, &mut live);
-            Ok(live)
+            let mut all = Vec::new();
+            for home in homes.codexes() {
+                let mut live = codex::sessions(&home);
+                codex::note_busy(store, &mut live)?;
+                codex::note_joins(&home, &mut live);
+                all.append(&mut live);
+            }
+            Ok(all)
         }
         Agent::OpenCode => opencode::sessions(&homes.opencode, &[]),
         Agent::Copilot => Ok([vscode::sessions(&homes.vscode, &[])?, acp::sessions(store, agent)?].concat()),
@@ -525,11 +541,12 @@ fn data_folder_of(db: &Connection) -> Option<&Path> {
 /// none. Can take ten seconds. Whether it still can is looked at again when the follow-up goes.
 pub fn session_models(store: &Store, homes: &Homes, session: &str) -> Res<Vec<Model>> {
     let Some((path, _)) = source(store, session)? else { return Err("That session is not on this computer.".into()) };
+    let own = accounts::own(&homes.data, Path::new(&path))?;
     match Agent::of_source(&path) {
-        Agent::Claude => {
-            claude::can_choose(&homes.data, session, Path::new(&path)).and_then(|()| models(homes, Agent::Claude))
-        }
-        Agent::Codex => codex::can_choose(&homes.codex, session).and_then(|()| models(homes, Agent::Codex)),
+        Agent::Claude => claude::can_choose(&homes.data, session, Path::new(&path))
+            .and_then(|()| models(homes, Agent::Claude, own.as_deref())),
+        Agent::Codex => codex::can_choose(&homes.codex_of(&path)?, session)
+            .and_then(|()| models(homes, Agent::Codex, own.as_deref())),
         Agent::OpenCode => opencode::models(&homes.opencode, session),
         Agent::Copilot if vscode::wrote(Path::new(&path)) => vscode::models(&homes.vscode, session),
         agent if acp::takes(&path) => acp::session_models(&homes.data, agent, session),

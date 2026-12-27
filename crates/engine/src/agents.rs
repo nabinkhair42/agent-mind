@@ -398,10 +398,18 @@ impl Agents {
     }
 
     /// Starts a task in a folder that the person at this computer chose, or that was made for it, and returns its session's id.
-    pub fn start_in(&self, folders: &Folders, agent: Agent, folder: &Path, task: &str, choice: &Choice) -> Res<String> {
+    pub fn start_in(
+        &self,
+        folders: &Folders,
+        agent: Agent,
+        account: Option<&messaging::Account>,
+        folder: &Path,
+        task: &str,
+        choice: &Choice,
+    ) -> Res<String> {
         // Its own connection, because the agent can take half a minute.
         let store = Store::open(&folders.graph())?;
-        let id = messaging::start_in(&store, &folders.homes(), agent, folder, task, choice)?;
+        let id = messaging::start_in(&store, &folders.homes(), agent, folder, account, task, choice)?;
         self.wake();
         Ok(format!("session:{id}"))
     }

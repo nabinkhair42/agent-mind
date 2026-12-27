@@ -2,6 +2,7 @@
 //! that ends there, so the session itself stays whole (`docs/adr/0015-a-copy-goes-on.md`). The new words wait for the copy
 //! in the queue like any follow-up, so what holds there for rights, pictures and the model holds here too.
 
+use crate::accounts::{self, Own};
 use crate::agents::{ask, client};
 use crate::ask::run;
 use crate::delivery::with_pictures;
@@ -110,19 +111,21 @@ fn cut(store: &Store, homes: &Homes, message: &Message, text: &str, choice: &Cho
         )
         .into());
     }
+    let account = accounts::of(&homes.data, Path::new(&message.path))?;
+    let own = account.as_ref().map(|account| &*account.folder);
     let (copy, transcript) = match agent {
         Agent::Claude => {
             if !has_transcript(store, message.session)? {
                 return Err(Blocked::TranscriptGone.into());
             }
             let folder = known_project(store, &message.cwd)?;
-            match claude_copy(store, message, &folder, ends)? {
+            match claude_copy(store, message, own, &folder, ends)? {
                 Some((copy, transcript)) => (copy, Some(transcript)),
                 // Nothing was said before it.
-                None => return start_in(store, homes, agent, &folder, text, choice),
+                None => return start_in(store, homes, agent, &folder, account.as_ref(), text, choice),
             }
         }
-        Agent::Codex => codex_copy(store, homes, message, ends)?,
+        Agent::Codex => codex_copy(store, homes, message, own, ends)?,
         Agent::OpenCode => {
             let (db, id) = message.path.rsplit_once('#').ok_or(GONE)?;
             let before = if ends == Ends::Before {
@@ -194,18 +197,24 @@ fn id(value: &Value) -> Option<String> {
 /// The id of the copy and its transcript. None when there is nothing before the message.
 // shortcut: Claude Code documents the place of the cut only for a run without a window, and says nothing when it is left
 // out. So the copy is made by such a run, looked at, and then goes on like any finished session.
-fn claude_copy(store: &Store, message: &Message, folder: &Path, ends: Ends) -> Res<Option<(String, PathBuf)>> {
+fn claude_copy(
+    store: &Store,
+    message: &Message,
+    own: Own,
+    folder: &Path,
+    ends: Ends,
+) -> Res<Option<(String, PathBuf)>> {
     let path = Path::new(&message.path);
     let (start, row) = row(message, path)?;
-    let own = id(&row["uuid"]).ok_or(GONE)?;
+    let this = id(&row["uuid"]).ok_or(GONE)?;
     let (keep, gone) = if ends == Ends::Before {
         let before = "SELECT EXISTS (SELECT 1 FROM edge WHERE dst = 'session:' || ?1 AND rel = 'said_in' AND CAST(substr(src, length('message:' || ?1 || ':') + 1) AS INTEGER) < ?2)";
         let before: bool = store.conn.query_row(before, params![message.session, start as i64], |r| r.get(0))?;
         let Some(keep) = id(&row["parentUuid"]).filter(|_| before) else { return Ok(None) };
-        (keep, Some(own))
+        (keep, Some(this))
     } else {
-        let next = first(path, start, &own, |row| if row["parentUuid"] == *own { id(&row["uuid"]) } else { None })?;
-        (own, next)
+        let next = first(path, start, &this, |row| if row["parentUuid"] == *this { id(&row["uuid"]) } else { None })?;
+        (this, next)
     };
     let new = uuid()?;
     let at = format!("--resume-session-at={keep}");
@@ -222,7 +231,7 @@ fn claude_copy(store: &Store, message: &Message, folder: &Path, ends: Ends) -> R
         "--verbose",
     ]);
     let note = json!({ "type": "user", "parent_tool_use_id": null, "isSynthetic": true, "shouldQuery": false, "message": { "role": "user", "content": NOTE } });
-    let (_, err) = run("claude", &args, folder, &format!("{note}\n"), LIMIT)?;
+    let (_, err) = run((Agent::Claude, own), &args, folder, &format!("{note}\n"), LIMIT)?;
     let copy = path.with_file_name(format!("{new}.jsonl"));
     if !copy.exists() {
         return Err(format!("Claude Code did not make a copy that ends there. {}", clip(err.trim(), 300))
@@ -238,7 +247,7 @@ fn claude_copy(store: &Store, message: &Message, folder: &Path, ends: Ends) -> R
 }
 
 /// Codex cuts only between two turns.
-fn codex_copy(store: &Store, homes: &Homes, message: &Message, ends: Ends) -> Res<(String, Option<PathBuf>)> {
+fn codex_copy(store: &Store, homes: &Homes, message: &Message, own: Own, ends: Ends) -> Res<(String, Option<PathBuf>)> {
     let path = &steps::file(&message.path).ok_or(GONE)?;
     let start = row(message, path)?.0;
     let turn_of = |row: &Value| {
@@ -276,8 +285,9 @@ fn codex_copy(store: &Store, homes: &Homes, message: &Message, ends: Ends) -> Re
         if ends == Ends::Before { ("beforeTurnId", Some(turn.clone())) } else { ("lastTurnId", after(&turn)?) };
     let [begin, begun] = client();
     let fork = json!({ "id": 1, "method": "thread/fork", "params": { "threadId": message.session, side: turn, "excludeTurns": true } });
-    let answer =
-        ask("codex", &["app-server"], &[begin, begun, fork], LIMIT, |row| row["id"] == 1 && row["method"].is_null())?;
+    let answer = ask((Agent::Codex, own), &["app-server"], &[begin, begun, fork], LIMIT, |row| {
+        row["id"] == 1 && row["method"].is_null()
+    })?;
     if let Some(why) = answer["error"]["message"].as_str() {
         return Err(format!("Codex did not make a copy that ends there: {why}").into());
     }
@@ -293,7 +303,7 @@ fn codex_copy(store: &Store, homes: &Homes, message: &Message, ends: Ends) -> Re
     }
     // While its server ends, the copy counts as open, and Codex would keep the words in a queue that nobody reads.
     let begun = Instant::now();
-    while codex::is_open(&homes.codex, &copy) && begun.elapsed() < LIMIT {
+    while codex::is_open(own.unwrap_or(&homes.codex), &copy) && begun.elapsed() < LIMIT {
         std::thread::sleep(Duration::from_millis(50));
     }
     Ok((copy, transcript))

@@ -34,6 +34,10 @@ name = "cut"
 harness = false
 
 [[test]]
+name = "accounts"
+harness = false
+
+[[test]]
 name = "acp"
 harness = false
 

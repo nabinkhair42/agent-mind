@@ -1,10 +1,10 @@
 //! Starts a new session of OpenCode or Codex, and asks Claude Code who is signed in.
 
 use super::run::launch;
-use super::run::{Output, run, run_with};
+use super::run::{Output, run};
 use super::{OPENCODE_OFF, QUICK, SLOW};
-use crate::Res;
-use crate::{claude, codex};
+use crate::accounts::{self, Own, run_as};
+use crate::{Agent, Res, claude, codex};
 use agentmind::models::Choice;
 use serde_json::{Value, json};
 use std::fs::{File, OpenOptions};
@@ -30,15 +30,19 @@ pub fn start_opencode() -> Res<()> {
 }
 
 /// Runs a command of Claude Code that is over soon.
-pub(crate) fn claude(args: &[&str], limit: Duration) -> Res<Output> {
-    let folder = claude::config().map(|folder| folder.to_string_lossy().into_owned());
-    let env = folder.as_deref().map(|folder| ("CLAUDE_CONFIG_DIR", folder));
-    run_with("claude", args, None, env.as_slice(), limit)
+pub(crate) fn claude(own: Own, args: &[&str], limit: Duration) -> Res<Output> {
+    run_as(Agent::Claude, own, args, limit)
 }
 
+/// What a person gets when nobody is signed in to one of the accounts that they added.
+const SIGNED_OUT: &str = "This account is not signed in. Sign in to it in Settings > Providers.";
+
 /// An error when nobody is signed in to Claude Code. Else the organization of the account, when it has one.
-pub(crate) fn signed_in() -> Res<Option<String>> {
-    let said = claude(&["auth", "status", "--json"], QUICK)?;
+pub(crate) fn signed_in(own: Own) -> Res<Option<String>> {
+    let said = claude(own, &["auth", "status", "--json"], QUICK)?;
+    if !said.ok && own.is_some() {
+        return Err(SIGNED_OUT.into());
+    }
     if !said.ok {
         return Err("Claude Code is not signed in on this computer. Run claude there and sign in.".into());
     }
@@ -49,15 +53,21 @@ pub(crate) fn signed_in() -> Res<Option<String>> {
 /// Codex never asks for a permission in this mode: what the sandbox does not allow fails and the agent carries on.
 // shortcut: Codex's default here is a read-only sandbox unless the user's config.toml says otherwise, offer
 // workspace-write when the user can choose it on that computer.
-pub fn start_codex(folder: &Path, from: Option<&str>, text: &str, choice: &Choice) -> Res<String> {
-    codex_exec(from.map(|session| ("fork", session)), folder, text, choice)
+/// `own` is the folder of an account that the person added.
+pub fn start_codex(own: Own, folder: &Path, from: Option<&str>, text: &str, choice: &Choice) -> Res<String> {
+    codex_exec(own, from.map(|session| ("fork", session)), folder, text, choice)
 }
 
 /// Starts a new session, or does what `with` says to one that is there: `fork` or `resume`. Returns once Codex says which
 /// session it is. It runs to its end without AgentMind, also when AgentMind closes.
-pub fn codex_exec(with: Option<(&str, &str)>, folder: &Path, text: &str, choice: &Choice) -> Res<String> {
-    if !run("codex", &["login", "status"], None, QUICK)?.ok {
-        return Err("Codex is not signed in on this computer. Run codex login there.".into());
+pub fn codex_exec(own: Own, with: Option<(&str, &str)>, folder: &Path, text: &str, choice: &Choice) -> Res<String> {
+    if !accounts::signed_in(Agent::Codex, own)? {
+        return Err(if own.is_some() {
+            SIGNED_OUT
+        } else {
+            "Codex is not signed in on this computer. Run codex login there."
+        }
+        .into());
     }
     // A file and not a pipe, because Codex keeps printing after AgentMind has closed.
     let nanos = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH)?.as_nanos();
@@ -66,22 +76,25 @@ pub fn codex_exec(with: Option<(&str, &str)>, folder: &Path, text: &str, choice:
     options.append(true).create_new(true);
     #[cfg(unix)]
     std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-    let id =
-        options.open(&log).map_err(Into::into).and_then(|file| codex_thread(with, folder, text, choice, &log, file));
+    let id = options
+        .open(&log)
+        .map_err(Into::into)
+        .and_then(|file| codex_thread(own, with, folder, text, choice, (&log, file)));
     let _ = std::fs::remove_file(&log); // It holds the agent's answers; Codex can still write to it once removed.
     id
 }
 
 fn codex_thread(
+    own: Own,
     with: Option<(&str, &str)>,
     folder: &Path,
     text: &str,
     choice: &Choice,
-    log: &Path,
-    file: File,
+    (log, file): (&Path, File),
 ) -> Res<String> {
     let (out, err, mode) = (file.try_clone()?, file, choice.mode.as_deref().map(codex::settings).transpose()?);
     let mut child = launch("codex", &|command| {
+        accounts::enter(command, Agent::Codex, own);
         command.arg("exec");
         if let Some(("resume", session)) = with {
             // It goes on also where no repository is, as the session did.
