@@ -2,7 +2,8 @@
 //! `docs/adr/0008-worktrees.md` says what else it never does.
 
 use crate::app::{App, Reply, folder, shown_path, text, there};
-use crate::graph::{self, Agent, Worktree};
+use crate::graph::{self, Agent, Removed, Worktree};
+use agentmind::ingest::main_of_removed;
 use agentmind::models::Choice;
 use agentmind::secrets::clean;
 use agentmind::store::Store;
@@ -94,9 +95,26 @@ impl App {
         let now = git::left(&tree.root).map_err(text)?;
         let seen =
             Left { branch: now.branch.filter(|name| seen.branch.as_ref() == Some(&shown_path(name))), ..seen.clone() };
-        git::remove(&main, &tree.root, &seen).map_err(text)?;
+        let branch = git::remove(&main, &tree.root, &seen).map_err(text)?;
         let _ = tree.root.parent().map(std::fs::remove_dir); // It held only this one.
+        if let Err(e) = self.graph()?.store().set_meta(&note(&tree.root), branch.as_deref().unwrap_or_default()) {
+            eprintln!("agentmind: the branch of a removed worktree was not noted: {e}");
+        }
         Ok(())
+    }
+
+    /// Brings a worktree back that `remove_worktree` removed, with the branch that it had, when that is still there.
+    pub fn restore_worktree(&self, session: &str) -> Reply<()> {
+        const UNKNOWN: &str = "AgentMind removed no worktree of this session.";
+        let folder = folder(&self.graph()?.main, session)?;
+        let graph = self.graph()?;
+        let (root, branch) = removed(&graph.store())
+            .map_err(text)?
+            .into_iter()
+            .find(|(root, _)| folder.starts_with(root))
+            .ok_or(UNKNOWN)?;
+        let main = main_of_removed(&graph.store().conn, &root.to_string_lossy()).map_err(text)?.ok_or(UNKNOWN)?;
+        git::restore(Path::new(&main), &root, &branch).map_err(text)
     }
 
     /// Brings all work of a session's worktree into the main checkout, not committed there, or changes nothing.
@@ -105,6 +123,28 @@ impl App {
         let (tree, main) = self.worktree(session)?;
         git::bring_back(&tree.root, &main).map_err(text)
     }
+}
+
+/// Where the graph has the branch of a worktree that was removed.
+fn note(root: &Path) -> String {
+    format!("{NOTE}{}", root.to_string_lossy())
+}
+
+const NOTE: &str = "removed:";
+
+/// The worktrees that AgentMind removed, each with its branch, which is empty when that went too.
+pub(crate) fn removed(store: &Store) -> rusqlite::Result<Vec<(PathBuf, String)>> {
+    store
+        .conn
+        .prepare_cached("SELECT substr(key, length(?1) + 1), value FROM meta WHERE key GLOB ?1 || '?*'")?
+        .query_map([NOTE], |r| Ok((r.get::<_, String>(0)?.into(), r.get(1)?)))?
+        .collect()
+}
+
+/// What is left when a folder was in one of these and that did not come back.
+pub(crate) fn left_of(removed: &[(PathBuf, String)], folder: &Path) -> Option<Removed> {
+    let (_, branch) = removed.iter().find(|(root, _)| folder.starts_with(root) && !root.exists())?;
+    Some(if branch.is_empty() { Removed::Nothing } else { Removed::Branch })
 }
 
 /// The folder has the name of the project, which exists on this system, so only its length can be a problem.

@@ -1,6 +1,6 @@
 # A task can run in a worktree that AgentMind makes
 
-Until now AgentMind only read a person's repository. New is that a person can start a task in a new worktree, bring its work into the main checkout, and remove the worktree again. Only `crates/changes/src/worktrees.rs` writes, and only after the click of the person at that computer.
+Until now AgentMind only read a person's repository. New is that a person can start a task in a new worktree, bring its work into the main checkout, remove the worktree, and restore it with its branch. Only `crates/changes/src/worktrees.rs` writes, and only after the click of the person at that computer.
 
 Several agents in one folder change each other's files, and the person's. Codex and Claude Code both solve that with git worktrees, and the owner wants it as in Codex. Claude Code even moves a background session into a worktree by itself, unless it begins in one.
 
@@ -9,6 +9,7 @@ Several agents in one folder change each other's files, and the person's. Codex 
 - **Make:** `git worktree add` with a new branch, `agentmind/<words of the task>-<id>`, in `worktrees/<id>/<project>` of AgentMind's own data folder. When it begins at the branch that is checked out, a copy of what is not committed comes along, as in Codex. The names hold only what all three systems and git take.
 - **Bring back:** the work since the start becomes changes in the main checkout that are not committed. It is one `git apply`, which checks every file first: it does all of it or nothing, and a file that is different in the same place is never written over. A second time brings only what is new.
 - **Remove:** `git worktree remove`, only for worktrees in our own folder and only while no session is open there. The person first reads how many files and commits are nowhere else. `--force` is used only after that sentence named the files that are lost, and not when anything changed since. The branch stays when it has commits that no other branch has.
+- **Restore:** `git worktree add` in the same place with the same branch, for a worktree that AgentMind removed, while its branch is there. Never over anything that is in that place. The graph notes the branch when the worktree goes (`meta`, `removed:<folder>`). What was not committed is not there again, because nothing kept it.
 
 ## What it never does
 

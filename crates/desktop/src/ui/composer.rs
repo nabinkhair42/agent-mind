@@ -47,6 +47,8 @@ pub enum Did {
     Moved(String),
     /// The person wants to see what stands in the context window.
     Asked,
+    /// The person wants the worktree of the session back.
+    Restore,
 }
 
 pub struct Composer {

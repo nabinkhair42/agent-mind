@@ -1,7 +1,7 @@
 use super::queue::held_back;
 use super::*;
 use crate::app::{ADD_ON_MISSING, ADD_ON_OFF, ADD_ON_STARTING, Allowance, Blocked, Followup, REFUSED, Span, Way};
-use crate::graph::{Ended, Rights};
+use crate::graph::{Ended, Removed, Rights};
 
 #[test]
 fn money_and_what_is_left_read_naturally() {
@@ -181,6 +181,19 @@ fn a_reason_is_a_few_words_long() {
         ["Update Claude Code first", "Its folder is gone"]
     );
     assert_eq!([brief("Ben is offline."), brief(REFUSED)], ["Ben is offline", "Only possible at that device"]);
+}
+
+#[test]
+fn a_removed_worktree_comes_back_while_its_branch_is_there() {
+    let session = |removed| Session {
+        blocked: Some(Blocked::FolderGone.to_string()),
+        removed: Some(removed),
+        ..crate::kept::tests::session("a", 0, State::Finished)
+    };
+    assert_eq!(notice(&session(Removed::Branch)).and_then(|notice| notice.step), Some(Step::Restore));
+    let gone = session(Removed::Nothing);
+    assert_eq!(notice(&gone), None);
+    assert_eq!(brief(&sending(&gone).unwrap_err()), "Its worktree was removed, and its branch is gone too");
 }
 
 #[test]

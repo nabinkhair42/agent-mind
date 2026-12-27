@@ -180,3 +180,23 @@ fn a_long_path_is_no_obstacle() {
     remove(&main, &root, &left(&root).unwrap()).unwrap();
     assert!(!root.exists());
 }
+
+#[test]
+fn a_removed_worktree_comes_back_with_its_branch_and_never_over_a_folder() {
+    let (_t, main, root) = shop();
+    let tree = at(&root);
+    make(&main, "refs/heads/dev", &root, "agentmind/cart").unwrap();
+    assert_eq!(remove(&main, &root, &left(&root).unwrap()).unwrap(), None, "nothing was in it");
+    assert_eq!(restore(&main, &root, "agentmind/cart").unwrap_err().to_string(), "Its branch is gone too.");
+    assert!(!root.exists());
+
+    make(&main, "refs/heads/dev", &root, "agentmind/cart").unwrap();
+    tree.put("page.rs", "page\n");
+    tree.commit();
+    let branch = remove(&main, &root, &left(&root).unwrap()).unwrap().unwrap();
+    fs::create_dir_all(&root).unwrap();
+    assert!(restore(&main, &root, &branch).unwrap_err().to_string().contains("in its place"));
+    fs::remove_dir(&root).unwrap();
+    restore(&main, &root, &branch).unwrap();
+    assert_eq!((read(root.join("page.rs")).as_str(), tree.git(&["branch", "--show-current"])), ("page\n", branch));
+}

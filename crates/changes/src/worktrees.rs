@@ -101,8 +101,8 @@ pub fn left(root: &Path) -> Res<Left> {
 }
 
 /// Removes the worktree at `root`, with the work in it that `seen` names and nothing more. `main` is another checkout of
-/// the repository. Commits that no other branch has stay on theirs.
-pub fn remove(main: &Path, root: &Path, seen: &Left) -> Res<()> {
+/// the repository. Commits that no other branch has stay on theirs. Returns the branch when it stays.
+pub fn remove(main: &Path, root: &Path, seen: &Left) -> Res<Option<String>> {
     if left(root)? != *seen {
         return Err("Something changed in the worktree since you were asked. Look again before you remove it.".into());
     }
@@ -118,8 +118,30 @@ pub fn remove(main: &Path, root: &Path, seen: &Left) -> Res<()> {
     repo.act(&[&["worktree", "remove"], force, &["--", to]].concat())?;
     if let Some(name) = seen.branch.as_ref().filter(|name| seen.commits == 0 && name.starts_with(OURS)) {
         // Only while it is where it was looked at. A branch that stays does no harm.
-        let _ = repo.act(&["update-ref", "-d", &format!("refs/heads/{name}"), &tip]);
+        if repo.act(&["update-ref", "-d", &format!("refs/heads/{name}"), &tip]).is_ok() {
+            return Ok(None);
+        }
     }
+    Ok(seen.branch.clone())
+}
+
+/// Makes a worktree that was removed again, in the same place and with the same branch, as that is now. Never over
+/// something that is there.
+// shortcut: the notes START and SHARED went with it, so its changes are compared with the default branch, keep them if
+// people restore worktrees that began on another one.
+pub fn restore(main: &Path, root: &Path, branch: &str) -> Res<()> {
+    if root.symlink_metadata().is_ok() {
+        return Err("There is something else in its place now.".into());
+    }
+    let repo = Repo::open(main)?.patient();
+    if repo.commit(&format!("refs/heads/{branch}"))?.is_none() {
+        return Err("Its branch is gone too.".into());
+    }
+    if let Some(parent) = root.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    let to = root.to_str().ok_or("The name of AgentMind's own folder cannot be given to git.")?;
+    repo.act(&["worktree", "add", "--quiet", "--", to, branch])?;
     Ok(())
 }
 
@@ -132,7 +154,8 @@ pub fn undo(main: &Path, root: &Path) -> Res<()> {
     {
         return Err("Somebody worked in it.".into());
     }
-    remove(main, root, &seen)
+    remove(main, root, &seen)?;
+    Ok(())
 }
 
 /// Brings all work of the worktree at `root` into the main checkout, as changes that are not committed there. Either all of

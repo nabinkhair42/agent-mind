@@ -140,6 +140,7 @@ The session view is for reading. It does not edit, stage or undo changes; the pe
 | Start a task in any folder of this computer, chosen in the folder dialog of the system | Built; the start is tested with a stand-in for Codex, the dialog was not opened yet |
 | Start a task on this computer in a new worktree with a branch of its own, from a branch that the person chooses. What is not committed on the current branch comes along | Built; tested with real git and stand-in agents on macOS |
 | Bring the work of a worktree into the main checkout, all of it or nothing, and remove a worktree that AgentMind made after saying what would be lost | Built; tested with real git on macOS |
+| Restore a worktree that AgentMind removed, from the page of its session, while its branch is there. Without the branch the page says that both are gone | Built; tested with real git on macOS. Worktrees removed with an older version are not offered |
 | Start a new task on a chosen computer, on a page of its own that opens the new session | Built on macOS; tried with stand-in agents on this computer and on a second engine of the same Mac |
 
 Sending was tested with stand-in agents, and with the real Claude Code, OpenCode and VS Code programs connected to a stand-in model. The owner sends follow-ups to real sessions of Claude Code by hand; no test does.

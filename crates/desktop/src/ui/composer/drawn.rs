@@ -49,6 +49,9 @@ impl Composer {
                 )
                 .into_any_element()
             }
+            Step::Restore => small_button("restore", "Restore worktree", cx)
+                .on_click(cx.listener(|_, _, _, cx| cx.emit(Did::Restore)))
+                .into_any_element(),
             Step::OpenCode => {
                 let path = path.filter(|_| folder::has_code())?;
                 small_button("open-code", "Open VS Code", cx)

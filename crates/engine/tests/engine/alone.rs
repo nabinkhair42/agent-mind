@@ -6,7 +6,7 @@ use agentmind::turns;
 use agentmind_engine::app::{
     AgentState, App, Blocked, Choice, Command as Run, Compare, FollowUps, GONE, HERE, Past, THIS_COMPUTER,
 };
-use agentmind_engine::graph::{Agent, Paused, Place, Rights, Session, State, SubAgentState};
+use agentmind_engine::graph::{Agent, Paused, Place, Removed, Rights, Session, State, SubAgentState};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -205,6 +205,21 @@ pub fn a_task_has_a_worktree_of_its_own(here: &Here) -> PathBuf {
     assert_eq!(app.branches(&worker).unwrap().unwrap().1, starts[0].trim_start_matches("refs/heads/"));
     assert_eq!((app.bring_back(&worker).unwrap(), fs::read_to_string(&theirs).unwrap().as_str()), (1, "page\n"));
     assert!(app.bring_back(asks).is_err() && app.left(asks).is_err(), "not in a worktree");
+    // With a commit of its own the branch stays, and brings the worktree back.
+    let in_made = |args: &str| {
+        let who = ["-c", "user.name=a", "-c", "user.email=a", "-c", "commit.gpgsign=false"];
+        let git = Command::new("git").args(who).args(args.split(' ')).current_dir(&made).output().unwrap();
+        assert!(git.status.success(), "{args}: {}", String::from_utf8_lossy(&git.stderr));
+    };
+    let removed = || app.overview().unwrap().sessions.iter().find(|s| s.id == worker).unwrap().removed;
+    in_made("add --all");
+    in_made("commit -q -m page");
+    app.remove_worktree(&worker, &app.left(&worker).unwrap()).unwrap();
+    assert!(!made.exists() && removed() == Some(Removed::Branch));
+    app.restore_worktree(&worker).unwrap();
+    assert!(made.join("page.rs").exists() && removed().is_none());
+    assert!(app.restore_worktree(&worker).unwrap_err().contains("in its place"));
+    in_made("reset -q HEAD~1");
     let left = app.left(&worker).unwrap();
     assert_eq!((left.files, left.commits), (2, 0));
     fs::write(made.join("more.rs"), "more\n").unwrap();
@@ -218,6 +233,8 @@ pub fn a_task_has_a_worktree_of_its_own(here: &Here) -> PathBuf {
     );
     let gone = app.overview().unwrap().sessions.iter().find(|s| s.id == worker).unwrap().clone();
     assert!(gone.project == "local/shop" && gone.worktree.is_none(), "it stays with its project");
+    assert_eq!(gone.removed, Some(Removed::Nothing));
+    assert_eq!(app.restore_worktree(&worker).unwrap_err(), "Its branch is gone too.");
     fs::remove_file(&theirs).unwrap();
     fs::remove_file(shop.join("draft.rs")).unwrap();
     written

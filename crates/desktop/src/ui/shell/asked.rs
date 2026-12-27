@@ -32,6 +32,12 @@ impl Shell {
             What::Rename => return self.rename(session, window, cx),
             What::BringBack => return self.bring_back(session, window, cx),
             What::Remove => return self.remove_worktree(session, window, cx),
+            What::Restore => {
+                let (backend, id) = (self.shared.backend.clone(), id.clone());
+                let work = move || backend.restore_worktree(&id).map(|_| String::new());
+                let says = ["Restoring the worktree", "Worktree restored", "The worktree was not restored"];
+                return report(work, says, window, cx);
+            }
             What::Delete => return self.delete(session, window, cx),
             What::Fork => {
                 let Some(named) = self.sessions.iter().find(|s| s.id == *id).cloned() else { return };
