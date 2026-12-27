@@ -10,6 +10,7 @@ use super::{
 };
 use agentmind::models::{Choice, Model};
 use agentmind::modes::{self, Mode};
+use agentmind::steps;
 use agentmind::store::Store;
 use agentmind::team::Peer;
 use agentmind::turns;
@@ -280,7 +281,9 @@ fn forked(store: &Store, homes: &Homes, agent: Agent, session: &str, text: &str)
 pub fn copy_to(store: &Store, homes: &Homes, session: &str, account: Option<&Account>, text: &str) -> Res<String> {
     let copied = || {
         check(text)?;
-        let (path, cwd) = super::source(store, session)?.ok_or("That session is not on this computer.")?;
+        let cwd = super::source(store, session)?.ok_or("That session is not on this computer.")?.1;
+        // Not that of a helper, which can carry the id of the session.
+        let path = steps::transcript(&store.conn, &format!("session:{session}"))?.0.ok_or(Blocked::TranscriptGone)?;
         let own = account.map(|account| &*account.folder);
         if Agent::of_source(&path) != Agent::Claude || accounts::own(&homes.data, Path::new(&path))?.as_deref() == own {
             return Err("This session cannot go on with that account.".into());

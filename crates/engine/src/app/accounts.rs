@@ -147,7 +147,7 @@ mod tests {
             let rows = [
                 serde_json::json!({ "timestamp": at, "type": "session_meta", "payload": { "id": id, "cwd": root } }),
                 serde_json::json!({ "timestamp": at, "type": "response_item", "payload": { "type": "message", "role": "user", "content": [{ "type": "input_text", "text": "Fix the cart" }] } }),
-                serde_json::json!({ "timestamp": at, "type": "event_msg", "payload": { "type": "token_count", "rate_limits": { "primary": { "used_percent": used, "window_minutes": 300, "resets_at": now() + 600 } } } }),
+                serde_json::json!({ "timestamp": at, "type": "event_msg", "payload": { "type": "token_count", "info": { "last_token_usage": { "input_tokens": used, "output_tokens": 1 }, "total_token_usage": { "input_tokens": used, "output_tokens": 1 } }, "rate_limits": { "primary": { "used_percent": used, "window_minutes": 300, "resets_at": now() + 600 } } } }),
             ];
             let day = home.join("sessions/2026/01/02");
             fs::create_dir_all(&day).unwrap();
@@ -175,6 +175,11 @@ mod tests {
         write(&app.account_folder(Agent::Codex, &work).unwrap(), "11111111-0000-4000-8000-000000000002", 20);
         let both = [name("Default"), name("Zebra")];
         assert_eq!(read(), (both.to_vec(), vec![(name("Default"), Some(10)), (name("Zebra"), Some(20))]));
+        let used = app.usage(crate::app::Past::Days(2)).unwrap().0.sums(None, None);
+        let agents: Vec<_> =
+            used.agents.iter().map(|(agent, spent, _)| (agent.as_str(), spent.tokens.total())).collect();
+        assert_eq!(agents, [("codex/Zebra", 21), ("codex/Default", 11)]);
+        assert_eq!(used.models.len(), 1, "both have the same models");
         let terminal = app.terminal_of("session:11111111-0000-4000-8000-000000000002");
         assert_eq!(terminal[0].0, "CODEX_HOME");
         assert!(app.terminal_of("session:11111111-0000-4000-8000-000000000001").is_empty());
