@@ -1,42 +1,35 @@
 //! What a follow-up to Codex can begin with. Codex has no list of its commands for another program, and reads none in a
 //! text it is handed. But it lists its skills, begins one that a text names with `$`, and has requests for two commands.
 
-use super::{ELSEWHERE, first_row, server};
+use super::{ELSEWHERE, first_row, server, transcript};
 use crate::accounts;
 use crate::agents::{QUICK, ask, client};
 use crate::queue::{command, offered};
 use crate::{Agent, Command, Res};
-use agentmind::{ingest, models::Choice};
+use agentmind::models::Choice;
 use serde_json::{Value, json};
 use std::borrow::Cow;
 use std::path::Path;
 
-/// Those with a request of their own, for a session in the shared server.
+/// Those with a request of their own, for a session in the shared server or in a program of AgentMind.
 const OWN: [(&str, &str); 2] = [
     ("compact", "Summarize the conversation to free context"),
     ("review", "Review uncommitted changes, or what you name"),
 ];
 
 pub fn commands(home: &Path, session: &str) -> Vec<Command> {
-    let own = if server::has(home, session).is_ok() { &OWN[..] } else { &[] };
-    let mut found: Vec<_> =
-        own.iter().map(|(name, about)| Command { name: (*name).into(), about: (*about).into() }).collect();
-    found.extend(
-        skills(home, session)
-            .unwrap_or_default()
-            .into_iter()
-            .filter(|skill| OWN.iter().all(|(name, _)| *name != skill.name)),
-    );
-    found
+    let skills = skills(home, session).unwrap_or_default();
+    if server::has(home, session).is_ok() { with_own(skills) } else { skills }
+}
+
+/// The two and the skills, of which none hides one of the two.
+pub(super) fn with_own(skills: Vec<Command>) -> Vec<Command> {
+    let own = OWN.iter().map(|(name, about)| Command { name: (*name).into(), about: (*about).into() });
+    own.chain(skills.into_iter().filter(|skill| OWN.iter().all(|(name, _)| *name != skill.name))).collect()
 }
 
 fn skills(home: &Path, session: &str) -> Res<Vec<Command>> {
-    let rollouts = ingest::transcripts(&[(Agent::Codex, home)]);
-    let row = rollouts
-        .iter()
-        .find(|(_, path)| path.to_string_lossy().contains(&format!("{session}.jsonl")))
-        .and_then(|(_, path)| first_row(path));
-    let row = row.ok_or("no transcript")?;
+    let row = transcript(home, session).and_then(|path| first_row(&path)).ok_or("no transcript")?;
     let folder = row["payload"]["cwd"].as_str().ok_or("no folder")?;
     let [begin, begun] = client();
     let questions = [begin, begun, json!({ "id": 1, "method": "skills/list", "params": { "cwds": [folder] } })];
@@ -47,7 +40,7 @@ fn skills(home: &Path, session: &str) -> Res<Vec<Command>> {
     ))
 }
 
-fn listed(answer: &Value) -> Vec<Command> {
+pub(super) fn listed(answer: &Value) -> Vec<Command> {
     let skills =
         answer["data"].as_array().into_iter().flatten().filter_map(|folder| folder["skills"].as_array()).flatten();
     let mut found: Vec<Command> = Vec::new();
@@ -67,14 +60,30 @@ fn listed(answer: &Value) -> Vec<Command> {
     found
 }
 
-/// Runs the command that a follow-up begins with, or gives the words that Codex gets for it.
-pub(super) fn run<'a>(home: &Path, session: &str, text: &'a str, choice: &Choice) -> Res<Option<Cow<'a, str>>> {
-    offered(text, || commands(home, session))?;
-    let Some((name, rest)) = command(text) else { return Ok(Some(text.into())) };
+/// What Codex gets for a follow-up.
+pub(super) enum Said<'a> {
+    Words(Cow<'a, str>),
+    /// A command with a request of its own.
+    Asks(&'static str, Value),
+}
+
+/// Reads a follow-up that can begin with a command. `listed` are those that the session has.
+pub(super) fn said<'a>(session: &str, text: &'a str, listed: impl FnOnce() -> Vec<Command>) -> Res<Said<'a>> {
+    offered(text, listed)?;
+    let Some((name, rest)) = command(text) else { return Ok(Said::Words(text.into())) };
     if OWN.iter().all(|(own, _)| *own != name) {
-        return Ok(Some(format!("${name} {rest}").trim_end().to_string().into()));
+        return Ok(Said::Words(format!("${name} {rest}").trim_end().to_string().into()));
     }
-    let (method, params) = request(session, name, rest)?;
+    request(session, name, rest).map(|(method, params)| Said::Asks(method, params))
+}
+
+/// Runs the command that a follow-up begins with, or gives the words that Codex gets for it. For a session in the shared
+/// server.
+pub(super) fn run<'a>(home: &Path, session: &str, text: &'a str, choice: &Choice) -> Res<Option<Cow<'a, str>>> {
+    let (method, params) = match said(session, text, || commands(home, session))? {
+        Said::Words(words) => return Ok(Some(words)),
+        Said::Asks(method, params) => (method, params),
+    };
     if *choice != Choice::default() {
         server::switch(home, session, choice)?;
     }

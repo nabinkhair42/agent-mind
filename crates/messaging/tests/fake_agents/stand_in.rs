@@ -4,7 +4,6 @@ use serde_json::{Value, json};
 use std::io::{BufRead, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::exit;
-use std::time::Duration;
 use std::{env, fs};
 
 pub fn agent(name: &str, args: &[String]) {
@@ -42,6 +41,9 @@ pub fn agent(name: &str, args: &[String]) {
             println!("{} (Claude Code)", fs::read_to_string(file("version")).unwrap());
         }
         ("codex", "app-server") if args.get(1).is_some_and(|arg| arg == "proxy") => shared_server(&file),
+        ("codex", "app-server") if here.ends_with("project") => {
+            crate::codex::app_server(args, env::var("CODEX_HOME").map_or(file("codex"), PathBuf::from))
+        }
         ("claude", "--safe-mode") | ("codex", "app-server") if file("no-models").exists() => exit(1),
         ("claude", "--safe-mode") | ("codex", "app-server") => {
             fs::write(file(&format!("{name}-models")), format!("{here}|{got}")).unwrap();
@@ -79,27 +81,6 @@ pub fn agent(name: &str, args: &[String]) {
                 .unwrap()
                 .write_all(got.as_bytes())
                 .unwrap();
-        }
-        ("codex", "exec") => {
-            let mut text = String::new();
-            std::io::stdin().read_to_string(&mut text).unwrap();
-            if text == "stuck" {
-                std::thread::sleep(Duration::from_secs(60));
-            }
-            fs::write(file("codex-start"), format!("{here}|{got}{text}")).unwrap();
-            if file("broken").exists() {
-                eprintln!("not a git repository");
-                exit(1);
-            }
-            if args[1] == "resume" && file("opened").exists() {
-                eprintln!("Error: thread {} already has an active writer", args[3]);
-                exit(1);
-            }
-            let id = if args[1] == "resume" { &args[3] } else { "new-thread" };
-            println!(r#"{{"type":"thread.started","thread_id":"{id}"}}"#);
-            std::thread::sleep(Duration::from_secs(1));
-            println!(r#"{{"type":"turn.completed"}}"#);
-            fs::write(file("finished"), "").unwrap();
         }
         other => panic!("{other:?}"),
     }

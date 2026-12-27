@@ -66,7 +66,7 @@ fn the_log_says_what_became_of_a_message_and_never_its_words() {
         store.conn.query_row("SELECT group_concat(what || why || way) FROM event", [], |r| r.get(0)).unwrap();
     assert!(!table.contains("words") && !table.contains("sam"), "{table}");
     let failed = events(&store, None, 0).unwrap().into_iter().find(|event| event.what.is_problem()).unwrap();
-    assert_eq!((failed.says(), failed.way.as_str()), ("Message not delivered".into(), "Codex's own server"));
+    assert_eq!((failed.says(), failed.way.as_str()), ("Message not delivered".into(), "a program of AgentMind"));
     assert_eq!(failed.why, "no room in [path] for [address]");
 }
 
@@ -184,7 +184,10 @@ fn a_report_names_no_session_and_no_device() {
     note(&store.conn, "secret-id", What::NotDelivered, "Ben's Mac is offline.");
     note(&store.conn, "secret-id", What::Broke, "");
     let report = report(&store).unwrap();
-    assert!(report.contains("session 1 (Codex's own server): Message not delivered: [device] is offline."), "{report}");
-    assert!(report.ends_with("session 1 (Codex's own server): Codex stopped with an error\n"), "{report}");
+    assert!(
+        report.contains("session 1 (a program of AgentMind): Message not delivered: [device] is offline."),
+        "{report}"
+    );
+    assert!(report.ends_with("session 1 (a program of AgentMind): Codex stopped with an error\n"), "{report}");
     assert!(!report.contains("secret-id") && !report.contains("Ben"), "{report}");
 }

@@ -5,7 +5,7 @@ A mode says what an agent may do without a question, or how it goes about its wo
 | Agent | What the prompt box offers | [Without checks](#without-checks) | New task | Next follow-up |
 |---|---|---|---|---|
 | Claude Code 2.1.352 | Manual, Accept edits, Plan, Auto | Bypass permissions | yes | a finished session, and one in the background; in one that is open in a window only Plan |
-| Codex 0.178.0 | Read only, Workspace, Approve for me | Full access | yes | a finished session, or one in Codex's shared server |
+| Codex 0.180.0 | Read only, Workspace, Approve for me | Full access | yes | a finished session, one that AgentMind runs, or one in Codex's shared server |
 | OpenCode 2.6.4 | its agents, such as Build and Plan, also the person's own | none of its own | yes | yes, while its server runs |
 | Copilot in VS Code 1.151.1 | Interactive, Plan, Autopilot | Allow all | yes, while VS Code runs, where the program `copilot` is not installed | yes, while it is open in the editor |
 | Copilot in the terminal | Interactive, Plan | Allow all | yes | a finished session, and one that AgentMind runs |
@@ -23,7 +23,7 @@ The agent does everything without asking. The mode stands last in the menu, in r
 | Agent | How AgentMind sets it |
 |---|---|
 | Claude Code | [`--permission-mode bypassPermissions`](https://code.claude.com/docs/en/permission-modes) at a start |
-| Codex | [`danger-full-access` with approval `never`](https://learn.chatgpt.com/docs/agent-approvals-security); in the shared server the profile `:danger-full-access` |
+| Codex | [`danger-full-access` with approval `never`](https://learn.chatgpt.com/docs/agent-approvals-security), as the profile `:danger-full-access` |
 | Copilot in VS Code | [`autoApprove`](https://github.com/microsoft/vscode/blob/1.151.1/src/vs/platform/agentHost/common/agentHostSchema.ts) of the chat, called ["Allow all"](https://code.visualstudio.com/docs/agents/run/approvals) there |
 | Copilot in the terminal | its session option [`allow_all`](https://github.com/github/copilot-cli/blob/main/changelog.md) |
 | Antigravity | `agy acp --dangerously-skip-permissions`; its own name for the mode is "always-proceed" |
@@ -66,10 +66,9 @@ The app and the editor have [a menu below the prompt box](https://learn.chatgpt.
 | Workspace | `workspace-write` | `on-request` | `user` |
 | Approve for me | `workspace-write` | `on-request` | `auto_review` |
 
-- **Set:** `-c <key>="<value>"` for each of the three, at `codex exec` and at `codex exec resume`. Tried: the session keeps them at the next resume without options.
-- **In the shared server:** [`thread/settings/update`](https://github.com/openai/codex/blob/rust-v0.178.0/codex-rs/app-server/README.md) with `permissions` (`:read-only` or `:workspace`), `approvalPolicy` and `approvalsReviewer`. Tried; it refuses a profile that it does not know.
+- **Set:** [`thread/settings/update`](https://github.com/openai/codex/blob/rust-v0.178.0/codex-rs/app-server/README.md) with `permissions` (`:read-only` or `:workspace`), `approvalPolicy` and `approvalsReviewer`, before the message, in a [program of AgentMind](agents.md#the-direct-line-to-codex) and in the shared server alike. Tried in the shared server; it refuses a profile that it does not know.
 - **Read:** the newest [`turn_context`](https://github.com/openai/codex/blob/rust-v0.178.0/codex-rs/protocol/src/protocol.rs) of the transcript.
-- In `codex exec` nobody can answer. What needs a permission is refused in Read only and Workspace. The [review](https://learn.chatgpt.com/docs/sandboxing/auto-review) of "Approve for me" can allow it.
+- What the mode does not allow is asked, and the person answers in AgentMind. In "Approve for me" the [review](https://learn.chatgpt.com/docs/sandboxing/auto-review) decides. A task that a teammate starts asks nobody: what its sandbox does not allow fails.
 - **A mode takes the place of the person's own [permission profile](https://learn.chatgpt.com/docs/permissions).** Tried: after Read only, a session could read a path that the own profile denied. So only the person chooses a mode, never a teammate. For a session with an own profile AgentMind shows no mode.
 
 ## OpenCode

@@ -1,7 +1,7 @@
 //! The activity log: what AgentMind did for each session, and what came of it. It is private to this computer, and holds no
 //! words of a conversation, a command or a file.
 
-use super::{Agent, Res, SCHEMA, acp, data_folder_of, plugin_alive, vscode};
+use super::{Agent, Res, SCHEMA, acp, codex, data_folder_of, plugin_alive, vscode};
 use agentmind::secrets::clean;
 use agentmind::store::{Store, clip};
 use rusqlite::{Connection, OptionalExtension, params};
@@ -182,7 +182,8 @@ fn way(db: &Connection, agent: Agent, session: &str, path: &str) -> &'static str
         Agent::Claude if data_folder_of(db).is_some_and(|data| plugin_alive(data, session)) => "the add-on",
         // One without the add-on goes on only this way.
         Agent::Claude => "a program of AgentMind",
-        Agent::Codex => "Codex's own server",
+        Agent::Codex if codex::is_open_by(Path::new(path), session) => "Codex's own server",
+        Agent::Codex => "a program of AgentMind",
         Agent::OpenCode => "OpenCode's server",
         Agent::Copilot if path.is_empty() || vscode::wrote(Path::new(path)) => "VS Code",
         _ => "",

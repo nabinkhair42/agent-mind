@@ -44,3 +44,7 @@ harness = false
 [[test]]
 name = "claude_line"
 harness = false
+
+[[test]]
+name = "codex_line"
+harness = false

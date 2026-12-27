@@ -1,12 +1,9 @@
-//! One program that speaks the Agent Client Protocol: rows of JSON-RPC over its input and output.
+//! One program that is asked and that asks itself, in rows of JSON-RPC over its input and output.
 
-use super::provider::Provider;
-use crate::Res;
 use crate::pipe::Pipe;
 use agentmind::store::held;
 use serde_json::{Value, json};
 use std::collections::HashMap;
-use std::path::Path;
 use std::process::ChildStdout;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -28,17 +25,13 @@ pub struct Link {
     pipe: Pipe,
     waiting: Mutex<HashMap<u64, Sender<Result<Value, Failed>>>>,
     last: AtomicU64,
+    /// Whether each row names the version of JSON-RPC. Codex leaves it out.
+    named: bool,
 }
 
 impl Link {
-    /// Starts the program of a provider in a folder, with some more options. Its output is for `read`.
-    pub fn open(provider: &Provider, more: &[&str], folder: &Path) -> Res<(Self, ChildStdout)> {
-        let setup = |command: &mut std::process::Command| {
-            command.args(provider.args).args(more).current_dir(folder);
-            Ok(())
-        };
-        let (pipe, stdout) = Pipe::open(&provider.place(), &setup, |_| {})?;
-        Ok((Self { pipe, waiting: Mutex::default(), last: AtomicU64::new(0) }, stdout))
+    pub fn new(pipe: Pipe, named: bool) -> Self {
+        Self { pipe, waiting: Mutex::default(), last: AtomicU64::new(0), named }
     }
 
     /// Reads until the program ends. An answer to `call` goes there, and everything else to `hear`, in the order it came.
@@ -57,7 +50,10 @@ impl Link {
         self.close();
     }
 
-    fn write(&self, message: Value) -> Result<(), Failed> {
+    fn write(&self, mut message: Value) -> Result<(), Failed> {
+        if self.named {
+            message["jsonrpc"] = "2.0".into();
+        }
         self.pipe.write(&message).then_some(()).ok_or(Failed::Gone)
     }
 
@@ -65,7 +61,7 @@ impl Link {
     pub fn ask(&self, method: &str, params: Value, before: impl FnOnce(u64)) -> Result<(), Failed> {
         let id = self.last.fetch_add(1, Ordering::Relaxed) + 1;
         before(id);
-        self.write(json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params}))
+        self.write(json!({"id": id, "method": method, "params": params}))
     }
 
     /// Sends a request and waits for its answer.
@@ -77,18 +73,17 @@ impl Link {
     }
 
     pub fn tell(&self, method: &str, params: Value) {
-        let _ = self.write(json!({"jsonrpc": "2.0", "method": method, "params": params}));
+        let _ = self.write(json!({"method": method, "params": params}));
     }
 
     /// Answers a request of the program.
     pub fn answer(&self, id: &Value, result: Value) {
-        let _ = self.write(json!({"jsonrpc": "2.0", "id": id, "result": result}));
+        let _ = self.write(json!({"id": id, "result": result}));
     }
 
     /// The same for one that AgentMind does not know.
     pub fn unknown(&self, id: &Value) {
-        let _ =
-            self.write(json!({"jsonrpc": "2.0", "id": id, "error": {"code": -32601, "message": "Method not found"}}));
+        let _ = self.write(json!({"id": id, "error": {"code": -32601, "message": "Method not found"}}));
     }
 
     /// The code with which the program ended, when it has one.

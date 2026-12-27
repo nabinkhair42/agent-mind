@@ -2,7 +2,7 @@
 //! into its running turn. It speaks JSON-RPC over a WebSocket, and `codex app-server proxy` leads there on every system.
 //! AgentMind never starts this server, and asks only for sessions that are open in it.
 
-use super::told::{Told, answers};
+use super::told::{Told, given};
 use crate::accounts::{codex, enter};
 use crate::agents::{launch, read};
 use crate::local::{LIMIT, Until, wait};
@@ -108,8 +108,14 @@ pub fn has(home: &Path, session: &str) -> Res<()> {
 /// Changes the model, the effort and the mode of an open session for its next turns. Codex answers after it accepted that,
 /// and what is not named stays.
 pub fn switch(home: &Path, session: &str, choice: &Choice) -> Res<()> {
-    let mut host = with(home, session)?.ok_or(ELSEWHERE)?;
-    let mut settings = json!({ "threadId": session });
+    let mut settings = chosen(choice)?;
+    settings["threadId"] = session.into();
+    with(home, session)?.ok_or(ELSEWHERE)?.call("thread/settings/update", settings).map(drop)
+}
+
+/// The settings of a thread that a choice names.
+pub fn chosen(choice: &Choice) -> Res<Value> {
+    let mut settings = json!({});
     for (name, id) in [("model", &choice.model), ("effort", &choice.effort)] {
         if let Some(id) = id {
             settings[name] = id.as_str().into();
@@ -120,7 +126,7 @@ pub fn switch(home: &Path, session: &str, choice: &Choice) -> Res<()> {
         (settings["permissions"], settings["approvalPolicy"], settings["approvalsReviewer"]) =
             (profile.into(), asks.into(), reviewer.into());
     }
-    host.call("thread/settings/update", settings).map(drop)
+    Ok(settings)
 }
 
 /// Notes which open sessions are in this server, and so take words into a running turn.
@@ -231,12 +237,7 @@ pub fn permit(home: &Path, session: &str, id: &str, answer: &Answer) -> Res<()> 
             break true;
         }
         let gives = |(did, _): (Did, i64)| match did {
-            Did::Wants(asked) if asked.id == id && asked.takes(answer) => match answer {
-                Answer::Allow => Some(json!({ "decision": "accept" })),
-                Answer::AllowSession => Some(json!({ "decision": "acceptForSession" })),
-                Answer::Deny => Some(json!({ "decision": "decline" })),
-                Answer::Says(all) => answers(&asked, all),
-            },
+            Did::Wants(asked) if asked.id == id => given(&asked, answer),
             _ => None,
         };
         if answered.is_none()

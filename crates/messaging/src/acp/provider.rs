@@ -1,7 +1,7 @@
 //! What differs between the providers that speak the Agent Client Protocol. `docs/agents.md` has the sources.
 
-use super::link::Failed;
 use crate::agents::{QUICK, run};
+use crate::link::Failed;
 use crate::{Agent, Blocked, Res, vscode};
 use agentmind::ingest::output;
 use serde_json::{Value, json};

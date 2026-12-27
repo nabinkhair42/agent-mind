@@ -5,10 +5,11 @@ mod offers;
 pub use offers::What;
 
 use super::form::{filled, form};
-use super::link::Failed;
 use super::log::Log;
 use super::provider::{Provider, Steers, frees};
 use super::told::{answers, output, permission, tool};
+use crate::line::Heard;
+use crate::link::Failed;
 use crate::{Command, What as Happened};
 use agentmind::live::{Answer, Did, Permission, now};
 use agentmind::models::is_id;
@@ -17,7 +18,6 @@ use agentmind::turns::Why;
 use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::hash::{BuildHasher, Hasher, RandomState};
-use std::sync::mpsc::Sender;
 use std::time::Instant;
 
 /// What the graph of this computer has to know about a session, see `acp::settle`.
@@ -116,9 +116,7 @@ pub struct Now {
     tools: HashMap<String, Value>,
     piece: Option<Piece>,
     pieces: u64,
-    /// The turn so far, for a page that opens now.
-    pub told: Vec<(Did, i64)>,
-    pub pages: Vec<Sender<(Did, i64)>>,
+    pub heard: Heard,
     pub notes: Vec<Note>,
     pub last: Instant,
     pub gone: bool,
@@ -148,8 +146,7 @@ impl Now {
             tools: HashMap::new(),
             piece: None,
             pieces: 0,
-            told: Vec::new(),
-            pages: Vec::new(),
+            heard: Heard::default(),
             notes: vec![Note::Log(Happened::ProgramStarted, String::new())],
             last: Instant::now(),
             gone: false,
@@ -172,29 +169,15 @@ impl Now {
         self.failed = None;
         let name = format!("acp-{}", self.turns);
         self.turn = Some(name.clone());
-        self.told.clear();
+        self.heard.clear();
         self.tell(Did::Began);
         self.tell(Did::Turn(name));
     }
 
     /// Only a turn is told. What an agent does by itself in between has no end that anybody would hear of.
     fn tell(&mut self, did: Did) {
-        if self.turn.is_none() {
-            return;
-        }
-        let at = now();
-        self.pages.retain(|page| page.send((did.clone(), at)).is_ok());
-        // A page that opens later gets the pieces of a text as one.
-        match (&did, self.told.last_mut()) {
-            (Did::Says { id, text, more: true }, Some((Did::Says { id: last, text: all, .. }, _))) if id == last => {
-                all.push_str(text)
-            }
-            (Did::Thinks { id, text, more: true }, Some((Did::Thinks { id: last, text: all, .. }, _)))
-                if id == last =>
-            {
-                all.push_str(text)
-            }
-            _ => self.told.push((did, at)),
+        if self.turn.is_some() {
+            self.heard.tell(did, now());
         }
     }
 
@@ -432,7 +415,7 @@ impl Now {
         self.notes.push(Note::Log(Happened::ProgramEnded, code));
         self.end();
         self.gone = true;
-        self.pages.clear();
+        self.heard.leave();
     }
 
     /// The turn is over. Returns what the requests get that nobody answers any more.
@@ -447,7 +430,7 @@ impl Now {
             log.ends();
         }
         (self.turn, self.last) = (None, Instant::now());
-        self.told.clear();
+        self.heard.clear();
         asks
     }
 
