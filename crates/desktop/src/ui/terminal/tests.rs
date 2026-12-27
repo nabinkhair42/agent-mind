@@ -16,9 +16,13 @@ fn shows(terminal: &Entity<Terminal>, cx: &mut VisualTestContext) -> String {
 }
 
 fn wait(terminal: &Entity<Terminal>, words: &str, cx: &mut VisualTestContext) {
+    wait_until(terminal, words, |shown| shown.contains(words), cx);
+}
+
+fn wait_until(terminal: &Entity<Terminal>, what: &str, is: impl Fn(&str) -> bool, cx: &mut VisualTestContext) {
     let until = Instant::now() + Duration::from_secs(20);
-    while !shows(terminal, cx).contains(words) {
-        assert!(Instant::now() < until, "{words} is not in: {}", shows(terminal, cx));
+    while !is(&shows(terminal, cx)) {
+        assert!(Instant::now() < until, "{what} is not in: {}", shows(terminal, cx));
         std::thread::sleep(Duration::from_millis(20));
         cx.run_until_parked();
     }
@@ -53,10 +57,15 @@ fn what_is_typed_reaches_the_shell_and_escape_too(cx: &mut TestAppContext) {
     cx.simulate_keystrokes("enter");
     wait(&terminal, "a42b", cx);
     // Without a shell these keys go back, or to the next button.
-    cx.simulate_input("cat -v");
-    cx.simulate_keystrokes("enter escape tab enter");
+    cx.simulate_input("echo c$((1+2))d; cat -v");
+    cx.simulate_keystrokes("enter");
+    wait(&terminal, "c3d", cx); // Until then the shell itself would take the next keys.
+    cx.simulate_keystrokes("escape tab enter");
     wait(&terminal, "^[", cx);
     cx.simulate_keystrokes("ctrl-c");
+    // The same holds for a shell that does not ask for a command again yet.
+    let asks = |shown: &str| shown.rsplit_once("^C").is_some_and(|(_, after)| !after.trim().is_empty());
+    wait_until(&terminal, "the next prompt", asks, cx);
     if cfg!(target_os = "macos") {
         cx.simulate_keystrokes("cmd-k");
         assert!(!shows(&terminal, cx).contains("a42b"));

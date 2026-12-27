@@ -25,7 +25,7 @@ People run several agents at once, on several computers. They lose track of whic
 | Finished shows the last 7 days | Built on macOS |
 | The first start says how far the reading of old sessions is, and the board fills meanwhile | Built; looked at on macOS |
 | Cards grouped by project, with a project filter | Built on macOS |
-| Light, dark and system looks | Built on macOS |
+| Light, dark and system looks, and an accent color of six | Built on macOS |
 | A sidebar on every page, with each project and its open sessions | Built on macOS |
 | The sidebar and the side panel keep the width they were dragged to, and two clicks on the edge give them their first one | Built; tried on macOS with the test driver |
 | Projects without an open session behind one row at the end of the sidebar | Built |
