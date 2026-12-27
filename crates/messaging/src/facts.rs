@@ -1,7 +1,7 @@
 //! Who says what the sessions of an agent do, and what of that can be changed from here (ADR 0030). The keeper of the engine
 //! weighs it. Whatever differs from one provider to the next for this is asked here, so nobody else asks for a provider.
 
-use crate::{Agent, Error, Homes, LiveSession, Res, claude, line, live_sessions, mod_is_new, vscode};
+use crate::{Agent, Error, Homes, LiveSession, Res, claude, line, live_sessions, mod_is_new, mod_says, vscode};
 use agentmind::store::Store;
 use std::path::Path;
 
@@ -96,11 +96,12 @@ pub(crate) fn fact(homes: &Homes, live: LiveSession) -> Fact {
     let id = live.session.as_str();
     let (from, reached) = match live.agent {
         _ if line::has(id) => return own_fact(live),
-        // The add-on only says when it can take something: what the session does stands in the list.
+        // What the session waits for stands only in the list, and with an older add-on also what it does.
         Agent::Claude => {
             let new = mod_is_new(&homes.data, id);
             let stops = new || claude::job_turn(id).is_some();
-            return Fact { from: Source::List, stops, answers: live.can_send, live };
+            let from = if mod_says(&homes.data, id).is_some() { Source::Server } else { Source::List };
+            return Fact { from, stops, answers: live.can_send, live };
         }
         // Its open sessions are files with a lock, and only one that its server has loaded can be reached.
         Agent::Codex => (if live.joins { Source::Server } else { Source::List }, live.joins),

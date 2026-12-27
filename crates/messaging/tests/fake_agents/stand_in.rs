@@ -117,6 +117,9 @@ fn shared_server(file: &dyn Fn(&str) -> PathBuf) {
         let got: Value = serde_json::from_slice(&text).unwrap();
         if got["method"].is_null() {
             fs::write(file("decision"), got["result"]["decision"].as_str().unwrap()).unwrap();
+            if file("unsure").exists() {
+                continue;
+            }
             say(
                 json!({ "method": "serverRequest/resolved", "params": { "threadId": shared, "requestId": got["id"] } }),
             );

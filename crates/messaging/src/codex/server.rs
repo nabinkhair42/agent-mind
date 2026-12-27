@@ -226,7 +226,7 @@ pub fn permit(home: &Path, session: &str, id: &str, answer: &Answer) -> Res<()> 
     // It does not say that nothing waits, so the end of the time says it.
     host.stream.get_mut().until(Instant::now() + Duration::from_secs(3));
     let done = loop {
-        let Ok(message) = host.read() else { break answered.is_some() };
+        let Ok(message) = host.read() else { break false };
         if message["params"]["threadId"] != session {
             continue;
         }
@@ -249,7 +249,11 @@ pub fn permit(home: &Path, session: &str, id: &str, answer: &Answer) -> Res<()> 
     };
     host.stream.get_mut().until(Instant::now() + LIMIT);
     let _ = host.call("thread/unsubscribe", json!({ "threadId": session }));
-    if done { Ok(()) } else { Err(crate::ANSWERED.into()) }
+    match answered {
+        _ if done => Ok(()),
+        Some(_) => Err("Codex did not say that it took the answer. Look at the session.".into()),
+        None => Err(crate::ANSWERED.into()),
+    }
 }
 
 /// Only the page on screen may listen: for as long as somebody does, the server keeps the session open, and no other program

@@ -49,7 +49,7 @@ pub use claude::{attach, follow as claude_follow, in_shell, job_turn as claude_t
 pub use cut::{edit, fork_at};
 pub use delivery::{CLAUDE_KEEPS, claude_done, claude_next, deliver, renew_mods, signs};
 use delivery::{
-    Sent, Words, caught_up, change, claim, mod_is_new, next_mode, plugin_alive, set_status, signal, source,
+    Sent, Words, caught_up, change, claim, mod_is_new, mod_says, next_mode, plugin_alive, set_status, signal, source,
 };
 pub use error::{Error, Res};
 pub use free::KEPT;
