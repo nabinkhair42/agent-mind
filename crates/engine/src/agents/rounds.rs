@@ -8,9 +8,10 @@ use crate::live::wants;
 use agentmind::store::{Store, held};
 use agentmind_messaging as messaging;
 use agentmind_sync::LiveSession;
+use std::collections::HashSet;
 use std::sync::atomic::Ordering;
 use std::sync::mpsc::{Receiver, RecvTimeoutError};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 /// Asks an agent again when one of its sessions did something, or when the mod in one says so. Otherwise it rests a
 /// hundred times as long as the agent took to answer, because a question can start its whole program.
@@ -22,6 +23,7 @@ pub(super) fn watch(
     woken: &Receiver<()>,
 ) -> Res<()> {
     let store = Store::open(&folders.graph())?;
+    let mut asking = HashSet::new();
     loop {
         let asked = Instant::now();
         let answer = safely(|| Ok(messaging::live_sessions(&store, &folders.homes(), agent)?));
@@ -44,6 +46,11 @@ pub(super) fn watch(
                     open.needs_you = wants(&store.conn, id).or(open.needs_you.take());
                 }
             }
+            // For the log, once for each time that it waits.
+            let now: HashSet<String> =
+                live.values().filter(|open| open.needs_you.is_some()).map(|open| open.session.clone()).collect();
+            now.difference(&asking).for_each(|id| messaging::note(&store.conn, id, messaging::What::Asked, ""));
+            asking = now;
             live
         });
         if agents.hear(agent, answer.ok()) {
@@ -99,6 +106,9 @@ pub(super) fn deliver(agent: Agent, folders: &Folders, agents: &Agents, woken: &
     }
 }
 
+/// Between two looks for sessions that answered, and for those that never did.
+const ANSWERS: Duration = Duration::from_secs(10);
+
 /// `answered` says that a teammate who sent a follow-up here can hear more about it.
 pub(super) fn tend(
     folders: &Folders,
@@ -108,6 +118,7 @@ pub(super) fn tend(
     woken: &Receiver<()>,
 ) -> Res<()> {
     let store = Store::open(&folders.graph())?;
+    let mut looked: Option<Instant> = None;
     let (mut seen, mut theirs, mut queue) = ((0, 0), messaging::FromTeammates::default(), Vec::new());
     loop {
         messaging::tend(&store)?;
@@ -123,6 +134,11 @@ pub(super) fn tend(
         };
         let resumes =
             since.map(|since| messaging::go_on_after_reset(&store, since, works)).transpose()?.unwrap_or_default();
+        if agents.caught_up() && looked.is_none_or(|at| at.elapsed() > ANSWERS) {
+            looked = Some(Instant::now());
+            messaging::note_answers(&store, works)?;
+            messaging::tell_silent(&store, since.is_some(), |session| agents.does(&store, session))?;
+        }
         let before = std::mem::replace(&mut *held(&agents.resumes), resumes.clone());
         if before != resumes {
             changed();

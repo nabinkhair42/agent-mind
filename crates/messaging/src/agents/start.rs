@@ -179,8 +179,8 @@ fn codex_thread(
             let running = id.clone();
             codex::began(&running, child.id());
             std::thread::spawn(move || {
-                let _ = child.wait(); // Collects the process when it ends.
-                codex::ended(&running);
+                // Collects the process when it ends.
+                codex::ended(&running, child.wait().ok().and_then(|how| how.code()));
             });
             return Ok(id);
         }

@@ -3,7 +3,7 @@
 use super::delivery::{change, confirm, fail_abandoned, goes, signal, waiting};
 use super::outgoing::fail_old;
 use super::{
-    Agent, Command, Given, Homes, MAX_BYTES, Queued, Res, SCHEMA, acp, agents, codex, data_folder, is_id, modes,
+    Agent, Command, Given, Homes, MAX_BYTES, Queued, Res, SCHEMA, acp, agents, codex, data_folder, is_id, log, modes,
     opencode, vscode,
 };
 use crate::outgoing::LONGEST;
@@ -245,6 +245,7 @@ pub fn remove(store: &Store, session: &str, id: i64) -> Res<()> {
 /// Takes everything of a session out of the queue, for one that the person deletes. Returns the texts.
 pub fn forget(store: &Store, session: &str) -> Res<Vec<String>> {
     store.conn.execute_batch(SCHEMA)?;
+    store.conn.execute("DELETE FROM event WHERE session = ?1", [session])?;
     let mut stmt =
         store.conn.prepare("DELETE FROM follow_up WHERE session = ?1 AND computer IS NULL RETURNING text")?;
     Ok(stmt.query_map([session], |r| r.get(0))?.collect::<Result<_, _>>()?)
@@ -382,6 +383,7 @@ pub fn tend(store: &Store) -> Res<()> {
     fail_abandoned(store, data_folder(store))?;
     fail_old(store)?;
     store.note_ends()?;
+    log::tend(store)?;
     // The reader can have found that a session stopped or answered, and time ends a hold and some pauses.
     if let Some(folder) = data_folder(store) {
         for session in sessions {

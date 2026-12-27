@@ -337,6 +337,14 @@ fn a_stop_ends_only_the_turn_it_was_meant_for_and_the_queue_waits() {
                 (200, json!({ "data": [{ "id": *ended.lock().unwrap() }] }))
             }
             _ if line.starts_with("POST /api/session/ses_a/interrupt ") => (200, json!({ "interrupted": true })),
+            // It ends its tools first.
+            _ if line.starts_with("GET /api/session/active ") => {
+                let looked = log.lock().unwrap().iter().filter(|line| line.contains("/active ")).count();
+                if looked == 3 {
+                    *ended.lock().unwrap() = "i2";
+                }
+                (200, json!({ "data": { "ses_a": {} } }))
+            }
             _ => (404, json!({})),
         })
     });
@@ -350,7 +358,10 @@ fn a_stop_ends_only_the_turn_it_was_meant_for_and_the_queue_waits() {
     assert!(!stopped() && requests.lock().unwrap().iter().all(|line| line.starts_with("GET ")));
     assert!(stop("ses_b", "i1").unwrap_err().contains("not on this computer") && stop("ses_a", "a\nb").is_err());
     stop("ses_a", "i1").unwrap();
-    assert!(stopped() && requests.lock().unwrap().last().unwrap().starts_with("POST "));
+    let looks = requests.lock().unwrap().iter().filter(|line| line.contains("/active ")).count();
+    assert_eq!((stopped(), looks), (true, 3), "until the turn is over");
+    *runs.lock().unwrap() = "i9";
+    assert_eq!(stop("ses_a", "i9").unwrap_err(), "It still works. Stop it there.");
     std::fs::remove_dir_all(&dir).unwrap();
 }
 

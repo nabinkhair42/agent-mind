@@ -177,16 +177,21 @@ pub fn stop(home: &Path, session: &str, turn: &str) -> Res<bool> {
     if answer.get("error").is_none() {
         return Ok(true);
     }
+    if last_runs(&mut host, session, turn)? { host.result("turn/interrupt", answer).map(|_| true) } else { Ok(false) }
+}
+
+/// Whether the turn with this name still runs. False when the session is no longer open there.
+pub fn runs(home: &Path, session: &str, turn: &str) -> Res<bool> {
+    with(home, session)?.map_or(Ok(false), |mut host| last_runs(&mut host, session, turn))
+}
+
+fn last_runs(host: &mut Host, session: &str, turn: &str) -> Res<bool> {
     let last = host.call(
         "thread/turns/list",
         json!({ "threadId": session, "limit": 1, "sortDirection": "desc", "itemsView": "notLoaded" }),
     )?;
     let last = &last["data"][0];
-    if last["id"] == turn && last["status"] == "inProgress" {
-        host.result("turn/interrupt", answer).map(|_| true)
-    } else {
-        Ok(false)
-    }
+    Ok(last["id"] == turn && last["status"] == "inProgress")
 }
 
 /// Joins the session on this connection, and gives what is known of it with its last turn.

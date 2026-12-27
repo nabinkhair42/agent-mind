@@ -137,6 +137,13 @@ fn upgrade_follow_ups(tx: &Transaction) -> Result<()> {
     if lacks("ended")? {
         tx.execute_batch("ALTER TABLE follow_up ADD COLUMN ended TEXT")?;
     }
+    if lacks("noted")? {
+        // What happened before there was a log is no news for it.
+        tx.execute_batch(
+            "ALTER TABLE follow_up ADD COLUMN noted TEXT;
+             UPDATE follow_up SET noted = CASE WHEN status LIKE 'failed%' THEN 'failed' WHEN status = 'given' THEN 'sending' ELSE status END;",
+        )?;
+    }
     Ok(())
 }
 

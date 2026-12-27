@@ -3,7 +3,9 @@
 use super::delivery::with_pictures;
 use super::modes::NOT_YOURS;
 use super::queue::{check, enqueue, may_choose, named};
-use super::{Agent, AgentState, Blocked, Homes, Res, acp, agents, free, is_id, opencode, runs_itself, vscode};
+use super::{
+    Agent, AgentState, Blocked, Homes, Res, What, acp, agents, free, is_id, note_of, opencode, runs_itself, vscode,
+};
 use agentmind::models::{Choice, Model};
 use agentmind::modes::{self, Mode};
 use agentmind::store::Store;
@@ -80,15 +82,36 @@ pub fn stuck(store: &Store) -> Res<BTreeMap<String, Vec<String>>> {
 /// Starts a new session on this computer and returns its id. `cwd` must be a project the graph already
 /// knows, because another device can ask for this. It can also make up the `choice`.
 pub fn start(store: &Store, homes: &Homes, agent: Agent, cwd: &str, text: &str, choice: &Choice) -> Res<String> {
-    start_for(homes, agent, &known_project(store, cwd)?, None, text, choice)
+    start_for(store, homes, agent, &known_project(store, cwd)?, None, text, choice)
 }
 
 /// Starts a new session in any folder. Never with one that another device names.
-pub fn start_in(homes: &Homes, agent: Agent, folder: &Path, text: &str, choice: &Choice) -> Res<String> {
-    start_for(homes, agent, folder, None, text, choice)
+pub fn start_in(store: &Store, homes: &Homes, agent: Agent, folder: &Path, text: &str, choice: &Choice) -> Res<String> {
+    start_for(store, homes, agent, folder, None, text, choice)
 }
 
 fn start_for(
+    store: &Store,
+    homes: &Homes,
+    agent: Agent,
+    folder: &Path,
+    sender: Option<&str>,
+    text: &str,
+    choice: &Choice,
+) -> Res<String> {
+    noted(store, agent, starts(homes, agent, folder, sender, text, choice))
+}
+
+/// The same, once the log has whether the session started.
+fn noted(store: &Store, agent: Agent, started: Res<String>) -> Res<String> {
+    match &started {
+        Ok(session) => note_of(&store.conn, Some(agent), session, What::Started, ""),
+        Err(why) => note_of(&store.conn, Some(agent), "", What::NotStarted, &why.to_string()),
+    }
+    started
+}
+
+fn starts(
     homes: &Homes,
     agent: Agent,
     folder: &Path,
@@ -203,11 +226,15 @@ pub fn start_from(
     }
     // What the person sent from another computer of theirs may read what one typed here may.
     let sender = if store.is_mine(&sender.id)? && !told { None } else { Some(&*sender.id) };
-    start_for(homes, agent, &known_project(store, cwd)?, sender, &text, choice)
+    start_for(store, homes, agent, &known_project(store, cwd)?, sender, &text, choice)
 }
 
 /// Goes on from a session of this computer in a new one, which begins with `text`, and returns its id. The old one stays.
 pub fn fork(store: &Store, homes: &Homes, agent: Agent, session: &str, text: &str) -> Res<String> {
+    noted(store, agent, forked(store, homes, agent, session, text))
+}
+
+fn forked(store: &Store, homes: &Homes, agent: Agent, session: &str, text: &str) -> Res<String> {
     check(text)?;
     let mut stmt = store.conn.prepare("SELECT cwd FROM source WHERE session = ?1 AND cwd <> ''")?;
     let cwd = stmt.query_row([session], |r| r.get::<_, String>(0)).optional()?;

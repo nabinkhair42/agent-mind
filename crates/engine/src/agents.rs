@@ -17,7 +17,7 @@ use agentmind::live::Doing;
 use agentmind::models::Choice;
 use agentmind::store::{Store, clip, held};
 use agentmind::turns;
-use agentmind::{pictures, secrets};
+use agentmind::{pictures, secrets, steps};
 use agentmind_messaging as messaging;
 use agentmind_sync::LiveSession;
 use read::read;
@@ -213,6 +213,23 @@ impl Agents {
         held(&self.said).values().filter(|said| said.known).flat_map(|said| said.live.clone()).collect()
     }
 
+    /// What a session here does, by the agent's own id.
+    fn does(&self, store: &Store, session: &str) -> messaging::Does {
+        let id = format!("session:{session}");
+        match self.open(&id) {
+            Some(open) if open.needs_you.is_some() || open.busy == Some(true) => messaging::Does::Works,
+            Some(open) if open.busy == Some(false) => messaging::Does::Rests,
+            Some(_) => messaging::Does::Unknown,
+            None => {
+                let path = steps::transcript(&store.conn, &id).ok().and_then(|(path, _)| path);
+                match path.map(|path| Agent::of_source(&path)) {
+                    Some(agent) if !self.silent().contains_key(agent.name()) => messaging::Does::Closed,
+                    _ => messaging::Does::Unknown,
+                }
+            }
+        }
+    }
+
     /// The sessions here whose follow-ups wait although the session is free, by the graph's id. `live` is what `live`
     /// returned.
     pub fn paused(&self, store: &Store, live: &LiveMap) -> Res<HashMap<String, turns::Pause>> {
@@ -356,7 +373,9 @@ impl Agents {
 
     /// Starts a task in a folder that the person at this computer chose, or that was made for it, and returns its session's id.
     pub fn start_in(&self, folders: &Folders, agent: Agent, folder: &Path, task: &str, choice: &Choice) -> Res<String> {
-        let id = messaging::start_in(&folders.homes(), agent, folder, task, choice)?;
+        // Its own connection, because the agent can take half a minute.
+        let store = Store::open(&folders.graph())?;
+        let id = messaging::start_in(&store, &folders.homes(), agent, folder, task, choice)?;
         self.wake();
         Ok(format!("session:{id}"))
     }
