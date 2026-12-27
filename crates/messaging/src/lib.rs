@@ -6,6 +6,7 @@ mod ask;
 mod begin;
 mod blocked;
 mod claude;
+mod cline;
 mod codex;
 mod cut;
 mod delivery;
@@ -278,7 +279,7 @@ pub fn stop(store: &Store, homes: &Homes, session: &str, turn: &str) -> Res<()> 
         Some(Agent::Codex) => codex::stop(&homes.codex, session, turn)?,
         Some(Agent::OpenCode) => opencode::stop(&homes.opencode, session, turn)?,
         Some(Agent::Copilot) => vscode::stop(&homes.vscode, session, turn)?,
-        Some(Agent::Antigravity | Agent::Kiro | Agent::Cursor | Agent::Grok) => {
+        Some(Agent::Antigravity | Agent::Kiro | Agent::Cursor | Agent::Grok | Agent::Cline) => {
             return Err("AgentMind does not run this session, so it cannot stop it.".into());
         }
         None => return Err("That session is not on this computer.".into()),
@@ -310,7 +311,9 @@ pub fn permit(store: &Store, homes: &Homes, session: &str, id: &str, answer: &An
         Agent::Codex => codex::permit(&homes.codex, session, id, answer),
         Agent::OpenCode => opencode::permit(&homes.opencode, session, id, answer),
         Agent::Copilot => vscode::permit(&homes.vscode, session, id, answer),
-        Agent::Antigravity | Agent::Kiro | Agent::Cursor | Agent::Grok => Err("AgentMind cannot answer that.".into()),
+        Agent::Antigravity | Agent::Kiro | Agent::Cursor | Agent::Grok | Agent::Cline => {
+            Err("AgentMind cannot answer that.".into())
+        }
     }
 }
 
@@ -325,14 +328,14 @@ pub fn goes_on(agent: Agent) -> Result<bool, Blocked> {
     match agent {
         Agent::Codex => codex::goes_on(),
         Agent::Claude => claude::goes_on(),
-        Agent::OpenCode => Ok(false),
+        Agent::OpenCode | Agent::Cline => Ok(false),
         Agent::Copilot | Agent::Antigravity | Agent::Kiro | Agent::Cursor | Agent::Grok => Ok(agents::is_here(agent)),
     }
 }
 
 /// The agents that can say what their sessions do. Ask each one in a thread of its own, so that one that is slow or
 /// silent holds up no other.
-pub const ASKED: [Agent; 8] = [
+pub const ASKED: [Agent; 9] = [
     Agent::Claude,
     Agent::Codex,
     Agent::OpenCode,
@@ -341,6 +344,7 @@ pub const ASKED: [Agent; 8] = [
     Agent::Kiro,
     Agent::Cursor,
     Agent::Grok,
+    Agent::Cline,
 ];
 
 /// The open sessions of one agent, and none when it is not installed or does not run. An error says that it did not
@@ -358,6 +362,7 @@ pub fn live_sessions(store: &Store, homes: &Homes, agent: Agent) -> Res<Vec<Live
         Agent::OpenCode => opencode::sessions(&homes.opencode, &[]),
         Agent::Copilot => Ok([vscode::sessions(&homes.vscode, &[])?, acp::sessions(store, agent)?].concat()),
         Agent::Antigravity | Agent::Kiro | Agent::Cursor | Agent::Grok => acp::sessions(store, agent),
+        Agent::Cline => cline::sessions(store),
     }
 }
 

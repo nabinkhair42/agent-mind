@@ -24,6 +24,7 @@ fn open(root: &Path, name: &str) -> App {
         kiro: folder("kiro"),
         cursor: folder("cursor"),
         grok: folder("grok"),
+        cline: folder("cline"),
         cursor_editor: folder("cursor-editor"),
         vscode: folder("vscode"),
     };

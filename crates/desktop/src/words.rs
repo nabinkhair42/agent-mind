@@ -28,6 +28,7 @@ pub fn agent(agent: Option<Agent>) -> Option<&'static str> {
         Agent::Kiro => "Kiro",
         Agent::Cursor => "Cursor",
         Agent::Grok => "Grok Build",
+        Agent::Cline => "Cline",
     })
 }
 
@@ -42,6 +43,7 @@ pub fn speaker(agent: Option<Agent>) -> &'static str {
         Agent::Kiro => "Kiro",
         Agent::Cursor => "Cursor",
         Agent::Grok => "Grok",
+        Agent::Cline => "Cline",
     })
 }
 
@@ -413,6 +415,7 @@ pub fn state(session: &Session) -> &str {
             Some(Agent::Kiro) => "Kiro does not answer",
             Some(Agent::Cursor) => "Cursor does not answer",
             Some(Agent::Grok) => "Grok Build does not answer",
+            Some(Agent::Cline) => "Cline does not answer",
             None => "Its agent does not answer",
         },
         // It never says whether it is busy.

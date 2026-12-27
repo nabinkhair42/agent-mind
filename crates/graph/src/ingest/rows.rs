@@ -56,7 +56,7 @@ pub(super) fn wanted(agent: Agent, line: &[u8]) -> bool {
         Agent::Claude => CLAUDE.is_match(line),
         Agent::Codex => CODEX.is_match(line),
         Agent::Copilot => COPILOT.is_match(line),
-        Agent::Antigravity | Agent::Cursor => true,
+        Agent::Antigravity | Agent::Cursor | Agent::Cline => true,
         Agent::Kiro => kiro::wanted(line),
         Agent::Grok => grok::wanted(line),
         Agent::OpenCode => false,
@@ -85,7 +85,7 @@ pub(super) fn named(row: &Value, pass: &mut Pass) {
     }
 }
 
-pub(super) fn claude_events(row: &Value, pass: &mut Pass) -> Vec<Event> {
+pub(crate) fn claude_events(row: &Value, pass: &mut Pass) -> Vec<Event> {
     let mut out = Vec::new();
     // Rows from before Claude Code recorded an origin have none. A mod hands over follow-ups, and that of AgentMind also
     // those of teammates.
@@ -442,7 +442,9 @@ fn with_pictures(out: &mut Vec<Event>, agent: Agent, row: &Value) {
 pub(crate) fn last_used(agent: Agent, row: &Value, used: &mut Choice) {
     let d = &row["data"];
     let (model, effort) = match (agent, row["type"].as_str()) {
-        (Agent::Claude, Some("assistant")) if row["isSidechain"] != true => (&row["message"]["model"], &row["effort"]),
+        (Agent::Claude | Agent::Cline, Some("assistant")) if row["isSidechain"] != true => {
+            (&row["message"]["model"], &row["effort"])
+        }
         (Agent::Codex, Some("turn_context")) => (&row["payload"]["model"], &row["payload"]["effort"]),
         (Agent::Copilot, Some("session.start" | "session.resume")) => (&d["selectedModel"], &d["reasoningEffort"]),
         (Agent::Copilot, Some("session.model_change")) => (&d["newModel"], &d["reasoningEffort"]),

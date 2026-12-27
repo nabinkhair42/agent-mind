@@ -78,6 +78,16 @@ impl Meter {
         }
         match (self.agent, row["type"].as_str()) {
             (Agent::Claude, Some("assistant")) => self.claude(row, at()),
+            // The price is the one that Cline worked out itself.
+            (Agent::Cline, Some("assistant")) => {
+                let (message, tokens) = (&row["message"], anthropic(&row["message"]["usage"]));
+                if !self.helper && tokens.total() > 0 {
+                    self.window(at(), Some(tokens.total()), None);
+                }
+                let key = format!("cline/{}", message["id"].as_str().unwrap_or_default());
+                let priced = Priced { cost: dollars(&row["cost"]), ..Priced::default() };
+                self.answer(key, &self.session.clone(), at(), message["model"].as_str(), tokens, priced);
+            }
             (Agent::Claude, Some("system")) if row["subtype"] == "compact_boundary" && !self.helper => {
                 self.window(at(), row["compactMetadata"]["postTokens"].as_i64(), None)
             }

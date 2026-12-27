@@ -219,15 +219,19 @@ fn opened(transcript: &Path, session: &str) -> Option<Vec<u32>> {
     Some(here.filter_map(|one| one["pid"].as_u64()?.try_into().ok()).collect())
 }
 
-/// Whether a program with this number runs. A crash leaves the file of one behind.
+/// Whether a program with this number runs. A crash leaves the file of one behind. Without an answer it could run.
 fn runs(program: u32) -> bool {
+    running(program) != Some(false)
+}
+
+/// The same. None without an answer.
+pub fn running(program: u32) -> Option<bool> {
     if cfg!(windows) {
         let filter = format!("PID eq {program}");
         let listed = output(Command::new("tasklist").args(["/NH", "/FO", "CSV", "/FI", &filter]), QUICK);
-        // Without an answer it could run.
-        return listed.map_or(true, |out| String::from_utf8_lossy(&out.stdout).contains(&format!("\"{program}\"")));
+        return Some(String::from_utf8_lossy(&listed.ok()?.stdout).contains(&format!("\"{program}\"")));
     }
-    output(Command::new("/bin/kill").args(["-0", &program.to_string()]), QUICK).map_or(true, |out| out.status.success())
+    Some(output(Command::new("/bin/kill").args(["-0", &program.to_string()]), QUICK).ok()?.status.success())
 }
 
 /// Whether Antigravity's list has a conversation as open. None when it does not say.

@@ -161,6 +161,7 @@ pub fn agent(agent: Option<Agent>) -> Icon {
         Some(Agent::Kiro) => Icon::empty().path("agents/kiro.svg"),
         Some(Agent::Cursor) => Icon::empty().path("agents/cursor.svg"),
         Some(Agent::Grok) => Icon::empty().path("agents/grok.svg"),
+        Some(Agent::Cline) => Icon::empty().path("agents/cline.svg"),
         None => Icon::new(IconName::SquareTerminal),
     }
 }

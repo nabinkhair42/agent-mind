@@ -102,6 +102,7 @@ fn only_what_is_certain_to_work_can_be_forked() {
             Some(Agent::Kiro),
             Some(Agent::Cursor),
             Some(Agent::Grok),
+            Some(Agent::Cline),
             None
         ]
         .into_iter()
@@ -120,6 +121,7 @@ fn another_installed_agent_goes_on_with_a_session_of_this_computer() {
     let (claude, open_code) = (of(Agent::Claude), of(Agent::OpenCode));
     assert_eq!(next_agent(&claude, &STARTS, "claude"), Some(Agent::Codex));
     assert_eq!(next_agent(&claude, &[Agent::Claude], ""), None, "no other one is installed");
+    assert_eq!(next_agent(&of(Agent::Cline), &STARTS, ""), Some(Agent::Claude));
     assert_eq!(
         [next_agent(&open_code, &STARTS, "codex"), next_agent(&open_code, &STARTS, "")],
         [Some(Agent::Codex), Some(Agent::Claude)]

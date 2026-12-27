@@ -135,7 +135,7 @@ fn hand_over(store: &Store, homes: &Homes, session: &LiveSession, followup: &Cla
                 ),
             }
         }
-        Agent::Claude | Agent::Antigravity | Agent::Kiro | Agent::Cursor | Agent::Grok => {
+        Agent::Claude | Agent::Antigravity | Agent::Kiro | Agent::Cursor | Agent::Grok | Agent::Cline => {
             Err("AgentMind cannot send follow-ups to this agent.".into())
         }
     }

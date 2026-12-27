@@ -81,6 +81,7 @@ pub fn install(root: &Path, bin: &Path) {
             "COPILOT_HOME",
             "KIRO_HOME",
             "GROK_HOME",
+            "CLINE_SESSION_DATA_DIR",
             "XDG_CONFIG_HOME",
             "XDG_DATA_HOME",
             "XDG_STATE_HOME",

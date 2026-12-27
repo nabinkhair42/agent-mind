@@ -14,7 +14,7 @@ use gpui_kit::component::{ActiveTheme as _, IconName, Sizable as _, WindowExt as
 use gpui_kit::*;
 use std::sync::Arc;
 
-const AGENTS: [Agent; 8] = [
+const AGENTS: [Agent; 9] = [
     Agent::Claude,
     Agent::Codex,
     Agent::OpenCode,
@@ -23,13 +23,14 @@ const AGENTS: [Agent; 8] = [
     Agent::Kiro,
     Agent::Cursor,
     Agent::Grok,
+    Agent::Cline,
 ];
 
 pub struct Agents {
     shared: Shared,
     sessions: Vec<Arc<Session>>,
     /// What each agent's program answered. None until it did.
-    found: [Option<AgentState>; 8],
+    found: [Option<AgentState>; 9],
     checking: bool,
     /// The add-on is being added or removed, and why that did not work the last time.
     changing: bool,

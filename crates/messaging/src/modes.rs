@@ -52,7 +52,7 @@ pub fn session_modes(store: &Store, homes: &Homes, session: &str) -> Res<Modes> 
         Agent::Antigravity | Agent::Kiro | Agent::Cursor | Agent::Grok if acp::takes(&path.to_string_lossy()) => {
             Ok(acp::session_modes(&homes.data, agent, session))
         }
-        Agent::Antigravity | Agent::Kiro | Agent::Cursor | Agent::Grok => Ok(Modes::default()),
+        Agent::Antigravity | Agent::Kiro | Agent::Cursor | Agent::Grok | Agent::Cline => Ok(Modes::default()),
     }
 }
 

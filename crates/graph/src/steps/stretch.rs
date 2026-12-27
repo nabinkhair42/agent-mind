@@ -162,7 +162,7 @@ impl Found {
         }
         let list = |value: &Value| value.as_array().cloned().unwrap_or_default();
         match agent {
-            Agent::Claude => {
+            Agent::Claude | Agent::Cline => {
                 for part in list(&row["message"]["content"]) {
                     match part["type"].as_str() {
                         Some("tool_use") => drop(self.begin(&part["id"], at, part["name"].as_str(), &part["input"])),

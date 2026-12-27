@@ -21,9 +21,10 @@ pub(crate) use project::Project;
 pub use project::main_of_removed;
 use read::Transcript;
 pub(crate) use rows::{
-    Event, calls, claude_running, last_used, letter, patched, returned, said, texts, unescape_patch,
+    Event, calls, claude_events, claude_running, last_used, letter, patched, returned, said, texts, unescape_patch,
 };
 
+use crate::cline;
 use crate::error::Res;
 use crate::grok;
 use crate::kiro;
@@ -78,6 +79,7 @@ impl Ingester {
             // Kiro finds a title after the first turn.
             Agent::Kiro if kiro::parent(path).is_none() => vec![kiro::header(path)],
             Agent::Grok => grok::besides(path),
+            Agent::Cline if cline::parent(path).is_none() => vec![cline::manifest(path)],
             _ => Vec::new(),
         };
         for about in besides.iter().map(|beside| beside.metadata()) {

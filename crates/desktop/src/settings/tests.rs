@@ -249,6 +249,7 @@ fn an_agent_says_what_it_needs() {
     let line = |agent| standing(agent, &AgentState::NotFound, &[]).line;
     assert_eq!(line(Agent::Cursor), "Its sessions are shown here. To write to them, install its cursor-agent command.");
     assert_eq!(line(Agent::Copilot), "Ready");
+    assert_eq!(line(Agent::Cline), "Its sessions are shown here. Go on with them in Cline.");
     assert_eq!(says(found(FollowUps::Ready), &[]), ("", "Ready".into(), "".into()));
     assert_eq!(says(found(FollowUps::Ready), &[free.clone(), free.clone()]), ("", "Ready".into(), "".into()));
     assert_eq!(

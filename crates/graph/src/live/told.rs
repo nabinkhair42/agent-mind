@@ -47,7 +47,7 @@ pub fn permission(id: &str, name: &str, input: &Value) -> Permission {
 /// What one row of a transcript tells. `helper` is true for the transcript of a sub-agent.
 pub fn told(agent: Agent, row: &Value, helper: bool) -> Vec<Did> {
     match agent {
-        Agent::Claude => claude(row, helper),
+        Agent::Claude | Agent::Cline => claude(row, helper),
         Agent::Codex => codex(row),
         Agent::Copilot => copilot(row, helper),
         Agent::Antigravity => antigravity(row),
