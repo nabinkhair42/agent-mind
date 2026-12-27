@@ -28,6 +28,12 @@ fn wait_until(terminal: &Entity<Terminal>, what: &str, is: impl Fn(&str) -> bool
     }
 }
 
+/// Waits until the shell asks for a command. Keys that come one by one while it changes over can get lost.
+#[cfg(unix)]
+fn prompt(terminal: &Entity<Terminal>, cx: &mut VisualTestContext) {
+    wait_until(terminal, "the prompt", |shown| shown.trim_end().ends_with(['$', '#']), cx);
+}
+
 #[cfg(unix)]
 #[gpui_kit::test]
 fn what_is_typed_reaches_the_shell_and_escape_too(cx: &mut TestAppContext) {
@@ -53,9 +59,11 @@ fn what_is_typed_reaches_the_shell_and_escape_too(cx: &mut TestAppContext) {
     let terminal = made.unwrap();
     cx.update(|window, cx| terminal.focus_handle(cx).focus(window, cx));
     cx.run_until_parked();
+    prompt(&terminal, cx);
     cx.simulate_input("echo a$((40+2))b");
     cx.simulate_keystrokes("enter");
     wait(&terminal, "a42b", cx);
+    prompt(&terminal, cx);
     // Without a shell these keys go back, or to the next button.
     cx.simulate_input("echo c$((1+2))d; cat -v");
     cx.simulate_keystrokes("enter");
@@ -63,9 +71,7 @@ fn what_is_typed_reaches_the_shell_and_escape_too(cx: &mut TestAppContext) {
     cx.simulate_keystrokes("escape tab enter");
     wait(&terminal, "^[", cx);
     cx.simulate_keystrokes("ctrl-c");
-    // The same holds for a shell that does not ask for a command again yet.
-    let asks = |shown: &str| shown.rsplit_once("^C").is_some_and(|(_, after)| !after.trim().is_empty());
-    wait_until(&terminal, "the next prompt", asks, cx);
+    prompt(&terminal, cx);
     if cfg!(target_os = "macos") {
         cx.simulate_keystrokes("cmd-k");
         assert!(!shows(&terminal, cx).contains("a42b"));
