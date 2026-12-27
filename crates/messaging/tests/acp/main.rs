@@ -6,7 +6,7 @@
 mod stand_in;
 
 use agentmind::ingest::{Ingester, transcripts};
-use agentmind::live::{Did, Permission};
+use agentmind::live::{Answer, Did, Permission, Said};
 use agentmind::models::Choice;
 use agentmind::modes::Mode;
 use agentmind::store::Store;
@@ -209,8 +209,9 @@ fn sessions_run_over_the_protocol() {
         });
         assert_eq!((asked.open, asked.text.as_str()), (true, "ls -la"));
         assert!(live_sessions(&store, &homes, agent).unwrap()[0].needs_you.is_some());
-        permit(&store, &homes, session, &asked.id, true).unwrap();
-        assert!(permit(&store, &homes, session, &asked.id, true).is_err());
+        assert!(permit(&store, &homes, session, &asked.id, &Answer::AllowSession).is_err(), "nobody knows how long");
+        permit(&store, &homes, session, &asked.id, &Answer::Allow).unwrap();
+        assert!(permit(&store, &homes, session, &asked.id, &Answer::Allow).is_err());
         next();
         let rest: Vec<Did> = page.try_iter().collect();
         assert!(
@@ -219,6 +220,22 @@ fn sessions_run_over_the_protocol() {
             "{rest:?}"
         );
         assert_eq!((has(name, "chosen yes"), has(name, "chosen all")), (1, 0));
+
+        // It asks in words. What nobody can answer here is told so at once.
+        enqueue(&store, session, "form").unwrap();
+        deliver(&store, &homes, agent).unwrap();
+        let page = hear(&homes, agent, session);
+        let asked: Permission = wait_for("it asks in words", || {
+            page.try_iter().find_map(|did| if let Did::Wants(asked) = did { Some(asked) } else { None })
+        });
+        assert_eq!((asked.open, asked.asks[0].text.as_str(), asked.asks[0].choices.len()), (false, "How?", 2));
+        let says = |ix| Answer::Says(vec![Said { picks: vec![ix], words: String::new() }]);
+        assert!(permit(&store, &homes, session, &asked.id, &says(2)).is_err(), "no such choice");
+        permit(&store, &homes, session, &asked.id, &says(1)).unwrap();
+        assert!(permit(&store, &homes, session, &asked.id, &says(0)).is_err());
+        next();
+        assert_eq!(has(name, r#"form 8 {"action":"cancel"}"#), 1);
+        assert_eq!(has(name, r#"form 7 {"action":"accept","content":{"way":"safe"}}"#), 1);
 
         // A stop ends the turn, and what waits stays.
         enqueue(&store, session, "wait").unwrap();

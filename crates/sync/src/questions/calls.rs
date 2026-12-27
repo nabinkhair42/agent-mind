@@ -4,7 +4,7 @@ use super::handler::{Live, Work};
 use super::{ANY_TIME, Ask, MAX_PICTURE, News, Next, PACE, check, clean, question, said};
 use crate::contact::{cut, receive, send, why_closed, why_not};
 use crate::{ASK, Error, Link, Res, Team};
-use agentmind::live::{Live as Picture, MOST_STEPS, Now, now};
+use agentmind::live::{Answer, Live as Picture, MOST_STEPS, Now, now};
 use agentmind::models::{Choice, Model};
 use agentmind::modes::Modes;
 use agentmind::steps::{Output, Step};
@@ -125,9 +125,15 @@ impl Team {
         self.ask(computer, &Ask::Stop { session: session.into(), turn: turn.into() }).await
     }
 
-    /// Allows or denies what an agent asks on the person's own other computer.
-    pub async fn permit(&self, computer: &str, session: &str, id: &str, yes: bool) -> Res<()> {
-        self.ask(computer, &Ask::Permit { session: session.into(), id: id.into(), yes }).await
+    /// Answers what an agent asks on the person's own other computer.
+    pub async fn permit(&self, computer: &str, session: &str, id: &str, answer: &Answer) -> Res<()> {
+        let (session, id) = (session.into(), id.into());
+        let ask = match answer {
+            // An older AgentMind knows these two, and offers nothing else.
+            Answer::Allow | Answer::Deny => Ask::Permit { session, id, yes: *answer == Answer::Allow },
+            answer => Ask::Answer { session, id, answer: answer.clone() },
+        };
+        self.ask(computer, &ask).await
     }
 
     /// The files a session changed, read on the computer that owns the session.

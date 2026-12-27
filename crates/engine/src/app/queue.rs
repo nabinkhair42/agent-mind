@@ -3,6 +3,7 @@
 use super::work::{folder, shown_path};
 use super::{App, Choice, Command, Reply, hide, text};
 use crate::graph::Agent;
+use agentmind::live::Answer;
 use agentmind::{attached, pictures, turns};
 use agentmind_changes as changes;
 use agentmind_messaging as messaging;
@@ -213,13 +214,13 @@ impl App {
         Ok(())
     }
 
-    /// Allows or denies what a picture of the session said that its agent asks, see `Live::permission`. On another computer
+    /// Answers what a picture of the session said that its agent asks, see `Live::permission`. On another computer
     /// only when that is the person's own. Can take three seconds.
-    pub fn permit(&self, session: &str, id: &str, yes: bool) -> Reply<()> {
+    pub fn permit(&self, session: &str, id: &str, answer: &Answer) -> Reply<()> {
         if let Some((computer, there)) = self.elsewhere(session)? {
-            return self.team.ask(&computer, async |team| team.permit(&computer, &there, id, yes).await);
+            return self.team.ask(&computer, async |team| team.permit(&computer, &there, id, answer).await);
         }
-        crate::team::permit(&self.folders, session.trim_start_matches("session:"), id, yes)?;
+        crate::team::permit(&self.folders, session.trim_start_matches("session:"), id, answer)?;
         self.agents.wake();
         Ok(())
     }

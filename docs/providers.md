@@ -16,6 +16,9 @@ The goal is one row of "yes" for every feature. "no" means not built yet, "impos
 | Choose the mode | yes | yes | yes | yes | yes | yes | yes | yes | no¹³ |
 | [The mode without checks](modes.md#without-checks) | yes | yes | impossible⁹ | yes | yes | impossible⁹ | yes | yes | no⁹ |
 | Allow or deny what it asks | yes | [in its shared server](agents.md#answering-a-question) | yes | yes | yes | yes | yes | yes | yes |
+| Allow it for the rest of the session | yes | in its shared server | impossible¹⁴ | yes | impossible¹⁴ | impossible¹⁴ | impossible¹⁴ | impossible¹⁴ | impossible¹⁴ |
+| Answer its question in words | yes | in its shared server | yes | yes | yes¹⁵ | yes¹⁵ | yes¹⁵ | yes¹⁵ | yes¹⁵ |
+| Approve its plan | yes¹⁶ | impossible¹⁶ | impossible¹⁶ | yes | no¹⁶ | no¹⁶ | no¹⁶ | no¹⁶ | no¹⁶ |
 | Its own `/commands` | yes | yes⁷ | yes | yes | yes | yes | yes | yes | yes |
 | Pictures and files | yes | yes | yes | yes | yes | yes | yes | yes | yes |
 | Fork | yes | yes | yes | yes⁸ | impossible⁸ | impossible⁸ | yes⁸ | impossible⁸ | impossible⁸ |
@@ -50,3 +53,6 @@ The notes in the table:
 - ¹¹ AgentMind passes its MCP server along with the sessions that it runs itself, and changes no setting. A session in the provider's own window has it when its person set it up. In every other one the text behind a `#` says how. [More](agents.md#one-session-asks-another)
 - ¹² The command line, versions 1 and 2. New chats of Grok Build's app are in another format and are not read; its older ones are those of [Cursor](agents.md#transcripts).
 - ¹³ The server of version 1 names no modes when a session opens, and nobody has published what that of version 2 names. A new session begins in the one that the person set in Grok Build.
+- ¹⁴ OpenCode and Kiro save an "always", also for later sessions, and the others do not say how long theirs lasts. AgentMind never sends one of these. [More](agents.md#answering-a-question)
+- ¹⁵ Where the provider asks in a form of the protocol. Antigravity documents that it does. Of the others it is not known, and they ask in their text.
+- ¹⁶ In the Claude desktop app the plan is approved in the app, and only words go from here. Codex and OpenCode have no request for a plan: the next message goes on after it. The Agent Client Protocol names none either; what one of its five providers adds of its own was not looked into.

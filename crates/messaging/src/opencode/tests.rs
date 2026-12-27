@@ -2,6 +2,7 @@ mod unsure;
 
 use super::*;
 use crate::Sent;
+use agentmind::live::Said;
 use std::io::{BufRead, BufReader};
 use std::net::TcpListener;
 use std::sync::Arc;
@@ -424,6 +425,38 @@ fn a_task_starts_with_what_its_folder_offers_and_leaves_no_empty_session() {
     );
     assert!(requests[1].starts_with("POST /api/session/ses_new/prompt ") && requests[1].contains("hello"));
     assert_eq!((requests.len(), requests[5].as_str()), (6, "DELETE /api/session/ses_new "), "{requests:?}");
+}
+
+#[test]
+fn a_form_gets_its_answer_once_and_one_with_more_than_texts_stays_there() {
+    let sent = Arc::new(Mutex::new(Vec::new()));
+    let (posts, option) = (sent.clone(), |name: &str| json!({ "value": name, "label": name }));
+    let form = json!({ "id": "frm_1", "sessionID": "ses_a", "title": "Questions", "fields": [
+        { "key": "q0", "type": "string", "title": "Color", "description": "Which one?", "options": [option("Red"), option("Blue")], "custom": true },
+        { "key": "q1", "type": "multiselect", "title": "Parts", "options": [option("Cart"), option("Coupons")] },
+    ] });
+    let mut other = form.clone();
+    other["fields"][1]["type"] = "external".into();
+    assert_eq!((live::form(&form).asks.len(), live::form(&other).asks.len()), (2, 0));
+    let dir = serve("form", move |line, body| {
+        let mut posts = posts.lock().unwrap();
+        Some(if line.starts_with("GET ") {
+            (200, json!({ "data": [form] }))
+        } else {
+            assert!(line.starts_with("POST /api/session/ses_a/form/frm_1/reply "), "{line}");
+            posts.push(serde_json::from_str::<Value>(body).unwrap());
+            if posts.len() == 1 { (200, json!({})) } else { (409, json!({ "message": "made up" })) }
+        })
+    });
+    let said = |picks: &[usize], words: &str| Said { picks: picks.into(), words: words.into() };
+    let answer = |all: Vec<Said>| permit(&dir, "ses_a", "frm_1", &Answer::Says(all)).map_err(|e| e.to_string());
+    answer(vec![said(&[], "Green"), said(&[0, 1], "")]).unwrap();
+    assert_eq!(answer(vec![said(&[1], ""), said(&[0], "")]).unwrap_err(), crate::ANSWERED);
+    assert!(answer(vec![said(&[1], "")]).is_err() && answer(vec![said(&[1], ""), said(&[0], "own")]).is_err());
+    assert!(permit(&dir, "ses_a", "frm_1", &Answer::AllowSession).is_err());
+    let sent = sent.lock().unwrap();
+    assert_eq!((sent.len(), &sent[0]), (2, &json!({ "answer": { "q0": "Green", "q1": ["Cart", "Coupons"] } })));
+    std::fs::remove_dir_all(&dir).unwrap();
 }
 
 #[test]

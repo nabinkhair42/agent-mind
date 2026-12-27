@@ -2,13 +2,15 @@
 //! graph. Every source, a transcript that grows or an agent's own stream, tells the same few things ([`Did`]), and a
 //! [`Turn`] makes one picture of them ([`Live`]).
 
+mod permission;
 mod told;
 mod turn;
 
 use crate::models::is_id;
 use crate::steps::{self, Kind, Step};
-use crate::store::{BODY, clean_body};
+use crate::store::clean_body;
 use crate::todo::{self, Todo};
+pub use permission::{Answer, AskedQuestion, Choice, Permission, Said, Told};
 use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -105,29 +107,6 @@ pub struct Live {
     pub todos: Vec<Todo>,
     /// Why nobody can say more, as a sentence. Only for a session on another computer.
     pub note: String,
-}
-
-/// A question of an agent that waits for the person: whether it may use a tool, or one that needs words.
-#[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
-pub struct Permission {
-    pub id: String,
-    /// It can be allowed or denied from here.
-    pub open: bool,
-    /// It needs an answer in words, or a look at a plan.
-    pub question: bool,
-    pub kind: Kind,
-    /// The file or the name of the tool, on one line.
-    pub about: String,
-    /// All that would happen: the command, or everything that the tool gets.
-    pub text: String,
-}
-
-impl Permission {
-    /// Without secrets. Nobody can allow from here what does not fit, because they would not see all of it.
-    fn checked(self) -> Self {
-        let open = self.open && is_id(&self.id) && self.text.chars().count() <= BODY;
-        Self { open, about: line(&self.about), text: clean_body(&self.text), ..self }
-    }
 }
 
 /// The most steps and texts that are taken from another computer.

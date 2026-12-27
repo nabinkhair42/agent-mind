@@ -3,6 +3,7 @@ use super::open::{answered, says};
 use super::settings::{quoted, reads, settings};
 use super::*;
 use crate::signal;
+use agentmind::live::Answer;
 use serde_json::json;
 
 fn read(rows: &[Value]) -> Vec<Mode> {
@@ -25,15 +26,21 @@ fn prompt(mode: &str, kind: Option<&str>) -> Value {
 fn an_answer_reaches_only_the_question_it_is_for() {
     let data = std::env::temp_dir().join(format!("agentmind-answers-{}", std::process::id()));
     std::fs::create_dir_all(data.join("claude")).unwrap();
-    assert!(permit(&data, "s", "q1", true).is_err(), "nobody is there");
+    assert!(permit(&data, "s", "q1", &Answer::Allow).is_err(), "nobody is there");
     std::fs::write(signal(&data, "s", "alive"), "joins 2").unwrap();
     let file = signal(&data, "s", "answer");
     let (one, two) = (file.clone(), file.clone());
-    std::thread::spawn(move || answered(&one, "q")); // The beginning of the name of another one.
-    let waits = std::thread::spawn(move || answered(&two, "q1"));
-    permit(&data, "s", "q1", false).unwrap();
+    std::thread::spawn(move || answered(&one, "q", None)); // The beginning of the name of another one.
+    let waits = std::thread::spawn(move || answered(&two, "q1", None));
+    assert!(permit(&data, "s", "q1", &Answer::AllowSession).is_err(), "an old mod did not offer that");
+    permit(&data, "s", "q1", &Answer::Deny).unwrap();
     assert_eq!(waits.join().unwrap(), "deny");
-    assert!(permit(&data, "s", "q2", true).is_err() && !file.exists(), "a late answer stays for nobody");
+    assert!(permit(&data, "s", "q2", &Answer::Allow).is_err() && !file.exists(), "a late answer stays for nobody");
+    let two = file.clone();
+    let asked = json!({ "name": "Write", "suggestions": [{ "type": "setMode", "mode": "acceptEdits" }] });
+    let waits = std::thread::spawn(move || answered(&two, "q3", Some(&asked)));
+    permit(&data, "s", "q3", &Answer::AllowSession).unwrap();
+    assert!(waits.join().unwrap().contains(r#""destination":"session""#));
 
     // Only an old mod in the background is stopped as a whole.
     note_job("s", Some(7));

@@ -8,9 +8,9 @@ Allowing is a right, like choosing a mode ([decision 0016](0016-modes.md)). Only
 
 ## Considered options
 
-- **"Always allow":** not now. It would write a rule into the settings of the agent, and the agent's own window offers it.
+- **"Always allow":** not now. Since 27 December 2026 a yes can hold for the session: [decision 0026](0026-more-answers.md). It would write a rule into the settings of the agent, and the agent's own window offers it.
 - **Answers for a teammate's session:** rejected. A follow-up only asks an agent to do something, and an answer lets it.
-- **Answering questions in words and approving plans here:** not now. The question and its choices are shown. Stop ends the turn, and a follow-up can say the answer.
+- **Answering questions in words and approving plans here:** not now. Possible since 27 December 2026, see [decision 0026](0026-more-answers.md). The question and its choices are shown. Stop ends the turn, and a follow-up can say the answer.
 
 ## Consequences
 

@@ -8,6 +8,7 @@ mod pass;
 mod project;
 mod read;
 mod rows;
+mod wrap_up;
 
 use commits::Log;
 pub use commits::output;

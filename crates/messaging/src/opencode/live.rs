@@ -3,7 +3,8 @@
 use super::{LARGEST, Server, server};
 use crate::local::{LIMIT, Timed, wait};
 use crate::{Res, Tell};
-use agentmind::live::{Did, Permission, now, permission, uses};
+use agentmind::live::{AskedQuestion, Choice, Did, Permission, now, permission, uses};
+use agentmind::steps::Kind;
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
 use std::io::{BufRead, BufReader, Read};
@@ -95,13 +96,7 @@ impl Session {
                 .flatten()
                 .map(|ask| (Did::Wants(self.wants(ask)), now())),
         );
-        out.extend(
-            asks("form")?["data"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .filter_map(|ask| Some((Did::Asks(ask["id"].as_str()?.into()), now()))),
-        );
+        out.extend(asks("form")?["data"].as_array().into_iter().flatten().map(|ask| (Did::Wants(form(ask)), now())));
         Ok(out)
     }
 
@@ -207,12 +202,53 @@ impl Session {
             }
             "permission.asked" => vec![Did::Wants(self.wants(data))],
             "permission.replied" => vec![Did::Ends(text("requestID"))],
-            "form.created" => vec![Did::Asks(data["form"]["id"].as_str().unwrap_or_default().into())],
+            "form.created" => vec![Did::Wants(form(&data["form"]))],
             "form.replied" | "form.cancelled" => vec![Did::Ends(id)],
             _ => Vec::new(),
         };
         let at = event["created"].as_i64().map_or_else(now, |ms| ms / 1000);
         did.into_iter().map(|did| (did, at)).collect()
+    }
+}
+
+/// A question of its tool, or a form of a plugin. Only one with nothing but texts and choices is answered from here: a field can
+/// also depend on another one, or lead to a page of the web.
+pub(super) fn form(form: &Value) -> Permission {
+    let fields = form["fields"].as_array().map(Vec::as_slice).unwrap_or_default();
+    let text = |from: &Value, name: &str| from[name].as_str().unwrap_or_default().to_string();
+    let question = |field: &Value| {
+        let many = field["type"] == "multiselect";
+        let plain = (many || field["type"] == "string") && field["when"].is_null() && field["hidden"] != true;
+        let choice = |one: &Value| Choice {
+            value: text(one, "value"),
+            name: text(one, "label"),
+            about: text(one, "description"),
+        };
+        let choices: Vec<Choice> = field["options"].as_array().into_iter().flatten().map(choice).collect();
+        let words = [text(field, "description"), text(field, "title"), text(form, "title")];
+        plain.then(|| AskedQuestion {
+            key: text(field, "key"),
+            text: words.into_iter().find(|words| !words.trim().is_empty()).unwrap_or("What is the answer?".into()),
+            many,
+            own: field["custom"] == true || choices.is_empty(),
+            optional: field["required"] == false,
+            choices,
+        })
+    };
+    let asks: Option<Vec<AskedQuestion>> = fields.iter().map(question).collect();
+    let shown = fields.iter().flat_map(|field| {
+        let options = field["options"].as_array().into_iter().flatten().map(|one| format!("- {}", text(one, "label")));
+        [text(field, "title"), text(field, "description")].into_iter().filter(|text| !text.is_empty()).chain(options)
+    });
+    Permission {
+        id: text(form, "id"),
+        open: false,
+        lasting: None,
+        question: true,
+        kind: Kind::Used,
+        about: text(form, "title"),
+        text: shown.collect::<Vec<_>>().join("\n"),
+        asks: asks.unwrap_or_default(),
     }
 }
 

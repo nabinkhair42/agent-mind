@@ -9,7 +9,7 @@ use crate::agents::{QUICK, SLOW};
 use crate::delivery::{Claimed, Sent, UNSURE};
 use crate::queue::offered;
 use crate::{Agent, Command, LiveSession, Res, is_id};
-use agentmind::live::{Did, now};
+use agentmind::live::{Answer, Did, now};
 use agentmind::models::{Choice, Model};
 use agentmind::modes::{self, Modes};
 use agentmind::store::held;
@@ -145,13 +145,19 @@ impl Session {
             None => now
                 .answered(id.as_u64().unwrap_or_default(), answer(message))
                 .into_iter()
-                .for_each(|asked| self.link.answer(&asked, cancelled())),
+                .for_each(|given| self.link.answer(&given.request, given.result)),
             Some("session/update") if now.id.is_empty() || params["sessionId"] == *now.id => {
                 now.update(&params["update"])
             }
             Some("session/request_permission") if now.turn.is_some() => now.asked(id, params),
             // Nobody is asked, because no page shows a session that rests.
-            Some("session/request_permission") => self.link.answer(id, cancelled()),
+            Some("session/request_permission") => self.link.answer(id, json!({"outcome": {"outcome": "cancelled"}})),
+            Some("elicitation/create") => {
+                let ours = now.turn.is_some() && params["sessionId"] == *now.id;
+                if !(ours && now.elicits(id, params)) {
+                    self.link.answer(id, json!({"action": "cancel"}));
+                }
+            }
             Some(_) if !id.is_null() => self.link.unknown(id),
             Some(_) => {}
         }
@@ -271,7 +277,7 @@ impl Session {
                 return false;
             }
             self.link.tell("session/cancel", json!({"sessionId": now.id}));
-            now.withdraw().iter().for_each(|asked| self.link.answer(asked, cancelled()));
+            now.withdraw().into_iter().for_each(|given| self.link.answer(&given.request, given.result));
         }
         if runs(&self.wait(STOPS, |now| !runs(now))) {
             self.link.close(); // The session goes on from what the agent wrote down.
@@ -280,10 +286,10 @@ impl Session {
     }
 
     /// Answers what the agent asks. An answer counts once.
-    pub fn permit(&self, id: &str, yes: bool) -> Res<()> {
-        let (asked, option) =
-            held(&self.now).permitted(id, yes).ok_or("This was answered already, or it is no longer asked.")?;
-        self.link.answer(&asked, json!({"outcome": {"outcome": "selected", "optionId": option}}));
+    pub fn permit(&self, id: &str, answer: &Answer) -> Res<()> {
+        let given = held(&self.now).permitted(id, answer);
+        let given = given.ok_or("This was answered already, or it is no longer asked.")?;
+        self.link.answer(&given.request, given.result);
         Ok(())
     }
 
@@ -371,11 +377,6 @@ impl Session {
         let _ = self.link.call("session/delete", json!({"sessionId": self.id()}), Duration::from_secs(2));
         self.link.close();
     }
-}
-
-/// The answer to a question when its turn ends.
-fn cancelled() -> Value {
-    json!({"outcome": {"outcome": "cancelled"}})
 }
 
 pub fn hand_over(session: &Session, text: &str, pictures: &[Sent], followup: &Claimed, choice: &Choice) -> Res<()> {

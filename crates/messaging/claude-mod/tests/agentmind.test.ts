@@ -409,16 +409,23 @@ test('a question of Claude Code is answered from AgentMind, or there, whichever 
   await $.session.start(start)
   said.say('beat\nlive\n')
   await world.clock.advance(1)
-  const ask = () => $.classic.PermissionRequest({ tool_name: 'Bash', tool_input: { command: 'ls' } })
+  const suggestions = [{ type: 'addRules', rules: [{ toolName: 'Bash', ruleContent: 'ls *' }], behavior: 'allow', destination: 'localSettings' }]
+  const ask = () => $.classic.PermissionRequest({ tool_name: 'Bash', tool_input: { command: 'ls' }, permission_suggestions: suggestions })
   const told = () => world.told.split('\n').filter(Boolean).map((line) => JSON.parse(line)).filter(({ kind }) => kind === 'asks' || kind === 'answered')
-  for (const [answer, decision] of [['allow', { behavior: 'allow' }], ['deny', { behavior: 'deny', message: 'The user denied this.' }], ['help', undefined]] as const) {
+  // AgentMind makes the whole decision, and the mod only passes it on.
+  const all = { behavior: 'allow', updatedPermissions: [{ ...suggestions[0], destination: 'session' }] }
+  for (const [answer, decision] of [[JSON.stringify(all), all], ['help', undefined]] as const) {
     world.told = ''
     const result = ask()
     await world.clock.advance(1)
-    const [{ id, name, input }] = told()
-    expect(world.asked).toEqual(['agentmind', 'claude-answer', 's1', id])
-    expect({ name, input }).toEqual({ name: 'Bash', input: { command: 'ls' } })
-    world.answer!({ stream: 'stdout', text: `${answer}\n` })
+    const [{ kind, id, ...asked }] = told()
+    expect(world.asked).toEqual(['agentmind', 'claude-answer', 's1', id, 'whole'])
+    expect(asked).toEqual({ name: 'Bash', input: { command: 'ls' }, suggestions, desktop: false })
+    expect(world.told).toContain(`${JSON.stringify(asked)}\n`)
+    // A long one comes in pieces.
+    world.answer!({ stream: 'stdout', text: answer.slice(0, 3) })
+    await world.clock.advance(1)
+    world.answer!({ stream: 'stdout', text: `${answer.slice(3)}\n` })
     expect((await result).decision).toEqual(decision)
     expect(told()[1]).toEqual({ kind: 'answered', id })
   }

@@ -10,7 +10,7 @@ pub use handler::{Changed, Fate, Handler, Live, LiveSession, Paused, Pictures, W
 use crate::contact::{cut, receive, send, why_closed};
 use crate::{ANSWER_WAIT, ASK, Error, Link, MESSAGE_WAIT, Res, Team};
 use agentmind::attached::Attached;
-use agentmind::live::Live as Picture;
+use agentmind::live::{Answer, Live as Picture};
 use agentmind::models::Choice;
 use agentmind::team::Peer;
 use agentmind_changes::{Diff, Scope};
@@ -161,6 +161,12 @@ pub(crate) enum Ask {
         id: String,
         yes: bool,
     },
+    /// An answer that is more than yes or no. Only for a question that offers it, which one from an older AgentMind does not.
+    Answer {
+        session: String,
+        id: String,
+        answer: Answer,
+    },
 }
 
 impl Team {
@@ -245,6 +251,12 @@ pub(crate) fn check(ask: &Ask) -> Res<()> {
         {
             return Ok(());
         }
+        Ask::Answer { session, id, answer }
+            if session.len() + id.len() <= MAX_ID
+                && serde_json::to_string(answer).is_ok_and(|answer| answer.len() <= MAX_TEXT) =>
+        {
+            return Ok(());
+        }
         Ask::Give { file } if file.id.len() + file.name.len() <= MAX_ID => return Ok(()),
         Ask::SessionFiles { session } if session.len() <= MAX_ID => return Ok(()),
         Ask::FindFile { session, from, path } if session.len() <= MAX_ID && from.len() + path.len() <= MAX_ID => {
@@ -260,6 +272,7 @@ pub(crate) fn check(ask: &Ask) -> Res<()> {
         | Ask::FindFile { .. }
         | Ask::OpenFile { .. }
         | Ask::Give { .. }
+        | Ask::Answer { .. }
         | Ask::Pictures { .. }
         | Ask::StepPictures { .. }
         | Ask::Follow { .. }

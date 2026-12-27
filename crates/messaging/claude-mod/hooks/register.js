@@ -103,17 +103,23 @@ async function missed($) {
 }
 
 // Claude Code asks in its own window at the same time, and the first answer counts. Undefined when that came from there.
-async function ask($, program, { tool_name: name, tool_input: input }) {
+async function ask($, program, { tool_name: name, tool_input: input, permission_suggestions: suggestions = [] }) {
   // Only a page that hears of the question knows this.
   const id = [1, 2].map(() => Math.random().toString(36).slice(2)).join('')
-  const { token } = await $.process.open({ argv: [program, 'claude-answer', await $.session.id(), id] })
+  // The desktop app ignores a mode that comes with an answer.
+  const desktop = ((await $.env.get('CLAUDE_CODE_ENTRYPOINT')) ?? '').startsWith('claude-desktop')
+  const asked = { name, input, suggestions: suggestions ?? [], desktop }
+  // `whole` says that the question follows, and that the answer may be all that Claude Code takes.
+  const { token } = await $.process.open({ argv: [program, 'claude-answer', await $.session.id(), id, 'whole'] })
   asking.add(token)
-  tell($, { kind: 'asks', id, name, input })
+  tell($, { kind: 'asks', id, ...asked })
   try {
-    for (;;) {
+    await $.process.send({ token, text: `${JSON.stringify(asked)}\n` })
+    for (let said = ''; !said.endsWith('\n'); ) {
       const piece = await $.process.read({ token })
       if (piece.exit) return undefined
-      if (piece.stream === 'stdout') return { allow: { behavior: 'allow' }, deny: { behavior: 'deny', message: 'The user denied this.' } }[piece.text.trim()]
+      if (piece.stream === 'stdout') said += piece.text
+      if (said.endsWith('\n')) return JSON.parse(said)
     }
   } catch {
     return undefined

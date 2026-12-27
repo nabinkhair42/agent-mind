@@ -13,6 +13,7 @@ pub use size::sizes;
 
 use crate::local::{LIMIT, Timed, coded, connect, gone};
 use crate::{Agent, Error, LiveSession, Res, Words};
+use agentmind::live::{Answer, Told};
 use agentmind::models::{self, Choice, Model, is_id};
 use agentmind::modes::{Mode, Modes};
 use agentmind::secrets::clean;
@@ -355,24 +356,38 @@ pub fn stop(state: &Path, session: &str, turn: &str) -> Res<bool> {
     }
 }
 
-/// Answers what the session asks, only this once. After a no it goes on without it.
-pub fn permit(state: &Path, session: &str, id: &str, yes: bool) -> Res<()> {
+/// Answers what the session asks, only this once: OpenCode keeps an `always` for the project, also for later sessions. After
+/// a no it goes on without it.
+pub fn permit(state: &Path, session: &str, id: &str, answer: &Answer) -> Res<()> {
     let server = server(state).ok_or("OpenCode's background server is not running on this computer.")?;
-    let asks = server.get(&format!("/api/session/{session}/permission"))?;
+    let what = if matches!(answer, Answer::Says(_)) { "form" } else { "permission" };
+    let asks = server.get(&format!("/api/session/{session}/{what}"))?;
     if !asks["data"].as_array().into_iter().flatten().any(|ask| ask["id"] == id) {
         return Err(crate::ANSWERED.into());
     }
-    // Without a message a no would end the turn.
-    let answer = if yes {
-        json!({ "decision": "once" })
-    } else {
-        json!({ "decision": "reject", "message": "The user denied this." })
+    let answer = match answer {
+        Answer::Allow => json!({ "decision": "once" }),
+        Answer::AllowSession => return Err(crate::ONLY_ONCE.into()),
+        // Without a message a no would end the turn.
+        Answer::Deny => json!({ "decision": "reject", "message": "The user denied this." }),
+        Answer::Says(all) => {
+            let form = asks["data"].as_array().into_iter().flatten().find(|form| form["id"] == id);
+            let asked = live::form(form.ok_or(crate::ANSWERED)?);
+            let one = |one: Told| {
+                let words = Some(one.words).filter(|words| !words.is_empty());
+                let mut all = one.picked.into_iter().chain(words);
+                let value = if one.question.many { json!(all.collect::<Vec<_>>()) } else { json!(all.next()?) };
+                Some((one.question.key.clone(), value))
+            };
+            let told = asked.told(all).ok_or(crate::ANSWERED)?;
+            json!({ "answer": told.into_iter().filter_map(one).collect::<serde_json::Map<_, _>>() })
+        }
     };
     let (status, answer) =
-        server.request("POST", &format!("/api/session/{session}/permission/{id}/reply"), Some(&answer.to_string()))?;
+        server.request("POST", &format!("/api/session/{session}/{what}/{id}/reply"), Some(&answer.to_string()))?;
     match status {
         200..=299 => Ok(()),
-        404 => Err(crate::ANSWERED.into()),
+        404 | 409 => Err(crate::ANSWERED.into()),
         _ => {
             Err(format!("OpenCode did not take it ({status}): {}", answer["message"].as_str().unwrap_or_default())
                 .into())

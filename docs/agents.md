@@ -445,7 +445,7 @@ The commits and files are those that its transcript shows in that time. They are
 | Agent | Its list of things to do |
 |---|---|
 | Claude Code | `TodoWrite` with the whole list, or `TaskCreate` and `TaskUpdate`. The number of a new task stands only in what comes back, `Task #3 created …`; this form is from memory and was not seen in a real transcript |
-| Claude desktop app | `update_plan` of its own server `ccd_turn`. The first call has the list in `items`; later ones only say `advance`, or `done` and `start` with numbers that count from 1. `wrap_up` ends a turn and is not shown |
+| Claude desktop app | `update_plan` of its own server `ccd_turn`. The first call has the list in `items`; later ones only say `advance`, or `done` and `start` with numbers that count from 1. `wrap_up` ends a turn and is not shown as a step. Its `ask` (`next_ask` in an older app) is the question that the app shows in a box of its own, and the tool tells the agent to "ask in the message only a question it does not show". So the reader puts it below the last words of the turn (`crates/graph/src/ingest/wrap_up.rs`), unless they hold it already. From the description of the tool in the installed app, never seen in a real transcript. Messages that were read before stay as they are |
 | Codex | `update_plan`. Not found when a script calls it |
 | Copilot | `update_todo` with Markdown, `manage_todo_list` with a list; from memory as well |
 | Cursor | `TodoWrite`, with `merge` for a part of the list; from memory as well |
@@ -483,14 +483,42 @@ Claude Code also ends a turn that waits for a permission (tried with 2.1.352).
 
 | Agent | What it asks | The answer | Not from here |
 |---|---|---|---|
-| Claude Code | the add-on, see below | the add-on | questions in words, plans |
+| Claude Code | the add-on, see below | the add-on | a plan in the desktop app |
 | Codex, in its shared server | `item/commandExecution/requestApproval` and `item/fileChange/requestApproval`. A client that joins the session with `thread/resume` gets the open ones again | the result `accept` or `decline` to that request. The [server](https://github.com/openai/codex/blob/rust-v0.178.0/codex-rs/app-server/src/outgoing_message.rs) takes the first answer of any client and tells the others with `serverRequest/resolved` | a session in a program of its own, tools of MCP servers, wider rights for a whole turn, input for a running command |
-| OpenCode | `permission.asked`, and `GET /api/session/<id>/permission` for a page that opens later | `POST …/permission/<request>/reply` with `once` or `reject`. A `reject` without a message ends the turn, so AgentMind sends one | what a helper agent asks |
+| OpenCode | `permission.asked` and `form.created`, and `GET /api/session/<id>/permission` for a page that opens later | `POST …/permission/<request>/reply` with `once` or `reject`. A `reject` without a message ends the turn, so AgentMind sends one | what a helper agent asks |
 | Copilot in VS Code | a tool call with the status `pending-confirmation` | `chat/toolCallConfirmed` with the first option for a yes that has no `group`, or the first for a no | a call with an input that is only named, or for which VS Code offers no yes for once |
 
 Tried with Codex 0.178.0, OpenCode 2.6.4 and VS Code 1.151.1, a made-up home and a stand-in model: a yes, a no, and a second answer, which comes too late and is refused. The buttons stand only where all of it is shown: for a change of Codex that is the diff of its item, because the question itself only names it.
 
-Claude Code raises `classic.PermissionRequest` for a mod when it asks for a permission, with `tool_name` and `tool_input`. It shows its own question at the same time, and takes back that one when the mod answers `{ decision: { behavior: "allow" } }` or `deny` with a `message`. A hook has ten seconds of its own time, but the time in which it reads from a child does not count. So the mod starts `agentmind claude-answer <session> <question>` for each question, and reads from it until there is an answer. When the person answers in Claude Code, `session.state` leaves `waiting`, and the mod ends the child. Tried with 2.1.352 as VS Code starts it: allow, deny, and an answer there.
+Claude Code raises `classic.PermissionRequest` for a mod when it asks for a permission, with `tool_name` and `tool_input`. It shows its own question at the same time, and takes back that one when the mod answers `{ decision: { behavior: "allow" } }` or `deny` with a `message`. A hook has ten seconds of its own time, but the time in which it reads from a child does not count. So the mod starts `agentmind claude-answer <session> <question> whole` for each question, gives it the question on its input, and reads from it until there is an answer: the whole `decision`, made in Rust (`crates/messaging/src/claude/asked.rs`). Without `whole`, as from a mod before AgentMind 0.5.3, it prints `allow` or `deny`. When the person answers in Claude Code, `session.state` leaves `waiting`, and the mod ends the child. Tried with 2.1.352 as VS Code starts it: allow, deny, and an answer there.
+
+**Questions in words and plans** ([decision 0026](adr/0026-more-answers.md)):
+
+| Agent | The question | The answer | Source |
+|---|---|---|---|
+| Claude Code | `AskUserQuestion`, a permission request like any other | `allow` with `updatedInput`: the input as it came, and `answers` with the text of each question and the labels, joined with commas, or own words | [user input](https://code.claude.com/docs/en/agent-sdk/user-input), [hooks](https://code.claude.com/docs/en/hooks#allow-with-updatedinput) |
+| Claude Code | `ExitPlanMode`, with `plan` and `planFilePath` in the input | to go on: `allow` with the input as `updatedInput` and `setMode` for the session. To keep planning: `deny` with the words as `message` | the same, and [plans](https://code.claude.com/docs/en/permission-modes#review-and-approve-a-plan) |
+| Codex, in its shared server | `item/tool/requestUserInput` | `{ answers: { <id>: { answers: [<label>] } } }`. Own words are `None of the above` and `user_note: <words>`, as its terminal writes them. Not when one `isSecret` | `codex app-server generate-ts` of 0.180.0, [`request_user_input/mod.rs`](https://github.com/openai/codex/blob/rust-v0.180.0/codex-rs/tui/src/bottom_pane/request_user_input/mod.rs) |
+| OpenCode | a form: `form.created`, and `GET /api/session/<id>/form`. Its tool `question` makes one | `POST …/form/<form>/reply` with `{ answer: { <key>: <value> } }`; 409 when it was answered before | its `/openapi.json`, [`question.ts`](https://github.com/anomalyco/opencode/blob/v2.6.7/packages/core/src/tool/plugin/question.ts) |
+| Copilot in VS Code | `chat/inputRequested`, and a part `inputRequest` without `response`. A plan has `planReview` | `chat/inputCompleted` with `accept` and `answers` by question: `selected`, `selected-many` or `text`. Own words to a plan keep it planning | the [protocol](https://github.com/microsoft/vscode/tree/1.151.1/src/vs/platform/agentHost) and the installed 1.151.1 |
+| Agent Client Protocol | `elicitation/create` with the mode `form`, only for a client that names it at the start | `{ action: "accept", content: { <field>: <value> } }`, or `cancel` | [elicitation](https://agentclientprotocol.com/protocol/v1/elicitation). Antigravity uses it; without it, it asks in the chat |
+
+- Tried with Claude Code 2.1.358 as VS Code starts it, a made-up home and a stand-in model, through the add-on: one and several choices, own words, a plan in both modes and one that goes on planning. **An `allow` for a plan without `updatedInput` does nothing:** Claude Code goes on waiting. Without `setMode` it goes back to the mode from before the plan.
+- Tried with the server of OpenCode 2.6.7 and a made-up home: a form with its answer, a wrong one (400) and a second one (409).
+- Codex, VS Code and the Agent Client Protocol were built from these sources and tested with stand-ins only.
+- Codex has no request for a plan. Its turn ends with an item `plan`, and the next message goes on.
+
+**A yes for the rest of the session** ([decision 0026](adr/0026-more-answers.md)) is offered only where it ends with the session:
+
+| Agent | How | How long, and the source |
+|---|---|---|
+| Claude Code | the decision `allow` with `updatedPermissions`: the `addRules` of `permission_suggestions`, or else `setMode` with `acceptEdits`, each with the destination `session` | "no settings file" ([hooks](https://code.claude.com/docs/en/hooks#permission-update-entries)). It suggests its rules with `localSettings`, so the destination is always changed. Tried with 2.1.358: the same command was not asked for again, and no file was written |
+| Codex | `acceptForSession`, for a command only when `availableDecisions` has it | in memory: `ApprovalStore` in [`sandboxing.rs`](https://github.com/openai/codex/blob/rust-v0.180.0/codex-rs/core/src/tools/sandboxing.rs) for the same command in the same folder or for the same files, and [`network_approval.rs`](https://github.com/openai/codex/blob/rust-v0.180.0/codex-rs/core/src/tools/network_approval.rs) for a host |
+| Copilot in VS Code | the choice `allow-session`, or one that begins with `allow-session-rules:` and has the rules in its id | with that session, also when it is resumed; a new one has none of it ([approvals](https://code.visualstudio.com/docs/agents/run/approvals), [`sessionPermissions.ts`](https://github.com/microsoft/vscode/blob/1.151.1/src/vs/platform/agentHost/node/sessionPermissions.ts)). `allow-always-rules:` goes into its settings and is never sent |
+| OpenCode | not offered | `always` is a saved rule for the project ([permissions](https://opencode.ai/docs/permissions/), [`permission.ts`](https://github.com/anomalyco/opencode/blob/v2.6.7/packages/core/src/permission.ts)) |
+| Agent Client Protocol | not offered | "The Agent owns remembered decisions" and how long they last ([tool calls](https://agentclientprotocol.com/protocol/tool-calls)). Kiro ["persists a valid rule"](https://kiro.dev/docs/cli/v3/acp-migration/), and the others do not say it |
+
+The Claude desktop app ignores a mode that a hook sets ("When a `setMode` entry is ignored" in the same page), so the mode is not offered there. The add-on knows it by `CLAUDE_CODE_ENTRYPOINT`, which begins with `claude-desktop`. That name is from the program and was not tried in the app.
 
 **A session keeps the add-on it started with**, also after an update of it. One from before AgentMind 0.3.0 names no turn, so nothing could be stopped there. The add-on writes `joins 2` into its `.alive` file when it does. Tried with 2.1.352, 2.1.358 and a stand-in model:
 

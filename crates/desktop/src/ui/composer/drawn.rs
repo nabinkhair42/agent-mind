@@ -349,7 +349,7 @@ impl Render for Composer {
             .filter(|_| other.is_none() && starting.is_none())
             .filter(|notice| notice.step.is_some() || held.is_none());
         // The answers stand above the box.
-        let notice = notice.filter(|_| !self.permission.as_ref().is_some_and(|asked| asked.open));
+        let notice = notice.filter(|_| !self.permission.as_ref().is_some_and(|asked| asked.answerable()));
         let trouble = {
             let drafts = self.shared.drafts();
             drafts.problem(&session.id).or_else(|| drafts.problem(&add_on(&session))).cloned()

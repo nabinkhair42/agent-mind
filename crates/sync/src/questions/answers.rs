@@ -7,7 +7,7 @@ use super::{
 use crate::contact::{receive, send};
 use crate::exchange::last_change;
 use crate::{MESSAGE_WAIT, REFUSED, Res, Team};
-use agentmind::live::Now;
+use agentmind::live::{Answer, Now};
 use agentmind::store::{Store, held};
 use agentmind::team::Peer;
 use agentmind_changes::Scope;
@@ -86,8 +86,8 @@ impl Team {
             let (handler, peer) = (self.handler.clone(), peer.clone());
             let next = tokio::task::spawn_blocking(move || {
                 // A teammate sees the question, and only the person of this computer answers it.
-                if let Some(permission) = &mut live.permission {
-                    permission.open &= handler.trusts(&peer);
+                if let Some(permission) = live.permission.as_mut().filter(|_| !handler.trusts(&peer)) {
+                    permission.close();
                 }
                 let next = clean(&Ok::<Next, String>((same, live.clone()))).map_err(|e| e.to_string())?;
                 if next.to_string().len() <= MAX_PICTURE / 2 {
@@ -208,8 +208,12 @@ fn look_up(
         }
         Ask::TaskModes { agent } => serde_json::to_value(handler.task_modes(&agent)?),
         Ask::Stop { session, turn } => serde_json::to_value(handler.stop(&session, &turn)?),
-        Ask::Permit { .. } if !handler.trusts(peer) => return Err(NOT_ACCEPTED.into()),
-        Ask::Permit { session, id, yes } => serde_json::to_value(handler.permit(&session, &id, yes)?),
+        Ask::Permit { .. } | Ask::Answer { .. } if !handler.trusts(peer) => return Err(NOT_ACCEPTED.into()),
+        Ask::Permit { session, id, yes } => {
+            let answer = if yes { Answer::Allow } else { Answer::Deny };
+            serde_json::to_value(handler.permit(&session, &id, &answer)?)
+        }
+        Ask::Answer { session, id, answer } => serde_json::to_value(handler.permit(&session, &id, &answer)?),
         Ask::ChangedFiles { session, scope } => serde_json::to_value(handler.changed_files(&session, &scope)?.files),
         Ask::Diff { session, scope, path } => {
             let changed = match listed.take() {

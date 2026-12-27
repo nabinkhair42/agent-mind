@@ -5,7 +5,7 @@
 mod stand_in;
 
 use agentmind::ingest::Ingester;
-use agentmind::live::Did;
+use agentmind::live::{Answer, Did};
 use agentmind::models::{Choice, Model};
 use agentmind::store::Store;
 use agentmind::team::Peer;
@@ -421,10 +421,12 @@ fn fake_agents_receive_exactly_what_the_user_wrote() {
     let source =
         "INSERT OR IGNORE INTO source(path, offset, session, cwd, title, custom_title) VALUES (?1, 0, ?2, '/w', '', 0)";
     store.conn.execute(source, [&format!("rollout-2026-01-02T03-04-05-{id}.jsonl"), id]).unwrap();
-    permit(&store, &homes, id, &asked.id, false).unwrap();
+    permit(&store, &homes, id, &asked.id, &Answer::AllowSession).unwrap();
+    assert_eq!(read("decision"), "acceptForSession");
+    permit(&store, &homes, id, &asked.id, &Answer::Deny).unwrap();
     assert_eq!(read("decision"), "decline");
     assert!(
-        permit(&store, &homes, id, "ask/9/c1", true).is_err() && read("decision") == "decline",
+        permit(&store, &homes, id, "ask/9/c1", &Answer::Allow).is_err() && read("decision") == "decline",
         "it does not ask this"
     );
     let stops = |turn: &str| {

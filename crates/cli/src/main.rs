@@ -76,7 +76,7 @@ fn run() -> Res<()> {
         return Ok(messaging::claude_follow(&folders.data, arg(1), std::io::stdout().lock())?);
     }
     if command == "claude-answer" {
-        return Ok(messaging::wait_for_answer(&folders.data, arg(1), arg(2))?);
+        return Ok(messaging::wait_for_answer(&folders.data, arg(1), arg(2), arg(3).is_empty())?);
     }
     let mut store = Store::open(&folders.graph())?;
 

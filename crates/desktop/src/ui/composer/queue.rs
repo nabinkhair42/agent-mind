@@ -416,11 +416,13 @@ impl Composer {
                 self.followup(ix, count, held.clone().filter(|_| waits == Some(ix)), window, cx).into_any_element()
             })
             .collect();
+        // What the agent asks comes first, and needs the room.
+        let share = theme::QUEUE_SHARE / if question.is_some() { 2. } else { 1. };
         let list = v_flex()
             .id("queue")
             .role(Role::List)
             .aria_label("Follow-ups")
-            .max_h(theme::QUEUE.min(window.viewport_size().height * theme::QUEUE_SHARE))
+            .max_h(theme::QUEUE.min(window.viewport_size().height * share))
             .overflow_y_scroll()
             // Inside, so that a row that is cut off goes on behind the edges.
             .p(theme::TIGHT)

@@ -2,6 +2,7 @@
 //! tray behind its top edge, so the box itself is only for writing. `shelf`, `field`, `writing`,
 //! `problem`, `refused`, `known`, `send_button` and the `chooser` are shared with the New task page.
 
+mod asking;
 mod choice;
 pub mod chooser;
 mod drawn;
@@ -12,6 +13,7 @@ mod pieces;
 mod queue;
 mod send;
 
+use asking::Asking;
 use chooser::{Chooser, Target};
 use drawn::add_on;
 pub use pieces::{field, known, problem, refused, send_button, shelf, tipped, writing};
@@ -104,6 +106,8 @@ pub struct Composer {
     /// What the agent asks, and the question that the person has just answered.
     permission: Option<Permission>,
     answering: Option<String>,
+    /// The same when it asks in words, with what the person has said so far.
+    asking_words: Option<Entity<Asking>>,
     /// Holds the follow-up that is being edited, and those behind it.
     holding: Task<()>,
     /// The keyboard brought the cursor here, so the box shows that it has it. After a click the caret is enough.
@@ -174,6 +178,7 @@ impl Composer {
             stopping: None,
             permission: None,
             answering: None,
+            asking_words: None,
             holding: Task::ready(()),
             ringed: false,
             focused: false,

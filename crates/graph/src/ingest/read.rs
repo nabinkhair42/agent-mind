@@ -7,6 +7,7 @@ use super::rows::{
     Event, antigravity_events, claude_events, codex_events, codex_turns, copilot_events, imported, last_used, named,
     running, wanted,
 };
+use super::wrap_up::wrap_up;
 use super::{Ingester, Res, copilot_helper};
 use crate::cursor;
 use crate::grok;
@@ -299,7 +300,10 @@ impl Ingester {
             meter.row(&row, used);
         }
         pass.moved(agent, &row);
-        let events = events(agent, &row, pass);
+        let mut events = events(agent, &row, pass);
+        if agent == Agent::Claude && !pass.subagent {
+            wrap_up(&row, &mut events, &mut pass.src, |at| row_at(file.path, at))?;
+        }
         if agent == Agent::Kiro && !pass.subagent {
             kiro::starts(tx, pass, &row)?;
         }

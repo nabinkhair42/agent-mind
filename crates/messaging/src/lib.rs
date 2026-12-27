@@ -55,7 +55,7 @@ pub use sizes::note_sizes;
 pub use tell::tell;
 pub use vscode::OFF as VSCODE_OFF;
 
-use agentmind::live::Did;
+use agentmind::live::{Answer, Did};
 use agentmind::models::{Choice, Model};
 use agentmind::store::Store;
 use agentmind::team::sent_by;
@@ -292,25 +292,30 @@ pub fn stop(store: &Store, homes: &Homes, session: &str, turn: &str) -> Res<()> 
 
 /// Answers what an agent in a session of this computer asks, see `agentmind::live::Permission`. Only for the person of this
 /// computer. Can take three seconds.
-pub fn permit(store: &Store, homes: &Homes, session: &str, id: &str, yes: bool) -> Res<()> {
+pub fn permit(store: &Store, homes: &Homes, session: &str, id: &str, answer: &Answer) -> Res<()> {
     check_session(session)?;
     if !agentmind::models::is_id(id) {
         return Err("AgentMind cannot answer that.".into());
     }
+    if let Answer::Says(all) = answer {
+        // The same as for a follow-up, because the agent reads them as the person's words too.
+        all.iter().filter(|said| !said.words.trim().is_empty()).try_for_each(|said| queue::check(&said.words))?;
+    }
     if acp::has(session) {
-        return acp::permit(session, id, yes);
+        return acp::permit(session, id, answer);
     }
     let (path, _) = source(store, session)?.ok_or("That session is not on this computer.")?;
     match Agent::of_source(&path) {
-        Agent::Claude => claude::permit(&homes.data, session, id, yes),
-        Agent::Codex => codex::permit(&homes.codex, session, id, yes),
-        Agent::OpenCode => opencode::permit(&homes.opencode, session, id, yes),
-        Agent::Copilot => vscode::permit(&homes.vscode, session, id, yes),
+        Agent::Claude => claude::permit(&homes.data, session, id, answer),
+        Agent::Codex => codex::permit(&homes.codex, session, id, answer),
+        Agent::OpenCode => opencode::permit(&homes.opencode, session, id, answer),
+        Agent::Copilot => vscode::permit(&homes.vscode, session, id, answer),
         Agent::Antigravity | Agent::Kiro | Agent::Cursor | Agent::Grok => Err("AgentMind cannot answer that.".into()),
     }
 }
 
 const ANSWERED: &str = "It does not wait for this answer any more.";
+const ONLY_ONCE: &str = "This can only be allowed once here.";
 
 pub type Tell<'a> = dyn FnMut(Option<(Did, i64)>) -> bool + 'a;
 
