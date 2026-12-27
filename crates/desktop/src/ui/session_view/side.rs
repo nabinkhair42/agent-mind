@@ -158,13 +158,9 @@ impl SessionView {
         Some(terminal)
     }
 
-    /// Shows the terminal and types a command there.
+    /// Types a command into a new terminal, because something else can run in the others.
     pub(super) fn run_in_terminal(&mut self, line: String, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.changes_seen(window) {
-            self.toggle_changes(window, cx);
-        }
-        self.open_tab(Tab::Terminal, window, cx);
-        if let Some((terminal, _)) = &self.terminal {
+        if let Some(terminal) = self.new_terminal(window, cx) {
             terminal.update(cx, |terminal, cx| terminal.run(line, cx));
         }
     }
