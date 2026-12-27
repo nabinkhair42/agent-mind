@@ -41,7 +41,7 @@ pub fn permission(id: &str, name: &str, input: &Value) -> Permission {
     }
     asked.extend(input["plan"].as_str().filter(|_| question).map(String::from));
     let text = command.into_iter().chain(rest).chain(asked).collect::<Vec<_>>().join("\n");
-    Permission { id: id.into(), open: !question, lasting: None, question, kind, about, text }
+    Permission { id: id.into(), open: !question, lasting: None, question, kind, about, text, asks: Vec::new() }
 }
 
 /// What one row of a transcript tells. `helper` is true for the transcript of a sub-agent.

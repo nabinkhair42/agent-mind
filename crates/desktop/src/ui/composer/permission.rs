@@ -1,6 +1,7 @@
 //! What the agent asks before it goes on, at the top of the tray, with the answers.
 
 use super::Composer;
+use super::asking::{Answered, Asking};
 use super::pieces::small_button;
 use crate::theme;
 use crate::ui::secret;
@@ -33,9 +34,17 @@ impl Composer {
             let to = session.clone();
             let id = asked.clone();
             if let Err(why) = cx.background_spawn(async move { backend.permit(&to, &id, &answer) }).await {
-                shared.drafts().trouble(&session, format!("Your answer did not arrive. {}", words::plainly(&why)));
                 let _ = this.update(cx, |this, cx| {
                     this.answering.take_if(|answering| *answering == asked);
+                    // When somebody else was first, the question is gone and there is nothing to say.
+                    if this.permission.as_ref().is_some_and(|still| still.id == asked) {
+                        shared
+                            .drafts()
+                            .trouble(&session, format!("Your answer did not arrive. {}", words::plainly(&why)));
+                    }
+                    if let Some(asking) = this.asking_words.as_ref().filter(|asking| asking.read(cx).id == asked) {
+                        asking.update(cx, |asking, _| asking.sent = false);
+                    }
                     cx.notify();
                 });
             }
@@ -43,15 +52,50 @@ impl Composer {
         .detach();
     }
 
-    pub(super) fn question(&self, session: &Session, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+    /// What the person says to the present question, when it asks in words.
+    fn in_words(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<Entity<Asking>> {
+        let asked = self.permission.as_ref().filter(|asked| !asked.asks.is_empty());
+        let same = self.asking_words.as_ref().map(|asking| &asking.read(cx).id) == asked.map(|asked| &asked.id);
+        if !same {
+            let gone = self.asking_words.take().is_some_and(|gone| gone.read(cx).has_keyboard(window, cx));
+            let empty = self.chooser.read(cx).whole(cx).trim().is_empty();
+            // Never while the person writes.
+            let takes = gone || empty && self.input.focus_handle(cx).is_focused(window);
+            self.asking_words = asked.cloned().map(|asked| {
+                let asking = cx.new(|cx| Asking::new(asked.id, asked.asks, window, cx));
+                cx.subscribe(&asking, |this, _, Answered(all): &Answered, cx| {
+                    this.permit(Answer::Says(all.clone()), cx)
+                })
+                .detach();
+                asking
+            });
+            match &self.asking_words {
+                Some(asking) if takes => asking.update(cx, |asking, cx| asking.focus(window, cx)),
+                None if gone => self.focus(window, cx),
+                _ => {}
+            }
+        }
+        self.asking_words.clone()
+    }
+
+    pub(super) fn question(
+        &mut self,
+        session: &Session,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let in_words = self.in_words(window, cx);
         let asked = self.permission.as_ref()?;
         let theme = cx.theme();
         let title = words::wants(asked, session);
         let done = self.answering.as_ref() == Some(&asked.id);
-        let text = (!asked.text.trim().is_empty()).then(|| {
+        // A plan is read here, and the questions stand with their choices.
+        let whole = in_words.is_none() || asked.plan();
+        let high = if asked.plan() { theme::MODELS_MENU } else { theme::QUEUE };
+        let text = (whole && !asked.text.trim().is_empty()).then(|| {
             div()
                 .id("asked")
-                .max_h(theme::QUEUE.min(window.viewport_size().height * theme::QUEUE_SHARE))
+                .max_h(high.min(window.viewport_size().height * theme::QUEUE_SHARE))
                 .overflow_y_scroll()
                 .p(theme::CLOSE)
                 .rounded(theme.radius)
@@ -111,7 +155,8 @@ impl Composer {
             .child(div().text_size(theme::BODY).child(secret::line("asked-title", &title, cx)))
             .children(text)
             .children(lasting)
-            .children(answers);
+            .children(answers)
+            .children(in_words);
         Some(card.when(!self.queue.is_empty(), |d| d.border_b_1().border_color(cx.theme().border)).into_any_element())
     }
 }

@@ -297,6 +297,10 @@ pub fn permit(store: &Store, homes: &Homes, session: &str, id: &str, answer: &An
     if !agentmind::models::is_id(id) {
         return Err("AgentMind cannot answer that.".into());
     }
+    if let Answer::Says(all) = answer {
+        // The same as for a follow-up, because the agent reads them as the person's words too.
+        all.iter().filter(|said| !said.words.trim().is_empty()).try_for_each(|said| queue::check(&said.words))?;
+    }
     if acp::has(session) {
         return acp::permit(session, id, answer);
     }

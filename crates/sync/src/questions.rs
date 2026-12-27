@@ -241,8 +241,13 @@ pub(crate) fn check(ask: &Ask) -> Res<()> {
         | Ask::Output { id, step: other }
         | Ask::Stop { session: id, turn: other }
         | Ask::Permit { session: id, id: other, .. }
-        | Ask::Answer { session: id, id: other, .. }
             if id.len() + other.len() <= MAX_ID =>
+        {
+            return Ok(());
+        }
+        Ask::Answer { session, id, answer }
+            if session.len() + id.len() <= MAX_ID
+                && serde_json::to_string(answer).is_ok_and(|answer| answer.len() <= MAX_TEXT) =>
         {
             return Ok(());
         }

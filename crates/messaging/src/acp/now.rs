@@ -4,12 +4,13 @@ mod offers;
 
 pub use offers::What;
 
+use super::form::{filled, form};
 use super::link::Failed;
 use super::log::Log;
 use super::provider::{Provider, Steers, frees};
 use super::told::{answers, output, permission, tool};
 use crate::Command;
-use agentmind::live::{Did, now};
+use agentmind::live::{Answer, Did, Permission, now};
 use agentmind::models::is_id;
 use agentmind::steps::Kind;
 use agentmind::turns::Why;
@@ -27,6 +28,47 @@ pub enum Note {
     Stopped(Why),
     /// So much of its context window is used, and so large it is.
     Fills(i64, i64),
+}
+
+struct Asked {
+    /// The number that the agent gave its request.
+    request: Value,
+    what: Wants,
+}
+
+enum Wants {
+    /// To use a tool, with the answers for yes and no when there are just these.
+    Tool(Option<[String; 2]>),
+    /// Words, as a form with these params.
+    Form(Permission, Value),
+}
+
+/// What a request of the agent gets.
+pub struct Given {
+    pub request: Value,
+    pub result: Value,
+}
+
+impl Asked {
+    /// Nobody answers it any more.
+    fn cancel(self) -> Given {
+        let result = match self.what {
+            Wants::Tool(_) => json!({"outcome": {"outcome": "cancelled"}}),
+            Wants::Form(..) => json!({"action": "cancel"}),
+        };
+        Given { request: self.request, result }
+    }
+
+    fn answer(&self, answer: &Answer) -> Option<Value> {
+        let option = match (&self.what, answer) {
+            (Wants::Form(asked, params), Answer::Says(all)) => return filled(asked, params, all),
+            (Wants::Tool(Some([yes, _])), Answer::Allow) => yes,
+            (Wants::Tool(Some([_, no])), Answer::Deny) => no,
+            // The protocol leaves it to the agent how long an "always" lasts, and none of the five says that it ends.
+            _ => return None,
+        };
+        Some(json!({"outcome": {"outcome": "selected", "optionId": option}}))
+    }
 }
 
 pub struct Prompt {
@@ -67,8 +109,8 @@ pub struct Now {
     pub failed: Option<(u64, Failed)>,
     /// The follow-ups that Kiro has for the running turn, by its own ids. None: it read one that nobody named yet.
     steered: HashMap<String, Option<String>>,
-    /// What waits for the person, by our ids: the request, and the answers for yes and no when there are just these.
-    asks: HashMap<String, (Value, Option<[String; 2]>)>,
+    /// What waits for the person, by our ids.
+    asks: HashMap<String, Asked>,
     tools: HashMap<String, Value>,
     piece: Option<Piece>,
     pieces: u64,
@@ -120,7 +162,7 @@ impl Now {
 
     /// Whether something waits for the person, and whether it is a question that needs words.
     pub fn asks(&self) -> Option<bool> {
-        (!self.asks.is_empty()).then(|| self.asks.values().all(|(_, answers)| answers.is_none()))
+        (!self.asks.is_empty()).then(|| self.asks.values().all(|asked| !matches!(asked.what, Wants::Tool(Some(_)))))
     }
 
     pub fn begin(&mut self) {
@@ -333,29 +375,39 @@ impl Now {
     pub fn asked(&mut self, request: &Value, params: &Value) {
         let (_, call, _) = self.call(&params["toolCall"]);
         self.whole();
-        let id = format!("ask-{:016x}", RandomState::new().build_hasher().finish());
-        self.asks.insert(id.clone(), (request.clone(), answers(&params["options"])));
+        let id = name();
+        let what = Wants::Tool(answers(&params["options"]));
+        self.asks.insert(id.clone(), Asked { request: request.clone(), what });
         self.tell(Did::Wants(permission(id, &call, &params["options"])));
     }
 
-    /// The request that a person answers, and the option they take.
-    pub fn permitted(&mut self, id: &str, yes: bool) -> Option<(Value, String)> {
-        let (_, answers) = self.asks.get(id)?;
-        let option = answers.clone()?.into_iter().nth(if yes { 0 } else { 1 })?;
-        let (request, _) = self.asks.remove(id)?;
-        self.tell(Did::Ends(id.into()));
-        Some((request, option))
+    /// The agent asks in words. False when nobody can answer that here.
+    pub fn elicits(&mut self, request: &Value, params: &Value) -> bool {
+        let Some(asked) = form(name(), params) else { return false };
+        self.whole();
+        let what = Wants::Form(asked.clone(), params.clone());
+        self.asks.insert(asked.id.clone(), Asked { request: request.clone(), what });
+        self.tell(Did::Wants(asked));
+        true
     }
 
-    /// All that the agent asks counts no more. Returns the requests.
-    pub fn withdraw(&mut self) -> Vec<Value> {
+    /// What the agent gets for the answer of a person. None when it did not offer that, or does not wait for it.
+    pub fn permitted(&mut self, id: &str, answer: &Answer) -> Option<Given> {
+        let result = self.asks.get(id)?.answer(answer)?;
+        let Asked { request, .. } = self.asks.remove(id)?;
+        self.tell(Did::Ends(id.into()));
+        Some(Given { request, result })
+    }
+
+    /// All that the agent asks counts no more.
+    pub fn withdraw(&mut self) -> Vec<Given> {
         let asks = std::mem::take(&mut self.asks);
         asks.keys().for_each(|id| self.tell(Did::Ends(id.clone())));
-        asks.into_values().map(|(request, _)| request).collect()
+        asks.into_values().map(Asked::cancel).collect()
     }
 
-    /// A prompt was answered, which is the only sure end of its turn. Returns the requests that nobody answers any more.
-    pub fn answered(&mut self, number: u64, how: Result<Value, Failed>) -> Vec<Value> {
+    /// A prompt was answered, which is the only sure end of its turn. Returns what the requests get that nobody answers any more.
+    pub fn answered(&mut self, number: u64, how: Result<Value, Failed>) -> Vec<Given> {
         if !self.prompts.contains_key(&number) {
             return Vec::new(); // To a question that nobody waits for any more.
         }
@@ -379,8 +431,8 @@ impl Now {
         self.pages.clear();
     }
 
-    /// The turn is over. Returns the requests that nobody answers any more.
-    pub fn end(&mut self) -> Vec<Value> {
+    /// The turn is over. Returns what the requests get that nobody answers any more.
+    pub fn end(&mut self) -> Vec<Given> {
         let ran = self.turn.is_some();
         self.whole();
         let open: Vec<_> = self.tools.drain().filter(|(_, call)| call["over"] != true).collect();
@@ -400,6 +452,11 @@ impl Now {
             log.note(json!({"model": self.offers(What::Model).1.filter(|model| is_id(model))}));
         }
     }
+}
+
+/// A random name for a question.
+fn name() -> String {
+    format!("ask-{:016x}", RandomState::new().build_hasher().finish())
 }
 
 /// Cursor can put a line break into one, and the page finds a step by it in a row of JSON.

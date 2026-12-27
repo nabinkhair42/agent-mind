@@ -2,6 +2,7 @@
 //! Protocol (ADR 0022). Each session has a program of its own. It lives as long as the session works and a little longer.
 //! After that, or after AgentMind ended, it is a finished session that goes on with the next follow-up.
 
+mod form;
 mod link;
 mod log;
 mod now;

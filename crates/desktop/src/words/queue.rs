@@ -90,6 +90,7 @@ pub fn wants(asked: &Permission, session: &Session) -> String {
     let (name, there) = (session.agent.map_or("The agent", |agent| speaker(Some(agent))), there(session));
     let about = shown_path(&asked.about);
     match asked.kind {
+        _ if asked.plan() => format!("{name} made a plan{there}"),
         _ if asked.question => format!("{name} waits for your answer{there}"),
         Kind::Ran => format!("{name} wants to run this{there}"),
         Kind::Changed => format!("{name} wants to change {about}{there}"),

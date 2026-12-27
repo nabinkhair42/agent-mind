@@ -475,14 +475,30 @@ Claude Code also ends a turn that waits for a permission (tried with 2.1.352).
 
 | Agent | What it asks | The answer | Not from here |
 |---|---|---|---|
-| Claude Code | the add-on, see below | the add-on | questions in words, plans |
+| Claude Code | the add-on, see below | the add-on | a plan in the desktop app |
 | Codex, in its shared server | `item/commandExecution/requestApproval` and `item/fileChange/requestApproval`. A client that joins the session with `thread/resume` gets the open ones again | the result `accept` or `decline` to that request. The [server](https://github.com/openai/codex/blob/rust-v0.178.0/codex-rs/app-server/src/outgoing_message.rs) takes the first answer of any client and tells the others with `serverRequest/resolved` | a session in a program of its own, tools of MCP servers, wider rights for a whole turn, input for a running command |
-| OpenCode | `permission.asked`, and `GET /api/session/<id>/permission` for a page that opens later | `POST …/permission/<request>/reply` with `once` or `reject`. A `reject` without a message ends the turn, so AgentMind sends one | what a helper agent asks |
+| OpenCode | `permission.asked` and `form.created`, and `GET /api/session/<id>/permission` for a page that opens later | `POST …/permission/<request>/reply` with `once` or `reject`. A `reject` without a message ends the turn, so AgentMind sends one | what a helper agent asks |
 | Copilot in VS Code | a tool call with the status `pending-confirmation` | `chat/toolCallConfirmed` with the first option for a yes that has no `group`, or the first for a no | a call with an input that is only named, or for which VS Code offers no yes for once |
 
 Tried with Codex 0.178.0, OpenCode 2.6.4 and VS Code 1.151.1, a made-up home and a stand-in model: a yes, a no, and a second answer, which comes too late and is refused. The buttons stand only where all of it is shown: for a change of Codex that is the diff of its item, because the question itself only names it.
 
 Claude Code raises `classic.PermissionRequest` for a mod when it asks for a permission, with `tool_name` and `tool_input`. It shows its own question at the same time, and takes back that one when the mod answers `{ decision: { behavior: "allow" } }` or `deny` with a `message`. A hook has ten seconds of its own time, but the time in which it reads from a child does not count. So the mod starts `agentmind claude-answer <session> <question> whole` for each question, gives it the question on its input, and reads from it until there is an answer: the whole `decision`, made in Rust (`crates/messaging/src/claude/asked.rs`). Without `whole`, as from a mod before AgentMind 0.5.3, it prints `allow` or `deny`. When the person answers in Claude Code, `session.state` leaves `waiting`, and the mod ends the child. Tried with 2.1.352 as VS Code starts it: allow, deny, and an answer there.
+
+**Questions in words and plans** ([decision 0026](adr/0026-more-answers.md)):
+
+| Agent | The question | The answer | Source |
+|---|---|---|---|
+| Claude Code | `AskUserQuestion`, a permission request like any other | `allow` with `updatedInput`: the input as it came, and `answers` with the text of each question and the labels, joined with commas, or own words | [user input](https://code.claude.com/docs/en/agent-sdk/user-input), [hooks](https://code.claude.com/docs/en/hooks#allow-with-updatedinput) |
+| Claude Code | `ExitPlanMode`, with `plan` and `planFilePath` in the input | to go on: `allow` with the input as `updatedInput` and `setMode` for the session. To keep planning: `deny` with the words as `message` | the same, and [plans](https://code.claude.com/docs/en/permission-modes#review-and-approve-a-plan) |
+| Codex, in its shared server | `item/tool/requestUserInput` | `{ answers: { <id>: { answers: [<label>] } } }`. Own words are `None of the above` and `user_note: <words>`, as its terminal writes them. Not when one `isSecret` | `codex app-server generate-ts` of 0.180.0, [`request_user_input/mod.rs`](https://github.com/openai/codex/blob/rust-v0.180.0/codex-rs/tui/src/bottom_pane/request_user_input/mod.rs) |
+| OpenCode | a form: `form.created`, and `GET /api/session/<id>/form`. Its tool `question` makes one | `POST …/form/<form>/reply` with `{ answer: { <key>: <value> } }`; 409 when it was answered before | its `/openapi.json`, [`question.ts`](https://github.com/anomalyco/opencode/blob/v2.6.7/packages/core/src/tool/plugin/question.ts) |
+| Copilot in VS Code | `chat/inputRequested`, and a part `inputRequest` without `response`. A plan has `planReview` | `chat/inputCompleted` with `accept` and `answers` by question: `selected`, `selected-many` or `text`. Own words to a plan keep it planning | the [protocol](https://github.com/microsoft/vscode/tree/1.151.1/src/vs/platform/agentHost) and the installed 1.151.1 |
+| Agent Client Protocol | `elicitation/create` with the mode `form`, only for a client that names it at the start | `{ action: "accept", content: { <field>: <value> } }`, or `cancel` | [elicitation](https://agentclientprotocol.com/protocol/v1/elicitation). Antigravity uses it; without it, it asks in the chat |
+
+- Tried with Claude Code 2.1.358 as VS Code starts it, a made-up home and a stand-in model, through the add-on: one and several choices, own words, a plan in both modes and one that goes on planning. **An `allow` for a plan without `updatedInput` does nothing:** Claude Code goes on waiting. Without `setMode` it goes back to the mode from before the plan.
+- Tried with the server of OpenCode 2.6.7 and a made-up home: a form with its answer, a wrong one (400) and a second one (409).
+- Codex, VS Code and the Agent Client Protocol were built from these sources and tested with stand-ins only.
+- Codex has no request for a plan. Its turn ends with an item `plan`, and the next message goes on.
 
 **A yes for the rest of the session** ([decision 0026](adr/0026-more-answers.md)) is offered only where it ends with the session:
 

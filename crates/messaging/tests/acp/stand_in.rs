@@ -160,6 +160,14 @@ pub fn agent(name: &str, args: &[String]) {
                             json!({ "jsonrpc": "2.0", "id": 0, "method": "session/request_permission", "params": { "sessionId": session.get(), "toolCall": { "toolCallId": "t1" }, "options": options } }),
                         );
                     }
+                    "form" => {
+                        turn = id.clone();
+                        let fields = json!({ "way": { "type": "string", "enum": ["fast", "safe"] } });
+                        let form = json!({ "sessionId": session.get(), "mode": "form", "message": "How?", "requestedSchema": { "type": "object", "required": ["way"], "properties": fields } });
+                        say(json!({ "jsonrpc": "2.0", "id": 7, "method": "elicitation/create", "params": form }));
+                        let page = json!({ "sessionId": session.get(), "mode": "url", "message": "Sign in", "url": "https://shop.test" });
+                        say(json!({ "jsonrpc": "2.0", "id": 8, "method": "elicitation/create", "params": page }));
+                    }
                     _ => {
                         update(json!({ "sessionUpdate": "usage_update", "used": 1200, "size": 200000 }));
                         says("Do");
@@ -177,6 +185,13 @@ pub fn agent(name: &str, args: &[String]) {
                     json!({ "sessionUpdate": "session_info_update", "_meta": { "kiro": { "kind": "steering_injected", "messageId": "m1" } } }),
                 );
                 answer(json!({ "queued": true, "messageId": "m1" }));
+            }
+            "" if id == 7 || id == 8 => {
+                note(name, &format!("form {id} {}", got["result"]));
+                if id == 7 {
+                    says("Safely");
+                    say(json!({ "jsonrpc": "2.0", "id": turn.take(), "result": { "stopReason": "end_turn" } }));
+                }
             }
             // The answer to a permission.
             "" => {

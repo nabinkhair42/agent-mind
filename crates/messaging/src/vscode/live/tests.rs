@@ -31,6 +31,40 @@ fn a_question_is_shown_whole_and_only_a_yes_for_once_is_given_from_here() {
     }
 }
 
+#[test]
+fn a_question_and_a_plan_get_their_answers_in_the_form_of_the_host() {
+    let options = json!([{ "id": "autopilot", "label": "Autopilot" }, { "id": "interactive", "label": "Interactive" }]);
+    let ask = |kind: &str, more: Value| {
+        let mut one = json!({ "id": "answer", "kind": kind, "message": "Which one?", "options": options });
+        one.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+        json!({ "kind": "inputRequest", "request": { "id": "r", "questions": [one] } })
+    };
+    let given = |part: &Value, picks: &[usize], words: &str| {
+        let said = Said { picks: picks.into(), words: words.into() };
+        answering(part, &"t".into(), &Answer::Says(vec![said]))
+            .map(|action| action["answers"]["answer"]["value"].clone())
+    };
+    let one = ask("single-select", json!({ "allowFreeformInput": true }));
+    assert_eq!(given(&one, &[0], "").unwrap(), json!({ "kind": "selected", "value": "autopilot" }));
+    assert_eq!(given(&one, &[], "Neither").unwrap(), json!({ "kind": "text", "value": "Neither" }));
+    let many = given(&ask("multi-select", json!({})), &[0, 1], "").unwrap();
+    assert_eq!(many, json!({ "kind": "selected-many", "value": ["autopilot", "interactive"], "freeformValues": [] }));
+    assert!(input(&ask("number", json!({}))["request"]).asks.is_empty());
+
+    let mut plan = one;
+    plan["request"]["planReview"] =
+        json!({ "title": "Review the plan", "content": "Write the table", "planUri": "file:///p/plan.md" });
+    let shown = asks(&plan).unwrap();
+    assert!(shown.plan() && shown.text.ends_with("All of it: /p/plan.md"), "{shown:?}");
+    assert_eq!(
+        given(&plan, &[0], "").unwrap(),
+        json!({ "kind": "selected", "value": "interactive" }),
+        "never Autopilot"
+    );
+    plan["response"] = "accept".into();
+    assert_eq!(asks(&plan), None);
+}
+
 /// A running turn as the stand-in host gives it, and what follows.
 pub fn turn() -> Value {
     let message =

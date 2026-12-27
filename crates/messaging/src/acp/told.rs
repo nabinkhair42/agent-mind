@@ -125,7 +125,7 @@ pub fn permission(id: String, call: &Value, options: &Value) -> Permission {
                 .filter_map(|option| Some(format!("- {}", option["name"].as_str()?))),
         );
     }
-    Permission { id, open, lasting: None, question: !open, kind, about, text: text.join("\n") }
+    Permission { id, open, lasting: None, question: !open, kind, about, text: text.join("\n"), asks: Vec::new() }
 }
 
 #[cfg(test)]

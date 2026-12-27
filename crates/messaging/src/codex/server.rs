@@ -2,7 +2,7 @@
 //! into its running turn. It speaks JSON-RPC over a WebSocket, and `codex app-server proxy` leads there on every system.
 //! AgentMind never starts this server, and asks only for sessions that are open in it.
 
-use super::told::Told;
+use super::told::{Told, answers};
 use crate::agents::{launch, read};
 use crate::local::{LIMIT, Until, wait};
 use crate::vscode::Host;
@@ -201,11 +201,6 @@ fn joins(host: &mut Host, session: &str) -> Res<(Told, Value)> {
 /// Answers what the session asks. Codex sends an open question to every client that joins the session, and
 /// takes the first answer (`replay_requests_to_connection` and `notify_client_response` of its app server).
 pub fn permit(home: &Path, session: &str, id: &str, answer: &Answer) -> Res<()> {
-    let decision = match answer {
-        Answer::Allow => "accept",
-        Answer::AllowSession => "acceptForSession",
-        Answer::Deny => "decline",
-    };
     let mut host =
         with(home, session)?.ok_or("This session is open in a program that AgentMind cannot reach. Answer there.")?;
     let (mut told, last) = joins(&mut host, session)?;
@@ -224,9 +219,19 @@ pub fn permit(home: &Path, session: &str, id: &str, answer: &Answer) -> Res<()> 
         {
             break true;
         }
-        let asks = |(did, _): &(Did, i64)| matches!(did, Did::Wants(asked) if asked.id == id && asked.takes(answer));
-        if answered.is_none() && told.message(&message).iter().any(asks) {
-            host.write(&json!({ "id": message["id"], "result": { "decision": decision } }).to_string())?;
+        let gives = |(did, _): (Did, i64)| match did {
+            Did::Wants(asked) if asked.id == id && asked.takes(answer) => match answer {
+                Answer::Allow => Some(json!({ "decision": "accept" })),
+                Answer::AllowSession => Some(json!({ "decision": "acceptForSession" })),
+                Answer::Deny => Some(json!({ "decision": "decline" })),
+                Answer::Says(all) => answers(&asked, all),
+            },
+            _ => None,
+        };
+        if answered.is_none()
+            && let Some(result) = told.message(&message).into_iter().find_map(gives)
+        {
+            host.write(&json!({ "id": message["id"], "result": result }).to_string())?;
             answered = Some(message["id"].clone());
         }
     };

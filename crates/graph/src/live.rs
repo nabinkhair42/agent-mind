@@ -10,7 +10,7 @@ use crate::models::is_id;
 use crate::steps::{self, Kind, Step};
 use crate::store::clean_body;
 use crate::todo::{self, Todo};
-pub use permission::{Answer, Permission};
+pub use permission::{Answer, AskedQuestion, Choice, Permission, Said, Told};
 use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
 use std::time::{SystemTime, UNIX_EPOCH};

@@ -131,7 +131,7 @@ impl Team {
         let ask = match answer {
             // An older AgentMind knows these two, and offers nothing else.
             Answer::Allow | Answer::Deny => Ask::Permit { session, id, yes: *answer == Answer::Allow },
-            answer => Ask::Answer { session, id, answer: *answer },
+            answer => Ask::Answer { session, id, answer: answer.clone() },
         };
         self.ask(computer, &ask).await
     }

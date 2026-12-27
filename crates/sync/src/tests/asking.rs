@@ -1,7 +1,7 @@
 //! What one computer asks another, and what it hears.
 
 use super::*;
-use agentmind::live::Answer;
+use agentmind::live::{Answer, AskedQuestion, Said};
 
 #[tokio::test(flavor = "multi_thread")]
 async fn requests_reach_one_computer_once() {
@@ -133,6 +133,10 @@ async fn a_mode_goes_only_to_a_computer_that_calls_this_one_its_own() {
 
     cat.permit(&ana.id(), "s", "p1", &Answer::Allow).await.unwrap();
     cat.permit(&ana.id(), "s", "p1", &Answer::AllowSession).await.unwrap();
+    let says = |words: &str| Answer::Says(vec![Said { picks: vec![0], words: words.into() }]);
+    cat.permit(&ana.id(), "s", "p1", &says("Red")).await.unwrap();
+    let long = cat.permit(&ana.id(), "s", "p1", &says(&"x".repeat(MAX_TEXT))).await;
+    assert!(long.unwrap_err().to_string().contains("not valid"));
     assert!(cat.permit(&ana.id(), "s", "p1", &Answer::Deny).await.is_err(), "each answer arrives as itself");
     assert_eq!(
         (cat.live(&ana.id()).await.unwrap().limits.len(), dan.live(&ana.id()).await.unwrap().limits.len()),
@@ -140,7 +144,7 @@ async fn a_mode_goes_only_to_a_computer_that_calls_this_one_its_own() {
     );
 
     // A teammate is told of none, and nothing leaves with one. Nor may one allow what an agent asks.
-    for answer in [Answer::Allow, Answer::AllowSession] {
+    for answer in [Answer::Allow, Answer::AllowSession, says("Red")] {
         assert!(dan.permit(&ana.id(), "s", "p1", &answer).await.is_err());
     }
     assert_eq!(dan.session_modes(&ana.id(), "plan").await.unwrap(), Modes::default());
@@ -542,12 +546,13 @@ async fn a_teammate_follows_an_agent_and_hears_only_what_is_new() {
         kind: agentmind::steps::Kind::Ran,
         about: "make".into(),
         text: "make".into(),
+        asks: vec![AskedQuestion { text: "Which one?".into(), ..AskedQuestion::default() }],
     };
     agent.send_modify(|live| live.permission = Some(asks));
     let asked = next(MESSAGE_WAIT).await.unwrap().1.permission.unwrap();
     assert_eq!(
-        (asked.text.as_str(), asked.open, asked.lasting),
-        ("make", false, None),
+        (asked.text.as_str(), asked.open, asked.lasting, asked.asks),
+        ("make", false, None, vec![]),
         "a teammate sees it and cannot answer"
     );
     assert!(next(Duration::from_secs(1)).await.is_err(), "nothing changed");

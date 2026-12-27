@@ -3,7 +3,8 @@
 use super::find;
 use crate::local::wait;
 use crate::{Res, Tell};
-use agentmind::live::{Answer, Did, Permission, now, permission, seconds, uses};
+use agentmind::live::{Answer, AskedQuestion, Choice, Did, Permission, Said, Told, now, permission, seconds, uses};
+use agentmind::steps::Kind;
 use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::collections::hash_map::DefaultHasher;
@@ -98,7 +99,7 @@ impl Chat {
                     if action["requiresResultConfirmation"] == true { Did::Asks(ask) } else { Did::Ends(ask) },
                 ]);
             }
-            "chat/inputRequested" => out.push(Did::Asks(action["request"]["id"].as_str().unwrap_or_default().into())),
+            "chat/inputRequested" => out.push(Did::Wants(input(&action["request"]))),
             "chat/inputCompleted" => out.push(Did::Ends(text("requestId"))),
             kind @ ("chat/turnComplete" | "chat/turnCancelled" | "chat/error") => {
                 if kind == "chat/turnComplete" {
@@ -139,9 +140,7 @@ impl Chat {
                     out.push(Did::Asks(format!("ask/{id}")));
                 }
             }
-            "inputRequest" if part["response"].is_null() => {
-                out.push(Did::Asks(part["request"]["id"].as_str().unwrap_or_default().into()))
-            }
+            "inputRequest" if part["response"].is_null() => out.push(Did::Wants(input(&part["request"]))),
             _ => {}
         }
     }
@@ -199,6 +198,7 @@ pub(super) fn option(call: &Value, answer: &Answer) -> Option<Value> {
             one["kind"] == "approve" && one["id"].as_str().is_some_and(|id| session_rules(id, "").is_some())
         }
         Answer::Deny => one["kind"] == "deny",
+        Answer::Says(_) => false,
     };
     all.iter().find(fits).map(|one| one["id"].clone())
 }
@@ -211,6 +211,99 @@ fn session_rules(id: &str, tool: &str) -> Option<String> {
     }
     let rules: Vec<String> = serde_json::from_str(id.strip_prefix("allow-session-rules:")?).ok()?;
     (!rules.is_empty()).then(|| rules.join("\n"))
+}
+
+/// A question in words, or a plan (`planReview`). One with a number or a page of the web is answered in VS Code.
+pub(super) fn input(request: &Value) -> Permission {
+    let text = |from: &Value, name: &str| from[name].as_str().unwrap_or_default().to_string();
+    let plan = &request["planReview"];
+    let question = |one: &Value| {
+        let kind = one["kind"].as_str().unwrap_or_default();
+        let choice =
+            |one: &Value| Choice { value: text(one, "id"), name: text(one, "label"), about: text(one, "description") };
+        let choices = match kind {
+            "boolean" => json!([{ "id": "true", "label": "Yes" }, { "id": "false", "label": "No" }]),
+            _ => one["options"].clone(),
+        };
+        // Autopilot is chosen as a mode, after a question of its own.
+        let fits = |choice: &Choice| plan.is_null() || !choice.value.starts_with("autopilot");
+        let known = matches!(kind, "text" | "boolean" | "single-select" | "multi-select");
+        known.then(|| AskedQuestion {
+            key: text(one, "id"),
+            text: if plan.is_null() { text(one, "message") } else { String::new() },
+            choices: choices.as_array().into_iter().flatten().map(choice).filter(fits).collect(),
+            many: kind == "multi-select",
+            own: kind == "text" || one["allowFreeformInput"] == true,
+            optional: one["required"] == false,
+        })
+    };
+    let all = request["questions"].as_array().map(Vec::as_slice).unwrap_or_default();
+    let asks: Option<Vec<AskedQuestion>> = all.iter().map(question).filter(|_| request["url"].is_null()).collect();
+    let shown = all.iter().flat_map(|one| {
+        let options = one["options"].as_array().into_iter().flatten().map(|one| format!("- {}", text(one, "label")));
+        [text(one, "message")].into_iter().chain(options)
+    });
+    let shown = [text(request, "message")].into_iter().filter(|text| !text.is_empty()).chain(shown);
+    // The content is the summary of the agent, and the file has all of it.
+    let whole = plan["planUri"].as_str().map(|uri| format!("\n\nAll of it: {}", super::file_path(uri)));
+    Permission {
+        id: text(request, "id"),
+        open: false,
+        lasting: None,
+        question: true,
+        kind: Kind::Used,
+        about: text(plan, "title"),
+        text: match plan["content"].as_str() {
+            Some(content) => content.to_string() + &whole.unwrap_or_default(),
+            None => shown.collect::<Vec<_>>().join("\n"),
+        },
+        asks: asks.unwrap_or_default(),
+    }
+}
+
+/// What a part of the running turn waits for the person with.
+pub(super) fn asks(part: &Value) -> Option<Permission> {
+    let call = &part["toolCall"];
+    if part["kind"] == "inputRequest" {
+        return part["response"].is_null().then(|| input(&part["request"]));
+    }
+    let text = |name: &str| call[name].as_str().unwrap_or_default();
+    (call["status"] == "pending-confirmation").then(|| wants(text("toolCallId"), text("toolName"), call))
+}
+
+/// The action that answers it.
+pub(super) fn answering(part: &Value, turn: &Value, answer: &Answer) -> Option<Value> {
+    if let Answer::Says(all) = answer {
+        let answers = answers(&asks(part)?, all)?;
+        let id = &part["request"]["id"];
+        return Some(
+            json!({ "type": "chat/inputCompleted", "requestId": id, "response": "accept", "answers": answers }),
+        );
+    }
+    let (call, yes) = (&part["toolCall"], *answer != Answer::Deny);
+    let mut action =
+        json!({ "type": "chat/toolCallConfirmed", "turnId": turn, "toolCallId": call["toolCallId"], "approved": yes });
+    let why = if yes { ("confirmed", "user-action") } else { ("reason", "denied") };
+    action[why.0] = why.1.into();
+    if let Some(option) = option(call, answer).filter(|option| !option.is_null()) {
+        action["selectedOptionId"] = option;
+    }
+    Some(action)
+}
+
+/// The answers to it, by the names of the questions.
+fn answers(asked: &Permission, said: &[Said]) -> Option<Value> {
+    let one = |one: Told| {
+        let words: Vec<&str> = Some(one.words).filter(|words| !words.is_empty()).into_iter().collect();
+        let value = match one.picked.first() {
+            _ if one.question.many => json!({ "kind": "selected-many", "value": one.picked, "freeformValues": words }),
+            Some(picked) => json!({ "kind": "selected", "value": picked }),
+            None if words.is_empty() => return (one.question.key.clone(), json!({ "state": "skipped" })),
+            None => json!({ "kind": "text", "value": one.words }),
+        };
+        (one.question.key.clone(), json!({ "state": "submitted", "value": value }))
+    };
+    Some(asked.told(said)?.into_iter().map(one).collect::<serde_json::Map<_, _>>().into())
 }
 
 fn began(turn: &Value) -> Vec<Did> {

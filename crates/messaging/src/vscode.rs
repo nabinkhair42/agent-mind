@@ -352,30 +352,21 @@ pub fn stop(user_data: &Path, session: &str, turn: &str) -> Res<bool> {
 
 /// Answers what the session asks before it uses a tool.
 pub fn permit(user_data: &Path, session: &str, id: &str, answer: &Answer) -> Res<()> {
-    let (wanted, id, said) = (session.to_string(), id.to_string(), *answer);
+    let (wanted, id, said) = (session.to_string(), id.to_string(), answer.clone());
     let answer = move |host: Res<Host>| {
         let mut host = host.ok()?;
         let chat = host.chat(&wanted)?;
         let mut answer = || -> Res<()> {
             let view = json!({ "channel": chat, "view": { "turns": 1 } });
             let waits = |state: &Value| {
-                let calls =
-                    state["activeTurn"]["responseParts"].as_array().into_iter().flatten().map(|part| &part["toolCall"]);
-                let asks = |call: &&Value| {
-                    let text = |name: &str| call[name].as_str().unwrap_or_default();
-                    let asked = live::wants(text("toolCallId"), text("toolName"), call);
-                    call["status"] == "pending-confirmation" && asked.id == id && asked.takes(&said)
-                };
-                calls.into_iter().find(asks).cloned()
+                let parts = state["activeTurn"]["responseParts"].as_array().into_iter().flatten();
+                let asks =
+                    |part: &Value| live::asks(part).filter(|asked| asked.id == id && asked.takes(&said)).is_some();
+                parts.into_iter().find(|part| asks(part)).cloned()
             };
             let state = host.call("subscribe", view.clone())?["snapshot"]["state"].take();
-            let call = waits(&state).ok_or(crate::ANSWERED)?;
-            let mut action = json!({ "type": "chat/toolCallConfirmed", "turnId": state["activeTurn"]["id"], "toolCallId": call["toolCallId"], "approved": said != Answer::Deny });
-            let why = if said != Answer::Deny { ("confirmed", "user-action") } else { ("reason", "denied") };
-            action[why.0] = why.1.into();
-            if let Some(option) = live::option(&call, &said).filter(|option| !option.is_null()) {
-                action["selectedOptionId"] = option;
-            }
+            let part = waits(&state).ok_or(crate::ANSWERED)?;
+            let action = live::answering(&part, &state["activeTurn"]["id"], &said).ok_or(crate::ANSWERED)?;
             host.call("dispatchAction", json!({ "channel": chat, "clientSeq": 1, "action": action }))?;
             // It answers also when it refused, so the chat itself has to show it.
             let state = host.call("subscribe", view)?["snapshot"]["state"].take();

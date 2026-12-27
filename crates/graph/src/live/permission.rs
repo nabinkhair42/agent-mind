@@ -23,30 +23,122 @@ pub struct Permission {
     pub about: String,
     /// All that would happen: the command, or everything that the tool gets.
     pub text: String,
+    /// What can be answered in words from here, one after the other. Empty where that is only possible in the agent.
+    #[serde(default)]
+    pub asks: Vec<AskedQuestion>,
+}
+
+/// One question of an agent. A plan is one too: its choices are the ways to go on with it, and own words say what to change.
+#[derive(Clone, PartialEq, Debug, Default, Serialize, Deserialize)]
+pub struct AskedQuestion {
+    /// The agent's name for it. It stays in the process that answers.
+    #[serde(skip)]
+    pub key: String,
+    /// Empty for a plan, which is the text of the `Permission`.
+    pub text: String,
+    pub choices: Vec<Choice>,
+    /// More than one choice can be taken.
+    pub many: bool,
+    /// It takes own words, in place of a choice or beside several.
+    pub own: bool,
+    /// It can be left out.
+    pub optional: bool,
+}
+
+#[derive(Clone, PartialEq, Debug, Default, Serialize, Deserialize)]
+pub struct Choice {
+    /// What the agent gets when it is taken. It stays in the process that answers, because the filter can change the name.
+    #[serde(skip)]
+    pub value: String,
+    pub name: String,
+    pub about: String,
+}
+
+/// What the person says to one [`AskedQuestion`]: the places of the choices, and own words.
+#[derive(Clone, PartialEq, Debug, Default, Serialize, Deserialize)]
+pub struct Said {
+    pub picks: Vec<usize>,
+    pub words: String,
+}
+
+/// An answer as the agent gets it, see `Permission::told`.
+pub struct Told<'a> {
+    pub question: &'a AskedQuestion,
+    /// The values of the choices.
+    pub picked: Vec<&'a str>,
+    pub words: &'a str,
+}
+
+impl AskedQuestion {
+    /// Whether this answers it.
+    pub fn takes(&self, said: &Said) -> bool {
+        let Said { picks, words } = said;
+        let known = picks.iter().enumerate().all(|(n, ix)| *ix < self.choices.len() && !picks[..n].contains(ix));
+        let given = picks.len() + usize::from(!words.trim().is_empty());
+        known
+            && (self.own || words.trim().is_empty())
+            && (given == 1 || given == 0 && self.optional || self.many && given > 0)
+    }
 }
 
 /// What the person says to a [`Permission`].
-#[derive(Clone, Copy, PartialEq, Debug, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
 pub enum Answer {
     /// Yes, this once.
     Allow,
     /// Yes, and also to all that `Permission::lasting` says, for as long as the session lasts.
     AllowSession,
     Deny,
+    /// One for each of `Permission::asks`.
+    Says(Vec<Said>),
 }
 
 /// The longest rule that is offered. Nobody reads more before they allow it.
 const RULE: usize = 300;
+/// More than any agent asks at once.
+const QUESTIONS: usize = 20;
+const CHOICES: usize = 50;
 
 impl Permission {
     /// For somebody who sees it and may not answer.
     pub fn close(&mut self) {
         (self.open, self.lasting) = (false, None);
+        self.asks.clear();
     }
 
     /// Whether this answer was offered.
     pub fn takes(&self, answer: &Answer) -> bool {
-        self.open && (*answer != Answer::AllowSession || self.lasting.is_some())
+        match answer {
+            Answer::Allow | Answer::Deny => self.open,
+            Answer::AllowSession => self.open && self.lasting.is_some(),
+            Answer::Says(all) => self.told(all).is_some(),
+        }
+    }
+
+    /// Whether it can be answered from here at all.
+    pub fn answerable(&self) -> bool {
+        self.open || !self.asks.is_empty()
+    }
+
+    /// Whether the person looks at a plan.
+    pub fn plan(&self) -> bool {
+        self.asks.first().is_some_and(|one| one.text.is_empty())
+    }
+
+    /// The answers in the agent's own terms. None when they do not fit the questions.
+    pub fn told<'a>(&'a self, all: &'a [Said]) -> Option<Vec<Told<'a>>> {
+        if all.is_empty()
+            || all.len() != self.asks.len()
+            || !self.asks.iter().zip(all).all(|(one, said)| one.takes(said))
+        {
+            return None;
+        }
+        let told = |(question, said): (&'a AskedQuestion, &'a Said)| Told {
+            question,
+            picked: said.picks.iter().map(|ix| question.choices[*ix].value.as_str()).collect(),
+            words: said.words.trim(),
+        };
+        Some(self.asks.iter().zip(all).map(told).collect())
     }
 
     /// Without secrets. Nobody can allow from here what does not fit, because they would not see all of it.
@@ -54,6 +146,22 @@ impl Permission {
         let open = self.open && is_id(&self.id) && self.text.chars().count() <= BODY;
         let rule = |rule: &String| open && !rule.trim().is_empty() && rule.chars().count() <= RULE;
         let lasting = self.lasting.filter(rule).map(|rule| clean_body(&rule));
-        Self { open, lasting, about: line(&self.about), text: clean_body(&self.text), ..self }
+        let whole = |text: &str| text.chars().count() <= BODY;
+        let fits = is_id(&self.id)
+            && whole(&self.text)
+            && self.asks.len() <= QUESTIONS
+            && self.asks.iter().all(|one| {
+                whole(&one.text)
+                    && one.choices.len() <= CHOICES
+                    && one.choices.iter().all(|choice| whole(&choice.name) && whole(&choice.about))
+            });
+        let choice = |one: Choice| Choice { name: clean_body(&one.name), about: clean_body(&one.about), ..one };
+        let ask = |one: AskedQuestion| AskedQuestion {
+            text: clean_body(&one.text),
+            choices: one.choices.into_iter().map(choice).collect(),
+            ..one
+        };
+        let asks = self.asks.into_iter().filter(|_| fits).map(ask).collect();
+        Self { open, lasting, asks, about: line(&self.about), text: clean_body(&self.text), ..self }
     }
 }

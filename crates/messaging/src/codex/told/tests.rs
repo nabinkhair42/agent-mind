@@ -107,3 +107,25 @@ fn a_question_waits_until_the_terminal_answered_it() {
     assert_eq!(asked.lasting.as_deref(), Some("All changes to cart.rs"));
     assert_eq!((asked.open, asked.about, asked.text), (true, "cart.rs".into(), "update cart.rs\n-one\n+two".into()));
 }
+
+#[test]
+fn own_words_are_a_note_as_in_the_terminal_and_a_secret_is_typed_there() {
+    let option = |label: &str| json!({ "label": label, "description": "" });
+    let ask = |id: &str, options: Value, other: bool, secret: bool| json!({ "id": id, "header": "x", "question": "Which one?", "options": options, "isOther": other, "isSecret": secret });
+    let asked = |questions: Value| Told::default().wants("a".into(), &json!({ "questions": questions }), false);
+    let both =
+        json!([ask("one", json!([option("Red"), option("Blue")]), true, false), ask("two", Value::Null, false, false)]);
+    let shown = asked(both);
+    assert_eq!((shown.open, shown.asks.len(), shown.asks[1].own), (false, 2, true));
+    let said = |picks: &[usize], words: &str| Said { picks: picks.into(), words: words.into() };
+    let given = |one: Said| answers(&shown, &[one, said(&[], "Soon")]).map(|given| given["answers"].clone());
+    assert_eq!(
+        given(said(&[1], "")).unwrap(),
+        json!({ "one": { "answers": ["Blue"] }, "two": { "answers": ["user_note: Soon"] } })
+    );
+    assert_eq!(
+        given(said(&[], "Green")).unwrap()["one"],
+        json!({ "answers": ["None of the above", "user_note: Green"] })
+    );
+    assert!(asked(json!([ask("one", Value::Null, false, true)])).asks.is_empty());
+}

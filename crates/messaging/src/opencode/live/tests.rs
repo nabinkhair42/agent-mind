@@ -159,7 +159,7 @@ fn events_make_the_picture() {
         told.event(&event).into_iter().for_each(|(did, at)| turn.take(did, at));
         let live = turn.live(now());
         assert_eq!((live.doing, live.words.concat().as_str()), (doing, words), "{event}");
-        let wants = live.permission.map(|asked| (asked.open, asked.kind, asked.text));
+        let wants = live.permission.filter(|asked| asked.open).map(|asked| (asked.open, asked.kind, asked.text));
         assert_eq!(
             wants,
             (event["type"] == "permission.asked").then(|| (true, Kind::Ran, "ls\nexternal_directory: /other/*".into())),

@@ -1,6 +1,6 @@
 //! What a session of Codex does at this moment, from what its shared server tells.
 
-use agentmind::live::{Did, Permission, now, permission, uses};
+use agentmind::live::{self, AskedQuestion, Choice, Did, Permission, Said, now, permission, uses};
 use agentmind::steps::Kind;
 use serde_json::{Value, json};
 use std::collections::HashMap;
@@ -97,7 +97,7 @@ impl Told {
     /// What it asks, with all that would happen after a yes. No answer from here where a yes would hold for longer.
     fn wants(&self, id: String, params: &Value, command: bool) -> Permission {
         if params["questions"].is_array() {
-            return permission(&id, "request_user_input", params);
+            return Permission { asks: questions(params), ..permission(&id, "request_user_input", params) };
         }
         const KNOWN: [&str; 13] = [
             "threadId",
@@ -143,6 +143,7 @@ impl Told {
                 kind: Kind::Ran,
                 about: line.unwrap_or_default().into(),
                 text,
+                asks: Vec::new(),
             };
         }
         let files = self
@@ -173,6 +174,7 @@ impl Told {
             kind: Kind::Changed,
             about: paths.join(", "),
             text,
+            asks: Vec::new(),
         }
     }
 
@@ -248,6 +250,44 @@ impl Told {
         let Some(id) = self.writes.take() else { return Vec::new() };
         vec![Did::Says { id: id.clone(), text: String::new(), more: false }, Did::Ends(id)]
     }
+}
+
+/// None when one of them wants a secret: that is typed where nobody else sees it.
+fn questions(params: &Value) -> Vec<AskedQuestion> {
+    let all = params["questions"].as_array().map(Vec::as_slice).unwrap_or_default();
+    if all.iter().any(|one| one["isSecret"] == true) {
+        return Vec::new();
+    }
+    let text = |from: &Value, name: &str| from[name].as_str().unwrap_or_default().to_string();
+    let question = |one: &Value| {
+        let choice = |option: &Value| Choice {
+            value: text(option, "label"),
+            name: text(option, "label"),
+            about: text(option, "description"),
+        };
+        let choices: Vec<Choice> = one["options"].as_array().into_iter().flatten().map(choice).collect();
+        AskedQuestion {
+            key: text(one, "id"),
+            text: text(one, "question"),
+            own: one["isOther"] == true || choices.is_empty(),
+            choices,
+            ..AskedQuestion::default()
+        }
+    };
+    all.iter().map(question).collect()
+}
+
+/// The answers as Codex's own terminal writes them (`request_user_input/mod.rs`): own words are a note.
+pub fn answers(asked: &Permission, said: &[Said]) -> Option<Value> {
+    let one = |one: live::Told| {
+        let mut all: Vec<String> = one.picked.into_iter().map(String::from).collect();
+        if !one.words.is_empty() {
+            all.extend((!one.question.choices.is_empty()).then(|| "None of the above".into()));
+            all.push(format!("user_note: {}", one.words));
+        }
+        (one.question.key.clone(), json!({ "answers": all }))
+    };
+    Some(json!({ "answers": asked.told(said)?.into_iter().map(one).collect::<serde_json::Map<_, _>>() }))
 }
 
 /// What Codex does not ask again in this session, which it only keeps in memory: the cache of its `sandboxing.rs`, and the

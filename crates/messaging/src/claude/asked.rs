@@ -1,7 +1,7 @@
 //! What Claude Code asks the person, as the mod passes it on, and the decision that the mod gives back. Both are read from
 //! the same question, once where a page shows it and once beside the mod: `docs/agents.md` has the forms.
 
-use agentmind::live::{Answer, Permission, permission};
+use agentmind::live::{Answer, AskedQuestion, Choice, Permission, permission};
 use serde_json::{Value, json};
 
 /// The mode in which Claude Code changes files without asking.
@@ -13,7 +13,9 @@ const ALL_EDITS: &str =
 /// The question, with what can be answered from here. A mod from before AgentMind 0.5.3 only takes a plain yes or no.
 pub(super) fn wants(id: &str, asked: &Value) -> Permission {
     let wants = permission(id, asked["name"].as_str().unwrap_or_default(), &asked["input"]);
-    Permission { lasting: lasting(asked).map(|lasting| lasting.shown), ..wants }
+    // One from before that tells no suggestions.
+    let asks = if asked["suggestions"].is_array() { questions(asked) } else { Vec::new() };
+    Permission { lasting: lasting(asked).map(|lasting| lasting.shown), asks, ..wants }
 }
 
 /// What Claude Code gets for an answer. None for one that it did not offer.
@@ -22,8 +24,81 @@ pub(super) fn decision(asked: &Value, answer: &Answer) -> Option<Value> {
         Answer::Allow => json!({ "behavior": "allow" }),
         Answer::AllowSession => json!({ "behavior": "allow", "updatedPermissions": lasting(asked)?.updates }),
         Answer::Deny => json!({ "behavior": "deny", "message": "The user denied this." }),
+        Answer::Says(all) => {
+            let wants = Permission { asks: questions(asked), ..wants("", asked) };
+            let told = wants.told(all)?;
+            // Claude Code runs both tools only with an input that comes back.
+            let mut input = asked["input"].clone();
+            if asked["name"] == PLAN {
+                return Some(match told[0].picked.first() {
+                    Some(mode) => json!({
+                        "behavior": "allow", "updatedInput": input,
+                        "updatedPermissions": [{ "type": "setMode", "mode": mode, "destination": "session" }]
+                    }),
+                    None => json!({ "behavior": "deny", "message": format!("{KEEP_PLANNING}\n{}", told[0].words) }),
+                });
+            }
+            for one in told {
+                let said: Vec<&str> =
+                    one.picked.into_iter().chain(Some(one.words).filter(|words| !words.is_empty())).collect();
+                input["answers"][&one.question.key] = said.join(", ").into();
+            }
+            json!({ "behavior": "allow", "updatedInput": input })
+        }
     })
 }
+
+/// The questions of `AskUserQuestion`, each with own words as in Claude Code itself, or the plan of `ExitPlanMode`.
+fn questions(asked: &Value) -> Vec<AskedQuestion> {
+    let (name, input) = (&asked["name"], &asked["input"]);
+    if name == PLAN {
+        if input["plan"].as_str().is_none_or(|plan| plan.trim().is_empty()) {
+            return Vec::new();
+        }
+        // The desktop app ignores the mode that comes with a yes, so nobody could say in which one it would go on.
+        let ways: &[[&str; 3]] = if asked["desktop"] == true { &[] } else { &WAYS };
+        let choice = |[mode, name, about]: &[&str; 3]| choice(mode, name, about);
+        return vec![AskedQuestion {
+            choices: ways.iter().map(choice).collect(),
+            own: true,
+            ..AskedQuestion::default()
+        }];
+    }
+    if name != "AskUserQuestion" {
+        return Vec::new();
+    }
+    let question = |one: &Value| {
+        let text = one["question"].as_str()?;
+        let label = |option: &Value| {
+            let label = option["label"].as_str()?;
+            Some(choice(label, label, option["description"].as_str().unwrap_or_default()))
+        };
+        Some(AskedQuestion {
+            key: text.into(),
+            text: text.into(),
+            choices: one["options"].as_array()?.iter().map(label).collect::<Option<_>>()?,
+            many: one["multiSelect"] == true,
+            own: true,
+            optional: false,
+        })
+    };
+    let all: Option<Vec<AskedQuestion>> =
+        input["questions"].as_array().and_then(|all| all.iter().map(question).collect());
+    all.unwrap_or_default()
+}
+
+fn choice(value: &str, name: &str, about: &str) -> Choice {
+    Choice { value: value.into(), name: name.into(), about: about.into() }
+}
+
+const PLAN: &str = "ExitPlanMode";
+/// The modes in which Claude Code itself offers to go on with a plan, without those that check nothing or that not every
+/// account has.
+const WAYS: [[&str; 3]; 2] = [
+    [EDITS, "Go on in Accept edits", "Edits files without asking"],
+    ["default", "Go on in Manual", "Asks before each change"],
+];
+const KEEP_PLANNING: &str = "The user wants to keep planning, and says what to change:";
 
 struct Lasting {
     updates: Vec<Value>,
@@ -62,6 +137,7 @@ fn shown(rule: &Value) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use agentmind::live::Said;
 
     #[test]
     fn a_yes_for_the_session_never_reaches_a_settings_file_and_says_what_it_allows() {
@@ -90,5 +166,55 @@ mod tests {
         ] {
             assert_eq!((wants("q", &none).lasting, decision(&none, &Answer::AllowSession)), (None, None), "{none}");
         }
+    }
+
+    fn said(picks: &[usize], words: &str) -> Said {
+        Said { picks: picks.into(), words: words.into() }
+    }
+
+    #[test]
+    fn a_question_gets_the_labels_and_the_own_words_and_the_rest_of_its_input_back() {
+        let ask = |text: &str, many: bool| json!({ "question": text, "header": "x", "multiSelect": many, "options": [{ "label": "Red", "description": "Warm" }, { "label": "Blue" }] });
+        let mut asked = json!({ "name": "AskUserQuestion", "input": { "questions": [ask("Which one?", false), ask("Which ones?", true)], "metadata": 1 }, "suggestions": [] });
+        let shown = wants("q", &asked);
+        assert_eq!((shown.open, shown.question, shown.asks.len(), shown.asks[1].many), (false, true, 2, true));
+        assert_eq!((shown.asks[0].choices[0].about.as_str(), shown.plan()), ("Warm", false));
+        let given = decision(&asked, &Answer::Says(vec![said(&[1], ""), said(&[0, 1], "and green")])).unwrap();
+        assert_eq!(
+            given["updatedInput"]["answers"],
+            json!({ "Which one?": "Blue", "Which ones?": "Red, Blue, and green" })
+        );
+        assert_eq!((&given["behavior"], &given["updatedInput"]["metadata"]), (&json!("allow"), &json!(1)));
+        for wrong in [
+            vec![],
+            vec![said(&[0], "")],
+            vec![said(&[0], "both"), said(&[0], "")],
+            vec![said(&[2], ""), said(&[0], "")],
+            vec![said(&[0], ""), said(&[0, 0], "")],
+            vec![said(&[0], ""), said(&[], " ")],
+        ] {
+            assert_eq!(decision(&asked, &Answer::Says(wrong.clone())), None, "{wrong:?}");
+        }
+        asked.as_object_mut().unwrap().remove("suggestions");
+        assert!(wants("q", &asked).asks.is_empty(), "an older mod takes only yes and no");
+    }
+
+    #[test]
+    fn a_plan_goes_on_in_a_mode_that_is_named_or_is_changed() {
+        let mut asked = json!({ "name": "ExitPlanMode", "input": { "plan": "1. Write the table", "planFilePath": "/p.md" }, "suggestions": [] });
+        let shown = wants("q", &asked);
+        assert_eq!((shown.plan(), shown.open, shown.text.as_str()), (true, false, "1. Write the table"));
+        let given = decision(&asked, &Answer::Says(vec![said(&[1], "")])).unwrap();
+        assert_eq!(given["updatedInput"], asked["input"]);
+        assert_eq!(
+            given["updatedPermissions"],
+            json!([{ "type": "setMode", "mode": "default", "destination": "session" }])
+        );
+        let given = decision(&asked, &Answer::Says(vec![said(&[], "Use the old one")])).unwrap();
+        assert_eq!(given["behavior"], "deny");
+        assert!(given["message"].as_str().unwrap().ends_with("\nUse the old one"));
+        asked["desktop"] = true.into();
+        assert!(wants("q", &asked).asks[0].choices.is_empty(), "nobody knows the mode there");
+        assert!(WAYS.iter().all(|[mode, ..]| !agentmind::modes::unchecked(mode)));
     }
 }

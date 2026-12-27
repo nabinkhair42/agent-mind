@@ -88,7 +88,7 @@ impl Provider {
 
     /// What AgentMind says about itself. It offers neither files nor a terminal: the agent has its own.
     pub fn hello(&self) -> Value {
-        let mut can = json!({"fs": {"readTextFile": false, "writeTextFile": false}, "terminal": false});
+        let mut can = json!({"fs": {"readTextFile": false, "writeTextFile": false}, "terminal": false, "elicitation": {"form": {}}});
         if self.agent == Agent::Cursor {
             // Then its models have plain names, and the strength is an option of its own.
             can["_meta"] = json!({"parameterizedModelPicker": true});
