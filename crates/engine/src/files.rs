@@ -160,8 +160,11 @@ const NOT_SHARED: &str = "Not shared with the team: ignored by git, outside of t
 /// would keep, and none that holds keys. Without git nothing hidden, and never the whole home of the person here.
 pub(crate) fn shared(folder: &Path, only: Option<&str>) -> Result<Vec<String>, String> {
     let (real, home) = (plain(folder.canonicalize().map_err(|_| app::GONE)?), home());
-    let git = top(folder).is_some();
-    if home.as_ref().is_none_or(|home| home.starts_with(&real)) || !git && of_programs(&real, home.as_deref()) {
+    let top = top(folder);
+    let git = top.is_some();
+    // Some keep their settings in a repository that is their whole home.
+    let project = git && top != home;
+    if home.as_ref().is_none_or(|home| home.starts_with(&real)) || !project && of_programs(&real, home.as_deref()) {
         return Err(NOT_SHARED.into());
     }
     let mut files = match only {

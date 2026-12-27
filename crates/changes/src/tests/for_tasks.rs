@@ -203,7 +203,7 @@ fn a_removed_worktree_comes_back_with_its_branch_and_never_over_a_folder() {
 
 #[test]
 fn ignored_files_come_along_when_the_project_lists_them() {
-    let (t, main, root) = shop();
+    let (_t, main, root) = shop();
     let (shop, tree) = (at(&main), at(&root));
     // `free.txt` is ignored only from here on, and `out` is a link there.
     shop.git(&["branch", "old"]);
@@ -246,10 +246,11 @@ fn ignored_files_come_along_when_the_project_lists_them() {
     assert_eq!(read(root.join(".env")), "mine");
     #[cfg(unix)]
     {
-        let away = t.0.join("away");
+        let beside = main.parent().unwrap();
+        let away = beside.join("away");
         fs::create_dir(&away).unwrap();
         shop.git(&["worktree", "add", "-q", "../side", "old"]);
-        let side = at(&t.0.join("side"));
+        let side = at(&beside.join("side"));
         std::os::unix::fs::symlink(&away, side.0.join("out")).unwrap();
         side.commit();
         let other = root.with_file_name("other");

@@ -12,7 +12,7 @@ Every file below the folder of a session that git tracks or would track, as the 
 - A file whose name says that it can hold keys, such as `.env` or `*.pem`, also when git tracks it. The list leaves it out.
 - Anything of `.git`, and anything outside of the session's folder, by `..`, by a whole path or through a link. The place where the file really is has to pass every check, so a link to an ignored file does not open either.
 - Anything where git should say what is ignored and cannot, such as a repository of another user.
-- In a folder without git, anything hidden. Nothing at all when the session works in the person's whole home, in a hidden folder, or in `Library` or `AppData`.
+- In a folder without git, anything hidden. Nothing at all when the session works in the person's whole home, or without a repository of its own in a hidden folder, in `Library` or in `AppData`.
 
 One sentence names all of these reasons together, so it does not tell whether a file is there.
 
