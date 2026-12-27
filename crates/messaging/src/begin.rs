@@ -117,6 +117,7 @@ fn start_for(
         Agent::Copilot | Agent::Antigravity | Agent::Kiro | Agent::Cursor | Agent::Grok => {
             acp::start(&homes.data, agent, folder, None, text, choice)
         }
+        Agent::Cline => Err("AgentMind cannot start a task with Cline.".into()),
     }?;
     if agent != Agent::OpenCode && free::frees(choice) {
         free::note(&homes.data, &session, true)?;
@@ -128,6 +129,7 @@ fn start_for(
 pub fn can_start(homes: &Homes, agent: Agent) -> bool {
     match agent {
         Agent::Claude | Agent::Codex => agents::agent(agent, false) != AgentState::NotFound,
+        Agent::Cline => false,
         _ => agents::is_here(agent) || in_vscode(homes, agent),
     }
 }
@@ -243,6 +245,7 @@ pub fn fork(store: &Store, homes: &Homes, agent: Agent, session: &str, text: &st
         Agent::Copilot | Agent::Antigravity | Agent::Kiro | Agent::Cursor | Agent::Grok => {
             acp::start(&homes.data, agent, &known_project(store, cwd)?, Some(session), text, &Choice::default())
         }
+        Agent::Cline => Err("This agent cannot copy this session.".into()),
     }
 }
 

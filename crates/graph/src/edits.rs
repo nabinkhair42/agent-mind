@@ -77,8 +77,8 @@ struct Use {
 }
 
 impl Wrote {
-    /// Reads the transcripts, which can take a while. Without what the agent tried and failed to change. Claude Code, Codex
-    /// and Copilot say it; the others name only the file.
+    /// Reads the transcripts, which can take a while. Without what the agent tried and failed to change. Claude Code, Cline,
+    /// Codex and Copilot say it; the others name only the file.
     // shortcut: an agent that ran beside its session comes after it, order both by their times if edits to the same file
     // are seen to come out wrong.
     pub fn read(&self) -> Res<Vec<Edited>> {
@@ -87,7 +87,8 @@ impl Wrote {
         for path in &self.0 {
             let (mut acts, mut failed) = (Vec::new(), HashSet::new());
             let agent = Agent::of_source(path);
-            let Some(path) = file(path).filter(|_| matches!(agent, Agent::Claude | Agent::Codex | Agent::Copilot))
+            let Some(path) =
+                file(path).filter(|_| matches!(agent, Agent::Claude | Agent::Cline | Agent::Codex | Agent::Copilot))
             else {
                 continue;
             };
@@ -153,7 +154,7 @@ impl What {
 /// The ids of the uses of a tool that did not work.
 fn failures(agent: Agent, row: &Value, failed: &mut HashSet<String>) {
     match agent {
-        Agent::Claude => {
+        Agent::Claude | Agent::Cline => {
             let results = row["message"]["content"]
                 .as_array()
                 .into_iter()
@@ -180,7 +181,7 @@ fn failures(agent: Agent, row: &Value, failed: &mut HashSet<String>) {
 fn acts_of(agent: Agent, row: &Value) -> Vec<Use> {
     let mut out = Vec::new();
     match agent {
-        Agent::Claude => {
+        Agent::Claude | Agent::Cline => {
             for part in
                 row["message"]["content"].as_array().into_iter().flatten().filter(|part| part["type"] == "tool_use")
             {

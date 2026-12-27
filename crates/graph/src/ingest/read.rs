@@ -9,6 +9,7 @@ use super::rows::{
 };
 use super::wrap_up::wrap_up;
 use super::{Ingester, Res, copilot_helper};
+use crate::cline;
 use crate::cursor;
 use crate::grok;
 use crate::kiro;
@@ -119,6 +120,9 @@ impl Ingester {
                 leave_others(&tx, &pass.session, &project)?;
             }
         }
+        if agent == Agent::Cline {
+            cline::seen(&tx, file.state.1, &mut pass)?;
+        }
         save_agents(&tx, &mut pass)?;
         if !pass.subagent {
             tx.execute("UPDATE node SET body = ?2 WHERE id = ?1 AND body <> ?2", [&pass.session, &used.body()])?;
@@ -191,7 +195,7 @@ impl Ingester {
             let below = format!("{}{}", below.to_string_lossy(), std::path::MAIN_SEPARATOR);
             tx.execute("DELETE FROM source WHERE substr(path, 1, length(?1)) = ?1", [below])?;
             // Theirs lie beside all others.
-            if matches!(file.agent, Agent::Codex | Agent::Grok) {
+            if matches!(file.agent, Agent::Codex | Agent::Grok | Agent::Cline) {
                 let all = "DELETE FROM source WHERE session IN (SELECT substr(src, instr(src, '/') + 1) FROM edge WHERE dst = ?1 AND rel = 'part_of')";
                 tx.execute(all, [&pass.session])?;
             }
@@ -239,6 +243,9 @@ impl Ingester {
             pass.beside = Some(beside);
             used = if now.model.is_some() { now } else { used };
             grok::resume(pass, tail);
+        }
+        if agent == Agent::Cline {
+            cline::beside(tx, file.plain, pass)?;
         }
         Ok(used)
     }
@@ -423,6 +430,7 @@ fn whose(tx: &Transaction, file: &Transcript) -> Res<Option<Whose>> {
         Agent::Kiro => kiro::parent(path),
         Agent::Cursor => cursor::parent(path),
         Agent::Grok => grok::parent(path),
+        Agent::Cline => cline::parent(path),
         _ => None,
     };
     let gone = gone || is_deleted(tx, &parent.clone().unwrap_or_else(|| session_id(agent, file.plain)))?;
@@ -445,7 +453,7 @@ fn begin(
     reader.by_ref().take(src.offset - from).read_to_end(tail)?;
     let mut subagent = match agent {
         Agent::Claude => parent.as_ref().and_then(|session| Subagent::claude(plain, session)),
-        Agent::Kiro | Agent::Cursor | Agent::Grok => {
+        Agent::Kiro | Agent::Cursor | Agent::Grok | Agent::Cline => {
             parent.as_ref().map(|session| Subagent::new(session, &session_id(agent, plain), None))
         }
         _ => helper.and_then(Subagent::codex),
@@ -482,6 +490,7 @@ fn events(agent: Agent, row: &Value, pass: &mut Pass) -> Vec<Event> {
         Agent::Kiro => kiro::events(row),
         Agent::Cursor => cursor::events(row, &pass.src.calls),
         Agent::Grok => grok::events(row, pass),
+        Agent::Cline => cline::events(row, pass),
         Agent::OpenCode => Vec::new(),
     }
 }

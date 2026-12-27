@@ -163,12 +163,19 @@ pub fn now() -> i64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |time| time.as_secs() as i64)
 }
 
+thread_local!(static CLOCK: Option<Connection> = Connection::open_in_memory().ok());
+
 /// The same for a time as agents write it, such as `2026-01-02T03:04:05.000Z`.
 pub fn seconds(at: &str) -> Option<i64> {
-    thread_local!(static CLOCK: Option<Connection> = Connection::open_in_memory().ok());
     CLOCK.with(|clock| {
         clock.as_ref()?.prepare_cached("SELECT unixepoch(?1)").ok()?.query_row([at], |row| row.get(0)).ok()?
     })
+}
+
+/// The other way round, from milliseconds since 1970.
+pub(crate) fn written(ms: i64) -> Option<String> {
+    let sql = "SELECT strftime('%Y-%m-%dT%H:%M:%fZ', ?1 / 1000.0, 'unixepoch')";
+    CLOCK.with(|clock| clock.as_ref()?.prepare_cached(sql).ok()?.query_row([ms], |row| row.get(0)).ok()?)
 }
 
 #[cfg(test)]

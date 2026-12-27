@@ -20,7 +20,7 @@ use agentmind::store::{Store, held};
 use agentmind::{turns, usage};
 use now::Note;
 use provider::provider;
-pub use provider::takes;
+pub use provider::{running, takes};
 use rusqlite::{OptionalExtension, params};
 use session::{Opens, Session};
 use std::collections::BTreeMap;

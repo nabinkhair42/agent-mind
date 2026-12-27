@@ -106,6 +106,10 @@ pub fn wants(asked: &Permission, session: &Session) -> String {
 /// What will happen to a follow-up, or why it cannot be sent.
 pub fn sending(session: &Session) -> Result<Option<String>, String> {
     let who = who(session);
+    // Whether it is open or not, here or there.
+    if session.agent == Some(Agent::Cline) {
+        return Err(format!("Go on with this session in Cline{}.", there(session)));
+    }
     Ok(Some(match (session.state, &session.blocked) {
         (State::Finished, _) if session.needs_app => {
             "It goes on in VS Code. Your follow-up waits until VS Code is open.".into()

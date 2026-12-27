@@ -271,6 +271,12 @@ fn the_box_says_only_what_changes_what_happens_to_a_message() {
             .unwrap_err()
             .contains("only while the session is open in VS Code")
     );
+    let cline = |state, computer| Session { agent: Some(Agent::Cline), computer, ..session(state) };
+    assert_eq!(sending(&cline(State::Working, None)).unwrap_err(), "Go on with this session in Cline.");
+    assert_eq!(
+        sending(&cline(State::Finished, Some("Ben".into()))).unwrap_err(),
+        "Go on with this session in Cline on Ben."
+    );
     assert_eq!(
         sending(&session(State::Finished)).unwrap_err(),
         "This session is closed. Open it in Claude Code to send a follow-up."

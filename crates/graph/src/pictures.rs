@@ -279,7 +279,7 @@ fn named(agent: Agent, row: &Value) -> Vec<Named<'_>> {
     }
     let is_picture = |mime: &Value| mime.as_str().is_some_and(|mime| mime.starts_with("image/"));
     match agent {
-        Agent::Claude => {
+        Agent::Claude | Agent::Cline => {
             // The second is a message that was sent while the agent worked.
             let content =
                 if row["type"] == "attachment" { &row["attachment"]["prompt"] } else { &row["message"]["content"] };

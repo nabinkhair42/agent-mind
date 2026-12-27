@@ -17,9 +17,16 @@ fn one_engine_runs_for_each_folder_and_stops_when_asked() {
             .env("HOME", &home)
             .env("USERPROFILE", &home);
         command.env("AGENTMIND_HOME", home.join("data")).env("CLAUDE_CONFIG_DIR", &home).env("CODEX_HOME", &home);
-        for folder in
-            ["XDG_DATA_HOME", "XDG_STATE_HOME", "XDG_CONFIG_HOME", "COPILOT_HOME", "KIRO_HOME", "GROK_HOME", "APPDATA"]
-        {
+        for folder in [
+            "XDG_DATA_HOME",
+            "XDG_STATE_HOME",
+            "XDG_CONFIG_HOME",
+            "COPILOT_HOME",
+            "KIRO_HOME",
+            "GROK_HOME",
+            "CLINE_SESSION_DATA_DIR",
+            "APPDATA",
+        ] {
             command.env(folder, &home);
         }
         command.stdout(Stdio::piped()).stderr(Stdio::piped());
@@ -46,6 +53,7 @@ fn one_engine_runs_for_each_folder_and_stops_when_asked() {
         "COPILOT_HOME",
         "KIRO_HOME",
         "GROK_HOME",
+        "CLINE_SESSION_DATA_DIR",
         "XDG_DATA_HOME",
         "XDG_STATE_HOME",
     ];

@@ -278,7 +278,7 @@ impl Tally {
 
     fn row(&mut self, agent: Agent, row: &Value) {
         match agent {
-            Agent::Claude if row["isSidechain"] != true => self.claude(row),
+            Agent::Claude | Agent::Cline if row["isSidechain"] != true => self.claude(row),
             Agent::Codex => self.codex(row),
             Agent::Copilot if !row["agentId"].is_string() || row["type"] == "session.usage_record" => self.copilot(row),
             _ => {} // The others write down no tokens.

@@ -17,7 +17,7 @@ pub fn thought(agent: Agent, row: &Value) -> Option<(String, Option<i64>)> {
     }
     let lasted = |from: &Value, to: &Value| Some((to.as_f64()? - from.as_f64()?) as i64);
     match agent {
-        Agent::Claude if row["type"] == "assistant" => {
+        Agent::Claude | Agent::Cline if row["type"] == "assistant" => {
             let content = &row["message"]["content"];
             let thinks =
                 parts(content).any(|part| matches!(part["type"].as_str(), Some("thinking" | "redacted_thinking")));

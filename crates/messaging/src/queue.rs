@@ -89,7 +89,7 @@ pub fn commands(homes: &Homes, agent: Agent, session: &str) -> Vec<Command> {
         Agent::OpenCode => opencode::commands(&homes.opencode, session).unwrap_or_default(),
         Agent::Copilot => vscode::commands(&homes.vscode, session),
         Agent::Codex => codex::commands(&homes.codex, session),
-        Agent::Antigravity | Agent::Kiro | Agent::Cursor | Agent::Grok => Vec::new(),
+        Agent::Antigravity | Agent::Kiro | Agent::Cursor | Agent::Grok | Agent::Cline => Vec::new(),
     }
 }
 
@@ -269,6 +269,10 @@ pub(super) fn insert(
     choice: &Choice,
 ) -> Res<i64> {
     check_session(session)?;
+    // It would wait for nothing.
+    if crate::source(store, session)?.is_some_and(|(path, _)| Agent::of_source(&path) == Agent::Cline) {
+        return Err(crate::cline::ELSEWHERE.into());
+    }
     let choice = kept(choice)?;
     store.conn.execute_batch(SCHEMA)?;
     let by_person = told.is_none() && sender.map_or(Ok(true), |id| store.is_mine(id))?;

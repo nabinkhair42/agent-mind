@@ -36,6 +36,31 @@ fn only_what_is_new_is_read_and_a_row_waits_for_its_end() {
 }
 
 #[test]
+fn of_a_document_of_cline_only_the_new_messages_come() {
+    let dir = folder("cline");
+    let path = dir.join("a.messages.json");
+    let said = |words: &[&str]| {
+        let all: Vec<_> = words.iter().map(|text| json!({ "role": "user", "content": text, "ts": 1000 })).collect();
+        fs::write(&path, json!({ "messages": all, "system_prompt": "x" }).to_string()).unwrap();
+    };
+    let mut tail = Tail::new(path.clone(), false);
+    let mut look = || {
+        let (anew, rows) = tail.rows();
+        (anew, rows.iter().map(|row| row["message"]["content"][0]["text"].as_str().unwrap().to_string()).collect())
+    };
+    let new = |anew, words: &[&str]| (anew, words.iter().map(|text| text.to_string()).collect::<Vec<_>>());
+    said(&["one"]);
+    assert_eq!(look(), new(true, &["one"]));
+    fs::write(&path, "{\"messages\": [{\"role\"").unwrap();
+    assert_eq!(look(), new(false, &[]), "it is caught half written");
+    said(&["one", "two"]);
+    assert_eq!(look(), new(false, &["two"]));
+    said(&["1"]);
+    assert_eq!(look(), new(true, &["1"]), "the person went back");
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 fn a_turn_that_nobody_ends_does_not_run_for_ever() {
     let open = |busy, started_at| LiveSession {
         agent: "claude".into(),

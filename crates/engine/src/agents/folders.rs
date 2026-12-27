@@ -23,6 +23,8 @@ pub struct Folders {
     pub kiro: PathBuf,
     pub cursor: PathBuf,
     pub grok: PathBuf,
+    /// Where Cline has its sessions.
+    pub cline: PathBuf,
     /// The database of Cursor's editor.
     pub cursor_editor: PathBuf,
     /// VS Code's user data folder.
@@ -33,21 +35,25 @@ impl Folders {
     /// This person's own. Creates the data folder.
     pub fn find() -> Res<Self> {
         let home = std::env::home_dir().ok_or("cannot find your home folder")?;
-        let folder =
-            |var: &str, default: &str| match std::env::var_os(var).filter(|path| !path.is_empty()).map(PathBuf::from) {
-                None => Ok(home.join(default)),
-                Some(path) if path.is_absolute() => Ok(path),
-                // It would become a folder inside the one AgentMind was started from.
-                Some(path) => {
-                    Err(format!("{var} is set to {}, which is not a full path on this computer.", path.display()))
-                }
-            };
+        let set = |var: &str| match std::env::var_os(var).filter(|path| !path.is_empty()).map(PathBuf::from) {
+            // It would become a folder inside the one AgentMind was started from.
+            Some(path) if !path.is_absolute() => {
+                Err(format!("{var} is set to {}, which is not a full path on this computer.", path.display()))
+            }
+            path => Ok(path),
+        };
+        let folder = |var: &str, default: &str| set(var).map(|path| path.unwrap_or_else(|| home.join(default)));
         // shortcut: OpenCode on Windows is assumed to use the same folders as on Linux, check on a Windows PC.
         let xdg = |var: &str, default: &str| folder(var, default).map(|path| path.join("opencode"));
         let editors = match std::env::consts::OS {
             "macos" => home.join("Library").join("Application Support"),
             "windows" => folder("APPDATA", r"AppData\Roaming")?,
             _ => folder("XDG_CONFIG_HOME", ".config")?,
+        };
+        let cline = match (set("CLINE_SESSION_DATA_DIR")?, set("CLINE_DATA_DIR")?) {
+            (Some(sessions), _) => sessions,
+            (None, Some(data)) => data.join("sessions"),
+            (None, None) => folder("CLINE_DIR", ".cline")?.join("data").join("sessions"),
         };
         let found = Self {
             data: folder("AGENTMIND_HOME", ".agentmind")?,
@@ -60,6 +66,7 @@ impl Folders {
             kiro: folder("KIRO_HOME", ".kiro")?,
             cursor: home.join(".cursor"),
             grok: folder("GROK_HOME", ".grok")?,
+            cline,
             cursor_editor: editors.join("Cursor").join("User").join("globalStorage").join("state.vscdb"),
             vscode: editors.join("Code"),
         };
@@ -78,6 +85,7 @@ impl Folders {
             (Agent::Kiro, &self.kiro),
             (Agent::Cursor, &self.cursor),
             (Agent::Grok, &self.grok),
+            (Agent::Cline, &self.cline),
         ]);
         // AgentMind writes one down only because Cursor does not. If it ever does, that one counts.
         let mut ours = transcripts(&[(Agent::Cursor, &self.data.join("cursor"))]);

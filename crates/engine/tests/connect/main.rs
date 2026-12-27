@@ -88,6 +88,7 @@ fn open(root: &Path, name: &str, network: &Network) -> Computer {
         kiro: folder("kiro"),
         cursor: folder("cursor"),
         grok: folder("grok"),
+        cline: folder("cline"),
         cursor_editor: folder("cursor-editor"),
         vscode: folder("vscode"),
     };

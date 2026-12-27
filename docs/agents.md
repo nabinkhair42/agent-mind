@@ -1,6 +1,6 @@
 # Working with the agents
 
-AgentMind depends on how other companies' programs behave, and those can change with any update. This page holds what we found, checked in December 2026 with Claude Code 2.1.352, Codex 0.178.0, OpenCode 2.6.4, VS Code 1.151.1 and Copilot CLI 1.0.129. Of Cursor only the first messages of `cursor-agent acp` 2026.11.22 were tried. Antigravity was not run: its part comes from its documentation and from what its files look like. Neither were Kiro, Cursor and Grok Build: their parts come from public source code and documentation. When something stops working after an update, start here.
+AgentMind depends on how other companies' programs behave, and those can change with any update. This page holds what we found, checked in December 2026 with Claude Code 2.1.352, Codex 0.178.0, OpenCode 2.6.4, VS Code 1.151.1 and Copilot CLI 1.0.129. Of Cursor only the first messages of `cursor-agent acp` 2026.11.22 were tried. Antigravity was not run: its part comes from its documentation and from what its files look like. Neither were Kiro, Cursor, Grok Build and Cline: their parts come from public source code and documentation. When something stops working after an update, start here.
 
 ## Transcripts
 
@@ -20,8 +20,10 @@ AgentMind depends on how other companies' programs behave, and those can change 
 | Grok Build's command line, version 2 | `~/.grok/agent-host/projects/<project>/agent-transcripts/<id>/<id>.jsonl` | the file name |
 | Its sub-agents | `subagents/<id>/<id>.jsonl` in the folder of the session, or `subagents/<id>.jsonl` | the name of the session's folder |
 | Grok Build's command line, version 1, sub-agents too | `~/.grok/sessions/<folder>/<id>/updates.jsonl` | the folder's name. `parent_session_id` in `summary.json` names the session of a sub-agent |
+| Cline | `~/.cline/data/sessions/<id>/<id>.messages.json` on every system, with `<id>.json` beside it | the folder's name |
+| Its sub-agents | `<own id>.messages.json` in the folder of the session, `<agent>__<task>.messages.json` for a member of a team | the folder's name |
 
-`CLAUDE_CONFIG_DIR`, `CODEX_HOME`, `XDG_DATA_HOME`, `COPILOT_HOME`, `KIRO_HOME` and `GROK_HOME` move these folders. The row formats are not something to rely on: read them defensively and skip what is unknown.
+`CLAUDE_CONFIG_DIR`, `CODEX_HOME`, `XDG_DATA_HOME`, `COPILOT_HOME`, `KIRO_HOME` and `GROK_HOME` move these folders, and for Cline `CLINE_DIR`, `CLINE_DATA_DIR` (its `data`) or `CLINE_SESSION_DATA_DIR` (its `sessions`). The row formats are not something to rely on: read them defensively and skip what is unknown.
 
 Things that surprised us in real history:
 
@@ -92,6 +94,7 @@ Thoughts, steps and turns. AgentMind keeps only that there was a thought, its ti
 | Cursor | Not in the transcript | `tool_use`. Nothing says how one ended | A `turn_ended` row, but only after some turns ([CursorDump](https://github.com/lpalbou/CursorDump/tree/492ea3686ba13220564bceb4942e8eac42252c08)), so not used |
 | Grok Build 1 | `agent_thought_chunk`, in parts | `tool_call`, then `tool_call_update` with its `status` and the exit code | `turn_completed`, with `elapsed_ms` and why it ended |
 | Grok Build 2 | As Cursor | As Cursor | As Cursor |
+| Cline | A part `thinking`, without a length | `tool_use` and `tool_result`. One call can run several commands or read several files, each with `success` of its own, and AgentMind shows each as a step | An answer without a `tool_use`, or the tool `submit_and_exit`. AgentMind counts from the question to it |
 
 - Never keep or show `encrypted_content`, `reasoningOpaque`, `signature` or `native`: they are for the model's maker only.
 - A script that Codex runs (`exec`) starts commands that have rows of their own. AgentMind shows those and not the script.
@@ -135,6 +138,17 @@ Grok Build's command line, **not tried with a real Grok Build**. Two versions ke
 - Messages that the person took back in version 1 still show. Pictures in a prompt of version 1 do not.
 - Not read: chats of the renamed app in `~/.grok/agent-host-daemon/sessions/`, which are in another format (see Cursor above), and those in the cloud.
 
+Cline, **not tried with a real Cline**. All of it is from the [public source](https://github.com/cline/cline/tree/9989d14323e87ca176c90916100e9437751b9129) of 16 December 2026, command line 3.0.77 and extension 4.1.30.
+
+- **A conversation is one JSON document, [written anew after every step](https://github.com/cline/cline/blob/9989d14323e87ca176c90916100e9437751b9129/sdk/packages/core/src/session/stores/session-manifest-store.ts).** `crates/graph/src/cline.rs` turns it into rows in the form of Claude Code's transcripts, one for each message, and `ingest::open` gives those. So a place in a transcript of Cline is one in these rows, not in the file. It is not replaced in one move: half a document cannot be read, and is tried again when it changes.
+- The document also holds the system prompt, and the ids of its messages can change. AgentMind uses neither.
+- `<id>.json` has the title, the folder, the state and the process. A title can change alone, so a change of that file is read too.
+- The words of a person stand in [`<user_input mode="…">`](https://github.com/cline/cline/blob/9989d14323e87ca176c90916100e9437751b9129/sdk/packages/shared/src/prompt/format.ts), and a command in `<user_command slash="…">`. Messages of the role `user` with [certain names in `metadata.kind`](https://github.com/cline/cline/blob/9989d14323e87ca176c90916100e9437751b9129/sdk/packages/core/src/session/user-run-messages.ts) are Cline's own, and are left out. An error is an answer with `displayRole: "error"`.
+- **A sub-agent's file is empty until it has ended**, and then has all of it at once. So one that works has no task, and one that failed stays "unfinished".
+- **Cline can [import sessions](https://github.com/cline/cline/blob/9989d14323e87ca176c90916100e9437751b9129/sdk/packages/core/src/services/session-import/service.ts) of Claude Code, Codex and OpenCode.** AgentMind reads those itself, so of such a session only what was said after `importedAt` counts.
+- Nothing says that the person stopped a turn.
+- Not read: tasks of the extension's older code (`tasks/<id>/api_conversation_history.json` in VS Code's storage), which are in another form; the extension [has both codes and chooses one for each window](https://github.com/cline/cline/blob/9989d14323e87ca176c90916100e9437751b9129/CHANGELOG.md). Also searches that the model's maker ran itself, attached files, and folders given with `--data-dir` or `--config`.
+
 ### Names of a session
 
 A session has more than one name, and a person speaks of it by the one they remember. The graph shows the name that the provider's own list shows, and the private table `called` keeps every other one: what the title was before, and what a transcript said in passing (`crates/graph/src/store/names.rs`). The name that a person gives a session in AgentMind stays in `sessions.json` beside the graph, and the search for a session reads it there.
@@ -143,7 +157,7 @@ A session has more than one name, and a person speaks of it by the one they reme
 |---|---|
 | Claude Code | `ai-title`, which it makes up, and `custom-title` and `agent-name`, which come from the person. AgentMind takes them in the order `custom-title`, `agent-name`, `ai-title` |
 | Codex, Antigravity | none that AgentMind reads: the first line of the first message |
-| OpenCode, Kiro, Cursor, Grok Build | one title, from its database or from the file beside the transcript. When it changes, the old one goes into `called` |
+| OpenCode, Kiro, Cursor, Grok Build, Cline | one title, from its database or from the file beside the transcript. When it changes, the old one goes into `called` |
 | Copilot | the first line of the first message |
 
 Known of `agent-name`: `claude -n <name> -p …` of version 2.1.352, run with a made-up home and no server, wrote `custom-title` and `agent-name` with the same name at the start of the transcript and again at its end. The [documentation](https://code.claude.com/docs/en/sessions) says that the list shows the name the person set before the title that Claude Code makes up. Not known: whether the two rows can ever differ, and whether `agent-name` can hold the name that Claude Code gives a session by itself, such as `my-app-3f`. That is why `custom-title` goes first. A name in the middle of a transcript of more than a megabyte, read before AgentMind knew these rows, is only found when Claude Code repeated it at the end.
@@ -157,6 +171,7 @@ Known of `agent-name`: `claude -n <name> -p …` of version 2.1.352, run with a 
 | OpenCode | its background server | whether each session is busy, and whether it waits for a permission or an answer |
 | Copilot in VS Code | VS Code's agent host | whether each session is busy, and whether it waits for the user |
 | Copilot in the terminal, Antigravity, Kiro, Cursor, Grok Build | their server, for a session that [AgentMind runs](#over-the-agent-client-protocol) | whether it is busy, and whether it asks. In a window of their own nothing is read, and they show as Finished |
+| Cline | `status` and `pid` in `<id>.json` | that a turn runs: `running`, a program with that number, and something written in the last hour. Not whether it waits for a permission. An idle session shows as Finished, because Cline's background program keeps it after its window is closed |
 
 ### The open page
 
@@ -171,6 +186,7 @@ The page on screen, and nothing else, also follows what its agent does at this m
 | Copilot in VS Code | the chat's actions from the agent host | while it thinks | yes | yes |
 | Copilot in the terminal, Antigravity, Kiro, Cursor, Grok Build, while AgentMind runs them | `session/update` of their server | where they send it | yes | yes |
 | Copilot in the terminal and Antigravity elsewhere | the end of the transcript | when it is over | no | yes |
+| Cline, not its sub-agents | its whole file, after each step | when the step is over | no | yes, when they are over |
 | OpenCode, also its sub-agents | `GET /api/event` of its background server | while it thinks | yes | yes |
 | A teammate's session | that computer's list of open sessions | no | no | only that it works |
 
@@ -277,6 +293,16 @@ That an agent took a message does not say that it will read it. A follow-up is "
 | OpenCode | The same request. When no server runs, `opencode service start` starts one without a window, only when a follow-up goes out. It does not when the person switched the service off |
 | Copilot in VS Code | The same action. The host loads the old chat by itself, but only while VS Code runs. With VS Code closed the follow-up waits. `code agent host` is no way around that: it keeps other sessions and has no login |
 | Copilot in the terminal, Antigravity's `agy`, Kiro 3, Grok Build 1, and sessions of Cursor and Grok Build 2 that began in AgentMind | Their program [with the protocol](#over-the-agent-client-protocol). `workspace.yaml` beside Copilot's transcript tells one of the terminal from one of VS Code, whose `client_name` is `vscode-agent-host` |
+
+### Why nothing is sent to Cline
+
+`cline --acp` is a server for the Agent Client Protocol, but by its source and open reports of December 2026 it cannot be relied on:
+
+- [It takes only a login of Cline or ChatGPT](https://github.com/cline/cline/blob/9989d14323e87ca176c90916100e9437751b9129/apps/cli/src/acp/auth.ts), not a key that the person saved. Cline's own accounts end on [15 January 2027](https://github.com/cline/cline/blob/9989d14323e87ca176c90916100e9437751b9129/docs/joining-replit.mdx).
+- After `session/load` the next prompt [can end without an answer](https://github.com/cline/cline/issues/14045), and the session [forgets its model](https://github.com/cline/cline/issues/15932).
+- A change of the mode [has no effect](https://github.com/cline/cline/issues/13040), and our MCP server and pictures [are dropped](https://github.com/cline/cline/issues/15716).
+
+`cline --json` starts a task but cannot go on with one, and approves every tool by itself. So its sessions are only shown. When these reports are closed, `crates/messaging/src/acp/provider.rs` is the place for it.
 
 ### After a stop, an error or used-up credit
 
@@ -581,6 +607,7 @@ For OpenCode and Copilot tried with OpenCode 2.6.4 and the agent host of VS Code
 | Antigravity | nothing known | | |
 | Cursor | none; `lastUsedModel` in `store.db`, or `modelConfig` in the row of the editor | the name | nothing known |
 | Grok Build | none; `current_model_id` in `summary.json` of version 1, `primaryModelId` in `usage.json` of version 2 | the name | `reasoning_effort` in `summary.json`; nothing known for version 2 |
+| Cline | each answer | `modelInfo.id` | not written down |
 
 - The name of Claude Code's `effort` field was read in the program of 2.1.352, and the others in public source. None was compared with a real transcript.
 - The session's node holds both in its `body`, the model on the first line. So teammates get them too, and an older AgentMind ignores them.
@@ -630,6 +657,7 @@ What surprised:
 | Cursor | not in the transcripts. By [CodeBurn](https://github.com/getagentseal/codeburn/tree/2dac5e8a1f37cf90dcdb1bdacf9441045bc7b03b), the numbers in the database of the editor stay 0 | shows nothing |
 | Grok Build 1 | `usage` of `turn_completed`, by model | One row for each turn, not for each answer. `inputTokens` includes the cache. `_meta.totalTokens` of a row says how full the window is |
 | Grok Build 2 | `turns` in `usage.json` | One entry for each turn, those of sub-agents too, whose `turnId` begins with `usage:` |
+| Cline | `metrics` of each answer | `inputTokens` [includes the cache](https://github.com/cline/cline/blob/9989d14323e87ca176c90916100e9437751b9129/sdk/packages/core/src/services/usage.ts). The window size is not in the file |
 
 What would be counted wrongly:
 
@@ -645,6 +673,7 @@ What would be counted wrongly:
 - Claude Code says in `usage.cache_creation` how much stays in the cache for an hour, which costs more than five minutes, and in `usage.speed` that an answer came in the fast mode.
 - Some models cost more when the prompt is long, Haiku 5.5 from 100,000 tokens and GPT from 272,000. The sums in Copilot's `session.shutdown` do not say how long each prompt was, so a sum beyond that step has no price.
 - OpenCode writes the cost of an answer itself, in `cost`, and that number counts. A 0 beside tokens counts as not said.
+- Cline writes the cost of an answer in `metrics.cost`, as OpenCode does.
 - Grok Build 1 writes its cost in `costUsdTicks`, 10,000,000,000 for a dollar, and that number counts. Version 2 writes none, and its models have no price in the table.
 - Left out: Gemini, whose prices change on 1 January 2027, the search fee, the surcharge for `inference_geo` and OpenAI's priority tier.
 

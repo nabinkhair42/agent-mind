@@ -294,6 +294,12 @@ pub fn standing(agent: Agent, state: &AgentState, sessions: &[Arc<Session>]) -> 
         command: command.map(Into::into),
         add_on: None,
     };
+    if agent == Agent::Cline && !matches!(state, AgentState::Failed(_)) {
+        return Standing {
+            line: "Its sessions are shown here. Go on with them in Cline.".into(),
+            ..Standing::default()
+        };
+    }
     let (version, follow_ups) = match state {
         // They also run in an editor or an app, without a command.
         AgentState::NotFound if agent == Agent::Copilot => ("", &FollowUps::Ready),

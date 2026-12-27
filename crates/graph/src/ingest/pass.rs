@@ -29,7 +29,7 @@ pub(crate) struct Pass {
     /// How the session's last turn went. Not kept for a sub-agent.
     pub last: Turn,
     /// Every name that its rows gave the session.
-    pub(super) names: Vec<String>,
+    pub(crate) names: Vec<String>,
     /// What a rewritten transcript said before and has not repeated yet.
     pub(super) stale: HashSet<[String; 3]>,
     /// The agent's own key for the row being read, when it has one, so a row written twice is one message.

@@ -66,7 +66,7 @@ People run several agents at once, on several computers. They lose track of whic
 | A mark for every question at the left of the conversation, with a card, a click and shortcuts to go there | Built on macOS |
 | Between two messages, how long the agent worked, which files it edited and what it committed | Built on macOS |
 | That line opens to thoughts, commands, files read, searches, started agents, files and commits in their order, with failed steps in red; also for a sub-agent | Built. Tested with made-up transcripts of all seven agents, and seen in the window with made-up sessions of Claude Code and Codex |
-| A step opens to the whole command and the last lines of what came back, also while the agent goes on, and for a teammate's session. It is read from the agent's transcript at that moment and never stored | Built for Claude Code, Codex, OpenCode and Copilot; tested with made-up transcripts. So do steps of Grok Build 1, and of Cursor sessions that AgentMind runs. Those of Antigravity, Kiro, Grok Build 2 and Cursor's own windows do not open |
+| A step opens to the whole command and the last lines of what came back, also while the agent goes on, and for a teammate's session. It is read from the agent's transcript at that moment and never stored | Built for Claude Code, Codex, OpenCode, Copilot and Cline; tested with made-up transcripts. So do steps of Grok Build 1, and of Cursor sessions that AgentMind runs. Those of Antigravity, Kiro, Grok Build 2 and Cursor's own windows do not open |
 | The list of things to do that an agent keeps stands as a card above the line of the running turn: what is done, what it does now, what is open. In a finished turn one line, "Updated the plan", opens to the same card | Built for Claude Code, its desktop app, Codex, Copilot, Cursor, Grok Build and OpenCode; tested with made-up transcripts, and seen in the window with a made-up session of the Claude desktop app |
 | The agents that a session started, with their task, state, conversation and steps, in the tab Agents; those that work are counted on the card | Built for all but Antigravity. Codex was read from transcripts that the real program wrote with a stand-in model, and seen in the window; GitHub Copilot was seen there with a made-up session. Kiro, Cursor and Grok Build only with made-up transcripts. A chat that went on in another session lists the agents of all its sessions |
 | The time and length of each finished turn, and the time of a person's message | Built and seen in the window with made-up sessions |
@@ -172,6 +172,7 @@ Sending was tested with stand-in agents, and with the real Claude Code, OpenCode
 | Reads Kiro sessions, from its editor and the command line | Built, not tried with a real Kiro |
 | Reads Cursor sessions, from its editor and the command line | Built, not tried with a real Cursor. New chats of the app, which is called Grok Build now, may be missing |
 | Reads Grok Build sessions of the command line, versions 1 and 2, with their tokens | Built, not tried with a real Grok Build. [What is not confirmed](agents.md#over-the-agent-client-protocol) |
+| Reads Cline sessions, from its command line, its app and the new code of its extension, with their tokens, steps and sub-agents | Built from its public source, tested with made-up files, not tried with a real Cline. [Nothing can be sent to it](agents.md#why-nothing-is-sent-to-cline), and older tasks of the extension are not read |
 
 ### Team
 
@@ -204,7 +205,8 @@ The app is for macOS, Windows and Linux. On Linux, everything builds and all tes
 - **An invite made without internet only works for a computer on the same network.** AgentMind first tries for up to 10 seconds, and then says so beside the invite.
 - **Without internet, a team works on one network, with one gap.** When two computers both got a new network address while they were closed, they find each other only through a third one that is on, or with a new invite.
 - **Two computers that are never on at the same time never get each other's sessions.** Each computer sends only its own, and no third computer passes them on, however many are in the team.
-- **Copilot sessions in a terminal, and Antigravity, Kiro, Cursor and Grok Build sessions, show as Finished while they are open in a window of their own.** Nothing goes into them there. Cursor's own sessions, those of Antigravity's App and editor, those of Kiro 2 and those of Grok Build 2 from a terminal are read only.
+- **Copilot sessions in a terminal, and Antigravity, Kiro, Cursor and Grok Build sessions, show as Finished while they are open in a window of their own.** Nothing goes into them there. Cursor's own sessions, those of Antigravity's App and editor, those of Kiro 2, those of Grok Build 2 from a terminal and all of Cline are read only.
+- **A Cline session shows only while it works.** Then it is Working, also while it waits for a permission, and otherwise Finished, open or not.
 - **Quitting AgentMind ends the turns that it runs** for Cursor, Antigravity, Kiro, Grok Build and Copilot's command line. The sessions stay, and go on with the next follow-up.
 - **An OpenCode or VS Code session counts as open for a day** after it last changed, because those programs never close one.
 - **A sub-agent that never wrote how it ended shows as "unfinished".** Older versions of Claude Code did not write it.

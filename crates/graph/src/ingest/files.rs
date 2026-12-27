@@ -1,6 +1,6 @@
 //! Where the agents keep their transcripts, and how one is opened.
 
-use crate::{cursor, grok, kiro, rollout};
+use crate::{cline, cursor, grok, kiro, rollout};
 use ruzstd::decoding::{FrameDecoder, StreamingDecoder};
 use std::ffi::OsStr;
 use std::fs::File;
@@ -18,6 +18,7 @@ pub enum Agent {
     Cursor,
     /// Grok Build, the command line. Its app is Cursor's under a new name.
     Grok,
+    Cline,
 }
 
 impl Agent {
@@ -32,6 +33,7 @@ impl Agent {
             Self::Kiro => "kiro",
             Self::Cursor => "cursor",
             Self::Grok => "grok",
+            Self::Cline => "cline",
         }
     }
 
@@ -45,6 +47,7 @@ impl Agent {
             Self::Kiro,
             Self::Cursor,
             Self::Grok,
+            Self::Cline,
         ]
         .into_iter()
         .find(|agent| agent.name() == name)
@@ -58,6 +61,7 @@ impl Agent {
             _ if file.starts_with("rollout-") => Self::Codex,
             _ if kiro::owns(path) => Self::Kiro,
             _ if grok::owns(path) => Self::Grok,
+            _ if cline::owns(path) => Self::Cline,
             _ if cursor::owns(path) => Self::Cursor,
             "events.jsonl" => Self::Copilot,
             "transcript.jsonl" | "transcript_full.jsonl" => Self::Antigravity,
@@ -70,7 +74,7 @@ impl Agent {
 /// The folders Antigravity's programs have in Google's.
 pub const ANTIGRAVITY: [&str; 3] = ["antigravity", "antigravity-cli", "antigravity-ide"];
 
-/// Transcript files in the agents' home folders. A session comes before its subagents, which sit in a folder
+/// Transcript files in the agents' home folders, for Cline in its folder of sessions. A session comes before its subagents, which sit in a folder
 /// named after it. A missing folder just means that agent is not installed.
 pub fn transcripts(homes: &[(Agent, &Path)]) -> Vec<(Agent, PathBuf)> {
     let mut found = Vec::new();
@@ -90,6 +94,7 @@ pub fn transcripts(homes: &[(Agent, &Path)]) -> Vec<(Agent, PathBuf)> {
             Agent::Grok => std::iter::once(grok::sessions(home))
                 .chain(grok::logs(home))
                 .for_each(|logs| collect(&logs, agent, 0, &mut found)),
+            Agent::Cline => collect(home, agent, 0, &mut found),
             Agent::OpenCode => {} // A database, read by `crate::opencode`.
         }
     }
@@ -119,7 +124,7 @@ fn wanted_folder(agent: Agent, name: &OsStr, depth: u8) -> bool {
         (Agent::Claude, _) => depth < 8,
         (Agent::Antigravity, 1) => name == ".system_generated",
         (Agent::Antigravity, 2) => name == "logs",
-        (Agent::Copilot, _) => depth < 1,
+        (Agent::Copilot | Agent::Cline, _) => depth < 1,
         (Agent::Cursor, _) => depth < 2,
         // The folder of a sub-agent has its id. Version 1 has others there, with what commands printed.
         (Agent::Grok, 2) => name.len() == 36,
@@ -147,6 +152,7 @@ fn wanted_file(agent: Agent, path: &Path, depth: u8) -> bool {
         Agent::Kiro => kiro::wanted_file(path, depth),
         Agent::Cursor => cursor::wanted_file(path, depth),
         Agent::Grok => grok::wanted_file(path, depth),
+        Agent::Cline => cline::wanted_file(path, depth),
         Agent::OpenCode => false,
     }
 }
@@ -162,8 +168,11 @@ pub(crate) fn plain(path: &Path) -> PathBuf {
 }
 
 /// The text of a transcript, compressed or not, from `offset` on. One of Codex comes with the part of another transcript
-/// that it goes on from.
+/// that it goes on from, and one of Cline as rows.
 pub fn open(path: &Path, offset: u64) -> io::Result<Box<dyn BufRead>> {
+    if let Some(rows) = cline::open(path, offset)? {
+        return Ok(rows);
+    }
     rollout::open(path, offset)?.map_or_else(|| open_alone(path, offset), Ok)
 }
 
@@ -221,6 +230,7 @@ pub(crate) fn session_id(agent: Agent, plain: &Path) -> String {
         Agent::Antigravity => folder(3),
         Agent::Kiro => kiro::session_id(plain),
         Agent::Grok => grok::session_id(plain),
+        Agent::Cline => cline::session_id(plain),
         Agent::Codex if let Some(session) = rollout::edited(plain) => session,
         _ => {
             let stem = plain.file_stem().unwrap_or_default().to_string_lossy();

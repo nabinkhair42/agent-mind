@@ -120,7 +120,7 @@ impl Record {
             let row: Value = serde_json::from_str(&text).unwrap_or_default();
             let mut over = false;
             match self.agent {
-                Agent::Claude => {
+                Agent::Claude | Agent::Cline => {
                     for part in row["message"]["content"].as_array().into_iter().flatten() {
                         if part["type"] == "tool_use" && part["id"] == id {
                             *asked = Some(tool(part["name"].as_str().unwrap_or_default(), &part["input"]));
