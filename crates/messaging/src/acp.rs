@@ -10,13 +10,14 @@ mod session;
 mod told;
 
 use crate::agents::{self, QUICK};
-use crate::delivery::{Claimed, change, given, set_status, with_pictures};
+use crate::delivery::{Claimed, given, set_status, with_pictures};
 use crate::line::{self, Line as _};
-use crate::{Agent, Blocked, LiveSession, REFUSED, Res, free, note_of};
+use crate::{Agent, Blocked, LiveSession, REFUSED, Res, cut_off, free, note_of};
 use agentmind::models::{Choice, Model};
 use agentmind::modes::{self, Modes};
-use agentmind::store::{Store, held};
-use agentmind::{turns, usage};
+use agentmind::secrets::clean;
+use agentmind::store::{Store, clip, held};
+use agentmind::usage;
 use now::Note;
 use provider::provider;
 pub use provider::{running, takes};
@@ -74,6 +75,7 @@ fn begin(data: &Path, session: &Arc<Session>) -> Res<()> {
     }
     provider::note_ours(data, session.provider.agent, &session.id())?;
     note_copies(data, session);
+    session.noted_in(data);
     line::keep(session.clone());
     Ok(())
 }
@@ -160,7 +162,13 @@ fn settle(store: &Store, session: &Session) -> Res<()> {
                 }
             }
             Note::Fills(used, size) => usage::fills(&store.conn, id, used, size)?,
-            Note::Stopped(why) => change(store, id, |db| turns::stops(db, id, why))?,
+            Note::Unread(key, why) => match given(store, id, &key)? {
+                Some(row) => set_status(store, id, row, &format!("failed: {}", clip(&clean(&why), 300)))?,
+                // The first words of a task are in no queue.
+                None if key.is_empty() => cut_off::fails(store, id, None, &clip(&clean(&why), 300))?,
+                None => {}
+            },
+            Note::Failed(why) => cut_off::fails(store, id, None, &clip(&clean(&why), 300))?,
             Note::Log(what, why) => note_of(&store.conn, Some(session.provider.agent), id, what, &why),
         }
     }

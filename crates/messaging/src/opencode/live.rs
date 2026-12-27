@@ -52,6 +52,8 @@ struct Session {
     joined: HashSet<String>,
     /// There is a new piece of such words.
     behind: bool,
+    /// It tries again to reach its model.
+    retries: bool,
 }
 
 impl Session {
@@ -157,6 +159,12 @@ impl Session {
                 *self = Self { id: std::mem::take(&mut self.id), ..Self::default() };
                 vec![Did::Over]
             }
+            // Without a connection it goes on so for an hour.
+            "session.retry.scheduled" => {
+                self.retries = true;
+                vec![Did::Word(format!("No answer from the model, try {}", data["attempt"]))]
+            }
+            "session.step.first-token" if std::mem::take(&mut self.retries) => vec![Did::Word(String::new())],
             "session.reasoning.started" => {
                 self.joined.remove(&part("reasoning"));
                 vec![Did::Thinks { id: part("reasoning"), text: String::new(), more: false }]

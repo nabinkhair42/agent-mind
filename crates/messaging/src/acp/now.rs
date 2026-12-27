@@ -8,16 +8,17 @@ use super::form::{filled, form};
 use super::log::Log;
 use super::provider::{Provider, Steers, frees};
 use super::told::{answers, output, permission, tool};
+use crate::delivery::UNSURE;
 use crate::line::Heard;
 use crate::link::Failed;
-use crate::{Command, What as Happened};
+use crate::{Command, What as Happened, cut_off};
 use agentmind::live::{Answer, Did, Permission, now};
 use agentmind::models::is_id;
 use agentmind::steps::Kind;
-use agentmind::turns::Why;
 use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::hash::{BuildHasher, Hasher, RandomState};
+use std::path::PathBuf;
 use std::time::Instant;
 
 /// What the graph of this computer has to know about a session, see `acp::settle`.
@@ -25,7 +26,10 @@ use std::time::Instant;
 pub enum Note {
     /// The agent started on the follow-up with this key.
     Read(String),
-    Stopped(Why),
+    /// It did not take the one with this key after all, or nobody knows it, for this reason.
+    Unread(String, String),
+    /// Its turn ended with an error, for this reason.
+    Failed(String),
     /// Only for the log: its program, and that a stop had to end it.
     Log(Happened, String),
     /// So much of its context window is used, and so large it is.
@@ -78,6 +82,8 @@ pub struct Prompt {
     pub waits: Option<(String, String)>,
     /// It went into a turn that ran.
     pub steers: bool,
+    /// Whoever gave it waits for its first sign, and hears then that it was refused.
+    pub watched: bool,
 }
 
 /// The words or the thought that the agent tells just now.
@@ -106,6 +112,12 @@ pub struct Now {
     /// The name of the turn that runs.
     pub turn: Option<String>,
     turns: u64,
+    /// Somebody ends the turn.
+    pub stops: bool,
+    /// AgentMind itself ends the program.
+    pub closes: bool,
+    /// AgentMind's own folder, where it stands that a turn runs. None for a session that is only there to be asked.
+    pub data: Option<PathBuf>,
     pub prompts: HashMap<u64, Prompt>,
     /// The last prompt that failed.
     pub failed: Option<(u64, Failed)>,
@@ -139,6 +151,9 @@ impl Now {
             commands: Vec::new(),
             turn: None,
             turns: 0,
+            stops: false,
+            closes: false,
+            data: None,
             prompts: HashMap::new(),
             failed: None,
             steered: HashMap::new(),
@@ -166,7 +181,10 @@ impl Now {
 
     pub fn begin(&mut self) {
         self.turns += 1;
-        self.failed = None;
+        (self.failed, self.stops) = (None, false);
+        if let Some(data) = &self.data {
+            cut_off::runs(data, self.provider.agent, &self.id, false);
+        }
         let name = format!("acp-{}", self.turns);
         self.turn = Some(name.clone());
         self.heard.clear();
@@ -178,6 +196,13 @@ impl Now {
     fn tell(&mut self, did: Did) {
         if self.turn.is_some() {
             self.heard.tell(did, now());
+        }
+    }
+
+    /// The turn that runs needs nobody any more who lets it go on after the next start.
+    pub fn settled(&self) {
+        if let Some(data) = &self.data {
+            cut_off::over(data, self.provider.agent, &self.id);
         }
     }
 
@@ -397,20 +422,43 @@ impl Now {
             return Vec::new(); // To a question that nobody waits for any more.
         }
         match how {
+            // What was meant for the turn that ran was not read. Nobody knows whether the agent keeps it.
+            Ok(end) if end["stopReason"] == "cancelled" && self.prompts[&number].steers => {}
             Ok(_) => self.starts(number),
             Err(failed) => {
-                self.notes.extend((!self.waits(number)).then_some(Note::Stopped(Why::Error)));
+                match self.prompts.get(&number) {
+                    Some(Prompt { waits: Some(_), watched: true, .. }) => {}
+                    Some(Prompt { waits: Some((key, _)), .. }) => {
+                        self.notes.push(Note::Unread(key.clone(), self.provider.why(failed.clone(), "take this")));
+                    }
+                    _ if self.stops => {}
+                    _ => self.notes.push(Note::Failed(self.provider.why(failed.clone(), "finish this"))),
+                }
                 self.failed = Some((number, failed));
             }
         }
         self.prompts.remove(&number);
-        if self.prompts.is_empty() { self.end() } else { Vec::new() }
+        if !self.prompts.is_empty() {
+            return Vec::new();
+        }
+        self.settled();
+        self.end()
     }
 
     /// The program is gone, and the turn with it. `code` is how it ended, when it said so.
     pub fn lost(&mut self, code: Option<i32>) {
-        let cut = self.prompts.values().any(|prompt| prompt.waits.is_none());
-        self.notes.extend(cut.then_some(Note::Stopped(Why::Error)));
+        if !self.stops {
+            let begun = self.prompts.values().any(|prompt| prompt.waits.is_none());
+            let why = format!("{} ended in the middle of this.", self.provider.name);
+            self.notes.extend(begun.then_some(Note::Failed(why)));
+            let unread =
+                self.prompts.values().filter(|prompt| !prompt.watched).filter_map(|prompt| prompt.waits.as_ref());
+            self.notes.extend(unread.map(|(key, _)| Note::Unread(key.clone(), UNSURE.into())));
+        }
+        // What AgentMind ended is told after its next start.
+        if !self.closes {
+            self.settled();
+        }
         let code = code.map_or(String::new(), |code| format!("code {code}"));
         self.notes.push(Note::Log(Happened::ProgramEnded, code));
         self.end();

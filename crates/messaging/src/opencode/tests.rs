@@ -336,6 +336,7 @@ fn a_stop_ends_only_the_turn_it_was_meant_for_and_the_queue_waits() {
             _ if line.starts_with("GET /api/session/ses_a/message?limit=1&order=desc&type=idle ") => {
                 (200, json!({ "data": [{ "id": *ended.lock().unwrap() }] }))
             }
+            _ if *ended.lock().unwrap() == "i8" && !line.contains("/message?") => return None,
             _ if line.starts_with("POST /api/session/ses_a/interrupt ") => (200, json!({ "interrupted": true })),
             // It ends its tools first.
             _ if line.starts_with("GET /api/session/active ") => {
@@ -362,6 +363,13 @@ fn a_stop_ends_only_the_turn_it_was_meant_for_and_the_queue_waits() {
     assert_eq!((stopped(), looks), (true, 3), "until the turn is over");
     *runs.lock().unwrap() = "i9";
     assert_eq!(stop("ses_a", "i9").unwrap_err(), "It is still working. Stop it there.");
+    *runs.lock().unwrap() = "i8";
+    assert!(stop("ses_a", "i8").unwrap_err().starts_with("Nobody says whether it stopped."), "no answer is no yes");
+    // One that has quit runs nothing any more, and leaves its address behind.
+    let gone = json!({ "url": "http://127.0.0.1:1", "password": "quokka-77" }).to_string();
+    std::fs::write(dir.join("service.json"), gone).unwrap();
+    assert!(!super::runs(&dir, "ses_a", "i8").unwrap());
+    assert_eq!(stop("ses_a", "i8").unwrap_err(), OFF);
     std::fs::remove_dir_all(&dir).unwrap();
 }
 

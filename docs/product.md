@@ -110,7 +110,7 @@ The session view is for reading. It does not edit, stage or undo changes; the pe
 | A turn of Claude Code that AgentMind runs fails with a sentence when nothing came for ten minutes, and a stop is checked: after ten seconds its program is ended | Built; tested with a stand-in, and tried with the real program and a server that says nothing |
 | An open Codex session says whether it works | Built in the engine |
 | Send to an open Claude Code session, through an add-on that one click in the box or in Settings adds, and one in Settings removes | Built; the click was tried with a stand-in only |
-| Send to an OpenCode session, also a finished one: its background server is started when none runs | Built |
+| Send to an OpenCode session, also a finished one: its background server is started when none runs. An error of its model comes back with its words and "Send again" | Built. Start, follow-up, stop, answers, errors and no connection tried on macOS with the real 2.6.7, a made-up home and a stand-in model |
 | Send to a GitHub Copilot session of VS Code, also a finished one, while VS Code runs. Else the follow-up waits for it, and the box offers to open VS Code | Built |
 | One follow-up at a time. It counts as sent only when the agent's own transcript shows it | Built |
 | After a stop, an error or used-up credit the follow-ups wait, until the person lets them go on or the agent has credit again. Signed in to another account with the agent's own program, the person clicks Continue and the same session goes on | Built; tested with made-up sessions, not with two real accounts |

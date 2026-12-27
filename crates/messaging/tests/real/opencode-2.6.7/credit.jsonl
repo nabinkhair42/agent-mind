@@ -1,0 +1,6 @@
+{"id":"evt_1","created":1798000000002,"type":"session.inbox.enqueued","data":{"inboxID":"msg_ours","sessionID":"ses_1","item":{"type":"user","payload":{"text":"I have no credit"},"delivery":"queue"}}}
+{"id":"evt_2","created":1798000000002,"type":"session.execution.started","data":{"sessionID":"ses_1"}}
+{"id":"evt_3","created":1798000000004,"type":"session.inbox.delivered","data":{"sessionID":"ses_1","inboxID":"msg_ours"}}
+{"id":"evt_4","created":1798000000008,"type":"session.step.started","data":{"sessionID":"ses_1","agent":"build","model":{"id":"m","providerID":"made","variant":"default"},"assistantMessageID":"msg_1"}}
+{"id":"evt_5","created":1798000000009,"type":"session.step.failed","data":{"sessionID":"ses_1","assistantMessageID":"msg_1","error":{"type":"provider.quota","message":"You exceeded your current quota.","status":429,"response":{"body":"{\"error\":{\"message\":\"You exceeded your current quota.\",\"type\":\"insufficient_quota\",\"code\":\"insufficient_quota\"}}"}}}}
+{"id":"evt_6","created":1798000000009,"type":"session.execution.failed","data":{"sessionID":"ses_1","error":{"type":"provider.quota","message":"You exceeded your current quota.","status":429,"response":{"body":"{\"error\":{\"message\":\"You exceeded your current quota.\",\"type\":\"insufficient_quota\",\"code\":\"insufficient_quota\"}}"}}}}

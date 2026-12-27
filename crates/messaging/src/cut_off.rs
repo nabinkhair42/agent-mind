@@ -1,5 +1,6 @@
 //! Turns that ended with their program, because AgentMind quit or something crashed. A small file says that a turn runs, and
-//! how often it was begun again without an answer. One that is there without a program goes on with "Continue".
+//! how often it was begun again without an answer. One that is there without a program goes on with "Continue". The agents of
+//! ADR 0022 take no id with a message, so there the person says it.
 
 use crate::claude::look_again;
 use crate::delivery::{change, confirm, read, set_status, source};
@@ -13,6 +14,7 @@ use std::path::{Path, PathBuf};
 
 /// So often in a row, without an answer in between.
 const TRIES: u32 = 3;
+const CUT: &str = "This was cut off when AgentMind ended.";
 const ENOUGH: &str = "This was cut off three times and got no answer. Open the session to go on.";
 
 fn folder(data: &Path, agent: Agent) -> PathBuf {
@@ -76,19 +78,20 @@ pub fn go_on(
         let given: Option<i64> = store.conn.query_row(sql, [&session], |r| r.get(0)).optional()?;
         let file = folder(data, agent).join(&session);
         let tries: u32 = std::fs::read_to_string(&file).ok().and_then(|text| text.trim().parse().ok()).unwrap_or(0);
-        let enough = tries >= TRIES;
+        let asks = !matches!(agent, Agent::Claude | Agent::Codex);
+        let (enough, why) = if asks { (true, CUT) } else { (tries >= TRIES, ENOUGH) };
         if enough {
             over(data, agent, &session);
         } else {
             std::fs::write(file, (tries + 1).to_string())?;
         }
         match given {
-            Some(row) if enough => set_status(store, &session, row, &format!("failed: {ENOUGH}"))?,
+            Some(row) if enough => set_status(store, &session, row, &format!("failed: {why}"))?,
             Some(row) => {
                 look_again(&session);
                 set_status(store, &session, row, "waiting")?;
             }
-            None => says(store, &session, CONTINUE, enough.then_some(ENOUGH))?,
+            None => says(store, &session, CONTINUE, enough.then_some(why))?,
         }
     }
     Ok(())

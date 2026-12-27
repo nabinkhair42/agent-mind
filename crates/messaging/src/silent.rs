@@ -3,9 +3,10 @@
 use super::delivery::change;
 use super::log::NO_ANSWER;
 use super::queue::check;
-use super::{Res, SCHEMA};
+use super::{Res, SCHEMA, cut_off, line};
 use agentmind::store::{BODY, Store};
 use agentmind::team::writer;
+use agentmind::turns;
 use rusqlite::params;
 
 pub(super) const CONTINUE: &str = "Continue";
@@ -31,6 +32,7 @@ pub enum Does {
 pub fn tell_silent(store: &Store, resets: bool, does: impl Fn(&str) -> Does) -> Res<()> {
     let db = &store.conn;
     db.execute_batch(SCHEMA)?;
+    tell_errors(store)?;
     // The agent answered after all, or its person went on.
     db.execute(
         "DELETE FROM follow_up WHERE status = 'failed: ' || ?1 AND EXISTS (
@@ -60,6 +62,24 @@ pub fn tell_silent(store: &Store, resets: bool, does: impl Fn(&str) -> Does) -> 
         };
         if silent && store.stands(&format!("session:{session}"))? {
             give_up(store, &session, if whole(&body) { &body } else { CONTINUE }, "", Some(&at))?;
+        }
+    }
+    Ok(())
+}
+
+/// Puts "Continue" into the queue of each session whose agent stopped with an error on something that AgentMind gave it, as
+/// failed and with the agent's words. The others have a window of their own that says it.
+fn tell_errors(store: &Store) -> Res<()> {
+    let ours = "WITH said(at) AS (SELECT unixepoch(max(e.at)) FROM edge e JOIN node n ON n.id = e.src
+                  WHERE e.dst = 'session:' || ?1 AND e.rel = 'said_in' AND n.label = 'user')
+                SELECT max(coalesce((SELECT max(claimed_at) FROM follow_up WHERE session = ?1 AND computer IS NULL), 0),
+                      coalesce((SELECT max(at) FROM event WHERE session = ?1 AND what = 'started'), 0)) + 600 > said.at
+                  AND NOT EXISTS (SELECT 1 FROM follow_up f WHERE session = ?1 AND status LIKE 'failed%' AND f.at >= said.at) FROM said";
+    // The programs of AgentMind say it themselves.
+    for (session, said) in turns::take_errors(&store.conn)?.into_iter().filter(|(session, _)| !line::has(session)) {
+        let ours: Option<bool> = store.conn.query_row(ours, [&session], |r| r.get(0))?;
+        if ours == Some(true) && store.stands(&format!("session:{session}"))? {
+            cut_off::says(store, &session, CONTINUE, Some(&format!("It stopped with an error. {said}")))?;
         }
     }
     Ok(())

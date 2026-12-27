@@ -316,6 +316,12 @@ The queue of the session pauses, so that no follow-up is lost to the same error.
 | OpenCode, version 2 | an `idle` message with one of seven error types (`NO_CREDIT` in `crates/graph/src/opencode.rs`) | `retryAfterMs` | `idle` with the outcome `interrupted` |
 | Copilot | `session.error` of the type `quota`, or the code `user_weekly_rate_limited` | none | `abort` with the reason `user_initiated`, `remote_command` or `user_abort` |
 
+**The words of an error.** The reader keeps what OpenCode (`error.message` of the `idle` message) and Copilot (`message` of `session.error`) say about it, once, in the row of `turn`. When AgentMind gave that session its last words, "Continue" stands in its queue as failed, with these words and "Send again" (`tell_errors` in `crates/messaging/src/silent.rs`). A used-up limit has its own words and gets none.
+
+**OpenCode without a connection** tries again: ten times in about a minute and a half when the model's server refuses, and up to an hour when there is no network ([`model-retry.ts`](https://github.com/anomalyco/opencode/blob/v2.6.7/packages/core/src/model-retry.ts)). `session.retry.scheduled` comes before each try, and the page says "No answer from the model, try 3".
+
+**When OpenCode's server was killed,** the session shows as Finished. The next start of the server goes on with the turn by itself, and a follow-up waits behind it (tried with 2.6.7).
+
 **Copilot in the terminal, while a person has it open:** nothing goes there. Both routes were tried in a real terminal session with a stand-in model:
 
 | Route | While it works | While it is idle | Catch |
@@ -341,6 +347,7 @@ Claude Code has no stream of its own for a session that is open in a terminal, b
 | Send now | no: a second prompt ends the running turn | a second prompt | `_session/steer`, and `steering_injected` says that the agent read it | a second prompt, since 1.0.125 | no: version 1 keeps a second prompt until the turn is over |
 | Models | plain names only with `_meta.parameterizedModelPicker` | `session/set_model` or an option | an option | an option | an option, or `session/set_model` |
 
+- **An error in the middle of a turn,** a program that ends there, and a turn that AgentMind cut off when it ended: "Continue" stands in the queue as failed, with the reason and "Send again". It does not go by itself as with Claude Code and Codex, because these agents take no id with a message, so words could arrive twice. Tried with stand-ins only.
 - **Not signed in** is the error `-32000`. Kiro uses that number also for a session that it does not find. AgentMind calls `authenticate` only for Grok Build: Cursor's opens a browser.
 - **The commands** come in `available_commands_update`. Those that change what the agent may do, such as `/yolo`, are left out.
 - **A permission** names its options with a `kind`. Kiro's does not repeat what the tool gets, so that comes from the `tool_call` before it. A question of Cursor's comes as a permission with several ways to allow it, and gets no buttons.
@@ -580,7 +587,9 @@ Read in the public source and types in December 2026, and tried with stand-ins o
 | Antigravity, Kiro, Cursor, Grok Build, Copilot in the terminal, while AgentMind runs them | [`session/cancel`](https://agentclientprotocol.com/protocol/prompt-turn). When the turn still runs after six seconds, AgentMind ends the program, and the session stays | Nothing: a turn has no name. AgentMind numbers them, and it is the only one that writes |
 | The same in a window of their own | No public way in | |
 
-That an agent took a stop does not say that the turn ended. AgentMind asks for five seconds: Codex for its last turn, OpenCode for `/api/session/active` and the last `idle` message, VS Code for `activeTurn`. Without an answer it believes the stop.
+That an agent took a stop does not say that the turn ended. AgentMind asks for five seconds: Codex for its last turn, OpenCode for `/api/session/active` and the last `idle` message, VS Code for `activeTurn`. One that has quit runs nothing any more. Without an answer the person hears that nobody says whether it stopped.
+
+**OpenCode 2.6.7, tried** with a made-up home and a stand-in model (`crates/messaging/examples/real_opencode`, and what it said in `crates/messaging/tests/real/opencode-2.6.7`): a stop in an answer, in a command and while it asks ends the turn within a tenth of a second. A command that was stopped has "Command interrupted by the user" as its output. The server answers a stop without waiting for the body of the request and closes the connection. A body that comes later can take the answer with it ("Connection reset by peer", 2 of 10 tries), so AgentMind sends a request as one piece.
 
 Claude Code also ends a turn that waits for a permission (tried with 2.1.352).
 

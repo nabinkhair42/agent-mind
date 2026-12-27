@@ -167,3 +167,45 @@ fn events_make_the_picture() {
         );
     }
 }
+
+/// What the real OpenCode 2.6.7 told in `examples/real_opencode`, without anything private.
+fn real(name: &str) -> Vec<Did> {
+    let file = format!("{}/tests/real/opencode-2.6.7/{name}.jsonl", env!("CARGO_MANIFEST_DIR"));
+    let mut session = Session { id: "ses_1".into(), ..Session::default() };
+    let rows = std::fs::read_to_string(file).unwrap();
+    rows.lines().flat_map(|row| session.event(&serde_json::from_str(row).unwrap())).map(|(did, _)| did).collect()
+}
+
+#[test]
+fn what_the_real_opencode_says_is_understood() {
+    let turns = |all: &[Did]| [Did::Began, Did::Over].map(|one| all.iter().filter(|did| **did == one).count());
+    for (name, count) in [
+        ("start", 2),
+        ("stop", 3),
+        ("allow", 1),
+        ("deny", 1),
+        ("question", 2),
+        ("error", 1),
+        ("credit", 1),
+        ("offline", 1),
+    ] {
+        assert_eq!(turns(&real(name)), [count, count], "{name}");
+    }
+    assert!(real("start").contains(&Did::Says { id: "text/msg_1/0".into(), text: "ready 0 ".into(), more: false }));
+    let stopped = real("stop");
+    assert!(stopped.iter().any(|did| matches!(did, Did::Uses { about, .. } if about == "sleep 50")));
+    assert!(
+        stopped
+            .iter()
+            .any(|did| matches!(did, Did::Fails { output, .. } if output.contains("interrupted by the user")))
+    );
+    for (name, open, asked) in
+        [("allow", true, "touch yes.txt"), ("deny", true, "touch no.txt"), ("question", false, "Which unit?")]
+    {
+        let all = real(name);
+        let wants = all.iter().find_map(|did| if let Did::Wants(asked) = did { Some(asked) } else { None }).unwrap();
+        assert!(wants.answerable() && wants.open == open && wants.text.contains(asked), "{name}: {wants:?}");
+        assert!(all.contains(&Did::Ends(wants.id.clone())), "{name}");
+    }
+    assert!(real("offline").contains(&Did::Word("No answer from the model, try 3".into())));
+}

@@ -11,11 +11,12 @@ use agentmind::models::Choice;
 use agentmind::modes::Mode;
 use agentmind::store::Store;
 use agentmind::team::Peer;
+use agentmind::turns::{Why, paused};
 use agentmind::{steps, usage};
 use agentmind_messaging::{
     Again, Agent, Homes, KEPT, What, again, can_start, commands, copies, deliver, end_ours, enqueue, enqueue_command,
-    enqueue_from, enqueue_with, events, fork, go_on, listen, live_sessions, models, permit, queued, send_now,
-    session_modes, start, start_from, stop, task_models, task_modes, tell,
+    enqueue_from, enqueue_with, events, fork, go_on, listen, live_sessions, models, permit, queued, send_again,
+    send_now, session_modes, start, start_from, stop, task_models, task_modes, tell,
 };
 use stand_in::{agent, root};
 use std::path::Path;
@@ -374,6 +375,45 @@ fn sessions_run_over_the_protocol() {
         enqueue_from(&store, session, &sam, "from Sam", &none).unwrap();
         deliver(&store, &homes, agent).unwrap();
         assert!(status(session).contains("Only the person at that computer") && runs(name) == 2, "{}", status(session));
+
+        // An error in the middle of a turn, its program that ends there, and AgentMind that ends: each is told, and "Continue"
+        // can be sent again.
+        for (text, why) in [
+            ("break", "could not finish this: The made-up model broke."),
+            ("crash", "ended in the middle of this."),
+            ("wait", "This was cut off when AgentMind ended."),
+        ] {
+            enqueue(&store, session, text).unwrap();
+            go_on(&store, session).unwrap();
+            deliver(&store, &homes, agent).unwrap();
+            if text == "wait" {
+                assert!(hear(&homes, agent, session).iter().any(|did| matches!(did, Did::Thinks { .. })));
+                end_ours();
+                deliver(&store, &homes, agent).unwrap();
+            }
+            let failed = wait_for("it is told", || {
+                live_sessions(&store, &homes, agent).unwrap();
+                queued(&store, session).unwrap().pop().filter(|last| last.status.ends_with(why))
+            });
+            assert_eq!(failed.text, "Continue");
+            assert_eq!(queued(&store, session).unwrap().iter().filter(|one| one.status.ends_with(why)).count(), 1);
+            let before = has(name, "prompt Continue");
+            send_again(&store, session, failed.id).unwrap();
+            deliver(&store, &homes, agent).unwrap();
+            assert_eq!((has(name, "prompt Continue"), status(session).as_str()), (before + 1, "sent"));
+            next();
+        }
+        // One that does not listen is stopped with its program, and that is no error.
+        if agent == Agent::Kiro {
+            enqueue(&store, session, "deaf").unwrap();
+            deliver(&store, &homes, agent).unwrap();
+            let page = hear(&homes, agent, session);
+            let turn = page.iter().find_map(|did| if let Did::Turn(turn) = did { Some(turn) } else { None }).unwrap();
+            stop(&store, &homes, session, &turn).unwrap();
+            assert!(live_sessions(&store, &homes, agent).unwrap().is_empty());
+            deliver(&store, &homes, agent).unwrap();
+            assert_eq!((paused(&store.conn).unwrap()[session].why, status(session).as_str()), (Why::Stopped, "sent"));
+        }
 
         // A copy goes on beside it, where the server makes one.
         assert_eq!(copies(&store, &homes, agent, session, false).unwrap(), agent == Agent::Antigravity);

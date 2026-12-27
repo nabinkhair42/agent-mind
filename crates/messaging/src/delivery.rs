@@ -32,10 +32,8 @@ pub fn deliver(store: &Store, homes: &Homes, agent: Agent) -> Res<usize> {
     confirm(store)?;
     // The graph, opened at most once a round: reading a session needs it open for writing, and opening is not cheap.
     let mut own = None;
-    if matches!(agent, Agent::Claude | Agent::Codex) {
-        let elsewhere = |session: &str| agent == Agent::Codex && codex::is_elsewhere(homes, session);
-        cut_off::go_on(store, &mut own, &homes.data, agent, elsewhere)?;
-    }
+    let elsewhere = |session: &str| agent == Agent::Codex && codex::is_elsewhere(homes, session);
+    cut_off::go_on(store, &mut own, &homes.data, agent, elsewhere)?;
     let (mut late, mut any, mut wanted) = (late(store)?, false, Vec::new());
     // The mod in each open Claude Code session asks for its own, so nobody has to know what these do.
     let waiting = if agent == Agent::Claude { Default::default() } else { waiting(store)? };

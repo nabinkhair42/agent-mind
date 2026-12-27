@@ -128,7 +128,7 @@ A follow-up is a row in the queue with the status waiting, sending, given, sent 
 - A task can only start in a folder where an agent has already worked.
 
 - A message that an agent took and did not answer for five minutes comes back into the queue as one that failed (`silent.rs`), with the words that the graph has of it. When a secret, a picture or the end was left out of these, or somebody else wrote them, "Send again" sends "Continue". The rule asks what the session does: one that nobody can ask is left alone, and a closed one counts only when AgentMind gave it the message. An answer takes the row away again. The same rule and the same row serve a session whose limit is over (`resets.rs`).
-- After a stop, AgentMind looks for five seconds whether the turn ended in Codex, OpenCode and VS Code, and says "It is still working" when it did not.
+- After a stop, AgentMind looks for five seconds whether the turn ended in Codex, OpenCode and VS Code, and says "It is still working" when it did not, or that nobody says it when no answer comes.
 
 How each agent receives a message is in [Working with the agents](agents.md).
 
@@ -139,8 +139,10 @@ A branch and an edit at one message (`crates/messaging/src/cut.rs`) have the age
 - The program lives for five minutes after its last turn, and longer while a command goes on behind it. A stop ends it too.
 - What such a session does comes from the program at once. That of Claude Code touches `claude/<id>.state`, as the add-on does in other sessions, so that the engine looks.
 - `claude agents` lists these programs too, and there ours count. One that the person opened in a window as well loses our program when that is free.
-- A file in `claude-line/` or `codex-line/` stands for each turn that runs. One without a program was cut off, and `cut_off.rs` lets it go on, after it read what the transcript has of it.
+- A file in `claude-line/` or `codex-line/` stands for each turn that runs. One without a program was cut off, and `cut_off.rs` lets it go on, after it read what the transcript has of it. The agents of the Agent Client Protocol have such files too. There the person hears it and sends "Continue".
 - `claude/account.rs` holds the sessions that ask whose account they go on with. They count as open and as waiting for their person, although no program runs. The yes for one session stays in memory; the yes for all is the file `claude-any-account`.
+
+OpenCode's server and the editor's host are not on that contract: the person's own program runs them, and one has many sessions. Each has functions for the same things in `opencode.rs` and `vscode.rs`, and `lib.rs` calls them. A contract of their own would only move that choice to another place.
 
 **Several accounts of one agent** ([decision 0029](adr/0029-several-accounts.md)). `crates/graph/src/accounts.rs` has the list, whose login each one is (`logins.json`, which never leaves the computer), and says whose a transcript is. `crates/messaging/src/accounts.rs` has `enter`, the one place that gives a program the folder of an account and takes logins out of its environment.
 
