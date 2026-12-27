@@ -8,33 +8,88 @@ use agentmind::turns;
 use std::collections::BTreeMap;
 
 const WORDS: &str = "Continue";
+/// An agent that is free and has not answered for so long will not, although it took the words. In seconds.
+const QUIET: i64 = 300;
+/// So often a session gets words before the person hears that it does not answer.
+const TRIES: i64 = 3;
+const NO_ANSWER: &str = "Its limit is over, but the agent took this and gave no answer. Open the session to go on.";
 
 /// Sends "Continue" to every session here whose time of new credit is over for a minute, and returns when the others get
 /// theirs, by the agent's own id, in seconds since 1970. `since` is when the person asked for this: what ended before that
-/// is not begun again. One whose follow-ups wait goes on with these instead.
-pub fn go_on_after_reset(store: &Store, since: i64) -> Res<BTreeMap<String, i64>> {
+/// is not begun again. One whose follow-ups wait goes on with these instead. That an agent took the words does not say that
+/// it works, so without an answer they go again, unless `works` knows that the session is at it or waits for the person.
+pub fn go_on_after_reset(store: &Store, since: i64, works: impl Fn(&str) -> bool) -> Res<BTreeMap<String, i64>> {
     // A time that was over when the agent stopped would bring the same answer again and again. After a day the person has
     // moved on.
-    let sql = "SELECT t.session, t.until, t.until + 60 < unixepoch() FROM turn t JOIN node n ON n.id = 'session:' || t.session AND n.kind = 'session'
-               WHERE t.why = 'credit' AND coalesce(t.go_on, 0) <= unixepoch(t.paused) AND t.until > unixepoch(t.paused)
-                 AND t.until > max(?1, unixepoch() - 86400)";
+    // An answer takes the row's `why` away.
+    let sql = "SELECT t.session, t.until, t.until + 60 < unixepoch(), coalesce(t.go_on, 0) > unixepoch(t.paused), count(f.id),
+                 coalesce(max(f.claimed_at), 0) + ?2, coalesce(max(f.claimed_at), 0) + ?2 < unixepoch(),
+                 EXISTS (SELECT 1 FROM follow_up w WHERE w.session = t.session AND w.computer IS NULL AND (w.status IN ('waiting', 'sending', 'given') OR w.status LIKE 'failed%'))
+               FROM turn t JOIN node n ON n.id = 'session:' || t.session AND n.kind = 'session'
+                 LEFT JOIN follow_up f ON f.session = t.session AND f.computer IS NULL AND f.claimed_at > unixepoch(t.paused)
+               WHERE t.why = 'credit' AND t.until > unixepoch(t.paused) AND t.until > max(?1, unixepoch() - 86400) GROUP BY t.session";
     store.conn.execute_batch(SCHEMA)?;
     let mut stmt = store.conn.prepare_cached(sql)?;
     let rows = stmt
-        .query_map([since], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
-        .collect::<Result<Vec<(String, i64, bool)>, _>>()?;
+        .query_map([since, QUIET], |r| {
+            Ok(Stopped {
+                session: r.get(0)?,
+                until: r.get(1)?,
+                over: r.get(2)?,
+                let_go: r.get(3)?,
+                tries: r.get(4)?,
+                again: r.get(5)?,
+                quiet: r.get(6)?,
+                queued: r.get(7)?,
+            })
+        })?
+        .collect::<Result<Vec<_>, _>>()?;
     let mut later = BTreeMap::new();
-    for (session, until, over) in rows {
-        if !store.stands(&format!("session:{session}"))? {
+    for one in rows {
+        if !store.stands(&format!("session:{}", one.session))? {
             continue;
         }
-        if over {
-            send(store, &session)?;
-        } else {
-            later.insert(session, until);
+        if one.tries == 0 {
+            match (one.let_go, one.over) {
+                (true, _) => {} // The person took the words out.
+                (false, false) => drop(later.insert(one.session, one.until)),
+                (false, true) => send(store, &one.session)?,
+            }
+        } else if one.queued {
+            // It goes first, or the person sees why it failed.
+        } else if !one.quiet {
+            later.insert(one.session, one.again);
+        } else if !works(&one.session) {
+            again(store, &one.session, one.tries >= TRIES)?;
         }
     }
     Ok(later)
+}
+
+/// A session that ran out of credit and has not answered since.
+struct Stopped {
+    session: String,
+    until: i64,
+    /// It has credit again.
+    over: bool,
+    /// It got its words, or the person let it go on.
+    let_go: bool,
+    /// How many follow-ups it took since.
+    tries: i64,
+    /// Until when it may take its time for the last one of them, and whether that is over.
+    again: i64,
+    quiet: bool,
+    /// Something waits or failed.
+    queued: bool,
+}
+
+fn again(store: &Store, session: &str, enough: bool) -> Res<()> {
+    let status = if enough { format!("failed: {NO_ANSWER}") } else { "waiting".into() };
+    change(store, session, |db| {
+        let sql = "INSERT INTO follow_up(session, text, at, status) VALUES (?1, ?2, unixepoch(), ?3)";
+        db.execute(sql, [session, WORDS, &status])
+    })?;
+    Ok(())
 }
 
 fn send(store: &Store, session: &str) -> Res<()> {
@@ -94,12 +149,12 @@ mod tests {
         std::fs::write(dir.join("sessions.json"), r#"{"archived":{"session:archived":5}}"#).unwrap();
 
         assert_eq!(
-            go_on_after_reset(&store, now).unwrap(),
+            go_on_after_reset(&store, now, |_| false).unwrap(),
             [("later".into(), now + 3000)].into(),
             "only what comes after the person asked for it"
         );
         assert!(texts("back").is_empty());
-        go_on_after_reset(&store, now - 3600).unwrap();
+        go_on_after_reset(&store, now - 3600, |_| false).unwrap();
         assert_eq!(texts("back"), [WORDS]);
         assert!(paused(&store.conn).unwrap().get("later").is_some_and(|Pause { why, .. }| *why == Why::Credit));
         for other in ["later", "unknown", "stopped", "broke", "again and again", "archived", "written"] {
@@ -108,11 +163,49 @@ mod tests {
         assert_eq!(texts("queue"), ["my own words"]);
         // Taken out, it stays out until the credit runs out once more.
         remove(&store, "back", queued(&store, "back").unwrap()[0].id).unwrap();
-        go_on_after_reset(&store, now - 3600).unwrap();
+        go_on_after_reset(&store, now - 3600, |_| false).unwrap();
         assert!(texts("back").is_empty());
         stops("back", "credit", Some(-90));
-        go_on_after_reset(&store, now - 3600).unwrap();
+        go_on_after_reset(&store, now - 3600, |_| false).unwrap();
         assert_eq!(texts("back"), [WORDS]);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn words_without_an_answer_go_again_and_then_the_person_hears_of_it() {
+        let dir = std::env::temp_dir().join(format!("agentmind-silent-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let store = Store::open(&dir.join("graph.db")).unwrap();
+        store.conn.execute_batch(SCHEMA).unwrap();
+        let does = |sql: &str| store.conn.execute(sql, []).unwrap();
+        does("INSERT INTO node(id, kind, label, body, at) VALUES ('session:a', 'session', 'a', '', '')");
+        does(
+            "INSERT INTO turn(session, paused, why, until) VALUES ('a', strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-2 hours'), 'credit', unixepoch() - 3600)",
+        );
+        let now: i64 = store.conn.query_row("SELECT unixepoch()", [], |r| r.get(0)).unwrap();
+        let look = |works: bool| go_on_after_reset(&store, now - 7200, |_| works).unwrap();
+        let count = |status: &str| {
+            let sql = "SELECT count(*) FROM follow_up WHERE status LIKE ?1";
+            store.conn.query_row(sql, [status], |r| r.get::<_, i64>(0)).unwrap()
+        };
+        // What the person wrote before the reset goes out first, and nothing comes back.
+        enqueue(&store, "a", "my own words").unwrap();
+        for sent in 1..=TRIES {
+            assert_eq!((look(false).len(), count("waiting")), (0, 1), "try {sent}");
+            does("UPDATE follow_up SET status = 'sent', claimed_at = unixepoch() WHERE status = 'waiting'");
+            assert!(look(false)["a"] >= now + QUIET, "it may take its time");
+            assert_eq!(count("waiting"), 0);
+            does("UPDATE follow_up SET claimed_at = claimed_at - 400");
+            assert_eq!((look(true).len(), count("waiting")), (0, 0), "it works");
+            look(false);
+        }
+        assert_eq!((count("waiting"), count("failed: Its limit%")), (0, 1));
+        assert_eq!((look(false).len(), count("%")), (0, TRIES + 1), "and that is all");
+        // An answer ends it, see `Turn::answers`.
+        does("DELETE FROM follow_up WHERE status <> 'sent'");
+        does("UPDATE turn SET why = NULL, until = NULL, paused = NULL");
+        look(false);
+        assert_eq!(count("%"), TRIES);
         std::fs::remove_dir_all(dir).unwrap();
     }
 }

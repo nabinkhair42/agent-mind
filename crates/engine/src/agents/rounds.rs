@@ -117,7 +117,12 @@ pub(super) fn tend(
         }
         // Before the first reading, one that went on meanwhile still looks stopped.
         let since = held(&agents.after_reset).filter(|_| agents.caught_up());
-        let resumes = since.map(|since| messaging::go_on_after_reset(&store, since)).transpose()?.unwrap_or_default();
+        let works = |session: &str| {
+            let live = agents.live();
+            live.get(&format!("session:{session}")).is_some_and(|s| s.busy == Some(true) || s.needs_you.is_some())
+        };
+        let resumes =
+            since.map(|since| messaging::go_on_after_reset(&store, since, works)).transpose()?.unwrap_or_default();
         let before = std::mem::replace(&mut *held(&agents.resumes), resumes.clone());
         if before != resumes {
             changed();
