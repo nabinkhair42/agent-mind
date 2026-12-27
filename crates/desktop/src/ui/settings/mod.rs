@@ -11,7 +11,7 @@ mod usage;
 use super::parts::{self, Toast, Tone};
 use super::session_menu::Asked;
 use super::sidebar::Go;
-use super::{Shared, header, panel};
+use super::{Shared, header, panel, scroll};
 use crate::theme;
 use agentmind_desktop::graph::Session;
 use agents::Agents;
@@ -152,6 +152,11 @@ impl Settings {
             }
         };
         (self.page, self.scroll) = (page, ScrollHandle::new());
+        cx.notify();
+    }
+
+    pub fn scroll(&self, pages: f32, cx: &mut Context<Self>) {
+        scroll(&self.scroll, pages);
         cx.notify();
     }
 

@@ -224,6 +224,16 @@ impl Shell {
         }
     }
 
+    pub(super) fn scroll(&mut self, pages: f32, window: &mut Window, cx: &mut Context<Self>) {
+        match (&self.settings, &self.session) {
+            (Some(settings), _) => settings.update(cx, |settings, cx| settings.scroll(pages, cx)),
+            (None, Some(session)) if !self.writing => {
+                session.update(cx, |session, cx| session.scroll(pages, window, cx))
+            }
+            _ => cx.propagate(),
+        }
+    }
+
     pub(super) fn step_question(&mut self, step: isize, window: &Window, cx: &mut Context<Self>) {
         if let Some(session) = self.session.as_ref().filter(|_| !self.writing && self.settings.is_none()) {
             session.update(cx, |session, cx| session.step_question(step, window, cx));

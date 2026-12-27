@@ -251,6 +251,20 @@ impl SessionView {
         }
     }
 
+    /// The same after the keyboard was lost. A message that is edited keeps it while it is scrolled out of sight.
+    pub fn regain(&self, window: &mut Window, cx: &mut App) {
+        if !self.transcript.read(cx).edits(window, cx) {
+            self.focus(window, cx);
+        }
+    }
+
+    /// Moves the conversation by so many of its heights.
+    pub fn scroll(&self, pages: f32, window: &mut Window, cx: &mut App) {
+        if !self.covered(window) {
+            self.transcript.update(cx, |t, cx| t.scroll(pages, window, cx));
+        }
+    }
+
     /// Puts each message of the person where it stands now: on the tray, or below the conversation.
     fn follow(&mut self, cx: &mut Context<Self>) {
         let (asked, turn) = (self.transcript.read(cx).asked(), self.transcript.read(cx).turn());
@@ -348,9 +362,14 @@ impl SessionView {
 
     /// Only while the conversation is on the screen.
     pub fn step_question(&mut self, step: isize, window: &Window, cx: &mut Context<Self>) {
-        if !self.changes_seen(window) || !(self.whole || self.narrow(window)) {
+        if !self.covered(window) {
             self.marks.update(cx, |m, cx| m.step(step, cx));
         }
+    }
+
+    /// The panel stands in the place of the conversation.
+    fn covered(&self, window: &Window) -> bool {
+        self.changes_seen(window) && (self.whole || self.narrow(window))
     }
 
     /// There is room for the conversation or for the changes, not for both.
@@ -391,20 +410,6 @@ impl Render for SessionView {
         if seen && self.unread {
             // The window became wide enough for them.
             cx.on_next_frame(window, |this, window, cx| this.show_changes(window, cx));
-        }
-        if !seen
-            && [
-                self.changes.focus_handle(cx),
-                self.commits.focus_handle(cx),
-                self.files.focus_handle(cx),
-                self.agents.focus_handle(cx),
-            ]
-            .into_iter()
-            .chain(self.terminals.as_ref().map(|(terminals, _)| terminals.focus_handle(cx)))
-            .any(|handle| handle.is_focused(window))
-        {
-            // The window became too narrow for the panel. Without a focus on the page no key would work.
-            cx.on_next_frame(window, |this, window, cx| this.focus(window, cx));
         }
         let header = self.header(window, cx);
         let page = v_flex().id("session-view").track_focus(&self.focus).size_full().child(self.rich.card.clone());

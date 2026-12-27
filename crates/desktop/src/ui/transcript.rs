@@ -73,6 +73,7 @@ impl Tail {
 /// Where the conversation starts and ends on the screen, and where each row on it does.
 #[derive(Default)]
 struct Drawn {
+    left: Pixels,
     start: Pixels,
     end: Pixels,
     rows: Vec<(usize, Pixels)>,
@@ -296,6 +297,26 @@ impl Transcript {
         }
     }
 
+    /// Moves by so many heights of the page, down when that is more than nothing. It turns the wheel beside the text, because
+    /// the list itself goes only to a row, and nobody knows how high those above are.
+    pub fn scroll(&self, pages: f32, window: &mut Window, cx: &mut App) {
+        let (from, high) = (self.drawn.borrow().start, self.drawn.borrow().end - self.drawn.borrow().start);
+        let turn = |position, y| ScrollEvent {
+            position,
+            delta: ScrollDelta::Pixels(point(px(0.), y)),
+            ..ScrollEvent::default()
+        };
+        let beside = point(self.drawn.borrow().left + theme::BESIDE - theme::TIGHT, from + theme::TIGHT);
+        // The pointer stays where it is.
+        let turns = [turn(beside, -high * pages), turn(window.mouse_position(), px(0.))];
+        // Later, because the window is busy with the key.
+        window.defer(cx, |window, cx| {
+            for turn in turns {
+                window.dispatch_event(turn.to_platform_input(), cx);
+            }
+        });
+    }
+
     pub fn seen(&self) -> Seen {
         self.drawn.borrow().seen
     }
@@ -482,7 +503,10 @@ impl Render for Transcript {
         div()
             .relative()
             .size_full()
-            .on_prepaint(move |bounds, _, _| place.borrow_mut().start = bounds.top())
+            .on_prepaint(move |bounds, _, _| {
+                let mut place = place.borrow_mut();
+                (place.left, place.start) = (bounds.left(), bounds.top());
+            })
             .child(
                 MessageScroller::new("conversation", self.scroller.clone(), move |ix, window, cx| match rows.get(ix) {
                     Some(_) => {

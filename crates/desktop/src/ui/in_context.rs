@@ -1,6 +1,6 @@
 //! What stands in the context window of a session, by kind, and how it grew. It opens with the ring in the prompt box.
 
-use super::{Shared, parts, settings};
+use super::{PAGE, PageDown, PageUp, Shared, parts, scroll, settings};
 use crate::changes_view::note;
 use crate::theme;
 use agentmind_desktop::app::{Bar, Breakdown, Part, Reply, Window as Size};
@@ -41,6 +41,7 @@ pub struct InContext {
     found: Option<Reply<Option<Breakdown>>>,
     shows: Shows,
     width: Pixels,
+    scroll: ScrollHandle,
     /// The session did more while it was read.
     again: bool,
     reading: Option<Task<()>>,
@@ -54,6 +55,7 @@ impl InContext {
             found: None,
             shows: Shows::Added,
             width: px(0.),
+            scroll: ScrollHandle::new(),
             again: false,
             reading: None,
         }
@@ -400,6 +402,15 @@ impl Render for InContext {
             .id("in-context")
             .size_full()
             .overflow_y_scroll()
+            .track_scroll(&self.scroll)
+            .on_action(cx.listener(|this, _: &PageUp, _, cx| {
+                scroll(&this.scroll, -PAGE);
+                cx.notify();
+            }))
+            .on_action(cx.listener(|this, _: &PageDown, _, cx| {
+                scroll(&this.scroll, PAGE);
+                cx.notify();
+            }))
             .child(
                 v_flex()
                     .p(theme::APART)

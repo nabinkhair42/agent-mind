@@ -116,5 +116,25 @@ fn an_empty_box_stops_the_turn_that_runs_and_one_with_text_sends(cx: &mut TestAp
         })
     };
     assert_eq!([asks(true), asks(false)], [1, 0].map(|n| ("The agent wants to run this".to_string(), 3 * n, n)));
+    // All of a long command can be read from its answers, before one is given.
+    composer.update(cx, |composer, cx| {
+        let mut long = composer.permission.clone().unwrap();
+        (long.open, long.text) = (true, "cargo publish\n".repeat(80));
+        composer.asks(Some(long), cx);
+    });
+    cx.run_until_parked();
+    for _ in 0..12 {
+        cx.update(|window, cx| window.focus_next(cx));
+        cx.run_until_parked();
+        if cx.update(|window, _| window.find_all("deny")[0].try_focused() == Ok(Some(true))) {
+            break;
+        }
+    }
+    let at = |cx: &mut VisualTestContext| composer.read_with(cx, |composer, _| composer.asked.offset().y);
+    assert_eq!(at(cx), px(0.));
+    cx.dispatch_action(crate::ui::PageDown);
+    assert!(at(cx) < px(0.));
+    cx.dispatch_action(crate::ui::PageUp);
+    assert_eq!(at(cx), px(0.));
     std::fs::remove_dir_all(data).unwrap();
 }

@@ -4,8 +4,8 @@ use super::settings::Page;
 use super::sidebar::Go;
 use super::updates::Updates;
 use super::{
-    Back, NewTask, NextQuestion, NextSession, OpenSettings, PreviousQuestion, PreviousSession, Quit, Search, SendNow,
-    Shell, ToggleChanges, ToggleSidebar, ToggleTerminal, parts,
+    Back, NewTask, NextQuestion, NextSession, OpenSettings, PageDown, PageUp, PreviousQuestion, PreviousSession, Quit,
+    Search, SendNow, Shell, ToggleChanges, ToggleSidebar, ToggleTerminal, parts,
 };
 use crate::theme;
 use gpui_kit::component::dialog::DialogEntrance;
@@ -250,7 +250,7 @@ fn about(cx: &mut App) {
 pub fn shortcuts(window: &mut Window, cx: &mut App) {
     window.close_all_dialogs(cx);
     window.open_dialog(cx, |dialog, _, cx| {
-        let all: [(&str, &dyn Action); 14] = [
+        let all: [(&str, &dyn Action); 16] = [
             ("New task", &NewTask),
             ("Search", &Search),
             ("Settings", &OpenSettings),
@@ -262,6 +262,8 @@ pub fn shortcuts(window: &mut Window, cx: &mut App) {
             ("Next session", &NextSession),
             ("Previous question", &PreviousQuestion),
             ("Next question", &NextQuestion),
+            ("Scroll a page up", &PageUp),
+            ("Scroll a page down", &PageDown),
             ("Send a follow-up now", &SendNow),
             ("Full screen", &FullScreen),
             ("These shortcuts", &Shortcuts),

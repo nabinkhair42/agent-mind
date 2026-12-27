@@ -4,7 +4,7 @@ use super::Composer;
 use super::asking::{Answered, Asking};
 use super::pieces::small_button;
 use crate::theme;
-use crate::ui::secret;
+use crate::ui::{PAGE, PageDown, PageUp, scroll, secret};
 use agentmind_desktop::graph::{Answer, Permission, Session};
 use agentmind_desktop::words;
 use gpui_kit::component::button::ButtonVariants as _;
@@ -17,7 +17,17 @@ impl Composer {
     pub fn asks(&mut self, permission: Option<Permission>, cx: &mut Context<Self>) {
         if self.permission != permission {
             self.permission = permission;
+            self.asked = ScrollHandle::new();
             cx.notify();
+        }
+    }
+
+    fn scroll_asked(&mut self, pages: f32, cx: &mut Context<Self>) {
+        if self.asked.max_offset().y > px(0.) {
+            scroll(&self.asked, pages);
+            cx.notify();
+        } else {
+            cx.propagate();
         }
     }
 
@@ -107,6 +117,7 @@ impl Composer {
                 .id("asked")
                 .max_h(high.min(window.viewport_size().height * theme::QUEUE_SHARE))
                 .overflow_y_scroll()
+                .track_scroll(&self.asked)
                 .p(theme::CLOSE)
                 .rounded(theme.radius)
                 .bg(theme.background)
@@ -159,6 +170,9 @@ impl Composer {
             .test_support()
             .role(Role::Alert)
             .aria_label(title.clone())
+            // From its answers a long command or plan can be read to its end.
+            .on_action(cx.listener(|this, _: &PageUp, _, cx| this.scroll_asked(-PAGE, cx)))
+            .on_action(cx.listener(|this, _: &PageDown, _, cx| this.scroll_asked(PAGE, cx)))
             .p(theme::NEAR)
             .gap(theme::CLOSE);
         let card = card

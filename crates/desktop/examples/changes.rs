@@ -20,7 +20,7 @@ mod secret;
 #[path = "../src/theme/mod.rs"]
 mod theme;
 mod ui {
-    pub(crate) use crate::{panel, parts, popup, secret};
+    pub(crate) use crate::{StopEditing, panel, parts, popup, secret};
 }
 
 use agentmind::store::{Store, put_edge, put_node};
@@ -33,8 +33,8 @@ use std::path::Path;
 use std::process::Command;
 use std::sync::Arc;
 
-// `parts` names its key.
-actions!(changes, [Back]);
+// `parts` names their keys.
+actions!(changes, [Back, StopEditing]);
 
 fn main() {
     let case = std::env::args().nth(1).unwrap_or("project".into());

@@ -35,7 +35,7 @@ const MOVES: u8 = 32;
 
 /// The keys that belong to the shell here, although they do something else in the rest of the window.
 pub fn bind_keys(cx: &mut App) {
-    let everywhere = ["escape", "tab", "shift-tab"];
+    let everywhere = ["escape", "tab", "shift-tab", "shift-f10"];
     // Ctrl with a letter is a command of the shell. On a Mac the window has Cmd instead.
     let ctrl = ["ctrl-b", "ctrl-k", "ctrl-n", "ctrl-[", "ctrl-/", "ctrl-q"];
     let ctrl = if cfg!(target_os = "macos") { &[][..] } else { &ctrl };
