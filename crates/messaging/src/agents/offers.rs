@@ -2,14 +2,18 @@
 
 use super::QUICK;
 use super::run::{launch, read};
+use crate::accounts::{Own, enter};
 use crate::acp;
 use crate::{Agent, Homes, Res};
 use agentmind::models::{self, Model, is_id};
+use agentmind::store::held;
 use serde_json::{Value, json};
+use std::collections::BTreeMap;
 use std::io::Write;
+use std::path::PathBuf;
 use std::process::Stdio;
-use std::sync::Mutex;
 use std::sync::mpsc::RecvTimeoutError;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 /// How long a list of models is good for. New ones come with an update of the agent, or a few times a year.
@@ -17,15 +21,14 @@ const MODELS_KEPT: Duration = Duration::from_secs(10 * 60);
 
 /// The models an agent offers for a new task, in its own order. Empty when it cannot start tasks from here, or offers none.
 /// Starts the agent's program without a request to a model, which takes one to three seconds, and longer for one of ADR 0022.
-pub fn models(homes: &Homes, agent: Agent) -> Res<Vec<Model>> {
-    type Last = Mutex<Option<(Instant, Vec<Model>)>>;
-    static LAST: [Last; 2] = [Mutex::new(None), Mutex::new(None)];
-    let last = match agent {
-        Agent::Claude => &LAST[0],
-        Agent::Codex => &LAST[1],
-        _ if acp::speaks(agent) => return acp::models(&homes.data, agent),
-        _ => return Ok(Vec::new()),
-    };
+/// `own` is the folder of an account that the person added, which can have other ones.
+pub fn models(homes: &Homes, agent: Agent, own: Own) -> Res<Vec<Model>> {
+    type Last = Arc<Mutex<Option<(Instant, Vec<Model>)>>>;
+    static LAST: Mutex<BTreeMap<(&str, Option<PathBuf>), Last>> = Mutex::new(BTreeMap::new());
+    if !matches!(agent, Agent::Claude | Agent::Codex) {
+        return if acp::speaks(agent) { acp::models(&homes.data, agent) } else { Ok(Vec::new()) };
+    }
+    let last = held(&LAST).entry((agent.name(), own.map(PathBuf::from))).or_default().clone();
     // Held while the program answers, so that nobody starts a second one.
     let mut last = last.lock().unwrap_or_else(|e| e.into_inner());
     if let Some((at, models)) = &*last
@@ -33,14 +36,14 @@ pub fn models(homes: &Homes, agent: Agent) -> Res<Vec<Model>> {
     {
         return Ok(models.clone());
     }
-    let models = if agent == Agent::Claude { claude_models()? } else { codex_models()? };
+    let models = if agent == Agent::Claude { claude_models(own)? } else { codex_models(own)? };
     *last = Some((Instant::now(), models.clone()));
     Ok(models)
 }
 
 /// What the Agent SDK calls `supportedModels()`. In safe mode nothing of the person's own runs: no hooks, plugins or MCP
 /// servers.
-fn claude_models() -> Res<Vec<Model>> {
+fn claude_models(own: Own) -> Res<Vec<Model>> {
     let args = [
         "--safe-mode",
         "-p",
@@ -52,7 +55,7 @@ fn claude_models() -> Res<Vec<Model>> {
         "--no-session-persistence",
     ];
     let question = json!({"type": "control_request", "request_id": "models", "request": {"subtype": "initialize"}});
-    let answer = ask("claude", &args, &[question], QUICK, |row| row["type"] == "control_response")?;
+    let answer = ask((Agent::Claude, own), &args, &[question], QUICK, |row| row["type"] == "control_response")?;
     let listed = answer["response"]["response"]["models"]
         .as_array()
         .ok_or("Claude Code did not list its models in a form AgentMind can read.")?;
@@ -76,10 +79,11 @@ fn claude_models() -> Res<Vec<Model>> {
 }
 
 /// `model/list` of the app server: the models of Codex's own picker.
-fn codex_models() -> Res<Vec<Model>> {
+fn codex_models(own: Own) -> Res<Vec<Model>> {
     let [begin, begun] = client();
     let questions = [begin, begun, json!({"id": 1, "method": "model/list", "params": {}})];
-    let answer = ask("codex", &["app-server"], &questions, QUICK, |row| row["id"] == 1 && row["method"].is_null())?;
+    let answer =
+        ask((Agent::Codex, own), &["app-server"], &questions, QUICK, |row| row["id"] == 1 && row["method"].is_null())?;
     if let Some(why) = answer["error"]["message"].as_str() {
         return Err(format!("Codex did not list its models: {why}").into());
     }
@@ -119,15 +123,17 @@ pub(crate) fn client() -> [Value; 2] {
     ]
 }
 
-/// Writes one row of JSON for each question to a program, and returns the first row it prints that is the answer.
+/// Writes one row of JSON for each question to an agent's program, and returns the first row it prints that is the answer.
 pub(crate) fn ask(
-    program: &str,
+    (agent, own): (Agent, Own),
     args: &[&str],
     questions: &[Value],
     limit: Duration,
     answer: impl Fn(&Value) -> bool,
 ) -> Res<Value> {
+    let program = agent.name();
     let mut child = launch(program, &|command| {
+        enter(command, agent, own);
         // Not in a project, whose settings the program could read.
         command
             .args(args)

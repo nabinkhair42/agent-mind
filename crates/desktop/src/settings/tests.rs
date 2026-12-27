@@ -165,6 +165,7 @@ fn session(id: &str, blocked: bool) -> Arc<Session> {
         paused: None,
         rights: None,
         earlier: Vec::new(),
+        account: None,
         speaks: None,
     })
 }

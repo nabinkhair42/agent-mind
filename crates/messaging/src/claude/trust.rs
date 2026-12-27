@@ -1,23 +1,30 @@
 //! Where Claude Code keeps what it knows, and whether its person trusts a folder.
 
+use crate::accounts::Own;
 use crate::{Blocked, Res};
 use agentmind::worktree;
 use serde_json::Value;
 use std::path::{Path, PathBuf};
 
-/// The folder in which Claude Code keeps its sessions, its settings and its login, where it is not the usual one. Whoever
-/// starts, asks or stops Claude Code takes it from here.
-pub fn config() -> Option<PathBuf> {
+/// The folder in which Claude Code keeps its sessions, its settings and its login, where the person set another one than the
+/// usual.
+fn config() -> Option<PathBuf> {
     std::env::var_os("CLAUDE_CONFIG_DIR").filter(|folder| !folder.is_empty()).map(PathBuf::from)
 }
 
 /// Claude Code asks once whether a folder is to be trusted, because a project can hold hooks and servers that it starts. Without
 /// a window it does not ask and starts them all, so AgentMind looks first. The file and the name in it are documented:
 /// <https://code.claude.com/docs/en/permissions#project-allow-rules-and-workspace-trust>.
-pub fn trusted(folder: &Path) -> Res<()> {
-    let file = config().or_else(std::env::home_dir).unwrap_or_default().join(".claude.json");
-    let known: Value = std::fs::read(file).ok().and_then(|text| serde_json::from_slice(&text).ok()).unwrap_or_default();
-    if trusts(&known, folder) { Ok(()) } else { Err(Blocked::FolderNotTrusted.into()) }
+///
+/// A person trusts a folder and not an account, so what they said in the usual one counts for those that they added too.
+pub fn trusted(own: Own, folder: &Path) -> Res<()> {
+    let usual = config().or_else(std::env::home_dir).unwrap_or_default();
+    let trusts = |home: &Path| {
+        let text = std::fs::read(home.join(".claude.json")).ok();
+        let known: Value = text.and_then(|text| serde_json::from_slice(&text).ok()).unwrap_or_default();
+        trusts(&known, folder)
+    };
+    if own.is_some_and(trusts) || trusts(&usual) { Ok(()) } else { Err(Blocked::FolderNotTrusted.into()) }
 }
 
 /// A repository counts as a whole, and a worktree by its main checkout. Any other folder also counts with one above it.

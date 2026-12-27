@@ -5,9 +5,10 @@ use crate::ui::now;
 use crate::ui::parts::{self, Toast, Tone};
 use crate::ui::session_menu::{Asked, What};
 use crate::ui::settings::Page;
-use agentmind_desktop::app::{Reply, shown_path};
+use agentmind_desktop::app::{Login, Reply, hide, shown_path};
 use agentmind_desktop::graph::Session;
 use agentmind_desktop::kept::project_pin;
+use agentmind_desktop::mention;
 use agentmind_desktop::task::Source;
 use agentmind_desktop::words;
 use gpui_kit::component::WindowExt as _;
@@ -79,6 +80,7 @@ impl Shell {
                 self.task.update(cx, |task, cx| task.hand_over(named, agent, window, cx));
                 return self.new_task(window, cx);
             }
+            What::OtherAccount => return self.other_account(session, at.clone(), window, cx),
             What::Mark => self.shared.kept().mark(&session),
             What::Pin => self.shared.kept().pin(id),
             What::Archive => self.shared.kept().archive(&session, now()),
@@ -96,6 +98,50 @@ impl Shell {
             }
         }
         cx.notify();
+    }
+
+    /// Another account gets the conversation, so the person says yes first.
+    fn other_account(
+        &mut self,
+        session: Arc<Session>,
+        account: Option<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(login) = self.shared.other_accounts(&session).into_iter().find(|login| login.id == account) else {
+            return;
+        };
+        let this = cx.weak_entity();
+        window.open_alert_dialog(cx, move |alert, _, cx| {
+            let (this, session, login) = (this.clone(), session.clone(), login.clone());
+            let about = words::other_account(&login.name, session.agent);
+            parts::asking(alert, words::go_on_as(&login) + "?", about, "Continue", cx).on_ok(move |_, window, cx| {
+                let _ = this.update(cx, |this, cx| this.go_on_as(&session, login.clone(), window, cx));
+                true
+            })
+        });
+    }
+
+    fn go_on_as(&mut self, session: &Session, login: Login, window: &mut Window, cx: &mut Context<Self>) {
+        const WORDS: &str = "Continue";
+        let key = SharedString::from(format!("account {}", session.id));
+        Toast::new(key.clone(), Tone::Busy, format!("Starting with {}", login.name)).show(window, cx);
+        let name = mention::mention(&hide(&mention::title(&session.title)));
+        let (backend, id, account) = (self.shared.backend.clone(), session.id.clone(), login.id);
+        let work = cx.background_spawn(async move { backend.go_on_as(&id, account.as_deref(), &name, WORDS) });
+        let changed = self.changed.clone();
+        cx.spawn_in(window, async move |this, cx| {
+            let started = work.await;
+            let _ = changed.try_send(());
+            let _ = this.update_in(cx, |_, window, cx| match started {
+                // The page of the old session goes on with the new one as soon as that is read.
+                Ok(_) => Toast::new(key, Tone::Good, format!("{} goes on with it", login.name)).show(window, cx),
+                Err(why) => Toast::new(key, Tone::Bad, format!("{} did not start", login.name))
+                    .about(words::plainly(&why))
+                    .show(window, cx),
+            });
+        })
+        .detach();
     }
 
     /// It is out of sight at once, so a toast says where it went and brings it back.

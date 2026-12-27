@@ -1,10 +1,12 @@
 //! The `agentmind` command.
 
-use agentmind::mcp;
+use agentmind::ingest::Agent;
 use agentmind::store::{self, Store};
+use agentmind::{accounts, mcp};
 use agentmind_engine::Folders;
 use agentmind_engine::app::{App, only_nearby};
 use agentmind_messaging as messaging;
+use std::path::Path;
 
 type Res<T> = Result<T, Box<dyn std::error::Error>>;
 
@@ -108,7 +110,11 @@ fn run() -> Res<()> {
         }
         "claude-ended" => messaging::claude_ended(&store, arg(1), arg(2))?,
         "claude-window" => messaging::claude_window(&store, arg(1), arg(2).parse()?)?,
-        "claude-limits" => agentmind::usage::claude_limits(&mut store.conn, &args[1..])?,
+        "claude-limits" => {
+            // Claude Code gives its own folder to what it starts.
+            let folder = accounts::variable(Agent::Claude).and_then(std::env::var_os);
+            agentmind::usage::claude_limits(&mut store.conn, folder.as_deref().map(Path::new), &args[1..])?
+        }
         _ => mcp::serve(&store, &messaging::in_shell(), std::io::stdin().lock(), std::io::stdout().lock())?,
     }
     Ok(())

@@ -2,6 +2,7 @@
 //! text it is handed. But it lists its skills, begins one that a text names with `$`, and has requests for two commands.
 
 use super::{ELSEWHERE, first_row, server};
+use crate::accounts;
 use crate::agents::{QUICK, ask, client};
 use crate::queue::{command, offered};
 use crate::{Agent, Command, Res};
@@ -40,7 +41,9 @@ fn skills(home: &Path, session: &str) -> Res<Vec<Command>> {
     let [begin, begun] = client();
     let questions = [begin, begun, json!({ "id": 1, "method": "skills/list", "params": { "cwds": [folder] } })];
     Ok(listed(
-        &ask("codex", &["app-server"], &questions, QUICK, |row| row["id"] == 1 && row["method"].is_null())?["result"],
+        &ask((Agent::Codex, accounts::codex(home)), &["app-server"], &questions, QUICK, |row| {
+            row["id"] == 1 && row["method"].is_null()
+        })?["result"],
     ))
 }
 

@@ -9,6 +9,7 @@ use super::rows::{
 };
 use super::wrap_up::wrap_up;
 use super::{Ingester, Res, copilot_helper};
+use crate::accounts;
 use crate::cline;
 use crate::cursor;
 use crate::grok;
@@ -307,6 +308,9 @@ impl Ingester {
             meter.row(&row, used);
         }
         pass.moved(agent, &row);
+        if pass.since.as_deref().zip(row["timestamp"].as_str()).is_some_and(|(since, at)| at < since) {
+            return Ok(());
+        }
         let mut events = events(agent, &row, pass);
         if agent == Agent::Claude && !pass.subagent {
             wrap_up(&row, &mut events, &mut pass.src, |at| row_at(file.path, at))?;
@@ -477,7 +481,9 @@ fn begin(
         src.session = session_id(agent, plain);
     }
     let imported = if agent == Agent::Codex { imported(path, &src.session) } else { None };
-    let pass = Pass { imported, agent: subagent, ..Pass::new(src, parent.as_deref()) };
+    let copied = if agent == Agent::Claude && parent.is_none() { accounts::copied(tx, &src.session) } else { None };
+    let since = copied.map(|ms| iso(tx, &ms.into())).transpose()?;
+    let pass = Pass { since, imported, agent: subagent, ..Pass::new(src, parent.as_deref()) };
     Ok(Start { reader, pass, rewritten, wrong })
 }
 

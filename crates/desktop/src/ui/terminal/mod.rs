@@ -28,6 +28,7 @@ use shell::{Shell, Size, Told};
 use std::cell::Cell;
 use std::path::PathBuf;
 use std::rc::Rc;
+use std::sync::Arc;
 
 /// What `keys::mouse` calls the wheel, and what it adds while the mouse moves.
 const WHEEL: u8 = 64;
@@ -60,8 +61,12 @@ enum State {
     Ended,
 }
 
+/// What the shell finds in its environment beside the usual. It is asked for away from the window's thread.
+pub type Environment = Arc<dyn Fn() -> Vec<(String, String)> + Send + Sync>;
+
 pub struct Terminal {
     folder: PathBuf,
+    more: Environment,
     state: State,
     /// Starts the shell and then hears from it.
     work: Task<()>,
@@ -98,9 +103,10 @@ impl Focusable for Terminal {
 }
 
 impl Terminal {
-    pub fn new(folder: PathBuf, cx: &mut Context<Self>) -> Self {
+    pub fn new(folder: PathBuf, more: Environment, cx: &mut Context<Self>) -> Self {
         Self {
             folder,
+            more,
             state: State::New,
             work: Task::ready(()),
             typed: false,
@@ -164,8 +170,8 @@ impl Terminal {
     fn start(&mut self, size: Size, dark: bool, cx: &mut Context<Self>) {
         (self.state, self.typed) = (State::Starts, false);
         let (tell, told) = async_channel::unbounded();
-        let folder = self.folder.clone();
-        let starts = cx.background_spawn(async move { Shell::start(&folder, size, dark, tell) });
+        let (folder, more) = (self.folder.clone(), self.more.clone());
+        let starts = cx.background_spawn(async move { Shell::start(&folder, &more(), size, dark, tell) });
         self.work = cx.spawn(async move |this, cx| {
             let started = starts.await;
             let _ = this.update(cx, |this, cx| {

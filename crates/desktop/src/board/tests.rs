@@ -35,6 +35,7 @@ fn session(id: &str, project: &str, minutes_ago: i64, state: State) -> Session {
         paused: None,
         rights: None,
         earlier: Vec::new(),
+        account: None,
         speaks: None,
     }
 }

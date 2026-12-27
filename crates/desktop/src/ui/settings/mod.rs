@@ -1,5 +1,6 @@
 //! Settings: one calm column for each page, with one thing that can be set in each row.
 
+mod accounts;
 mod agents;
 mod archived;
 mod computers;

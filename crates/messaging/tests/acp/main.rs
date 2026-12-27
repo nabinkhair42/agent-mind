@@ -151,7 +151,7 @@ fn sessions_run_over_the_protocol() {
         assert!(got(name).iter().any(|row| row.ends_with(" big")), "{:?}", got(name));
         assert_eq!(got(name).iter().any(|row| row.ends_with(" plan")), mode == "plan", "{:?}", got(name));
         assert_eq!(
-            models(&homes, agent).unwrap().iter().map(|model| model.id.as_str()).collect::<Vec<_>>(),
+            models(&homes, agent, None).unwrap().iter().map(|model| model.id.as_str()).collect::<Vec<_>>(),
             ["small", "big"]
         );
         assert_eq!(runs(name), 1, "the models are known from the session");
@@ -166,7 +166,7 @@ fn sessions_run_over_the_protocol() {
                 && (mode.is_empty() || modes.iter().any(|known| known.id == mode))
                 && modes.iter().all(|mode| mode.id != "autopilot")
         );
-        assert_eq!(task_models(&homes, agent).unwrap().len(), 2);
+        assert_eq!(task_models(&homes, agent, None).unwrap().len(), 2);
 
         // The next words go to the same program, a command too.
         let next = || {

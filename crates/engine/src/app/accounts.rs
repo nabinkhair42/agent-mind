@@ -1,0 +1,195 @@
+//! Several accounts of one agent on this computer (ADR 0029). Nothing about them ever goes to another computer, also not to
+//! the person's own ones.
+
+use super::{App, HERE, Reply, hide, text};
+use crate::graph::Agent;
+use agentmind::store::{Store, held, same_work};
+use agentmind::usage;
+use agentmind_messaging as messaging;
+use agentmind_messaging::accounts;
+use std::path::{Path, PathBuf};
+
+pub use agentmind::accounts::{Accounts, Login};
+
+impl App {
+    /// The accounts of an agent, the usual one first. With only that one there is nothing to choose. Only looks at what is in
+    /// memory, so the window's thread can call it.
+    pub fn accounts(&self, agent: Agent) -> Vec<Login> {
+        held(&self.accounts).logins(agent)
+    }
+
+    fn changed_accounts(&self) {
+        *held(&self.accounts) = Accounts::read(&self.folders.data);
+        self.agents.wake();
+    }
+
+    /// Whether the person can add accounts to an agent.
+    pub fn takes_accounts(agent: Agent) -> bool {
+        accounts::variable(agent).is_some()
+    }
+
+    /// Adds an account with a folder of its own. Nobody is signed in to it yet. `place` is as in `messaging::add_mod`: a new
+    /// account of Claude Code gets the add-on when the usual one has it. That can take a minute, and the account is there
+    /// also when it fails.
+    pub fn add_account(&self, agent: Agent, name: &str, place: Option<(&Path, &Path)>) -> Reply<Login> {
+        let account = accounts::add(&self.folders.data, agent, name).map_err(text)?;
+        self.changed_accounts();
+        if agent == Agent::Claude
+            && let Err(e) = messaging::add_mod_to_new(&account.folder, place)
+        {
+            eprintln!("agentmind: a new account did not get the add-on: {}", hide(&text(e)));
+        }
+        Ok(Login { id: Some(account.id), name: account.name })
+    }
+
+    pub fn rename_account(&self, id: &str, name: &str) -> Reply<()> {
+        accounts::rename(&self.folders.data, id, name).map_err(text)?;
+        self.changed_accounts();
+        Ok(())
+    }
+
+    /// Forgets an account in AgentMind. Its folder stays, with its login and its sessions.
+    pub fn remove_account(&self, id: &str) -> Reply<()> {
+        accounts::remove(&self.folders.data, id).map_err(text)?;
+        self.changed_accounts();
+        usage::forget_limits(&self.graph()?.adder().conn, id).map_err(text)?;
+        Ok(())
+    }
+
+    /// Where an account keeps its login, its settings and its sessions.
+    pub fn account_folder(&self, agent: Agent, id: &str) -> Reply<PathBuf> {
+        Ok(self.account(agent, Some(id))?.ok_or("There is no such account.")?.folder)
+    }
+
+    pub(crate) fn account(&self, agent: Agent, id: Option<&str>) -> Reply<Option<accounts::Account>> {
+        accounts::chosen(&self.folders.data, agent, id).map_err(text)
+    }
+
+    /// Asks the agent's own program whether somebody is signed in to an account. Can take ten seconds. Only when the person
+    /// looks, because asking often can end a login.
+    pub fn signed_in(&self, agent: Agent, id: Option<&str>) -> Reply<bool> {
+        let account = self.account(agent, id)?;
+        accounts::signed_in(agent, account.as_ref().map(|account| &*account.folder)).map_err(|e| hide(&text(e)))
+    }
+
+    /// What a terminal needs so that programs in it work with the account of a session. Empty for the usual one.
+    pub fn terminal_of(&self, session: &str) -> Vec<(String, String)> {
+        let path = self.graph().ok().and_then(|graph| {
+            agentmind::steps::transcript(&graph.store().conn, session).ok().and_then(|(path, _)| path)
+        });
+        let account = path.and_then(|path| accounts::of(&self.folders.data, Path::new(&path)).ok().flatten());
+        account.map(|account| accounts::environment(account.agent, &account.folder)).unwrap_or_default()
+    }
+
+    /// The same for an account.
+    pub fn terminal_for(&self, agent: Agent, id: Option<&str>) -> Vec<(String, String)> {
+        let account = self.account(agent, id).ok().flatten();
+        account.map(|account| accounts::environment(agent, &account.folder)).unwrap_or_default()
+    }
+
+    /// Has another account of the same agent go on with a session of this computer, and returns the new session. `name` is how a
+    /// text names the old one, and `words` is what the person writes to it. Only after their click: the other account
+    /// gets the conversation. Can take a minute.
+    pub fn go_on_as(&self, session: &str, account: Option<&str>, name: &str, words: &str) -> Reply<String> {
+        let store = Store::open(&self.folders.graph()).map_err(text)?;
+        let path = agentmind::steps::transcript(&store.conn, session).map_err(text)?.0;
+        let agent = Agent::of_source(&path.ok_or("That session is not on this computer.")?);
+        let to = self.account(agent, account)?;
+        if agent == Agent::Claude {
+            // The whole conversation goes along in a copy.
+            let words = same_work(name, session, words);
+            let bare = session.trim_start_matches("session:");
+            let id = messaging::copy_to(&store, &self.folders.homes(), bare, to.as_ref(), &words);
+            self.agents.wake();
+            return id.map(|id| format!("session:{id}")).map_err(|e| hide(&text(e)));
+        }
+        // No program has a way to do that between two folders, so it gets what another agent would get.
+        let task = format!("{}{name}\n\n{words}\n\n{name}:\n", super::GOES_ON);
+        let task = task.clone() + &self.hand_over(session, task.len())?;
+        let folder = super::folder(&self.graph()?.main, session)?;
+        self.start_task(HERE, agent, account, &folder.to_string_lossy(), &task, &Default::default())
+    }
+
+    /// The variable that has a login of its own, with which the usual account works in place of its folder.
+    pub fn login_from_outside(agent: Agent) -> Option<&'static str> {
+        accounts::token(agent)
+    }
+
+    /// The command that signs in to an account.
+    pub fn sign_in(agent: Agent) -> &'static str {
+        accounts::sign_in(agent)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::agents::Folders;
+    use crate::graph::LiveMap;
+    use agentmind::live::now;
+    use std::fs;
+
+    #[test]
+    fn a_session_names_its_account_only_when_there_are_several() {
+        let root = std::env::temp_dir().join(format!("agentmind-engine-accounts-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let folder = |name: &str| root.join(name);
+        fs::create_dir_all(folder("data")).unwrap();
+        let folders = Folders { data: folder("data"), codex: folder("codex"), ..Folders::default() };
+        let app = App::open(folders.clone()).unwrap();
+        // A session of Codex that also says what is left of its subscription.
+        let write = |home: &Path, id: &str, used: u32| {
+            let at: String = Store::open(Path::new(":memory:"))
+                .unwrap()
+                .conn
+                .query_row("SELECT strftime('%Y-%m-%dT%H:%M:%fZ')", [], |r| r.get(0))
+                .unwrap();
+            let rows = [
+                serde_json::json!({ "timestamp": at, "type": "session_meta", "payload": { "id": id, "cwd": root } }),
+                serde_json::json!({ "timestamp": at, "type": "response_item", "payload": { "type": "message", "role": "user", "content": [{ "type": "input_text", "text": "Fix the cart" }] } }),
+                serde_json::json!({ "timestamp": at, "type": "event_msg", "payload": { "type": "token_count", "info": { "last_token_usage": { "input_tokens": used, "output_tokens": 1 }, "total_token_usage": { "input_tokens": used, "output_tokens": 1 } }, "rate_limits": { "primary": { "used_percent": used, "window_minutes": 300, "resets_at": now() + 600 } } } }),
+            ];
+            let day = home.join("sessions/2026/01/02");
+            fs::create_dir_all(&day).unwrap();
+            let rows: String = rows.iter().map(|row| format!("{row}\n")).collect();
+            fs::write(day.join(format!("rollout-2026-01-02T00-00-00-{id}.jsonl")), rows).unwrap();
+        };
+        let read = || {
+            let mut store = Store::open(&folders.graph()).unwrap();
+            for (agent, path) in folders.transcripts() {
+                folders.reader().file(&mut store, agent, &path).unwrap();
+            }
+            let sessions = app.graph().unwrap().sessions(&LiveMap::new()).unwrap();
+            let mut names: Vec<_> =
+                sessions.into_iter().map(|session| session.account.map(|account| account.name)).collect();
+            names.sort();
+            let left = app.subscriptions().unwrap().into_iter();
+            let left: Vec<_> = left.map(|(_, one)| (one.account.map(|a| a.name), one.windows[0].used)).collect();
+            (names, left)
+        };
+        let name = |name: &str| Some(name.to_string());
+
+        write(&folders.codex, "11111111-0000-4000-8000-000000000001", 10);
+        assert_eq!(read(), (vec![None], vec![(None, Some(10))]));
+        let work = app.add_account(Agent::Codex, "Zebra", None).unwrap().id.unwrap();
+        write(&app.account_folder(Agent::Codex, &work).unwrap(), "11111111-0000-4000-8000-000000000002", 20);
+        let both = [name("Default"), name("Zebra")];
+        assert_eq!(read(), (both.to_vec(), vec![(name("Default"), Some(10)), (name("Zebra"), Some(20))]));
+        let used = app.usage(crate::app::Past::Days(2)).unwrap().0.sums(None, None);
+        let agents: Vec<_> =
+            used.agents.iter().map(|(agent, spent, _)| (agent.as_str(), spent.tokens.total())).collect();
+        assert_eq!(agents, [("codex/Zebra", 21), ("codex/Default", 11)]);
+        assert_eq!(used.models.len(), 1, "both have the same models");
+        let terminal = app.terminal_of("session:11111111-0000-4000-8000-000000000002");
+        assert_eq!(terminal[0].0, "CODEX_HOME");
+        assert!(app.terminal_of("session:11111111-0000-4000-8000-000000000001").is_empty());
+        let graph = fs::read(folders.graph()).unwrap();
+        assert!(!graph.windows(5).any(|part| part == b"Zebra"), "nothing that is shared has its name");
+
+        app.remove_account(&work).unwrap();
+        assert_eq!(read(), (vec![None, None], vec![(None, Some(10))]), "its sessions stay");
+        assert!(app.start_task(HERE, Agent::Codex, Some(&work), "/", "Go", &Default::default()).is_err());
+        drop(app); // Windows does not delete an open file.
+        fs::remove_dir_all(root).unwrap();
+    }
+}

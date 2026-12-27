@@ -41,7 +41,7 @@ pub use icons::Icons;
 pub use shell::Shell;
 
 use crate::theme;
-use agentmind_desktop::app::App as Backend;
+use agentmind_desktop::app::{App as Backend, Login};
 use agentmind_desktop::drafts::Drafts;
 use agentmind_desktop::graph::{Agent, Hit, Session};
 use agentmind_desktop::kept::Kept;
@@ -193,12 +193,21 @@ impl Shared {
         next_agents(session, &self.starters.borrow())
     }
 
+    /// The other accounts that can go on with a session, only for one of this device whose agent has several. AgentMind offers
+    /// several only where the terms of the provider do not forbid it (`docs/adr/0029`).
+    pub fn other_accounts(&self, session: &Session) -> Vec<Login> {
+        let Some((agent, own)) = session.agent.zip(session.account.as_ref()) else { return Vec::new() };
+        self.backend.accounts(agent).into_iter().filter(|login| login.id != own.id).collect()
+    }
+
     /// The shells of a session on this device. One starts now if there is none.
     pub fn terminals(&self, session: &Session, cx: &mut App) -> Option<Entity<Terminals>> {
         let folder = session.folder.clone().filter(|_| session.computer.is_none())?;
         let known = self.terminals.borrow().get(&session.id).filter(|known| !known.read(cx).ended()).cloned();
         Some(known.unwrap_or_else(|| {
-            let new = cx.new(|cx| Terminals::new(folder, cx));
+            // Programs in it work with the account of the session.
+            let (backend, id) = (self.backend.clone(), session.id.clone());
+            let new = cx.new(|cx| Terminals::new(folder, Arc::new(move || backend.terminal_of(&id)), cx));
             self.terminals.borrow_mut().insert(session.id.clone(), new.clone());
             new
         }))

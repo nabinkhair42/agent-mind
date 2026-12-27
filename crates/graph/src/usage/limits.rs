@@ -2,11 +2,13 @@
 //! AgentMind asks no provider and reads no login.
 
 use super::Res;
+use crate::accounts::{self, Account};
 use crate::ingest::Agent;
 use crate::live;
 use rusqlite::{Connection, Result, Transaction, TransactionBehavior, params};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use std::path::Path;
 
 /// The windows of each agent, as it told them last.
 pub(super) const SCHEMA: &str = "
@@ -18,7 +20,7 @@ CREATE TABLE IF NOT EXISTS allowance(
 #[derive(Clone, PartialEq, Debug, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Limit {
-    /// `Agent::name`.
+    /// `Agent::name`, or the id of an account that the person added. Only those of an agent go to another computer.
     pub agent: String,
     /// How long the window is. 0 for a limit of money.
     pub minutes: i64,
@@ -53,8 +55,11 @@ impl Limit {
     }
 }
 
-/// `limits` in place of what the agent told before, unless that is newer.
-pub(super) fn keep(tx: &Transaction, limits: &[Limit]) -> Result<()> {
+/// `limits` in place of what the agent told before, unless that is newer. Those of an added account have its id.
+pub(super) fn keep(tx: &Transaction, mut limits: Vec<Limit>, account: Option<Account>) -> Result<()> {
+    if let Some(account) = account {
+        limits.iter_mut().for_each(|limit| limit.agent.clone_from(&account.id));
+    }
     let Some(first) = limits.first() else { return Ok(()) };
     let newer = "SELECT EXISTS (SELECT 1 FROM allowance WHERE agent = ?1 AND at > ?2)";
     if tx.prepare_cached(newer)?.query_row(params![first.agent, first.at], |r| r.get(0))? {
@@ -63,6 +68,11 @@ pub(super) fn keep(tx: &Transaction, limits: &[Limit]) -> Result<()> {
     tx.prepare_cached("DELETE FROM allowance WHERE agent = ?1")?.execute([&first.agent])?;
     let mut put = tx.prepare_cached("INSERT OR REPLACE INTO allowance VALUES (?1, ?2, ?3, ?4, ?5)")?;
     limits.iter().try_for_each(|l| put.execute(params![l.agent, l.minutes, l.used, l.until, l.at]).map(drop))
+}
+
+/// Those of an account that the person removed.
+pub fn forget_limits(conn: &Connection, account: &str) -> Result<()> {
+    conn.execute("DELETE FROM allowance WHERE agent = ?1", [account]).map(drop)
 }
 
 /// By agent, the shortest window first and a limit of money last.
@@ -74,8 +84,10 @@ pub fn limits(conn: &Connection) -> Result<Vec<Limit>> {
         .collect()
 }
 
-/// What the add-on of Claude Code says: for each window its name, the percent, and when it begins anew, or `-`.
-pub fn claude(conn: &mut Connection, told: &[String]) -> Res<()> {
+/// What the add-on of Claude Code says: for each window its name, the percent, and when it begins anew, or `-`. `folder` is the
+/// one that Claude Code was started with, if any.
+pub fn claude(conn: &mut Connection, folder: Option<&Path>, told: &[String]) -> Res<()> {
+    let account = folder.map_or(Ok(None), |folder| accounts::of_graph(conn, folder))?;
     let now = live::now();
     let mut limits = Vec::new();
     for [kind, used, until] in told.as_chunks::<3>().0 {
@@ -89,7 +101,7 @@ pub fn claude(conn: &mut Connection, told: &[String]) -> Res<()> {
         limits.push(Limit::new(Agent::Claude, minutes, used, live::seconds(until), now));
     }
     let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
-    keep(&tx, &limits)?;
+    keep(&tx, limits, account)?;
     Ok(tx.commit()?)
 }
 
@@ -115,20 +127,19 @@ pub(super) fn codex(told: &Value, at: i64) -> Vec<Limit> {
 mod tests {
     use super::*;
     use crate::store::Store;
-    use std::path::Path;
 
     #[test]
     fn claude_code_tells_its_windows_and_the_last_word_counts() {
         let mut store = Store::open(Path::new(":memory:")).unwrap();
         let mut tell = |words: &str| {
-            claude(&mut store.conn, &words.split(' ').map(String::from).collect::<Vec<_>>()).unwrap();
+            claude(&mut store.conn, None, &words.split(' ').map(String::from).collect::<Vec<_>>()).unwrap();
             limits(&store.conn).unwrap().into_iter().map(|l| (l.minutes, l.used, l.until)).collect::<Vec<_>>()
         };
         let both = [(300, 62.5, Some(1_767_355_200)), (10_080, 31., None)];
         assert_eq!(tell("seven_day 31 - five_hour 62.5 2026-01-02T12:00:00.000Z another 5 -"), both);
         assert_eq!(tell("another 5 -"), both, "a window that nobody here knows says nothing about the others");
         assert_eq!(tell("five_hour 1 -"), [(300, 1., None)], "the week is gone");
-        assert!(claude(&mut store.conn, &["five_hour", "NaN", "-"].map(String::from)).is_err());
+        assert!(claude(&mut store.conn, None, &["five_hour", "NaN", "-"].map(String::from)).is_err());
     }
 
     #[test]

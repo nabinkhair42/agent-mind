@@ -46,7 +46,7 @@ fn an_answer_reaches_only_the_question_it_is_for() {
     assert!(waits.join().unwrap().contains(r#""destination":"session""#));
 
     // Only one in the background can be stopped as a whole.
-    note_job("s", Some(7));
+    note_job("s", Some((7, None)));
     assert_eq!(job_turn("s").as_deref(), Some("job-7"));
     note_job("s", None);
     assert_eq!(job_turn("s"), None);
@@ -181,4 +181,14 @@ fn only_a_refusal_keeps_finished_sessions_from_going_on() {
         [Err("no answer".into()), Err(Error::NoCommand("claude".into())), Ok(Vec::new())].map(allowed),
         [Ok(true); 3]
     );
+}
+
+#[test]
+fn an_added_account_that_does_not_answer_counts_as_it_was() {
+    let own = Path::new("/made/up/claude-2");
+    assert!(remembered(own, Err("nothing".into())).is_empty());
+    let rows = vec![json!({ "sessionId": "a", "pid": 1 })];
+    assert_eq!(remembered(own, Ok(rows.clone())), rows);
+    assert_eq!(remembered(own, Err("nothing".into())), rows);
+    assert!(remembered(own, Ok(Vec::new())).is_empty() && remembered(own, Err("nothing".into())).is_empty());
 }

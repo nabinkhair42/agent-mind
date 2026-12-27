@@ -90,6 +90,7 @@ mod tests {
             paused: None,
             rights: None,
             earlier: Vec::new(),
+            account: None,
             speaks: None,
         };
         Overview { sessions: vec![Arc::new(session)], ..Overview::default() }

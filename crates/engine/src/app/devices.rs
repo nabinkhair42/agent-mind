@@ -100,7 +100,7 @@ impl App {
     /// What this computer has of an agent. Can take 10 seconds, but asks the agent's program at most every 5 seconds.
     pub fn agent(&self, agent: Agent) -> AgentState {
         let restart = self.agents.live().values().any(|s| s.agent == agent.name() && !s.can_send);
-        match agentmind_messaging::agent(agent, restart && agent == Agent::Claude) {
+        match agentmind_messaging::agent(&self.folders.data, agent, restart && agent == Agent::Claude) {
             AgentState::Failed(why) => AgentState::Failed(hide(&why)),
             state => state,
         }
@@ -109,7 +109,7 @@ impl App {
     /// Adds AgentMind's add-on to Claude Code, or switches it on. Only after the person's click, because it changes their
     /// settings. `place` is as in `messaging::add_mod`. Returns when the open sessions have it, or after 15 seconds.
     pub fn add_claude_mod(&self, place: Option<(&Path, &Path)>) -> Reply<()> {
-        messaging::add_mod(place).map_err(|e| hide(&text(e)))?;
+        messaging::add_mod(&self.folders.data, place).map_err(|e| hide(&text(e)))?;
         for _ in 0..10 {
             self.agents.wake();
             std::thread::sleep(std::time::Duration::from_millis(1500));
@@ -134,7 +134,7 @@ impl App {
     }
 
     pub fn remove_claude_mod(&self) -> Reply<()> {
-        let done = messaging::remove_mod().map_err(|e| hide(&text(e)));
+        let done = messaging::remove_mod(&self.folders.data).map_err(|e| hide(&text(e)));
         self.agents.wake();
         done
     }

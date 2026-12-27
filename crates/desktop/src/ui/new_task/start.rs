@@ -23,13 +23,15 @@ impl NewTask {
                 let (Some(computer), Some(folder)) = (self.at(cx), self.folder(cx)) else { return };
                 let computer = computer.id.clone();
                 let folder = folder.clone();
-                let choice = self.agent.read(cx).choice();
+                let (choice, account) = (self.agent.read(cx).choice(), self.agent.read(cx).account());
                 let start = self.starts_at(cx).cloned();
                 (
                     folder.project,
                     Box::new(move |backend, task| match start {
-                        Some(start) => backend.start_in_worktree(agent, &folder.path, &start, task, &choice),
-                        None => backend.start_task(&computer, agent, &folder.path, task, &choice),
+                        Some(start) => {
+                            backend.start_in_worktree(agent, account.as_deref(), &folder.path, &start, task, &choice)
+                        }
+                        None => backend.start_task(&computer, agent, account.as_deref(), &folder.path, task, &choice),
                     }),
                 )
             }

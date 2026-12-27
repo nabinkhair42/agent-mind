@@ -153,6 +153,7 @@ impl Render for NewTask {
                         .into_any_element()
                 }
             })
+            .children(from.is_none().then(|| AgentMenu::draw_account(&self.agent, busy, cx)).flatten())
             .child(
                 div()
                     .flex_1()

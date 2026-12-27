@@ -70,6 +70,7 @@ fn fake_agents_receive_exactly_what_the_user_wrote() {
         env::set_var("PATH", if cfg!(windows) { &bin } else { &project });
     }
     let read = |name: &str| fs::read_to_string(root.join(name)).unwrap();
+    let alone = root.join("no-accounts");
     let (cwd, text) = (project.to_str().unwrap(), "--resume \"$(id)\" %PATH% ^& \\\"\nsecond line");
     let here = project.canonicalize().unwrap().display().to_string();
     let long = "long \" ".repeat(1500);
@@ -77,26 +78,26 @@ fn fake_agents_receive_exactly_what_the_user_wrote() {
     fs::write(root.join("plugins"), r#"[{"id":"agentmind@agentmind","enabled":true}]"#).unwrap();
     fs::write(root.join("version"), "2.1.352").unwrap();
     let found = |version: &str, follow_ups| AgentState::Found { version: version.into(), follow_ups };
-    assert_eq!(state_of(Agent::Codex, false), found("0.178.0", FollowUps::Ready));
-    assert_eq!(state_of(Agent::Claude, false), found("2.1.352", FollowUps::Ready));
-    assert_eq!(state_of(Agent::Claude, true), found("2.1.352", FollowUps::RestartNeeded));
+    assert_eq!(state_of(&alone, Agent::Codex, false), found("0.178.0", FollowUps::Ready));
+    assert_eq!(state_of(&alone, Agent::Claude, false), found("2.1.352", FollowUps::Ready));
+    assert_eq!(state_of(&alone, Agent::Claude, true), found("2.1.352", FollowUps::RestartNeeded));
     assert_eq!(read("asked"), "x", "asking again at once starts no program");
 
     // The folder can have spaces, and is one argument all the same.
     let place = Some((Path::new("/my apps/claude-mod"), Path::new("/my apps/agentmind")));
-    add_mod(place).unwrap();
+    add_mod(&alone, place).unwrap();
     assert!(!root.join("changed").exists(), "it is there already");
-    remove_mod().unwrap();
+    remove_mod(&alone).unwrap();
     assert_eq!(
-        state_of(Agent::Claude, false),
+        state_of(&alone, Agent::Claude, false),
         found("2.1.352", FollowUps::ModMissing),
         "what was known before is forgotten"
     );
-    assert!(add_mod(None).unwrap_err().to_string().contains("cannot find its add-on"));
-    add_mod(place).unwrap();
-    assert_eq!(state_of(Agent::Claude, false), found("2.1.352", FollowUps::Ready));
+    assert!(add_mod(&alone, None).unwrap_err().to_string().contains("cannot find its add-on"));
+    add_mod(&alone, place).unwrap();
+    assert_eq!(state_of(&alone, Agent::Claude, false), found("2.1.352", FollowUps::Ready));
     fs::write(root.join("plugins"), r#"[{"id":"agentmind@agentmind","enabled":false}]"#).unwrap();
-    add_mod(None).unwrap();
+    add_mod(&alone, None).unwrap();
     let changes = "plugin|uninstall|agentmind@agentmind|\nplugin|marketplace|remove|agentmind|\n\
         plugin|install|agentmind|--marketplace|/my apps/claude-mod|--config|program=/my apps/agentmind|\nplugin|enable|agentmind@agentmind|\n";
     assert_eq!(read("changed"), changes);
@@ -281,10 +282,10 @@ fn fake_agents_receive_exactly_what_the_user_wrote() {
     assert!(!read("codex-start").ends_with("odd"), "nothing started");
 
     fs::write(root.join("silent"), "").unwrap();
-    assert!(models(&homes, Agent::Codex).unwrap_err().to_string().contains("did not answer in time"));
+    assert!(models(&homes, Agent::Codex, None).unwrap_err().to_string().contains("did not answer in time"));
     fs::remove_file(root.join("silent")).unwrap();
     fs::write(root.join("no-models"), "").unwrap();
-    assert!(models(&homes, Agent::Claude).unwrap_err().to_string().contains("did not answer. Update it"));
+    assert!(models(&homes, Agent::Claude, None).unwrap_err().to_string().contains("did not answer. Update it"));
     fs::remove_file(root.join("no-models")).unwrap();
     let model = |id: &str, name: &str, efforts: &[&str], effort: Option<&str>| Model {
         id: id.into(),
@@ -294,15 +295,15 @@ fn fake_agents_receive_exactly_what_the_user_wrote() {
     };
     let claude =
         [model("opus", "Claude Opus 5.5", &["low", "max"], None), model("opusplan", "Opus Plan Mode", &[], None)];
-    assert_eq!(models(&homes, Agent::Claude).unwrap(), claude);
-    assert_eq!(models(&homes, Agent::Codex).unwrap(), [model("gpt-6-sol", "GPT 6 Sol", &["low"], Some("low"))]);
+    assert_eq!(models(&homes, Agent::Claude, None).unwrap(), claude);
+    assert_eq!(models(&homes, Agent::Codex, None).unwrap(), [model("gpt-6-sol", "GPT 6 Sol", &["low"], Some("low"))]);
     assert!(
         !read("claude-models").starts_with(&here) && read("claude-models").contains("|--safe-mode|-p|"),
         "not in the project"
     );
     fs::write(root.join("no-models"), "").unwrap();
-    assert_eq!(models(&homes, Agent::Claude).unwrap(), claude, "asking again starts no program");
-    assert!(models(&homes, Agent::OpenCode).unwrap().is_empty());
+    assert_eq!(models(&homes, Agent::Claude, None).unwrap(), claude, "asking again starts no program");
+    assert!(models(&homes, Agent::OpenCode, None).unwrap().is_empty());
 
     let id = "00000000-0000-7000-8000-000000000001";
     let row = r#"{"type":"session_meta","payload":{"cwd":"/w","source":"cli"}}"#;
@@ -655,7 +656,7 @@ fn fake_agents_receive_exactly_what_the_user_wrote() {
     fs::remove_file(bin.join(format!("claude{}", env::consts::EXE_SUFFIX))).unwrap();
     assert!(error(Agent::Claude, cwd).contains("was not found"));
     std::thread::sleep(Duration::from_secs(5));
-    assert_eq!(state_of(Agent::Claude, false), AgentState::NotFound);
+    assert_eq!(state_of(&alone, Agent::Claude, false), AgentState::NotFound);
     assert!(!root.join("planted").exists(), "a program in the project ran");
     let late = stuck.join().unwrap();
     assert!(unsure(&late), "a program behind the one that was stopped can still do the work: {late}");

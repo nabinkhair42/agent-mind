@@ -259,15 +259,15 @@ pub fn a_task_begins_there(here: &Here, ben: &Ben) {
     let team = app.computers();
     let place = app.folders(&team[1].id).unwrap().remove(0);
     assert_eq!((place.project.as_str(), place.path.as_str()), ("local/blog", cwd));
-    let started = app.start_task(&team[1].id, Agent::Codex, cwd, "Add a picture", &Default::default()).unwrap();
+    let started = app.start_task(&team[1].id, Agent::Codex, None, cwd, "Add a picture", &Default::default()).unwrap();
     assert_eq!(started, "session:@1/44444444-4444-4444-4444-444444444444");
     assert_eq!(fs::read_to_string(root.join("codex-task")).unwrap(), format!("{}Add a picture", told("Task")));
     assert!(
-        app.start_task(&team[1].id, Agent::Codex, root.to_str().unwrap(), "Add a picture", &Default::default())
+        app.start_task(&team[1].id, Agent::Codex, None, root.to_str().unwrap(), "Add a picture", &Default::default())
             .is_err_and(|e| e.contains("not available there"))
     );
     assert!(
-        app.start_task(&team[1].id, Agent::Claude, cwd, "Add a picture", &Default::default())
+        app.start_task(&team[1].id, Agent::Claude, None, cwd, "Add a picture", &Default::default())
             .is_err_and(|e| e.contains("not available there"))
     );
 }
@@ -290,7 +290,7 @@ pub fn it_goes_away(here: &Here, ben: &Ben, other: Arc<App>) {
         "{queue:?}"
     );
     assert!(
-        app.start_task(&team[1].id, Agent::Codex, cwd, "Not now", &Default::default())
+        app.start_task(&team[1].id, Agent::Codex, None, cwd, "Not now", &Default::default())
             .is_err_and(|e| e == "ben is offline. Try again when AgentMind is open there.")
     );
     assert!(app.changed_files(there, &Compare::Session).is_err() && !app.computers()[1].online);

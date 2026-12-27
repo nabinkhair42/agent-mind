@@ -6,6 +6,7 @@ use agentmind_desktop::app::{hide, shown_path};
 use agentmind_desktop::graph::{Session, State};
 use agentmind_desktop::kept::stays;
 use agentmind_desktop::task::{can_fork, forks};
+use agentmind_desktop::words;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{ElementExt as _, Icon};
 use gpui_kit::prelude::FluentBuilder as _;
@@ -25,6 +26,8 @@ pub enum What {
     Fork,
     /// Goes on with its work in a new task of another agent.
     HandOver,
+    /// Goes on with it as another account of the same agent. `Asked::at` has the id, or nothing for the usual one.
+    OtherAccount,
     /// Archives it, or brings it back.
     Archive,
     /// Brings the work of its worktree into the main checkout.
@@ -47,6 +50,7 @@ pub struct Asked {
     pub id: String,
     pub what: What,
     /// The message up to and with which `What::Fork` copies it, by the agent's own id. None: all of it.
+    /// Of `What::OtherAccount` the account.
     pub at: Option<String>,
 }
 
@@ -62,6 +66,7 @@ pub fn face(what: What, id: &str, shared: &Shared) -> (&'static str, Icon) {
         // The kit's one points up.
         What::Fork => return ("Fork", Icon::new(IconName::Split).rotate(percentage(0.25))),
         What::HandOver => ("Continue in another agent", IconName::Forward),
+        What::OtherAccount => ("Continue with another account", IconName::User),
         What::Archive if kept.archived.contains_key(id) => ("Unarchive", IconName::ArchiveRestore),
         What::Archive => ("Archive", IconName::Archive),
         What::BringBack => ("Bring work back", IconName::FolderDown),
@@ -152,7 +157,19 @@ pub fn rows<T: EventEmitter<Asked>>(from: &Entity<T>, session: &Session, shared:
         }
         Some(path) => {
             let fork = forks(session).then(|| item(What::Fork, None, None));
-            let on: Vec<Row> = fork.into_iter().chain(next.map(|_| item(What::HandOver, None, None))).collect();
+            let works = session.state == State::Working || session.needs_you.is_some();
+            let accounts = shared.other_accounts(session).into_iter().map(|login| {
+                let (from, id) = (from.clone(), session.id.clone());
+                let asked = Asked { id, what: What::OtherAccount, at: login.id.clone() };
+                let take = move |_: &mut Window, cx: &mut App| from.update(cx, |_, cx| cx.emit(asked.clone()));
+                Row::Item(Item {
+                    note: works.then(|| "While it works".into()),
+                    off: works,
+                    ..Item::new(words::go_on_as(&login), IconName::User, take)
+                })
+            });
+            let next = next.map(|_| item(What::HandOver, None, None));
+            let on: Vec<Row> = fork.into_iter().chain(accounts).chain(next).collect();
             if !on.is_empty() {
                 rows.push(Row::Rule);
                 rows.extend(on);

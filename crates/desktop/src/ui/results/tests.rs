@@ -35,6 +35,7 @@ pub fn session(id: &str, title: &str) -> Arc<Session> {
         paused: None,
         rights: None,
         earlier: Vec::new(),
+        account: None,
         speaks: None,
     })
 }

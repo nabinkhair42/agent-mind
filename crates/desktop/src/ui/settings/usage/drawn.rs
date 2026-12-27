@@ -128,12 +128,9 @@ impl Usage {
             .line_height(theme::TOTAL_LINE)
             .font_weight(FontWeight::MEDIUM);
         let agents = sums.agents.iter().enumerate().map(|(ix, (name, spent, sessions))| {
-            let agent = Agent::named(name);
-            let name = h_flex()
-                .min_w_0()
-                .gap(theme::CLOSE)
-                .child(sign(agent, cx))
-                .child(div().truncate().child(words::agent(agent).unwrap_or("Unknown agent")));
+            let (agent, called) = provider(name);
+            let name =
+                h_flex().min_w_0().gap(theme::CLOSE).child(sign(agent, cx)).child(div().truncate().child(called));
             let share = format!("{} · {}", words::share(self.n(spent), all), words::count(*sessions, "session"));
             v_flex()
                 .gap(px(2.))
@@ -349,13 +346,18 @@ impl Usage {
     }
 }
 
+/// The agent of a part of the numbers, and its name with that of the account, see `usage_by_time::Part`.
+fn provider(name: &str) -> (Option<Agent>, String) {
+    let (agent, account) = name.split_once('/').map_or((name, None), |(agent, account)| (agent, Some(account)));
+    let agent = Agent::named(agent);
+    let called = words::agent(agent).unwrap_or("Unknown agent");
+    (agent, account.map_or(called.into(), |account| format!("{called} · {account}")))
+}
+
 /// The name and the icon of an agent in the menu, and the icon for all of them.
 pub(super) fn agent_row(name: &str) -> (SharedString, Icon) {
-    let agent = Agent::named(name);
-    (
-        words::agent(agent).unwrap_or("Unknown agent").into(),
-        if name.is_empty() { Icon::new(assets::IconName::Bot) } else { icons::agent(agent) },
-    )
+    let (agent, called) = provider(name);
+    (called.into(), if name.is_empty() { Icon::new(assets::IconName::Bot) } else { icons::agent(agent) })
 }
 
 pub(super) fn sign(agent: Option<Agent>, cx: &App) -> impl IntoElement + use<> {
@@ -383,7 +385,7 @@ impl Render for Usage {
         let left = self
             .left
             .iter()
-            .filter(|(n, left)| *n == self.on.unwrap_or(THIS) && (agent.is_empty() || agent == left.agent.name()))
+            .filter(|(n, left)| *n == self.on.unwrap_or(THIS) && (agent.is_empty() || agent == left.provider()))
             .map(|(_, left)| left)
             .collect();
         let left = left::cards(left, now(), cx);

@@ -1,6 +1,6 @@
 //! The terminals of one session. Each has a tab once there is more than one, and what holds for one holds for each.
 
-use super::{Ended, Terminal};
+use super::{Ended, Environment, Terminal};
 use crate::theme;
 use crate::ui::{parts, still};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
@@ -18,6 +18,7 @@ struct One {
 
 pub struct Terminals {
     folder: PathBuf,
+    more: Environment,
     /// Empty once the last one has ended.
     all: Vec<One>,
     open: usize,
@@ -37,9 +38,10 @@ impl Focusable for Terminals {
 }
 
 impl Terminals {
-    pub fn new(folder: PathBuf, cx: &mut Context<Self>) -> Self {
+    pub fn new(folder: PathBuf, more: Environment, cx: &mut Context<Self>) -> Self {
         let mut this = Self {
             folder,
+            more,
             all: Vec::new(),
             open: 0,
             left: None,
@@ -57,7 +59,7 @@ impl Terminals {
     /// One more, which is the open one then.
     pub fn add(&mut self, cx: &mut Context<Self>) -> Entity<Terminal> {
         let number = (1..).find(|n| self.all.iter().all(|one| one.number != *n)).expect("there is always one more");
-        let terminal = cx.new(|cx| Terminal::new(self.folder.clone(), cx));
+        let terminal = cx.new(|cx| Terminal::new(self.folder.clone(), self.more.clone(), cx));
         let ended = cx.subscribe(&terminal, |this, terminal, _: &Ended, cx| this.remove(&terminal, cx));
         self.all.push(One { number, terminal: terminal.clone(), _ended: ended });
         self.show(self.all.len() - 1, cx);
@@ -157,12 +159,14 @@ mod tests {
     use core::prelude::v1::test;
     use std::cell::Cell;
     use std::rc::Rc;
+    use std::sync::Arc;
 
     #[gpui_kit::test]
     fn a_closed_terminal_leaves_the_others_and_the_last_one_starts_none(cx: &mut TestAppContext) {
         let (terminals, told) = cx.update(|cx| {
             gpui_kit::init(cx);
-            let (terminals, told) = (cx.new(|cx| Terminals::new(std::env::temp_dir(), cx)), Rc::new(Cell::new(0)));
+            let (terminals, told) =
+                (cx.new(|cx| Terminals::new(std::env::temp_dir(), Arc::new(Vec::new), cx)), Rc::new(Cell::new(0)));
             let hears = told.clone();
             cx.subscribe(&terminals, move |_, _: &Ended, _| hears.set(hears.get() + 1)).detach();
             (terminals, told)
