@@ -38,6 +38,7 @@ gpui_kit::assets::icon_assets!(
         CornerDownLeft,
         CornerDownRight,
         Download,
+        Eraser,
         Eye,
         File,
         FileDiff,

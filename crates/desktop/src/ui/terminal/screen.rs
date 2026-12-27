@@ -4,7 +4,7 @@ use super::shell::Size;
 use crate::theme;
 use alacritty_terminal::event::EventListener;
 use alacritty_terminal::grid::Dimensions as _;
-use alacritty_terminal::index::{Boundary, Column, Direction, Point as Place};
+use alacritty_terminal::index::{Boundary, Column, Direction, Line, Point as Place};
 use alacritty_terminal::term::cell::{Cell, Flags};
 use alacritty_terminal::term::color::Colors;
 use alacritty_terminal::term::{Term, point_to_viewport};
@@ -355,6 +355,24 @@ pub fn link<T>(term: &Term<T>, at: Place) -> Option<String> {
     (from + url.len() >= before).then(|| url.into())
 }
 
+/// Takes away what stands above the line of the cursor, and what went out of view. A long command keeps all of its lines.
+pub fn clear<T>(term: &mut Term<T>) {
+    let mut first = term.grid().cursor.point.line;
+    while first > 0 && term.grid()[Line(first.0 - 1)][term.last_column()].flags.contains(Flags::WRAPLINE) {
+        first -= 1;
+    }
+    term.selection = None;
+    let grid = term.grid_mut();
+    // Windows keeps a page of its own behind this one and counts its lines from the top, so there the line stays where it is.
+    if cfg!(windows) {
+        grid.reset_region(..first);
+    } else {
+        grid.scroll_up(&(Line(0)..Line(grid.screen_lines() as i32)), first.0 as usize);
+        grid.cursor.point.line -= first.0;
+    }
+    grid.clear_history();
+}
+
 /// The first and the last cell of what is seen.
 pub fn seen<T>(term: &Term<T>, line: usize, column: usize) -> Place {
     alacritty_terminal::term::viewport_to_point(term.grid().display_offset(), Place::new(line, Column(column)))
@@ -362,4 +380,4 @@ pub fn seen<T>(term: &Term<T>, line: usize, column: usize) -> Place {
 
 #[cfg(test)]
 #[path = "screen_tests.rs"]
-mod tests;
+pub mod tests;

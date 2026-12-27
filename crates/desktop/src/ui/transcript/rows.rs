@@ -3,6 +3,7 @@
 use super::Transcript;
 use super::drawn::message;
 use crate::theme;
+use crate::ui::files::Whose;
 use crate::ui::live::Following;
 use crate::ui::{Backend, secret};
 use agentmind_desktop::app::{Output, QUOTES, Steps, clip, hide, own_words, sender, sent_by, shown_path};
@@ -103,6 +104,8 @@ pub enum What {
         quiet: SharedString,
         text: SharedString,
         said: bool,
+        /// Whose pictures came back too, and how many.
+        pictures: Option<(Whose, usize)>,
     },
     Note(SharedString),
     /// What the agent had to do, and how far it came.
@@ -316,10 +319,14 @@ pub(super) fn printed(
     depth: usize,
     step: String,
 ) -> impl FnOnce(&Backend, &str) -> Vec<Row> + Send + 'static {
-    move |backend, owner| vec![row(key, n + 1, depth + 1, came_back(backend.output(owner, &step)), Vec::new())]
+    move |backend, owner| {
+        let read = backend.output(owner, &step);
+        vec![row(key, n + 1, depth + 1, came_back(read, (owner.into(), step)), Vec::new())]
+    }
 }
 
-pub(super) fn came_back(read: Result<Option<Output>, String>) -> What {
+/// `step` is the session or sub-agent, and the id of the step.
+pub(super) fn came_back(read: Result<Option<Output>, String>, step: (String, String)) -> What {
     let output = match read {
         Ok(Some(output)) => output,
         Ok(None) => {
@@ -333,6 +340,7 @@ pub(super) fn came_back(read: Result<Option<Output>, String>) -> What {
     let quiet = match &output.text {
         None => "The agent's transcript does not say what came back.".into(),
         Some(text) if text.is_empty() && matches!(&talk, Some(talk) if talk.verb == Verb::Tell) => String::new(),
+        Some(text) if text.is_empty() && output.pictures > 0 => String::new(),
         Some(text) if text.is_empty() => "Nothing came back.".into(),
         Some(_) if output.cut > 0 => format!("… {}", words::count(output.cut, "earlier line")),
         Some(_) => String::new(),
@@ -347,6 +355,7 @@ pub(super) fn came_back(read: Result<Option<Output>, String>) -> What {
         quiet: quiet.into(),
         text: text.into(),
         said,
+        pictures: (output.pictures > 0).then(|| (Whose::Step(Arc::new(step)), output.pictures)),
     }
 }
 

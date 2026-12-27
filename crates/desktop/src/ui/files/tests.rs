@@ -43,7 +43,7 @@ fn pictures_on_another_computer_are_asked_for_again_later(cx: &mut TestAppContex
             files.prepare_sent(7, &backend, cx);
             files.prepare_sent(8, &backend, cx);
             assert_eq!(
-                files.sent.values().filter(|small| small.reading).count(),
+                files.small.values().filter(|small| small.reading).count(),
                 if computer.is_some() { 1 } else { 2 },
                 "one at a time from there"
             );
@@ -51,7 +51,7 @@ fn pictures_on_another_computer_are_asked_for_again_later(cx: &mut TestAppContex
         cx.run_until_parked();
         files.update(cx, |files, cx| {
             files.prepare_sent(7, &backend, cx);
-            (files.sent[&7].pictures.is_some(), files.asking)
+            (files.small[&Whose::Message(7)].pictures.is_some(), files.asking)
         })
     };
     // The graph has no such message. Here that is known, and there it can come later.
@@ -73,14 +73,14 @@ fn a_picture_that_comes_later_is_shown_when_it_is_looked_at_again(cx: &mut TestA
         files.update(cx, |files, cx| {
             if ago {
                 files.failed.values_mut().for_each(|at| *at = long_ago);
-                files.sent.values_mut().for_each(|small| small.asked = Some(long_ago));
+                files.small.values_mut().for_each(|small| small.asked = Some(long_ago));
             }
             files.picture("late.png", cx);
             let file = file.clone();
-            files.prepare_these(7, move || Some(vec![Sent::File(file)]), cx);
+            files.prepare_these(Whose::Message(7), move || Some(vec![Sent::File(file)]), cx);
         });
         cx.run_until_parked();
-        files.update(cx, |files, cx| (files.picture("late.png", cx).is_some(), files.sent[&7].whole()))
+        files.update(cx, |files, cx| (files.picture("late.png", cx).is_some(), files.small[&Whose::Message(7)].whole()))
     };
     assert_eq!(look(false), (false, false));
     image::RgbaImage::new(40, 20).save(&file).unwrap();
@@ -96,7 +96,7 @@ fn a_picture_opens_also_beside_another_message_with_one(cx: &mut TestAppContext)
             v_flex()
                 .w(px(400.))
                 .items_start()
-                .children([7, 8].map(|message| sent_pictures(&self.0, &self.1, message, 1, cx)))
+                .children([7, 8].map(|message| small_pictures(&self.0, &self.1, &Whose::Message(message), 1, cx)))
         }
     }
     let data = std::env::temp_dir().join(format!("agentmind-beside-{}", std::process::id()));
@@ -113,7 +113,9 @@ fn a_picture_opens_also_beside_another_message_with_one(cx: &mut TestAppContext)
     let files = cx.update(|cx| cx.new(|_| Files::default()));
     for message in [7, 8] {
         let png = png.clone();
-        files.update(cx, |files, cx| files.prepare_these(message, move || Some(vec![Sent::Bytes(png)]), cx));
+        files.update(cx, |files, cx| {
+            files.prepare_these(Whose::Message(message), move || Some(vec![Sent::Bytes(png)]), cx)
+        });
     }
     cx.run_until_parked();
     let (_, cx) = cx.add_window_view(|window, cx| {
@@ -155,14 +157,18 @@ fn small_pictures_far_from_the_screen_leave_and_come_back(cx: &mut TestAppContex
         let png = png.clone();
         files.update(cx, |files, cx| {
             files
-                .sent
+                .small
                 .values_mut()
                 .for_each(|small| small.near = small.near.and_then(|near| near.checked_sub(DRAWN * 2)));
-            files.prepare_these(message, move || Some(vec![Sent::Bytes(png)]), cx);
+            files.prepare_these(Whose::Message(message), move || Some(vec![Sent::Bytes(png)]), cx);
         });
         cx.run_until_parked();
         files.read_with(cx, |files, _| {
-            (files.sent[&0].known, files.sent[&0].whole(), files.sent.values().filter(|small| small.whole()).count())
+            (
+                files.small[&Whose::Message(0)].known,
+                files.small[&Whose::Message(0)].whole(),
+                files.small.values().filter(|small| small.whole()).count(),
+            )
         })
     };
     let last = SMALL_KEPT as i64;

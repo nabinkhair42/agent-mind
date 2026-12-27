@@ -10,7 +10,7 @@ use agentmind::store::{Store, held};
 use agentmind::usage::{self, Breakdown};
 use agentmind::{attached, pictures, steps};
 use agentmind_sync::{self as sync, Near};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 impl App {
     pub fn messages(&self, session: &str, place: Place) -> Reply<Page> {
@@ -114,13 +114,35 @@ impl App {
     /// What came back from one step of a session or a sub-agent, by `Step::id`. It is read from the agent's transcript now,
     /// on the computer where the agent ran, and nothing keeps it. None when it is no longer there.
     pub fn output(&self, owner: &str, step: &str) -> Reply<Option<steps::Output>> {
-        let (mut found, mut owner) = (self.own_output(owner, step)?, owner.to_string());
-        // The step can stand above, in a session that this one goes on with.
+        self.or_before(owner, |owner| self.own_output(owner, step))
+    }
+
+    /// The step can stand above, in a session that this one goes on with.
+    fn or_before<T>(&self, owner: &str, look: impl Fn(&str) -> Reply<Option<T>>) -> Reply<Option<T>> {
+        let (mut found, mut owner) = (look(owner)?, owner.to_string());
         while found.is_none() {
             let Some(before) = graph::before(&self.graph()?.store().conn, &owner).map_err(text)? else { break };
-            (found, owner) = (self.own_output(&before, step)?, before);
+            (found, owner) = (look(&before)?, before);
         }
         Ok(found)
+    }
+
+    /// The pictures that came back from such a step, when its output says that there are some.
+    pub fn step_pictures(&self, owner: &str, step: &str) -> Reply<Vec<Picture>> {
+        let found = self.or_before(owner, |owner| {
+            let (origin, record) = {
+                let store = self.graph()?.store();
+                (store.origin(owner).map_err(text)?, steps::record(&store.conn, owner).map_err(text)?)
+            };
+            let found = match origin {
+                Some((computer, there)) => self.their_pictures(format!("{owner} {step}"), &computer, async |team| {
+                    team.step_pictures(&computer, &there, step).await
+                })?,
+                None => record.map(|record| record.pictures(step)).transpose().map_err(text)?.unwrap_or_default(),
+            };
+            Ok(Some(found).filter(|found| !found.is_empty()))
+        })?;
+        Ok(found.unwrap_or_default())
     }
 
     fn own_output(&self, owner: &str, step: &str) -> Reply<Option<steps::Output>> {
@@ -199,14 +221,24 @@ impl App {
             (id, place, origin)
         };
         let Some((computer, there)) = origin else { return place.map(|place| place.read()).transpose().map_err(text) };
+        self.their_pictures(id, &computer, async |team| team.pictures(&computer, &there).await).map(Some)
+    }
+
+    /// Those of another computer. The last ones stay in memory, by this name.
+    fn their_pictures(
+        &self,
+        id: String,
+        computer: &str,
+        ask: impl AsyncFnOnce(&Arc<sync::Team>) -> sync::Res<Vec<Option<Vec<u8>>>>,
+    ) -> Reply<Vec<Picture>> {
         if let Some((_, known)) = held(&self.shown).iter().find(|(known, _)| *known == id) {
-            return Ok(Some(known.clone()));
+            return Ok(known.clone());
         }
-        self.takes_files(&computer)?;
-        let found = attached::received(self.team.ask(&computer, async |team| team.pictures(&computer, &there).await)?);
+        self.takes_files(computer)?;
+        let found = attached::received(self.team.ask(computer, ask)?);
         if found.iter().any(|one| matches!(one, Picture::Gone)) {
             // It may be there the next time.
-            return Ok(Some(found));
+            return Ok(found);
         }
         let mut shown = held(&self.shown);
         shown.push((id, found.clone()));
@@ -220,7 +252,7 @@ impl App {
         while shown.len() > 1 && size(&shown) > attached::LARGEST_ALL {
             shown.remove(0);
         }
-        Ok(Some(found))
+        Ok(found)
     }
 
     /// What the person asked in a session, or only from one question on.

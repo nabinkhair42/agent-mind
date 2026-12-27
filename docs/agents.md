@@ -383,6 +383,14 @@ Where each agent keeps a picture that a person sent, which `crates/graph/src/pic
 | OpenCode | Version 2: `files` of the message with `data`. Version 1: a part of type `file` with a `data:` or `file:` address. Its experimental media store keeps only a name, which is not read |
 | Copilot | `attachments` of `user.message`, with `data`, the `path` of a file, or an `assetId` whose bytes are in an earlier row `session.binary_asset` |
 
+Where a picture is that a tool gave its agent. The form of Claude Code is its API's, the others are learnt from public source, and none was tried with a real session:
+
+| Agent | Where the picture is |
+|---|---|
+| Claude Code | The same part as above, in the `content` of a `tool_result` |
+| Codex | `input_image` in the `output` of a `function_call_output`, as from `view_image`. For a tool of an MCP server also `{"type":"image","data"}` in `result.content` of its `item_completed` |
+| OpenCode | A part of type `file` with a `data:` address, in version 2 in `state.content` as `uri`, in version 1 in `state.attachments` as `url` |
+
 ### A session named in a message
 
 A person can name another session with `#`. The agent reads `@` before its title. `App::mention` gives the text for it when the message is sent: what [`agentmind read`](#one-session-asks-another) knows at that moment, shorter, with the time, and how to ask that session or give it work. Nothing tells AgentMind whether a session has its MCP server, so the text has to be useful without it. Everything from the transcript stands behind `> ` and is called information, not instructions. That does not force an agent to treat it so.

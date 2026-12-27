@@ -3,7 +3,7 @@
 
 use crate::app::{self, Diff};
 use agentmind::attached;
-use agentmind::pictures::Picture;
+use agentmind::pictures::{Picture, heic};
 use agentmind_sync::{Opened, What};
 use std::borrow::Cow;
 use std::io::Read as _;
@@ -173,6 +173,7 @@ pub fn text(folder: &Path, path: &str) -> Result<Diff, &'static str> {
     match std::fs::File::open(file).and_then(|file| file.take(LARGEST + 1).read_to_end(&mut bytes)) {
         Err(_) => return Err("This file cannot be read."),
         Ok(0) => return Err("This file is empty."),
+        Ok(_) if heic::is(&bytes) => return Err(heic::CANNOT),
         Ok(_) if bytes.len() as u64 > LARGEST => return Err("This file is too large to show."),
         Ok(_) => {}
     }

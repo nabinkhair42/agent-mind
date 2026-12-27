@@ -5,7 +5,7 @@ mod calls;
 mod handler;
 
 pub use calls::Delivery;
-pub use handler::{Changed, Fate, Handler, Live, LiveSession, Paused, Work};
+pub use handler::{Changed, Fate, Handler, Live, LiveSession, Paused, Pictures, Work};
 
 use crate::contact::{cut, receive, send, why_closed};
 use crate::{ANSWER_WAIT, ASK, Error, Link, MESSAGE_WAIT, Res, Team};
@@ -125,6 +125,11 @@ pub(crate) enum Ask {
     Pictures {
         message: String,
     },
+    /// The same for a step whose `Output` said that it has some, and an older AgentMind says that of none.
+    StepPictures {
+        id: String,
+        step: String,
+    },
     /// Only for a computer that `takes_files`, like the next two.
     SessionFiles {
         session: String,
@@ -233,6 +238,7 @@ pub(crate) fn check(ask: &Ask) -> Res<()> {
         }
         Ask::Work { id, from: other }
         | Ask::Output { id, step: other }
+        | Ask::StepPictures { id, step: other }
         | Ask::Stop { session: id, turn: other }
         | Ask::Permit { session: id, id: other, .. }
             if id.len() + other.len() <= MAX_ID =>
@@ -255,6 +261,7 @@ pub(crate) fn check(ask: &Ask) -> Res<()> {
         | Ask::OpenFile { .. }
         | Ask::Give { .. }
         | Ask::Pictures { .. }
+        | Ask::StepPictures { .. }
         | Ask::Follow { .. }
         | Ask::Steps { .. }
         | Ask::Work { .. }

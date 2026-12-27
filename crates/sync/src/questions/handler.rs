@@ -17,6 +17,9 @@ use std::path::PathBuf;
 use std::time::SystemTime;
 use tokio::sync::watch;
 
+/// The bytes of pictures, and None for one that is gone.
+pub type Pictures = Result<Vec<Option<Vec<u8>>>, String>;
+
 /// What one computer can do right now.
 #[derive(Debug, Default, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Live {
@@ -229,7 +232,11 @@ pub trait Handler: Send + Sync + 'static {
         Err(NOT_ACCEPTED.into())
     }
     /// The pictures that a person sent with a message, and None for one that is gone.
-    fn pictures(&self, _message: &str) -> Result<Vec<Option<Vec<u8>>>, String> {
+    fn pictures(&self, _message: &str) -> Pictures {
+        Err(NOT_ACCEPTED.into())
+    }
+    /// The same for what came back from one step, by the ids of `output`.
+    fn step_pictures(&self, _id: &str, _step: &str) -> Pictures {
         Err(NOT_ACCEPTED.into())
     }
     /// The files below a session's folder, like `files`. This and the next two are asked for computers that it trusts only.

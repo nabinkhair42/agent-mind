@@ -25,6 +25,9 @@ impl Handler for Folder {
     fn pictures(&self, message: &str) -> Result<Vec<Option<Vec<u8>>>, String> {
         if message == "message:s:1" { Ok(self.pictures.clone()) } else { Err("not here".into()) }
     }
+    fn step_pictures(&self, id: &str, step: &str) -> crate::questions::Pictures {
+        if (id, step) == ("session:s", "t") { Ok(self.pictures.clone()) } else { Err("not here".into()) }
+    }
 }
 
 fn file(nr: usize, name: &str, bytes: &[u8]) -> Attached {
@@ -72,6 +75,7 @@ async fn files_and_pictures_cross_and_only_inside_the_team() {
     }
 
     assert_eq!(b.pictures(&id, "message:s:1").await.unwrap(), ana.pictures);
+    assert_eq!(b.step_pictures(&id, "session:s", "t").await.unwrap(), ana.pictures);
     assert!(b.pictures(&id, "message:s:2").await.unwrap_err().to_string().contains("not here"));
 
     // Out of the team it gives and gets nothing.

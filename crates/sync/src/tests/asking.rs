@@ -486,6 +486,7 @@ impl Handler for Tells {
             asked: format!("{id} {step}"),
             text: Some("password=zebrafish1".into()),
             cut: 3,
+            pictures: 0,
         }))
     }
     fn work(&self, _: &str, from: &str) -> Result<Vec<Work>, String> {

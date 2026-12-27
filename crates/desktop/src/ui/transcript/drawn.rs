@@ -5,7 +5,7 @@ use super::prose::text_of;
 use super::rows::{Row, Told, copied, live};
 use super::{ENDS, Tail, Transcript, actions};
 use crate::theme;
-use crate::ui::files::sent_pictures;
+use crate::ui::files::{Whose, small_pictures};
 use crate::ui::{parts, secret};
 use agentmind_desktop::talk;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
@@ -178,9 +178,13 @@ pub(super) fn message(
     // Room for the line with Copy and the time, which stands in the free space below every other answer.
     let below = if !row.you && copy.is_some() || row.ended.is_some() { below.max(theme::COPY) } else { below };
     let last = ix + 1 == rows.len();
+    let sent = |count| {
+        small_pictures(&this.rich.files, &this.shared.backend, &Whose::Message(row.key), count, cx)
+            .max_w(relative(0.82))
+            .justify_end()
+    };
     if let Some(edit) = this.edit_of(row) {
-        let pictures = (row.pictures > 0)
-            .then(|| sent_pictures(&this.rich.files, &this.shared.backend, row.key, row.pictures, cx));
+        let pictures = (row.pictures > 0).then(|| sent(row.pictures));
         return div()
             .w_full()
             .flex()
@@ -230,7 +234,7 @@ pub(super) fn message(
             .w_full()
             .items_end()
             .gap(theme::CLOSE)
-            .child(sent_pictures(&this.rich.files, &this.shared.backend, row.key, count, cx))
+            .child(sent(count))
             .when(!row.body.is_empty(), |d| d.child(text)),
     };
     // Copy and the times stand in the free space below the message, so nothing moves.

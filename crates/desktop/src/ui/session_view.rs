@@ -12,7 +12,7 @@ use super::in_context::InContext;
 use super::links::Rich;
 use super::marks::Marks;
 use super::session_menu::Asked;
-use super::terminal::Terminal;
+use super::terminal::Terminals;
 use super::transcript::{Edited, OpenFile, Transcript};
 use super::{OpenSession, Shared, folded, now, still};
 use crate::changes_view::{Arranged, Changes, Unchanged};
@@ -64,7 +64,7 @@ pub struct SessionView {
     agents: Entity<Agents>,
     in_context: Entity<InContext>,
     /// While its tab was opened for this session.
-    terminal: Option<(Entity<Terminal>, Subscription)>,
+    terminals: Option<(Entity<Terminals>, Subscription)>,
     /// The person asked for it in this session, so it has a tab.
     with_context: bool,
     panes: Entity<ResizableState>,
@@ -184,7 +184,7 @@ impl SessionView {
             files,
             agents,
             in_context,
-            terminal: None,
+            terminals: None,
             with_context: false,
             panes: cx.new(|_| ResizableState::default()),
             on_changes: false,
@@ -214,7 +214,7 @@ impl SessionView {
         self.detail = None;
         self.tab = Tab::Changes;
         self.whole = false;
-        (self.with_context, self.terminal) = (false, None);
+        (self.with_context, self.terminals) = (false, None);
         self.commits.update(cx, |commits, cx| commits.clear(cx));
         let agent = words::speaker(session.agent);
         let at = match &session.computer {
@@ -399,7 +399,7 @@ impl Render for SessionView {
                 self.agents.focus_handle(cx),
             ]
             .into_iter()
-            .chain(self.terminal.as_ref().map(|(terminal, _)| terminal.focus_handle(cx)))
+            .chain(self.terminals.as_ref().map(|(terminals, _)| terminals.focus_handle(cx)))
             .any(|handle| handle.is_focused(window))
         {
             // The window became too narrow for the panel. Without a focus on the page no key would work.

@@ -6,7 +6,7 @@
 //! Everything that comes from another computer is checked here, and nothing of it is ever a path.
 
 use crate::error::Res;
-use crate::pictures::{self, LARGEST, LINE, MOST, OURS, Picture, copy, end, random, save};
+use crate::pictures::{self, LARGEST, LINE, MOST, OURS, Picture, copy, end, heic, random, save};
 use regex::{Captures, Regex};
 use serde::{Deserialize, Serialize};
 use std::borrow::Cow;
@@ -243,6 +243,8 @@ pub fn sendable(pictures: Vec<Picture>) -> Vec<Option<Vec<u8>>> {
             }
             Picture::Gone => return None,
         };
+        // The other computer may be no Mac.
+        let bytes = if heic::is(&bytes) { heic::jpeg(&bytes).ok()? } else { bytes };
         let size = bytes.len() as u64;
         end(&bytes).filter(|_| size <= LARGEST.min(room))?;
         room -= size;
@@ -259,7 +261,7 @@ pub fn received(pictures: Vec<Option<Vec<u8>>>) -> Vec<Picture> {
         .collect()
 }
 
-/// The most pictures of one message that another computer tells about.
+/// The most pictures of one message or one step that another computer tells about.
 pub const MOST_SHOWN: usize = 100;
 
 #[cfg(test)]

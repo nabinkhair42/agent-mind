@@ -4,7 +4,7 @@ use super::prose::text_of;
 use super::rows::{Done, Row, Shown, What, joined};
 use super::{OpenFile, Transcript, todos};
 use crate::theme;
-use crate::ui::files::leads;
+use crate::ui::files::{leads, small_pictures};
 use crate::ui::preview::on_rest;
 use crate::ui::{OpenSession, icons, secret};
 use agentmind_desktop::graph::Kind;
@@ -47,7 +47,7 @@ pub(super) fn done(rows: &[Row], ix: usize, done: &Done, view: &Entity<Transcrip
         _ => place.relative().when(below, |d| d.child(join().top_0().bottom_0())),
     };
     let place = match &done.what {
-        What::Printed { asked, quiet, text, said, .. } => {
+        What::Printed { asked, quiet, text, said, pictures, .. } => {
             let words = div()
                 .children(
                     (!asked.is_empty())
@@ -56,7 +56,11 @@ pub(super) fn done(rows: &[Row], ix: usize, done: &Done, view: &Entity<Transcrip
                 .children(
                     (!quiet.is_empty()).then(|| div().font_family(cx.theme().font_family.clone()).child(quiet.clone())),
                 )
-                .children((!text.is_empty()).then(|| secret::whole("printed", text, cx)));
+                .children((!text.is_empty()).then(|| secret::whole("printed", text, cx)))
+                .children(pictures.as_ref().map(|(step, count)| {
+                    let (files, backend) = (&view.read(cx).rich.files, &view.read(cx).shared.backend);
+                    small_pictures(files, backend, step, *count, cx).py(theme::TIGHT)
+                }));
             // The conversation takes the wheel from a plain area that scrolls, but not from one of the kit.
             let block = block(cx).when(*said, |d| d.font_family(cx.theme().font_family.clone()).text_size(theme::BODY));
             place.child(block.child(

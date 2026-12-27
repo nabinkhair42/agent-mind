@@ -2,10 +2,12 @@
 
 use super::tools::TELLS;
 use super::{Item, Kind, Res, codex_item, copilot_end, file, returns, texts, tool, transcript};
+use crate::attached::MOST_SHOWN;
 use crate::cursor;
 use crate::grok;
 use crate::ingest::{Agent, open};
 use crate::opencode;
+use crate::pictures::{self, Picture};
 use crate::secrets::clean;
 use crate::store::{clean_body, clip};
 use regex::Regex;
@@ -26,13 +28,20 @@ pub struct Output {
     pub text: Option<String>,
     /// How many lines stood before those.
     pub cut: usize,
+    /// How many pictures came back, which `Record::pictures` reads.
+    pub pictures: usize,
 }
 
 impl Output {
     /// What another computer sent, as far as it is believed here.
     pub fn checked(self) -> Self {
         let (text, cut) = self.text.filter(|text| text.len() <= LONGEST_OUTPUT).map(|text| end_of(&text)).unzip();
-        Self { asked: clean_body(&self.asked), text, cut: self.cut.saturating_add(cut.unwrap_or_default()) }
+        Self {
+            asked: clean_body(&self.asked),
+            text,
+            cut: self.cut.saturating_add(cut.unwrap_or_default()),
+            pictures: self.pictures.min(MOST_SHOWN),
+        }
     }
 }
 
@@ -47,22 +56,54 @@ pub fn record(conn: &Connection, owner: &str) -> Result<Option<Record>> {
     Ok(transcript(conn, owner)?.0.map(|path| Record { agent: Agent::of_source(&path), path }))
 }
 
+/// One step as the transcript has it.
+#[derive(Default)]
+struct Found {
+    asked: Option<(Kind, String)>,
+    back: Option<String>,
+    /// What came back with its pictures, in the agent's own form.
+    given: Value,
+}
+
 impl Record {
     /// What came back from the step with this id. None when the transcript or the step is gone, or when it is not a step
-    /// that opens: a file that the agent read is never given out this way.
-    // shortcut: it looks through the whole transcript, begin near the message if one of many hundred MB takes too long.
+    /// that opens: the text of a file that the agent read is never given out this way.
     pub fn output(&self, id: &str) -> Res<Option<Output>> {
+        let Found { asked, back, given } = self.find(id)?;
+        let pictures = pictures::returned(&given).count().min(MOST_SHOWN);
+        if pictures > 0 && matches!(asked, Some((Kind::Read, _))) {
+            return Ok(Some(Output { text: Some(String::new()), pictures, ..Output::default() }));
+        }
+        Ok(shows(asked, back)?.map(|output| Output { pictures, ..output }))
+    }
+
+    /// The pictures that came back from it.
+    pub fn pictures(&self, id: &str) -> Res<Vec<Picture>> {
+        let Found { asked, given, .. } = self.find(id)?;
+        let opens = asked.is_some_and(|(kind, _)| kind == Kind::Read || returns(kind));
+        let read = |data| pictures::decoded(data).filter(|bytes| pictures::end(bytes).is_some());
+        let all = pictures::returned(&given).take(if opens { MOST_SHOWN } else { 0 });
+        Ok(all.map(|data| read(data).map_or(Picture::Gone, Picture::Bytes)).collect())
+    }
+
+    // shortcut: it looks through the whole transcript, begin near the message if one of many hundred MB takes too long.
+    fn find(&self, id: &str) -> Res<Found> {
+        let mut found = Found::default();
         if let (Agent::OpenCode, Some((db, session))) = (self.agent, self.path.rsplit_once('#')) {
             let Some(part) = opencode::call(Path::new(db), session, id)?.filter(|_| !id.is_empty()) else {
-                return Ok(None);
+                return Ok(found);
             };
             let (name, state) = (part["name"].as_str().or(part["tool"].as_str()), &part["state"]);
             let over = matches!(state["status"].as_str(), Some("completed" | "error"));
-            return shows(Some(tool(name.unwrap_or_default(), &state["input"])), over.then(|| opencode::output(state)));
+            return Ok(Found {
+                asked: Some(tool(name.unwrap_or_default(), &state["input"])),
+                back: over.then(|| opencode::output(state)),
+                given: opencode::given(state),
+            });
         }
-        let Some(path) = file(&self.path).filter(|_| !id.is_empty()) else { return Ok(None) };
+        let Some(path) = file(&self.path).filter(|_| !id.is_empty()) else { return Ok(found) };
         let (mut reader, mut line) = (open(&path, 0)?, Vec::new());
-        let (mut asked, mut back): (Option<(Kind, String)>, Option<String>) = (None, None);
+        let Found { asked, back, given } = &mut found;
         loop {
             line.clear();
             if reader.read_until(b'\n', &mut line)? == 0 {
@@ -78,9 +119,9 @@ impl Record {
                 Agent::Claude => {
                     for part in row["message"]["content"].as_array().into_iter().flatten() {
                         if part["type"] == "tool_use" && part["id"] == id {
-                            asked = Some(tool(part["name"].as_str().unwrap_or_default(), &part["input"]));
+                            *asked = Some(tool(part["name"].as_str().unwrap_or_default(), &part["input"]));
                         } else if part["type"] == "tool_result" && part["tool_use_id"] == id {
-                            (back, over) = (Some(texts(&part["content"])), true);
+                            (*back, *given, over) = (Some(texts(&part["content"])), part["content"].clone(), true);
                         }
                     }
                 }
@@ -88,22 +129,26 @@ impl Record {
                     let (p, item) = (&row["payload"], &row["payload"]["item"]);
                     match p["type"].as_str() {
                         Some("function_call" | "custom_tool_call") if p["call_id"] == id => {
-                            asked = Some(tool(
+                            *asked = Some(tool(
                                 p["name"].as_str().unwrap_or_default(),
                                 if p["input"].is_null() { &p["arguments"] } else { &p["input"] },
                             ));
                         }
                         Some("function_call_output" | "custom_tool_call_output") if p["call_id"] == id => {
-                            back = Some(without_head(&texts(&p["output"])).into())
+                            *back = Some(without_head(&texts(&p["output"])).into());
+                            *given = p["output"].clone();
                         }
                         // It says better what the step was.
                         Some("item_completed") if item["id"] == id => {
                             let Some(Item { kind, about, output: printed }) = codex_item(item) else { continue };
                             let command = item["type"] == "CommandExecution";
-                            asked = Some((kind, if command { tool("shell", item).1 } else { about }));
+                            *asked = Some((kind, if command { tool("shell", item).1 } else { about }));
                             let answer = texts(&item["result"]["content"]);
                             let printed = if printed.is_empty() { answer } else { printed.into() };
-                            back = Some(printed).filter(|printed| command || !printed.is_empty()).or(back);
+                            *back = Some(printed).filter(|printed| command || !printed.is_empty()).or(back.take());
+                            if pictures::returned(&item["result"]["content"]).next().is_some() {
+                                *given = item["result"]["content"].clone();
+                            }
                             over = true;
                         }
                         _ => {}
@@ -113,36 +158,36 @@ impl Record {
                     let d = &row["data"];
                     match row["type"].as_str() {
                         Some("tool.execution_start") if d["toolCallId"] == id => {
-                            asked = Some(tool(d["toolName"].as_str().unwrap_or_default(), &d["arguments"]))
+                            *asked = Some(tool(d["toolName"].as_str().unwrap_or_default(), &d["arguments"]))
                         }
                         Some("tool.execution_complete") if d["toolCallId"] == id => {
-                            (back, over) = (Some(copilot_end(d).1.into()), true)
+                            (*back, over) = (Some(copilot_end(d).1.into()), true)
                         }
                         _ => {}
                     }
                 }
                 Agent::Cursor => {
                     if let Some(cursor::Tool { name, input, .. }) = cursor::tools(&row).find(|tool| tool.id == id) {
-                        asked = Some(tool(name, input));
+                        *asked = Some(tool(name, input));
                     } else if let Some((_, output)) = cursor::ended(&row).filter(|_| row["id"] == id) {
-                        (back, over) = (Some(output.into()), true);
+                        (*back, over) = (Some(output.into()), true);
                     }
                 }
                 Agent::Grok => {
                     if let Some(cursor::Tool { name, input, .. }) = grok::tools(&row).find(|tool| tool.id == id) {
-                        asked = Some(tool(name, input));
+                        *asked = Some(tool(name, input));
                     }
                     if let Some(end) = grok::ended(&row).filter(|end| end.id == id) {
-                        (back, over) = (Some(end.output), true);
+                        (*back, over) = (Some(end.output), true);
                     }
                 }
-                _ => return Ok(None),
+                _ => break,
             }
             if over {
                 break;
             }
         }
-        shows(asked, back)
+        Ok(found)
     }
 }
 
@@ -158,7 +203,7 @@ fn shows(asked: Option<(Kind, String)>, back: Option<String>) -> Res<Option<Outp
         return Err("It is too long to show here.".into());
     }
     let (text, cut) = end_of(&back);
-    Ok(Some(Output { asked, text: Some(text), cut }))
+    Ok(Some(Output { asked, text: Some(text), cut, ..Output::default() }))
 }
 
 /// Codex puts a few lines about a command before what it printed.

@@ -1,9 +1,11 @@
 //! The terminal of a session: the person's own shell in its folder. It goes on while other pages are open and while the window
 //! is closed, and ends with AgentMind. Nothing of it is stored or shared, and AgentMind never types into it by itself.
 
+mod bar;
 mod input;
 mod keys;
 mod screen;
+mod several;
 mod shell;
 
 use super::parts;
@@ -14,13 +16,18 @@ use crate::theme;
 use alacritty_terminal::grid::Scroll;
 use alacritty_terminal::selection::{Selection, SelectionType};
 use alacritty_terminal::term::TermMode;
+use bar::{Lines, Place};
 use gpui_kit::component::input::{Copy, Paste};
+use gpui_kit::component::scroll::Scrollbar;
 use gpui_kit::component::{ActiveTheme as _, Icon, IconName};
 use gpui_kit::*;
 use input::Typing;
 use screen::{AROUND, Letters, Paint, Under};
+pub use several::Terminals;
 use shell::{Shell, Size, Told};
+use std::cell::Cell;
 use std::path::PathBuf;
+use std::rc::Rc;
 
 /// What `keys::mouse` calls the wheel, and what it adds while the mouse moves.
 const WHEEL: u8 = 64;
@@ -33,7 +40,13 @@ pub fn bind_keys(cx: &mut App) {
     let ctrl = ["ctrl-b", "ctrl-k", "ctrl-n", "ctrl-[", "ctrl-/", "ctrl-q"];
     let ctrl = if cfg!(target_os = "macos") { &[][..] } else { &ctrl };
     cx.bind_keys(everywhere.iter().chain(ctrl).map(|keys| KeyBinding::new(keys, NoAction, Some("Terminal"))));
+    // Elsewhere VS Code has no key for it either: Ctrl+K belongs to the shell.
+    if cfg!(target_os = "macos") {
+        cx.bind_keys([KeyBinding::new("cmd-k", Clear, Some("Terminal"))]);
+    }
 }
+
+actions!(terminal, [Clear]);
 
 /// The shell has ended, by its own `exit` or because its session went away.
 pub struct Ended;
@@ -59,6 +72,8 @@ pub struct Terminal {
     size: Option<Size>,
     /// Where its first letter was drawn, and how large a letter is.
     drawn: Option<(Point<Pixels>, Letters)>,
+    /// The same for the scrollbar.
+    place: Rc<Cell<Place>>,
     focus: FocusHandle,
     /// What an input method has not finished yet.
     composing: String,
@@ -92,15 +107,12 @@ impl Terminal {
             first: None,
             size: None,
             drawn: None,
+            place: Rc::default(),
             focus: cx.focus_handle(),
             composing: String::new(),
             wheel: 0.,
             held: None,
         }
-    }
-
-    pub fn ended(&self) -> bool {
-        matches!(self.state, State::Ended)
     }
 
     /// Ends the shell and what runs in it.
@@ -210,6 +222,13 @@ impl Terminal {
     fn paste(&mut self, cx: &mut Context<Self>) {
         if let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) {
             self.send(keys::pasted(&text, self.mode()), cx);
+        }
+    }
+
+    /// A program with a page of its own draws that itself.
+    fn clear(&mut self, cx: &mut Context<Self>) {
+        if !self.mode().contains(TermMode::ALT_SCREEN) {
+            self.select(screen::clear, cx);
         }
     }
 
@@ -370,13 +389,16 @@ impl Terminal {
         }
     }
 
-    fn rows(this: &Entity<Self>, selected: impl Fn() -> bool) -> Vec<Row> {
+    fn rows(this: &Entity<Self>, selected: bool, keys: Option<Keystroke>) -> Vec<Row> {
         let item = |name: &'static str, icon: Icon, act: fn(&mut Self, &mut Context<Self>)| {
             let this = this.clone();
             Item::new(name, icon, move |_, cx| this.update(cx, act))
         };
-        let copy = Item { off: !selected(), ..item("Copy", IconName::Copy.into(), Self::copy) };
-        vec![Row::Item(copy), Row::Item(item("Paste", assets::IconName::ClipboardPaste.into(), Self::paste))]
+        vec![
+            Row::Item(Item { off: !selected, ..item("Copy", IconName::Copy.into(), Self::copy) }),
+            Row::Item(item("Paste", assets::IconName::ClipboardPaste.into(), Self::paste)),
+            Row::Item(Item { keys, ..item("Clear", assets::IconName::Eraser.into(), Self::clear) }),
+        ]
     }
 }
 
@@ -406,6 +428,7 @@ impl Render for Terminal {
                 view.update(cx, |this, cx| {
                     this.fit(letters.fit(bounds.size), dark, cx);
                     this.drawn = Some((corner, letters.clone()));
+                    this.place.set(Place { page: bounds, line: letters.cell.height });
                     let screen = this.shell().map(|shell| screen::read(&shell.screen.lock(), paint));
                     (corner, letters, screen, this.composing.clone())
                 })
@@ -419,27 +442,35 @@ impl Render for Terminal {
                 window.handle_input(&focus, Typing { terminal: painted, cursor }, cx);
             },
         );
+        let lines = self.shell().map(|shell| Lines { screen: shell.screen.clone(), place: self.place.clone() });
         let page = div()
             .id("terminal")
             .key_context("Terminal")
             .track_focus(&self.focus)
             .role(Role::Terminal)
             .aria_label("Terminal")
+            .relative()
             .size_full()
             .bg(cx.theme().title_bar)
             .cursor_text()
             .on_action(cx.listener(|this, _: &Copy, _, cx| this.copy(cx)))
             .on_action(cx.listener(|this, _: &Paste, _, cx| this.paste(cx)))
+            .on_action(cx.listener(|this, _: &Clear, _, cx| this.clear(cx)))
             .on_key_down(cx.listener(Self::key))
             .on_mouse_down(MouseButton::Left, cx.listener(Self::press))
             .on_mouse_move(cx.listener(Self::drag))
             .on_mouse_up(MouseButton::Left, cx.listener(Self::release))
             .on_mouse_up_out(MouseButton::Left, cx.listener(Self::release))
             .on_scroll(cx.listener(Self::scroll))
-            .child(draws.size_full());
+            .child(draws.size_full())
+            .children(lines.map(|lines| Scrollbar::vertical(&lines)));
         let (this, screen) = (cx.entity(), self.shell().map(|shell| shell.screen.clone()));
-        let selected = move || screen.as_ref().is_some_and(|screen| screen.lock().selection.is_some());
-        with_menu(page, "Terminal", None, move || Self::rows(&this, &selected)).into_any_element()
+        let keys = parts::keys(&Clear, cx);
+        let rows = move || {
+            let selected = screen.as_ref().is_some_and(|screen| screen.lock().selection.is_some());
+            Self::rows(&this, selected, keys.clone())
+        };
+        with_menu(page, "Terminal", None, rows).into_any_element()
     }
 }
 

@@ -14,6 +14,7 @@ use gpui_kit::component::{ActiveTheme as _, Icon, IconName, Sizable as _, h_flex
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use std::fs::File;
+use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
@@ -300,10 +301,10 @@ impl Chooser {
 /// Runs in the background.
 fn add(backend: &Backend, source: Source, folder: Option<&Path>, away: bool) -> Result<Added, String> {
     let copy = match &source {
-        Source::Bytes(bytes) => backend.keep_picture(&bytes[..])?,
+        Source::Bytes(bytes) => keep(backend, || Ok(&bytes[..]))?,
         // Opening anything else could wait for ever.
         Source::Path(path) if path.is_file() => {
-            backend.keep_picture(File::open(path).map_err(|_| "This file cannot be opened")?)?
+            keep(backend, || File::open(path).map_err(|_| "This file cannot be opened".to_string()))?
         }
         Source::Path(_) => None,
     };
@@ -322,6 +323,13 @@ fn add(backend: &Backend, source: Source, folder: Option<&Path>, away: bool) -> 
             mention::place(&path, folder).map(Added::File).ok_or("No agent can read the name of this file".into())
         }
         (None, Source::Path(_)) => Err("This file cannot be opened".into()),
+    }
+}
+
+fn keep<R: Read>(backend: &Backend, open: impl Fn() -> Result<R, String>) -> Result<Option<String>, String> {
+    match pictures::for_agents(open()?).map_err(|why| why.trim_end_matches('.').to_string())? {
+        Some(photo) => backend.keep_picture(&photo[..]),
+        None => backend.keep_picture(open()?),
     }
 }
 

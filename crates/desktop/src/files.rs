@@ -112,7 +112,7 @@ pub fn kind(name: &str) -> Option<Kind> {
         "json" | "jsonc" | "jsonl" | "yaml" | "yml" | "toml" | "ini" | "env" | "lock" | "xml" | "plist" | "csv"
         | "conf" => Kind::Data,
         "md" | "mdx" | "txt" | "log" | "pdf" => Kind::Text,
-        "png" | "jpg" | "jpeg" | "gif" | "webp" | "svg" | "ico" => Kind::Picture,
+        "png" | "jpg" | "jpeg" | "gif" | "webp" | "heic" | "heif" | "svg" | "ico" => Kind::Picture,
         _ => return None,
     };
     (!stem.is_empty()).then_some(kind)
