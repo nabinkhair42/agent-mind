@@ -1,4 +1,4 @@
-//! Files and sessions in the text, as chips.
+//! Files, sessions and skills in the text, as chips.
 
 use super::Chooser;
 use crate::theme;
@@ -46,6 +46,11 @@ pub fn with_chips(text: Textarea, chooser: &Entity<Chooser>) -> Textarea {
                     None => (icon, session.map_or(Beside::Words(name.clone()), Beside::Session)),
                 }
             }
+            None if name.starts_with(['/', '$']) => {
+                let listed = chooser.commands.iter().flatten().flatten().find(|command| command.name == name[1..]);
+                let about = listed.map(|command| command.about.clone()).filter(|about| !about.is_empty());
+                (Icon::new(Lucide::SquareSlash), Beside::Words(about.map_or(name.clone(), Into::into)))
+            }
             None => (Icon::new(Lucide::File), Beside::Words(name.clone())),
         };
         let blue = Tone::You.color(cx.theme());
@@ -69,7 +74,7 @@ pub fn with_chips(text: Textarea, chooser: &Entity<Chooser>) -> Textarea {
 pub(super) fn token(name: &str, what: Option<&Named>) -> InlineToken {
     let label = match what {
         Some(Named::File(path)) => shown(path).or(path.trim_end_matches('/').rsplit('/').next()).unwrap_or(path),
-        _ => name.trim_start_matches('@').trim_matches('"'),
+        _ => name.trim_start_matches(['@', '/', '$']).trim_matches('"'),
     };
     InlineToken::new(name.to_string(), name.to_string()).with_label(label.to_string())
 }

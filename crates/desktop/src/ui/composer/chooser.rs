@@ -206,12 +206,17 @@ pub struct Chooser {
 impl Chooser {
     pub fn new(shared: Shared, text: &Entity<TextareaState>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let watch = [
-            cx.subscribe_in(text, window, |this, _, event: &InputEvent, _, cx| match event {
+            cx.subscribe_in(text, window, |this, _, event: &InputEvent, window, cx| match event {
                 InputEvent::Change => {
                     this.looks = looks::color(&this.text, cx);
                     let typed = this.pictures.untyped == 0;
                     this.pictures.untyped = this.pictures.untyped.saturating_sub(1);
-                    this.follow(typed, cx)
+                    let command = matches!(this.open, Some(Open::Fitting(Asks::Command, ..)));
+                    this.follow(typed, cx);
+                    // A whole name that was typed stands out like one that was chosen.
+                    if command && this.open.is_none() {
+                        cx.defer_in(window, |this, window, cx| this.put_chips(window, cx));
+                    }
                 }
                 InputEvent::Blur => drop(this.close(cx)),
                 _ => {}
@@ -289,9 +294,11 @@ impl Chooser {
 
     fn content(&self, text: String) -> InputContent {
         let plain = InputContent::new(text.clone());
-        let drafts = self.shared.drafts();
-        let named = mention::mentions(&text, &drafts.named).into_iter();
-        named.fold(plain, |content, (range, name)| {
+        let (drafts, known) = (self.shared.drafts(), self.shared.backend.skills());
+        let mut named = mention::mentions(&text, &drafts.named);
+        named.extend(mention::skills(&text, &known));
+        named.sort_by_key(|(range, _)| range.start);
+        named.into_iter().fold(plain, |content, (range, name)| {
             content.clone().with_token(range, token(name, drafts.named.get(name))).unwrap_or(content)
         })
     }
@@ -301,7 +308,7 @@ impl Chooser {
         let words = self.text.read(cx).value().to_string();
         let names = mention::names(&words);
         if names.is_empty() {
-            return;
+            return self.put_chips(window, cx);
         }
         let known: Vec<_> = {
             // Once for each session: the filter is slow. Of two with one name the first counts.
@@ -339,7 +346,8 @@ impl Chooser {
         let chips: Vec<_> = text.tokens().iter().map(|token| token.range()).collect();
         let new: Vec<_> = {
             let drafts = self.shared.drafts();
-            let named = mention::mentions(&words, &drafts.named).into_iter();
+            let known = self.shared.backend.skills();
+            let named = mention::mentions(&words, &drafts.named).into_iter().chain(mention::skills(&words, &known));
             let new =
                 named.filter(|(range, _)| chips.iter().all(|chip| chip.end <= range.start || range.end <= chip.start));
             new.map(|(range, name)| (range, token(name, drafts.named.get(name)))).collect()
@@ -514,6 +522,7 @@ impl Chooser {
                 Some(token)
             }
             Row::Session(session, _) => Some(token(&self.name_session(session, cx), None)),
+            Row::Command(command) => Some(token(&format!("{sign}{}", command.name), None)),
             _ => None,
         };
         // Later, because the text tells this list about every change.
@@ -521,7 +530,7 @@ impl Chooser {
         window.defer(cx, move |window, cx| {
             text.update(cx, |text, cx| {
                 match (row, open) {
-                    (Row::File(_) | Row::Session(..), Open::Fitting(_, mut range, _)) => {
+                    (Row::File(_) | Row::Session(..) | Row::Command(_), Open::Fitting(_, mut range, _)) => {
                         // The cursor can stand within the whole name, which must not be left behind the chip.
                         if let Some(name) = token.as_ref().map(|token| token.id().to_string())
                             && text.value()[range.start..].starts_with(&name)
@@ -535,12 +544,6 @@ impl Chooser {
                         if done && !spaced {
                             text.replace(" ", window, cx);
                         }
-                    }
-                    (Row::Command(command), Open::Fitting(_, mut range, _)) => {
-                        // Not a second space.
-                        range.end += usize::from(text.value()[range.end..].starts_with(' '));
-                        text.set_selected_range(range, cx);
-                        text.replace(format!("{sign}{} ", command.name), window, cx);
                     }
                     (Row::Add(what @ (Add::File | Add::Session), _), _) => {
                         let glued = text.value()[..text.selected_range().start].ends_with(|c: char| !c.is_whitespace());

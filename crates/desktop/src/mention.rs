@@ -8,6 +8,7 @@ use std::ops::Range;
 use std::path::Path;
 use std::sync::Arc;
 
+const OPENS: [char; 9] = ['(', '[', '{', '"', '\'', '“', '‘', '„', '«'];
 /// More rows than anybody reads. Typing on is faster than scrolling.
 pub const MOST: usize = 100;
 
@@ -29,7 +30,7 @@ pub fn asks(text: &str, caret: usize) -> Option<(Asks, Range<usize>)> {
     let begins = |at: usize| match before[at..].strip_prefix('/') {
         // What stands before the bracket or the quote tells `(/review` from `[the docs](/api` and `"$HOME"/bin`.
         Some(typed) => {
-            let word = before[..at].trim_end_matches(['(', '[', '{', '"', '\'', '“', '‘', '„', '«']);
+            let word = before[..at].trim_end_matches(OPENS);
             !typed.contains(|c: char| c == '/' || c.is_whitespace())
                 && (word.is_empty() || word.ends_with(char::is_whitespace))
         }
@@ -234,6 +235,22 @@ pub fn names(text: &str) -> Vec<&str> {
 
 /// The address of a session in the Markdown of a message.
 pub const SESSION: &str = "session:";
+/// The same for a skill.
+pub const SKILL: &str = "skill:";
+
+/// The skill or command that begins at `at`, with its sign: `/ship`, or `$ship` for Codex.
+fn skill<'a>(text: &'a str, at: usize, known: &HashSet<String>) -> Option<&'a str> {
+    let begins = text[..at].trim_end_matches(OPENS).chars().next_back().is_none_or(char::is_whitespace);
+    let word = text[at..].split(char::is_whitespace).next()?;
+    let whole = word.trim_end_matches(|c: char| ".,;:!?)]}\"'”’»".contains(c));
+    let name = whole.strip_prefix(['/', '$'])?;
+    (begins && known.contains(name)).then_some(whole)
+}
+
+pub fn skills<'a>(text: &'a str, known: &HashSet<String>) -> Vec<(Range<usize>, &'a str)> {
+    let signs = text.match_indices(['/', '$']);
+    signs.filter_map(|(at, _)| skill(text, at, known).map(|name| (at..at + name.len(), name))).collect()
+}
 
 /// The sessions in the quotes below a sent text: the id of each, and its words in the sentence.
 pub fn quoted(text: &str) -> Vec<(&str, &str)> {
@@ -251,8 +268,8 @@ pub fn sentence(text: &str) -> &str {
     &text[..end.unwrap_or(text.len())]
 }
 
-/// The same in Markdown, as the window shows it: the files and sessions that it names stand out as in the box.
-pub fn told(text: &str) -> String {
+/// The same in Markdown, as the window shows it: the files, sessions and skills that it names stand out as in the box.
+pub fn told(text: &str, skills: &HashSet<String>) -> String {
     let mut sessions = quoted(text);
     sessions.retain(|(id, _)| !id.contains(|c: char| c.is_whitespace() || "<>".contains(c)));
     let text = sentence(text);
@@ -264,17 +281,27 @@ pub fn told(text: &str) -> String {
             out += if fenced || fence { "\n" } else { "  \n" };
         }
         fenced ^= fence;
-        if fenced || fence { out += line } else { named(line, &sessions, &mut out) }
+        if fenced || fence { out += line } else { named(line, &sessions, skills, &mut out) }
     }
     out
 }
 
 /// One line of it, outside of blocks of code.
-fn named(line: &str, sessions: &[(&str, &str)], out: &mut String) {
+fn named(line: &str, sessions: &[(&str, &str)], skills: &HashSet<String>, out: &mut String) {
+    let link = |title: &str, scheme: &str, id: &str| {
+        let sign = |c: char| ['\\', c].into_iter().skip(!c.is_ascii_punctuation() as usize);
+        format!("[{}](<{scheme}{id}>)", title.chars().flat_map(sign).collect::<String>())
+    };
     let mut from = 0;
-    while let Some(at) = line[from..].find('@').map(|ix| from + ix) {
+    while let Some(at) = line[from..].find(['@', '/', '$']).map(|ix| from + ix) {
         out.push_str(&line[from..at]);
         let rest = &line[at..];
+        if !rest.starts_with('@') {
+            let name = skill(line, at, skills).filter(|_| line[..at].matches('`').count().is_multiple_of(2));
+            *out += &name.map_or(rest[..1].into(), |name| link(name, SKILL, &name[1..]));
+            from = at + name.map_or(1, str::len);
+            continue;
+        }
         let begins = !line[..at].ends_with(|c: char| c.is_ascii_alphanumeric() || "/._-+\"`".contains(c))
             && line[..at].matches('`').count().is_multiple_of(2);
         let session = sessions.iter().filter(|(_, name)| rest.starts_with(name)).max_by_key(|(_, name)| name.len());
@@ -290,13 +317,7 @@ fn named(line: &str, sessions: &[(&str, &str)], out: &mut String) {
         from = at
             + match (session, file) {
                 (Some((id, name)), _) if begins => {
-                    let title: String = name
-                        .trim_start_matches('@')
-                        .trim_matches('"')
-                        .chars()
-                        .flat_map(|c| ['\\', c].into_iter().skip(!c.is_ascii_punctuation() as usize))
-                        .collect();
-                    *out += &format!("[{title}](<{SESSION}{id}>)");
+                    *out += &link(name.trim_start_matches('@').trim_matches('"'), SESSION, id);
                     name.len()
                 }
                 (None, Some((path, len))) if begins => {

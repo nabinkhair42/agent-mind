@@ -33,7 +33,7 @@ impl Transcript {
                     let (page, fixed) = (engine.messages(&id, place), engine.keeps_messages(&id));
                     let opened = matches!(place, Place::Latest | Place::Around(_));
                     let early = page.as_ref().ok().filter(|_| opened || id.contains(":@")).cloned();
-                    ((page.map(rows), early), fixed)
+                    ((page.map(|page| rows(page, &engine.skills())), early), fixed)
                 })
                 .await;
             let _ = this.update(cx, |this, cx| {
@@ -63,9 +63,10 @@ impl Transcript {
         cx.spawn(async move |this, cx| {
             // A problem is told when somebody opens a line, and by the live part.
             let found = cx
-                .background_spawn(
-                    async move { backend.late_work(&id, page).ok().flatten().map(|page| rows(page).rows) },
-                )
+                .background_spawn(async move {
+                    let page = backend.late_work(&id, page).ok().flatten()?;
+                    Some(rows(page, &backend.skills()).rows)
+                })
                 .await;
             let _ = this.update(cx, |this, cx| {
                 if let Some(rows) = found.filter(|_| this.session == Some(session)) {

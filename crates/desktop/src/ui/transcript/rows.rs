@@ -190,7 +190,7 @@ pub(super) struct Rows {
 }
 
 /// Runs in the background.
-pub(super) fn rows(page: Page) -> Rows {
+pub(super) fn rows(page: Page, skills: &HashSet<String>) -> Rows {
     let mut rows = Vec::with_capacity(page.messages.len());
     for m in page.messages {
         let you = m.who == "user";
@@ -220,7 +220,7 @@ pub(super) fn rows(page: Page) -> Rows {
         let plain = you.then(|| plain(words));
         let asked = (you && m.body.chars().count() <= BODY && !copy.as_ref().is_some_and(|words| secret::any(words)))
             .then(|| words.to_string().into());
-        let body = if you { shown(own) } else { secret::markdown(&m.body).into() };
+        let body = if you { shown(own, skills) } else { secret::markdown(&m.body).into() };
         let (files, commits) = (m.files.len(), m.commits.len());
         let worked = words::worked(m.after.filter(|_| !you), files, commits, m.worked)
             .map(|label| (What::Line { label: label.into(), thought: false }, m.worked || files + commits > 0));
@@ -262,8 +262,8 @@ pub(super) fn goes_on(key: i64, agent: Option<Agent>, who: &str) -> Row {
     row(key, usize::MAX, 0, What::GoesOn(agent, who.to_string().into()), Vec::new())
 }
 
-pub(super) fn shown(text: &str) -> SharedString {
-    secret::markdown(&mention::told(text)).into()
+pub(super) fn shown(text: &str, skills: &HashSet<String>) -> SharedString {
+    secret::markdown(&mention::told(text, skills)).into()
 }
 
 /// What Copy gives below a message: a person's, or an answer, which is the last thing the agent said before the person did.

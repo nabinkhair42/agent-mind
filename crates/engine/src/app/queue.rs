@@ -2,12 +2,18 @@ use super::work::{folder, shown_path};
 use super::{App, Choice, Command, Reply, hide, text};
 use crate::graph::Agent;
 use agentmind::live::Answer;
-use agentmind::store::Store;
+use agentmind::store::{Store, held};
 use agentmind::{attached, pictures, turns};
 use agentmind_changes as changes;
 use agentmind_messaging as messaging;
 use agentmind_sync::{self as sync, Near};
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+/// Where the graph keeps the names of the skills. Another device never gets this row.
+const SKILLS: &str = "skills";
+const MOST_SKILLS: usize = 5000;
 
 impl App {
     /// Refuses a computer, or the one that has a session, when its AgentMind is too old for pictures and files. One that is
@@ -171,14 +177,45 @@ impl App {
                 messaging::finished_commands(&store, &homes, session.trim_start_matches("session:")).map_err(text)?
             }
         };
-        Ok(all.into_iter().filter_map(offered).collect())
+        Ok(self.know(all))
     }
 
     /// The commands and skills that a new task in a folder of this computer can name. Can take ten seconds.
     pub fn task_commands(&self, agent: Agent, folder: &str) -> Reply<Vec<Command>> {
         let store = Store::open(&self.folders.graph()).map_err(text)?;
         let all = messaging::task_commands(&store, &self.folders.homes(), agent, None, Path::new(folder));
-        Ok(all.map_err(text)?.into_iter().filter_map(offered).collect())
+        Ok(self.know(all.map_err(text)?))
+    }
+
+    pub(super) fn know(&self, listed: Vec<Command>) -> Vec<Command> {
+        let listed: Vec<_> = listed.into_iter().filter_map(offered).collect();
+        if let Ok(graph) = self.graph() {
+            self.load_skills(&graph.store()); // An agent can answer before the first overview.
+        }
+        let known = self.skills();
+        if listed.iter().any(|command| !known.contains(&command.name)) && known.len() < MOST_SKILLS {
+            let all: HashSet<_> = known.iter().cloned().chain(listed.iter().map(|one| one.name.clone())).collect();
+            let kept = serde_json::to_string(&all).unwrap_or_default();
+            if let Err(e) = self.graph().and_then(|graph| graph.store().set_meta(SKILLS, &kept).map_err(text)) {
+                eprintln!("agentmind: the names of the skills were not kept: {e}");
+            }
+            *held(&self.skills) = Arc::new(all);
+        }
+        listed
+    }
+
+    /// The names that stand out in a text. Only from memory, so the window's thread can ask.
+    pub fn skills(&self) -> Arc<HashSet<String>> {
+        held(&self.skills).clone()
+    }
+
+    pub(super) fn load_skills(&self, store: &Store) {
+        let mut known = held(&self.skills);
+        if known.is_empty()
+            && let Some(kept) = store.meta(SKILLS).ok().flatten().and_then(|kept| serde_json::from_str(&kept).ok())
+        {
+            *known = Arc::new(kept);
+        }
     }
 
     /// The text that stands for a session a person tagged with `@`: a quote with what is known about it now, and how

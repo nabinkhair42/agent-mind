@@ -59,6 +59,7 @@ impl App {
         let (live, near) = self.live()?;
         let mut sessions = graph.sessions(&live).map_err(text)?;
         let store = graph.list();
+        self.load_skills(&store);
         let agents_working = graph::agents_working(&store.conn, &live).map_err(text)?;
         let computers = store.computers().map_err(text)?;
         *held(&self.numbers) = computers.iter().map(|(n, (id, _))| (*n, id.clone())).collect();

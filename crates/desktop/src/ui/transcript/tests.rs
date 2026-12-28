@@ -87,7 +87,7 @@ fn a_teammates_words_stand_without_the_note_for_the_agent() {
 }
 
 pub(super) fn page(messages: Vec<agentmind_desktop::graph::Message>) -> Vec<Row> {
-    rows(Page { messages, older: false, newer: false, today: "2026-01-31".into() }).rows
+    rows(Page { messages, older: false, newer: false, today: "2026-01-31".into() }, &["ship".into()].into()).rows
 }
 
 /// Each row as it reads, with a sign for one that opens.
@@ -673,4 +673,23 @@ fn the_page_keys_move_the_conversation_and_come_back_to_its_end(cx: &mut TestApp
     assert_ne!(step(-0.8), up);
     assert_eq!(step(0.8), up);
     assert_eq!([step(0.8), step(0.8)], [end.clone(), end], "at its end, which it follows again");
+}
+
+#[gpui_kit::test]
+fn a_skill_that_a_person_named_is_a_chip_in_the_message(cx: &mut TestAppContext) {
+    let (view, cx) = window("skill", Live::default(), cx);
+    let chips = |cx: &mut VisualTestContext| {
+        cx.run_until_parked();
+        cx.update(|window, cx| {
+            window.render_frame(cx);
+            window.find_all("skill").iter().map(|chip| chip.label().unwrap().to_string()).collect::<Vec<_>>()
+        })
+    };
+    assert!(chips(cx).is_empty());
+    view.update(cx, |view, cx| {
+        let said = [message(10, "user", "learn from /ship and /etc"), message(11, "agent", "Read /ship")];
+        view.add(Place::Latest, Rows { rows: page(said.into()), ..Rows::default() }, cx);
+        view.settle(cx);
+    });
+    assert_eq!(chips(cx), ["Skill ship"], "an agent writes as it likes");
 }

@@ -76,15 +76,15 @@ fn a_file_from_anywhere_is_named_as_the_agent_finds_it() {
 #[test]
 fn a_sent_text_shows_its_files_and_sessions_without_the_quotes() {
     assert_eq!(
-        told("See @src/cart.rs, and\nwrite to ana@shop.rs @me"),
+        told("See @src/cart.rs, and\nwrite to ana@shop.rs @me", &HashSet::new()),
         "See `src/cart.rs`, and  \nwrite to ana@shop.rs @me"
     );
-    assert_eq!(told("In @\"my notes/a b.md\" now"), "In [](<my notes/a b.md>) now");
-    assert_eq!(told("```\n@src/a.rs\n\nx\n```\n`@b.rs`"), "```\n@src/a.rs\n\nx\n```  \n`@b.rs`");
+    assert_eq!(told("In @\"my notes/a b.md\" now", &HashSet::new()), "In [](<my notes/a b.md>) now");
+    assert_eq!(told("```\n@src/a.rs\n\nx\n```\n`@b.rs`", &HashSet::new()), "```\n@src/a.rs\n\nx\n```  \n`@b.rs`");
     let quote = |id: &str| format!("{QUOTED} More:\n> session: session:{id}\n> title: a\n\nb");
     let sent = format!("As in @\"Fix *it*\" and @Cart\n\n@\"Fix *it*\"\n{}\n\n@Cart\n{}", quote("x"), quote("y"));
     let shown = "As in [Fix \\*it\\*](<session:session:x>) and [Cart](<session:session:y>)";
-    assert_eq!(told(&sent), shown);
+    assert_eq!(told(&sent, &HashSet::new()), shown);
     let ask = |id: &str| {
         format!(
             "{}\nOnly if you need more than that, ask the session: `'/My Apps/agentmind' ask session:{id} \"<your question>\"`. Only when the person asks you to hand work over to it: `'/My Apps/agentmind' tell session:{id} \"<the work>\"`.",
@@ -92,14 +92,17 @@ fn a_sent_text_shows_its_files_and_sessions_without_the_quotes() {
         )
     };
     assert_eq!(
-        told(&format!("As in @\"Fix *it*\" and @Cart\n\n@\"Fix *it*\"\n{}\n\n@Cart\n{}", ask("x"), ask("y"))),
+        told(
+            &format!("As in @\"Fix *it*\" and @Cart\n\n@\"Fix *it*\"\n{}\n\n@Cart\n{}", ask("x"), ask("y")),
+            &HashSet::new()
+        ),
         shown
     );
     // The longer one, with which another agent goes on. It can hold such a quote itself.
     let all = format!(
         "Continue the work of @Cart now\n\n@Cart\n{QUOTED} More:\n> session: session:x\n> folder: /shop\nThe last messages there:\n> user: See @Old\n> \n> @Old\n> {QUOTED}\n> > session: session:y\nFor more"
     );
-    assert_eq!(told(&all), "Continue the work of [Cart](<session:session:x>) now");
+    assert_eq!(told(&all, &HashSet::new()), "Continue the work of [Cart](<session:session:x>) now");
 }
 
 #[test]
@@ -223,4 +226,36 @@ fn fifty_thousand_files_are_searched_at_once() {
         println!("{query:?}: {quickest:?}");
         assert!(quickest.as_millis() < 1000);
     }
+}
+
+#[test]
+fn a_skill_stands_out_where_it_is_known_and_nothing_else_does() {
+    let known: HashSet<String> = ["ship", "vercel:react-best-practices", "deep_dive"].map(String::from).into();
+    let told = |text: &str| told(text, &known);
+    assert_eq!(
+        told("learn from /vercel:react-best-practices."),
+        "learn from [\\/vercel\\:react\\-best\\-practices](<skill:vercel:react-best-practices>)."
+    );
+    assert_eq!(told("$ship (/ship) @a.rs"), "[\\$ship](<skill:ship>) ([\\/ship](<skill:ship>)) `a.rs`");
+    assert_eq!(told("/deep_dive\n/ship"), "[\\/deep\\_dive](<skill:deep_dive>)  \n[\\/ship](<skill:ship>)");
+    for plain in [
+        "/shipping",
+        "/etc/ship",
+        "a/ship",
+        "and/ship",
+        "~/ship",
+        "$HOME/ship",
+        "https://ship",
+        "`/ship`",
+        "`use /ship`",
+        "/ ship",
+        "/",
+        "$",
+    ] {
+        assert_eq!(told(plain), plain);
+    }
+    assert_eq!(told("```\n/ship\n```"), "```\n/ship\n```");
+    let text = "Größe /ship, dann $deep_dive";
+    let found: Vec<_> = skills(text, &known).into_iter().map(|(range, name)| (&text[range], name)).collect();
+    assert_eq!(found, [("/ship", "/ship"), ("$deep_dive", "$deep_dive")]);
 }

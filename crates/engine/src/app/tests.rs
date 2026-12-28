@@ -173,3 +173,26 @@ fn a_finished_session_is_looked_for_until_its_agent_said_whether_it_goes_on() {
     drop(app);
     std::fs::remove_dir_all(root).unwrap();
 }
+
+#[test]
+fn the_names_of_skills_are_known_after_a_restart_too() {
+    let data = std::env::temp_dir().join(format!("agentmind-skills-{}", std::process::id()));
+    std::fs::create_dir_all(&data).unwrap();
+    let open = || App::open(Folders { data: data.clone(), ..Folders::default() }).unwrap();
+    let listed = |names: &[&str]| {
+        names.iter().map(|name| Command { name: (*name).into(), about: String::new() }).collect::<Vec<_>>()
+    };
+    let app = open();
+    assert_eq!(app.know(listed(&["ship", "a b"])).len(), 1);
+    app.know(listed(&["tidy"]));
+    drop(app);
+    let app = open();
+    app.overview().unwrap();
+    assert_eq!(*app.skills(), ["ship", "tidy"].map(String::from).into());
+    drop(app);
+    let app = open();
+    app.know(listed(&["new"]));
+    assert_eq!(app.skills().len(), 3, "an agent can answer before the first overview");
+    drop(app); // Windows does not delete an open file.
+    std::fs::remove_dir_all(data).unwrap();
+}

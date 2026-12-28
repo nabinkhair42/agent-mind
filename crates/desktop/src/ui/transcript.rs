@@ -293,6 +293,7 @@ impl Transcript {
         if self.pending == pending && self.tail.working == working && self.tail.behind == behind {
             return;
         }
+        let skills = self.shared.backend.skills();
         let row = |p: &Pending| {
             let text = noted(&p.text);
             let (pictures, words) = split(&text);
@@ -301,8 +302,14 @@ impl Transcript {
                     .files
                     .update(cx, |files, cx| files.prepare_pending(p.key, p.text.clone(), &self.shared.backend, cx));
             }
-            let message =
-                Row { key: p.key, you: true, time: "Now".into(), body: shown(words), pictures, ..Row::default() };
+            let message = Row {
+                key: p.key,
+                you: true,
+                time: "Now".into(),
+                body: shown(words, &skills),
+                pictures,
+                ..Row::default()
+            };
             p.goes_on
                 .map(|agent| goes_on(p.key, Some(agent), words::speaker(Some(agent))))
                 .into_iter()

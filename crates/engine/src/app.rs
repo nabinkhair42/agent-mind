@@ -65,7 +65,7 @@ pub use agentmind_sync::{
     Found, INVITE_LIFE, Invited, Link, Looking, MAX_NAME, Nearby, Over, Reach, Step, Why, only_nearby,
 };
 pub use agentmind_sync::{Opened, What};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs::{File, TryLockError};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, OnceLock};
@@ -91,6 +91,8 @@ pub struct App {
     /// By the computer and the agent, the modes for a new task of an agent that has to be asked for them.
     task_modes: Mutex<HashMap<(String, &'static str), Vec<Mode>>>,
     choices: Arc<Choices>,
+    /// The names of all skills and commands that an agent ever listed here, also before the last start.
+    skills: Mutex<Arc<HashSet<String>>>,
     numbers: Mutex<HashMap<i64, String>>,
     /// Those that the person added. Only this engine changes them.
     accounts: Mutex<Accounts>,
@@ -258,6 +260,7 @@ impl App {
             opening: Mutex::default(),
             background: Mutex::default(),
             task_modes: Mutex::default(),
+            skills: Mutex::default(),
             _lock: lock,
         }
     }

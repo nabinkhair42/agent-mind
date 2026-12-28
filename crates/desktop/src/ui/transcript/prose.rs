@@ -14,7 +14,7 @@ use gpui_kit::component::text::{
     InlineElement, InlineRenderContext, MarkdownNode, MarkdownParseContext, MarkdownPlugin, TextView, TextViewState,
     TextViewStyle,
 };
-use gpui_kit::component::{ActiveTheme as _, h_flex};
+use gpui_kit::component::{ActiveTheme as _, Icon, h_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
@@ -46,6 +46,7 @@ pub fn prose(
     wide.overflow.x = Some(Overflow::Scroll);
     let text = text
         .plugin(InSession(view.clone()))
+        .plugin(InSkill)
         .plugin(secret::InMarkdown::Sentence)
         .plugin(secret::InMarkdown::InlineCode)
         .plugin(secret::InMarkdown::Block)
@@ -152,5 +153,35 @@ impl MarkdownPlugin for InSession {
                     .on_click(move |_, _, cx| view.update(cx, |_, cx| cx.emit(open.clone())))
             }),
         )
+    }
+}
+
+struct InSkill;
+
+impl MarkdownPlugin for InSkill {
+    fn name(&self) -> &str {
+        "skill"
+    }
+
+    fn parse(&self, node: &Node, _: &MarkdownParseContext<'_>) -> Option<MarkdownNode> {
+        let Node::Link(link) = node else { return None };
+        let name = link.url.strip_prefix(mention::SKILL)?;
+        Some(MarkdownNode::new("skill", SharedString::from(name.to_string())).text(node.to_string()))
+    }
+
+    fn render_inline(
+        &self,
+        node: &MarkdownNode,
+        at: &InlineRenderContext,
+        _: &mut Window,
+        cx: &mut App,
+    ) -> Option<InlineElement> {
+        let name = node.data::<SharedString>()?.clone();
+        let chip = chip("skill", Icon::new(assets::IconName::SquareSlash), cx)
+            .font_family(cx.theme().font_family.clone())
+            .text_size(theme::BODY)
+            .aria_label(format!("Skill {name}"))
+            .child(div().min_w_0().truncate().text_color(cx.theme().foreground).child(name));
+        in_line(at, chip.test_support())
     }
 }

@@ -77,6 +77,10 @@ fn rows(page: &Entity<Page>, cx: &mut VisualTestContext) -> Vec<String> {
     })
 }
 
+fn chips(page: &Entity<Page>, cx: &mut VisualTestContext) -> Vec<String> {
+    page.read_with(cx, |page, cx| page.text.read(cx).tokens().iter().map(|one| one.token().id().to_string()).collect())
+}
+
 fn value(page: &Entity<Page>, cx: &mut VisualTestContext) -> String {
     page.read_with(cx, |page, cx| page.text.read(cx).value().to_string())
 }
@@ -93,6 +97,7 @@ fn a_skill_is_found_and_taken_within_a_text(cx: &mut TestAppContext) {
         assert_eq!(typed(&page, target, "learn from /vercel-react", cx), fitting);
         cx.simulate_keystrokes("enter");
         assert_eq!((value(&page, cx).as_str(), rows(&page, cx).len()), (written, 0));
+        assert_eq!(chips(&page, cx), [written[11..].trim_end()]);
     }
     assert_eq!(page.read_with(cx, |page, _| page.sent), 0);
 
@@ -103,6 +108,28 @@ fn a_skill_is_found_and_taken_within_a_text(cx: &mut TestAppContext) {
     answer(&page, Some(["a", "b", "c", "d", "vercel-react-view"]), cx);
     cx.simulate_keystrokes("enter");
     assert_eq!(value(&page, cx), "from /vercel-react-view now on");
+}
+
+#[gpui_kit::test]
+fn a_known_skill_is_a_chip_also_when_it_was_typed_pasted_or_kept(cx: &mut TestAppContext) {
+    let (page, cx) = page("known", cx);
+    let data = std::env::temp_dir().join(format!("agentmind-known-{}", std::process::id()));
+    let store = agentmind::store::Store::open(&data.join("graph.db")).unwrap();
+    store.set_meta("skills", r#"["ship","compact"]"#).unwrap();
+    page.read_with(cx, |page, cx| page.chooser.read(cx).shared.backend.overview().map(drop)).unwrap();
+    typed(&page, session(Agent::Claude), "use /ship", cx);
+    assert!(chips(&page, cx).is_empty(), "it can go on");
+    cx.simulate_input(" and /etc now");
+    cx.run_until_parked();
+    assert_eq!((value(&page, cx).as_str(), chips(&page, cx)), ("use /ship and /etc now", vec!["/ship".to_string()]));
+    let content = page.update(cx, |page, cx| page.chooser.update(cx, |chooser, cx| chooser.show("/compact it", cx).0));
+    page.update_in(cx, |page, window, cx| page.text.update(cx, |text, cx| text.set_value(content, window, cx)));
+    assert_eq!(chips(&page, cx), ["/compact"]);
+    page.update_in(cx, |page, window, cx| {
+        page.text.update(cx, |text, cx| text.set_value("pasted $ship", window, cx));
+        page.chooser.update(cx, |chooser, cx| chooser.recognize(window, cx));
+    });
+    assert_eq!(chips(&page, cx), ["$ship"]);
 }
 
 #[gpui_kit::test]
