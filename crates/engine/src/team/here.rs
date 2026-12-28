@@ -286,7 +286,8 @@ impl Handler for Here {
 
     fn context(&self, session: &str) -> Reply<Option<Breakdown>> {
         let written = {
-            let (store, session) = (held(&self.store), own(session));
+            // An AgentMind up to 0.8.6 leaves out the first part.
+            let (store, session) = (held(&self.store), own(session.trim_start_matches("session:")));
             row(&store, &session, ["session", "session"])?;
             usage::written(&store.conn, &session).map_err(text)?
         };

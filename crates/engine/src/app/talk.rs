@@ -199,7 +199,9 @@ impl App {
     /// What stands in the context window of a session, worked out from the agent's transcript now, on the computer where the
     /// agent ran. None when that is gone or has no numbers.
     pub fn context(&self, session: &str) -> Reply<Option<Breakdown>> {
-        if let Some((computer, there)) = self.elsewhere(session)? {
+        // With the whole id, which an AgentMind up to 0.8.6 needs to find it.
+        let origin = self.graph()?.store().origin(session).map_err(text)?;
+        if let Some((computer, there)) = origin {
             return self.team.ask(&computer, async |team| team.context(&computer, &there).await);
         }
         let written = usage::written(&self.graph()?.store().conn, session).map_err(text)?;
