@@ -259,7 +259,7 @@ pub fn quoted(text: &str) -> Vec<(&str, &str)> {
     let session = |(at, _)| {
         let start = text[..at].rfind("\n\n").unwrap_or(at);
         let id = text[at + 1..].lines().find_map(|line| line.trim_start_matches(['>', ' ']).strip_prefix(SESSION))?;
-        Some((id.trim(), text.get(start + 2..at)?))
+        Some((id.trim(), text.get(start + 2..at).filter(|name| name.starts_with('@'))?))
     };
     text.match_indices(&format!("\n{QUOTED}")).filter_map(session).collect()
 }
