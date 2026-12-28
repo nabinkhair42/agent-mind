@@ -54,7 +54,6 @@ fn an_answer_of_claude_code_counts_once_wherever_it_stands() {
     let all = tokens([12, 230, 25, 12, 0]);
     assert_eq!((made.of("s1").total, made.of("s1").window), (all, Some(Window { used: 144, size: None })));
 
-    // It goes on in another file, which begins with a copy, and then it is forked.
     let mut resumed = first.to_vec();
     resumed.push(said("m3", [1, 0, 0, 1]));
     made.read(Agent::Claude, "s2.jsonl", &resumed);
@@ -225,7 +224,7 @@ fn the_running_totals_of_codex_are_not_added_up() {
     );
     assert_eq!([made.of(&one).total, made.of(&two).total], [all, tokens([1, 0, 0, 1, 0])]);
 
-    // Since 0.153 each answer has a record, and a fork begins with the totals of the other session, but without its records.
+    // Since 0.153 each answer has a record. A fork begins with the totals of the other session, without its records.
     let usage = json!({"input_tokens":50,"cached_input_tokens":20,"cache_write_input_tokens":10,"output_tokens":5,"reasoning_output_tokens":2});
     let record = json!({"type":"token_usage_record","timestamp":AT,"payload":{"thread_id":three,"response_id":"resp_1","model":"gpt-6-luna","usage":usage}});
     made.read(
@@ -372,7 +371,6 @@ fn what_a_session_used_goes_to_teammates() {
     assert_eq!(sums(&theirs, &|_| false), ours, "with its hours");
     assert_eq!(sums(&theirs, &|n| n == 1).total.tokens, Tokens::default());
 
-    // A teammate can write anything.
     let mut batch = made.1.changes(0).unwrap();
     let row = batch.rows.iter_mut().find(|(id, ..)| id == "session:s1").unwrap();
     row.1.as_mut().unwrap()[1] =

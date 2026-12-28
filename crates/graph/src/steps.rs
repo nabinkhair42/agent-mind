@@ -1,6 +1,5 @@
-//! What an agent did between two messages, and when its turns ended. The graph keeps only what the closed line of a
-//! conversation shows, in tables of this computer alone that no search reads. The rest stays in the agent's transcript
-//! and is read there when somebody opens the line.
+//! The graph keeps only what the closed line of a conversation shows, in tables of this computer alone that no search
+//! reads. The rest stays in the agent's transcript and is read there when somebody opens the line.
 
 mod notes;
 mod output;
@@ -40,12 +39,11 @@ pub enum Kind {
     Changed,
     /// Started an agent.
     Asked,
-    /// Any other tool.
     Used,
     Committed,
 }
 
-/// One thing an agent did. Its texts went through the secret filter.
+/// Its texts went through the secret filter.
 #[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
 pub struct Step {
     pub kind: Kind,
@@ -53,7 +51,7 @@ pub struct Step {
     pub text: String,
     /// What a thought says, as Markdown, the last lines of a failed step, or the short hash of a commit.
     pub more: String,
-    /// How long it took, in milliseconds, when that is known.
+    /// How long it took, in milliseconds.
     pub ms: Option<i64>,
     pub failed: bool,
     /// The agent's own id of it, by which `Record::output` finds the rest. Empty when there is none.
@@ -68,8 +66,7 @@ impl Step {
         Self { kind, text: text.into(), more: String::new(), ms: None, failed: false, id: String::new(), pictures: 0 }
     }
 
-    /// Whether it opens to what came back. A changed file opens its diff instead, and a file that was read is in the project,
-    /// unless it is a picture.
+    /// A changed file opens its diff instead, and a file that was read is in the project, unless it is a picture.
     pub fn opens(&self) -> bool {
         !self.id.is_empty() && (returns(self.kind) || self.kind == Kind::Read && self.pictures > 0)
     }
@@ -79,11 +76,11 @@ fn returns(kind: Kind) -> bool {
     matches!(kind, Kind::Ran | Kind::Searched | Kind::Asked | Kind::Used)
 }
 
-/// Longest time that is believed. A clock that was corrected can say anything.
+/// In milliseconds. A clock that was corrected can say anything.
 const LONGEST: i64 = 7 * 86_400_000;
 
-/// The transcript of a session or a sub-agent as `source` names it, when it was read on this computer, and whether it is
-/// that of a sub-agent. For OpenCode it is `<its database>#<the session>`.
+/// None when it was not read on this computer. The other one says whether it is that of a sub-agent. For OpenCode it is
+/// `<its database>#<the session>`.
 pub fn transcript(conn: &Connection, owner: &str) -> Result<(Option<String>, bool)> {
     let (paths, sub) = transcripts(conn, owner)?;
     Ok((paths.into_iter().next(), sub))
@@ -114,7 +111,7 @@ pub(crate) fn transcripts(conn: &Connection, owner: &str) -> Result<(Vec<String>
     Ok((paths, !lead.is_empty()))
 }
 
-/// The file of a transcript. Codex compresses old ones.
+/// Codex compresses old ones.
 pub fn file(path: &str) -> Option<PathBuf> {
     [path.into(), format!("{path}.zst")].into_iter().map(PathBuf::from).find(|path| path.exists())
 }
@@ -133,7 +130,7 @@ pub(crate) fn shown(mut step: Step) -> Step {
     step
 }
 
-/// A step that another computer prepared with `shown`, as far as it is believed here.
+/// For one that another computer prepared with `shown`.
 pub fn checked(step: Step) -> Step {
     let text = clip(&clean(&step.text).split_whitespace().collect::<Vec<_>>().join(" "), 300);
     let id = Some(step.id).filter(|id| id.len() <= 200).unwrap_or_default();
@@ -152,8 +149,8 @@ pub fn inside<'a>(path: &'a str, folder: &str) -> &'a str {
         .unwrap_or(path)
 }
 
-/// Puts the files and commits that the graph knows into the steps of a transcript. `files` are all files of the session as
-/// the graph names them. What the transcript does not say, such as what a sub-agent changed, comes last.
+/// Puts the files and commits that the graph knows into the steps of a transcript. `files` are all files of the session
+/// as the graph names them. What the transcript does not say, such as what a sub-agent changed, comes last.
 pub fn merge(mut steps: Vec<Step>, known: Vec<Step>, files: &[String]) -> Vec<Step> {
     for step in steps.iter_mut().filter(|step| step.kind == Kind::Changed) {
         let path = step.text.replace('\\', "/");

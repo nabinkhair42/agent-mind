@@ -49,8 +49,7 @@ pub fn sent_by<'a>(what: &str, text: &'a str) -> Option<(&'a str, &'a str)> {
     (!name.contains('\n')).then_some((name, words.strip_suffix(BY_AGENT).unwrap_or(words)))
 }
 
-/// The name above a message, and the words below it. What an agent on another person's device wrote is signed twice, and
-/// then it is the name of that agent.
+/// What an agent on another person's device wrote is signed twice, and then the name is that of the agent.
 pub fn writer(text: &str) -> (Option<&str>, &str) {
     let (mut by, mut words) = (None, text);
     while let Some((name, below)) = sent_by("Follow-up", words).or_else(|| sent_by("Task", words)) {
@@ -59,8 +58,8 @@ pub fn writer(text: &str) -> (Option<&str>, &str) {
     (by, words)
 }
 
-/// The title and the id of the agent session that wrote a message, from the name above it. None when a person did. An agent
-/// that does not say which session it is has no id, and an empty one when its name can lead to it.
+/// The title and the id of the agent session that wrote a message, from the name above it. None when a person did. An
+/// agent that does not say which session it is has no id, and an empty one when its name can lead to it.
 pub fn teller(name: &str) -> Option<(&str, Option<&str>)> {
     // The number of the work is only for that agent.
     let name =
@@ -124,7 +123,7 @@ pub(crate) fn prepare(conn: &mut Connection) -> Result<()> {
         // A graph from before it could be shared.
         tx.execute(&format!("INSERT INTO change(id) SELECT id FROM node WHERE {} ORDER BY rowid", ours("id")), [])?;
     }
-    // Before it told the agent of a session, teammates saw it only while the session was open. So every session goes once more.
+    // Before it told the agent, teammates saw a session only while it was open. So every session goes once more.
     if tx.execute("INSERT OR IGNORE INTO meta VALUES ('tells_agents', '1')", [])? == 1 {
         tx.execute_batch(
             "DELETE FROM change WHERE id GLOB 'session:[^@]*';

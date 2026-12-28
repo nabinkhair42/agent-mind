@@ -1,5 +1,4 @@
-//! When the last turn of a session on this computer began and ended, and why the follow-ups behind it wait although the
-//! session is free. The reader writes this from the transcripts. It is private to this computer, like `source`.
+//! Read from the transcripts, and private to this computer, like `source`.
 
 use crate::secrets::clean;
 use crate::store::clip;
@@ -21,10 +20,8 @@ CREATE TABLE IF NOT EXISTS turn(
   said TEXT) WITHOUT ROWID; -- why the last turn ended with an error, in the agent's words, until `take_errors` told it
 ";
 
-/// Why the follow-ups of a session wait.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Why {
-    /// The person stopped the agent.
     Stopped,
     Error,
     Credit,
@@ -48,7 +45,6 @@ impl Why {
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
 pub enum Rights {
     Read,
-    /// It may change files in its folder.
     Write,
     /// It may do everything that the person can do on this computer.
     Full,
@@ -75,8 +71,7 @@ impl Rights {
         }
     }
 
-    /// From a `turn_context` row of Codex, which can say it in an older and a newer form. The wider one counts, so that
-    /// nobody is told less than what can happen.
+    /// Codex can say it in two forms. The wider one counts, so that nobody is told less than what can happen.
     pub(crate) fn of_codex(turn: &Value) -> Option<Self> {
         let old = match turn["sandbox_policy"]["type"].as_str() {
             Some("read-only") => Some(Self::Read),
@@ -100,7 +95,7 @@ impl Rights {
     }
 }
 
-/// The record of one session while its transcript is read. Times are as the agent wrote them, in UTC.
+/// Times are as the agent wrote them, in UTC.
 #[derive(Clone, PartialEq, Debug, Default)]
 pub(crate) struct Turn {
     pub started: String,
@@ -150,13 +145,13 @@ impl Turn {
     }
 
     pub fn stops(&mut self, at: &str, why: Why, until: Option<i64>) {
-        // The mod of Claude Code can have said it before the transcript was read, and then the reason here is the better one.
+        // The mod of Claude Code can have said it before the transcript was read. The reason here is the better one.
         let since = self.paused.take().filter(|since| since.as_str() > at);
         (self.paused, self.why, self.until) = (Some(since.unwrap_or_else(|| at.into())), Some(why), until);
         self.said = None;
     }
 
-    /// The same for an error, with what the agent said about it. That credit is used up needs no more words.
+    /// With what the agent said about it. That credit is used up needs no more words.
     pub fn fails(&mut self, at: &str, why: Why, until: Option<i64>, words: &Value) {
         self.stops(at, why, until);
         self.said = words.as_str().filter(|_| why == Why::Error).map(|words| clip(&clean(words.trim()), 300));
@@ -169,9 +164,8 @@ impl Turn {
     }
 }
 
-/// Whether the follow-ups of a session wait, for its row `t`. After used-up credit they go on by themselves a minute after
-/// the time that the agent named. Without a named time they wait for the person. To let them always wait for the person,
-/// take out the last line.
+/// For a row `t`. After used-up credit follow-ups go on by themselves a minute after the time that the agent named.
+/// Without one they wait for the person. To let them always wait for the person, take out the last line.
 pub const PAUSED: &str = "t.paused IS NOT NULL AND coalesce(t.go_on, 0) <= unixepoch(t.paused)
   AND NOT (t.why = 'credit' AND coalesce(t.until + 60 < unixepoch(), 0))";
 
@@ -179,21 +173,20 @@ pub const PAUSED: &str = "t.paused IS NOT NULL AND coalesce(t.go_on, 0) <= unixe
 const RUNS: &str = "t.started > t.ended AND unixepoch() - 3600 < max(unixepoch(t.started),
   coalesce((SELECT unixepoch(at) FROM node WHERE id = 'session:' || t.session), 0))";
 
-/// Whether the transcript of a session shows a turn that has not ended. False for an agent whose rows do not say it: only
-/// Codex's do.
+/// False for an agent whose rows do not say it: only Codex's do.
 pub fn runs(conn: &Connection, session: &str) -> Result<bool> {
     conn.prepare_cached(&format!("SELECT EXISTS (SELECT 1 FROM turn t WHERE t.session = ?1 AND {RUNS})"))?
         .query_row([session], |r| r.get(0))
 }
 
-/// The same, but None when its transcript never showed a turn, so that nobody can tell.
+/// None when its transcript never showed a turn, so that nobody can tell.
 pub fn busy(conn: &Connection, session: &str) -> Result<Option<bool>> {
     conn.prepare_cached(&format!("SELECT {RUNS} FROM turn t WHERE t.session = ?1 AND t.started <> ''"))?
         .query_row([session], |r| r.get(0))
         .optional()
 }
 
-/// What every session here may do whose agent says it, by the agent's own id.
+/// By the agent's own id, where its agent says it.
 pub fn rights(conn: &Connection) -> Result<HashMap<String, Rights>> {
     let mut stmt = conn.prepare_cached("SELECT session, rights FROM turn WHERE rights <> ''")?;
     let rows = stmt.query_map([], |r| Ok((r.get(0)?, r.get::<_, String>(1)?)))?;
@@ -207,11 +200,11 @@ pub struct Pause {
     pub until: Option<i64>,
     /// In seconds since 1970.
     pub since: i64,
-    /// The person let them go on. Then only an open Codex session still waits: after a stop it starts nothing by itself.
+    /// The person let them go on. Only an open Codex session still waits: after a stop it starts nothing by itself.
     pub over: bool,
 }
 
-/// Every session here whose follow-ups wait, by the agent's own id, and those that the person stopped.
+/// By the agent's own id, and also those that the person stopped.
 pub fn paused(conn: &Connection) -> Result<HashMap<String, Pause>> {
     let sql = format!(
         "SELECT session, why, until, coalesce(unixepoch(paused), 0), NOT ({PAUSED}) FROM turn t WHERE paused IS NOT NULL AND (why = 'stopped' OR {PAUSED})"
@@ -225,7 +218,7 @@ pub fn paused(conn: &Connection) -> Result<HashMap<String, Pause>> {
     rows.collect()
 }
 
-/// Whether the person stopped the last turn of a session, also when its follow-ups may go on since.
+/// Also when its follow-ups may go on since.
 pub fn stopped(conn: &Connection, session: &str) -> Result<bool> {
     conn.prepare_cached(
         "SELECT EXISTS (SELECT 1 FROM turn WHERE session = ?1 AND paused IS NOT NULL AND why = 'stopped')",
@@ -233,7 +226,7 @@ pub fn stopped(conn: &Connection, session: &str) -> Result<bool> {
     .query_row([session], |r| r.get(0))
 }
 
-/// Whether the person let a session go on after its last turn stopped, and it has not answered since.
+/// And it has not answered since.
 pub fn went_on(conn: &Connection, session: &str) -> Result<bool> {
     let sql = format!(
         "SELECT EXISTS (SELECT 1 FROM turn t WHERE t.session = ?1 AND t.paused IS NOT NULL AND NOT ({PAUSED}))"
@@ -241,8 +234,8 @@ pub fn went_on(conn: &Connection, session: &str) -> Result<bool> {
     conn.prepare_cached(&sql)?.query_row([session], |r| r.get(0))
 }
 
-/// Notes that a session stopped just now, when somebody else knows it before its transcript does. Used-up credit stays the
-/// reason when all that is known now is an error, unless the person let it go on since. That was for the stop before.
+/// For whoever knows it before the transcript does. Used-up credit stays the reason when all that is known now is an
+/// error, unless the person let it go on since: that was for the stop before.
 pub fn stops(conn: &Connection, session: &str, why: Why) -> Result<()> {
     conn.prepare_cached(
         "INSERT INTO turn(session, paused, why) VALUES (?1, strftime('%Y-%m-%dT%H:%M:%fZ'), ?2)
@@ -253,7 +246,7 @@ pub fn stops(conn: &Connection, session: &str, why: Why) -> Result<()> {
     Ok(())
 }
 
-/// The sessions here whose last turn ended with an error that nobody was told, with the words of their agents. Each comes once.
+/// With the words of their agents. Each error comes once.
 pub fn take_errors(conn: &Connection) -> Result<Vec<(String, String)>> {
     // After a day, or when the person let it go on, nobody has to hear it any more.
     let sql = "SELECT session, said, coalesce(go_on, 0) <= unixepoch(paused) AND unixepoch(paused) > unixepoch() - 86400 FROM turn WHERE said IS NOT NULL";
@@ -270,8 +263,7 @@ pub fn go_on(conn: &Connection, session: &str) -> Result<()> {
     lift(conn, session, true)
 }
 
-/// The person wrote something new for a session. After a stop or an error the agents themselves go on then, too. Without
-/// credit it would only be refused.
+/// After a stop or an error the agents themselves go on then, too. Without credit it would only be refused.
 pub fn speaks(conn: &Connection, session: &str) -> Result<()> {
     lift(conn, session, false)
 }

@@ -1,5 +1,3 @@
-//! Reads the steps between two messages from the agent's transcript.
-
 use super::{
     Item, Kind, Res, Step, antigravity_call, codex_item, copilot_end, exits_badly, file, inside, nothing, shown, texts,
     thought, thought_id, tool, transcript,
@@ -19,8 +17,7 @@ use std::io::BufRead;
 use std::ops::Range;
 use std::path::Path;
 
-/// The part of a transcript after one message, up to and with the next one. The two are named by their keys, which say
-/// where they stand.
+/// The part of a transcript after one message, up to and with the next one, by their keys.
 pub struct Stretch {
     agent: Agent,
     path: String,
@@ -32,7 +29,7 @@ pub struct Stretch {
     helper: Option<String>,
 }
 
-/// The part that belongs to the message with this row number. None when it was not read on this computer.
+/// `message` is a row number. None when it was not read on this computer.
 pub fn stretch(conn: &Connection, message: i64) -> Result<Option<Stretch>> {
     let found: Option<(String, String, String)> = conn
         .prepare_cached(
@@ -58,7 +55,7 @@ pub fn stretch(conn: &Connection, message: i64) -> Result<Option<Stretch>> {
 }
 
 impl Stretch {
-    /// Reads it, which can take a while. None when the transcript is gone or was rewritten.
+    /// Can take a while. None when the transcript is gone or was rewritten.
     pub fn steps(&self) -> Res<Option<Vec<Step>>> {
         let mut found = Found::of(self.helper.is_some());
         let there = if self.agent == Agent::OpenCode { self.parts(&mut found)? } else { self.rows(&mut found)? };
@@ -376,7 +373,7 @@ impl Found {
     }
 }
 
-/// The milliseconds between two times such as `2026-01-31T14:05:06.789Z`.
+/// In milliseconds, from times such as `2026-01-31T14:05:06.789Z`.
 // shortcut: a step that takes longer than a day shows too little, read the dates too if that ever happens.
 fn time_between(from: &str, to: &str) -> Option<i64> {
     let in_day = |at: &str| {

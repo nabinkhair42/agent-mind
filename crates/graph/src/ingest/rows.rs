@@ -25,20 +25,20 @@ pub(crate) enum Event {
         id: String,
         output: String,
     },
-    /// A command, the folder it ran in, and its output, all in one row.
+    /// All in one row.
     Ran {
         command: String,
         cwd: String,
         output: String,
     },
-    /// What the agent thought, and for how many milliseconds, see `steps::thought`.
+    /// The text, and for how many milliseconds.
     Thought(String, Option<i64>),
     Worked,
-    /// A turn ended, after so many milliseconds when the agent says it.
+    /// After so many milliseconds when the agent says it.
     Ended(Option<i64>),
 }
 
-/// Cheap check that avoids parsing the large bookkeeping rows that make up most of a transcript.
+/// Without parsing, because bookkeeping rows make up most of a transcript.
 pub(super) fn wanted(agent: Agent, line: &[u8]) -> bool {
     static CLAUDE: LazyLock<bytes::Regex> = LazyLock::new(|| {
         bytes::Regex::new(r#""type":"(?:user|assistant|ai-title|custom-title|agent-name|queued_command|permission-mode|relocated)"|"subtype":"(?:turn_duration|compact_boundary)""#).expect("a valid pattern")
@@ -60,8 +60,8 @@ pub(super) fn wanted(agent: Agent, line: &[u8]) -> bool {
     }
 }
 
-/// A row in which Claude Code names a session. Its own list shows what the person called it before the title it made up.
-/// `/rename` and `--name` write that twice, as `custom-title` and `agent-name`.
+/// Claude Code's own list shows what the person called a session before the title it made up. `/rename` and `--name`
+/// write that twice, as `custom-title` and `agent-name`.
 pub(super) fn named(row: &Value, pass: &mut Pass) {
     let (who, name) = match row["type"].as_str() {
         Some("custom-title") => (1, &row["customTitle"]),
@@ -84,8 +84,7 @@ pub(super) fn named(row: &Value, pass: &mut Pass) {
 
 pub(crate) fn claude_events(row: &Value, pass: &mut Pass) -> Vec<Event> {
     let mut out = Vec::new();
-    // Rows from before Claude Code recorded an origin have none. A mod hands over follow-ups, and that of AgentMind also
-    // those of teammates.
+    // Rows from before Claude Code recorded an origin have none. Our mod also hands over follow-ups of teammates.
     let human = |row: &Value| match row["origin"]["kind"].as_str() {
         None | Some("human") => true,
         Some("plugin") => row["origin"]["asUser"] == true || row["origin"]["name"] == "agentmind",
@@ -247,7 +246,7 @@ pub(crate) fn running(agent: Agent, row: &Value, before: Option<u32>) -> Option<
     }
 }
 
-/// Copilot's log, from the terminal and from VS Code alike: `{"type", "timestamp", "data"}` rows.
+/// The same from the terminal and from VS Code.
 pub(super) fn copilot_events(row: &Value, pass: &mut Pass) -> Vec<Event> {
     let (mut out, d) = (Vec::new(), &row["data"]);
     let at = row["timestamp"].as_str().unwrap_or_default();
@@ -312,8 +311,7 @@ pub(super) fn copilot_events(row: &Value, pass: &mut Pass) -> Vec<Event> {
     out
 }
 
-/// Antigravity's transcript rows are not documented. Each is one step: a person's words, the agent's, or tool calls.
-/// Steps can be written again or out of order, so `step_index` is the key.
+/// Antigravity's rows are not documented. Steps can be written again or out of order, so `step_index` is the key.
 // shortcut: the names of the model's rows were never checked on a real file, so anything unknown is left out.
 pub(super) fn antigravity_events(row: &Value, pass: &mut Pass) -> Vec<Event> {
     let mut out = Vec::new();
@@ -341,7 +339,7 @@ pub(super) fn antigravity_events(row: &Value, pass: &mut Pass) -> Vec<Event> {
     out
 }
 
-/// The commands in one row that can commit, with their ids.
+/// Those that can commit, with their ids.
 pub(crate) fn calls(row: &Value) -> impl Iterator<Item = (&str, String)> {
     let claude = row["message"]["content"].as_array().into_iter().flatten().filter(|p| p["type"] == "tool_use");
     let claude = claude.filter_map(|p| Some((p["id"].as_str()?, p["input"]["command"].as_str()?)));
@@ -357,7 +355,7 @@ pub(crate) fn calls(row: &Value) -> impl Iterator<Item = (&str, String)> {
         .map(|(id, command)| (id, command.to_string()))
 }
 
-/// The files that a tool changes. Only a patch names several.
+/// Only a patch names several.
 pub(crate) fn edited(name: &str, input: &Value) -> Vec<Event> {
     let (Kind::Changed, files) = tool(name, input) else { return Vec::new() };
     let files =
@@ -411,8 +409,8 @@ pub(crate) fn said(who: &'static str, text: &str, typed: bool) -> Option<Event> 
     (!text.is_empty() && !injected && !copied).then(|| Event::Said(who, text.to_string()))
 }
 
-/// What another Claude Code session wrote to this one with `SendMessage`, signed as AgentMind signs such a text. Claude Code
-/// says only the name of that session, so its id stays empty. A report of a sub-agent is on the page of that one.
+/// What another Claude Code session wrote to this one with `SendMessage`, signed as AgentMind signs such a text. Claude
+/// Code says only the name of that session, so its id stays empty. A report of a sub-agent is on the page of that one.
 pub(crate) fn letter(row: &Value) -> Option<Event> {
     let from = &row["origin"];
     if from["kind"] != "peer" || !from["senderTaskId"].is_null() {
@@ -432,7 +430,7 @@ fn unframed(text: &str) -> &str {
     text.rsplit_once("\n\nThis is how Claude Code surfaces ").map_or(text, |(text, _)| text)
 }
 
-/// Notes the pictures of a person's row at its first text. Without one they are a message too.
+/// At its first text. Without one they are a message too.
 fn with_pictures(out: &mut Vec<Event>, agent: Agent, row: &Value) {
     let count = pictures::count(agent, row);
     match out.first_mut() {

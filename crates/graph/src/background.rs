@@ -1,5 +1,4 @@
-//! The commands that an agent runs in the background: when each began and ended, how, and what it printed. They are read
-//! from the transcript when somebody looks, and never stored. So far only Claude Code writes them down.
+//! Read from the transcript when somebody looks, and never stored. So far only Claude Code writes them down.
 
 use crate::error::Res;
 use crate::ingest::Agent;
@@ -21,7 +20,6 @@ pub enum State {
     Runs,
     Done,
     Failed,
-    /// By the agent or by a person.
     Stopped,
     /// No end was written down, and the program that it belonged to is gone.
     Unknown,
@@ -30,7 +28,6 @@ pub enum State {
 #[derive(Clone, PartialEq, Debug)]
 pub struct Task {
     pub id: String,
-    /// What the agent says that it is for, or else the command.
     pub name: String,
     command: String,
     /// In seconds since 1970, as the end.
@@ -75,8 +72,7 @@ static NAMES: LazyLock<Bytes> = LazyLock::new(|| {
 });
 
 impl Tasks {
-    /// Those of the session with this transcript, the latest first. `since` is when the program began that has the session
-    /// open now, and None when none has.
+    /// The latest first. `since` is when the program began that has the session open now, and None when none has.
     pub fn read(&mut self, agent: Agent, path: &Path, since: Option<i64>) -> Res<Vec<Task>> {
         if agent != Agent::Claude {
             return Ok(Vec::new());
@@ -157,7 +153,6 @@ impl Tasks {
         }
     }
 
-    /// What Claude Code tells itself when a task ends.
     fn told(&mut self, text: &str, at: i64) {
         static CODE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"exit code (\d+)\)?$").expect("a valid pattern"));
         for note in text.split("<task-notification>").skip(1) {
@@ -189,8 +184,7 @@ impl Tasks {
     }
 }
 
-/// The file with what a task printed. A transcript is not trusted: only a file that is called like the task counts, in a folder
-/// of tasks.
+/// A transcript is not trusted: only a file that is called like the task counts, in a folder of tasks.
 fn printed(path: &str, id: &str) -> Option<PathBuf> {
     let path = PathBuf::from(path);
     let plain = !id.is_empty() && id.bytes().all(|c| c.is_ascii_alphanumeric());

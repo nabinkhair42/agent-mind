@@ -30,7 +30,7 @@ fn subagents_add_edits_to_the_session_that_started_them() {
     write(&main, &[user(&at, "Build it well")]);
     scan(&mut store);
     assert_eq!(column(&store, edited), ["Build it well cart.rs"], "a rewritten session keeps its subagents' edits");
-    drop(store); // Windows does not delete an open file.
+    drop(store);
     std::fs::remove_dir_all(dir).unwrap();
 }
 
@@ -134,7 +134,7 @@ fn subagents_are_kept_with_their_task_state_and_words() {
             && !said_by_agents(&store).iter().any(|s| s.contains("tests"))
     );
     assert_eq!(edits(&store).len(), 2, "{:?}", edits(&store));
-    drop(store); // Windows does not delete an open file.
+    drop(store);
     std::fs::remove_dir_all(dir).unwrap();
 }
 
@@ -208,6 +208,6 @@ fn a_graph_from_before_subagents_reads_only_them_again() {
         .query_row("SELECT count(*) FROM node_fts WHERE node_fts MATCH 'find OR build'", [], |r| r.get(0))
         .unwrap();
     assert_eq!(found, 2, "also after the index was made again");
-    drop(store); // Windows does not delete an open file.
+    drop(store);
     std::fs::remove_dir_all(dir).unwrap();
 }

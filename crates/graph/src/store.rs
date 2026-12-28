@@ -1,5 +1,3 @@
-//! The knowledge graph: nodes and edges in SQLite, with full-text search.
-
 mod delete;
 mod facts;
 mod find;
@@ -65,8 +63,7 @@ CREATE VIRTUAL TABLE IF NOT EXISTS node_fts USING fts5(
   label, body, content='node', content_rowid='rowid', tokenize='porter unicode61');
 ";
 
-/// Keep the search index the same as the nodes. Those after `indexed_to` are not in it yet, see `index_later`. What
-/// sub-agents said is left out, or it would push out what sessions said.
+/// Nodes after `indexed_to` wait for `index_now`. What sub-agents said would push out what sessions said.
 fn triggers() -> String {
     let there = |node: &str| {
         let to = "SELECT CAST(value AS INTEGER) FROM meta WHERE key = 'indexed_to'";
@@ -103,7 +100,6 @@ pub(crate) fn index_now(tx: &Transaction) -> Result<()> {
     tx.execute("DELETE FROM meta WHERE key = 'indexed_to'", []).map(drop)
 }
 
-/// How far one transcript file has been read, and what we know about its session.
 #[derive(Default, Clone)]
 pub struct Source {
     pub offset: u64,
@@ -112,7 +108,7 @@ pub struct Source {
     /// The worktree that the session moved into after it began, or empty. Its agent still resumes it from `cwd`.
     pub worktree: String,
     pub title: String,
-    /// Who gave the title: 0 the agent or its first message, 1 the person, 2 the person by a row that the first outranks.
+    /// 0 is from the agent or the first message, 1 from the person, 2 from the person by a row that the first outranks.
     pub custom_title: u8,
     /// The file as it was then: size, time of last change in nanoseconds, and a hash of its last part read.
     pub size: u64,
@@ -120,7 +116,7 @@ pub struct Source {
     pub hash: i64,
     /// Commands that can commit and have not ended: their id and the offset of their row.
     pub calls: Vec<(String, u64)>,
-    /// The model and effort its session last used. None when nobody looked for them yet.
+    /// None when nobody looked for them yet.
     pub used: Option<Choice>,
     /// Its thoughts, steps and turns were noted from the start on, see `steps::unnoted`.
     pub noted: bool,
@@ -132,8 +128,7 @@ pub struct Store {
     pub conn: Connection,
 }
 
-/// Takes a lock, also after a panic in another call. That leaves nothing half done, because SQLite takes back what was
-/// not finished.
+/// Also after a panic in another call. That leaves nothing half done: SQLite takes back what was not finished.
 pub fn held<T>(lock: &std::sync::Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     lock.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
 }
@@ -159,7 +154,7 @@ impl Store {
         Ok(Self { conn })
     }
 
-    /// What happened in the last `hours`, grouped by session. `project` matches part of its name.
+    /// `project` matches part of its name.
     pub fn recent(&self, project: &str, hours: u32) -> Result<String> {
         let mut sessions = self.conn.prepare(&format!(
             "SELECT s.id, s.label, s.at, p.label FROM node s
@@ -208,7 +203,6 @@ impl Store {
         stmt.query_map(params![session, rel, format!("-{hours} hours")], |r| r.get(0))?.collect()
     }
 
-    /// One result: the session it comes from, then what is stored about it.
     /// Stored text can say anything, so each of its lines is quoted: only our own begin with `##`.
     fn record(&self, session: &str, title: &str, project: &str, text: &str) -> Result<String> {
         let owner = self.owner(session)?;
@@ -249,7 +243,7 @@ impl Store {
         answer(rows, "Weaker matches were left out to keep this answer short.")
     }
 
-    /// The last `limit` messages of one session, oldest first, or as many of them as fit in an answer.
+    /// Oldest first, or as many of them as fit in an answer.
     pub fn session(&self, id: &str, limit: u32) -> Result<String> {
         let Some((id, title, project)) = self.about(id)? else { return Ok(NOTHING.into()) };
         Ok(self.record(&id, &title, &project, "")? + &self.messages(&id, limit)?)
@@ -280,8 +274,7 @@ impl Store {
         Ok(messages.concat())
     }
 
-    /// The id, title and project of a session. Also found by the id it has on its own computer, because a mention can be
-    /// read on another one, where the same session has another id.
+    /// Also by the id that a session has on its own computer, because a mention can be read on another one.
     pub fn about(&self, id: &str) -> Result<Option<(String, String, String)>> {
         self.conn
             .query_row(
@@ -295,17 +288,16 @@ impl Store {
     }
 }
 
-/// What the quote of a session begins with, by which it is found again in a text.
+/// By this a quote of a session is found again in a text.
 pub const QUOTED: &str = "Another agent session, quoted by AgentMind.";
 
-/// What the first message of a session begins with that goes on with the work of another one. The name of that one follows,
-/// and its quote stands below.
+/// Begins the first message of a session that goes on with another one. The name of that one follows, its quote below.
 pub const GOES_ON: &str = "Continue the work of ";
 
 /// The most bytes of a task or a follow-up: Windows allows about 32,000 characters in one command.
 pub const LONGEST_TASK: usize = 30_000;
 
-/// How an agent asks a session something and gives it work, as the rest of a sentence.
+/// As the rest of a sentence.
 fn how(id: &str, program: &str) -> String {
     let shell = if cfg!(windows) && program.starts_with('\'') { " In PowerShell, put & before them." } else { "" };
     format!(
@@ -325,7 +317,7 @@ fn own(id: &str) -> String {
     }
 }
 
-/// Longest answer, in bytes. An agent has to read all of it.
+/// In bytes. An agent has to read all of it.
 const ANSWER: usize = 40_000;
 const NOTHING: &str = "Nothing found.";
 
@@ -341,8 +333,7 @@ fn answer(records: impl Iterator<Item = Result<String>>, rest: &str) -> Result<S
     Ok(if out.is_empty() { NOTHING.into() } else { out })
 }
 
-/// A time column in which the future counts as unknown, so a wrong date cannot push the real work out.
-/// An hour is allowed for clocks that differ.
+/// The future counts as unknown, so a wrong date cannot push the real work out, but for an hour: clocks differ.
 fn known(at: &str) -> String {
     format!("iif({at} > strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '+1 hour'), '', {at})")
 }
@@ -411,7 +402,7 @@ pub fn local_id(tx: &Transaction, folder: &str) -> Result<String> {
 /// A day ahead, for clocks that differ. Later times are not kept, and not accepted from other computers.
 pub(crate) const LATEST_TIME: &str = "strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '+1 day')";
 
-/// Longest text kept for one node, in characters.
+/// In characters.
 pub const BODY: usize = 8000;
 
 /// The only way a node is written, so secrets are removed here, also from what other computers send.
@@ -428,7 +419,7 @@ pub fn put_node(tx: &Transaction, id: &str, kind: &str, label: &str, body: &str,
     Ok(())
 }
 
-/// A text as a node keeps it. Cleans before cutting, because half a secret is no longer recognizable.
+/// Cleans before cutting, because half a secret is no longer recognizable.
 pub fn clean_body(body: &str) -> String {
     let body = &*pictures::noted(body);
     let mut start = body;

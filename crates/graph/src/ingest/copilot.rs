@@ -1,5 +1,4 @@
-//! Copilot writes what its sub-agents say and do into the transcript of their session. Here each row is read for the one
-//! that it belongs to. Kiro has some rows about them in that of the session, too.
+//! Copilot writes what its sub-agents say and do into the transcript of their session, and Kiro some of it.
 
 use super::rows::Event;
 use super::{Pass, said};
@@ -10,7 +9,7 @@ use rusqlite::{Connection, OptionalExtension, Result};
 use serde_json::Value;
 use std::mem::replace;
 
-/// What a pass knows of the session, or of one of its sub-agents, while it reads the row of another one.
+/// Of the session or a sub-agent, while a row of another one is read.
 #[derive(Default)]
 pub(super) struct Aside {
     /// None for a helper that nobody started, and for the session.
@@ -20,7 +19,7 @@ pub(super) struct Aside {
     worked: bool,
 }
 
-/// The sub-agent that a row of Copilot belongs to, by its own id. Older versions name the call that started it instead.
+/// Older versions name the call that started the sub-agent, instead of its id.
 pub fn helper(row: &Value) -> Option<String> {
     let d = &row["data"];
     let about = row["type"].as_str().is_some_and(|kind| kind.starts_with("subagent."));
@@ -32,7 +31,7 @@ pub fn helper(row: &Value) -> Option<String> {
 }
 
 impl Pass {
-    /// The next row belongs to this sub-agent, or to the session.
+    /// None is the session.
     pub(crate) fn turns_to(&mut self, conn: &Connection, who: Option<String>) -> Result<()> {
         let who = who.unwrap_or_default();
         if who == self.whose {
@@ -63,12 +62,11 @@ impl Pass {
         Ok(())
     }
 
-    /// The agent's own id of the session.
+    /// Without `session:`.
     pub(crate) fn lead(&self) -> &str {
         self.session.trim_start_matches("session:")
     }
 
-    /// A sub-agent starts. `asked` is the row of the call that started it, or null.
     pub(super) fn begins(&mut self, row: &Value) -> Option<Event> {
         let text = |value: &Value| value.as_str().unwrap_or_default().to_string();
         let (asked, d) = (self.asked.take(), &row["data"]);

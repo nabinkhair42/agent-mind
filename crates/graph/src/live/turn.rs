@@ -1,5 +1,3 @@
-//! One turn of an agent, put together from what its source tells.
-
 use super::{Did, Doing, Live, Now, Permission, line};
 use crate::models::is_id;
 use crate::secrets::{clean, unfinished};
@@ -54,7 +52,7 @@ pub struct Turn {
     heard: i64,
     /// How often it said something to its end. The transcript has something new when this grows.
     pub said: u32,
-    /// Its last sign of life, in seconds since 1970.
+    /// In seconds since 1970.
     pub last: i64,
 }
 
@@ -214,7 +212,6 @@ impl Turn {
         (self.steps.len(), false)
     }
 
-    /// Every file of a patch is a step of its own.
     fn uses(&mut self, id: &str, kind: Kind, about: &str, at: i64) {
         let (ix, known) = self.place(id);
         let began = if known { self.steps[ix].began } else { at };
@@ -249,8 +246,7 @@ impl Turn {
         taken.shown = OnceCell::new();
     }
 
-    /// The steps, together with what the agent's record says about the same turn: how a tool ended, and what was done before
-    /// the source began to tell.
+    /// The agent's record says how a tool ended, and what was done before the source began to tell.
     pub fn steps(&self, record: Option<&Turn>) -> Vec<Now> {
         // A tool is told when its call begins. What it is about comes later, from the source or from the record.
         let bare = |taken: &Taken| taken.step.text.is_empty();

@@ -317,7 +317,6 @@ fn a_session_is_found_by_every_name_it_had_and_only_the_one_that_is_meant_is_lis
         let ids = answer.lines().filter_map(|line| line.strip_prefix("## session:")).collect::<Vec<_>>().join(" ");
         (ids, answer)
     };
-    // What a person calls it, what comes back, and what the answer says.
     let table = [
         ("total in cents", "a", "> title: Total in cents\n"),
         ("the cart total", "a", "> also called: Fix the cart total\n"), // Renamed since.
@@ -493,7 +492,7 @@ fn a_look_at_a_session_says_what_it_does_and_what_was_said_last() {
             && look.contains("> its person stopped it, so"),
         "{look}"
     );
-    drop(store); // Windows does not delete an open file.
+    drop(store);
     std::fs::remove_dir_all(folder).unwrap();
 }
 

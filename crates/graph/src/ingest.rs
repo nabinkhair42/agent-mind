@@ -1,5 +1,4 @@
-//! Reads the transcripts agents already write to disk and turns them into graph nodes.
-//! It never contacts an agent, so it costs no credit and interrupts nothing.
+//! Reading a transcript never contacts its agent, so it costs no credit and interrupts nothing.
 
 mod commits;
 mod copilot;
@@ -47,11 +46,11 @@ pub struct Ingester {
     seen: HashMap<PathBuf, (u64, i64)>,
     /// Kept between files, because a new one for each costs time and memory.
     tail: Vec<u8>,
-    /// What each sub-agent that works does, by its node. It comes from the rows that are read anyway, and is never stored.
+    /// What each sub-agent that works does, by its node, from the rows that are read anyway. Never stored.
     pub(crate) turns: HashMap<String, live::Turn>,
-    /// Looks only for thoughts, steps and turns, see `steps::Unnoted`. No git, and no words of a message.
+    /// See `steps::Unnoted`. No git, and no words of a message.
     pub(crate) only_notes: bool,
-    /// The database of Cursor's editor, which knows the titles and folders of its sessions. Empty where nobody named it.
+    /// The database of Cursor's editor. Empty where nobody named it.
     pub cursor: PathBuf,
 }
 
@@ -60,21 +59,20 @@ impl Ingester {
         Self::default()
     }
 
-    /// What each sub-agent does at this moment, by its node. After a start it is known from their next step on.
+    /// After a start each is known from its next step on.
     pub fn doing(&mut self) -> HashMap<String, Doing> {
         let now = live::now();
         self.turns.retain(|_, turn| turn.runs() && now - turn.last < LONGEST_TOOL);
         self.turns.iter().filter_map(|(id, turn)| Some((id.clone(), turn.task()?))).collect()
     }
 
-    /// Reads whatever was added to one transcript since last time. Returns false if nothing was.
+    /// Returns false if nothing is new.
     pub fn file(&mut self, store: &mut Store, agent: Agent, path: &Path) -> Res<bool> {
         let meta = path.metadata()?;
         let modified = meta.modified()?.duration_since(UNIX_EPOCH).map_or(0, |d| d.as_nanos() as i64);
         let (plain, mut state) = (plain(path), (meta.len(), modified));
         let besides = match agent {
-            // Claude Code writes in the file beside it that a sub-agent ended, after its last row. The 1 has a graph that
-            // knew no sub-agents read them again.
+            // Claude Code writes there that a sub-agent ended, after its last row.
             Agent::Claude if parent_session(path).is_some() => vec![path.with_extension("meta.json")],
             // Kiro finds a title after the first turn.
             Agent::Kiro if kiro::parent(path).is_none() => vec![kiro::header(path)],

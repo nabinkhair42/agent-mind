@@ -1,5 +1,3 @@
-//! Which steps of a whole transcript gave pictures back, so that somebody can go through all pictures of a conversation.
-
 use super::stretch::Found;
 use super::{Res, file, transcript};
 use crate::ingest::{Agent, open};
@@ -25,9 +23,8 @@ pub fn shots(conn: &Connection, owner: &str) -> Result<Option<Shots>> {
 }
 
 impl Shots {
-    /// For each of these messages the steps before it that gave pictures back, as `Stretch::steps` has them: the id of each,
-    /// and how many. One more at the end has those after the last message. `messages` are ids of the graph. It goes through
-    /// the transcript once.
+    /// For each of these messages, by ids of the graph, the steps before it that gave pictures back: the id, and how
+    /// many. One more at the end has those after the last message.
     pub fn read(&self, messages: &[&str]) -> Res<Vec<Vec<(String, usize)>>> {
         let mut all = vec![Vec::new(); messages.len() + 1];
         let keys = messages.iter().map(|id| id.rsplit(':').next().unwrap_or_default()).enumerate();
@@ -75,8 +72,7 @@ impl Shots {
     }
 }
 
-/// Whether a row has a call, or something that came back with a picture. The others are not taken apart, which would be most
-/// of the work.
+/// The other rows are not taken apart, which would be most of the work.
 fn tells(row: &[u8]) -> bool {
     static ROWS: LazyLock<[Regex; 3]> = LazyLock::new(|| {
         [

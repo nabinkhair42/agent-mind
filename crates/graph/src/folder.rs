@@ -1,5 +1,5 @@
-//! The folder of a session whose rows do not name it: Cursor and version 2 of Grok Build name the folder of a project after its
-//! path, and Antigravity has it in a database of its own.
+//! The folder of a session whose rows do not name it: Cursor and version 2 of Grok Build name the folder of a project
+//! after its path, and Antigravity has it in a database of its own.
 
 use crate::cursor::{LOGS, look_up, tools};
 use crate::kiro::name;
@@ -19,7 +19,7 @@ fn project(transcript: &Path) -> Option<String> {
     Some(short(&name(logs, 1))).filter(|name| !name.is_empty())
 }
 
-/// The folder that a transcript of Cursor's belongs to, when exactly one here fits its name.
+/// Only when exactly one folder here fits its name.
 pub(crate) fn of_project(transcript: &Path) -> Option<String> {
     let name = project(transcript)?;
     if !cfg!(windows) {
@@ -59,8 +59,7 @@ fn fits(folder: &Path, name: &str, found: &mut Vec<PathBuf>) -> Result<()> {
     Ok(())
 }
 
-/// The same from what a tool of the agent was asked for, such as the file that it edited: the folder around that which has the
-/// name of the project.
+/// From what a tool was asked for, such as the file that it edited: the folder around it with the name of the project.
 pub(crate) fn of_row(transcript: &Path, row: &Value) -> Option<String> {
     let mut named = tools(row)
         .flat_map(|tool| [&tool.input["working_directory"], &tool.input["path"]])
@@ -73,7 +72,8 @@ pub(crate) fn of_row(transcript: &Path, row: &Value) -> Option<String> {
     })
 }
 
-/// The first folder that Antigravity opened a conversation in: `<app>/brain/<id>/.system_generated/logs/transcript.jsonl`.
+/// The first folder that Antigravity opened a conversation in:
+/// `<app>/brain/<id>/.system_generated/logs/transcript.jsonl`.
 pub(crate) fn of_antigravity(transcript: &Path, id: &str) -> Option<String> {
     let app = transcript.ancestors().nth(5)?;
     let row = "SELECT workspace_uris FROM conversation_summaries WHERE conversation_id = ?1";

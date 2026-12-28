@@ -1,5 +1,5 @@
-//! Photos as an iPhone stores them. No agent takes HEIC, and only the system may read it for us: a decoder in here would need
-//! licences for its patents. So a Mac makes a JPEG of one, with its own program.
+//! Photos as an iPhone stores them. No agent takes HEIC, and only the system may read it for us: a decoder in here
+//! would need licences for its patents. So a Mac makes a JPEG of one, with its own program.
 
 use crate::error::Res;
 
@@ -16,7 +16,7 @@ pub fn jpeg(_: &[u8]) -> Res<Vec<u8>> {
     Err(CANNOT.into())
 }
 
-/// Takes part of a second, so never on the window's thread. How the photo was held stands in the JPEG, as in one of a camera.
+/// Takes part of a second, so never on the window's thread. How the photo was held stands in the JPEG.
 #[cfg(target_os = "macos")]
 pub fn jpeg(bytes: &[u8]) -> Res<Vec<u8>> {
     use super::{LARGEST, random};

@@ -1,5 +1,4 @@
-//! Kiro's sessions, which its editor and its command line write in two forms. Neither is documented, and the reader was
-//! never tried with a real Kiro: it knows what `docs/agents.md` lists, and leaves out everything else.
+//! Neither of its two forms is documented, and the reader was never tried with a real Kiro, see `docs/agents.md`.
 
 use crate::cursor::Tool;
 use crate::grok::End;
@@ -40,7 +39,7 @@ pub(crate) fn wanted_file(path: &Path, depth: u8) -> bool {
     }
 }
 
-/// Whether a transcript is one of Kiro's, from its path in the form of any system.
+/// From a path in the form of any system.
 pub(crate) fn owns(path: &str) -> bool {
     let mut parts = path.rsplit(['/', '\\']);
     let mut next = || parts.next().unwrap_or_default();
@@ -64,7 +63,7 @@ pub(crate) fn helpers(path: &Path) -> PathBuf {
     path.with_file_name(HELPERS)
 }
 
-/// The file with the title and the folder of a session, which no row names.
+/// With the title and the folder, which no row names.
 pub(crate) fn header(path: &Path) -> PathBuf {
     match path.parent() {
         Some(folder) if parent(path).is_some() => folder.with_file_name("session.json"),
@@ -154,8 +153,8 @@ impl Beside {
         Ok(at)
     }
 
-    /// When the session last did something, where `at` is the time of the last row read. That is empty when only this file
-    /// changed: a new title comes without a row. Stays empty for a session that is not in the graph.
+    /// When the session last did something, where `at` is the time of the last row read. That is empty when only this
+    /// file changed: a new title comes without a row. Stays empty for a session that is not in the graph.
     pub fn latest(&self, tx: &Transaction, session: &str, mut at: String) -> Result<String> {
         if at.is_empty() {
             at = tx
@@ -167,7 +166,6 @@ impl Beside {
     }
 }
 
-/// Cheap check, as for the other agents.
 pub(crate) fn wanted(line: &[u8]) -> bool {
     static ROWS: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(r#""type"\s*:\s*"(?:user|assistant|tool_call|tool_result|sub_agent_start|sub_agent_complete)"|"kind"\s*:\s*"(?:Prompt|AssistantMessage|ToolResults)""#).expect("a valid pattern")
@@ -175,8 +173,7 @@ pub(crate) fn wanted(line: &[u8]) -> bool {
     ROWS.is_match(line)
 }
 
-/// A row in the transcript of a session that starts one of its sub-agents, or says that it is over. The transcript of the
-/// sub-agent itself lacks its prompt.
+/// The transcript of a sub-agent lacks its prompt, so it comes from that of the session.
 pub(crate) fn starts(tx: &Transaction, pass: &mut Pass, row: &Value) -> Result<()> {
     let p = &row["payload"];
     let (Some(kind @ ("sub_agent_start" | "sub_agent_complete")), Some(id)) =

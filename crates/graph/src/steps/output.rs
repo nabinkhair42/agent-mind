@@ -1,5 +1,3 @@
-//! What came back from one step, looked up in the agent's transcript, and how much of it is shown.
-
 use super::tools::TELLS;
 use super::{Item, Kind, Res, antigravity_call, codex_item, copilot_end, file, returns, texts, tool, transcript};
 use crate::attached::MOST_SHOWN;
@@ -19,7 +17,7 @@ use std::io::BufRead;
 use std::path::Path;
 use std::sync::LazyLock;
 
-/// The whole of one step, read when somebody opens it. It went through the secret filter.
+/// It went through the secret filter.
 #[derive(Clone, PartialEq, Debug, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Output {
@@ -33,7 +31,6 @@ pub struct Output {
 }
 
 impl Output {
-    /// What another computer sent, as far as it is believed here.
     pub fn checked(self) -> Self {
         let (text, cut) = self.text.filter(|text| text.len() <= LONGEST_OUTPUT).map(|text| end_of(&text)).unzip();
         Self {
@@ -64,8 +61,7 @@ struct Found {
 }
 
 impl Record {
-    /// What came back from the step with this id. None when the transcript or the step is gone, or when it is not a step
-    /// that opens: the text of a file that the agent read is never given out this way.
+    /// None also when it is not a step that opens: the text of a file that the agent read is never given out this way.
     pub fn output(&self, id: &str) -> Res<Option<Output>> {
         let Found { asked, back, given } = self.find(id)?;
         let pictures = pictures::returned(&given).count().min(MOST_SHOWN);
@@ -199,8 +195,8 @@ impl Record {
     }
 }
 
-/// A call of Antigravity's, whose id is where its row starts and which one in it. What came back has a row for each call,
-/// in their order, before the agent says something again.
+/// A call of Antigravity's, whose id is where its row starts and which one in it. What came back has a row for each
+/// call, in their order, before the agent says something again.
 fn after_call(path: &Path, id: &str) -> Res<Found> {
     let place = id.split_once('.').and_then(|(row, nth)| Some((row.parse().ok()?, nth.parse::<usize>().ok()?)));
     let Some((start, nth)) = place else { return Ok(Found::default()) };
@@ -235,7 +231,6 @@ fn without_times(output: &str) -> &str {
     })
 }
 
-/// As much of a step as may be shown.
 fn shows(asked: Option<(Kind, String)>, back: Option<String>) -> Res<Option<Output>> {
     let Some((kind, asked)) = asked.filter(|(kind, _)| returns(*kind)) else { return Ok(None) };
     let tells = kind == Kind::Used && asked.starts_with(TELLS);
@@ -258,8 +253,7 @@ fn without_head(output: &str) -> &str {
         .map_or(output, |(_, printed)| printed)
 }
 
-/// The longest text that a step printed and that is cleaned, in bytes. It is all or nothing: cleaning only the end could
-/// miss a secret that begins before it.
+/// In bytes. All or nothing: cleaning only the end could miss a secret that begins before it.
 pub(crate) const LONGEST_OUTPUT: usize = 1 << 20;
 
 fn printed(output: &str) -> String {

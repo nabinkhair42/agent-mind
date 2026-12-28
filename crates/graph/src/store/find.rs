@@ -1,5 +1,3 @@
-//! Finds sessions by their names, for an agent whose person speaks of one in their own words. The agent picks the right one.
-
 use super::{Does, NOTHING, Store, how, known, line, when};
 use crate::ingest::Agent;
 use crate::team::{from_computer, told_agent};
@@ -7,7 +5,7 @@ use rusqlite::{OptionalExtension, Result, params};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
-/// How many sessions one answer lists without words, and when none is clearly meant.
+/// Without words, and when none is clearly meant.
 const MOST: usize = 10;
 const FEW: usize = 4;
 /// The last way to fit, see `fit`, in which every word was found.
@@ -17,15 +15,13 @@ const NAMED: usize = 1;
 /// For how many seconds a note of the engine counts, which writes one at least each minute.
 const FRESH: i64 = 150;
 
-/// What the engine knows of the sessions at this moment. The commands of agents are programs of their own and read it here.
+/// Written by the engine. The commands of agents are programs of their own and read it here.
 #[derive(Serialize, Deserialize, PartialEq, Default, Clone, Debug)]
 #[serde(default)]
 pub struct States {
-    /// The open sessions of the whole team, by their id here: "Needs you", "Working", "Stopping", "Ready",
-    /// "Limit reached" or "Stopped with an error".
+    /// By their id here: "Needs you", "Working", "Stopping", "Ready", "Limit reached" or "Stopped with an error".
     pub open: BTreeMap<String, String>,
-    /// The agents that did not answer, by name or as `@2 codex` on another computer, and the computers that are offline, as
-    /// `@2`.
+    /// Agents that did not answer, by name or as `@2 codex` on another computer, and offline computers, as `@2`.
     pub silent: BTreeSet<String>,
     /// What those that need their person wait for.
     pub waits: BTreeMap<String, String>,
@@ -55,7 +51,7 @@ fn telling(mut words: Vec<String>) -> Vec<String> {
     words
 }
 
-/// Whether there is at most one mistake between two words: a letter too much, missing or wrong, or two that changed places.
+/// At most one mistake: a letter too much, missing or wrong, or two that changed places.
 fn alike(a: &str, b: &str) -> bool {
     let (a, b): (Vec<char>, Vec<char>) = (a.chars().collect(), b.chars().collect());
     if a.len().min(b.len()) < 4 {
@@ -70,8 +66,7 @@ fn alike(a: &str, b: &str) -> bool {
     }
 }
 
-/// How well a session fits, the lower the better: its title first, then what else is known about it, then a part of its title.
-/// `wanted` is not empty.
+/// The lower the better: first its title, then what else is known, then a part of its title. `wanted` is not empty.
 fn fit(title: &str, about: &str, wanted: &[String]) -> Option<usize> {
     let (title, about, whole) = (telling(words(title)), words(about), wanted.concat());
     if title.concat() == whole {
@@ -157,9 +152,8 @@ impl Store {
         Ok(Some(states))
     }
 
-    /// The answer to an agent whose person speaks of a session in these words. Without words these are the newest. `me` is
-    /// the agent's own id of the session that looks, which is left out. `program` is how that agent runs the `agentmind`
-    /// command in its shell.
+    /// Without words these are the newest. `me` is the agent's own id of the session that looks, which is left out.
+    /// `program` is how that agent runs the `agentmind` command in its shell.
     pub fn find(&self, text: &str, me: &str, program: &str) -> Result<String> {
         let (says, found) = match self.look(text, me)? {
             Found::One(one) => return self.look_at(&one.id, one.name.as_deref(), None, me, program),
@@ -204,8 +198,8 @@ impl Store {
         Ok(out)
     }
 
-    /// The session that an agent means to ask or to give work: by its id, or by a name that only this one has. Otherwise
-    /// why not, with those that it can mean, because nothing may reach another session than the one that is meant.
+    /// By its id, or by a name that only this one has. Otherwise why not, with those that it can mean, because nothing
+    /// may reach another session than the one that is meant.
     pub fn meant(&self, session: &str, me: &str) -> Result<std::result::Result<String, String>> {
         let id = match self.about(&format!("session:{}", session.trim().trim_start_matches("session:")))? {
             Some((id, ..)) => Ok(id),
@@ -235,8 +229,7 @@ impl Store {
         })
     }
 
-    /// Which sessions of the whole team these words mean, by all the names they ever had. A chat that went on in another
-    /// session counts as its newest one.
+    /// By all the names they ever had. A chat that went on in another session counts as its newest one.
     fn look(&self, text: &str, me: &str) -> Result<Found> {
         let wanted = telling(words(text));
         let computers = self.computers()?;
@@ -334,7 +327,7 @@ impl Store {
         })
     }
 
-    /// Those of the sessions `among` in which one message, commit or file has all the words, the newest first, with the place.
+    /// One message, commit or file has to have all the words. The newest first, with the place.
     fn saying(&self, wanted: &[String], among: &HashSet<String>, most: usize) -> Result<Vec<(String, String)>> {
         let terms: String = wanted.iter().map(|word| format!("\"{word}\"* ")).collect();
         let mut stmt = self.conn.prepare(

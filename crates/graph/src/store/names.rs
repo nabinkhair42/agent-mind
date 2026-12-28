@@ -1,4 +1,4 @@
-//! All that a session was ever called. The graph shows one name, but a person speaks of a session by the one they remember.
+//! The graph shows one name of a session, but a person speaks of it by the one they remember.
 
 use super::{Store, before, line};
 use crate::secrets::clean;
@@ -17,7 +17,7 @@ CREATE TRIGGER IF NOT EXISTS called_ad AFTER DELETE ON node WHEN old.kind = 'ses
 END;
 ";
 
-/// Notes names that a transcript gave its session and that never became its title here.
+/// Those that never became its title here.
 pub(crate) fn put_names(conn: &Connection, session: &str, names: &[String]) -> Result<()> {
     for name in names.iter().filter(|name| !name.trim().is_empty()) {
         conn.prepare_cached("INSERT OR IGNORE INTO called SELECT id, ?2 FROM node WHERE id = ?1 AND label <> ?2")?
@@ -26,7 +26,6 @@ pub(crate) fn put_names(conn: &Connection, session: &str, names: &[String]) -> R
     Ok(())
 }
 
-/// Takes out what a newer set of rules knows as a secret.
 pub(super) fn clean_names(conn: &Connection) -> Result<()> {
     let mut stmt = conn.prepare("SELECT session, name FROM called")?;
     let all = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<Result<Vec<(String, String)>>>()?;
@@ -41,7 +40,7 @@ pub(super) fn clean_names(conn: &Connection) -> Result<()> {
 }
 
 impl Store {
-    /// The names besides the title: the one that the person gave a session in AgentMind first, then the earlier ones.
+    /// The one that the person gave a session in AgentMind first, then the earlier ones.
     pub(super) fn other_names(&self) -> Result<HashMap<String, Vec<String>>> {
         let mut all: HashMap<String, Vec<String>> =
             self.given().into_iter().map(|(session, name)| (session, vec![name])).collect();
@@ -53,7 +52,7 @@ impl Store {
         Ok(all)
     }
 
-    /// The window keeps this in a file of its own beside the graph. Without one, or with a broken one, there is nothing.
+    /// The window keeps this in a file beside the graph. Without one, or with a broken one, there is nothing.
     fn kept(&self) -> Kept {
         let file = self
             .conn
@@ -71,8 +70,8 @@ impl Store {
         self.kept().names.into_iter().map(|(session, name)| (session, line(&clean(&name), 120))).collect()
     }
 
-    /// The newest session of a chat that went on with another agent, which stands for all of it. `engine::graph::chats` has
-    /// the same rule: one in which the person wrote after that stands for itself.
+    /// The newest session of a chat that went on with another agent, which stands for all of it. `engine::graph::chats`
+    /// has the same rule: one in which the person wrote after that stands for itself.
     pub(super) fn newest(&self, session: &str) -> Result<String> {
         let mut now = session.to_string();
         // A circle cannot be, because what goes on begins later. The end is for a graph that is damaged.

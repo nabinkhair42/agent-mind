@@ -29,7 +29,7 @@ fn codex_session_is_read() {
     ] {
         assert!(recent.contains(want), "missing {want} in {recent}");
     }
-    drop(store); // Windows does not delete an open file.
+    drop(store);
     std::fs::remove_dir_all(dir).unwrap();
 }
 
@@ -129,7 +129,7 @@ fn a_transcript_says_why_the_next_follow_up_has_to_wait() {
     for judged in ["auto", "default", "dontAsk", "bypassPermissions"] {
         assert_eq!(goes_on_with(json!({"type":"permission-mode","permissionMode":judged})), None, "{judged}");
     }
-    drop(store); // Windows does not delete an open file.
+    drop(store);
     std::fs::remove_dir_all(dir).unwrap();
 }
 
@@ -362,7 +362,7 @@ fn a_transcript_goes_on_after_codex_compresses_and_unpacks_it() {
     assert_eq!(messages(&store).len(), 4);
     assert_eq!(column(&store, "SELECT id FROM node WHERE kind = 'session'").len(), 1);
     assert_eq!(column(&store, "SELECT path FROM source"), [plain.to_string_lossy()]);
-    drop(store); // Windows does not delete an open file.
+    drop(store);
     std::fs::remove_dir_all(dir).unwrap();
 }
 
@@ -388,7 +388,7 @@ fn a_damaged_compressed_transcript_is_an_error_until_it_changes() {
     };
     let size = read(UNPACKED).unwrap() as u64;
     assert!(read(size).is_ok() && read(size - 1).is_err());
-    drop(store); // Windows does not delete an open file.
+    drop(store);
     std::fs::remove_dir_all(dir).unwrap();
 }
 
@@ -417,6 +417,6 @@ fn threads_codex_imported_are_not_read_twice() {
     }
     assert_eq!(messages(&store), ["continued 1", "copied 2", "continued 2"]);
     assert_eq!(column(&store, "SELECT at FROM node WHERE body = 'copied 2'"), ["2026-01-01T00:00:00.000Z"]);
-    drop(store); // Windows does not delete an open file.
+    drop(store);
     std::fs::remove_dir_all(dir).unwrap();
 }

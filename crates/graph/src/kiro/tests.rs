@@ -214,7 +214,7 @@ fn a_session_of_the_older_command_line_is_read() {
         did.len() == 2 && did[0].ends_with(" Add the big coupon") && did[1] == "session:a edited src/cart.rs",
         "{did:?}"
     );
-    drop(store); // Windows does not delete an open file.
+    drop(store);
     std::fs::remove_dir_all(dir).unwrap();
 }
 

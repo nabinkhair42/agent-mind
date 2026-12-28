@@ -1,5 +1,4 @@
-//! The list of things to do that an agent keeps while it works, as the newest rows of its transcript say it. It is read when
-//! somebody asks and never stored.
+//! As the newest rows of its transcript say it. It is read when somebody asks and never stored.
 
 use crate::ingest::{Agent, open_alone, packed};
 use crate::live::seconds;
@@ -29,10 +28,10 @@ pub struct Todo {
     pub state: State,
 }
 
-// shortcut: a list from before the last 64 MB of a transcript is not found, read all of it if such long sessions matter.
+// shortcut: a list from before the last 64 MB of a transcript is not found, read all of it if such sessions matter.
 const BACK: u64 = 64 << 20;
 
-/// What the list in the transcript of a session of this computer says now. Empty when its agent keeps none, or in a form not known here.
+/// Empty when its agent keeps none, or in a form not known here.
 pub(crate) fn todos(agent: Agent, path: &str) -> Vec<Todo> {
     if agent == Agent::OpenCode {
         return path.rsplit_once('#').and_then(|(db, id)| of_opencode(Path::new(db), id).ok()).unwrap_or_default();
@@ -59,7 +58,6 @@ pub fn ends(step: &Step) -> bool {
     step.kind == Kind::Used && step.text.starts_with("ccd_turn ") && short(&step.text) == "wrapup"
 }
 
-/// The most of a list that is shown.
 const MOST: usize = 100;
 
 /// The list as it may be shown: without secrets, and never long.
@@ -68,7 +66,7 @@ pub fn checked(all: &[Todo]) -> Vec<Todo> {
     all.iter().take(MOST).map(|todo| Todo { id: String::new(), text: line(&todo.text), state: todo.state }).collect()
 }
 
-/// The list as Markdown, for the step that changed it, and back.
+/// As Markdown, for the step that changed it.
 pub fn as_text(all: &[Todo]) -> String {
     let mark = |state| match state {
         State::Open => ' ',
@@ -93,7 +91,7 @@ pub fn from_text(text: &str) -> Vec<Todo> {
 pub const UNKNOWN: i64 = i64::MAX;
 
 impl List {
-    /// The list as the rows of a transcript say it that begin before `end`.
+    /// From the rows that begin before `end`.
     pub fn until(agent: Agent, path: &str, end: Option<u64>) -> Self {
         let Some(file) = steps::file(path) else { return Self::default() };
         let last = file.metadata().map_or(0, |meta| meta.len()).min(end.unwrap_or(u64::MAX));
@@ -137,7 +135,7 @@ fn state(name: &str) -> State {
 #[derive(Default)]
 pub struct List {
     pub all: Vec<Todo>,
-    /// When it changed last, in seconds since 1970.
+    /// In seconds since 1970.
     pub changed: Option<i64>,
     /// The calls that make a new one and have not come back with its number.
     made: Vec<String>,
@@ -241,7 +239,7 @@ impl List {
         }
     }
 
-    /// The app of Claude Code sends the list once and then only what is over and what begins, by their places from 1 on.
+    /// The app of Claude Code sends the list once, and then only what is over and what begins, by places from 1 on.
     fn advance(&mut self, input: &Value) {
         let place = |value: &Value| value.as_u64().and_then(|n| usize::try_from(n).ok()?.checked_sub(1));
         if input["advance"] == true {

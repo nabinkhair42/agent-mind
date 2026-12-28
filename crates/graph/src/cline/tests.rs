@@ -17,7 +17,6 @@ fn setup(name: &str) -> (PathBuf, Store) {
     (dir, store)
 }
 
-/// As Cline writes it, with other things beside the messages.
 fn write(dir: &Path, name: &str, messages: &[Value]) -> PathBuf {
     let path = dir.join(ID).join(format!("{name}{END}"));
     let document = json!({"version": 1, "updated_at": "2026-01-02T03:04:00.000Z", "agent": "lead", "sessionId": ID,
@@ -139,7 +138,6 @@ fn a_session_is_read_and_goes_on_where_it_stopped() {
     assert_eq!(column(&store, "SELECT used || '' FROM context"), ["1029"]);
     assert_eq!(column(&store, "SELECT substr(ended, 12, 8) FROM turn_time"), ["03:04:09"]);
 
-    // Half a document, as it is while Cline writes it.
     let whole = std::fs::read(&log).unwrap();
     std::fs::write(&log, &whole[..whole.len() / 2]).unwrap();
     let error = Ingester::new().file(&mut store, Agent::Cline, &log).unwrap_err();
@@ -207,7 +205,6 @@ fn each_command_and_file_of_one_call_is_a_step() {
     assert_eq!(output("c2.1").as_deref(), Some("clean"));
     assert_eq!(output("c6").as_deref(), Some("The docs are fine."));
 
-    // What it wrote, without the edit that failed.
     let files = wrote(&store.conn, &[format!("session:{ID}")]).unwrap().read(str::to_string).unwrap();
     let files: Vec<_> = files.into_iter().map(|file| (file.path, file.what)).collect();
     assert_eq!(

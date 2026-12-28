@@ -1,5 +1,4 @@
-//! Cursor's sessions, from the transcripts that its editor and its command line write. Nothing of it is documented, and
-//! the reader was never tried with a real Cursor: it knows what `docs/agents.md` lists, and leaves out everything else.
+//! Nothing of its transcripts is documented, and the reader was never tried with a real Cursor, see `docs/agents.md`.
 
 use crate::ingest::{Event, Pass, can_commit, edited, read_json, said, texts};
 use crate::kiro::{Beside, name};
@@ -16,7 +15,7 @@ pub(crate) const LOGS: &str = "agent-transcripts";
 /// Beside that file, a transcript for each sub-agent.
 const HELPERS: &str = "subagents";
 
-/// The folders with transcripts in Cursor's own folder. The others beside them would only cost time.
+/// The other folders beside them would only cost time.
 pub(crate) fn logs(home: &Path) -> impl Iterator<Item = PathBuf> {
     std::fs::read_dir(home.join("projects")).into_iter().flatten().flatten().map(|project| project.path().join(LOGS))
 }
@@ -36,7 +35,7 @@ pub(crate) fn wanted_file(path: &Path, depth: u8) -> bool {
     }
 }
 
-/// Whether a transcript is one of Cursor's, from its path in the form of any system.
+/// From a path in the form of any system.
 pub(crate) fn owns(path: &str) -> bool {
     path.rsplit(['/', '\\']).skip(1).take(4).any(|folder| folder == LOGS)
 }
@@ -49,7 +48,7 @@ pub(crate) fn helpers(path: &Path) -> PathBuf {
     path.with_file_name(HELPERS)
 }
 
-/// What no row says: the title, the folder, the model and the times of a session. `editor` is the database of the editor.
+/// `editor` is the database of the editor.
 pub(crate) fn beside(
     tx: &Transaction,
     path: &Path,
@@ -64,8 +63,8 @@ pub(crate) fn beside(
     Ok((beside, Choice::new(about["model"].as_str().filter(|model| *model != "default"), None)))
 }
 
-/// The command line has a folder for each session, `chats/<hash>/<id>`. Older ones have no `meta.json` in it. Only in what
-/// AgentMind writes itself does that name the model, see `acp/log.rs` of the messaging.
+/// The command line has a folder for each session, `chats/<hash>/<id>`. Older ones have no `meta.json` in it. Only in
+/// what AgentMind writes itself does that name the model, see `acp/log.rs` of the messaging.
 fn in_terminal(path: &Path, id: &str) -> Option<Value> {
     let home = path.ancestors().find(|folder| folder.ends_with(LOGS))?.ancestors().nth(3)?;
     let mut folders = std::fs::read_dir(home.join("chats")).ok()?.flatten().map(|hash| hash.path().join(id));
@@ -90,7 +89,7 @@ fn in_editor(db: &Path, id: &str) -> Option<Value> {
     )
 }
 
-/// One row of a database of Cursor's or of Antigravity's, which is only read. None when it is not there, or not as expected.
+/// Also for Antigravity's. None when it is not there, or not as expected.
 pub(crate) fn look_up(db: &Path, sql: &str, key: &str) -> Option<Value> {
     let flags = OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX | OpenFlags::SQLITE_OPEN_URI;
     let mut path = db.to_str()?.replace('%', "%25").replace('?', "%3f").replace('#', "%23");
@@ -106,8 +105,8 @@ pub(crate) fn look_up(db: &Path, sql: &str, key: &str) -> Option<Value> {
     serde_json::from_str(&found).ok()
 }
 
-/// Gives a row what the reader needs and Cursor leaves out: a prompt has its time only in its text, to the minute, and a
-/// tool has no id, so its place in the row is one.
+/// Gives a row what the reader needs and Cursor leaves out: a prompt has its time only in its text, to the minute, and
+/// a tool has no id, so its place in the row is one.
 pub(crate) fn complete(tx: &Transaction, row: &mut Value) -> Result<()> {
     static SENT: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(r"<timestamp>[A-Za-z]+, ([A-Z][a-z]{2}) (\d{1,2}), (\d{4}), (\d{1,2}):(\d{2}) (AM|PM) \(UTC(?:([+-])(\d{1,2})(?::(\d{2}))?)?\)</timestamp>").expect("a valid pattern")
@@ -137,7 +136,7 @@ pub(crate) fn complete(tx: &Transaction, row: &mut Value) -> Result<()> {
 
 const QUERY: &str = "<user_query>";
 
-/// `{"role", "message": {"content": […]}}` rows, after `complete`. `waiting` are the commands that have not ended.
+/// After `complete`. `waiting` are the commands that have not ended.
 pub(crate) fn events(row: &Value, waiting: &[(String, u64)]) -> Vec<Event> {
     // No row says that a command ended, but the next one is only written then.
     let mut out: Vec<Event> =
@@ -192,7 +191,7 @@ pub(crate) fn tools(row: &Value) -> impl Iterator<Item = Tool<'_>> {
     })
 }
 
-/// How a tool ended, and what it printed, in a row that AgentMind wrote for a session it runs. Cursor has none.
+/// Whether it failed, and what it printed. Only rows that AgentMind wrote for a session it runs say it.
 pub(crate) fn ended(row: &Value) -> Option<(bool, &str)> {
     (row["type"] == "tool_ended").then(|| (row["failed"] == true, row["output"].as_str().unwrap_or_default()))
 }

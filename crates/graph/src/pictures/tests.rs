@@ -7,7 +7,6 @@ const ID: &str = "00000000-0000-4000-8000-000000000001";
 
 type Sent = (String, Vec<Option<Vec<u8>>>);
 
-/// Reads made-up rows and gives the messages with their pictures, in the order of their times.
 fn read(agent: Agent, name: &str, rows: &[Value]) -> (Store, PathBuf, Vec<Sent>) {
     let dir = std::env::temp_dir().join(format!("agentmind-sent-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);

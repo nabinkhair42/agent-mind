@@ -1,6 +1,5 @@
-//! What an agent does at this moment. It is for the page on screen only: it stays in memory and never gets into the
-//! graph. Every source, a transcript that grows or an agent's own stream, tells the same few things ([`Did`]), and a
-//! [`Turn`] makes one picture of them ([`Live`]).
+//! For the page on screen only: it stays in memory and never gets into the graph. Every source, a transcript that grows
+//! or an agent's own stream, tells the same few things ([`Did`]), and a [`Turn`] makes one picture of them ([`Live`]).
 
 mod permission;
 mod told;
@@ -65,13 +64,10 @@ pub enum Did {
 
 #[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
 pub enum Doing {
-    /// It works, and nothing says what it does.
     Works,
     /// With the title of the thought, or empty.
     Thinks(String),
-    /// What it is about can be empty.
     Uses(Kind, String),
-    /// It waits for this many agents.
     Agents(usize),
     Asks,
 }
@@ -90,13 +86,12 @@ pub struct Live {
     pub told: bool,
     /// What it says and the conversation does not have yet. Some of it can be there already.
     pub words: Vec<String>,
-    /// When the turn began, in seconds since 1970.
+    /// In seconds since 1970.
     pub since: Option<i64>,
     /// How many seconds of that it waited for the person.
     pub waited: i64,
     /// What names the running turn for a stop. None when it cannot be stopped from AgentMind.
     pub turn: Option<String>,
-    /// What it asks the person at this moment, when the agent tells it.
     pub permission: Option<Permission>,
     /// The person answered that, and the agent has not taken it yet.
     pub answering: bool,
@@ -108,12 +103,12 @@ pub struct Live {
     pub note: String,
 }
 
-/// The most steps and texts that are taken from another computer.
+/// From another computer.
 pub const MOST_STEPS: usize = 2000;
 const MOST_WORDS: usize = 100;
 
 impl Live {
-    /// What another computer sent, as far as it is believed here: through this computer's secret filter, and never long.
+    /// For what another computer sent: through this computer's secret filter, and never long.
     pub fn checked(self, now: i64) -> Self {
         let doing = self.doing.map(|doing| match doing {
             Doing::Thinks(title) => Doing::Thinks(line(&title)),
@@ -157,21 +152,21 @@ pub struct Now {
 /// Longer than a tool runs while the session itself waits. Without this, an agent that was cut off would work forever.
 pub const LONGEST_TOOL: i64 = 60 * 60;
 
-/// The time in seconds since 1970.
+/// In seconds since 1970.
 pub fn now() -> i64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |time| time.as_secs() as i64)
 }
 
 thread_local!(static CLOCK: Option<Connection> = Connection::open_in_memory().ok());
 
-/// The same for a time as agents write it, such as `2026-01-02T03:04:05.000Z`.
+/// From a time as agents write it, such as `2026-01-02T03:04:05.000Z`.
 pub fn seconds(at: &str) -> Option<i64> {
     CLOCK.with(|clock| {
         clock.as_ref()?.prepare_cached("SELECT unixepoch(?1)").ok()?.query_row([at], |row| row.get(0)).ok()?
     })
 }
 
-/// The other way round, from milliseconds since 1970.
+/// From milliseconds since 1970.
 pub(crate) fn written(ms: i64) -> Option<String> {
     let sql = "SELECT strftime('%Y-%m-%dT%H:%M:%fZ', ?1 / 1000.0, 'unixepoch')";
     CLOCK.with(|clock| clock.as_ref()?.prepare_cached(sql).ok()?.query_row([ms], |row| row.get(0)).ok()?)

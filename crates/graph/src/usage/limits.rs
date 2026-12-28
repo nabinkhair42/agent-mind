@@ -1,5 +1,4 @@
-//! How much of a subscription is used. Claude Code tells its add-on, and Codex writes it into its transcripts.
-//! Where an agent has several accounts, AgentMind also asks the agent's own program. It reads no login.
+//! AgentMind reads no login for this: the agents say it by themselves, or their own program is asked.
 
 use super::Res;
 use crate::accounts::{self, Account};
@@ -10,23 +9,21 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::path::Path;
 
-/// The windows of each agent, as it told them last.
 pub(super) const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS allowance(
   agent TEXT NOT NULL, minutes INTEGER NOT NULL, used REAL NOT NULL, until INTEGER, at INTEGER NOT NULL, PRIMARY KEY(agent, minutes)) WITHOUT ROWID;
 ";
 
-/// One window of a subscription, such as five hours or a week.
 #[derive(Clone, PartialEq, Debug, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Limit {
     /// `Agent::name`, or the id of an account that the person added. Only those of an agent go to another computer.
     pub agent: String,
-    /// How long the window is. 0 for a limit of money.
+    /// 0 for a limit of money.
     pub minutes: i64,
     /// In percent. A limit of money can be passed.
     pub used: f64,
-    /// When it begins anew, in seconds since 1970, if the agent said it.
+    /// When it begins anew, in seconds since 1970.
     pub until: Option<i64>,
     pub at: i64,
 }
@@ -43,7 +40,7 @@ impl Limit {
         Self { agent: agent.name().into(), minutes, used, until, at }.checked()
     }
 
-    /// One that a program or another computer told, as far as it is believed here.
+    /// For what a program or another computer told.
     pub fn checked(self) -> Self {
         Self {
             minutes: self.minutes.clamp(0, 527_040),
@@ -54,7 +51,7 @@ impl Limit {
     }
 }
 
-/// `limits` in place of what the agent told before, unless that is newer. Those of an added account have its id.
+/// Unless what is known is newer. Those of an added account have its id.
 pub(super) fn keep(tx: &Transaction, mut limits: Vec<Limit>, account: Option<Account>) -> Result<()> {
     if let Some(account) = account {
         limits.iter_mut().for_each(|limit| limit.agent.clone_from(&account.id));
@@ -82,8 +79,8 @@ pub fn limits(conn: &Connection) -> Result<Vec<Limit>> {
         .collect()
 }
 
-/// A window that still runs cannot end at another time, so `limits` are of another login. A session of Claude Code keeps the one
-/// that it began with, also after somebody else signed in to its folder.
+/// A window that still runs cannot end at another time, so `limits` are of another login. A session of Claude Code
+/// keeps the one that it began with, also after somebody else signed in to its folder.
 fn of_another_login(tx: &Transaction, limits: &[Limit], key: &str, now: i64) -> Result<bool> {
     // The same end is told a little differently at times.
     let sql = "SELECT EXISTS (SELECT 1 FROM allowance WHERE agent = ?1 AND minutes = ?2 AND until > ?3 AND abs(until - ?4) > 120)";
@@ -98,8 +95,7 @@ fn of_another_login(tx: &Transaction, limits: &[Limit], key: &str, now: i64) -> 
     Ok(false)
 }
 
-/// What the add-on of Claude Code says: for each window its name, the percent, and when it begins anew, or `-`. `folder` is the
-/// one that Claude Code was started with, if any.
+/// `told` has three words for each window: its name, the percent, and when it begins anew, or `-`.
 pub fn claude(conn: &mut Connection, folder: Option<&Path>, told: &[String]) -> Res<()> {
     let account = folder.map_or(Ok(None), |folder| accounts::of_graph(conn, folder))?;
     let now = live::now();
@@ -125,8 +121,7 @@ pub fn claude(conn: &mut Connection, folder: Option<&Path>, told: &[String]) -> 
     Ok(tx.commit()?)
 }
 
-/// What the program of an agent said about an account when it was asked (`accounts::usage` in the crate `messaging`). Without a
-/// subscription or a login it names no window, and nothing changes.
+/// Without a subscription or a login the answer names no window, and nothing changes.
 pub fn answered(conn: &mut Connection, agent: Agent, account: Option<Account>, answer: &Value) -> Result<()> {
     let now = live::now();
     let limit = |minutes: &Value, used: &Value, until| {
@@ -151,7 +146,7 @@ pub fn answered(conn: &mut Connection, agent: Agent, account: Option<Account>, a
     tx.commit()
 }
 
-/// `rate_limits` in a `token_count` of Codex. Some models have limits of their own beside those of the subscription.
+/// Some models have limits of their own beside those of the subscription.
 pub(super) fn codex(told: &Value, at: i64) -> Vec<Limit> {
     if at == 0 || told["limit_id"].as_str().is_some_and(|id| id != "codex") {
         return Vec::new();

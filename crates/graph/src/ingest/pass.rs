@@ -1,5 +1,3 @@
-//! What is known about one transcript while it is read.
-
 use super::copilot;
 use super::files::Agent;
 use crate::grok;
@@ -16,12 +14,12 @@ use std::collections::{HashMap, HashSet};
 
 pub(crate) struct Pass {
     pub src: Source,
-    /// The session everything is stored under. For a subagent, the one that started it.
+    /// For a sub-agent, the one that started it.
     pub session: String,
     pub subagent: bool,
     /// The sub-agent itself. None for a session, and for a helper of Claude Code that nobody started.
     pub agent: Option<Subagent>,
-    /// Set for a copy that goes on with another account: when it began. The rows from before are those of the other session.
+    /// When a copy began that goes on with another account. The rows from before are those of the other session.
     pub(super) since: Option<String>,
     /// Set for a thread Codex imported from Claude Code: whether the original can still be read.
     pub(super) imported: Option<bool>,
@@ -51,7 +49,7 @@ pub(crate) struct Pass {
 }
 
 impl Pass {
-    /// The node of whoever this transcript is about. None for a helper that nobody started.
+    /// None for a helper that nobody started.
     pub(crate) fn owner(&self) -> Option<String> {
         if self.subagent { self.agent.as_ref().map(|agent| agent.id.clone()) } else { Some(self.session.clone()) }
     }

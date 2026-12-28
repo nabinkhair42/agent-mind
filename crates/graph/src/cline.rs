@@ -1,9 +1,7 @@
-//! Cline's sessions, from the files of its command line, its desktop app and the new code of its extension. The format is
-//! read from Cline's public source, see `docs/agents.md`, and was never tried with a real Cline.
+//! The format is read from Cline's public source, see `docs/agents.md`, and was never tried with a real Cline.
 //!
-//! A conversation is one JSON document that is written anew after every step. `open` gives it as rows in the form of Claude
-//! Code's transcripts, one for each message. A document that only grew begins with the same rows, so the reader goes on
-//! where it stopped, as with any other transcript.
+//! A conversation is one JSON document that is written anew after every step. `open` gives it as rows of Claude Code.
+//! One that only grew begins with the same rows, so the reader goes on where it stopped.
 
 use crate::ingest::{Event, Pass, claude_events, edited, iso, read_json};
 use crate::kiro::{Beside, name};
@@ -41,7 +39,6 @@ pub fn manifest(path: &Path) -> PathBuf {
     path.with_file_name(format!("{}.json", name(path, 1)))
 }
 
-/// What no message says: the title and the folder of a session, and what a member of a team is.
 pub(crate) fn beside(tx: &Transaction, path: &Path, pass: &mut Pass) -> Result<()> {
     let about = read_json(&manifest(path));
     let title = &about["metadata"]["title"];
@@ -56,7 +53,7 @@ pub(crate) fn beside(tx: &Transaction, path: &Path, pass: &mut Pass) -> Result<(
     Ok(())
 }
 
-/// The text of a conversation as rows, from `offset` on. None for a transcript of another agent.
+/// None for a transcript of another agent.
 // shortcut: all of it is read and parsed after each step, look for what is new if sessions of many MB get slow.
 pub(crate) fn open(path: &Path, offset: u64) -> io::Result<Option<Box<dyn BufRead>>> {
     if !owns(&path.to_string_lossy()) {
@@ -81,8 +78,7 @@ pub(crate) fn open(path: &Path, offset: u64) -> io::Result<Option<Box<dyn BufRea
     Ok(Some(Box::new(text)))
 }
 
-/// One message as a row of Claude Code. `parts` has how many steps each call of a tool became. None for what Cline wrote to
-/// itself.
+/// `parts` gets how many steps each call of a tool became. None for what Cline wrote to itself.
 fn row(message: &Value, parts: &mut HashMap<String, usize>) -> Option<Value> {
     const OWN: [&str; 9] = [
         "auto_compaction",
@@ -153,7 +149,7 @@ fn row(message: &Value, parts: &mut HashMap<String, usize>) -> Option<Value> {
     Some(row)
 }
 
-/// What a person typed, without what Cline puts around it. Empty when Cline wrote it itself.
+/// Without what Cline puts around it. Empty when Cline wrote it itself.
 fn words(text: &str) -> String {
     static TAGS: LazyLock<[Regex; 3]> = LazyLock::new(|| {
         ["mode_notice", "user_input", "user_command"].map(|tag| {
@@ -178,7 +174,7 @@ fn numbered(id: &str, n: usize) -> String {
     if n == 0 { id.into() } else { format!("{id}.{n}") }
 }
 
-/// One call can run several commands or read several files. Each becomes a step, by the name that Claude Code's tool has.
+/// One call can run several commands or read several files. Each becomes a step, by the name of Claude Code's tool.
 fn uses(part: &Value, parts: &mut HashMap<String, usize>) -> Vec<Value> {
     let (id, tool, input) = (part["id"].as_str().unwrap_or_default(), part["name"].as_str(), &part["input"]);
     // A model may give one without a list, or the list alone.
@@ -232,8 +228,7 @@ fn uses(part: &Value, parts: &mut HashMap<String, usize>) -> Vec<Value> {
         .collect()
 }
 
-/// What came back from the steps of one call: a list of `{"query", "result", "success", "error"}`, or only one of these as a
-/// text, or anything else as it is.
+/// `content` is a list of `{"query", "result", "success", "error"}`, only one of these as a text, or anything else.
 fn results(part: &Value, parts: &HashMap<String, usize>) -> Vec<Value> {
     let (id, content) = (part["tool_use_id"].as_str().unwrap_or_default(), &part["content"]);
     let object = content.as_str().and_then(|text| serde_json::from_str::<Value>(text).ok()).filter(Value::is_object);
@@ -269,8 +264,7 @@ pub(crate) fn events(row: &Value, pass: &mut Pass) -> Vec<Event> {
     out
 }
 
-/// The file of a sub-agent is there from its start, but Cline fills it only at the end. Until then this is all that tells
-/// when it began.
+/// Cline fills the file of a sub-agent only at the end. Until then this is all that tells when it began.
 pub(crate) fn seen(tx: &Transaction, modified: i64, pass: &mut Pass) -> Result<()> {
     if let Some(agent) = pass.agent.as_mut().filter(|_| pass.src.offset == 0) {
         agent.seen(&iso(tx, &(modified / 1_000_000).into())?);

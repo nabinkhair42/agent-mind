@@ -79,7 +79,6 @@ fn a_fork_has_what_was_said_before_it_and_an_edit_takes_messages_away() {
     std::fs::remove_dir_all(home).unwrap();
 }
 
-/// The first row of a sub-agent. `more` stands beside what every version writes.
 fn sub(id: &str, by: &str, about: Value, more: Value) -> String {
     let mut spawn = json!({ "parent_thread_id": by, "depth": 1 });
     spawn.as_object_mut().unwrap().extend(about.as_object().unwrap().clone());

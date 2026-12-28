@@ -1,5 +1,4 @@
-//! What is known about one session at this moment, for another agent: free, at once and short. It takes only what the graph,
-//! the queue and the transcript say, so nobody is asked and no credit is used.
+//! Only what the graph, the queue and the transcript say, so nobody is asked and no credit is used.
 
 use super::find::States;
 use super::tells;
@@ -16,13 +15,12 @@ use rusqlite::{Connection, OptionalExtension, Result, params};
 use serde::{Deserialize, Serialize};
 use std::io::Read;
 
-/// How much of what was said is shown: characters and lines.
+/// Characters and lines.
 struct Size {
     question: (usize, usize),
     answer: (usize, usize),
-    /// How many files, commits and open things are named.
     list: usize,
-    /// Whether an agent of this device reads it. The words of the next follow-up are for that session, so no other gets them.
+    /// An agent of this device reads it. No other gets the words of the next follow-up, which are for that session.
     here: bool,
 }
 
@@ -36,7 +34,7 @@ const BACK: u64 = 1 << 20;
 #[derive(Serialize, Deserialize, Default, PartialEq, Clone, Debug)]
 #[serde(default)]
 pub struct Does {
-    /// What the turn that runs does, on one line.
+    /// On one line.
     pub now: Option<String>,
     pub to_do: Vec<Todo>,
 }
@@ -46,7 +44,7 @@ pub fn does(agent: Agent, path: &str) -> Does {
     Does { now: doing(agent, path).map(|now| line(&clean(&now), 200)), to_do: todo::checked(&todos(agent, path)) }
 }
 
-/// Who wrote a message of the kind `user`, and what, without the quotes and signs that AgentMind put around it.
+/// Without the quotes and signs that AgentMind put around it.
 struct Asked {
     by: By,
     text: String,
@@ -56,7 +54,7 @@ struct Asked {
 enum By {
     Person,
     Teammate(String),
-    /// Another agent session, with its title and id as it signed.
+    /// With its title and id as it signed.
     Agent(String),
 }
 
@@ -82,8 +80,8 @@ impl Asked {
 }
 
 impl Store {
-    /// For an agent that names a session by its id or as its person calls it, or a piece of work that it gave one.
-    /// When the name is not clear, the sessions that it can mean. `me` is the agent's own id of the session that looks.
+    /// `session` is an id, what its person calls it, or a piece of work that it got. When the name is not clear, the
+    /// answer has those that it can mean. `me` is the agent's own id of the session that looks.
     pub fn read(&self, session: &str, messages: Option<u32>, me: &str, program: &str) -> Result<String> {
         if let Some(number) = tells::number(session) {
             return self.tell(number, me, program);
@@ -98,7 +96,7 @@ impl Store {
         self.look_at(&id, None, messages, me, program)
     }
 
-    /// The same for a session that was found, by the `name` that fits better than its title.
+    /// `name` is one that fits better than its title.
     pub(super) fn look_at(
         &self,
         id: &str,
@@ -133,9 +131,9 @@ impl Store {
         Ok(format!("## {}\n{}{said}", line(id, 120), quote(&self.facts(id, name, &FULL)?)))
     }
 
-    /// What tells an agent about a session that a person names in a prompt. It says enough without our MCP server, because
-    /// nobody knows whether that agent has it. The id is the one the session has on its own computer, see `about`.
-    /// `program` is how that agent runs the `agentmind` command in its shell.
+    /// What tells an agent about a session that a person names in a prompt. It says enough without our MCP server,
+    /// because nobody knows whether that agent has it. The id is the one the session has on its own computer, see
+    /// `about`. `program` is how that agent runs the `agentmind` command in its shell.
     pub fn mention(&self, id: &str, program: &str) -> Result<Option<String>> {
         let Some((id, ..)) = self.about(id)? else { return Ok(None) };
         let now: String = self.conn.query_row("SELECT strftime('%Y-%m-%dT%H:%M:%SZ', 'now')", [], |r| r.get(0))?;
@@ -242,7 +240,6 @@ impl Store {
         Ok(out)
     }
 
-    /// Why the follow-ups of a session here wait although it is free.
     pub(super) fn held_back(&self, session: &str) -> Result<Option<String>> {
         let Some(pause) = turns::paused(&self.conn)?.remove(session).filter(|pause| !pause.over) else {
             return Ok(None);
@@ -266,7 +263,7 @@ impl Store {
         }))
     }
 
-    /// The last thing that a person said to a session, and what another agent told it after that.
+    /// What a person said last, and what another agent told it after that.
     fn asked(&self, id: &str) -> Result<(Option<Asked>, Option<Asked>)> {
         let sql = "SELECT n.body, e.at FROM edge e JOIN node n ON n.id = e.src WHERE e.dst = ?1 AND e.rel = 'said_in' AND n.label = 'user' ORDER BY e.at DESC, n.rowid DESC LIMIT 200";
         let mut stmt = self.conn.prepare_cached(sql)?;
@@ -287,7 +284,7 @@ impl Store {
         self.conn.prepare_cached(sql)?.query_row([id], |r| Ok((r.get(0)?, r.get(1)?))).optional()
     }
 
-    /// The names of what a session committed or changed in a time, the newest first.
+    /// The newest first.
     pub(super) fn since(&self, id: &str, rel: &str, (from, to): (&str, &str), most: usize) -> Result<Option<String>> {
         let sql = "SELECT n.label FROM edge e JOIN node n ON n.id = e.dst WHERE e.src = ?1 AND e.rel = ?2 AND e.at BETWEEN ?3 AND ?4 ORDER BY e.at DESC, n.label";
         let all = self
@@ -302,7 +299,7 @@ impl Store {
     }
 }
 
-/// Whether it can be asked and told something, only where it cannot.
+/// Empty where it can be asked and told something.
 fn can(agent: Option<Agent>, blocked: Option<&String>) -> String {
     let asked = matches!(agent, Some(Agent::Claude | Agent::Codex | Agent::OpenCode));
     let ask = if asked {
@@ -373,7 +370,7 @@ fn to_do(all: &[Todo], most: usize) -> String {
     out + &if open.len() > most { format!("  and {} more\n", open.len() - most) } else { String::new() }
 }
 
-/// How many follow-ups wait for a session, and the first one. The messaging crate makes the table with the first of all.
+/// With the first one. The messaging crate makes the table with the first of all.
 fn waits(conn: &Connection, session: &str) -> Result<Option<(i64, String)>> {
     if !conn.table_exists(None, "follow_up")? {
         return Ok(None);

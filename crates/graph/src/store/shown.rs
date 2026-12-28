@@ -3,7 +3,7 @@
 use super::Store;
 use rusqlite::Result;
 
-/// Private to this computer, like `source`. `at` is the last activity of the session then, and only the engine reads `what`.
+/// Private to this computer. `at` is the last activity of the session then, and only the engine reads `what`.
 pub(super) const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS shown(session TEXT PRIMARY KEY, at TEXT NOT NULL, what TEXT NOT NULL) WITHOUT ROWID;
 CREATE TRIGGER IF NOT EXISTS shown_ad AFTER DELETE ON node WHEN old.kind = 'session' BEGIN
@@ -12,7 +12,6 @@ END;
 ";
 
 impl Store {
-    /// The session, the time and what was told of each.
     pub fn shown(&self) -> Result<Vec<(String, String, String)>> {
         self.conn
             .prepare_cached("SELECT session, at, what FROM shown")?

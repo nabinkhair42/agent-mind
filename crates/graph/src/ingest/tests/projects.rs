@@ -24,7 +24,7 @@ fn quiet_commits_are_found_and_those_of_others_are_not() {
     append(&path, format!("{}\n", result(&now(&store), "c2", "")).as_bytes());
     ingester.file(&mut store, Agent::Claude, &path).unwrap();
     assert_eq!(commits(&store).len(), 2, "{:?}", commits(&store));
-    drop(store); // Windows does not delete an open file.
+    drop(store);
     std::fs::remove_dir_all(dir).unwrap();
 }
 
@@ -53,7 +53,7 @@ fn a_folder_in_quotes_can_have_a_space() {
     run_git(&shop, &["commit", "-q", "--allow-empty", "-m", "Add the first coupon"]);
     Ingester::new().file(&mut store, Agent::Claude, &path).unwrap();
     assert_eq!(column(&store, "SELECT label FROM node WHERE kind = 'commit'").len(), 1);
-    drop(store); // Windows does not delete an open file.
+    drop(store);
     std::fs::remove_dir_all(dir).unwrap();
 }
 
@@ -94,7 +94,7 @@ fn a_folder_can_become_a_repository_and_get_a_remote_while_it_is_read() {
     ingester.projects.values_mut().for_each(|(_, asked)| *asked = asked.checked_sub(ASK_AGAIN).unwrap());
     goes_on(&mut store, &mut ingester);
     assert_eq!(labels(&store, "project"), ["github.com/me/shop"]);
-    drop(store); // Windows does not delete an open file.
+    drop(store);
     std::fs::remove_dir_all(dir).unwrap();
 }
 
@@ -111,7 +111,7 @@ fn a_commit_is_not_lost_when_git_does_not_answer() {
     ingester.stuck.clear();
     assert!(ingester.file(&mut store, Agent::Claude, &path).unwrap(), "it is read again");
     assert!(store.recent("", 24).unwrap().contains("1a2b3c4 Add coupons"));
-    drop(store); // Windows does not delete an open file.
+    drop(store);
     std::fs::remove_dir_all(dir).unwrap();
 }
 
@@ -163,7 +163,7 @@ fn tasks_without_a_project_stand_under_one() {
     append(&files[1].1, format!("{}\n", edit(&files[1].0, "more.html")).as_bytes());
     read(&mut store);
     assert_eq!(filed(&store)[..3], [none(1), "2 github.com/me/game".into(), none(3)]);
-    drop(store); // Windows does not delete an open file.
+    drop(store);
     std::fs::remove_dir_all(dir).unwrap();
 }
 
@@ -239,7 +239,7 @@ fn sessions_move_with_the_name_of_their_project_and_with_nothing_else() {
     append(&file("shop", 1), format!("{more}\n").as_bytes());
     read(&mut store, &mut Ingester::new(), &file("shop", 1));
     assert_eq!(filed(&store), ["1 github.com/we/shop", "2 github.com/we/shop", "3 github.com/me/shop"]);
-    drop(store); // Windows does not delete an open file.
+    drop(store);
     std::fs::remove_dir_all(dir).unwrap();
 }
 
@@ -272,7 +272,7 @@ fn files_have_one_id_on_every_system() {
     assert_ne!(local.split(':').nth(1), other.split(':').nth(1));
     assert_eq!(ingester.project(&tx, "").unwrap().label, "local/unknown", "an empty folder is not our own repository");
     drop(tx);
-    drop(store); // Windows does not delete an open file.
+    drop(store);
     std::fs::remove_dir_all(dir).unwrap();
 }
 
@@ -320,7 +320,7 @@ fn a_session_that_moved_goes_on_from_its_new_folder() {
     store.conn.execute("DELETE FROM source WHERE size = 5", []).unwrap();
     Ingester::new().file(&mut store, Agent::Claude, &second).unwrap();
     assert_eq!((places(&store), projects(&store)), (vec!["/none/shop".into()], vec!["local/shop".into()]));
-    drop(store); // Windows does not delete an open file.
+    drop(store);
     std::fs::remove_dir_all(dir).unwrap();
 }
 
@@ -382,7 +382,7 @@ fn a_session_in_a_worktree_belongs_to_the_repository() {
             .map(|main| Path::new(&main).canonicalize().unwrap())
     };
     assert_eq!([main(&own.join("src")), main(&dir)], [Some(shop.canonicalize().unwrap()), None]);
-    drop(store); // Windows does not delete an open file.
+    drop(store);
     std::fs::remove_dir_all(dir).unwrap();
 }
 

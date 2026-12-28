@@ -1,5 +1,3 @@
-//! Picks the numbers of tokens out of the rows of a transcript, for each agent as it writes them.
-
 use super::limits::{self, Limit};
 use super::{Mode, Tokens};
 use crate::accounts;
@@ -38,7 +36,6 @@ pub(crate) struct Meter {
     begun: Option<(String, bool)>,
     /// Copilot's last record: its call, and what stood in the window after it.
     call: (String, i64),
-    /// What is left of the subscription, by the last row that says it.
     limits: Vec<Limit>,
     found: Vec<Found>,
 }
@@ -62,7 +59,7 @@ impl Meter {
         })
     }
 
-    /// `used` is what the session used last, for rows that name no model.
+    /// `used` is for rows that name no model.
     pub fn row(&mut self, row: &Value, used: &Choice) {
         let at = || row["timestamp"].as_str().and_then(live::seconds).unwrap_or_default();
         if self.agent == Agent::Grok && !self.helper {
@@ -122,7 +119,8 @@ impl Meter {
                     let (thread, alone) = self.begun.get_or_insert_with(|| begun(&self.path, &self.session)).clone();
                     if alone {
                         // The same total twice is the same answer, also in a fork, which begins with a copy.
-                        // shortcut: a fork of a fork from before Codex 0.153 counts what the first one did twice, follow the chain if that matters.
+                        // shortcut: a fork of a fork from before Codex 0.153 counts what the first one did twice,
+                        // follow the chain if that matters.
                         self.answer(
                             format!("total/codex/{thread}/{total}"),
                             &self.session.clone(),
@@ -205,7 +203,7 @@ impl Meter {
         self.answer(key, &owner, at, message["model"].as_str(), all, priced(u));
     }
 
-    /// One turn that version 2 of Grok Build noted beside the transcript.
+    /// From version 2 of Grok Build, which notes it beside the transcript.
     pub fn turn(&mut self, turn: &Value) {
         let at = turn["endedAt"].as_str().and_then(live::seconds).unwrap_or_default();
         if !self.helper {
@@ -213,8 +211,8 @@ impl Meter {
         }
     }
 
-    /// The numbers of one turn of Grok Build, with those of the sub-agents that it started, so theirs are left out. A copy
-    /// of a session begins with the turns of the other one, which keep their ids.
+    /// The numbers of one turn of Grok Build, with those of the sub-agents that it started, so theirs are left out. A
+    /// copy of a session begins with the turns of the other one, which keep their ids.
     fn grok(&mut self, id: &Value, at: i64, about: &Value, model: Option<&str>) {
         let id = id.as_str().map_or_else(|| format!("{}/{at}", self.session), String::from);
         let models = about["modelUsage"].as_object().filter(|models| !models.is_empty());
@@ -232,7 +230,7 @@ impl Meter {
                 n("outputTokens"),
                 n("reasoningTokens"),
             );
-            // What the program was billed, 10,000 to a millionth of a dollar.
+            // 10,000 to a millionth of a dollar.
             let ticks = part["costUsdTicks"].as_i64().or(about["costUsdTicks"].as_i64().filter(|_| alone));
             let cost = sane(ticks.filter(|_| about["costIsPartial"] != true).unwrap_or_default() / 10_000);
             let key = format!("grok/{id}/{}", model.unwrap_or_default());
@@ -346,7 +344,7 @@ impl Meter {
     }
 }
 
-/// A number that a person can have used. Above it, sums could overflow.
+/// Above it, sums could overflow.
 pub(super) fn sane(n: i64) -> i64 {
     n.clamp(0, 1 << 40)
 }
@@ -400,8 +398,7 @@ pub(super) fn copilot(u: &Value) -> Tokens {
     Tokens::split(input, cached, written, output, reasoning)
 }
 
-/// The thread a Codex transcript began as a copy of, or itself, and whether it is from before Codex 0.153, which was the
-/// first to write a record of each answer.
+/// The thread it began as a copy of, or itself, and whether it is from before Codex 0.153, the first with records.
 fn begun(path: &Path, session: &str) -> (String, bool) {
     let mut first = Vec::new();
     let _ = open(path, 0).and_then(|mut text| text.read_until(b'\n', &mut first));

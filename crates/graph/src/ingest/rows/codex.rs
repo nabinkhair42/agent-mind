@@ -27,7 +27,7 @@ pub(in crate::ingest) fn codex_events(row: &Value, pass: &mut Pass) -> Vec<Event
         }
         Some("event_msg") => {
             let at = row["timestamp"].as_str().unwrap_or_default();
-            // shortcut: a thread imported from Claude Code shows no turns, because the copied ones carry the time of the import.
+            // shortcut: a thread imported from Claude Code shows no turns: the copied ones carry the time of the import.
             let ended = pass.imported.is_none().then(|| Event::Ended(p["duration_ms"].as_i64()));
             match p["type"].as_str() {
                 Some("task_started" | "turn_started") => {
@@ -91,7 +91,7 @@ pub(in crate::ingest) fn codex_events(row: &Value, pass: &mut Pass) -> Vec<Event
     out
 }
 
-/// How the last turn went, from the part of a transcript that was read when nobody kept it.
+/// From the part of a transcript that was read when nobody kept this.
 pub(in crate::ingest) fn codex_turns(path: &Path, end: u64) -> Res<Turn> {
     static TURNS: LazyLock<bytes::Regex> = LazyLock::new(|| {
         bytes::Regex::new(r#""(?:turn_context|(?:task|turn)_(?:started|complete)|turn_aborted|token_count)""#)
@@ -107,7 +107,7 @@ pub(in crate::ingest) fn codex_turns(path: &Path, end: u64) -> Res<Turn> {
     Ok(pass.last)
 }
 
-/// A turn of Codex ended with an error. The limit that is used up was named before that.
+/// The limit that is used up was named before that.
 fn codex_failed(pass: &mut Pass, at: &str, error: &Value) {
     let credit = error["codex_error_info"]
         .as_str()
@@ -116,7 +116,7 @@ fn codex_failed(pass: &mut Pass, at: &str, error: &Value) {
     pass.last.stops(at, if credit { Why::Credit } else { Why::Error }, until);
 }
 
-/// Whether Codex imported this thread from Claude Code and, if so, whether the original still exists.
+/// None for a thread that Codex did not import from Claude Code, else whether the original still exists.
 pub(in crate::ingest) fn imported(path: &Path, thread: &str) -> Option<bool> {
     let list = path.ancestors().nth(5)?.join("external_agent_session_imports.json");
     let list: Value = serde_json::from_str(&std::fs::read_to_string(list).ok()?).ok()?;

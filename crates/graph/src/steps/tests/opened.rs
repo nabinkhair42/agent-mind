@@ -62,7 +62,7 @@ fn kiros_steps_open() {
     ];
     read(&mut store, Agent::Kiro, &path, &rows);
     assert_eq!(opened(&store, "session:b", "Counted."), ["Ran ls -> Some(\"cart.rs\")"]);
-    drop(store); // Windows does not delete an open file.
+    drop(store);
     std::fs::remove_dir_all(dir).unwrap();
 }
 

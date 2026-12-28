@@ -182,7 +182,7 @@ fn a_session_of_the_editor_gets_its_title_from_a_database_that_stays_as_it_is() 
         sessions.len() == 3 && sessions[1..].iter().all(|session| session.contains(" Add coupons local/unknown ")),
         "{sessions:?}"
     );
-    drop(store); // Windows does not delete an open file.
+    drop(store);
     std::fs::remove_dir_all(dir).unwrap();
 }
 

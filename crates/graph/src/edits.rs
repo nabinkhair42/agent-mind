@@ -1,5 +1,5 @@
-//! What a session wrote into its files, taken from its transcript: for a session whose folder is gone, or whose changes git
-//! no longer tells apart. It knows only what went through the agent's own tools, not what a command changed.
+//! What a session wrote into its files, taken from its transcript: for a session whose folder is gone, or whose changes
+//! git no longer tells apart. It knows only what went through the agent's own tools, not what a command changed.
 
 use crate::error::Res;
 use crate::ingest::{Agent, open, unescape_patch};
@@ -11,7 +11,7 @@ use std::collections::HashSet;
 use std::io::BufRead;
 use std::sync::LazyLock;
 
-/// The most text that is kept of all files together.
+/// In bytes, of all files together.
 const MOST: usize = 32 << 20;
 
 #[derive(Clone, PartialEq, Debug)]
@@ -29,7 +29,7 @@ pub enum What {
     Deleted,
 }
 
-/// The rows about tools, so that no others are parsed.
+/// So that no other rows are parsed.
 static TOOLS: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(
         r#""(?:tool_use|tool_result|(?:custom_tool|function)_call(?:_output)?|tool\.execution_(?:start|complete))""#,
@@ -37,7 +37,7 @@ static TOOLS: LazyLock<Regex> = LazyLock::new(|| {
     .expect("a valid pattern")
 });
 
-/// The transcripts of some sessions and of the agents that they started.
+/// With the agents that the sessions started.
 pub struct Wrote(Vec<String>);
 
 /// `sessions` with the oldest first, because a later edit goes on from an earlier one.
@@ -66,15 +66,14 @@ enum Act {
 }
 
 struct Use {
-    /// Of the use, which can turn out to have failed.
     id: String,
     path: String,
     act: Act,
 }
 
 impl Wrote {
-    /// Reads the transcripts, which can take a while. Without what the agent tried and failed to change. Claude Code, Cline,
-    /// Codex and Copilot say it; the others name only the file.
+    /// Reads the transcripts, which can take a while. Without what the agent tried and failed to change. Claude Code,
+    /// Cline, Codex and Copilot say it; the others name only the file.
     // shortcut: an agent that ran beside its session comes after it, order both by their times if edits to the same file
     // are seen to come out wrong.
     /// `name` gives a file one name, because an agent can call the same one by its whole path and by a part of it.
@@ -202,7 +201,7 @@ fn acts_of(agent: Agent, row: &Value) -> Vec<Use> {
     out
 }
 
-/// The tools of Claude Code and Copilot, which name the same things in two ways.
+/// Claude Code and Copilot name the same things in two ways.
 fn named(tool: Option<&str>, id: Option<&str>, input: &Value, out: &mut Vec<Use>) {
     let field = |of: &Value, names: &[&str]| names.iter().find_map(|name| of[*name].as_str()).map(String::from);
     let id = id.unwrap_or_default().to_string();
@@ -233,7 +232,6 @@ fn named(tool: Option<&str>, id: Option<&str>, input: &Value, out: &mut Vec<Use>
     }
 }
 
-/// A patch in Codex's format.
 fn patch(text: &str, id: &str, out: &mut Vec<Use>) {
     let Some((_, text)) = text.split_once("*** Begin Patch") else { return };
     // A file that also gets a new name is known by the old one, as in `patched`.

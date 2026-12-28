@@ -1,6 +1,4 @@
-//! How many tokens the agents used, as they write it down themselves: never estimated. Only `context` shares a real number
-//! among several texts, and `price` says what the tokens would cost.
-//! `docs/agents.md` says where each agent keeps the numbers and what must not be counted twice.
+//! As the agents write it down, never estimated. `docs/agents.md` says where, and what must not be counted twice.
 
 mod context;
 mod limits;
@@ -29,8 +27,7 @@ use std::path::Path;
 use std::sync::LazyLock;
 use std::time::{Duration, Instant};
 
-/// One row for each answer of a model, under a key that the answer also has in a copy of it. So what is read again,
-/// resumed or forked counts once.
+/// The key of an answer is the same in a copy of it, so what is read again, resumed or forked counts once.
 pub(crate) fn prepare(conn: &Connection) -> Result<()> {
     conn.execute_batch(SCHEMA)?;
     conn.execute_batch(limits::SCHEMA)
@@ -45,9 +42,8 @@ CREATE INDEX IF NOT EXISTS usage_session ON usage(session);
 CREATE TABLE IF NOT EXISTS context(session TEXT PRIMARY KEY, at INTEGER NOT NULL, used INTEGER, size INTEGER) WITHOUT ROWID;
 ";
 
-/// What the price of an answer depends on beside its tokens. `hour` of the written ones stay in the cache for an hour, `mode`
-/// is a `Mode`, and `cost` what the agent itself wrote down, in millionths of a dollar. A teammate tells the finished
-/// costs, which are the others.
+/// `hour` of the written tokens stay in the cache for an hour, `mode` is a `Mode`, and `cost` what the agent itself
+/// wrote down, in millionths of a dollar. A teammate tells the finished costs, which are the others.
 pub(crate) const PRICED: &str = "
 ALTER TABLE usage ADD COLUMN hour INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE usage ADD COLUMN mode INTEGER NOT NULL DEFAULT 0;
@@ -67,14 +63,13 @@ CREATE INDEX usage_time ON usage(at, session, agent, model, fresh, cached, writt
 /// No kind is part of another one, except `reasoning`.
 #[derive(Clone, Copy, PartialEq, Debug, Default)]
 pub struct Tokens {
-    /// Input that the model read for the first time.
     pub fresh: i64,
     pub cached: i64,
     /// Input that was put into the cache.
     pub written: i64,
     /// With the thinking.
     pub output: i64,
-    /// The part of `output` that was thinking. 0 also when the agent does not say it.
+    /// A part of `output`. 0 also when the agent does not say it.
     pub reasoning: i64,
 }
 
@@ -122,7 +117,7 @@ impl AddAssign for Spent {
     }
 }
 
-/// The sums that `Spent::of` reads, and by what else than the model they have to be grouped.
+/// What `Spent::of` reads, to be grouped by the model and `APART`.
 pub(crate) static SPENT: LazyLock<String> = LazyLock::new(|| {
     format!(
         "{SUMS}, sum(cost_fresh), sum(cost_cached), sum(cost_written), sum(cost_output), sum(cost), sum(unpriced), sum(hour), mode, {} AS step",
@@ -132,8 +127,7 @@ pub(crate) static SPENT: LazyLock<String> = LazyLock::new(|| {
 pub(crate) const APART: &str = "mode, step, cost > 0";
 
 impl Spent {
-    /// From the columns of `SPENT`, which begin at `from`. `told` are those of a teammate, who added up several answers and
-    /// so has to say the costs as well.
+    /// `told` is for those of a teammate, who added up several answers and so has to say the costs as well.
     pub(crate) fn of(row: &Row, from: usize, model: &str, told: bool) -> Result<Self> {
         let n = |ix: usize| row.get::<_, i64>(from + ix);
         let tokens = Tokens::of(row, from)?;
@@ -158,21 +152,20 @@ pub struct Window {
     pub size: Option<i64>,
 }
 
-/// What one session used, with its sub-agents.
+/// With its sub-agents.
 #[derive(Clone, PartialEq, Debug, Default)]
 pub struct Usage {
     pub total: Tokens,
-    /// By the id of the model, most tokens first. Empty for an unknown one.
+    /// By id, most tokens first. Empty for an unknown one.
     pub models: Vec<(String, Tokens)>,
     pub window: Option<Window>,
 }
 
-/// Whether old transcripts wait to be counted. OpenCode's sessions are read by `opencode` itself.
+/// From before AgentMind knew tokens. OpenCode's sessions are read by `opencode` itself.
 const WAITING: &str = "FROM source WHERE counted = 0 AND path NOT LIKE '%opencode.db#%'";
 
-/// Counts transcripts that were read before AgentMind knew tokens, the latest first, for about `time`. Returns whether
-/// some are left. One that cannot be read now goes to `unread` and is passed over until the caller takes it out again.
-/// The graph is only locked while the numbers of one are written.
+/// The latest first, for about `time`. Returns whether some are left. One that cannot be read now goes to `unread` and
+/// is passed over until the caller takes it out again. The graph is only locked while the numbers of one are written.
 // shortcut: one transcript is read in one go, about a second for each GB, stop within it if somebody has such.
 pub fn fill(store: &mut Store, time: Duration, unread: &mut HashSet<String>) -> Res<bool> {
     static ABOUT: LazyLock<Regex> = LazyLock::new(|| {
@@ -221,7 +214,7 @@ pub fn fill(store: &mut Store, time: Duration, unread: &mut HashSet<String>) -> 
     Ok(next(&store.conn, unread)?.is_some())
 }
 
-/// The path of the latest transcript that waits, and how much of it was read.
+/// The latest, and how much of it was read.
 fn next(conn: &Connection, unread: &HashSet<String>) -> Result<Option<(String, i64)>> {
     let mut rows = conn.prepare_cached(&format!("SELECT path, offset {WAITING} ORDER BY modified DESC"))?;
     rows.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
@@ -235,7 +228,6 @@ pub(crate) fn waits(conn: &Connection) -> Result<bool> {
 
 pub(crate) const SUMS: &str = "sum(fresh), sum(cached), sum(written), sum(output), sum(reasoning)";
 
-/// None when nothing is known about it.
 pub fn of(conn: &Connection, session: &str) -> Result<Option<Usage>> {
     let mut models: Vec<(String, Tokens)> = conn
         .prepare_cached(&format!("SELECT model, {SUMS} FROM usage WHERE session = ?1 GROUP BY model"))?
@@ -252,7 +244,7 @@ pub fn of(conn: &Connection, session: &str) -> Result<Option<Usage>> {
     Ok((usage != Usage::default()).then_some(usage))
 }
 
-/// Notes how full the window of a session is, by its id without `session:`, as its agent says it at this moment.
+/// `session` is without `session:`.
 pub fn fills(conn: &Connection, session: &str, used: i64, size: i64) -> Result<()> {
     let sql = "INSERT OR REPLACE INTO context VALUES ('session:' || ?1, ?2, ?3, nullif(?4, 0))";
     conn.prepare_cached(sql)?.execute(params![session, live::now(), sane(used), sane(size)]).map(drop)
@@ -261,11 +253,12 @@ pub fn fills(conn: &Connection, session: &str, used: i64, size: i64) -> Result<(
 /// Most lines that a session tells a teammate: one for each model of a day, and of each hour in the last ones.
 const TOLD: usize = 200;
 
-/// For so many seconds teammates see the hours, which is a little more than the shortest time on the page Usage.
+/// In seconds: a little more than the shortest time on the page Usage.
 const HOURS: i64 = 26 * 3600;
 
-/// What a session tells teammates about its tokens and their costs, as lines of numbers. See `hear`.
-// shortcut: older days than fit are left out, about half a year of daily use, add them to the oldest line if somebody has such a session.
+/// As lines of numbers, see `hear`.
+// shortcut: older days than fit are left out, about half a year of daily use,
+// add them to the oldest line if somebody has such a session.
 pub(crate) fn tell(conn: &Connection, session: &str) -> Result<Vec<String>> {
     let mut rows = conn.prepare_cached(&format!(
         "SELECT max(at), strftime(iif(at >= ?2, '%Y-%m-%d %H', '%Y-%m-%d'), at, 'unixepoch', 'localtime') AS time, model, {}
@@ -297,7 +290,7 @@ pub(crate) fn tell(conn: &Connection, session: &str) -> Result<Vec<String>> {
     Ok(lines)
 }
 
-/// Replaces what a teammate's session said before. What is no such line is left out. Returns by how many rows it grew.
+/// In place of what the session told before. Returns by how many rows it grew.
 pub(crate) fn hear<'a>(
     tx: &Transaction,
     session: &str,

@@ -1,5 +1,3 @@
-//! The tokens of all sessions by hour or by day, for the page Usage. See `usage` for where the numbers come from.
-
 use crate::accounts;
 use crate::live;
 use crate::usage::{APART, SPENT, Spent, waits};
@@ -13,10 +11,9 @@ pub enum Past {
     Days(u32),
 }
 
-/// What was used in each hour or day, so that a page can show a part of it without reading again.
 #[derive(Clone, PartialEq, Debug, Default)]
 pub struct Used {
-    /// When each of them began, the oldest first and none left out: `2026-01-02 14:00`, or `2026-01-02` for a day.
+    /// The oldest first and none left out: `2026-01-02 14:00`, or `2026-01-02` for a day.
     pub times: Vec<String>,
     pub parts: Vec<Part>,
     pub sessions: Vec<Sessions>,
@@ -43,10 +40,10 @@ pub struct Sessions {
     pub count: usize,
 }
 
-/// The number of this computer, which has none in the team.
+/// This computer, which has no number in the team.
 pub const HERE: i64 = 0;
 
-/// The sums of some of the parts. Those of agents and models begin with the most tokens.
+/// Agents and models begin with the most tokens.
 #[derive(Clone, PartialEq, Debug, Default)]
 pub struct Sums {
     pub total: Spent,
@@ -58,7 +55,6 @@ pub struct Sums {
 }
 
 impl Used {
-    /// Of one agent and one computer, or of all.
     pub fn sums(&self, agent: Option<&str>, computer: Option<i64>) -> Sums {
         let shown =
             |on: i64, by: &str| computer.is_none_or(|computer| computer == on) && agent.is_none_or(|agent| agent == by);
@@ -85,8 +81,7 @@ impl Used {
     }
 }
 
-/// When each hour or day began, in seconds since 1970, and its name. When the clock is set back an hour comes twice, and
-/// a day can have 23 or 25 of them.
+/// In seconds since 1970, with the names. When the clock is set back an hour comes twice, and a day can have 23 or 25.
 fn times(conn: &Connection, past: Past, now: i64) -> Result<(Vec<i64>, Vec<String>)> {
     let (count, each) = match past {
         // Not every zone is whole hours from the others, so the minutes are those of the local clock.
@@ -111,7 +106,7 @@ pub fn used(conn: &Connection, past: Past, apart: impl Fn(i64) -> bool) -> Resul
 
 fn at(conn: &Connection, past: Past, now: i64, apart: impl Fn(i64) -> bool) -> Result<Used> {
     let (begins, times) = times(conn, past, now)?;
-    // One range of the index for each hour or day, because the local time of every single answer would take much longer.
+    // One range of the index for each hour or day, because the local time of every single answer takes much longer.
     let mut rows = conn.prepare_cached(&format!(
         "WITH time AS MATERIALIZED (SELECT key AS n, value AS begins, lead(value, 1, 1 << 62) OVER (ORDER BY key) AS ends FROM json_each(?1))
          SELECT session, n, agent, model, {} FROM time CROSS JOIN usage ON at >= begins AND at < ends GROUP BY session, n, agent, model, {APART}",

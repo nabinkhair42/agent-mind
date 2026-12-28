@@ -1,6 +1,4 @@
-//! The accounts that the person added to an agent, beside the one that it has anyway (ADR 0029). Each one is a folder in which the
-//! agent's own program keeps its login, its settings and its sessions. AgentMind only knows the folder, the name, and whose
-//! login it is as that program says it. It never looks for a login there.
+//! An account is a folder where the agent's own program keeps its login (ADR 0029). AgentMind never looks for it there.
 
 use crate::error::Res;
 use crate::ingest::{Agent, read_json};
@@ -14,13 +12,11 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-/// The agents that can have several, with the variable that names the folder. Kiro (`KIRO_HOME`) and Grok Build (`GROK_HOME`)
-/// are a line each, once two logins were tried there.
+/// Kiro (`KIRO_HOME`) and Grok Build (`GROK_HOME`) are a line each, once two logins were tried there.
 const SEVERAL: [(Agent, &str); 2] = [(Agent::Claude, "CLAUDE_CONFIG_DIR"), (Agent::Codex, "CODEX_HOME")];
 
-/// Longest name, in characters.
+/// In characters.
 pub const MAX_NAME: usize = 30;
-/// What the account is called that an agent has anyway, until it is known whose it is.
 pub const USUAL: &str = "Default";
 const NEW: &str = "New account";
 
@@ -38,15 +34,12 @@ pub struct Account {
     pub folder: PathBuf,
 }
 
-/// Whose login an account is, as the agent's program said it last.
 #[derive(Clone, PartialEq, Debug, Default)]
 pub struct Who {
-    /// Empty when it does not say.
     pub name: String,
     pub email: String,
 }
 
-/// A session is in the folder of an account that the person removed.
 #[derive(Clone, Copy, PartialEq, Debug, thiserror::Error)]
 #[error("The account of this session was removed from AgentMind.")]
 pub struct Removed;
@@ -55,11 +48,10 @@ pub struct Removed;
 pub struct Login {
     /// None is the one that the agent has anyway.
     pub id: Option<String>,
-    /// What tells it from the others: the name that the person gave it, or else its address, or else the name of the login.
     pub name: String,
     pub given: bool,
     pub who: Who,
-    /// It was added, and nobody has signed in to it or named it yet. Nothing can start with it.
+    /// Nobody has signed in to it or named it yet, so nothing can start with it.
     pub empty: bool,
 }
 
@@ -74,7 +66,7 @@ impl Login {
         self.given || self.who != Who::default()
     }
 
-    /// Its name where the address stands beside it. Two accounts of one person have the same one.
+    /// For where the address stands beside it. Two accounts of one person have the same name there.
     pub fn title(&self) -> &str {
         if self.given || self.who.name.is_empty() { &self.name } else { &self.who.name }
     }
@@ -83,14 +75,13 @@ impl Login {
         Some(&*self.who.email).filter(|email| !email.is_empty() && *email != self.title())
     }
 
-    /// For one line: "Work (ana@shop.test)", or only the address.
+    /// "Work (ana@shop.test)", or only the address.
     pub fn full(&self) -> String {
         let given = self.email().filter(|_| self.given);
         given.map_or(self.name.clone(), |email| format!("{} ({email})", self.name))
     }
 }
 
-/// The list as it was when it was read, for whoever looks up many sessions.
 pub struct Accounts {
     data: PathBuf,
     all: Vec<Account>,
@@ -126,7 +117,7 @@ impl Accounts {
         self.all.iter().find(|account| account.id == id)
     }
 
-    /// The one with this id. None when its agent has only the usual one, because then nobody has to know which one it is.
+    /// None also when its agent has only the usual one, because then nobody has to know which one it is.
     pub fn login(&self, agent: Agent, id: Option<&str>) -> Option<Login> {
         let logins = self.logins(agent);
         if logins.len() < 2 { None } else { logins.into_iter().find(|login| login.id.as_deref() == id) }
@@ -143,8 +134,7 @@ fn folders(data: &Path) -> PathBuf {
     data.join("accounts")
 }
 
-/// Whose each login is, by the id of the account, or by the agent for the usual one, which also has its given name here.
-/// Only for the eyes of this person: it never leaves the computer.
+/// By the id of the account, or by the agent for the usual one, with its given name. It never leaves the computer.
 fn logins(data: &Path) -> Value {
     read_json(&data.join("logins.json"))
 }
@@ -173,7 +163,7 @@ pub fn note_who(data: &Path, agent: Agent, id: Option<&str>, who: &Who) -> Res<b
     })
 }
 
-/// In the order in which they were added. `data` is AgentMind's folder.
+/// In the order in which they were added.
 pub fn all(data: &Path) -> Vec<Account> {
     read(data).unwrap_or_else(|e| {
         // Their sessions then count as removed, so nothing goes to a wrong account.
@@ -211,7 +201,7 @@ fn replace(file: &Path, text: &[u8]) -> Res<()> {
     Ok(fs::rename(new, file)?)
 }
 
-/// The name as it is kept, or why it cannot be one. An empty one takes the given name away. `id` is the account that gets it.
+/// An empty name takes the given one away. `id` is the account that gets it.
 fn named(data: &Path, accounts: &[Account], agent: Agent, name: &str, id: Option<&str>) -> Res<String> {
     let name = name.split_whitespace().collect::<Vec<_>>().join(" ");
     let same = |other: &str| other.to_lowercase() == name.to_lowercase();
@@ -227,7 +217,6 @@ fn named(data: &Path, accounts: &[Account], agent: Agent, name: &str, id: Option
     }
 }
 
-/// Adds an account with an empty folder that only this person can open. Without a name it is called by its login.
 pub fn add(data: &Path, agent: Agent, name: &str) -> Res<Account> {
     let _one = held(&CHANGING);
     let mut accounts = read(data)?;
@@ -285,22 +274,21 @@ pub fn remove(data: &Path, id: &str) -> Res<()> {
     note(data, id, |login| *login = Value::Null).map(drop)
 }
 
-/// Whose a transcript is, by the folder that it lies in. None is the account that its agent has anyway.
+/// None is the account that its agent has anyway.
 pub fn of(data: &Path, transcript: &Path) -> Result<Option<Account>, Removed> {
     Accounts::read(data).of(transcript).map(|account| account.cloned())
 }
 
-/// The same for whoever has only the graph. One in memory has no accounts.
+/// A graph in memory has no accounts.
 pub(crate) fn of_graph(conn: &Connection, transcript: &Path) -> Result<Option<Account>, Removed> {
     folder_of(conn).map_or(Ok(None), |data| of(data, transcript))
 }
 
-/// Whether the person added one to those that the agent has anyway.
 pub(crate) fn several(conn: &Connection, agent: Agent) -> bool {
     folder_of(conn).is_some_and(|data| all(data).iter().any(|account| account.agent == agent))
 }
 
-/// The account of every session here whose agent has several.
+/// Only those whose agent has several.
 pub fn by_session(conn: &Connection) -> rusqlite::Result<HashMap<String, Login>> {
     let Some(known) = folder_of(conn).map(Accounts::read).filter(|known| !known.all.is_empty()) else {
         return Ok(HashMap::new());
@@ -326,8 +314,7 @@ fn copy(data: &Path, session: &str) -> PathBuf {
     data.join("account-copies").join(session)
 }
 
-/// Notes that a session begins now as a copy that goes on with another account. Claude Code does not mark the rows that it
-/// copies, and the old session above the new one has them already.
+/// Claude Code does not mark the rows that it copies, and the old session above the new one has them already.
 pub fn note_copy(data: &Path, session: &str) -> Res<()> {
     let file = copy(data, session);
     fs::create_dir_all(file.with_file_name(""))?;
@@ -335,7 +322,7 @@ pub fn note_copy(data: &Path, session: &str) -> Res<()> {
     Ok(fs::write(file, now.as_millis().to_string())?)
 }
 
-/// When it began, in milliseconds since 1970. None for every other session.
+/// In milliseconds since 1970.
 pub(crate) fn copied(conn: &Connection, session: &str) -> Option<i64> {
     fs::read_to_string(copy(folder_of(conn)?, session)).ok()?.parse().ok()
 }

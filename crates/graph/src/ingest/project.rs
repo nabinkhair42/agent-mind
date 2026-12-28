@@ -1,5 +1,3 @@
-//! The project that a folder belongs to, named the same way on every computer.
-
 use super::{Ingester, Pass, Res};
 use crate::alone;
 use crate::models::Choice;
@@ -18,7 +16,6 @@ pub(crate) struct Project {
     pub label: String,
 }
 
-/// How long the remote of a repository is taken for the same.
 pub(super) const ASK_AGAIN: Duration = Duration::from_secs(60);
 
 impl Ingester {
@@ -57,7 +54,7 @@ impl Ingester {
         Ok(id)
     }
 
-    /// The worktree of the same repository that a session is in now, when it did not begin there.
+    /// None when the session began there.
     pub(super) fn moved_into(&mut self, cwd: &str, now: &str) -> Option<String> {
         let (from, to) = (self.root(&tidy(cwd))?, self.root(&tidy(now))?);
         // Git writes the real path of the main checkout, and the session can have come through a link.
@@ -65,8 +62,7 @@ impl Ingester {
         (from != to && to != main_folder(&to) && real(&from) == real(&to)).then_some(to)
     }
 
-    /// The git remote names a project the same way on every computer.
-    /// Without one the id belongs to this computer, so unrelated folders with one name stay apart.
+    /// Without a git remote the id belongs to this computer, so unrelated folders with one name stay apart.
     pub(crate) fn project(&mut self, tx: &Transaction, folder: &str) -> Res<Project> {
         let folder = tidy(folder);
         let (root, place) = self.place(tx, &folder)?;
@@ -110,7 +106,6 @@ impl Ingester {
         Ok(project)
     }
 
-    /// The repository that a folder is in, and the folder that stands for its project.
     fn place(&mut self, tx: &Transaction, folder: &str) -> Res<(Option<String>, String)> {
         if let Some(root) = self.root(folder) {
             let main = main_folder(&root);
@@ -125,8 +120,8 @@ impl Ingester {
         Ok((main.as_ref().and_then(|main| self.root(main)), main.unwrap_or(folder.into())))
     }
 
-    /// Takes the sessions along when the remote of a checkout is another one than before. Another checkout can still have
-    /// the old one, so only sessions that worked nowhere else move.
+    /// Takes the sessions along when the remote of a checkout is another one than before. Another checkout can still
+    /// have the old one, so only sessions that worked nowhere else move.
     fn renamed(&mut self, tx: &Transaction, place: &str, project: &Project) -> Res<()> {
         let before: Option<String> =
             tx.query_row("SELECT value FROM meta WHERE key = 'remote:' || ?1", [place], |r| r.get(0)).optional()?;
@@ -151,8 +146,8 @@ impl Ingester {
         Ok(())
     }
 
-    /// Looks once at every folder that only this computer knew by name, so that quiet sessions move too when it has a remote
-    /// by now. Each folder is a step of its own, and what is left is found with the next start.
+    /// Looks once at every folder that only this computer knew by name, so that quiet sessions move too when it has a
+    /// remote by now. Each folder is a step of its own, and what is left is found with the next start.
     pub fn move_quiet(&mut self, store: &mut Store) -> Res<()> {
         let folders = "SELECT substr(key, 8) FROM meta WHERE key GLOB 'folder:?*'
                          AND EXISTS (SELECT 1 FROM edge WHERE dst = 'project:' || value AND rel = 'in')";
@@ -182,7 +177,7 @@ impl Ingester {
     }
 }
 
-/// Files the sessions of the project `old` that are `wanted` under `project`, which is the same one by its present name.
+/// `project` is the same one as `old` by its present name.
 fn move_sessions(tx: &Transaction, old: &str, project: &Project, mut wanted: impl FnMut(&str) -> Res<bool>) -> Res<()> {
     let new = format!("project:{}", project.id);
     if old == new {
@@ -205,7 +200,7 @@ fn move_sessions(tx: &Transaction, old: &str, project: &Project, mut wanted: imp
     Ok(())
 }
 
-/// The main checkout that a removed worktree belonged to, as it was noted while the worktree was there. `folder` is in it.
+/// As it was noted while the worktree was there. `folder` is in it.
 pub fn main_of_removed(conn: &Connection, folder: &str) -> Res<Option<String>> {
     let folder = tidy(folder);
     let mut known = conn.prepare_cached("SELECT value FROM meta WHERE key = 'worktree:' || ?1")?;

@@ -1,10 +1,9 @@
-//! The pictures that a person sent with a message. The secret filter cannot read a picture, so the graph only knows how many
-//! there were, as signs before the words. A picture itself stays in the agent's transcript and is read there when somebody
-//! looks at it.
+//! The secret filter cannot read a picture, so the graph only knows how many a person sent, as signs before the words.
+//! The picture stays in the agent's transcript and is read there when somebody looks at it.
 //!
-//! A picture that the person puts into the prompt box here is first copied into our data folder, and the text for the agent
-//! names the copy on a line of its own, see [`with`]. The path never leaves this computer: [`noted`] makes such a line a
-//! sign. How a copy gets to another computer is in [`crate::attached`].
+//! A picture that the person puts into the prompt box here is first copied into our data folder, and the text for the
+//! agent names the copy on a line of its own, see [`with`]. The path never leaves this computer: [`noted`] makes such a
+//! line a sign. How a copy gets to another computer is in [`crate::attached`].
 
 pub mod heic;
 
@@ -24,7 +23,7 @@ use std::time::Duration;
 
 /// Stands before the words of a message, on a line of its own for each picture.
 const SIGN: &str = "[Picture]";
-/// Longest row that is read for its pictures. An agent takes a few MB at most.
+/// Longest row that is read, in bytes. An agent takes a few MB at most.
 const ROW: u64 = 200_000_000;
 pub(crate) const LINE: &str = "Picture: ";
 pub(crate) const OURS: &str = r"agentmind-[0-9a-f]{32}\.(?:png|jpg|gif|webp)";
@@ -47,7 +46,7 @@ pub fn words(body: &str) -> &str {
     }
 }
 
-/// The body of a message with so many pictures. Words that only name them, such as `[Image #1]`, are left out.
+/// Words that only name the pictures, such as `[Image #1]`, are left out.
 pub(crate) fn signed(count: usize, words: &str) -> String {
     let mut rest = words.trim();
     while let Some((_, more)) = rest
@@ -61,7 +60,7 @@ pub(crate) fn signed(count: usize, words: &str) -> String {
     (format!("{SIGN}\n").repeat(count) + words).trim_end().into()
 }
 
-/// The end of a file name for the pictures that every agent reads, by their first bytes.
+/// The end of a file name, for the pictures that every agent reads.
 pub(crate) fn end(bytes: &[u8]) -> Option<&'static str> {
     match bytes {
         [0x89, b'P', b'N', b'G', b'\r', b'\n', 0x1a, b'\n', ..] => Some("png"),
@@ -76,7 +75,7 @@ pub fn folder(data: &Path) -> PathBuf {
     data.join("pictures")
 }
 
-/// Copies a picture into the data folder and gives the path of the copy. None when it is no picture that agents read.
+/// Gives the path of the copy. None when it is no picture that agents read.
 pub fn keep(data: &Path, mut from: impl Read) -> Res<Option<String>> {
     let mut bytes = Vec::new();
     from.by_ref().take(16).read_to_end(&mut bytes)?;
@@ -134,7 +133,7 @@ pub fn copy(data: &Path, path: &str) -> Option<PathBuf> {
     Some(place.join(name)).filter(|path| path.is_file())
 }
 
-/// The kind of a copy and its bytes in base64, for an agent that takes the picture itself.
+/// The kind and the bytes in base64, for an agent that takes the picture itself.
 pub fn encoded(data: &Path, path: &str) -> Res<(&'static str, String)> {
     let bytes = std::fs::read(copy(data, path).ok_or("A picture of this message is gone. Add it again")?)?;
     let mime = match end(&bytes) {
@@ -210,8 +209,7 @@ pub fn taken(text: &str) -> (String, Vec<String>) {
     (words.join("\n"), copies)
 }
 
-/// A text as the graph and the window have it: signs instead of the lines that name our copies, and only the names of
-/// other files.
+/// With signs instead of the lines that name our copies, and only the names of other files.
 pub fn noted(text: &str) -> Cow<'_, str> {
     let (words, copies) = if text.contains(LINE) { taken(text) } else { Default::default() };
     if copies.is_empty() {
@@ -229,7 +227,7 @@ pub fn cleaned(text: &str) -> String {
 }
 
 /// Leaves out where our copies are, wherever a text names one, such as the step that reads it.
-// shortcut: a home folder with a space in its name stays up to the space, look for the data folder itself if that matters.
+// shortcut: a home folder with a space stays up to the space, look for the data folder itself if that matters.
 pub(crate) fn unnamed(text: &str) -> Cow<'_, str> {
     static PATH: LazyLock<regex::Regex> =
         LazyLock::new(|| regex::Regex::new(&format!(r#"[^\s"'`(<=]*{OURS}"#)).expect("a valid pattern"));
@@ -254,7 +252,7 @@ enum Named<'a> {
     Away,
 }
 
-/// The pictures that a person's row holds itself. For OpenCode this is the list of the files of a message.
+/// For OpenCode `row` is the list of the files of a message.
 fn named(agent: Agent, row: &Value) -> Vec<Named<'_>> {
     fn list(value: &Value) -> impl Iterator<Item = &Value> {
         value.as_array().into_iter().flatten()
@@ -308,8 +306,7 @@ fn named(agent: Agent, row: &Value) -> Vec<Named<'_>> {
     }
 }
 
-/// The pictures that a tool gave back, as base64. A tool can name any file and any address, and none of them is opened:
-/// such a picture is an empty text.
+/// As base64. A tool can name any file and any address, and none is opened: such a picture is an empty text.
 pub(crate) fn returned(content: &Value) -> impl Iterator<Item = &str> {
     content.as_array().into_iter().flatten().filter_map(|part| {
         let mime = part["mime"].as_str().is_some_and(|mime| mime.starts_with("image/"));
@@ -341,7 +338,6 @@ pub(crate) fn count(agent: Agent, row: &Value) -> usize {
 pub enum Picture {
     Bytes(Vec<u8>),
     File(PathBuf),
-    /// The transcript does not have it.
     Gone,
 }
 

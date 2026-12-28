@@ -1,5 +1,5 @@
-//! The question with which an agent ends a turn in the Claude desktop app. The app shows it in a box of its own, and tells the
-//! agent not to repeat it in its last message, so without this nobody would read it here.
+//! The question with which an agent ends a turn in the Claude desktop app. The app shows it in a box of its own, and
+//! tells the agent not to repeat it in its last message, so without this nobody would read it here.
 
 use super::Res;
 use super::rows::{Event, claude_running};
@@ -23,7 +23,7 @@ fn question(row: &Value) -> Option<&str> {
     input["ask"].as_str().or(input["next_ask"].as_str()).map(str::trim).filter(|ask| !ask.is_empty())
 }
 
-/// Takes note of the question, and puts it below the last words of the turn. `read` gives the row at a place.
+/// `read` gives the row at a place.
 pub(super) fn wrap_up(
     row: &Value,
     events: &mut Vec<Event>,

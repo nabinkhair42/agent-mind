@@ -235,7 +235,6 @@ fn a_former_team_stays_out_until_somebody_vouches_for_it() {
     s.update_team(&["bob".into()], &[]).unwrap();
     s.note_unknown("bob").unwrap();
     assert_eq!((s.former().unwrap(), team(&s)), (vec!["ben".into()], ["bob", "off", "new"].map(String::from).to_vec()));
-    // An invite is a decision of a person.
     s.admit("ben").unwrap();
     assert!(s.former().unwrap().is_empty() && team(&s).len() == 4);
     assert!(s.removed().unwrap().is_empty());

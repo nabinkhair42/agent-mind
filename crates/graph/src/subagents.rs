@@ -1,5 +1,4 @@
-//! The agents a session started. Each is a node of its own kind, and so are its messages, which keeps them out of
-//! everything that is about sessions.
+//! Each is a node of its own kind, and so are its messages, which keeps them out of everything that is about sessions.
 
 use crate::rollout::{Helper, is_id};
 use crate::secrets::clean;
@@ -48,8 +47,7 @@ impl Subagent {
         }
     }
 
-    /// From `agent-<id>.jsonl` and what Claude Code wrote in `agent-<id>.meta.json` beside it. None for a file that
-    /// is not the transcript of an agent somebody started.
+    /// None for a file that is not the transcript of an agent somebody started.
     pub fn claude(path: &Path, session: &str) -> Option<Self> {
         let stem = path.file_stem()?.to_str()?;
         let id = stem.strip_prefix("agent-")?;
@@ -74,13 +72,13 @@ impl Subagent {
         Some(agent)
     }
 
-    /// From what the transcript of a sub-agent of Codex begins with. None for one that nobody started.
+    /// None for one that nobody started.
     pub fn codex(about: Helper) -> Option<Self> {
         let agent = Self::new(&about.lead, &about.id, about.parent.as_deref());
         about.listed.then_some(Self { task: about.task, role: about.role, ..agent })
     }
 
-    /// Takes over what the graph knows from earlier passes. False when it does not know this agent.
+    /// False when the graph does not know this agent.
     pub fn load(&mut self, conn: &Connection) -> Result<bool> {
         let known = conn
             .prepare_cached("SELECT n.body, e.at, n.at, n.label FROM node n JOIN edge e ON e.src = n.id AND e.rel = 'part_of' WHERE n.id = ?1")?
@@ -126,8 +124,7 @@ impl Subagent {
     }
 }
 
-/// What the body of a sub-agent's node says: how many tools it waits for, or None once it ended, and what it was
-/// started as.
+/// How many tools it waits for, or None once it ended, and what it was started as.
 pub fn state(body: &str) -> (Option<u32>, &str) {
     let (running, role) = body.split_once('\n').unwrap_or((body, ""));
     ((running != "ended").then(|| running.parse().unwrap_or(0)), role)

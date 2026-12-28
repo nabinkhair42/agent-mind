@@ -1,9 +1,9 @@
 //! Pictures and other files that go with a message to another computer of the team.
 //!
 //! Here each one is a copy in our data folder, which the text names: a picture on a line of its own, see
-//! [`crate::pictures::with`], and any other file with `@` in the sentence. On its way a text has a mark in place of each
-//! path, see [`pack`]. The other computer writes the files into folders for this sender and puts its own paths there.
-//! Everything that comes from another computer is checked here, and nothing of it is ever a path.
+//! [`crate::pictures::with`], and any other file with `@` in the sentence. On its way a text has a mark in place of
+//! each path, see [`pack`]. The other computer writes the files into folders for this sender and puts its own paths
+//! there. Everything that comes from another computer is checked here, and nothing of it is ever a path.
 
 use crate::error::Res;
 use crate::pictures::{self, LARGEST, LINE, MOST, OURS, Picture, copy, end, heic, random, save};
@@ -14,7 +14,7 @@ use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 
-/// How large a file that is no picture can be, and all that go with one message.
+/// For a file that is no picture, and for all that go with one message.
 pub const LARGEST_FILE: u64 = 50_000_000;
 pub const LARGEST_ALL: u64 = 100_000_000;
 /// So much of one teammate's is kept here. Old copies make room after 30 days.
@@ -72,8 +72,8 @@ pub(crate) fn told(text: &str) -> Cow<'_, str> {
     )
 }
 
-/// The last part of a name with nothing in it that a file system, a shell or a rule of an agent reads as more than a letter.
-/// Ours stands before it, so it cannot be hidden or be one of the names that Windows keeps for itself.
+/// The last part of a name with nothing in it that a file system, a shell or a rule of an agent reads as more than a
+/// letter. Ours stands before it, so it cannot be hidden or be one of the names that Windows keeps for itself.
 fn plain_name(name: &str) -> String {
     static ODD: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"[^\w.-]").expect("a valid pattern"));
     let name = crate::secrets::clean(name.rsplit(['/', '\\']).next().unwrap_or_default());
@@ -89,7 +89,7 @@ fn plain_name(name: &str) -> String {
     if name.trim_matches(ends).is_empty() { "file".into() } else { name.trim_matches(ends).into() }
 }
 
-/// Copies a file that is no picture into the data folder, so that it can wait for another computer, and gives the path.
+/// For a file that is no picture, so that it can wait for another computer. Gives the path of the copy.
 pub fn keep(data: &Path, path: &Path) -> Res<String> {
     let mut bytes = Vec::new();
     std::fs::File::open(path)?.take(LARGEST_FILE + 1).read_to_end(&mut bytes)?;
@@ -223,8 +223,8 @@ fn mention(path: &str) -> String {
     if path.contains(char::is_whitespace) { format!("@\"{path}\"") } else { format!("@{path}") }
 }
 
-/// The pictures of a message for another computer: only what really is one, because an agent's record can name any file.
-/// What is too much is None, like one that is gone.
+/// The pictures of a message for another computer: only what really is one, because an agent's record can name any
+/// file. What is too much is None, like one that is gone.
 pub fn sendable(pictures: Vec<Picture>) -> Vec<Option<Vec<u8>>> {
     let mut room = LARGEST_ALL;
     let mut bytes = |picture| {
@@ -254,7 +254,7 @@ pub fn received(pictures: Vec<Option<Vec<u8>>>) -> Vec<Picture> {
         .collect()
 }
 
-/// The most pictures of one message or one step that another computer tells about.
+/// Of one message or one step, from another computer.
 pub const MOST_SHOWN: usize = 100;
 
 #[cfg(test)]

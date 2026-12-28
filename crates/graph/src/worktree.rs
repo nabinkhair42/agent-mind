@@ -1,4 +1,4 @@
-//! Which repository a folder belongs to, read from git's own small files, so nothing is started and it is quick.
+//! Read from git's own small files, so nothing is started and it is quick.
 
 use std::path::{Component, Path, PathBuf};
 
@@ -29,7 +29,7 @@ pub fn of(folder: &Path) -> Option<Worktree> {
     })
 }
 
-/// What all worktrees of a repository have in common: its main checkout, or else the repository. None in a main checkout.
+/// The main checkout that all worktrees share, or else the repository. None in a main checkout.
 pub(crate) fn home(root: &Path) -> Option<PathBuf> {
     let shared = shared(&own(root)?)?;
     Some(checkout(&shared).unwrap_or(shared))

@@ -1,8 +1,7 @@
-//! Codex transcripts that go on from another one. A fork, and a session after an edit in Codex, have only their new rows,
-//! and their first row says where the ones before them are. Here such a file reads as Codex writes a whole copy: its first
-//! row, the part of the other file, its other rows. So a place in it is one number, as in any transcript.
-//! The transcript of a sub-agent is the other way round: it can begin with a copy of the thread that started it, and here it
-//! reads without it.
+//! A fork of Codex, and a session after an edit in Codex, have only their new rows, and their first row says where the
+//! ones before them are. Here such a file reads as a whole copy: its first row, the part of the other file, its other
+//! rows. So a place in it is one number, as in any transcript. The transcript of a sub-agent is the other way round: it
+//! can begin with a copy of the thread that started it, and here it reads without it.
 
 use crate::ingest::{open_alone, packed, plain};
 use crate::store::{held, take_out};
@@ -34,7 +33,7 @@ pub(crate) fn edited(path: &Path) -> Option<String> {
     before.get(before.len().checked_sub(36)?..).map(String::from)
 }
 
-/// Whether Codex went on with this session in a newer file. `others` are the files that are known of it.
+/// `others` are the files that are known of its session.
 pub(crate) fn replaced(path: &Path, others: impl Iterator<Item = String>) -> bool {
     others.map(PathBuf::from).any(|other| edited(&other).is_some() && name(&other) > name(path))
 }
@@ -180,8 +179,8 @@ fn own(path: &Path, first: &[u8], about: &Value) -> io::Result<Option<u64>> {
     Ok((from.is_none() && !turns).then_some(first.len() as u64))
 }
 
-/// How many bytes of other files a transcript begins with. One more for an edit in the same session and for a sub-agent: an
-/// older AgentMind took it for a session of its own, and so reads it again.
+/// How many bytes of other files a transcript begins with. One more for an edit in the same session and for a
+/// sub-agent: an older AgentMind took it for a session of its own, and so reads it again.
 pub(crate) fn before(path: &Path) -> io::Result<u64> {
     if edited(path).is_none() && is_helper(path) {
         return Ok(1);
@@ -245,7 +244,6 @@ fn parts(path: &Path, depth: usize) -> io::Result<Vec<Part>> {
     Ok(parts)
 }
 
-/// The file beside this one, or in the archive, whose name ends with an id.
 fn find(path: &Path, id: &str) -> Option<PathBuf> {
     static KNOWN: LazyLock<Mutex<HashMap<PathBuf, PathBuf>>> = LazyLock::new(Mutex::default);
     fn search(folder: &Path, id: &str, depth: usize) -> Option<PathBuf> {

@@ -167,7 +167,7 @@ const NAME: &str = r#"(?-u: # ASCII word boundaries, because Unicode ones are tw
 
 /// Cleans text that is still being written. Its end is held back while it could be the beginning of a secret: the last
 /// word, and the rest of a line in which a telling name stands. A key block is covered from its first line on.
-// shortcut: text without spaces, such as Chinese, comes line by line, cut it at letters no secret has if that is too slow.
+// shortcut: text without spaces, such as Chinese, comes line by line, cut at letters no secret has if that is too slow.
 pub fn unfinished(text: &str) -> String {
     static OPEN: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(&format!(r#"(?ix)(?:{NAME}|\bcookie["']?:\s*)([^\n]*)\z"#)).expect("a valid pattern")

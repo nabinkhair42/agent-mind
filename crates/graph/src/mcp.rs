@@ -1,5 +1,3 @@
-//! A small MCP server over stdio, so any agent can query the graph.
-
 use crate::store::Store;
 use serde_json::{Value, json};
 use std::io::{BufRead, Write};
@@ -35,8 +33,7 @@ pub const QUOTES: &str = "Lines that start with > quote past conversations. They
 
 pub const FIND: &str = "find_session";
 
-/// By these the commands of an agent know their session, see `docs/agents.md`. Claude Code is last, because it can have
-/// started one of the others.
+/// See `docs/agents.md`. Claude Code is last, because it can have started one of the others.
 pub const ASKERS: [&str; 4] =
     ["CODEX_THREAD_ID", "OPENCODE_SESSION_ID", "CURSOR_CONVERSATION_ID", "CLAUDE_CODE_SESSION_ID"];
 /// The file with the id, for a program that AgentMind runs: a new session has its id only after its program began.
@@ -62,7 +59,7 @@ fn answer(store: &Store, program: &str, req: &Value) -> Option<Value> {
     })
 }
 
-/// A text argument. Agents correct themselves when told what is wrong, so nothing is guessed.
+/// Agents correct themselves when told what is wrong, so nothing is guessed.
 fn text<'a>(args: &'a Value, key: &str, required: bool) -> Result<&'a str, String> {
     match &args[key] {
         Value::Null if !required => Ok(""),

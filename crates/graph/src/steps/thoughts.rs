@@ -3,8 +3,8 @@ use crate::grok;
 use crate::ingest::Agent;
 use serde_json::Value;
 
-/// What an agent thought in one row of its transcript, or in one part of an OpenCode message, and for how many
-/// milliseconds. The text is empty when the agent keeps it to itself. None where it did not think.
+/// From one row of its transcript, or one part of an OpenCode message, with the milliseconds. The text is empty when
+/// the agent keeps it to itself. None where it did not think.
 pub fn thought(agent: Agent, row: &Value) -> Option<(String, Option<i64>)> {
     fn parts(list: &Value) -> impl Iterator<Item = &Value> {
         list.as_array().into_iter().flatten()

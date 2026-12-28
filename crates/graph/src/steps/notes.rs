@@ -1,5 +1,3 @@
-//! What the graph notes of thoughts, steps and turns, and how a session gets the notes that an older AgentMind did not make.
-
 use super::{LONGEST, Res, file, titled, transcript};
 use crate::ingest::{Agent, Ingester};
 use crate::opencode;
@@ -12,7 +10,7 @@ use rusqlite::{
 };
 use std::path::Path;
 
-/// Notes that `owner`, a session or a sub-agent, thought. What it thought stays in the transcript, except for the title.
+/// `owner` is a session or a sub-agent. What it thought stays in the transcript, except for the title.
 pub(crate) fn put_thought(
     tx: &Transaction,
     owner: &str,
@@ -34,8 +32,7 @@ pub(crate) fn put_thought(
     Ok(())
 }
 
-/// Notes the end of a turn. Without `ms` this is only the last answer so far: it counts from the question, and a later end
-/// after the same question takes its place.
+/// Without `ms` it is only the last answer so far: it counts from the question, and a later end takes its place.
 pub(crate) fn end_turn(tx: &Transaction, owner: &str, at: &str, ms: Option<i64>) -> Result<()> {
     if at.is_empty() {
         return Ok(());
@@ -75,12 +72,12 @@ pub(crate) fn end_turn(tx: &Transaction, owner: &str, at: &str, ms: Option<i64>)
     Ok(())
 }
 
-/// Notes that `owner` used a tool, so that the closed line can be there. What it did stays in the transcript.
+/// So that the closed line can be there. What it did stays in the transcript.
 pub(crate) fn put_worked(tx: &Transaction, owner: &str, at: &str) -> Result<()> {
     tx.prepare_cached("INSERT OR IGNORE INTO worked(owner, at) VALUES (?1, ?2)")?.execute([owner, at]).map(drop)
 }
 
-/// Notes that a session goes on with another model than `before`, when it had one.
+/// `before` is None when the session had no model yet, and then nothing changed.
 pub(crate) fn put_model(
     tx: &Transaction,
     owner: &str,
@@ -97,7 +94,6 @@ pub(crate) fn put_model(
     Ok(())
 }
 
-/// Before a transcript that was rewritten is read again.
 pub(crate) fn forget(tx: &Transaction, owner: &str) -> Result<()> {
     for table in ["thought", "turn_time", "worked", "model_change"] {
         tx.execute(&format!("DELETE FROM {table} WHERE owner = ?1"), [owner])?;
@@ -111,7 +107,7 @@ pub struct Unnoted {
     owner: String,
 }
 
-/// What is missing of a session or a sub-agent. None when nothing is, or when its transcript is not on this computer.
+/// None when nothing is missing, or when its transcript is not on this computer.
 pub fn unnoted(conn: &Connection, owner: &str) -> Result<Option<Unnoted>> {
     let Some(path) = transcript(conn, owner)?.0 else { return Ok(None) };
     let old: bool =
@@ -122,8 +118,7 @@ pub fn unnoted(conn: &Connection, owner: &str) -> Result<Option<Unnoted>> {
 pub struct Notes(Unnoted, Store);
 
 impl Unnoted {
-    /// Reads the whole transcript with the usual reader, which can take a while. The real graph is not touched, so nothing
-    /// can be in it twice. None when the transcript is gone.
+    /// Can take a while. The real graph is not touched, so nothing comes twice. None when the transcript is gone.
     pub fn read(self) -> Res<Option<Notes>> {
         let mut store = Store::open(Path::new(":memory:"))?;
         let mut ingester = Ingester::new();

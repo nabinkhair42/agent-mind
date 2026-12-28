@@ -1,6 +1,5 @@
-//! A piece of work that one agent session gave another one with `tell`. It is the follow-up in the queue of that session,
-//! and `tell:<its number>` stands in the line above its words. By that it is found again in the conversation, on whatever
-//! device that is.
+//! Work that one agent session gave another one with `tell`. It is the follow-up in the queue of that session, and
+//! `tell:<its number>` in the line above its words finds it again in the conversation, on whatever device that is.
 
 use super::facts::{ago, short};
 use super::find::States;
@@ -19,22 +18,21 @@ pub const TELL: &str = "tell:";
 pub const KEPT: &str = "This session works without checks, so only its person can write to it.";
 pub const REFUSED: &str = "Only the person at that computer can go on with this session.";
 
-/// How long a session that is free says nothing until its last words count as its answer: in seconds, when its agent does
-/// not write down the end of a turn, and when it does or nobody knows whether it works.
+/// How long a session that is free says nothing until its last words count as its answer: in seconds, when its agent
+/// does not write down the end of a turn, and when it does or nobody knows whether it works.
 const QUIET: i64 = 10;
 const SILENT: i64 = 120;
-/// The most of an answer, in characters and lines: for a session that looks, and for one that hears it by itself.
+/// In characters and lines: for a session that looks, and for one that hears it by itself.
 const RESULT: (usize, usize) = (8000, 200);
 const HEARD: (usize, usize) = (2000, 60);
-/// After so many hours a session hears how far its work is, also when that is not over.
+/// In hours. After these a session hears how far its work is, also when that is not over.
 const PATIENCE: i64 = 12;
 
-/// What a session here hears by itself of the work that it gave another one.
 pub struct Report {
     pub number: i64,
     /// The agent's own id of the session that hears it.
     pub to: String,
-    /// The session that had the work, as `team::teller` reads it.
+    /// As `team::teller` reads it.
     pub from: String,
     pub says: String,
 }
@@ -42,7 +40,7 @@ pub struct Report {
 struct Stand {
     /// One of "Waiting", "Working", "Needs its person", "Answered", "Stopped", "Failed", "Refused" and "Removed".
     state: &'static str,
-    /// More about it, as the rest of a sentence. Can be empty.
+    /// As the rest of a sentence. Can be empty.
     why: String,
     /// When its session began with it, and when that turn was over.
     began: Option<String>,
@@ -136,7 +134,7 @@ impl Store {
         Ok(Stand { began: Some(began), ..stand })
     }
 
-    /// How the turn of a session stands that began at `began`, from what its transcript says.
+    /// From what the transcript says of the turn that began at `began`.
     fn turn(&self, node: &str, began: &str, states: Option<&States>) -> Result<Stand> {
         let one = |sql: &str, params: &[&dyn rusqlite::ToSql]| {
             self.conn.prepare_cached(sql)?.query_row(params, |r| r.get::<_, Option<String>>(0))
@@ -201,7 +199,6 @@ impl Store {
         })
     }
 
-    /// Whether nobody can say now what a session does: its device is offline, or its agent does not answer.
     fn silent(&self, states: &States, node: &str) -> Result<bool> {
         let told = || -> Result<Option<Agent>> {
             let sql = "SELECT body FROM node WHERE id = ?1";
@@ -329,8 +326,8 @@ impl Store {
             && self.conn.prepare_cached(sql)?.exists(params![session, PATIENCE])?)
     }
 
-    /// What the sessions here can hear now of the work that they gave: those that are open and have nothing to do, so it
-    /// disturbs no turn and starts no session that its person closed. Whoever tells them takes away `back`.
+    /// What the sessions here can hear now of the work that they gave: those that are open and have nothing to do, so
+    /// it disturbs no turn and starts no session that its person closed. Whoever tells them takes away `back`.
     pub fn reports(&self, program: &str) -> Result<Vec<Report>> {
         let sql = "SELECT id, substr(told, 9) FROM follow_up WHERE back = 1 AND told LIKE 'session:%' AND at > unixepoch() - 7 * 86400";
         let waits: Vec<(i64, String)> =

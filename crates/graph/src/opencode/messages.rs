@@ -35,7 +35,7 @@ impl Reading {
     }
 }
 
-/// One row of the message table. The times are in milliseconds since 1970.
+/// The times are in milliseconds since 1970.
 struct Message {
     id: String,
     kind: String,
@@ -65,8 +65,7 @@ impl Message {
 }
 
 impl Database {
-    /// Reads the messages that are new. One that was still being written last time has a newer `time_updated` now and is
-    /// read again.
+    /// One that was still being written last time has a newer `time_updated` now and is read again.
     pub(super) fn messages(
         &self,
         ingester: &mut Ingester,

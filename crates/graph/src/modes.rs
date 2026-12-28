@@ -1,5 +1,4 @@
-//! The modes that an agent works in: what it may do without a question, or how it goes about its work. `docs/modes.md`
-//! says where each of them comes from, and which agents take one from AgentMind.
+//! `docs/modes.md` says where each of them comes from, and which agents take one from AgentMind.
 
 use crate::ingest::Agent::{self, Antigravity, Claude, Codex, Copilot, Cursor, Kiro};
 use crate::models::is_id;
@@ -14,7 +13,7 @@ pub struct Mode {
 }
 
 impl Mode {
-    /// Whether nothing is asked in it. A person is asked before they turn it on, whatever another computer says about it.
+    /// A person is asked before they turn it on, whatever another computer says about it.
     pub fn is_unchecked(&self) -> bool {
         unchecked(&self.id)
     }
@@ -63,8 +62,8 @@ const OFFERED: [Row; 22] = [
     Row { agent: Kiro, id: "plan", name: "Plan", about: "Looks around and writes a plan" },
 ];
 
-/// Those in which nobody stops a mistake. Only the person turns one on, after a question, and only for that session or task
-/// (ADR 0016). Cursor documents none for its protocol.
+/// Those in which nobody stops a mistake. Only the person turns one on, after a question, and only for that session or
+/// task (ADR 0016). Cursor documents none for its protocol.
 const UNCHECKED: [Row; 5] = [
     Row { agent: Claude, id: BYPASS, name: "Bypass permissions", about: ASKS_NOTHING },
     Row { agent: Codex, id: "full-access", name: "Full access", about: ASKS_NOTHING },
@@ -86,8 +85,7 @@ fn all() -> impl Iterator<Item = &'static Row> {
     OFFERED.iter().chain(&UNCHECKED)
 }
 
-/// The modes that AgentMind can give this agent, the one without checks last. Whether one session takes them is for
-/// `session_modes` of the messaging.
+/// The one without checks last. Whether one session takes them is for `session_modes` of the messaging.
 pub fn offered(agent: Agent) -> Vec<Mode> {
     all().filter(|row| row.agent == agent).map(mode).collect()
 }
@@ -96,7 +94,7 @@ pub fn unchecked(id: &str) -> bool {
     UNCHECKED.iter().any(|row| row.id == id)
 }
 
-/// The mode with this id, also one that is not offered.
+/// Also one that is not offered.
 pub fn known(agent: Agent, id: &str) -> Option<Mode> {
     all().chain([&SHOWN]).find(|row| row.agent == agent && row.id == id).map(mode)
 }
@@ -109,7 +107,7 @@ pub fn check(agent: Agent, id: Option<&str>) -> Result<(), String> {
 }
 
 impl Modes {
-    /// What another computer says, with `short` for its words.
+    /// From another computer, with `short` for its words.
     pub fn from_there(self, short: impl Fn(&str) -> String) -> Self {
         let mode = |mode: Mode| {
             is_id(&mode.id).then(|| Mode {

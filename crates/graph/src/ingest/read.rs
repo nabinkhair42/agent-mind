@@ -1,5 +1,3 @@
-//! One pass over a transcript, step by step: what is new in it goes into the graph.
-
 use super::commits::{Run, seconds};
 use super::files::{Agent, open, parent_session, session_id};
 use super::pass::{Pass, forget, iso, said_in};
@@ -34,10 +32,10 @@ use std::path::Path;
 pub(super) struct Transcript<'a> {
     pub agent: Agent,
     pub path: &'a Path,
-    /// The name that the graph knows it by, see `files::plain`.
+    /// See `files::plain`.
     pub plain: &'a Path,
     pub state: (u64, i64),
-    /// The same as `Ingester::seen` notes them.
+    /// For `Ingester::seen`.
     pub found: (u64, i64),
 }
 
@@ -60,7 +58,7 @@ struct Reading {
     used: Choice,
     meter: Option<Meter>,
     last_at: String,
-    /// The commands of `calls` that this pass read itself, by their place.
+    /// By the place of their row, only those that this pass read itself.
     commands: HashMap<u64, Vec<u8>>,
 }
 
@@ -164,7 +162,6 @@ impl Ingester {
         Ok(changed)
     }
 
-    /// Notes what the graph has from a rewritten transcript, and has those of its sub-agents read again.
     fn start_over(&mut self, tx: &Transaction, file: &Transcript, pass: &mut Pass, wrong: Option<String>) -> Res<()> {
         // The session keeps a subagent's old edits, because it cannot tell them from its own.
         if let Some(owner) = pass.owner() {
@@ -202,8 +199,6 @@ impl Ingester {
         Ok(())
     }
 
-    /// What has to be known before the first new row: the model that was used last, from the part already read when the
-    /// graph does not know it, and what stands beside the transcript.
     fn catch_up(&self, tx: &Transaction, file: &Transcript, tail: &[u8], pass: &mut Pass) -> Res<Choice> {
         let agent = file.agent;
         let read = || {
@@ -212,7 +207,7 @@ impl Ingester {
                 .map(|line| serde_json::from_slice(line).unwrap_or_default())
         };
         let mut used = pass.src.used.take().unwrap_or_else(|| {
-            // shortcut: only the part that is compared anyway, read the whole transcript if the models of long turns matter.
+            // shortcut: only the part that is compared anyway, read the whole transcript if models of long turns matter.
             let mut used = Choice::default();
             for row in read() {
                 last_used(agent, &row, &mut used);
@@ -260,7 +255,7 @@ impl Ingester {
         Ok(used)
     }
 
-    /// Reads up to the end, and keeps the last part of it in `tail`.
+    /// Keeps the last part of the transcript in `tail`.
     fn rows(
         &mut self,
         tx: &Transaction,
@@ -457,8 +452,7 @@ fn whose(tx: &Transaction, file: &Transcript) -> Res<Option<Whose>> {
     Ok((!gone).then_some(Whose { helper, parent }))
 }
 
-/// Finds the place where the last pass ended, or the beginning of a transcript that was rewritten since. `tail` gets the
-/// end of the part already read, which tells whether that part is still the same.
+/// `tail` gets the end of the part already read, which tells whether that part is still the same.
 fn begin(
     tx: &Transaction,
     file: &Transcript,
@@ -482,8 +476,7 @@ fn begin(
         Some(agent) => !agent.load(tx)?,
         None => false,
     };
-    // Codex goes on in a new file after an edit, without the messages that the edit took away. An older AgentMind took
-    // that file for a session of its own.
+    // Codex goes on in a new file after an edit. An older AgentMind took that file for a session of its own.
     let edited =
         rollout::edited(plain).filter(|session| agent == Agent::Codex && (src.offset == 0 || src.session != *session));
     let wrong = edited.is_some().then(|| format!("session:{}", src.session));
@@ -534,8 +527,7 @@ fn time(tx: &Transaction, agent: Agent, pass: &mut Pass, row: &Value) -> Res<Str
     Ok(at)
 }
 
-/// Takes a session out of every other project: it was filed under an unknown one until it told its folder, or under that
-/// of the folder it left.
+/// It was filed under an unknown project until it told its folder, or under that of the folder it left.
 fn leave_others(tx: &Transaction, session: &str, project: &str) -> Res<()> {
     let left = tx
         .prepare_cached("DELETE FROM edge WHERE src = ?1 AND rel = 'in' AND dst <> ?2 RETURNING dst")?

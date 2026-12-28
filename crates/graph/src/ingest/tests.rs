@@ -161,7 +161,7 @@ fn the_question_of_the_box_at_the_end_of_a_turn_stands_below_its_last_words() {
     assert_eq!(read(&mut store, &changed), "Done.", "the last box counts");
     let cut = [box_with(json!({"ask":"Commit it?"})), user(&at, "Wait"), last("I wait.")];
     assert_eq!(read(&mut store, &cut), "I wait.", "the person went on");
-    drop(store); // Windows does not delete an open file.
+    drop(store);
     std::fs::remove_dir_all(dir).unwrap();
 }
 
@@ -204,7 +204,7 @@ fn a_session_is_called_what_its_person_called_it_and_keeps_its_other_names() {
     assert_eq!(column(&store, "SELECT used FROM source"), ["kept"]);
     store.delete(&[A.into()]).unwrap();
     assert_eq!(called(&store), "", "a deleted session leaves no name");
-    drop(store); // Windows does not delete an open file.
+    drop(store);
     std::fs::remove_dir_all(dir).unwrap();
 }
 
@@ -237,7 +237,7 @@ fn only_what_a_person_typed_is_theirs() {
         typed,
         ["<pasted_content id=\"1\">log</pasted_content> what is this?", "also this", "typed in an older version"]
     );
-    drop(store); // Windows does not delete an open file.
+    drop(store);
     std::fs::remove_dir_all(dir).unwrap();
 }
 
@@ -271,7 +271,7 @@ fn what_another_session_wrote_is_signed_with_its_name() {
         ["Check the page".into(), from("Fix the 'cart'", "Round \"once\""), from("another session", "While it works")]
     );
     assert_eq!(column(&store, "SELECT label FROM node WHERE kind = 'session'"), ["Check the page"]);
-    drop(store); // Windows does not delete an open file.
+    drop(store);
     std::fs::remove_dir_all(dir).unwrap();
 }
 
@@ -302,7 +302,7 @@ fn follow_ups_through_the_mod_are_theirs() {
     let mut typed = messages(&store);
     typed.sort();
     assert_eq!(typed, ["a my own", "b of Ben\n\nin two parts", "c of Ben, while it works"]);
-    drop(store); // Windows does not delete an open file.
+    drop(store);
     std::fs::remove_dir_all(dir).unwrap();
 }
 
@@ -367,7 +367,7 @@ fn a_teammates_task_is_named_by_its_own_words() {
         assert_eq!(title(Agent::Claude, &[&typed]), clip(typed.lines().next().unwrap(), 80));
     }
     assert_eq!(title(Agent::Claude, &[&from("Task", &from("Task", "x"))]), from("Task", "").trim());
-    drop(store); // Windows does not delete an open file.
+    drop(store);
     std::fs::remove_dir_all(dir).unwrap();
 }
 
@@ -392,7 +392,7 @@ fn a_rewritten_transcript_replaces_what_it_said() {
     append(&path, b"{\"type\":\"user\",\"timestamp\":\"2026-01-01\",\"message\":{\"content\":\"caf\xff\"}}\n");
     ingester.file(&mut store, Agent::Claude, &path).unwrap();
     assert!(messages(&store).contains(&"caf\u{fffd}".to_string()), "a broken character must not lose the row");
-    drop(store); // Windows does not delete an open file.
+    drop(store);
     std::fs::remove_dir_all(dir).unwrap();
 }
 
@@ -407,7 +407,7 @@ fn an_edit_keeps_its_own_time() {
         Ingester::new().file(&mut store, Agent::Claude, path).unwrap();
     }
     assert_eq!(store.recent("", 24).unwrap().matches("cart.rs").count(), 1);
-    drop(store); // Windows does not delete an open file.
+    drop(store);
     std::fs::remove_dir_all(dir).unwrap();
 }
 
@@ -429,7 +429,7 @@ fn a_copy_for_another_account_has_only_what_was_said_in_it() {
     assert_eq!(messages(&store), [words.clone(), "Fix the cart".into()]);
     let known = crate::store::before(&store.conn, &format!("session:{new}")).unwrap().unwrap().0;
     assert_eq!((&*known, crate::store::own_words(&words)), ("session:old", "Continue"));
-    drop(store); // Windows does not delete an open file.
+    drop(store);
     std::fs::remove_dir_all(dir).unwrap();
 }
 
@@ -452,6 +452,6 @@ fn another_model_is_noted_when_the_session_itself_changes_it() {
     append(&path, format!("{}\n", says("2026-01-01T10:04:00.000Z", "claude-opus-5-5")).as_bytes());
     Ingester::new().file(&mut store, Agent::Claude, &path).unwrap();
     assert_eq!(column(&store, changes), ["2026-01-01T10:04:00.000Z claude-opus-5-5"]);
-    drop(store); // Windows does not delete an open file.
+    drop(store);
     std::fs::remove_dir_all(dir).unwrap();
 }

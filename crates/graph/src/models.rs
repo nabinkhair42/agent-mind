@@ -1,5 +1,3 @@
-//! Which model an agent uses, how hard it thinks, and what a person chose for a task.
-
 use crate::modes::Mode;
 use serde::{Deserialize, Serialize};
 
@@ -13,8 +11,7 @@ pub struct Model {
     pub effort: Option<String>,
 }
 
-/// What a person chose for a new task, where None leaves it to the agent, or what a session last used, where None is
-/// not known.
+/// For a new task None leaves it to the agent. Of what a session last used None is not known.
 #[derive(Clone, PartialEq, Debug, Default, Serialize, Deserialize)]
 pub struct Choice {
     pub model: Option<String>,
@@ -73,7 +70,6 @@ impl Pick {
         std::mem::discriminant(self) == std::mem::discriminant(other)
     }
 
-    /// Whether both are the same, whatever their names say.
     pub fn is(&self, other: &Self) -> bool {
         self.choice() == other.choice()
     }
@@ -86,8 +82,8 @@ impl Pick {
     }
 }
 
-/// Whether a session works with this model and effort, as its own record says it. That can add to the name of the model how
-/// much it reads, and not every agent writes the effort down.
+/// Whether a session works with this model and effort, as its own record says it. That can add to the name of the model
+/// how much it reads, and not every agent writes the effort down.
 pub fn is_used(model: &Model, effort: Option<&str>, used: Option<&str>, used_effort: Option<&str>) -> bool {
     used.is_some_and(|used| same(&model.name, used))
         && (used_effort.is_none() || effort.is_none() || effort == used_effort)
@@ -104,8 +100,8 @@ pub fn same(one: &str, other: &str) -> bool {
     bare(one) == bare(other)
 }
 
-/// Whether a text can be the id of a model, an effort or a mode. It ends up on a command line and can come from another computer,
-/// so it can neither be an option nor end the quotes around it. VS Code puts a `~` into the id of a model of the person's own.
+/// It ends up on a command line and can come from another computer, so it can neither be an option nor end the quotes
+/// around it. VS Code puts a `~` into the id of a model of the person's own.
 pub fn is_id(id: &str) -> bool {
     (1..=100).contains(&id.len())
         && !id.starts_with('-')

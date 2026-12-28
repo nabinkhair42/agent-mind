@@ -9,14 +9,12 @@ use serde::{Deserialize, Serialize};
 pub struct Permission {
     pub id: String,
     pub open: bool,
-    /// What a yes for the rest of the session allows, in the words of the agent, because it can be more than this one time.
-    /// None where a yes counts only once, or would outlive the session.
+    /// What a yes for the rest of the session allows, in the words of the agent, because it can be more than this one
+    /// time. None where a yes counts only once, or would outlive the session.
     #[serde(default)]
     pub lasting: Option<String>,
-    /// It needs an answer in words, or a look at a plan.
     pub question: bool,
     pub kind: Kind,
-    /// The file or the name of the tool, on one line.
     pub about: String,
     /// All that would happen: the command, or everything that the tool gets.
     pub text: String,
@@ -28,7 +26,7 @@ pub struct Permission {
     pub reads: Vec<AskedQuestion>,
 }
 
-/// One question of an agent. A plan is one too: its choices are the ways to go on with it, and own words say what to change.
+/// A plan is one too: its choices are the ways to go on with it, and own words say what to change.
 #[derive(Clone, PartialEq, Debug, Default, Serialize, Deserialize)]
 pub struct AskedQuestion {
     /// The agent's name for it. It stays in the process that answers.
@@ -45,14 +43,14 @@ pub struct AskedQuestion {
 
 #[derive(Clone, PartialEq, Debug, Default, Serialize, Deserialize)]
 pub struct Choice {
-    /// What the agent gets when it is taken. It stays in the process that answers, because the filter can change the name.
+    /// What the agent gets. It stays in the process that answers, because the filter can change the name.
     #[serde(skip)]
     pub value: String,
     pub name: String,
     pub about: String,
 }
 
-/// What the person says to one [`AskedQuestion`]: the places of the choices, and own words.
+/// To one [`AskedQuestion`]: the places of the choices, and own words.
 #[derive(Clone, PartialEq, Debug, Default, Serialize, Deserialize)]
 pub struct Said {
     pub picks: Vec<usize>,

@@ -63,7 +63,7 @@ pub struct Session {
     updated: i64,
 }
 
-/// Reads every session that changed since last time and returns whether any did. One that fails is left out.
+/// Returns whether any session changed. One that fails is left out.
 pub fn read(ingester: &mut Ingester, store: &mut Store, db: &Path) -> Res<bool> {
     let mut changed = false;
     if let Some(db) = Database::open(db)? {
@@ -103,8 +103,7 @@ impl Database {
         Ok(Some(Self { theirs, tables, path: db.to_string_lossy().into(), sessions, parents }))
     }
 
-    /// Reads one session if it changed since last time, and returns whether it did. OpenCode bumps a session's
-    /// `time_updated` for each message it adds, so that is all that is compared. A failure or a panic undoes only this one.
+    /// Returns whether it changed. OpenCode bumps `time_updated` for each message it adds, so only that is compared.
     pub fn read(&self, ingester: &mut Ingester, store: &mut Store, session: &Session) -> Res<bool> {
         let done = catch_unwind(AssertUnwindSafe(|| self.session(ingester, store, session)));
         let done = done.unwrap_or_else(|_| Err("an unexpected problem in AgentMind".into()));
@@ -195,7 +194,7 @@ fn connect(db: &Path) -> Res<Option<(Connection, Tables)>> {
     Ok(Some((theirs, tables)))
 }
 
-/// The parts of the assistant's messages after `from`, up to and with `to`, in order. None when `to` is gone.
+/// After `from`, up to and with `to`, in order. None when `to` is gone.
 pub(crate) fn between(db: &Path, session: &str, from: &str, to: &str) -> Res<Option<Vec<Value>>> {
     let Some((theirs, tables)) = connect(db)? else { return Ok(None) };
     let mut rows = theirs.prepare(tables.messages)?;
@@ -218,7 +217,7 @@ pub(crate) fn between(db: &Path, session: &str, from: &str, to: &str) -> Res<Opt
     Ok(None)
 }
 
-/// Every message of a session with its id, its kind, its data and its parts, in order.
+/// With its id, its kind, its data and its parts, in order.
 pub(crate) fn each(db: &Path, session: &str, mut take: impl FnMut(&str, &str, &Value, &[Value])) -> Res<()> {
     let Some((theirs, tables)) = connect(db)? else { return Ok(()) };
     let mut rows = theirs.prepare(tables.messages)?;
@@ -270,7 +269,7 @@ pub fn next(db: &Path, session: &str, message: &str) -> Res<Option<String>> {
     Ok(rows.find(|(_, kind)| kind == "user" || kind == "assistant").map(|(id, _)| id))
 }
 
-/// The files that a person sent with one message, and the message as its rows have it.
+/// And the message as its rows have it.
 pub(crate) fn files(db: &Path, message: &str) -> Res<(Value, String)> {
     let Some((theirs, tables)) = connect(db)? else { return Ok(Default::default()) };
     let data: String = theirs.query_row(tables.message, [message], |r| r.get(0))?;
@@ -308,8 +307,7 @@ fn all_parts(theirs: &Connection, tables: &Tables, message: &str, data: &Value) 
     Ok(all)
 }
 
-/// The parts of one message, in order. In version 2 their `type` is a column, not part of the data. What is no
-/// object is no part.
+/// In order. In version 2 their `type` is a column, not part of the data. What is no object is no part.
 fn parts(theirs: &Connection, tables: &Tables, message: &str) -> rusqlite::Result<Vec<Value>> {
     theirs
         .prepare_cached(tables.parts)?

@@ -1,6 +1,5 @@
-//! Sessions of Grok Build's command line, in two forms. Version 2 has Cursor's transcripts in a folder of its own, so
-//! `crate::cursor` reads its rows. Version 1 writes down what it tells over the Agent Client Protocol. The reader was never
-//! tried with a real Grok Build: it knows what `docs/agents.md` lists, and leaves out everything else.
+//! Version 2 has Cursor's transcripts in a folder of its own, so `crate::cursor` reads its rows. Version 1 writes down
+//! what it tells over the Agent Client Protocol. Neither was tried with a real Grok Build, see `docs/agents.md`.
 
 use crate::cursor::{self, Tool};
 use crate::ingest::{Event, Pass, can_commit, edited, iso, read_json, said};
@@ -29,7 +28,7 @@ pub(crate) fn wanted_file(path: &Path, depth: u8) -> bool {
     if name(path, 0) == LOG { depth == 2 } else { cursor::wanted_file(path, depth) }
 }
 
-/// Whether a transcript is one of Grok Build's, from its path in the form of any system.
+/// From a path in the form of any system.
 pub(crate) fn owns(path: &str) -> bool {
     let path = path.replace('\\', "/");
     path.ends_with(&format!("/{LOG}")) || (path.contains("/agent-host/projects/") && cursor::owns(&path))
@@ -47,7 +46,7 @@ pub(crate) fn session_id(path: &Path) -> String {
     }
 }
 
-/// The session that started a sub-agent, for the sub-agent's transcript. In version 1 it lies beside all others.
+/// For a sub-agent. In version 1 its transcript lies beside all others.
 pub(crate) fn parent(path: &Path) -> Option<String> {
     if !first_version(path) {
         return cursor::parent(path);
@@ -71,7 +70,7 @@ fn folder(path: &Path, id: &str) -> PathBuf {
     projects.with_file_name("sessions").join(id)
 }
 
-/// The files beside a transcript that say more than its rows. A change of one of them is something new too.
+/// A change of one of them is something new too.
 pub(crate) fn besides(path: &Path) -> Vec<PathBuf> {
     if first_version(path) {
         return vec![path.with_file_name("summary.json")];
@@ -80,7 +79,7 @@ pub(crate) fn besides(path: &Path) -> Vec<PathBuf> {
     vec![folder.join("meta.json"), folder.join("usage.json")]
 }
 
-/// What no row says: the title, the folder and the model of a session. The rows of version 2 have no times either.
+/// The rows of version 2 have no times.
 pub(crate) fn beside(tx: &Transaction, path: &Path, modified: i64, pass: &mut Pass) -> Result<(Beside, Choice)> {
     if first_version(path) {
         let about = read_json(&path.with_file_name("summary.json"));
@@ -99,7 +98,7 @@ pub(crate) fn beside(tx: &Transaction, path: &Path, modified: i64, pass: &mut Pa
     Ok((beside, Choice::new(last.and_then(|turn| turn["primaryModelId"].as_str()), None)))
 }
 
-/// What each turn of version 2 used, those of its sub-agents too.
+/// Those of its sub-agents too. Only version 2 has them.
 pub(crate) fn turns(path: &Path) -> Vec<Value> {
     if first_version(path) {
         return Vec::new();
@@ -110,7 +109,6 @@ pub(crate) fn turns(path: &Path) -> Vec<Value> {
     }
 }
 
-/// Cheap check, as for the other agents.
 pub(crate) fn wanted(line: &[u8]) -> bool {
     static ROWS: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(r#""role"\s*:|"sessionUpdate"\s*:\s*"(?:(?:user_message|agent_message|agent_thought)_chunk|tool_call|tool_call_update|turn_completed)""#).expect("a valid pattern")
@@ -118,7 +116,7 @@ pub(crate) fn wanted(line: &[u8]) -> bool {
     ROWS.is_match(line)
 }
 
-/// What a row of version 1 tells, and what stands beside that. The oldest rows lack the outer part.
+/// The oldest rows of version 1 lack the outer part.
 fn inner(row: &Value) -> &Value {
     row.get("params").unwrap_or(row)
 }
@@ -196,7 +194,7 @@ pub(crate) fn resume(pass: &mut Pass, tail: &[u8]) {
     pass.key = None;
 }
 
-/// Whether a prompt is the person's. The program writes some itself, for example when a command in the background ended.
+/// The program writes some prompts itself, for example when a command in the background ended.
 fn typed(row: &Value) -> bool {
     const OWN: [&str; 6] = [
         "task-completed-",
@@ -223,13 +221,13 @@ fn words(text: &str) -> String {
     text
 }
 
-/// What the agent thought in one row, which can be a part of it.
+/// One row can hold only a part of it.
 pub(crate) fn thought(row: &Value) -> Option<&str> {
     let update = update(row);
     update["content"]["text"].as_str().filter(|_| update["sessionUpdate"] == "agent_thought_chunk")
 }
 
-/// The rows of both versions, after `complete` and `join`.
+/// After `complete` and `join`.
 pub(crate) fn events(row: &Value, pass: &mut Pass) -> Vec<Event> {
     let (u, at) = (update(row), row["timestamp"].as_str().unwrap_or_default());
     let text = u["content"]["text"].as_str().unwrap_or_default();
@@ -264,7 +262,7 @@ pub(crate) fn events(row: &Value, pass: &mut Pass) -> Vec<Event> {
     out
 }
 
-/// The tool that a row of version 1 is about. The first row can lack the input.
+/// The first row can lack the input.
 fn used(row: &Value) -> Option<Tool<'_>> {
     let u = update(row);
     let first = u["sessionUpdate"] == "tool_call";
@@ -282,7 +280,7 @@ pub(crate) fn command(row: &Value) -> Option<(&str, &str)> {
     used(row).and_then(|tool| Some((tool.id, tool.input["command"].as_str()?)))
 }
 
-/// The tools that one row of either version says were used. Those of version 2 have no ids that count.
+/// Those of version 2 have no ids that count.
 pub(crate) fn tools(row: &Value) -> impl Iterator<Item = Tool<'_>> {
     cursor::tools(row).map(|tool| Tool { id: "", ..tool }).chain(used(row))
 }

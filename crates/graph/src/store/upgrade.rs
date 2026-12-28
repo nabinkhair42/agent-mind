@@ -17,7 +17,7 @@ pub(super) fn upgrade(conn: &mut Connection) -> Result<()> {
              UPDATE edge SET at = min(coalesce((SELECT at FROM node WHERE id = src), ''), coalesce((SELECT at FROM node WHERE id = dst), ''));",
         )?;
     }
-    // With the time, a session's latest message is found without reading all of them. Takes about 8 seconds, once, for 900,000 messages.
+    // Finds the latest message of a session without reading all. Takes about 8 seconds, once, for 900,000 messages.
     tx.execute_batch("CREATE INDEX IF NOT EXISTS edge_dst_at ON edge(dst, rel, at); DROP INDEX IF EXISTS edge_dst;")?;
     if !tx.query_row(
         "SELECT EXISTS (SELECT 1 FROM sqlite_master WHERE name = 'search_ai' AND instr(sql, 'indexed_to'))",
@@ -62,7 +62,7 @@ pub(super) fn upgrade(conn: &mut Connection) -> Result<()> {
     }
     tx.execute_batch("CREATE INDEX IF NOT EXISTS source_waiting ON source(modified) WHERE counted = 0")?;
     if tx.execute("INSERT OR IGNORE INTO meta VALUES ('pictures', '1')", [])? > 0 {
-        // From before pictures counted: they are looked for once in each session that somebody opens, see `steps::unnoted`.
+        // From before pictures counted: looked for once in each session that somebody opens, see `steps::unnoted`.
         tx.execute_batch("UPDATE source SET noted = 0")?;
     }
     if tx.execute("INSERT OR IGNORE INTO meta VALUES ('person_names', '1')", [])? > 0 {
@@ -73,7 +73,7 @@ pub(super) fn upgrade(conn: &mut Connection) -> Result<()> {
         rollout::forget_archived(&tx)?;
     }
     if tx.execute("INSERT OR IGNORE INTO meta VALUES ('copilot_agents', '1')", [])? > 0 {
-        // What the sub-agents of Copilot, Kiro and Cursor said was left out. The first two tell of them in the transcript of the session.
+        // The words of these sub-agents were left out. Copilot and Kiro tell of them in the transcript of the session.
         tx.execute_batch(
             "UPDATE source SET size = -1, hash = 0 WHERE path LIKE '%events.jsonl' OR path LIKE '%messages.jsonl' OR path LIKE '%sub-executions%'
                OR (path LIKE '%agent-transcripts%' AND path LIKE '%subagents%')",
@@ -208,8 +208,8 @@ pub(super) fn clean_again(conn: &mut Connection) -> Result<()> {
     Ok(())
 }
 
-/// Has the transcripts of Claude Code read again that lie in the folder of another place than the one noted. It names that
-/// folder after the place, with a `-` for everything but letters and digits.
+/// Has the transcripts of Claude Code read again that lie in the folder of another place than the one noted. It names
+/// that folder after the place, with a `-` for everything but letters and digits.
 fn reread_moved(tx: &Transaction) -> Result<()> {
     let mut all = tx.prepare("SELECT path, cwd FROM source WHERE path LIKE '%.jsonl' AND cwd <> ''")?;
     let all = all.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<Result<Vec<(String, String)>>>()?;

@@ -1,7 +1,6 @@
-/// Each case reads as the sentence that a person sees. Every crate has such a type, with the cases of its own.
+/// Each case reads as the sentence that a person sees.
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
-    /// In our own words.
     #[error("{0}")]
     Told(String),
     /// The transcript is read again later.

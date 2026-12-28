@@ -1,6 +1,5 @@
-//! What stands in the context window of a session. An agent writes down how many tokens each answer read and wrote, and
-//! those numbers count here as they are. Which text took them it does not say, so the new tokens of an answer are shared
-//! among the texts that came since the one before it, by their length. The transcript is read when somebody asks.
+//! An agent writes down how many tokens each answer read and wrote, but not which text took them. So its new tokens are
+//! shared among the texts that came since the answer before, by their length.
 
 use super::meter::{self, anthropic, codex, copilot};
 use super::{Res, Tokens, sane};
@@ -16,11 +15,8 @@ use std::path::Path;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
 pub enum Part {
-    /// Read, written and edited, with what came back.
     Files,
-    /// What a person or a project always tells the agent, such as in `AGENTS.md`.
     Rules,
-    /// Searches, agents that it started, and every other tool.
     Tools,
     Thinking,
     Skills,
@@ -28,7 +24,7 @@ pub enum Part {
     Messages,
     /// What the agent's program adds by itself.
     Notices,
-    /// What stands before everything else: how the agent works, and the tools that it has.
+    /// What stands before everything else.
     System,
 }
 
@@ -48,9 +44,9 @@ impl Part {
 
 type Each = [i64; Part::ALL.len()];
 
-/// So many bars at most tell how it grew. In a long session each stands for several answers.
+/// In a long session each stands for several answers.
 const BARS: usize = 60;
-/// Letters of one token, about, and what a picture counts as.
+/// Letters of one token, about.
 const LETTERS: i64 = 4;
 const PICTURE: i64 = 1500 * LETTERS;
 
@@ -60,16 +56,15 @@ pub struct Bar {
     pub answer: usize,
     pub part: Part,
     pub added: i64,
-    /// All that stood in the window then.
     pub used: i64,
-    /// How much of what the last answer read came from the cache, in percent.
+    /// Of what the last answer read, in percent.
     pub cached: i64,
 }
 
 #[derive(Clone, PartialEq, Debug, Default, Serialize, Deserialize)]
 pub struct Breakdown {
     pub size: Option<i64>,
-    /// Those that take something, as in `Part::ALL`.
+    /// Only those that take something, as in `Part::ALL`.
     pub parts: Vec<(Part, i64)>,
     /// Since the session began or was last made shorter.
     pub bars: Vec<Bar>,
@@ -80,7 +75,6 @@ impl Breakdown {
         self.parts.iter().map(|(_, n)| n).sum()
     }
 
-    /// One that another computer made, as far as it is believed here.
     pub fn checked(mut self) -> Self {
         self.size = self.size.map(sane).filter(|size| *size > 0);
         self.parts.truncate(Part::ALL.len());
@@ -123,7 +117,7 @@ pub fn sized(conn: &Connection, session: &str, size: i64) -> Result<()> {
 }
 
 impl Written {
-    /// Reads it, which can take a while. None when the transcript is gone or has no numbers.
+    /// Can take a while. None when the transcript is gone or has no numbers.
     pub fn read(&self) -> Res<Option<Breakdown>> {
         let mut tally = Tally { size: self.size, ..Tally::default() };
         if self.agent == Agent::OpenCode {
@@ -151,16 +145,14 @@ struct Answer {
 
 struct Grew {
     by: Each,
-    /// All that stood in the window then.
     used: i64,
-    /// How much of it came from the cache, of a hundred.
+    /// In percent.
     cached: i64,
 }
 
 #[derive(Default)]
 struct Tally {
     size: Option<i64>,
-    /// The tokens that stand in the window.
     now: Each,
     /// The letters since the last answer that the next one reads, and those that the present one wrote.
     read: Each,
@@ -233,7 +225,6 @@ impl Tally {
         });
     }
 
-    /// The session was made shorter, and begins again with what stands after this.
     fn shorter(&mut self) {
         *self = Self { size: self.size, calls: std::mem::take(&mut self.calls), ..Self::default() };
     }
@@ -458,7 +449,7 @@ impl Tally {
     }
 }
 
-/// Shares `n` by weight. The shares add up to it exactly, and none is above its weight when `n` is not above all of them.
+/// By weight. The shares add up to `n` exactly, and none is above its weight when `n` is not above all of them.
 fn share(n: i64, weights: &Each) -> Each {
     let all = weights.iter().sum::<i64>().max(1) as i128;
     let (mut upto, mut given) = (0i128, 0);
@@ -469,7 +460,7 @@ fn share(n: i64, weights: &Each) -> Each {
     })
 }
 
-/// About how long the text in a value is, where a picture counts the same whatever its size.
+/// About, where a picture counts the same whatever its size.
 fn letters(value: &Value) -> i64 {
     match value {
         Value::String(text) if text.starts_with("data:") => PICTURE,

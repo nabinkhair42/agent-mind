@@ -1,5 +1,4 @@
-//! Tasks without a project. Each works in a new folder of its own, `<Documents>/AgentMind/2026-01-31-1`, and all of them
-//! stand under one project.
+//! Each task without a project works in a new `<Documents>/AgentMind/2026-01-31-1`. All stand under one project.
 
 use std::path::Path;
 
@@ -11,8 +10,7 @@ pub const PROJECT: &str = "local/No project";
 /// Under which name `local_id` keeps its id. No folder has this one.
 pub(crate) const KEY: &str = "no project";
 
-/// The folder of such a task, when `folder` is one or lies in one. It is known by its name alone, so it stays one after a
-/// restart, and also when it is gone.
+/// Known by its name alone, so it stays one after a restart, and also when it is gone.
 pub fn of(folder: &Path) -> Option<&Path> {
     folder.ancestors().find(|at| {
         at.parent().is_some_and(|parent| parent.ends_with(HOME))

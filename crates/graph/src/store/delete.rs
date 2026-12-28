@@ -1,16 +1,16 @@
-//! Takes sessions out of the graph for good. The transcript of a session stays where it is, because it belongs to its agent, so
-//! the graph remembers the id and the reader leaves that session out from then on.
+//! Takes sessions out of the graph for good. The transcript of a session stays where it is, because it belongs to its
+//! agent, so the graph remembers the id and the reader leaves that session out from then on.
 
 use super::Store;
 use crate::steps;
 use rusqlite::{Connection, Result, Transaction, TransactionBehavior};
 
-/// Whether the person deleted this session here. `session` is the agent's own id.
+/// `session` is the agent's own id.
 pub fn is_deleted(conn: &Connection, session: &str) -> Result<bool> {
     conn.prepare_cached("SELECT 1 FROM meta WHERE key = 'deleted:' || ?1")?.exists([session])
 }
 
-/// Takes a session out, with its sub-agents and everything they said. The reader finds it again unless it is noted as deleted.
+/// With its sub-agents and everything they said. The reader finds it again unless it is noted as deleted.
 pub(crate) fn take_out(tx: &Transaction, id: &str) -> Result<()> {
     let session = format!("session:{id}");
     let list =
@@ -39,8 +39,8 @@ pub(crate) fn take_out(tx: &Transaction, id: &str) -> Result<()> {
 }
 
 impl Store {
-    /// Deletes sessions of this computer by their agents' own ids. Teammates are told by the rows that are gone, as for every
-    /// other row. What the sessions cost stays in the sums: these are numbers without words, and the tokens were used.
+    /// By their agents' own ids. Teammates are told by the rows that are gone, as for every other row. What the
+    /// sessions cost stays in the sums: these are numbers without words, and the tokens were used.
     pub fn delete(&mut self, sessions: &[String]) -> Result<()> {
         let tx = self.conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
         for id in sessions {

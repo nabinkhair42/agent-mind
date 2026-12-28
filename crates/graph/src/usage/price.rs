@@ -1,5 +1,4 @@
-//! What tokens would cost at the public prices of a provider's API. A model that is not in the table has no price, and
-//! nothing is guessed for it.
+//! A model that is not in the table has no price, and nothing is guessed for it.
 
 use super::Tokens;
 use regex::Regex;
@@ -15,7 +14,7 @@ pub struct Cost {
     pub output: i64,
     /// What the agent wrote down itself, as one sum.
     pub whole: i64,
-    /// So many tokens have no known price, and the others leave them out.
+    /// Tokens without a known price, which the others leave out.
     pub unpriced: i64,
 }
 
@@ -36,7 +35,6 @@ impl AddAssign for Cost {
     }
 }
 
-/// What the numbers of an answer do not say, but its price depends on.
 #[derive(Clone, Copy, PartialEq, Debug, Default)]
 pub(crate) enum Mode {
     #[default]
@@ -46,16 +44,16 @@ pub(crate) enum Mode {
     Sum,
 }
 
-/// Prompts with more tokens than one of these cost more in some models.
+/// Longer prompts cost more in some models.
 const HAIKU: i64 = 100_000;
 const GPT: i64 = 272_000;
 
-/// For SQL: which of the two the prompt of an answer is longer than, or 0.
+/// Which of the two the prompt of an answer is longer than, or 0.
 pub(crate) static STEP: LazyLock<String> = LazyLock::new(|| {
     format!("iif(fresh + cached + written > {GPT}, {GPT}, iif(fresh + cached + written > {HAIKU}, {HAIKU}, 0))")
 });
 
-/// A request with a prompt of more tokens than `above` costs more: so many times as much for its input and its output.
+/// For prompts of more than `above` tokens: so many times the price.
 struct Long {
     above: i64,
     input: f64,
@@ -64,18 +62,16 @@ struct Long {
 
 const LONG_GPT: Option<Long> = Some(Long { above: GPT, input: 2., output: 1.5 });
 
-/// The fast mode of Claude costs so many times as much, and what is put into the cache for five and for sixty minutes so
-/// many times as much as new input. OpenAI takes the first of these for its 30 minutes. Models of OpenAI from before GPT
-/// 5.6 write down no such tokens.
+/// So many times the price: the fast mode of Claude, and what goes into the cache for five and for sixty minutes, of
+/// new input. OpenAI takes the first of these for 30 minutes. Its models from before GPT 5.6 write down no such tokens.
 const FAST: f64 = 2.;
 const WRITTEN: f64 = 1.25;
 const HOUR: f64 = 2.;
 
-/// What some models cost, in dollars for a million tokens.
+/// In dollars for a million tokens.
 struct Price {
     /// A dot in an id is a dash here, because agents write both.
     ids: &'static [&'static str],
-    /// New input. What comes from the cache is `cached`.
     input: f64,
     output: f64,
     cached: f64,
@@ -178,8 +174,7 @@ const PRICES: &[Price] = &[
     Price { ids: &["gpt-5-1-codex-max", "gpt-5-1"], input: 1.25, output: 10., cached: 0.125, long: None, fast: false },
 ];
 
-/// `hour` of the tokens in `tokens.written` stay in the cache for an hour, and `step` is what `STEP` says. None without a
-/// known price.
+/// `hour` of `tokens.written` stay in the cache for an hour, and `step` is what `STEP` says.
 pub(crate) fn cost(model: &str, tokens: &Tokens, hour: i64, mode: Mode, step: i64) -> Option<Cost> {
     // Without the provider before it, the date behind it, and Claude Code's sign for a large window.
     static ID: LazyLock<Regex> = LazyLock::new(|| {

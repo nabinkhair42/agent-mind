@@ -1,5 +1,3 @@
-//! The rows that go to a teammate, and those that come from one.
-
 use super::computers::number;
 use crate::error::Res;
 use crate::ingest::Agent;
@@ -26,7 +24,7 @@ const LINKS: [(&str, &str, &str); 9] = [
 const MAX_BATCH_ROWS: usize = 2000;
 const MAX_BATCH_BYTES: usize = 512 * 1024;
 pub(super) const MAX_ROW_BYTES: usize = 1024 * 1024;
-// shortcut: a session shares only its newest links up to this size, about 2,500 files, send links apart if that is too few.
+// shortcut: a session shares only its newest links up to this size, about 2,500 files, send links apart if too few.
 const MAX_LINK_BYTES: usize = 256 * 1024;
 /// Most we keep from one computer. 126,000 messages take about 200 MB.
 pub(super) const MAX_HELD: i64 = 4 << 30;
@@ -50,8 +48,8 @@ impl Store {
         self.conn.query_row("SELECT cursor FROM computer WHERE id = ?1 AND NOT removed", [peer], |r| r.get(0))
     }
 
-    /// Like `cursor`, but goes back to rows whose time was too far ahead when they came. Once that time is here, they are
-    /// read again and get it. Not sooner, or they would stand above the real work until then.
+    /// Like `cursor`, but goes back to rows whose time was too far ahead when they came. Once that time is here, they
+    /// are read again and get it. Not sooner, or they would stand above the real work until then.
     pub fn resume(&mut self, peer: &str) -> Result<i64> {
         let tx = self.conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let key = format!("ahead:{}", number(&tx, peer)?);
@@ -152,8 +150,8 @@ fn read_row(tx: &Transaction, id: &str) -> Result<Row> {
     Ok((id.into(), text, links))
 }
 
-/// Which agent a session has. Only the name of its transcript says that, and that stays here, so it goes along as the third
-/// line of the session's body, after the model and the effort. The lines after it say how many tokens it used.
+/// Which agent a session has. Only the name of its transcript says that, and that stays here, so it goes along as the
+/// third line of the session's body, after the model and the effort. The lines after it say how many tokens it used.
 fn tell_agent(tx: &Transaction, (id, text, _): &mut Row) -> Result<()> {
     let (Some(session), Some([_, body, _])) = (id.strip_prefix("session:"), text) else { return Ok(()) };
     let path: Option<String> = tx
@@ -170,12 +168,12 @@ fn tell_agent(tx: &Transaction, (id, text, _): &mut Row) -> Result<()> {
     Ok(())
 }
 
-/// The agent of a teammate's session, as `tell_agent` wrote it. None from an older AgentMind.
+/// None from an older AgentMind.
 pub fn told_agent(body: &str) -> Option<Agent> {
     body.split('\n').nth(2).and_then(Agent::named)
 }
 
-/// Replaces what we had of this row. Returns by how many bytes the graph grew.
+/// Returns by how many bytes the graph grew.
 fn store_row(tx: &Transaction, n: i64, row: &Row) -> Result<i64> {
     let (id, kind) = (stored_id(n, &row.0), kind_of(&row.0));
     let old = read_row(tx, &id)?;
@@ -189,7 +187,7 @@ fn store_row(tx: &Transaction, n: i64, row: &Row) -> Result<i64> {
             counted = usage::hear(tx, &id, told_agent(&body), told.lines())?;
         }
         put_node(tx, &id, kind, label, &body, at)?;
-        // `put_node` keeps the later time, but the owner knows best. Without a time from the owner, the one we have stays.
+        // `put_node` keeps the later time, but the owner knows best. Without one from the owner, ours stays.
         tx.prepare_cached("UPDATE node SET at = ?2 WHERE id = ?1 AND at <> ?2 AND ?2 <> ''")?.execute([&id, at])?;
         if kind == "session" {
             put_edge(tx, &id, "from", &format!("teammate:@{n}"), "")?;

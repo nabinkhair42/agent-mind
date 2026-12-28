@@ -1,5 +1,3 @@
-//! Where the agents keep their transcripts, and how one is opened.
-
 use crate::{cline, cursor, grok, kiro, rollout};
 use ruzstd::decoding::{FrameDecoder, StreamingDecoder};
 use serde_json::Value;
@@ -50,7 +48,6 @@ impl Agent {
         }
     }
 
-    /// As its maker calls it.
     pub fn title(self) -> &'static str {
         match self {
             Self::Claude => "Claude Code",
@@ -69,8 +66,7 @@ impl Agent {
         Self::ALL.into_iter().find(|agent| agent.name() == name)
     }
 
-    /// The agent whose transcript a `source` row names. Only Codex names its files `rollout-…`, Kiro, Grok Build and Cursor are
-    /// known by their folders, the others have one file name each, and OpenCode's rows name its database.
+    /// From the path in a `source` row.
     pub fn of_source(path: &str) -> Self {
         let file = path.rsplit(['/', '\\']).next().unwrap_or_default();
         match file {
@@ -87,11 +83,9 @@ impl Agent {
     }
 }
 
-/// The folders Antigravity's programs have in Google's.
 pub const ANTIGRAVITY: [&str; 3] = ["antigravity", "antigravity-cli", "antigravity-ide"];
 
-/// In the agents' home folders, for Cline in its folder of sessions. A session comes before its subagents, which sit in
-/// a folder named after it. A missing folder just means that agent is not installed.
+/// For Cline in its folder of sessions. A session comes before its sub-agents, which lie in a folder named after it.
 pub fn transcripts(homes: &[(Agent, &Path)]) -> Vec<(Agent, PathBuf)> {
     let mut found = Vec::new();
     for &(agent, home) in homes {
@@ -99,7 +93,6 @@ pub fn transcripts(homes: &[(Agent, &Path)]) -> Vec<(Agent, PathBuf)> {
             Agent::Claude => collect(&home.join("projects"), agent, 0, &mut found),
             Agent::Codex => collect(&home.join("sessions"), agent, 0, &mut found),
             Agent::Copilot => collect(&home.join("session-state"), agent, 0, &mut found),
-            // The App, the command line and the editor each keep their own folder under `~/.gemini`.
             Agent::Antigravity => {
                 for app in ANTIGRAVITY {
                     collect(&home.join(app).join("brain"), agent, 0, &mut found);
@@ -132,8 +125,8 @@ fn collect(dir: &Path, agent: Agent, depth: u8, out: &mut Vec<(Agent, PathBuf)>)
     }
 }
 
-/// Whether a transcript can lie in a folder or below it. The agents keep thousands of others there, such as copies of files
-/// and long outputs, and all of this is looked through every second or so.
+/// Whether a transcript can lie in a folder or below it. The agents keep thousands of others there, such as copies of
+/// files and long outputs, and all of this is looked through every second or so.
 fn wanted_folder(agent: Agent, name: &OsStr, depth: u8) -> bool {
     match (agent, depth) {
         (Agent::Claude, 2) => name == "subagents",
@@ -150,7 +143,7 @@ fn wanted_folder(agent: Agent, name: &OsStr, depth: u8) -> bool {
     }
 }
 
-/// Where each agent keeps a session's transcript, counted in folders below its sessions folder.
+/// `depth` counts the folders below the agent's folder of sessions.
 fn wanted_file(agent: Agent, path: &Path, depth: u8) -> bool {
     let name = path.file_name().unwrap_or_default().to_string_lossy();
     let jsonl = name.ends_with(".jsonl");
@@ -188,8 +181,7 @@ pub(crate) fn plain(path: &Path) -> PathBuf {
     if packed(path) { path.with_extension("") } else { path.to_path_buf() }
 }
 
-/// The text of a transcript, compressed or not, from `offset` on. One of Codex comes with the part of another transcript
-/// that it goes on from, and one of Cline as rows.
+/// One of Codex comes with the part of another transcript that it goes on from, and one of Cline as rows.
 pub fn open(path: &Path, offset: u64) -> io::Result<Box<dyn BufRead>> {
     if let Some(rows) = cline::open(path, offset)? {
         return Ok(rows);
@@ -197,7 +189,6 @@ pub fn open(path: &Path, offset: u64) -> io::Result<Box<dyn BufRead>> {
     rollout::open(path, offset)?.map_or_else(|| open_alone(path, offset), Ok)
 }
 
-/// The text of one file.
 pub(crate) fn open_alone(path: &Path, offset: u64) -> io::Result<Box<dyn BufRead>> {
     let mut file = File::open(path)?;
     if !packed(path) {
@@ -244,9 +235,7 @@ pub(crate) fn session_id(agent: Agent, plain: &Path) -> String {
         plain.ancestors().nth(n).and_then(Path::file_name).unwrap_or_default().to_string_lossy().into_owned()
     };
     match agent {
-        // `session-state/<id>/events.jsonl`
         Agent::Copilot => folder(1),
-        // `brain/<id>/.system_generated/logs/transcript.jsonl`
         Agent::Antigravity => folder(3),
         Agent::Kiro => kiro::session_id(plain),
         Agent::Grok => grok::session_id(plain),

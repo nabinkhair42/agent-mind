@@ -1,5 +1,3 @@
-//! What an agent does with a tool, by the names that each one gives its tools, and how the tool ended.
-
 use super::Kind;
 use crate::ingest::{patched, unescape_patch};
 use regex::Regex;
@@ -9,11 +7,10 @@ use std::sync::LazyLock;
 /// How a message to another session begins, whatever tool sent it.
 pub(super) const TELLS: &str = "agentmind tell ";
 
-/// What an agent does with one of its tools, and with what: a command, a file as the agent names it, the words
-/// it looks for, or the task of an agent it starts. The files of a patch are joined with ", ". Clean it first
-/// and put it on one line after that: the filter finds the middle of a key only on lines of its own.
-/// Codex writes the input as a text with JSON in it. The text is empty while the input is not known, and only a tool that
-/// has no kind of its own is told by its name.
+/// With a command, a file as the agent names it, the words it looks for, or the task of an agent it starts. The files
+/// of a patch are joined with ", ". Clean it first and put it on one line after that: the filter finds the middle of a
+/// key only on lines of its own. Codex writes the input as a text with JSON in it. The text is empty while the input is
+/// not known, and only a tool that has no kind of its own is told by its name.
 pub fn tool(name: &str, input: &Value) -> (Kind, String) {
     let parsed = input.as_str().and_then(|text| serde_json::from_str::<Value>(text).ok());
     let fields = parsed.as_ref().unwrap_or(input);
@@ -93,8 +90,8 @@ pub fn tool(name: &str, input: &Value) -> (Kind, String) {
                 .map(|skill| format!("the skill {skill}"))
                 .unwrap_or_default(),
         ),
-        // Claude Code writes to its other sessions, and to its sub-agents, whose ids look like `a3f0…`. Codex has a tool of
-        // this name too, only for sub-agents and without `to`.
+        // Claude Code writes to its other sessions, and to its sub-agents, whose ids look like `a3f0…`. Codex has a
+        // tool of this name too, only for sub-agents and without `to`.
         "sendmessage" if fields["to"].is_string() => {
             static HELPER: LazyLock<Regex> = LazyLock::new(|| Regex::new("^a[0-9a-f]{12,}$").expect("a valid pattern"));
             let (to, says) = (field(&["to"]), field(&["message"]));
@@ -133,7 +130,6 @@ pub(crate) fn antigravity_call(call: &Value) -> (&str, &Value) {
 
 pub(crate) struct Item<'a> {
     pub kind: Kind,
-    /// The command, the files or the words that it was about.
     pub about: String,
     pub output: &'a str,
 }
@@ -184,7 +180,7 @@ pub(crate) fn copilot_end(d: &Value) -> (bool, &str) {
     (failed, d["result"]["content"].as_str().or(d["error"]["message"].as_str()).unwrap_or_default())
 }
 
-/// The text of a tool's output, which is either a string or a list of parts.
+/// It is either a string or a list of parts.
 pub(crate) fn texts(content: &Value) -> String {
     let parts = content.as_array().into_iter().flatten().filter_map(|part| part["text"].as_str());
     content.as_str().into_iter().chain(parts).collect::<Vec<_>>().join("\n")

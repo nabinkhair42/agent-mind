@@ -1,5 +1,3 @@
-//! Who is in the team: the computers, their names, and those that were removed, left or refused this one.
-
 use crate::store::{Store, put_node};
 use rusqlite::{Connection, OptionalExtension, Result, TransactionBehavior};
 use std::collections::HashMap;
@@ -10,28 +8,27 @@ pub const MAX_COMPUTERS: i64 = 1000;
 
 pub(super) const UNNAMED: &str = "Unnamed computer";
 
-/// How AgentMind calls the computer it runs on, so nobody else can.
+/// So that nobody else can have the name of the computer that AgentMind runs on.
 const HERE: [&str; 3] = ["This computer", "This Mac", "This PC"];
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Peer {
     pub id: String,
     pub name: String,
-    /// When everything it had was last received; empty if never.
+    /// When everything it had was last received. Empty if never.
     pub synced_at: String,
 }
 
 /// Who broke the connection to a computer that is still in the team. It comes back without an invite.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Apart {
-    /// The person here, so only they can connect it again.
+    /// Only the person here can connect it again.
     Here,
     There,
 }
 
 impl Store {
-    /// The computer a session came from: its id, its name, and the session's id there without `session:`.
-    /// None for a session of this computer.
+    /// The computer's id and name, and the session's id there without `session:`. None for a session of this computer.
     pub fn owner(&self, session: &str) -> Result<Option<(String, String, String)>> {
         let Some((n, there)) = session.strip_prefix("session:@").and_then(|s| s.split_once('/')) else {
             return Ok(None);
@@ -41,15 +38,14 @@ impl Store {
         Ok(owner.map(|(id, name)| (id, name, there.into())))
     }
 
-    /// The same for anything that came from another computer, such as a sub-agent or a message: the id of that computer, and
-    /// the whole id there.
+    /// For anything from another computer, such as a message: the id of that computer, and the whole id there.
     pub fn origin(&self, id: &str) -> Result<Option<(String, String)>> {
         let Some((kind, rest)) = id.split_once(":@") else { return Ok(None) };
         Ok(self.owner(&format!("session:@{rest}"))?.map(|(computer, _, there)| (computer, format!("{kind}:{there}"))))
     }
 
-    /// Every computer that is or was in the team, by its number: its id and its name. A name that does not tell a
-    /// computer from the others gets the start of its id, which nobody can choose.
+    /// By number: id and name, also of those that were in the team. A name that does not tell a computer from the
+    /// others gets the start of its id, which nobody can choose.
     pub fn computers(&self) -> Result<HashMap<i64, (String, String)>> {
         struct Computer {
             n: i64,
@@ -88,7 +84,7 @@ impl Store {
         Ok(format!("session:@{}/{session}", number(&self.conn, computer)?))
     }
 
-    /// The name teammates see for this computer, once its user has picked one.
+    /// None until the person has picked one.
     pub fn my_name(&self) -> Result<Option<String>> {
         self.meta("name")
     }
@@ -148,8 +144,8 @@ impl Store {
         Ok(dropped)
     }
 
-    /// Takes in a computer that joined with an invite, which a person made. Whatever it refused before is over. If it is
-    /// called before it has stored this one too, it refuses once more, and that must not count.
+    /// Takes in a computer that joined with an invite, which a person made. Whatever it refused before is over. If it
+    /// is called before it has stored this one too, it refuses once more, and that must not count.
     pub fn admit(&self, id: &str) -> Result<()> {
         if !self.team()?.iter().any(|peer| peer.id == id) {
             let now = "INSERT INTO meta VALUES ('joined', strftime('%Y-%m-%dT%H:%M:%fZ', 'now')) ON CONFLICT(key) DO UPDATE SET value = excluded.value";
@@ -173,7 +169,7 @@ impl Store {
         self.conn.execute("DELETE FROM meta WHERE key = 'apart:' || ?1", [peer]).map(drop)
     }
 
-    /// Notes whether a computer says that the person there broke the connection. What the person here did stays.
+    /// What the person here did stays.
     pub fn note_apart(&self, peer: &str, there: bool) -> Result<()> {
         let sql = if there {
             "INSERT OR IGNORE INTO meta VALUES ('apart:' || ?1, 'there')"
@@ -187,8 +183,8 @@ impl Store {
         Ok(self.meta(&format!("apart:{peer}"))?.map(|who| if who == "here" { Apart::Here } else { Apart::There }))
     }
 
-    /// Notes that the person here says another computer is theirs too. What it sends then counts as typed here. Only this
-    /// computer knows that, and nothing that arrives can change it.
+    /// Notes that the person here says another computer is theirs too. What it sends then counts as typed here. Only
+    /// this computer knows that, and nothing that arrives can change it.
     pub fn set_mine(&self, peer: &str, mine: bool) -> Result<()> {
         if mine {
             return self.set_meta(&format!("mine:{peer}"), "1").map(drop);
@@ -206,13 +202,13 @@ impl Store {
         tx.commit()
     }
 
-    /// What a computer calls itself. None until the two have met.
+    /// What it calls itself. None until the two have met.
     pub fn given_name(&self, peer: &str) -> Result<Option<String>> {
         let sql = "SELECT t.label FROM computer c JOIN node t ON t.id = 'teammate:@' || c.n WHERE c.id = ?1";
         self.conn.prepare_cached(sql)?.query_row([peer], |r| r.get(0)).optional()
     }
 
-    /// What another computer calls it. Nobody has confirmed this name, so it only shows until the computer gives its own.
+    /// What another computer calls it. Nobody confirmed that, so it only shows until the computer gives its own.
     pub fn hint_name(&self, peer: &str, name: &str) -> Result<()> {
         self.set_meta(&format!("name:{peer}"), name).map(drop)
     }
@@ -224,14 +220,13 @@ impl Store {
         Ok(self.set_meta(&key, if refused { "1" } else { "0" })? && (refused || !first))
     }
 
-    /// Notes that this computer has a new key, so that nobody has refused it yet. Those that refused the old one stay out
-    /// until somebody in the team names them.
+    /// Nobody has refused the new key yet. Who refused the old one stays out until somebody in the team names them.
     pub fn note_new_key(&self) -> Result<()> {
         self.conn.execute("UPDATE meta SET value = 'old key' WHERE key GLOB 'refused:*' AND value = '1'", []).map(drop)
     }
 
-    /// Notes that a computer does not know this one. It has only not heard of it yet, if the two never talked, or not since
-    /// this one has a new key. The next `note_refusal` ends that.
+    /// Notes that a computer does not know this one. It has only not heard of it yet, if the two never talked, or not
+    /// since this one has a new key. The next `note_refusal` ends that.
     pub fn note_unknown(&self, peer: &str) -> Result<()> {
         let key = format!("refused:{peer}");
         let unheard = match self.meta(&key)? {
@@ -241,9 +236,9 @@ impl Store {
         self.set_meta(&key, if unheard { "unheard" } else { "1" }).map(drop)
     }
 
-    /// Those of `peers` that are in one team with this computer: they are counted, and the others hear of them. Not those
-    /// that refused this one, nor those that it only heard of and that answered that they do not know it. Both stay on the
-    /// list of a computer that was removed, and must not come along into its next team.
+    /// Those of `peers` that are in one team with this computer: they are counted, and the others hear of them. Not
+    /// those that refused this one, nor those that it only heard of and that answered that they do not know it. Both
+    /// stay on the list of a computer that was removed, and must not come along into its next team.
     pub fn team(&self) -> Result<Vec<Peer>> {
         let mut team = self.peers()?;
         let mut notes =
@@ -276,8 +271,8 @@ impl Store {
         if met && !self.refused_by(inviter)? { Ok(0) } else { self.teammates(inviter) }
     }
 
-    /// Whether this computer can only connect again with a new key: one that it removed shuts out the present key too, as
-    /// far as this one knows. Never while somebody in its team counts on that key.
+    /// Whether this computer can only connect again with a new key: one that it removed shuts out the present key too,
+    /// as far as this one knows. Never while somebody in its team counts on that key.
     pub fn needs_new_key(&self) -> Result<bool> {
         let sql = "SELECT EXISTS (SELECT 1 FROM computer c JOIN meta m ON m.key = 'refused:' || c.id WHERE c.removed AND m.value = '1')";
         Ok(self.teammates("")? == 0 && self.conn.query_row(sql, [], |r| r.get(0))?)

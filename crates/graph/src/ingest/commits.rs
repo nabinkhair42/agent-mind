@@ -17,7 +17,6 @@ struct Commit {
     /// In seconds since 1970.
     at: i64,
     hash: String,
-    /// Its first line.
     subject: String,
 }
 
@@ -27,7 +26,6 @@ struct Made {
     subject: String,
 }
 
-/// The commits of one repository since a time, as they were when git was asked.
 pub(super) struct Log {
     since: i64,
     asked: i64,
@@ -39,7 +37,7 @@ const GIT_LIMIT: Duration = Duration::from_secs(20);
 
 const GIT_RETRY: Duration = Duration::from_secs(10 * 60);
 
-/// One command an agent ran. It began at `from`, in seconds since 1970.
+/// It began at `from`, in seconds since 1970.
 pub(crate) struct Run<'a> {
     pub command: &'a str,
     pub cwd: &'a str,
@@ -48,9 +46,8 @@ pub(crate) struct Run<'a> {
 }
 
 impl Ingester {
-    /// Stores the commits one command made. Agents often commit with -q, which prints nothing, so git is asked too.
-    /// Another agent can commit in the same seconds, so a commit counts only when git printed it for this
-    /// command, or when its first line is in the command itself.
+    /// Agents often commit with -q, which prints nothing, so git is asked too. Another agent can commit in the same
+    /// seconds, so a commit counts only when git printed it for this command, or when its first line is in the command.
     pub(super) fn commits(
         &mut self,
         tx: &Transaction,
@@ -75,7 +72,7 @@ impl Ingester {
         self.commits_of(tx, pass, Run { command: &command, cwd: &cwd, from, output }, at)
     }
 
-    /// The commits a command that ended at `at` made, in its own folder or the folders it names.
+    /// `at` is when the command ended.
     pub(crate) fn commits_of(&mut self, tx: &Transaction, pass: &mut Pass, run: Run, at: &str) -> Res<()> {
         let Run { command, cwd, from, output } = run;
         static PRINTED: LazyLock<Regex> =
@@ -144,8 +141,7 @@ impl Ingester {
         Ok(&self.logs[&repository].commits)
     }
 
-    /// None when git refuses. An error when it was cut off, so that the transcript is read again later: "no commits"
-    /// would otherwise be recorded for good.
+    /// None when git refuses. An error when it was cut off, because "no commits" would be recorded for good.
     pub(super) fn git(&mut self, root: &str, args: &[&str]) -> Res<Option<String>> {
         if self.stuck.get(root).is_none_or(|at| at.elapsed() > GIT_RETRY) {
             if let Some(answer) = git(root, args, GIT_LIMIT) {
@@ -200,7 +196,7 @@ fn git(folder: &str, args: &[&str], limit: Duration) -> Option<Option<String>> {
     }
 }
 
-/// Leaves out what a shell needs around a text, so a commit's first line can be found in its command.
+/// So that a commit's first line can be found in its command.
 fn squeeze(text: &str) -> String {
     text.chars().filter(|c| !c.is_whitespace() && !"\"'`\\".contains(*c)).collect()
 }
@@ -212,7 +208,7 @@ pub(crate) fn can_commit(command: &str) -> bool {
     COMMITS.is_match(command)
 }
 
-/// The folders that a command goes to. Only in quotes can one have a space.
+/// Only in quotes can one have a space.
 // shortcut: `my\ shop` is not read, add it when an agent writes paths like that.
 pub(super) fn folders(command: &str) -> impl Iterator<Item = &str> {
     static FOLDER: LazyLock<Regex> = LazyLock::new(|| {

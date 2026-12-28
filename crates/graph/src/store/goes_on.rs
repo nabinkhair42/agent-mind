@@ -1,11 +1,8 @@
-//! A session that goes on with the work of another one: how it is known, and what its agent gets to know at the start.
-
 use super::{GOES_ON, LONGEST_TASK, NAMES, QUOTED, Store, known, line, own, quote};
 use crate::pictures;
 use rusqlite::{Connection, OptionalExtension, Result};
 
-/// The most bytes that a hand-over has. With them a task still has room for the words of the person, because a command on
-/// Windows can only be so long.
+/// In bytes. A task still has room for the words of the person: a command on Windows can only be so long.
 const LONGEST: usize = 22_000;
 /// What is there also beside a very long task.
 const SHORTEST: usize = 6_000;
@@ -36,8 +33,8 @@ pub fn named_before(conn: &Connection, session: &str) -> Result<Option<(String, 
     }))
 }
 
-/// The first words in a copy of a session that goes on with another account. Its agent knows the conversation, and these name
-/// the one that stands above it. `name` is how a text names that session.
+/// The first words in a copy of a session that goes on with another account. Its agent knows the conversation, and
+/// these name the one that stands above it. `name` is how a text names that session.
 pub fn same_work(name: &str, session: &str, words: &str) -> String {
     format!(
         "{GOES_ON}{name}\n\n{words}\n\n{name}:\n{QUOTED} It is this conversation, from before it went on here with another account.{NAMES}{}",
@@ -45,14 +42,14 @@ pub fn same_work(name: &str, session: &str, words: &str) -> String {
     )
 }
 
-/// Whether something was said in a session before this time. What goes on begins later, so nothing goes round in a circle.
+/// What goes on begins later, so nothing goes round in a circle.
 pub fn began_before(conn: &Connection, session: &str, at: &str) -> Result<bool> {
     conn.prepare_cached("SELECT 1 FROM edge WHERE dst = ?1 AND rel = 'said_in' AND at < ?2 LIMIT 1")?
         .exists([session, at])
 }
 
-/// What the person wrote themselves in a message that goes on with another session, without the sentence above it and the
-/// quotes below. All of any other message, and of one that has nothing else.
+/// What the person wrote themselves in a message that goes on with another session, without the sentence above it and
+/// the quotes below. All of any other message, and of one that has nothing else.
 pub fn own_words(body: &str) -> &str {
     let words = pictures::words(body).trim_start();
     let Some((_, rest)) = words.strip_prefix(GOES_ON).and_then(|rest| rest.split_once('\n')) else { return body };
@@ -74,10 +71,9 @@ fn fit(text: String, most: usize) -> String {
 }
 
 impl Store {
-    /// What an agent needs to go on with the work of a session that it cannot open: what was done, and as much of the
-    /// conversation as fits, with that of the sessions `before` it. The last messages are whole, older ones shortened.
-    /// `folder` and `branch` say where the work is, and are empty when that is not known. `beside` is how many bytes the task
-    /// has already.
+    /// For an agent that cannot open the session: what was done, and as much of the conversation as fits, with that of
+    /// the sessions `before` it. The last messages are whole, older ones shortened. `folder` and `branch` are empty
+    /// when that is not known. `beside` is how many bytes the task has already.
     pub fn hand_over(&self, id: &str, folder: &str, branch: &str, beside: usize) -> Result<Option<String>> {
         /// Hours, so all that has a time.
         const EVER: u32 = 24 * 365 * 100;

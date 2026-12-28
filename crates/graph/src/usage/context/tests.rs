@@ -21,7 +21,6 @@ fn the_parts_add_up_to_what_claude_code_wrote_down() {
     let mut rows = vec![
         json!({"type":"user","message":{"content":"x".repeat(400)}}),
         json!({"type":"attachment","attachment":{"type":"skill_listing","content":"x".repeat(800),"names":["a"]}}),
-        // One answer in two rows, whose tokens count once.
         said("m1", 0, 5300, 100, json!({"type":"thinking","thinking":""})),
         said(
             "m1",
