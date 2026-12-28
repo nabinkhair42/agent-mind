@@ -208,7 +208,7 @@ fn each_command_and_file_of_one_call_is_a_step() {
     assert_eq!(output("c6").as_deref(), Some("The docs are fine."));
 
     // What it wrote, without the edit that failed.
-    let files = wrote(&store.conn, &[format!("session:{ID}")]).unwrap().read().unwrap();
+    let files = wrote(&store.conn, &[format!("session:{ID}")]).unwrap().read(str::to_string).unwrap();
     let files: Vec<_> = files.into_iter().map(|file| (file.path, file.what)).collect();
     assert_eq!(
         files,

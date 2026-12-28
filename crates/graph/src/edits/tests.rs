@@ -17,7 +17,7 @@ fn read(agent: Agent, name: &str, rows: &[Value]) -> Vec<Edited> {
     std::fs::write(&path, rows.iter().map(|row| format!("{row}\n")).collect::<String>()).unwrap();
     let mut store = Store::open(&dir.join("graph.db")).unwrap();
     Ingester::new().file(&mut store, agent, &path).unwrap();
-    let found = wrote(&store.conn, &[format!("session:{ID}")]).unwrap().read().unwrap();
+    let found = wrote(&store.conn, &[format!("session:{ID}")]).unwrap().read(str::to_string).unwrap();
     drop(store); // Windows does not delete an open file.
     std::fs::remove_dir_all(dir).unwrap();
     found
@@ -59,7 +59,7 @@ fn edits_of_each_agent_come_from_its_transcript_without_what_failed() {
         ]
     );
 
-    let patch = "*** Begin Patch\n*** Update File: src/cart.rs\n@@ fn total\n let a = 1;\n-let b = 2;\n+let b = 3;\n@@\n-end\n+END\n*** Add File: b.rs\n+new\n*** Delete File: c.rs\n*** End Patch";
+    let patch = "*** Begin Patch\n*** Update File: src/cart.rs\n@@ fn total\n let a = 1;\n-let b = 2;\n+let b = 3;\n@@\n-end\n+END\n*** Add File: b.rs\n+new\n*** Delete File: c.rs\n*** Update File: d.rs\n*** Move to: e.rs\n@@\n-x\n+y\n*** End Patch";
     let call = |id: &str, input: &str| json!({"type":"response_item","timestamp":"2026-01-31T10:00:00Z","payload":{"type":"custom_tool_call","call_id":id,"name":"apply_patch","input":input}});
     let found = read(
         Agent::Codex,
@@ -77,6 +77,7 @@ fn edits_of_each_agent_come_from_its_transcript_without_what_failed() {
             parts("src/cart.rs", &[("let a = 1;\nlet b = 2;", "let a = 1;\nlet b = 3;"), ("end", "END")]),
             whole("b.rs", What::Whole("new\n".into())),
             whole("c.rs", What::Deleted),
+            parts("d.rs", &[("x", "y")]),
         ]
     );
 
