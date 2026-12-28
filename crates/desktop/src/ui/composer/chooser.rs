@@ -23,6 +23,7 @@ use agentmind_desktop::words;
 use gpui_kit::component::Theme;
 use gpui_kit::component::input::{InputContent, InputEvent, TextareaState};
 use gpui_kit::*;
+use std::collections::HashMap;
 use std::ops::Range;
 use std::path::Path;
 use std::sync::Arc;
@@ -276,10 +277,10 @@ impl Chooser {
             return;
         }
         let known: Vec<_> = {
-            let sessions = self.shared.sessions.borrow();
             // Once for each session: the filter is slow. Of two with one name the first counts.
-            let titled = |name: &&str| sessions.iter().find(|s| hide(&mention::title(&s.title)) == **name).cloned();
-            names.iter().filter_map(titled).collect()
+            let sessions = self.shared.sessions.borrow();
+            let titled: HashMap<_, _> = sessions.iter().rev().map(|s| (hide(&mention::title(&s.title)), s)).collect();
+            names.iter().filter_map(|name| titled.get(*name).copied().cloned()).collect()
         };
         for session in known {
             self.name_session(&session, cx);

@@ -12,7 +12,7 @@ use std::rc::Rc;
 
 impl Composer {
     /// The session, when another model or mode can be asked for.
-    fn chooses(&self) -> Option<String> {
+    pub(super) fn chooses(&self) -> Option<String> {
         self.id().filter(|_| self.session.as_ref().is_some_and(|session| keeper::can(session, Turn::Open).choose.yes()))
     }
 

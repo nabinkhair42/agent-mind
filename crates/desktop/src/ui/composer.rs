@@ -228,6 +228,8 @@ impl Composer {
             self.refill(window, cx);
             self.hold(cx);
             (self.models, self.modes) = (None, None);
+            // What the session before is still asked for is not for this one.
+            (self.asking, self.asking_modes) = (Task::ready(()), Task::ready(()));
         }
         if ask {
             self.ask_models(cx);

@@ -162,19 +162,23 @@ impl LinkCard {
                     github::ask(&of).map(|item| Item { title: shown_path(&item.title), ..item })
                 })
                 .await;
-            let _ = this.update(cx, |this, cx| {
-                if answer == Err(Refused::All) {
-                    this.refused = Some(Instant::now());
-                }
-                let author = answer.as_ref().ok().map(|item| item.author.clone());
-                this.known.insert(address, Known { at: Instant::now(), asked: false, item: answer.ok() });
-                cx.notify();
-                if let Some(author) = author.filter(|author| !this.faces.contains_key(author)) {
-                    this.meet(author, cx);
-                }
-            });
+            let _ = this.update(cx, |this, cx| this.hear(address, answer, cx));
         })
         .detach();
+    }
+
+    fn hear(&mut self, address: Address, answer: Result<Item, Refused>, cx: &mut Context<Self>) {
+        if answer == Err(Refused::All) {
+            self.refused = Some(Instant::now());
+        }
+        let author = answer.as_ref().ok().map(|item| item.author.clone());
+        // When asking again fails, what was known stays.
+        let item = answer.ok().or_else(|| self.known.remove(&address)?.item);
+        self.known.insert(address, Known { at: Instant::now(), asked: false, item });
+        cx.notify();
+        if let Some(author) = author.filter(|author| !self.faces.contains_key(author)) {
+            self.meet(author, cx);
+        }
     }
 
     fn meet(&mut self, author: String, cx: &mut Context<Self>) {
@@ -402,5 +406,18 @@ mod tests {
         assert_eq!(pass(on("https://github.com@evil.example/acme/shop/pull/297"), 500, cx), (true, 0));
         assert_eq!(pass(on("https://github.com/acme/shop/pull/297/files"), 500, cx), (true, 0));
         assert_eq!(pass(None, 0, cx), (false, 0));
+    }
+
+    #[gpui_kit::test]
+    fn a_known_card_stays_when_asking_again_fails(cx: &mut TestAppContext) {
+        // The picture counts as asked for: a test asks nobody.
+        let faces = HashMap::from([("ana".to_string(), None)]);
+        let card = cx.update(|cx| cx.new(|_| LinkCard { faces, ..LinkCard::default() }));
+        let address = Address::parse("https://github.com/acme/shop/pull/297").unwrap();
+        let item = Item { title: "Cart".into(), author: "ana".into(), at: 0, state: State::Open, changes: None };
+        for answer in [Ok(item.clone()), Err(Refused::This)] {
+            card.update(cx, |card, cx| card.hear(address.clone(), answer, cx));
+            card.read_with(cx, |card, _| assert!(card.known[&address].item.as_ref() == Some(&item)));
+        }
     }
 }

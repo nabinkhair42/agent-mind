@@ -109,14 +109,17 @@ impl Tasks {
     fn end(&mut self, id: String, cx: &mut Context<Self>) {
         self.ending.insert(id.clone());
         self.failed = None;
-        let (backend, session, task) = (self.shared.backend.clone(), self.session.clone(), id.clone());
-        let done = cx.background_spawn(async move { backend.end_background(&session, &task) });
+        let (backend, session) = (self.shared.backend.clone(), self.session.clone());
+        let (asked, task) = (session.clone(), id.clone());
+        let done = cx.background_spawn(async move { backend.end_background(&asked, &task) });
         cx.spawn(async move |this, cx| {
             let done = done.await;
             let _ = this.update(cx, |this, cx| {
-                this.ending.remove(&id);
-                (this.failed, this.stale) = (done.err(), true);
-                cx.notify();
+                if this.session == session {
+                    this.ending.remove(&id);
+                    (this.failed, this.stale) = (done.err(), true);
+                    cx.notify();
+                }
             });
         })
         .detach();
@@ -290,5 +293,30 @@ impl Render for Tasks {
             .child(fades(&self.scroll, cx.theme().title_bar, px(0.)))
             .child(Scrollbar::vertical(&self.scroll))
             .into_any_element()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    // The kit has a `test` of its own.
+    use core::prelude::v1::test;
+
+    #[gpui_kit::test]
+    fn a_stop_that_failed_is_not_told_on_the_page_of_another_session(cx: &mut TestAppContext) {
+        let data = std::env::temp_dir().join(format!("agentmind-ends-{}", std::process::id()));
+        let shared = Shared::made_up(data.clone(), cx);
+        let tasks = cx.new(|_| Tasks::new(shared));
+        let ends = |then: &str, cx: &mut TestAppContext| {
+            tasks.update(cx, |tasks, cx| {
+                tasks.show("session:a", cx);
+                tasks.end("none".into(), cx);
+                tasks.show(then, cx);
+            });
+            cx.run_until_parked();
+            tasks.read_with(cx, |tasks, _| tasks.failed.is_some())
+        };
+        assert_eq!([ends("session:a", cx), ends("session:b", cx)], [true, false]);
+        let _ = std::fs::remove_dir_all(data); // Windows does not delete an open file.
     }
 }

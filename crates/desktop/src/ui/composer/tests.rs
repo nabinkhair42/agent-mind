@@ -55,6 +55,20 @@ fn an_empty_box_stops_the_turn_that_runs_and_one_with_text_sends(cx: &mut TestAp
     cx.update(|window, _| {
         assert_eq!(window.find_all("send")[0].label().unwrap().to_string(), "Stopping");
     });
+    // The page turns to a session that cannot choose, while the one before is still asked for its models and modes.
+    composer.update_in(cx, |composer, window, cx| {
+        let (one, other) =
+            (Session { id: "session:b".into(), state: State::Ready, ..session.clone() }, session.clone());
+        composer.show(Arc::new(one), window, cx);
+        assert!(composer.chooses().is_some());
+        composer.show(Arc::new(Session { id: "session:c".into(), state: State::Looking, ..other }), window, cx);
+        assert!(composer.chooses().is_none());
+    });
+    cx.run_until_parked();
+    composer.update_in(cx, |composer, window, cx| {
+        assert!(composer.models.is_none() && composer.modes.is_none(), "that was the other session");
+        composer.show(Arc::new(session.clone()), window, cx);
+    });
     assert!(icons::Icons.load("stop.svg").unwrap().is_some());
     // What it asks stands above the box, and only who may answer has the buttons.
     let mut asks = |open| {
