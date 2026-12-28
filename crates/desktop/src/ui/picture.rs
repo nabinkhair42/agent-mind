@@ -57,7 +57,7 @@ impl Shot {
         move || pictures::load(&fetch()?, [LONGEST; 2]).ok_or_else(|| GONE.into())
     }
 
-    /// Runs in the background, and what comes of it goes on in the window. A failure is told.
+    /// `work` runs in the background and `done` in the window.
     fn then<T: Send + 'static>(
         &self,
         title: &'static str,
@@ -179,14 +179,13 @@ impl Shot {
         rows
     }
 
-    /// The menu of a right click. `at` is where it is drawn, and None for the one of the window.
+    /// `at` is where it is drawn, and None for the place of the window.
     pub fn menu<E: InteractiveElement + ElementExt>(self, on: E, at: Option<Entity<At>>) -> E {
         let open = at.is_none();
         with_menu(on, "Picture", at, move || self.rows(open))
     }
 }
 
-/// A menu on a right click, and below it by the keys for the menu of a session.
 pub fn with_menu<E: InteractiveElement + ElementExt>(
     on: E,
     name: &'static str,
@@ -245,7 +244,7 @@ fn copy_on_linux(png: &[u8]) -> Result<(), String> {
     Err("Install wl-clipboard or xclip to copy pictures, or save it instead.".into())
 }
 
-/// A name that every system takes, with the ending that fits what the file holds.
+/// A name that every system takes.
 fn file_name(name: &str, bytes: &[u8]) -> String {
     let end = pictures::ending(bytes).unwrap_or("png");
     let plain: String =

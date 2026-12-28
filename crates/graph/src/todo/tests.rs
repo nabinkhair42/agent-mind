@@ -37,7 +37,6 @@ fn the_list_of_each_agent_says_what_is_open() {
         json!({"type":"assistant","isSidechain":true,"message":{"content":[{"type":"tool_use","id":"f","name":"TodoWrite","input":{"todos":[]}}]}}),
     ];
     assert_eq!(read(Agent::Claude, &rows), "xTests >Docs");
-    // The app of Claude Code.
     let plan = |input: Value| uses("p", "mcp__ccd_turn__update_plan", input);
     let first = plan(
         json!({"intro":"Then","items":[{"content":"Tests","status":"in_progress"},{"content":"Docs","status":"pending"},{"content":"Ship","status":"pending"}]}),

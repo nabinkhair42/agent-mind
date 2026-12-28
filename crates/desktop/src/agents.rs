@@ -3,7 +3,6 @@
 use crate::graph::{SubAgent, SubAgentState};
 use std::collections::HashMap;
 
-/// `ix` is a place in the list of agents.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Line {
     Working(usize),
@@ -42,7 +41,7 @@ pub fn lines(agents: &[SubAgent], folds: &HashMap<SubAgentState, bool>) -> Vec<L
     lines
 }
 
-/// Some of the agents, each followed by those it started. One whose lead is not among them stands for itself.
+/// An agent whose lead is not among `these` stands for itself.
 fn tree(above: &[Option<usize>], these: &[bool]) -> Vec<Line> {
     let mut below = vec![Vec::new(); above.len()];
     let (mut tops, mut others) = (Vec::new(), Vec::new());

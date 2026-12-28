@@ -1,5 +1,3 @@
-//! How many tokens the context window of a session holds, by the model that answered last.
-
 use super::{held, of_folder, server};
 use serde_json::Value;
 use std::collections::BTreeMap;

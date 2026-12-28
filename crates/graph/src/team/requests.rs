@@ -7,8 +7,7 @@ use rusqlite::{OptionalExtension, Result, params};
 pub(super) const KEPT_REQUESTS: i64 = 1000;
 
 impl Store {
-    /// Records a request before it is carried out. Returns the earlier reply if it was already seen,
-    /// which is empty when we stopped before knowing the outcome.
+    /// The earlier reply is empty when we stopped before knowing the outcome.
     pub fn begin_request(&self, peer: &str, id: &str) -> Result<Option<String>> {
         // A clock that was behind makes a request look old once it is put right, so a small number is always kept.
         let old = "DELETE FROM request WHERE peer = ?1 AND at < unixepoch() - 7 * 86400 AND (SELECT count(*) FROM request WHERE peer = ?1) > ?2";
@@ -27,7 +26,7 @@ impl Store {
         self.conn.prepare_cached(sql)?.query_row([peer, id], |r| r.get(0)).optional()
     }
 
-    /// Saves the reply for a repeat of the same request, or forgets a failed one so it can be tried again.
+    /// None forgets a failed one so it can be tried again.
     pub fn end_request(&self, peer: &str, id: &str, reply: Option<&str>) -> Result<()> {
         match reply {
             Some(reply) => {

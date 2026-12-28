@@ -146,7 +146,6 @@ fn a_teammate_gets_what_git_keeps_of_the_project_and_nothing_that_holds_keys() {
     assert_eq!(find_shared(&web, "docs/guide.md", "../cart.rs").as_deref(), Some("cart.rs"));
     assert_eq!(find_shared(&web, "", "web/cart.rs").as_deref(), Some("cart.rs"));
 
-    // Without git nothing says what is ignored, so nothing hidden either.
     let plain = root.join("plain");
     assert_eq!(list(&plain), ["a.rs"]);
     assert!(opens(&plain, "a.rs") && !opens(&plain, ".npmrc") && !opens(&plain, ".tool/b.rs"));

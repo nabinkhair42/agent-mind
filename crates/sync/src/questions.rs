@@ -39,13 +39,11 @@ pub(crate) const MAX_ABOUT: usize = 100;
 /// Follow-ups and tasks from one teammate in a week.
 pub(crate) const MAX_REQUESTS: i64 = 1000;
 
-/// A computer's answer to `Ask::Live`: its sessions, the number of its last change, so that the teammate knows when to
-/// sync, and what it knows about the requests that were asked about.
+/// What it does, the number of its last change, which tells whether to sync, and what became of the requests.
 pub(crate) type News = (Live, i64, Vec<(String, Fate)>);
 
 #[derive(Serialize, Deserialize)]
 pub(crate) enum Ask {
-    /// Also asks what became of these requests.
     Live {
         about: Vec<String>,
     },
@@ -93,7 +91,6 @@ pub(crate) enum Ask {
     SessionModes {
         session: String,
     },
-    /// The same for a new task.
     TaskModes {
         agent: String,
     },
@@ -147,7 +144,6 @@ pub(crate) enum Ask {
         from: String,
         path: String,
     },
-    /// The bytes follow the answer.
     OpenFile {
         session: String,
         path: String,
@@ -158,8 +154,7 @@ pub(crate) enum Ask {
         session: String,
         text: String,
     },
-    /// Chooses the model or the mode for the next message of a session, or takes it back while it still stands. Only for a
-    /// computer whose `Live` has `choices`. `ago` is in milliseconds.
+    /// `on` is false to take it back, and `ago` is in milliseconds. Only for a computer whose `Live` has `choices`.
     Choose {
         session: String,
         pick: Pick,
@@ -332,8 +327,7 @@ pub(crate) fn check(ask: &Ask) -> Res<()> {
     Ok(())
 }
 
-/// Why another computer says that something did not work. A person or an agent there may have written it, so it must not
-/// pass for a sentence of this AgentMind.
+/// A person or an agent there may have written `why`, so it must not pass for a sentence of this AgentMind.
 pub(crate) fn said(name: &str, why: &str) -> String {
     // Shortened once more after the filter, so that no half of a secret is left that the filter does not know.
     let why = agentmind::secrets::clean(&why.chars().take(MAX_WHY * 30).collect::<String>());

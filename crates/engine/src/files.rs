@@ -137,7 +137,7 @@ pub fn find_from(folder: &Path, from: &str, path: &str) -> Option<String> {
     with_slashes(&inner)
 }
 
-/// Where a text in the file `from` can mean a path, the nearest first. It says nothing about whether a file is there.
+/// The nearest first, also where no file is.
 fn places<'a>(folder: &'a Path, from: &str, path: &'a str) -> impl Iterator<Item = String> + 'a {
     let beside = folder.join(from).parent().filter(|_| !from.is_empty()).map(Path::to_path_buf);
     let path = spelled(path);
@@ -147,11 +147,11 @@ fn places<'a>(folder: &'a Path, from: &str, path: &'a str) -> impl Iterator<Item
     places.flatten().map(move |at| if alone { tidy(&at.join(&*path)) } else { path.clone().into_owned() })
 }
 
-/// Why a teammate does not get a file or a folder. It does not say which of these it is.
+/// It does not say which of these it is.
 const NOT_SHARED: &str = "Not shared with the team: ignored by git, outside of the project, gone, or can hold keys.";
 
-/// The files of a session's folder that a teammate may open, or only the one with this name in the list: what git keeps or
-/// would keep, and none that holds keys. Without git nothing hidden, and never the whole home of the person here.
+/// What git keeps or would keep, and none that holds keys. Without git nothing hidden, and never the whole home of the
+/// person here. `only` names one of them.
 pub(crate) fn shared(folder: &Path, only: Option<&str>) -> Result<Vec<String>, String> {
     let (real, home) = (plain(folder.canonicalize().map_err(|_| app::GONE)?), home());
     let top = top(folder);
@@ -180,7 +180,7 @@ fn share(folder: &Path, path: &str) -> Option<String> {
         .then_some(real)
 }
 
-/// The same as `find_from` for a teammate, for whom nothing outside of the folder is even looked at.
+/// For a teammate nothing outside of the folder is even looked at.
 pub(crate) fn find_shared(folder: &Path, from: &str, path: &str) -> Option<String> {
     places(folder, from, path).find_map(|place| share(folder, &place))
 }
@@ -241,7 +241,7 @@ pub fn text(folder: &Path, path: &str) -> Result<Diff, &'static str> {
     app::whole(&plain, &bytes).ok_or("This file is binary.")
 }
 
-/// A file for another computer of the same person. `known` is what that one has of it.
+/// `known` is what the other computer has of it.
 pub(crate) fn opened(folder: &Path, path: &str, known: Option<(SystemTime, u64)>) -> Opened {
     // A time before 1970 has no form on the way. Windows keeps steps of 100 ns, and sends back only those as `known`.
     let stamp = stamp(folder, path).and_then(|(at, size)| {

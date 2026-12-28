@@ -107,7 +107,6 @@ pub(super) fn deliver(agent: Agent, folders: &Folders, agents: &Agents, woken: &
     }
 }
 
-/// Between two looks for sessions that answered, and for those that never did.
 const ANSWERS: Duration = Duration::from_secs(10);
 
 /// `answered` says that a teammate who sent a follow-up here can hear more about it.

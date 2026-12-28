@@ -30,7 +30,6 @@ fn an_answer_in_pieces_makes_one_picture() {
     take(json!({ "kind": "input", "index": 2, "json": r#"cart.rs"}"# }));
     assert_eq!(take(json!({ "kind": "stop" })).0, Some(Doing::Uses(Kind::Read, "cart.rs".into())));
     assert_eq!(take(json!({ "kind": "step", "step": 1 })).0, Some(Doing::Works));
-    // The same place in the next answer is another text.
     assert_eq!(take(json!({ "kind": "text", "index": 1, "text": "Three\n" })).2, ["One\nTwo", "Three"]);
     assert_eq!(take(json!({ "kind": "over" })).0, None);
 }
@@ -40,7 +39,6 @@ fn a_page_hears_the_child_while_it_is_open_and_nobody_else() {
     let data = std::env::temp_dir().join(format!("agentmind-claude-live-{}", std::process::id()));
     std::fs::create_dir_all(data.join("claude")).unwrap();
     assert!(!listen(&data, "s1", &mut |_| true).unwrap(), "without the mod there is no stream");
-    // The session was just started again, and its mod comes a moment after the page began to listen.
     let alive = signal(&data, "s1", "alive");
     std::thread::spawn(move || {
         std::thread::sleep(Duration::from_millis(1500));

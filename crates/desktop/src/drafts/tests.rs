@@ -268,7 +268,6 @@ fn a_message_to_a_free_session_stands_in_the_conversation_until_the_record_has_i
     let new = [&old[..], &[(9, "go on")]].concat();
     assert_eq!(at(&mut drafts, State::Working, &[given], &new, 61), texts(&[], &[]), "never twice");
     assert_eq!((at(&mut drafts, State::Working, &[], &new, 62), drafts.newest("s")), (texts(&[], &[]), 0));
-    // The first one of a new session stands there before anything was read.
     drafts.began("new", "go on".into(), Vec::new(), 63);
     let unread = |drafts: &mut Drafts, now| {
         let session = session("new", 0, State::Working);

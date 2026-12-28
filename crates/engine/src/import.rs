@@ -14,7 +14,7 @@ pub struct Import {
     pub agents: Vec<Imported>,
     /// Everything is being looked at: for the first time since the start, or because the person asked.
     pub reading: bool,
-    /// How many files of this look were checked, and how many there are. None until they were counted.
+    /// How many were checked, and how many there are. None until they were counted.
     pub progress: Option<(usize, usize)>,
     /// For the last look that the person asked for, once it ended.
     pub found: Option<usize>,
@@ -72,8 +72,7 @@ fn looks(path: &Path) -> Option<(u64, SystemTime)> {
 
 const DAMAGED: &str = "It is damaged.";
 
-/// In plain words, and never the words of the error, which can repeat what is in the file. None for a file that was
-/// deleted before its turn came.
+/// Never the words of the error, which can repeat what is in the file. None for a file that is gone.
 pub fn why(error: &Error) -> Option<&'static str> {
     let error = match error {
         Error::Graph(agentmind::Error::GitSilent) => return Some("Git did not answer in its project."),

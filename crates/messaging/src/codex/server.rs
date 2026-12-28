@@ -254,7 +254,6 @@ pub fn listen(home: &Path, session: &str, tell: &mut Tell) -> Res<bool> {
     let (mut told, last) = joins(&mut host, session)?;
     let (mut new, mut text) = (told.joined(&last), Vec::new());
     loop {
-        // Not all that comes tells something, so it asks after that too.
         let on = if new.is_empty() { tell(None) } else { new.drain(..).all(|did| tell(Some(did))) };
         // The server has nothing to say while the session rests, so silence is no fault.
         if !on || !wait(&mut host.stream, Duration::MAX, || tell(None))? {

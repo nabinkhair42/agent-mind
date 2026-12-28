@@ -1,5 +1,3 @@
-//! How an open Claude Code session takes its follow-ups: through the add-on, and files that both sides look at.
-
 use super::{UNSURE, change, claim, claim_now, set_status, source};
 use crate::queue::{chosen, command};
 use crate::{Agent, Res, SCHEMA, claude, data_folder, free};
@@ -26,7 +24,6 @@ pub fn claude_next(store: &Store, session: &str, busy: bool) -> Res<Option<Strin
             &format!("UPDATE follow_up SET status = 'failed: {UNSURE}' WHERE session = ?1 AND status = 'sending'"),
             [session],
         )?;
-        // The turn that it went into is over, also when nobody reads the transcripts now.
         if busy {
             Ok(0)
         } else {

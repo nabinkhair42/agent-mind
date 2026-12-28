@@ -28,12 +28,10 @@ pub struct Live {
     #[serde(default)]
     pub projects: Vec<String>,
     pub agents: Vec<String>,
-    /// It can list the files of a project and move follow-ups in its queue. An older AgentMind cannot, and would only hang
-    /// up when it is asked.
+    /// The files of a project, and follow-ups in its queue. An older AgentMind would only hang up when it is asked.
     #[serde(default)]
     pub lists_and_moves: bool,
-    /// The agents whose finished sessions go on when a follow-up comes. An older AgentMind keeps it until somebody opens
-    /// the session.
+    /// Agents whose finished sessions go on with a follow-up. An older AgentMind keeps it until the session is opened.
     #[serde(default)]
     pub goes_on: Vec<String>,
     /// The agents that nobody there has asked yet, because AgentMind has just started, and those that do not answer. That the
@@ -59,32 +57,25 @@ pub struct Live {
     /// It lists models, and takes the choice of one for a new task. An older AgentMind would ignore the choice.
     #[serde(default)]
     pub chooses: bool,
-    /// It tells which models a session can go on with, and takes the choice of one with a follow-up. An older AgentMind
-    /// would send the words without it.
+    /// The same for a session and a follow-up. An older AgentMind would send the words without the choice.
     #[serde(default)]
     pub switches: bool,
-    /// It takes the choice of a mode from the computer that asks: it calls that one its own. An older AgentMind would leave
-    /// the mode out.
+    /// It takes a mode from the computer that asks, as it calls that one its own. An older AgentMind leaves it out.
     #[serde(default)]
     pub modes: bool,
-    /// What is chosen for the next messages of its sessions, also of finished ones. Only the person's own computers hear it
-    /// and can change it. None also from an older AgentMind.
+    /// For the next messages, also of finished sessions. Only the person's own computers hear it. An older one: None.
     #[serde(default)]
     pub choices: Option<Choices>,
-    /// It tells what its agents do and did, step by step. An older AgentMind cannot, and would only hang up when asked.
+    /// An older AgentMind would only hang up when it is asked, as with the next ones.
     #[serde(default)]
     pub tells_steps: bool,
-    /// It tells what stands in the context window of a session. An older AgentMind would only hang up when asked.
     #[serde(default)]
     pub tells_context: bool,
-    /// It takes the files that go with a message, and shows the pictures of its own ones. An older AgentMind cannot.
     #[serde(default)]
     pub takes_files: bool,
-    /// Its sessions answer questions. An older AgentMind would only hang up.
     #[serde(default)]
     pub answers: bool,
-    /// Another agent can go on with a session of it, for a computer of the same person. An older AgentMind would only hang
-    /// up.
+    /// Another agent can go on with a session of it, for a computer of the same person.
     #[serde(default)]
     pub hands_over: bool,
     /// How much of its subscriptions is used. Only the person's own computers hear it.
@@ -129,7 +120,6 @@ pub struct LiveSession {
     /// A follow-up can go into its running turn. Only for the person at its own computer, so it is never sent.
     #[serde(skip)]
     pub joins: bool,
-    /// What it does and still has to do. An older AgentMind does not say.
     #[serde(default)]
     pub does: Does,
     /// A stop was asked for, and nothing says yet that the turn ended. For an older AgentMind it simply works.
@@ -138,8 +128,7 @@ pub struct LiveSession {
     /// The turn went on after a stop, and what is known about it.
     #[serde(default)]
     pub still: Option<String>,
-    /// Its turn can be stopped from another device of its person, and its questions answered. An older AgentMind does not
-    /// say, and then the page finds out.
+    /// From another device of its person, like `answers`. An older AgentMind does not say, and then the page finds out.
     #[serde(default)]
     pub stops: bool,
     #[serde(default)]
@@ -256,7 +245,7 @@ pub trait Handler: Send + Sync + 'static {
     fn follow(&self, _id: &str) -> Result<watch::Receiver<Picture>, String> {
         Err(NOT_ACCEPTED.into())
     }
-    /// What the agent did before a message. None when its transcript is gone or was rewritten.
+    /// None when its transcript is gone or was rewritten.
     fn steps(&self, _message: &str) -> Result<Option<Vec<Step>>, String> {
         Err(NOT_ACCEPTED.into())
     }
@@ -276,7 +265,7 @@ pub trait Handler: Send + Sync + 'static {
     fn work(&self, _id: &str, _from: &str) -> Result<Vec<Work>, String> {
         Err(NOT_ACCEPTED.into())
     }
-    /// Whether a file that a teammate offers still has to come, or why it is not taken.
+    /// Whether it still has to come, or why it is not taken.
     fn wants(&self, _file: &Attached, _sender: &Peer) -> Result<bool, String> {
         Err(NOT_ACCEPTED.into())
     }
@@ -312,12 +301,10 @@ pub trait Handler: Send + Sync + 'static {
     fn fate(&self, _queued: &str, _sender: &Peer) -> Fate {
         Fate::Waits
     }
-    /// Files in a project's folder. `folder` is one `live` listed.
     fn files(&self, _folder: &str) -> Result<Vec<String>, String> {
         Err(NOT_ACCEPTED.into())
     }
-    /// Gives a follow-up from this teammate another place among its own that wait here. Both are ids that `follow_up`
-    /// returned; without `before` it goes last.
+    /// Only among those of this teammate. Both are ids that `follow_up` returned; without `_before` it goes last.
     fn move_follow_up(&self, _queued: &str, _before: Option<&str>, _sender: &Peer) -> Result<(), String> {
         Err(NOT_ACCEPTED.into())
     }

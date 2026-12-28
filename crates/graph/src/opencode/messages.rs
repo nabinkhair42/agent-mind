@@ -153,7 +153,6 @@ impl Database {
         let Reading { pass, turn, .. } = &mut *reading;
         *turn = live::Turn::default(); // The tools of the answer before this one are over.
         let parts = all_parts(&self.theirs, &self.tables, id, data)?;
-        // Until then what has no end is still running.
         let (completed, over) =
             (&data["time"]["completed"], data["time"]["completed"].is_number() || data["error"].is_object());
         let mut text = Vec::new();

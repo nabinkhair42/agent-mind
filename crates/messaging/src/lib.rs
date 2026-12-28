@@ -85,20 +85,18 @@ use std::time::{Duration, Instant};
 
 pub use agentmind::ingest::Agent;
 
-/// A command that an agent runs when a follow-up begins with it.
 #[derive(Clone, PartialEq, Debug)]
 pub struct Command {
     pub name: String,
-    /// What it does, in one line. Empty when nobody wrote it down.
+    /// In one line. Empty when nobody wrote it down.
     pub about: String,
 }
 
 #[derive(Debug, Clone, Default)]
 pub struct Homes {
     pub data: PathBuf,
-    /// Where Codex keeps its sessions.
     pub codex: PathBuf,
-    /// Where OpenCode writes the address of its background server.
+    /// OpenCode writes the address of its background server there.
     pub opencode: PathBuf,
     /// VS Code's user data folder, where it publishes how to reach its Copilot sessions.
     pub vscode: PathBuf,
@@ -107,7 +105,7 @@ pub struct Homes {
 #[derive(Debug, Clone, PartialEq)]
 pub struct LiveSession {
     pub agent: Agent,
-    /// Matches the graph's node id without its `session:` prefix.
+    /// The graph's node id without its `session:` prefix.
     pub session: String,
     pub cwd: String,
     /// None when the agent does not say.
@@ -115,12 +113,12 @@ pub struct LiveSession {
     /// When this run of the session began, in seconds since 1970, when the agent says. Closing and opening it again
     /// begins a new one.
     pub started_at: Option<i64>,
-    /// What the session waits for the user to do, when the agent reports it.
+    /// What the session waits for the user to do.
     pub needs_you: Option<String>,
     pub can_send: bool,
-    /// Why `can_send` is false. `to_string()` gives a sentence for the user.
+    /// `to_string()` gives a sentence for the user.
     pub blocked: Option<Blocked>,
-    /// Its agent can take a follow-up into the turn that runs.
+    /// Into the turn that runs.
     pub joins: bool,
 }
 
@@ -153,7 +151,6 @@ pub enum AgentState {
     },
 }
 
-/// Whether follow-ups can reach an agent's sessions.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum FollowUps {
     Ready,
@@ -161,7 +158,6 @@ pub enum FollowUps {
     RestartNeeded,
     ModOff,
     ModMissing,
-    /// Claude Code is older than `CLAUDE_NEEDED`.
     UpdateNeeded,
 }
 
@@ -176,11 +172,10 @@ pub struct Queued {
     pub status: String,
     /// It still counts as waiting, but an agent is taking it or has it, so it can no longer be changed or removed.
     pub sending: bool,
-    /// Its agent has it, and nothing shows yet that it started on it. `sending` is true as well.
+    /// Nothing shows yet that the agent started on it. `sending` is true as well.
     pub given: Option<Given>,
-    /// A teammate's or that of another agent session, so its text begins with who sent it.
     pub theirs: bool,
-    /// The id of the teammate's computer it is for. None for a session here.
+    /// The teammate's, by its id. None for a session here.
     pub computer: Option<String>,
     /// That computer has it, and it waits there. It also counts as waiting.
     pub there: bool,
@@ -192,12 +187,10 @@ pub struct Queued {
     pub again: Option<i64>,
 }
 
-/// How far a follow-up got with an agent that took it. That ends when the agent's own record shows it.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Given {
-    /// The agent has not started on it.
     NotStarted,
-    /// It was sent into the running turn, and the agent has not read it.
+    /// It was sent into the running turn.
     Now,
 }
 
@@ -209,7 +202,6 @@ pub struct Outgoing {
     pub text: String,
     /// The same for every try, so that the other computer takes it once.
     pub request: String,
-    /// An earlier try may have arrived.
     pub again: bool,
     pub choice: Choice,
 }
@@ -217,9 +209,8 @@ pub struct Outgoing {
 /// What became of one try to hand a follow-up to another computer.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Outcome {
-    /// It waits in the queue there.
     There,
-    /// It never left, so nothing was tried.
+    /// Nothing was tried.
     NotSent,
     /// It may have arrived. It goes again with the same request.
     Unsure,
@@ -233,12 +224,10 @@ impl Queued {
     }
 }
 
-/// Whether the reason of a failed follow-up leaves open that it arrived. All sentences that say so are ours.
 pub fn unsure(why: &str) -> bool {
     ["may have arrived", "can still arrive", "may not have finished"].iter().any(|words| why.contains(words))
 }
 
-/// Whether it says that the agent took the message and gave no answer.
 pub fn no_answer(why: &str) -> bool {
     why.ends_with(log::NO_ANSWER)
 }
@@ -313,10 +302,9 @@ pub fn listen(homes: &Homes, agent: Agent, session: &str, tell: &mut Tell) -> Re
     }
 }
 
-/// Ends the turn that [`Did::Turn`] named, in a session of this computer, and nothing else: one that ended by itself
-/// meanwhile is no error, and the turn after it runs on. The follow-ups of the session then wait for the person, as after a
-/// stop in the agent itself. That the agent took it does not say that the turn ended, so it is looked at for five seconds.
-/// Can take fifteen seconds.
+/// Ends the turn that [`Did::Turn`] named, and nothing else: one that ended by itself meanwhile is no error, and the
+/// turn after it runs on. The follow-ups of the session then wait for the person. That the agent took it does not say
+/// that the turn ended, so it is looked at for five seconds. Can take fifteen seconds.
 pub fn stop(store: &Store, homes: &Homes, session: &str, turn: &str) -> Res<()> {
     check_session(session)?;
     if !agentmind::models::is_id(turn) {
@@ -345,7 +333,6 @@ pub fn stop(store: &Store, homes: &Homes, session: &str, turn: &str) -> Res<()> 
 
 /// False when the turn was over before.
 fn stop_there(store: &Store, homes: &Homes, session: &str, turn: &str) -> Res<bool> {
-    // Only this computer's own sessions have one.
     // These can be too new for the graph.
     if let Some(line) = line::ours(session) {
         return line.stop(turn);
@@ -402,8 +389,7 @@ pub fn turn_to(session: &str, mode: &str) -> Res<bool> {
     Ok(claude::turn_to(session, mode)? || acp::turn_to(session, mode)?)
 }
 
-/// Answers what an agent in a session of this computer asks, see `agentmind::live::Permission`. Only for the person of this
-/// computer. Can take three seconds.
+/// Only for the person of this computer. Can take three seconds.
 pub fn permit(store: &Store, homes: &Homes, session: &str, id: &str, answer: &Answer) -> Res<()> {
     check_session(session)?;
     if !agentmind::models::is_id(id) {
@@ -444,7 +430,6 @@ const ONLY_ONCE: &str = "This can only be allowed once here.";
 
 pub type Tell<'a> = dyn FnMut(Option<(Did, i64)>) -> bool + 'a;
 
-/// Whether a finished session of an agent on this computer goes on with a follow-up, or why the agent cannot do that yet.
 /// Can take ten seconds, and is kept for half a minute or longer. Of Copilot, it is about the sessions of the terminal.
 pub fn goes_on(agent: Agent) -> Result<bool, Blocked> {
     match agent {
@@ -455,8 +440,7 @@ pub fn goes_on(agent: Agent) -> Result<bool, Blocked> {
     }
 }
 
-/// The agents that can say what their sessions do. Ask each one in a thread of its own, so that one that is slow or
-/// silent holds up no other.
+/// Ask each one in a thread of its own, so that one that is slow or silent holds up no other.
 pub const ASKED: [Agent; 9] = Agent::ALL;
 
 /// The open sessions of one agent, and none when it is not installed or does not run. An error says that it did not
@@ -473,8 +457,8 @@ pub fn live_sessions(store: &Store, homes: &Homes, agent: Agent) -> Res<Vec<Live
     }
 }
 
-/// Whether a follow-up starts a finished session of the agents other than Claude Code and Codex again. Antigravity, Kiro and
-/// Cursor have some that only they can go on with.
+/// For the agents other than Claude Code and Codex. Antigravity, Kiro and Cursor have sessions that only they can go on
+/// with.
 pub fn starts_again(store: &Store, session: &str) -> Res<bool> {
     Ok(source(store, session)?.is_some_and(|(path, _)| match Agent::of_source(&path) {
         Agent::OpenCode => true,
@@ -483,25 +467,24 @@ pub fn starts_again(store: &Store, session: &str) -> Res<bool> {
     }))
 }
 
-/// Whether AgentMind runs a program for a session itself when it goes on, so no other app has to be open.
+/// Then no other app has to be open.
 pub fn runs_itself(store: &Store, session: &str) -> Res<bool> {
     Ok(source(store, session)?.is_some_and(|(path, _)| acp::takes(&path)))
 }
 
-/// What a person types in a terminal to run an agent.
 pub fn program(agent: Agent) -> &'static str {
     acp::program(agent).unwrap_or(agent.name())
 }
 
-/// Ends the program that AgentMind runs for a session that the person deleted, and removes the transcript that AgentMind wrote
-/// itself. Every other transcript belongs to its agent and stays. Can take four seconds.
+/// Also removes the transcript that AgentMind wrote itself. Every other one belongs to its agent and stays. Can take
+/// four seconds.
 pub fn delete_ours(data: &Path, session: &str) {
     acp::delete(data, session);
     line::end(session);
     ASKED.iter().for_each(|agent| cut_off::over(data, *agent, session));
 }
 
-/// Whether VS Code runs. Without it a finished session of Copilot cannot go on. Can take ten seconds.
+/// Without it a finished session of Copilot cannot go on. Can take ten seconds.
 pub fn vscode_runs(homes: &Homes) -> bool {
     vscode::runs(&homes.vscode)
 }

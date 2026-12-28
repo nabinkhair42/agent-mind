@@ -26,7 +26,6 @@ pub fn who(homes: &Homes, agent: Agent, own: Own) -> Res<Option<Who>> {
             let said = asked(agent, &["whoami"])?;
             Ok(said.ok.then(|| written(&said.out)))
         }
-        // It only says whether, not who.
         Agent::Antigravity => Ok(asked(agent, &["login", "--status"])?.ok.then(Who::default)),
         Agent::Copilot => github(),
         Agent::Cline => Err(silent(agent)),
@@ -66,7 +65,7 @@ fn plain(name: &str) -> String {
     clip(&clean(&name.split_whitespace().collect::<Vec<_>>().join(" ")), 120)
 }
 
-/// What Cursor and version 2 of Grok Build answer in the same form. None when it is another one.
+/// The form of Cursor and of version 2 of Grok Build. None when it is another one.
 fn account(said: &Value) -> Option<Option<Who>> {
     let person = &said["userInfo"];
     let name = [&person["firstName"], &person["lastName"]].map(|part| part.as_str().unwrap_or_default()).join(" ");
@@ -77,12 +76,11 @@ fn account(said: &Value) -> Option<Option<Who>> {
 /// "Logged in with Builder ID", and mostly "Email: ana@shop.test" below.
 fn written(said: &str) -> Who {
     let line = |begins: &str| said.lines().find_map(|line| line.trim().strip_prefix(begins));
-    // Behind the name can stand the address of an organization.
     let way = line("Logged in with ").and_then(|way| way.split(" (").next()).unwrap_or_default();
     Who { name: plain(way), email: address(line("Email:")) }
 }
 
-/// OpenCode has a login for each provider of models. It says what each is called, which is an address with a few of them.
+/// A login for each provider of models. A few of them are called by an address.
 fn connected(integrations: &[Value]) -> Option<Who> {
     let one = |row: &Value| {
         let name = row["name"].as_str()?;

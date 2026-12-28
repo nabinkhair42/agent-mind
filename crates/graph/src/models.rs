@@ -27,7 +27,6 @@ impl Choice {
         Self { model: known(model), effort: known(effort), mode: None }
     }
 
-    /// Refuses what `new` leaves out, with a sentence for the user.
     pub fn check(&self) -> Result<(), String> {
         for (id, what) in [(&self.model, "a model"), (&self.effort, "an effort"), (&self.mode, "a mode")] {
             if id.as_deref().is_some_and(|id| !is_id(id)) {
@@ -37,13 +36,13 @@ impl Choice {
         Ok(())
     }
 
-    /// As it stands in the body of a session's node: the model, then the effort. Empty when neither is known.
+    /// The model, then the effort.
     pub fn body(&self) -> String {
         let [model, effort] = [&self.model, &self.effort].map(|id| id.as_deref().unwrap_or_default());
         format!("{model}\n{effort}").trim_end().into()
     }
 
-    /// The other way round. A teammate can have written it.
+    /// A teammate can have written it.
     pub fn from_body(body: &str) -> Self {
         let mut lines = body.split('\n');
         Self::new(lines.next(), lines.next())
@@ -89,7 +88,7 @@ pub fn is_used(model: &Model, effort: Option<&str>, used: Option<&str>, used_eff
         && (used_effort.is_none() || effort.is_none() || effort == used_effort)
 }
 
-/// Whether two names mean one model: they can differ in what stands in brackets behind them.
+/// They can differ in what stands in brackets behind them.
 pub fn same(one: &str, other: &str) -> bool {
     let bare = |name: &str| {
         name.split([' ', '(', '['])
@@ -108,8 +107,8 @@ pub fn is_id(id: &str) -> bool {
         && id.bytes().all(|b| b.is_ascii_alphanumeric() || b".-_:/[]@~".contains(&b))
 }
 
-/// A readable name for an id: `claude-opus-5-5` is Claude Opus 5.5, and `gpt-6-sol` is GPT 6 Sol. A date in it is left
-/// out. This is a rule and no list, so a new model needs no update. An id it cannot read stays as it is.
+/// `claude-opus-5-5` is Claude Opus 5.5, and `gpt-6-sol` is GPT 6 Sol. A rule and no list, so a new model needs no
+/// update.
 pub fn name(id: &str) -> String {
     let last = id.rsplit('/').next().unwrap_or(id).split('@').next().unwrap_or(id);
     let (words, extra) = last.split_at(last.find('[').unwrap_or(last.len()));

@@ -11,7 +11,7 @@ use serde_json::{Value, json};
 use std::borrow::Cow;
 use std::path::{Path, PathBuf};
 
-/// Those with a request of their own, for a session in the shared server or in a program of AgentMind.
+/// They have a request of their own, for a session in the shared server or in a program of AgentMind.
 const OWN: [(&str, &str); 2] = [
     ("compact", "Summarize the conversation to free context"),
     ("review", "Review uncommitted changes, or what you name"),
@@ -26,19 +26,19 @@ pub fn commands(home: &Path, session: &str) -> Vec<Command> {
     if takes { with_own(skills) } else { skills }
 }
 
-/// The two and the skills, of which none hides one of the two.
+/// No skill hides one of the two.
 pub(super) fn with_own(skills: Vec<Command>) -> Vec<Command> {
     let own = OWN.iter().map(|(name, about)| Command { name: (*name).into(), about: (*about).into() });
     own.chain(skills.into_iter().filter(|skill| OWN.iter().all(|(name, _)| *name != skill.name))).collect()
 }
 
-/// Those that Codex has in a folder. Empty when it does not answer.
+/// Empty when Codex does not answer.
 pub fn skills(home: &Path, folder: &Path) -> Vec<Command> {
     let answer = ask_codex(accounts::codex(home), "skills/list", Some(json!({ "cwds": [folder] })), QUICK);
     listed(&answer.unwrap_or_default()["result"])
 }
 
-/// A text that begins with a skill, as Codex reads it.
+/// As Codex reads it.
 pub fn skill(name: &str, rest: &str) -> String {
     format!("${name} {rest}").trim_end().into()
 }
@@ -77,8 +77,7 @@ pub(super) fn said<'a>(session: &str, text: &'a str, listed: impl FnOnce() -> Ve
     request(session, name, rest).map(|(method, params)| Said::Asks(method, params))
 }
 
-/// Runs the command that a follow-up begins with, or gives the words that Codex gets for it. For a session in the shared
-/// server.
+/// None when it ran the command, or else the words that Codex gets. For a session in the shared server.
 pub(super) fn run<'a>(home: &Path, session: &str, text: &'a str, choice: &Choice) -> Res<Option<Cow<'a, str>>> {
     let (method, params) = match said(session, text, || commands(home, session))? {
         Said::Words(words) => return Ok(Some(words)),

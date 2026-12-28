@@ -19,9 +19,8 @@ use tokio::time::sleep;
 const SERVICE: &str = "agentmind";
 const NAME: &str = "name";
 
-/// A stranger can make up computers. With more names than this on the network, looking starts again. One message can carry
-/// 40 KB of addresses once it is read, and up to 256 can be on their way, so the names take about
-/// 50 MB at the very most.
+/// A stranger can make up computers. With more names than this on the network, looking starts again. One message can
+/// have 40 KB of addresses, and up to 256 can be on their way, so the names take about 50 MB at the very most.
 pub(crate) const MAX_SEEN: usize = 500;
 
 /// A second endpoint with a key that is never saved, so that strangers learn nothing about the one that the team knows. It
@@ -52,7 +51,6 @@ pub(crate) struct Finder {
     /// The computer that is called now. It hears that, and opens its firewall.
     pub(crate) calling: watch::Sender<Option<EndpointId>>,
     pub(crate) log: Log,
-    /// Ends with this.
     pub(crate) _task: JoinSet<()>,
 }
 

@@ -120,7 +120,6 @@ fn a_secret_over_several_lines_keeps_every_other_line_in_place() {
     assert_eq!((clean[0].as_str(), clean[5].as_str()), (key[0], key[5]));
     assert!(clean[1..5].iter().all(|l| l == "[secret removed]"), "{clean:?}");
     assert_eq!(hide_lines(&["password = abcdefgh", "x"]), ["password = [secret removed: password]", "x"]);
-    // The hunk begins or ends inside the key.
     let covered = |lines: &[&str]| hide_lines(lines).iter().map(|l| l == "[secret removed]").collect::<Vec<_>>();
     assert_eq!(covered(&key[2..]), [true, true, true, false]);
     assert_eq!(covered(&key[..4]), [false, true, true, true]);
@@ -159,7 +158,6 @@ fn a_finished_session_is_looked_for_until_its_agent_said_whether_it_goes_on() {
     assert_eq!(now(), (graph::State::Closed, true));
     app.agents.set_goes_on(graph::Agent::Claude, Ok(false));
     assert_eq!(now(), (graph::State::Closed, false));
-    // The same for one on another computer, where AgentMind has just started.
     let there = |looks: &[&str], goes_on: &[&str]| {
         let names = |names: &[&str]| names.iter().map(|name| name.to_string()).collect();
         let live = sync::Live { looks: names(looks), goes_on: names(goes_on), ..Default::default() };

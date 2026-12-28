@@ -83,7 +83,6 @@ impl Finder {
         .detach();
     }
 
-    /// Whether anything is going on, or is still told.
     pub fn is_open(&self) -> bool {
         !matches!(self.look, Look::Off)
     }
@@ -119,7 +118,7 @@ impl Finder {
         self.read(window, cx);
     }
 
-    /// Hides this computer, and ends an attempt before the code was right.
+    /// Also ends an attempt before the code was right.
     pub fn stop(&mut self, cx: &mut Context<Self>) {
         self.look = Look::Off;
         self.failed = None;
@@ -127,7 +126,6 @@ impl Finder {
         cx.notify();
     }
 
-    /// Takes over how far it is. It is in memory, so this costs nothing.
     fn read(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Look::On { looking, .. } = &self.look else { return };
         let was = std::mem::replace(&mut self.now, looking.now()).step;
@@ -233,7 +231,6 @@ impl Finder {
             let full = say("nearby-full", Ok("The list is full. If the device is missing, use an invite.".into()), cx);
             rows.push(full.py(theme::NEAR).into_any_element());
         }
-        // The lines between them reach the edges of the surface, as between the other rows.
         let border = cx.theme().sidebar_accent;
         let rows = rows
             .into_iter()
@@ -241,7 +238,7 @@ impl Finder {
         v_flex().child(top).children(rows).into_any_element()
     }
 
-    /// One computer that looks too. Its name comes from there, and nothing has proved it.
+    /// Its name comes from there, and nothing has proved it.
     fn found(&self, one: &Found, calling: Option<&str>, cx: &mut Context<Self>) -> Stateful<Div> {
         let id = one.id.clone();
         let called = calling == Some(&one.id);
@@ -319,7 +316,7 @@ impl Finder {
     }
 }
 
-/// What stands here. An attempt takes the place of the list until both are in one team.
+/// An attempt takes the place of the list until both are in one team.
 #[derive(PartialEq)]
 enum Place {
     List,

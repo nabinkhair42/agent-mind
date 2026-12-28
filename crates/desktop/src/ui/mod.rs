@@ -99,12 +99,11 @@ actions!(
     ]
 );
 
-/// `changed` is what the person chose instead of the usual keys.
 pub fn bind_keys(changed: Shortcuts, cx: &mut App) {
     shortcuts::start(changed, cx);
 }
 
-/// The keys that nobody can change. Those of the main features are in `shortcuts`.
+/// The keys that nobody can change.
 fn bind_others(cx: &mut App) {
     let key = |keys: &str, action: Box<dyn Action>, context: Option<&str>| {
         let context = context.map(|c| KeyBindingContextPredicate::parse(c).expect("a valid context").into());
@@ -150,7 +149,6 @@ pub struct Shared {
     pub drafts: Arc<Mutex<Drafts>>,
     /// Answers that were begun, for who comes back to the question.
     pub said: Rc<RefCell<Vec<composer::Unsent>>>,
-    /// They are written to the disk in a moment.
     pub saving: Rc<Cell<bool>>,
     pub busy: Rc<RefCell<Working>>,
     pub layout: Rc<Cell<Layout>>,
@@ -162,13 +160,11 @@ pub struct Shared {
     pub last: Rc<RefCell<LastTask>>,
     /// The agents on this computer that can start a task. Empty until they have answered.
     pub starters: Rc<RefCell<Vec<Agent>>>,
-    /// All sessions with the names they have here, the latest first, to name one in a text.
+    /// With the names they have here, the latest first.
     pub sessions: Rc<RefCell<Vec<Arc<Session>>>>,
-    /// The sessions that have a tab, in their order. The shell keeps it.
+    /// In the order of the tabs. The shell keeps it.
     pub tabs: Rc<RefCell<Vec<Arc<Session>>>>,
-    /// How far that row is scrolled, on whichever page it is drawn.
     pub tab_row: ScrollHandle,
-    /// Pins, own names and the archive.
     pub kept: Arc<Mutex<Kept>>,
     pub gone: Rc<RefCell<HashSet<PathBuf>>>,
     pub updates: Entity<updates::Updates>,
@@ -187,13 +183,11 @@ impl Shared {
         self.drafts.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Tells the engine what was chosen for the next messages, for this person's other devices.
     pub fn share_picks(&self) {
         let picks = std::mem::take(&mut self.drafts().picks);
         picks.into_iter().for_each(|(session, pick, on)| self.backend.pick(&session, pick, on));
     }
 
-    /// Writes them soon, and not for every letter.
     pub fn save_drafts(&self, cx: &App) {
         if self.saving.replace(true) {
             return;
@@ -211,7 +205,6 @@ impl Shared {
         window.viewport_size().width - if folded(self, window) { px(0.) } else { self.sidebar() }
     }
 
-    /// For a test, with nothing but an empty folder at `data`.
     #[cfg(test)]
     pub fn made_up(data: std::path::PathBuf, cx: &mut TestAppContext) -> Self {
         std::fs::create_dir_all(&data).unwrap();
@@ -253,7 +246,7 @@ impl Shared {
         self.backend.others(agent, own.id.as_deref())
     }
 
-    /// The shells of a session on this device. One starts now if there is none.
+    /// One starts now if there is none.
     pub fn terminals(&self, session: &Session, cx: &mut App) -> Option<Entity<Terminals>> {
         let folder = session.folder.clone().filter(|_| session.computer.is_none())?;
         let known = self.terminals.borrow().get(&session.id).filter(|known| !known.read(cx).ended()).cloned();
@@ -274,7 +267,7 @@ impl Shared {
         Arc::new(move || agent.map(|agent| backend.terminal_for(agent, account.as_deref())).unwrap_or_default())
     }
 
-    /// The new task has other choices now. In another folder nobody would see its shells any more, so they end.
+    /// In another folder nobody would see the shells of the task any more, so they end.
     pub fn follow_task(&self, task: &Session, cx: &mut App) {
         let known = self.terminals.borrow().get(&task.id).cloned();
         match known {
@@ -349,12 +342,11 @@ pub struct OpenSession {
     pub hit: Option<Hit>,
 }
 
-/// The page has the whole window, because the person chose so or because the window is narrow.
 fn folded(shared: &Shared, window: &Window) -> bool {
     !shared.listed.get().unwrap_or(window.viewport_size().width >= theme::ROOMY && shared.layout.get().sidebar_open)
 }
 
-/// Where the sidebar's button starts, open or closed: after the window's buttons when they are at the left.
+/// Where the sidebar's button starts: after the window's buttons when they are at the left.
 fn toggle_at(window: &Window, cx: &App) -> Pixels {
     if on_mac(window) {
         theme::TRAFFIC_LIGHTS_WIDTH
@@ -413,18 +405,18 @@ fn now() -> i64 {
 /// How far Page Down goes, so that the last lines stay in view.
 pub const PAGE: f32 = 0.8;
 
-/// Moves a page by so many of its heights, down when that is more than nothing.
+/// `pages` are heights of the page, down when that is more than nothing.
 fn scroll(page: &ScrollHandle, pages: f32) {
     let (at, most) = (page.offset(), page.max_offset().y);
     page.set_offset(point(at.x, (at.y - page.bounds().size.height * pages).clamp(-most, px(0.))));
 }
 
-/// Whether a menu has the keyboard. What only the pointer opened would lie over it.
+/// What only the pointer opened would lie over the menu.
 fn in_menu(window: &Window) -> bool {
     window.context_stack().iter().any(|context| context.contains("PopupMenu"))
 }
 
-/// Draws a view from its last picture until the view itself changes. Screen readers need it drawn every time.
+/// Screen readers need it drawn every time.
 fn still<V: Render>(view: &Entity<V>, window: &Window) -> AnyElement {
     if window.is_a11y_active() {
         return view.clone().into_any_element();
@@ -437,7 +429,6 @@ mod tests {
     use super::*;
     use core::prelude::v1::test;
 
-    /// A bar of 200 px with a row of 50 px in it, and the place of the bar for the pointer.
     struct Bar(Rc<Cell<Option<HitboxId>>>);
 
     impl Render for Bar {
@@ -474,7 +465,6 @@ mod tests {
             assert!(shared.hand_terminals(&session, true, cx));
             assert!(shared.terminals(&session, cx) == Some(first), "the same shell");
             assert!(!shared.hand_terminals(&session, true, cx), "the next task has none");
-            // Another project, no folder here, and a session in a worktree of its own.
             let leave: [&dyn Fn(&mut App); 3] = [
                 &|cx| shared.follow_task(&of(new_task::DRAFT, Some("blog")), cx),
                 &|cx| shared.follow_task(&of(new_task::DRAFT, None), cx),

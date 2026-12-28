@@ -1,5 +1,3 @@
-//! New sessions in OpenCode, and what one can begin with.
-
 use super::{NO_MODE, Server, listed_models, listed_modes, model, of_folder, post, send, server};
 use crate::agents::{QUICK, run, start_opencode};
 use crate::local::{gone, uuid};

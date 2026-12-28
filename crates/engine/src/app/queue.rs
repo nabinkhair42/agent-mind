@@ -214,7 +214,7 @@ impl App {
         listed
     }
 
-    /// The names that stand out in a text. Only from memory, so the window's thread can ask.
+    /// Only from memory, so the window's thread can ask.
     pub fn skills(&self) -> Arc<HashSet<String>> {
         held(&self.skills).clone()
     }
@@ -297,8 +297,7 @@ impl App {
 
 pub(super) const MAX_ABOUT: usize = 200;
 
-/// A project can hold any text as a command, so its description is only shown, in one line. A name that cannot be shown
-/// as it is, is not offered.
+/// A project can hold any text as a command, so a name that cannot be shown as it is, is not offered.
 pub(super) fn offered(command: Command) -> Option<Command> {
     let Command { name, about } = command;
     let good =

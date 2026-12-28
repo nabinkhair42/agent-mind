@@ -1,5 +1,3 @@
-//! All pictures of a conversation in its order, also of what the page has not loaded.
-
 use super::in_text::in_words;
 use super::{Whose, label, named_shot, shot};
 use crate::ui::picture::Shot;

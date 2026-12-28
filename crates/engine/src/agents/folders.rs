@@ -16,7 +16,7 @@ pub struct Folders {
     /// The state folder, where its background server leaves its address.
     pub opencode_state: PathBuf,
     pub copilot: PathBuf,
-    /// Google's folder, where Antigravity keeps its conversations.
+    /// Where Antigravity keeps its conversations.
     pub gemini: PathBuf,
     pub kiro: PathBuf,
     pub cursor: PathBuf,

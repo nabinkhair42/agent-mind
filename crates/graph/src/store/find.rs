@@ -23,11 +23,9 @@ pub struct States {
     pub open: BTreeMap<String, String>,
     /// Agents that did not answer, by name or as `@2 codex` on another computer, and offline computers, as `@2`.
     pub silent: BTreeSet<String>,
-    /// What those that need their person wait for.
     pub waits: BTreeMap<String, String>,
-    /// Why a session takes no follow-up, as a sentence.
     pub blocked: BTreeMap<String, String>,
-    /// What the open sessions of other computers do and still have to do. Those here say it in their transcripts.
+    /// Only those of other computers. Those here say it in their transcripts.
     pub does: BTreeMap<String, Does>,
 }
 
@@ -42,7 +40,6 @@ fn words(text: &str) -> Vec<String> {
         .collect()
 }
 
-/// Without the fillers, unless there are no others.
 fn telling(mut words: Vec<String>) -> Vec<String> {
     let filler = |word: &String| FILLERS.contains(&word.as_str());
     if !words.iter().all(filler) {
@@ -99,12 +96,10 @@ struct One {
     fits: Option<usize>,
     id: String,
     title: String,
-    /// The other name that fits better than the title.
     name: Option<String>,
     at: String,
     project: String,
     agent: Option<Agent>,
-    /// The place in it that has the words, when no name does.
     says: Option<String>,
 }
 
@@ -112,7 +107,6 @@ enum Found {
     One(One),
     /// They fit equally well, those of the project of the session that looks first.
     Several(Vec<One>),
-    /// None has every word in a name. Can be empty.
     Close(Vec<One>),
     Newest(Vec<One>),
 }
@@ -123,7 +117,7 @@ impl Store {
         self.conn.execute("INSERT OR REPLACE INTO meta VALUES ('states', unixepoch() || ' ' || ?1)", [text]).map(drop)
     }
 
-    /// Notes why finished sessions cannot go on. There can be thousands, so it is written only when it changes.
+    /// There can be thousands, so it is written only when it changes.
     pub fn note_blocked(&self, blocked: &BTreeMap<String, Vec<&str>>) -> Result<()> {
         let text = serde_json::to_string(blocked).unwrap_or_default();
         // Only a look waits for nobody who writes.
@@ -302,7 +296,6 @@ impl Store {
         for (n, one) in fitting.into_iter().enumerate() {
             // shortcut: a name that more than fifty sessions have says little, and each one takes a search.
             let newest = if n < 50 { self.newest(&one.id)? } else { one.id.clone() };
-            // One that fits by itself comes by itself.
             if newest == own
                 || newest != one.id && ids.contains(&newest)
                 || chats.iter().any(|known| known.id == newest)

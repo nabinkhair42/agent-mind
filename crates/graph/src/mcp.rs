@@ -39,7 +39,6 @@ pub const ASKERS: [&str; 4] =
 /// The file with the id, for a program that AgentMind runs: a new session has its id only after its program began.
 pub const ASKER_FILE: &str = "AGENTMIND_ASKER";
 
-/// The agent's own id of the session whose agent runs this program.
 pub fn asker() -> Option<String> {
     ASKERS.into_iter().find_map(|name| std::env::var(name).ok()).or_else(|| {
         let id = std::fs::read_to_string(std::env::var_os(ASKER_FILE)?).ok()?;
@@ -47,7 +46,6 @@ pub fn asker() -> Option<String> {
     })
 }
 
-/// Notifications, which have no id, get no reply.
 fn answer(store: &Store, program: &str, req: &Value) -> Option<Value> {
     if !req.is_object() {
         return Some(error(&Value::Null, -32600, "A request must be an object."));
@@ -68,7 +66,6 @@ fn text<'a>(args: &'a Value, key: &str, required: bool) -> Result<&'a str, Strin
     }
 }
 
-/// A whole number, also when it is sent as text.
 fn number(args: &Value, key: &str, default: u64, max: u64) -> Result<u32, String> {
     let value = match &args[key] {
         Value::Null => Some(default),

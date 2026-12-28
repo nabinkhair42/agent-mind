@@ -30,7 +30,7 @@ struct Here {
     from: Option<String>,
 }
 
-/// For a session of another device: what this one still has to tell it.
+/// What this device still has to tell another one.
 #[derive(Clone, Serialize, Deserialize)]
 pub(crate) struct There {
     pub computer: String,
@@ -142,8 +142,7 @@ impl Choices {
         at
     }
 
-    /// A session that AgentMind runs takes a mode while it works, and then nothing waits for the next message. For the others
-    /// it stays chosen. In the background, because the agent can take long.
+    /// A session that AgentMind runs takes a mode while it works. In the background, because the agent can take long.
     pub fn at_once(self: &Arc<Self>, session: &str, pick: Pick, on: bool) {
         if on {
             let (choices, session) = (self.clone(), session.to_string());
@@ -283,8 +282,7 @@ fn of(choices: sync::Choices, session: &str) -> impl Iterator<Item = Pick> {
     choices.all.into_iter().filter(move |(id, _)| id == session).map(|(_, pick)| pick)
 }
 
-/// What another device chose, with names that cannot pass for more. `agent` is that of the session: a mode that it has is
-/// called what it is called here, so that none can pass for a harmless one.
+/// `agent` is that of the session: a mode that it has gets its name here, so that none can pass for a harmless one.
 pub(crate) fn tidy(pick: Pick, agent: Option<Agent>) -> Option<Pick> {
     match pick {
         Pick::Model(model, effort) => {

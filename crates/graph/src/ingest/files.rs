@@ -176,7 +176,7 @@ pub(crate) fn packed(path: &Path) -> bool {
     path.to_string_lossy().ends_with(".jsonl.zst")
 }
 
-/// The name a transcript has when it is not compressed. The graph knows it by this one.
+/// The graph knows it by this name.
 pub(crate) fn plain(path: &Path) -> PathBuf {
     if packed(path) { path.with_extension("") } else { path.to_path_buf() }
 }
@@ -224,7 +224,7 @@ fn damaged(why: impl Into<Box<dyn std::error::Error + Send + Sync>>) -> io::Erro
     io::Error::new(io::ErrorKind::InvalidData, why)
 }
 
-/// For a subagent's transcript, `…/<session>/subagents/…/agent-x.jsonl`, the session that started it.
+/// `…/<session>/subagents/…/agent-x.jsonl`
 pub(crate) fn parent_session(path: &Path) -> Option<String> {
     let folder = path.ancestors().find(|a| a.file_name().is_some_and(|n| n == "subagents"))?.parent()?;
     Some(folder.file_name()?.to_string_lossy().into_owned())

@@ -264,7 +264,6 @@ pub(super) fn message(
     };
     let ended = row.ended.clone().map(|ended| quiet(below - theme::COPY).child(dated("ended", ended)));
     let hidden = !window.last_input_was_keyboard();
-    // One that is on its way has words about it there.
     let seen = |always: bool, part: AnyElement| {
         div().child(part).when(!always && hidden, |d| d.opacity(0.).group_hover("answer", |d| d.opacity(1.)))
     };
@@ -279,7 +278,6 @@ pub(super) fn message(
     });
     let (mine, copy) = if row.you { (copy, None) } else { (None, copy) };
     let said_at = row.from.as_ref().map_or(row.time.clone(), |from| format!("From {from} · {}", row.time)).into();
-    // The time keeps its place at the edge of the bubble when Copy comes beside it.
     let said_at = (row.plain.is_some() && !row.time.is_empty()).then(|| {
         quiet(below - theme::AFTER_YOU)
             .gap(theme::TIGHT)
@@ -296,7 +294,6 @@ pub(super) fn message(
             .child(button)
             .children(more.map(|(button, _)| seen(last || open, button)))
     });
-    // Who speaks shows in the shape. Screen readers get it in words, with the time.
     let said =
         div().id("said").test_support().group("message").role(Role::Group).aria_label(format!("{name}, {}", row.time));
     div()

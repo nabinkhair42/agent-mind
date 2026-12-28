@@ -1,5 +1,3 @@
-//! Files, sessions and skills in the text, as chips.
-
 use super::Chooser;
 use crate::theme;
 use crate::ui::command;
@@ -25,8 +23,7 @@ enum Beside {
     Words(SharedString),
 }
 
-/// Shows the chosen files and sessions as chips in the sentence. For the field they are one letter each, with the words that
-/// the agent reads as their text.
+/// For the field a chip is one letter, with the words that the agent reads as its text.
 pub fn with_chips(text: Textarea, chooser: &Entity<Chooser>) -> Textarea {
     let chooser = chooser.clone();
     text.token(move |token, _, cx| {

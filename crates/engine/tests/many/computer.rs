@@ -79,7 +79,6 @@ fn seed(n: u64, sessions: u64, messages: u64) -> Res<()> {
     for folder in ["claude/projects/made-up", "codex/thread-writer-locks", "codex/sessions/2026/12/01", "data/claude"] {
         fs::create_dir_all(home.join(folder))?;
     }
-    // One project that all share by its remote, and one that only this computer knows.
     for (project, remote) in [("shop", Some("https://example.com/made-up/shop.git")), ("notes", None)] {
         let folder = home.join("work").join(project);
         fs::create_dir_all(&folder)?;
@@ -143,8 +142,7 @@ fn said(n: u64, s: u64, i: u64, cwd: &Path) -> String {
     format!("{row}\n")
 }
 
-/// Its engine still has to read these messages of the first session and its sub-agent. Without that, graphs would be equal
-/// before anything new was read.
+/// Its engine still has to read these messages. Without that, graphs would be equal before anything new was read.
 fn newest(home: &Path, n: u64, session: u64, agent: u64) -> Res<()> {
     Ok(fs::write(home.join("newest"), format!("made up {n}.0.{session} \nmade up {n}.{HELPER}.{agent} "))?)
 }
@@ -215,8 +213,6 @@ fn note(home: &Path, session: &str, text: &str) -> Res<()> {
     Ok(log.write_all(format!("{}\n", json!([session, text])).as_bytes())?)
 }
 
-// An engine like the one of `agentmind run`, which takes orders over a socket.
-
 /// Like the one of the app, but with a relay and an address server of our own in place of iroh's public ones.
 fn network() -> Network {
     let var = |name: &str| std::env::var(name).ok().filter(|v| !v.is_empty());
@@ -235,7 +231,7 @@ fn network() -> Network {
     })
 }
 
-/// Keeps what is put under a path, and gives it back. That is all an address server has to do: the entries are signed.
+/// The entries are signed, so an address server has to do no more.
 fn addresses() -> Res<()> {
     let kept: Arc<Mutex<HashMap<String, Vec<u8>>>> = Arc::default();
     for caller in TcpListener::bind("[::]:8080")?.incoming() {
@@ -385,8 +381,7 @@ fn graph_id(app: &App, session: &str) -> Res<String> {
     Ok(all.iter().find(|s| s.id.ends_with(session)).ok_or("no such session")?.id.clone())
 }
 
-/// Sends numbered follow-ups to every open session of every other computer at once, and each again until it is accepted,
-/// as a person would who reads the error. Says how often it was told what.
+/// Each is sent again until it is accepted, as a person would who reads the error. Says how often it was told what.
 fn flood(app: &Arc<App>, me: &str, numbers: RangeInclusive<u64>, limit: Duration) -> Res<String> {
     let open =
         |id: &str| id.contains('@') && (id.ends_with("-8000-000000000000") || id.ends_with("-9000-000000000000"));
@@ -429,11 +424,9 @@ fn flood(app: &Arc<App>, me: &str, numbers: RangeInclusive<u64>, limit: Duration
 #[derive(Default)]
 struct Seen {
     id: String,
-    /// The others in the team by key.
     team: BTreeSet<String>,
     /// By the key of the owner: how many rows, and the sum of their hashes.
     rows: HashMap<String, (u64, u64)>,
-    /// It has read its own newest messages.
     current: bool,
 }
 

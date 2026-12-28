@@ -2,7 +2,6 @@ use crate::Blocked;
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
-    /// In our own words, or in those of an agent.
     #[error("{0}")]
     Told(String),
     #[error(transparent)]

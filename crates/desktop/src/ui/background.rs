@@ -13,20 +13,17 @@ use std::collections::{HashMap, HashSet};
 use std::time::Duration;
 
 const LOOK: Duration = Duration::from_secs(1);
-/// So many of those that are over stand there at first, and come with each click on "Show more".
 const MORE: usize = 10;
 
 pub struct Tasks {
     shared: Shared,
     session: String,
     all: Option<Result<Vec<Task>, String>>,
-    /// The session did something since.
     stale: bool,
     /// By their id. None until it was read.
     open: HashMap<String, Option<Output>>,
     ending: HashSet<String>,
     failed: Option<String>,
-    /// Whether those that are over are folded away, and how many of them stand there.
     folded: bool,
     most: usize,
     scroll: ScrollHandle,
@@ -50,7 +47,7 @@ impl Tasks {
         }
     }
 
-    /// The session on the page, again whenever it did something. It is only read while somebody looks.
+    /// Call it again whenever the session did something. It is only read while somebody looks.
     pub fn show(&mut self, session: &str, cx: &mut Context<Self>) {
         if self.session != session {
             *self = Self { session: session.into(), ..Self::new(self.shared.clone()) };

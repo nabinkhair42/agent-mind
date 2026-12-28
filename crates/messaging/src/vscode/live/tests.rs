@@ -65,7 +65,6 @@ fn a_question_and_a_plan_get_their_answers_in_the_form_of_the_host() {
     assert_eq!(asks(&plan), None);
 }
 
-/// A running turn as the stand-in host gives it, and what follows.
 pub fn turn() -> Value {
     let message =
         json!({ "text": "Count the apples", "agent": { "uri": "made-up:/reviewer" }, "model": { "id": "glm-6" } });
@@ -131,7 +130,6 @@ fn every_action_of_a_chat_changes_the_picture() {
     }
     assert_eq!(seconds("2026-01-02T03:04:05.000Z"), Some(1767323045));
 
-    // A page that opens while the input of a tool is still being written.
     let half = json!({ "toolCallId": "k", "toolName": "bash", "status": "streaming", "toolInput": "export GITHUB_TOKEN=ghp_a1B2a1" });
     let mut turn = Turn::default();
     told.joined(&json!({ "responseParts": [{ "kind": "toolCall", "toolCall": half }] }))

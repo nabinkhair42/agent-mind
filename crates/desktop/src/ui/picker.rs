@@ -61,7 +61,7 @@ impl ListDelegate for Choices {
     fn perform_search(&mut self, query: &str, window: &mut Window, cx: &mut Context<ListState<Self>>) -> Task<()> {
         self.query = query.to_lowercase();
         self.find();
-        // Enter takes what was found, and not the row that is always there. Later, because the list lights its first row now.
+        // Enter takes what was found, not the row that is always there. Later: the list lights its first row now.
         let found = self.found.iter().position(|ix| self.stays != Some(self.all[*ix].id.as_str())).filter(|at| *at > 0);
         if let Some(at) = found.filter(|_| !query.is_empty()) {
             cx.defer_in(window, move |list, window, cx| list.set_selected_index(Some(IndexPath::new(at)), window, cx));

@@ -1,5 +1,3 @@
-//! The server says nothing, too late or something else, and nothing is sent twice.
-
 use super::*;
 
 #[test]
@@ -8,7 +6,6 @@ fn a_state_that_nobody_gives_is_unknown_and_not_idle() {
         serve("active", |line, _| Some(if line.contains("/active") { (500, json!({})) } else { (200, one("ses_a")) }));
     assert_eq!(sessions(&dir, &[]).unwrap()[0].busy, None);
     std::fs::remove_dir_all(&dir).unwrap();
-    // A helper runs, and whether it waits for its user is not known.
     let dir = serve("asks", |line, _| match () {
         _ if line.contains("/active") => Some((200, json!({ "data": { "ses_child": {} } }))),
         _ if line.contains("ses_child") => None,
@@ -150,7 +147,6 @@ fn a_stop_that_the_reader_has_not_seen_yet_holds_the_follow_up_back() {
     for id in ids {
         crate::enqueue(&store, id, "and expiry dates").unwrap();
     }
-    // AgentMind is closed, and the turns end.
     row("ses_done", 2, "idle", json!({ "outcome": "succeeded" }));
     row("ses_stopped", 2, "idle", json!({ "outcome": "interrupted" }));
     row(

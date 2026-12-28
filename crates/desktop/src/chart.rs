@@ -20,8 +20,7 @@ pub fn columns<T: Copy>(parts: &[T], size: impl Fn(&T) -> i64) -> Vec<Vec<T>> {
     parts[..alone].chunks(1).chain(parts[alone..].chunks(2)).map(<[T]>::to_vec).collect()
 }
 
-/// A smooth line through all the values, with `between` pieces from one to the next. It never rises above a peak or falls
-/// below zero, as the smooth line of the kit does: nobody used less than no tokens. The method is that of Fritsch and Carlson.
+/// `between` pieces from value to value. Unlike the kit's line it stays in their range (Fritsch and Carlson).
 pub fn smooth(values: &[f64], between: usize) -> Vec<f64> {
     let Some(last) = values.last() else { return Vec::new() };
     let rises: Vec<f64> = values.windows(2).map(|two| two[1] - two[0]).collect();

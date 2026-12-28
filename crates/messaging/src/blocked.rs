@@ -5,9 +5,8 @@ pub enum Blocked {
     InstallPlugin,
     ModOff,
     UpdateClaude,
-    /// The mod is on, but this session has not loaded it: with an older Claude Code the person has to say so.
+    /// With an older Claude Code the person has to load the mod by a command.
     RestartSession,
-    /// The same with one that loads it by itself.
     Starting,
     NoAnswer,
     UpdateCodex,

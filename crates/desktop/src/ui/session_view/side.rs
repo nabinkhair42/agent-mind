@@ -260,7 +260,7 @@ impl SessionView {
     pub(super) fn side(&self, window: &Window, cx: &mut Context<Self>) -> Div {
         let canvas = cx.theme().title_bar;
         let bar = (!self.in_one_row(window)).then(|| {
-            // The kit's title bar grows with its content. Taken out of its sizes, the tabs are cut and the buttons always stay.
+            // The kit's title bar grows with its content. Out of its sizes, the tabs are cut and the buttons stay.
             let row =
                 div().relative().flex_1().h_full().child(self.tabs(window, cx).absolute().inset_0().pr(theme::NEAR));
             TitleBar::new().window_controls(false).h(theme::HEADER).pl(px(10.)).bg(canvas).border_b_0().child(row)

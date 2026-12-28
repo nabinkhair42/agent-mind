@@ -24,8 +24,7 @@ impl AddOn {
     }
 }
 
-/// An open session that only waits for the add-on: what a follow-up waits for, and what the person can click. Text is taken
-/// all the same, because without the add-on it goes in when the session is closed.
+/// Only for an open session. Text is taken all the same, because it goes in when the session is closed.
 pub fn lacks(session: &Session) -> Option<(&'static str, Option<Step>)> {
     let waits = !session.is_closed() && session.state != State::Elsewhere && can(session).send.yes();
     let why = session.blocked.as_deref().filter(|_| waits)?;
@@ -38,7 +37,7 @@ pub fn lacks(session: &Session) -> Option<(&'static str, Option<Step>)> {
     })
 }
 
-/// What a session that goes on may do, as the sign and the name of a mode. That it can write is what one expects.
+/// The sign and the name of a mode. That it can write is what one expects.
 pub fn may(rights: Rights) -> Option<(&'static str, &'static str)> {
     match rights {
         Rights::Read => Some(("read-only", "Read only")),
@@ -47,7 +46,7 @@ pub fn may(rights: Rights) -> Option<(&'static str, &'static str)> {
     }
 }
 
-/// The same as a sentence. Nobody can answer it when it asks for more.
+/// Nobody can answer it when it asks for more.
 fn rights(rights: Rights) -> &'static str {
     match rights {
         Rights::Read => "It can only read files",
@@ -61,12 +60,11 @@ fn can(session: &Session) -> Can {
     keeper::can(session, Turn::Open)
 }
 
-/// Where the person can stop what cannot be stopped from here.
 pub fn stop_there(session: &Session) -> String {
     format!("Stop it in {}{}", place(session), there(session))
 }
 
-/// What the person hears when it works on after a stop: why, or else where they can stop it.
+/// Why, or else where the person can stop it.
 pub fn still(session: &Session) -> Option<String> {
     let why = session.still.as_ref()?.trim_start_matches(STILL).trim();
     // Some reasons say already what to do.
@@ -77,7 +75,7 @@ pub fn still(session: &Session) -> Option<String> {
 
 const STILL: &str = "It is still working.";
 
-/// Who asks, and for what: "Claude wants to run this on Studio".
+/// "Claude wants to run this on Studio".
 pub fn wants(asked: &Permission, session: &Session) -> String {
     let (name, there) = (session.agent.map_or("The agent", |agent| speaker(Some(agent))), there(session));
     let about = shown_path(&asked.about);
@@ -92,7 +90,6 @@ pub fn wants(asked: &Permission, session: &Session) -> String {
     }
 }
 
-/// What will happen to a follow-up, or why it cannot be sent.
 pub fn sending(session: &Session) -> Result<Option<String>, String> {
     let who = who(session);
     match can(session).send {
@@ -146,33 +143,25 @@ pub fn sending(session: &Session) -> Result<Option<String>, String> {
     }))
 }
 
-/// The one thing that the person can do about it, as a button.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Step {
-    /// Lets the queue go on.
     Continue,
-    /// Adds the add-on to Claude Code, or switches it on.
     AddOn(AddOn),
-    /// Shows the folder of the session.
     OpenIn,
     OpenCode,
-    /// Opens the session in the terminal of the app.
     Attach,
     Restore,
 }
 
-/// What the person should know now, on the tray above the box.
 #[derive(Clone, PartialEq, Debug)]
 pub struct Notice {
     pub short: String,
-    /// All of it, for the pointer.
     pub whole: String,
     pub step: Option<Step>,
 }
 
-/// What stands there before anything is sent: only what the person can do something about. That a session is closed or
-/// offline is said by the header, and what then happens to a message by the send button. What one waits for is said once it
-/// waits, see `held`.
+/// Only what the person can do something about. That a session is closed or offline is said by the header, and what a
+/// message waits for once it waits, see `held`.
 pub fn notice(session: &Session) -> Option<Notice> {
     if session.removed == Some(Removed::Branch) {
         return Some(Notice {
@@ -200,8 +189,7 @@ pub fn notice(session: &Session) -> Option<Notice> {
     Some(Notice { short, whole, step })
 }
 
-/// Why the first follow-up that waits does not go out as soon as the agent is free, beside its text on the tray. A failed one
-/// says itself what happened.
+/// A failed one says itself what happened.
 pub fn held(session: &Session, queue: &[Followup], today: &str) -> Option<Notice> {
     queue.iter().find(|f| f.failed.is_none() && !f.sending)?;
     let say = |short: &str, whole: String, step| Some(Notice { short: short.into(), whole, step });
@@ -255,7 +243,6 @@ fn stopped(session: &Session, paused: &Paused, today: &str) -> Notice {
     Notice { whole: format!("{short}. Your follow-ups wait."), short, step }
 }
 
-/// The few words of a reason that stand where one would write. All of it comes with the pointer.
 pub fn brief(why: &str) -> String {
     match Blocked::named(why) {
         Some(Blocked::UpdateClaude) => "Update Claude Code first".into(),
@@ -271,7 +258,6 @@ pub fn brief(why: &str) -> String {
     }
 }
 
-/// What a follow-up waits for, or how far it got.
 pub fn waits(followup: &Followup, session: &Session, today: &str) -> String {
     let (who, online) = (who(session), session.state != State::Elsewhere);
     let says = match (followup.given, &followup.to) {
@@ -301,7 +287,6 @@ pub fn waits(followup: &Followup, session: &Session, today: &str) -> String {
     }
 }
 
-/// What a session has to do or get before it takes the next follow-up.
 fn holds(session: &Session) -> String {
     let who = who(session);
     match session.state {
@@ -318,7 +303,6 @@ fn holds(session: &Session) -> String {
     }
 }
 
-/// Follow-ups that wait for more than a free session: in a few words, and all of it.
 pub(super) fn held_back(session: &Session, queue: &[Followup], today: &str) -> Option<(&'static str, String)> {
     let waiting = queue.iter().filter(|f| f.failed.is_none()).count();
     if session.is_closed() && !session.goes_on && waiting > 0 {
@@ -361,7 +345,7 @@ pub fn fixed(followup: &Followup) -> Option<(String, bool)> {
     }
 }
 
-/// Why the engine did not do something, without the words of its database.
+/// Without the words of the engine's database.
 pub fn plainly(why: &str) -> String {
     if why.contains("database is locked") {
         "AgentMind is still busy with something else. Try again in a moment.".into()
@@ -370,7 +354,7 @@ pub fn plainly(why: &str) -> String {
     }
 }
 
-/// Why a follow-up was not delivered, as sentences. An agent's own words often begin with its command and end without a stop.
+/// An agent's own words often begin with its command and end without a stop.
 pub fn refusal(why: &str) -> String {
     let mut rest = why.trim().chars();
     let first: String = rest.next().into_iter().flat_map(char::to_uppercase).collect();

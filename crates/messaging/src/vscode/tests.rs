@@ -45,7 +45,6 @@ fn sessions_are_listed_and_follow_ups_queued_through_the_editor() {
             ("sdk-2".into(), "/Users/me/my shop".into(), Some(true), true),
         ]
     );
-    // The sixth is old, and the third was archived.
     let finished = |cwd: &str| {
         let wanted: Vec<_> = ["sdk-3", "sdk-6"].iter().map(|id| (id.to_string(), cwd.to_string())).collect();
         sessions(&dir, &wanted)
@@ -87,7 +86,6 @@ fn sessions_are_listed_and_follow_ups_queued_through_the_editor() {
             send(&dir, "sdk-6", "k6", "never", false, &[], &odd).unwrap_err().to_string().contains("nothing was sent")
         );
     }
-    // Only the turn that was meant.
     calls.lock().unwrap().push(json!({ "jsonrpc": "2.0" }));
     assert_eq!([stop(&dir, "sdk-1", "before").unwrap(), stop(&dir, "sdk-1", "t").unwrap()], [false, true]);
     assert!(stop(&dir, "nope", "t").is_err());
@@ -188,7 +186,6 @@ fn a_page_follows_its_chat_and_leaves_it() {
     .unwrap();
     assert!(!listen(&dir, "nope", &mut |_| true).unwrap(), "it has no such chat");
     let (mut turn, mut first, mut silent) = (Turn::default(), None, 0);
-    // The host goes on without a word when everything was told, and the page closes in that silence.
     let left = listen(&dir, "live-1", &mut |did| {
         silent += did.is_none() as u32;
         if let Some((did, at)) = did {
@@ -230,7 +227,6 @@ fn a_follow_up_finds_its_host_among_others() {
     for name in ["a.json", "b.json", "c.json"] {
         std::fs::write(entries.join(name), "").unwrap();
     }
-    // In the order they are asked. The first refuses its list, and the others use the same names for their chats.
     let logs = ["", "one", "two"].map(|name| (name, Arc::new(Mutex::new(Vec::new()))));
     for ((name, calls), file) in logs.iter().zip(std::fs::read_dir(&entries).unwrap()) {
         let endpoint = json!({ "type": "tcp", "host": "127.0.0.1", "port": host(name, calls.clone()) });
@@ -295,7 +291,6 @@ fn hosts_that_hang_share_one_limit_and_hide_no_other() {
     let dir = std::env::temp_dir().join(format!("agentmind-vscode-hang-{}", std::process::id()));
     let entries = dir.join("agent-host").join("local-endpoint").join("entries");
     std::fs::create_dir_all(&entries).unwrap();
-    // They take a connection and say nothing.
     let hanging: Vec<_> = (0..4).map(|_| TcpListener::bind("127.0.0.1:0").unwrap()).collect();
     let ports = hanging.iter().map(|h| h.local_addr().unwrap().port()).chain([host("sdk", Arc::default())]);
     for (n, port) in ports.enumerate() {
@@ -324,7 +319,6 @@ fn hosts_that_hang_share_one_limit_and_hide_no_other() {
         blocked: None,
         joins: true,
     };
-    // One of them listed two before it fell silent, and one of these is open in the other editor now.
     held(&LAST).insert(hanging[0].local_addr().unwrap().to_string(), vec![open("sdk-1"), open("theirs")]);
     let mut listed: Vec<_> = sessions(&dir, &[]).unwrap().into_iter().map(|s| (s.session, s.busy)).collect();
     listed.sort();
@@ -419,7 +413,6 @@ fn a_copy_ends_at_a_turn_and_goes_on_with_other_words() {
             .collect::<Vec<_>>()
     };
 
-    // One that failed has no name of its own yet, so it is not taken for the old one.
     assert_eq!(
         copy(Keep::With(said("2026-01-02T03:04:02.000Z", None)), "broken").unwrap_err(),
         "Copilot stopped with an error: No credit"
@@ -459,7 +452,6 @@ fn no_answer_does_not_say_that_a_turn_is_over() {
     };
     entry("stale.json", 1);
     assert!(!runs_turn(&dir, "sdk-1", "t").unwrap(), "VS Code has quit, and its turns with it");
-    // One that closes each connection without a word.
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     entry("live.json", listener.local_addr().unwrap().port());
     std::thread::spawn(move || listener.incoming().for_each(drop));

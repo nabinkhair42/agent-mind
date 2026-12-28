@@ -1,5 +1,4 @@
-//! The colors that programs in the terminal ask for by number. Those with a name are made for each look, so that they can be
-//! read on the page; the others are the same everywhere.
+//! The colors that programs ask for by number. Those with a name are made for each look, so that they can be read.
 
 use alacritty_terminal::vte::ansi::{NamedColor, Rgb};
 
@@ -16,7 +15,6 @@ const NAMED: [[u32; 16]; 2] = [
 ];
 /// Text and page, as in `colors.rs`: a program asks for them to choose its own colors.
 const PAGE: [[u32; 2]; 2] = [[0x1c1c1c, 0xffffff], [0xededed, 0x181818]];
-/// The steps of the cube of 216 colors.
 const STEPS: [u8; 6] = [0, 95, 135, 175, 215, 255];
 
 fn rgb(color: u32) -> Rgb {

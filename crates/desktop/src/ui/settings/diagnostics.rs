@@ -14,7 +14,6 @@ use std::time::Duration;
 
 const AGAIN: Duration = Duration::from_secs(2);
 const COPIED: Duration = Duration::from_secs(2);
-/// The most rows of each card. One session alone has fewer.
 const PROBLEMS: usize = 5;
 const EVENTS: usize = 100;
 
@@ -68,7 +67,7 @@ impl Diagnostics {
         self.read(cx);
     }
 
-    /// The session with all that went before it in the same chat.
+    /// With all that went before it in the same chat.
     fn ids(&self) -> Vec<String> {
         let Some(id) = &self.wanted else { return Vec::new() };
         let session = self.sessions.iter().find(|session| session.is(id));

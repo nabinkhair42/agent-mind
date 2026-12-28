@@ -4,10 +4,8 @@ use rusqlite::{Connection, OptionalExtension, Result};
 
 /// In bytes. A task still has room for the words of the person: a command on Windows can only be so long.
 const LONGEST: usize = 22_000;
-/// What is there also beside a very long task.
 const SHORTEST: usize = 6_000;
 
-/// The session of the same computer whose work this one goes on with, and since when.
 pub fn before(conn: &Connection, session: &str) -> Result<Option<(String, String)>> {
     let Some((id, at)) = named_before(conn, session)? else { return Ok(None) };
     Ok(began_before(conn, &id, &at)?.then_some((id, at)))

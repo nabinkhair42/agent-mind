@@ -106,7 +106,6 @@ fn a_session_of_version_1_is_read() {
         chunk(15, "user_message", "<fork-context>old words</fork-context>Now the docs", first(2)),
     ]);
     write(&log, &rows);
-    // Its own words and tokens are part of those of the session.
     let helper = group.join("b").join(LOG);
     write(
         &helper,
@@ -157,7 +156,6 @@ fn a_session_of_version_1_is_read() {
     let output = steps::record(&store.conn, "session:a").unwrap().unwrap().output("c2").unwrap().unwrap();
     assert_eq!((output.asked.as_str(), output.text.as_deref()), ("cargo test", Some("one test failed")));
 
-    // A new title comes without a row.
     let mut about = about;
     about["generated_title"] = "Coupons".into();
     std::fs::write(log.with_file_name("summary.json"), about.to_string()).unwrap();

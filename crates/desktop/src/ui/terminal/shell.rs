@@ -49,7 +49,7 @@ impl From<Size> for WindowSize {
     }
 }
 
-/// Hears what the shell does, on its thread.
+/// On the shell's thread.
 #[derive(Clone)]
 pub struct Ear(Arc<Inner>);
 
@@ -157,7 +157,6 @@ impl Shell {
         self.screen.lock().resize(size);
     }
 
-    /// The window looks now, so it wants to hear of the next change.
     pub fn looked(&self) {
         self.ear.0.waits.store(false, Ordering::Release);
     }

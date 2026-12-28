@@ -7,7 +7,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use std::ops::Range;
 
-/// How many stand there. Of a longer list, those around the first one that is not over.
+/// Of a longer list, those around the first one that is not over stand there.
 const MOST: usize = 8;
 
 fn shown(all: &[Todo]) -> Range<usize> {

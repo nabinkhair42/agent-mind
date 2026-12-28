@@ -4,7 +4,6 @@ use regex::Regex;
 use serde_json::Value;
 use std::sync::LazyLock;
 
-/// How a message to another session begins, whatever tool sent it.
 pub(super) const TELLS: &str = "agentmind tell ";
 
 /// With a command, a file as the agent names it, the words it looks for, or the task of an agent it starts. The files
@@ -18,7 +17,6 @@ pub fn tool(name: &str, input: &Value) -> (Kind, String) {
     let (kind, text) = match name.to_ascii_lowercase().replace(['_', '-'], "").as_str() {
         "bash" | "shell" | "powershell" | "execcommand" | "shellcommand" | "localshell" | "runcommand"
         | "executebash" | "executepwsh" | "runterminalcommand" | "runterminalcmd" => {
-            // As a list it is a program and its arguments, mostly a shell and what it runs.
             let list: Vec<&str> =
                 fields["command"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
             let text = match list[..] {
@@ -100,11 +98,9 @@ pub fn tool(name: &str, input: &Value) -> (Kind, String) {
             if HELPER.is_match(to) {
                 (Kind::Asked, field(&["summary", "message"]))
             } else {
-                // It reads like the command that does the same.
                 (Kind::Used, format!("{TELLS}'{}' '{}'", to.replace('\'', "’"), says.replace('\'', "’")))
             }
         }
-        // Our own, by whatever name an agent knows our server. It reads like the command that does the same.
         name if name.contains("agentmind") && name.ends_with("findsession") => {
             (Kind::Used, format!("agentmind sessions \"{}\"", field(&["words"]).replace('"', "'")))
         }
@@ -113,7 +109,6 @@ pub fn tool(name: &str, input: &Value) -> (Kind, String) {
         }
         _ => (Kind::Used, String::new()),
     };
-    // It reads a page and not a file, which only its input says.
     let kind = if text.is_empty() && name.eq_ignore_ascii_case("webfetch") { Kind::Used } else { kind };
     // `mcp__<server>__<tool>` is a tool of another program.
     if text.is_empty() && kind == Kind::Used {

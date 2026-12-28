@@ -1,6 +1,4 @@
-//! What changed in a session's project folder, read from git.
-//!
-//! Only `worktrees` writes. The repository is untrusted, so every program its settings can name is switched off (see `Repo`).
+//! Only `worktrees` writes. The repository is untrusted, so every program its settings can name is switched off.
 
 mod error;
 mod parse;
@@ -25,8 +23,7 @@ pub mod worktrees;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum Scope {
-    /// The same as `Branch` in this crate. Whoever knows the session's commits and edits asks `session_scope` first, and
-    /// passes the list on to `session_files`.
+    /// The same as `Branch` in this crate. Whoever knows the session's commits and edits asks `session_scope` first.
     Session,
     /// Including new files.
     Uncommitted,
@@ -34,11 +31,10 @@ pub enum Scope {
     Branch,
     /// A full or shortened commit id.
     Commit(String),
-    /// From one commit to another, or to the files on disk. Only `session_scope` and `of_session` make it, and it is never
-    /// sent.
+    /// Without `to`, to the files on disk. Only `session_scope` and `of_session` make it.
     #[serde(skip)]
     Between { from: String, to: Option<String> },
-    /// Not from git: the diffs by path, as somebody else found them. It is never sent.
+    /// Not from git: the diffs by path, as somebody else found them.
     #[serde(skip)]
     Known(Arc<HashMap<String, Diff>>),
 }
@@ -53,9 +49,8 @@ pub enum Kind {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct FileChange {
-    /// Relative to the repository, always with forward slashes. This is the exact name, needed to ask for the
-    /// diff, so pass it through `visible` before drawing it. Ends with a slash for an untracked repository
-    /// inside this one, which has no diff.
+    /// With forward slashes. The exact name, so pass it through `visible` before drawing it. Ends with a slash for an
+    /// untracked repository inside this one, which has no diff.
     pub path: String,
     pub old_path: Option<String>,
     pub kind: Kind,
@@ -78,8 +73,7 @@ pub struct Line {
     pub kind: LineKind,
     pub old: Option<u32>,
     pub new: Option<u32>,
-    /// Already passed through `visible`. A carriage return at the end is shown as ␍, but only when the diff mixes
-    /// line endings; when every line has one it is left out.
+    /// Already passed through `visible`. A carriage return at the end is shown as ␍ when the diff mixes line endings.
     #[serde(deserialize_with = "shown")]
     pub text: String,
 }
@@ -107,7 +101,6 @@ const LIST_BYTES: usize = 32 << 20;
 const LIST_FILES: usize = 50_000;
 /// All names of `files` together, so that the list fits in an answer to another computer.
 const NAME_BYTES: usize = 4 << 20;
-/// How long `files` looks around without git.
 const WALK: Duration = Duration::from_secs(3);
 const DIFF_BYTES: usize = 4 << 20;
 const TOGETHER_BYTES: usize = 32 << 20;
@@ -174,8 +167,7 @@ fn changed_in(repo: &Repo, base: &str, target: Option<&str>) -> Res<Vec<FileChan
     Ok(files)
 }
 
-/// The files in a project's folder, relative to it and with forward slashes: those git tracks, and new ones it does not
-/// ignore. Without git, what lies there. Names that cannot be shown as they are, are left out.
+/// Tracked ones, and new ones that git does not ignore. Without git, what lies there. None that `visible` changes.
 // shortcut: leaves out what is over `LIST_FILES` or `NAME_BYTES`, let git filter by what was typed if projects get there.
 pub fn files(folder: &Path) -> Res<Vec<String>> {
     if !folder.is_dir() {
@@ -187,7 +179,7 @@ pub fn files(folder: &Path) -> Res<Vec<String>> {
     }
 }
 
-/// The same, but an error where git cannot say it. With `only` just that file, by its name in the list, or nothing.
+/// Fails where git cannot say it. With `only` just that file, by its name in the list, or nothing.
 pub fn git_files(folder: &Path, only: Option<&str>) -> Res<Vec<String>> {
     Repo::open(folder)?.files(folder, only)
 }
@@ -227,12 +219,12 @@ impl Repo {
     }
 }
 
-/// Whether `files` probably left some out, because there are too many.
+/// Whether `files` probably left some out.
 pub fn is_full(files: &[String]) -> bool {
     files.len() >= LIST_FILES || files.iter().map(|path| path.len() + 3).sum::<usize>() + 1024 > NAME_BYTES
 }
 
-/// What lies in a folder without git, the nearest first. Follows no links and leaves out hidden folders.
+/// The nearest first. Follows no links and leaves out hidden folders.
 fn walk(folder: &Path) -> Vec<String> {
     let begun = Instant::now();
     // A folder that holds the person's whole home is no project, and macOS asks the person about some folders in there.
@@ -278,8 +270,7 @@ pub fn branches(folder: &Path) -> Res<(String, String)> {
     Ok((current, base))
 }
 
-/// The same for many files, in their order, and much faster than one after the other. Where it is not too much, a diff
-/// has the whole file and not only the lines near a change.
+/// Much faster than one `diff` after the other. A diff has the whole file where that is not too much.
 pub fn diffs(folder: &Path, scope: &Scope, files: &[FileChange]) -> Res<Vec<Result<Diff, String>>> {
     if let Scope::Known(_) = scope {
         return Ok(files.iter().map(|file| diff(folder, scope, file).map_err(|e| e.to_string())).collect());
@@ -346,11 +337,8 @@ pub fn is_inside(path: &str) -> bool {
         && Path::new(path).components().all(|part| matches!(part, Component::Normal(_)))
 }
 
-/// What to compare for one session, in the list and in the diffs alike. `commits` are its own, the newest first; some may
-/// be gone, or in another repository. `edited` is as in `session_files`.
-///
-/// Work that is not on the default branch yet is what `Branch` shows. After a push or a merge it begins before the
-/// session's first commit instead, and has what others changed since then in the same files.
+/// `commits` are its own, the newest first; some may be gone, or in another repository. After a push or a merge it
+/// begins before the first of them, and has what others changed since then in the same files.
 pub fn session_scope(folder: &Path, commits: &[String], edited: &[String]) -> Res<Scope> {
     scope_in(&Repo::open(folder)?, folder, commits, edited)
 }
@@ -389,8 +377,7 @@ fn scope_in(repo: &Repo, folder: &Path, commits: &[String], edited: &[String]) -
     Ok(repo.before(&part)?.map_or(Scope::Session, |from| Scope::Between { from, to }))
 }
 
-/// The same in another checkout of the repository, for a session whose own folder is gone: only what its commits hold,
-/// never the files on disk, which are not its own. None when none of the commits is there.
+/// For a session whose own folder is gone: only what its commits hold, never the files on disk, which are not its own.
 pub fn committed_scope(folder: &Path, commits: &[String]) -> Res<Option<Scope>> {
     let ids: Vec<&str> = commits.iter().map(String::as_str).filter(|id| is_id(id)).collect();
     if ids.is_empty() {
@@ -404,8 +391,8 @@ pub fn committed_scope(folder: &Path, commits: &[String]) -> Res<Option<Scope>> 
     Ok(Some(from.map_or_else(|| Scope::Commit(newest.into()), |from| Scope::Between { from, to: Some(newest.into()) })))
 }
 
-/// Keeps the files one session edited. `edited` holds paths as the graph stores them: relative to the repository
-/// or to the session's folder, or absolute with or without the leading slash for a file outside that folder.
+/// `edited` holds paths as the graph stores them: relative to the repository or to the session's folder, or absolute
+/// with or without the leading slash.
 // shortcut: in a session folder below the root, "src/a.rs" can mean two files and both are kept; read it only as
 // relative to the root once no graph holds paths relative to the folder.
 pub fn session_files(folder: &Path, files: Vec<FileChange>, edited: &[String]) -> Res<Vec<FileChange>> {

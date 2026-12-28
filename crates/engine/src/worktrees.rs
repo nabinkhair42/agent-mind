@@ -29,8 +29,7 @@ impl App {
             .is_some_and(|(root, own)| root.parent().and_then(Path::parent) == Some(&own))
     }
 
-    /// The branches a task in a new worktree can begin on, as full names, the one that is checked out in `folder` first.
-    /// Fails for a folder without git or without commits.
+    /// As full names, the one that is checked out in `folder` first. Fails for a folder without git or without commits.
     pub fn starts(&self, folder: &str) -> Reply<Vec<String>> {
         git::starts(Path::new(folder)).map_err(text)
     }
@@ -164,7 +163,7 @@ fn folder_name(main: &Path) -> String {
     if name.is_empty() { "project".into() } else { name.into() }
 }
 
-/// Says what the task is, with nothing that git or a file system reads in its own way.
+/// With nothing that git or a file system reads in its own way.
 fn branch_name(task: &str, id: &str) -> String {
     // A tagged session stands in the text as a quote.
     let first = task.lines().find(|line| !line.trim().is_empty() && !line.starts_with('>')).unwrap_or_default();

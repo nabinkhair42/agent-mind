@@ -22,7 +22,6 @@ pub fn money_short(n: i64) -> String {
     }
 }
 
-/// The name of a window: "5 hours", "Week".
 pub fn span(minutes: i64) -> String {
     match minutes {
         0 => "Spending limit".into(),
@@ -50,7 +49,7 @@ pub fn told(left: &Allowance, now: i64) -> Option<String> {
     (now - left.at >= FRESH).then(|| format!("{} ago", ago(left.at, now)))
 }
 
-/// All windows in one line: "5 hours 62%, week 31% used · 3 h ago". None when nothing is known now.
+/// "5 hours 62%, week 31% used · 3 h ago". None when nothing is known now.
 pub fn left(left: &Allowance, now: i64) -> Option<String> {
     let known = left.windows.iter().filter_map(|window| Some(format!("{} {}%", span(window.minutes), window.used?)));
     let known =

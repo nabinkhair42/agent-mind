@@ -15,9 +15,8 @@ pub(super) const QUIET: i64 = 300;
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Does {
-    /// It is at it, or waits for its person.
+    /// Also while it waits for its person.
     Works,
-    /// It is open and has nothing to do.
     Rests,
     Closed,
     Unknown,

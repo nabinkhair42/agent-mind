@@ -253,7 +253,7 @@ impl Menu {
         match item.take {
             Some(take) if item.stays => window.defer(cx, move |window, cx| take(window, cx)),
             Some(take) => {
-                // Closing gives the keyboard back first, so what this opens can have it. And whoever is told reads this menu.
+                // Closing gives the keyboard back first, so what this opens can have it. Who is told reads this menu.
                 cx.emit(DismissEvent);
                 window.defer(cx, move |window, cx| take(window, cx));
             }

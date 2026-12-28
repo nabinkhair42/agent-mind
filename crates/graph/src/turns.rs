@@ -42,12 +42,11 @@ impl Why {
     }
 }
 
-/// What a session may do without asking, and goes on with when a follow-up starts it again.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
 pub enum Rights {
     Read,
     Write,
-    /// It may do everything that the person can do on this computer.
+    /// Everything that the person can do on this computer.
     Full,
 }
 
@@ -62,8 +61,8 @@ impl Rights {
         Self::ALL.iter().find(|(_, known)| *known == name).map(|(rights, _)| *rights)
     }
 
-    /// From a permission mode of Claude Code, only where it plainly is one of the three: the others ask or judge each
-    /// time. `bypassPermissions` is none of them either: that takes the person's own yes.
+    /// Only where it plainly is one of the three: the others ask or judge each time. `bypassPermissions` is none of
+    /// them either: that takes the person's own yes.
     pub(crate) fn of_claude(mode: &str) -> Option<Self> {
         match mode {
             "plan" => Some(Self::Read),

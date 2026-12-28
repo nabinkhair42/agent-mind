@@ -191,7 +191,6 @@ fn faster_queries_answer_the_same() {
         let (session, at) =
             (format!("session:{}{i}", if i % 3 == 0 { "@1/" } else { "" }), format!("2026-04-01T00:{:02}", i / 4));
         put_node(&tx, &session, "session", &format!("Title {i}"), "", &at).unwrap();
-        // Some are in two projects, and some in none.
         for project in ["me/old", "me/new"].iter().take(i % 4) {
             put_edge(&tx, &session, "in", &format!("project:{project}"), &at).unwrap();
         }
@@ -349,7 +348,6 @@ fn three_hundred_sub_agents_are_listed_quickly_and_working_ones_first() {
     let page = messages(&store.conn, "subagent:a/7", Place::Latest).unwrap();
     assert_eq!((page.messages.len(), page.older, files(&store.conn, "subagent:a/7").unwrap().len()), (60, true, 20));
     drop(store);
-    // Many messages of sub-agents, and still only sessions here.
     assert_eq!(graph.sessions(&live).unwrap().len(), 3);
     assert_eq!(graph.search("coupons", &HashSet::new()).unwrap()[0].more, Some(148));
 }

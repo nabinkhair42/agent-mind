@@ -70,7 +70,6 @@ async fn a_removal_reaches_a_computer_that_was_offline() {
     eventually("b to drop the removed device", async || !knows(&b, &id).await).await;
     assert!(x.sync_with(&b_id).await.unwrap_err().to_string().contains("no longer knows this device"));
     assert!(x.follow_up(&b_id, "r1", "s", "hi", &Choice::default()).await != Delivery::Done);
-    // Nor does it get anywhere by naming one computer as the target while calling another.
     assert!(x.new_task(&a.id(), "r2", "claude", "/work/shop", "hi", &Choice::default()).await.is_err());
     assert!(app.0.lock().unwrap().is_empty());
     assert!(a.remove(&a.id()).await.is_err() && a.remove("nobody").await.is_err());
@@ -118,7 +117,6 @@ async fn a_removed_computer_that_struck_first_is_out_once_its_victim_is_back() {
     a.wake.send_replace(());
     eventually("ben to drop the stolen device", async || !knows(&b, &x.id()).await).await;
     assert!(knows(&b, &a.id()).await && knows(&a, &b.id()).await);
-    // It cannot come back through what it says about others, nor through a member who has not heard yet.
     let gone = x.id();
     b.learn(&a.id(), hello(std::slice::from_ref(&gone), &[])).await.unwrap();
     assert!(!knows(&b, &gone).await && x.sync_with(&b.id()).await.is_err());

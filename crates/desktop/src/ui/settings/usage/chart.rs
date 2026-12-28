@@ -49,7 +49,7 @@ impl Plot for Smooth {
     }
 }
 
-/// `times` are as in `Used`, and `values` the tokens of each, or their `cost`.
+/// `times` are as in `Used`.
 pub fn draw(times: &[String], values: &[i64], cost: bool, cx: &App) -> Div {
     let theme = cx.theme();
     let today = times.last().map(|last| last.split(' ').next().unwrap_or_default()).unwrap_or_default();
@@ -93,7 +93,6 @@ pub fn draw(times: &[String], values: &[i64], cost: bool, cx: &App) -> Div {
     let lines = (0..=LINES).map(|n| {
         name().right_0().top(relative(1. - n as f32 / LINES as f32)).mt(-theme::APART / 2.).child(short(step * n))
     });
-    // The first, the middle and the last are enough to find the others.
     let last = times.len().saturating_sub(1);
     let below = [0, last.div_ceil(2), last]
         .into_iter()

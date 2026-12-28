@@ -11,9 +11,7 @@ pub(super) const LINE_CHARS: usize = 4_000;
 
 const BIG_FILE: u64 = 64 << 20;
 
-/// Shows what would otherwise be invisible or would reorder the text around it: control characters become their
-/// Unicode pictures (␀ ␛ ␡), and hidden or direction-changing characters become their code, <U+202E>. Tabs stay.
-/// Bytes that are not UTF-8 have already become �.
+/// Control characters become their Unicode pictures (␀ ␛ ␡), hidden or direction-changing ones their code, <U+202E>.
 pub fn visible(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     for c in text.chars() {
@@ -109,8 +107,7 @@ pub(super) fn measure(path: &Path) -> io::Result<(u32, bool)> {
     }
 }
 
-/// A whole file as a diff in which every line stayed the same, so that it is cut and made visible like one. None when it
-/// is binary, judged the way git does.
+/// With every line as one that stayed the same, so that it is cut and made visible like a diff. None when it is binary.
 pub fn whole(file: &[u8]) -> Option<Diff> {
     if file[..file.len().min(8000)].contains(&0) {
         return None;

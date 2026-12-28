@@ -45,7 +45,6 @@ fn main() {
     std::fs::create_dir_all(&project).unwrap();
     std::fs::create_dir_all(&data).unwrap();
     let source = make(&case, &project, &data);
-    // Its commits are known, but git finds nothing of them.
     let lost = case == "lost";
     // It is not started, so it reads no sessions and asks no agents.
     let backend = Arc::new(
@@ -99,7 +98,7 @@ fn main() {
     });
 }
 
-/// Prints when the panel changed, when each frame was drawn and how long that took, all in milliseconds.
+/// All in milliseconds: when the panel changed, when each frame was drawn, and how long that took.
 #[cfg(feature = "frame-times")]
 fn frame_times(cx: &mut App) {
     use gpui_kit::profiler::{FrameEvent, FrameTimingCollector};
@@ -287,7 +286,6 @@ fn key(lines: usize, new: &[usize]) -> String {
     format!("-----BEGIN PRIVATE KEY-----\n{}-----END PRIVATE KEY-----\n", (0..lines).map(line).collect::<String>())
 }
 
-/// The cart before discounts.
 fn in_cents() -> String {
     let start = TOTAL.find("    #[test]\n    fn a_discount").unwrap();
     format!("{}}}\n", TOTAL[..start].trim_end().to_string() + "\n")

@@ -94,7 +94,6 @@ pub fn card(session: &Session, shared: &Shared, window: &Window, cx: &App) -> Di
 struct Preview {
     session: Arc<Session>,
     shared: Shared,
-    /// The name in the text.
     of: Bounds<Pixels>,
     above: bool,
 }

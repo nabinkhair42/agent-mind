@@ -23,7 +23,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 use std::{env, fs};
 
-/// What stands in every login file here. It must never get anywhere else.
+/// It must never get anywhere else.
 const LOGIN: &str = "made-up-login";
 
 fn main() {
@@ -201,7 +201,6 @@ fn two_accounts_never_mix() {
     assert_eq!(shell[0], ("CLAUDE_CONFIG_DIR".into(), work.folder.to_str().unwrap().into()));
     assert_eq!(shell[1], ("CLAUDE_CODE_OAUTH_TOKEN".into(), String::new()));
 
-    // Each takes a second with the real program, so nobody waits for one after the other.
     let missing = AgentState::Found { version: "2.1.358".into(), follow_ups: FollowUps::ModMissing };
     assert_eq!(state_of(&data, Agent::Claude, false), missing);
     lab.asked("claude");
@@ -268,7 +267,6 @@ fn two_accounts_never_mix() {
     lab.look(&work.folder, &copy);
     assert!(copy_to(&lab.store, &lab.homes, &copy, Some(&work), "Continue").is_err(), "it has that account already");
 
-    // Codex, whose lists differ.
     let listed = |own: Option<&Path>| models(&lab.homes, Agent::Codex, own).unwrap()[0].id.clone();
     assert_eq!([listed(None), listed(Some(&codex.folder)), listed(None)], ["gpt-usual", "gpt-work", "gpt-usual"]);
     lab.asked("codex");

@@ -193,7 +193,6 @@ fn thinks(agent: Agent, row: &Value) -> Option<Did> {
     thought(agent, row).map(|(text, ms)| Did::Thought { id: id.into(), text, ms })
 }
 
-/// What the conversation shows of it, see `ingest::said`.
 fn speaks<'a>(row: &Value, texts: impl IntoIterator<Item = &'a str>) -> Vec<Did> {
     let place = format!("{}{}", row["timestamp"], row["step_index"]);
     let mut out = Vec::new();

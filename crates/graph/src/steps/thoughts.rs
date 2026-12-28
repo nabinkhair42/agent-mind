@@ -65,7 +65,7 @@ pub(crate) fn thought_id(row: &Value) -> Option<&str> {
     p["item"]["id"].as_str().or(p["id"].as_str())
 }
 
-/// Splits off the title that some agents put before a thought, as `**Title**` on a line of its own.
+/// Some agents put `**Title**` before a thought, on a line of its own.
 pub fn titled(text: &str) -> (&str, &str) {
     match text.trim_start().strip_prefix("**").and_then(|text| text.split_once("**")) {
         Some((title, rest))

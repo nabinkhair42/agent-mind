@@ -12,7 +12,6 @@ use agentmind::turns::{self, Why};
 use rusqlite::OptionalExtension;
 use std::path::{Path, PathBuf};
 
-/// So often in a row, without an answer in between.
 const TRIES: u32 = 3;
 const CUT: &str = "This was cut off when AgentMind ended.";
 const ENOUGH: &str = "This was cut off three times and got no answer. Open the session to go on.";

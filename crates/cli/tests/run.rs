@@ -1,5 +1,3 @@
-//! Starts the real `agentmind run`, in a made-up home without agents.
-
 use std::io::{BufRead, BufReader};
 use std::process::{Child, Command, Stdio};
 
@@ -9,7 +7,7 @@ fn one_engine_runs_for_each_folder_and_stops_when_asked() {
     std::fs::create_dir_all(&home).unwrap();
     let call = |args: &[&str]| {
         let mut command = Command::new(env!("CARGO_BIN_EXE_agentmind"));
-        // No agent can be found, and the person's own folders are out of reach.
+        // The person's own agents and folders are out of reach.
         command
             .args(args)
             .env("PATH", &home)

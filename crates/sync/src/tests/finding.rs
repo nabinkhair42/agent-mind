@@ -69,7 +69,6 @@ async fn both_find_each_other_after_both_were_closed_without_servers() {
     assert_eq!([&a, &b].map(|team| addr(team)), ports, "each one keeps its port");
     both_online(&a, &b).await;
 
-    // Another program takes the port while ana is closed. Ana calls ben from another one.
     stop(a, ra).await;
     let _other = take_port(&ports[0]).await;
     let (a, _ra) = net.start("ana").await;
@@ -117,7 +116,6 @@ async fn a_member_cannot_choose_whom_others_call_nor_cut_them_off() {
     keep_address(&held(&a.store), &id, &says(&all).addr);
     assert_eq!(a.address_of(&id).await.unwrap(), want);
 
-    // With few places, the relay and the address that the internet sees come first.
     let many: Vec<String> = (1..9).map(|n| format!("10.0.0.{n}:7777")).collect();
     let many: Vec<&str> = many.iter().map(String::as_str).chain(["203.0.113.9:7777", &relay]).collect();
     let few = possible(says(&many).addr, &a.relays().await.unwrap(), MAX_HINTS);
@@ -140,7 +138,6 @@ async fn a_member_cannot_choose_whom_others_call_nor_cut_them_off() {
     assert_eq!(hinted(team(&"x".repeat(2000))), 0);
 }
 
-/// Many that cannot be reached, for example because a member made them up.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_newcomer_is_seen_at_once_beside_many_that_cannot_be_reached() {
     let net = Net::without_servers();

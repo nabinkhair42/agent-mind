@@ -37,7 +37,6 @@ pub enum Kind {
     /// Several files read and searches in a row, as one step. Only the window makes these.
     Looked,
     Changed,
-    /// Started an agent.
     Asked,
     Used,
     Committed,
@@ -93,7 +92,6 @@ pub(crate) fn transcripts(conn: &Connection, owner: &str) -> Result<(Vec<String>
         Some(ids) => ids,
         None => ("", owner.strip_prefix("session:").unwrap_or(owner)),
     };
-    // The reader keeps the end of a long name, see `session_id`.
     let short = own.get(own.len().saturating_sub(36)..).unwrap_or(own);
     let paths: Vec<String> = conn
         .prepare_cached("SELECT path FROM source WHERE session IN (?1, ?2) ORDER BY modified DESC")?

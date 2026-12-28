@@ -116,7 +116,6 @@ fn cut(store: &Store, homes: &Homes, message: &Message, text: &str, choice: &Cho
             let folder = known_project(store, &message.cwd)?;
             match claude_copy(store, message, own, &folder, ends)? {
                 Some((copy, transcript)) => (copy, Some(transcript)),
-                // Nothing was said before it.
                 None => return start_in(store, homes, agent, &folder, account.as_ref(), text, choice),
             }
         }
@@ -213,7 +212,6 @@ fn claude_copy(
     let new = uuid()?;
     let at = format!("--resume-session-at={keep}");
     let mut args = vec!["--safe-mode", "-p", "--resume", message.session, &at, "--fork-session", "--session-id", &new];
-    // The copy goes on in the mode that its last row names.
     let mode = claude::last_mode(path)?;
     args.extend([
         "--permission-mode",

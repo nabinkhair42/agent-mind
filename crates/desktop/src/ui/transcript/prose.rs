@@ -78,7 +78,6 @@ pub fn prose(
                 .font_family(theme.mono_font_family.clone())
                 .text_size(theme.mono_font_size),
         )
-        // The language and Copy lie over the corner of the code under the pointer, and take no line of their own.
         .code_block_actions(|block, window, cx| {
             let keyboard = window.last_input_was_keyboard();
             // Out of the layout, because the kit paints a ground as large as this, also while nothing of it is seen.

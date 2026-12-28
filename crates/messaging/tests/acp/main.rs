@@ -504,7 +504,6 @@ fn sessions_run_over_the_protocol() {
         steps::record(&read.conn, "session:made-cursor").unwrap().unwrap().output(&steps[0].id).unwrap().unwrap();
     assert_eq!(output.text.as_deref(), Some("cart.rs"));
 
-    // The commands of each agent know which session is theirs.
     let askers = got("askers");
     for (_, _, session, ..) in &all {
         assert!(askers.contains(&format!("{session} {session}")), "{session}: {askers:?}");

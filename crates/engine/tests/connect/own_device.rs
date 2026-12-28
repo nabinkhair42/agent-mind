@@ -1,5 +1,3 @@
-//! What a device of the same person can do that a teammate's cannot.
-
 use super::{Computer, direct, open, session, until, work};
 use agentmind::store::Store;
 use agentmind_engine::app::{Choice, Given, Link, Mode, Model, Pick};
@@ -51,7 +49,6 @@ pub fn its_words_join_the_running_turn(root: &Path) {
     until("ana hears that it went in", 10, || last().given == Some(Given::Now) && !foreign());
 }
 
-/// Ana chooses for a finished session of ben. He has it at once, and it is gone on both when his record shows it.
 pub fn a_choice_is_the_same_on_both(root: &Path) {
     println!("A choice for the next message:");
     let network = direct();
@@ -72,7 +69,6 @@ pub fn a_choice_is_the_same_on_both(root: &Path) {
     };
     let is = |one: &Computer, id: &str, want: &[&str]| ids(one, id).is_some_and(|ids| ids == want);
 
-    // Each has to call the other device their own.
     ben.app.overview().unwrap();
     for (ana_says, ben_says) in [(false, false), (true, false), (false, true)] {
         mine(&ana, ana_says);
@@ -98,7 +94,6 @@ pub fn a_choice_is_the_same_on_both(root: &Path) {
     ben.app.pick(&here, mode("bypassPermissions", ""), false);
     until("ben took one back", 3, || is(&ana, &there, &["opus"]));
 
-    // One that is offline tells it later, and what was chosen after that counts.
     let folders = ana.folders.clone();
     drop(ana);
     ben.app.pick(&here, mode("plan", "Plan"), true);
@@ -116,7 +111,6 @@ pub fn a_choice_is_the_same_on_both(root: &Path) {
     let (ana, ben) = (open(root, "ana", &network), open(root, "ben", &network));
     until("ben hears it after both were closed", 30, || is(&ben, &here, &["acceptEdits", "opus"]));
 
-    // A message leaves with the model, and the session's record shows it.
     is_open(&ben);
     let opus = Choice { model: Some("opus".into()), ..Choice::default() };
     ana.app.send(&there, "with opus", &opus).unwrap();
@@ -125,7 +119,7 @@ pub fn a_choice_is_the_same_on_both(root: &Path) {
     let row = r#"{"type":"assistant","timestamp":"2026-01-02T04:05:05Z","requestId":"r","message":{"id":"m","model":"claude-opus-5-5","usage":{"input_tokens":4,"output_tokens":6},"content":[{"type":"text","text":"Done"}]}}"#;
     fs::write(&written, fs::read_to_string(&written).unwrap() + row + "\n").unwrap();
     until("the choice is gone on both", 30, || {
-        [&ana, &ben].iter().for_each(|one| drop(one.app.overview().unwrap())); // As the window does after each change.
+        [&ana, &ben].iter().for_each(|one| drop(one.app.overview().unwrap()));
         is(&ben, &here, &["acceptEdits"]) && is(&ana, &there, &["acceptEdits"])
     });
     let context = ana.app.context(&there).unwrap().expect("ben's record has numbers");

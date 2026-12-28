@@ -2,11 +2,10 @@
 
 use std::path::{Component, Path, PathBuf};
 
-/// A linked worktree: a second checkout that shares the history of its repository.
 #[derive(Clone, PartialEq, Debug)]
 pub struct Worktree {
     pub root: PathBuf,
-    /// The checkout that the repository itself is in. None when it is in none, as with a bare repository.
+    /// None when the repository itself is in no checkout, as with a bare one.
     pub main: Option<PathBuf>,
     /// None when a commit is checked out without a branch.
     pub branch: Option<String>,
@@ -14,7 +13,7 @@ pub struct Worktree {
     pub ours: bool,
 }
 
-/// The linked worktree that a folder is in. None in a main checkout, outside git, and when the folder is gone.
+/// None in a main checkout, outside git, and when the folder is gone.
 pub fn of(folder: &Path) -> Option<Worktree> {
     let root = folder.ancestors().find(|folder| folder.is_absolute() && folder.join(".git").exists())?;
     let own = own(root)?;

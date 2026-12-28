@@ -12,7 +12,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use std::time::{Duration, Instant};
 
-/// A long transcript takes a moment to read, and most of the time nobody is doing that.
+/// It rests so many times as long as the reading took, because a long transcript takes a moment.
 const REST: u32 = 20;
 const LEAST_REST: Duration = Duration::from_secs(1);
 
@@ -73,7 +73,6 @@ impl InContext {
                 let begun = Instant::now();
                 let found = cx.background_spawn(async move { backend.context(&id) }).await;
                 let _ = this.update(cx, |this, cx| {
-                    // What is there already stays when it cannot be read now.
                     if found.is_ok() || !matches!(this.found, Some(Ok(_))) {
                         this.found = Some(found);
                         cx.notify();
@@ -109,7 +108,6 @@ impl InContext {
         let card = v_flex().gap(theme::CLOSE);
         let found = match &self.found {
             Some(Ok(Some(found))) => found,
-            // As high as what comes.
             None if self.reading.is_some() => {
                 let rows = [0.5, 0.35, 0.4].map(|width| row().child(parts::bar(relative(width), cx)));
                 return Some(

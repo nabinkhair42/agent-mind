@@ -1,5 +1,5 @@
-//! What a person wrote, from the first letter until the agent's own record shows it. The texts that were not sent yet
-//! are kept on this computer over a restart, each through the secret filter.
+//! What a person wrote, until the agent's own record shows it. The texts that were not sent yet are kept on this
+//! computer over a restart, each through the secret filter.
 
 mod choices;
 mod sent;
@@ -19,10 +19,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex, PoisonError};
 
 const FILE: &str = "drafts.json";
-/// For so many seconds after a message left with another model, the session's record may still say nothing about it.
+/// In seconds. So long the session's record may say nothing about another model with which a message left.
 const SHOWS: i64 = 120;
 
-/// What a chip in a sentence stands for.
 #[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
 pub enum Named {
     File(String),
@@ -43,8 +42,8 @@ pub struct Mentioned {
     pub about: Option<String>,
 }
 
-/// The text as the agent gets it: what the sessions in it are stands below the sentence. `ask` says it for the agent that
-/// gets this text. What is known was said for another one, perhaps on another computer, so it only fills in.
+/// What the sessions in the text are stands below the sentence. `ask` says it for the agent that gets this text. What
+/// is known was said for another one, perhaps on another computer, so it only fills in.
 pub fn whole(text: &str, named: &[Mentioned], ask: impl Fn(&str) -> Reply<String>) -> Reply<String> {
     named.iter().try_fold(text.to_string(), |text, Mentioned { name, id, about }| {
         let about = ask(id).or_else(|why| about.clone().ok_or(why))?;
@@ -60,8 +59,8 @@ fn joined<'a>(texts: impl IntoIterator<Item = &'a str>) -> String {
     texts.into_iter().filter(|text| !text.trim().is_empty()).collect::<Vec<_>>().join("\n\n")
 }
 
-/// The words of a message, to find it again in the agent's own record: without a teammate's name above it, and without
-/// its line breaks. The record can cut a long one.
+/// To find a message again in the agent's own record: without a teammate's name above it, and without its line breaks.
+/// The record can cut a long one.
 pub fn plain(text: &str) -> Arc<str> {
     let words = sent_by("Follow-up", text).map_or(text, |(_, words)| words);
     hide(split(&noted(words)).1)
@@ -74,7 +73,6 @@ pub fn plain(text: &str) -> Arc<str> {
         .into()
 }
 
-/// A waiting follow-up that is being given new words.
 #[derive(Clone, Debug)]
 pub struct Edit {
     pub followup: i64,
@@ -90,8 +88,8 @@ impl Edit {
         !self.now.trim().is_empty() && self.now.trim() != self.was.trim()
     }
 
-    /// The agent took the follow-up before the change was saved: what the box holds now, and what the person has to know.
-    /// New words are not lost and not sent either. They stand before the draft that waited, and the person decides.
+    /// The agent took the follow-up before the change was saved. New words are not lost and not sent either: they stand
+    /// before the draft that waited, and the person decides.
     fn overtaken(self, failed: bool, draft: &str) -> (String, &'static str) {
         let says = match (self.changed(), failed) {
             (true, false) => {
@@ -111,17 +109,17 @@ impl Edit {
 pub struct Drafts {
     /// By session, and a new task by a key of its own.
     texts: BTreeMap<String, String>,
-    /// The files and sessions that were chosen, by their words in a sentence. A draft that comes back shows them as before.
+    /// By their words in a sentence. A draft that comes back shows its files and sessions as before.
     pub named: BTreeMap<String, Named>,
-    /// The session that the next task goes on with. The agent gets more about it than about one that is only named, because
-    /// it never saw that session.
+    /// The next task goes on with it. The agent gets more about it than about one that is only named, because it never
+    /// saw that session.
     pub handed: Option<Mentioned>,
     chosen: BTreeMap<String, Chosen>,
     modes: BTreeMap<String, ChosenMode>,
-    /// What was chosen here, or taken back, and the engine does not know yet, by session.
+    /// By session: what was chosen here, or taken back (false), and the engine does not know yet.
     #[serde(skip)]
     pub picks: Vec<(String, Pick, bool)>,
-    /// By session: the other agent that its next text goes to, and with which model.
+    /// By session: the other agent that its next text goes to.
     #[serde(skip)]
     pub others: BTreeMap<String, (Agent, Picked)>,
     /// By session. The draft waits meanwhile and comes back.
@@ -151,7 +149,7 @@ impl Drafts {
         });
     }
 
-    /// What goes to the disk: also a text that left the box, until it is safe in the queue.
+    /// Also a text that left the box, until it is safe in the queue.
     fn kept(&self) -> Self {
         let keys = self.texts.keys().chain(self.sent.keys());
         let text = |key: &String| {
@@ -189,7 +187,6 @@ impl Drafts {
         }
     }
 
-    /// Nothing is kept for sessions that the person deleted.
     pub fn drop_all(&mut self, ids: &[String]) {
         for id in ids {
             // Also what an edit of one of its messages said.
@@ -206,13 +203,13 @@ impl Drafts {
         }
     }
 
-    /// Puts a text back into the box, before what was typed since.
+    /// Before what was typed since.
     pub fn give_back(&mut self, key: &str, text: &str) {
         let both = joined([text, self.text(key)]);
         self.write(key, both);
     }
 
-    /// Something for the box of a session that is not on the screen now: for the follow-up that is edited there, or the draft.
+    /// For a session that is not on the screen now: for the follow-up that is edited there, or the draft.
     pub fn add_later(&mut self, key: &str, text: &str) {
         match self.edits.get_mut(key) {
             Some(edit) => edit.now = joined([edit.now.as_str(), text]),
@@ -232,8 +229,8 @@ impl Drafts {
         self.problems.get(key)
     }
 
-    /// A text that was sent, without the quotes below it about its sessions, so that changing it shows the sentence and its
-    /// chips. The quotes say which sessions these are, also after a restart.
+    /// Without the quotes below it, so that changing it shows the sentence and its chips. The quotes say which sessions
+    /// these are, also after a restart.
     pub fn sentence(&mut self, text: &str) -> String {
         for (id, name) in mention::quoted(text) {
             self.named.entry(name.into()).or_insert_with(|| Named::Session { id: id.into(), about: None });
@@ -241,7 +238,7 @@ impl Drafts {
         mention::sentence(text).into()
     }
 
-    /// The change cannot be saved any more, because its follow-up left. The box holds a text again.
+    /// Its follow-up left, so the change cannot be saved any more.
     pub fn overtaken(&mut self, key: &str, queue: &[Followup]) -> bool {
         let late = self.edits.get(key).is_some_and(|edit| !queue.iter().any(|f| f.id == edit.followup && f.editable));
         let Some(edit) = self.edits.get(key).filter(|_| late).cloned() else { return false };

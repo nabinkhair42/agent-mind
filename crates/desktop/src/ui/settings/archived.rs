@@ -26,7 +26,7 @@ const ALL: &str = "";
 pub struct Archived {
     shared: Shared,
     sessions: Vec<Arc<Session>>,
-    /// How many are archived, also those that the filter hides.
+    /// Also those that the filter hides.
     count: usize,
     rows: Vec<(Arc<Session>, i64)>,
     /// The top of the page, then the rows or one line in their place, then the space below them.
@@ -176,7 +176,6 @@ impl Archived {
         column(page).into_any_element()
     }
 
-    /// One row, with the part of the tray and of its surface that lies around it.
     fn row(&self, ix: usize, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let row = match self.rows.get(ix) {
             Some((session, at)) => self.session(ix, session, *at, window, cx),

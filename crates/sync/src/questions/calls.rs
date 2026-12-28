@@ -185,7 +185,7 @@ impl Team {
         Ok(diffs)
     }
 
-    /// The files in a folder that `live` listed, relative to it and with forward slashes.
+    /// Relative to a folder that `live` listed, with forward slashes.
     pub async fn files(&self, computer: &str, folder: &str) -> Res<Vec<String>> {
         self.ask(computer, &Ask::Files { folder: folder.into() }).await
     }

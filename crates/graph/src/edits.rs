@@ -16,7 +16,6 @@ const MOST: usize = 32 << 20;
 
 #[derive(Clone, PartialEq, Debug)]
 pub struct Edited {
-    /// As `Wrote::read` was told to name it.
     pub path: String,
     pub what: What,
 }
@@ -24,7 +23,7 @@ pub struct Edited {
 #[derive(Clone, PartialEq, Debug)]
 pub enum What {
     Whole(String),
-    /// The places that it changed: what stood there, and what stands there now.
+    /// What stood there, and what stands there now.
     Parts(Vec<(String, String)>),
     Deleted,
 }
@@ -145,7 +144,6 @@ impl What {
                 *text = if all { text.replace(&old, &new) } else { text.replacen(&old, &new, 1) }
             }
             (Act::Change { old, new, .. }, Self::Parts(parts)) => {
-                // It changed again what it wrote before.
                 match parts.iter_mut().find(|(_, text)| !old.is_empty() && text.contains(&old)) {
                     Some((_, text)) => *text = text.replacen(&old, &new, 1),
                     None => parts.push((old, new)),

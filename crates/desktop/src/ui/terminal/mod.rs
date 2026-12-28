@@ -35,7 +35,7 @@ use std::sync::Arc;
 const WHEEL: u8 = 64;
 const MOVES: u8 = 32;
 
-/// The keys that belong to the shell here, although they do something else in the rest of the window.
+/// The rest of the window does something else with these keys.
 pub fn bind_keys(cx: &mut App) {
     let everywhere = ["escape", "tab", "shift-tab", "shift-f10", "pageup", "pagedown"];
     cx.bind_keys(everywhere.map(|keys| KeyBinding::new(keys, NoAction, Some("Terminal"))));
@@ -72,7 +72,7 @@ enum State {
     Ended,
 }
 
-/// What the shell finds in its environment beside the usual. It is asked for away from the window's thread.
+/// Beside the usual. It is asked for away from the window's thread.
 pub type Environment = Arc<dyn Fn() -> Vec<(String, String)> + Send + Sync>;
 
 pub struct Terminal {
@@ -81,7 +81,6 @@ pub struct Terminal {
     state: State,
     work: Task<()>,
     typed: bool,
-    /// What `run` types when the shell is there.
     first: Option<String>,
     size: Option<Size>,
     /// Where its first letter was drawn, and how large a letter is.
@@ -91,7 +90,6 @@ pub struct Terminal {
     composing: String,
     /// The part of a line that the wheel has gone so far.
     wheel: f32,
-    /// The button that a program holds, or the person's own selection.
     held: Option<Held>,
 }
 
@@ -207,7 +205,7 @@ impl Terminal {
         });
     }
 
-    /// From the person's keyboard. The page goes back to its end, where it is seen.
+    /// The page goes back to its end, where it is seen.
     fn send(&mut self, bytes: Vec<u8>, cx: &mut Context<Self>) {
         if let Some(shell) = self.shell() {
             let mut screen = shell.screen.lock();
@@ -282,7 +280,7 @@ impl Terminal {
         Some(letters.at(*corner, at, self.size?))
     }
 
-    /// The program in the terminal wants the mouse for itself. With Shift it stays the person's.
+    /// With Shift the mouse stays the person's.
     fn takes_mouse(&self, held: Modifiers) -> bool {
         !held.shift && self.mode().intersects(TermMode::MOUSE_MODE) && self.mode().contains(TermMode::SGR_MOUSE)
     }

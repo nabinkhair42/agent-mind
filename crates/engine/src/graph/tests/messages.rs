@@ -131,7 +131,6 @@ fn a_message_has_the_work_since_the_one_before_it() {
         [None, None, Some(301)]
     );
 
-    // Where its agent can go on from.
     let ids = |path: &str| -> Vec<Option<String>> {
         store.conn.execute("UPDATE source SET path = ?1 WHERE session = 'b'", [path]).unwrap();
         read(Place::Latest).into_iter().map(|m| m.id).collect()
@@ -187,7 +186,6 @@ fn questions_come_with_the_start_of_their_answer() {
 fn search_finds_messages_commits_and_half_typed_words() {
     let graph = graph("search");
     let found = graph.search("coup", &HashSet::new()).unwrap();
-    // The commit, and two of the 150 messages.
     assert_eq!((found.len(), found[0].session.as_str(), found[0].more), (1, "session:a", Some(148)));
     let hits = &found[0].hits;
     assert_eq!((hits.len(), hits[0].kind.as_str(), hits[0].message), (3, "commit", None));
@@ -229,7 +227,6 @@ fn a_long_session_does_not_hide_the_others() {
             .map(|f| format!("{} {} {:?}", f.session, f.hits.len(), f.more))
             .collect::<Vec<_>>()
     };
-    // Of two equal ones the newer comes first.
     assert_eq!(found("coupons"), ["session:a 3 Some(148)", "session:c 1 Some(0)", "session:b 1 Some(0)"]);
     assert_eq!(found("basket"), ["session:b 3 Some(2)"]);
 }

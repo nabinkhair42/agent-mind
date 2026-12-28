@@ -68,7 +68,6 @@ fn sessions_here_and_on_another_computer_take_follow_ups() {
     alone::the_engine_ends(here);
 }
 
-/// This computer, with a session of Claude Code that asks something and one of Codex that is open.
 struct Here {
     root: PathBuf,
     folders: Folders,
@@ -82,7 +81,6 @@ struct Here {
     app: App,
     changes: Receiver<()>,
     graph: Store,
-    /// `ASKS` and `OPEN` as the graph names them.
     asks: String,
     open: String,
 }
@@ -194,7 +192,6 @@ impl Here {
         fs::read_to_string(self.root.join("codex-got")).unwrap()
     }
 
-    /// The open session has used up its credit until the time in `credit`.
     fn no_credit(&self) {
         turns::stops(&self.graph.conn, OPEN, turns::Why::Credit).unwrap();
         self.graph
@@ -208,7 +205,6 @@ fn credit() -> Paused {
     Paused::Credit { until: Some("2099-01-02 03:04".into()) }
 }
 
-/// A row of Codex in which the person says something.
 fn said(time: &str, text: &str) -> String {
     let content = format!(r#"[{{"text":"{text}"}}]"#);
     format!(

@@ -1,6 +1,5 @@
-//! Finds computers with small messages of our own, for networks and firewalls that mDNS does not get through. They go to
-//! everyone at once, to each address near this one, and again to each computer that was heard. A firewall lets in the
-//! answers to what its own computer sent, so it is enough when one of the two is open. They say what mDNS says as well.
+//! Finds computers with small messages of our own, for networks and firewalls that mDNS does not get through. A
+//! firewall lets in the answers to what its own computer sent, so it is enough when one of the two is open.
 
 use crate::contact::possible;
 use crate::nearby::{MAX_CALLS, MAX_SEEN, Seen};
@@ -44,7 +43,6 @@ struct Hello {
     name: String,
     /// It wants to hear the same from the other one.
     asks: bool,
-    /// The computer that it calls now.
     calls: Option<EndpointId>,
 }
 
@@ -113,8 +111,7 @@ pub(crate) async fn networks(log: Log) -> Vec<Net> {
     spawn_blocking(ask).await.unwrap_or_default()
 }
 
-/// The addresses to ask one by one: the 256 around this computer, or its whole network when that is smaller. Only at home
-/// or at work: a network with public addresses belongs to strangers.
+/// At most the 256 around this computer, and none in a network with public addresses: that belongs to strangers.
 fn around(nets: &[Net]) -> VecDeque<Ipv4Addr> {
     let own = nets.iter().map(|net| net.at).filter(|net| net.addr().is_private() || net.addr().is_link_local());
     let near = own.filter_map(|net| Some(Ipv4Net::new(net.addr(), net.prefix_len().max(24)).ok()?.hosts()));

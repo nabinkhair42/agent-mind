@@ -44,7 +44,6 @@ fn pictures_stand_above_the_text_and_other_files_in_it(cx: &mut TestAppContext) 
     let copy = &taken(&whole).1[0];
     assert!(std::fs::read(copy).unwrap() == png && Path::new(copy).starts_with(root.join("data")));
 
-    // For another computer a file is copied as well, and a folder stays. There can be only so many.
     add(of("b", Some("made-up")), vec![Source::Path(shop.join("plan.pdf")), Source::Path(shop.clone())], cx);
     cx.run_until_parked();
     let sent = chooser.read_with(cx, |chooser, cx| chooser.whole(cx));
@@ -66,7 +65,6 @@ fn pictures_stand_above_the_text_and_other_files_in_it(cx: &mut TestAppContext) 
     assert!(!chooser.read_with(cx, |chooser, _| chooser.has_pictures()));
     assert_eq!(noted(shared.drafts().text("a")), "[Picture]");
 
-    // A copy that is gone leaves the box.
     std::fs::remove_file(copy).unwrap();
     chooser.update(cx, |chooser, cx| chooser.show(&whole, cx));
     assert!(chooser.read_with(cx, |chooser, _| chooser.has_pictures()));

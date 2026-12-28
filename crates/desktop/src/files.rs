@@ -32,14 +32,12 @@ pub struct Named {
 }
 
 impl Named {
-    /// The folder with its last separator, and the name.
     pub fn parts(&self) -> (&str, &str) {
         self.path.split_at(self.path.rfind(['/', '\\']).map_or(0, |at| at + 1))
     }
 }
 
-/// None for what is no file by its name, such as a branch, a commit or a piece of code. It says nothing about whether the
-/// file exists, so the look of a text never changes.
+/// None for what is no file by its name. It does not ask whether the file exists, so the look of a text never changes.
 pub fn named(text: &str) -> Option<Named> {
     let text = without_scheme(text);
     let (path, line) = without_line(text);
@@ -55,7 +53,7 @@ pub fn named(text: &str) -> Option<Named> {
     Some(Named { path: path.into(), line, kind })
 }
 
-/// The address of a Markdown link or picture, in which other signs are written as `%20`.
+/// In the address of a Markdown link other signs are written as `%20`.
 pub fn linked(url: &str) -> Option<Named> {
     let (path, line) = without_line(without_scheme(url));
     let path = decoded(path);
@@ -221,7 +219,6 @@ pub fn among<'a>(changed: &'a [String], folder: Option<&Path>, path: &str) -> Op
     whole.or_else(|| found.next().is_none().then_some(first))
 }
 
-/// The files of pictures in a Markdown text, to read them before they come into view.
 pub fn pictures(text: &str) -> impl Iterator<Item = &str> {
     text.split("![").skip(1).filter_map(|rest| {
         let (_, rest) = rest.split_once("](")?;

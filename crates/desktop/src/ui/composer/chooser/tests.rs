@@ -101,7 +101,6 @@ fn a_skill_is_found_and_taken_within_a_text(cx: &mut TestAppContext) {
     }
     assert_eq!(page.read_with(cx, |page, _| page.sent), 0);
 
-    // What stands behind it stays, with one space between them.
     typed(&page, session(Agent::Claude), "from  now on", cx);
     page.update(cx, |page, cx| page.text.update(cx, |text, cx| text.set_selected_range(5..5, cx)));
     cx.simulate_input("/view");
@@ -166,7 +165,6 @@ fn only_skills_are_offered_within_a_text_and_in_a_new_task(cx: &mut TestAppConte
     cx.simulate_keystrokes("enter");
     assert_eq!(value(&page, cx), "$my-vercel-react ");
 
-    // Another agent has others.
     page.update_in(cx, |page, window, cx| {
         page.chooser.update(cx, |chooser, cx| {
             let why = |chooser: &Chooser| chooser.no_commands().map(String::from);

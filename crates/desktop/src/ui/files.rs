@@ -33,10 +33,10 @@ const SMALL_KEPT: usize = 60;
 /// writing it, or the other device was away.
 const AGAIN: Duration = Duration::from_secs(10);
 
-/// Someone wants to see what became of a file that the session changed, and the line that was named.
+/// A file that the session changed, and the line that was named.
 pub struct ShowChanged(pub String, pub Option<u32>);
 
-/// Someone wants to read any other file, at a line. Where it does not open, its page says why.
+/// Any other file. Where it does not open, its page says why.
 pub struct ShowFile {
     pub path: String,
     pub line: Option<u32>,
@@ -79,7 +79,6 @@ pub struct Files {
     /// None while it is read, and when it cannot be shown.
     pictures: HashMap<String, Option<Picture>>,
     failed: HashMap<String, Instant>,
-    /// The teammate's computer that the session is on.
     computer: Option<String>,
     small: HashMap<Whose, Small>,
     /// A teammate's computer is asked for those of one message at a time.
@@ -123,7 +122,6 @@ impl Files {
         *self = Self { at, computer, ..Self::default() };
     }
 
-    /// The text is a file itself, which names others beside it.
     pub fn within(&mut self, at: Option<Root>, from: String, cx: &mut Context<Self>) {
         self.open(at, None, cx);
         self.from = from;
@@ -152,7 +150,6 @@ impl Files {
         self.changes_of(path).is_some() || matches!(self.there.get(path), Some(Ok(Some(_))))
     }
 
-    /// The path from the top of the disk, when the file is known to be there on this device.
     fn whole(&self, path: &str) -> String {
         let found = self
             .at
@@ -274,7 +271,7 @@ impl Files {
         self.prepare_these(step.clone(), move || Some(step.read(&backend).ok().flatten().unwrap_or_default()), cx);
     }
 
-    /// The same for one that no agent has written down yet, by the copies that its text names.
+    /// By the copies that its text names, because no agent has written the message down yet.
     pub fn prepare_pending(&mut self, key: i64, text: String, backend: &Arc<Backend>, cx: &mut Context<Self>) {
         let backend = backend.clone();
         self.prepare_these(
@@ -386,8 +383,7 @@ fn shot(backend: &Arc<Backend>, (whose, ix): (&Whose, usize), name: String) -> S
     })
 }
 
-/// The `count` pictures of a message or a step. Each has its place from the start, so nothing jumps. Those on another
-/// computer are words until it gave them. `spot` is where they stand.
+/// Each has its place from the start, so nothing jumps. Those on another computer are words until it gave them.
 pub fn small_pictures(files: &Entity<Files>, spot: &Spot, whose: &Whose, count: usize, cx: &App) -> Stateful<Div> {
     // Else the pictures of two messages have the same ids, and one takes the clicks of the other.
     let row = h_flex().id(ElementId::from(format!("pictures-{whose:?}"))).flex_wrap().gap(theme::CLOSE);
@@ -447,7 +443,7 @@ pub fn small_pictures(files: &Entity<Files>, spot: &Spot, whose: &Whose, count: 
     }))
 }
 
-/// The grey behind a file, as high as behind other code in a sentence, which is less than the line.
+/// As high as the grey behind other code in a sentence, which is less than the line.
 pub fn chip(id: &'static str, icon: Icon, cx: &App) -> Stateful<Div> {
     let theme = cx.theme();
     h_flex()

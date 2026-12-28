@@ -9,7 +9,7 @@ pub struct Hit {
     /// "commit", "file", or who said the message.
     pub kind: String,
     pub at: i64,
-    /// The message to open at; none for a commit or a file.
+    /// None for a commit or a file.
     pub message: Option<i64>,
     /// Matches are wrapped in \u{2} and \u{3}.
     pub text: String,
@@ -18,7 +18,6 @@ pub struct Hit {
 #[derive(Clone, PartialEq, Debug)]
 pub struct Found {
     pub session: String,
-    /// The best ones, at most `LINES`.
     pub hits: Vec<Hit>,
     /// How many more there are. None when there are more, but too many matches to count them.
     pub more: Option<usize>,
@@ -55,7 +54,7 @@ impl Graph {
         Ok(found)
     }
 
-    /// The number of a new search. Nobody gets the next one before `stop` is done, so it never stops a newer search.
+    /// Nobody gets the next number before `stop` is done, so it never stops a newer search.
     pub(super) fn search_turn(&self, stop: impl FnOnce()) -> u64 {
         let mut latest = held(&self.latest_search);
         *latest += 1;
@@ -85,8 +84,7 @@ pub(super) fn marked(name: &str, query: &str) -> String {
 const NAMES: usize = 1_000;
 const MESSAGES: usize = 5_000;
 
-/// Sessions with matching commits or files, newest first, then those with matching messages: best first, or newest first
-/// for a word that is in very many.
+/// Matching commits and files come first, then the best messages, or the newest for a word that is in very many.
 fn search(conn: &Connection, query: &str, apart: &HashSet<i64>) -> Result<Vec<Found>> {
     let words: Vec<&str> = query.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).collect();
     // One letter matches nearly everything and helps nobody.

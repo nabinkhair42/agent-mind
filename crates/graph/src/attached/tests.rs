@@ -101,7 +101,6 @@ fn a_hostile_computer_writes_only_into_its_own_folder() {
         [false, false, true]
     );
     assert_eq!(std::fs::read_dir(&there).unwrap().count(), 1, "nothing beside the folder for files");
-    // A text can name only what this sender sent.
     for text in [format!("{LINE}{MARK}{id}"), format!("@{MARK}{id}-other.txt")] {
         assert!(unpack(&there, ANA, &text).is_err(), "{text}");
     }

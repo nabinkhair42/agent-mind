@@ -1,5 +1,4 @@
-//! Worktrees that AgentMind makes for a task: a second checkout with a branch of its own, so that an agent works beside
-//! the person and not in their files. The only part of AgentMind that writes to a repository, see `docs/adr/0008`.
+//! The only part of AgentMind that writes to a repository, see `docs/adr/0008`.
 
 mod include;
 
@@ -27,8 +26,7 @@ pub struct Left {
     pub branch: Option<String>,
 }
 
-/// Where a new worktree can begin, as full names: the branch that is checked out first, then the latest ones.
-/// `HEAD` is first when no branch is checked out.
+/// As full names: the branch that is checked out first, or `HEAD` without one, then the latest ones.
 // shortcut: the newest 1000 branches, let git search if a project has more that people start from.
 pub fn starts(folder: &Path) -> Res<Vec<String>> {
     let repo = Repo::open(folder)?;
@@ -53,9 +51,8 @@ pub fn starts(folder: &Path) -> Res<Vec<String>> {
     Ok(std::iter::once(current).chain(others).collect())
 }
 
-/// Makes a worktree at `root` with a new branch that begins at `start`, one of `starts`. When that is checked out in
-/// `folder`, what is not committed there comes along, and so do the files of `.worktreeinclude`. Returns the folder in
-/// it that is the same as `folder`.
+/// When `start`, one of `starts`, is checked out in `folder`, what is not committed there comes along.
+/// Returns the folder in it that is the same as `folder`.
 pub fn make(folder: &Path, start: &str, root: &Path, branch: &str) -> Res<PathBuf> {
     let repo = Repo::open(folder)?.patient();
     let commit = repo.commit(start)?.ok_or("That branch is no longer there. Choose another one.")?;
@@ -100,8 +97,7 @@ pub fn left(root: &Path) -> Res<Left> {
     Ok(Left { files: changed_files(root, &Scope::Uncommitted)?.len(), commits, branch })
 }
 
-/// Removes the worktree at `root`, with the work in it that `seen` names and nothing more. `main` is another checkout of
-/// the repository. Commits that no other branch has stay on theirs. Returns the branch when it stays.
+/// Takes only the work that `seen` names. `main` is another checkout of the repository. Returns a branch that stays.
 pub fn remove(main: &Path, root: &Path, seen: &Left) -> Res<Option<String>> {
     if left(root)? != *seen {
         return Err("Something changed in the worktree since you were asked. Look again before you remove it.".into());
@@ -125,8 +121,7 @@ pub fn remove(main: &Path, root: &Path, seen: &Left) -> Res<Option<String>> {
     Ok(seen.branch.clone())
 }
 
-/// Makes a worktree that was removed again, in the same place and with the same branch, as that is now. Never over
-/// something that is there.
+/// In the same place, with the branch as that is now. Never over something that is there.
 // shortcut: the notes START and SHARED went with it, so its changes are compared with the default branch, keep them if
 // people restore worktrees that began on another one.
 pub fn restore(main: &Path, root: &Path, branch: &str) -> Res<()> {
@@ -146,8 +141,7 @@ pub fn restore(main: &Path, root: &Path, branch: &str) -> Res<()> {
     repo.include(&included, &Repo::open(root)?.patient())
 }
 
-/// Removes a worktree that was made a moment ago, when its task did not begin. Only as long as it holds nothing but copies
-/// from the main checkout.
+/// For a task that did not begin. Only as long as it holds nothing but copies from the main checkout.
 pub fn undo(main: &Path, root: &Path) -> Res<()> {
     let (repo, seen) = (Repo::open(root)?.patient(), left(root)?);
     if seen.commits > 0
@@ -159,8 +153,7 @@ pub fn undo(main: &Path, root: &Path) -> Res<()> {
     Ok(())
 }
 
-/// Brings all work of the worktree at `root` into the main checkout, as changes that are not committed there. Either all of
-/// it or nothing: a file that is different there is not written over. Returns how many files it changed.
+/// All of it or nothing: a file that is different there is not written over. Returns how many files it changed.
 pub fn bring_back(root: &Path, main: &Path) -> Res<usize> {
     let (from, to) = (Repo::open(root)?.patient(), Repo::open(main)?.patient());
     if !from.need(&["ls-files", "--unmerged"], LIST_BYTES)?.out.is_empty() {
@@ -201,7 +194,6 @@ impl Repo {
         Ok((out.code == Some(0)).then(|| line(&out.out)))
     }
 
-    /// The branch that this worktree was made from, as long as that is there.
     pub(super) fn made_from(&self) -> Res<Option<String>> {
         let start = line(&self.git(&["symbolic-ref", "--quiet", START], LIST_BYTES)?.out);
         Ok(if start.is_empty() || self.commit(&start)?.is_none() { None } else { Some(start) })
@@ -218,14 +210,14 @@ impl Repo {
         Ok(os_path(out.strip_suffix(b"\n").unwrap_or(&out)))
     }
 
-    /// A place for a moment, beside git's own files, because they are as private.
+    /// Beside git's own files, because it is as private.
     fn passing(&self, name: &str) -> Res<Passing> {
         static NEXT: AtomicUsize = AtomicUsize::new(0);
         let name = format!("agentmind-{name}-{}-{}", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed));
         Ok(Passing(self.own_folder()?.join(name)))
     }
 
-    /// All files as they are now, also new ones, as a tree. Neither the files nor git's index are touched.
+    /// Also new files. Neither the files nor git's index are touched.
     fn snapshot(&self) -> Res<String> {
         let (index, own) = (self.passing("index")?, self.own_folder()?.join("index"));
         if own.is_file() {

@@ -123,7 +123,7 @@ impl Keeper {
         self.live().remove(session)
     }
 
-    /// The same for the sessions of other devices, which know nothing of a stop at first.
+    /// Other devices know nothing of a stop at first.
     pub fn note_stops_there(&self, there: &mut LiveMap) {
         if held(&self.stops).is_empty() {
             return;

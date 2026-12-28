@@ -126,7 +126,6 @@ impl Team {
         }
     }
 
-    /// Ends, returning the id, when the computer is no longer in the team.
     async fn keep_up(self: Arc<Self>, id: String) -> Option<String> {
         tokio::join!(self.keep_in_touch(&id), self.keep_synced(&id));
         held(&self.near).remove(&id);

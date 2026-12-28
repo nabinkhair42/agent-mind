@@ -201,7 +201,7 @@ impl Asking {
         cx.notify();
     }
 
-    /// A number goes to its choice and Enter takes it, so that somebody who only began to write answers nothing by mistake.
+    /// A number goes to its choice and Enter takes it, so somebody who only began to write answers nothing by mistake.
     fn key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let key = &event.keystroke;
         if key.modifiers.modified() {

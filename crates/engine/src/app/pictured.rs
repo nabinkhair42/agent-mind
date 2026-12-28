@@ -9,13 +9,13 @@ use agentmind::team::writer;
 
 #[derive(Clone, PartialEq, Debug)]
 pub enum Pictured {
-    /// So many came back from this step of this session, see `App::step_pictures`.
+    /// See `App::step_pictures`.
     Step { owner: String, step: String, count: usize },
-    /// A person sent so many with this message, see `App::pictures`.
+    /// See `App::pictures`.
     Sent { message: i64, count: usize },
     /// The words of this message may name some in their Markdown.
     Words { message: i64, words: String },
-    /// Only the computer where the agent ran knows what came back before this message, see `App::pictured_before`.
+    /// Only the computer where the agent ran knows it, see `App::pictured_before`.
     Ask(i64),
 }
 

@@ -158,7 +158,6 @@ impl Row {
         self.pieces.push(Piece { column, text, look, alone });
     }
 
-    /// Empty cells at the end of a piece show nothing.
     fn end(&mut self) {
         for piece in self.pieces.iter_mut().filter(|piece| piece.look.plain()) {
             piece.text.truncate(piece.text.trim_end_matches(' ').len());
@@ -197,7 +196,7 @@ impl Letters {
         Self { font, size, cell: gpui_kit::size(width, height) }
     }
 
-    /// How much of it fits. At least so much that the library does not fail.
+    /// At least so much that the library does not fail.
     pub fn fit(&self, room: gpui_kit::Size<Pixels>) -> Size {
         let count =
             |room: Pixels, one: Pixels, least: f32| ((room - AROUND * 2.) / one).floor().clamp(least, 1000.) as u16;
@@ -237,7 +236,6 @@ impl Letters {
         }
     }
 
-    /// `composing` is what an input method has not finished yet.
     pub fn draw_screen(
         &self,
         screen: &Screen,
@@ -302,8 +300,8 @@ impl Letters {
     }
 }
 
-/// A line is a little higher than the letters, so the upright strokes of a frame are drawn once more over the gap,
-/// a quarter of a line further out, where a round corner is straight again.
+/// A line is a little higher than the letters, so the upright strokes of a frame are drawn once more over the gap, a
+/// quarter of a line further out, where a round corner is straight again.
 fn arms(letter: char) -> impl Iterator<Item = (&'static str, f32)> {
     let up = "│├┤┴┼└┘╰╯".contains(letter).then_some(("╵", -0.25));
     let down = "│├┤┬┼┌┐╭╮".contains(letter).then_some(("╷", 0.25));
@@ -322,7 +320,6 @@ pub fn link<T>(term: &Term<T>, at: Place) -> Option<String> {
     if ends(&term.grid()[at]) {
         return None;
     }
-    // To where the word begins and ends, and at most this far.
     let walk = |step: fn(Place, &Term<T>) -> Place, crosses: fn(Place, Place) -> Place| {
         let mut here = at;
         for _ in 0..4096 {

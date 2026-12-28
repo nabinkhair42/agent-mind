@@ -20,11 +20,10 @@ pub struct File {
     pub row: Row,
     pub diff: DiffFile,
     pub body: Body,
-    /// It is closed at first, and this word says why.
+    /// Closed at first, and this word says why.
     pub closed: Option<&'static str>,
     /// What git says about the file itself, such as a new mode.
     pub about: Option<SharedString>,
-    /// It was too large to be shown completely.
     pub cut: bool,
     pub groups: Vec<Group>,
     pub changed: Vec<Changed>,
@@ -50,7 +49,6 @@ impl File {
 pub enum Body {
     Waiting,
     Lines,
-    /// It has no lines, and why.
     Nothing(SharedString),
     Failed(SharedString),
 }
@@ -78,7 +76,6 @@ impl Shown {
         self.files.get(*self.places.get(path)?)
     }
 
-    /// Nothing that is drawn differs.
     pub fn same(&self, other: &Self) -> bool {
         let same = |(a, b): (&File, &File)| a.row == b.row && a.body == b.body && a.text == b.text && a.cut == b.cut;
         self.files.len() == other.files.len() && self.files.iter().zip(&other.files).all(same)

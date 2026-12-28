@@ -154,7 +154,6 @@ fn a_project_keeps_its_pin_when_it_gets_another_name() {
         (&kept.pinned[..], &kept.folded),
         (&[project_pin("me/shop"), "a".into()][..], &["me/shop".into()].into())
     );
-    // Into a project that is there already, and stands open.
     assert!(kept.moved(&[of("a", "me/shop"), of("b", "blog")], &[of("a", "blog"), of("b", "blog")]));
     assert_eq!((&kept.pinned[..], kept.folded.len()), (&[project_pin("blog"), "a".into()][..], 0));
 }

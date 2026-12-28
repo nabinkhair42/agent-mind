@@ -57,7 +57,6 @@ pub(crate) fn ask_claude(own: Own, subtype: &str) -> Res<Value> {
     answer.map(|mut row| row["response"]["response"].take())
 }
 
-/// What the Agent SDK calls `supportedModels()`.
 fn claude_models(own: Own) -> Res<Vec<Model>> {
     let answer = ask_claude(own, "initialize")?;
     let listed =
@@ -203,7 +202,6 @@ pub(crate) fn talk(
     let deadline = Instant::now() + limit;
     let mut stdin = child.stdin.take();
     let rows: String = questions.iter().map(|question| cut.write(question)).collect();
-    // It can have ended already. Then it prints nothing either.
     let _ = stdin.as_mut().map(|stdin| stdin.write_all(rows.as_bytes()));
     let (printed, mut bytes) = (read(child.stdout.take()), Vec::new());
     let found = loop {

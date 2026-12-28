@@ -1,5 +1,4 @@
-//! The files that a project wants in every new worktree although git ignores them, as its `.worktreeinclude` says. The rules
-//! are those of Claude Code: patterns as in `.gitignore`, and only files that fit one and that git ignores.
+//! The rules are those of Claude Code: patterns as in `.gitignore`, and only files that fit one and that git ignores.
 
 use super::super::*;
 
@@ -52,7 +51,7 @@ impl Repo {
         Ok(found)
     }
 
-    /// Copies what `included` found into a new worktree, and never over a file that is there.
+    /// Never over a file that is there.
     pub(super) fn include(&self, files: &[String], tree: &Repo) -> Res<()> {
         if files.is_empty() {
             return Ok(());

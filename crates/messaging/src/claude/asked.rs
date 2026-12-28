@@ -5,7 +5,7 @@ use agentmind::live::{Answer, AskedQuestion, Choice, Permission, permission};
 use serde_json::{Value, json};
 
 const EDITS: &str = "acceptEdits";
-/// Its words for that are "allow all edits during this session", but these commands are part of it.
+/// These commands are part of what Claude Code calls "allow all edits during this session".
 const ALL_EDITS: &str =
     "Accept edits: changes to every file in the folders of the session, also with mkdir, touch, mv, cp, rm and sed";
 
@@ -14,7 +14,7 @@ pub(super) fn wants(id: &str, asked: &Value) -> Permission {
     let wants = permission(id, asked["name"].as_str().unwrap_or_default(), &asked["input"]);
     let mut wants =
         Permission { lasting: lasting(asked).map(|lasting| lasting.shown), asks: questions(asked), ..wants };
-    // One from before that tells no suggestions.
+    // Such a mod tells no suggestions.
     if !asked["suggestions"].is_array() && wants.question {
         wants.close();
     }
@@ -157,7 +157,6 @@ mod tests {
         file["desktop"] = true.into();
         let bypass = json!({ "type": "setMode", "mode": "bypassPermissions", "destination": "session" });
         let denies = json!({ "type": "addRules", "rules": [{ "toolName": "Read" }], "behavior": "deny" });
-        // The last one is what a mod from before tells.
         for none in [
             file,
             ask(json!([bypass, denies])),

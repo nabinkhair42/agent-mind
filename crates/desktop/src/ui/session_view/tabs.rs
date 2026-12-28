@@ -203,7 +203,7 @@ impl SessionView {
         let view = cx.entity();
         let scroll = self.tab_scroll.clone();
         // The space around the tabs is for the focus ring.
-        // Around the whole row, so that the wheel still reaches it. It is as wide as the tabs: beside them the bar moves the window.
+        // Around the whole row, so the wheel reaches it. As wide as the tabs: beside them the bar moves the window.
         let row = in_bar(row).flex().flex_shrink_1().min_w_0();
         let row = h_flex().relative().flex_shrink_1().min_w_0().child(row).children(parts::fade_sides(
             gone,

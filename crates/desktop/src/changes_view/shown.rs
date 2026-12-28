@@ -279,7 +279,6 @@ impl Changes {
                         .h(lane * lines as f32)
                         .bg(color)
                 });
-                // The text starts a little after this lane.
                 let bars = div().absolute().top_0().left_full().h_full().ml(rems(0.5)).children(bars);
                 div().relative().size_full().children(sign).children(edge).child(bars)
             })
@@ -339,7 +338,7 @@ impl Changes {
         }
     }
 
-    /// The folder will not come back, so trying again helps nobody. What the graph knows of the session does.
+    /// Without "Try again", because the folder will not come back.
     fn gone(&self, cx: &mut Context<Self>) -> AnyElement {
         let files = if matches!(self.compare, Compare::Commit(_)) { &[][..] } else { &self.edited };
         let text = if files.is_empty() { "" } else { "It edited these files." };
@@ -362,7 +361,7 @@ impl Changes {
             .into_any_element()
     }
 
-    /// Connects to the computer that has the changes again. They follow by themselves.
+    /// The changes follow by themselves.
     pub(super) fn reconnect(&mut self, computer: String, cx: &mut Context<Self>) {
         let (backend, of) = (self.backend.clone(), self.source.as_ref().map(|source| source.of.clone()));
         self.reconnecting = Some(Ok(()));
@@ -379,7 +378,6 @@ impl Changes {
         .detach();
     }
 
-    /// The way to the commits, when they can say what git cannot find.
     fn to_commits(&self, cx: &mut Context<Self>) -> Option<Button> {
         let useful = self.compare == Compare::Session && self.committed;
         useful.then(|| {

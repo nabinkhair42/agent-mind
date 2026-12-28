@@ -130,7 +130,7 @@ pub struct Can {
     pub now: Able,
     pub stop: Able,
     pub answer: Able,
-    /// Another model or mode can be asked for. Which ones there are, only the provider says.
+    /// Which ones there are, only the provider says.
     pub choose: Able,
     pub go_on: Able,
 }

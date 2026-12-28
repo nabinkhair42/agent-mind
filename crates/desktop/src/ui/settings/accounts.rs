@@ -52,14 +52,13 @@ impl Accounts {
         self.shared.backend.accounts(self.agent)
     }
 
-    /// Asks once whether somebody is signed in. `again` is for when that has probably changed.
+    /// `again` is for when the answer has probably changed.
     fn ask(&mut self, id: Id, again: bool, cx: &mut Context<Self>) {
         let (backend, agent, asked) = (self.shared.backend.clone(), self.agent, id.clone());
         let answer = cx.background_spawn(async move { backend.signed_in(agent, asked.as_deref(), again) });
         cx.spawn(async move |this, cx| {
             let answer = answer.await;
             let _ = this.update(cx, |this, cx| {
-                // What was opened for it is done.
                 if answer == Ok(true) && this.signing.as_ref().is_some_and(|(signing, ..)| *signing == id) {
                     this.close(cx);
                 }
@@ -118,7 +117,6 @@ impl Accounts {
         });
     }
 
-    /// Adds one, and the person signs in to it. Who that is gives it its name.
     fn add(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         (self.adding, self.failed) = (true, None);
         cx.notify();
@@ -143,7 +141,6 @@ impl Accounts {
             });
         })
         .detach();
-        // Now there is another one, so it matters.
         if first {
             self.ask(None, false, cx);
         }
@@ -202,7 +199,7 @@ impl Accounts {
         let note: Note = match self.signed.get(&login.id) {
             // It beats what the folder has, and nobody would see whose account pays.
             _ if let Some(variable) = from_outside => Err(format!("Uses the login in {variable}").into()),
-            // The address stands there from the last time.
+            // From the last time.
             None => Ok(login.email().unwrap_or("Looking").to_string().into()),
             Some(Ok(true)) if let Some(same) = same => Ok(format!("{} · Same email as {same}", login.who.email).into()),
             Some(Ok(true)) => Ok(login.email().unwrap_or("Signed in").to_string().into()),
@@ -222,7 +219,6 @@ impl Accounts {
         let several = self.logins().len() > 1;
         let title =
             if several || login.known() { login.title().to_string().into() } else { SharedString::from("Account") };
-        // With one there is no other to tell it from.
         let menu = several.then(|| {
             let (id, name, about) = (login.id.clone(), login.full(), login.clone());
             let rows = move |this: &Entity<Self>, _: &mut App| {
@@ -256,7 +252,6 @@ impl Accounts {
                 .border_color(cx.theme().border)
                 .child(terminals.clone())
         });
-        // One line for each, so that several still read as a list.
         let row = h_flex()
             .min_h(theme::NAV_ROW + theme::CLOSE * 2.)
             .gap(theme::NEAR)

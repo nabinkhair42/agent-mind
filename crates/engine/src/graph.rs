@@ -43,8 +43,7 @@ struct Known {
 /// How long the list waits for who writes into the graph, as `Store::open` has it.
 const WAITS: Duration = Duration::from_secs(30);
 
-/// Four connections, so that neither a slow search, nor a list that looks at the folders of all sessions, nor the sums of 90
-/// days hold up opening a session.
+/// So that no slow search, no list that looks at all folders and no sums of 90 days hold up opening a session.
 pub struct Graph {
     pub main: Mutex<Store>,
     finder: Mutex<Store>,

@@ -247,7 +247,6 @@ fn sessions_move_with_the_name_of_their_project_and_with_nothing_else() {
         column(&store, "SELECT label FROM node WHERE kind = 'project' ORDER BY label"),
         ["github.com/me/shop", "local/other"]
     );
-    // A teammate hears of it as of any other change.
     let sent = store.changes(before).unwrap().rows;
     assert_eq!(
         sent.iter()

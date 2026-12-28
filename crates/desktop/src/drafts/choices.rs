@@ -1,12 +1,10 @@
-//! The model and the mode that a person chose for a session, until the agent uses them.
-
 use super::{Drafts, SHOWS};
 use crate::app::{Mode, Model, Modes, Pick, Reply};
 use crate::graph::Session;
 use crate::task::Picked;
 use serde::{Deserialize, Serialize};
 
-/// The model that the person chose for a session. It holds for each text until the session's own record shows it.
+/// It holds for each text until the session's own record shows it.
 #[derive(Clone, Default, Debug, PartialEq, Serialize, Deserialize)]
 pub(super) struct Chosen {
     picked: Picked,
@@ -22,7 +20,7 @@ pub(super) struct ChosenMode {
 }
 
 impl Drafts {
-    /// The person chose a model. What the session works with already needs no choice, unless something before it changes that.
+    /// What the session works with already needs no choice, unless something before it changes that.
     pub fn choose(&mut self, session: &Session, picked: Picked) {
         let same = picked.is_in(session.model.as_deref(), session.effort.as_deref()) && picked.effort == session.effort;
         if same && self.sent.get(&session.id).is_none_or(Vec::is_empty) {
@@ -33,8 +31,7 @@ impl Drafts {
         }
     }
 
-    /// The model that the next text of a session goes with, while the record does not show it. `list` are those that can be
-    /// chosen now, and None is not known yet.
+    /// While the record does not show it. `list` are the models that can be chosen now, None while they are not known.
     pub fn chosen(&self, key: &str, list: Option<&Reply<Vec<Model>>>) -> Option<Picked> {
         let chosen = self.chosen.get(key)?;
         // Its first text is on its way, so the others follow it.
@@ -42,7 +39,7 @@ impl Drafts {
         picked.model.is_some().then_some(picked)
     }
 
-    /// The person chose a mode. `now` is the one that the session is in.
+    /// `now` is the mode that the session is in.
     pub fn choose_mode(&mut self, key: &str, mode: Mode, now: Option<&Mode>) {
         if now.is_some_and(|now| now.id == mode.id) && self.sent.get(key).is_none_or(Vec::is_empty) {
             self.drop_mode(key);
@@ -52,7 +49,7 @@ impl Drafts {
         }
     }
 
-    /// The mode that the next text of a session goes with, while the session is not in it. None for the modes is not known yet.
+    /// While the session is not in it. `modes` is None while they are not known.
     pub fn mode(&self, key: &str, modes: Option<&Modes>) -> Option<Mode> {
         let chosen = self.modes.get(key)?;
         // By its id: another device can say it in other words.
@@ -71,8 +68,8 @@ impl Drafts {
         self.picks.extend(pick.map(|pick| (key.into(), pick, false)));
     }
 
-    /// What the engine says is chosen for a session, on whichever device. What a text left with stays until the record shows
-    /// it. True when something is another one now.
+    /// On whichever device it was chosen. What a text left with stays until the record shows it. True when something
+    /// changed.
     pub fn follow(&mut self, key: &str, picks: Vec<Pick>) -> bool {
         let before = (self.chosen.get(key).cloned(), self.modes.get(key).cloned());
         let (mut picked, mut mode) = (None, None);
@@ -97,7 +94,6 @@ impl Drafts {
         before != (self.chosen.get(key).cloned(), self.modes.get(key).cloned())
     }
 
-    /// The session says that it is in this mode now.
     pub fn is_in(&mut self, key: &str, now: Option<&Mode>) {
         if self.modes.get(key).is_some_and(|chosen| now.is_some_and(|now| now.id == chosen.mode.id)) {
             self.drop_mode(key);

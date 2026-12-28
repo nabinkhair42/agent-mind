@@ -7,7 +7,6 @@ use std::ops::Range;
 /// This many marks stay between the one that matters and the end of the column, where marks fade out.
 const AHEAD: f32 = 4.;
 
-/// What the conversation shows of its questions, by their keys.
 #[derive(Clone, Copy, PartialEq, Debug, Default)]
 pub struct Seen {
     /// The question being read, and the next one. Neither is known when no loaded message is a question.

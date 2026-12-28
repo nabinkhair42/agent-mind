@@ -34,8 +34,7 @@ impl Rich {
         Self { files: cx.new(|_| Files::default()), card: cx.new(|_| LinkCard::default()) }
     }
 
-    /// Links, files and pictures in a text. `from` is its state and its source, to find the place of a link. `spot` is
-    /// where it stands in a conversation.
+    /// `from` is the state and the source of the text, to find the place of a link.
     pub fn show(
         &self,
         text: TextView,
@@ -91,7 +90,7 @@ struct Known {
     item: Option<Item>,
 }
 
-/// The card, which is a view of its own so that nothing else is drawn again with it.
+/// A view of its own, so that nothing else is drawn again with it.
 pub struct LinkCard {
     open: Option<(SharedString, Bounds<Pixels>)>,
     resting: Task<()>,
@@ -143,7 +142,6 @@ impl LinkCard {
         }
     }
 
-    /// Asks once in a minute. The answer counts also when the pointer has left.
     fn ask(&mut self, address: Address, cx: &mut Context<Self>) {
         let now = Instant::now();
         let fresh = |at: Instant| now.duration_since(at) < FRESH;
@@ -170,7 +168,6 @@ impl LinkCard {
             self.refused = Some(Instant::now());
         }
         let author = answer.as_ref().ok().map(|item| item.author.clone());
-        // When asking again fails, what was known stays.
         let item = answer.ok().or_else(|| self.known.remove(&address)?.item);
         self.known.insert(address, Known { at: Instant::now(), asked: false, item });
         cx.notify();
@@ -309,7 +306,6 @@ impl LinkCard {
     }
 }
 
-/// Any other link: the site and the whole address, as it is and not as the text calls it.
 fn address(url: &str, icon: Option<Arc<RenderImage>>, cx: &App) -> Div {
     let quiet = cx.theme().muted_foreground;
     let site = h_flex().gap(theme::CLOSE).child(match icon {

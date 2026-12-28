@@ -25,7 +25,7 @@ struct Part {
     done: Option<i64>,
 }
 
-/// A step as its source tells it. It is cleaned once, when somebody looks at it.
+/// It is cleaned once, when somebody looks at it.
 struct Taken {
     id: String,
     began: i64,
@@ -66,7 +66,7 @@ impl Turn {
         self.runs
     }
 
-    /// How many tools run. A question to the person is one too, and has no answer yet.
+    /// A question to the person is one too, and has no answer yet.
     pub fn tools(&self) -> usize {
         self.parts.iter().filter(|part| matches!(part.what, What::Tool(_) | What::Question)).count()
     }
@@ -110,7 +110,6 @@ impl Turn {
             }
             Did::Wants(permission) => {
                 self.goes(at);
-                // The same again says it better.
                 self.asks.retain(|asked| asked.id != permission.id);
                 self.asks.push(permission.checked());
             }
@@ -194,7 +193,6 @@ impl Turn {
         self.parts.push(Part { id, what, text, why: String::new(), began: at, done: None });
     }
 
-    /// It works, also when it goes on by itself or its beginning was missed.
     fn goes(&mut self, at: i64) {
         if !self.runs {
             (self.runs, self.since) = (true, self.since.or(Some(at)));
@@ -270,7 +268,6 @@ impl Turn {
             .collect()
     }
 
-    /// Its words are the last thing, whole or not.
     fn speaks(&self) -> bool {
         self.told || self.parts.iter().any(|part| part.what == What::Words && part.done.is_none())
     }
@@ -302,7 +299,7 @@ impl Turn {
         })
     }
 
-    /// The same for one line in a list, where what the agent says of its command tells more than the command.
+    /// For one line in a list, where what the agent says of its command tells more than the command.
     pub fn task(&self) -> Option<Doing> {
         Some(match self.doing()? {
             Doing::Uses(Kind::Ran, command) => {
@@ -352,7 +349,6 @@ impl Taken {
     }
 }
 
-/// What a tool is about on one line, and of files only the names.
 fn about(kind: Kind, text: &str) -> String {
     let text = clean(text);
     let line = |text: &str| text.split_whitespace().collect::<Vec<_>>().join(" ");

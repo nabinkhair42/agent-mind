@@ -9,7 +9,7 @@ use std::time::Duration;
 /// Windows takes about 32,000 characters in one command.
 pub(super) const COMMAND_CHARS: usize = 16_000;
 
-/// How many commits one command names. An id has at most 64 characters.
+/// An id has at most 64 characters.
 pub(super) const COMMAND_IDS: usize = COMMAND_CHARS / 80;
 
 const _: () = assert!(COMMAND_IDS * 65 + 200 < COMMAND_CHARS);
@@ -29,7 +29,6 @@ pub(super) struct Repo {
     /// From the root to the session's folder: empty, or ending with a slash.
     pub(super) prefix: String,
     pub(super) settings: Vec<(String, &'static str)>,
-    /// In place of git's own index.
     pub(super) index: Option<PathBuf>,
     pub(super) time: Duration,
 }
@@ -143,7 +142,7 @@ impl Repo {
         Ok(parse_diff(&self.need(&args, DIFF_BYTES)?, old.is_some()))
     }
 
-    /// Fills `found` for the files at `which`. Leaves out what it cannot tell apart for sure, or not completely.
+    /// Leaves out what it cannot tell apart for sure, or not completely.
     pub(super) fn together(
         &self,
         base: &str,
@@ -253,7 +252,6 @@ impl Repo {
         self.empty()
     }
 
-    /// The id of a tree without files.
     fn empty(&self) -> Res<String> {
         // Reads nothing from stdin and stores nothing; the answer depends on the repository's hash type.
         Ok(line(&self.need(&["hash-object", "-t", "tree", "--stdin"], LIST_BYTES)?.out))
@@ -280,7 +278,7 @@ impl Repo {
         }
     }
 
-    /// The commit where this branch left the default branch, and the full name of that branch.
+    /// Also the full name of the default branch.
     pub(super) fn branch_start(&self) -> Res<(String, String)> {
         if self.commit("HEAD")?.is_none() {
             return Err("This repository has no commits yet, so there is no branch to compare.".into());

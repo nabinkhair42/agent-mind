@@ -117,7 +117,7 @@ impl Ingester {
         Ok(())
     }
 
-    /// Every commit git still knows of, including amended ones and those of removed branches.
+    /// Also amended ones and those of removed branches.
     fn log(&mut self, root: &str, from: i64, to: i64) -> Res<&[Commit]> {
         let repository = main_folder(root);
         let known = self.logs.get(&repository);

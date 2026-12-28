@@ -34,13 +34,12 @@ pub struct Task {
     pub began: i64,
     pub ended: Option<i64>,
     pub state: State,
-    /// The number with which it ended, when that is not 0.
     pub code: Option<i64>,
     printed: Option<PathBuf>,
 }
 
 impl Task {
-    /// The command and the end of what it printed until now. None as its text when Claude Code has thrown that away.
+    /// The text is None when Claude Code has thrown away what it printed.
     pub fn output(&self) -> Output {
         let asked = clean_body(self.command.trim_end());
         let read = |path: &PathBuf| -> std::io::Result<String> {
@@ -81,13 +80,11 @@ impl Tasks {
             return Ok(Vec::new());
         }
         let mut file = File::open(path)?;
-        // Another session, or another file in its place.
         if self.path != path || file.metadata()?.len() < self.at {
             *self = Self { path: path.into(), ..Self::default() };
         }
         file.seek(SeekFrom::Start(self.at))?;
         let (mut rows, mut line) = (BufReader::new(file), Vec::new());
-        // A row that is still written waits for its end.
         while rows.read_until(b'\n', &mut line)? > 0 && line.ends_with(b"\n") {
             self.at += line.len() as u64;
             if NAMES.is_match(&line) {
@@ -176,7 +173,6 @@ impl Tasks {
         }
     }
 
-    /// The first word about its end counts.
     fn end(&mut self, id: &str, at: i64, state: State, code: Option<i64>) {
         if let Some(task) = self.all.iter_mut().rfind(|task| task.id == id && task.ended.is_none()) {
             (task.ended, task.state, task.code) = (Some(at.max(task.began)), state, code);

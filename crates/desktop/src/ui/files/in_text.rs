@@ -21,7 +21,6 @@ pub struct InFile(pub Entity<Files>);
 
 struct FileNode {
     named: Named,
-    /// What a link says in place of the path.
     label: Option<String>,
 }
 

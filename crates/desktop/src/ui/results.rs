@@ -29,12 +29,10 @@ enum Row {
     Heading(&'static str),
     Session(Arc<Session>),
     Hit(Hit, Arc<Session>),
-    /// The rest of what was found in that session, and how much it is when that is known.
+    /// How much more was found in that session, when that is known.
     More(Option<usize>, Arc<Session>),
     Command(&'static Command),
-    /// Of the session on the page, see `Results::among`.
     File(File),
-    /// Messages, commits and files could not be searched. Choosing this row tries again.
     Failed(String),
 }
 
@@ -85,8 +83,7 @@ fn commands(query: &str) -> impl Iterator<Item = &'static Command> {
     COMMANDS.iter().filter(fits)
 }
 
-/// Each session stands once, with what was found in it below: first those whose title matches, then the commands, then
-/// the sessions in which only something was found.
+/// First the sessions whose title matches, then the commands, then those in which only something was found.
 fn arranged(query: &str, titled: &[Arc<Session>], sessions: &[Arc<Session>], found: Vec<Found>) -> Vec<Row> {
     let below = |s: &Arc<Session>, found: Found| {
         let more = (found.more != Some(0)).then(|| Row::More(found.more, s.clone()));
@@ -123,7 +120,7 @@ fn arranged(query: &str, titled: &[Arc<Session>], sessions: &[Arc<Session>], fou
 
 pub struct Results {
     shared: Shared,
-    /// Only the files of this folder are searched, as with Cmd+P in VS Code. None until they were read.
+    /// Only the files of this folder are searched then. The inner None until they were read.
     among: Option<(Root, Option<Result<Files, String>>)>,
     query: String,
     sessions: Vec<Arc<Session>>,
@@ -217,7 +214,6 @@ impl Results {
         });
     }
 
-    /// The chosen row stays chosen, also when others come above it.
     fn place(&mut self, found: Vec<Found>) {
         let rows = arranged(&self.query, &self.titled, &self.sessions, found);
         let same = |row: &Row| match (row, self.rows.get(self.selected)) {

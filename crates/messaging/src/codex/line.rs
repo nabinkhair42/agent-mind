@@ -1,6 +1,5 @@
-//! The direct line to Codex: AgentMind runs `codex app-server` itself for each task that it starts and each finished session
-//! that it goes on with (ADR 0030). Each session has a program of its own. It lives as long as the session works and a
-//! little longer. After that, or after AgentMind ended, it is a finished session that goes on with the next follow-up.
+//! AgentMind runs `codex app-server` itself for each task that it starts and each finished session that it goes on with
+//! (ADR 0030). The program lives a little longer than the session works.
 
 mod now;
 mod session;

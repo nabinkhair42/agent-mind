@@ -4,7 +4,6 @@ use crate::steps::Kind;
 use crate::store::{BODY, clean_body};
 use serde::{Deserialize, Serialize};
 
-/// A question of an agent that waits for the person: whether it may use a tool, or one that needs words.
 #[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
 pub struct Permission {
     pub id: String,
@@ -16,9 +15,8 @@ pub struct Permission {
     pub question: bool,
     pub kind: Kind,
     pub about: String,
-    /// All that would happen: the command, or everything that the tool gets.
     pub text: String,
-    /// What can be answered in words from here, one after the other. Empty where that is only possible in the agent.
+    /// Empty where that is only possible in the agent.
     #[serde(default)]
     pub asks: Vec<AskedQuestion>,
     /// The same questions where they can only be read here.
@@ -36,7 +34,6 @@ pub struct AskedQuestion {
     pub text: String,
     pub choices: Vec<Choice>,
     pub many: bool,
-    /// It takes own words, in place of a choice or beside several.
     pub own: bool,
     pub optional: bool,
 }
@@ -80,7 +77,6 @@ pub enum Answer {
     /// Yes, and also to all that `Permission::lasting` says, for as long as the session lasts.
     AllowSession,
     Deny,
-    /// One for each of `Permission::asks`.
     Says(Vec<Said>),
 }
 
@@ -91,7 +87,6 @@ const QUESTIONS: usize = 20;
 const CHOICES: usize = 50;
 
 impl Permission {
-    /// For somebody who sees it and may not answer.
     pub fn close(&mut self) {
         (self.open, self.lasting) = (false, None);
         // A plan has only its text to read.

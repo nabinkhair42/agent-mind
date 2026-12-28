@@ -67,7 +67,7 @@ impl Tell {
     }
 }
 
-/// Where the window was. Its corner counts from the same point as the area of its screen.
+/// Its corner counts from the same point as the area of its screen.
 #[derive(Clone, Copy, PartialEq, Debug, Serialize, Deserialize)]
 pub struct Place {
     /// None where the system does not name its screens.
@@ -80,7 +80,7 @@ pub struct Place {
 }
 
 impl Place {
-    /// All of it on its screen, which can have become smaller: `at` and `size` are what the menu bar and the Dock leave of it.
+    /// All of it on its screen, which can be smaller now: `at` and `size` are what the menu bar and Dock leave of it.
     pub fn within(self, at: (f32, f32), size: (f32, f32)) -> Self {
         let (width, height) = (self.width.min(size.0), self.height.min(size.1));
         Self {
@@ -180,8 +180,7 @@ impl LastTask {
     }
 }
 
-/// The shortcuts that the person changed, by the name of the action: other keys, or None for no keys. Only what was changed, so
-/// new first keys reach everybody else.
+/// By the name of the action: other keys, or None for no keys. Only what was changed, so new usual keys reach others.
 #[derive(Clone, PartialEq, Debug, Default, Serialize, Deserialize)]
 pub struct Shortcuts(pub BTreeMap<String, Option<String>>);
 

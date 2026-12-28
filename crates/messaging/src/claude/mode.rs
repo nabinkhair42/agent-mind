@@ -15,8 +15,8 @@ pub(super) struct Mode {
 /// In order. Also one that was chosen and never used.
 pub(super) fn modes(transcript: &Path) -> Res<Vec<Mode>> {
     let mut modes = Vec::new();
-    // The app of Claude and its extension for VS Code write a row `permission-mode` after each prompt that repeats an old mode.
-    // So such a row counts only when it says something else than the one before it, and a first one not behind their prompt.
+    // The app of Claude and its extension for VS Code write a row `permission-mode` with an old mode after each prompt.
+    // So such a row counts only when it differs from the one before it, and a first one not behind their prompt.
     let (mut chosen, mut in_app) = (None, false);
     for line in ingest::open(transcript, 0)?.split(b'\n') {
         let line = line?;

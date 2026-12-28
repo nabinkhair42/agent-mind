@@ -16,15 +16,14 @@ pub(crate) struct Subagent {
     pub id: String,
     pub session: String,
     pub task: String,
-    /// What it was started as, such as `Explore`. Can be empty.
+    /// Such as `Explore`. Can be empty.
     pub role: String,
-    /// The node of the sub-agent that started it. None when the session did.
+    /// None when the session did.
     pub parent: Option<String>,
     /// How many tools it waits for. None once its transcript says that it ended.
     pub running: Option<u32>,
     /// Claude Code says so in the file beside the transcript.
     ended: bool,
-    /// What the graph calls it. Empty when it has no name there.
     pub known: String,
     started: String,
     last: String,
@@ -103,7 +102,6 @@ impl Subagent {
         }
     }
 
-    /// `title` stands in for a task that is not known.
     pub fn save(&self, tx: &Transaction, title: &str) -> Result<()> {
         let line = |text: &str, max| clip(&clean(text).split_whitespace().collect::<Vec<_>>().join(" "), max);
         let task = [&self.task, title, UNTITLED].into_iter().map(|text| line(text, 200)).find(|text| !text.is_empty());

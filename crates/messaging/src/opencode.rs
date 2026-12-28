@@ -1,5 +1,4 @@
-//! OpenCode's background server: it says which sessions run or wait, and queues follow-ups for them.
-//! Everything goes over plain HTTP to the address in its service file, with the password from that file.
+//! Plain HTTP to the address in the service file of OpenCode's background server, with the password from that file.
 
 mod begin;
 mod live;

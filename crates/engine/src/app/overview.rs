@@ -18,9 +18,8 @@ use std::sync::Arc;
 
 #[derive(Clone, PartialEq, Debug, Default)]
 pub struct Overview {
-    /// Latest activity first.
     pub sessions: Vec<Arc<Session>>,
-    /// Sessions of computers that this one is not connected to any more. No list has them, but one can be open on the page.
+    /// No list has them, but one can be open on the page.
     pub apart: Vec<Arc<Session>>,
     pub projects: Vec<String>,
     /// In local time.

@@ -7,7 +7,6 @@ use std::sync::Arc;
 pub struct Working {
     /// None for a session that already worked when it was first seen.
     since: HashMap<String, Option<i64>>,
-    /// The sessions that did not work a moment ago.
     calm: Vec<String>,
 }
 

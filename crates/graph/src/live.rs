@@ -22,9 +22,8 @@ pub enum Did {
     /// Nothing runs, and nothing told before counts. A stream begins with this, also after its connection was lost.
     Rested,
     Began,
-    /// The agent's name for the turn that runs, told only when AgentMind can stop it by that name.
+    /// Told only when AgentMind can stop the turn by this name.
     Turn(String),
-    /// What the agent's own window shows while it works, with its three dots.
     Word(String),
     /// `more` adds to the text of the same id, and otherwise this is all of it.
     Thinks {
@@ -37,18 +36,17 @@ pub enum Did {
         text: String,
         more: bool,
     },
-    /// It thought this, and for so many milliseconds. A second one with the same id adds what the first did not know.
+    /// In milliseconds. A second one with the same id adds what the first did not know.
     Thought {
         id: String,
         text: String,
         ms: Option<i64>,
     },
-    /// It uses a tool, see `steps::tool`. The same id again says it better.
+    /// The same id again says it better.
     Uses {
         id: String,
         kind: Kind,
         about: String,
-        /// What the agent says that its command is for.
         why: String,
     },
     Asks(String),
@@ -58,14 +56,12 @@ pub enum Did {
         id: String,
         output: String,
     },
-    /// The real end of the turn.
     Over,
 }
 
 #[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
 pub enum Doing {
     Works,
-    /// With the title of the thought, or empty.
     Thinks(String),
     Uses(Kind, String),
     Agents(usize),
@@ -90,16 +86,15 @@ pub struct Live {
     pub since: Option<i64>,
     /// How many seconds of that it waited for the person.
     pub waited: i64,
-    /// What names the running turn for a stop. None when it cannot be stopped from AgentMind.
+    /// None when it cannot be stopped from AgentMind.
     pub turn: Option<String>,
     pub permission: Option<Permission>,
     /// The person answered that, and the agent has not taken it yet.
     pub answering: bool,
-    /// What the agent itself says while it works, such as "Calculating…". Empty when it says nothing.
     pub word: String,
     /// What it has to do in this turn, when it keeps a list. Empty for a computer with an older AgentMind.
     pub todos: Vec<Todo>,
-    /// Why nobody can say more, as a sentence. Only for a session on another computer.
+    /// As a sentence. Only for a session on another computer.
     pub note: String,
 }
 

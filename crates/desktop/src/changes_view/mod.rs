@@ -1,4 +1,4 @@
-//! The changes of one session, of one commit, or of a folder without a session: every changed file below the other, in one scroll.
+//! The changes of one session, of one commit, or of a folder without a session, in one scroll.
 
 mod drawn;
 mod files;
@@ -63,7 +63,6 @@ pub enum Place {
     },
 }
 
-/// Whose changes are shown, and one commit of a session when only that is.
 #[derive(Clone, PartialEq)]
 pub struct Source {
     pub of: Of,
@@ -71,20 +70,18 @@ pub struct Source {
     pub commit: Option<String>,
 }
 
-/// The person changed how lines are drawn. Keep it in the layout.
 pub struct Arranged {
     pub side_by_side: bool,
     pub wrap: bool,
     pub file_list: bool,
 }
 
-/// A file that was asked for has no changes, so it can only be read. With the line that was named.
+/// A file that was asked for, with its line, has no changes, so it can only be read.
 pub struct Unchanged(pub String, pub Option<u32>);
 
 pub struct ShowCommits;
 
-/// Where the last key press went. While nothing else moves the lines, the next one goes on from there: near the end of
-/// the list the lines cannot move further, but the files and changes below still have their turn.
+/// Where the last key press went. The next one goes on from there, because near the end the lines cannot scroll.
 struct Jump {
     file: SharedString,
     change: Option<usize>,
@@ -99,15 +96,14 @@ type Reads = Option<Result<usize, SharedString>>;
 pub struct Changes {
     backend: Arc<app::App>,
     source: Option<Source>,
-    /// The files that the session is known to have edited, and whether it committed. Git may still find no changes.
+    /// What the session is known to have edited, and whether it committed. Git may still find no changes.
     edited: Vec<String>,
     committed: bool,
     compare: Compare,
     /// None until the first answer.
     shown: Option<Result<Rc<Shown>, SharedString>>,
-    /// Why the last refresh did not work. What was read before it stays.
+    /// What was read before it stays.
     failed: Option<SharedString>,
-    /// A file that was asked for by name and is not in the list, or not yet.
     wanted: Option<(String, Option<u32>)>,
     diff: Entity<DiffState>,
     /// The next lines get their colors here, out of sight. Then the two change places.
@@ -123,7 +119,6 @@ pub struct Changes {
     again: bool,
     reading: bool,
     read_task: Task<()>,
-    /// When git was last asked, and news that came too soon after that.
     asked: Option<Instant>,
     later: Task<()>,
     slow_task: Task<()>,
@@ -136,11 +131,9 @@ pub struct Changes {
     /// Where the headers were drawn. The first one belongs to the file that is read.
     heads: Rc<RefCell<Vec<(Pixels, SharedString)>>>,
     finder: Option<(Entity<ListState<Files>>, Subscription)>,
-    /// The list beside the lines.
     list: Option<(Entity<ListState<Files>>, Subscription)>,
     /// The person wants it, where there is room.
     file_list: bool,
-    /// Has the focus while there are no lines.
     focus: FocusHandle,
     side_by_side: bool,
     wrap: bool,
@@ -245,7 +238,6 @@ impl Changes {
         self.read(window, cx);
     }
 
-    /// Shows one file among what the session changed, now or once it has been read.
     pub fn show_file(&mut self, path: String, line: Option<u32>, window: &mut Window, cx: &mut Context<Self>) {
         self.wanted = Some((path, line));
         self.choose(Compare::Session, window, cx);
@@ -278,7 +270,6 @@ impl Changes {
         self.files().len()
     }
 
-    /// Reads the changes again. The place and the closed files stay.
     pub fn refresh(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         // Starting over each time would never finish while an agent writes quickly.
         if self.reading { self.again = true } else { self.read(window, cx) }
@@ -344,7 +335,6 @@ impl Changes {
         if self.side_by_side && self.roomy() { DiffMode::Split } else { DiffMode::Unified }
     }
 
-    /// As the person arranged it on another page.
     pub fn take(&mut self, layout: Layout, cx: &mut Context<Self>) {
         let now = (layout.side_by_side, layout.wrap, layout.file_list);
         if now != (self.side_by_side, self.wrap, self.file_list) {

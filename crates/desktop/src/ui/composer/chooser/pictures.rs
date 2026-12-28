@@ -1,5 +1,4 @@
-//! The pictures and files of this computer that a person puts into the text. A picture stands above it, and any other file
-//! is a chip in the sentence, like one from the project.
+//! A picture stands above the text, and any other file is a chip in the sentence, like one from the project.
 
 use super::{Chooser, Target, looks, token};
 use crate::theme;
@@ -27,7 +26,6 @@ const SMALL: u32 = 240;
 
 pub enum Source {
     Path(PathBuf),
-    /// A picture from the clipboard.
     Bytes(Vec<u8>),
 }
 
@@ -42,7 +40,6 @@ pub(super) struct Pictures {
     quiet: Option<Task<()>>,
 }
 
-/// Our copy of a picture, and a small one to look at once it was read.
 struct Held {
     path: String,
     image: Option<Arc<RenderImage>>,
@@ -55,7 +52,7 @@ enum Added {
 }
 
 impl Chooser {
-    /// Puts a text into the box: its pictures here, and its words are returned for the field.
+    /// Returns the words for the field, and their length.
     pub fn show(&mut self, text: &str, cx: &mut Context<Self>) -> (InputContent, usize) {
         let (words, paths) = taken(text);
         let mut before = std::mem::take(&mut self.pictures.held);
@@ -89,7 +86,7 @@ impl Chooser {
         !self.pictures.held.is_empty()
     }
 
-    /// Something is still being copied, and would be missing.
+    /// What is still being copied would be missing.
     pub fn adding(&self) -> bool {
         self.pictures.adding.contains(&self.session())
     }
@@ -117,7 +114,7 @@ impl Chooser {
         cx.notify();
     }
 
-    /// Reads the small ones. A copy that is gone leaves the box.
+    /// A copy that is gone leaves the box.
     fn load(&mut self, cx: &mut Context<Self>) {
         if self.pictures.held.iter().all(|held| held.image.is_some()) {
             return;
@@ -258,7 +255,6 @@ impl Chooser {
         }
     }
 
-    /// Puts a chip for each file where the cursor is, which stays in the text.
     fn name_files(&self, names: Vec<String>, window: &mut Window, cx: &mut Context<Self>) {
         let tokens: Vec<_> = names.iter().map(|name| token(name, self.shared.drafts().named.get(name))).collect();
         let text = self.text.clone();
@@ -333,7 +329,7 @@ fn keep<R: Read>(backend: &Backend, open: impl Fn() -> Result<R, String>) -> Res
     }
 }
 
-/// What was copied elsewhere, when that is no text. A program that copies text can put a picture of it beside it.
+/// Nothing for text: a program that copies text can put a picture of it beside it.
 pub fn pasted(item: &ClipboardItem) -> Vec<Source> {
     let entries = || item.entries().iter();
     let files: Vec<Source> = entries()

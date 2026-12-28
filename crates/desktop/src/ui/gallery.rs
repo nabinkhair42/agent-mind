@@ -90,7 +90,7 @@ impl Gallery {
             this
         });
         let (focus, shown) = (view.read(cx).focus.clone(), view.clone());
-        // The dialog itself is empty. It keeps the keyboard, closes with Escape and holds off the shortcuts of the page.
+        // The dialog is empty. It keeps the keyboard, closes with Escape and holds off the shortcuts of the page.
         window.open_dialog(cx, move |dialog, _, _| {
             dialog
                 .overlay(false)
@@ -121,7 +121,7 @@ impl Gallery {
         let mut slots: Vec<Slot> = places.into_iter().map(Slot::from).collect();
         let Slot::One { which, .. } = &self.slots[self.at] else { return };
         let message = self.spot.message;
-        // One that came back on another device is found once that was asked, and until then it stands behind the question.
+        // One that came back on another device is found once that was asked. Until then it stands behind the question.
         let known = slots.iter().position(|slot| slot.is(which));
         let asks = slots.iter().position(|slot| matches!(slot, Slot::Ask(of) if *of == message));
         let asks = asks.filter(|_| matches!(which, Which::Of(Whose::Step(_), _)));

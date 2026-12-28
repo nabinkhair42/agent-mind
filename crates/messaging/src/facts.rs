@@ -11,7 +11,6 @@ pub enum Source {
     List,
     /// The provider's own server, or the add-on in the session.
     Server,
-    /// The program that AgentMind runs for the session.
     Own,
 }
 
@@ -167,7 +166,6 @@ pub enum GoesOn {
     Alone(bool),
 }
 
-/// `itself` is what `runs_itself` says.
 pub fn way_on(agent: Agent, itself: bool) -> GoesOn {
     match agent {
         Agent::Claude => GoesOn::Together(true),

@@ -7,7 +7,6 @@ use serde::{Deserialize, Serialize};
 #[derive(Clone, PartialEq, Debug, Default, Serialize, Deserialize)]
 pub struct Mode {
     pub id: String,
-    /// What the agent's own window calls it.
     pub name: String,
     pub about: String,
 }
@@ -23,7 +22,6 @@ impl Mode {
 #[serde(default)]
 pub struct Modes {
     pub now: Option<Mode>,
-    /// Those that a follow-up can choose. Empty when it can choose none.
     pub all: Vec<Mode>,
     /// Why there are fewer than the agent has, in one short line. Else empty.
     pub note: String,
@@ -105,7 +103,7 @@ pub fn known(agent: Agent, id: &str) -> Option<Mode> {
 
 pub const REFUSED: &str = "AgentMind does not offer this mode, so nothing was sent.";
 
-/// Refuses a mode that this agent is not offered. It can come from another computer.
+/// The mode can come from another computer.
 pub fn check(agent: Agent, id: Option<&str>) -> Result<(), String> {
     if id.is_none_or(|id| all().any(|row| row.agent == agent && row.id == id)) { Ok(()) } else { Err(REFUSED.into()) }
 }

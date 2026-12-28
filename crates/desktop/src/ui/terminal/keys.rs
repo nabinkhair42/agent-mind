@@ -90,7 +90,7 @@ fn control_letter(key: &str) -> Option<char> {
     Some((letter as u8 & 0x1f) as char)
 }
 
-/// What a click or the wheel means to a program that listens to the mouse. `at` counts from 0.
+/// `at` counts from 0.
 pub fn mouse(button: u8, held: Modifiers, at: (usize, usize), pressed: bool) -> Vec<u8> {
     let button = button + held.shift as u8 * 4 + held.alt as u8 * 8 + held.control as u8 * 16;
     format!("\x1b[<{button};{};{}{}", at.0 + 1, at.1 + 1, if pressed { 'M' } else { 'm' }).into_bytes()

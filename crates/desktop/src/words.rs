@@ -1,4 +1,4 @@
-//! The words the window uses for sessions and times. They follow GLOSSARY.md.
+//! These words follow GLOSSARY.md.
 
 mod events;
 mod queue;
@@ -25,7 +25,6 @@ pub fn agent(agent: Option<Agent>) -> Option<&'static str> {
     agent.map(Agent::title)
 }
 
-/// The name beside what it says in the conversation.
 pub fn speaker(agent: Option<Agent>) -> &'static str {
     agent.map_or("Agent", crate::app::speaker)
 }
@@ -56,7 +55,7 @@ pub fn other_account(name: &str, agent: Option<Agent>) -> String {
     format!("{how}, and its organization may be able to read it.")
 }
 
-/// What a mode without checks means, for the question before it is turned on. `here` is for this device.
+/// For the question before the mode is turned on.
 pub fn without_checks(agent: Option<Agent>, here: bool) -> String {
     format!(
         "{} then changes files and runs commands on {} device without asking you. Nobody stops a mistake.",
@@ -78,8 +77,7 @@ pub fn model(name: &str) -> &str {
     name.strip_prefix("Claude ").unwrap_or(name)
 }
 
-/// The model and the effort that a session last used, as its button in the box has them: "Opus 5.5 · High". Without a model
-/// it is the agent, whose sign stands before it.
+/// "Opus 5.5 · High". Without a model it is the agent, whose sign stands before it.
 pub fn doer(session: &Session) -> String {
     let model = session.model.as_deref().filter(|name| !name.is_empty()).map(model).or(agent(session.agent));
     let parts = [model.map(String::from), session.effort.as_deref().map(effort)];
@@ -125,7 +123,6 @@ pub fn removing(left: &Left) -> String {
     )
 }
 
-/// The button that leads to an earlier session of a chat, which still has something to say.
 pub fn earlier(session: &Session) -> String {
     match session.queued {
         _ if session.failed.as_deref().is_some_and(no_answer) => "No answer".into(),
@@ -135,7 +132,7 @@ pub fn earlier(session: &Session) -> String {
     }
 }
 
-/// What the person should know before a session goes. `team` says that others have it too.
+/// `team` says that others have it too.
 pub fn deleting(session: &Session, team: bool) -> String {
     let from = if team { "It goes from AgentMind, here and for your team." } else { "It goes from AgentMind." };
     let kept = match agent(session.agent) {
@@ -146,7 +143,7 @@ pub fn deleting(session: &Session, team: bool) -> String {
     format!("{from} {kept}{tree}")
 }
 
-/// The same for all sessions of a project. `left` of them stay.
+/// `left` of them stay.
 pub fn deleting_all(name: &str, left: usize, team: bool) -> String {
     let from = if team { "They go from AgentMind, here and for your team." } else { "They go from AgentMind." };
     let stay = match left {
@@ -160,7 +157,6 @@ pub fn deleting_all(name: &str, left: usize, team: bool) -> String {
     )
 }
 
-/// Who worked on it and where, as far as that is known and worth saying.
 pub fn facts(session: &Session) -> String {
     [agent(session.agent), computer(session)].into_iter().flatten().collect::<Vec<_>>().join(" · ")
 }
@@ -173,7 +169,6 @@ pub fn no_terminal(session: &Session) -> Option<&'static str> {
     session.folder.is_none().then_some("Its folder is not known")
 }
 
-/// The project without the host that every project shares.
 pub fn project(name: &str) -> &str {
     let name = name.strip_prefix("local/").unwrap_or(name);
     match name.split_once('/') {
@@ -190,12 +185,11 @@ pub fn matches(query: &str) -> impl Fn(&Session) -> bool + use<> {
     }
 }
 
-/// The name of its program for the person, also when nobody knows the agent.
 fn program(session: &Session) -> &'static str {
     agent(session.agent).unwrap_or("its agent")
 }
 
-/// The app in which one finds an open session of it.
+/// Where one finds an open session of it.
 fn place(session: &Session) -> &'static str {
     if session.agent == Some(Agent::Copilot) { "VS Code" } else { program(session) }
 }
@@ -205,12 +199,11 @@ fn there(session: &Session) -> String {
     computer(session).map_or(String::new(), |name| format!(" on {name}"))
 }
 
-/// The agent in a sentence. Nobody knows it for some sessions of a teammate.
+/// Nobody knows the agent of some sessions of a teammate.
 fn who(session: &Session) -> &'static str {
     session.agent.map_or("the agent", |agent| speaker(Some(agent)))
 }
 
-/// "shop", from the folder that a session runs in.
 fn folder(session: &Session) -> Option<String> {
     session.folder.as_ref()?.file_name().map(|name| shown_path(&name.to_string_lossy()))
 }
@@ -231,7 +224,7 @@ pub fn needs(session: &Session) -> Option<&str> {
     }
 }
 
-/// What it waits for, in a few words. Agents report one of a few sentences; one nobody expected is shown as it is.
+/// Agents report one of a few sentences. One that nobody expected is shown as it is.
 pub fn asks(session: &Session) -> Option<&str> {
     let Some(what) = &session.needs_you else {
         return session.failed.as_deref().map(|why| match why {
@@ -243,8 +236,7 @@ pub fn asks(session: &Session) -> Option<&str> {
     Some(expected(what).unwrap_or(what))
 }
 
-/// The same for a place that others can see, such as a locked screen: never words that nobody expected, and never what it
-/// wants to do.
+/// For a place that others can see, such as a locked screen: never words that nobody expected, or what it wants to do.
 pub fn asks_openly(what: &str) -> &'static str {
     match expected(what) {
         Some(words) if !words.starts_with(WANTS) => words,
@@ -253,7 +245,6 @@ pub fn asks_openly(what: &str) -> &'static str {
     }
 }
 
-/// How a session says that it needs a permission for one thing.
 const WANTS: &str = "Wants to ";
 
 fn expected(what: &str) -> Option<&'static str> {
@@ -272,12 +263,10 @@ fn expected(what: &str) -> Option<&'static str> {
 
 pub const BROKE: &str = "Stopped with an error";
 
-/// Its last turn ended with an error, and nothing goes on by itself.
 pub fn broke(session: &Session) -> bool {
     session.state == State::Failed && session.failed.is_none()
 }
 
-/// That the account of a session has no credit left, and until when if its agent said it, or when it goes on by itself.
 pub fn out_of_credit(session: &Session, today: &str) -> Option<String> {
     match session.paused.as_ref()? {
         Paused::Credit { until: Some(at) } if session.resumes => Some(format!("Continues at {}", clock(at, today))),
@@ -287,8 +276,7 @@ pub fn out_of_credit(session: &Session, today: &str) -> Option<String> {
     }
 }
 
-/// What a session is about, in the card beside its row: what it asks, or else its last message, and whether it asks.
-/// None when there is neither, so that the card has no empty line.
+/// Whether it asks something is the second part. None when there is nothing to say, so that the card has no empty line.
 pub fn gist(session: &Session) -> Option<(&str, bool)> {
     let line = session.latest.line.trim();
     asks(session).map(|asks| (asks, true)).or((!line.is_empty()).then_some((line, false)))
@@ -309,7 +297,7 @@ pub fn number(n: usize) -> String {
         .collect()
 }
 
-/// A number of tokens in at most five characters: "950", "1.23k", "84.2k", "1.64B". The whole one stands in a tooltip.
+/// At most five characters: "950", "1.23k", "84.2k", "1.64B".
 pub fn tokens(n: i64) -> String {
     let (n, mut unit) = (n.max(0) as f64, 0);
     if n < 1000. {
@@ -326,7 +314,6 @@ pub fn tokens(n: i64) -> String {
     format!("{text}{}", ["", "k", "M", "B"][unit])
 }
 
-/// "1,864,947,947 tokens", for the pointer and for a screen reader.
 pub fn all_tokens(n: i64) -> String {
     count(n.max(0) as usize, "token")
 }
@@ -337,7 +324,6 @@ pub fn share(part: i64, all: i64) -> String {
     if part > 0 && share < 0.05 { "<0.1%".into() } else { format!("{share:.1}%") }
 }
 
-/// The kinds of tokens and how many of each, for a list. Those that did not occur are left out.
 pub fn token_kinds(tokens: &Tokens) -> Vec<(&'static str, i64)> {
     let kinds = [
         ("New input", tokens.fresh),
@@ -368,7 +354,6 @@ pub fn full(window: &Window) -> Option<i64> {
     window.size.filter(|size| *size > 0).map(|size| (window.used * 100 / size).min(100))
 }
 
-/// "Context window: 42% · 84.2k of 200k".
 pub fn window(window: &Window) -> String {
     let used = tokens(window.used);
     match (full(window), window.size) {
@@ -387,14 +372,12 @@ pub fn agents_working(session: &Session) -> Option<String> {
     (session.agents_working > 0).then(|| format!("{} working", count(session.agents_working, "agent")))
 }
 
-/// What goes on while a session itself rests: its agents, and what it runs in the background.
 pub fn meanwhile(session: &Session) -> Option<String> {
     let agents = agents_working(session).filter(|_| !session.works());
     let all: Vec<_> = agents.into_iter().chain(behind(session)).collect();
     (!all.is_empty()).then(|| all.join(" · "))
 }
 
-/// What goes on behind a session that does not work itself: "In the background: Run all tests".
 pub fn behind(session: &Session) -> Option<String> {
     match &*session.behind {
         _ if session.works() || session.is_closed() => None,
@@ -412,7 +395,7 @@ pub fn agent_state(state: SubAgentState) -> &'static str {
     }
 }
 
-/// What a sub-agent did: "Explore · 3 files · 1 commit". `short` leaves out all but the files.
+/// "Explore · 3 files · 1 commit". `short` leaves out all but the files.
 pub fn agent_facts(agent: &SubAgent, short: bool) -> String {
     let some = |n: usize, thing| (n > 0).then(|| count(n, thing));
     let role = Some(agent.role.clone()).filter(|role| !role.is_empty() && !short);
@@ -432,13 +415,12 @@ pub fn agent_time(agent: &SubAgent, today: &str, now: i64) -> String {
     }
 }
 
-/// The commit that a search calls "1a2b3c4 Add the coupon".
+/// The name is as a search has it: "1a2b3c4 Add the coupon".
 pub fn commit_of(commits: &[Commit], name: &str) -> Option<usize> {
     let id = name.split(' ').next().filter(|id| !id.is_empty())?;
     commits.iter().position(|commit| commit.hash.starts_with(id))
 }
 
-/// What a person sees of it at once, beside its title.
 pub fn state(session: &Session) -> &str {
     match Column::of(session) {
         // What it wants to do can be long, and has its place on the card and above the prompt box.

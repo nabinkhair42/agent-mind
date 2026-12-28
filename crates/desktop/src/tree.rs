@@ -1,7 +1,7 @@
 use std::cmp::Ordering;
 use std::collections::HashSet;
 
-/// A folder or a file. What lies in a folder follows it.
+/// What lies in a folder follows it.
 #[derive(Clone, PartialEq, Debug)]
 pub struct Node {
     /// With `/` between its parts, and none at the end.
@@ -21,7 +21,6 @@ impl Node {
         self.end.is_some()
     }
 
-    /// The folder it is in, and its name.
     pub fn parts(&self) -> (&str, &str) {
         self.path.rsplit_once('/').unwrap_or(("", &self.path))
     }
@@ -38,7 +37,6 @@ impl Tree {
         let mut sorted: Vec<&str> = paths.iter().map(String::as_str).collect();
         sorted.sort_unstable_by(|a, b| order(a, b));
         sorted.dedup();
-        // The folders that the path before lies in.
         let (mut nodes, mut within) = (Vec::<Node>::new(), Vec::<usize>::new());
         for path in sorted {
             while let Some(&ix) = within.last()
@@ -60,7 +58,6 @@ impl Tree {
         Self { paths, nodes }
     }
 
-    /// The nodes in the folders that are open.
     pub fn rows(&self, open: &HashSet<String>) -> Vec<usize> {
         let (mut rows, mut next) = (Vec::new(), 0);
         while let Some(node) = self.nodes.get(next) {

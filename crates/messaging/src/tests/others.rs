@@ -1,5 +1,3 @@
-//! Follow-ups from and for other computers.
-
 use super::*;
 
 #[test]
@@ -12,12 +10,10 @@ fn follow_ups_for_another_computer_go_once_and_in_order() {
     );
     assert_eq!(awaited(&store).unwrap(), ["ben"]);
     assert_eq!(next_for(&store, "cy").unwrap(), None);
-    // It is offline: nothing was sent, so all of them can still be changed.
     let one = next_for(&store, "ben").unwrap().unwrap();
     assert_eq!((one.session.as_str(), one.text.as_str(), one.request.len(), one.again), ("s", "one", 64, false));
     tried(&store, &one, &Outcome::NotSent).unwrap();
     assert_eq!(statuses(&store, "@1/s"), ["waiting"; 3]);
-    // The answer was lost, or AgentMind stopped here: the same one goes again, and nothing overtakes it.
     let one = next_for(&store, "ben").unwrap().unwrap();
     tried(&store, &one, &Outcome::Unsure).unwrap();
     let again = next_for(&store, "ben").unwrap().unwrap();
@@ -31,7 +27,6 @@ fn follow_ups_for_another_computer_go_once_and_in_order() {
     assert_ne!((two.text.as_str(), &two.request), ("one", &one.request));
     tried(&store, &two, &Outcome::Failed("ben: made up".into())).unwrap();
     assert_eq!(statuses(&store, "@1/s"), ["waiting", "failed: ben: made up", "waiting"]);
-    // It waits there, and only that computer can say how it ended.
     assert!(queued(&store, "@1/s").unwrap()[0].there && remove(&store, "@1/s", one.id).is_err());
     assert_eq!(unanswered(&store, "ben").unwrap(), [one.request.as_str()]);
     ended(&store, "cy", &one.request, "sent").unwrap();
@@ -40,7 +35,6 @@ fn follow_ups_for_another_computer_go_once_and_in_order() {
     ended(&store, "ben", &one.request, "sent").unwrap();
     assert_eq!(statuses(&store, "@1/s")[0], "failed: codex refused: made up");
     assert!(unanswered(&store, "ben").unwrap().is_empty());
-    // Sent again it is a new request, behind the others. One that waits can get other words, or go.
     send_again(&store, "@1/s", two.id).unwrap();
     let three = queued(&store, "@1/s").unwrap()[2].clone();
     assert!(three.computer.as_deref() == Some("ben") && three.at.is_some() && !three.sending && !three.theirs);
@@ -62,13 +56,11 @@ fn follow_ups_for_another_computer_end_after_a_week_or_with_its_removal() {
     tried(&store, &one, &Outcome::NotSent).unwrap();
     set(&store, &format!("at = unixepoch() - 7 * {day} - 60"));
     assert!(queued(&store, "@1/s").unwrap()[0].until.as_ref().is_some_and(|at| at.len() == 16));
-    // Also while nobody can be reached, because the window names the time.
     assert_eq!([fail_old(&store).unwrap(), fail_old(&store).unwrap()], [1, 0]);
     assert_eq!(queued(&store, "@1/s").unwrap()[0].until, None);
     assert_eq!(next_for(&store, "ben").unwrap(), None);
     assert_eq!(statuses(&store, "@1/s"), ["failed: That computer could not be reached for 7 days."]);
 
-    // It may have arrived 6 days ago, and in a day the other computer forgets that.
     let store_2 = with_team(&["one"]);
     next_for(&store_2, "ben").unwrap().unwrap();
     set(&store_2, &format!("claimed_at = unixepoch() - 6 * {day} + 60, at = unixepoch() - 9 * {day}"));
@@ -164,7 +156,6 @@ fn what_comes_from_the_persons_other_computer_counts_as_typed_here() {
     enqueue_from(&store, "c", &pc, &told, &Choice::default()).unwrap();
     let told_next = next("c");
     assert_eq!((&told_next["text"], &told_next["asUser"]), (&told.as_str().into(), &false.into()));
-    // The rights are those of the moment in which it goes, and nobody else has them.
     store.set_mine("pc", false).unwrap();
     assert_eq!(next("d")["asUser"], false);
     enqueue_from(&store, "e", &sam("Sam"), "hi", &Choice::default()).unwrap();
@@ -192,7 +183,6 @@ fn only_words_from_the_persons_other_computer_go_into_a_running_turn() {
     assert_eq!((&went["id"], &went["now"], &went["asUser"]), (&one.into(), &true.into(), &true.into()));
     claude_done(&store, one, "sent", "").unwrap();
     assert_eq!(status_for(&store, one, "pc").unwrap().as_deref(), Some("joined"));
-    // Claude Code gave it back, and then the person took "My device" back.
     next().unwrap();
     claude_done(&store, two, "dropped", "the session was stopped and nobody has sent input since").unwrap();
     store.set_mine("pc", false).unwrap();
@@ -217,7 +207,6 @@ fn new_words_get_a_new_key_and_the_same_words_keep_theirs() {
     let store = memory();
     let mut id = enqueue(&store, "a", "one").unwrap();
     let mut keys = Vec::new();
-    // First sent, then again as it was, again after saving it unchanged, and again with other words.
     for text in ["one", "one", "one", "two"] {
         if !keys.is_empty() {
             id = send_again(&store, "a", id).unwrap();
@@ -243,7 +232,6 @@ fn a_teammate_is_told_about_its_own_follow_ups_only() {
     let own = enqueue(&store, "a", "one").unwrap();
     set_status(&store, "a", own, "sent").unwrap();
     assert!(!news(&store), "this computer's own");
-    // It can be sent before anybody looks.
     let theirs = [(); 2].map(|_| enqueue_from(&store, "a", &sam("Sam"), "tidy up", &Choice::default()).unwrap());
     set_status(&store, "a", theirs[0], "sent").unwrap();
     assert!(news(&store) && !news(&store));
@@ -260,7 +248,6 @@ fn a_command_reaches_the_mod_as_one_and_a_teammates_never() {
     let mut store = memory();
     assert_eq!(command(" /compact keep\nthe names "), Some(("compact", "keep\nthe names")));
     assert_eq!([command("compact"), command("/"), command("/ x")], [None; 3]);
-    // For the agents that take long to list them, this is looked at when the follow-up goes.
     let listed = || vec![Command { name: "compact".into(), about: String::new() }];
     assert!(
         offered("/compact now", listed).is_ok()

@@ -1,7 +1,7 @@
 use super::super::worktrees::*;
 use super::*;
 
-/// A project with a space and an umlaut in its path, on a branch that is ahead of main, and a place for worktrees.
+/// On a branch that is ahead of main. The last path is a place for a worktree.
 fn shop() -> (Temp, PathBuf, PathBuf) {
     let t = Temp::folder();
     t.init("my shöp");
@@ -35,7 +35,6 @@ fn a_worktree_has_a_branch_of_its_own_and_what_was_not_committed() {
     shop.put("web/cart.rs", "ONE\ntwo\nthree\nfour\nfive\nsix\nseven\neight\nnine\n");
     shop.put("new.rs", "new\n");
     shop.put("key.secret", "x");
-    // Neither a hook nor a filter of the repository runs.
     let trap = main.parent().unwrap().join("ran");
     let run = format!("touch '{}'", trap.display());
     shop.put(".git/hooks/post-checkout", format!("#!/bin/sh\n{run}\n"));
@@ -90,14 +89,12 @@ fn work_comes_back_whole_or_not_at_all() {
     tree.commit();
     tree.put("picture.bin", [0u8, 159, 1, 0, 255]);
     fs::remove_file(root.join("dev.rs")).unwrap();
-    // What the person did meanwhile stays, in the same file too.
     shop.put("web/cart.rs", "mine\ntwo\nthree\nfour\nfive\nsix\nseven\neight\nnine\n");
     assert_eq!(bring_back(&root, &main).unwrap(), 3);
     assert_eq!(read(main.join("web/cart.rs")), "mine\ntwo\nthree\nfour\nfive\nsix\nseven\neight\nNINE\n");
     assert!(!main.join("dev.rs").exists() && fs::read(main.join("picture.bin")).unwrap().len() == 5);
     assert_eq!(shop.git(&["branch", "--show-current"]), "dev");
 
-    // Once more, only what is new since then. One file in the way keeps all of it out.
     tree.put("web/cart.rs", "one\ntwo\nthree\nfour\nfive\nsix\nseven\nEIGHT\nNINE\n");
     tree.put("notes.md", "from the agent\n");
     shop.put("notes.md", "from the person\n");
@@ -145,7 +142,6 @@ fn only_what_the_person_was_told_of_is_removed() {
     remove(&main, &root, &left(&root).unwrap()).unwrap();
     assert!(!shop.git(&["branch", "--list"]).contains("agentmind/next"), "an empty branch goes too");
 
-    // A task that did not begin leaves nothing behind, and one that did is left alone.
     shop.put("draft.rs", "draft\n");
     make(&main, "refs/heads/dev", &root, "agentmind/failed").unwrap();
     tree.put("work.rs", "x\n");
@@ -251,7 +247,6 @@ fn ignored_files_come_along_when_the_project_lists_them() {
     assert_eq!(left(&root).unwrap().files, 1, "only new.rs, which is not committed in the project either");
     fs::remove_file(root.join("new.rs")).unwrap();
 
-    // Again when it comes back, and only what is ignored on that branch too.
     tree.put("page.rs", "page\n");
     tree.commit();
     let branch = remove(&main, &root, &left(&root).unwrap()).unwrap().unwrap();
@@ -273,7 +268,6 @@ fn ignored_files_come_along_when_the_project_lists_them() {
         assert_eq!(left(&other).unwrap().files, 0);
     }
 
-    // Too much is said before anything is made.
     fs::File::create(main.join("local/large")).unwrap().set_len((1 << 30) + 1).unwrap();
     let much = root.with_file_name("much");
     let why = make(&main, "refs/heads/dev", &much, "agentmind/much").unwrap_err().to_string();

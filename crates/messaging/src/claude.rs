@@ -1,6 +1,5 @@
-//! Claude Code. A task that AgentMind starts and a finished session that it goes on with run in a program of its own
-//! (`line.rs`). A session that is open in a window of the person, or in Claude Code's own background, takes its follow-ups
-//! through the add-on.
+//! A task that AgentMind starts and a finished session that it goes on with run in a program of its own (`line.rs`). A
+//! session that is open elsewhere takes its follow-ups through the add-on.
 
 pub mod account;
 mod asked;
@@ -49,9 +48,8 @@ pub use trust::note_made;
 pub(crate) use trust::person;
 use trust::trusted;
 
-/// How long a follow-up for a session that is open, but cannot take it, waits before Claude Code is asked again.
+/// Before Claude Code is asked again.
 const REST: Duration = Duration::from_secs(15);
-/// Claude Code's name for the mode in which it asks before it changes anything.
 const ASKS: &str = "default";
 /// The one mode that the mod can turn on in a session that is open.
 pub(crate) const PLAN: &str = "plan";
@@ -202,7 +200,6 @@ fn allowed(rows: Res<Vec<Value>>) -> Result<bool, Blocked> {
     if let Err(Error::Blocked(why)) = rows { Err(why) } else { Ok(true) }
 }
 
-/// A session that has follow-ups and does not answer through the mod.
 struct Quiet {
     session: String,
     transcript: PathBuf,
@@ -252,7 +249,6 @@ pub fn deliver(store: &Store, homes: &Homes, graph: &mut Option<Store>) -> Res<u
     deliver_ours(store, homes, graph, live, &jobs)
 }
 
-/// `jobs` has what Claude Code keeps of those that ran in its background before.
 fn deliver_ours(
     store: &Store,
     homes: &Homes,
@@ -317,7 +313,7 @@ fn wake(data: &Path, session: &str) {
     let _ = std::fs::create_dir_all(data.join("claude")).and_then(|()| std::fs::write(file, ""));
 }
 
-/// Something changed for a session that Claude Code does not know.
+/// Claude Code does not know what changed.
 pub(crate) fn look_again(session: &str) {
     held(&ASKED).get_or_insert_default().remove(session);
 }
@@ -573,7 +569,6 @@ pub fn start(data: &Path, folder: &Path, begins: Begins, text: &str, choice: &Ch
     begun.map(|()| id)
 }
 
-/// What Claude Code says when it cannot go on, as far as somebody can do something about it.
 pub fn refused(err: &str) -> Option<Blocked> {
     let says = |words: &str| err.contains(words);
     match () {

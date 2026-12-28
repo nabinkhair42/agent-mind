@@ -41,7 +41,7 @@ fn answers(stream: TcpStream) -> Option<()> {
     let said = last["content"].as_str().or(texts.rfind(|text| !text.starts_with("<system-reminder>")));
     let main = asked["tools"].as_array().is_some_and(|tools| tools.len() > 5);
     let has = |word: &str| main && said.is_some_and(|said| said.contains(word));
-    // As for a subscription whose five hours are used up. It has credit again in a moment.
+    // As for a subscription whose five hours are used up.
     static UNTIL: OnceLock<u64> = OnceLock::new();
     let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs();
     if has("LIMIT") && now < *UNTIL.get_or_init(|| now + 10) {

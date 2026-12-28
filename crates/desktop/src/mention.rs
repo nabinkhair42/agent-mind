@@ -9,20 +9,19 @@ use std::path::Path;
 use std::sync::Arc;
 
 const OPENS: [char; 9] = ['(', '[', '{', '"', '\'', '“', '‘', '„', '«'];
-/// More rows than anybody reads. Typing on is faster than scrolling.
+/// Typing on is faster than scrolling.
 pub const MOST: usize = 100;
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Asks {
-    /// A file or a folder.
     File,
     Session,
     Command,
 }
 
-/// What the text before the caret asks for, and where that stands. An `@` or a `#` counts where a word can begin, so not in
-/// a mail address or in `C#`. A name can have spaces, so it goes on to the end of the line as long as something fits, which
-/// the list decides. A `/` counts only up to the next space, and not in a path or an address.
+/// An `@` or a `#` counts where a word can begin, so not in a mail address or in `C#`. A name can have spaces, so it
+/// goes on to the end of the line as long as something fits, which the list decides. A `/` counts only up to the next
+/// space, and not in a path or an address.
 pub fn asks(text: &str, caret: usize) -> Option<(Asks, Range<usize>)> {
     let before = text.get(..caret)?;
     let line = before.rfind('\n').map_or(0, |ix| ix + 1);
@@ -60,12 +59,12 @@ pub fn asks(text: &str, caret: usize) -> Option<(Asks, Range<usize>)> {
     (what != Asks::Session || !ordinary(typed)).then_some((what, at..caret))
 }
 
-/// The name of a command with one sign between its parts, because nobody remembers which one it has. As long as before.
+/// With one sign between the parts of a name, because nobody remembers which one it has. As long as before.
 pub fn alike(name: &str) -> String {
     name.replace([':', '_'], "-")
 }
 
-/// The commands with these words in their name: first where the name begins with them, then where a part of it does.
+/// First where the name begins with the words, then where a part of it does.
 pub fn commands<'a>(query: &str, all: impl Iterator<Item = &'a Command>) -> Vec<&'a Command> {
     let words = alike(query).to_lowercase();
     let part = format!("-{words}");
@@ -82,7 +81,7 @@ pub fn commands<'a>(query: &str, all: impl Iterator<Item = &'a Command>) -> Vec<
     found.into_iter().map(|(_, command)| command).collect()
 }
 
-/// Whether a `#` before these letters is no name of a session: a heading, a number such as `#123`, a color or code.
+/// A heading, a number such as `#123`, a color or code, and no name of a session.
 fn ordinary(typed: &str) -> bool {
     let word = typed.trim_start_matches('"').split(char::is_whitespace).next().unwrap_or_default();
     let Some(first) = word.chars().next() else { return false };
@@ -96,8 +95,8 @@ fn wanted(query: &str) -> Vec<String> {
     query.to_lowercase().split_whitespace().map(String::from).collect()
 }
 
-/// The sessions with every word of the query in their title, project, computer or agent, each once. The best title comes
-/// first, then those where other words fit too. Of equal ones the order stays: the latest first.
+/// With every word of the query in title, project, computer or agent. The best title comes first, then those where
+/// other words fit too. Of equal ones the order stays: the latest first.
 pub fn sessions(query: &str, all: &[Arc<Session>]) -> Vec<Arc<Session>> {
     let (words, mut seen) = (wanted(query), HashSet::new());
     let whole = words.join(" ");
@@ -126,8 +125,7 @@ pub fn sessions(query: &str, all: &[Arc<Session>]) -> Vec<Arc<Session>> {
     found.into_iter().map(|(_, session)| session.clone()).collect()
 }
 
-/// Which letters of a name the query found: each word where it stands, at best where a word begins, or else its letters in
-/// their order.
+/// Each word where it stands, at best where a word begins, or else its letters in their order.
 pub fn marks(name: &str, query: &str) -> Vec<Range<usize>> {
     struct Letter {
         from: usize,
@@ -167,14 +165,12 @@ pub fn marks(name: &str, query: &str) -> Vec<Range<usize>> {
     })
 }
 
-/// How the path of a file or the title of a session stands in the text that the agent gets. With quotes a space does not
-/// end it.
+/// As it stands in the text that the agent gets. With quotes a space does not end it.
 pub fn mention(name: &str) -> String {
     if name.contains(char::is_whitespace) { format!("@\"{name}\"") } else { format!("@{name}") }
 }
 
-/// Any file or folder of this computer as an agent that works in `folder` names it. None for a name that would end the
-/// quotes around it.
+/// As an agent that works in `folder` names it. None for a name that would end the quotes around it.
 pub fn place(path: &Path, folder: Option<&Path>) -> Option<String> {
     let inside = folder.and_then(|folder| path.strip_prefix(folder).ok()).filter(|rest| !rest.as_os_str().is_empty());
     let mut name = inside.unwrap_or(path).to_str()?.to_string();
@@ -187,7 +183,6 @@ pub fn place(path: &Path, folder: Option<&Path>) -> Option<String> {
     (!name.contains(|c: char| c == '"' || c.is_control())).then_some(name)
 }
 
-/// The title of a session for a sentence: one line, and not longer than one reads there.
 pub fn title(title: &str) -> String {
     const LONG: usize = 48;
     let title = title
@@ -203,8 +198,7 @@ pub fn title(title: &str) -> String {
     }
 }
 
-/// Where the text names one of these, so that a draft that comes back shows them as before. The keys are what `mention`
-/// made.
+/// For a draft that comes back. The keys are what `mention` made.
 pub fn mentions<'a, T>(text: &str, known: &'a BTreeMap<String, T>) -> Vec<(Range<usize>, &'a str)> {
     let (mut found, mut from) = (Vec::new(), 0);
     while let Some(at) = text[from..].find('@').map(|ix| from + ix) {
@@ -218,7 +212,7 @@ pub fn mentions<'a, T>(text: &str, known: &'a BTreeMap<String, T>) -> Vec<(Range
     found
 }
 
-/// What follows each `@` of a text, as a path or a title could stand there.
+/// Whatever follows an `@`, as a path or a title could stand there.
 pub fn names(text: &str) -> Vec<&str> {
     let name = |(at, _): (usize, _)| {
         let rest = &text[at + 1..];
@@ -233,11 +227,11 @@ pub fn names(text: &str) -> Vec<&str> {
     text.match_indices('@').filter_map(name).filter(|name| !name.is_empty()).collect()
 }
 
-/// The address of a session in the Markdown of a message.
+/// In the Markdown of a message.
 pub const SESSION: &str = "session:";
 pub const SKILL: &str = "skill:";
 
-/// The skill or command that begins at `at`, with its sign: `/ship`, or `$ship` for Codex.
+/// With its sign: `/ship`, or `$ship` for Codex.
 fn skill<'a>(text: &'a str, at: usize, known: &HashSet<String>) -> Option<&'a str> {
     // Asked first: the word of each sign in pasted data can be as long as all of it.
     if text[..at].trim_end_matches(OPENS).chars().next_back().is_some_and(|c| !c.is_whitespace()) {
@@ -254,7 +248,7 @@ pub fn skills<'a>(text: &'a str, known: &HashSet<String>) -> Vec<(Range<usize>, 
     signs.filter_map(|(at, _)| skill(text, at, known).map(|name| (at..at + name.len(), name))).collect()
 }
 
-/// The sessions in the quotes below a sent text: the id of each, and its words in the sentence.
+/// In the quotes below a sent text: the id of each, and its words in the sentence.
 pub fn quoted(text: &str) -> Vec<(&str, &str)> {
     let session = |(at, _)| {
         let start = text[..at].rfind("\n\n").unwrap_or(at);
@@ -264,13 +258,13 @@ pub fn quoted(text: &str) -> Vec<(&str, &str)> {
     text.match_indices(&format!("\n{QUOTED}")).filter_map(session).collect()
 }
 
-/// A sent text without the quotes below it, which tell the agent about the sessions that it names.
+/// Without the quotes below it, which tell the agent about the sessions that it names.
 pub fn sentence(text: &str) -> &str {
     let end = text.find(&format!("\n{QUOTED}")).map(|at| text[..at].rfind("\n\n").unwrap_or(at));
     &text[..end.unwrap_or(text.len())]
 }
 
-/// The same in Markdown, as the window shows it: the files, sessions and skills that it names stand out as in the box.
+/// As Markdown for the window.
 pub fn told(text: &str, skills: &HashSet<String>) -> String {
     let mut sessions = quoted(text);
     sessions.retain(|(id, _)| !id.contains(|c: char| c.is_whitespace() || "<>".contains(c)));
@@ -288,7 +282,7 @@ pub fn told(text: &str, skills: &HashSet<String>) -> String {
     out
 }
 
-/// One line of it, outside of blocks of code.
+/// Only for a line outside of blocks of code.
 fn named(line: &str, sessions: &[(&str, &str)], skills: &HashSet<String>, out: &mut String) {
     let link = |title: &str, scheme: &str, id: &str| {
         let sign = |c: char| ['\\', c].into_iter().skip(!c.is_ascii_punctuation() as usize);
@@ -335,7 +329,7 @@ fn named(line: &str, sessions: &[(&str, &str)], skills: &HashSet<String>, out: &
     out.push_str(&line[from..]);
 }
 
-/// A file or a folder of a project. The path of a folder ends with `/`.
+/// The path of a folder ends with `/`.
 #[derive(Clone, PartialEq, Debug)]
 pub struct File {
     pub path: String,
@@ -359,7 +353,7 @@ impl File {
         path.rsplit_once('/').map_or((path, ""), |(folder, name)| (name, folder))
     }
 
-    /// How well it fits, the smallest is the best. What stands in the name counts more than what stands in the path.
+    /// The smallest is the best. What stands in the name counts more than what stands in the path.
     fn fits(&self, query: &str) -> Option<u8> {
         let name = &self.low[self.name..];
         let part = |ix: usize| name[..ix].ends_with(|c: char| !c.is_alphanumeric());
@@ -395,7 +389,7 @@ impl Files {
         Self(paths.into_iter().map(File::new).chain(folders).collect())
     }
 
-    /// The best ones for what was typed. Of two that fit equally well, the one with the shorter path.
+    /// Of two that fit equally well, the one with the shorter path comes first.
     pub fn find(&self, query: &str) -> Vec<&File> {
         let query = query.trim_start_matches(['"', '/']).trim_start_matches("./").trim_end_matches('/').to_lowercase();
         let mut found: Vec<_> = self.0.iter().filter_map(|file| Some((file.fits(&query)?, file))).collect();

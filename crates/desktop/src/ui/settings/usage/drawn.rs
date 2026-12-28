@@ -23,7 +23,6 @@ impl Usage {
         if self.cost() { spent.cost.total() } else { spent.tokens.total() }
     }
 
-    /// A short number of tokens, with the whole one beside the pointer, or money.
     fn number<I: Into<ElementId>>(&self, id: I, n: i64) -> impl Styled + IntoElement + use<I> {
         let number = if self.cost() {
             parts::money(id.into(), n)
@@ -164,7 +163,6 @@ impl Usage {
         if matches!(TIMES[self.shown].1, Past::Hours(_)) { "hour" } else { "day" }
     }
 
-    /// One card with a tile for each sum, as the KPI cards of Tallwatch: the number, and what it is below it.
     fn sums(&self, window: &Window, cx: &App) -> impl IntoElement + use<> {
         let (line, wide) =
             (cx.theme().sidebar_accent, window.viewport_size().width >= theme::NARROW + self.shared.sidebar());
@@ -209,7 +207,6 @@ impl Usage {
         }
     }
 
-    /// One bar, as in Tallwatch. The words below it say the same, in the same order, and the pointer tells the share.
     fn kinds(&self, cx: &App) -> Div {
         let all = self.n(&self.sums.total);
         let colors = theme::kinds(cx.theme()).into_iter().chain([cx.theme().muted_foreground]);
@@ -349,7 +346,7 @@ impl Usage {
     }
 }
 
-/// The agent of a part of the numbers, and its name with that of the account, see `usage_by_time::Part`.
+/// The name can have an account behind it, see `usage_by_time::Part`.
 fn provider(name: &str) -> (Option<Agent>, String) {
     let (agent, account) = name.split_once('/').map_or((name, None), |(agent, account)| (agent, Some(account)));
     let agent = Agent::named(agent);

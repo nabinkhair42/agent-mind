@@ -72,7 +72,6 @@ pub enum Step {
     Looking,
     /// Waits for the computer with this id to show a code.
     Calling(String),
-    /// That computer shows a code, and `code` takes it here.
     Typing {
         /// How many computers the team of this one has, with this one. 1 is no team.
         here: usize,
@@ -99,7 +98,6 @@ pub enum Why {
     WrongCode,
     NoAnswer,
     Busy,
-    /// The other computer cancelled or left before the code was right.
     Stopped,
     TooLong,
     OtherVersion,
@@ -113,7 +111,6 @@ pub enum Why {
 pub enum Over {
     Time,
     Attempts,
-    /// This computer cannot look for others. The reason, as a sentence.
     Broken(String),
 }
 
@@ -155,7 +152,6 @@ impl Looking {
         self.press(Press::Connect(id.into()));
     }
 
-    /// The digits that the other computer shows. A space between them does not matter.
     pub fn code(&self, code: &str) {
         self.press(Press::Code(code.chars().filter(char::is_ascii_digit).collect()));
     }

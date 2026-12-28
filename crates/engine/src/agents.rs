@@ -120,7 +120,6 @@ impl Agents {
         add(Part::Awake, keep("keeping this computer awake", move |woken| awake::run(&agents, woken)));
     }
 
-    /// False when something still goes on after `LONGEST_STOP`.
     pub fn stop(&self) -> bool {
         let parts = std::mem::take(&mut *held(&self.parts));
         // Asking agents what they do can be left halfway, and one may not answer.
@@ -158,7 +157,7 @@ impl Agents {
         }
     }
 
-    /// A page saw a turn begin or end, which the agent's own list may say much later.
+    /// The agent's own list may say it much later.
     pub fn turned(&self, agent: Agent) {
         self.wake_parts(&[Part::Watch(agent), Part::Send(agent)]);
     }

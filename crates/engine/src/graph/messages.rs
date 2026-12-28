@@ -15,18 +15,18 @@ pub struct Message {
     pub key: i64,
     pub who: String,
     pub body: String,
-    /// Local time as `2026-01-31 14:05`, or empty.
+    /// In local time as `2026-01-31 14:05`, or empty.
     pub at: String,
     /// The seconds since the message before it.
     pub after: Option<i64>,
-    /// What the session edited and committed since the message before it.
+    /// Since the message before it.
     // shortcut: the graph keeps only the latest edit of a file, so a file shows once, store every edit if that misleads.
     pub files: Vec<String>,
     pub commits: Vec<Commit>,
-    /// The agent did more since the message before it, which `App::steps` can read.
+    /// Since the message before it, and `App::steps` can read what.
     pub worked: bool,
     pub thought: Option<Thought>,
-    /// Set for the last thing an agent said in a turn.
+    /// Only on the last thing an agent said in a turn.
     pub ended: Option<Ended>,
     /// For `App::fork` and `App::edit`. None when the agent has no id for it, and for a teammate's session.
     pub id: Option<String>,
@@ -49,7 +49,7 @@ pub struct Thought {
 
 #[derive(Clone, PartialEq, Debug)]
 pub struct Ended {
-    /// Local time as `2026-01-31 14:05`.
+    /// In local time as `2026-01-31 14:05`.
     pub at: String,
     pub seconds: Option<i64>,
 }

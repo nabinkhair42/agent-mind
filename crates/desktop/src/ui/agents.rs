@@ -264,7 +264,6 @@ impl Agents {
                     .text_size(theme::SMALL)
                     .text_color(quiet)
                     .font_features(theme::numbers());
-                // What it does now says more than what it did, and its time is never cut off.
                 let beside = match doing {
                     Some(doing) => beside
                         .child(div().min_w_0().child(secret::line("doing", &doing, cx)))
@@ -346,7 +345,7 @@ impl Agents {
     }
 }
 
-/// Before the first answer. An incomplete one would show the tab for a moment in every session.
+/// Not incomplete, which would show the tab for a moment in every session.
 fn unread() -> SubAgents {
     SubAgents { complete: true, ..SubAgents::default() }
 }

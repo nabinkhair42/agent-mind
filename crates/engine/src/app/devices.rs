@@ -39,7 +39,7 @@ impl App {
         self.team.one(computer).as_ref().and_then(older)
     }
 
-    /// Whether other computers can find this one. Only looks at what is in memory, like `computers`.
+    /// Only looks at what is in memory, like `computers`.
     pub fn reach(&self) -> Reach {
         self.team.reach()
     }
@@ -124,8 +124,7 @@ impl App {
         self.agents.wake();
     }
 
-    /// As `messaging::renew_mods`. It writes a few small files, and without it only a stop and a choice of the model wait for
-    /// the next start of those sessions.
+    /// Without it only a stop and a choice of the model wait for the next start of those sessions.
     pub fn renew_claude_mods(&self) {
         let _ = messaging::renew_mods(&self.folders.data);
     }

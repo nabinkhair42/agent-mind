@@ -54,11 +54,10 @@ pub fn claude_sessions(rows: &[Value], data: &Path, own: Own) -> Vec<LiveSession
     found
 }
 
-/// Those of Claude Code's own commands that only give the agent something to do. Many others open a dialog in the terminal,
-/// or change what the agent may do.
+/// Many others open a dialog in the terminal, or change what the agent may do.
 pub(crate) const BUILT_IN: [&str; 6] = ["compact", "code-review", "review", "security-review", "simplify", "init"];
 
-/// What the mod in the session wrote down from Claude Code's own list. An older mod writes none, and cannot run any.
+/// The mod wrote it down from Claude Code's own list. An older one writes none, and cannot run any.
 pub fn claude_commands(data: &Path, session: &str) -> Vec<crate::Command> {
     if crate::plugin_alive(data, session) { noted(&crate::signal(data, session, "commands")) } else { Vec::new() }
 }
@@ -78,7 +77,7 @@ fn noted(file: &Path) -> Vec<crate::Command> {
     listed.iter().filter(offered).filter_map(command).collect()
 }
 
-/// Writes down what Claude Code listed in a session that AgentMind runs, in the form of the mod.
+/// In the form of the mod.
 pub(crate) fn note_commands(data: &Path, session: &str, listed: &Value) -> Res<()> {
     let words = |text: &Value| clean(text.as_str().unwrap_or_default()).to_string();
     let row = |one: &Value| {
@@ -92,8 +91,8 @@ pub(crate) fn note_commands(data: &Path, session: &str, listed: &Value) -> Res<(
     Ok(std::fs::rename(new, file)?)
 }
 
-/// The commands that Claude Code last had in a folder, or else in any. Only remembered, because asking it without a session
-/// would start the hooks and plugins of the person.
+/// The last ones of the folder, or else of any. Only remembered, because asking Claude Code without a session would
+/// start the hooks and plugins of the person.
 pub(crate) fn last_commands(store: &Store, data: &Path, folder: &Path) -> Res<Vec<crate::Command>> {
     // A worktree has what its project has.
     let main = worktree::of(folder).and_then(|tree| {
@@ -116,8 +115,7 @@ pub(crate) fn last_commands(store: &Store, data: &Path, folder: &Path) -> Res<Ve
     Ok(files.iter().map(|(.., file)| noted(file)).find(|list| !list.is_empty()).unwrap_or_default())
 }
 
-/// Codex keeps its own queue per session and starts the message when the current turn ends. The process
-/// that has the session open does the writing, so there is never a second writer.
+/// The process that has the session open does the writing, so there is never a second writer.
 // shortcut: other users of this computer can see the text in the process list for a moment, switch to
 // the app server's thread/queue/add when it is no longer experimental.
 pub fn send(own: Own, session: &LiveSession, text: &str) -> Res<()> {
@@ -128,11 +126,11 @@ pub fn send(own: Own, session: &LiveSession, text: &str) -> Res<()> {
 }
 
 type Last<T> = Mutex<Option<(Instant, T)>>;
-/// What each agent's program said. Its own lock for each, because one may take long to answer.
+/// Its own lock for each agent, because one may take long to answer.
 static STATES: Mutex<BTreeMap<&str, Arc<Last<AgentState>>>> = Mutex::new(BTreeMap::new());
 
-/// Which version is here, and whether follow-ups can reach it. `restart` says that an open session cannot take them.
-/// Takes up to 10 seconds, so the answer is kept for a moment: a window that comes to the front asks each time.
+/// `restart` says that an open session cannot take follow-ups. Takes up to 10 seconds, so the answer is kept for a
+/// moment: a window that comes to the front asks each time.
 pub fn agent(agent: Agent, restart: bool) -> AgentState {
     let last = STATES.lock().unwrap_or_else(|e| e.into_inner()).entry(agent.name()).or_default().clone();
     let mut last = last.lock().unwrap_or_else(|e| e.into_inner());
@@ -156,7 +154,7 @@ pub fn agent(agent: Agent, restart: bool) -> AgentState {
     }
 }
 
-/// The same for an agent with all its accounts: the add-on has to be in each of them.
+/// The add-on has to be in each account.
 pub fn agent_with_accounts(data: &Path, agent: Agent, restart: bool) -> AgentState {
     let added = if agent == Agent::Claude { owns(data, agent) } else { Vec::new() };
     // All at once: Claude Code takes about a second to list the add-ons of one account.
@@ -215,7 +213,7 @@ pub fn older(version: &str, needed: &str) -> bool {
 
 pub const OPENCODE_OFF: &str = "OpenCode's background server does not start. Open OpenCode, then try again.";
 
-/// `claude agents --json` is the documented way to see sessions from outside Claude Code. It lists those of one account.
+/// Lists the sessions of one account.
 pub(crate) fn claude_rows(own: Own, extra: &[&str]) -> Res<Vec<Value>> {
     let output = claude(own, &[&["agents", "--json"], extra].concat(), QUICK)?;
     if let Some(why) = crate::claude::refused(&output.err).filter(|_| !output.ok) {

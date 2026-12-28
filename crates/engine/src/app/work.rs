@@ -80,8 +80,7 @@ pub(crate) fn folder(store: &Mutex<Store>, session: &str) -> Reply<PathBuf> {
 
 pub const GONE: &str = "This session's folder is gone.";
 
-/// The folder of a session on this computer, and what is compared there. The list and its diffs must begin at the same
-/// commit, so the diffs only ask this when no list came before them.
+/// The list and its diffs must begin at the same commit, so the diffs only ask this when no list came before them.
 fn compared(store: &Mutex<Store>, session: &str, compare: &Compare) -> Reply<(PathBuf, Compare)> {
     let folder = folder(store, session)?;
     if !folder.is_dir() {

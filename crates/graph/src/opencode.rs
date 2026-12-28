@@ -20,9 +20,8 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::Path;
 use std::time::Duration;
 
-/// Where one version of OpenCode keeps things, as queries with the same columns. Version 2 copies what version 1
-/// wrote into its own tables when it first starts, so only one of the two is ever read. A message from after the year
-/// 9999 is left out: its time cannot be right, and nothing later would be read.
+/// Version 2 copies what version 1 wrote into its own tables when it first starts, so only one of the two is ever read.
+/// A message from after the year 9999 is left out: its time cannot be right, and nothing later would be read.
 struct Tables {
     sessions: &'static str,
     messages: &'static str,
@@ -125,7 +124,6 @@ impl Database {
             .prepare_cached("SELECT iif(used IS NULL AND ?2 OR counted = 0, -1, modified) FROM source WHERE path = ?1")?
             .query_row((&key, top.is_none()), |r| r.get(0))
             .optional()?;
-        // A graph from before sub-agents reads them again.
         let unknown = match &mut agent {
             Some(agent) => !agent.load(&store.conn)?,
             None => false,
@@ -242,7 +240,6 @@ pub(crate) fn call(db: &Path, session: &str, id: &str) -> Res<Option<Value>> {
     Ok(found)
 }
 
-/// Version 1 has another name for it.
 pub(crate) fn call_id(part: &Value) -> &Value {
     if part["callID"].is_string() { &part["callID"] } else { &part["id"] }
 }
@@ -252,12 +249,12 @@ pub(crate) fn output(state: &Value) -> String {
     output.map_or_else(|| texts(&state["content"]), String::from)
 }
 
-/// All that it gave back, with its pictures. Version 1 has those in a list of their own.
+/// Version 1 has the pictures in a list of their own.
 pub(crate) fn given(state: &Value) -> Value {
     [&state["content"], &state["attachments"]].into_iter().filter_map(Value::as_array).flatten().cloned().collect()
 }
 
-/// The message that comes after another one. None after the last one, and an error when that one is gone.
+/// None after the last one, and an error when that one is gone.
 pub fn next(db: &Path, session: &str, message: &str) -> Res<Option<String>> {
     let (theirs, tables) = connect(db)?.ok_or("OpenCode's database is gone.")?;
     let mut rows = theirs.prepare(tables.messages)?;

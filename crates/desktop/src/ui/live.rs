@@ -19,7 +19,7 @@ const STAY: Duration = Duration::from_secs(3);
 /// A message that came less than this before the end of the turn is the one the line would wait for.
 const JUST: Duration = Duration::from_secs(2);
 
-/// How many of the last steps stand there. The ones before them are in a row that opens.
+/// The steps before these last ones are in a row that opens.
 const MOST: usize = 8;
 /// The number of that row, and of the one that says why there are no steps.
 const EARLIER: usize = usize::MAX;
@@ -36,7 +36,6 @@ pub struct Picture {
     step: bool,
     /// It waits for the person, or nobody knows what it does.
     still: bool,
-    /// What it did since its last message, and does now, all closed.
     rows: Vec<Row>,
     /// The last words came after these steps.
     pub told: bool,
@@ -86,7 +85,7 @@ impl Picture {
     }
 }
 
-/// The live part of one page. Dropping it ends the work for it.
+/// Dropping it ends the work for it.
 pub struct Following {
     pub picture: Picture,
     /// The turn is over, and the line waits for its message since then.
@@ -187,12 +186,11 @@ impl Following {
         self.picture = new;
     }
 
-    /// Since when the turn runs that it shows, if that is known. None when none runs.
+    /// None when no turn runs. The inner one is since when, if that is known.
     pub fn turn(&self) -> Option<Option<i64>> {
         (self.picture.line.is_some() && self.over.is_none()).then_some(self.picture.since)
     }
 
-    /// The message is here, so the line has nothing left to wait for.
     pub fn arrived(&mut self) {
         self.came = Some(Instant::now());
         self.settled();
@@ -269,7 +267,7 @@ impl Following {
         Some(end - self.picture.since? - self.picture.waited).filter(|seconds| *seconds > 0 && !self.picture.still)
     }
 
-    /// What it does, or only that it works where the steps below say it or nobody knows. `listed`: steps stand below.
+    /// `listed`: steps stand below, which say what it does.
     pub fn line(&self, listed: bool, view: &Entity<Transcript>, cx: &App) -> Option<Div> {
         let (line, seconds) = (self.picture.line.clone()?, self.seconds());
         let calm = self.picture.calm || self.picture.step && listed;
@@ -306,7 +304,7 @@ impl Following {
         self.folded = !self.folded;
     }
 
-    /// Opens or closes a row. For a step whose result must be read now, its id and how far in it stands.
+    /// For a step whose result must be read now, gives its id and how far in it stands.
     pub fn unfold_step(&mut self, n: usize) -> Option<(String, usize)> {
         self.printed.remove(&n);
         if self.open.remove(&n) {

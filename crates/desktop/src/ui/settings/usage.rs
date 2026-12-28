@@ -11,7 +11,7 @@ use agentmind_desktop::app::{Allowance, HERE, Past, Reply, Sums, Used};
 use gpui_kit::*;
 use std::time::{Duration, Instant};
 
-/// Between two looks at the numbers, while old sessions are still counted and otherwise.
+/// While old sessions are still counted, and otherwise.
 const FAST: Duration = Duration::from_secs(2);
 const SLOW: Duration = Duration::from_secs(10);
 /// A long time in a large history takes a moment to add up, and most of the time nobody is doing that.
@@ -42,7 +42,6 @@ pub struct Usage {
     left: Left,
     /// The number of the chosen computer. None for all.
     on: Option<i64>,
-    /// What `shown`, `agent` and `computer` leave.
     sums: Sums,
     /// The table has the hours or days, not the models.
     by_time: bool,
@@ -128,7 +127,6 @@ impl Usage {
                 self.shown = ix;
                 self.failed = None;
             }
-            // What is there already stays.
             Err(why) => self.failed = Some(why),
         }
         self.add_up(cx);

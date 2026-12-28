@@ -21,7 +21,6 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-/// Between this computer's own programs, without any server that knows where the others are.
 fn direct() -> Network {
     Arc::new(|port| {
         let builder = Endpoint::builder(presets::Minimal).portmapper_config(PortmapperConfig::Disabled);
@@ -114,7 +113,6 @@ impl Computer {
         ]
     }
 
-    /// Whether it is kept here, also when no list has it.
     fn sees(&self, n: u8, messages: usize) -> bool {
         let there = |s: &&str| s.contains('@') && s.ends_with(&session(n));
         let Overview { sessions, apart, .. } = self.app.overview().unwrap();

@@ -15,7 +15,6 @@ use std::sync::LazyLock;
 
 /// The transcript of the editor and of version 3 of the command line, in a folder named after the session.
 const LOG: &str = "messages.jsonl";
-/// Beside it, a transcript for each sub-agent.
 const HELPERS: &str = "sub-executions";
 /// The key of a sub-agent's first message, which is not in its own transcript.
 pub(crate) const PROMPT: &str = "prompt";
@@ -72,12 +71,10 @@ pub(crate) fn header(path: &Path) -> PathBuf {
     }
 }
 
-/// What the file beside a transcript says, and the times it stands in for: version 2 only notes when a prompt was sent.
-/// Cursor's transcripts lack the same, see `crate::cursor`.
+/// What the file beside a transcript says. Version 2 only notes when a prompt was sent, and so does Cursor.
 pub(crate) struct Beside {
     pub said: String,
     created: String,
-    /// When version 2 last wrote the file, after a turn.
     updated: String,
     ends: Vec<String>,
     pub changed: String,
@@ -86,7 +83,7 @@ pub(crate) struct Beside {
 }
 
 impl Beside {
-    /// Also gives the session its title and folder. `modified` is in nanoseconds since 1970.
+    /// `modified` is in nanoseconds since 1970.
     pub fn read(tx: &Transaction, path: &Path, modified: i64, pass: &mut Pass) -> Result<Self> {
         Self::of(tx, &read_json(&header(path)), modified, pass)
     }

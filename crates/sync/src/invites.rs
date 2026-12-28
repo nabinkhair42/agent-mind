@@ -17,8 +17,7 @@ use tokio::time::{sleep, timeout};
 
 pub(crate) const INVITE_PREFIX: &str = "agentmind-";
 pub const INVITE_LIFE: Duration = Duration::from_secs(10 * 60);
-/// For the first contact with a relay, without which an invite works on the same network only. iroh alone looks for one for
-/// 3 seconds, and connects after that.
+/// Without a relay an invite works on the same network only. iroh alone looks for one for 3 seconds.
 const RELAY_WAIT: Duration = Duration::from_secs(10);
 /// For the first words of a computer that wants to join. It sends them at once, and tries again when they are lost.
 pub(crate) const KNOCK_WAIT: Duration = Duration::from_secs(3);
@@ -103,8 +102,7 @@ impl Team {
     /// It lets one computer join, while `run` is running here.
     pub async fn invite(&self) -> Res<String> {
         let mut endpoint = self.endpoint().await?;
-        // Two that removed each other shut out each other's key for good, and stay with that. So both come with a new one:
-        // this computer now, and the other one when it uses the invite.
+        // Two that removed each other shut out the old keys for good. So both take a new one, the other as it joins.
         let one_at_a_time = self.admitting.lock().await;
         if self.db(|s| Ok(s.needs_new_key()?)).await? {
             self.renew_key().await?;
@@ -237,7 +235,6 @@ impl Team {
         Err("This invite does not work on this device. Ask for a new one.".into())
     }
 
-    /// Refuses the invite of a computer that was removed here, and finds out whether it removed this one too.
     async fn did_not_remove(&self, addr: &EndpointAddr, they: &str, nearby: bool) -> Res<()> {
         let id = addr.id.to_string();
         let inviter = id.clone();
@@ -256,8 +253,7 @@ impl Team {
         Err(format!("{they} was removed from the team. Make the invite on this device instead{or}.").into())
     }
 
-    /// Takes a new key, because `inviter` once removed this computer. With it, the present team would not know this one any
-    /// more, so it fails when there is one.
+    /// Takes a new key, because `inviter` once removed this computer. A present team would not know it, so it fails.
     async fn come_back(&self, inviter: &str, they: &str) -> Res<()> {
         let inviter = inviter.to_string();
         let team = self.db(move |s| {
@@ -279,7 +275,6 @@ impl Team {
     async fn is_refused_at(&self, addr: &EndpointAddr) -> Res<bool> {
         let conn = reach(&self.endpoint().await?, addr, ASK).await??;
         let peer = Peer { id: addr.id.to_string(), name: String::new(), synced_at: String::new() };
-        // The answer itself is not used.
         let _ = timeout(HELLO_WAIT, question::<News>(&conn, &peer, &Ask::Live { about: Vec::new() })).await;
         let refused = closed_with(&conn, REFUSED);
         conn.close(VarInt::from_u32(0), b"");
@@ -313,7 +308,6 @@ impl Team {
             let (mut tx, knock) = timeout(KNOCK_WAIT, knock).await??;
             // One computer at a time is counted and let in, and none while this one is joining another.
             let Ok(one_at_a_time) = timeout(KNOCK_WAIT, self.admitting.lock()).await else { return Ok(Err(unclear)) };
-            // Another process can remove a computer too, and that one may have seen the invite.
             let (removed, team) = self.db(|s| Ok((s.removed()?, s.team()?))).await?;
             // A member that comes again may not have heard that it was let in. That takes no invite.
             let known = self.peer(&id).await?.is_some() && !self.is_former(&id).await?;

@@ -15,8 +15,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
-/// What every session of the team does now. Once a minute also when nothing changed, because a note counts only while the
-/// engine runs.
+/// Once a minute also when nothing changed, because a note counts only while the engine runs.
 pub(crate) fn note_states(
     store: &Store,
     agents: &Agents,

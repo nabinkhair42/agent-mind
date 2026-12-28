@@ -6,8 +6,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 const LOOK: Duration = Duration::from_secs(5);
 /// A computer nobody uses sleeps at once when it may. This leaves time for a follow-up that waits.
 const AFTER: Duration = Duration::from_secs(60);
-/// How long before a session has credit again the computer stays awake for it. A limit of a few hours is over by then, and
-/// one of a week would keep it awake for days.
+/// A limit of a few hours is over by then, and one of a week would keep it awake for days.
 const BEFORE: i64 = 5 * 3600;
 
 pub fn run(agents: &Agents, woken: &Receiver<()>) -> Res<()> {
@@ -29,7 +28,7 @@ pub fn run(agents: &Agents, woken: &Receiver<()>) -> Res<()> {
     }
 }
 
-/// The computer stays awake until this is dropped. The screen can turn off.
+/// The screen can turn off.
 #[cfg(unix)]
 struct Hold(Option<std::process::Child>);
 

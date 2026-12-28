@@ -3,7 +3,6 @@ use crate::graph::{Doing, Kind};
 use crate::live::todo;
 use crate::talk::{Talk, Verb, called, talk};
 
-/// What an agent does at this moment: "Running cargo test", the title of its thought, or "Waiting for 3 agents".
 pub fn doing(doing: &Doing) -> String {
     match doing {
         Doing::Works => "Working".into(),
@@ -23,7 +22,7 @@ pub fn doing(doing: &Doing) -> String {
     }
 }
 
-/// What the agent does or did in one step. The command, file or task comes after it. A thought has `thinking`.
+/// The command, file or task comes after it. A thought has `thinking`.
 pub fn step(kind: Kind, running: bool) -> &'static str {
     match (kind, running) {
         (Kind::Thought, true) => "Thinking",
@@ -47,7 +46,6 @@ pub fn step(kind: Kind, running: bool) -> &'static str {
     }
 }
 
-/// What an agent does with another session, before the name of that one or the words that it looks for.
 pub fn said(talk: &Talk, running: bool) -> &'static str {
     match (talk.verb, running) {
         (Verb::Ask, true) => "Asking",
@@ -65,8 +63,7 @@ pub fn said(talk: &Talk, running: bool) -> &'static str {
     }
 }
 
-/// A step whose words say it all: its command or file is not known yet, or it used one of the agent's own tools, whose name
-/// says nothing to a person.
+/// Its command or file is not known yet, or it used one of the agent's own tools, whose name says nothing to a person.
 pub fn bare(kind: Kind, text: &str, running: bool) -> Option<&'static str> {
     let (now, done) = match (kind, text) {
         (Kind::Ran, "") => ("Running a command", "Ran a command"),

@@ -19,7 +19,7 @@ use gpui_kit::*;
 use std::time::{Duration, Instant};
 
 const WARNING: &str = "The chat goes on from here in a new session. This one keeps its later messages.";
-/// How long to wait until a session that just began has been read, and how often to look.
+/// For a session that just began to be read.
 const PATIENCE: Duration = Duration::from_secs(30);
 const LOOK: Duration = Duration::from_millis(200);
 
@@ -269,7 +269,6 @@ impl Transcript {
         }
     }
 
-    /// The row has another height now. What stands above it does not move.
     fn hold(&mut self, key: i64, cx: &mut Context<Self>) {
         if let Some(ix) = self.rows.iter().position(|row| row.key == key && row.done.is_none()) {
             self.resize(ix..ix + 1, 1, true, cx);
@@ -277,7 +276,6 @@ impl Transcript {
         cx.notify();
     }
 
-    /// `now` is the session in which the chat goes on, when the edit was sent.
     fn edited(&mut self, now: Option<String>, window: &mut Window, cx: &mut Context<Self>) {
         self.put_away(cx);
         let Some(now) = now else { return cx.emit(Edited) };
@@ -361,7 +359,6 @@ mod tests {
     use super::*;
     use crate::ui::results::tests::session;
     use agentmind_desktop::BODY;
-    // The kit has a `test` of its own.
     use core::prelude::v1::test;
 
     #[gpui_kit::test]

@@ -2,8 +2,7 @@
 
 use std::ops::Range;
 
-/// What to put in place of `range` of `before` when this is pasted there. None when it stays as it is: prose, Markdown, one
-/// line, or a place that is code already.
+/// None when it stays as it is: prose, Markdown, one line, or a place that is code already.
 pub fn code(before: &str, range: Range<usize>, pasted: &str) -> Option<String> {
     let (start, rest) = (before.get(..range.start)?, before.get(range.end..)?);
     let inside = start.lines().filter(|line| fence(line)).count() % 2 == 1;

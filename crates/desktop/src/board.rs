@@ -41,8 +41,7 @@ impl Column {
     }
 }
 
-/// The sessions of each column, latest activity first. Finished shows a week, or everything once a project is chosen or
-/// the person asks for `all`.
+/// Latest activity first. Finished shows a week, or everything once a project is chosen or with `all`.
 pub fn columns(sessions: &[Arc<Session>], project: Option<&str>, all: bool, now: i64) -> [Vec<Arc<Session>>; 4] {
     let mut shown: Vec<_> = sessions.iter().filter(|s| project.is_none_or(|p| p == s.project)).collect();
     // By the minute, so two busy sessions do not swap places every few seconds.
@@ -53,7 +52,7 @@ pub fn columns(sessions: &[Arc<Session>], project: Option<&str>, all: bool, now:
     })
 }
 
-/// Whether sessions are left out of Finished because they are older than a week.
+/// Whether Finished leaves out sessions that are older than a week.
 pub fn older(sessions: &[Arc<Session>], project: Option<&str>, now: i64) -> bool {
     project.is_none() && sessions.iter().any(|s| Column::of(s) == Column::Finished && now - s.at >= RECENT)
 }
@@ -63,7 +62,6 @@ pub fn keep_place(old: &[Arc<Session>], new: &[Arc<Session>], top: usize) -> Opt
     old.get(top..)?.iter().find_map(|o| new.iter().position(|n| n.id == o.id))
 }
 
-/// The part of `old` that `new` replaces, and with how many. Everything around it is the same.
 pub fn difference<T: PartialEq>(old: &[T], new: &[T]) -> (Range<usize>, usize) {
     let start = old.iter().zip(new).take_while(|(a, b)| a == b).count();
     let end = old[start..].iter().rev().zip(new[start..].iter().rev()).take_while(|(a, b)| a == b).count();

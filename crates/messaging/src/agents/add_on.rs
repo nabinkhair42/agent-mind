@@ -13,7 +13,6 @@ const CHANGE: Duration = Duration::from_secs(60);
 const ADD_ON: &str = "agentmind@agentmind";
 /// The first Claude Code whose open sessions load a new add-on by themselves.
 const LOADS_ALONE: &str = "2.1.339";
-/// By the folder of its account, or None.
 type ByAccount<T> = Mutex<BTreeMap<Option<PathBuf>, (Instant, T)>>;
 static NO_MOD: ByAccount<Blocked> = Mutex::new(BTreeMap::new());
 static MODS: ByAccount<FollowUps> = Mutex::new(BTreeMap::new());
