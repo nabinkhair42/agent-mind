@@ -1,9 +1,10 @@
 //! Follow-ups on their way to other computers, and what is known about them there.
 
 use super::delivery::change;
-use super::queue::{GONE, check, chosen, kept, numbered, order};
+use super::queue::{GONE, check, chosen, kept, numbered, order, room};
 use super::{Outcome, Outgoing, Res, SCHEMA};
 use crate::delivery::UNSURE;
+use crate::exchange::Told;
 use agentmind::models::Choice;
 use agentmind::store::Store;
 use rusqlite::{OptionalExtension, Transaction, TransactionBehavior, params};
@@ -13,7 +14,7 @@ pub fn enqueue_to(store: &Store, session: &str, text: &str, choice: &Choice) -> 
     insert_to(store, session, text, choice, None)
 }
 
-pub(super) fn insert_to(store: &Store, session: &str, text: &str, choice: &Choice, told: Option<&str>) -> Res<i64> {
+pub(super) fn insert_to(store: &Store, session: &str, text: &str, choice: &Choice, told: Option<&Told>) -> Res<i64> {
     check(text)?;
     let choice = kept(choice)?;
     store.conn.execute_batch(SCHEMA)?;
@@ -21,10 +22,15 @@ pub(super) fn insert_to(store: &Store, session: &str, text: &str, choice: &Choic
         store.owner(&format!("session:{session}"))?.ok_or("That session is not on another computer.")?;
     let saved = change(store, session, |db| {
         // Checked in the same step, because the computer can be removed at this very moment.
-        let sql = "INSERT INTO follow_up(session, text, computer, choice, told, request, at) SELECT ?1, ?2, ?3, ?4, ?5, lower(hex(randomblob(32))), unixepoch()
-                   WHERE EXISTS (SELECT 1 FROM computer WHERE id = ?3 AND NOT removed) RETURNING id";
-        let text = if told.is_some() { numbered(db, text)? } else { text.into() };
-        db.query_row(sql, params![session, text, computer, choice, told], |r| r.get(0)).optional()
+        let sql = format!(
+            "INSERT INTO follow_up(session, text, computer, choice, told, request, at, thread, mark)
+               SELECT ?1, ?2, ?3, ?4, ?5, lower(hex(randomblob(32))), unixepoch(), ?6, ?7
+               WHERE EXISTS (SELECT 1 FROM computer WHERE id = ?3 AND NOT removed) AND {} RETURNING id",
+            room()
+        );
+        let (text, told) = numbered(db, text, told)?;
+        let (by, thread, mark) = told.map_or((None, None, None), |told| (Some(told.by), told.thread, told.mark));
+        db.query_row(&sql, params![session, text, computer, choice, by, thread, mark], |r| r.get(0)).optional()
     })?;
     saved.ok_or_else(|| format!("{name} is no longer in the team.").into())
 }
@@ -107,7 +113,7 @@ pub fn joined(store: &Store, computer: &str, request: &str, joined: bool) -> Res
 
 /// `joined` for one that the agent has for its running turn.
 pub fn status_for(store: &Store, id: i64, sender: &str) -> Res<Option<String>> {
-    let sql = "SELECT iif(status = 'given' AND now = 1, 'joined', status) FROM follow_up WHERE id = ?1 AND sender = ?2";
+    let sql = "SELECT iif(status = 'given' AND now = 1, 'joined', iif(status = 'kept', 'sent', status)) FROM follow_up WHERE id = ?1 AND sender = ?2";
     Ok(store.conn.query_row(sql, params![id, sender], |r| r.get(0)).optional()?)
 }
 
@@ -136,7 +142,7 @@ pub struct FromTeammates {
 
 pub fn from_teammates(store: &Store) -> Res<FromTeammates> {
     store.conn.execute_batch(SCHEMA)?;
-    let sql = "SELECT coalesce(max(id), 0), count(*), count(*) FILTER (WHERE status = 'sent' OR status LIKE 'failed%'), count(*) FILTER (WHERE status = 'given' AND now = 1) FROM follow_up WHERE sender IS NOT NULL OR told IS NOT NULL";
+    let sql = "SELECT coalesce(max(id), 0), count(*), count(*) FILTER (WHERE status IN ('sent', 'kept') OR status LIKE 'failed%'), count(*) FILTER (WHERE status = 'given' AND now = 1) FROM follow_up WHERE sender IS NOT NULL OR told IS NOT NULL";
     let row = |r: &rusqlite::Row| {
         Ok(FromTeammates { last: r.get(0)?, count: r.get(1)?, ended: r.get(2)?, joined: r.get(3)? })
     };
@@ -146,6 +152,11 @@ pub fn from_teammates(store: &Store) -> Res<FromTeammates> {
 /// Another computer remembers a request for 7 days, and what may be there must not go again after that. The day less is
 /// for clocks that change. What nobody could take for a week is probably no longer wanted, here too.
 pub fn fail_old(store: &Store) -> Res<usize> {
+    // Until then the session that asked can read them.
+    store.conn.execute(
+        &format!("UPDATE follow_up SET status = 'sent' WHERE status = 'kept' AND at < unixepoch() - {LONGEST}"),
+        [],
+    )?;
     let failed = store.conn.execute(
         &format!(
             "UPDATE follow_up SET status = CASE WHEN status IN ('sending', '{UNSURE}') THEN 'failed: {UNSURE}'

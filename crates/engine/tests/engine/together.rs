@@ -128,7 +128,15 @@ pub fn a_session_there_answers(here: &Here) {
     let Here { root, folders, app, .. } = here;
     let team = app.computers();
     let asks_there = Store::open(&folders.graph()).unwrap();
-    let ask = |session: &str| agentmind_messaging::answer_there(&asks_there, &team[1].id, session, "What is it about?");
+    let ask = |session: &str| {
+        agentmind_messaging::answer_there(
+            &asks_there,
+            &team[1].id,
+            session,
+            "What is it about?",
+            Duration::from_secs(100),
+        )
+    };
     let before = here.got();
     assert_eq!(ask(THEIRS).unwrap(), "It is about password=[secret removed: password]");
     assert!(fs::read_to_string(root.join("codex-asked")).unwrap().ends_with("What is it about?"));
@@ -549,6 +557,30 @@ pub fn another_agent_goes_on_for_an_own_device(here: &Here, other: &Arc<App>, th
     wait_for(other, their_changes, 40, &|find| one(find, &format!("@1/{next}"), &theirs));
     app.set_mine(&ben, false).unwrap();
     other.set_mine(&ana, false).unwrap();
+}
+
+/// An agent here gives work to one there, and that one asks back. Each device has the whole exchange.
+pub fn two_sessions_talk(here: &Here, ben: &Ben, other: &Arc<App>) {
+    let Here { folders, app, .. } = here;
+    let (mine, its) = (Store::open(&folders.graph()).unwrap(), Store::open(&ben.folders.graph()).unwrap());
+    let work = "Push it, password=zebrafish1";
+    let (number, _) =
+        agentmind_messaging::tell(&mine, &folders.homes(), Some(OPEN), "shop", &ben.there, work, true).unwrap();
+    let id = format!("tell:{number}");
+    let has = |app: &App, session: &str, count: usize| {
+        until_true(20, &|| app.exchanges(session).unwrap().iter().any(|one| one.id == id && one.said.len() == count))
+    };
+    assert!(has(other, &format!("session:{THEIRS}"), 1));
+    agentmind_messaging::reply(&its, &ben.folders.homes(), Some(THEIRS), &id, "Which branch?").unwrap();
+    assert!(has(app, &format!("session:{OPEN}"), 2));
+    let one = app.all_exchanges().unwrap().remove(0);
+    assert_eq!((one.began.session, one.other.session), (format!("session:{OPEN}"), ben.there.clone()));
+    assert_eq!((one.began.computer, one.other.computer.as_deref(), one.open), (None, Some("ben"), true));
+    assert!(one.said[1].words == "Which branch?" && !one.said[1].first, "{:?}", one.said);
+    // What comes next needs an empty queue.
+    for store in [&mine, &its] {
+        store.conn.execute("UPDATE follow_up SET status = 'sent', back = 0", []).unwrap();
+    }
 }
 
 pub fn it_is_removed(here: &Here, ben: &Ben, other: Arc<App>, their_changes: &Receiver<()>) {

@@ -1,7 +1,8 @@
 //! Only what the graph, the queue and the transcript say, so nobody is asked and no credit is used.
 
+use super::exchanges::ASK;
 use super::find::States;
-use super::tells;
+use super::tells::{self, TELL};
 use super::{GOES_ON, QUOTED, Store, clip, how, known, line, own, own_words, quote};
 use crate::ingest::{Agent, open_alone, packed};
 use crate::live::{self, Doing, Turn, seconds, told};
@@ -83,8 +84,14 @@ impl Store {
     /// `session` is an id, what its person calls it, or a piece of work that it got. When the name is not clear, the
     /// answer has those that it can mean. `me` is the agent's own id of the session that looks.
     pub fn read(&self, session: &str, messages: Option<u32>, me: &str, program: &str) -> Result<String> {
-        if let Some(number) = tells::number(session) {
+        let own = |key: &str| tells::number(session).filter(|number| key == format!("{TELL}{number}"));
+        // Of two devices, the number that this session knows counts first.
+        let known = if me.is_empty() { None } else { self.exchange_of(session, me)?.ok() };
+        if let Some(number) = known.as_deref().map_or(tells::number(session), own) {
             return self.tell(number, me, program);
+        }
+        if known.is_some() || session.trim().starts_with(ASK) {
+            return self.read_exchange(session, me, program);
         }
         let id = match self.about(&format!("session:{}", session.trim().trim_start_matches("session:")))? {
             Some((id, ..)) => id,
@@ -320,15 +327,17 @@ pub(super) fn short(text: &str, (chars, lines): (usize, usize)) -> String {
 }
 
 pub(super) fn ago(at: &str) -> String {
-    let Some(then) = seconds(at) else { return "at an unknown time".into() };
+    seconds(at).map_or("at an unknown time".into(), |then| format!("{} ({})", ago_since(then), line(at, 40)))
+}
+
+pub(super) fn ago_since(then: i64) -> String {
     let many = |n: i64, what: &str| format!("{n} {what}{} ago", if n == 1 { "" } else { "s" });
-    let ago = match live::now() - then {
+    match live::now() - then {
         ..60 => "just now".into(),
         s @ 60..3600 => many(s / 60, "minute"),
         s @ 3600..172_800 => many(s / 3600, "hour"),
         s => many(s / 86_400, "day"),
-    };
-    format!("{ago} ({})", line(at, 40))
+    }
 }
 
 fn doing(agent: Agent, path: &str) -> Option<String> {

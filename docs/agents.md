@@ -558,6 +558,15 @@ After 100 seconds the copy is ended together with all that it started, because C
 
 `agentmind tell <session> <text>` needs to know who tells. Claude Code gives its commands `CLAUDE_CODE_SESSION_ID` ([documented](https://code.claude.com/docs/en/env-vars)), and Codex `CODEX_THREAD_ID` ([source](https://github.com/openai/codex/blob/rust-v0.178.0/codex-rs/protocol/src/shell_environment.rs)). For another agent the text only says "an agent session", with the folder it runs in.
 
+**What tells our MCP server which session calls** (`caller` in `crates/graph/src/mcp.rs`):
+
+| Agent | What it gives |
+|---|---|
+| Codex | `_meta.threadId` with each call, to every server ([source](https://github.com/openai/codex/blob/main/codex-rs/core/src/mcp_tool_call.rs), read on 29 December 2026, not tried) |
+| Claude Code | `CLAUDE_CODE_SESSION_ID`, [as it was when the server began](https://code.claude.com/docs/en/env-vars): after `/clear`, and with `--continue`, it can be another one. So it does not count when that session is not open |
+| Programs over the Agent Client Protocol that AgentMind runs | the file in `AGENTMIND_ASKER` |
+| OpenCode, Copilot in VS Code, the own windows of the others | nothing that is known |
+
 **How far such work is** says `agentmind read tell:<number>` (`crates/graph/src/store/tells.rs`). Until its agent has it, that comes from the queue. After that the message with the number in its first line is looked for in the conversation, and these say how its turn ended, the first that is there:
 
 1. A stop, an error or used-up credit after it (`turn`). The engine notes that on the follow-up at once, because it is forgotten when the session goes on.

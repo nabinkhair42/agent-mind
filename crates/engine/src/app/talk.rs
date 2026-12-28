@@ -1,9 +1,10 @@
 use super::work::shown_path;
 use super::{App, Reply, Steps, text};
+use crate::agents::bare;
 use crate::graph::{self, Page, Place, Question};
 use agentmind::live::MOST_STEPS;
 use agentmind::pictures::Picture;
-use agentmind::store::{Store, held};
+use agentmind::store::{Exchange, Store, held};
 use agentmind::usage::{self, Breakdown};
 use agentmind::{attached, pictures, steps};
 use agentmind_sync::{self as sync, Near};
@@ -254,6 +255,16 @@ impl App {
             shown.remove(0);
         }
         Ok(found)
+    }
+
+    /// What agent sessions say to each other, the newest exchange first: those of one session, also of another device, as far
+    /// as this device had a part in them. What waits is in the queue here, and what was read in the graph.
+    pub fn exchanges(&self, session: &str) -> Reply<Vec<Exchange>> {
+        self.graph()?.store().exchanges(Some(bare(session))).map_err(text)
+    }
+
+    pub fn all_exchanges(&self) -> Reply<Vec<Exchange>> {
+        self.graph()?.store().exchanges(None).map_err(text)
     }
 
     pub fn questions(&self, session: &str, from: Option<i64>) -> Reply<Vec<Question>> {

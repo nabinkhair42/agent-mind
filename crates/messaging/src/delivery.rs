@@ -369,14 +369,14 @@ pub(super) fn next_mode(store: &Store, session: &str) -> Res<Option<String>> {
 }
 
 /// `send_now` marked it, or the person wrote it on another computer that is theirs at this moment, or an agent of the
-/// person did, here or there (ADR 0007). An agent ends no pause, and goes behind the person. The running turn keeps its
-/// model and its mode, so one with a choice waits.
+/// person did, here or there (ADR 0007). An agent ends no pause, and goes behind the person. One from
+/// another computer with a choice waits, because not every agent can change its model in a turn.
 pub(super) fn next_now() -> String {
     let paused = turns::PAUSED;
     format!(
         "SELECT id FROM follow_up WHERE session = ?1 AND status = 'waiting'
            AND (told IS NULL AND sender IS NULL AND now = 1 OR NOT {THEIRS} AND choice IS NULL AND (told IS NULL AND sender IS NOT NULL
-             OR told IS NOT NULL AND NOT EXISTS (SELECT 1 FROM turn t WHERE t.session = ?1 AND {paused})))
+             OR told IS NOT NULL AND coalesce(held, 0) <= unixepoch() AND NOT EXISTS (SELECT 1 FROM turn t WHERE t.session = ?1 AND {paused})))
          ORDER BY told IS NOT NULL, coalesce(place, id) LIMIT 1"
     )
 }

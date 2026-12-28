@@ -484,7 +484,7 @@ fn a_look_at_a_session_says_what_it_does_and_what_was_said_last() {
     );
     assert_eq!(store.read("gone", None, "me", "agentmind").unwrap(), NOTHING);
 
-    store.conn.execute_batch("CREATE TABLE follow_up(id INTEGER PRIMARY KEY, session, text, status, place, told, sender, again); INSERT INTO follow_up(id, session, text, status, place) VALUES (1, 'a', '', 'sent', NULL), (2, 'a', 'Then the docs', 'waiting', NULL), (3, 'a', 'x', 'waiting', 1)").unwrap();
+    store.conn.execute_batch("CREATE TABLE follow_up(id INTEGER PRIMARY KEY, session, text, status, place, told, sender, again, mark); INSERT INTO follow_up(id, session, text, status, place) VALUES (1, 'a', '', 'sent', NULL), (2, 'a', 'Then the docs', 'waiting', NULL), (3, 'a', 'x', 'waiting', 1)").unwrap();
     turns::stops(&store.conn, "a", turns::Why::Stopped).unwrap();
     let look = store.read("a", None, "me", "agentmind").unwrap();
     assert!(

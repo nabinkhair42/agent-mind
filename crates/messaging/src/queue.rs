@@ -6,9 +6,10 @@ use super::{
     Agent, Command, Given, Homes, MAX_BYTES, Queued, Res, SCHEMA, agents, codex, data_folder, is_id, log, modes,
     opencode, tell, vscode,
 };
+use crate::exchange::{NUMBER, Told, arrives, runs_here};
 use crate::outgoing::LONGEST;
 use agentmind::models::Choice;
-use agentmind::store::{Store, TELL};
+use agentmind::store::{MOST_SAID, Store};
 use agentmind::team::{self, NOT_TYPED, Peer};
 use agentmind::turns::Why;
 use agentmind::usage;
@@ -30,17 +31,21 @@ pub fn enqueue_with(store: &Store, session: &str, text: &str, choice: &Choice) -
 pub(super) const THEIRS: &str =
     "(sender IS NOT NULL AND NOT EXISTS (SELECT 1 FROM meta WHERE key = 'mine:' || sender))";
 
-/// Not the notice of what came of work: no session that its person closed is started for that alone. For SQL.
-pub(super) const STARTS: &str = "(coalesce(told, '') NOT LIKE 'tell:%' OR again IS NOT NULL)";
+/// Not a question, an answer or the notice of what came of work: no session that its person closed is started for that
+/// alone. For SQL.
+pub(super) const STARTS: &str = "(again IS NOT NULL OR coalesce(told, '') NOT LIKE 'tell:%'
+  AND (mark IS NULL OR mark LIKE 'tell:%' OR mark LIKE 'goes on with tell:%'))";
 
 /// It counts as the words of this computer's user only when that computer is theirs too.
 pub fn enqueue_from(store: &Store, session: &str, sender: &Peer, text: &str, choice: &Choice) -> Res<i64> {
     may_choose(store, sender, choice)?;
+    let agent = arrives(store, session, sender, text)?;
     let (text, told) = named(store, "Follow-up", sender, text)?;
     if told && choice.mode.is_some() {
         return Err(modes::NOT_YOURS.into());
     }
-    insert(store, session, &text, Some(&sender.id), told.then_some(""), choice)
+    let told = agent.or(told.then(Told::default));
+    insert(store, session, &text, Some(&sender.id), told.as_ref(), choice)
 }
 
 pub(super) fn may_choose(store: &Store, sender: &Peer, choice: &Choice) -> Res<()> {
@@ -64,8 +69,8 @@ pub fn send_again(store: &Store, session: &str, id: i64) -> Res<i64> {
         if let Some(sent) = db.query_row(sql, params![id, session], |r| r.get(0)).optional()? {
             return Ok(Some(sent));
         }
-        let sql = "INSERT INTO follow_up(session, text, sender, key, computer, choice, told, request, at, again)
-                   SELECT session, text, sender, key, computer, choice, told, iif(computer IS NULL, NULL, lower(hex(randomblob(32)))), unixepoch(), id FROM follow_up f
+        let sql = "INSERT INTO follow_up(session, text, sender, key, computer, choice, told, thread, mark, back, request, at, again)
+                   SELECT session, text, sender, key, computer, choice, told, thread, mark, back, iif(computer IS NULL, NULL, lower(hex(randomblob(32)))), unixepoch(), id FROM follow_up f
                    WHERE id = ?1 AND session = ?2 AND status LIKE 'failed%' AND text <> ''
                      AND NOT EXISTS (SELECT 1 FROM computer c WHERE c.id IN (f.sender, f.computer) AND c.removed) RETURNING id";
         let id = db.query_row(sql, params![id, session], |r| r.get(0)).optional()?;
@@ -289,7 +294,7 @@ pub(super) fn insert(
     session: &str,
     text: &str,
     sender: Option<&str>,
-    told: Option<&str>,
+    told: Option<&Told>,
     choice: &Choice,
 ) -> Res<i64> {
     check_session(session)?;
@@ -302,32 +307,59 @@ pub(super) fn insert(
     let by_person = told.is_none() && sender.map_or(Ok(true), |id| store.is_mine(id))?;
     let saved = change(store, session, |db| {
         // Checked in the same step, because the sender can be removed at this very moment.
-        let sql =
-            "INSERT INTO follow_up(session, text, sender, choice, told, at) SELECT ?1, ?2, ?3, ?4, ?5, unixepoch()
-                   WHERE ?3 IS NULL OR EXISTS (SELECT 1 FROM computer WHERE id = ?3 AND NOT removed) RETURNING id";
+        let sql = format!(
+            "INSERT INTO follow_up(session, text, sender, choice, told, at, thread, mark, status, held)
+               SELECT ?1, ?2, ?3, ?4, ?5, unixepoch(), ?6, ?7, iif(?8, 'kept', 'waiting'), {HELD}
+               WHERE (?3 IS NULL OR EXISTS (SELECT 1 FROM computer WHERE id = ?3 AND NOT removed)) AND {} RETURNING id",
+            room()
+        );
         if by_person {
             turns::speaks(db, session)?;
         }
-        let text = if told.is_some() && sender.is_none() { numbered(db, text)? } else { text.into() };
-        let id = db.query_row(sql, params![session, text, sender, choice, told], |r| r.get(0)).optional()?;
+        let (text, told) = numbered(db, text, told)?;
+        let text = if told.is_some() { runs_here(text) } else { text };
+        let kept = told.as_ref().is_some_and(|told| told.kept);
+        let (by, thread, mark) = told.map_or((None, None, None), |told| (Some(told.by), told.thread, told.mark));
+        let id = db
+            .query_row(&sql, params![session, text, sender, choice, by, thread, mark, kept], |r| r.get(0))
+            .optional()?;
         if let Some(id) = id {
             agents_first(db, session, id)?;
         }
         Ok(id)
     })?;
-    saved.ok_or_else(|| "The computer that sent this is not in the team.".into())
+    saved.ok_or_else(|| {
+        if told.is_some_and(|told| told.thread.is_some()) {
+            "This exchange is full, or the computer that sent this is not in the team.".into()
+        } else {
+            "The computer that sent this is not in the team.".into()
+        }
+    })
 }
 
-/// Where the number of a piece of work goes that `tell` gives, and what the name above its words ends with.
-pub(super) const NUMBER: &str = "tell:?";
+/// While the command that asked still waits for the answer, that does not go into the turn that runs it. For SQL.
+const HELD: &str = "(SELECT q.back FROM follow_up q WHERE q.thread = ?6 AND q.mark = ?6 AND q.mark LIKE 'ask:%' AND ?7 LIKE 'answers %' AND q.back > unixepoch())";
+/// Both can write at the same moment, so it is counted in the step that saves. For SQL.
+pub(super) fn room() -> String {
+    format!(
+        "(?6 IS NULL OR (SELECT count(*) FROM follow_up WHERE thread = ?6 AND mark NOT LIKE 'end of %' AND again IS NULL) < {MOST_SAID})"
+    )
+}
 
-pub(super) fn numbered(db: &Connection, text: &str) -> rusqlite::Result<String> {
-    let next: i64 =
-        db.query_row("SELECT coalesce((SELECT seq FROM sqlite_sequence WHERE name = 'follow_up'), 0) + 1", [], |r| {
-            r.get(0)
-        })?;
-    // No name has such a quotation mark in it, see `signed`.
-    Ok(text.replacen(&format!("{NUMBER}\""), &format!("{TELL}{next}\""), 1))
+/// Puts in the number of the row when it begins an exchange, and else the number of the message in it.
+pub(super) fn numbered(db: &Connection, text: &str, told: Option<&Told>) -> rusqlite::Result<(String, Option<Told>)> {
+    let Some(told) = told.filter(|told| told.mark.as_ref().is_some_and(|mark| mark.contains(NUMBER))) else {
+        return Ok((text.into(), told.cloned()));
+    };
+    let next: i64 = if told.mark == told.thread {
+        let sql = "SELECT coalesce((SELECT seq FROM sqlite_sequence WHERE name = 'follow_up'), 0) + 1";
+        db.query_row(sql, [], |r| r.get(0))?
+    } else {
+        db.query_row("SELECT count(*) + 1 FROM follow_up WHERE thread = ?1", [&told.thread], |r| r.get(0))?
+    };
+    let put = |text: &str| text.replace(NUMBER, &next.to_string());
+    let (thread, mark) = (told.thread.as_deref().map(put), told.mark.as_deref().map(put));
+    Ok((put(text), Some(Told { thread, mark, ..told.clone() })))
 }
 
 /// It can come from another computer, and ends on a command line.
@@ -361,7 +393,7 @@ fn select(store: &Store, rest: &str, params: impl rusqlite::Params) -> Res<Vec<Q
     let mut stmt = store.conn.prepare_cached(&format!(
         "SELECT id, session, text, status, sender IS NOT NULL OR told IS NOT NULL, computer, at,
            iif(status = 'waiting', strftime('%Y-%m-%d %H:%M', at + {LONGEST}, 'unixepoch', 'localtime'), NULL), again, now
-         FROM follow_up {rest}"
+         FROM (SELECT * FROM follow_up WHERE status <> 'kept') {rest}"
     ))?;
     let rows = stmt.query_map(params, |r| {
         let status: String = r.get(3)?;

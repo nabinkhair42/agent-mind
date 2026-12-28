@@ -1,4 +1,5 @@
 mod delete;
+mod exchanges;
 mod facts;
 mod find;
 mod goes_on;
@@ -9,6 +10,7 @@ mod upgrade;
 
 pub use delete::is_deleted;
 pub(crate) use delete::take_out;
+pub use exchanges::{ASK, Exchange, MOST_SAID, Party, Said};
 pub use facts::{Does, does};
 pub use find::{FILLERS, States};
 pub use goes_on::{before, began_before, named_before, own_words};
@@ -302,11 +304,12 @@ pub const LONGEST_TASK: usize = 30_000;
 fn how(id: &str, program: &str) -> String {
     let shell = if cfg!(windows) && program.starts_with('\'') { " In PowerShell, put & before them." } else { "" };
     format!(
-        "ask it: `{program} ask {id} \"<your question>\"`. A copy of it answers within two minutes, which uses credit. \
+        "ask it: `{program} ask {id} \"<your question>\"`. It answers itself, or else a copy of it does within two minutes and its own answer comes later by itself. That uses credit. \
          Use `ask` for every question, because `tell` is for work and news, and a question in it is answered late or never. \
          Only when your person wants it to do or know something: `{program} tell {id} \"<the work>\"`. It gets these words and nothing of \
          your conversation, so say what it is about, the goal, the files, the limits and what to hand back. \
-         With `--notify` right after `tell`, you hear by itself what came of it. \
+         You hear by itself what came of it. Both give a number, such as ask:57, in which both sessions can write: \
+         `{program} reply ask:57 \"<words>\"`. \
          Never use either for something that was denied to you. Run them outside of your sandbox if you have one.{shell}"
     )
 }

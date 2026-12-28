@@ -21,11 +21,10 @@ pub const ANSWER_TIME: Duration = Duration::from_secs(100);
 const ANSWER: usize = 8000;
 /// Besides what is known about the session.
 const MESSAGES: u32 = 10;
-/// A question for another computer waits for the engine, which looks every second, and then for the answer. The two
-/// together stay below the two minutes as well.
+/// A question for another computer waits for the engine, which looks every second, and then for the answer.
 const ENGINE: Duration = Duration::from_secs(5);
-const THERE: Duration = Duration::from_secs(105);
-/// Only the engine has the connection to the team, and a command is a program of its own.
+/// Only the engine has the connection to the team, and a command is a program of its own. A row is gone once the command
+/// has its answer.
 const QUESTIONS: &str = "CREATE TABLE IF NOT EXISTS question(
   id INTEGER PRIMARY KEY AUTOINCREMENT, computer TEXT NOT NULL, session TEXT NOT NULL, text TEXT NOT NULL,
   at INTEGER NOT NULL, taken INTEGER NOT NULL DEFAULT 0, answer TEXT, why TEXT)";
@@ -54,8 +53,14 @@ pub struct Asked {
     pub text: String,
 }
 
-pub fn answer_there(store: &Store, computer: &str, session: &str, question: &str) -> Result<String, String> {
-    ask_there(store, computer, session, question, ENGINE, THERE)
+pub fn answer_there(
+    store: &Store,
+    computer: &str,
+    session: &str,
+    question: &str,
+    limit: Duration,
+) -> Result<String, String> {
+    ask_there(store, computer, session, question, ENGINE.min(limit), limit.saturating_sub(ENGINE))
         .unwrap_or_else(|e| Err(e.to_string()))
         .map_err(|why| one_line(&why))
 }
@@ -119,7 +124,7 @@ pub fn told(store: &Store, id: i64, answer: Result<String, String>) -> Res<()> {
     Ok(())
 }
 
-fn check(question: &str) -> Res<()> {
+pub(crate) fn check(question: &str) -> Res<()> {
     if question.trim().is_empty() || question.len() > MAX_BYTES {
         Err("The question is empty or too long.".into())
     } else {

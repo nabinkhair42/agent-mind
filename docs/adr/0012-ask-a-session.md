@@ -1,5 +1,7 @@
 # A copy of a session answers another agent, and the graph when no copy can
 
+**Changed on 29 December 2026:** an open session is asked itself first, and both sides can write on: [decision 0036](0036-two-sessions-talk.md). What follows is still the fallback, and the way for closed sessions.
+
 An agent asks another session with `agentmind ask <session> "<question>"`. AgentMind starts a copy of that session which can use no tool and is saved nowhere, puts the question to it and prints what it says. The session itself is neither interrupted nor changed, and gets no new message. When no copy can answer, the command prints what the knowledge graph has about the session, after one sentence that says why: it is out of credit until a time, it did not answer in time, its agent has no such copy, or its computer cannot be reached. The command still ends well then, because the agent has something to work with.
 
 It is a command because every agent can run one, also in a session that does not have our MCP server. The text behind a session that a person names with `#` says how to call it.

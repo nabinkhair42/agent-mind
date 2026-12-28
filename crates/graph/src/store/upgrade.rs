@@ -141,6 +141,14 @@ fn upgrade_follow_ups(tx: &Transaction) -> Result<()> {
              UPDATE follow_up SET noted = CASE WHEN status LIKE 'failed%' THEN 'failed' WHEN status = 'given' THEN 'sending' ELSE status END;",
         )?;
     }
+    if lacks("thread")? {
+        // Work from before both sides could write.
+        tx.execute_batch(
+            "ALTER TABLE follow_up ADD COLUMN thread TEXT; ALTER TABLE follow_up ADD COLUMN mark TEXT;
+             UPDATE follow_up SET thread = 'tell:' || id, mark = 'tell:' || id
+             WHERE told IS NOT NULL AND told NOT LIKE 'tell:%' AND sender IS NULL AND again IS NULL;",
+        )?;
+    }
     Ok(())
 }
 

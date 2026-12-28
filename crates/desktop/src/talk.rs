@@ -50,7 +50,7 @@ pub fn talk(kind: Kind, command: &str) -> Option<Talk> {
     // Two words may be two commands, because a step has no line breaks.
     match words {
         ["ask", to, says] if named(to) => talk(Verb::Ask, to, says),
-        ["tell", to, says] | ["tell", "--notify", to, says] if named(to) => talk(Verb::Tell, to, says),
+        ["tell", to, says] | ["tell", "--notify" | "--quiet", to, says] if named(to) => talk(Verb::Tell, to, says),
         ["sessions"] => talk(Verb::Find, "", ""),
         ["sessions", words] => talk(Verb::Find, words, ""),
         ["read", to] if named(to) => talk(Verb::Read, to, ""),

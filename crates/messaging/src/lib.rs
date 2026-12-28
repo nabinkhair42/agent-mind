@@ -13,6 +13,7 @@ mod cut;
 mod cut_off;
 mod delivery;
 mod error;
+mod exchange;
 pub mod facts;
 mod free;
 pub mod github;
@@ -54,11 +55,11 @@ use delivery::{
     Sent, Words, caught_up, change, claim, mod_is_new, mod_says, next_mode, plugin_alive, set_status, signal, source,
 };
 pub use error::{Error, Res};
+pub use exchange::{COMMAND, Patience, TOOL, ask_session, reply};
 pub use free::KEPT;
 pub use line::end_all as end_ours;
 pub use log::{Event, What, events, note, note_answers, note_of, report, speaker};
 pub use modes::session_modes;
-use outgoing::insert_to;
 pub use outgoing::{
     FromTeammates, Standing, awaited, ended, enqueue_to, fail_old, from_teammates, joined, move_there, next_for,
     standing, status_for, tried, unanswered,
@@ -67,7 +68,7 @@ pub use queue::{
     all_queued, claude_ended, claude_window, command, commands, enqueue, enqueue_command, enqueue_from, enqueue_with,
     finished_commands, forget, go_on, hold, move_from, move_to, queued, remove, reword, send_again, send_now, tend,
 };
-use queue::{check, check_session, insert, offered, signed};
+use queue::{check, check_session, offered, signed};
 pub use resets::go_on_after_reset;
 pub use silent::{Does, tell_silent};
 pub use sizes::note_sizes;
@@ -253,10 +254,12 @@ CREATE TABLE IF NOT EXISTS follow_up(
   now INTEGER, -- set when it goes into the running turn, here or on the other computer
   again INTEGER, -- id of the failed one that was sent again with it
   choice TEXT, -- the model, the effort and the mode chosen for it, one in each line, NULL leaves the session as it is
-  told TEXT, -- id of the agent session here that wrote it, empty when that is not known, NULL when a person did; tell:<number> says what came of that work
+  told TEXT, -- id of the agent session that wrote it as the graph here knows it, empty when that is not known, NULL when a person did; tell:<number> says what came of that work
   ended TEXT, -- how the work that an agent session here gave ended, when and why, see `Store::note_ends`
   noted TEXT, -- what the log has of it last, see `log::follow`
-  back INTEGER); -- set while the session in `told` hears by itself what comes of it, see `Store::reports`
+  back INTEGER, -- 1 while the session in `told` hears by itself what comes of it, see `Store::reports`, and 0 when it wants to hear nothing. Of a question: until when a command waits for the answer
+  thread TEXT, -- the exchange of two agent sessions, `ask:<id>` or `tell:<id>` with the id of the row that began it, and `@<computer>` when that is on another one
+  mark TEXT); -- what it is in there, see `team::Mark`
 CREATE INDEX IF NOT EXISTS follow_up_session ON follow_up(session, id);
 CREATE INDEX IF NOT EXISTS follow_up_status ON follow_up(status);
 CREATE TRIGGER IF NOT EXISTS follow_up_sender_removed AFTER UPDATE OF removed ON computer WHEN new.removed BEGIN

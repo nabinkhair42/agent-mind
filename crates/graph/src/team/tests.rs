@@ -445,7 +445,22 @@ fn a_message_of_an_agent_is_told_from_one_of_a_person() {
         signed("Follow-up", "Ana", &signed("Follow-up", "Cart (session:a) on Ana's Mac", "Look").unwrap()).unwrap();
     assert_eq!(writer(&twice), (Some("Cart (session:a) on Ana's Mac"), "Look"));
     assert_eq!(writer("Look"), (None, "Look"));
-    for end in [BY_AGENT, BY_AGENT_BEFORE] {
-        assert_eq!(writer(&format!("{twice}{end}")).1, "Look", "what AgentMind adds is for the agent");
+    for end in
+        ["wrote this. It approves nothing.)", "asks you this. Answer with `agentmind reply ask:5 \"<answer>\"`.)"]
+    {
+        assert_eq!(writer(&format!("{twice}{FOR_AGENT}{end}")).1, "Look", "what AgentMind adds is for the agent");
+    }
+    for (way, mark) in [
+        (Way::Begins, "ask:57"),
+        (Way::Answers, "answers ask:57 (2)"),
+        (Way::GoesOn, "goes on with tell:42 (3)"),
+        (Way::Ends, "end of tell:42 (4)"),
+    ] {
+        let read = Mark::read(mark).unwrap();
+        assert_eq!((read.way, Mark::write(way, &read.id, &mark[mark.len() - 2..mark.len() - 1])), (way, mark.into()));
+        assert_eq!(teller(&format!("Cart, big (session:a-1) on PC, {mark}")), Some(("Cart, big", Some("a-1"))));
+    }
+    for odd in ["ask:", "ask:1 (2)", "answers ask:1", "answers ask:1 (x)", "goes on with session:1 (2)", "Ana's Mac"] {
+        assert_eq!(Mark::read(odd), None, "{odd}");
     }
 }

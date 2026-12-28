@@ -2,7 +2,7 @@
 //! in it with the words of that person. What a teammate or another agent writes never runs there, and a copy asks again.
 
 use crate::delivery::{Claimed, source};
-use crate::{Agent, Error, Homes, Res, acp, claude, codex, vscode};
+use crate::{Agent, Error, Homes, Res, acp, claude, codex, data_folder, vscode};
 use agentmind::live::seconds;
 use agentmind::models::Choice;
 use agentmind::modes::unchecked;
@@ -71,6 +71,17 @@ pub(crate) fn runs(data: &Path, agent: Agent, session: &str, transcript: &Path) 
 
 pub(crate) fn check(store: &Store, homes: &Homes, agent: Agent, session: &str, followup: &Claimed) -> Res<()> {
     if !followup.by_person() && is_free(store, homes, agent, session)? { Err(KEPT.into()) } else { Ok(()) }
+}
+
+/// The same for whoever cannot wait: VS Code is not asked, and what it would refuse fails when it goes.
+pub(crate) fn known_free(store: &Store, session: &str) -> Res<bool> {
+    let path = source(store, session)?.unwrap_or_default().0;
+    let agent = Agent::of_source(&path);
+    Ok(!path.is_empty()
+        && !matches!(agent, Agent::OpenCode)
+        && (acp::is_free(session)
+            || claude::is_free(session)
+            || data_folder(store).is_some_and(|data| runs(data, agent, session, Path::new(&path)))))
 }
 
 /// As far as this process can know. Can take ten seconds for VS Code.

@@ -44,6 +44,7 @@ pub use agentmind::modes::{Mode, Modes, unchecked};
 use agentmind::pictures::{self, Picture};
 pub use agentmind::secrets::clean as hide;
 pub use agentmind::steps::Output;
+pub use agentmind::store::{Exchange, Party, Said};
 pub use agentmind::store::{FILLERS, GOES_ON, QUOTED, clip, own_words};
 pub use agentmind::team::from_computer;
 pub use agentmind::team::{sent_by, teller, writer};

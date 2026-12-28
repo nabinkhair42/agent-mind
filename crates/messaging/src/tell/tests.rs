@@ -4,8 +4,9 @@ use crate::{
     LiveSession, awaited, claude_next, deliver, enqueue, enqueue_from, free, from_teammates, queued, remove, reword,
     send_again, send_now, set_status,
 };
+use agentmind::models::Choice;
 use agentmind::store::{States, put_edge, put_node};
-use agentmind::team::Peer;
+use agentmind::team::{FOR_AGENT, Peer};
 use agentmind::turns::{self, Why};
 use std::path::Path;
 
@@ -47,7 +48,7 @@ fn a_session_gives_another_one_work_as_itself() {
         ))
     );
     assert!(one.text.starts_with("Sent through AgentMind, not typed by this computer's user. "), "{}", one.text);
-    assert!(one.text.ends_with(BY_AGENT), "{}", one.text);
+    assert!(one.text.contains(FOR_AGENT), "{}", one.text);
     assert!(claude_next(&store, "b", false).unwrap().is_none(), "only the person ends a pause");
     assert!(send_now(&store, "b", one.id).is_err(), "it needs no button");
     assert!(reword(&store, "b", one.id, &one.text, "mine now", false).is_err());
@@ -177,7 +178,7 @@ fn a_piece_of_work_says_how_far_it_is_and_what_came_of_it() {
     assert!(
         done.contains("> it said last:\n>   Done, password=[secret")
             && !done.contains("I look.")
-            && done.contains("It is over."),
+            && done.contains("Its turn is over."),
         "{done}"
     );
     says("b", "user", "And now the docs", 100);
@@ -284,9 +285,11 @@ fn a_session_hears_once_what_came_of_its_work() {
     }
     open(&[("a", "Working")]);
     let text = heard().remove(0);
-    let begins = format!("Work b (session:b)\". Everything below is from them.\n\ntell:{asked} is over: Failed.");
+    let begins = format!(
+        "Work b (session:b), end of tell:{asked} ({asked})\". Everything below is from them.\n\ntell:{asked} is over: Failed."
+    );
     assert!(
-        text.contains(&begins) && text.contains("> state: Failed: no answer") && text.ends_with(BY_AGENT),
+        text.contains(&begins) && text.contains("> state: Failed: no answer") && text.contains(FOR_AGENT),
         "{text}"
     );
     let next = claude_next(&store, "a", true).unwrap().unwrap();
@@ -301,8 +304,8 @@ fn a_session_hears_once_what_came_of_its_work() {
     store.conn.execute("DELETE FROM follow_up WHERE session = 'a'", []).unwrap();
 
     let (silent, unknown, looked) = (tell(Some("a"), "c", false), tell(None, "c", true), tell(Some("a"), "c", true));
-    assert!(store.tell_begins(silent, "agentmind").unwrap().contains("Nothing comes back by itself."));
-    assert!(store.tell_begins(unknown, "agentmind").unwrap().contains("Nothing comes back by itself."));
+    assert!(store.tell_begins(silent, "agentmind").unwrap().contains("Nothing of its end comes back"));
+    assert!(store.tell_begins(unknown, "agentmind").unwrap().contains("Nothing of its end comes back"));
     for number in [silent, unknown, looked] {
         ends(number, "no answer");
     }
@@ -369,7 +372,9 @@ fn what_an_agent_writes_goes_into_the_running_turn_or_stands_first() {
         let peer = Peer { id: id.into(), name: id.into(), synced_at: String::new() };
         enqueue_from(&store, "b", &peer, text, &Choice::default()).unwrap()
     };
-    let away = |id: &str| from(id, &(signed("Follow-up", "Work x (session:x) on PC", "news").unwrap() + BY_AGENT));
+    let away = |id: &str| {
+        from(id, &(signed("Follow-up", "Work x (session:x) on PC", "news").unwrap() + FOR_AGENT + "wrote this.)"))
+    };
     let order =
         || queued(&store, "b").unwrap().iter().filter(|q| q.status == "waiting").map(|q| q.id).collect::<Vec<_>>();
     let live = |busy, joins, needs_you: Option<&str>| LiveSession {

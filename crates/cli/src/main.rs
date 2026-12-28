@@ -20,11 +20,13 @@ const HELP: &str = "agentmind: a shared knowledge graph for your coding agents
   agentmind search <words>            search every session
   agentmind sessions [words]          find a session by its name or words from it (default: the newest)
   agentmind read <session> [messages] what is known about a session now, and its last messages: free
-  agentmind ask <session> <question>  ask a session: a copy of it answers at once, or else the graph
+  agentmind ask <session> <question>  ask a session: it answers itself, or else a copy of it or the graph does within
+                                      two minutes, and its own answer comes later by itself
   agentmind tell <session> <text>     give a session work or news, which gets a number: for a question use ask,
-                                      because one in tell is answered late or never
-  agentmind tell --notify <session> <text>  the same, and hear by itself what came of it
-  agentmind read tell:<number>        how far that work is, and what came of it
+                                      because one in tell is answered late or never. You hear by itself what came of it
+  agentmind tell --quiet <session> <text>  the same without that
+  agentmind reply <ask:57> <text>     write in an exchange of your session: an answer, a question back, how far it is
+  agentmind read <ask:57>             how far a question or work is, and what both said
   agentmind log [session]             what AgentMind did for your sessions, and what came of it
   agentmind mcp                       run as an MCP server for an agent
 
@@ -53,6 +55,7 @@ fn run() -> Res<()> {
         "read",
         "ask",
         "tell",
+        "reply",
         "log",
         "mcp",
         "claude-follow",
@@ -99,11 +102,20 @@ fn run() -> Res<()> {
             store.find(&words, &mcp::asker().unwrap_or_default(), &messaging::in_shell())?
         ),
         "read" => read(&store, &args[1..])?,
-        "ask" => ask(&store, &folders, arg(1), &args.get(2..).unwrap_or_default().join(" "))?,
+        "ask" => {
+            let question = args.get(2..).unwrap_or_default().join(" ");
+            let me = mcp::asker();
+            let homes = folders.homes();
+            print!("{}", messaging::ask_session(&store, &homes, me.as_deref(), arg(1), &question, &messaging::COMMAND)?)
+        }
         "tell" => {
-            let back = arg(1) == "--notify";
-            let to = 1 + usize::from(back);
-            tell(&store, &folders, arg(to), &args.get(to + 1..).unwrap_or_default().join(" "), back)?
+            let to = 1 + usize::from(["--notify", "--quiet"].contains(&arg(1)));
+            let text = args.get(to + 1..).unwrap_or_default().join(" ");
+            println!("{}", tell(&store, &folders, mcp::asker().as_deref(), arg(to), &text, arg(1) != "--quiet")?)
+        }
+        "reply" => {
+            let words = args.get(2..).unwrap_or_default().join(" ");
+            println!("{}", messaging::reply(&store, &folders.homes(), mcp::asker().as_deref(), arg(1), &words)?)
         }
         "log" => log(&store, &words)?,
         // The Claude Code plugin in crates/messaging/claude-mod calls these five, and the two above.
@@ -119,7 +131,12 @@ fn run() -> Res<()> {
             let folder = accounts::variable(Agent::Claude).and_then(std::env::var_os);
             agentmind::usage::claude_limits(&mut store.conn, folder.as_deref().map(Path::new), &args[1..])?
         }
-        _ => mcp::serve(&store, &messaging::in_shell(), std::io::stdin().lock(), std::io::stdout().lock())?,
+        _ => {
+            let act = |name: &str, args: &mcp::Value, me: Option<&str>| {
+                act(&folders, name, args, me).map_err(|e| e.to_string())
+            };
+            mcp::serve(&store, &messaging::in_shell(), &act, std::io::stdin().lock(), std::io::stdout())?
+        }
     }
     Ok(())
 }
@@ -218,20 +235,17 @@ fn read(store: &Store, args: &[String]) -> Res<()> {
     Ok(())
 }
 
-fn ask(store: &Store, folders: &Folders, session: &str, question: &str) -> Res<()> {
-    let node = store.meant(session, &mcp::asker().unwrap_or_default())??;
-    let answer = match store.owner(&node)? {
-        Some((computer, _, there)) => messaging::answer_there(store, &computer, &there, question),
-        None => messaging::answer(
-            store,
-            &folders.homes(),
-            node.trim_start_matches("session:"),
-            question,
-            messaging::ANSWER_TIME,
-        ),
-    };
-    print!("{}", messaging::answered(store, &node, answer)?);
-    Ok(())
+/// The tools that write to a session. Each has the graph open for itself, because one can wait while others go on.
+fn act(folders: &Folders, name: &str, args: &mcp::Value, me: Option<&str>) -> Res<String> {
+    let store = Store::open(&folders.graph())?;
+    let text = |key| mcp::text(args, key, true);
+    Ok(match name {
+        mcp::ASK => {
+            messaging::ask_session(&store, &folders.homes(), me, text("session")?, text("question")?, &messaging::TOOL)?
+        }
+        mcp::TELL => tell(&store, folders, me, text("session")?, text("work")?, args["quiet"] != true)?,
+        _ => messaging::reply(&store, &folders.homes(), me, text("exchange")?, text("words")?)?,
+    })
 }
 
 /// The newest last, because the end is what stays on screen.
@@ -249,16 +263,14 @@ fn log(store: &Store, session: &str) -> Res<()> {
     Ok(())
 }
 
-fn tell(store: &Store, folders: &Folders, session: &str, text: &str, back: bool) -> Res<()> {
+fn tell(store: &Store, folders: &Folders, me: Option<&str>, session: &str, text: &str, back: bool) -> Res<String> {
     let folder = std::env::current_dir()?.file_name().unwrap_or_default().to_string_lossy().into_owned();
-    let (number, node) =
-        messaging::tell(store, &folders.homes(), mcp::asker().as_deref(), &folder, session, text, back)?;
+    let (number, node) = messaging::tell(store, &folders.homes(), me, &folder, session, text, back)?;
     let title = store.about(&node)?.unwrap_or_default().1;
-    println!(
+    Ok(format!(
         "{}\n\nTold {node}:\n{}{}",
         mcp::QUOTES,
         store::quote(&format!("title: {title}")),
         store.tell_begins(number, &messaging::in_shell())?
-    );
-    Ok(())
+    ))
 }
