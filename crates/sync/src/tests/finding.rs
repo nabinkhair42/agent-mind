@@ -61,22 +61,20 @@ async fn both_find_each_other_after_both_were_closed_without_servers() {
     let net = Net::without_servers();
     let ((a, ra), (b, rb)) = (net.start("ana").await, net.start("ben").await);
     b.join(&invite(&a)).await.unwrap();
-    let (at, to, ports) = (a.id(), b.id(), [&a, &b].map(|team| addr(team)));
-    let online =
-        async |a: &Team, b: &Team| link(a, &to).await == Some(Link::Online) && link(b, &at).await == Some(Link::Online);
-    eventually("both to be online", async || online(&a, &b).await).await;
+    let ports = [&a, &b].map(|team| addr(team));
+    both_online(&a, &b).await;
     stop(a, ra).await;
     stop(b, rb).await;
     let ((a, ra), (b, _rb)) = (net.start("ana").await, net.start("ben").await);
     assert_eq!([&a, &b].map(|team| addr(team)), ports, "each one keeps its port");
-    eventually("both to be online again", async || online(&a, &b).await).await;
+    both_online(&a, &b).await;
 
     // Another program takes the port while ana is closed. Ana calls ben from another one.
     stop(a, ra).await;
     let _other = take_port(&ports[0]).await;
     let (a, _ra) = net.start("ana").await;
     assert_ne!(addr(&a), ports[0]);
-    eventually("both to be online at a new port", async || online(&a, &b).await).await;
+    both_online(&a, &b).await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -170,11 +168,8 @@ async fn a_third_member_helps_two_that_both_moved_without_servers() {
     let ((a, ra), (b, rb), (c, _rc)) = (net.start("ana").await, net.start("ben").await, net.start("cy").await);
     b.join(&invite(&a)).await.unwrap();
     c.join(&invite(&a)).await.unwrap();
-    let (at, to) = (a.id(), b.id());
-    let online =
-        async |a: &Team, b: &Team| link(a, &to).await == Some(Link::Online) && link(b, &at).await == Some(Link::Online);
-    eventually("ana and ben to be online", async || online(&a, &b).await).await;
-    eventually("cy and ben to be online", async || link(&c, &to).await == Some(Link::Online)).await;
+    both_online(&a, &b).await;
+    eventually("cy and ben to be online", async || link(&c, &b.id()).await == Some(Link::Online)).await;
     let old = [&a, &b].map(|team| addr(team));
     stop(a, ra).await;
     stop(b, rb).await;
@@ -182,7 +177,7 @@ async fn a_third_member_helps_two_that_both_moved_without_servers() {
     let _taken = [take_port(&old[0]).await, take_port(&old[1]).await];
     let ((a, _ra), (b, _rb)) = (net.start("ana").await, net.start("ben").await);
     assert!(addr(&a) != old[0] && addr(&b) != old[1]);
-    eventually("ana and ben to be online again", async || online(&a, &b).await).await;
+    both_online(&a, &b).await;
 }
 
 #[tokio::test(flavor = "multi_thread")]

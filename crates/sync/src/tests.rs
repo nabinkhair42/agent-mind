@@ -316,6 +316,14 @@ async fn link(team: &Team, id: &str) -> Option<Link> {
     team.computers().await.unwrap().into_iter().find(|near| near.peer.id == id).map(|near| near.link)
 }
 
+async fn both_online(a: &Team, b: &Team) {
+    let (at, to) = (a.id(), b.id());
+    eventually("both to be online", async || {
+        link(a, &to).await == Some(Link::Online) && link(b, &at).await == Some(Link::Online)
+    })
+    .await;
+}
+
 async fn several(net: &Net, count: usize) -> Vec<Arc<Team>> {
     let mut teams = Vec::new();
     for n in 0..count {

@@ -89,13 +89,6 @@ fn is_like(pattern: &str, name: &str) -> bool {
     })
 }
 
-fn split(out: &[u8]) -> Vec<String> {
-    out.split(|b| *b == 0)
-        .filter_map(|name| String::from_utf8(name.to_vec()).ok())
-        .filter(|name| !name.is_empty())
-        .collect()
-}
-
 /// Whether no folder on the way to a file is a link, which the branch can have in place of one.
 fn stays_inside(root: &Path, path: &str) -> bool {
     path.match_indices('/')

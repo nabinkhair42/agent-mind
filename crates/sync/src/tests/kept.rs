@@ -89,10 +89,7 @@ async fn a_computer_hears_at_once_that_it_was_called_its_persons_own() {
     let (ben, _) = net.start("ben").await;
     ben.join(&invite(&ana)).await.unwrap();
     let modes = async || ben.computers().await.unwrap()[0].live.modes;
-    eventually("both to be online", async || {
-        link(&ben, &ana.id()).await == Some(Link::Online) && link(&ana, &ben.id()).await == Some(Link::Online)
-    })
-    .await;
+    both_online(&ana, &ben).await;
     sleep(Duration::from_secs(1)).await; // What the first contact started is over.
     for mine in [true, false] {
         app.0.store(mine, Ordering::SeqCst);

@@ -315,9 +315,7 @@ impl Team {
     /// too, this one also gets a new key, with the next invite made here.
     /// The copy of the graph it already has cannot be taken back or erased.
     pub async fn remove(&self, computer: &str) -> Res<()> {
-        if self.peer(computer).await?.is_none() {
-            return Err(GONE.into());
-        }
+        self.peer(computer).await?.ok_or(GONE)?;
         let id = [computer.to_string()];
         self.shut_out(&self.db(move |s| Ok(s.update_team(&[], &id)?)).await?);
         Ok(())

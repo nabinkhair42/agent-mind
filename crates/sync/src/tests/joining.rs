@@ -239,10 +239,7 @@ async fn an_older_and_a_newer_version_both_say_to_update() {
     let net = Net::new();
     let ((a, _ra), (b, _rb)) = (net.start("ana").await, net.start("ben").await);
     b.join(&invite(&a)).await.unwrap();
-    eventually("both to be online", async || {
-        link(&a, &b.id()).await == Some(Link::Online) && link(&b, &a.id()).await == Some(Link::Online)
-    })
-    .await;
+    both_online(&a, &b).await;
     let another = || ["join", "sync", "ask"].map(|part| format!("agentmind/{part}/99").into_bytes()).to_vec();
     a.bound().set_alpns(another());
     b.bound().set_alpns(another());
@@ -297,9 +294,5 @@ async fn an_invite_works_when_all_places_are_full() {
         sql(team, full.into()).await;
     }
     b.join(&invite(&a)).await.unwrap();
-    let (at, to) = (a.id(), b.id());
-    eventually("both to be online", async || {
-        link(&b, &at).await == Some(Link::Online) && link(&a, &to).await == Some(Link::Online)
-    })
-    .await;
+    both_online(&a, &b).await;
 }

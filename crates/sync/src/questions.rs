@@ -271,6 +271,7 @@ pub(crate) fn check(ask: &Ask) -> Res<()> {
         | Ask::Steps { message: id }
         | Ask::Pictures { message: id }
         | Ask::Context { session: id }
+        | Ask::SessionFiles { session: id }
             if id.len() <= MAX_ID =>
         {
             return Ok(());
@@ -292,7 +293,6 @@ pub(crate) fn check(ask: &Ask) -> Res<()> {
         }
         Ask::Give { file } if file.id.len() + file.name.len() <= MAX_ID => return Ok(()),
         Ask::Choose { session, pick, .. } if session.len() <= MAX_ID => return Ok(pick.choice().check()?),
-        Ask::SessionFiles { session } if session.len() <= MAX_ID => return Ok(()),
         Ask::FindFile { session, from, path } if session.len() <= MAX_ID && from.len() + path.len() <= MAX_ID => {
             return Ok(());
         }
@@ -302,22 +302,6 @@ pub(crate) fn check(ask: &Ask) -> Res<()> {
         {
             return Ok(());
         }
-        Ask::Choose { .. }
-        | Ask::SessionFiles { .. }
-        | Ask::FindFile { .. }
-        | Ask::OpenFile { .. }
-        | Ask::Give { .. }
-        | Ask::Answer { .. }
-        | Ask::Pictures { .. }
-        | Ask::StepPictures { .. }
-        | Ask::Follow { .. }
-        | Ask::Steps { .. }
-        | Ask::Work { .. }
-        | Ask::Output { .. }
-        | Ask::Context { .. }
-        | Ask::Question { .. }
-        | Ask::Stop { .. }
-        | Ask::Permit { .. } => return Err("The request is not valid.".into()),
         Ask::ChangedFiles { scope, .. } | Ask::Diff { scope, .. } => {
             // The hash ends up on a git command line.
             return match scope {
@@ -334,6 +318,7 @@ pub(crate) fn check(ask: &Ask) -> Res<()> {
             choice.check()?;
             (request, text, agent.len() + at.len())
         }
+        _ => return Err("The request is not valid.".into()),
     };
     if text.trim().is_empty() {
         return Err("The message is empty.".into());

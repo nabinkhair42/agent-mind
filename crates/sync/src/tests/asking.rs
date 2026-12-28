@@ -410,11 +410,7 @@ async fn news_arrives_without_waiting_for_the_next_question() {
     tokio::spawn(a.clone().run());
     let (b, _rb) = net.start("ben").await;
     b.join(&invite(&a)).await.unwrap();
-    let (id, other) = (a.id(), b.id());
-    eventually("both to be online", async || {
-        link(&b, &id).await == Some(Link::Online) && link(&a, &other).await == Some(Link::Online)
-    })
-    .await;
+    both_online(&a, &b).await;
     sleep(Duration::from_secs(1)).await; // What the first contact started is over.
     let mut stored = b.stored();
     for round in 1..4 {

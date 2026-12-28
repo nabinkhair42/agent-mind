@@ -9,7 +9,7 @@ mod run;
 
 pub use error::{Error, Res};
 pub use parse::{is_id, visible, whole};
-use parse::{measure, os_path, parse_list, tidy};
+use parse::{measure, os_path, parse_list, split, tidy};
 use repo::{COMMAND_CHARS, Repo, owned};
 use run::{Out, line};
 
@@ -220,10 +220,7 @@ impl Repo {
             (list(&["--cached", "--others", "--exclude-standard", "--deduplicate"])?, list(&["--deleted"])?);
         // What was cut off can end in the middle of a name.
         let whole = listed.out.iter().rposition(|b| *b == 0).unwrap_or(0);
-        let names = |out: &[u8]| {
-            out.split(|b| *b == 0).filter_map(|name| String::from_utf8(name.to_vec()).ok()).collect::<Vec<_>>()
-        };
-        let mut files = short_enough(names(&listed.out[..whole]), names(&gone.out).into_iter().collect());
+        let mut files = short_enough(split(&listed.out[..whole]), split(&gone.out).into_iter().collect());
         // The name of a folder fits all that is in it.
         files.retain(|path| only.is_none_or(|only| path == only));
         Ok(files)

@@ -1,16 +1,5 @@
 use super::*;
 
-async fn stands(team: &Team, other: &str) -> Link {
-    team.computers().await.unwrap().into_iter().find(|near| near.peer.id == other).unwrap().link
-}
-
-async fn both_online(ana: &Team, ben: &Team) {
-    eventually("both to be online", async || {
-        stands(ana, &ben.id()).await == Link::Online && stands(ben, &ana.id()).await == Link::Online
-    })
-    .await;
-}
-
 #[tokio::test(flavor = "multi_thread")]
 async fn a_disconnected_computer_gets_and_gives_nothing_until_the_person_connects_it_again() {
     let net = Net::new();
@@ -27,9 +16,9 @@ async fn a_disconnected_computer_gets_and_gives_nothing_until_the_person_connect
 
     ana.disconnect(&b).await.unwrap();
     assert!(news.has_changed().unwrap(), "the window hears of it");
-    assert_eq!(stands(&ana, &b).await, Link::Disconnected, "at once");
+    assert_eq!(link(&ana, &b).await, Some(Link::Disconnected), "at once");
     timeout(Duration::from_secs(2), open.closed()).await.expect("the open connection must close at once");
-    eventually("ben to know who did it", async || stands(&ben, &a).await == Link::DisconnectedThere).await;
+    eventually("ben to know who did it", async || link(&ben, &a).await == Some(Link::DisconnectedThere)).await;
     let turned_away = ana.admitted(&own).await;
     assert!(
         matches!(turned_away, Err(Error::Cut { link: Link::Disconnected, .. })),
@@ -54,14 +43,14 @@ async fn a_disconnected_computer_gets_and_gives_nothing_until_the_person_connect
     sleep(Duration::from_secs(1)).await;
     assert_eq!((messages(&ana, "of ben").await, messages(&ben, "of ana").await), (0, 0));
     assert!(app.0.lock().unwrap().is_empty());
-    assert_eq!((stands(&ana, &b).await, stands(&ben, &a).await), (Link::Disconnected, Link::DisconnectedThere));
+    assert_eq!((link(&ana, &b).await, link(&ben, &a).await), (Some(Link::Disconnected), Some(Link::DisconnectedThere)));
 
     stop(ana, running).await;
     let ana = net.open("ana", app.clone()).await;
     tokio::spawn(ana.clone().run());
     ben.woke_up();
     sleep(Duration::from_secs(1)).await;
-    assert_eq!((stands(&ana, &b).await, messages(&ana, "of ben").await), (Link::Disconnected, 0));
+    assert_eq!((link(&ana, &b).await, messages(&ana, "of ben").await), (Some(Link::Disconnected), 0));
 
     ana.reconnect(&b).await.unwrap();
     both_online(&ana, &ben).await;
@@ -89,8 +78,8 @@ async fn a_new_invite_and_a_removal_also_end_a_broken_connection() {
     both_online(&ana, &ben).await;
 
     ana.disconnect(&ben.id()).await.unwrap();
-    eventually("ben to know who did it", async || stands(&ben, &ana.id()).await == Link::DisconnectedThere).await;
+    eventually("ben to know who did it", async || link(&ben, &ana.id()).await == Some(Link::DisconnectedThere)).await;
     ana.remove(&ben.id()).await.unwrap();
     ben.woke_up();
-    eventually("ben to know that he was removed", async || stands(&ben, &ana.id()).await == Link::Removed).await;
+    eventually("ben to know that he was removed", async || link(&ben, &ana.id()).await == Some(Link::Removed)).await;
 }

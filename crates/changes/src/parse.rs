@@ -56,6 +56,14 @@ pub(super) fn os_path(name: &[u8]) -> PathBuf {
     String::from_utf8_lossy(name).into_owned().into()
 }
 
+/// The names in a list with `-z`, without those that are no text.
+pub(super) fn split(out: &[u8]) -> Vec<String> {
+    out.split(|b| *b == 0)
+        .filter_map(|name| String::from_utf8(name.to_vec()).ok())
+        .filter(|name| !name.is_empty())
+        .collect()
+}
+
 /// Forward slashes, with no empty, "." or ".." parts. None when it climbs out of the top.
 pub(super) fn tidy(path: &str) -> Option<String> {
     let mut path = path.to_string();
