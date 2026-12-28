@@ -298,7 +298,7 @@ impl Changes {
     }
 
     /// None when the changes cannot be read.
-    fn of(&self) -> Option<Of> {
+    pub fn of(&self) -> Option<Of> {
         self.source.as_ref().filter(|s| s.place == Place::Here).map(|s| s.of.clone())
     }
 

@@ -121,7 +121,7 @@ impl SessionView {
         let list = detail.commits.clone();
         let today = detail.today.clone();
         let (edited, committed) = (detail.files.clone(), !list.is_empty());
-        self.commits.update(cx, |commits, cx| commits.show(session.clone(), place.clone(), list, today, cx));
+        self.commits.update(cx, |commits, cx| commits.show(session.clone(), place.clone(), list, today, window, cx));
         self.changes.update(cx, |changes, cx| {
             changes.remember(&edited, committed, cx);
             changes.show(Source { of: Of::Session(session), place, commit: None }, window, cx);

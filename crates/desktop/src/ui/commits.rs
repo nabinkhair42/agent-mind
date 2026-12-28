@@ -55,12 +55,24 @@ impl Commits {
         cx.notify();
     }
 
-    pub fn show(&mut self, session: String, place: Place, list: Vec<Commit>, today: String, cx: &mut Context<Self>) {
+    pub fn show(
+        &mut self,
+        session: String,
+        place: Place,
+        list: Vec<Commit>,
+        today: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         // A new commit comes first, so the selected one moves down.
         let chosen = self.list.as_ref().and_then(|old| old.get(self.selected)).map(|c| c.hash.clone());
         self.selected = list.iter().position(|c| Some(&c.hash) == chosen.as_ref()).unwrap_or(0);
         self.session = session;
+        let back = self.place != place && place == Place::Here;
         self.place = place;
+        if let Some(commit) = self.open.as_ref().filter(|_| back) {
+            self.read(commit.hash.clone(), window, cx);
+        }
         self.list = Some(list);
         self.today = today;
         cx.notify();
@@ -78,15 +90,15 @@ impl Commits {
 
     fn open(&mut self, ix: usize, window: &mut Window, cx: &mut Context<Self>) {
         let Some(commit) = self.list.as_ref().and_then(|list| list.get(ix)).cloned() else { return };
-        let source = Source {
-            of: Of::Session(self.session.clone()),
-            place: self.place.clone(),
-            commit: Some(commit.hash.clone()),
-        };
-        self.changes.update(cx, |changes, cx| changes.show(source, window, cx));
+        self.read(commit.hash.clone(), window, cx);
         (self.selected, self.open) = (ix, Some(commit));
         self.focus_handle(cx).focus(window, cx);
         cx.notify();
+    }
+
+    fn read(&self, commit: String, window: &mut Window, cx: &mut Context<Self>) {
+        let source = Source { of: Of::Session(self.session.clone()), place: self.place.clone(), commit: Some(commit) };
+        self.changes.update(cx, |changes, cx| changes.show(source, window, cx));
     }
 
     /// The one that a search found, by its id and what it says.
@@ -230,5 +242,39 @@ impl Render for Commits {
             .child(parts::fades(&self.scroll, cx.theme().title_bar, px(0.)))
             .child(Scrollbar::vertical(&self.scroll))
             .into_any_element()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    // The kit has a `test` of its own.
+    use core::prelude::v1::test;
+
+    #[gpui_kit::test]
+    fn an_open_commit_is_read_when_its_device_is_back(cx: &mut TestAppContext) {
+        let data = std::env::temp_dir().join(format!("agentmind-commit-{}", std::process::id()));
+        let shared = super::super::Shared::made_up(data.clone(), cx);
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            theme::apply(cx);
+        });
+        let (commits, cx) = cx.add_window_view(|window, cx| {
+            let changes = cx.new(|cx| Changes::new(shared.backend.clone(), shared.layout.get(), window, cx));
+            Commits::new(changes, cx)
+        });
+        let away = Place::Elsewhere { why: "Studio is offline".into(), reconnect: None };
+        let mut look = |place: Place, open: bool| {
+            commits.update_in(cx, |commits, window, cx| {
+                let one = Commit { hash: "1a2b3c4".into(), message: "Add".into(), at: String::new() };
+                commits.show("session:a".into(), place, vec![one], String::new(), window, cx);
+                if open {
+                    commits.open(0, window, cx);
+                }
+                commits.changes.read(cx).of().is_some()
+            })
+        };
+        assert_eq!([look(away, true), look(Place::Here, false)], [false, true]);
+        let _ = std::fs::remove_dir_all(data);
     }
 }
