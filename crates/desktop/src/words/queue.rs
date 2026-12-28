@@ -155,6 +155,7 @@ pub enum Step {
     /// Takes back what is chosen for the next message.
     OwnModel,
     OwnMode,
+    Stop,
 }
 
 #[derive(Clone, PartialEq, Debug)]
@@ -191,6 +192,54 @@ pub fn notice(session: &Session) -> Option<Notice> {
         _ => return None,
     };
     Some(Notice { short, whole, step })
+}
+
+/// Who still works on a chat. In the same folder nobody else begins meanwhile.
+pub fn at_work(session: &Session) -> Option<&'static str> {
+    let works = |session: &Session| (session.works() || session.agents_working > 0).then(|| who(session));
+    works(session).or_else(|| works(&*session.earlier_one()?))
+}
+
+/// What the person has to know before `next` goes on with a session: when it can, what it gets, and what happens to the
+/// follow-ups that are `waiting`. `account` is the name of another account of the same agent, with its address, and `lacks` is
+/// what `App::lacks_instructions` said.
+pub fn before_next(
+    session: &Session,
+    next: &str,
+    account: Option<&str>,
+    lacks: bool,
+    waiting: usize,
+) -> Option<Notice> {
+    if let Some(who) = at_work(session) {
+        return Some(Notice {
+            short: format!("{next} can start when {who} is done"),
+            whole: format!(
+                "{who} still works in this folder. {next} can start when that is done or stopped. Your text stays here."
+            ),
+            step: can(session).stop.yes().then_some(Step::Stop),
+        });
+    }
+    let gets = account.map(|name| super::other_account(name, session.agent));
+    let short = gets.as_ref().and_then(|gets| gets.split_once(", and its ")).map(|(first, _)| first.to_string());
+    let without = lacks.then(|| super::NO_INSTRUCTIONS.to_string());
+    let short = short.into_iter().chain(without.as_ref().map(|says| says.trim_end_matches('.').into()));
+    let whole = gets.into_iter().chain(without);
+    let waits = (waiting > 0).then(|| {
+        let what = super::count(waiting, "follow-up");
+        // Only there it is the same session.
+        if account.is_some() && session.agent == Some(Agent::Claude) {
+            return (format!("{what} {} along", if waiting == 1 { "goes" } else { "go" }), format!("What waits here goes to {next} before your message."));
+        }
+        let own = session.account.as_ref().filter(|_| account.is_some()).map_or(who(session), |login| &login.name);
+        let stay = if waiting == 1 { "stays" } else { "stay" };
+        (
+            format!("{what} {stay} with {own}"),
+            format!("What waits here is not for {next}. {own} gets it when the old session goes on. Remove it if nobody needs it."),
+        )
+    });
+    let (more, all) = waits.unzip();
+    let short = short.chain(more).collect::<Vec<_>>().join(". ");
+    (!short.is_empty()).then(|| Notice { short, whole: whole.chain(all).collect::<Vec<_>>().join(" "), step: None })
 }
 
 /// When a model holds that is chosen now, as the last line of its menu. `ours` is a session that AgentMind runs.

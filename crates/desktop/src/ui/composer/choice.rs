@@ -3,6 +3,7 @@ use super::other::rows;
 use crate::ui::model_menu;
 use crate::ui::popup::Row;
 use agentmind_desktop::app::{Mode, from_computer};
+use agentmind_desktop::drafts::Another;
 use agentmind_desktop::keeper::{self, Turn};
 use agentmind_desktop::task::Picked;
 use agentmind_desktop::words::{self, Notice, Step};
@@ -54,11 +55,17 @@ impl Composer {
 
     /// Why the next message cannot go with what is chosen. While nobody can ask the session, it goes, and its agent says so.
     pub(super) fn unusable(&self) -> Option<Notice> {
+        if let Some(other) = self.other() {
+            return other.picked.unusable(self.models_of(&other)?);
+        }
         self.shared.drafts().unusable(&self.chooses()?, self.models.as_ref(), self.modes.as_ref())
     }
 
     pub(super) fn keep_own(&mut self, step: Step, cx: &mut Context<Self>) {
         let Some(id) = self.id() else { return };
+        if let Some(other) = self.other() {
+            return self.take_other(Some(Another { picked: Picked::default(), ..other }), cx);
+        }
         match step {
             Step::OwnModel => self.shared.drafts().drop_model(&id),
             _ => self.shared.drafts().drop_mode(&id),

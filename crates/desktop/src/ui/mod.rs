@@ -46,7 +46,7 @@ pub use icons::Icons;
 pub use shell::Shell;
 
 use crate::theme;
-use agentmind_desktop::app::{App as Backend, Other};
+use agentmind_desktop::app::{App as Backend, Login, Other};
 use agentmind_desktop::drafts::Drafts;
 use agentmind_desktop::graph::{Agent, Hit, Session};
 use agentmind_desktop::kept::Kept;
@@ -248,6 +248,12 @@ impl Shared {
     pub fn other_accounts(&self, session: &Session) -> Vec<Other> {
         let Some((agent, own)) = session.agent.zip(session.account.as_ref()) else { return Vec::new() };
         self.backend.others(agent, own.id.as_deref())
+    }
+
+    /// The added account that the person chose last for a new task. None for the usual one.
+    pub fn last_account(&self, agent: Agent) -> Option<Login> {
+        let last = self.last.borrow().accounts.get(agent.name()).cloned()?;
+        self.backend.accounts(agent).into_iter().find(|login| !login.empty && login.id.as_ref() == Some(&last))
     }
 
     /// The shells of a session on a device of this person. One starts now if there is none.

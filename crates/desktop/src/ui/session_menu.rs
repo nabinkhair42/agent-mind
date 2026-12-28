@@ -24,6 +24,8 @@ pub enum What {
     HandOver,
     /// Goes on with it as another account of the same agent. `Asked::at` has the id, or nothing for the usual one.
     OtherAccount,
+    /// Chooses that account for the next message, and sends nothing. `Asked::at` is the same.
+    SwitchAccount,
     Archive,
     /// Brings the work of its worktree into the main checkout.
     BringBack,
@@ -46,7 +48,7 @@ pub struct Asked {
     pub id: String,
     pub what: What,
     /// The message up to and with which `What::Fork` copies it, by the agent's own id. None: all of it.
-    /// Of `What::OtherAccount` the account.
+    /// Of `What::OtherAccount` and `What::SwitchAccount` the account.
     pub at: Option<String>,
 }
 
@@ -62,6 +64,7 @@ pub fn face(what: What, id: &str, shared: &Shared) -> (&'static str, Icon) {
         What::Fork => return ("Fork", Icon::new(IconName::Split).rotate(percentage(0.25))),
         What::HandOver => ("Continue in another agent", IconName::Forward),
         What::OtherAccount => ("Continue with another account", IconName::User),
+        What::SwitchAccount => ("Switch account", IconName::User),
         What::Archive if kept.archived.contains_key(id) => ("Unarchive", IconName::ArchiveRestore),
         What::Archive => ("Archive", IconName::Archive),
         What::BringBack => ("Bring work back", IconName::FolderDown),
@@ -156,25 +159,20 @@ pub fn rows<T: EventEmitter<Asked>>(from: &Entity<T>, session: &Session, shared:
         }
         Some(path) => {
             let fork = forks(session).then(|| item(What::Fork, None, None));
-            let works = session.works();
             let accounts: Vec<Row> = shared
                 .other_accounts(session)
                 .into_iter()
                 .map(|Other { login, full }| {
                     let (from, id) = (from.clone(), session.id.clone());
-                    let asked = Asked { id, what: What::OtherAccount, at: login.id.clone() };
+                    let asked = Asked { id, what: What::SwitchAccount, at: login.id.clone() };
                     let take = move |_: &mut Window, cx: &mut App| from.update(cx, |_, cx| cx.emit(asked.clone()));
-                    let note = full.map(|until| format!("Full until {}", words::clock(&until, "")).into());
+                    let note = full.map(|until| words::full_until(&until).into());
                     Row::Item(Item { note, ..Item::new(login.full(), IconName::User, take) })
                 })
                 .collect();
             let accounts = (!accounts.is_empty()).then(|| {
-                let (name, icon) = ("Switch account", Some(Box::new(IconName::User.into())));
-                Row::Item(if works {
-                    Item { name: name.into(), icon, note: Some("While it works".into()), off: true, ..Item::default() }
-                } else {
-                    Item { name: name.into(), icon, beside: accounts, ..Item::default() }
-                })
+                let (name, icon) = face(What::SwitchAccount, &session.id, shared);
+                Row::Item(Item { name: name.into(), icon: Some(Box::new(icon)), beside: accounts, ..Item::default() })
             });
             let next = next.map(|_| item(What::HandOver, None, None));
             let on: Vec<Row> = fork.into_iter().chain(accounts).chain(next).collect();

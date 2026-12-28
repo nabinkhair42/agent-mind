@@ -9,7 +9,6 @@ use crate::graph::Agent;
 use crate::kept;
 use crate::mention;
 use crate::pictures::{cleaned, noted, split};
-use crate::task::Picked;
 use agentmind_engine::Folders;
 use choices::{Chosen, ChosenMode};
 use sent::Sent;
@@ -119,9 +118,8 @@ pub struct Drafts {
     /// By session: what was chosen here, or taken back (false), and the engine does not know yet.
     #[serde(skip)]
     pub picks: Vec<(String, Pick, bool)>,
-    /// By session: the other agent that its next text goes to.
-    #[serde(skip)]
-    pub others: BTreeMap<String, (Agent, Picked)>,
+    /// By session: who gets its next text, when that is another agent or another account.
+    pub others: BTreeMap<String, Another>,
     /// By session. The draft waits meanwhile and comes back.
     #[serde(skip)]
     pub edits: BTreeMap<String, Edit>,
@@ -165,7 +163,15 @@ impl Drafts {
             .filter(|(_, chosen)| !chosen.mode.is_unchecked())
             .map(|(id, chosen)| (id.clone(), chosen.clone()))
             .collect();
+        // Also of a text that is on its way there or did not start it, because that comes back into the box.
+        let left = |key: &String| self.unsaved(key).find_map(|s| s.start.as_ref()).map(|(another, _)| another);
+        let left = self.sent.keys().filter_map(|key| Some((key, left(key)?)));
+        let others = left.chain(&self.others).map(|(key, another)| {
+            let mode = another.mode.clone().filter(|mode| !mode.is_unchecked());
+            (key.clone(), Another { mode, ..another.clone() })
+        });
         Self {
+            others: others.collect(),
             named: named.map(|(name, what)| (name.clone(), what.clone())).collect(),
             handed,
             texts,
@@ -203,7 +209,14 @@ impl Drafts {
         }
     }
 
-    /// Before what was typed since.
+    /// Another account of the agent of this session, with what is chosen for the next text. Doing without checks needs a new
+    /// yes there.
+    pub fn as_account(&self, key: &str, agent: Agent, account: Option<String>) -> Another {
+        let mode = self.mode(key).filter(|mode| !mode.is_unchecked());
+        Another { agent, picked: self.chosen(key).unwrap_or_default(), account, mode }
+    }
+
+    /// Puts a text back into the box, before what was typed since.
     pub fn give_back(&mut self, key: &str, text: &str) {
         let both = joined([text, self.text(key)]);
         self.write(key, both);

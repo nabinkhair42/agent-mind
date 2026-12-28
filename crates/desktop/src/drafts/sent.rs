@@ -1,9 +1,10 @@
 use super::{Drafts, Mentioned, joined, plain, whole};
-use crate::app::{Choice, Followup};
+use crate::app::{Choice, Followup, Mode};
 use crate::graph::{Agent, Session, State};
 use crate::pictures::cleaned;
 use crate::task::Picked;
 use crate::words;
+use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 
 /// In seconds. So long a text stands in the conversation although nobody has taken it. Then it waits on the tray.
@@ -31,20 +32,35 @@ pub(super) struct Sent {
     seen: bool,
     /// Since when the queue no longer has it.
     gone: Option<i64>,
-    /// It begins the session of somebody else, so it is for no queue.
-    start: Option<(Another, Start)>,
+    /// It begins the session of somebody else, who goes on with the work. So it is for no queue.
+    pub(super) start: Option<(Another, Start)>,
 }
 
-#[derive(Clone, PartialEq, Debug)]
+/// Who goes on with the work of a session: another agent, or the same one with another account.
+#[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
 pub struct Another {
     pub agent: Agent,
     pub picked: Picked,
-    /// Set for another account of the same agent, with the id that `Login` has.
-    pub account: Option<Option<String>>,
+    /// The id that `Login` has: None is the usual one.
+    pub account: Option<String>,
+    /// None leaves it to the agent.
+    pub mode: Option<Mode>,
+}
+
+impl Another {
+    /// Whether the session has this agent and account already.
+    pub fn is_of(&self, session: &Session) -> bool {
+        let account = session.account.as_ref().and_then(|login| login.id.as_ref());
+        session.agent == Some(self.agent) && account == self.account.as_ref()
+    }
+
+    pub fn choice(&self) -> Choice {
+        Choice { mode: self.mode.as_ref().map(|mode| mode.id.clone()), ..self.picked.choice() }
+    }
 }
 
 #[derive(Clone, PartialEq)]
-enum Start {
+pub(super) enum Start {
     Asked,
     /// The agent has the text, so it must not go out again.
     Runs,
@@ -186,10 +202,14 @@ impl Drafts {
         sent.start.map(|(another, _)| (another, sent.text, sent.named))
     }
 
-    /// Another session goes on with the work. It gets what waits in the box, the text that began it and those behind
-    /// that.
+    /// Another session goes on with the work of this one. It gets what waits in the box, the text that began it and those
+    /// behind that. With another account it can be the same session, which got what was chosen for it with that text.
     pub fn move_to(&mut self, from: &str, to: &str) {
         self.others.remove(from);
+        if from == to {
+            self.drop_model(from);
+            self.drop_mode(from);
+        }
         if let Some(text) = self.texts.remove(from) {
             self.give_back(to, &text);
         }
@@ -332,18 +352,27 @@ impl Drafts {
         list.retain(|s| s.gone.is_none_or(|at| !s.seen && (now - at < SOON || s.start.is_some())));
 
         let sending = format!("Sending to {}", words::speaker(session.agent));
+        // With another account Claude Code goes on in this same session, so nobody else does.
+        let claude = Some(Agent::Claude);
+        let same = |another: &Another| session.agent == claude && Some(another.agent) == claude;
         let pending = |s: &Sent, says: String| Pending {
             key: -s.nr,
             text: s.shown.clone(),
             says,
             begins: s.begins,
             at: s.at,
-            goes_on: s.start.as_ref().map(|(another, _)| another.agent),
+            goes_on: s.start.as_ref().filter(|(another, _)| !same(another)).map(|(another, _)| another.agent),
         };
         let starting =
             |another: &Another| format!("Starting {}", words::agent(Some(another.agent)).unwrap_or_default());
         // Until its session says something, nothing else would show that it works.
-        let says = |s: &Sent| s.start.as_ref().map(|(another, _)| starting(another)).unwrap_or_default();
+        let says = |s: &Sent| {
+            s.start
+                .as_ref()
+                .filter(|(another, _)| !same(another))
+                .map(|(another, _)| starting(another))
+                .unwrap_or_default()
+        };
         let mut said: Vec<Pending> = list.iter().filter(|s| s.gone.is_some()).map(|s| pending(s, says(s))).collect();
         let free = free(session);
         let mut waits = false;

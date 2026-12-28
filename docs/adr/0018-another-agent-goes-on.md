@@ -15,7 +15,7 @@ No agent can write into the session of another one, so there are always two. Tha
 ## Consequences
 
 - The new agent knows the hand-over and not the whole conversation.
-- What waits in the queue of the old session stays there.
+- What waits in the queue of the old session stays there, and the prompt box says so before the message goes. Since 29 December 2026 the new agent begins only when the old one is done.
 - Only for sessions of this computer, and only an agent that AgentMind can start a task with can be chosen. The first ones were Claude Code and Codex; the others followed.
 - Messages of the old session cannot be edited or branched from in the new one.
 - A first message by hand with the same words and quote has the same effect. The other session has to be of the same computer and to have begun earlier.

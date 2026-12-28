@@ -182,6 +182,21 @@ impl Picked {
     }
 }
 
+/// What a new session of the same agent works with, when nothing else was chosen: the same as this one. The error says what
+/// its account does not have.
+pub fn as_before(session: &Session, picked: Picked, models: Vec<Model>) -> Reply<Picked> {
+    let was = session.model.as_deref().unwrap_or_default();
+    let picked = match picked.model {
+        None if was.is_empty() || models.is_empty() => return Ok(picked),
+        None => works_with(session, &models),
+        Some(_) => picked,
+    };
+    if picked.model.is_none() {
+        return Err(format!("{} is not offered now. Choose another model.", words::model(was)));
+    }
+    picked.unusable(&Ok(models)).map_or(Ok(picked), |notice| Err(notice.whole))
+}
+
 /// Whether a text with this choice can go into the running turn. A mode counts from the next turn on, and Codex keeps the
 /// model of the turn too.
 pub fn joins(session: &Session, choice: &Choice) -> bool {

@@ -81,8 +81,11 @@ pub struct Composer {
     models: Option<Reply<Vec<Model>>>,
     asking: Task<()>,
     opener: Entity<Opener>,
-    others: Vec<(Agent, Reply<Vec<Model>>)>,
+    /// By agent and account.
+    others: Vec<(Agent, Option<String>, Reply<Vec<Model>>)>,
     asking_other: Task<()>,
+    /// The chosen account goes on without the person's own instructions.
+    lacks: bool,
     pub seen: bool,
     /// None until its agent has said it.
     modes: Option<Modes>,
@@ -164,6 +167,7 @@ impl Composer {
             opener: cx.new(Opener::new),
             others: Vec::new(),
             asking_other: Task::ready(()),
+            lacks: false,
             seen: false,
             modes: None,
             asking_modes: Task::ready(()),

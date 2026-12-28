@@ -2,6 +2,7 @@ use super::*;
 use crate::app::{Choice, Given, Mode, Model, Modes, Pick, QUOTED};
 use crate::graph::{Session, State};
 use crate::kept::tests::session;
+use crate::task::Picked;
 
 #[test]
 fn a_draft_keeps_its_pictures_over_a_restart_and_the_conversation_finds_it_by_its_words() {
@@ -412,7 +413,7 @@ fn the_agent_reads_below_the_sentence_what_a_session_is() {
 
 #[test]
 fn the_text_for_another_agent_stands_in_the_conversation_from_the_first_moment_until_its_record_shows_it() {
-    let another = || Another { agent: Agent::Grok, picked: Picked::default(), account: None };
+    let another = || Another { agent: Agent::Grok, picked: Picked::default(), account: None, mode: None };
     let says = |drafts: &mut Drafts, id: &str, state, said: &[(i64, &str)], now| {
         let (session, asked) = (session(id, 0, state), asked(said));
         let known = drafts.newest(id);
@@ -465,4 +466,52 @@ fn nothing_stays_of_a_deleted_session_and_everything_of_the_others() {
     }
     drafts.drop_all(&["a".into()]);
     assert_eq!(["a", "a edit m1", "ab", "b edit m1"].map(|key| drafts.text(key)), ["", "", "Hi", "Hi"]);
+}
+
+#[test]
+fn a_restart_keeps_who_gets_the_next_text_but_not_without_checks() {
+    let mode = |id: &str| Some(Mode { id: id.into(), ..Mode::default() });
+    let picked = Picked { model: Some(Model { id: "astra".into(), ..Model::default() }), effort: Some("high".into()) };
+    let codex = Another { agent: Agent::Codex, picked, account: Some("codex-2".into()), mode: mode("read-only") };
+    let free = Another { mode: mode("full-access"), ..codex.clone() };
+    let mut drafts = Drafts::default();
+    drafts.write("a", "for Codex".into());
+    drafts.others.extend([("a".to_string(), codex.clone()), ("b".to_string(), free.clone())]);
+    // One that is on its way, or did not start, comes back into the box.
+    drafts.leave_to("c", codex.clone(), "go on".into(), Vec::new(), 0);
+    let back: Drafts = serde_json::from_value(serde_json::to_value(drafts.kept()).unwrap()).unwrap();
+    assert_eq!((back.others.get("a"), back.others.get("c"), back.text("c")), (Some(&codex), Some(&codex), "go on"));
+    assert_eq!(back.others.get("b"), Some(&Another { mode: None, ..free }));
+}
+
+#[test]
+fn another_account_begins_with_what_is_chosen_and_the_same_session_can_go_on() {
+    let mode = |id: &str| Mode { id: id.into(), ..Mode::default() };
+    let opus = Picked { model: Some(Model { id: "opus".into(), ..Model::default() }), effort: None };
+    let mut drafts = Drafts::default();
+    drafts.choose(&session("s", 0, State::Ready), opus.clone());
+    drafts.choose_mode("s", mode("bypassPermissions"), None);
+    let work = |drafts: &Drafts| drafts.as_account("s", Agent::Claude, Some("claude-2".into()));
+    assert_eq!((work(&drafts).picked, work(&drafts).mode), (opus, None), "that needs a new yes");
+    drafts.choose_mode("s", mode("plan"), None);
+    let another = work(&drafts);
+    assert_eq!(another.choice().mode.as_deref(), Some("plan"));
+    drafts.others.insert("s".into(), another.clone());
+    let id = drafts.leave_to("s", another, "go on".into(), Vec::new(), 0);
+    drafts.leave("s", "and test it".into(), Vec::new(), false, Choice::default(), 1);
+    let says = |drafts: &mut Drafts| {
+        let session = Session { agent: Some(Agent::Claude), ..session("s", 0, State::Ready) };
+        let look =
+            Look { session: &session, queue: &[], known: drafts.newest("s"), asked: Some(&[]), today: "", now: 1 };
+        let said = drafts.look(&look).1;
+        (said[0].text.clone(), said[0].says.clone(), said[0].goes_on)
+    };
+    assert_eq!(says(&mut drafts), ("go on".into(), "Starting Claude Code".into(), None), "nobody else goes on");
+    drafts.runs("s", id);
+    drafts.move_to("s", "s");
+    assert_eq!(says(&mut drafts), ("go on".into(), String::new(), None));
+    assert_eq!((drafts.chosen("s"), drafts.mode("s"), drafts.others.len()), (None, None, 0));
+    assert_eq!(drafts.next("s").unwrap().text, "and test it");
+    let said = at(&mut drafts, State::Working, &[], &[(4, "go on")], 1).1;
+    assert_eq!(said, ["and test it"], "the record has the first one");
 }

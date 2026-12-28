@@ -1,4 +1,5 @@
 use super::choice::{mode_rows, model_rows};
+use super::other::modes;
 use super::pieces::{field, outside, quiet_line, ring, send_button, small_button, tipped, writing};
 use super::{Composer, Did, chooser};
 use crate::theme;
@@ -9,7 +10,7 @@ use crate::ui::popup::Opens;
 use crate::ui::{SendNow, StopEditing, folder, icons, session_menu};
 use agentmind_desktop::app::{Blocked, Mode, Other};
 use agentmind_desktop::drafts::Another;
-use agentmind_desktop::graph::{Agent, Paused, Session, State};
+use agentmind_desktop::graph::{Paused, Session, State};
 use agentmind_desktop::keeper::{self, Able, Turn};
 use agentmind_desktop::task::Picked;
 use agentmind_desktop::words::{self, AddOn, Notice, Step};
@@ -53,6 +54,11 @@ impl Composer {
                     .on_click(cx.listener(move |_, _, _, cx| cx.emit(Did::Attached(line.clone()))))
                     .into_any_element()
             }
+            // Its place in the box has the button that sends.
+            Step::Stop => small_button("stop", if self.is_stopping() { "Stopping" } else { "Stop" }, cx)
+                .disabled(self.is_stopping() || self.turn.is_none())
+                .on_click(cx.listener(|this, _, _, cx| this.stop(cx)))
+                .into_any_element(),
             Step::Restore => small_button("restore", "Restore worktree", cx)
                 .on_click(cx.listener(|_, _, _, cx| cx.emit(Did::Restore)))
                 .into_any_element(),
@@ -79,7 +85,9 @@ pub(super) fn add_on(session: &Session) -> String {
 
 struct Now {
     session: Arc<Session>,
-    other: Option<(Agent, Picked)>,
+    other: Option<Another>,
+    /// The other one cannot begin yet, or not with what was chosen.
+    waits: bool,
     /// The one that is about to go on with the session. What is written now is for that one.
     starting: Option<Another>,
     mode: Option<Mode>,
@@ -126,6 +134,7 @@ impl Composer {
     fn told(&self, now: &Now, notice: Option<Notice>, held: bool, cx: &mut Context<Self>) -> Option<Div> {
         let credit = matches!(now.session.paused, Some(Paused::Credit { .. }))
             && now.starting.is_none()
+            && now.other.is_none()
             && now.session.earlier_one().is_none();
         // There is room for one. The menu of the title has all of them.
         let best = credit.then(|| self.shared.other_accounts(&now.session)).and_then(|all| all.into_iter().next());
@@ -157,8 +166,9 @@ impl Composer {
     }
 
     fn doer(&self, now: &Now, cx: &Context<Self>) -> Option<AnyElement> {
-        let some =
-            matches!(&self.models, Some(Ok(models)) if now.open && !models.is_empty()) || !self.others().is_empty();
+        let some = matches!(&self.models, Some(Ok(models)) if now.open && !models.is_empty())
+            || !self.others().is_empty()
+            || !self.shared.other_accounts(&now.session).is_empty();
         if some && !now.editing && now.starting.is_none() {
             return Some(self.model(now, cx));
         }
@@ -199,9 +209,11 @@ impl Composer {
 
     fn model(&self, now: &Now, cx: &Context<Self>) -> AnyElement {
         let session = &now.session;
-        let agent = now.other.as_ref().map(|(agent, _)| *agent);
+        // Another account of the same agent begins with what the session has.
+        let agent = now.other.as_ref().filter(|other| !self.is_own(other)).map(|other| other.agent);
         let own = || self.picked().unwrap_or_else(|| Picked { effort: session.effort.clone(), ..Picked::default() });
-        let shown = now.other.as_ref().map_or_else(own, |(_, picked)| picked.clone());
+        let chosen = now.other.as_ref().map(|other| other.picked.clone());
+        let shown = chosen.filter(|picked| agent.is_some() || picked.model.is_some()).unwrap_or_else(own);
         let name = shown.model.map(|model| model.name).or_else(|| session.model.clone().filter(|_| agent.is_none()));
         let name =
             name.as_deref().map(words::model).or(words::agent(agent.or(session.agent))).unwrap_or("Model").to_string();
@@ -226,8 +238,20 @@ impl Composer {
     }
 
     fn rights(&self, now: &Now, cx: &Context<Self>) -> Option<AnyElement> {
-        if now.other.is_some() || now.starting.is_some() {
+        if now.starting.is_some() {
             return None;
+        }
+        if let Some(other) = &now.other {
+            if self.shared.backend.next_modes(&now.session.id, other.agent).is_empty() {
+                return None;
+            }
+            let mode = self.mode_of(other);
+            let id = mode.as_ref().map(|mode| mode.id.as_str());
+            let none = if self.is_own(other) { "Mode" } else { "Default mode" };
+            let name = mode.as_ref().map_or(none, |mode| &mode.name).to_string();
+            let shown = Shown { id, name, narrow: self.narrow, disabled: false };
+            let button = model_menu::mode_button(&self.mode_opener, &cx.entity(), modes, shown, cx);
+            return Some(button.into_any_element());
         }
         let can = now.open && !now.editing && self.modes.as_ref().is_some_and(|modes| !modes.all.is_empty());
         // One that goes on keeps what it was allowed.
@@ -276,7 +300,7 @@ impl Composer {
     }
 
     fn sends(&self, now: &Now, cx: &Context<Self>) -> impl IntoElement + use<> {
-        let Now { session, other, editing, open, empty, sentence, .. } = now;
+        let Now { session, other, editing, open, empty, sentence, waits, .. } = now;
         let (editing, open, empty) = (*editing, *open, *empty);
         let turn = match self.nameless {
             None => Turn::Named,
@@ -287,13 +311,16 @@ impl Composer {
         let there = stop == Able::There;
         // The page can see the end of a turn before the list of sessions says it.
         let runs = !self.ended && (stop.yes() || there);
-        let stops = empty && !editing && other.is_none() && (runs || self.is_stopping());
+        let stops = empty && !editing && (runs || self.is_stopping());
         let label: SharedString = match other {
             _ if stops && self.is_stopping() => "Stopping".into(),
             _ if stops && there => words::stop_there(session).into(),
             _ if stops => "Stop the agent".into(),
             _ if editing => "Save the follow-up".into(),
-            Some((agent, _)) => format!("Go on with {}", words::agent(Some(*agent)).unwrap_or_default()).into(),
+            Some(other) => {
+                let login = self.login(other).filter(|login| !self.is_own(other) && login.id.is_some());
+                format!("Go on with {}", words::with_account(&self.name_of(other), login.as_ref())).into()
+            }
             None => "Send the follow-up".into(),
         };
         let tip = sentence.clone().filter(|_| !stops && !editing).map_or(label.clone(), SharedString::from);
@@ -301,7 +328,7 @@ impl Composer {
             // The page hears a moment later what the turn is called.
             stop.yes() && self.turn.is_some() && !self.is_stopping()
         } else {
-            open && !empty && !self.chooser.read(cx).adding()
+            open && !empty && !waits && !self.chooser.read(cx).adding()
         };
         let send =
             send_button(label, can, cx)
@@ -341,7 +368,7 @@ impl Render for Composer {
         let (editing, open) = (self.edited().is_some(), self.open());
         let starting = self.shared.drafts().starting(&session.id).cloned();
         let other = self.other().filter(|_| !editing && starting.is_none());
-        let unusable = self.unusable().filter(|_| !editing && other.is_none() && starting.is_none());
+        let unusable = self.unusable().filter(|_| !editing && starting.is_none());
         let (sentence, takes) = match () {
             // What the present agent waits for or cannot do does not matter to the next one.
             _ if other.is_some() || starting.is_some() => (None, true),
@@ -351,11 +378,20 @@ impl Render for Composer {
             },
         };
         let held = words::held(&session, &self.queue, &self.today);
-        let notice = words::notice(&session)
-            .filter(|_| other.is_none() && starting.is_none())
-            .filter(|notice| notice.step.is_some() || held.is_none());
+        let waits = other.is_some() && (unusable.is_some() || words::at_work(&session).is_some());
+        let notice = match &other {
+            Some(other) => {
+                let account = self.login(other).filter(|_| self.is_own(other)).map(|login| login.full());
+                let waiting = self.queue.iter().filter(|f| f.failed.is_none()).count();
+                words::before_next(&session, &self.name_of(other), account.as_deref(), self.lacks, waiting)
+            }
+            None => words::notice(&session)
+                .filter(|_| starting.is_none())
+                .filter(|notice| notice.step.is_some() || held.is_none()),
+        };
         let notice = notice.filter(|_| !self.permission.as_ref().is_some_and(|asked| asked.answerable()));
         let notice = unusable.or(notice);
+        let sentence = notice.as_ref().filter(|_| waits).map(|notice| notice.whole.clone()).or(sentence);
         let trouble = {
             let drafts = self.shared.drafts();
             let known = drafts.problem(&session.id).or_else(|| drafts.problem(&add_on(&session))).cloned();
@@ -367,7 +403,7 @@ impl Render for Composer {
             (self.focused, self.ringed) = (focused, focused && window.last_input_was_keyboard());
         }
         let (empty, note) = (self.chooser.read(cx).whole(cx).trim().is_empty(), self.chooser.read(cx).note());
-        let now = Now { session, other, starting, mode, editing, open, empty, sentence, takes };
+        let now = Now { session, other, waits, starting, mode, editing, open, empty, sentence, takes };
         let told = self.told(&now, notice, held.is_some(), cx);
         // Why a picture or a file was not added is gone after a moment.
         let trouble = note.map(|note| note.to_string()).or(trouble);

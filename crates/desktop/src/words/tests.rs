@@ -483,6 +483,28 @@ fn another_account_is_named_and_the_person_hears_what_it_gets() {
 }
 
 #[test]
+fn the_box_says_when_another_one_can_go_on_and_who_gets_what_waits() {
+    let session = |agent, state| Session { agent: Some(agent), state, ..Session::default() };
+    let says = |session: &Session, next: &str, account: Option<&str>, waiting| {
+        before_next(session, next, account, false, waiting)
+            .map(|notice| (notice.short, notice.step))
+            .unwrap_or_default()
+    };
+    let (claude, codex) = (session(Agent::Claude, State::Ready), session(Agent::Codex, State::Ready));
+    assert_eq!(says(&claude, "Codex", None, 0), (String::new(), None));
+    assert_eq!(says(&claude, "Codex", None, 2).0, "2 follow-ups stay with Claude");
+    assert_eq!(says(&claude, "Work", Some("Work"), 0).0, "Work gets the whole conversation");
+    assert_eq!(says(&claude, "Work", Some("Work"), 1).0, "Work gets the whole conversation. 1 follow-up goes along");
+    assert!(says(&codex, "Work", Some("Work"), 1).0.ends_with("last messages. 1 follow-up stays with Codex"));
+    let lacks = before_next(&claude, "Work", Some("Work"), true, 0).unwrap();
+    assert!(lacks.short.ends_with("do not go along") && lacks.whole.ends_with(NO_INSTRUCTIONS));
+    let works = Session { stops: true, ..session(Agent::Claude, State::Working) };
+    assert_eq!(says(&works, "Codex", None, 1), ("Codex can start when Claude is done".into(), Some(Step::Stop)));
+    let helpers = Session { agents_working: 1, ..claude };
+    assert_eq!(says(&helpers, "Codex", None, 0), ("Codex can start when Claude is done".into(), None));
+}
+
+#[test]
 fn a_session_that_rests_says_what_goes_on_behind_it() {
     let session = |state, behind: &[&str]| Session {
         state,

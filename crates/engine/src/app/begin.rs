@@ -10,6 +10,9 @@ use agentmind::team::from_computer;
 use agentmind_messaging::{self as messaging, facts::FIRST};
 use agentmind_sync::{self as sync, Delivery, Near};
 
+/// Two agents at once would change the same files.
+pub const STILL_WORKS: &str = "This session still works in the folder. Stop it, or wait until it is done.";
+
 impl App {
     /// Empty means that the agent decides. Takes a few seconds the first time, and 10 at most here. After it `modes`
     /// knows those of this agent too. `account` is None for the usual one.
@@ -53,11 +56,20 @@ impl App {
     }
 
     /// For an agent that is to go on with the work of a session, on the computer of that one. The error says why it
-    /// cannot.
-    pub fn next_models(&self, session: &str, agent: Agent) -> Reply<Vec<Model>> {
-        let Some((computer, _)) = self.elsewhere(session)? else { return self.models(HERE, agent, None) };
+    /// cannot. `account` is as in `models`, and only for a session of this computer.
+    pub fn next_models(&self, session: &str, agent: Agent, account: Option<&str>) -> Reply<Vec<Model>> {
+        let Some((computer, _)) = self.elsewhere(session)? else { return self.models(HERE, agent, account) };
         self.team.ask(&computer, async |team| team.hands_over(&computer).await)?;
         self.models(&computer, agent, None)
+    }
+
+    /// The same as `modes`.
+    pub fn next_modes(&self, session: &str, agent: Agent) -> Vec<Mode> {
+        match (from_computer(session), self.on(session)) {
+            (None, _) => self.modes(HERE, agent),
+            (_, Some((computer, _))) => self.modes(&computer, agent),
+            _ => Vec::new(),
+        }
     }
 
     /// With the others than Claude Code and Codex only the person of that computer can. Only looks at what is in
@@ -143,11 +155,22 @@ impl App {
     }
 
     /// In the folder of the session and on its computer. Returns the new session. `task` has what `hand_over` says. Can
-    /// take as long as `start_task`.
-    pub fn go_on_with(&self, session: &str, agent: Agent, task: &str, choice: &Choice) -> Reply<String> {
+    /// take as long as `start_task`. `account` is only for a session of this computer.
+    pub fn go_on_with(
+        &self,
+        session: &str,
+        agent: Agent,
+        account: Option<&str>,
+        task: &str,
+        choice: &Choice,
+    ) -> Reply<String> {
         let Some((computer, there)) = self.elsewhere(session)? else {
+            // The window can be a moment behind.
+            if self.agents.keeper.open(session).is_some_and(|open| open.works()) {
+                return Err(STILL_WORKS.into());
+            }
             let folder = super::folder(&self.graph()?.main, session)?;
-            return self.start_task(HERE, agent, None, &folder.to_string_lossy(), task, choice);
+            return self.start_task(HERE, agent, account, &folder.to_string_lossy(), task, choice);
         };
         self.start_there([&computer, &there, task], async |team, id, task| {
             team.go_on(&computer, id, &there, agent.name(), task, choice).await

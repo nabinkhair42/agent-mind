@@ -21,6 +21,7 @@ pub(crate) use accounts::terminal_of;
 pub use accounts::{Login, Who};
 pub use background::{BackgroundTask, TaskState};
 pub(crate) use background::{behind, end_behind};
+pub use begin::STILL_WORKS;
 pub(crate) use begin::{their_models, their_modes};
 use devices::{not_shown, too_old};
 pub(crate) use files::there;

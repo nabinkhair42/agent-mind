@@ -2,7 +2,7 @@ use super::{ASKS, Here, OPEN, TASK, agents, credit, is_open, listed, said, until
 use agentmind::store::{Store, put_edge, put_node};
 use agentmind::turns;
 use agentmind_engine::app::{
-    AgentState, App, Blocked, Choice, Command as Run, Compare, FollowUps, GONE, HERE, Past, THIS_COMPUTER,
+    AgentState, App, Blocked, Choice, Command as Run, Compare, FollowUps, GONE, HERE, Past, STILL_WORKS, THIS_COMPUTER,
 };
 use agentmind_engine::graph::{Agent, Paused, Place, Removed, Rights, Session, State, SubAgentState};
 use std::fs;
@@ -102,6 +102,8 @@ pub fn a_silent_agent_holds_up_no_other(here: &Here) {
 /// The one that asks takes nothing yet, so what waits there can be changed and removed.
 pub fn what_waits_can_be_changed_and_removed(here: &Here) {
     let Here { app, asks, .. } = here;
+    let next = app.go_on_with(asks, Agent::Codex, None, "go on", &Choice::default());
+    assert_eq!(next.unwrap_err(), STILL_WORKS, "two agents would change the same files");
     app.send(asks, "first", &Choice::default()).unwrap();
     app.send(asks, "use password=zebrafish1", &Choice::default()).unwrap();
     let queue = app.detail(asks).unwrap().queue;

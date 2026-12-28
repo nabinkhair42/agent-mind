@@ -253,7 +253,7 @@ fn another_account_is_offered_only_until_somebody_goes_on(cx: &mut TestAppContex
     };
     assert_eq!(offers(cx), 1);
     composer.update(cx, |composer, _| {
-        let another = Another { agent: Agent::Claude, picked: Default::default(), account: Some(Some(work.id)) };
+        let another = Another { agent: Agent::Claude, picked: Default::default(), account: Some(work.id), mode: None };
         composer.shared.drafts().leave_to("session:a", another, "Continue".into(), Vec::new(), 0);
     });
     assert_eq!(offers(cx), 0);
@@ -288,5 +288,79 @@ fn an_answer_goes_to_the_question_that_was_seen(cx: &mut TestAppContext) {
     });
     assert_eq!(answering, None, "nothing is sent before the event arrived");
     assert_eq!(composer.read_with(cx, |composer, _| composer.answering.clone()).as_deref(), Some("a"));
+    let _ = std::fs::remove_dir_all(data);
+}
+
+#[gpui_kit::test]
+fn the_next_message_goes_to_the_agent_and_the_account_that_were_chosen(cx: &mut TestAppContext) {
+    let data = std::env::temp_dir().join(format!("agentmind-next-{}", std::process::id()));
+    std::fs::create_dir_all(&data).unwrap();
+    let work = agentmind::accounts::add(&data, Agent::Claude, "Work").unwrap().id;
+    let team = agentmind::accounts::add(&data, Agent::Codex, "Team").unwrap().id;
+    let session = Session {
+        agent: Some(Agent::Claude),
+        folder: Some("/none/shop".into()),
+        account: Some(Login { id: None, name: "Default".into(), given: false, who: Who::default(), empty: false }),
+        ..Session::default()
+    };
+    let (composer, cx) = resting(&data, session, cx);
+    // Asked for its models, an agent of this computer would start.
+    let silent = |composer: &mut Composer| composer.asking_other = Task::ready(());
+    let label = |cx: &mut VisualTestContext| {
+        cx.run_until_parked();
+        cx.update(|window, _| window.find_all("send")[0].label().unwrap().to_string())
+    };
+    composer.update_in(cx, |composer, window, cx| {
+        composer.shared.starters.borrow_mut().push(Agent::Codex);
+        composer.shared.last.borrow_mut().accounts.insert(Agent::Codex.name().into(), team.clone());
+        composer.input.update(cx, |input, cx| input.set_value("And the coupon?", window, cx));
+        composer.switch_to(Some(work.clone()), cx);
+        silent(composer);
+    });
+    assert_eq!(label(cx), "Go on with Work");
+    let names = |cx: &mut VisualTestContext| {
+        let rows = cx.update(|_, cx| other::rows(&composer, cx));
+        let items = rows.iter().filter_map(|row| row.item()).take(3).map(|item| (item.name.to_string(), item.now));
+        items.collect::<Vec<_>>()
+    };
+    let rows = |now: usize| {
+        ["Claude Code", "Work", "Codex"]
+            .iter()
+            .enumerate()
+            .map(|(ix, name)| (name.to_string(), ix == now))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(names(cx), rows(1));
+
+    let send = |state: State, cx: &mut VisualTestContext| {
+        composer.update_in(cx, |composer, window, cx| {
+            composer.session = Some(Arc::new(Session { state, ..Session::clone(composer.session.as_ref().unwrap()) }));
+            composer.send(false, window, cx);
+            let text = composer.input.read(cx).value().to_string();
+            (composer.shared.drafts().starting("session:a").cloned(), text)
+        })
+    };
+    let text = "And the coupon?".to_string();
+    assert_eq!(send(State::Working, cx), (None, text.clone()), "two would work in one folder");
+    composer.update(cx, |composer, cx| {
+        composer.switch_agent(Agent::Codex, cx);
+        silent(composer);
+        let gone = Model { id: "gone".into(), name: "GPT 5".into(), ..Model::default() };
+        composer.others.push((
+            Agent::Codex,
+            Some(team.clone()),
+            Ok(vec![Model { id: "six".into(), ..Model::default() }]),
+        ));
+        let mut drafts = composer.shared.drafts();
+        drafts.others.get_mut("session:a").unwrap().picked.model = Some(gone);
+    });
+    assert_eq!((label(cx), names(cx)), ("Go on with Codex · Team".into(), rows(2)));
+    assert_eq!(send(State::Ready, cx), (None, text), "nothing else goes in its place");
+    let modes = cx.update(|_, cx| other::modes(&composer, cx));
+    assert!(modes.iter().filter_map(|row| row.item()).any(|item| item.name == "Read only"));
+    let other = composer.read_with(cx, |composer, _| composer.other().unwrap());
+    let notice = composer.read_with(cx, |composer, _| composer.unusable().unwrap());
+    assert_eq!(notice.short, "GPT 5 is not offered now");
+    assert_eq!((other.agent, other.account), (Agent::Codex, Some(team)), "the account of the last new task");
     let _ = std::fs::remove_dir_all(data);
 }

@@ -1,16 +1,15 @@
 use super::Shell;
 use crate::ui::aside;
 use crate::ui::composer::other::go_on;
-use crate::ui::now;
 use crate::ui::parts::{self, Toast, Tone};
 use crate::ui::session_menu::{Asked, What, all_of};
 use crate::ui::settings::Page;
 use crate::ui::sidebar::Go;
+use crate::ui::{OpenSession, now};
 use agentmind_desktop::app::{Login, Reply, shown_path};
-use agentmind_desktop::drafts::Another;
 use agentmind_desktop::graph::Session;
 use agentmind_desktop::kept::project_pin;
-use agentmind_desktop::task::{Picked, Source};
+use agentmind_desktop::task::Source;
 use agentmind_desktop::words;
 use gpui_kit::component::WindowExt as _;
 use gpui_kit::*;
@@ -95,6 +94,12 @@ impl Shell {
                 return self.new_task(window, cx);
             }
             What::OtherAccount => return self.other_account(session, at.clone(), window, cx),
+            What::SwitchAccount => {
+                self.open(OpenSession { id: id.clone(), hit: None }, window, cx);
+                let page = self.session.as_ref().map(|page| page.read(cx).composer().clone());
+                page.into_iter().for_each(|page| page.update(cx, |page, cx| page.switch_to(at.clone(), cx)));
+                return;
+            }
             What::Mark => self.shared.kept().mark(&session),
             What::Pin => self.shared.kept().pin(id),
             What::NewTask | What::ExpandAll | What::CollapseAll | What::ArchiveAll | What::DeleteAll => return,
@@ -164,7 +169,7 @@ impl Shell {
         let Some(agent) = session.agent.filter(|_| self.shared.drafts().starting(&session.id).is_none()) else {
             return;
         };
-        let another = Another { agent, picked: Picked::default(), account: Some(login.id) };
+        let another = self.shared.drafts().as_account(&session.id, agent, login.id);
         let page = self.tab_of(&session.id, cx).map(|tab| tab.read(cx).composer().clone());
         let words = "Continue".to_string();
         if let Some(page) = page.as_ref().filter(|page| page.read(cx).seen) {

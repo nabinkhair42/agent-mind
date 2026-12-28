@@ -1,7 +1,7 @@
 use super::{Composer, Did};
 use crate::ui::{Shared, now, parts};
 use agentmind_desktop::app::{Choice, from_computer};
-use agentmind_desktop::drafts::{Another, Edit, Mentioned, Next, whole};
+use agentmind_desktop::drafts::{Edit, Mentioned, Next, whole};
 use agentmind_desktop::graph::Session;
 use agentmind_desktop::keeper::{self, Turn};
 use agentmind_desktop::{queue, task, words};
@@ -96,9 +96,16 @@ impl Composer {
         }
         // Behind a text that starts another agent all others are for that one.
         let starts = self.shared.drafts().starting(&id).is_some();
-        if let Some((agent, picked)) = self.other().filter(|_| !starts) {
+        if let Some(other) = self.other().filter(|_| !starts) {
+            // The tray says why, and the text stays.
+            if self.unusable().is_some() {
+                return self.ask_other(cx);
+            }
+            if self.session.as_ref().is_some_and(|session| words::at_work(session).is_some()) {
+                return;
+            }
             self.shared.drafts().write(&id, String::new());
-            return self.begin(Another { agent, picked, account: None }, text, named, window, cx);
+            return self.begin(other, text, named, window, cx);
         }
         if !starts && self.unusable().is_some() {
             // It says so above the text. It can be there again since the agent was asked.
@@ -183,8 +190,7 @@ impl Composer {
         if followup < 0 {
             let failed = self.shared.drafts().take_failed(&id, followup);
             let Some((another, text, named)) = failed else { return };
-            let own =
-                another.account.is_none() && self.session.as_ref().is_some_and(|s| s.agent == Some(another.agent));
+            let own = self.session.as_ref().is_some_and(|s| another.is_of(s));
             let mut drafts = self.shared.drafts();
             if !own && drafts.starting(&id).is_none() {
                 drop(drafts);

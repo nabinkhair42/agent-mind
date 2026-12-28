@@ -124,8 +124,7 @@ impl AgentMenu {
     }
 
     pub fn login(&self) -> Option<Login> {
-        let last = self.shared.last.borrow().accounts.get(self.agent.name()).cloned()?;
-        self.logins().into_iter().find(|login| login.id.as_ref() == Some(&last))
+        self.shared.last_account(self.agent).filter(|_| self.computer == HERE)
     }
 
     fn pick_account(&mut self, account: Option<String>, cx: &mut Context<Self>) {

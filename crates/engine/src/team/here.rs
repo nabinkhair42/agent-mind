@@ -99,6 +99,9 @@ impl Handler for Here {
         if !folder.is_dir() {
             return Err(app::GONE.into());
         }
+        if self.agents.keeper.open(&own(session)).is_some_and(|open| open.works()) {
+            return Err(app::STILL_WORKS.into());
+        }
         let text = attached::unpack(&self.folders.data, &sender.id, text).map_err(app::text)?;
         let store = Store::open(&self.folders.graph()).map_err(app::text)?;
         let id = messaging::start_in(&store, &self.folders.homes(), known(agent)?, &folder, None, &text, choice)

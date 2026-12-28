@@ -530,11 +530,11 @@ pub fn another_agent_goes_on_for_an_own_device(here: &Here, other: &Arc<App>, th
     offers(false);
     let quote = other.hand_over(&there, 0).unwrap();
     let task = format!("Continue the work of @x \n\nNow taxes\n\n@x\n{quote}");
-    let start = || other.go_on_with(&there, Agent::Codex, &task, &Choice::default());
+    let start = || other.go_on_with(&there, Agent::Codex, None, &task, &Choice::default());
     let (ana, ben) = (other.computers()[1].id.clone(), app.computers()[1].id.clone());
     other.set_mine(&ana, true).unwrap();
     offers(true);
-    for refused in [start().unwrap_err(), other.next_models(&there, Agent::Codex).unwrap_err()] {
+    for refused in [start().unwrap_err(), other.next_models(&there, Agent::Codex, None).unwrap_err()] {
         assert!(refused.contains("does not know that this device is yours"), "{refused}");
     }
     assert_eq!(other.branches(&there).unwrap(), None);

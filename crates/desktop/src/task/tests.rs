@@ -225,3 +225,17 @@ fn what_is_in_the_way_is_said_and_an_empty_box_is_not() {
     assert!(obstacle(&there, &Ok(vec![]), false, "").unwrap().contains("on Studio"));
     assert_eq!(obstacle(&there, &Err("Studio is offline.".into()), false, "").unwrap(), "Studio is offline.");
 }
+
+#[test]
+fn a_new_session_for_another_account_begins_as_the_old_one_worked_or_says_why_not() {
+    let model =
+        |id: &str| Model { id: id.into(), name: format!("GPT {id}"), efforts: vec!["low".into()], effort: None };
+    let picked = |id: &str, effort: &str| Picked { model: Some(model(id)), effort: Some(effort.into()) };
+    let session = |name: &str| Session { model: Some(name.into()), effort: Some("low".into()), ..Session::default() };
+    let before = |session: &Session, picked: Picked| as_before(session, picked, vec![model("6")]);
+    assert_eq!(before(&session("GPT 6"), Picked::default()), Ok(picked("6", "low")), "as the session worked");
+    assert!(before(&session("GPT 7"), Picked::default()).unwrap_err().starts_with("GPT 7 is not offered now"));
+    assert_eq!(before(&session("GPT 7"), picked("6", "low")), Ok(picked("6", "low")));
+    assert!(before(&session("GPT 6"), picked("6", "max")).unwrap_err().contains("does not offer Max"));
+    assert_eq!(before(&Session::default(), Picked::default()), Ok(Picked::default()));
+}

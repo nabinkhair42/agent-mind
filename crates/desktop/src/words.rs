@@ -8,8 +8,8 @@ mod usage;
 
 pub use events::{about_event, title_of};
 pub use queue::{
-    AddOn, Notice, Step, brief, fixed, held, lacks, may, mode_holds, model_holds, notice, plainly, refusal, sending,
-    still, stop_there, waits, wants,
+    AddOn, Notice, Step, at_work, before_next, brief, fixed, held, lacks, may, mode_holds, model_holds, notice,
+    plainly, refusal, sending, still, stop_there, waits, wants,
 };
 pub use steps::{Many, bare, doing, looked, said, step};
 pub use time::{ago, clock, ended, lasts, moment, thinking, time, time_short, took, worked};
@@ -36,6 +36,11 @@ pub fn with_account(name: &str, account: Option<&Login>) -> String {
 
 pub fn go_on_as(login: &Login) -> String {
     format!("Continue with {}", login.name)
+}
+
+/// Beside an account without credit, which can still be chosen.
+pub fn full_until(until: &str) -> String {
+    format!("Full until {}", clock(until, ""))
 }
 
 /// When another account can go on with a session that is out of credit, if that is sooner. `full` is as in `Other`.
