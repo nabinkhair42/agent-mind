@@ -1,19 +1,17 @@
-//! The activity log, for the page Diagnostics.
-
 use super::{App, Event, Reply, text};
 use crate::graph;
 use agentmind_messaging as messaging;
 use std::cmp::Reverse;
 
 pub struct Log {
-    /// The local date, to leave it out of today's times.
+    /// In local time.
     pub today: String,
     /// The newest first. `Event::session` is the graph's id here.
     pub events: Vec<Event>,
 }
 
 impl App {
-    /// The last events here, of some sessions or, with none of them, of all.
+    /// Of all sessions when it gets none.
     pub fn log(&self, sessions: &[String]) -> Reply<Log> {
         let store = self.graph()?.store();
         let mut events =
@@ -30,7 +28,7 @@ impl App {
         Ok(Log { today: graph::today(&store.conn).map_err(text)?, events })
     }
 
-    /// The last hour of it, without any title, folder or name.
+    /// Without any title, folder or name.
     pub fn log_report(&self) -> Reply<String> {
         messaging::report(&self.graph()?.store()).map_err(text)
     }

@@ -1,5 +1,3 @@
-//! The list of sessions, with the state and the latest line of each, and the projects and folders they work in.
-
 use super::{Agent, Graph, Known, Rights, Worktree};
 use agentmind::accounts::{self, Login};
 use agentmind::models::{self, Choice};
@@ -15,7 +13,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
-/// What a session does. Only the `keeper` decides it.
+/// Only the `keeper` decides it.
 #[derive(Clone, Copy, PartialEq, Debug, Default)]
 pub enum State {
     /// AgentMind starts its program again for a follow-up.
@@ -64,7 +62,7 @@ impl Paused {
     }
 }
 
-/// Open sessions by node id.
+/// By node id.
 pub type LiveMap = HashMap<String, LiveSession>;
 
 #[derive(Clone, PartialEq, Debug, Default)]
@@ -78,7 +76,7 @@ pub struct Session {
     pub agent: Option<Agent>,
     /// Which of the accounts of its agent it has. None when there is only one, when it was removed, and on another computer.
     pub account: Option<Login>,
-    /// The name of the teammate's computer it is on. None for this one.
+    /// None for this one.
     pub computer: Option<String>,
     pub state: State,
     /// Nobody has it open. Only `State::Limit` and `State::Failed` need it, see `is_closed`.
@@ -88,7 +86,6 @@ pub struct Session {
     pub folder: Option<PathBuf>,
     /// The linked worktree that `folder` is in. Of a teammate's session only the branch is known.
     pub worktree: Option<Worktree>,
-    /// Set when AgentMind removed the worktree that `folder` was in.
     pub removed: Option<Removed>,
     pub latest: Latest,
     pub agents_working: usize,
@@ -98,15 +95,14 @@ pub struct Session {
     pub failed: Option<String>,
     /// The follow-up that failed, or else the next one to be delivered.
     pub followup: Option<String>,
-    /// The model it last used, as a person reads it. None when that is not known.
+    /// As a person reads it.
     pub model: Option<String>,
-    /// How hard that model thinks, as its agent calls it, such as `high`.
+    /// As its agent calls it, such as `high`.
     pub effort: Option<String>,
     /// With `State::Unknown`: what it did when its agent last answered. None when it was not open.
     pub was: Option<State>,
     /// It works on after a stop, and why, which can be empty.
     pub still: Option<String>,
-    /// It is finished, and a follow-up starts it again.
     pub goes_on: bool,
     /// The same, but only VS Code can do it, and it is closed. A follow-up waits until it is open.
     pub needs_app: bool,
@@ -131,14 +127,14 @@ pub struct Session {
     pub resumes: bool,
     /// What it goes on with, the same as before. Only with `goes_on`, and only when it is known.
     pub rights: Option<Rights>,
-    /// The sessions of other agents that this one goes on with, the latest first. The window shows all of them as one chat.
+    /// The sessions of other agents that this one goes on with, the latest first. The window shows all of them as one
+    /// chat.
     pub earlier: Vec<String>,
     /// Set when the state is that of an earlier session, because it still works, waits for the person or has follow-ups, and
     /// the newest one does not.
     pub speaks: Option<Arc<Speaks>>,
 }
 
-/// What is left of a worktree that AgentMind removed.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Removed {
     /// Its branch, so the worktree can come back.
@@ -153,12 +149,11 @@ pub struct Speaks {
 }
 
 impl Session {
-    /// Whether nobody has it open. False while nobody knows it.
+    /// False while nobody knows it.
     pub fn is_closed(&self) -> bool {
         self.state == State::Closed || self.closed && matches!(self.state, State::Limit | State::Failed)
     }
 
-    /// Whether it is certain that it is open.
     pub fn is_open(&self) -> bool {
         !self.is_closed() && !matches!(self.state, State::Elsewhere | State::Looking | State::Unknown)
     }
@@ -168,7 +163,6 @@ impl Session {
         matches!(self.state, State::Starting | State::Working | State::Stopping | State::NeedsYou)
     }
 
-    /// Whether it could take something at once.
     pub fn rests(&self) -> bool {
         matches!(self.state, State::Ready | State::Limit | State::Failed) && !self.is_closed()
     }
@@ -177,12 +171,12 @@ impl Session {
         self.id == id || self.earlier.iter().any(|earlier| earlier == id)
     }
 
-    /// The earlier session that the chat has its state from. Only on its own page can the person answer it or stop it.
+    /// Only on its own page can the person answer it or stop it.
     pub fn earlier_one(&self) -> Option<Arc<Self>> {
         self.speaks.as_ref().map(|speaks| Arc::new(Self { title: self.title.clone(), ..Self::clone(&speaks.earlier) }))
     }
 
-    /// The newest session of the chat with its own state. Follow-ups go to that one.
+    /// With its own state. Follow-ups go to that one.
     pub fn itself(self: &Arc<Self>) -> Arc<Self> {
         self.speaks.as_ref().map_or_else(
             || self.clone(),
@@ -200,11 +194,11 @@ impl Session {
 
 #[derive(Clone, PartialEq, Debug, Default)]
 pub struct Latest {
-    /// The first line of its latest message.
+    /// The first line of the latest message.
     pub line: String,
-    /// The last line of its latest message when that came from the agent, because questions come at the end.
+    /// The last line of the latest message when that came from the agent, because questions come at the end.
     pub ask: Option<String>,
-    /// The file it edited, when that came after its latest message.
+    /// When that came after the latest message.
     pub file: Option<String>,
     pub files: usize,
     pub commits: usize,
@@ -217,7 +211,7 @@ pub struct Folder {
 }
 
 impl Graph {
-    /// Every session, latest activity first. `App::overview` fills in what they do, and their follow-ups.
+    /// Latest activity first. `App::overview` fills in what they do, and their follow-ups.
     pub fn sessions(&self, live: &LiveMap) -> Result<Vec<Session>> {
         let store = self.list();
         let (sources, logins) = (sources(&store.conn)?, accounts::by_session(&store.conn)?);
@@ -276,7 +270,6 @@ impl Graph {
                         .or(source.map(|s| s.0))
                         .or_else(|| told_agent(&body)),
                     account: logins.get(&id).cloned(),
-                    // The keeper says the rest once more is known.
                     state: if source.is_some() || open.is_some() { State::Closed } else { State::Elsewhere },
                     closed: open.is_none() && source.is_some(),
                     needs_you: open.and_then(|o| o.needs_you.as_deref().map(clean)),
@@ -331,13 +324,12 @@ impl Graph {
     }
 }
 
-/// What `noted` reads again.
 fn told(known: &Known) -> String {
     let Latest { line, ask, file, files, commits } = &known.latest;
     serde_json::json!([line, ask, file, files, commits, known.before]).to_string()
 }
 
-/// What the last list before this start noted. A note of another version that nobody can read is as good as none.
+/// A note of another version that nobody can read is as good as none.
 fn noted(store: &Store) -> Result<HashMap<String, Known>> {
     let read = |(id, at, what): (String, String, String)| {
         let (line, ask, file, files, commits, before) = serde_json::from_str(&what).ok()?;
@@ -347,7 +339,7 @@ fn noted(store: &Store) -> Result<HashMap<String, Known>> {
     Ok(store.shown()?.into_iter().filter_map(read).collect())
 }
 
-/// Why an open session takes no follow-ups. None when it does.
+/// None when it takes them.
 pub fn refusal(open: &LiveSession) -> Option<String> {
     let why = || "This session cannot take follow-ups. Type your message in the session itself.".into();
     (!open.can_send).then(|| open.blocked.clone().unwrap_or_else(why))
@@ -359,7 +351,7 @@ pub fn projects(conn: &Connection) -> Result<Vec<String>> {
         .collect()
 }
 
-/// The sessions here that work in a linked worktree, by their agents' own ids, each with its branch.
+/// By their agents' own ids, each with its branch.
 pub fn worktrees(sources: &HashMap<String, (Agent, PathBuf)>) -> BTreeMap<String, Option<String>> {
     let mut known: HashMap<&Path, Option<Worktree>> = HashMap::new();
     let mut branch =
@@ -375,13 +367,13 @@ fn in_worktree(folder: &Path) -> Option<Worktree> {
     Some(Worktree { branch: found.branch.as_deref().map(crate::app::shown_path), ..found })
 }
 
-/// Where a session works: in the worktree it moved into, as long as that is there.
+/// The worktree it moved into counts as long as it is there.
 fn place(cwd: String, worktree: String) -> PathBuf {
     if !worktree.is_empty() && Path::new(&worktree).is_dir() { worktree.into() } else { cwd.into() }
 }
 
-/// The agent and folder of every session whose transcript is on this computer.
-/// The graph does not name the agent, but each agent's transcripts are named its own way.
+/// Only of sessions whose transcript is here. The graph does not name the agent, but each agent's transcripts are named
+/// its own way.
 pub fn sources(conn: &Connection) -> Result<HashMap<String, (Agent, PathBuf)>> {
     conn.prepare_cached("SELECT session, path, cwd, worktree FROM source ORDER BY modified")?
         .query_map([], |r| {
@@ -394,13 +386,12 @@ pub fn sources(conn: &Connection) -> Result<HashMap<String, (Agent, PathBuf)>> {
 #[derive(Default)]
 struct Said {
     who: String,
-    /// Its first and its last 600 characters.
+    /// Of both at most 600 characters.
     start: String,
     end: String,
     at: String,
 }
 
-/// How many files a session edited or commits it made, and the last one.
 struct Did {
     count: usize,
     label: String,
@@ -443,12 +434,12 @@ fn latest(conn: &Connection, session: &str) -> Result<Latest> {
     })
 }
 
-/// What a person wrote, without what AgentMind put around it.
+/// Without what AgentMind put around it.
 pub(super) fn typed(body: &str) -> &str {
     pictures::words(store::own_words(writer(body).1))
 }
 
-/// The last sentence of a line too long for a card, so that a question is not cut off.
+/// Of a line too long for a card, so that a question is not cut off.
 pub(super) fn ending(line: String) -> String {
     match line.rsplit_once(". ") {
         Some((_, last)) if line.chars().count() > 100 && !last.is_empty() => last.into(),
@@ -456,7 +447,6 @@ pub(super) fn ending(line: String) -> String {
     }
 }
 
-/// The lines with words in them, without their Markdown marks.
 pub(super) fn lines(body: &str) -> impl Iterator<Item = String> {
     let marks = |c: char| c.is_whitespace() || "#>*-`_".contains(c);
     body.lines()
@@ -493,7 +483,7 @@ pub fn folders(conn: &Connection) -> Result<Vec<Folder>> {
     Ok(found.into_iter().map(|(folder, _)| folder).collect())
 }
 
-/// Where a session on this computer runs. None when its transcript is not here.
+/// None when its transcript is not here.
 pub fn folder(store: &Mutex<Store>, session: &str) -> Result<Option<PathBuf>> {
     let found = held(store)
         .conn

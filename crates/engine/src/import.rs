@@ -1,5 +1,3 @@
-//! What was imported from each agent here, how far the reading is, and what could not be read.
-
 use crate::app::shown_path;
 use crate::error::{Error, Res};
 use crate::graph::Agent;
@@ -9,7 +7,6 @@ use std::io::ErrorKind;
 use std::path::{MAIN_SEPARATOR, Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime};
 
-/// Until a transcript that could not be read is tried again.
 pub const RETRY: Duration = Duration::from_secs(60);
 
 #[derive(Clone, PartialEq, Debug, Default)]
@@ -19,7 +16,7 @@ pub struct Import {
     pub reading: bool,
     /// How many files of this look were checked, and how many there are. None until they were counted.
     pub progress: Option<(usize, usize)>,
-    /// How many sessions were new when the person last asked for another look, once it ended.
+    /// For the last look that the person asked for, once it ended.
     pub found: Option<usize>,
     pub unread: Vec<Unread>,
 }
@@ -43,7 +40,6 @@ pub struct Unread {
 
 #[derive(Default)]
 pub struct Reading {
-    /// The person asked for another look, which has not begun.
     pub asked: bool,
     pub before: Option<usize>,
     pub progress: Option<(usize, usize)>,
@@ -133,8 +129,8 @@ pub fn note(conn: &Connection, new: &mut HashSet<&'static str>) -> Res<()> {
     Ok(())
 }
 
-/// Has every file checked again, though it looks as before. How far each was read stays, so nothing is stored twice, and
-/// what was imported from files that are gone stays too.
+/// How far each file was read stays, so nothing is stored twice, and what was imported from files that are gone stays
+/// too.
 pub fn forget_looks(conn: &Connection) -> Res<()> {
     // OpenCode's sessions have no size. How far their messages were read is in `offset`, like for a file.
     conn.execute("UPDATE source SET size = -1, modified = -1", [])?;

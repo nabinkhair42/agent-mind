@@ -24,12 +24,12 @@ pub struct Found {
     pub more: Option<usize>,
 }
 
-/// How many lines of one session a search gives, so that a long session does not hide the others.
+/// So that a long session does not hide the others.
 pub(super) const LINES: usize = 3;
 
 impl Graph {
-    /// Stops any search still running: only the newest one matters. `apart` has the numbers of the computers whose sessions
-    /// are left out.
+    /// Stops any search still running: only the newest one matters. `apart` are the numbers of the computers whose
+    /// sessions are left out.
     pub fn search(&self, query: &str, apart: &HashSet<i64>) -> Result<Vec<Found>> {
         let turn = self.search_turn(|| self.stop_search.interrupt());
         let finder = held(&self.finder);
@@ -64,7 +64,7 @@ impl Graph {
     }
 }
 
-/// Wraps the words of a name in which the query stands, as the messages have it.
+/// As the messages have it.
 pub(super) fn marked(name: &str, query: &str) -> String {
     // SQLite's `lower` knows only these letters too, and every place stays the same.
     let (low, query) = (name.to_ascii_lowercase(), query.to_ascii_lowercase());
@@ -123,7 +123,6 @@ struct Search<'a> {
     apart: &'a HashSet<i64>,
     order: Vec<String>,
     found: HashMap<String, Matches>,
-    /// There were too many matches to count them.
     cut: bool,
 }
 
@@ -132,7 +131,6 @@ impl Search<'_> {
         from_computer(session).is_some_and(|n| self.apart.contains(&n))
     }
 
-    /// Finds the ten latest sessions with a commit or a file of this name.
     fn names(&mut self, query: &str) -> Result<()> {
         // Each kind is read from its own small index, newest first, until enough match: a common word stops early, and a
         // rare one never reads the table.
@@ -177,7 +175,6 @@ impl Search<'_> {
         Ok(())
     }
 
-    /// The messages to show, best first.
     fn best_messages(&mut self, terms: &str) -> Result<Vec<Match>> {
         // Ranking looks at every match, so of too many the newest count. None come from here when there are fewer.
         let newest = self.matches(
@@ -217,12 +214,11 @@ impl Search<'_> {
                 best.push(Match { rank: row.get(1)?, at: row.get(3)?, key: row.get(0)?, session: session.into() });
             }
         }
-        // Of equal ones the newest first.
         best.sort_by(|a, b| a.rank.total_cmp(&b.rank).then_with(|| b.at.cmp(&a.at)));
         Ok(best)
     }
 
-    /// Only now the text around the words that match, for the few messages that are shown.
+    /// Only now, and only for the few messages that are shown.
     fn texts(&self, terms: &str, best: &[Match]) -> Result<HashMap<i64, Hit>> {
         let keys = format!("{:?}", best.iter().map(|b| b.key).collect::<Vec<_>>());
         self.conn

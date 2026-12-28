@@ -172,7 +172,6 @@ fn computers_connect_and_come_back_by_themselves() {
     // SAFETY: this is the only test in this program that runs, and no thread is running yet.
     #[expect(unsafe_code, reason = "no safe way to change what the agents are found by")]
     unsafe {
-        // No agent can be found.
         std::env::set_var("PATH", &root);
         for var in [
             "HOME",

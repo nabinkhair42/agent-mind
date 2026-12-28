@@ -1,4 +1,4 @@
-//! Tasks without a project, each in a new folder of its own. Only the person at this computer can ask for one.
+//! Only the person at this computer can ask for one.
 
 use crate::app::{App, Reply, text};
 use crate::graph::Agent;
@@ -11,8 +11,7 @@ use std::io::ErrorKind;
 use std::path::PathBuf;
 
 impl App {
-    /// Starts a task on this computer that belongs to no project. Its folder is made only now, and goes again when the start
-    /// failed and nothing is in it.
+    /// The folder is made only now, and goes again when the start failed and nothing is in it.
     pub fn start_alone(&self, agent: Agent, account: Option<&str>, task: &str, choice: &Choice) -> Reply<String> {
         let account = self.account(agent, account)?;
         let folder = self.new_folder()?;

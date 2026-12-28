@@ -1,5 +1,3 @@
-//! What the engine does on one computer.
-
 use super::{ASKS, Here, OPEN, TASK, agents, credit, is_open, listed, said, until_true, words};
 use agentmind::store::{Store, put_edge, put_node};
 use agentmind::turns;
@@ -118,7 +116,6 @@ pub fn what_waits_can_be_changed_and_removed(here: &Here) {
     assert!(app.detail(asks).unwrap().queue.is_empty() && app.remove_followup(asks, queue[0].id).is_err());
 }
 
-/// Asked twice without an answer, nobody can say that its session is finished.
 pub fn nobody_knows_about_a_silent_agent(here: &Here) {
     let Here { root, folders, shop, app, .. } = here;
     let cwd = shop.to_str().unwrap();
@@ -337,8 +334,6 @@ pub fn commands_go_only_where_they_run(here: &Here) {
     }
 }
 
-/// A finished session says that it goes on, and what it may do then. What its rows say of its last turn shows while it is
-/// open.
 pub fn a_finished_session_says_whether_it_goes_on(here: &Here) {
     let Here { root, folders, shop, project, rollout, lock, app, open, .. } = here;
     let turn = r#"{"type":"turn_context","payload":{"sandbox_policy":{"type":"workspace-write"}}}

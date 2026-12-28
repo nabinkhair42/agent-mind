@@ -15,12 +15,12 @@ use std::time::Instant;
 
 pub use agentmind::accounts::{Accounts, Login, Who};
 
-/// When somebody was signed in to each account, by its id or the name of its agent.
+/// By the id of the account or the name of its agent.
 static SIGNED_IN: Mutex<BTreeMap<String, Instant>> = Mutex::new(BTreeMap::new());
 
 impl App {
-    /// The accounts of an agent, the usual one first. With only that one there is nothing to choose. Only looks at what is in
-    /// memory, so the window's thread can call it.
+    /// The usual one first. With only that one there is nothing to choose. Only looks at what is in memory, so the
+    /// window's thread can call it.
     pub fn accounts(&self, agent: Agent) -> Vec<Login> {
         held(&self.accounts).logins(agent)
     }
@@ -59,7 +59,7 @@ impl App {
         Ok(())
     }
 
-    /// Forgets an account in AgentMind. Its folder stays, with its login and its sessions.
+    /// Its folder stays, with its login and its sessions.
     pub fn remove_account(&self, id: &str) -> Reply<()> {
         accounts::remove(&self.folders.data, id).map_err(text)?;
         self.changed_accounts();
@@ -75,8 +75,8 @@ impl App {
         accounts::chosen(&self.folders.data, agent, id).map_err(text)
     }
 
-    /// Asks the agent's own program whether somebody is signed in, and keeps whose login it is. Can take ten seconds.
-    /// Only when the person looks, because asking often can end a login: a yes is good for some minutes, unless `again`.
+    /// Keeps whose login it is. Can take ten seconds. Only when the person looks, because asking often can end a login:
+    /// a yes is good for some minutes, unless `again`.
     pub fn signed_in(&self, agent: Agent, id: Option<&str>, again: bool) -> Reply<bool> {
         let key = id.unwrap_or(agent.name());
         if !again && held(&SIGNED_IN).get(key).is_some_and(|at| at.elapsed() < GOOD) {
@@ -107,7 +107,7 @@ impl App {
         Ok(signed_in)
     }
 
-    /// What a terminal needs so that programs in it work with the account of a session. Empty for the usual one.
+    /// Empty for the usual account.
     pub fn terminal_of(&self, session: &str) -> Vec<(String, String)> {
         let path = self.graph().ok().and_then(|graph| {
             agentmind::steps::transcript(&graph.store().conn, session).ok().and_then(|(path, _)| path)
@@ -121,16 +121,14 @@ impl App {
         account.map(|account| accounts::environment(agent, &account.folder)).unwrap_or_default()
     }
 
-    /// Has another account of the same agent go on with a session of this computer, and returns the new session. `name` is how a
-    /// text names the old one, and `words` is what the person writes to it. Only after their click: the other account
-    /// gets the conversation. Can take a minute.
+    /// Returns the new session. `name` is how a text names the old one, and `words` is what the person writes to it.
+    /// Only after their click: the other account gets the conversation. Can take a minute.
     pub fn go_on_as(&self, session: &str, account: Option<&str>, name: &str, words: &str) -> Reply<String> {
         let store = Store::open(&self.folders.graph()).map_err(text)?;
         let path = agentmind::steps::transcript(&store.conn, session).map_err(text)?.0;
         let agent = Agent::of_source(&path.ok_or("That session is not on this computer.")?);
         let to = self.account(agent, account)?;
         if agent == Agent::Claude {
-            // The whole conversation goes along in a copy.
             let words = same_work(name, session, words);
             let bare = session.trim_start_matches("session:");
             let id = messaging::copy_to(&store, &self.folders.homes(), bare, to.as_ref(), &words);
@@ -144,7 +142,7 @@ impl App {
         self.start_task(HERE, agent, account, &folder.to_string_lossy(), &task, &Default::default())
     }
 
-    /// The variable that has a login of its own, with which the usual account works in place of its folder.
+    /// The usual account works with the login in this variable in place of the one in its folder.
     pub fn login_from_outside(agent: Agent) -> Option<&'static str> {
         accounts::token(agent)
     }
@@ -170,7 +168,6 @@ mod tests {
         fs::create_dir_all(folder("data")).unwrap();
         let folders = Folders { data: folder("data"), codex: folder("codex"), ..Folders::default() };
         let app = App::open(folders.clone()).unwrap();
-        // A session of Codex that also says what is left of its subscription.
         let write = |home: &Path, id: &str, used: u32| {
             let at: String = Store::open(Path::new(":memory:"))
                 .unwrap()

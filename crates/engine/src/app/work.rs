@@ -1,5 +1,3 @@
-//! The files that a session changed, and their lines.
-
 use super::files::there;
 use super::wrote::wrote;
 use super::{App, Compare, Diff, FileChange, Reply, hide, text};
@@ -28,7 +26,7 @@ impl App {
         }
     }
 
-    /// The session's branch and the one it is compared with. None for a teammate, whose computer does not say it.
+    /// The second is the one it is compared with. None for a teammate, whose computer does not say it.
     pub fn branches(&self, session: &str) -> Reply<Option<(String, String)>> {
         if self.elsewhere(session)?.is_some() {
             return Ok(None);
@@ -37,7 +35,7 @@ impl App {
         Ok(Some((shown_path(&current), shown_path(&base))))
     }
 
-    /// The diffs of some changed files, in their order. Each can fail on its own.
+    /// In the order of `files`.
     pub fn diffs(&self, session: &str, compare: &Compare, files: &[FileChange]) -> Reply<Vec<Reply<Diff>>> {
         let diffs: Vec<Reply<changes::Diff>> = match self.elsewhere(session)? {
             // shortcut: one question for each file over one connection, ask for all in one message once teams wait for this.
@@ -59,7 +57,6 @@ impl App {
         Ok(as_texts(files, diffs))
     }
 
-    /// What is not committed in a project's folder on this computer, where no session works yet.
     pub fn uncommitted(folder: &Path) -> Reply<Vec<FileChange>> {
         changes::changed_files(there(&folder.to_string_lossy())?, &Compare::Uncommitted).map_err(text)
     }
@@ -189,8 +186,7 @@ pub(super) fn as_text(path: &str, diff: &changes::Diff) -> String {
     out
 }
 
-/// The whole text of a file, as a diff in which nothing changed: the window then draws it like any other, and it has gone
-/// through the same filter. None when it is binary.
+/// As a diff in which nothing changed, so that it goes through the same filter. None when it is binary.
 pub fn whole(path: &str, file: &[u8]) -> Option<Diff> {
     changes::whole(file).map(|diff| Diff { text: as_text(path, &diff), cut: diff.cut })
 }

@@ -22,7 +22,6 @@ use together::Ben;
 
 const ASKS: &str = "11111111-1111-1111-1111-111111111111";
 const OPEN: &str = "22222222-2222-2222-2222-222222222222";
-/// The one that the stand-in for Codex begins for a task.
 const TASK: &str = "44444444-4444-4444-4444-444444444444";
 
 // One test, because it changes this process's environment. Each step goes on from what the one before left.
@@ -224,7 +223,6 @@ fn is_open(session: &Session) -> bool {
 
 type Find<'a> = &'a dyn Fn(&str) -> Option<Arc<Session>>;
 
-/// The window works like this: it reads again whenever the engine says that something changed.
 fn wait_for(app: &App, changes: &Receiver<()>, limit: u64, right: &dyn Fn(Find) -> bool) {
     let begun = Instant::now();
     loop {
@@ -248,7 +246,6 @@ fn until_true(limit: u64, right: &dyn Fn() -> bool) -> bool {
     true
 }
 
-/// The sub-agents of a session: id, task, role, state, the one that started it, and how many files it changed.
 type Helper = (String, String, String, SubAgentState, Option<String>, usize);
 
 fn agents(app: &App, session: &str) -> Vec<Helper> {

@@ -1,5 +1,3 @@
-//! Follow-ups for a computer that is closed.
-
 use super::{Computer, direct, open, row, session, timed, until, why_not, work};
 use agentmind_engine::app::{Choice, HERE, Link, Way};
 use std::path::Path;
@@ -31,7 +29,7 @@ pub fn follow_ups_wait(root: &Path) {
     let ben_id = ana.app.computers()[1].id.clone();
     assert!(ana.app.files(&ben_id, "/made/up").unwrap_err().contains("Ben is offline"));
     drop(ana);
-    let ana = open(root, "ana", &network); // They outlast a restart here.
+    let ana = open(root, "ana", &network);
     assert!(blocked(&ana).contains("was finished when Ben was last online"), "{}", blocked(&ana));
     assert_eq!(ana.queue(2, true), ["one", "2", "four"].map(|text| row(text, Some(Way::Here))));
 

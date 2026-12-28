@@ -117,7 +117,6 @@ pub fn files_open(root: &Path) {
         ana.link() == Some(Link::Online) && ana.app.takes_files(&there).is_ok() && ana.sees(2, 0)
     });
 
-    // A teammate gets those of the project that hold no keys.
     fs::write(shop.join(".env"), "made up").unwrap();
     let list = || {
         ana.app.session_files(&there).map(|mut all| {

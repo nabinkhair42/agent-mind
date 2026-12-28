@@ -191,7 +191,6 @@ fn a_stop_that_nobody_confirms_is_over_after_a_while() {
     keeper.stop_of(ID, STOPS);
     let open = keeper.open(ID).unwrap();
     assert_eq!((open.stopping, open.still.as_deref()), (false, Some("")));
-    // The same for a session on another device, which has not heard of it.
     let there = "session:@1/a";
     let mut live = LiveMap::from([(there.into(), open.clone())]);
     keeper.stop_of(there, 1);

@@ -209,7 +209,7 @@ fn a_sign_of_the_mod_has_the_agents_asked_at_once() {
         wake.send(()).unwrap();
         asked.recv_timeout(PAUSE).is_ok_and(|told: (Vec<Agent>, bool)| told == (vec![Agent::Claude], true))
     };
-    assert_eq!(asked.recv_timeout(4 * PAUSE).unwrap(), (messaging::ASKED.to_vec(), true)); // Everything was read once.
+    assert_eq!(asked.recv_timeout(4 * PAUSE).unwrap(), (messaging::ASKED.to_vec(), true));
     assert!(!soon(), "nothing happened, and a sign that is only left behind says nothing");
     std::fs::write(&sign, "").unwrap();
     assert!(soon(), "a session waits");
@@ -271,7 +271,6 @@ fn a_panic_ends_only_the_work_that_caused_it() {
     thread.join().unwrap();
 }
 
-/// The Claude Code mod takes a follow-up in a process of its own, and the person waits to see that.
 #[test]
 fn what_another_process_takes_from_the_queue_shows_at_once() {
     let root = std::env::temp_dir().join(format!("agentmind-taken-{}", std::process::id()));
@@ -279,7 +278,7 @@ fn what_another_process_takes_from_the_queue_shows_at_once() {
     std::fs::create_dir_all(&root).unwrap();
     let folders = Folders { data: root.clone(), ..Default::default() };
     let theirs = Store::open(&folders.graph()).unwrap();
-    messaging::standing(&theirs).unwrap(); // Makes the table.
+    messaging::standing(&theirs).unwrap();
     let row = "INSERT INTO follow_up(session, text, computer, status, at) VALUES ('a', 'Made up', NULL, 'waiting', unixepoch())";
     theirs.conn.execute(row, []).unwrap();
     let ((wake, woken), (told, tell)) = (channel(), channel());
@@ -295,7 +294,7 @@ fn what_another_process_takes_from_the_queue_shows_at_once() {
     std::fs::remove_dir_all(&root).unwrap();
 }
 
-/// Takes in that the session `a` is open and what it does, or that none is.
+/// None: no session is open.
 fn hears(agents: &Agents, agent: Agent, open: Option<Option<bool>>) {
     let says = |busy| LiveSession { agent: agent.name().into(), busy, ..LiveSession::default() };
     let fact = |busy| ("session:a".to_string(), vec![Fact { from: Source::List, age: 0, says: says(busy) }]);

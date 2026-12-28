@@ -18,7 +18,7 @@ use std::time::{Duration, Instant, SystemTime};
 /// For others that want to write into the graph: SQLite looks every 100 ms whether it can.
 const LET_IN: Duration = Duration::from_millis(110);
 
-/// One thing to read. Sessions are separate too, so that the engine can stop or let others write between them.
+/// Sessions are separate too, so that the engine can stop or let others write between them.
 enum Source<'a> {
     File(Agent),
     Session(&'a Database, &'a Session),
@@ -79,12 +79,11 @@ struct Reader<'a> {
     agents: &'a Agents,
     store: Store,
     ingester: Ingester,
-    /// The agents that brought something since the import was last noted.
+    /// Since the import was last noted.
     new: HashSet<&'static str>,
     ask_opencode: Instant,
-    /// What the Claude Code mod left when it was last looked at.
     signs: (usize, Option<SystemTime>),
-    /// When to count more tokens of old sessions. None when all are counted.
+    /// None when all are counted.
     count_at: Option<Instant>,
     unread: HashSet<String>,
 }
@@ -111,7 +110,7 @@ impl<'a> Reader<'a> {
         })
     }
 
-    /// Looks at every transcript once. None when the engine stops.
+    /// None when the engine stops.
     fn look(&mut self, woken: &Receiver<()>) -> Res<Option<Look>> {
         let (mut updated, mut last) = (Vec::new(), Instant::now());
         if held(&self.agents.reading).asked {
@@ -157,7 +156,6 @@ impl<'a> Reader<'a> {
         Ok(Some(Look { updated, more, took: begun.elapsed() }))
     }
 
-    /// The person asked for another look at every file.
     fn begin_again(&mut self, now: Instant) -> Res<()> {
         let before = import::sessions(&self.store.conn)?;
         import::forget_looks(&self.store.conn)?;
@@ -205,7 +203,7 @@ impl<'a> Reader<'a> {
         reading.progress = (reading.before.is_some() || !self.agents.caught_up()).then_some((progress, all));
     }
 
-    /// Tells how many files were checked, and whether this one failed and is not read again yet.
+    /// `checked` is how many files were.
     fn waits(&self, path: &Path, checked: usize) -> bool {
         let mut reading = held(&self.agents.reading);
         if let Some((shown, _)) = &mut reading.progress {
@@ -244,8 +242,7 @@ impl<'a> Reader<'a> {
         }
     }
 
-    /// Tells how the import stands after a look, and what the sub-agents do. Returns whether this was the first look at
-    /// everything.
+    /// Returns whether this was the first look at everything.
     fn note_end(&mut self, more: bool) -> Res<bool> {
         let agents = self.agents;
         let found = if !more && held(&agents.reading).before.is_some() {

@@ -35,7 +35,6 @@ fn a_file_is_found_as_a_text_names_it_and_one_with_keys_only_in_the_project() {
         assert_eq!(named("", path), cart, "{path}");
     }
     assert_eq!([named("docs/guide.md", "../src/cart.rs"), named("docs/guide.md", "src/cart.rs")], [cart.clone(), cart]);
-    // Outside of the folder it has its whole path.
     assert_eq!([named("", "money.rs"), named("", "../money.rs")], [real("shop/money.rs"), real("shop/money.rs")]);
     assert_eq!(
         [named("", "../../notes.rs"), named("", &whole("notes.rs")), named("", &whole(".tool/plan.md"))],

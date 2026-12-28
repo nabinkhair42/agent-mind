@@ -1,5 +1,4 @@
-//! The live part of the page on screen: what a session or a sub-agent does at this moment. It is in memory only, for as
-//! long as the page is open. The conversation itself still comes from the graph.
+//! In memory only, for as long as the page is open. The conversation itself still comes from the graph.
 
 mod tail;
 
@@ -46,14 +45,13 @@ const BEHIND: i64 = 10;
 /// How much later than an agent's stream its transcript can be before the stream counts as stuck, in seconds.
 const STUCK: i64 = 5;
 
-/// A page that is followed. Dropping it ends that.
+/// Dropping it ends that.
 pub struct Following {
     _stop: Sender<()>,
 }
 
 impl App {
-    /// Follows a session or a sub-agent and tells each new picture, from a thread of its own. Returns at once. A teammate's
-    /// is read on the computer where the agent runs, which tells what is new.
+    /// Tells each new picture from a thread of its own. A teammate's is read on the computer where the agent runs.
     pub fn follow(self: &Arc<Self>, id: &str, tell: impl Fn(Live) + Send + 'static) -> Following {
         let (stop, stopped) = channel();
         let (app, mut page) = (Arc::downgrade(self), Page::new(id));
@@ -80,7 +78,7 @@ impl App {
     }
 }
 
-/// The same for a teammate who looks at something of this computer. Dropping the receiver ends it.
+/// For a teammate who looks at something of this computer. Dropping the receiver ends it.
 pub(crate) fn follow_here(
     agents: Arc<Agents>,
     folders: Folders,
@@ -116,9 +114,8 @@ struct Source {
 
 struct Page {
     id: String,
-    /// The session it belongs to, which is the page itself for a session.
+    /// The page itself for a session.
     lead: String,
-    /// Where it is read, and when to look for that again.
     source: Option<Source>,
     look_again: Instant,
     /// When the person last said something, which is when the turn began if nothing says it better.
@@ -129,20 +126,15 @@ struct Page {
     /// What the stream told, once it told something.
     streamed: Option<Turn>,
     ask_again: Instant,
-    /// It waits for the person, as the list of sessions has it.
     asks: bool,
-    /// A turn ran at the last look.
     runs: bool,
     said: u32,
-    /// What the computer tells where the agent runs, when that is another one.
     theirs: Option<Theirs>,
     /// The picture until it does, and with a sentence when it cannot.
     without: Live,
-    /// It worked when it was last heard of.
     ran: bool,
     /// Its list of things to do. None until it works, because much of the transcript is read for it.
     list: Option<List>,
-    /// The same as it is shown.
     todos: Vec<Todo>,
     look_at_list: Instant,
 }
@@ -349,8 +341,8 @@ impl Page {
         self.file.said + self.streamed.as_ref().map_or(0, |stream| stream.said)
     }
 
-    /// What is new in the transcript. A new session has none until its agent writes and the reader found it, and one that
-    /// goes on can go on in another file.
+    /// A new session has no transcript until its agent writes and the reader found it, and one that goes on can go on
+    /// in another file.
     fn read(&mut self, store: &Mutex<Store>) {
         if self.look_again <= Instant::now() && (self.source.is_none() || now() - self.file.last > BEHIND) {
             self.look_again = Instant::now() + if self.source.is_none() { REST } else { LOST };
@@ -403,7 +395,6 @@ impl Page {
         }
     }
 
-    /// The agent's own stream, only while its session is open.
     fn listen(&mut self, folders: &Folders, open: bool) {
         if let Some((stream, _)) = &self.stream {
             loop {
@@ -472,7 +463,7 @@ pub(crate) fn wants(conn: &Connection, session: &str) -> Option<String> {
     Some(format!("Wants to {verb} {}", clip(&about, 60)))
 }
 
-/// When the person last said something in a session, or somebody gave a sub-agent its task.
+/// For a sub-agent, when somebody gave it its task.
 fn asked(conn: &Connection, id: &str) -> Option<i64> {
     conn.prepare_cached(
         "SELECT unixepoch(e.at) FROM edge e JOIN node n ON n.id = e.src

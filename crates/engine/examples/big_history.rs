@@ -303,7 +303,6 @@ impl History {
         store
     }
 
-    /// Stand-in agents, so that the engine never asks a real one.
     fn stand_in_agents(&self) {
         let bin = self.root.join("bin");
         fs::create_dir_all(&bin).unwrap();

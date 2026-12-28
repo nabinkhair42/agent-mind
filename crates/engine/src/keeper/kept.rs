@@ -1,5 +1,3 @@
-//! What the keeper remembers: the last answer of each agent, the stops and answers on their way, and what contradicts.
-
 use super::{ASKED, BEHIND, Fact, STOPS, best};
 use crate::graph::{Agent, LiveMap};
 use agentmind::live::now;
@@ -24,7 +22,6 @@ pub struct Keeper {
     answers: Mutex<HashMap<String, (String, Instant)>>,
     /// Since when two sources differ about a session, and whether the log has it.
     differ: Mutex<HashMap<String, (Instant, bool)>>,
-    /// Says that something is new to see.
     tell: Mutex<Option<Box<dyn Fn() + Send>>>,
 }
 
@@ -63,8 +60,8 @@ impl Keeper {
         held(&self.tell).iter().for_each(|tell| tell());
     }
 
-    /// Takes in what an agent said when it was asked at `asked`. `silent` says that the provider gave no answer. Returns
-    /// whether that changes anything.
+    /// `asked` is when it was asked. `silent` says that the provider gave no answer. Returns whether that changes
+    /// anything.
     pub fn hear(&self, agent: Agent, mut facts: HashMap<String, Vec<Fact>>, asked: Instant, silent: bool) -> bool {
         let mut all = held(&self.said);
         let before = all.get(agent.name());
@@ -137,7 +134,7 @@ impl Keeper {
         self.forget_stops(there, true);
     }
 
-    /// What each source says about a session here, with its age now.
+    /// With their age now.
     pub fn facts(&self, session: &str) -> Vec<Fact> {
         let said = held(&self.said);
         let listed = said.values().filter(|said| said.counts()).find_map(|said| {
@@ -149,7 +146,7 @@ impl Keeper {
         listed.chain(own.map(|(_, fact)| fact)).collect()
     }
 
-    /// How many seconds ago an agent said what it has open. None when that does not count.
+    /// In seconds. None when the last answer does not count.
     pub fn asked(&self, agent: Agent) -> Option<i64> {
         held(&self.said)
             .get(agent.name())
@@ -157,8 +154,7 @@ impl Keeper {
             .map(|said| said.asked.elapsed().as_secs() as i64)
     }
 
-    /// The agents of which nobody knows what their sessions do, by name: none when it was not asked yet, or else what was
-    /// open when it last answered.
+    /// By name. None when it was not asked yet, or else what was open when it last answered.
     pub fn silent(&self) -> HashMap<&'static str, Option<LiveMap>> {
         let said = held(&self.said);
         let unknown = |agent: Agent| match said.get(agent.name()) {
@@ -168,8 +164,8 @@ impl Keeper {
         messaging::ASKED.into_iter().filter_map(unknown).collect()
     }
 
-    /// Asks for a stop with `work`, which comes back when the turn is over or says why it is not. Everybody sees meanwhile
-    /// that the session stops, and after `STOPS` seconds that it still works.
+    /// `work` comes back when the turn is over or says why it is not. Everybody sees meanwhile that the session stops,
+    /// and after `STOPS` seconds that it still works.
     pub fn stop<E: ToString>(self: &Arc<Self>, session: &str, work: impl FnOnce() -> Result<(), E>) -> Result<(), E> {
         held(&self.stops).insert(session.into(), Stop { at: Instant::now(), end: None });
         self.tell();
@@ -208,7 +204,6 @@ impl Keeper {
         open
     }
 
-    /// A stop is over with its turn.
     fn forget_stops(&self, live: &LiveMap, there: bool) {
         held(&self.stops).retain(|id, stop| {
             id.contains(":@") != there
@@ -231,13 +226,13 @@ impl Keeper {
         done
     }
 
-    /// Whether the answer to this question is on its way. One that is still asked after `STOPS` seconds did not arrive.
+    /// One that is still asked after `STOPS` seconds did not arrive.
     pub fn answering(&self, session: &str, question: &str) -> bool {
         let answers = held(&self.answers);
         answers.get(session).is_some_and(|(id, at)| id == question && at.elapsed().as_secs() < STOPS)
     }
 
-    /// What the log has to know: that two sources have differed about a session for some time, once until they agree.
+    /// Only once, when they have differed for some time, until they agree.
     pub fn differs(&self, session: &str, better: (Source, bool), other: (Source, bool)) -> Option<String> {
         let mut differ = held(&self.differ);
         if better.1 == other.1 {
@@ -256,7 +251,7 @@ impl Keeper {
 
 #[cfg(test)]
 impl Keeper {
-    /// As if a stop was asked for so many seconds ago, and nobody has answered it.
+    /// `ago` is in seconds.
     pub fn stop_of(&self, session: &str, ago: u64) {
         held(&self.stops).insert(session.into(), Stop { at: past(ago), end: None });
     }
@@ -271,7 +266,7 @@ fn past(ago: u64) -> Instant {
     Instant::now().checked_sub(Duration::from_secs(ago)).unwrap()
 }
 
-/// In the form that also travels between computers, under the graph's id.
+/// Under the graph's id, in the form that also travels between computers.
 pub fn fact(fact: messaging::facts::Fact) -> (String, Fact) {
     let messaging::facts::Fact { from, live, stops, answers, behind } = fact;
     let says = LiveSession {

@@ -1,4 +1,4 @@
-//! What two computers of a team do together. `here` belongs to ana, and the other one to ben.
+//! `here` belongs to ana, and the other computer to ben.
 
 use super::{ASKS, Find, Here, OPEN, TASK, agents, credit, is_open, listed, said, until_true, wait_for, words};
 use agentmind::store::Store;
@@ -446,7 +446,6 @@ pub fn it_follows_the_agents_of_a_session_here(here: &Here, other: &Arc<App>, th
     wait_for(other, their_changes, 40, &|find| find(&format!("@1/{OPEN}")).is_some_and(|s| s.paused == Some(credit())));
     assert!(other.go_on(&format!("session:@1/{OPEN}")).is_err());
     let received = listed("@1/", SubAgentState::Working);
-    // What that agent did, and what it does next, as on its own computer.
     let (tell, told_live) = channel();
     let page = other.follow(&received[0].0, move |live| drop(tell.send(live)));
     let sees = |what: &str| {
@@ -530,7 +529,6 @@ pub fn another_agent_goes_on_for_an_own_device(here: &Here, other: &Arc<App>, th
     assert!(got.contains(&format!("\n> session: session:{first}\n")) && got.contains("\n> user: Add gift cards\n"));
     assert!(got.contains("\n> assistant: Added") && !got.contains("zebrafish1"), "{got}");
 
-    // Its transcript, as Codex would write it. The two are one chat on both devices.
     let rows = [
         json!({ "type": "session_meta", "payload": { "cwd": shop, "source": "cli" } }),
         json!({ "type": "response_item", "timestamp": "2026-01-02T03:04:09Z", "payload": { "type": "message", "role": "user", "content": [{ "text": got }] } }),

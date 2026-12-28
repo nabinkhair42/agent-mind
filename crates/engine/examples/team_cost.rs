@@ -193,7 +193,6 @@ fn prepare(root: &Path) {
     }
 }
 
-/// Stand-in agents, so that the engine never asks a real one.
 fn stand_in_agents(root: &Path) -> PathBuf {
     let bin = root.join("bin");
     fs::create_dir_all(&bin).unwrap();

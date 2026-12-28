@@ -1,5 +1,3 @@
-//! The pages of a conversation: its messages, with what the agent did before each, and the questions of the person.
-
 use super::Commit;
 use super::sessions::{lines, typed};
 use super::work::commit;
@@ -27,13 +25,12 @@ pub struct Message {
     pub commits: Vec<Commit>,
     /// The agent did more since the message before it, which `App::steps` can read.
     pub worked: bool,
-    /// That the agent thought since the message before it. What it thought is read with `App::steps`.
     pub thought: Option<Thought>,
     /// Set for the last thing an agent said in a turn.
     pub ended: Option<Ended>,
-    /// What `App::fork` and `App::edit` call `at`. None when the agent has no id for it, and for a teammate's session.
+    /// For `App::fork` and `App::edit`. None when the agent has no id for it, and for a teammate's session.
     pub id: Option<String>,
-    /// Whose session it is from: a chat can have gone through several agents.
+    /// A chat can have gone through several agents.
     pub agent: Option<Agent>,
     /// The first message of a session that goes on with the one above it.
     pub goes_on: bool,
@@ -47,7 +44,6 @@ pub struct Thought {
     pub title: String,
     /// None when that is not known of every thought.
     pub ms: Option<i64>,
-    /// There is more to read than the title.
     pub text: bool,
 }
 
@@ -55,20 +51,19 @@ pub struct Thought {
 pub struct Ended {
     /// Local time as `2026-01-31 14:05`.
     pub at: String,
-    /// How long the turn took, when that is known.
     pub seconds: Option<i64>,
 }
 
 #[derive(Clone, PartialEq, Debug)]
 pub struct Page {
-    /// The local date, to leave it out of today's times.
+    /// In local time.
     pub today: String,
     pub messages: Vec<Message>,
     pub older: bool,
     pub newer: bool,
 }
 
-/// Which page of a session to read. The numbers are message keys.
+/// The numbers are message keys.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Place {
     Latest,
@@ -79,7 +74,7 @@ pub enum Place {
     Around(i64),
 }
 
-/// Something the person asked, and how the answer begins. Both are plain text.
+/// Plain text.
 #[derive(Clone, PartialEq, Debug, Default)]
 pub struct Question {
     pub key: i64,
@@ -96,7 +91,7 @@ pub fn before(conn: &Connection, session: &str) -> Result<Option<String>> {
     Ok(store::before(conn, session)?.map(|(id, _)| id))
 }
 
-/// A session with those before it, the latest first.
+/// The latest first.
 pub fn chain(conn: &Connection, session: &str) -> Result<Vec<String>> {
     let mut all = vec![session.to_string()];
     while let Some(earlier) = before(conn, &all[all.len() - 1])? {
@@ -105,8 +100,7 @@ pub fn chain(conn: &Connection, session: &str) -> Result<Vec<String>> {
     Ok(all)
 }
 
-/// One page of a session, oldest message first. Above its own messages stand those of the sessions before it, as one
-/// conversation.
+/// Oldest message first. Above the session's own messages stand those of the sessions before it, as one conversation.
 pub fn messages(conn: &Connection, session: &str, place: Place) -> Result<Page> {
     let chain = chain(conn, session)?;
     let key = match place {
@@ -138,8 +132,7 @@ pub fn messages(conn: &Connection, session: &str, place: Place) -> Result<Page> 
     Ok(page)
 }
 
-/// Every message of a session, oldest first: its key, its id, whether a person wrote it, and its text when that can have a
-/// picture.
+/// Oldest first: its key, its id, whether a person wrote it, and its text when that can have a picture.
 pub fn with_pictures(conn: &Connection, session: &str) -> Result<Vec<(i64, String, bool, String)>> {
     conn.prepare_cached(
         "SELECT n.rowid, n.id, n.label = 'user', iif(n.body LIKE '%![%' OR n.body LIKE '%<img%' OR n.body LIKE '%[Picture]%', n.body, '')
@@ -313,7 +306,7 @@ fn with_work(conn: &Connection, session: &str, mut read: Vec<Timed>) -> Result<V
     Ok(read.into_iter().map(|one| one.message).collect())
 }
 
-/// The session or sub-agent a message belongs to, or nothing when the message is gone.
+/// A session or a sub-agent. Empty when the message is gone.
 pub fn owner(conn: &Connection, message: i64) -> Result<String> {
     let sql = "SELECT e.dst FROM edge e JOIN node n ON n.id = e.src WHERE n.rowid = ?1 AND e.rel = 'said_in'";
     Ok(conn.prepare_cached(sql)?.query_row([message], |r| r.get(0)).optional()?.unwrap_or_default())
@@ -323,7 +316,7 @@ pub fn node_id(conn: &Connection, row: i64) -> Result<String> {
     conn.prepare_cached("SELECT id FROM node WHERE rowid = ?1")?.query_row([row], |r| r.get(0))
 }
 
-/// What the person asked in a session and in those before it, oldest first: everything, or from one question on.
+/// Oldest first, also of the sessions before it. `from` is the first one.
 pub fn questions(conn: &Connection, session: &str, from: Option<i64>) -> Result<Vec<Question>> {
     let mut chain = chain(conn, session)?;
     let owner = from.map(|key| owner(conn, key)).transpose()?;
@@ -374,7 +367,7 @@ fn asked_in(conn: &Connection, session: &str, from: Option<i64>) -> Result<Vec<Q
     Ok(all)
 }
 
-/// Reads up to a page from `key` in one direction, and says whether there is more that way.
+/// `from` compares with `key`, and no `key` begins at the end. Says whether there is more that way.
 fn read(conn: &Connection, session: &str, from: &str, key: Option<i64>) -> Result<(Vec<Timed>, bool)> {
     let order = if from.starts_with('>') { "ASC" } else { "DESC" };
     let bound = if from.is_empty() {

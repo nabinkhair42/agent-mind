@@ -5,7 +5,7 @@ use agentmind_sync::LiveSession;
 use rusqlite::{Connection, Result, params_from_iter};
 use std::collections::HashMap;
 
-/// An agent that a session started. Its id also opens its conversation, files and commits.
+/// Its id also opens its conversation, files and commits.
 #[derive(Clone, PartialEq, Debug)]
 pub struct SubAgent {
     pub id: String,
@@ -15,23 +15,22 @@ pub struct SubAgent {
     pub state: SubAgentState,
     /// In seconds since 1970, or 0 when not known.
     pub started: i64,
-    /// Last activity, in the same way.
     pub at: i64,
-    /// Both again, in local time as `2026-01-31 14:05`, or empty.
+    /// In local time as `2026-01-31 14:05`, or empty.
     pub started_on: String,
     pub last_on: String,
     /// The sub-agent in the same list that started it. None when the session did.
     pub parent: Option<String>,
     pub files: usize,
     pub commits: usize,
-    /// What it does at this moment, when it works and that is known.
+    /// Only when it works and that is known.
     pub doing: Option<Doing>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum SubAgentState {
     Working,
-    /// It ended, also when it failed or was stopped.
+    /// Also when it failed or was stopped.
     Finished,
     /// Nothing says that it ended, and nothing says that it still works.
     Unknown,
@@ -40,7 +39,6 @@ pub enum SubAgentState {
 /// How long a model may be silent between two rows of a sub-agent's transcript and still count as working.
 const SILENT: i64 = 10 * 60;
 
-/// `open` is the session, when it is open, and `at` the sub-agent's last activity.
 // shortcut: a sub-agent that a crash cut off in the last ten minutes still counts as working when nobody knows when its
 // session was opened: in OpenCode and VS Code, whose lists can miss an open one, and in Codex when AgentMind did not see it
 // closed. Ask OpenCode for the sub-agent itself if that matters.
@@ -56,7 +54,7 @@ pub(crate) fn agent_state(body: &str, at: i64, now: i64, open: Option<&LiveSessi
     }
 }
 
-/// The sub-agents of a session: working ones first, then by when they started, latest first.
+/// Working ones first, then by when they started, latest first.
 pub fn sub_agents(conn: &Connection, session: &str, open: Option<&LiveSession>) -> Result<Vec<SubAgent>> {
     let mut agents = conn
         .prepare_cached(

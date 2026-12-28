@@ -1,5 +1,3 @@
-//! The rounds of the other parts: which sessions are open, what is delivered to them, and what goes on by itself.
-
 use super::folders::Folders;
 use super::{Agents, PAUSE, Part, QUICK, safely, wait};
 use crate::error::Res;
@@ -66,7 +64,6 @@ pub(super) fn watch(
         }
         if agents.keeper.hear(agent, all, asked, error.is_some()) {
             changed();
-            // One of its sessions may be free now.
             agents.wake_parts(&[Part::Send(agent)]);
         }
         // For the log, once for each time that it waits.

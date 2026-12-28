@@ -35,8 +35,8 @@ impl App {
         git::starts(Path::new(folder)).map_err(text)
     }
 
-    /// Starts a task on this computer in a new worktree, with a new branch that begins at `start`, one of `starts`. What is
-    /// not committed on the branch that is checked out comes along.
+    /// The new branch begins at `start`, one of `starts`. What is not committed on the branch that is checked out comes
+    /// along.
     pub fn start_in_worktree(
         &self,
         agent: Agent,
@@ -81,7 +81,7 @@ impl App {
         Ok(Left { branch: left.branch.as_deref().map(shown_path), ..left })
     }
 
-    /// Removes the worktree of a session that AgentMind made, after the person saw what `left` says and wants it so.
+    /// Only one that AgentMind made, after the person saw what `left` says and wants it so.
     pub fn remove_worktree(&self, session: &str, seen: &Left) -> Reply<()> {
         let (tree, main) = self.worktree(session)?;
         if !self.made(&tree.root) {
@@ -111,7 +111,7 @@ impl App {
         Ok(())
     }
 
-    /// Brings a worktree back that `remove_worktree` removed, with the branch that it had, when that is still there.
+    /// With the branch that it had, when that is still there.
     pub fn restore_worktree(&self, session: &str) -> Reply<()> {
         const UNKNOWN: &str = "AgentMind removed no worktree of this session.";
         let folder = folder(&self.graph()?.main, session)?;
@@ -125,8 +125,7 @@ impl App {
         git::restore(Path::new(&main), &root, &branch).map_err(text)
     }
 
-    /// Brings all work of a session's worktree into the main checkout, not committed there, or changes nothing.
-    /// Returns how many files it changed.
+    /// Not committed there, or it changes nothing. Returns how many files it changed.
     pub fn bring_back(&self, session: &str) -> Reply<usize> {
         let (tree, main) = self.worktree(session)?;
         git::bring_back(&tree.root, &main).map_err(text)
@@ -139,7 +138,7 @@ fn note(root: &Path) -> String {
 
 const NOTE: &str = "removed:";
 
-/// The worktrees that AgentMind removed, each with its branch, which is empty when that went too.
+/// With the branch, which is empty when that went too.
 pub(crate) fn removed(store: &Store) -> rusqlite::Result<Vec<(PathBuf, String)>> {
     store
         .conn
@@ -148,7 +147,7 @@ pub(crate) fn removed(store: &Store) -> rusqlite::Result<Vec<(PathBuf, String)>>
         .collect()
 }
 
-/// What is left when a folder was in one of these and that did not come back.
+/// None when the folder was in none of these, or that came back.
 pub(crate) fn left_of(removed: &[(PathBuf, String)], folder: &Path) -> Option<Removed> {
     let (_, branch) = removed.iter().find(|(root, _)| folder.starts_with(root) && !root.exists())?;
     Some(if branch.is_empty() { Removed::Nothing } else { Removed::Branch })

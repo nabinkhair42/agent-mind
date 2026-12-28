@@ -17,9 +17,7 @@ const WAIT: Duration = Duration::from_millis(50);
 
 pub enum Start {
     Mine(Box<App>),
-    /// The one that runs is as new, and shows itself.
     Theirs,
-    /// The one that runs has not closed yet.
     Waiting,
 }
 
@@ -37,8 +35,7 @@ fn asked(folders: &Folders) -> PathBuf {
     folders.data.join("start.version")
 }
 
-/// Starts the engine, and asks the one that runs for its place. Waits for it as long as `patience` says, so call it in
-/// the background or with little.
+/// Waits for the one that runs as long as `patience` says, so call it in the background or with little.
 pub fn start(folders: &Folders, patience: Duration) -> Reply<Start> {
     start_as(VERSION, folders, patience, |folders| App::try_open_on(folders, internet()))
 }
@@ -134,7 +131,7 @@ mod tests {
         running.lock().unwrap().as_ref().unwrap().on_start_as("0.2.0", move |newer| {
             tell.send(newer).unwrap();
             if newer {
-                std::thread::sleep(Duration::from_millis(300)); // It finishes a follow-up.
+                std::thread::sleep(Duration::from_millis(300));
                 place.lock().unwrap().take();
             }
             shown.load(std::sync::atomic::Ordering::SeqCst)

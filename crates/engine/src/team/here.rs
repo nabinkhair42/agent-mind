@@ -1,5 +1,3 @@
-//! What this computer does and answers when another one of the team asks.
-
 use crate::agents::{Agents, Folders};
 use crate::app::{self, Reply, text};
 use crate::choices::{Choices, tidy};
@@ -24,7 +22,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime};
 use tokio::sync::{Semaphore, watch};
 
-/// This computer, as teammates reach it. What they name is checked against what is really here.
+/// What teammates name is checked against what is really here.
 pub(super) struct Here {
     pub(super) folders: Folders,
     pub(super) store: Arc<Mutex<Store>>,
@@ -416,7 +414,6 @@ pub(crate) fn session_modes(folders: &Folders, session: &str) -> Reply<Modes> {
     messaging::session_modes(&store, &folders.homes(), session).map_err(|e| clean(&app::text(e)))
 }
 
-/// The same for a stop, which an agent can also take seconds to answer.
 pub(crate) fn stop(folders: &Folders, session: &str, turn: &str) -> Reply<()> {
     let store = Store::open(&folders.graph()).map_err(app::text)?;
     messaging::stop(&store, &folders.homes(), session, turn).map_err(|e| clean(&app::text(e)))
@@ -431,8 +428,7 @@ fn known(agent: &str) -> Reply<Agent> {
     Agent::named(agent).ok_or_else(|| "that agent is not known on this computer".into())
 }
 
-/// The graph's id for one of this computer's sessions. A teammate's session is never found by it, because only this
-/// computer's own have a transcript here.
+/// A teammate's session is never found by it, because only this computer's own have a transcript here.
 pub(super) fn own(session: &str) -> String {
     format!("session:{session}")
 }

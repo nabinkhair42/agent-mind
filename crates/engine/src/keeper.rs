@@ -1,8 +1,5 @@
-//! The one place that says what a session does and what can be done with it (ADR 0030). It takes in what the programs of
-//! AgentMind, the servers and lists of the providers, the transcripts and the other devices say. The window, the tray, the
-//! notifications, the command line, the agents and the other devices ask only here.
-//!
-//! [`best`], [`works`], [`state`] and [`can`] have no side effects. [`Keeper`] remembers what was said.
+//! The one place that says what a session does and what can be done with it (ADR 0030). Everybody asks only here.
+//! [`best`], [`works`], [`state`] and [`can`] have no side effects.
 
 pub(crate) mod kept;
 
@@ -27,7 +24,6 @@ const SILENT: i64 = 10 * 60;
 /// How long a stop may take before the person hears that the session still works, in seconds.
 pub const STOPS: u64 = 15;
 
-/// What one source says about one session.
 #[derive(Clone, PartialEq, Debug)]
 pub struct Fact {
     pub from: Source,
@@ -42,8 +38,7 @@ impl Fact {
     }
 }
 
-/// The open session as the best source has it that still counts. None when none says that it is open. A transcript never
-/// does: it only says what was done.
+/// None when none that still counts says that it is open. A transcript never does: it only says what was done.
 pub fn best(facts: &[Fact]) -> Option<&LiveSession> {
     top(facts).map(|fact| &fact.says)
 }
@@ -70,14 +65,11 @@ pub fn works(facts: &[Fact], gone: Option<i64>, tool: bool) -> bool {
     }
 }
 
-/// Whether those who know a session could be asked.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Asked {
     Yes,
-    /// AgentMind has just started.
     NotYet,
     Silent,
-    /// It is on another device, and that one cannot be reached.
     Away,
 }
 
@@ -86,11 +78,8 @@ pub struct About<'a> {
     /// What `best` gave, or the other device said.
     pub open: Option<&'a LiveSession>,
     pub asked: Asked,
-    /// AgentMind starts its program for a follow-up.
     pub starts: bool,
-    /// Why its follow-ups wait.
     pub paused: Option<Why>,
-    /// How many of its sub-agents work.
     pub helpers: usize,
 }
 
@@ -133,28 +122,25 @@ impl Able {
     }
 }
 
-/// What can be done with a session at this moment. The window has a button only for a yes.
+/// The window has a button only for a yes.
 #[derive(Clone, PartialEq, Debug)]
 pub struct Can {
-    /// A follow-up can be written. It may have to wait.
+    /// It may have to wait.
     pub send: Able,
-    /// It can go into the turn that runs.
     pub now: Able,
     pub stop: Able,
     pub answer: Able,
     /// Another model or mode can be asked for. Which ones there are, only the provider says.
     pub choose: Able,
-    /// The follow-ups that wait can go on.
     pub go_on: Able,
 }
 
-/// Whether the page of a session was told the name of the turn that runs, by which a stop reaches it.
+/// A stop reaches the turn only by its name.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Turn {
     Named,
     /// Nobody has asked for it, or a moment ago.
     Open,
-    /// The page waited for it in vain.
     Nameless,
 }
 
@@ -191,7 +177,6 @@ pub fn can(session: &Session, turn: Turn) -> Can {
     }
 }
 
-/// Whether nothing can be sent to it, whatever it does.
 pub fn takes_nothing(session: &Session) -> bool {
     session.agent.is_some_and(messaging::facts::takes_nothing)
 }

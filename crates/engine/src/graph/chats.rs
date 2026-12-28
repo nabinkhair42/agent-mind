@@ -7,7 +7,7 @@ use rusqlite::{Connection, Result};
 use std::collections::HashMap;
 use std::sync::Arc;
 
-/// How much a session has to say about the state of its chat: the smaller, the more urgent.
+/// The smaller, the more urgent.
 fn urgent(session: &Session) -> u8 {
     match session {
         _ if session.state == State::NeedsYou || session.failed.is_some() => 0,
@@ -23,7 +23,7 @@ impl Graph {
     pub(crate) fn chats(&self, conn: &Connection, mut sessions: Vec<Session>) -> Result<Vec<Session>> {
         let known = held(&self.latest);
         let before = |id: &str| known.get(id).and_then(|known| known.before.as_ref());
-        // Which one goes on with a session, and since when.
+        // By the earlier session, the one that goes on with it, and since when.
         let mut next: HashMap<String, (String, String)> = HashMap::new();
         for session in &sessions {
             if let Some((earlier, since)) = before(&session.id)

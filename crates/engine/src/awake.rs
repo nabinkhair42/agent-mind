@@ -1,5 +1,3 @@
-//! Keeps this computer from going to sleep by itself while an agent works, when the person wants that.
-
 use crate::agents::{Agents, wait};
 use crate::error::Res;
 use std::sync::mpsc::Receiver;
@@ -145,7 +143,6 @@ mod tests {
         agents.stay_awake(false);
         wake.send(()).unwrap();
         assert!(becomes(false));
-        // None works, and one goes on by itself when its limit resets.
         agents.set_open(
             "session:a",
             LiveSession { agent: "claude".into(), session: "a".into(), busy: Some(false), ..LiveSession::default() },
@@ -155,7 +152,7 @@ mod tests {
         agents.stay_awake(true);
         wake.send(()).unwrap();
         assert!(becomes(true));
-        drop(wake); // The engine stops.
+        drop(wake);
         thread.join().unwrap();
         assert!(!ours());
     }

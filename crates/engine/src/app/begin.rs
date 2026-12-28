@@ -1,5 +1,3 @@
-//! What a new task or a follow-up can choose, and how a task, a fork or an edit starts.
-
 use super::work::shown_path;
 use super::{App, Choice, HERE, Mode, Model, Modes, Pick, Reply, hide, text, there};
 use crate::graph::Agent;
@@ -13,9 +11,8 @@ use agentmind_messaging::facts::FIRST;
 use agentmind_sync::{self as sync, Delivery, Near};
 
 impl App {
-    /// The models that an agent on a computer offers for a new task. Empty means that the agent decides. Takes a few seconds
-    /// the first time, and 10 at most here. After it `modes` knows those of this agent too.
-    /// `account` is one of `accounts` of this computer, or None for the usual one.
+    /// Empty means that the agent decides. Takes a few seconds the first time, and 10 at most here. After it `modes`
+    /// knows those of this agent too. `account` is None for the usual one.
     pub fn models(&self, computer: &str, agent: Agent, account: Option<&str>) -> Reply<Vec<Model>> {
         let homes = self.folders.homes();
         let models = match computer {
@@ -37,15 +34,15 @@ impl App {
         models
     }
 
-    /// Asks whether a new task can start with this agent on this computer, for `can_start`. Can take ten seconds.
+    /// For `can_start`. Can take ten seconds.
     pub fn look_for(&self, agent: Agent) -> bool {
         let starts = messaging::can_start(&self.folders.homes(), agent);
         self.agents.note_start(agent, starts);
         starts
     }
 
-    /// The modes that a new task can begin in. None on a computer that takes no mode from here. Only looks at what is in
-    /// memory, so the window's thread can call it.
+    /// Empty also for a computer that takes no mode from here. Only looks at what is in memory, so the window's thread
+    /// can call it.
     pub fn modes(&self, computer: &str, agent: Agent) -> Vec<Mode> {
         let takes = computer == HERE || self.team.one(computer).is_some_and(|near| near.live.modes);
         if !takes {
@@ -55,16 +52,16 @@ impl App {
         asked.unwrap_or_else(|| messaging::start_modes(agent))
     }
 
-    /// The models for an agent that is to go on with the work of a session, on the computer of that one. The error also says
-    /// why it cannot.
+    /// For an agent that is to go on with the work of a session, on the computer of that one. The error says why it
+    /// cannot.
     pub fn next_models(&self, session: &str, agent: Agent) -> Reply<Vec<Model>> {
         let Some((computer, _)) = self.elsewhere(session)? else { return self.models(HERE, agent, None) };
         self.team.ask(&computer, async |team| team.hands_over(&computer).await)?;
         self.models(&computer, agent, None)
     }
 
-    /// Whether a new task can start with an agent on a computer. With the others than Claude Code and Codex only its person
-    /// can. Only looks at what is in memory, like `modes`, and names those two where nothing is known.
+    /// With the others than Claude Code and Codex only the person of that computer can. Only looks at what is in
+    /// memory, like `modes`, and names those two where nothing is known.
     pub fn can_start(&self, computer: &str, agent: Agent) -> bool {
         let starts: Vec<Agent> = match computer {
             HERE => self.agents.starts(),
@@ -73,7 +70,7 @@ impl App {
         starts.contains(&agent) || starts.is_empty() && FIRST.contains(&agent)
     }
 
-    /// The mode that a session is in, and those that a follow-up can choose. Can take ten seconds.
+    /// Can take ten seconds.
     pub fn session_modes(&self, session: &str) -> Reply<Modes> {
         if let Some((computer, there)) = self.elsewhere(session)? {
             let modes = self.team.ask(&computer, async |team| team.session_modes(&computer, &there).await)?;
@@ -82,7 +79,7 @@ impl App {
         crate::team::session_modes(&self.folders, session.trim_start_matches("session:"))
     }
 
-    /// The models that a session can go on with, or a sentence that says why it keeps its own. Can take ten seconds.
+    /// The error says why it keeps its own. Can take ten seconds.
     pub fn session_models(&self, session: &str) -> Reply<Vec<Model>> {
         if let Some((computer, there)) = self.elsewhere(session)? {
             return Ok(their_models(
@@ -92,9 +89,9 @@ impl App {
         crate::team::session_models(&self.folders, session.trim_start_matches("session:"))
     }
 
-    /// What is chosen for the next message of a session, a model, a mode or both, on whichever device of this person that was.
-    /// None when only this window knows it: the session is a teammate's, or its device is offline or has an older AgentMind.
-    /// Only looks at what is in memory, like `modes`.
+    /// What is chosen for the next message of a session, on whichever device of this person that was. None when only
+    /// this window knows it: the session is a teammate's, or its device is offline or has an older AgentMind. Only
+    /// looks at what is in memory, like `modes`.
     pub fn picks(&self, session: &str) -> Option<Vec<Pick>> {
         let near = self.team.near();
         if from_computer(session).is_none() {
@@ -105,8 +102,7 @@ impl App {
         self.choices.there(near.iter().find(|near| near.peer.id == computer)?, &there)
     }
 
-    /// Tells this person's other devices that something was chosen for the next message of a session, or taken back. The one
-    /// with the session hears it when it is online. A teammate's never does. Only changes what is in memory.
+    /// The device with the session hears it when it is online. A teammate's never does. Only changes what is in memory.
     pub fn pick(&self, session: &str, pick: Pick, on: bool) {
         if from_computer(session).is_none() {
             let session = session.trim_start_matches("session:");
@@ -125,8 +121,8 @@ impl App {
         Some((computer, session.split_once('/')?.1.into()))
     }
 
-    /// Can take half a minute: the agent has to start before it says which session it is. `account` is as in `models`. Another
-    /// computer never hears of one.
+    /// Can take half a minute: the agent has to start before it says which session it is. Another computer never hears
+    /// of an `account`.
     pub fn start_task(
         &self,
         computer: &str,
@@ -147,8 +143,8 @@ impl App {
         self.agents.start_in(&self.folders, agent, account.as_ref(), folder, task, choice).map_err(|e| hide(&text(e)))
     }
 
-    /// Has another agent go on with the work of a session, in its folder and on its computer, and returns the new session.
-    /// `task` has what `hand_over` says. Can take as long as `start_task`.
+    /// In the folder of the session and on its computer. Returns the new session. `task` has what `hand_over` says. Can
+    /// take as long as `start_task`.
     pub fn go_on_with(&self, session: &str, agent: Agent, task: &str, choice: &Choice) -> Reply<String> {
         let Some((computer, there)) = self.elsewhere(session)? else {
             let folder = super::folder(&self.graph()?.main, session)?;
@@ -159,7 +155,7 @@ impl App {
         })
     }
 
-    /// Brings the files of a task to a computer, and starts it there. `to` is that computer, the place there and the task.
+    /// `to` is the computer, the place there and the task.
     fn start_there(
         &self,
         to: [&str; 3],
@@ -179,15 +175,14 @@ impl App {
         self.graph()?.store().theirs(computer, &session).map_err(text)
     }
 
-    /// Starts a new session that knows this one up to and with the message `at`, and begins with `task`. None: the whole
-    /// session. The old one stays as it is.
+    /// The new session knows this one up to and with the message `at`, or all of it.
     pub fn fork(&self, agent: Agent, session: &str, at: Option<&str>, task: &str) -> Reply<String> {
         let store = Store::open(&self.folders.graph()).map_err(text)?;
         self.agents.fork(&self.folders, &store, agent, session, at, task).map_err(|e| hide(&text(e)))
     }
 
-    /// Sends `text` in place of the person's message `at`: that message, its answer and all later ones are gone from the
-    /// session. Returns the id of the session in which it goes on, which may be a new one.
+    /// That message of the person, its answer and all later ones are gone from the session. Returns the id of the
+    /// session in which it goes on, which may be a new one.
     pub fn edit(&self, session: &str, at: &str, text: &str, choice: &Choice) -> Reply<String> {
         if let Some(why) = self.keeps_messages(session) {
             return Err(format!("This message cannot be changed. {why}."));
@@ -196,7 +191,7 @@ impl App {
         self.agents.edit(&self.folders, &store, session, at, text, choice).map_err(|e| hide(&self::text(e)))
     }
 
-    /// Why the messages of this session cannot be edited now, for a tooltip. None: they can.
+    /// Why the messages of this session cannot be edited now. None: they can.
     pub fn keeps_messages(&self, session: &str) -> Option<&'static str> {
         const UNKNOWN: Option<&str> = Some("Its transcript is not on this computer");
         let Ok(graph) = self.graph() else { return UNKNOWN };
@@ -223,7 +218,7 @@ pub(crate) fn their_modes(modes: Modes) -> Modes {
     modes.from_there(|text| shown_path(text.trim()).chars().take(100).collect())
 }
 
-/// The names come from the other computer, like those of `their_folders`, and so do the ids.
+/// From another computer, so the names are only shown, and the ids are checked.
 pub(crate) fn their_models(models: Vec<Model>) -> Vec<Model> {
     let short = |name: &str| shown_path(name.trim()).chars().take(100).collect::<String>();
     let models = models.into_iter().filter(|model| is_id(&model.id)).take(200);

@@ -11,13 +11,12 @@ use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-/// Where the graph keeps the names of the skills. Another device never gets this row.
+/// Another device never gets this row.
 const SKILLS: &str = "skills";
 const MOST_SKILLS: usize = 5000;
 
 impl App {
-    /// Refuses a computer, or the one that has a session, when its AgentMind is too old for pictures and files. One that is
-    /// offline may be new when it is back.
+    /// One that is offline may be new when it is back.
     pub fn takes_files(&self, at: &str) -> Reply<()> {
         let computer = if at.starts_with("session:") {
             self.elsewhere(at)?.map(|(computer, _)| computer)
@@ -34,7 +33,7 @@ impl App {
         if files.is_empty() { Ok(()) } else { self.takes_files(computer) }
     }
 
-    /// Copies a file that is no picture, to wait for another computer, and gives the path of the copy.
+    /// For a file that is no picture and waits for another computer. Gives the path of the copy.
     pub fn keep_file(&self, path: &Path) -> Reply<String> {
         attached::keep(&self.folders.data, path).map_err(text)
     }
@@ -49,9 +48,9 @@ impl App {
         pictures::taken(text).1.into_iter().map(found).map(|(copy, path)| (path, copy)).collect()
     }
 
-    /// A follow-up for a teammate's session waits here until that computer can be reached, for 7 days at most. It stays in
-    /// the queue until that computer says that the agent has it, or why not. Returns its id in the queue.
-    /// From this one on the session works with the `choice`, one of `session_models`, or the follow-up fails.
+    /// A follow-up for a teammate's session waits here until that computer can be reached, for 7 days at most, and
+    /// stays in the queue until that computer says that the agent has it, or why not. From this one on the session
+    /// works with the `choice`, one of `session_models`, or the follow-up fails.
     pub fn send(&self, session: &str, message: &str, choice: &Choice) -> Reply<i64> {
         if let Some((computer, _)) = self.elsewhere(session)? {
             self.can_go(&computer, message)?;
@@ -76,7 +75,6 @@ impl App {
         Ok(())
     }
 
-    /// The same for the last one that failed in one of these sessions.
     pub fn send_last_again(&self, sessions: &[String]) -> Reply<()> {
         for session in sessions {
             let queue = self.agents.queue(&self.graph()?.store(), session).map_err(text)?;
@@ -87,7 +85,7 @@ impl App {
         Err("Nothing is left to send again.".into())
     }
 
-    /// Gives a waiting follow-up new words. `was` is its text as it was shown.
+    /// `was` is its text as it was shown.
     pub fn reword(&self, session: &str, id: i64, was: &str, message: &str) -> Reply<()> {
         if let Some((computer, _)) = self.elsewhere(session)? {
             self.can_go(&computer, message)?;
@@ -102,9 +100,8 @@ impl App {
         Ok(())
     }
 
-    /// Gives a follow-up that waits another place in the queue: before another one, or at the end. It goes on waiting
-    /// where it is, here or on a teammate's computer, and only changes places with others that wait there too. Moved
-    /// before one that an agent is taking, it comes right after that one.
+    /// None is the end. It goes on waiting where it is, here or on a teammate's computer, and only changes places with
+    /// others that wait there too. Moved before one that an agent is taking, it comes right after that one.
     pub fn move_followup(&self, session: &str, id: i64, before: Option<i64>) -> Reply<()> {
         let bare = session.trim_start_matches("session:");
         let there = messaging::move_there(&self.graph()?.store(), bare, id, before).map_err(text)?;
@@ -121,8 +118,8 @@ impl App {
         Ok(())
     }
 
-    /// Sends one waiting follow-up into the running turn: the agent reads it after its present step, and nothing is cut
-    /// off. When the turn has ended meanwhile it goes as a normal one. Either way it goes once.
+    /// The agent reads it after its present step, and nothing is cut off. When the turn has ended meanwhile it goes as
+    /// a normal one. Either way it goes once.
     pub fn send_now(&self, session: &str, id: i64) -> Reply<()> {
         if self.elsewhere(session)?.is_some() {
             return Err("Only the person at that computer can send it now.".into());
@@ -130,15 +127,14 @@ impl App {
         self.agents.send_now(&self.graph()?.store(), session, id).map_err(text)
     }
 
-    /// Holds a waiting follow-up and those behind it while somebody edits it. It ends by itself 30 seconds after the last
-    /// call, so the window has to repeat it.
-    /// It fails when the follow-up has left already.
+    /// Also holds those behind it. Ends by itself 30 seconds after the last call, so the window has to repeat it. Fails
+    /// when the follow-up has left already.
     pub fn hold_followup(&self, session: &str, id: i64, held: bool) -> Reply<()> {
         self.agents.hold_followup(&self.graph()?.store(), session, id, held).map_err(text)
     }
 
-    /// Lets the queue of a session go on that is `paused`. The first one goes when the session can take it. Two agents take
-    /// nothing after a stop, so it fails for their open sessions, and so it does for a teammate's.
+    /// The first one goes when the session can take it. Two agents take nothing after a stop, so it fails for their
+    /// open sessions, and so it does for a teammate's.
     pub fn go_on(&self, session: &str) -> Reply<()> {
         if self.elsewhere(session)?.is_some() {
             return Err("Only the person at that computer can continue these follow-ups.".into());
@@ -160,9 +156,9 @@ impl App {
         self.agents.go_on(&store, session).map_err(text)
     }
 
-    /// The commands that a follow-up in this session can begin with. Empty when its agent reads them as plain text, when
-    /// the session takes nothing, and for a teammate's session: there every follow-up begins with who sent it, and nobody
-    /// may run commands on somebody else's computer. Can take ten seconds.
+    /// Empty when the agent reads them as plain text, when the session takes nothing, and for a teammate's session:
+    /// there every follow-up begins with who sent it, and nobody may run commands on somebody else's computer. Can take
+    /// ten seconds.
     pub fn commands(&self, session: &str) -> Reply<Vec<Command>> {
         let live = self.agents.keeper.live();
         let homes = self.folders.homes();
@@ -180,7 +176,7 @@ impl App {
         Ok(self.know(all))
     }
 
-    /// The commands and skills that a new task in a folder of this computer can name. Can take ten seconds.
+    /// Can take ten seconds.
     pub fn task_commands(&self, agent: Agent, folder: &str) -> Reply<Vec<Command>> {
         let store = Store::open(&self.folders.graph()).map_err(text)?;
         let all = messaging::task_commands(&store, &self.folders.homes(), agent, None, Path::new(folder));
@@ -218,9 +214,8 @@ impl App {
         }
     }
 
-    /// The text that stands for a session a person tagged with `@`: a quote with what is known about it now, and how
-    /// the agent asks the session. For sessions here and of teammates. `here` says that the agent
-    /// which reads it is on this computer: a path of this one means nothing on another.
+    /// What stands in a text for a session that the person tagged with `@`, here or of a teammate. `here` says that the
+    /// agent which reads it is on this computer: a path of this one means nothing on another.
     pub fn mention(&self, session: &str, here: bool) -> Reply<String> {
         let program = if here { messaging::in_shell() } else { "agentmind".into() };
         let mention = self
@@ -232,9 +227,8 @@ impl App {
         Ok(hide(&mention).lines().map(changes::visible).collect::<Vec<_>>().join("\n"))
     }
 
-    /// The text with which another agent goes on with the work of a session. Asks git for the branch. The folder and the
-    /// branch are only known for a session of this computer.
-    /// `beside` is how many bytes the task has without it, so that the two fit into one.
+    /// The text with which another agent goes on. Asks git for the branch. The folder and the branch are only known for
+    /// a session of this computer. `beside` is how many bytes the task has without it, so that the two fit into one.
     pub fn hand_over(&self, session: &str, beside: usize) -> Reply<String> {
         let place = folder(&self.graph()?.main, session)
             .map(|folder| folder.to_string_lossy().into_owned())
@@ -249,8 +243,8 @@ impl App {
         Ok(hide(&text).lines().map(changes::visible).collect::<Vec<_>>().join("\n"))
     }
 
-    /// Whether a text goes as a command. OpenCode and VS Code can take ten seconds to list theirs, so for them a text that
-    /// begins like one is queued at once, and `messaging::deliver` asks before it goes.
+    /// OpenCode and VS Code can take ten seconds to list theirs, so for them a text that begins like one is queued at
+    /// once, and `messaging::deliver` asks before it goes.
     fn is_command(&self, session: &str, message: &str) -> Reply<bool> {
         let Some((name, _)) = messaging::command(message) else { return Ok(false) };
         let live = self.agents.keeper.live();
@@ -261,8 +255,8 @@ impl App {
         Ok(self.commands(session)?.iter().any(|command| command.name == name))
     }
 
-    /// Ends the turn that a picture of the session named, see `Live::turn`, and never the one after it. A teammate's computer
-    /// has to be there now: nothing waits for it. Can take ten seconds.
+    /// `turn` is from a picture of the session, see `Live::turn`, so it never ends the one after it. A teammate's
+    /// computer has to be there now: nothing waits for it. Can take ten seconds.
     pub fn stop_turn(&self, session: &str, turn: &str) -> Reply<()> {
         let elsewhere = self.elsewhere(session)?;
         self.agents.keeper.stop(session, || match &elsewhere {
@@ -273,8 +267,7 @@ impl App {
         Ok(())
     }
 
-    /// Answers what a picture of the session said that its agent asks, see `Live::permission`. On another computer
-    /// only when that is the person's own. Can take three seconds.
+    /// `id` is from `Live::permission`. On another computer only when that is the person's own. Can take three seconds.
     pub fn permit(&self, session: &str, id: &str, answer: &Answer) -> Reply<()> {
         let elsewhere = self.elsewhere(session)?;
         self.agents.keeper.answer(session, id, || match &elsewhere {

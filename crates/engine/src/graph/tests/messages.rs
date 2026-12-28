@@ -86,7 +86,6 @@ fn a_message_has_the_work_since_the_one_before_it() {
     assert_eq!(all[1].files, ["src/cart.rs"]);
     assert_eq!(all[1].commits[0].message, "Round once");
     assert!(all[0].files.is_empty() && all[2].files.is_empty() && all[2].commits.is_empty());
-    // The same when the page starts there.
     assert_eq!(read(Place::After(all[0].key))[..], all[1..]);
     assert_eq!(read(Place::From(all[1].key))[..], all[1..]);
     assert!(all[1].worked && !all[2].worked, "nothing takes four minutes without a step");

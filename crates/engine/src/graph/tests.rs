@@ -81,7 +81,6 @@ fn a_session_that_goes_on_with_another_shows_the_older_one_above_it() {
     }
     assert_eq!(count, 150);
     assert!(!read("session:@7/x", Place::Latest).older, "another computer's session is another one");
-    // Downwards from a place in the first one, as after a search.
     let (mut page, mut all) = (read("session:c", Place::Around(key)), Vec::new());
     loop {
         all.extend(page.messages.iter().map(|message| (message.key, message.goes_on)));
@@ -103,7 +102,6 @@ fn a_session_that_goes_on_with_another_shows_the_older_one_above_it() {
     );
     drop(store);
 
-    // One chat in every list, with the name of the first session.
     let chats = || {
         let mut sessions = graph.sessions(&LiveMap::new()).unwrap();
         sessions.iter_mut().filter(|s| s.id == "session:b").for_each(|s| s.queued = 1);

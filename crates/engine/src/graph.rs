@@ -1,5 +1,3 @@
-//! What the window shows, read from the graph.
-
 mod chats;
 mod messages;
 mod search;
@@ -56,7 +54,7 @@ pub struct Graph {
     latest_search: Mutex<u64>,
     /// Kept, because reading it means sorting the session.
     latest: Mutex<HashMap<String, Known>>,
-    /// The earlier sessions of every chat, and the one that stands for it, see `chats`.
+    /// By each earlier session, the one that stands for its chat.
     chats: Mutex<HashMap<String, String>>,
 }
 

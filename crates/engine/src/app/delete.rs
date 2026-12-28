@@ -1,4 +1,4 @@
-//! Deleting a chat on this computer, see decision 0021.
+//! See decision 0021.
 
 use super::{App, Reply, text};
 use crate::graph;
@@ -8,9 +8,8 @@ use agentmind::team::from_computer;
 use agentmind_messaging as messaging;
 
 impl App {
-    /// Takes the sessions of a chat out of the graph and the queue, with our copies of their pictures and the
-    /// transcripts that AgentMind wrote itself. The agents keep theirs, and the reader leaves these sessions out from
-    /// now on. Teammates hear it with the next exchange.
+    /// The agents keep their transcripts, and the reader leaves these sessions out from now on. Teammates hear it with
+    /// the next exchange.
     pub fn delete(&self, sessions: &[String]) -> Reply<()> {
         if sessions.iter().any(|id| from_computer(id).is_some()) {
             return Err("Only the device that a session is on can delete it.".into());

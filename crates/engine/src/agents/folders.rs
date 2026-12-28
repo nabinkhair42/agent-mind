@@ -11,9 +11,9 @@ pub struct Folders {
     pub data: PathBuf,
     pub claude: PathBuf,
     pub codex: PathBuf,
-    /// OpenCode's data folder, which holds its database.
+    /// The data folder, with its database.
     pub opencode: PathBuf,
-    /// OpenCode's state folder, where its background server leaves its address.
+    /// The state folder, where its background server leaves its address.
     pub opencode_state: PathBuf,
     pub copilot: PathBuf,
     /// Google's folder, where Antigravity keeps its conversations.
@@ -22,16 +22,15 @@ pub struct Folders {
     pub cursor: PathBuf,
     pub grok: PathBuf,
     pub cline: PathBuf,
-    /// The database of Cursor's editor.
+    /// The database of its editor.
     pub cursor_editor: PathBuf,
-    /// VS Code's user data folder.
+    /// The user data folder.
     pub vscode: PathBuf,
-    /// The person's documents, for tasks without a project.
+    /// For tasks without a project.
     pub documents: PathBuf,
 }
 
-/// Where the person keeps documents, or else the home folder. Linux can name it otherwise, in `user-dirs.dirs` of its folder
-/// for settings.
+/// Else the home folder. Linux can name it otherwise, in `user-dirs.dirs` of its folder for settings.
 // shortcut: Windows can keep it anywhere, and only the usual places are looked at. Ask its registry if people miss theirs.
 fn documents(home: &Path, settings: &Path) -> PathBuf {
     let named = || {
@@ -44,7 +43,7 @@ fn documents(home: &Path, settings: &Path) -> PathBuf {
 }
 
 impl Folders {
-    /// This person's own. Creates the data folder.
+    /// Creates the data folder.
     pub fn find() -> Res<Self> {
         let home = std::env::home_dir().ok_or("cannot find your home folder")?;
         let set = |var: &str| match std::env::var_os(var).filter(|path| !path.is_empty()).map(PathBuf::from) {

@@ -1,5 +1,4 @@
-//! The background work, in parts that fail separately: reading transcripts, watching agents, delivering follow-ups and
-//! keeping in touch with the team.
+//! The background work, in parts that fail separately.
 
 mod folders;
 mod read;
@@ -54,18 +53,16 @@ pub struct Agents {
     pub keeper: Arc<Keeper>,
     goes_on: Mutex<HashMap<&'static str, Result<bool, messaging::Blocked>>>,
     starts: Mutex<HashMap<&'static str, bool>>,
-    /// VS Code ran when its sessions were last asked for.
     vscode: AtomicBool,
     caught_up: AtomicBool,
     reading: Mutex<Reading>,
     /// A message wakes a part. Dropping the sender ends it.
     parts: Mutex<Vec<Running>>,
     doing: Mutex<HashMap<String, Doing>>,
-    /// This computer does not go to sleep by itself while an agent works.
     awake: AtomicBool,
-    /// Since when sessions go on by themselves once they have credit again. None when the person does not want that.
+    /// None when the person does not want that.
     after_reset: Mutex<Option<i64>>,
-    /// Those that will, by the agent's own id, and when each has credit again.
+    /// By the agent's own id, when each has credit again.
     resumes: Mutex<BTreeMap<String, i64>>,
 }
 
@@ -75,8 +72,7 @@ struct Running {
     thread: JoinHandle<()>,
 }
 
-/// The work that goes on at the same time. Every agent has two parts of its own, so that one that is slow or silent holds
-/// up no other.
+/// Every agent has two parts of its own, so that one that is slow or silent holds up no other.
 #[derive(Clone, Copy, PartialEq)]
 enum Part {
     Watch(Agent),
@@ -192,7 +188,7 @@ impl Agents {
         self.wake();
     }
 
-    /// Everything about the import but the agents, which are in the graph. Only looks at what is in memory.
+    /// Without `Import::agents`, which are in the graph. Only looks at what is in memory.
     pub fn import(&self) -> import::Import {
         let reading = held(&self.reading);
         import::Import {
@@ -231,8 +227,7 @@ impl Agents {
         }
     }
 
-    /// The sessions here whose follow-ups wait although the session is free, by the graph's id. `live` is what
-    /// `Keeper::live` returned.
+    /// The sessions here whose follow-ups wait although the session is free. `live` is what `Keeper::live` returned.
     pub fn paused(&self, store: &Store, live: &LiveMap) -> Res<HashMap<String, turns::Pause>> {
         let all = turns::paused(&store.conn)?.into_iter().map(|(session, pause)| (format!("session:{session}"), pause));
         Ok(all
@@ -273,8 +268,7 @@ impl Agents {
         silent.get(agent.name()).is_some_and(|last| last.as_ref().map_or(asks, |last| last.contains_key(session)))
     }
 
-    /// Whether the finished sessions of an agent here go on with a follow-up, or why it cannot do that yet. None while
-    /// nobody has asked it, which is no "no".
+    /// None while nobody has asked the agent, which is no "no".
     pub fn goes_on(&self, agent: Agent) -> Option<Result<bool, messaging::Blocked>> {
         held(&self.goes_on).get(agent.name()).copied()
     }
@@ -284,7 +278,7 @@ impl Agents {
         held(&self.goes_on).insert(agent.name(), goes_on);
     }
 
-    /// The agents that a new task can start with here, as far as they were asked.
+    /// As far as they were asked.
     pub fn starts(&self) -> Vec<Agent> {
         let known = held(&self.starts);
         messaging::ASKED.into_iter().filter(|agent| known.get(agent.name()) == Some(&true)).collect()
@@ -295,7 +289,7 @@ impl Agents {
         held(&self.starts).insert(agent.name(), starts) != Some(starts)
     }
 
-    /// Follow-ups still to be delivered, and those that failed and were not sent again since.
+    /// Also those that failed and were not sent again since.
     pub fn queue(&self, store: &Store, session: &str) -> Res<Vec<Followup>> {
         Ok(shown(messaging::queued(store, bare(session))?, &store.computers()?))
     }
@@ -322,7 +316,7 @@ impl Agents {
         Ok(())
     }
 
-    /// Sends a failed follow-up again as it was written, which the window never sees if it holds a secret.
+    /// As it was written, which the window never sees if it holds a secret.
     pub fn send_again(&self, store: &Store, session: &str, id: i64) -> Res<()> {
         messaging::send_again(store, bare(session), id)?;
         self.wake();
@@ -355,7 +349,7 @@ impl Agents {
         Ok(())
     }
 
-    /// Starts a task in a folder that the person at this computer chose, or that was made for it, and returns its session's id.
+    /// The person at this computer chose the folder, or it was made for the task.
     pub fn start_in(
         &self,
         folders: &Folders,
@@ -410,7 +404,7 @@ fn shown(mut all: Vec<messaging::Queued>, names: &HashMap<i64, (String, String)>
     all.into_iter().filter_map(|q| followup(q, names)).collect()
 }
 
-/// Who sent something, for a person to read. The id of an agent session tells them nothing, and there is little room.
+/// The id of an agent session tells a person nothing, and there is little room.
 pub fn sender(name: &str) -> String {
     let name = secrets::clean(name).to_string();
     name.split_once(" (session:").map_or(name.clone(), |(title, _)| format!("{} (session)", clip(title, 40)))
@@ -452,12 +446,11 @@ fn followup(q: messaging::Queued, names: &HashMap<i64, (String, String)>) -> Opt
     })
 }
 
-/// The graph's id for a session, without its prefix, is the agent's own id.
 fn bare(session: &str) -> &str {
     session.strip_prefix("session:").unwrap_or(session)
 }
 
-/// Runs one part of the work until its sender is dropped, and starts it again when it fails.
+/// Until its sender is dropped. Starts it again when it fails.
 fn keep(name: &'static str, work: impl Fn(&Receiver<()>) -> Res<()> + Send + 'static) -> (Sender<()>, JoinHandle<()>) {
     let (wake, woken) = channel();
     let thread = spawn(move || {
@@ -471,7 +464,7 @@ fn keep(name: &'static str, work: impl Fn(&Receiver<()>) -> Res<()> + Send + 'st
     (wake, thread)
 }
 
-/// Turns a panic into an error, so it ends only what caused it.
+/// It ends only what caused it.
 fn safely<T>(work: impl FnOnce() -> Res<T>) -> Res<T> {
     catch_unwind(AssertUnwindSafe(work)).unwrap_or_else(|_| Err("an unexpected problem in AgentMind".into()))
 }

@@ -9,13 +9,13 @@ use std::time::SystemTime;
 pub(super) struct Tail {
     pub(super) path: PathBuf,
     pub(super) helper: bool,
-    /// How far it was read. None before the first look.
+    /// None before the first look.
     at: Option<u64>,
     /// The beginning of a row whose end is not written yet.
     rest: Vec<u8>,
     /// The reading began in the middle of a row, which is left out.
     cut: bool,
-    /// How a transcript of Cline looked when it was read, which has to be read as a whole.
+    /// One of Cline has to be read as a whole.
     looked: Option<(u64, SystemTime)>,
 }
 
@@ -24,7 +24,7 @@ impl Tail {
         Self { path, helper, at: None, rest: Vec::new(), cut: false, looked: None }
     }
 
-    /// The new rows, and whether they are the first ones of what stands there now.
+    /// Also whether they are the first ones of what stands there now.
     pub(super) fn rows(&mut self) -> (bool, Vec<Value>) {
         self.read().unwrap_or_default() // It may be gone, or compressed because it is old.
     }

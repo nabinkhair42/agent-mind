@@ -1,4 +1,4 @@
-//! What the commands of agents, which are programs of their own, get to know from the engine: the graph has a note of it.
+//! The commands of agents are programs of their own, so the graph has a note for them.
 
 use crate::agents::Agents;
 use crate::error::Res;
@@ -66,8 +66,7 @@ pub(crate) fn note_states(
     Ok(())
 }
 
-/// The state in a few words. The commands of agents know "Needs you", "Working" and "Stopping", and show the others as they
-/// are.
+/// The commands of agents know "Needs you", "Working" and "Stopping", and show the others as they are.
 fn name(state: State) -> &'static str {
     match state {
         State::NeedsYou => "Needs you",
@@ -96,7 +95,7 @@ struct Look {
     does: Does,
 }
 
-/// What the open sessions here do, for the other devices, which cannot read their transcripts.
+/// For the other devices, which cannot read these transcripts.
 #[derive(Default)]
 pub(crate) struct Works(Mutex<HashMap<String, Look>>);
 

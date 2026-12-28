@@ -1,5 +1,3 @@
-//! The conversation of a session, with its steps and pictures, from this computer or another.
-
 use super::work::shown_path;
 use super::{App, Reply, Steps, text};
 use crate::graph;
@@ -54,9 +52,9 @@ impl App {
         Ok(Some(now))
     }
 
-    /// The same page with what takes longer to find out: which messages have steps to open. Only the computer of a teammate
-    /// knows that of its sessions. It is asked about each message once, and about the last one again when its turn is over.
-    /// None when there is nothing to add.
+    /// The same page with which messages have steps to open. Only the computer of a teammate knows that of its
+    /// sessions. It is asked about each message once, and about the last one again when its turn is over. None when
+    /// there is nothing to add.
     pub fn late_work(&self, session: &str, mut page: Page) -> Reply<Option<Page>> {
         let origin = self.graph()?.store().origin(session).map_err(text)?;
         let Some((computer, there)) = origin else { return self.old_work(session, &page) };
@@ -107,8 +105,8 @@ impl App {
         self.team.one(computer).as_ref().and_then(no_steps).map_or(Ok(()), Err)
     }
 
-    /// What came back from one step of a session or a sub-agent, by `Step::id`. It is read from the agent's transcript now,
-    /// on the computer where the agent ran, and nothing keeps it. None when it is no longer there.
+    /// `step` is `Step::id`. Read from the agent's transcript now, on the computer where the agent ran, and nothing
+    /// keeps it. None when it is no longer there.
     pub fn output(&self, owner: &str, step: &str) -> Reply<Option<steps::Output>> {
         self.or_before(owner, |owner| self.own_output(owner, step))
     }
@@ -123,7 +121,6 @@ impl App {
         Ok(found)
     }
 
-    /// The pictures that came back from such a step, when its output says that there are some.
     pub fn step_pictures(&self, owner: &str, step: &str) -> Reply<Vec<Picture>> {
         let found = self.or_before(owner, |owner| {
             let (origin, record) = {
@@ -159,8 +156,8 @@ impl App {
         Ok(steps.map(|steps| steps.into_iter().take(MOST_STEPS).map(steps::checked).collect()))
     }
 
-    /// What the agent did before a message, in its order. Most of it is read from the agent's transcript now, because the
-    /// graph does not keep it. The computer where the agent ran does that.
+    /// In its order. Most of it is read from the agent's transcript now, on the computer where the agent ran, because
+    /// the graph does not keep it.
     pub fn steps(&self, message: i64) -> Reply<Steps> {
         let (stretch, known, files, origin) = {
             let store = self.graph()?.store();
@@ -196,8 +193,8 @@ impl App {
         Ok(Steps { steps: steps::merge(read, known, &files), note })
     }
 
-    /// What stands in the context window of a session, worked out from the agent's transcript now, on the computer where the
-    /// agent ran. None when that is gone or has no numbers.
+    /// Read from the agent's transcript now, on the computer where the agent ran. None when that is gone or has no
+    /// numbers.
     pub fn context(&self, session: &str) -> Reply<Option<Breakdown>> {
         // With the whole id, which an AgentMind up to 0.8.6 needs to find it.
         let origin = self.graph()?.store().origin(session).map_err(text)?;
@@ -208,8 +205,8 @@ impl App {
         written.map_or(Ok(None), |written| written.read().map_err(text))
     }
 
-    /// The pictures that a person sent with a message, read from the agent's transcript now, on the computer where the agent
-    /// ran. None when that is gone.
+    /// Those that a person sent. Read from the agent's transcript now, on the computer where the agent ran. None when
+    /// that is gone.
     pub fn pictures(&self, message: i64) -> Reply<Option<Vec<Picture>>> {
         let (id, place, origin) = {
             let store = self.graph()?.store();
@@ -222,7 +219,7 @@ impl App {
         self.their_pictures(id, &computer, async |team| team.pictures(&computer, &there).await).map(Some)
     }
 
-    /// Those of another computer. The last ones stay in memory, by this name.
+    /// The last ones stay in memory, by this `id`.
     fn their_pictures(
         &self,
         id: String,

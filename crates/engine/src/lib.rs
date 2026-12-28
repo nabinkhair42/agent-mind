@@ -1,5 +1,3 @@
-//! Everything AgentMind does on one computer, with or without a window.
-
 mod agents;
 mod alone;
 pub mod app;

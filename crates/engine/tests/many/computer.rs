@@ -64,7 +64,7 @@ fn home(name: &str) -> PathBuf {
     Path::new(ROOT).join(name)
 }
 
-// Made-up sessions. The first Claude Code and the first Codex session of each computer are open.
+// The first Claude Code and the first Codex session of each computer are open.
 
 fn claude_id(n: u64, s: u64) -> String {
     format!("{n:08}-0000-4000-8000-{s:012}")

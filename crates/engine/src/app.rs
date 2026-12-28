@@ -77,10 +77,9 @@ pub struct App {
     graph: OnceLock<Graph>,
     pub(crate) agents: Arc<Agents>,
     pub(crate) team: Arc<Others>,
-    /// What teammates' computers told about their messages, by the key here, and whether that is all there will be. It is
-    /// in memory only.
+    /// What teammates' computers told about their messages, by the key here, and whether that is all there will be.
     work: Mutex<HashMap<i64, (sync::Work, bool)>>,
-    /// The pictures of teammates' messages that were looked at last, by their ids. Also in memory only.
+    /// The last pictures of teammates' messages, by their ids.
     shown: Mutex<Vec<(String, Vec<Picture>)>>,
     /// The session whose changes were last listed, where they are and what was compared. Its diffs need the same.
     known: Mutex<Option<(String, PathBuf, Compare)>>,
@@ -88,13 +87,13 @@ pub struct App {
     /// Taken while the first one is read.
     opening: Mutex<()>,
     background: Mutex<Tasks>,
-    /// By the computer and the agent, the modes for a new task of an agent that has to be asked for them.
+    /// By the computer and the agent. Only for agents that have to be asked for them.
     task_modes: Mutex<HashMap<(String, &'static str), Vec<Mode>>>,
     choices: Arc<Choices>,
     /// The names of all skills and commands that an agent ever listed here, also before the last start.
     skills: Mutex<Arc<HashSet<String>>>,
     numbers: Mutex<HashMap<i64, String>>,
-    /// Those that the person added. Only this engine changes them.
+    /// Only this engine changes them.
     accounts: Mutex<Accounts>,
     /// What is left on this computer, for `others`.
     left: Mutex<Vec<Allowance>>,
@@ -111,17 +110,17 @@ pub struct Followup {
     pub from: Option<String>,
     /// Why it was not delivered; none while it waits.
     pub failed: Option<String>,
-    /// It failed, but may have arrived all the same, so the person looks into the session before sending it again.
+    /// It may have arrived all the same, so the person looks into the session before sending it again.
     pub unsure: bool,
     /// An agent is taking it, so it is too late to change or remove it.
     pub sending: bool,
     /// Its agent has it, but its own record does not show it yet. `sending` is true as well.
     pub given: Option<Given>,
-    /// `text` leaves out a secret, so it cannot be edited here. The agent still gets it as it was written.
+    /// `text` leaves out a secret, so it cannot be edited here.
     pub hidden: bool,
     /// This person wrote it, it waits here, and nothing in it is hidden.
     pub editable: bool,
-    /// The computer it is for, when that is not this one, and how far it got.
+    /// The computer it is for, when that is not this one.
     pub to: Option<(String, Way)>,
     /// When it was written, in seconds since 1970. None when nobody noted it.
     pub at: Option<i64>,
@@ -141,7 +140,7 @@ pub enum Way {
 
 #[derive(Clone, PartialEq, Debug, Default)]
 pub struct Detail {
-    /// The local date, to leave it out of today's times.
+    /// In local time.
     pub today: String,
     pub commits: Vec<Commit>,
     /// Paths relative to the session's folder.
@@ -151,7 +150,7 @@ pub struct Detail {
     pub usage: Option<Usage>,
     /// What is left of the subscriptions on its computer. Empty for a teammate's.
     pub left: Vec<Allowance>,
-    /// The id of the teammate's computer it is on. None for this one.
+    /// None for this one.
     pub computer: Option<String>,
 }
 
@@ -167,7 +166,7 @@ pub struct Steps {
 pub struct SubAgents {
     /// Working ones first, then the latest.
     pub agents: Vec<SubAgent>,
-    /// The local date, to leave it out of today's times.
+    /// In local time.
     pub today: String,
     /// False while this computer still reads old transcripts, so there may be more.
     pub complete: bool,
@@ -210,17 +209,15 @@ pub const THIS_COMPUTER: &str = if cfg!(target_os = "macos") {
 #[derive(Clone, PartialEq, Debug)]
 pub struct Diff {
     pub text: String,
-    /// The file was too large to show completely.
     pub cut: bool,
 }
 
 impl App {
-    /// Only one engine can have a data folder.
     pub fn open(folders: Folders) -> Reply<Self> {
         Self::open_on(folders, sync::internet())
     }
 
-    /// `network` is how to reach the team. Nothing is connected without one.
+    /// Nothing is connected without a team.
     pub fn open_on(folders: Folders, network: Network) -> Reply<Self> {
         let lock = lock_file(&folders)?;
         sync::lock(&lock).map_err(|e| match e {
@@ -265,14 +262,14 @@ impl App {
         }
     }
 
-    /// Starts the background work. `changed` is called from its threads whenever a new `overview` is worth reading.
+    /// `changed` is called from background threads whenever a new `overview` is worth reading.
     pub fn start(&self, changed: impl Fn() + Clone + Send + 'static) {
         self.agents.start(&self.folders, &self.team, changed);
         let data = self.folders.data.clone();
         std::thread::spawn(move || pictures::clean_up(&data));
     }
 
-    /// Finishes what is being read or sent, and starts nothing new. False when something still goes on after a while.
+    /// False when something still goes on after a while.
     pub fn stop(&self) -> bool {
         self.agents.stop()
     }
@@ -285,13 +282,13 @@ impl App {
         Ok(self.graph.get().expect("it was just set"))
     }
 
-    /// The teammate's computer that has a session, with the id it has there. None for this computer.
+    /// With the id it has there. None for this computer.
     fn elsewhere(&self, session: &str) -> Reply<Option<(String, String)>> {
         let owner = self.graph()?.store().owner(session).map_err(text)?;
         Ok(owner.map(|(computer, _, there)| (computer, there)))
     }
 
-    /// The open sessions of the whole team, and what is known about each computer.
+    /// The open sessions of the whole team.
     pub(crate) fn live(&self) -> Reply<(LiveMap, Vec<Near>)> {
         let graph = self.graph()?;
         let mut live = self.agents.keeper.live();
@@ -307,7 +304,7 @@ impl App {
         Ok((live, near))
     }
 
-    /// The agents that the sessions of a chat started, also those of a teammate's. `messages` and `detail` take their ids too.
+    /// Of all sessions of the chat. `messages` and `detail` take their ids too.
     pub fn sub_agents(&self, session: &str) -> Reply<SubAgents> {
         // Asked before the list, which would else miss what was read between the two.
         let complete = from_computer(session).is_some() || self.agents.caught_up();
@@ -332,7 +329,7 @@ impl App {
         Ok(Import { agents, ..import })
     }
 
-    /// Looks at every file once more, in the background. Stores nothing twice and removes nothing.
+    /// In the background. Stores nothing twice and removes nothing.
     pub fn import_again(&self) {
         self.agents.import_again();
     }
@@ -341,8 +338,8 @@ impl App {
         self.agents.stay_awake(on);
     }
 
-    /// Whether sessions here that run out of credit go on by themselves when they have some again: since when the person
-    /// wants that, in seconds since 1970.
+    /// Since when the person wants that sessions go on by themselves when they have credit again, in seconds since
+    /// 1970.
     pub fn go_on_after_reset(&self, since: Option<i64>) {
         self.agents.go_on_after_reset(since);
     }
@@ -371,7 +368,7 @@ impl App {
         })
     }
 
-    /// The tokens of all sessions by hour or by day, and the names of the computers they are from. This one comes first.
+    /// The computers come with their names, this one first.
     pub fn usage(&self, past: Past) -> Reply<(Used, Vec<(i64, String)>)> {
         let store = self.graph()?.adder();
         let all = store.computers().map_err(text)?;
@@ -384,7 +381,7 @@ impl App {
         Ok((used, names))
     }
 
-    /// How much a session changed. None when its folder has nothing to compare.
+    /// None when its folder has nothing to compare.
     pub fn size(&self, session: &str) -> Option<Size> {
         let files = match self.elsewhere(session).ok()? {
             Some(_) => self.changed_files(session, &Compare::Session).ok(),
@@ -423,7 +420,6 @@ impl App {
     }
 }
 
-/// How the answer begins when a device gives only what a session changed.
 pub const CHANGED_ONLY: &str = "Only the files that this session changed open here.";
 
 impl Drop for App {

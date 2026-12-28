@@ -11,7 +11,6 @@ use std::io::Read as _;
 use std::path::{Component, Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-/// A larger file is not shown.
 const LARGEST: u64 = 4 << 20;
 
 /// The path below the folder, by its words alone. Nothing outside may even be looked at: on Windows a path can name
@@ -28,7 +27,6 @@ pub fn below(folder: &Path, path: &str) -> Option<PathBuf> {
         .then_some(plain)
 }
 
-/// The file, when it is there and may be read. Reads the disk.
 pub fn find(folder: &Path, path: &str) -> Option<PathBuf> {
     let Some(inner) = below(folder, path) else { return outside(folder, path).filter(|real| is_open(folder, real)) };
     let place = folder.join(inner);
@@ -37,7 +35,6 @@ pub fn find(folder: &Path, path: &str) -> Option<PathBuf> {
     (folder.is_absolute() && real.starts_with(folder.canonicalize().ok()?) && real.is_file()).then_some(place)
 }
 
-/// A file that is not below the folder by its words.
 fn outside(folder: &Path, path: &str) -> Option<PathBuf> {
     let path = spelled(path);
     // On Windows such a path names another computer, and looking connects to it.
@@ -49,7 +46,7 @@ fn outside(folder: &Path, path: &str) -> Option<PathBuf> {
     real.is_file().then(|| plain(real))
 }
 
-/// `~/a.rs`, and `/c/a.rs` as Git Bash writes `C:\a.rs`, which Claude Code uses on Windows.
+/// `/c/a.rs` is how Git Bash writes `C:\a.rs`, which Claude Code uses on Windows.
 fn spelled(path: &str) -> Cow<'_, str> {
     if let Some(rest) = path.strip_prefix("~/").or_else(|| path.strip_prefix("~\\")) {
         return std::env::home_dir().map_or(path.into(), |home| home.join(rest).to_string_lossy().into_owned().into());
@@ -111,7 +108,6 @@ fn is_open(folder: &Path, real: &Path) -> bool {
     matches!(end.as_str(), "md" | "png" | "jpg" | "jpeg" | "gif" | "webp") || !of_programs(real, home.as_deref())
 }
 
-/// The folder of the person here, as `plain` writes it.
 fn home() -> Option<PathBuf> {
     std::env::home_dir().map(|home| plain(home.canonicalize().unwrap_or(home)))
 }
@@ -200,7 +196,7 @@ fn with_slashes(path: &Path) -> Option<String> {
     Some(path.components().map(|part| part.as_os_str().to_str()).collect::<Option<Vec<_>>>()?.join("/"))
 }
 
-/// Without `.` and `..`, by its words alone.
+/// By its words alone.
 fn tidy(path: &Path) -> String {
     let mut tidy = PathBuf::new();
     for part in path.components() {
@@ -213,13 +209,12 @@ fn tidy(path: &Path) -> String {
     tidy.to_string_lossy().into_owned()
 }
 
-/// By this one knows whether a file changed since it was read.
 pub fn stamp(folder: &Path, path: &str) -> Option<(SystemTime, u64)> {
     let about = find(folder, path)?.metadata().ok()?;
     Some((about.modified().ok()?, about.len()))
 }
 
-/// The text of a file, or why there is nothing to see. Reads the disk, and the filter for secrets takes its time.
+/// Reads the disk, and the filter for secrets takes its time.
 pub fn text(folder: &Path, path: &str) -> Result<Diff, &'static str> {
     let Some(file) = find(folder, path) else {
         let there = below(folder, path).is_some_and(|path| folder.join(path).symlink_metadata().is_ok());

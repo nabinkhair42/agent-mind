@@ -1,5 +1,3 @@
-//! Folders and files, on this computer and on the person's other ones.
-
 use super::work::folder;
 use super::work::shown_path;
 use super::{App, HERE, Reply, text};
@@ -29,8 +27,8 @@ impl App {
         Ok(projects(their_folders(live)))
     }
 
-    /// The files in a project's folder on a computer, for the list after `@`: paths relative to it, with `/`. `folder` is
-    /// a path that `folders` gave for that computer. Not more than 50,000.
+    /// For the list after `@`: paths relative to the folder, with `/`. `folder` is a path that `folders` gave for that
+    /// computer. Not more than 50,000.
     pub fn files(&self, computer: &str, folder: &str) -> Reply<Vec<String>> {
         if computer == HERE {
             return changes::files(Path::new(folder)).map(showable).map_err(text);
@@ -39,8 +37,7 @@ impl App {
         self.team.ask(computer, async |team| team.files(computer, folder).await).map(showable)
     }
 
-    /// The files below the folder of a session, which can be on another computer. A teammate's gives those that git does not
-    /// ignore and that hold no keys. Like `files`.
+    /// Like `files`. A teammate's computer gives those that git does not ignore and that hold no keys.
     pub fn session_files(&self, session: &str) -> Reply<Vec<String>> {
         match self.elsewhere(session)? {
             Some((computer, there)) => {
@@ -54,7 +51,7 @@ impl App {
         }
     }
 
-    /// What a text in the file `from` of a session on another computer names, as the path of a file below its folder.
+    /// The path below the folder of the session that `path` means in the file `from`.
     pub fn find_file(&self, session: &str, from: &str, path: &str) -> Reply<Option<String>> {
         let (computer, there) = self.elsewhere(session)?.ok_or("That session is on this computer.")?;
         self.takes_files(&computer)?;
@@ -63,7 +60,7 @@ impl App {
             .map_err(|why| self.only_mine(&computer, why))
     }
 
-    /// A file below the folder of a session on another computer. `known` is the stamp of what is here already.
+    /// `known` is the stamp of what is here already.
     pub fn open_file(&self, session: &str, path: &str, known: Option<(SystemTime, u64)>) -> Reply<Opened> {
         let (computer, there) = self.elsewhere(session)?.ok_or("That session is on this computer.")?;
         self.takes_files(&computer)?;
@@ -97,7 +94,7 @@ pub(super) fn their_folders(live: sync::Live) -> Vec<Folder> {
     live.folders.into_iter().zip(names).map(folder).collect()
 }
 
-/// Names of files that stay in their folder and can be shown as they are. They may come from another computer.
+/// They may come from another computer.
 pub(super) fn showable(mut files: Vec<String>) -> Vec<String> {
     files.retain(|path| changes::is_inside(path) && changes::visible(path) == *path);
     // All at once, because the filter is slow for each of 50,000.

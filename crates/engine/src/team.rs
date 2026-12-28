@@ -1,5 +1,3 @@
-//! The other computers of the team: asks them about their sessions, and answers what they ask about this one's.
-
 mod here;
 
 use crate::agents::{Agents, Folders, PAUSE, wait};
@@ -27,7 +25,6 @@ use tokio::task::{JoinHandle, block_in_place};
 use tokio::time::{sleep, timeout};
 
 const WAIT: Duration = Duration::from_secs(5);
-/// Between two looks for questions of the sessions here.
 const ASKED: Duration = Duration::from_secs(1);
 /// So many sessions here answer other computers at the same time. Each is an agent that starts and spends credit.
 const ANSWERING: usize = 2;
@@ -38,7 +35,6 @@ pub struct Others {
     started: Condvar,
     /// As team sync knew them a moment ago, so that nobody has to wait for it.
     near: Mutex<(Vec<Near>, Reach)>,
-    /// There may be follow-ups to hand over now.
     post: Notify,
     /// `near` has news that the board does not know yet.
     news: AtomicBool,
@@ -132,7 +128,6 @@ impl Others {
         }
     }
 
-    /// Hands over the follow-ups that wait for computers which can be reached now.
     async fn send_all(
         self: Arc<Self>,
         team: Arc<Team>,
@@ -184,7 +179,6 @@ impl Others {
         }
     }
 
-    /// Keeps what is chosen for the next messages, and tells it to the devices that have the sessions.
     // shortcut: one after the other, so a device that hangs holds up the next, tell them apart when a person has many.
     async fn share_choices(self: Arc<Self>, team: Arc<Team>, store: Arc<Mutex<Store>>, changed: impl Fn()) {
         loop {
@@ -200,7 +194,7 @@ impl Others {
         }
     }
 
-    /// Has the sessions of other computers answer what `agentmind ask` wrote down here.
+    /// For `agentmind ask`, which wrote them down here.
     async fn ask_all(self: Arc<Self>, team: Arc<Team>, store: Store) {
         let store = Arc::new(Mutex::new(store));
         loop {
@@ -228,7 +222,6 @@ impl Others {
         self.post.notify_one();
     }
 
-    /// Takes over how the team is now, and notes whether the board has to show something else.
     async fn look(&self, team: &Team) -> sync::Res<()> {
         let now = (team.computers().await?, team.reach().await);
         let shown = |all: &[Near]| {
@@ -259,7 +252,6 @@ impl Others {
         held(&self.near).1
     }
 
-    /// Changes something about the team, and shows it at once.
     pub fn change<T>(&self, ask: impl AsyncFnOnce(&Team) -> sync::Res<T>) -> Reply<T> {
         self.with(async |team| {
             let done = ask(team).await;
@@ -275,7 +267,7 @@ impl Others {
         runtime.block_on(ask(&team)).map_err(text)
     }
 
-    /// Lets the team know of a change here, if team sync runs. Otherwise they hear of it when it does.
+    /// If team sync does not run, they hear of it when it does.
     pub fn tell(&self) {
         if let Some((_, team)) = &*held(&self.running) {
             team.tell();
@@ -289,12 +281,11 @@ impl Others {
         Some(near.link.problem(&near.peer.name).unwrap_or_default())
     }
 
-    /// Asks one computer, but not when it is `apart`.
     pub fn ask<T>(&self, computer: &str, ask: impl AsyncFnOnce(&Arc<Team>) -> sync::Res<T>) -> Reply<T> {
         self.apart(computer).map_or_else(|| self.with(ask), Err)
     }
 
-    /// Has a computer tell what one of its agents does. `id` is the one it has there. None while team sync does not run.
+    /// `id` is the one it has there. None while team sync does not run.
     pub(crate) fn follow(&self, computer: &str, id: &str) -> Option<Theirs> {
         let (runtime, team) = held(&self.running).clone()?;
         let (tell, told) = watch::channel(None);
@@ -306,7 +297,7 @@ impl Others {
         Some(Theirs { told, task })
     }
 
-    /// Asks for something that must not happen twice.
+    /// For what must not happen twice.
     pub fn send(&self, to: [&str; 3], ask: impl AsyncFnOnce(&Team, &str) -> sync::Res<String>) -> Reply<String> {
         let key = to.map(String::from);
         let id = held(&self.unsure).get(&key).cloned().unwrap_or_else(random_id);
@@ -323,9 +314,8 @@ impl Others {
     }
 }
 
-/// What another computer tells about a page of its own. Dropping it hangs up.
+/// Dropping it hangs up.
 pub(crate) struct Theirs {
-    /// The latest picture, or why there are no more.
     pub told: watch::Receiver<Option<Reply<agentmind::live::Live>>>,
     task: JoinHandle<()>,
 }
@@ -342,7 +332,7 @@ impl Drop for Theirs {
     }
 }
 
-/// The sessions that were open on a computer, and why one of them took no follow-ups.
+/// By their ids there, each with why it took no follow-ups.
 type Open = BTreeMap<String, Option<String>>;
 
 /// Keeps what is open on a computer, and which of its sessions are in a worktree, for when it is offline, also after a
@@ -366,12 +356,12 @@ fn note_open(store: &Store, near: &Near, noted: &mut HashMap<String, String>) {
     }
 }
 
-/// What was open on a computer when it was last online. None when that is not known.
+/// When it was last online. None when that is not known.
 pub fn last_open_on(store: &Store, computer: &str) -> Option<Open> {
     serde_json::from_str(&store.meta(&format!("open:{computer}")).ok()??).ok()
 }
 
-/// The sessions of a computer that worked in a worktree when it was last online, by its own ids, each with the branch.
+/// When it was last online, by its own ids, each with the branch.
 pub fn worktrees_on(store: &Store, computer: &str) -> BTreeMap<String, Option<String>> {
     let noted = store.meta(&format!("worktrees:{computer}")).ok().flatten();
     noted.and_then(|noted| serde_json::from_str(&noted).ok()).unwrap_or_default()
@@ -412,7 +402,7 @@ fn outcome(delivery: Delivery, again: bool) -> Outcome {
     }
 }
 
-/// Brings the pictures and files that a text names to another computer, and gives the text that names them there.
+/// Gives the text that names them there.
 pub(crate) async fn give(team: &Team, data: &Path, computer: &str, text: &str) -> Result<String, Delivery> {
     let (text, files) = attached::pack(data, text).map_err(|e| Delivery::Refused(app::text(e)))?;
     team.give_files(computer, &files).await.map(|()| text)

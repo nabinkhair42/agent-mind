@@ -6,11 +6,11 @@ use std::collections::HashSet;
 pub struct Commit {
     pub hash: String,
     pub message: String,
-    /// When the session made it, in local time as `2026-01-31 14:05`, or empty.
+    /// In local time as `2026-01-31 14:05`, or empty.
     pub at: String,
 }
 
-/// Those of a session and of the ones before it, the newest first.
+/// Also those of the sessions before it. The newest first.
 pub fn commits(conn: &Connection, session: &str) -> Result<Vec<Commit>> {
     let (mut all, mut known) = (Vec::new(), HashSet::new());
     for id in chain(conn, session)? {
@@ -34,7 +34,7 @@ pub(super) fn commit(label: &str, at: String) -> Commit {
     Commit { hash: hash.into(), message: message.into(), at }
 }
 
-/// Those of a session and of the ones before it, the newest first.
+/// Also those of the sessions before it. The newest first.
 pub fn files(conn: &Connection, session: &str) -> Result<Vec<String>> {
     let (mut all, mut known) = (Vec::new(), HashSet::new());
     for id in chain(conn, session)? {

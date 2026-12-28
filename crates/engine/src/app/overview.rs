@@ -1,5 +1,3 @@
-//! Everything the first screen shows at once.
-
 use super::begin::starts_there;
 use super::work::shown_path;
 use super::{App, Followup, Reply, text};
@@ -29,9 +27,9 @@ pub struct Overview {
     /// Sessions of computers that this one is not connected to any more. No list has them, but one can be open on the page.
     pub apart: Vec<Arc<Session>>,
     pub projects: Vec<String>,
-    /// The local date, to leave it out of today's times.
+    /// In local time.
     pub today: String,
-    /// The numbers of the other computers that the person called their own.
+    /// The numbers of the person's own other computers.
     pub own: Vec<i64>,
 }
 
@@ -42,12 +40,12 @@ impl Overview {
 }
 
 impl App {
-    /// What `overview` read last, and None before the first one. Waits for nothing, so the window can ask while it opens.
+    /// None before the first one. Waits for nothing, so the window can ask while it opens.
     pub fn seen(&self) -> Option<Overview> {
         held(&self.seen).clone()
     }
 
-    /// The first overview since the start. Who asks while it is being read gets that one.
+    /// Who asks while it is being read gets that one.
     pub fn first(&self) -> Reply<Overview> {
         let _opening = held(&self.opening);
         self.seen().map_or_else(|| self.overview(), Ok)
@@ -154,8 +152,8 @@ impl App {
         Ok(overview)
     }
 
-    /// Whether a finished session of this computer goes on with a follow-up, or why it does not. Until its agent has said
-    /// that, nobody may read a "no" from it. `there` remembers which folders exist.
+    /// Until its agent has said whether it goes on, nobody may read a "no" from it. `there` remembers which folders
+    /// exist.
     fn finished_here(
         &self,
         session: &mut Session,

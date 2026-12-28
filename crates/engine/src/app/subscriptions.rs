@@ -1,5 +1,3 @@
-//! What is left of the subscriptions, on this computer and on the person's other ones.
-
 use super::accounts::Accounts;
 use super::{App, Login, Reply, hide, text};
 use crate::graph::Agent;
@@ -18,7 +16,7 @@ pub struct Allowance {
     pub agent: Agent,
     /// Whose it is, when the agent has several accounts on this computer.
     pub account: Option<Login>,
-    /// When that was, in seconds since 1970.
+    /// In seconds since 1970.
     pub at: i64,
     /// The shortest one first.
     pub windows: Vec<Span>,
@@ -42,7 +40,6 @@ pub struct Span {
     pub until: Option<(i64, String)>,
 }
 
-/// An account that can go on with a session of another one.
 #[derive(Clone, PartialEq, Debug)]
 pub struct Other {
     pub login: Login,
@@ -55,15 +52,15 @@ pub(super) const GOOD: Duration = Duration::from_secs(5 * 60);
 pub(super) static ASKED: Mutex<BTreeMap<String, Instant>> = Mutex::new(BTreeMap::new());
 
 impl App {
-    /// The other accounts of an agent that somebody is signed in to: first the one with the most left, and last those with
-    /// nothing. `own` is as in `Login::id`. Only looks at what is in memory, so the window's thread can call it.
+    /// First the one with the most left, and last those with nothing. `own` is as in `Login::id`. Only looks at what is
+    /// in memory, so the window's thread can call it.
     pub fn others(&self, agent: Agent, own: Option<&str>) -> Vec<Other> {
         let logins = self.accounts(agent).into_iter().filter(|login| login.id.as_deref() != own && !login.empty);
         by_room(logins.collect(), &held(&self.left), agent, live::now())
     }
 
-    /// Where an agent has several accounts, asks its own program what is left of each: one that nothing was sent to says it
-    /// nowhere else. Only when the person looks. Takes seconds, and returns whether somebody was asked.
+    /// Only for an agent with several accounts: one that nothing was sent to says it nowhere else. Only when the person
+    /// looks. Takes seconds, and returns whether somebody was asked.
     pub fn ask_limits(&self) -> bool {
         let several = |agent| Some((agent, self.accounts(agent))).filter(|(_, logins)| logins.len() > 1);
         let all = [Agent::Claude, Agent::Codex].into_iter().filter_map(several);
@@ -152,7 +149,7 @@ fn by_room(logins: Vec<Login>, left: &[Allowance], agent: Agent, now: i64) -> Ve
     all.into_iter().map(|(.., other)| other).collect()
 }
 
-/// `limits` are by agent and account.
+/// `limits` are sorted by agent and account.
 fn read(conn: &Connection, limits: Vec<Limit>, known: Option<&Accounts>) -> Result<Vec<Allowance>> {
     let now = live::now();
     let mut clock = conn.prepare_cached("SELECT strftime('%Y-%m-%d %H:%M', ?1, 'unixepoch', 'localtime')")?;

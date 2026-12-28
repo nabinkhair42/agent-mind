@@ -1,5 +1,5 @@
-//! The model and the mode that a person chose for the next message of a session, the same on all of their devices. The
-//! device with the session holds them. The others tell it, and hear from it what is chosen (ADR 0031).
+//! What a person chose for the next message is the same on all of their devices. The device with the session holds it.
+//! The others tell it, and hear from it what is chosen (ADR 0031).
 
 use crate::graph::{Agent, Session};
 use agentmind::models::{Choice, Pick, is_id, is_used};
@@ -12,7 +12,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
 use tokio::sync::Notify;
 
-/// Where the graph keeps them over a restart. Another device never gets this row.
+/// Another device never gets this row.
 const KEY: &str = "choices";
 /// For so long after a message left with a choice, the session's record may still say nothing about it. In milliseconds.
 const SHOWS: i64 = 120_000;
@@ -77,7 +77,6 @@ impl All {
 #[derive(Default)]
 pub(crate) struct Choices {
     all: Mutex<All>,
-    /// There is something to save, to show or to tell.
     pub news: Notify,
 }
 
@@ -119,7 +118,7 @@ impl Choices {
         true
     }
 
-    /// Chooses something for a session of this computer, or takes it back while it still stands. The newest choice wins.
+    /// `on` false takes it back while it still stands. The newest choice wins.
     pub fn choose(&self, session: &str, pick: Pick, on: bool, ago: u64, from: Option<&str>) -> i64 {
         let mut all = held(&self.all);
         let at = now().saturating_sub_unsigned(ago);
@@ -157,7 +156,6 @@ impl Choices {
         });
     }
 
-    /// The same for a session of another device, which hears of it as soon as it is there.
     pub fn choose_there(&self, computer: &str, session: &str, pick: Pick, on: bool) {
         let mut all = held(&self.all);
         all.there.retain(|one| one.computer != computer || one.session != session || !one.pick.is_like(&pick));
@@ -167,21 +165,20 @@ impl Choices {
         self.news.notify_one();
     }
 
-    /// What is chosen for the sessions here, for this person's other devices. `mine` says which devices still are.
+    /// `mine` says which devices still are the person's.
     pub fn of_here(&self, mine: impl Fn(&str) -> bool) -> sync::Choices {
         let all = held(&self.all);
         let ours = all.here.iter().filter(|one| one.from.as_deref().is_none_or(&mine));
         sync::Choices { at: all.at, all: ours.map(|one| (one.session.clone(), one.pick.clone())).collect() }
     }
 
-    /// The same for one session, by the agent's own id. None until it was read.
+    /// By the agent's own id. None until it was read.
     pub fn here(&self, session: &str, mine: impl Fn(&str) -> bool) -> Option<Vec<Pick>> {
         let loaded = held(&self.all).loaded;
         loaded.then(|| of(self.of_here(mine), session).collect())
     }
 
-    /// What is chosen for a session of another device. None when that one does not say it: it is offline, has an older
-    /// AgentMind, or does not call this one its own.
+    /// None when that device does not say it: it is offline, has an older AgentMind, or does not call this one its own.
     pub fn there(&self, near: &Near, session: &str) -> Option<Vec<Pick>> {
         let choices = near.live.choices.clone().filter(|_| near.mine)?;
         let mut picks: Vec<Pick> = of(choices, session).filter_map(|pick| tidy(pick, None)).collect();
@@ -194,7 +191,7 @@ impl Choices {
         Some(picks)
     }
 
-    /// What has to be told now. Forgets what the other devices have, and what they cannot take.
+    /// Forgets what the other devices have, and what they cannot take.
     pub fn to_tell(&self, near: &[Near]) -> Vec<There> {
         let mut all = held(&self.all);
         let before = all.there.len();
@@ -209,7 +206,7 @@ impl Choices {
         all.there.iter().filter(there).cloned().collect()
     }
 
-    /// What the other device said to one of them. One that was not reached is told again.
+    /// One that was not reached is told again.
     pub fn told(&self, one: &There, said: sync::Res<i64>) {
         let mut all = held(&self.all);
         // The person can have chosen something else meanwhile.
@@ -227,7 +224,6 @@ impl Choices {
         all.unsaved = true;
     }
 
-    /// A message is on its way to a session here.
     pub fn leaves(&self, session: &str, choice: &Choice) {
         let now = now();
         let mut all = held(&self.all);

@@ -1,4 +1,4 @@
-//! The changes of a session as its transcript has them, for when git cannot tell them.
+//! For when git cannot tell the changes of a session.
 
 use super::{Reply, folder, text};
 use crate::{files, graph};
@@ -11,10 +11,9 @@ use std::sync::Mutex;
 
 const NOTE: &str =
     "Taken from the conversation. The line numbers are not those of the file, and what a command changed is not here.";
-/// The most lines of one file. The rest is cut.
 const LINES: usize = 20_000;
 
-/// The files with their diffs by path, as the agent left them. Empty when the transcript tells of none.
+/// The diffs are by path. Empty when the transcript tells of none.
 pub(super) fn wrote(store: &Mutex<Store>, session: &str) -> Reply<(Vec<FileChange>, HashMap<String, Diff>)> {
     // The graph is free for others while the transcript is read.
     let wrote = {

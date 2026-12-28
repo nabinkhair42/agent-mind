@@ -1,5 +1,3 @@
-//! The computers of the team, and the agents and the name of this one.
-
 use super::{AgentState, App, Computer, HERE, Invited, Link, Looking, Reach, Reply, THIS_COMPUTER, hide, text};
 use crate::graph::Agent;
 use crate::start::{VERSION, newer};
@@ -8,7 +6,7 @@ use agentmind_sync::{self as sync, Near};
 use std::path::Path;
 
 impl App {
-    /// This computer first, then the team. Only looks at what is in memory, so the window's thread can call it.
+    /// This one first. Only looks at what is in memory, so the window's thread can call it.
     pub fn computers(&self) -> Vec<Computer> {
         let here = Computer {
             id: HERE.into(),
@@ -28,7 +26,7 @@ impl App {
         std::iter::once(here).chain(team).collect()
     }
 
-    /// How this computer stands with one of the others. Only looks at what is in memory, like `computers`.
+    /// Only looks at what is in memory, like `computers`.
     pub fn link(&self, computer: &str) -> Link {
         if computer == HERE {
             return Link::Online;
@@ -36,7 +34,7 @@ impl App {
         self.team.one(computer).map_or(Link::Connecting, |near| near.link)
     }
 
-    /// What is older on another computer than here, as a sentence. Only looks at what is in memory, like `computers`.
+    /// As a sentence. Only looks at what is in memory, like `computers`.
     pub fn older(&self, computer: &str) -> Option<String> {
         self.team.one(computer).as_ref().and_then(older)
     }
@@ -46,8 +44,8 @@ impl App {
         self.team.reach()
     }
 
-    /// Makes an invite that lets one computer join within ten minutes, while this engine runs. Without internet this takes
-    /// 10 seconds, and `only_nearby` says what the invite cannot do.
+    /// For one computer, within ten minutes, while this engine runs. Without internet this takes 10 seconds, and
+    /// `only_nearby` says what the invite cannot do.
     pub fn invite(&self) -> Reply<String> {
         self.team.change(async |team| team.invite().await)
     }
@@ -56,18 +54,18 @@ impl App {
         self.team.change(async |team| team.invited(invite).await)
     }
 
-    /// Ends an invite made here, and tells what became of it: a computer can have joined with it a moment ago.
+    /// A computer can have joined with it a moment ago, and the answer says so.
     pub fn cancel_invite(&self, invite: &str) -> Reply<Invited> {
         self.team.change(async |team| team.cancel(invite).await)
     }
 
-    /// Joins the team of the computer that made the invite, and returns that computer's name. Also brings two computers of
-    /// a team together again that could not find each other.
+    /// Returns the name of the computer that made it. Also brings two computers of a team together again that could not
+    /// find each other.
     pub fn join(&self, invite: &str) -> Reply<String> {
         self.team.change(async |team| team.join(invite).await)
     }
 
-    /// Looks for computers on the same network, and shows them this one, until the answer is dropped or ten minutes are over.
+    /// Also shows them this one, until the answer is dropped or ten minutes are over.
     pub fn look_nearby(&self) -> Reply<Looking> {
         self.team.with(async |team| team.look_nearby().await)
     }
@@ -77,7 +75,7 @@ impl App {
         self.name().map(|name| sync::shown_name(&name))
     }
 
-    /// Breaks the connection to a computer until `reconnect`. It stays in the team, and what it sent stays here.
+    /// It stays in the team, and what it sent stays here.
     pub fn disconnect(&self, computer: &str) -> Reply<()> {
         self.team.change(async |team| team.disconnect(computer).await)
     }
@@ -86,17 +84,17 @@ impl App {
         self.team.change(async |team| team.reconnect(computer).await)
     }
 
-    /// Says that another computer belongs to the person here, or not any more. What it sends then counts as typed here.
+    /// What it sends then counts as typed here.
     pub fn set_mine(&self, computer: &str, mine: bool) -> Reply<()> {
         self.team.change(async |team| team.set_mine(computer, mine).await)
     }
 
-    /// Removes a computer from the whole team for good. What it already has cannot be taken back.
+    /// From the whole team and for good. What it already has cannot be taken back.
     pub fn remove(&self, computer: &str) -> Reply<()> {
         self.team.change(async |team| team.remove(computer).await)
     }
 
-    /// What this computer has of an agent. Can take 10 seconds, but asks the agent's program at most every 5 seconds.
+    /// Can take 10 seconds, but asks the agent's program at most every 5 seconds.
     pub fn agent(&self, agent: Agent) -> AgentState {
         let restart = self.agents.keeper.live().values().any(|s| s.agent == agent.name() && !s.can_send);
         match agentmind_messaging::agent(&self.folders.data, agent, restart && agent == Agent::Claude) {
@@ -105,8 +103,8 @@ impl App {
         }
     }
 
-    /// Adds AgentMind's add-on to Claude Code, or switches it on. Only after the person's click, because it changes their
-    /// settings. `place` is as in `messaging::add_mod`. Returns when the open sessions have it, or after 15 seconds.
+    /// Only after the person's click, because it changes their settings. `place` is as in `messaging::add_mod`. Returns
+    /// when the open sessions have it, or after 15 seconds.
     pub fn add_claude_mod(&self, place: Option<(&Path, &Path)>) -> Reply<()> {
         messaging::add_mod(&self.folders.data, place).map_err(|e| hide(&text(e)))?;
         for _ in 0..10 {
@@ -159,7 +157,6 @@ pub(super) fn older(near: &Near) -> Option<String> {
     }
 }
 
-/// Why a computer that is online does not know what the next prompt box asks.
 pub(super) fn too_old(near: &Near) -> Option<String> {
     let old = near.link.online() && !near.live.lists_and_moves;
     old.then(|| format!("{} has an older AgentMind that cannot do this yet. Update it there first.", near.peer.name))

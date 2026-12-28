@@ -1,4 +1,4 @@
-//! Where the pictures of a whole conversation are, so that somebody can go through all of them. No picture is read for it.
+//! No picture is read for it, only where they are.
 
 use super::{App, Reply, text};
 use crate::graph::{self, Place};
@@ -20,7 +20,7 @@ pub enum Pictured {
 }
 
 impl App {
-    /// All of them in the order of the conversation, with the sessions that it began in. It reads the transcripts here once.
+    /// In the order of the conversation, with the sessions that it began in. Reads the transcripts here once.
     // shortcut: what came back there after the last message is not known, ask for the live part when that is missed.
     pub fn pictured(&self, session: &str) -> Reply<Vec<Pictured>> {
         let mut all = Vec::new();

@@ -7,7 +7,7 @@ use agentmind_messaging as messaging;
 pub use agentmind::background::{State as TaskState, Task as BackgroundTask};
 
 impl App {
-    /// The latest first. Its transcript is read from where the last look ended. The first look at a long one takes a second.
+    /// The latest first. The first look at a long transcript takes a second.
     pub fn background(&self, session: &str) -> Reply<Vec<BackgroundTask>> {
         let path = steps::transcript(&self.graph()?.store().conn, session).map_err(text)?.0;
         let Some((agent, path)) = path.and_then(|path| Some((Agent::of_source(&path), file(&path)?))) else {
@@ -22,7 +22,7 @@ impl App {
         Ok(all)
     }
 
-    /// Ends one of them. Can take ten seconds.
+    /// Can take ten seconds.
     pub fn end_background(&self, session: &str, task: &str) -> Reply<()> {
         messaging::end_task(&self.folders.data, session.trim_start_matches("session:"), task).map_err(text)?;
         self.agents.wake();

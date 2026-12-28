@@ -51,7 +51,6 @@ fn a_worktree_there_is_known_also_when_that_computer_is_offline() {
 fn only_a_request_that_may_have_arrived_goes_again_under_its_name() {
     let store = Arc::new(Mutex::new(Store::open(Path::new(":memory:")).unwrap()));
     let others = Others::new(sync::internet(), Arc::default());
-    // Nothing is connected, because nobody is asked.
     let team = Team::open(Path::new("none"), store, (), sync::internet());
     *held(&others.running) = Some((Arc::new(Runtime::new().unwrap()), team));
     let send = |fails: Option<sync::Error>| {
