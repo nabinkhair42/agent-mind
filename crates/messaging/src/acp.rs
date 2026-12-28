@@ -9,13 +9,14 @@ mod session;
 mod told;
 
 use crate::agents::{self, QUICK};
-use crate::delivery::{Claimed, given, set_status, with_pictures};
+use crate::delivery::{Claimed, change, given, set_status, with_pictures};
 use crate::line::{self, Line as _};
 use crate::{Agent, Blocked, LiveSession, REFUSED, Res, cut_off, free, note_of};
 use agentmind::models::{Choice, Model};
 use agentmind::modes::{self, Modes};
 use agentmind::secrets::clean;
 use agentmind::store::{Store, clip, held};
+use agentmind::turns::{self, Why};
 use agentmind::usage;
 use now::Note;
 use provider::provider;
@@ -186,6 +187,7 @@ fn settle(store: &Store, session: &Session) -> Res<()> {
                 None => {}
             },
             Note::Failed(why) => cut_off::fails(store, id, None, &clip(&clean(&why), 300))?,
+            Note::UsedUp => change(store, id, |db| turns::stops(db, id, Why::Credit))?,
             Note::Log(what, why) => note_of(&store.conn, Some(session.provider.agent), id, what, &why),
         }
     }

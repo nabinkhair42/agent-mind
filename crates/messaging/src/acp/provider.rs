@@ -1,7 +1,7 @@
 //! What differs between the providers that speak the Agent Client Protocol. `docs/agents.md` has the sources.
 
 use crate::agents::{QUICK, run};
-use crate::link::Failed;
+use crate::link::{Failed, USED_UP};
 use crate::{Agent, Blocked, Res, vscode};
 use agentmind::ingest::output;
 use serde_json::{Value, json};
@@ -157,6 +157,20 @@ impl Provider {
             Failed::Silent => format!("{name} did not answer in time, so it did not {what}. Try again in a moment."),
             Failed::Gone => format!("{name} ended before it could {what}. Update {} and try again.", self.program),
         }
+    }
+
+    /// How a turn failed that ends like a good one. These three say it only in words of the agent, of which `last` is the
+    /// last piece (`docs/agents.md`, "A failed turn that looks good").
+    pub fn failure(&self, last: &str, end: &Value) -> Option<Failed> {
+        let (sign, used_up) = match self.agent {
+            // An agent can write such words itself, but then the answer counts its tokens.
+            Agent::Antigravity if end["usage"].is_null() => ("⚠ agent executor error:", "RESOURCE_EXHAUSTED"),
+            Agent::Cursor => ("\n\nError: ", "[resource_exhausted]"),
+            Agent::Copilot => ("Error: ", "402 "),
+            _ => return None,
+        };
+        let words = last.strip_prefix(sign)?.trim();
+        Some(Failed::Refused(if words.contains(used_up) { USED_UP } else { 0 }, words.into()))
     }
 
     /// Refuses a session that is open in the provider's own window, or of which that cannot be known. Only AgentMind

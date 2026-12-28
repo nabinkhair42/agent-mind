@@ -28,6 +28,8 @@ const STOPS: Duration = Duration::from_secs(6);
 const SILENT: Duration = Duration::from_millis(1500);
 /// How long the commands may take to come after a session began.
 const LISTS: Duration = Duration::from_secs(2);
+/// How long the last rows of a program that was ended may take.
+const REASON: Duration = Duration::from_secs(3);
 
 #[derive(Clone, Copy)]
 pub enum Opens<'a> {
@@ -193,6 +195,10 @@ impl Session {
             }
             Some(method) if id.is_null() && method.starts_with("_x.ai/") && params["sessionId"] == *now.id => {
                 self.give(now.grok(method, params))
+            }
+            // Without this answer the turn could hang (`docs/agents.md`, "Over the Agent Client Protocol").
+            Some("cursor/ask_question" | "cursor/create_plan") => {
+                self.link.answer(id, json!({"outcome": {"outcome": "cancelled"}}))
             }
             Some(_) if !id.is_null() => self.link.unknown(id),
             Some(_) => {}
@@ -471,6 +477,13 @@ impl Line for Session {
     fn rests(&self) -> bool {
         let now = held(&self.now);
         now.turn.is_none() && !now.serves() && now.last.elapsed() > IDLE
+    }
+
+    fn gives_up(&self, limit: Duration) {
+        if held(&self.now).gives_up(limit) {
+            self.link.close();
+            drop(self.wait(REASON, |now| now.gone)); // Until its last rows are read.
+        }
     }
 
     fn behind(&self) -> Vec<String> {

@@ -258,6 +258,8 @@ pub(crate) fn events(row: &Value, pass: &mut Pass) -> Vec<Event> {
             match u["stop_reason"].as_str() {
                 Some("cancelled") => pass.last.stops(at, Why::Stopped, None),
                 Some("error") => pass.last.stops(at, Why::Error, None),
+                // It names no time when it is over.
+                Some("rate_limit") => pass.last.stops(at, Why::Credit, None),
                 _ => {}
             }
             out.push(Event::Ended(u["elapsed_ms"].as_i64()));

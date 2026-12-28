@@ -17,6 +17,9 @@ pub enum Failed {
     Gone,
 }
 
+/// The code of a used-up limit. It is Grok Build's own; the others say it in other ways.
+pub const USED_UP: i64 = -32003;
+
 pub struct Link {
     pipe: Pipe,
     waiting: Mutex<HashMap<u64, Sender<Result<Value, Failed>>>>,
@@ -100,9 +103,12 @@ pub fn answer(message: &Value) -> Result<Value, Failed> {
     let details = error["data"]["message"].as_str().or(error["data"].as_str());
     let words = details.or(error["message"].as_str()).unwrap_or("it gave no reason");
     let words = words.split("\n\n").next().unwrap_or_default().trim();
-    // Kiro has the code of a missing login for much more, such as a used-up limit, and names beside it what it is.
-    let other = error["data"]["errorType"].as_str().is_some_and(|kind| kind != "SignInRequiredError");
-    let code = if other { 0 } else { error["code"].as_i64().unwrap_or_default() };
+    // Kiro has the code of a missing login for much more, and names beside it what it is.
+    let code = match error["data"]["errorType"].as_str() {
+        Some("MonthlyLimitError" | "UsageLimitReachedError") => USED_UP,
+        None | Some("SignInRequiredError") => error["code"].as_i64().unwrap_or_default(),
+        Some(_) => 0,
+    };
     Err(Failed::Refused(code, words.into()))
 }
 
@@ -130,6 +136,7 @@ mod tests {
             answer(&json!({ "id": 1, "error": error })).unwrap_err()
         };
         assert!(refused("SignInRequiredError") == Failed::Refused(-32000, "made up".into()));
-        assert!(refused("MonthlyLimitError") == Failed::Refused(0, "made up".into()));
+        assert!(refused("MonthlyLimitError") == Failed::Refused(USED_UP, "made up".into()));
+        assert!(refused("InternalServerError") == Failed::Refused(0, "made up".into()));
     }
 }

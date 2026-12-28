@@ -8,7 +8,7 @@ use super::provider::{Provider, Steers, frees};
 use super::told::{answers, output, permission, tool, why};
 use crate::delivery::UNSURE;
 use crate::line::Heard;
-use crate::link::Failed;
+use crate::link::{Failed, USED_UP};
 use crate::{Agent, Command, What as Happened, cut_off};
 use agentmind::live::{Answer, Did, Permission, now};
 use agentmind::models::is_id;
@@ -34,6 +34,8 @@ pub enum Note {
     /// It did not take the one with this key after all, or nobody knows it, for this reason.
     Unread(String, String),
     Failed(String),
+    /// No provider says over the protocol when there is credit again.
+    UsedUp,
     Log(Happened, String),
     /// The used part and the size of its context window.
     Fills(i64, i64),
@@ -88,6 +90,8 @@ struct Piece {
     id: String,
     thought: bool,
     text: String,
+    /// Where its last part begins.
+    last: usize,
 }
 
 pub struct Now {
@@ -205,12 +209,30 @@ impl Now {
         }
     }
 
+    fn works(&self) -> bool {
+        self.tools.values().any(|call| call["over"] != true)
+    }
+
     /// Ends a turn of its own that has gone quiet. A question to the person keeps it.
     pub fn quiets(&mut self) {
-        let works = self.tools.values().any(|call| call["over"] != true);
-        if self.own && self.asks.is_empty() && self.sign.elapsed() > if works { AT_WORK } else { QUIET } {
+        if self.own && self.asks.is_empty() && self.sign.elapsed() > if self.works() { AT_WORK } else { QUIET } {
             self.end();
         }
+    }
+
+    /// True when it waited longer than that for its server. A tool and the person may take their time.
+    pub fn gives_up(&mut self, limit: Duration) -> bool {
+        let silent =
+            self.turn.is_some() && !self.own && !self.works() && self.asks.is_empty() && self.sign.elapsed() > limit;
+        if silent {
+            let why = format!("{} sent nothing for 10 minutes.", self.provider.name);
+            let unread: Vec<_> = self.prompts.values_mut().filter_map(|prompt| prompt.waits.take()).collect();
+            self.notes.extend(unread.is_empty().then(|| Note::Failed(why.clone())));
+            self.notes.extend(unread.into_iter().map(|(key, _)| Note::Unread(key, why.clone())));
+            self.stops = true;
+            self.settled();
+        }
+        silent
     }
 
     fn turns(&mut self) {
@@ -341,7 +363,7 @@ impl Now {
                 self.behind.remove(update["task_snapshot"]["task_id"].as_str().unwrap_or_default());
             }
             Some("retry_state") if update["type"] == "retrying" => {
-                self.retries = true;
+                (self.retries, self.sign) = (true, Instant::now());
                 let (attempt, most) = (&update["attempt"], &update["max_retries"]);
                 self.tell(Did::Word(format!("No answer from {}, try {attempt} of {most}", self.provider.name)));
             }
@@ -386,9 +408,11 @@ impl Now {
                 id: format!("piece-{}/{}", self.pieces, named.unwrap_or_default()),
                 thought,
                 text: String::new(),
+                last: 0,
             });
         }
         let Some(piece) = &mut self.piece else { return };
+        piece.last = piece.text.len();
         piece.text.push_str(text);
         let (id, text) = (piece.id.clone(), text.to_string());
         self.tell(if thought {
@@ -399,8 +423,8 @@ impl Now {
     }
 
     fn whole(&mut self) {
-        let Some(Piece { id, thought, text }) = self.piece.take() else { return };
-        if let Some(log) = self.log.as_ref().filter(|_| !thought) {
+        let Some(Piece { id, thought, text, .. }) = self.piece.take() else { return };
+        if let Some(log) = self.log.as_ref().filter(|_| !thought && !text.is_empty()) {
             log.agent(&text);
         }
         self.tell(Did::Ends(id));
@@ -478,6 +502,7 @@ impl Now {
     pub fn permitted(&mut self, id: &str, answer: &Answer) -> Option<Given> {
         let result = self.asks.get(id)?.answer(answer)?;
         let Asked { request, .. } = self.asks.remove(id)?;
+        self.sign = Instant::now();
         self.tell(Did::Ends(id.into()));
         Some(Given { request, result })
     }
@@ -488,25 +513,34 @@ impl Now {
         asks.into_values().map(Asked::cancel).collect()
     }
 
+    /// The words of an error are none of the agent's, so they leave its text.
+    fn failure(&mut self, end: &Value) -> Option<Failed> {
+        let piece = self.piece.as_mut().filter(|piece| !piece.thought)?;
+        let failed = self.provider.failure(&piece.text[piece.last..], end)?;
+        piece.text.truncate(piece.last);
+        Some(failed)
+    }
+
     /// The answer to a prompt is the only sure end of its turn.
     pub fn answered(&mut self, number: u64, how: Result<Value, Failed>) -> Vec<Given> {
         if !self.prompts.contains_key(&number) {
             return Vec::new(); // To a question that nobody waits for any more.
         }
-        match how {
+        match how.and_then(|end| self.failure(&end).map_or(Ok(end), Err)) {
             // What was meant for the turn that ran was not read. Nobody knows whether the agent keeps it.
             Ok(end) if end["stopReason"] == "cancelled" && self.prompts[&number].steers => {}
             Ok(_) => self.starts(number),
             Err(failed) => {
+                let used_up = matches!(failed, Failed::Refused(USED_UP, _));
+                self.notes.extend(used_up.then_some(Note::UsedUp));
                 match self.prompts.get(&number) {
-                    Some(Prompt { waits: Some(_), watched: true, .. }) => {}
+                    Some(Prompt { waits: Some(_), watched: true, .. }) => self.failed = Some((number, failed)),
                     Some(Prompt { waits: Some((key, _)), .. }) => {
-                        self.notes.push(Note::Unread(key.clone(), self.provider.why(failed.clone(), "take this")));
+                        self.notes.push(Note::Unread(key.clone(), self.provider.why(failed, "take this")));
                     }
-                    _ if self.stops => {}
-                    _ => self.notes.push(Note::Failed(self.provider.why(failed.clone(), "finish this"))),
+                    _ if self.stops || used_up => {}
+                    _ => self.notes.push(Note::Failed(self.provider.why(failed, "finish this"))),
                 }
-                self.failed = Some((number, failed));
             }
         }
         self.prompts.remove(&number);

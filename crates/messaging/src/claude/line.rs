@@ -14,12 +14,7 @@ use agentmind::turns::{self, Why};
 use now::Note;
 pub use session::{Opens, Rights, Session, in_mode};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::Duration;
 
-/// How long Claude Code may wait for its server without a word, in seconds. Only a test changes it.
-#[doc(hidden)]
-pub static SILENCE: AtomicU64 = AtomicU64::new(10 * 60);
 const SILENT: &str = "Claude sent nothing for 10 minutes.";
 const UNREACHED: &str = "Claude Code could not reach its server. Look at your connection, then send this.";
 
@@ -31,10 +26,9 @@ pub fn programs() -> Vec<(String, u64)> {
     line::all::<Session>().iter().filter_map(|session| Some((session.id.clone(), session.pid()?))).collect()
 }
 
-/// Also ends those that are silent. `elsewhere` are the processes of Claude Code that have a session open.
+/// `elsewhere` are the processes of Claude Code that have a session open.
 pub fn sessions(store: &Store, elsewhere: &[(String, u64)]) -> Res<Vec<LiveSession>> {
     for session in line::all::<Session>() {
-        session.gives_up(Duration::from_secs(SILENCE.load(Ordering::Relaxed)));
         // The person opened it in a window of their own. Two must not write into it.
         if !session.busy() && elsewhere.iter().any(|(id, pid)| *id == session.id && !session.is(*pid)) {
             session.close();

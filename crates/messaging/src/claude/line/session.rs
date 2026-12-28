@@ -304,21 +304,6 @@ impl Session {
         std::mem::take(&mut held(&self.now).notes)
     }
 
-    /// The turn has failed then.
-    pub fn gives_up(&self, limit: Duration) {
-        {
-            let mut now = held(&self.now);
-            if !now.silent(limit) {
-                return;
-            }
-            now.stops = true;
-            let unread = now.unread();
-            now.notes.push(Note::Silent(unread));
-        }
-        cut_off::over(&self.data, Agent::Claude, &self.id);
-        self.close();
-    }
-
     pub fn pid(&self) -> Option<u64> {
         held(&self.now).pid
     }
@@ -408,6 +393,20 @@ impl Line for Session {
     fn rests(&self) -> bool {
         let now = held(&self.now);
         !now.busy() && !now.background && now.last.elapsed() > IDLE
+    }
+
+    fn gives_up(&self, limit: Duration) {
+        {
+            let mut now = held(&self.now);
+            if !now.silent(limit) {
+                return;
+            }
+            now.stops = true;
+            let unread = now.unread();
+            now.notes.push(Note::Silent(unread));
+        }
+        cut_off::over(&self.data, Agent::Claude, &self.id);
+        self.close();
     }
 
     fn gone(&self) -> bool {
