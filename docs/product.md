@@ -208,7 +208,7 @@ Sending was tested with stand-in agents, and with the real Claude Code, OpenCode
 
 ## Website
 
-`site/` holds one page for early access and a privacy page. The program that serves them keeps the sign-ups in a file on the same server and sends no emails. Built and tried on this Mac only; it is not online.
+`site/` holds one page for early access and a privacy page. They are plain files. The form posts to `https://api.hitchai.chat/api/early-access` of the project Hitch AI, which keeps the addresses and sends no emails. Tried on this Mac only; it is not online yet.
 
 ## Platforms
 

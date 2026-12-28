@@ -1,4 +1,4 @@
-// Sends the address without leaving the page. Without this script the form still works and ends on /joined.
+// Sends the address without leaving the page. Without this script the form still works and ends on the plain answer of the API.
 const wait = (time) => new Promise((done) => setTimeout(done, time));
 
 export function join(form, note, light) {
@@ -21,8 +21,8 @@ export function join(form, note, light) {
     const answer = await fetch(form.action, { method: 'POST', body: data }).catch(() => null);
     if (!answer?.ok) {
       delete form.dataset.state;
-      fails.textContent =
-        answer?.status === 400 ? 'This address is not complete. Check it and try again.' : 'That did not work. Check your connection and try again.';
+      const why = { 400: 'This address is not complete. Check it and try again.', 429: 'Too many tries. Try again in an hour.' };
+      fails.textContent = why[answer?.status] ?? 'That did not work. Check your connection and try again.';
       return form.email.focus();
     }
     form.dataset.state = 'sent';
