@@ -119,6 +119,15 @@ fn a_message_has_the_work_since_the_one_before_it() {
         assert!(models.iter().all(|(asks, model)| *asks || model.is_none()), "{models:?}");
         store.conn.execute("DELETE FROM model_change", []).unwrap();
     }
+    let change = |at: &str, model: &str| {
+        store.conn.execute("INSERT INTO model_change VALUES ('session:b', ?1, ?2)", [at, model]).unwrap();
+        read(Place::Latest).into_iter().find_map(|m| m.model)
+    };
+    assert_eq!(change("2026-03-01T09:59:58.000Z", ""), None);
+    assert_eq!(change("2026-03-01T10:01:00.000Z", "claude-opus-5-5").as_deref(), Some("Claude Opus 5.5"));
+    let other = change("2026-03-01T10:04:00.000Z", "claude-sonnet-5");
+    assert_eq!(other.as_deref(), Some("Claude Sonnet 5 (changed outside AgentMind)"), "nobody chose it here");
+    store.conn.execute("DELETE FROM model_change", []).unwrap();
     let all = read(Place::Latest);
     let thought = |title: &str, ms, text| Some(Thought { title: title.into(), ms, text });
     assert_eq!(

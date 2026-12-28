@@ -13,7 +13,7 @@ use agentmind::team::Peer;
 use agentmind_messaging::{
     Agent, Command, Homes, LiveSession, SILENCE, What, any_claude_account, commands, deliver, end_ours, enqueue,
     enqueue_command, enqueue_from, enqueue_with, events, finished_commands, listen, live_sessions, permit, queued,
-    send_now, set_any_claude_account, start_from, start_in, start_typed, stop, task_commands, turn_to,
+    send_now, set_any_claude_account, start_from, start_in, start_typed, stop, task_commands, turn_model, turn_to,
 };
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
@@ -166,6 +166,7 @@ fn claude_code_runs_on_a_line_of_ours() {
     a_command_begins_a_task_and_wakes_a_finished_session(&mut lab, &project);
     a_question_and_its_answer(&mut lab);
     a_mode_with_checks_ends_the_one_without(&mut lab);
+    a_model_reaches_the_running_turn_and_the_next_program(&mut lab);
     a_stop_is_checked(&mut lab);
     another_account_is_asked_for(&mut lab);
     what_was_cut_off_goes_on(&mut lab);
@@ -332,6 +333,36 @@ fn a_mode_with_checks_ends_the_one_without(lab: &mut Lab) {
     enqueue_from(&lab.store, &id, &sam, "from Sam", &Choice::default()).unwrap();
     assert_eq!(lab.deliver(), 1, "{}", lab.last(&id));
     lab.rests(&id);
+}
+
+fn a_model_reaches_the_running_turn_and_the_next_program(lab: &mut Lab) {
+    let model = |id: &str| Choice::new(Some(id), None);
+    let answer = json!({ "type": "assistant", "timestamp": "2026-01-02T03:04:05Z", "effort": "low", "message": { "model": "claude-made-up", "content": [] } });
+    let id = lab.finished(&[answer]);
+    assert!(!turn_model(&lab.store, &lab.homes, &id, &model("big")).unwrap(), "it does not run");
+    enqueue(&lab.store, &id, "waits").unwrap();
+    assert_eq!(lab.deliver(), 1, "{}", lab.last(&id));
+    assert!(
+        lab.read("started").contains("--effort=low"),
+        "Claude Code itself would forget it: {}",
+        lab.read("started")
+    );
+    assert!(!lab.read("started").contains("--model"));
+    assert!(turn_model(&lab.store, &lab.homes, &id, &model("big")).unwrap());
+    // Claude Code can take longer than ten seconds to check one.
+    let next = enqueue_with(&lab.store, &id, "with another", &model("slow")).unwrap();
+    send_now(&lab.store, &id, next).unwrap();
+    assert_eq!(lab.deliver(), 1, "{}", lab.last(&id));
+    let got = lab.read("got");
+    let at = |words: &str| got.rfind(words).unwrap();
+    assert!(at(r#""model":"big""#) < at(r#""model":"slow""#) && at(r#""model":"slow""#) < at("with another"));
+    lab.until(&id, |_| lab.last(&id) == "sent");
+    stop(&lab.store, &lab.homes, &id, &lab.turn(&id)).unwrap();
+    enqueue_with(&lab.store, &id, "one", &model("big")).unwrap();
+    assert_eq!(lab.deliver(), 1, "{}", lab.last(&id));
+    lab.rests(&id);
+    let started = lab.read("started");
+    assert!(started.contains("--model=big") && !started.contains("--effort"), "that was the effort of the other model");
 }
 
 fn a_stop_is_checked(lab: &mut Lab) {

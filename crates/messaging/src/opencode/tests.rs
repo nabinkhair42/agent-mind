@@ -280,6 +280,26 @@ fn a_session_changes_its_model_before_it_gets_the_text() {
 }
 
 #[test]
+fn a_running_turn_takes_another_model_and_a_free_session_waits_for_the_message() {
+    let requests = Arc::new(Mutex::new(Vec::new()));
+    let log = requests.clone();
+    let dir = serve("turn-model", move |line, body| {
+        if line.starts_with("GET /api/session/active ") {
+            return Some((200, json!({ "data": { "ses_busy": {} } })));
+        }
+        log.lock().unwrap().push(format!("{line} {body}"));
+        Some((204, Value::Null))
+    });
+    let choice = Choice::new(Some("far/glm-6"), None);
+    assert!(turn_model(&dir, "ses_busy", &choice).unwrap());
+    assert!(!turn_model(&dir, "ses_free", &choice).unwrap());
+    std::fs::remove_dir_all(&dir).unwrap();
+    assert!(!turn_model(&dir, "ses_busy", &choice).unwrap(), "no server is started for it");
+    let requests = requests.lock().unwrap();
+    assert!(requests.len() == 1 && requests[0].starts_with("POST /api/session/ses_busy/model "), "{requests:?}");
+}
+
+#[test]
 fn a_fork_is_a_copy_and_its_first_message_waits_in_the_queue() {
     let requests = Arc::new(Mutex::new(Vec::new()));
     let log = requests.clone();

@@ -21,6 +21,13 @@ fn a_follow_up_keeps_the_model_that_was_chosen_for_it() {
     let choice = Choice::new(Some("gpt-6-sol"), Some("high"));
     let id = enqueue_with(&store, "a", "hi", &choice).unwrap();
     assert!(send_now(&store, "a", id).unwrap_err().to_string().contains("keeps its model"));
+    for (path, takes) in [("/x/rollout-a.jsonl", false), ("/x/opencode.db#a", true), ("/x/projects/w/a.jsonl", true)] {
+        let sql =
+            "INSERT INTO source(path, offset, session, cwd, title, custom_title) VALUES (?1, 0, 'a', '/w', '', 0)";
+        store.conn.execute("DELETE FROM source", []).unwrap();
+        store.conn.execute(sql, [path]).unwrap();
+        assert_eq!(send_now(&store, "a", id).is_ok(), takes, "{path}");
+    }
     reword(&store, "a", id, "hi", "hello", false).unwrap();
     assert_eq!(claim(&store, "a").unwrap().unwrap().choice, choice);
     set_status(&store, "a", id, "failed: made up").unwrap();

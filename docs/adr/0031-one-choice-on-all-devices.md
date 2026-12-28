@@ -7,7 +7,7 @@ The device with the session holds the choice (`crates/engine/src/choices.rs`). T
 - **Only the person's own devices.** Both have to call the other one "My device" ([decision 0017](0017-my-other-computer.md)): the one with the session, to say it and to take it, and the other one, to ask and to believe it. What a device chose no longer counts once "My device" is taken back.
 - **The newest choice wins,** for the model with its effort and for the mode apart. A device that was offline says how long ago it was chosen, because clocks differ.
 - **Taking back names what is taken back.** So a device that is behind cannot remove a newer choice.
-- **It goes away** when a message left with it and the session's record shows it, or shows nothing for two minutes.
+- **It goes away** when a message left with it and the session's record shows it, or shows nothing for two minutes. A model that a running turn took without a message stays until the record shows it.
 - **The mode without checks** goes by [decision 0016](0016-modes.md): it is turned on after a question on one device, and shows in red under the name that the device with the session has for it. It is never written to the disk.
 - **Not told:** the text in the box, another agent or another account that is to go on ([decision 0029](0029-several-accounts.md)).
 

@@ -49,7 +49,7 @@ pub use claude::line::SILENCE;
 pub use claude::note_made;
 pub use claude::{attach, end_task, follow as claude_follow, in_shell, job_turn as claude_turn, wait_for_answer};
 pub use cut::{edit, fork_at};
-pub use delivery::{CLAUDE_KEEPS, claude_done, claude_next, deliver, renew_mods, signs, tasks_ended};
+pub use delivery::{CLAUDE_KEEPS, claude_done, claude_next, deliver, last_used, renew_mods, signs, tasks_ended};
 use delivery::{
     Sent, Words, caught_up, change, claim, mod_is_new, mod_says, next_mode, plugin_alive, set_status, signal, source,
 };
@@ -383,10 +383,26 @@ fn ends(store: &Store, session: &str, runs: impl Fn() -> Res<bool>) -> Res<bool>
 }
 
 /// Gives a session of this computer another mode while it works. False when that is not possible, and then the next message
-/// does it. Only for the person of this computer. Can take ten seconds.
+/// does it. Only for the person of this computer. Can take half a minute.
 pub fn turn_to(session: &str, mode: &str) -> Res<bool> {
     check_session(session)?;
     Ok(claude::turn_to(session, mode)? || acp::turn_to(session, mode)?)
+}
+
+/// The same for the model and the effort, from the next step of the turn that runs. Can take half a minute.
+pub fn turn_model(store: &Store, homes: &Homes, session: &str, choice: &Choice) -> Res<bool> {
+    check_session(session)?;
+    choice.check()?;
+    let turned = match source(store, session)?.map(|(path, _)| Agent::of_source(&path)) {
+        Some(Agent::OpenCode) => opencode::turn_model(&homes.opencode, session, choice)?,
+        // One that is new has no transcript yet.
+        Some(Agent::Claude) | None => claude::turn_model(session, choice)?,
+        _ => false,
+    };
+    if turned {
+        store.chose_model(session)?;
+    }
+    Ok(turned)
 }
 
 /// Only for the person of this computer. Can take three seconds.

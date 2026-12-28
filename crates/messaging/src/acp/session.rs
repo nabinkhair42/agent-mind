@@ -227,15 +227,18 @@ impl Session {
 
     fn change(&self, choice: &Choice) -> Res<()> {
         let mode = &choice.mode.clone().filter(|mode| !modes::unchecked(mode));
-        for (what, value) in [(What::Model, &choice.model), (What::Effort, &choice.effort), (What::Mode, mode)] {
-            if let Some(value) = value {
-                let change = held(&self.now).change(what, value)?;
-                self.set(change)?;
-            }
+        let wanted = [(What::Model, &choice.model), (What::Effort, &choice.effort), (What::Mode, mode)];
+        let wanted = || wanted.iter().filter_map(|(what, value)| Some((*what, value.as_deref()?)));
+        for (what, value) in wanted() {
+            let change = held(&self.now).change(what, value)?;
+            self.set(change)?;
         }
         let safer = held(&self.now).safer()?;
         safer.into_iter().try_for_each(|change| self.set(Some(change)))?;
-        held(&self.now).note_model();
+        let now = held(&self.now);
+        // Last, because each change can undo one before it.
+        wanted().try_for_each(|(what, value)| now.follows(what, value))?;
+        now.note_model();
         Ok(())
     }
 

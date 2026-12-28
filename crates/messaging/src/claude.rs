@@ -21,7 +21,7 @@ use crate::line::{Line as _, end, has, keep};
 use crate::modes::NOT_YOURS;
 use crate::{
     Agent, AgentState, Blocked, CLAUDE_KEEPS, Command, Error, FollowUps, Homes, LiveSession, Res, Tell, caught_up,
-    claim, cut_off, free, mod_is_new, next_mode, offered, plugin_alive, set_status, signal, source,
+    claim, cut_off, free, last_used, mod_is_new, next_mode, offered, plugin_alive, set_status, signal, source,
 };
 use agentmind::accounts::note_copy;
 use agentmind::models::Choice;
@@ -420,6 +420,7 @@ fn go_on(store: &Store, data: &Path, live: &LiveSession, job: Option<&Value>, fo
     offered(text, || runs.as_ref().map_or_else(known, |session| session.commands()))?;
     let (text, pictures) = with_pictures(data, text, sender)?;
     if let Some(session) = runs.as_ref().filter(|session| followup.now && session.busy()) {
+        session.choose(choice)?;
         return session.say(&text, &pictures, &followup.key, true);
     }
     let transcript = PathBuf::from(source(store, id)?.unwrap_or_default().0);
@@ -472,6 +473,9 @@ fn go_on(store: &Store, data: &Path, live: &LiveSession, job: Option<&Value>, fo
             session
         }
         None => {
+            // With the model Claude Code goes on by itself, but not with the effort.
+            let last = if choice.model.is_none() { last_used(store, id)?.effort } else { None };
+            let choice = &Choice { effort: choice.effort.clone().or(last), ..choice.clone() };
             let kept = job.map(|job| carried(data, &transcript, job, choice)).transpose()?;
             if let Some(job) = job.filter(|job| job["pid"].is_u64())
                 && !open::put_down(rights.own.as_deref(), id, job)?
@@ -519,6 +523,12 @@ pub(crate) fn turn_to(session: &str, mode: &str) -> Res<bool> {
     let Some(session) = line::ours(session) else { return Ok(false) };
     modes::check(Agent::Claude, Some(mode))?;
     session.turn_to(mode).map(|()| true)
+}
+
+/// From the next step of the turn that runs. False when AgentMind runs none, and then the next message does it.
+pub(crate) fn turn_model(session: &str, choice: &Choice) -> Res<bool> {
+    let runs = line::ours(session).filter(|session| session.busy());
+    runs.map_or(Ok(false), |session| session.choose(choice).map(|()| true))
 }
 
 pub(crate) fn is_free(session: &str) -> bool {

@@ -123,9 +123,7 @@ impl Handler for Here {
         let sources = graph::sources(&held(&self.store).conn).map_err(app::text)?;
         let (agent, _) = sources.get(&own(session)).ok_or("that session is not on this computer")?;
         let pick = tidy(pick, Some(*agent)).ok_or("that cannot be chosen here")?;
-        let at = self.choices.choose(session, pick.clone(), on, ago, Some(&sender.id));
-        self.choices.at_once(session, pick, on);
-        Ok(at)
+        Ok(self.choices.pick(&self.folders, session, pick, on, ago, Some(&sender.id)))
     }
 
     fn stop(&self, session: &str, turn: &str) -> Reply<()> {

@@ -712,8 +712,8 @@ For OpenCode and Copilot tried with OpenCode 2.6.4 and the agent host of VS Code
 |---|---|---|---|
 | Claude Code | `assistant` | `message.model`; its own words have `<synthetic>` | `effort`, since [2.1.212](https://github.com/anthropics/claude-code/blob/main/CHANGELOG.md) |
 | Codex | [`turn_context`](https://github.com/openai/codex/blob/rust-v0.178.0/codex-rs/protocol/src/protocol.rs) | `model` | `effort`, missing when nobody chose one |
-| OpenCode 2 | [`assistant`](https://github.com/sst/opencode/blob/dev/packages/schema/src/session-message.ts) | `model.id` | `model.variant` |
-| OpenCode 1 | [`assistant`](https://github.com/sst/opencode/blob/dev/packages/schema/src/v1/session.ts) | `modelID` | `variant` |
+| OpenCode 2 | [`assistant`](https://github.com/sst/opencode/blob/dev/packages/schema/src/session-message.ts) | `model.providerID` and `model.id`, kept as `provider/model` | `model.variant` |
+| OpenCode 1 | [`assistant`](https://github.com/sst/opencode/blob/dev/packages/schema/src/v1/session.ts) | `providerID` and `modelID`, the same way | `variant` |
 | Copilot | [`session.start`, `session.resume`, `session.model_change`](https://github.com/github/copilot-sdk/blob/main/go/rpc/zsession_events.go) | `selectedModel` or `newModel`; then `model` of `assistant.message` | `reasoningEffort` |
 | Antigravity | nothing known | | |
 | Cursor | none; `lastUsedModel` in `store.db`, or `modelConfig` in the row of the editor | the name | nothing known |
@@ -733,7 +733,7 @@ For OpenCode and Copilot tried with OpenCode 2.6.4 and the agent host of VS Code
 | Claude Code | A finished session | `--model=<id> --effort=<effort>` beside `--resume <id>`. ["To resume on a model you choose, pass `--model`"](https://code.claude.com/docs/en/model-config) |
 | Codex | A finished session, or while AgentMind runs it | `thread/settings/update` on [its line](#the-direct-line-to-codex) |
 | Codex | Open in Codex's shared server | [`thread/settings/update`](https://github.com/openai/codex/blob/rust-v0.178.0/codex-rs/app-server/README.md) with `model` and `effort`, and `codex queue` only after its answer. It is marked experimental |
-| OpenCode 2 | AgentMind waits for the turn to end | [`POST /api/session/<id>/model`](https://github.com/anomalyco/opencode/blob/v2.6.4/packages/protocol/src/groups/session.ts), then the message. The list is `GET /api/model` for the session's folder |
+| OpenCode 2 | At once in a running turn, for its next step. Else with the next message | [`POST /api/session/<id>/model`](https://github.com/anomalyco/opencode/blob/v2.6.4/packages/protocol/src/groups/session.ts), then the message. The list is `GET /api/model` for the session's folder |
 | Copilot in VS Code | Open in the editor | The queued message [names its model](https://github.com/microsoft/agent-host-protocol/blob/main/types/channels-chat/state.ts), with the effort in `config.thinkingLevel`. The list is in the state of `ahp-root://` |
 
 Not possible, and the window says so:
@@ -746,8 +746,8 @@ What surprised:
 
 - [VS Code's host](https://github.com/microsoft/vscode/blob/1.151.1/src/vs/platform/agentHost/node/agentSideEffects.ts) keeps the old model without a word when a message names one it does not offer. AgentMind compares the id and the effort with the host's own list right before it sends, and refuses.
 - The change in Codex and in OpenCode counts for everything that follows in that session, also for what the person writes there. Folder, sandbox and permissions are not named in the request and stay.
-- AgentMind keeps a follow-up with a choice out of the running turn. [Claude Code](https://code.claude.com/docs/en/changelog) on the direct line and [OpenCode](https://opencode.ai/docs/build/api) can use another model for the very next model request in a turn. [Codex](https://learn.chatgpt.com/docs/app-server) takes input through `turn/steer` without a model override.
-- [Claude Code allows 15 seconds](https://code.claude.com/docs/en/errors) to confirm a model. A stand-in confirmed after eleven seconds. AgentMind had already marked the follow-up failed at ten seconds and withheld the message. In a separate test with Claude Code 2.1.358 the model survived a restart while the effort went from low to medium. A saved preference or `CLAUDE_CODE_EFFORT_LEVEL` can also affect the [effective effort](https://code.claude.com/docs/en/model-config).
+- Only Claude Code and OpenCode take a follow-up with a model into the running turn. [Claude Code](https://code.claude.com/docs/en/changelog) on the direct line and [OpenCode](https://opencode.ai/docs/build/api) can use another model for the very next model request in a turn. [Codex](https://learn.chatgpt.com/docs/app-server) takes input through `turn/steer` without a model override.
+- [Claude Code allows 15 seconds](https://code.claude.com/docs/en/errors) to confirm a model. A stand-in confirmed after eleven seconds. So AgentMind waits for 30. In a separate test with Claude Code 2.1.358 the model survived a restart while the effort went from low to medium, so AgentMind passes `--effort` with that of the last answer. A saved preference or `CLAUDE_CODE_EFFORT_LEVEL` can also affect the [effective effort](https://code.claude.com/docs/en/model-config).
 - Claude Code asks for its next follow-up itself and has no place for a model. If a waiting one was chosen for another model than the one before it, it fails with the reason instead of going out with the wrong one. A `/model` that a person types between two follow-ups with the same choice is not noticed.
 
 ## Tokens

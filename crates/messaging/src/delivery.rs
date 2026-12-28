@@ -226,6 +226,13 @@ pub(super) fn source(store: &Store, session: &str) -> Res<Option<(String, String
     })
 }
 
+/// The model and the effort that its transcript names last.
+pub fn last_used(store: &Store, session: &str) -> Res<Choice> {
+    let sql = "SELECT used FROM source WHERE session = ?1 ORDER BY path LIMIT 1";
+    let used: Option<String> = store.conn.prepare_cached(sql)?.query_row([session], |r| r.get(0)).optional()?.flatten();
+    Ok(used.map(|used| Choice::from_body(&used)).unwrap_or_default())
+}
+
 /// The reader can be behind, most of all after a start, and a stop it has not seen would not hold the follow-up back.
 pub(super) fn catch_up(store: &Store, own: &mut Option<Store>, session: &str) -> Res<()> {
     spoke(store, session)?;
@@ -357,7 +364,7 @@ pub(super) fn next_mode(store: &Store, session: &str) -> Res<Option<String>> {
 }
 
 /// `send_now` marked it, or the person wrote it on another computer that is theirs at this
-/// moment (ADR 0007). The running turn keeps its model and its mode, so one with a choice waits.
+/// moment (ADR 0007). One from there with a choice waits, because not every agent can change its model in a turn.
 pub(super) fn next_now() -> String {
     format!(
         "SELECT id FROM follow_up WHERE session = ?1 AND status = 'waiting'
@@ -454,7 +461,10 @@ fn take(store: &Store, session: &str, next: &str, no_other: &str, now: &str) -> 
         })
     };
     let taken = store.conn.query_row(&sql, [session], row).optional()?;
-    if taken.is_some() {
+    if let Some(taken) = &taken {
+        if taken.choice.model.is_some() {
+            store.chose_model(session)?;
+        }
         log::follow(&store.conn, Some(session)).unwrap_or_else(|e| eprintln!("agentmind: not in the log: {e}"));
     }
     Ok(taken)

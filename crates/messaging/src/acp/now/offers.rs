@@ -70,7 +70,8 @@ impl Now {
         unchecked(self.provider.mode(value)) || unchecked(name)
     }
 
-    /// None when it is chosen already.
+    /// None for a mode that it is in already. A server can name a model that it does not use, so that one is always said
+    /// (github.com/github/copilot-cli/issues/5363).
     pub fn change(&self, what: What, wanted: &str) -> Res<Option<Change>> {
         let (all, present) = self.offers(what);
         let found = all
@@ -80,7 +81,7 @@ impl Now {
         let (value, _) = found.ok_or_else(|| {
             format!("{} does not offer this {} here, so nothing was sent.", self.provider.name, what.names()[1])
         })?;
-        if present == Some(value) {
+        if matches!(what, What::Mode) && present == Some(value) {
             return Ok(None);
         }
         Ok(Some(match (self.option(what), what) {
@@ -90,6 +91,17 @@ impl Now {
             (None, What::Mode) => ("session/set_mode", json!({"sessionId": self.id, "modeId": value})),
             (None, _) => ("session/set_model", json!({"sessionId": self.id, "modelId": value})),
         }))
+    }
+
+    /// A server can say yes and stay with what it had.
+    pub fn follows(&self, what: What, wanted: &str) -> Res<()> {
+        match self.offers(what).1.map(|now| self.plain(what, now)) {
+            Some(now) if now != wanted => {
+                Err(format!("{} did not change the {}, so nothing was sent.", self.provider.name, what.names()[1])
+                    .into())
+            }
+            _ => Ok(()),
+        }
     }
 
     /// Copilot's own switch for its mode without checks, and Kiro's for changing files unasked, which is on in every

@@ -215,7 +215,8 @@ impl Session {
         let mode = choice.mode.as_ref().map(|mode| json!({ "subtype": "set_permission_mode", "mode": mode }));
         for change in [model, effort, mode].into_iter().flatten() {
             let mode = change["mode"].as_str().map(String::from);
-            self.ask(change, QUICK).map_err(|why| {
+            // Claude Code itself takes up to 15 seconds to check a model (code.claude.com/docs/en/errors).
+            self.ask(change, SLOW).map_err(|why| {
                 format!("Claude Code did not take this choice, so nothing was sent. {}", clip(&clean(&why), 300))
             })?;
             if mode.is_some() {
