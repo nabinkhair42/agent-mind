@@ -266,3 +266,8 @@ fn a_sub_agent_belongs_to_the_session_that_started_it() {
     assert_eq!((read(&mut store), read(&mut store)), (0, 0), "and they do not come back");
     std::fs::remove_dir_all(home).unwrap();
 }
+
+#[test]
+fn a_first_row_that_is_no_object_starts_no_sub_agent() {
+    assert!(started(br#"["subagent"]"#).is_none());
+}

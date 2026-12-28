@@ -49,7 +49,10 @@ impl Task {
             file.seek(SeekFrom::Start(long))?;
             let mut bytes = Vec::new();
             file.take(LONGEST_OUTPUT as u64).read_to_end(&mut bytes)?;
-            Ok(String::from_utf8_lossy(&bytes).into_owned())
+            let text = String::from_utf8_lossy(&bytes);
+            // The first line can begin in the middle of a secret, which the filter does not know then.
+            let whole = if long > 0 { text.split_once(['\n', '\r']).map_or("", |(_, rest)| rest) } else { &text };
+            Ok(whole.into())
         };
         let found = self.printed.as_ref().and_then(|path| read(path).ok()).map(|text| end_of(&text));
         let (text, cut) = found.unzip();

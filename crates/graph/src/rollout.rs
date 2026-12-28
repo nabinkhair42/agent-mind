@@ -88,7 +88,7 @@ fn started(first: &[u8]) -> Option<(Value, String)> {
         return None;
     }
     let mut row: Value = serde_json::from_slice(first).ok()?;
-    let about = row["payload"].take();
+    let about = row.get_mut("payload")?.take();
     let by = &about["source"]["subagent"];
     let parent = about["parent_thread_id"].as_str().or(by["thread_spawn"]["parent_thread_id"].as_str());
     let parent = parent.filter(|id| !by.is_null() && is_id(id) && about["id"] != **id)?.to_string();

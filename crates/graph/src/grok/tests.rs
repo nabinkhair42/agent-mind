@@ -212,8 +212,11 @@ fn a_session_of_version_2_is_read() {
         ["Look for the cart", "It is in src."]
     );
     assert_eq!(column(&store, USED), ["session:a grok-4.7 100 20 9 2 0", "session:a grok-4.7 10 20 9 2 0"]);
-    std::fs::write(about.join("usage.json"), "{\"turns\": [").unwrap(); // Caught while it is written.
-    ingest(&mut store, &dir);
+    // Caught while it is written, and in a form that nobody knows.
+    for usage in ["{\"turns\": [", "[7]"] {
+        std::fs::write(about.join("usage.json"), usage).unwrap();
+        ingest(&mut store, &dir);
+    }
     assert_eq!(column(&store, USED).len(), 2);
     std::fs::remove_dir_all(&dir).unwrap();
 }
@@ -235,5 +238,20 @@ fn a_damaged_session_does_not_stop_the_reader() {
     std::fs::write(log.with_file_name("summary.json"), "[]").unwrap();
     ingest(&mut store, &dir);
     assert_eq!(column(&store, "SELECT body FROM node WHERE kind = 'message'"), ["Hello"]);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn a_long_answer_stays_one_message_however_often_it_is_read() {
+    let (dir, mut store) = setup("long");
+    let log = dir.join("sessions").join("x").join("a").join(LOG);
+    let mut rows = vec![chunk(1, "user_message", "Tell me all", json!({"promptIndex": 0}))];
+    for second in 2..6 {
+        rows.push(chunk(second, "agent_message", &format!("part {second} {}", "x".repeat(700_000)), Value::Null));
+        write(&log, &rows);
+        ingest(&mut store, &dir);
+    }
+    let said = column(&store, "SELECT substr(body, 1, 7) FROM node WHERE kind = 'message' ORDER BY at, rowid");
+    assert_eq!(said, ["Tell me", "part 2"]);
     std::fs::remove_dir_all(&dir).unwrap();
 }

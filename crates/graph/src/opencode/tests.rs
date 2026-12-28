@@ -360,6 +360,8 @@ fn one_message_is_read_without_the_list_of_sessions() {
     assert!(Database::open(&db).is_err(), "the sessions cannot be listed");
     assert_eq!(between(&db, "s", "a", "b").unwrap().unwrap(), [json!({"type":"text","text":"So"})]);
     assert_eq!(files(&db, "a").unwrap().0, json!([{"uri":"media:00"}]));
+    theirs.execute("INSERT INTO session_message VALUES ('c', 's', 'user', 3, 1, 1, '[1]')", []).unwrap();
+    assert_eq!(files(&db, "c").unwrap().0, json!([]), "a message in another form has none");
     drop(theirs);
     std::fs::remove_dir_all(dir).unwrap();
 }

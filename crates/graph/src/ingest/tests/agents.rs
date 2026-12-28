@@ -420,3 +420,22 @@ fn threads_codex_imported_are_not_read_twice() {
     drop(store);
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn an_imported_thread_with_an_odd_time_is_read() {
+    let (dir, mut store) = setup("odd-import");
+    let list = json!({"records": [{"imported_thread_id": A, "source_path": dir.join("deleted.jsonl")}]});
+    std::fs::write(dir.join("external_agent_session_imports.json"), list.to_string()).unwrap();
+    let path = dir.join(format!("sessions/2026/12/24/rollout-2026-12-24T00-00-00-{A}.jsonl"));
+    let row =
+        |kind: &str, payload: Value| json!({"type":kind,"timestamp":"2026-12-24T00:00:00.000Z","payload":payload});
+    let rows = [
+        row("event_msg", json!({"type":"task_started","started_at":i64::MAX})),
+        row("response_item", json!({"type":"message","role":"user","content":[{"text":"copied"}]})),
+    ];
+    write(&path, &rows);
+    assert!(Ingester::new().file(&mut store, Agent::Codex, &path).unwrap());
+    assert_eq!(messages(&store), ["copied"]);
+    drop(store);
+    std::fs::remove_dir_all(dir).unwrap();
+}

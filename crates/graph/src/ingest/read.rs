@@ -235,7 +235,7 @@ impl Ingester {
             let (beside, now) = grok::beside(tx, file.plain, file.state.1, pass)?;
             pass.beside = Some(beside);
             used = if now.model.is_some() { now } else { used };
-            grok::resume(pass, tail);
+            grok::resume(pass, file.path, tail)?;
         }
         if agent == Agent::Cline {
             cline::beside(tx, file.plain, pass)?;
@@ -514,7 +514,7 @@ fn time(tx: &Transaction, agent: Agent, pass: &mut Pass, row: &Value) -> Res<Str
     let mut at = row["timestamp"].as_str().unwrap_or_default().to_string();
     let copied = row["type"] == "response_item" && row["payload"]["id"].is_null();
     if let (Some(_), Some(turn), true) = (pass.imported, pass.turn, copied) {
-        at = tx.query_row("SELECT strftime('%Y-%m-%dT%H:%M:%fZ', ?1, 'unixepoch')", [turn], |r| r.get(0))?;
+        at = iso(tx, &turn.into())?;
     }
     if agent == Agent::Antigravity {
         at = iso(tx, &row["created_at"])?;

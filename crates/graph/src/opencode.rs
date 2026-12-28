@@ -273,7 +273,7 @@ pub fn next(db: &Path, session: &str, message: &str) -> Res<Option<String>> {
 pub(crate) fn files(db: &Path, message: &str) -> Res<(Value, String)> {
     let Some((theirs, tables)) = connect(db)? else { return Ok(Default::default()) };
     let data: String = theirs.query_row(tables.message, [message], |r| r.get(0))?;
-    let files = serde_json::from_str::<Value>(&data)?["files"].take();
+    let files = serde_json::from_str::<Value>(&data)?.get_mut("files").map(Value::take).unwrap_or_default();
     if !files.is_null() {
         return Ok((files, data));
     }

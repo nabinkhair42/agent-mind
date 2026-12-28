@@ -122,13 +122,8 @@ pub(crate) fn complete(tx: &Transaction, row: &mut Value) -> Result<()> {
         row["timestamp"] =
             tx.query_row("SELECT strftime('%Y-%m-%dT%H:%M:%fZ', ?1)", [at], |r| r.get::<_, Option<String>>(0))?.into();
     }
-    for (place, part) in row["message"]["content"]
-        .as_array_mut()
-        .into_iter()
-        .flatten()
-        .enumerate()
-        .filter(|(_, part)| part["type"] == "tool_use")
-    {
+    let parts = row.pointer_mut("/message/content").and_then(Value::as_array_mut).into_iter().flatten();
+    for (place, part) in parts.enumerate().filter(|(_, part)| part["type"] == "tool_use") {
         part["id"] = place.to_string().into();
     }
     Ok(())

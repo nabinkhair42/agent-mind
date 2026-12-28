@@ -2,13 +2,15 @@
 //! what it tells over the Agent Client Protocol. Neither was tried with a real Grok Build, see `docs/agents.md`.
 
 use crate::cursor::{self, Tool};
-use crate::ingest::{Event, Pass, can_commit, edited, iso, read_json, said};
+use crate::ingest::{Event, Pass, can_commit, edited, iso, open_alone, read_json, said};
 use crate::kiro::{Beside, name};
 use crate::models::Choice;
 use crate::turns::Why;
 use regex::bytes::Regex;
 use rusqlite::{Result, Transaction};
 use serde_json::{Value, json};
+use std::borrow::Cow;
+use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 
@@ -103,8 +105,8 @@ pub(crate) fn turns(path: &Path) -> Vec<Value> {
     if first_version(path) {
         return Vec::new();
     }
-    match read_json(&folder(path, &session_id(path)).join("usage.json"))["turns"].take() {
-        Value::Array(turns) => turns,
+    match read_json(&folder(path, &session_id(path)).join("usage.json")).get_mut("turns").map(Value::take) {
+        Some(Value::Array(turns)) => turns,
         _ => Vec::new(),
     }
 }
@@ -177,21 +179,34 @@ pub(crate) fn join(pass: &mut Pass, start: u64, row: &mut Value) {
 }
 
 /// Finds the message that the part already read ends with. The next row can go on with it.
-pub(crate) fn resume(pass: &mut Pass, tail: &[u8]) {
-    let (mut start, mut rows) = (pass.src.offset, Vec::<(u64, Value)>::new());
-    for line in tail.split_inclusive(|b| *b == b'\n').rev() {
-        start = start.saturating_sub(line.len() as u64);
-        if !wanted(line) {
-            continue;
+pub(crate) fn resume(pass: &mut Pass, path: &Path, tail: &[u8]) -> io::Result<()> {
+    let (end, mut read) = (pass.src.offset, Cow::from(tail));
+    let mut from = end.saturating_sub(tail.len() as u64);
+    let mut rows = loop {
+        let (mut start, mut rows) = (end, Vec::<(u64, Value)>::new());
+        for line in read.split_inclusive(|b| *b == b'\n').rev() {
+            start = start.saturating_sub(line.len() as u64);
+            if !wanted(line) {
+                continue;
+            }
+            let row: Value = serde_json::from_slice(line).unwrap_or_default();
+            if !same(&row, rows.last().map_or(&row, |(_, next)| next)) {
+                break;
+            }
+            rows.push((start, row));
         }
-        let row: Value = serde_json::from_slice(line).unwrap_or_default();
-        if !same(&row, rows.last().map_or(&row, |(_, next)| next)) {
-            break;
+        if from == 0 || start > from {
+            break rows;
         }
-        rows.push((start, row));
-    }
+        // The message can begin before this part.
+        from = from.saturating_sub(end - from);
+        let mut more = Vec::new();
+        open_alone(path, from)?.take(end - from).read_to_end(&mut more)?;
+        read = more.into();
+    };
     rows.iter_mut().rev().for_each(|(start, row)| join(pass, *start, row));
     pass.key = None;
+    Ok(())
 }
 
 /// The program writes some prompts itself, for example when a command in the background ended.

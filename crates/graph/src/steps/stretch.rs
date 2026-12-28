@@ -115,7 +115,8 @@ impl Stretch {
                 row = Value::Null; // It belongs to another one of the same transcript.
             }
             // A call of Antigravity's has no id, so its place is one, for `Record::output`.
-            for (n, call) in row["tool_calls"].as_array_mut().into_iter().flatten().enumerate() {
+            let calls = row.get_mut("tool_calls").and_then(Value::as_array_mut).into_iter().flatten();
+            for (n, call) in calls.enumerate().filter(|(_, call)| call.is_object()) {
                 call["id"] = format!("{place}.{n}").into();
             }
             let number = row["step_index"].as_i64().filter(|_| to.is_none()).map(|n| format!("s{n}"));

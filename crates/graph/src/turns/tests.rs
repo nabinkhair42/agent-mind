@@ -122,3 +122,20 @@ fn the_wider_of_two_forms_says_what_codex_may_do() {
         assert_eq!(Rights::of_codex(&json!({ "sandbox_policy": old, "permission_profile": new })), want, "{old} {new}");
     }
 }
+
+#[test]
+fn a_stop_without_a_time_keeps_no_other_session_from_being_told() {
+    let store = Store::open(Path::new(":memory:")).unwrap();
+    stops(&store.conn, "other", Why::Stopped).unwrap();
+    let mut turn = Turn::default();
+    turn.stops("", Why::Stopped, None);
+    turn.save(&store.conn, "s").unwrap();
+    assert_eq!((why(&store), paused(&store.conn).unwrap().len()), (Some((Why::Stopped, None)), 2));
+    go_on(&store.conn, "s").unwrap();
+    assert_eq!(why(&store), None);
+    turn.fails("soon", Why::Error, None, &"made up".into());
+    turn.save(&store.conn, "s").unwrap();
+    assert!(take_errors(&store.conn).is_ok());
+    turn.answers("2026-01-01T00:00:00.000Z");
+    assert_eq!(turn, Turn::default());
+}

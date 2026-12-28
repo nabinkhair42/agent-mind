@@ -507,3 +507,11 @@ fn an_agent_that_does_not_answer_on_another_device_leaves_its_sessions_unknown()
         assert_eq!(state(session, agent), "Finished", "{session}");
     }
 }
+
+#[test]
+fn credit_until_a_time_that_cannot_be_does_not_hide_the_session() {
+    let store = graph(&[("s", "Cart", &now())], "");
+    let sql = "INSERT INTO turn(session, paused, why, until) VALUES ('s', ?1, 'credit', 1798091000000000)";
+    store.conn.execute(sql, [now()]).unwrap();
+    assert!(store.read("s", None, "me", "agentmind").unwrap().contains("it is out of credit, so its follow-ups wait"));
+}

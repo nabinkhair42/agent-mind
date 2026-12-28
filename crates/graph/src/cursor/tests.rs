@@ -197,3 +197,15 @@ fn its_files_are_known_from_paths_of_every_system() {
     }
     assert_eq!(Agent::of_source("/h/.claude/projects/-h-agent-transcripts/a.jsonl"), Agent::Claude);
 }
+
+#[test]
+fn a_row_in_another_form_does_not_hide_the_others() {
+    let (dir, mut store) = setup("odd-rows");
+    let log = dir.join("projects").join("none-shop").join(LOGS).join("a").join("a.jsonl");
+    let odd = [json!(3), json!(["role"]), json!({"role":"user","message":"Add coupons"})];
+    write(&log, &[&odd[..], &[says("user", "<user_query>Add taxes</user_query>")]].concat());
+    Ingester::new().file(&mut store, Agent::Cursor, &log).unwrap();
+    assert_eq!(column(&store, "SELECT body FROM node WHERE kind = 'message'"), ["Add taxes"]);
+    drop(store);
+    std::fs::remove_dir_all(dir).unwrap();
+}

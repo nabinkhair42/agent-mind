@@ -1,5 +1,6 @@
 //! Read from the transcripts, and private to this computer, like `source`.
 
+use crate::live::seconds;
 use crate::secrets::clean;
 use crate::store::clip;
 use rusqlite::{Connection, OptionalExtension, Result, Row, params};
@@ -145,6 +146,8 @@ impl Turn {
     }
 
     pub fn stops(&mut self, at: &str, why: Why, until: Option<i64>) {
+        // Without a proper time no query could tell of this session or any other. So it counts as the oldest.
+        let at = if seconds(at).is_some() { at } else { "1970-01-01T00:00:00.000Z" };
         // The mod of Claude Code can have said it before the transcript was read. The reason here is the better one.
         let since = self.paused.take().filter(|since| since.as_str() > at);
         (self.paused, self.why, self.until) = (Some(since.unwrap_or_else(|| at.into())), Some(why), until);

@@ -248,7 +248,7 @@ impl Store {
             .until
             .map(|until| {
                 self.conn.query_row(
-                    "SELECT ' until ' || strftime('%Y-%m-%d %H:%M', ?1, 'unixepoch', 'localtime')",
+                    "SELECT coalesce(' until ' || strftime('%Y-%m-%d %H:%M', ?1, 'unixepoch', 'localtime'), '')",
                     [until],
                     |r| r.get::<_, String>(0),
                 )

@@ -460,9 +460,18 @@ fn copilot_and_antigravity_steps_are_read_too() {
         &mut store,
         Agent::Antigravity,
         &path,
-        &[step(1, "USER_EXPLICIT", "USER_INPUT", "Test it"), plan, step(3, "MODEL", "PLANNER_RESPONSE", "It works.")],
+        &[
+            step(1, "USER_EXPLICIT", "USER_INPUT", "Test it"),
+            plan,
+            json!(["odd"]),
+            json!({"type":"PLANNER_RESPONSE","tool_calls":["odd"]}),
+            step(3, "MODEL", "PLANNER_RESPONSE", "It works."),
+        ],
     );
-    assert_eq!(words(&before(&store, "It works.").unwrap()), ["Thought : The tests first.", "Ran cargo test"]);
+    assert_eq!(
+        words(&before(&store, "It works.").unwrap()),
+        ["Thought : The tests first.", "Ran cargo test", "Used a tool"]
+    );
     drop(store);
     std::fs::remove_dir_all(&dir).unwrap();
 }

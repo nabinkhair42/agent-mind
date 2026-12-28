@@ -55,6 +55,11 @@ fn a_command_in_the_background_is_followed_to_its_end() {
     let text = output.text.unwrap();
     assert!(text.starts_with("first\ncargo test\n") && !text.contains("ghp_0123"), "{text}");
     assert_eq!(all[0].output().text, None, "that is no file of a task");
+    // Only its end is read, which begins in the middle of a secret here.
+    let end = "brafish1 in one line\nDone\n";
+    let long = format!("password=ze{end}{}", "x\r".repeat((LONGEST_OUTPUT - end.len()) / 2));
+    fs::write(file("one"), long).unwrap();
+    assert!(!all[1].output().text.unwrap().contains("brafish1"));
 
     let stop = json!({ "type": "tool_use", "id": "s", "name": "TaskStop", "input": { "task_id": "two" } });
     add(45, json!({ "type": "assistant", "message": { "content": [stop] } }));
