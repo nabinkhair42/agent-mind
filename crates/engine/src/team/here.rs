@@ -286,9 +286,9 @@ impl Handler for Here {
 
     fn context(&self, session: &str) -> Reply<Option<Breakdown>> {
         let written = {
-            let store = held(&self.store);
-            row(&store, session, ["session", "session"])?;
-            usage::written(&store.conn, session).map_err(text)?
+            let (store, session) = (held(&self.store), own(session));
+            row(&store, &session, ["session", "session"])?;
+            usage::written(&store.conn, &session).map_err(text)?
         };
         written.map_or(Ok(None), |written| written.read().map_err(text))
     }
