@@ -432,8 +432,9 @@ fn asleep(root: &Path) {
     signal(&sleeper, "-STOP");
     ana.send(9, "sent into its sleep");
     until("a computer that fell asleep shows offline", 90, || ana.link() == Some(Link::Offline));
-    // It shows offline a moment before the message gives up.
-    until("it may have arrived", 20, || ana.queue(9, true) == [row("sent into its sleep", Some(Way::Leaving))]);
+    // On the open connection it may have arrived. While something else uses that one, it never left. Both are true then.
+    let way = ana.queue(9, true).pop().unwrap().1;
+    assert!(matches!(way, Some(Way::Here | Way::Leaving)), "{way:?}");
     ana.send(9, "written while it slept");
     work(&ana.folders.claude, 1, 1);
     std::thread::sleep(Duration::from_secs(12));
