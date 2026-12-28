@@ -86,8 +86,8 @@ pub fn agent(name: &str, args: &[String]) {
     }
 }
 
-/// Codex's shared server behind `codex app-server proxy`. It has the session that the file `shared` names, whose turn runs
-/// while there is a file `turn`.
+/// Codex's shared server behind `codex app-server proxy`. It has the session that the file `shared` names, whose turn
+/// runs while there is a file `turn`.
 fn shared_server(file: &dyn Fn(&str) -> PathBuf) {
     let (mut stdin, mut stdout) = (std::io::stdin().lock(), std::io::stdout().lock());
     let mut line = String::new();

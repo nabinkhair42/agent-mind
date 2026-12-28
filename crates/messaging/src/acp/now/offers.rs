@@ -1,5 +1,3 @@
-//! What a session of the Agent Client Protocol offers to choose: its models, how hard they think, and its modes.
-
 use super::Now;
 use crate::Res;
 use crate::acp::provider::unchecked;
@@ -41,7 +39,7 @@ impl Now {
         self.options.iter().find(|option| option["category"] == what.names()[0] && option["type"] != "boolean")
     }
 
-    /// The values to choose from, each with its name, and the present one.
+    /// Each value with its name, and the present value.
     pub(super) fn offers(&self, what: What) -> (Vec<(&str, &str)>, Option<&str>) {
         let of = |all: &'static str, id: &'static str| {
             let older =
@@ -65,7 +63,7 @@ impl Now {
         if let What::Mode = what { self.provider.mode(value) } else { value }
     }
 
-    /// The request that chooses a value. None when it is chosen already.
+    /// None when it is chosen already.
     pub fn change(&self, what: What, wanted: &str) -> Res<Option<Change>> {
         let (all, present) = self.offers(what);
         let found = all
@@ -87,13 +85,14 @@ impl Now {
         }))
     }
 
-    /// Copilot's own switch for its mode without checks, and Kiro's for changing files unasked, which is on in every new session.
+    /// Copilot's own switch for its mode without checks, and Kiro's for changing files unasked, which is on in every
+    /// new session.
     fn switch(&self) -> Option<&Value> {
         self.options.iter().find(|option| option["id"] == "allow_all" || option["id"] == "autopilot")
     }
 
-    /// What takes a session back that would do everything unasked, unless the person wants that. Nobody sits beside it to stop
-    /// a mistake.
+    /// What takes a session back that would do everything unasked, unless the person wants that. Nobody sits beside it
+    /// to stop a mistake.
     pub fn safer(&self) -> Res<Vec<Change>> {
         let wanted = if self.free { "on" } else { "off" };
         if self.free && self.switch().is_none() && !self.provider.opens_free() {
@@ -175,7 +174,7 @@ impl Now {
     }
 }
 
-/// The values of an option. A server can put them into groups.
+/// A server can put them into groups.
 fn values(option: &Value) -> Vec<(&str, &str)> {
     let all = option["options"].as_array().into_iter().flatten();
     let one = all.flat_map(|one| one["options"].as_array().map_or_else(|| std::slice::from_ref(one), Vec::as_slice));

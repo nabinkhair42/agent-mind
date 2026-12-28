@@ -17,7 +17,6 @@ use std::{env, fs};
 const CLAUDE: &str = "11111111-0000-4000-8000-000000000001";
 const CODEX: &str = "22222222-0000-7000-8000-000000000002";
 const COPY: &str = "33333333-0000-7000-8000-000000000003";
-/// The first bytes of a PNG, and the same in base64.
 const PNG: &[u8] = b"\x89PNG\r\n\x1a\nmade up";
 const PICTURE: &str = "iVBORw0KGgptYWRlIHVw";
 
@@ -173,7 +172,6 @@ fn a_copy_goes_on_from_one_message() {
     let files = || fs::read_dir(&claude).unwrap().count();
     let before = fs::read(&transcript).unwrap();
 
-    // Claude Code: up to and with an answer.
     let copy = fork_at(&store, &homes, CLAUDE, &key(CLAUDE, "First."), "Go on").unwrap();
     let asked = read("claude-asked");
     assert_eq!(asked["in"], json!(project.canonicalize().unwrap()));
@@ -200,7 +198,6 @@ fn a_copy_goes_on_from_one_message() {
         "it is in the graph at once"
     );
 
-    // An edit leaves the message out, and its picture comes along.
     let chosen = Choice::new(Some("opus"), None);
     let copy = edit(&store, &homes, CLAUDE, &key(CLAUDE, "[Picture]\nTwo"), "Two, better", &chosen).unwrap();
     assert_eq!(read("claude-asked")["args"][4], "--resume-session-at=row-2");
@@ -210,7 +207,6 @@ fn a_copy_goes_on_from_one_message() {
     let model: String =
         store.conn.query_row("SELECT choice FROM follow_up WHERE session = ?1", [&copy], |r| r.get(0)).unwrap();
     assert_eq!(Choice::from_body(&model), chosen);
-    // Nothing stands before the first one, so a new session begins.
     fs::write(
         root.join(".claude.json"),
         json!({ "projects": { project.to_str().unwrap(): { "hasTrustDialogAccepted": true } } }).to_string(),
@@ -221,7 +217,6 @@ fn a_copy_goes_on_from_one_message() {
     assert_eq!(read("said"), "One, better");
     end_ours();
 
-    // Codex cuts at a turn.
     assert_eq!(fork_at(&store, &homes, CODEX, &key(CODEX, "First."), "Go on").unwrap(), COPY);
     let asked = read("codex-asked");
     assert_eq!(
@@ -236,7 +231,6 @@ fn a_copy_goes_on_from_one_message() {
         json!({ "threadId": CODEX, "beforeTurnId": "turn-20", "excludeTurns": true })
     );
 
-    // Nothing is asked for any of these.
     fs::remove_file(root.join("codex-asked")).unwrap();
     let there = files();
     let refused = |done: Result<String, agentmind_messaging::Error>| done.unwrap_err().to_string();
@@ -258,7 +252,6 @@ fn a_copy_goes_on_from_one_message() {
     assert!(refused(fork_at(&store, &homes, "--x", "0.0", "Go on")).contains("not on this computer"));
     assert!(!root.join("codex-asked").exists() && files() == there);
 
-    // An agent that copies everything is found out, and nothing goes on.
     fs::write(root.join("whole"), "").unwrap();
     assert!(refused(fork_at(&store, &homes, CLAUDE, &key(CLAUDE, "First."), "Go on")).contains("Update it"));
     assert_eq!(files(), there, "its copy is gone again");

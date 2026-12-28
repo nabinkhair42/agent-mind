@@ -1,5 +1,5 @@
-//! The transcript of a Cursor session that runs over the protocol. Cursor writes none for these, so AgentMind keeps one in
-//! its own folder, in the form that Cursor's other sessions have. `agentmind::cursor` reads both.
+//! The transcript of a Cursor session that runs over the protocol. Cursor writes none for these, so AgentMind keeps one
+//! in its own folder, in the form that Cursor's other sessions have. `agentmind::cursor` reads both.
 
 use crate::{Res, is_id};
 use agentmind::secrets::clean;
@@ -13,7 +13,7 @@ use std::sync::Mutex;
 
 /// The folder that stands for the project in Cursor's layout. It also says that a transcript is ours.
 pub const PROJECT: &str = "agentmind-acp";
-/// The most that is kept of what one tool printed, in characters.
+/// In characters, of what one tool printed.
 const PRINTED: usize = 100_000;
 
 pub struct Log {
@@ -25,7 +25,6 @@ pub struct Log {
 }
 
 impl Log {
-    /// `data` is AgentMind's own folder.
     pub fn open(data: &Path, session: &str, cwd: &str) -> Res<Self> {
         let home = data.join("cursor");
         let folder = home.join("projects").join(PROJECT).join("agent-transcripts").join(session);
@@ -89,7 +88,7 @@ impl Log {
     }
 }
 
-/// Removes what AgentMind wrote down about a session. Nothing is there for one of another agent.
+/// Nothing is there for a session of another agent.
 pub fn remove(data: &Path, session: &str) {
     let home = data.join("cursor");
     // One name, never a path.

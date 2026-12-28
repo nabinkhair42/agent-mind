@@ -69,9 +69,8 @@ pub fn provider(agent: Agent) -> Option<&'static Provider> {
 pub enum Steers {
     No,
     Asks,
-    /// By another one, which only Copilot has. A second prompt would cut its turn off.
+    /// Only Copilot. A second prompt would cut its turn off.
     Injects,
-    /// By a third one, which only Grok Build has.
     Interjects,
     Prompts,
 }
@@ -84,7 +83,7 @@ impl Provider {
         place.filter(|place| place.is_file()).map_or(self.program.into(), |place| place.to_string_lossy().into_owned())
     }
 
-    /// What AgentMind says about itself. It offers neither files nor a terminal: the agent has its own.
+    /// It offers neither files nor a terminal: the agent has its own.
     pub fn hello(&self) -> Value {
         let mut can = json!({"fs": {"readTextFile": false, "writeTextFile": false}, "terminal": false, "elicitation": {"form": {}}});
         if self.agent == Agent::Cursor {
@@ -94,7 +93,6 @@ impl Provider {
         json!({"protocolVersion": 1, "clientCapabilities": can, "clientInfo": {"name": "agentmind", "title": "AgentMind", "version": env!("CARGO_PKG_VERSION")}})
     }
 
-    /// `hello` is what the program says about itself.
     pub fn steers(&self, hello: &Value) -> Steers {
         match self.agent {
             Agent::Kiro => Steers::Asks,
@@ -105,13 +103,12 @@ impl Provider {
         }
     }
 
-    /// Whether the mode without checks belongs to the program from its start, or to the session from its opening. Copilot has
-    /// an option for it that can change at any time.
+    /// Whether the mode without checks belongs to the program from its start, or to the session from its opening.
+    /// Copilot has an option for it that can change at any time.
     pub fn opens_free(&self) -> bool {
         matches!(self.agent, Agent::Antigravity | Agent::Kiro)
     }
 
-    /// The options that turn it on for the whole program.
     pub fn freeing(&self) -> &'static [&'static str] {
         if self.agent == Agent::Antigravity { &["--dangerously-skip-permissions"] } else { &[] }
     }
@@ -124,8 +121,8 @@ impl Provider {
         }
     }
 
-    /// How the program signs in with what it knows already, for one that waits for that before its first session. The other ways
-    /// open a browser, so they are left to the person. `hello` is its answer to the first request.
+    /// Only for a program that waits for that before its first session, and only with what it knows already. The other
+    /// ways open a browser, so they are left to the person.
     pub fn signs_in(&self, hello: &Value) -> Res<Option<&'static str>> {
         let ways: Vec<&str> =
             hello["authMethods"].as_array().into_iter().flatten().filter_map(|way| way["id"].as_str()).collect();
@@ -153,8 +150,8 @@ impl Provider {
         }
     }
 
-    /// Refuses a session that is open in the provider's own window, or of which that cannot be known. Only AgentMind has
-    /// those of Cursor.
+    /// Refuses a session that is open in the provider's own window, or of which that cannot be known. Only AgentMind
+    /// has those of Cursor.
     pub fn alone(&self, data: &Path, session: &str, transcript: &Path) -> Res<()> {
         match self.agent {
             Agent::Copilot if locks(transcript).into_iter().any(runs) => Err(Blocked::OpenElsewhere.into()),
@@ -205,7 +202,8 @@ fn locks(transcript: &Path) -> Vec<u32> {
         .collect()
 }
 
-/// Whether another program has a session of Kiro open. Kiro itself loads it all the same, and what both write gets mixed up.
+/// Whether another program has a session of Kiro open. Kiro itself loads it all the same, and what both write gets
+/// mixed up.
 // shortcut: the file is not documented (seen with 3.14.0), use a list of open sessions when Kiro has one.
 fn leased(transcript: &Path, session: &str) -> bool {
     // The transcript is `sessions/<folder>/<id>/messages.jsonl`.
@@ -232,7 +230,7 @@ fn runs(program: u32) -> bool {
     running(program) != Some(false)
 }
 
-/// The same. None without an answer.
+/// None without an answer.
 pub fn running(program: u32) -> Option<bool> {
     if cfg!(windows) {
         let filter = format!("PID eq {program}");
@@ -242,7 +240,7 @@ pub fn running(program: u32) -> Option<bool> {
     Some(output(Command::new("/bin/kill").args(["-0", &program.to_string()]), QUICK).ok()?.status.success())
 }
 
-/// Whether Antigravity's list has a conversation as open. None when it does not say.
+/// `listed` is Antigravity's own list. None when it does not say.
 fn state(listed: &str, session: &str) -> Option<bool> {
     let row = listed.lines().find(|line| line.split_whitespace().next() == Some(session))?;
     // The title comes last and can hold any word.

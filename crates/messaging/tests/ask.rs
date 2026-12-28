@@ -166,7 +166,6 @@ fn a_copy_answers_or_else_the_graph() {
     std::thread::sleep(Duration::from_secs(5));
     assert!(!root.join("lived").exists(), "what it started is gone too");
 
-    // Nothing is started for any of these.
     does("answers");
     fs::remove_file(root.join("asked")).unwrap();
     store.conn.execute("INSERT INTO turn(session, paused, why, until) VALUES (?1, strftime('%Y-%m-%dT%H:%M:%fZ'), 'credit', unixepoch() + 3600)", [CODEX]).unwrap();

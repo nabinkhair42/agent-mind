@@ -1,5 +1,3 @@
-//! What a session of the Agent Client Protocol is and does at this moment, from what its program tells.
-
 mod offers;
 
 pub use offers::What;
@@ -23,8 +21,8 @@ use std::time::{Duration, Instant};
 
 /// What still comes this soon after a turn belongs to it.
 const AFTERMATH: Duration = Duration::from_secs(1);
-/// A turn that the agent began by itself has no sure end. It counts as over after so long without a word, and while a tool
-/// runs after the longer time, because a server that it started never ends.
+/// A turn that the agent began by itself has no sure end. It counts as over after so long without a word, and while a
+/// tool runs after the longer time, because a server that it started never ends.
 const QUIET: Duration = Duration::from_secs(12);
 const AT_WORK: Duration = Duration::from_secs(10 * 60);
 /// Copilot tells of a command in the background only that it began, so its program is kept so long for it.
@@ -36,9 +34,8 @@ pub enum Note {
     /// It did not take the one with this key after all, or nobody knows it, for this reason.
     Unread(String, String),
     Failed(String),
-    /// Only for the log: its program, and that a stop had to end it.
     Log(Happened, String),
-    /// So much of its context window is used, and so large it is.
+    /// The used part and the size of its context window.
     Fills(i64, i64),
 }
 
@@ -48,7 +45,7 @@ struct Asked {
 }
 
 enum Wants {
-    /// To use a tool, with the answers for yes and no when there are just these.
+    /// With the answers for yes and no when there are just these.
     Tool(Option<[String; 2]>),
     Form(Permission, Value),
 }
@@ -117,7 +114,8 @@ pub struct Now {
     pub data: Option<PathBuf>,
     pub prompts: HashMap<u64, Prompt>,
     pub failed: Option<(u64, Failed)>,
-    /// The follow-ups that Kiro or Grok Build has for the running turn, by its own ids. None: it read one that nobody named yet.
+    /// The follow-ups that Kiro or Grok Build has for the running turn, by its own ids. None: it read one that nobody
+    /// named yet.
     steered: HashMap<String, Option<String>>,
     /// What waits for the person, by our ids.
     asks: HashMap<String, Asked>,
@@ -180,7 +178,7 @@ impl Now {
         self.prompts.get(&number).is_some_and(|prompt| prompt.waits.is_some())
     }
 
-    /// Whether something waits for the person, and whether it is a question that needs words.
+    /// None: nothing waits for the person. True: a question that needs words.
     pub fn asks(&self) -> Option<bool> {
         (!self.asks.is_empty()).then(|| self.asks.values().all(|asked| !matches!(asked.what, Wants::Tool(Some(_)))))
     }
@@ -326,7 +324,6 @@ impl Now {
         }
     }
 
-    /// What only Grok Build tells. Returns what the requests get that nobody answers any more.
     pub fn grok(&mut self, method: &str, params: &Value) -> Vec<Given> {
         let text = |value: &Value| value.as_str().filter(|text| !text.is_empty()).map(String::from);
         let update = &params["update"];
@@ -358,7 +355,7 @@ impl Now {
         !self.behind.is_empty() || self.began_behind.is_some_and(|at| at.elapsed() < SERVES)
     }
 
-    /// The agent has read the follow-up with this id of its own. That can come before it names the id.
+    /// The agent has read the follow-up with this id. That can come before it names the id.
     fn injected(&mut self, id: &str) {
         match self.steered.remove(id) {
             Some(key) => self.notes.extend(key.map(Note::Read)),
@@ -366,7 +363,7 @@ impl Now {
         }
     }
 
-    /// The agent has a follow-up for the running turn. It may have read it already.
+    /// It may have read it already.
     pub fn steered(&mut self, id: &str, key: &str) {
         match self.steered.remove(id) {
             Some(None) => self.notes.push(Note::Read(key.into())),
@@ -374,7 +371,7 @@ impl Now {
         }
     }
 
-    /// A piece of the words or the thought. Without an id from the server, another kind of thing in between begins a new one.
+    /// Without an id from the server, another kind of thing in between begins a new one.
     fn piece(&mut self, thought: bool, update: &Value) {
         let Some(text) = update["content"]["text"].as_str().filter(|text| !text.is_empty()) else { return };
         let named = update["messageId"].as_str();
@@ -458,7 +455,7 @@ impl Now {
         log.tool(id, name, json!({field: about}), failed, &output(call));
     }
 
-    /// The agent asks before it uses a tool. The name of the question is random, and only a page of this session hears it.
+    /// The name of the question is random, and only a page of this session hears it.
     pub fn asked(&mut self, request: &Value, params: &Value) {
         let (_, call, _) = self.call(&params["toolCall"]);
         self.whole();
@@ -468,7 +465,7 @@ impl Now {
         self.tell(Did::Wants(permission(id, &call, &params["options"])));
     }
 
-    /// The agent asks in words. False when nobody can answer that here.
+    /// False when nobody can answer that here.
     pub fn elicits(&mut self, request: &Value, params: &Value) -> bool {
         let Some(asked) = form(name(), params) else { return false };
         self.whole();
@@ -478,7 +475,7 @@ impl Now {
         true
     }
 
-    /// What the agent gets for the answer of a person. None when it did not offer that, or does not wait for it.
+    /// None when the agent did not offer that, or does not wait for it.
     pub fn permitted(&mut self, id: &str, answer: &Answer) -> Option<Given> {
         let result = self.asks.get(id)?.answer(answer)?;
         let Asked { request, .. } = self.asks.remove(id)?;
@@ -492,7 +489,7 @@ impl Now {
         asks.into_values().map(Asked::cancel).collect()
     }
 
-    /// A prompt was answered, which is the only sure end of its turn. Returns what the requests get that nobody answers any more.
+    /// The answer to a prompt is the only sure end of its turn.
     pub fn answered(&mut self, number: u64, how: Result<Value, Failed>) -> Vec<Given> {
         if !self.prompts.contains_key(&number) {
             return Vec::new(); // To a question that nobody waits for any more.
@@ -521,7 +518,6 @@ impl Now {
         self.end()
     }
 
-    /// The program is gone, and the turn with it. `code` is how it ended, when it said so.
     pub fn lost(&mut self, code: Option<i32>) {
         if !self.stops {
             let begun = self.own || self.prompts.values().any(|prompt| prompt.waits.is_none());
@@ -543,7 +539,7 @@ impl Now {
         self.heard.leave();
     }
 
-    /// The turn is over. Returns what the requests get that nobody answers any more.
+    /// Returns what the requests get that nobody answers any more.
     pub fn end(&mut self) -> Vec<Given> {
         let ran = self.turn.is_some();
         self.whole();

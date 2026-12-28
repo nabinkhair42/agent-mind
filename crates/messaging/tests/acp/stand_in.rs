@@ -238,7 +238,6 @@ pub fn agent(name: &str, args: &[String]) {
                     say(json!({ "jsonrpc": "2.0", "id": turn.take(), "result": { "stopReason": "end_turn" } }));
                 }
             }
-            // The answer to a permission.
             "" => {
                 note(name, &format!("chosen {}", got["result"]["outcome"]["optionId"].as_str().unwrap_or("nothing")));
                 update(

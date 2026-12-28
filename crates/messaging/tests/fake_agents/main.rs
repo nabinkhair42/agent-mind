@@ -170,7 +170,6 @@ fn fake_agents_receive_exactly_what_the_user_wrote() {
         )
         .unwrap();
 
-    // What Codex got: its last request of this kind, and the last words.
     let codex = |method: &str| -> Value {
         let rows = read("codex-got");
         let mut rows = rows.lines().rev().map(|row| serde_json::from_str::<Value>(row).unwrap());
@@ -178,7 +177,6 @@ fn fake_agents_receive_exactly_what_the_user_wrote() {
     };
     let codex_heard = || -> String { serde_json::from_str(read("codex-said").lines().last().unwrap()).unwrap() };
 
-    // Meanwhile, one that says nothing to its task.
     let (graph, folder, data) = (root.join("graph.db"), cwd.to_string(), root.clone());
     let stuck = std::thread::spawn(move || {
         start(
@@ -211,7 +209,6 @@ fn fake_agents_receive_exactly_what_the_user_wrote() {
         );
         let said: String = serde_json::from_str(read("said").lines().last().unwrap()).unwrap();
         assert_eq!(said, text);
-        // What every session gets stands before it.
         let (from, to) = (args[10..at].join("|"), args[at + 4..].join("|"));
         format!("{from}|{to}").replace(&id, "new")
     };
@@ -398,7 +395,8 @@ fn fake_agents_receive_exactly_what_the_user_wrote() {
     );
     fs::remove_dir_all(homes.vscode.join("agent-host")).unwrap();
 
-    // Codex's shared server tells what a session does, for as long as somebody wants to know. The other sessions are not in it.
+    // Codex's shared server tells what a session does, for as long as somebody wants to know. The other sessions are
+    // not in it.
     let socket = codex_home.join("app-server-control/app-server-control.sock");
     fs::create_dir_all(socket.parent().unwrap()).unwrap();
     for (file, text) in [(socket.clone(), ""), (root.join("shared"), id), (root.join("turn"), "")] {
@@ -423,7 +421,6 @@ fn fake_agents_receive_exactly_what_the_user_wrote() {
         "to resume it would open it there"
     );
 
-    // It takes words into the turn that runs. When that is over by then, they go the normal way.
     let now = |text: &str| {
         let row = enqueue(&store, id, text).unwrap();
         send_now(&store, id, row).unwrap();
@@ -445,9 +442,7 @@ fn fake_agents_receive_exactly_what_the_user_wrote() {
     fs::write(root.join("no-turns"), "").unwrap();
     assert_eq!((now("not this way"), read("steered")), (1, "only the first one".into()));
     assert!(read("codex-queue").ends_with(&format!("queue|--thread|{id}|--message=not this way|")));
-    // A stop ends the turn that was meant, and no other.
     fs::remove_file(root.join("no-turns")).unwrap();
-    // Nobody has written in it yet.
     fs::write(root.join("new"), "").unwrap();
     assert!(matches!(&listened(id), (true, heard) if matches!(heard[..], [Did::Rested, Did::Wants(_)])));
     assert_eq!((now("the first words"), read("steered")), (1, "only the first one".into()));
@@ -474,7 +469,6 @@ fn fake_agents_receive_exactly_what_the_user_wrote() {
     assert_eq!([stops("turn-0"), stops("turn-1"), stops("turn-1")], [(true, false), (false, true), (false, true)]);
     store.conn.execute("UPDATE turn SET paused = NULL, why = NULL WHERE session = ?1", [id]).unwrap();
     fs::write(root.join("turn"), "").unwrap();
-    // Another model is chosen before the words go, and without a yes they stay.
     let offered = || session_models(&store, &homes, id).map_err(|e| e.to_string());
     assert_eq!(offered().unwrap()[0].id, "gpt-6-sol");
     let with = |model: &str, text: &str| {
@@ -503,7 +497,6 @@ fn fake_agents_receive_exactly_what_the_user_wrote() {
     assert!(offered().unwrap_err().contains("Change them there"), "another program has it open");
     assert!(with("gpt-6-sol", "never").1.contains("Change them there"));
 
-    // A finished session goes on by itself, also when it was stopped before the follow-up was written.
     let finished = "00000000-0000-7000-8000-000000000002";
     let source = "INSERT INTO source(path, offset, session, cwd, title, custom_title) VALUES (?1, 0, ?2, ?3, '', 0)";
     store.conn.execute(source, [&format!("rollout-2026-01-02T03-04-05-{finished}.jsonl"), finished, cwd]).unwrap();
@@ -526,7 +519,8 @@ fn fake_agents_receive_exactly_what_the_user_wrote() {
     let set = json!({ "threadId": other, "model": "gpt-6-sol", "effort": "low" });
     assert_eq!((codex("thread/resume")["threadId"].as_str(), codex("thread/settings/update")), (Some(other), set));
 
-    // With a mode every part of it is said again, because what is left out would stay. The transcript shows which it is in.
+    // With a mode every part of it is said again, because what is left out would stay. The transcript shows which it is
+    // in.
     let moded = "00000000-0000-7000-8000-00000000000b";
     let file = codex_home.join(format!("sessions/2026/01/02/rollout-2026-01-02T03-04-05-{moded}.jsonl"));
     let turn = |payload: Value| json!({ "type": "turn_context", "payload": payload });
@@ -555,7 +549,6 @@ fn fake_agents_receive_exactly_what_the_user_wrote() {
     assert_eq!(deliver(), 1);
     assert_eq!(codex("thread/settings/update"), as_set(moded, ":read-only", "user"));
 
-    // Without checks after a yes of the person, and then only with their words. A copy of it asks again.
     let row = |at: &str, kind: &str| {
         let meta = json!({ "type": "session_meta", "payload": { "cwd": cwd, "source": "cli" } });
         format!(
@@ -606,7 +599,6 @@ fn fake_agents_receive_exactly_what_the_user_wrote() {
     tell(&store, &homes, None, "/made/up", moded, "from an agent", false).unwrap();
     assert_eq!(deliver(), 1);
 
-    // A teammate starts one only where it is known that it has no full access. What the person wrote behind it goes on.
     let refused = "failed: Only the person at that computer can go on with this session.";
     for (n, rights) in [(4, Some("full")), (5, Some("")), (6, None), (7, Some("write"))] {
         let id = format!("00000000-0000-7000-8000-00000000000{n}");
@@ -626,7 +618,6 @@ fn fake_agents_receive_exactly_what_the_user_wrote() {
         assert!(codex("thread/resume")["threadId"] == *id && !turns::paused(&store.conn).unwrap().contains_key(&id));
     }
 
-    // What the person wrote behind Sam's words goes in when that turn is over, and not in the middle of what follows.
     let began = std::time::Instant::now();
     while deliver() == 0 {
         assert!(began.elapsed() < Duration::from_secs(20), "it never went in");

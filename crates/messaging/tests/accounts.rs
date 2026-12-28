@@ -1,5 +1,5 @@
-//! Two accounts of one agent at the same time, against stand-ins: copies of this program that write down with which folder each
-//! was started.
+//! Two accounts of one agent at the same time, against stand-ins: copies of this program that write down with which
+//! folder each was started.
 
 #![expect(clippy::unwrap_used, reason = "a test ends where something fails")]
 
@@ -36,7 +36,6 @@ fn main() {
     }
 }
 
-/// Those that have one account, with their programs.
 const OTHERS: [(Agent, &str); 6] = [
     (Agent::OpenCode, "opencode"),
     (Agent::Copilot, "copilot"),
@@ -46,7 +45,6 @@ const OTHERS: [(Agent, &str); 6] = [
     (Agent::Antigravity, "agy"),
 ];
 
-/// Says whose login it has, until somebody signs out.
 fn other(name: &str, args: &str) {
     let signed_in = !PathBuf::from(env::var("FAKE").unwrap()).join("signed-out").exists();
     let person = json!({ "email": "ana@shop.test", "firstName": "Ana", "lastName": "Lee" });
@@ -80,7 +78,6 @@ fn other(name: &str, args: &str) {
     }
 }
 
-/// Each stand-in notes its account, whether it got a login by the environment, and what it was asked.
 fn agent(name: &str, args: &[String]) {
     let root = PathBuf::from(env::var("FAKE").unwrap());
     let [variable, token] = if name == "claude" {
@@ -209,7 +206,6 @@ fn two_accounts_never_mix() {
     assert_eq!(state_of(&data, Agent::Claude, false), missing);
     lab.asked("claude");
 
-    // Of each start: whose it was, and whether the token of the environment came along.
     let whose = |asked: Vec<Value>| -> Vec<(bool, bool)> {
         let row = |row: &Value| match row["account"].as_str() {
             Some(folder) => {
@@ -225,7 +221,6 @@ fn two_accounts_never_mix() {
         start_in(&lab.store, &lab.homes, Agent::Claude, &project, account, text, &Choice::default()).unwrap()
     };
 
-    // Two programs at the same time.
     let first = begin(&lab, None, "First");
     assert!(whose(lab.asked("claude")).iter().all(|start| *start == usual));
     let second = begin(&lab, Some(&work), "Second");
@@ -236,7 +231,6 @@ fn two_accounts_never_mix() {
     lab.look(&work.folder, &second);
     [&first, &second].iter().for_each(|id| lab.rests(id));
 
-    // After AgentMind ended, each goes on with its own account.
     end_ours();
     lab.asked("claude");
     for id in [&first, &second] {
@@ -248,7 +242,6 @@ fn two_accounts_never_mix() {
     assert_eq!((whose(of(&first)), whose(of(&second))), (vec![usual], vec![added]));
     [&first, &second].iter().for_each(|id| lab.rests(id));
 
-    // What each lists is asked for each, and one in the background is stopped where it runs.
     let open = "88888888-0000-4000-8000-000000000001";
     let row = json!([{ "pid": 1, "id": "88888888", "sessionId": open, "cwd": project, "kind": "background", "status": "busy" }]);
     fs::write(work.folder.join("rows"), row.to_string()).unwrap();
@@ -263,7 +256,6 @@ fn two_accounts_never_mix() {
     assert_eq!(whose(lab.asked("claude")), [added, added], "it was looked for and stopped in its own account");
     fs::remove_file(work.folder.join("rows")).unwrap();
 
-    // A copy for the other account gets the whole transcript by its path, and the session itself stays.
     let copy = copy_to(&lab.store, &lab.homes, &first, Some(&work), "Continue").unwrap();
     let starts = lab.asked("claude");
     assert!(whose(starts.clone()).iter().all(|start| *start == added));
@@ -322,7 +314,6 @@ fn two_accounts_never_mix() {
     assert_eq!(others(), [const { None }; 6]);
     fs::remove_file(root.join("signed-out")).unwrap();
 
-    // Nothing of a removed account goes to another one, and its sessions can still be read.
     end_ours();
     remove(&data, &work.id).unwrap();
     lab.asked("claude");

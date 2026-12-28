@@ -13,7 +13,7 @@ let turn = [] // What the running turn told since its present answer began, for 
 let shown = '' // What Claude Code's own line says while the turn runs.
 let passed = Promise.resolve() // One piece after the other.
 let ended = Promise.resolve() // AgentMind knows how the last turn ended.
-let over // Says that the turn has ended.
+let over
 let isOver = new Promise((resolve) => { over = resolve })
 let behind = [] // The commands of the turn that a stop from here did not end.
 let does = '' // What AgentMind knows that the session does. Empty before anybody said it.
@@ -35,7 +35,7 @@ async function ours($) {
   return isOurs
 }
 
-// Tells an open page what the turn does. Nothing here waits for it, so the answer is not held up.
+// Nothing waits for it, so the answer is not held up.
 function tell($, told) {
   turn.push(told)
   if (page !== undefined) pass($, [told])
@@ -92,7 +92,7 @@ async function follow($, program) {
   }
 }
 
-// Ends a turn and says so. Without a word from here AgentMind asks Claude Code whether the turn still runs.
+// Without a word from here AgentMind asks Claude Code whether the turn still runs.
 async function stop($, session, turnId) {
   const itsEnd = isOver
   try {
@@ -107,13 +107,13 @@ async function stop($, session, turnId) {
   await $.fs.write(await signal($, session, 'stopped'), turnId)
 }
 
-// Ends a command in the background. Without a word from here it goes on, and AgentMind says so.
+// Without a word from here the command goes on, and AgentMind says so.
 async function endTask($, session, id) {
   await $.tool.call({ tool: 'TaskStop', task_id: id })
   await $.fs.write(await signal($, session, 'stopped'), `ended ${id}`)
 }
 
-// What the session does. The list of Claude Code calls it busy as long as a command runs in the background.
+// The list of Claude Code calls a session busy as long as a command runs in the background.
 async function tellState($, session, status) {
   does = status
   await $.fs.write(await signal($, session, 'state'), status)

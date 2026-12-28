@@ -1,5 +1,3 @@
-//! What a tool call of the Agent Client Protocol is, in the words of AgentMind.
-
 use agentmind::live::Permission;
 use agentmind::steps::Kind;
 use serde_json::Value;
@@ -65,8 +63,8 @@ pub fn output(call: &Value) -> String {
     if shown.is_empty() { said.unwrap_or_default().into() } else { shown }
 }
 
-/// The answers that a request offers for "yes, this once" and "no, this once". None for a question with other choices: one
-/// of Cursor's looks like a permission with several ways to allow it.
+/// The answers that a request offers for "yes, this once" and "no, this once". None for a question with other choices:
+/// one of Cursor's looks like a permission with several ways to allow it.
 pub fn answers(options: &Value) -> Option<[String; 2]> {
     let one = |kind: &str| {
         let mut all = options

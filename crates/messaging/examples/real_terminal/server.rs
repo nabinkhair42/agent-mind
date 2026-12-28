@@ -10,7 +10,6 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 /// What the made-up model runs. Its seconds are only for telling it from others.
 pub const COMMAND: &str = "sleep 37";
 
-/// Returns its address, and goes on until the program ends.
 pub fn start() -> String {
     let server = TcpListener::bind("127.0.0.1:0").unwrap();
     let address = format!("http://{}", server.local_addr().unwrap());

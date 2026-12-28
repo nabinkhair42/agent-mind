@@ -145,7 +145,6 @@ fn sessions_run_over_the_protocol() {
     for (agent, name, session, mode, path) in all {
         let said = start_from(&store, &homes, agent, &cwd, &sam, "Add coupons", &none).unwrap_err().to_string();
         assert!(said.contains("Only the person at that computer") && got(name).is_empty(), "{said}");
-        // A task, with a model and a mode.
         assert_eq!(start(&store, &homes, agent, &cwd, "Add coupons", &choose(mode)).unwrap(), session);
         assert_eq!(has(name, "prompt Add coupons"), 1);
         assert!(got(name).iter().any(|row| row.ends_with(" big")), "{:?}", got(name));
@@ -171,7 +170,6 @@ fn sessions_run_over_the_protocol() {
         );
         assert_eq!(task_models(&homes, agent, None).unwrap().len(), 2);
 
-        // The next words go to the same program, a command too.
         let next = || {
             wait_for("it is free", || {
                 live_sessions(&store, &homes, agent)
@@ -200,7 +198,6 @@ fn sessions_run_over_the_protocol() {
             .map(|window| window.used);
         assert_eq!(window, Some(1200));
 
-        // It asks before it runs something, and only the person says yes, once.
         next();
         enqueue(&store, session, "ask").unwrap();
         go_on(&store, session).unwrap();
@@ -224,7 +221,6 @@ fn sessions_run_over_the_protocol() {
         );
         assert_eq!((has(name, "chosen yes"), has(name, "chosen all")), (1, 0));
 
-        // It asks in words. What nobody can answer here is told so at once.
         enqueue(&store, session, "form").unwrap();
         deliver(&store, &homes, agent).unwrap();
         let page = hear(&homes, agent, session);
@@ -240,7 +236,6 @@ fn sessions_run_over_the_protocol() {
         assert_eq!(has(name, r#"form 8 {"action":"cancel"}"#), 1);
         assert_eq!(has(name, r#"form 7 {"action":"accept","content":{"way":"safe"}}"#), 1);
 
-        // A stop ends the turn, and what waits stays.
         enqueue(&store, session, "wait").unwrap();
         deliver(&store, &homes, agent).unwrap();
         let page = hear(&homes, agent, session);
@@ -271,7 +266,6 @@ fn sessions_run_over_the_protocol() {
             log.into_iter().filter(|what| matches!(what, What::StopAsked | What::StopLate | What::Stopped)).collect();
         assert_eq!(stops, [What::StopAsked, What::StopLate, What::StopAsked, What::Stopped]);
 
-        // AgentMind ends. The session goes on later, never without checks, and not for a teammate.
         end_ours();
         assert!(live_sessions(&store, &homes, agent).unwrap().is_empty());
         fs::write(root.join("listed"), format!("ID STATUS TITLE\n{session} active Add coupons\n")).unwrap();
@@ -350,7 +344,6 @@ fn sessions_run_over_the_protocol() {
             deliver(&store, &homes, agent).unwrap();
             assert_eq!((has(name, "prompt still free"), frees()), (1, 2), "{:?}", got(name));
             next();
-            // Another mode ends it, and then others may write again.
             enqueue_with(&store, session, "checked", &Choice { mode: Some(mode.into()), ..none.clone() }).unwrap();
             deliver(&store, &homes, agent).unwrap();
             next();
@@ -363,7 +356,6 @@ fn sessions_run_over_the_protocol() {
             deliver(&store, &homes, agent).unwrap();
             assert_eq!((status(session).as_str(), frees()), ("sent", 2));
             next();
-            // What follows counts the programs from here.
             fs::write(root.join(name), "runs\nruns\n").unwrap();
         }
 
@@ -378,8 +370,8 @@ fn sessions_run_over_the_protocol() {
         deliver(&store, &homes, agent).unwrap();
         assert!(status(session).contains("Only the person at that computer") && runs(name) == 2, "{}", status(session));
 
-        // An error in the middle of a turn, its program that ends there, and AgentMind that ends: each is told, and "Continue"
-        // can be sent again.
+        // An error in the middle of a turn, its program that ends there, and AgentMind that ends: each is told, and
+        // "Continue" can be sent again.
         for (text, why) in [
             ("break", "could not finish this: The made-up model broke."),
             ("crash", "ended in the middle of this."),
@@ -405,7 +397,6 @@ fn sessions_run_over_the_protocol() {
             assert_eq!((has(name, "prompt Continue"), status(session).as_str()), (before + 1, "sent"));
             next();
         }
-        // What it does without anybody is a turn too: it can ask, and be stopped.
         if agent == Agent::Antigravity {
             let chosen = has(name, "chosen yes");
             enqueue(&store, session, "later").unwrap();
@@ -432,7 +423,6 @@ fn sessions_run_over_the_protocol() {
             assert_eq!(busy(), Some(false));
             next();
         }
-        // One that does not listen is stopped with its program, and that is no error.
         if agent == Agent::Kiro {
             enqueue(&store, session, "deaf").unwrap();
             deliver(&store, &homes, agent).unwrap();
@@ -445,7 +435,6 @@ fn sessions_run_over_the_protocol() {
             assert_eq!((paused(&store.conn).unwrap()[session].why, status(session).as_str()), (Why::Stopped, "sent"));
         }
 
-        // A copy goes on beside it, where the server makes one.
         assert_eq!(copies(&store, &homes, agent, session, false).unwrap(), agent == Agent::Antigravity);
         let copy = fork(&store, &homes, agent, session, "another way").map_err(|e| e.to_string());
         if agent == Agent::Antigravity {

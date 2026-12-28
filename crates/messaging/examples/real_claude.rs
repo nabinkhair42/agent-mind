@@ -2,8 +2,9 @@
 //! little credit of whoever is signed in, so nobody but a person starts it:
 //! `cargo run -p agentmind-messaging --example real_claude -- <new folder> [start|stop|question|quit|offline]...`
 //!
-//! A copy of this program stands in for `claude`. It starts the real one with the smallest model, without the person's settings,
-//! plugins and MCP servers, and names no session but its own. Claude Code keeps the test sessions where it keeps all.
+//! A copy of this program stands in for `claude`. It starts the real one with the smallest model, without the person's
+//! settings, plugins and MCP servers, and names no session but its own. Claude Code keeps the test sessions where it
+//! keeps all.
 
 #![expect(clippy::unwrap_used, reason = "a check ends where something fails")]
 
@@ -145,7 +146,6 @@ impl Lab {
         Self { root, shop, homes, store }
     }
 
-    /// Reads the transcript of one of our own sessions.
     fn look(&mut self, id: &str) -> String {
         let projects = env::home_dir().unwrap().join(".claude/projects");
         let name = self.shop.to_str().unwrap().replace(|c: char| !c.is_ascii_alphanumeric(), "-");

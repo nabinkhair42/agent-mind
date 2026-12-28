@@ -29,7 +29,6 @@ pub fn transcript(home: &Path, id: &str) -> PathBuf {
     home.join("sessions/2026/01/02").join(format!("rollout-2026-01-02T03-04-05-{id}.jsonl"))
 }
 
-/// The rows of a transcript up to its first turn.
 pub fn begins(folder: &Path, sandbox: &str) -> [Value; 2] {
     let meta = json!({ "type": "session_meta", "payload": { "cwd": folder, "source": "vscode" } });
     [meta, context(sandbox)]
@@ -149,7 +148,6 @@ pub fn app_server(args: &[String], home: PathBuf) {
         }
         let done = match got["method"].as_str() {
             Some("initialized") => continue,
-            // The answer to our question.
             None => {
                 codex.tell("serverRequest/resolved", json!({ "requestId": got["id"] }));
                 codex.answers();

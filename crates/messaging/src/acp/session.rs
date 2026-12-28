@@ -1,6 +1,3 @@
-//! One session that a program of AgentMind runs over the Agent Client Protocol: how it opens, what it is asked, and how it
-//! ends. What it tells meanwhile is in `now.rs`.
-
 use super::log::Log;
 use super::now::{Note, Now, Prompt, What};
 use super::provider::{Provider, Steers, notes};
@@ -51,8 +48,7 @@ pub struct Session {
 }
 
 impl Session {
-    /// Starts the program, and in it a session in `folder`. `data` is AgentMind's own folder, and `free` is for the mode
-    /// without checks. Can take a minute.
+    /// `free` is for the mode without checks. Can take a minute.
     pub fn open(data: &Path, provider: &'static Provider, folder: &Path, what: Opens, free: bool) -> Res<Arc<Self>> {
         let asker = notes(data).join("askers").join(local::uuid()?);
         let setup = |command: &mut std::process::Command| {
@@ -211,8 +207,8 @@ impl Session {
         self.news.wait_timeout_while(held(&self.now), limit, |now| !done(now)).unwrap_or_else(|e| e.into_inner()).0
     }
 
-    /// Takes over a model, a strength and a mode, and holds back a session that would do everything unasked, unless the person
-    /// chose just that.
+    /// Takes over a model, a strength and a mode, and holds back a session that would do everything unasked, unless the
+    /// person chose just that.
     pub fn choose(&self, choice: &Choice) -> Res<()> {
         let before = self.free();
         held(&self.now).free = choice.mode.as_deref().map_or(before, modes::unchecked);
@@ -243,8 +239,8 @@ impl Session {
         Ok(())
     }
 
-    /// Gives the agent words of a person, as a turn of its own. An error says that the agent does not have them, or that
-    /// nobody knows.
+    /// Gives the agent words of a person, as a turn of its own. An error says that the agent does not have them, or
+    /// that nobody knows.
     pub fn say(&self, text: &str, pictures: &[Sent], key: &str) -> Res<()> {
         offered(text, || self.wait(LISTS, |now| !now.commands.is_empty()).commands.clone())?;
         let number = {
@@ -284,7 +280,7 @@ impl Session {
         Ok(number)
     }
 
-    /// The same for the turn that runs. False when it is over, so the words need a turn of their own.
+    /// False when the turn is over, so the words need one of their own.
     pub fn steer(&self, text: &str, pictures: &[Sent], key: &str) -> Res<bool> {
         let mut now = held(&self.now);
         if now.turn.is_none() {
@@ -369,7 +365,7 @@ impl Session {
         std::mem::take(&mut held(&self.now).notes)
     }
 
-    /// Removes a session that was only there to ask, where the program can do that, and ends the program.
+    /// For a session that was only there to ask. Not every program can delete one.
     pub fn forget(&self) {
         let _ = self.link.call("session/delete", json!({"sessionId": self.id()}), Duration::from_secs(2));
         self.link.close();

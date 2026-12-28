@@ -1,5 +1,5 @@
-//! A stand-in for `claude -p` with rows of JSON, as Claude Code 2.1.358 says them. What it gets stands in the folder `FAKE`,
-//! and a word in a message says what it does with it.
+//! A stand-in for `claude -p` with rows of JSON, as Claude Code 2.1.358 says them. What it gets stands in the folder
+//! `FAKE`, and a word in a message says what it does with it.
 
 use serde_json::{Value, json};
 use std::io::{BufRead, Write};
@@ -111,7 +111,6 @@ pub fn claude(args: &[String]) {
                 }
             }
             ("control_request", _) => done(json!({})),
-            // The answer to our question.
             ("control_response", _) if asked.take().is_some() => {
                 state("running");
                 say(

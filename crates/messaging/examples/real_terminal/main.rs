@@ -1,8 +1,8 @@
 //! Does with a real Claude Code that is open in a terminal what a person does from AgentMind, through the add-on:
 //! `cargo run -p agentmind-messaging --example real_terminal -- <new folder> [send|stop|command|answer|there|close|own|limit|limit-closed]...`
 //!
-//! It costs nothing and needs no login: the home folder is made up, and this program plays Anthropic's server on this computer.
-//! It also plays `agentmind` for the add-on. `script` gives the terminal, so it runs on macOS and Linux only.
+//! It costs nothing and needs no login: the home folder is made up, and this program plays Anthropic's server on this
+//! computer. It also plays `agentmind` for the add-on. `script` gives the terminal, so it runs on macOS and Linux only.
 
 #![expect(clippy::unwrap_used, reason = "a check ends where something fails")]
 
@@ -42,8 +42,8 @@ const ALL: [Check; 9] = [
 
 fn main() {
     let args: Vec<String> = env::args().skip(1).collect();
-    // Only the first run has no folder in the environment. It hands the folder on that way and not in the arguments again, so
-    // a folder of any name cannot be taken for one of the add-on's own words.
+    // Only the first run has no folder in the environment. It hands the folder on that way and not in the arguments
+    // again, so a folder of any name cannot be taken for one of the add-on's own words.
     let Some(root) = env::var_os("REAL_ROOT") else {
         exit(alone(Path::new(args.first().expect("a new folder")), &args))
     };
@@ -91,7 +91,6 @@ fn alone(root: &Path, args: &[String]) -> i32 {
     me.status().unwrap().code().unwrap_or(1)
 }
 
-/// What the add-on calls, as in the command line.
 fn plays_agentmind(args: &[String]) {
     let data = PathBuf::from(env::var_os("AGENTMIND_HOME").unwrap());
     let arg = |i: usize| args.get(i).map(String::as_str).unwrap_or_default();

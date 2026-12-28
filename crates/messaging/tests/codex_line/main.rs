@@ -1,5 +1,5 @@
-//! What a program of Codex that AgentMind runs does when all goes well, and when it does not, against a stand-in: a copy of
-//! this program.
+//! What a program of Codex that AgentMind runs does when all goes well, and when it does not, against a stand-in: a
+//! copy of this program.
 
 #![expect(clippy::unwrap_used, reason = "a test ends where something fails")]
 
@@ -193,7 +193,6 @@ fn a_task_and_what_follows_it(lab: &mut Lab) {
     lab.look(&id);
     lab.says(&id, "More");
     assert_eq!((lab.last(&id).as_str(), lab.starts()), ("sent", 1), "the same program takes it");
-    // One that is sent now goes into the turn that runs, and the next one waits for its end.
     enqueue(&lab.store, &id, "waits").unwrap();
     assert_eq!(lab.deliver(), 1);
     assert_eq!(lab.live(&id).unwrap().busy, Some(true));
@@ -208,7 +207,6 @@ fn a_task_and_what_follows_it(lab: &mut Lab) {
         (Some("into it"), "waiting")
     );
     lab.stops(&id);
-    // A command is a request of its own, and a skill is named in the words.
     remove(&lab.store, &id, queued(&lab.store, &id).unwrap().pop().unwrap().id).unwrap();
     for command in ["/review the cart", "/ship it"] {
         enqueue_command(&lab.store, &id, command, &Choice::default()).unwrap();
@@ -217,7 +215,6 @@ fn a_task_and_what_follows_it(lab: &mut Lab) {
     }
     assert_eq!(lab.got("review/start")["target"]["instructions"], "the cart");
     assert_eq!(lab.said().last().unwrap(), "$ship it");
-    // A new task begins with a skill in the same way, and with nothing that Codex does not have.
     let begin = |text| start_typed(&lab.store, &lab.homes, Agent::Codex, &lab.shop, None, text, &Choice::default());
     let id = begin("/ship the cart").unwrap();
     assert_eq!(lab.said().last().unwrap(), "$ship the cart");
@@ -261,7 +258,6 @@ fn a_stop_is_checked(lab: &mut Lab) {
         assert_eq!(forced, stubborn);
         assert_eq!((lab.deliver(), lab.last(&id).as_str()), (0, "waiting"), "what waits is for the person to let go");
         assert_eq!(fs::read_dir(lab.homes.data.join("codex-line")).unwrap().count(), 0, "it never goes on by itself");
-        // The conversation has only what Codex wrote down.
         let waits: Vec<_> =
             queued(&lab.store, &id).unwrap().into_iter().filter(|one| one.status == "waiting").collect();
         let texts: Vec<_> = waits.iter().map(|one| one.text.as_str()).collect();
@@ -273,7 +269,6 @@ fn a_stop_is_checked(lab: &mut Lab) {
 }
 
 fn what_was_cut_off_goes_on(lab: &mut Lab) {
-    // AgentMind quits in the middle of a turn, and starts again. Codex notes that as it notes a stop.
     let id = lab.finished("read-only");
     let aborted = || json!({ "type": "event_msg", "timestamp": "2099-01-01T00:00:00.000Z", "payload": { "type": "turn_aborted", "reason": "interrupted" } });
     enqueue(&lab.store, &id, "waits").unwrap();
@@ -294,7 +289,6 @@ fn what_was_cut_off_goes_on(lab: &mut Lab) {
     assert_eq!(lab.deliver(), 0, "once, and it had an answer");
     assert_eq!(queued(&lab.store, &id).unwrap()[0].status, "sent", "Codex had written it down");
 
-    // The person went on with it in a terminal meanwhile.
     enqueue(&lab.store, &id, "waits").unwrap();
     assert_eq!(lab.deliver(), 1);
     lab.hears(&id, |did| matches!(did, Did::Turn(_)));
@@ -306,7 +300,6 @@ fn what_was_cut_off_goes_on(lab: &mut Lab) {
     assert_eq!(lab.deliver(), 0);
     assert!(!lab.homes.data.join("codex-line").join(&id).exists());
 
-    // Codex itself ends before it wrote the words down. They go again, and then the person hears of it.
     let id = lab.finished("read-only");
     enqueue(&lab.store, &id, "die").unwrap();
     let (before, began) = (lab.starts(), Instant::now());
@@ -332,7 +325,6 @@ fn an_error_has_a_reason(lab: &mut Lab) {
     assert_eq!(lab.deliver(), 0, "only the person sends it again");
     remove(&lab.store, &id, failed.id).unwrap();
 
-    // Without a connection it works on, and says why nothing comes.
     enqueue(&lab.store, &id, "offline").unwrap();
     assert_eq!(lab.deliver(), 1);
     let heard = lab.hears(&id, |did| matches!(did, Did::Word(_)));
@@ -360,14 +352,12 @@ fn nobody_gets_more_rights(lab: &mut Lab) {
     enqueue_from(&lab.store, &id, &sam, "from Sam", &Choice::default()).unwrap();
     assert_eq!((lab.deliver(), lab.starts() - before), (1, 1));
     lab.rests(&id);
-    // Our program is still there, and a teammate cannot write into it when the session has full access.
     let id = lab.finished("danger-full-access");
     lab.says(&id, "one");
     lab.look(&id);
     enqueue_from(&lab.store, &id, &sam, "from Sam", &Choice::default()).unwrap();
     assert_eq!(lab.deliver(), 0);
     assert!(lab.last(&id).contains("Only the person at that computer"), "{}", lab.last(&id));
-    // A teammate's task is refused what its sandbox does not allow, and asks nobody.
     let shop = lab.shop.to_str().unwrap();
     start_from(&lab.store, &lab.homes, Agent::Codex, shop, &sam, "Begin", &Choice::default()).unwrap();
     assert_eq!(lab.got("thread/start"), json!({ "approvalPolicy": "never" }));

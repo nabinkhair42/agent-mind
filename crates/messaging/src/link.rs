@@ -1,4 +1,4 @@
-//! One program that is asked and that asks itself, in rows of JSON-RPC over its input and output.
+//! Rows of JSON-RPC over the input and output of a program. Both sides ask.
 
 use crate::pipe::Pipe;
 use agentmind::store::held;
@@ -10,7 +10,6 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{RecvTimeoutError, Sender, channel};
 use std::time::Duration;
 
-/// Why a request came to nothing.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Failed {
     Refused(i64, String),
@@ -22,7 +21,7 @@ pub struct Link {
     pipe: Pipe,
     waiting: Mutex<HashMap<u64, Sender<Result<Value, Failed>>>>,
     last: AtomicU64,
-    /// Whether each row names the version of JSON-RPC. Codex leaves it out.
+    /// Whether each row names the version of JSON-RPC, which Codex leaves out.
     named: bool,
 }
 
@@ -31,7 +30,8 @@ impl Link {
         Self { pipe, waiting: Mutex::default(), last: AtomicU64::new(0), named }
     }
 
-    /// Reads until the program ends. An answer to `call` goes there, and everything else to `hear`, in the order it came.
+    /// Reads until the program ends. An answer to `call` goes there, and everything else to `hear`, in the order it
+    /// came.
     pub fn read(&self, output: ChildStdout, mut hear: impl FnMut(&Value)) {
         self.pipe.read(output, |message| {
             let asker = message["id"]
@@ -54,14 +54,13 @@ impl Link {
         self.pipe.write(&message).then_some(()).ok_or(Failed::Gone)
     }
 
-    /// Sends a request whose answer goes to `hear`, and returns its number. `before` hears that number first.
+    /// The answer goes to `hear`. `before` gets the number of the request before it is sent.
     pub fn ask(&self, method: &str, params: Value, before: impl FnOnce(u64)) -> Result<(), Failed> {
         let id = self.last.fetch_add(1, Ordering::Relaxed) + 1;
         before(id);
         self.write(json!({"id": id, "method": method, "params": params}))
     }
 
-    /// Sends a request and waits for its answer.
     pub fn call(&self, method: &str, params: Value, limit: Duration) -> Result<Value, Failed> {
         let (tell, told) = channel();
         self.ask(method, params, |id| drop(held(&self.waiting).insert(id, tell)))?;
@@ -77,12 +76,10 @@ impl Link {
         let _ = self.write(json!({"id": id, "result": result}));
     }
 
-    /// The same for one that AgentMind does not know.
     pub fn unknown(&self, id: &Value) {
         let _ = self.write(json!({"id": id, "error": {"code": -32601, "message": "Method not found"}}));
     }
 
-    /// The code with which the program ended, when it has one.
     pub fn code(&self) -> Option<i32> {
         self.pipe.code()
     }
@@ -98,7 +95,8 @@ pub fn answer(message: &Value) -> Result<Value, Failed> {
     if error.is_null() {
         return Ok(message["result"].clone());
     }
-    // Cursor and Grok Build say it better in the details, where Grok Build puts a table of its settings below the reason.
+    // Cursor and Grok Build say it better in the details, where Grok Build puts a table of its settings below the
+    // reason.
     let details = error["data"]["message"].as_str().or(error["data"].as_str());
     let words = details.or(error["message"].as_str()).unwrap_or("it gave no reason");
     let words = words.split("\n\n").next().unwrap_or_default().trim();

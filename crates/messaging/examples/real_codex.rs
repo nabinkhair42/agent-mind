@@ -2,9 +2,10 @@
 //! little credit of whoever is signed in, so nobody but a person starts it:
 //! `cargo run -p agentmind-messaging --example real_codex -- <new folder> [start|stop|permission|quit|offline]...`
 //!
-//! A copy of this program stands in for `codex`. It starts the real one with the smallest model and without MCP servers,
-//! plugins and the person's notifications. Only that one knows where the person's Codex keeps its sessions, and the test
-//! sessions stay there. Of all files there this program looks at the names, and it opens only those of its own sessions.
+//! A copy of this program stands in for `codex`. It starts the real one with the smallest model and without MCP
+//! servers, plugins and the person's notifications. Only that one knows where the person's Codex keeps its sessions,
+//! and the test sessions stay there. Of all files there this program looks at the names, and it opens only those of its
+//! own sessions.
 
 #![expect(clippy::unwrap_used, reason = "a check ends where something fails")]
 
@@ -133,7 +134,6 @@ impl Lab {
         Self { root, shop, real, homes, store }
     }
 
-    /// Reads the transcript of one of our own sessions, which gets a second name in the made-up folder.
     fn look(&mut self, id: &str) -> String {
         let here = self.homes.codex.join("sessions/2026/01/01").join(format!("rollout-2026-01-01T00-00-00-{id}.jsonl"));
         if !here.exists() {
@@ -227,7 +227,6 @@ fn starts(lab: &mut Lab) {
     lab.rests(&id);
     lab.answered(&id, "second");
     lab.says(lab.last(&id) == "sent", "the follow-up counts as sent");
-    // With a new program, which keeps the model and the rights.
     end_ours();
     lab.sends(&id, "Reply with the one word: third");
     lab.rests(&id);

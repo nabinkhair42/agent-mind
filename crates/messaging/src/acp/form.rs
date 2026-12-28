@@ -5,7 +5,8 @@ use agentmind::live::{AskedQuestion, Choice, Permission, Said, Told};
 use agentmind::steps::Kind;
 use serde_json::{Map, Value, json};
 
-/// None for a form that holds more than texts and choices. The agent hears that nobody can answer it, and asks in its words.
+/// None for a form that holds more than texts and choices. The agent hears that nobody can answer it, and asks in its
+/// words.
 pub fn form(id: String, params: &Value) -> Option<Permission> {
     let schema = &params["requestedSchema"];
     let needed = |name: &str| schema["required"].as_array().is_some_and(|all| all.iter().any(|one| one == name));
@@ -72,7 +73,7 @@ fn question(name: &str, field: &Value, optional: bool) -> Option<AskedQuestion> 
     })
 }
 
-/// What the agent gets. None when the answers do not fit the form.
+/// None when the answers do not fit the form.
 pub fn filled(asked: &Permission, params: &Value, said: &[Said]) -> Option<Value> {
     let mut content = Map::new();
     for Told { question, picked, words } in asked.told(said)? {

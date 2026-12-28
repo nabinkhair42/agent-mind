@@ -1,5 +1,5 @@
-//! What a program of Claude Code that AgentMind runs does when all goes well, and when it does not, against a stand-in: a copy
-//! of this program.
+//! What a program of Claude Code that AgentMind runs does when all goes well, and when it does not, against a stand-in:
+//! a copy of this program.
 
 #![expect(clippy::unwrap_used, reason = "a test ends where something fails")]
 
@@ -188,7 +188,6 @@ fn a_task_and_what_follows_it(lab: &mut Lab, project: &Path) {
     lab.look(&id);
     lab.says(&id, "More");
     assert_eq!((lab.last(&id).as_str(), lab.starts()), ("sent", 1), "the same program takes it");
-    // One that is sent now goes into the turn that runs, and the next one waits for its end.
     enqueue(&lab.store, &id, "waits").unwrap();
     assert_eq!(lab.deliver(), 1);
     assert_eq!(lab.live(&id).unwrap().busy, Some(true));
@@ -202,7 +201,6 @@ fn a_task_and_what_follows_it(lab: &mut Lab, project: &Path) {
     assert_eq!(lab.last(&id), "waiting");
     let words: Vec<String> = lab.read("said").lines().map(|line| serde_json::from_str(line).unwrap()).collect();
     assert_eq!(words, ["Begin", "More", "waits", "into it"]);
-    // The person opens it in a window of their own, once it is free.
     stop(&lab.store, &lab.homes, &id, &lab.turn(&id)).unwrap();
     assert!(lab.live(&id).is_none(), "nobody needs the program any more");
     let next = lab.finished(&[]);
@@ -244,7 +242,6 @@ fn a_command_begins_a_task_and_wakes_a_finished_session(lab: &mut Lab, project: 
     for text in ["/made-up", "/clear", "!ls"] {
         assert!(begin(text).unwrap_err().to_string().contains("cannot start with"), "{text}");
     }
-    // Nobody else begins with one.
     lab.store.update_team(&["sam".into()], &[]).unwrap();
     let sam = Peer { id: "sam".into(), name: "Sam".into(), synced_at: String::new() };
     let theirs = |text: &str| {
@@ -295,7 +292,6 @@ fn a_question_and_its_answer(lab: &mut Lab) {
     assert_eq!(lab.deliver(), 1);
     lab.rests(&id);
 
-    // The checks that the person turns off while it asks are off at once, and also for the next message.
     enqueue(&lab.store, &id, "ask").unwrap();
     assert_eq!(lab.deliver(), 1);
     lab.until(&id, |live| live.is_some_and(|live| live.needs_you.is_some())).unwrap();
@@ -323,7 +319,6 @@ fn a_stop_is_checked(lab: &mut Lab) {
         assert_eq!(forced, words == "stubborn");
         assert_eq!((lab.deliver(), lab.last(&id).as_str()), (0, "waiting"), "what waits is for the person to let go");
         assert_eq!(fs::read_dir(lab.homes.data.join("claude-line")).unwrap().count(), 0, "it never goes on by itself");
-        // The conversation has only what Claude Code wrote down.
         let all = queued(&lab.store, &id).unwrap();
         let waits: Vec<_> = all.iter().filter(|one| one.status == "waiting").collect();
         let texts: Vec<_> = waits.iter().map(|one| one.text.as_str()).collect();
@@ -361,13 +356,11 @@ fn another_account_is_asked_for(lab: &mut Lab) {
     assert_eq!(lab.starts(), before, "nothing went to the other account");
     assert!(permit(&lab.store, &lab.homes, &id, &asked, &Answer::Allow).is_err());
     answer(lab, &id, &asked, 0);
-    // Anthropic can refuse it all the same. The words stay.
     enqueue(&lab.store, &id, "refused").unwrap();
     lab.deliver();
     lab.until(&id, |_| queued(&lab.store, &id).unwrap().last().unwrap().status.starts_with("failed"));
     let failed = queued(&lab.store, &id).unwrap().pop().unwrap();
     assert!(failed.text == "refused" && failed.status.contains("Continue in another agent"));
-    // After a no nothing goes there, and the words stay.
     let kept = lab.finished(&[owner("another")]);
     let (asked, before) = (ask(lab, &kept), lab.starts());
     let no = Answer::Says(vec![Said { picks: vec![2], words: String::new() }]);
@@ -379,19 +372,16 @@ fn another_account_is_asked_for(lab: &mut Lab) {
     lab.write("answer", "account");
     let silent = lab.finished(&[]);
     let asked = ask(lab, &silent);
-    // Without anything that waits there is nothing to ask.
     let waits = queued(&lab.store, &silent).unwrap().pop().unwrap().id;
     agentmind_messaging::remove(&lab.store, &silent, waits).unwrap();
     lab.deliver();
     assert!(lab.live(&silent).is_none());
     assert!(permit(&lab.store, &lab.homes, &silent, &asked, &Answer::Allow).is_err());
-    // What a teammate writes asks the person here, too.
     lab.store.update_team(&["sam".into()], &[]).unwrap();
     let sam = Peer { id: "sam".into(), name: "Sam".into(), synced_at: String::new() };
     let theirs = lab.finished(&[owner("another")]);
     enqueue_from(&lab.store, &theirs, &sam, "from Sam", &Choice::default()).unwrap();
     assert_eq!((lab.deliver(), lab.live(&theirs).unwrap().needs_you.is_some()), (0, true));
-    // Once and for all, until the person takes it back in Settings.
     let asked = ask(lab, &silent);
     answer(lab, &silent, &asked, 1);
     assert!(any_claude_account(&lab.homes.data));
@@ -412,7 +402,6 @@ fn what_was_cut_off_goes_on(lab: &mut Lab) {
     let said = |lab: &Lab| -> Vec<String> {
         lab.read("said").lines().map(|line| serde_json::from_str(line).unwrap()).collect()
     };
-    // AgentMind quits in the middle of a turn, and starts again.
     let id = lab.finished(&[]);
     enqueue(&lab.store, &id, "waits").unwrap();
     assert_eq!(lab.deliver(), 1);
@@ -424,7 +413,6 @@ fn what_was_cut_off_goes_on(lab: &mut Lab) {
     lab.rests(&id);
     assert_eq!(said(lab).last().unwrap(), "Continue");
     assert_eq!(lab.deliver(), 0, "once, and it had an answer");
-    // Claude Code itself ends in the middle, before it wrote the words down. They go again, and then the person hears of it.
     enqueue(&lab.store, &id, "die").unwrap();
     let before = lab.starts();
     let (note, began) = (lab.homes.data.join("claude-line").join(&id), Instant::now());
