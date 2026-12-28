@@ -11,6 +11,7 @@ triple=x86_64-pc-windows-gnullvm
 app=$out/AgentMind
 renderer=gpui_renderer_d3d11-0.3.0
 
+sh packaging/licenses.sh
 cargo fetch --locked --target "$triple"
 rm -rf "$out"
 mkdir -p "$out/bin" "$app"
@@ -36,10 +37,11 @@ cargo build --release --target "$triple" -p agentmind-desktop -p agentmind-cli \
 cp "$target/$triple/release/agentmind-desktop.exe" "$target/$triple/release/agentmind.exe" "$app/"
 mkdir "$app/claude-mod"
 cp -R crates/messaging/claude-mod/.claude-plugin crates/messaging/claude-mod/hooks crates/messaging/claude-mod/skills "$app/claude-mod/"
-cp LICENSE packaging/THIRD-PARTY-LICENSES.html crates/desktop/fonts/*-OFL.txt "$(rustc --print sysroot)/share/doc/rust/COPYRIGHT-library.html" "$app/"
+cp LICENSE "$target/THIRD-PARTY-LICENSES.html" crates/desktop/fonts/*-OFL.txt "$(rustc --print sysroot)/share/doc/rust/COPYRIGHT-library.html" "$app/"
 version=$(cargo pkgid -p agentmind-desktop)
 version=${version##*[#@]}
 (cd "$out" && COPYFILE_DISABLE=1 tar -czf "AgentMind-$version-windows-x86_64.tar.gz" AgentMind)
 installer=$out/AgentMind-$version-x64-setup.exe
-makensis -V2 -WX "-DVERSION=$version" "-DAPP=$app" "-DOUT=$installer" packaging/windows/agentmind.nsi
+# Without a UTF-8 locale makensis crashes.
+LC_ALL=en_US.UTF-8 makensis -V2 -WX "-DVERSION=$version" "-DAPP=$app" "-DOUT=$installer" packaging/windows/agentmind.nsi
 echo "$installer"

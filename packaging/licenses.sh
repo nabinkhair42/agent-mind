@@ -1,8 +1,9 @@
 #!/bin/sh
-# Writes THIRD-PARTY-LICENSES.html. Needs cargo-about: cargo install cargo-about --locked --features cli
+# Writes THIRD-PARTY-LICENSES.html into <target folder>, for the packages. Needs cargo-about: cargo install cargo-about --locked --features cli
 set -eu
 cd "$(dirname "$0")/.."
-page=packaging/THIRD-PARTY-LICENSES.html
+page=${CARGO_TARGET_DIR:-target}/THIRD-PARTY-LICENSES.html
+mkdir -p "$(dirname "$page")"
 list=$(mktemp)
 trap 'rm -f "$list"' EXIT
 

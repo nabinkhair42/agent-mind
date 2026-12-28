@@ -6,6 +6,7 @@ target=${CARGO_TARGET_DIR:-target}
 out=$target/linux
 root=$out/root
 
+sh packaging/licenses.sh
 cargo build --release --locked -p agentmind-desktop -p agentmind-cli
 version=$(cargo pkgid -p agentmind-desktop)
 version=${version##*[#@]}
@@ -17,7 +18,7 @@ install -Dm644 -t "$root/usr/share/applications" packaging/linux/agentmind.deskt
 install -Dm644 -t "$root/usr/share/icons/hicolor/scalable/apps" packaging/icon/agentmind.svg
 install -Dm644 -t "$root/usr/share/icons/hicolor/512x512/apps" packaging/icon/agentmind.png
 install -Dm644 LICENSE "$root/usr/share/doc/agentmind/copyright"
-install -Dm644 -t "$root/usr/share/doc/agentmind" packaging/THIRD-PARTY-LICENSES.html crates/desktop/fonts/*-OFL.txt \
+install -Dm644 -t "$root/usr/share/doc/agentmind" "$target/THIRD-PARTY-LICENSES.html" crates/desktop/fonts/*-OFL.txt \
     "$(rustc --print sysroot)/share/doc/rust/COPYRIGHT-library.html"
 mkdir -p "$root/usr/share/agentmind/claude-mod" "$root/DEBIAN" "$out/debian"
 cp -R crates/messaging/claude-mod/.claude-plugin crates/messaging/claude-mod/hooks crates/messaging/claude-mod/skills "$root/usr/share/agentmind/claude-mod/"

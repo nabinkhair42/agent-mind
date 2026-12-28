@@ -11,7 +11,7 @@ These scripts turn the finished programs into something a person can install and
 
 Results go to the folder `macos`, `linux` or `windows` inside `target`, or inside `CARGO_TARGET_DIR` when that is set. The first three must run on their own system. The Linux script needs `dpkg-dev`, for `dpkg-shlibdeps`; the Windows script needs PowerShell 7.4. Both ways to the Windows installer need [NSIS](https://nsis.sourceforge.io) 3, on a Mac from `brew install makensis`.
 
-Before a release, and whenever `Cargo.lock` changes, run `packaging/licenses.sh`. It needs one tool: `cargo install cargo-about --locked --features cli`. It stops when a dependency brings a license that is not in `about.toml`.
+Each script first runs `packaging/licenses.sh`, which collects the licenses of everything inside the package. It needs one tool: `cargo install cargo-about --locked --features cli`. On Windows it also needs the `sh` of Git. It stops when a dependency brings a license that is not in `about.toml`.
 
 `on-mac.sh` needs [llvm-mingw](https://github.com/mstorsjo/llvm-mingw) and none of Microsoft's build tools, so nobody has to accept their license. The window library compiles its shaders with one of those tools. `windows/shaders-at-start.patch` changes a copy of that library, so that Windows compiles them when the app starts. When `Cargo.lock` brings another version of `gpui_renderer_d3d11`, the script stops, and the patch needs a look.
 
@@ -143,7 +143,7 @@ SignPath fits this project best once the repository is public and a first releas
 
 Nothing found stops AgentMind from being under the MIT License. No dependency is under the GPL alone. This is a technical check, not legal advice.
 
-- **Notices must be shipped.** Nearly every license asks for it. `THIRD-PARTY-LICENSES.html` holds them, and every package includes it, Rust's own notice for its standard library, and the two font licenses.
+- **Notices must be shipped.** Nearly every license asks for it. `THIRD-PARTY-LICENSES.html`, which is made with the package and is not in the repository, holds them. Every package includes it, Rust's own notice for its standard library, and the two font licenses.
 - **`option-ext` (all systems) is under MPL-2.0.** That is fine beside MIT. Its source must stay available, which the link in the notice file does. Changes to its own files would have to be published.
 - **A KDE interface description in `wayland-protocols-plasma` (Linux only) is under LGPL-2.1.** GPUI uses code generated from it for blurred windows. The notice file includes the license text.
 - **FreeType, when it is built into the Linux program, asks to be named.** The notice file does that.
