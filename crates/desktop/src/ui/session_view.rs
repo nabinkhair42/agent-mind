@@ -357,6 +357,9 @@ impl SessionView {
         let taken = pending.iter().any(|p| p.says.is_empty() || p.goes_on.is_some());
         let lively = !pending.is_empty() || working.is_some();
         let behind = words::meanwhile(&self.session);
+        // Another device tells what runs there, and has no tab for it, so there it is a line and no button.
+        let opens = self.session.agents_working > 0 || self.session.computer.is_none();
+        let (working, behind) = if opens { (working, behind) } else { (working.or(behind), None) };
         self.transcript.update(cx, |t, cx| t.follow(pending, (working, behind), cx));
         if !lively {
             self.clock = None;
