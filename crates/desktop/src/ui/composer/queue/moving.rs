@@ -37,7 +37,9 @@ impl Render for Lifted {
 impl Composer {
     pub(super) fn lift(&mut self, id: i64, grab: Pixels, cx: &mut Context<Self>) {
         let Some(from) = self.queue.iter().position(|f| f.id == id) else { return };
-        self.lift = Some(Lift { id, from, to: from, grab, by: px(0.), height: self.places[from].size.height });
+        // Another row can have come since the tray was drawn.
+        let Some(height) = self.places.get(from).map(|place| place.size.height) else { return };
+        self.lift = Some(Lift { id, from, to: from, grab, by: px(0.), height });
         cx.notify();
     }
 
@@ -93,5 +95,27 @@ impl Composer {
             |_| {},
         );
         cx.emit(Did::Read);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::super::tests::resting;
+    use agentmind_desktop::app::Followup;
+    use agentmind_desktop::graph::Session;
+    use gpui_kit::*;
+    // The kit has a `test` of its own.
+    use core::prelude::v1::test;
+
+    #[gpui_kit::test]
+    fn a_row_that_was_not_drawn_yet_cannot_be_lifted(cx: &mut TestAppContext) {
+        let data = std::env::temp_dir().join(format!("agentmind-lift-{}", std::process::id()));
+        let (composer, cx) = resting(&data, Session::default(), cx);
+        composer.update(cx, |composer, cx| {
+            composer.queue = vec![Followup { id: 1, ..Followup::default() }];
+            composer.lift(1, px(0.), cx);
+            assert!(composer.lift.is_none());
+        });
+        let _ = std::fs::remove_dir_all(data);
     }
 }

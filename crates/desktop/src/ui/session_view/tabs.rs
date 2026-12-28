@@ -12,7 +12,6 @@ use gpui_kit::*;
 
 const SIDE: Pixels = px(10.);
 const GAP: Pixels = px(6.);
-const CROSS: Pixels = px(18.);
 /// The most of a page that the tabs keep for themselves beside its title.
 const SHARE: f32 = 0.5;
 
@@ -187,7 +186,7 @@ impl SessionView {
             .collect();
         let (room, more) = self.room;
         // Nobody knows the room before the tabs were drawn once.
-        let names = if room == px(0.) { Named::Open } else { named(room - CROSS, &wide, bare, open) };
+        let names = if room == px(0.) { Named::Open } else { named(room - theme::CROSS, &wide, bare, open) };
         if self.reached.replace((front, room)) != (front, room) {
             self.tab_scroll.scroll_to_item(open);
         }
@@ -225,7 +224,8 @@ impl SessionView {
                 });
             }
         });
-        let (buttons, most) = (theme::BUTTON * 3. + theme::APART + CROSS, self.shared.page_width(window) * SHARE);
+        let (buttons, most) =
+            (theme::BUTTON * 3. + theme::APART + theme::CROSS, self.shared.page_width(window) * SHARE);
         let whole = wide.iter().fold(buttons, |sum, one| sum + *one);
         // Without room for all names, what the open one does not need is for the title.
         let first = wide.get(open).map_or(px(0.), |one| *one + bare * (wide.len() - 1) as f32);
@@ -278,7 +278,7 @@ impl SessionView {
         let close = here.then(|| {
             Button::new("close-tab")
                 .ghost()
-                .size(CROSS)
+                .size(theme::CROSS)
                 .mr(theme::TIGHT)
                 .rounded(theme::SMALL_RADIUS)
                 .icon(Icon::new(IconName::Close).with_size(theme::MARK))

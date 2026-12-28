@@ -103,11 +103,7 @@ impl NewTask {
     }
 
     pub(super) fn read_branches(&mut self, cx: &mut Context<Self>) {
-        let folder = self
-            .folder(cx)
-            .filter(|f| f.path != ALONE && self.computer.read(cx).chosen(cx).is_some_and(|id| id == HERE))
-            .map(|f| f.path.clone());
-        let Some(folder) = folder else {
+        let Some(folder) = self.folder_here(cx).map(|f| f.path.clone()) else {
             (self.branches, self.looking) = (None, Task::ready(()));
             return;
         };
@@ -161,8 +157,21 @@ impl NewTask {
 
     /// None when it runs in the project's folder.
     pub(super) fn starts_at<'a>(&self, cx: &'a App) -> Option<&'a String> {
-        let apart = self.place.read(cx).chosen(cx).is_some_and(|place| place == WORKTREE) && self.has_branches();
-        self.start.read(cx).chosen(cx).filter(|_| apart)
+        self.start.read(cx).chosen(cx).filter(|_| self.wants_worktree(cx) && self.has_branches())
+    }
+
+    fn wants_worktree(&self, cx: &App) -> bool {
+        self.place.read(cx).chosen(cx).is_some_and(|place| place == WORKTREE)
+    }
+
+    /// Until git has said whether there can be a new worktree. The task would run in the project's folder.
+    pub(super) fn asks_git(&self, cx: &App) -> bool {
+        self.branches.is_none() && self.wants_worktree(cx) && self.folder_here(cx).is_some()
+    }
+
+    fn folder_here(&self, cx: &App) -> Option<&Folder> {
+        let here = self.computer.read(cx).chosen(cx).is_some_and(|id| id == HERE);
+        self.folder(cx).filter(|f| here && f.path != ALONE)
     }
 
     pub(super) fn has_branches(&self) -> bool {

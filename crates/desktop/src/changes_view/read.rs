@@ -154,14 +154,10 @@ fn read(file: &mut File, diff: Result<Diff, String>) {
     file.cut = diff.cut;
     file.groups = words::groups(&text);
     file.last = words::lines(&text)
-        .map(|line| {
-            if line.mark == "-" {
-                line.old
-            } else if line.mark == "+" {
-                line.new
-            } else {
-                line.old.max(line.new)
-            }
+        .map(|line| match line.mark {
+            "-" => line.old,
+            "+" => line.new,
+            _ => line.old.max(line.new),
         })
         .max()
         .unwrap_or(0);

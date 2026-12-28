@@ -102,7 +102,8 @@ fn the_last_project_comes_back_and_no_other_is_guessed() {
 
 #[test]
 fn an_opened_folder_stands_once_and_can_be_recalled() {
-    let (all, opened) = (vec![folder("shop", "/a/shop")], [folder("shop", "/a/shop"), folder("new", "/a/new")]);
+    let (all, opened) = (vec![folder("shop", "/a/shop")], ["/a/shop", "/a/new", "/a/new"]);
+    let opened = opened.map(|path| folder(path.rsplit('/').next().unwrap(), path));
     let both = with_opened(all, &opened);
     assert_eq!(both, [folder("shop", "/a/shop"), folder("new", "/a/new")]);
     assert_eq!(recall(&both, Some(&("new".into(), "/a/new".into()))), Some(&both[1]));

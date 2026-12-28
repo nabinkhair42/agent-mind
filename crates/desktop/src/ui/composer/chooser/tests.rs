@@ -130,6 +130,30 @@ fn a_known_skill_is_a_chip_also_when_it_was_typed_pasted_or_kept(cx: &mut TestAp
         page.chooser.update(cx, |chooser, cx| chooser.recognize(window, cx));
     });
     assert_eq!(chips(&page, cx), ["$ship"]);
+
+    // The title of a session can have one too.
+    let words = "see @\"Run /ship on main\" and /ship now";
+    page.update_in(cx, |page, window, cx| {
+        page.text.update(cx, |text, cx| text.set_value(words, window, cx));
+        page.chooser.update(cx, |chooser, cx| {
+            let named = Session { id: "session:b".into(), title: "Run /ship on main".into(), ..Session::default() };
+            chooser.shared.sessions.replace(vec![Arc::new(named)]);
+            chooser.recognize(window, cx);
+        });
+    });
+    cx.run_until_parked();
+    assert_eq!((value(&page, cx).as_str(), chips(&page, cx)), (words, vec![words[4..24].into(), "/ship".into()]));
+}
+
+#[gpui_kit::test]
+fn a_draft_that_comes_back_has_its_colors(cx: &mut TestAppContext) {
+    let (page, cx) = page("colors", cx);
+    page.update_in(cx, |page, window, cx| {
+        let (content, _) = page.chooser.update(cx, |chooser, cx| chooser.show("Make **this** faster", cx));
+        page.text.update(cx, |text, cx| text.set_value(content, window, cx));
+    });
+    cx.run_until_parked();
+    assert!(page.read_with(cx, |page, cx| !page.text.read(cx).decorations().is_empty()));
 }
 
 #[gpui_kit::test]

@@ -213,13 +213,8 @@ impl Menu {
             self.level(level).iter().enumerate().filter(|(_, row)| row.can()).map(|(ix, _)| ix).collect();
         let at = self.lit[level].and_then(|lit| items.iter().position(|ix| *ix == lit));
         let next = match at {
-            None => {
-                if back {
-                    items.len().checked_sub(1)
-                } else {
-                    Some(0)
-                }
-            }
+            None if back => items.len().checked_sub(1),
+            None => Some(0),
             Some(at) if back => Some(at.checked_sub(1).unwrap_or(items.len() - 1)),
             Some(at) => Some((at + 1) % items.len()),
         };

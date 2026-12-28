@@ -1,6 +1,21 @@
 use super::count;
 use crate::graph::Ended;
 
+const MONTHS: [&str; 12] = [
+    "January",
+    "February",
+    "March",
+    "April",
+    "May",
+    "June",
+    "July",
+    "August",
+    "September",
+    "October",
+    "November",
+    "December",
+];
+
 pub fn ago(at: i64, now: i64) -> String {
     match (now - at).max(0) / 60 {
         _ if at == 0 => String::new(),
@@ -67,20 +82,6 @@ pub fn worked(seconds: Option<i64>, files: usize, commits: usize, steps: bool) -
 
 /// `2026-01-31 14:05` in full, for the pointer: `Saturday, 31 January 2026 at 14:05`.
 pub fn moment(at: &str) -> String {
-    const MONTHS: [&str; 12] = [
-        "January",
-        "February",
-        "March",
-        "April",
-        "May",
-        "June",
-        "July",
-        "August",
-        "September",
-        "October",
-        "November",
-        "December",
-    ];
     const DAYS: [&str; 7] = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
     let Some((day, time)) = at.split_once(' ') else { return at.into() };
     let mut parts = day.split('-').filter_map(|p| p.parse::<usize>().ok());
@@ -95,10 +96,9 @@ pub fn moment(at: &str) -> String {
 
 /// `2026-01-31` as `31 Jan`.
 fn date(day: &str) -> Option<String> {
-    const MONTHS: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
     let mut parts = day.split('-').filter_map(|p| p.parse::<usize>().ok());
     match (parts.next(), parts.next(), parts.next()) {
-        (Some(_), Some(month @ 1..=12), Some(date)) => Some(format!("{date} {}", MONTHS[month - 1])),
+        (Some(_), Some(month @ 1..=12), Some(date)) => Some(format!("{date} {}", &MONTHS[month - 1][..3])),
         _ => None,
     }
 }

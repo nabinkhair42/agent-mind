@@ -123,7 +123,8 @@ impl Drafts {
         let Some(chosen) = self.chosen.get_mut(&session.id) else { return };
         let list = self.sent.get(&session.id).map(Vec::as_slice).unwrap_or_default();
         let record = (session.model.clone(), session.effort.clone());
-        if list.iter().any(|s| s.choice == chosen.picked.choice()) {
+        let own = chosen.picked.choice();
+        if list.iter().any(|s| (&s.choice.model, &s.choice.effort) == (&own.model, &own.effort)) {
             let (model, effort) = chosen.left.take().map_or(record, |(model, effort, _)| (model, effort));
             chosen.left = Some((model, effort, now));
             return;

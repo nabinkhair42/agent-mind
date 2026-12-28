@@ -6,7 +6,7 @@ use std::ops::Range;
 /// line, or a place that is code already.
 pub fn code(before: &str, range: Range<usize>, pasted: &str) -> Option<String> {
     let (start, rest) = (before.get(..range.start)?, before.get(range.end..)?);
-    let inside = start.lines().filter(|line| line.trim_start().starts_with("```")).count() % 2 == 1;
+    let inside = start.lines().filter(|line| fence(line)).count() % 2 == 1;
     // Nothing is changed in a very long text, which nobody reads in the box.
     if inside || pasted.len() > 200_000 || pasted.contains("```") {
         return None;
@@ -17,6 +17,12 @@ pub fn code(before: &str, range: Range<usize>, pasted: &str) -> Option<String> {
     let above = if start.is_empty() || start.ends_with('\n') { "" } else { "\n" };
     let below = if rest.starts_with('\n') { "" } else { "\n" };
     Some(format!("{above}```{language}\n{body}\n```{below}"))
+}
+
+/// Whether a block of code begins or ends with this line. One with all of its code between two fences is no block.
+pub fn fence(line: &str) -> bool {
+    let line = line.trim_start();
+    line.starts_with("```") && !line.trim_start_matches('`').contains('`')
 }
 
 /// The name of the language, empty for code that nobody can name. None for what is surely or maybe no code.
@@ -117,6 +123,7 @@ mod tests {
         assert_eq!(code("", 0..0, json).as_deref(), Some("```json\n{\n\"a\": 1\n}\n```\n"));
         assert_eq!(code("Look: now\nend", 6..9, json).as_deref(), Some("\n```json\n{\n\"a\": 1\n}\n```"));
         assert_eq!(code("```\n\n```", 4..4, json), None);
+        assert!(code("```npm test```\n", 15..15, json).is_some());
         assert_eq!(code("", 0..0, "```json\n{}\n```"), None);
     }
 }

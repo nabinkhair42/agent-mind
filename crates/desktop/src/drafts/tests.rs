@@ -125,6 +125,22 @@ fn a_chosen_model_holds_until_the_record_shows_it() {
 }
 
 #[test]
+fn a_model_that_left_together_with_a_mode_is_settled_too() {
+    let picked = Picked { model: Some(Model { id: "new".into(), ..Model::default() }), effort: None };
+    let mut drafts = Drafts::default();
+    drafts.choose(&session("s", 0, State::Ready), picked.clone());
+    let choice = Choice { mode: Some("plan".into()), ..picked.choice() };
+    drafts.leave("s", "next".into(), Vec::new(), false, choice, 0);
+    at(&mut drafts, State::Ready, &[], &[], 1);
+    assert!(!drafts.follow("s", Vec::new()), "the text is on its way with it");
+    drafts.queued("s", 7, "next");
+    for now in [2, 20, 500] {
+        at(&mut drafts, State::Ready, &[], &[], now);
+    }
+    assert_eq!(drafts.chosen("s", None), None);
+}
+
+#[test]
 fn a_chosen_mode_holds_until_the_session_is_in_it() {
     let mode = |id: &str| Mode { id: id.into(), ..Mode::default() };
     let ask = mode("default");

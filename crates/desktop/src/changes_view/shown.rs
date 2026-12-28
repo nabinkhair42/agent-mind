@@ -364,14 +364,16 @@ impl Changes {
 
     /// Connects to the computer that has the changes again. They follow by themselves.
     pub(super) fn reconnect(&mut self, computer: String, cx: &mut Context<Self>) {
-        let backend = self.backend.clone();
+        let (backend, of) = (self.backend.clone(), self.source.as_ref().map(|source| source.of.clone()));
         self.reconnecting = Some(Ok(()));
         cx.notify();
         cx.spawn(async move |this, cx| {
             let done = cx.background_spawn(async move { backend.reconnect(&computer) }).await;
             let _ = this.update(cx, |this, cx| {
-                this.reconnecting = done.err().map(|why| Err(why.into()));
-                cx.notify();
+                if this.source.as_ref().map(|source| &source.of) == of.as_ref() {
+                    this.reconnecting = done.err().map(|why| Err(why.into()));
+                    cx.notify();
+                }
             });
         })
         .detach();

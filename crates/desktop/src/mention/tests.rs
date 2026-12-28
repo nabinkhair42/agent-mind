@@ -80,6 +80,7 @@ fn a_sent_text_shows_its_files_and_sessions_without_the_quotes() {
     );
     assert_eq!(told("In @\"my notes/a b.md\" now", &HashSet::new()), "In [](<my notes/a b.md>) now");
     assert_eq!(told("```\n@src/a.rs\n\nx\n```\n`@b.rs`", &HashSet::new()), "```\n@src/a.rs\n\nx\n```  \n`@b.rs`");
+    assert_eq!(told("```npm test``` and\n@b.rs", &HashSet::new()), "```npm test``` and  \n`b.rs`");
     let quote = |id: &str| format!("{QUOTED} More:\n> session: session:{id}\n> title: a\n\nb");
     let sent = format!("As in @\"Fix *it*\" and @Cart\n\n@\"Fix *it*\"\n{}\n\n@Cart\n{}", quote("x"), quote("y"));
     let shown = "As in [Fix \\*it\\*](<session:session:x>) and [Cart](<session:session:y>)";
@@ -264,4 +265,7 @@ fn a_skill_stands_out_where_it_is_known_and_nothing_else_does() {
     let text = "Größe /ship, dann $deep_dive";
     let found: Vec<_> = skills(text, &known).into_iter().map(|(range, name)| (&text[range], name)).collect();
     assert_eq!(found, [("/ship", "/ship"), ("$deep_dive", "$deep_dive")]);
+    // One long word, such as a pasted picture as text.
+    let begun = std::time::Instant::now();
+    assert!(skills(&"a/".repeat(100_000), &known).is_empty() && begun.elapsed().as_millis() < 1000);
 }

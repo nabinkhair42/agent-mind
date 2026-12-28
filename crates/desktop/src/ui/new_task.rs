@@ -334,7 +334,47 @@ impl NewTask {
         let written = !chooser.whole(cx).trim().is_empty() && !chooser.adding();
         self.stage == Stage::Writing
             && written
-            && (self.forks() || self.folder(cx).is_some())
+            && (self.forks() || self.folder(cx).is_some() && !self.asks_git(cx))
             && self.obstacle(cx).is_none()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use agentmind_desktop::layout::LastTask;
+    use std::rc::Rc;
+    // The kit has a `test` of its own.
+    use core::prelude::v1::test;
+
+    #[gpui_kit::test]
+    fn a_task_in_a_new_worktree_waits_until_git_has_answered(cx: &mut TestAppContext) {
+        let data = std::env::temp_dir().join(format!("agentmind-worktree-{}", std::process::id()));
+        let shared = Shared {
+            // The page asks this agent for its models, for which VS Code would have to run.
+            last: Rc::new(LastTask { agent: Agent::Copilot.name().into(), ..LastTask::default() }.into()),
+            ..Shared::made_up(data.clone(), cx)
+        };
+        cx.update(gpui_kit::init);
+        let shop = "/none/shop";
+        let (task, cx) = cx.add_window_view(|window, cx| {
+            let mut task = NewTask::new(shared, window, cx);
+            task.folders = Some(Ok(vec![Folder { project: "shop".into(), path: shop.into() }]));
+            for (menu, id) in [(&task.computer, HERE), (&task.project, shop), (&task.place, WORKTREE)] {
+                menu.update(cx, |menu, cx| menu.choose(id, cx));
+            }
+            task.text.update(cx, |text, cx| text.set_value("Fix the cart", window, cx));
+            task
+        });
+        let mut ready = |names: Option<Vec<String>>| {
+            task.update(cx, |task, cx| {
+                let read = Instant::now();
+                task.branches = names.map(|names| Branches { folder: shop.into(), read, names });
+                task.ready(cx)
+            })
+        };
+        let main = vec!["refs/heads/main".to_string()];
+        assert_eq!([ready(None), ready(Some(Vec::new())), ready(Some(main))], [false, true, true]);
+        let _ = std::fs::remove_dir_all(data);
     }
 }

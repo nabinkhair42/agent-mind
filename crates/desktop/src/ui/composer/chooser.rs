@@ -23,7 +23,7 @@ use agentmind_desktop::pictures::shown;
 use agentmind_desktop::task::ALONE;
 use agentmind_desktop::words;
 use gpui_kit::component::Theme;
-use gpui_kit::component::input::{InputContent, InputEvent, TextareaState};
+use gpui_kit::component::input::{InlineToken, InputContent, InputEvent, TextareaState};
 use gpui_kit::*;
 use std::collections::HashMap;
 use std::ops::Range;
@@ -292,14 +292,20 @@ impl Chooser {
         });
     }
 
-    fn content(&self, text: String) -> InputContent {
-        let plain = InputContent::new(text.clone());
+    /// The field would put a skill in the title of a session in place of the whole title.
+    fn chips(&self, text: &str) -> Vec<(Range<usize>, InlineToken)> {
         let (drafts, known) = (self.shared.drafts(), self.shared.backend.skills());
-        let mut named = mention::mentions(&text, &drafts.named);
-        named.extend(mention::skills(&text, &known));
-        named.sort_by_key(|(range, _)| range.start);
-        named.into_iter().fold(plain, |content, (range, name)| {
-            content.clone().with_token(range, token(name, drafts.named.get(name))).unwrap_or(content)
+        let named = mention::mentions(text, &drafts.named);
+        let mut skills = mention::skills(text, &known);
+        skills.retain(|(skill, _)| named.iter().all(|(name, _)| name.end <= skill.start || skill.end <= name.start));
+        let chip = |(range, name)| (range, token(name, drafts.named.get(name)));
+        named.into_iter().chain(skills).map(chip).collect()
+    }
+
+    fn content(&self, text: String) -> InputContent {
+        let chips = self.chips(&text);
+        chips.into_iter().fold(InputContent::new(text), |content, (range, token)| {
+            content.clone().with_token(range, token).unwrap_or(content)
         })
     }
 
@@ -344,14 +350,8 @@ impl Chooser {
         let text = self.text.read(cx);
         let (words, caret) = (text.value().to_string(), text.selected_range());
         let chips: Vec<_> = text.tokens().iter().map(|token| token.range()).collect();
-        let new: Vec<_> = {
-            let drafts = self.shared.drafts();
-            let known = self.shared.backend.skills();
-            let named = mention::mentions(&words, &drafts.named).into_iter().chain(mention::skills(&words, &known));
-            let new =
-                named.filter(|(range, _)| chips.iter().all(|chip| chip.end <= range.start || range.end <= chip.start));
-            new.map(|(range, name)| (range, token(name, drafts.named.get(name)))).collect()
-        };
+        let mut new = self.chips(&words);
+        new.retain(|(range, _)| chips.iter().all(|chip| chip.end <= range.start || range.end <= chip.start));
         if new.is_empty() {
             return;
         }

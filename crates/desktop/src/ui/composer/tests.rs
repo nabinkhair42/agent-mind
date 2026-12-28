@@ -1,7 +1,8 @@
 use super::*;
 use crate::ui::icons;
-use agentmind_desktop::app::Blocked;
-use agentmind_desktop::graph::{Kind, State};
+use agentmind_desktop::app::{Blocked, Login, Who};
+use agentmind_desktop::drafts::Another;
+use agentmind_desktop::graph::{AskedQuestion, Kind, State};
 use gpui_kit::test::TestWindowExt as _;
 // The kit has a `test` of its own.
 use core::prelude::v1::test;
@@ -155,4 +156,74 @@ fn an_empty_box_stops_the_turn_that_runs_and_one_with_text_sends(cx: &mut TestAp
     };
     assert_eq!([way(None), way(Some(Blocked::UpdateCodex)), way(Some(Blocked::FolderGone))], [1, 1, 0]);
     std::fs::remove_dir_all(data).unwrap();
+}
+
+/// Its session is not asked for anything, so no program of an agent starts.
+pub(super) fn resting<'a>(
+    data: &std::path::Path,
+    session: Session,
+    cx: &'a mut TestAppContext,
+) -> (Entity<Composer>, &'a mut VisualTestContext) {
+    let shared = Shared::made_up(data.into(), cx);
+    cx.update(gpui_kit::init);
+    cx.add_window_view(|window, cx| {
+        let mut composer = Composer::new(shared, window, cx);
+        composer.session = Some(Arc::new(Session { id: "session:a".into(), state: State::Ready, ..session }));
+        composer
+    })
+}
+
+#[gpui_kit::test]
+fn a_question_whose_answer_was_lost_takes_another_one(cx: &mut TestAppContext) {
+    let data = std::env::temp_dir().join(format!("agentmind-lost-{}", std::process::id()));
+    let (composer, cx) = resting(&data, Session::default(), cx);
+    let question = Permission {
+        id: "q".into(),
+        open: true,
+        lasting: None,
+        question: true,
+        kind: Kind::Used,
+        about: String::new(),
+        text: String::new(),
+        asks: vec![AskedQuestion { text: "Which one?".into(), own: true, ..AskedQuestion::default() }],
+        reads: Vec::new(),
+    };
+    composer.update(cx, |composer, cx| composer.asks(Some(question.clone()), true, cx));
+    cx.run_until_parked();
+    composer.update(cx, |composer, cx| {
+        let asking = composer.asking_words.clone().unwrap();
+        asking.update(cx, |asking, _| asking.sent = true);
+        composer.asks(Some(question), false, cx);
+        assert!(composer.shared.drafts().problem("session:a").unwrap().contains("Answer it again"));
+        assert!(!asking.read(cx).sent);
+    });
+    let _ = std::fs::remove_dir_all(data);
+}
+
+#[gpui_kit::test]
+fn another_account_is_offered_only_until_somebody_goes_on(cx: &mut TestAppContext) {
+    let data = std::env::temp_dir().join(format!("agentmind-credit-{}", std::process::id()));
+    std::fs::create_dir_all(&data).unwrap();
+    let work = agentmind::accounts::add(&data, Agent::Claude, "Work").unwrap();
+    let who = Who { name: "Ana Lee".into(), email: "ana@shop.test".into() };
+    agentmind::accounts::note_who(&data, Agent::Claude, Some(&work.id), &who).unwrap();
+    let session = Session {
+        agent: Some(Agent::Claude),
+        account: Some(Login { id: None, name: "Default".into(), given: false, who: Who::default(), empty: false }),
+        paused: Some(Paused::Credit { until: None }),
+        ..Session::default()
+    };
+    let (composer, cx) = resting(&data, session, cx);
+    let offers = |cx: &mut VisualTestContext| {
+        composer.update(cx, |_, cx| cx.notify());
+        cx.run_until_parked();
+        cx.update(|window, _| window.find_all("Continue with Work").len())
+    };
+    assert_eq!(offers(cx), 1);
+    composer.update(cx, |composer, _| {
+        let another = Another { agent: Agent::Claude, picked: Default::default(), account: Some(Some(work.id)) };
+        composer.shared.drafts().leave_to("session:a", another, "Continue".into(), Vec::new(), 0);
+    });
+    assert_eq!(offers(cx), 0);
+    let _ = std::fs::remove_dir_all(data);
 }

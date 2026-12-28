@@ -119,7 +119,9 @@ impl Composer {
     }
 
     fn told(&self, now: &Now, notice: Option<Notice>, held: bool, cx: &mut Context<Self>) -> Option<Div> {
-        let credit = matches!(now.session.paused, Some(Paused::Credit { .. })) && now.session.earlier_one().is_none();
+        let credit = matches!(now.session.paused, Some(Paused::Credit { .. }))
+            && now.starting.is_none()
+            && now.session.earlier_one().is_none();
         // There is room for one. The menu of the title has all of them.
         let best = credit.then(|| self.shared.other_accounts(&now.session)).and_then(|all| all.into_iter().next());
         let full = best.as_ref().and_then(|other| Some((other.login.clone(), other.full.clone()?)));

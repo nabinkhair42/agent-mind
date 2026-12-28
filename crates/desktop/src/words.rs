@@ -320,13 +320,7 @@ pub fn tokens(n: i64) -> String {
     while part >= 999.5 && unit < 3 {
         (part, unit) = (part / 1e3, unit + 1);
     }
-    let places = if part < 9.995 {
-        2
-    } else if part < 99.95 {
-        1
-    } else {
-        0
-    };
+    let places = if part < 9.995 { 2 } else { usize::from(part < 99.95) };
     let text = format!("{part:.places$}");
     let text = if places > 0 { text.trim_end_matches('0').trim_end_matches('.') } else { &text };
     format!("{text}{}", ["", "k", "M", "B"][unit])

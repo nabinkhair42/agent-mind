@@ -230,11 +230,12 @@ impl Changes {
             (_, Some(commit)) => Compare::Commit(commit.clone()),
             _ => Compare::Session,
         };
+        // A file can be asked for before the session was read.
+        self.wanted.take_if(|_| self.source.is_some());
         (self.source, self.reconnecting) = (Some(source), None);
         self.shown = None;
         self.next = None;
         self.failed = None;
-        self.wanted = None;
         self.jump = None;
         self.finder = None;
         self.counts = [None, None, None];
@@ -443,3 +444,6 @@ impl Render for Changes {
         outside.child(toolbar).child(body)
     }
 }
+
+#[cfg(test)]
+mod tests;

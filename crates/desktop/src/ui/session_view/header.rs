@@ -14,8 +14,6 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use std::sync::Arc;
 
-const CROSS: Pixels = px(18.);
-
 impl SessionView {
     /// An earlier session of the chat that wants something: what it asks can only be answered on its own page.
     fn earlier(&self, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
@@ -136,7 +134,7 @@ impl SessionView {
                 }
                 let close = Button::new("close-session")
                     .ghost()
-                    .size(CROSS)
+                    .size(theme::CROSS)
                     .mr(theme::TIGHT)
                     .rounded(theme::SMALL_RADIUS)
                     .icon(Icon::new(IconName::Close).with_size(theme::MARK))

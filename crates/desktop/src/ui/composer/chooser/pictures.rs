@@ -1,7 +1,7 @@
 //! The pictures and files of this computer that a person puts into the text. A picture stands above it, and any other file
 //! is a chip in the sentence, like one from the project.
 
-use super::{Chooser, Target, token};
+use super::{Chooser, Target, looks, token};
 use crate::theme;
 use crate::ui::parts;
 use crate::ui::picture::Shot;
@@ -70,6 +70,9 @@ impl Chooser {
         before.into_iter().filter_map(|held| held.image).for_each(|image| cx.drop_image(image, None));
         self.pictures.note = None;
         self.load(cx);
+        // The field gets the words only now, and tells no change then.
+        let this = cx.entity();
+        cx.defer(move |cx| this.update(cx, |this, cx| this.looks = looks::color(&this.text, cx)));
         (self.content(words.clone()), words.len())
     }
 

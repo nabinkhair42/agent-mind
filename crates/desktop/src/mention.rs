@@ -2,7 +2,7 @@
 
 use crate::app::{Command, QUOTED};
 use crate::graph::Session;
-use crate::{files, words};
+use crate::{files, paste, words};
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::ops::Range;
 use std::path::Path;
@@ -277,7 +277,7 @@ pub fn told(text: &str, skills: &HashSet<String>) -> String {
     let text = sentence(text);
     let (mut out, mut fenced) = (String::with_capacity(text.len()), false);
     for (ix, line) in text.split('\n').enumerate() {
-        let fence = line.trim_start().starts_with("```");
+        let fence = paste::fence(line);
         if ix > 0 {
             // A person expects their own line breaks to stay; Markdown would join the lines.
             out += if fenced || fence { "\n" } else { "  \n" };

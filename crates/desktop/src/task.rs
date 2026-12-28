@@ -26,8 +26,11 @@ pub fn recall<'a>(folders: &'a [Folder], last: Option<&(String, String)>) -> Opt
 
 /// The projects, and the folders that the person opened for a task, until an agent has worked in them.
 pub fn with_opened(mut folders: Vec<Folder>, opened: &[Folder]) -> Vec<Folder> {
-    let new: Vec<_> = opened.iter().filter(|new| folders.iter().all(|known| known.path != new.path)).cloned().collect();
-    folders.extend(new);
+    for new in opened {
+        if folders.iter().all(|known| known.path != new.path) {
+            folders.push(new.clone());
+        }
+    }
     folders
 }
 

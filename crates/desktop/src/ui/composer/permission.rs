@@ -22,6 +22,7 @@ impl Composer {
         let same = self.permission.as_ref().map(|asked| &asked.id) == permission.as_ref().map(|asked| &asked.id);
         if let Some(id) = self.id().filter(|_| same && permission.is_some() && self.answered && !answering) {
             self.shared.drafts().trouble(&id, "It did not take your answer. Answer it again, or there.".into());
+            self.asking_words.iter().for_each(|asking| asking.update(cx, |asking, _| asking.sent = false));
         }
         if !same {
             self.asked = ScrollHandle::new();
