@@ -80,6 +80,8 @@ impl Wrote {
     pub fn read(&self, name: impl Fn(&str) -> String) -> Res<Vec<Edited>> {
         let mut files: Vec<Edited> = Vec::new();
         let mut room = MOST;
+        // Another account goes on in a copy, and so does Codex after an edit: it begins with all that was before.
+        let mut before = HashSet::new();
         for path in &self.0 {
             let (mut acts, mut failed) = (Vec::new(), HashSet::new());
             let agent = Agent::of_source(path);
@@ -110,8 +112,14 @@ impl Wrote {
                 }
                 line.clear();
             }
-            for Use { path, act, .. } in acts.into_iter().filter(|one| !failed.contains(&one.id)) {
-                let path = name(&path);
+            let mut now = Vec::new();
+            for Use { id, path, act } in acts.into_iter().filter(|one| !failed.contains(&one.id)) {
+                let call = (id, path);
+                if before.contains(&call) {
+                    continue;
+                }
+                let path = name(&call.1);
+                now.extend(Some(call).filter(|(id, _)| !id.is_empty()));
                 match files.iter_mut().find(|known| known.path == path) {
                     Some(known) => known.what.take(act),
                     None => {
@@ -121,6 +129,7 @@ impl Wrote {
                     }
                 }
             }
+            before.extend(now);
         }
         files.retain(|file| !matches!(&file.what, What::Parts(parts) if parts.is_empty()));
         Ok(files)
