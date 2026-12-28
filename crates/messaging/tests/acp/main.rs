@@ -156,6 +156,9 @@ fn sessions_run_over_the_protocol() {
             ["small", "big"]
         );
         assert_eq!(runs(name), 1, "the models are known from the session");
+        if agent == Agent::Kiro {
+            assert_eq!(has(name, "set autopilot off"), 1, "it would change files unasked");
+        }
         source(path, session);
         store.conn.execute("INSERT OR IGNORE INTO node(id, kind, label, body, at) VALUES ('session:' || ?1, 'session', 'Cart', '', '2026-01-02T03:04:05Z')", [session]).unwrap();
         assert!(again(&store).unwrap().contains(&Again { agent, vscode: false, session: session.to_string() }));
@@ -246,7 +249,7 @@ fn sessions_run_over_the_protocol() {
             page.try_iter().find_map(|did| if let Did::Turn(turn) = did { Some(turn) } else { None })
         });
         let later = enqueue(&store, session, "later").unwrap();
-        if agent == Agent::Kiro {
+        if matches!(agent, Agent::Kiro | Agent::Copilot) {
             assert!(live_sessions(&store, &homes, agent).unwrap()[0].joins);
             send_now(&store, session, later).unwrap();
             deliver(&store, &homes, agent).unwrap();
@@ -335,7 +338,7 @@ fn sessions_run_over_the_protocol() {
                     status(session)
                 );
                 // Only the process that runs it knows its mode for sure before it is delivered.
-                match tell(&store, &Homes::default(), None, "/made/up", session, "from an agent") {
+                match tell(&store, &Homes::default(), None, "/made/up", session, "from an agent", false) {
                     Err(why) => assert!(why.to_string().contains(KEPT), "{why}"),
                     Ok(_) => {
                         deliver(&store, &homes, agent).unwrap();
@@ -357,7 +360,7 @@ fn sessions_run_over_the_protocol() {
                 agent != Agent::Copilot
                     || got(name).iter().rfind(|row| row.contains("allow_all")).unwrap().ends_with(" off")
             );
-            tell(&store, &Homes::default(), None, "/made/up", session, "from an agent").unwrap();
+            tell(&store, &Homes::default(), None, "/made/up", session, "from an agent", false).unwrap();
             deliver(&store, &homes, agent).unwrap();
             assert_eq!((status(session).as_str(), frees()), ("sent", 2));
             next();
@@ -410,7 +413,8 @@ fn sessions_run_over_the_protocol() {
             let page = hear(&homes, agent, session);
             let turn = page.iter().find_map(|did| if let Did::Turn(turn) = did { Some(turn) } else { None }).unwrap();
             stop(&store, &homes, session, &turn).unwrap();
-            assert!(live_sessions(&store, &homes, agent).unwrap().is_empty());
+            // Its end is heard a moment later on a busy computer.
+            wait_for("it has ended", || live_sessions(&store, &homes, agent).unwrap().is_empty().then_some(()));
             deliver(&store, &homes, agent).unwrap();
             assert_eq!((paused(&store.conn).unwrap()[session].why, status(session).as_str()), (Why::Stopped, "sent"));
         }

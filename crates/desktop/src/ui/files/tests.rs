@@ -90,7 +90,7 @@ fn a_picture_that_comes_later_is_shown_when_it_is_looked_at_again(cx: &mut TestA
 
 #[gpui_kit::test]
 fn a_picture_opens_also_beside_another_message_with_one(cx: &mut TestAppContext) {
-    struct Page(Entity<Files>, Arc<Backend>);
+    struct Page(Entity<Files>, Spot);
     impl Render for Page {
         fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
             v_flex()
@@ -118,18 +118,15 @@ fn a_picture_opens_also_beside_another_message_with_one(cx: &mut TestAppContext)
         });
     }
     cx.run_until_parked();
+    let spot = files.read_with(cx, |files, _| files.spot(&backend, "session:none".into(), 7));
     let (_, cx) = cx.add_window_view(|window, cx| {
-        let page = cx.new(|_| Page(files, backend));
+        let page = cx.new(|_| Page(files, spot));
         gpui_kit::component::Root::new(page, window, cx)
     });
     // The lower one: the upper one must not take the end of its click.
     cx.simulate_click(Point { x: px(10.), y: px(110.) }, Modifiers::default());
     cx.run_until_parked();
-    assert_eq!(
-        cx.update(|window, cx| window.notifications(cx).len()),
-        1,
-        "the graph has no such message, and that is said"
-    );
+    assert!(cx.update(|window, cx| window.has_active_dialog(cx)));
     std::fs::remove_dir_all(data).unwrap();
 }
 
@@ -175,4 +172,44 @@ fn small_pictures_far_from_the_screen_leave_and_come_back(cx: &mut TestAppContex
     let seen: Vec<_> = (0..=last).map(|message| look(message, cx)).collect();
     assert_eq!([seen[SMALL_KEPT - 1], seen[SMALL_KEPT]], [(true, true, SMALL_KEPT), (true, false, SMALL_KEPT)]);
     assert_eq!(look(0, cx), (true, true, SMALL_KEPT));
+}
+
+#[gpui_kit::test]
+fn the_pictures_of_a_conversation_come_in_its_order(cx: &mut TestAppContext) {
+    use agentmind_desktop::app::Pictured;
+    let data = std::env::temp_dir().join(format!("agentmind-order-{}", std::process::id()));
+    std::fs::create_dir_all(&data).unwrap();
+    let backend =
+        Arc::new(Backend::open(agentmind_engine::Folders { data: data.clone(), ..Default::default() }).unwrap());
+    let files = cx.update(|cx| cx.new(|_| Files::default()));
+    files.update(cx, |files, cx| files.open(Some(Root::Here(data.clone())), None, cx));
+    let spot = files.read_with(cx, |files, _| files.spot(&backend, "session:a".into(), 7));
+    let words = "See\n\n![Cart](out/cart.png \"now\")\n![](<b c.jpg>)\n\n- ![](shop(1).png)\n\nNot ![this](in.png) one\n\n```\n![](code.png)\n```\n![](https://a.example/web.png)\n\n![](drawn.svg)\n\n<img src=\"tag.gif\" alt=\"Tag\">";
+    let found = vec![
+        Pictured::Sent { message: 7, count: 2 },
+        Pictured::Ask(8),
+        Pictured::Step { owner: "session:a".into(), step: "look".into(), count: 1 },
+        Pictured::Words { message: 8, words: words.into() },
+    ];
+    let of = |place: Place| match place {
+        Place::Shot(Which::Named(8, url), shot) => format!("{}: {url}", shot.name),
+        Place::Shot(Which::Of(whose, ix), shot) => format!("{}: {whose:?} {ix}", shot.name),
+        Place::Shot(..) => unreachable!(),
+        Place::Ask(message) => format!("ask {message}"),
+    };
+    assert_eq!(
+        spot.places(found).into_iter().map(of).collect::<Vec<_>>(),
+        [
+            "Picture 1 of 2: Message(7) 0",
+            "Picture 2 of 2: Message(7) 1",
+            "ask 8",
+            "Picture: Step((\"session:a\", \"look\")) 0",
+            "Cart: out/cart.png",
+            "b c.jpg: b c.jpg",
+            "shop(1).png: shop(1).png",
+            "Tag: tag.gif",
+        ]
+    );
+    drop((spot, backend));
+    std::fs::remove_dir_all(data).unwrap();
 }

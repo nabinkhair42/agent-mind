@@ -8,9 +8,10 @@ use crate::claude::{MODE, refused, wake};
 use crate::delivery::{Sent, UNSURE};
 use crate::line::{Line, Timed};
 use crate::pipe::Pipe;
-use crate::{Agent, Blocked, Command, Error, LiveSession, Res, What, cut_off, signal};
+use crate::{Agent, Blocked, Command, Error, LiveSession, Res, What, cut_off, free, signal};
 use agentmind::live::{Answer, now};
 use agentmind::models::Choice;
+use agentmind::modes::BYPASS;
 use agentmind::secrets::clean;
 use agentmind::store::{Store, clip, held};
 use serde_json::{Value, json};
@@ -263,8 +264,36 @@ impl Session {
         if now.gone && now.waits(&id) { Err(UNSURE.into()) } else { Ok(()) }
     }
 
+    /// Another mode for the turn that runs and all after it.
+    pub fn turn_to(&self, mode: &str) -> Res<()> {
+        if self.rights.reader.is_some() {
+            return Err("It works on somebody else's words.".into());
+        }
+        if mode == BYPASS && !self.rights.free {
+            free::note(&self.data, &self.id, true)?;
+            let given = held(&self.now).freed();
+            return if given.iter().all(|given| self.pipe.write(given)) { Ok(()) } else { Err(ENDED.into()) };
+        }
+        self.choose(&Choice { mode: Some(mode.into()), ..Choice::default() })?;
+        held(&self.now).free = false;
+        free::note(&self.data, &self.id, mode == BYPASS)
+    }
+
+    /// Whether it works without checks, also when its program did not begin so.
+    pub fn free(&self) -> bool {
+        self.rights.free || held(&self.now).free
+    }
+
     pub fn mode(&self) -> Option<String> {
         held(&self.now).mode.clone()
+    }
+
+    /// Ends a command that goes on in the background.
+    pub fn end_task(&self, task: &str) -> Res<()> {
+        let end = json!({ "subtype": "stop_task", "task_id": task });
+        self.ask(end, QUICK)
+            .map(drop)
+            .map_err(|why| format!("Claude Code did not end this. {}", clip(&clean(&why), 300)).trim_end().into())
     }
 
     /// Whether commands or agents go on behind the turn, which would end with the program.
@@ -391,6 +420,12 @@ impl Line for Session {
     }
 
     fn close(&self) -> bool {
+        if held(&self.now).free
+            && let Err(e) = free::note(&self.data, &self.id, true)
+        {
+            // Newer than its last prompt, so the next start knows it.
+            eprintln!("agentmind: the mode of a session was not noted: {e}");
+        }
         let ended = self.pipe.close();
         drop(self.wait(REASON, |now| now.gone)); // Until its last rows are read.
         ended

@@ -7,6 +7,7 @@ mod size;
 #[cfg(test)]
 mod tests;
 
+pub(crate) use begin::integrations;
 pub use begin::{models_here, modes_here, start};
 pub use live::listen;
 pub use size::sizes;

@@ -389,6 +389,7 @@ impl Composer {
         &mut self,
         question: Option<AnyElement>,
         held: Option<Notice>,
+        told: Option<Div>,
         trouble: Option<String>,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -442,10 +443,13 @@ impl Composer {
             .filter(|session| session.computer.is_none())
             .and_then(|session| session.folder.clone());
         let said = LiveRegion::new("moved", self.said.clone()).absolute().size_0().overflow_hidden();
-        (count > 0 || trouble.is_some() || question.is_some()).then(|| {
+        (count > 0 || told.is_some() || trouble.is_some() || question.is_some()).then(|| {
             shelf(cx)
                 .children(question)
-                .children((count > 0).then_some(list))
+                .children((count > 0).then(|| {
+                    div().relative().child(list).child(parts::fades(&self.scroll, theme::tray(cx.theme()), px(0.)))
+                }))
+                .children(told)
                 .children(trouble.map(|why| refused(why, folder, cx)))
                 .child(said)
         })

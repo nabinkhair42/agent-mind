@@ -1,10 +1,10 @@
 //! The follow-ups of a person and what can be done with them while they wait.
 
-use super::delivery::{change, confirm, fail_abandoned, goes, signal, waiting};
+use super::delivery::{change, confirm, fail_abandoned, goes, joins, signal, waiting};
 use super::outgoing::fail_old;
 use super::{
     Agent, Command, Given, Homes, MAX_BYTES, Queued, Res, SCHEMA, agents, codex, data_folder, is_id, log, modes,
-    opencode, vscode,
+    opencode, tell, vscode,
 };
 use crate::outgoing::LONGEST;
 use agentmind::models::Choice;
@@ -346,6 +346,8 @@ fn select(store: &Store, rest: &str, params: impl rusqlite::Params) -> Res<Vec<Q
         let given = match status.as_str() {
             "given" | "sending" if now => Some(Given::Now),
             "given" => Some(Given::NotStarted),
+            // Its computer said that it went into the running turn.
+            "there" if now => Some(Given::Now),
             _ => None,
         };
         let there = status == "there";
@@ -383,11 +385,15 @@ pub fn tend(store: &Store) -> Res<()> {
     fail_abandoned(store, data_folder(store))?;
     fail_old(store)?;
     store.note_ends()?;
+    tell::report(store)?;
     log::tend(store)?;
     // The reader can have found that a session stopped or answered, and time ends a hold and some pauses.
     if let Some(folder) = data_folder(store) {
         for session in sessions {
-            if goes(&store.conn, &session)? != signal(folder, &session, "waiting").exists() {
+            // The mod looks at a turn that runs only when the file is new, and can have missed it: while Claude Code asked
+            // something, or before the person called that computer theirs.
+            let missed = joins(&store.conn, &session)?;
+            if missed || goes(&store.conn, &session)? != signal(folder, &session, "waiting").exists() {
                 change(store, &session, |_| Ok(()))?;
             }
         }

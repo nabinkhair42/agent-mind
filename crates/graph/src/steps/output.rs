@@ -264,7 +264,7 @@ fn without_head(output: &str) -> &str {
 
 /// The longest text that a step printed and that is cleaned, in bytes. It is all or nothing: cleaning only the end could
 /// miss a secret that begins before it.
-const LONGEST_OUTPUT: usize = 1 << 20;
+pub(crate) const LONGEST_OUTPUT: usize = 1 << 20;
 
 /// What a step printed, cleaned, without the codes that color it in a terminal.
 fn printed(output: &str) -> String {
@@ -274,7 +274,7 @@ fn printed(output: &str) -> String {
 }
 
 /// At most 200 lines and 20,000 characters from its end, and how many lines stood before those.
-fn end_of(output: &str) -> (String, usize) {
+pub(crate) fn end_of(output: &str) -> (String, usize) {
     let output = printed(output);
     // A line that shows progress writes over itself.
     let lines: Vec<&str> =

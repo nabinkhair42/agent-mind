@@ -115,6 +115,14 @@ fn a_message_has_the_work_since_the_one_before_it() {
         )
         .unwrap();
     let read = |place| messages(&store.conn, "session:b", place).unwrap().messages;
+    // Claude Code names the model with its answer, Codex right before the question. Both are about the question.
+    for at in ["2026-03-01T10:04:00.000Z", "2026-03-01T09:59:59.000Z"] {
+        store.conn.execute("INSERT INTO model_change VALUES ('session:b', ?1, 'claude-opus-5-5')", [at]).unwrap();
+        let models: Vec<_> = read(Place::Latest).into_iter().map(|m| (m.who == "user", m.model)).collect();
+        assert_eq!(models.iter().filter(|(_, model)| model.is_some()).count(), 1, "{models:?}");
+        assert!(models.iter().all(|(asks, model)| *asks || model.is_none()), "{models:?}");
+        store.conn.execute("DELETE FROM model_change", []).unwrap();
+    }
     let all = read(Place::Latest);
     let thought = |title: &str, ms, text| Some(Thought { title: title.into(), ms, text });
     assert_eq!(

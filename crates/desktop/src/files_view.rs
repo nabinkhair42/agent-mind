@@ -32,7 +32,7 @@ const AGAIN: Duration = Duration::from_secs(10);
 pub struct FilesView {
     shared: Shared,
     /// None while no session is open, and for one whose folder is not known.
-    at: Option<Root>,
+    pub at: Option<Root>,
     /// When the list was asked for last.
     asked: Option<Instant>,
     list: (Entity<ListState<Rows>>, Subscription),
@@ -321,6 +321,7 @@ impl FilesView {
                             Some((text.clone(), words.clone())),
                             &self.talk,
                             &self.rich,
+                            None,
                             cx,
                         );
                         div()

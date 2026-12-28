@@ -6,6 +6,15 @@ use agentmind_desktop::app::{App, Compare, Diff, FileChange};
 use gpui_kit::SharedString;
 use gpui_kit::component::diff::{DiffFile, DiffParseOptions};
 use std::collections::{HashMap, HashSet};
+use std::path::PathBuf;
+
+/// Whose changes they are.
+#[derive(Clone, PartialEq)]
+pub enum Of {
+    Session(String),
+    /// A project's folder on this computer. Without a session there is only what is not committed.
+    Folder(PathBuf),
+}
 
 #[derive(Clone)]
 pub struct File {
@@ -81,13 +90,12 @@ impl Shown {
 }
 
 /// The changed files without their lines, and which of them are to be read. `open` has those that a person opened.
-pub fn list(
-    backend: &App,
-    session: &str,
-    compare: &Compare,
-    open: &HashSet<String>,
-) -> Result<(Shown, Vec<usize>), String> {
-    let rows: Vec<Row> = backend.changed_files(session, compare)?.into_iter().map(Row::new).collect();
+pub fn list(backend: &App, of: &Of, compare: &Compare, open: &HashSet<String>) -> Result<(Shown, Vec<usize>), String> {
+    let found = match of {
+        Of::Session(session) => backend.changed_files(session, compare)?,
+        Of::Folder(folder) => App::uncommitted(folder)?,
+    };
+    let rows: Vec<Row> = found.into_iter().map(Row::new).collect();
     let closed = words::closed(&rows);
     let files: Vec<File> = rows.into_iter().zip(closed).map(|(row, closed)| waiting(row, closed)).collect();
     let wanted = |f: &File| f.body == Body::Waiting && (f.closed.is_none() || open.contains(&f.row.file.path));
@@ -96,18 +104,16 @@ pub fn list(
 }
 
 /// Reads the lines of some of the files.
-pub fn fill(
-    shown: &mut Shown,
-    wanted: &[usize],
-    backend: &App,
-    session: &str,
-    compare: &Compare,
-) -> Result<(), String> {
+pub fn fill(shown: &mut Shown, wanted: &[usize], backend: &App, of: &Of, compare: &Compare) -> Result<(), String> {
     if wanted.is_empty() {
         return Ok(());
     }
     let changes: Vec<FileChange> = wanted.iter().map(|ix| shown.files[*ix].row.file.clone()).collect();
-    for (ix, diff) in wanted.iter().zip(backend.diffs(session, compare, &changes)?) {
+    let diffs = match of {
+        Of::Session(session) => backend.diffs(session, compare, &changes)?,
+        Of::Folder(folder) => App::uncommitted_diffs(folder, &changes)?,
+    };
+    for (ix, diff) in wanted.iter().zip(diffs) {
         read(&mut shown.files[*ix], diff);
     }
     *shown = Shown::new(std::mem::take(&mut shown.files));

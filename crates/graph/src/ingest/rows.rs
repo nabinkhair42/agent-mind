@@ -375,6 +375,9 @@ pub(crate) fn returned(id: &Value, output: &Value) -> Option<Event> {
     Some(Event::Returned { id: id.as_str()?.to_string(), output: texts(output).collect::<Vec<_>>().join("\n") })
 }
 
+/// What Claude's app writes before the words of a person who speaks on a call.
+const SPOKEN: &str = "Spoken on a voice call, by a caller who may not know of the latest messages above: ";
+
 /// Drops text the tools put into the conversation. `typed` is true when the row says a person wrote it.
 pub(crate) fn said(who: &'static str, text: &str, typed: bool) -> Option<Event> {
     const TOOLS: [&str; 13] = [
@@ -398,6 +401,9 @@ pub(crate) fn said(who: &'static str, text: &str, typed: bool) -> Option<Event> 
         .find(|t| text.strip_prefix('<').is_some_and(|x| x.strip_prefix(**t).is_some_and(|x| x.starts_with('>'))))
     {
         text = text.split_once(&format!("</{tag}>"))?.1.trim();
+    }
+    if who == "user" {
+        text = text.strip_prefix(SPOKEN).unwrap_or(text);
     }
     let injected = who == "user"
         && (text.starts_with("# AGENTS.md instructions")

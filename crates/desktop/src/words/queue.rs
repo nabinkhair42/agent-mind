@@ -40,7 +40,16 @@ pub fn lacks(session: &Session) -> Option<(&'static str, Option<Step>)> {
     })
 }
 
-/// What a session that goes on may do. Nobody can answer it when it asks for more.
+/// What a session that goes on may do, as the sign and the name of a mode. That it can write is what one expects.
+pub fn may(rights: Rights) -> Option<(&'static str, &'static str)> {
+    match rights {
+        Rights::Read => Some(("read-only", "Read only")),
+        Rights::Write => None,
+        Rights::Full => Some(("full-access", "Full access")),
+    }
+}
+
+/// The same as a sentence. Nobody can answer it when it asks for more.
 fn rights(rights: Rights) -> &'static str {
     match rights {
         Rights::Read => "It can only read files",
@@ -156,7 +165,7 @@ pub enum Step {
     Restore,
 }
 
-/// What the person should know now, beside the agent.
+/// What the person should know now, on the tray above the box.
 #[derive(Clone, PartialEq, Debug)]
 pub struct Notice {
     pub short: String,
@@ -165,8 +174,9 @@ pub struct Notice {
     pub step: Option<Step>,
 }
 
-/// What stands beside the agent before anything is sent: only what the person cannot see elsewhere, or can do something
-/// about. What a message waits for is said once one waits, see `held`.
+/// What stands there before anything is sent: only what the person can do something about. That a session is closed or
+/// offline is said by the header, and what then happens to a message by the send button. What one waits for is said once it
+/// waits, see `held`.
 pub fn notice(session: &Session) -> Option<Notice> {
     if session.removed == Some(Removed::Branch) {
         return Some(Notice {
@@ -183,22 +193,12 @@ pub fn notice(session: &Session) -> Option<Notice> {
             (if step == Step::AddOn(AddOn::Add) { "Needs the add-on" } else { "The add-on is off" }.into(), Some(step))
         }
         _ if session.is_closed() && session.needs_app => ("Needs VS Code".into(), Some(Step::OpenCode)),
-        _ if session.is_closed() => {
-            let place = folder(session).map_or("Goes on when you write".into(), |name| format!("Goes on in {name}"));
-            // That it can write is what one expects.
-            let may = match session.rights {
-                Some(Rights::Read) => " · Read only",
-                Some(Rights::Full) => " · Full access",
-                Some(Rights::Write) | None => "",
-            };
-            (format!("{place}{may}"), None)
+        _ if session.is_closed() => return None,
+        State::NeedsYou if session.attach.is_some() && session.computer.is_none() => {
+            ("Waits for you".into(), Some(Step::Attach))
         }
-        // Its name stands right before.
-        State::Elsewhere => ("Waits until it is online".into(), None),
-        // What it asks stands beside the title, and the name of another device right before.
-        State::NeedsYou if session.computer.is_some() => ("Answer it there".into(), None),
-        State::NeedsYou if session.attach.is_some() => ("Waits for you".into(), Some(Step::Attach)),
-        State::NeedsYou => (format!("Answer it in {}", place(session)), None),
+        // What it asks stands beside the title.
+        State::NeedsYou => (format!("Answer it in {}{}", place(session), there(session)), None),
         _ => return None,
     };
     Some(Notice { short, whole, step })
@@ -283,6 +283,9 @@ pub fn waits(followup: &Followup, session: &Session, today: &str) -> String {
         (Some(Given::Now), _) => format!("{who} reads it after this step"),
         (None, None) if followup.sending => format!("Sending to {who}"),
         (None, None) => holds(session),
+        (None, Some((name, Way::There))) if online && session.foreign && session.state == State::Working => {
+            format!("{}. {name} does not call this device “My device”, so it cannot go in earlier", holds(session))
+        }
         (None, Some((_, Way::There))) if online => holds(session),
         (None, Some((name, Way::Here | Way::Leaving))) if online => format!("On its way to {name}"),
         (None, Some((name, Way::Here))) => match &followup.until {

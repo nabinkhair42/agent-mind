@@ -5,7 +5,7 @@ use super::picker::{self, Looks};
 use super::popup::{Item, Opener, Opens, Row, Take};
 use super::{icons, parts};
 use crate::theme;
-use agentmind_desktop::app::{Mode, Model};
+use agentmind_desktop::app::{Mode, Model, unchecked};
 use agentmind_desktop::task::{self, Picked};
 use agentmind_desktop::words;
 use gpui_kit::component::{ActiveTheme as _, Icon, IconName, Sizable as _, WindowExt as _, h_flex};
@@ -95,11 +95,11 @@ pub fn modes(
         })
     };
     let first = free.map(|about| row(None, "Default", &about));
-    let (unchecked, usual): (Vec<&Mode>, Vec<&Mode>) = all.iter().partition(|mode| mode.is_unchecked());
+    let (last, usual): (Vec<&Mode>, Vec<&Mode>) = all.iter().partition(|mode| mode.is_unchecked());
     let of = |mode: &&Mode| row(Some(mode), &mode.name, &mode.about);
     let mut rows: Vec<Row> = first.into_iter().chain(usual.iter().map(of)).collect();
     for last in [
-        unchecked.iter().map(of).collect(),
+        last.iter().map(of).collect(),
         (!note.is_empty()).then(|| Row::Line(note.to_string().into())).into_iter().collect::<Vec<_>>(),
     ] {
         if !rows.is_empty() && !last.is_empty() {
@@ -142,7 +142,13 @@ pub fn mode_button<T: 'static>(
     let said = format!("Mode: {name}");
     let words = label(if narrow { String::new() } else { name }, None, cx);
     let looks = Looks { small: true, open: opener.read(cx).is_open(), disabled, ..Looks::default() };
-    let button = picker::button("Mode", icons::mode(id), words, looks, cx).when(narrow, |b| b.tooltip(said.clone()));
+    // Red without checks, also when it was turned on on another device.
+    let red = id.is_some_and(unchecked).then(|| theme::danger(cx.theme()));
+    let (icon, words) = match red {
+        Some(red) => (icons::mode(id).text_color(red), words.text_color(red)),
+        None => (icons::mode(id), words),
+    };
+    let button = picker::button("Mode", icon, words, looks, cx).when(narrow, |b| b.tooltip(said.clone()));
     let opens = Opens::new("mode", "Mode", owner, rows, button.accessibility_label(said))
         .opener(opener)
         .anchor(Anchor::BottomRight)

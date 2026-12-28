@@ -172,12 +172,18 @@ fn look_up(
     let answer = match ask {
         Ask::Live { about } => {
             let last = last_change(&held(store));
+            let mut joined = Vec::new();
             let fates = about.into_iter().take(100).map(|request| {
                 // Only this teammate's own requests are found.
                 let queued = held(store).reply(&peer.id, &request).ok().flatten();
-                let fate = queued.map_or(Fate::Gone, |queued| handler.fate(&queued, peer));
+                let mut fate = queued.map_or(Fate::Gone, |queued| handler.fate(&queued, peer));
+                if fate == Fate::Joined {
+                    joined.push(request.clone());
+                    fate = Fate::Waits;
+                }
                 (request, fate)
             });
+            let fates: Vec<_> = fates.collect();
             let live = handler.live();
             let mine = handler.trusts(peer);
             let refuses = if mine { Vec::new() } else { live.refuses };
@@ -192,10 +198,12 @@ fn look_up(
                     refuses,
                     limits,
                     modes: mine && live.modes,
+                    choices: live.choices.filter(|_| mine),
+                    joined: Some(joined),
                     ..live
                 },
                 last.map_err(|e| e.to_string())?,
-                fates.collect(),
+                fates,
             );
             serde_json::to_value(news)
         }
@@ -210,6 +218,8 @@ fn look_up(
             return Err("that agent is not available there".into());
         }
         Ask::TaskModes { agent } => serde_json::to_value(handler.task_modes(&agent)?),
+        Ask::Choose { .. } if !handler.trusts(peer) => return Err(NOT_ACCEPTED.into()),
+        Ask::Choose { session, pick, on, ago } => serde_json::to_value(handler.choose(&session, pick, on, ago, peer)?),
         Ask::Stop { session, turn } => serde_json::to_value(handler.stop(&session, &turn)?),
         Ask::Permit { .. } | Ask::Answer { .. } if !handler.trusts(peer) => return Err(NOT_ACCEPTED.into()),
         Ask::Permit { session, id, yes } => {

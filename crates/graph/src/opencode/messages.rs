@@ -5,7 +5,7 @@ use crate::ingest::{Agent, Ingester, Pass, Run, can_commit, iso, patched, said_i
 use crate::live::{self, uses};
 use crate::models::Choice;
 use crate::pictures;
-use crate::steps::{end_turn, put_thought, put_worked, thought};
+use crate::steps::{end_turn, put_model, put_thought, put_worked, thought};
 use crate::turns::Why;
 use crate::usage::Meter;
 use rusqlite::{Row, Transaction};
@@ -88,6 +88,7 @@ impl Database {
         while let Some(row) = rows.next()? {
             let Ok(message) = Message::of(row) else { continue };
             let Message { kind, data, .. } = &message;
+            let before = reading.used.model.clone();
             if kind == "assistant" {
                 // Version 1 has the names beside each other. What it calls a variant is the effort.
                 let model = data["model"]["id"].as_str().or(data["modelID"].as_str());
@@ -101,6 +102,9 @@ impl Database {
                 continue; // Read before, and only looked at for its model and its tokens.
             }
             let at = iso(tx, &Value::from(message.created))?;
+            if let Some(owner) = reading.pass.owner().filter(|_| !reading.pass.subagent) {
+                put_model(tx, &owner, &at, before.as_deref(), reading.used.model.as_deref())?;
+            }
             if let Some(agent) = &mut reading.pass.agent {
                 agent.seen(&at);
                 match kind.as_str() {

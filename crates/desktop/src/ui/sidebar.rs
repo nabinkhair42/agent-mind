@@ -2,15 +2,16 @@
 
 mod drawn;
 
+use super::menu::ShowBoard;
 use super::session_menu::{Asked, Menus, What};
 use super::settings::Page;
-use super::{Down, Left, NewTask, Open, Right, Search, Shared, Up, icons, in_bar, in_menu, toggle_at};
+use super::{Down, Left, NewTask, Open, Right, Search, Shared, Up, icons, in_bar, in_menu, parts, toggle_at};
 use crate::theme;
 use agentmind_desktop::board::difference;
 use agentmind_desktop::graph::Session;
 use agentmind_desktop::kept::project_pin;
 use agentmind_desktop::sidebar::{Line, Unfolded, fold, hold, lines};
-use drawn::{buttons, edges, target};
+use drawn::{buttons, target};
 use gpui_kit::component::menu::{AppMenuBar, ShowContextMenu};
 use gpui_kit::component::scroll::Scrollbar;
 use gpui_kit::component::{ActiveTheme as _, Icon, IconName, Sizable as _, TitleBar, h_flex, v_flex};
@@ -28,6 +29,7 @@ const REST: Duration = Duration::from_millis(400);
 const LINGER: Duration = Duration::from_millis(120);
 /// Pin and Archive in a row.
 const BUTTON: Pixels = px(22.);
+const OF_PROJECT: [What; 2] = [What::Pin, What::NewTask];
 
 /// Where a row leads.
 #[derive(Clone, PartialEq)]
@@ -253,7 +255,7 @@ impl Sidebar {
     /// To the next button in the row of the arrow keys, and from the first one back to the row itself.
     fn across(&mut self, step: isize, cx: &mut Context<Self>) {
         let all = match (&self.cursor, self.chosen()) {
-            (Go::Project(_), _) => &[What::Pin],
+            (Go::Project(_), _) => &OF_PROJECT[..],
             (_, Some(session)) => buttons(session),
             _ => return,
         };
@@ -278,7 +280,7 @@ impl Sidebar {
         }
     }
 
-    /// Pins or archives. The row moves away, so the pointer and the arrow keys have to leave it.
+    /// Pins, archives or begins a task. The row moves away, so the pointer and the arrow keys have to leave it.
     fn ask(&mut self, id: String, what: What, cx: &mut Context<Self>) {
         (self.hovered, self.button) = (None, None);
         if what == What::Archive && self.cursor == Go::Session(id.clone()) {
@@ -324,7 +326,14 @@ impl Render for Sidebar {
             vec![
                 self.action(Go::NewTask, "New task", Some(&NewTask), Icon::new(IconName::Plus), window, cx),
                 self.action(Go::Search, "Search", Some(&Search), Icon::new(IconName::Search), window, cx),
-                self.action(Go::Board, "Board", None, Icon::new(assets::IconName::SquareKanban), window, cx),
+                self.action(
+                    Go::Board,
+                    "Board",
+                    Some(&ShowBoard),
+                    Icon::new(assets::IconName::SquareKanban),
+                    window,
+                    cx,
+                ),
             ]
         };
         let actions = v_flex()
@@ -398,7 +407,7 @@ impl Render for Sidebar {
                 .flex_1()
                 .min_h_0()
                 .child(rows)
-                .child(edges(self.list.clone()))
+                .child(parts::fades(&self.list, side, px(0.)))
                 .child(Scrollbar::vertical(&self.list)),
         )
         .child(h_flex().flex_none().h(theme::FOOTER).px(theme::CLOSE).child(self.user(cx)))

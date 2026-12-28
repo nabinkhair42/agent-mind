@@ -133,7 +133,7 @@ impl Written {
         let mut tally = Tally { size: self.size, ..Tally::default() };
         if self.agent == Agent::OpenCode {
             let Some((db, session)) = self.path.rsplit_once('#') else { return Ok(None) };
-            opencode::each(Path::new(db), session, |kind, data, parts| tally.message(kind, data, parts))?;
+            opencode::each(Path::new(db), session, |_, kind, data, parts| tally.message(kind, data, parts))?;
         } else {
             let Some(path) = steps::file(&self.path) else { return Ok(None) };
             let (mut reader, mut line) = (open(&path, 0)?, Vec::new());

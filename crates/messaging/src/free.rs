@@ -84,7 +84,7 @@ pub(crate) fn is_free(store: &Store, homes: &Homes, agent: Agent, session: &str)
     Ok(if agent == Agent::Copilot && vscode::wrote(Path::new(&path)) {
         vscode::modes(&homes.vscode, session)?.now.is_some_and(|mode| mode.is_unchecked())
     } else {
-        acp::is_free(session) || runs(&homes.data, agent, session, Path::new(&path))
+        acp::is_free(session) || claude::is_free(session) || runs(&homes.data, agent, session, Path::new(&path))
     })
 }
 

@@ -4,6 +4,7 @@ mod here;
 
 use crate::agents::{Agents, Folders, PAUSE, wait};
 use crate::app::{self, Reply, text};
+use crate::choices::Choices;
 use crate::error::Res;
 use crate::graph;
 use crate::states::{Works, note_states};
@@ -43,10 +44,11 @@ pub struct Others {
     news: AtomicBool,
     /// The ids of requests that may have arrived although the answer was lost. With the same id they are not done twice.
     unsure: Mutex<HashMap<[String; 3], String>>,
+    choices: Arc<Choices>,
 }
 
 impl Others {
-    pub fn new(network: Network) -> Self {
+    pub fn new(network: Network, choices: Arc<Choices>) -> Self {
         let (running, started) = Default::default();
         Self {
             network,
@@ -56,6 +58,7 @@ impl Others {
             post: Notify::new(),
             news: AtomicBool::default(),
             unsure: Mutex::default(),
+            choices,
         }
     }
 
@@ -68,7 +71,10 @@ impl Others {
         woken: &Receiver<()>,
     ) -> Res<()> {
         let store = Arc::new(Mutex::new(Store::open(&folders.graph())?));
+        // Before another device can ask.
+        self.choices.load(&held(&store));
         let here = Here {
+            choices: self.choices.clone(),
             folders: folders.clone(),
             store: store.clone(),
             agents: agents.clone(),
@@ -86,6 +92,7 @@ impl Others {
         let watching = runtime.spawn(self.clone().watch(team.clone(), news, changed.clone()));
         let sending =
             runtime.spawn(self.clone().send_all(team.clone(), store.clone(), folders.data.clone(), changed.clone()));
+        let choosing = runtime.spawn(self.clone().share_choices(team.clone(), store.clone(), changed.clone()));
         let asking = runtime.spawn(self.clone().ask_all(team.clone(), Store::open(&folders.graph())?));
         let mut noted = None;
         let end = loop {
@@ -95,14 +102,14 @@ impl Others {
             if let Err(e) = note_states(&held(&store), agents, &self.near(), &mut noted) {
                 eprintln!("agentmind: the states of the sessions were not noted: {e}");
             }
-            if syncing.is_finished() || watching.is_finished() || sending.is_finished() || asking.is_finished() {
+            if [&syncing, &watching, &sending, &choosing, &asking].iter().any(|task| task.is_finished()) {
                 break Err("the connection to the team ended".into());
             }
         };
         *held(&self.running) = None;
         let _ = runtime.block_on(async { timeout(WAIT, team.close()).await });
         // One that is busy with the graph would go on after the runtime is gone, and panic at its next pause.
-        for task in [syncing, watching, sending, asking] {
+        for task in [syncing, watching, sending, choosing, asking] {
             task.abort();
             let _ = runtime.block_on(task);
         }
@@ -175,6 +182,22 @@ impl Others {
                 eprintln!("agentmind: the follow-ups for other computers cannot be read: {e}");
             }
             let _ = timeout(PAUSE, self.post.notified()).await;
+        }
+    }
+
+    /// Keeps what is chosen for the next messages, and tells it to the devices that have the sessions.
+    // shortcut: one after the other, so a device that hangs holds up the next, tell them apart when a person has many.
+    async fn share_choices(self: Arc<Self>, team: Arc<Team>, store: Arc<Mutex<Store>>, changed: impl Fn()) {
+        loop {
+            if block_in_place(|| self.choices.save(&held(&store))) {
+                changed();
+                team.tell();
+            }
+            for one in self.choices.to_tell(&self.near()) {
+                let said = team.choose(&one.computer, &one.session, &one.pick, one.on, one.ago()).await;
+                self.choices.told(&one, said);
+            }
+            let _ = timeout(PAUSE, self.choices.news.notified()).await;
         }
     }
 

@@ -224,7 +224,11 @@ impl Board {
         let cards =
             list(self.lists[ix].clone(), cx.processor(move |this, row, window, cx| this.row(ix, row, window, cx)))
                 .size_full();
-        let scrolled = div().relative().size_full().child(cards).child(Scrollbar::vertical(&self.lists[ix]));
+        let (ground, round) =
+            if ix == FINISHED { (theme.popover, theme::SURFACE_RADIUS) } else { (theme.background, px(0.)) };
+        let scrolled = div().relative().size_full().child(cards);
+        let scrolled =
+            scrolled.child(parts::fades(&self.lists[ix], ground, round)).child(Scrollbar::vertical(&self.lists[ix]));
         v_flex()
             .id(("column", ix))
             .role(Role::List)

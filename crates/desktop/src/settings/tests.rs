@@ -1,4 +1,5 @@
 use super::*;
+use crate::app::Who;
 use crate::graph::State;
 
 #[test]
@@ -227,6 +228,7 @@ fn an_agent_says_what_it_needs() {
     );
     let line = |agent| standing(agent, &AgentState::NotFound, &[]).line;
     assert_eq!(line(Agent::Cursor), "Its sessions are shown here. To write to them, install its cursor-agent command.");
+    assert_eq!(line(Agent::Grok), "Its sessions are shown here. To write to them, install its grok command.");
     assert_eq!(line(Agent::Copilot), "Ready");
     assert_eq!(line(Agent::Cline), "Its sessions are shown here. Go on with them in Cline.");
     assert_eq!(says(found(FollowUps::Ready), &[]), ("", "Ready".into(), "".into()));
@@ -241,10 +243,35 @@ fn an_agent_says_what_it_needs() {
         [Some(AddOn::Add), Some(AddOn::SwitchOn), Some(AddOn::Remove), None]
     );
     let new = AgentState::Found { version: "2.1.339".into(), follow_ups: FollowUps::Ready };
-    assert_eq!(standing(Agent::Claude, &new, &[session("a", true)]).command, None, "it starts the add-on by itself");
+    let one = |sessions: &[Arc<Session>]| {
+        let all = standing(Agent::Claude, &new, sessions);
+        (all.needs, all.command, all.step.unwrap_or_default())
+    };
+    let waits = "\"Fix a\" starts the add-on when its turn ends, or when you open it again.";
+    assert_eq!(one(&[session("a", true)]), (Some("Add-on not started"), None, waits.into()));
+    assert_eq!(one(&[session("b", false), session("a", true)]), (None, None, waits.into()), "it works in another one");
+    assert!(one(&[session("a", true), session("b", true)]).2.starts_with("\"Fix a\" and 1 more start"));
     let old = "Follow-ups do not reach it, because version 2.1.0 is too old. They need version 2.1.333 or later.";
     assert_eq!(says(found(FollowUps::UpdateNeeded), &[]), ("Update needed", old.into(), "claude update".into()));
     let missing = says(AgentState::NotFound, &[]);
     assert_eq!((missing.0, missing.2.as_str()), ("Not found", "claude --version"));
     assert_eq!(says(AgentState::Failed("made up".into()), &[]), ("Not working", "made up".into(), "".into()));
+}
+
+#[test]
+fn an_account_says_that_it_is_another_one_again() {
+    let login = |id: &str, name: &str, email: &str| Login {
+        id: Some(id.into()),
+        name: name.into(),
+        given: true,
+        who: Who { name: "Ana Lee".into(), email: email.into() },
+        empty: false,
+    };
+    let all = [
+        login("1", "Home", "ana@home.test"),
+        login("2", "New", ""),
+        login("3", "Work", "Ana@home.test"),
+        login("4", "Other", ""),
+    ];
+    assert_eq!([0, 1, 2, 3].map(|ix| same_login(&all, ix)), [None, None, Some("Home"), None]);
 }

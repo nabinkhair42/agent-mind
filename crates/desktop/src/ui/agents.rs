@@ -431,7 +431,10 @@ impl Render for Agents {
                     cx.notify();
                 }
             }))
-            .child(list.child(Scrollbar::vertical(&self.scroll)))
+            .child(
+                list.child(parts::fades(&self.scroll, cx.theme().title_bar, px(0.)))
+                    .child(Scrollbar::vertical(&self.scroll)),
+            )
             .children(more)
             .into_any_element()
     }

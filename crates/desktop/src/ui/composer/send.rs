@@ -3,7 +3,8 @@
 use super::{Composer, Did};
 use crate::ui::{Shared, now, parts};
 use agentmind_desktop::app::{Choice, from_computer};
-use agentmind_desktop::drafts::{Edit, Mentioned, Next, whole};
+use agentmind_desktop::drafts::{Another, Edit, Mentioned, Next, whole};
+use agentmind_desktop::keeper::{self, Turn};
 use agentmind_desktop::{queue, words};
 use gpui_kit::component::WindowExt as _;
 use gpui_kit::*;
@@ -11,15 +12,6 @@ use std::time::Duration;
 
 /// How often a follow-up is held while somebody edits it. It ends by itself after 30 seconds.
 const HOLD: Duration = Duration::from_secs(10);
-
-/// A text that is in the queue.
-struct Queued {
-    id: i64,
-    /// With what the agent gets about its sessions.
-    whole: String,
-    /// Why it could not go at once.
-    late: Option<String>,
-}
 
 impl Composer {
     /// The follow-up whose text is in the box.
@@ -85,9 +77,9 @@ impl Composer {
         cx.notify();
     }
 
-    /// Enter. The box is empty at once, also while an earlier text is still on its way to the queue. With `at_once` the text
-    /// goes into the running turn.
-    pub(super) fn send(&mut self, at_once: bool, window: &mut Window, cx: &mut Context<Self>) {
+    /// Enter. The box is empty at once, also while an earlier text is still on its way to the queue. The text goes into the
+    /// running turn where the agent can take it, unless the person wants that it `waits`.
+    pub(super) fn send(&mut self, waits: bool, window: &mut Window, cx: &mut Context<Self>) {
         let text = self.chooser.read(cx).whole(cx);
         let Some(id) = self.id().filter(|_| self.open() && !text.trim().is_empty() && !self.chooser.read(cx).adding())
         else {
@@ -101,22 +93,40 @@ impl Composer {
             }
             return self.reword(id, Edit { now: text, ..edit }, named, window, cx);
         }
-        if let Some(other) = self.other() {
-            return self.send_to_other(other, text, named, window, cx);
+        // Behind a text that starts another agent all others are for that one.
+        let starts = self.shared.drafts().starting(&id).is_some();
+        if let Some((agent, picked)) = self.other().filter(|_| !starts) {
+            self.shared.drafts().write(&id, String::new());
+            return self.begin(Another { agent, picked, account: None }, text, named, window, cx);
         }
-        let choice = Choice { mode: self.mode().map(|mode| mode.id), ..self.picked().unwrap_or_default().choice() };
-        let first = self.shared.drafts().leave(&id, text, named, at_once, choice, now());
+        let choice = match starts {
+            true => Choice::default(),
+            false => Choice { mode: self.mode().map(|mode| mode.id), ..self.picked().unwrap_or_default().choice() },
+        };
+        // A command is a turn of its own, and a running turn keeps its model and mode.
+        let joins = !waits && !starts && choice == Choice::default() && !text.trim_start().starts_with('/');
+        let now = joins && self.session.as_ref().is_some_and(|s| keeper::can(s, Turn::Open).now.yes());
+        self.leave(id, Next { text, named, now, choice }, window, cx);
+    }
+
+    fn leave(&mut self, id: String, next: Next, window: &mut Window, cx: &mut Context<Self>) {
+        let Next { text, named, now: at_once, choice } = next;
+        self.shared.drafts().leave(&id, text, named, at_once, choice, now());
         self.fill(window, cx);
         self.shared.save_drafts(cx);
         cx.emit(Did::Left);
         cx.notify();
-        if first {
-            self.bring(id, window, cx);
-        }
+        self.bring(id, window, cx);
     }
 
-    /// The text in the box goes into the running turn. From an empty box it is the first follow-up that waits.
-    pub(super) fn send_at_once(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn bring(&self, id: String, window: &mut Window, cx: &mut Context<Self>) {
+        let (shared, page) = (self.shared.clone(), cx.weak_entity());
+        cx.spawn_in(window, async move |_, cx| bring(&shared, &id, &page, cx).await).detach();
+    }
+
+    /// The other way than Enter: the text in the box waits until the agent is done. From an empty box the first follow-up
+    /// that waits goes into the running turn.
+    pub(super) fn send_other(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if !self.chooser.read(cx).whole(cx).trim().is_empty() {
             return self.send(true, window, cx);
         }
@@ -124,53 +134,6 @@ impl Composer {
         if let Some(next) = next {
             self.send_now(next, window, cx);
         }
-    }
-
-    /// Brings the texts that left the box to the queue, one after the other. It goes on when this page or the window closes.
-    fn bring(&self, id: String, window: &mut Window, cx: &mut Context<Self>) {
-        let shared = self.shared.clone();
-        cx.spawn_in(window, async move |this, cx| {
-            loop {
-                let Some(Next { text, named, now: at_once, choice }) = shared.drafts().next(&id) else { return };
-                let (backend, to) = (shared.backend.clone(), id.clone());
-                let answer = cx
-                    .background_spawn(async move {
-                        let whole = whole(&text, &named, |id| backend.mention(id, from_computer(&to).is_none()))?;
-                        let queued = backend.send(&to, &whole, &choice)?;
-                        // It is safe in the queue now. What cannot go at once waits like any other.
-                        let late = if at_once { backend.send_now(&to, queued).err() } else { None };
-                        Ok::<_, String>(Queued { id: queued, whole, late })
-                    })
-                    .await;
-                let refused = answer.is_err();
-                {
-                    let mut drafts = shared.drafts();
-                    match answer {
-                        Ok(queued) => {
-                            drafts.queued(&id, queued.id, &queued.whole);
-                            if let Some(why) = queued.late {
-                                drafts.trouble(
-                                    &id,
-                                    format!("It waits, because it could not be sent now. {}", words::plainly(&why)),
-                                );
-                            }
-                        }
-                        Err(why) => {
-                            drafts.came_back(&id, format!("Your follow-up was not queued. {}", words::plainly(&why)))
-                        }
-                    }
-                }
-                let _ = cx.update(|_, cx| shared.save_drafts(cx));
-                let _ = this.update_in(cx, |this, window, cx| {
-                    if refused && this.id().as_ref() == Some(&id) {
-                        this.refill(window, cx);
-                    }
-                    cx.emit(Did::Sent);
-                    cx.notify();
-                });
-            }
-        })
-        .detach();
     }
 
     /// Saves the new words of a waiting follow-up. The box goes back to the draft at once, and when they are refused, to them.
@@ -211,6 +174,24 @@ impl Composer {
 
     pub(super) fn send_again(&mut self, followup: i64, window: &mut Window, cx: &mut Context<Self>) {
         let Some(id) = self.id() else { return };
+        if followup < 0 {
+            let failed = self.shared.drafts().take_failed(&id, followup);
+            let Some((another, text, named)) = failed else { return };
+            let own =
+                another.account.is_none() && self.session.as_ref().is_some_and(|s| s.agent == Some(another.agent));
+            let mut drafts = self.shared.drafts();
+            if !own && drafts.starting(&id).is_none() {
+                drop(drafts);
+                return self.begin(another, text, named, window, cx);
+            }
+            // That agent has the conversation by now, or gets it soon.
+            let box_text = drafts.text(&id).to_string();
+            drafts.leave(&id, text, named, false, Choice::default(), now());
+            drafts.write(&id, box_text);
+            drop(drafts);
+            cx.emit(Did::Left);
+            return self.bring(id, window, cx);
+        }
         let backend = self.shared.backend.clone();
         self.hand_over(
             "Your follow-up was not queued.",
@@ -265,6 +246,11 @@ impl Composer {
 
     fn remove(&mut self, followup: i64, window: &mut Window, cx: &mut Context<Self>) {
         let Some(id) = self.id() else { return };
+        if followup < 0 {
+            self.shared.drafts().take_failed(&id, followup);
+            self.shared.save_drafts(cx);
+            return cx.emit(Did::Read);
+        }
         let (backend, to) = (self.shared.backend.clone(), id.clone());
         let gone = move |this: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
             this.shared.drafts().forget(&id, followup);
@@ -337,5 +323,44 @@ impl Composer {
             });
         })
         .detach();
+    }
+}
+
+/// Brings the texts of a session that left the box to the queue, one after the other. It goes on when the page or the window
+/// closes.
+pub(super) async fn bring(shared: &Shared, id: &String, page: &WeakEntity<Composer>, cx: &mut AsyncWindowContext) {
+    if !shared.drafts().bring(id) {
+        return;
+    }
+    loop {
+        let Some(Next { text, named, now: at_once, choice }) = shared.drafts().next(id) else { return };
+        let (backend, to) = (shared.backend.clone(), id.clone());
+        let answer = cx
+            .background_spawn(async move {
+                let whole = whole(&text, &named, |id| backend.mention(id, from_computer(&to).is_none()))?;
+                let queued = backend.send(&to, &whole, &choice)?;
+                // It is safe in the queue now. When the turn has just ended, it waits like any other.
+                if at_once && let Err(why) = backend.send_now(&to, queued) {
+                    eprintln!("agentmind: a follow-up waits: {why}");
+                }
+                Ok::<_, String>((queued, whole))
+            })
+            .await;
+        let refused = answer.is_err();
+        {
+            let mut drafts = shared.drafts();
+            match answer {
+                Ok((queued, whole)) => drafts.queued(id, queued, &whole),
+                Err(why) => drafts.came_back(id, format!("Your follow-up was not queued. {}", words::plainly(&why))),
+            }
+        }
+        let _ = cx.update(|_, cx| shared.save_drafts(cx));
+        let _ = page.update_in(cx, |page, window, cx| {
+            if refused && page.id().as_ref() == Some(id) {
+                page.refill(window, cx);
+            }
+            cx.emit(Did::Sent);
+            cx.notify();
+        });
     }
 }

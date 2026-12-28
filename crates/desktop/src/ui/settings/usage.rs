@@ -5,7 +5,7 @@ mod chart;
 mod drawn;
 mod left;
 
-use drawn::{agent_row, sign};
+use drawn::{THIS, agent_row, sign};
 
 use super::super::picker::{Chosen, Picker};
 use super::super::{Shared, icons};
@@ -87,6 +87,8 @@ impl Usage {
         self.turning = true;
         self.reading = cx.spawn(async move |this, cx| {
             let mut turn = Some(cx.background_executor().timer(TURN));
+            let asks = backend.clone();
+            let mut asked = Some(cx.background_spawn(async move { asks.ask_limits() }));
             loop {
                 let (backend, begun) = (backend.clone(), Instant::now());
                 let (read, left) =
@@ -102,6 +104,12 @@ impl Usage {
                         this.turning = false;
                         cx.notify();
                     });
+                }
+                // The numbers from before stand there until then.
+                if let Some(asked) = asked.take()
+                    && asked.await
+                {
+                    continue;
                 }
                 cx.background_executor().timer(wait.max(took * REST)).await;
             }
@@ -133,16 +141,6 @@ impl Usage {
 
     fn add_up(&mut self, cx: &mut Context<Self>) {
         if let Some((used, computers)) = &self.read[self.shown] {
-            // The chosen agent stays when it did nothing in this time.
-            let chosen = self.agent.read(cx).chosen(cx).filter(|name| !name.is_empty()).cloned();
-            let all = used.sums(None, None).agents;
-            let agent = offer(
-                &self.agent,
-                "All providers",
-                all.iter().map(|(name, ..)| name.as_str()).chain(chosen.as_deref()),
-                agent_row,
-                cx,
-            );
             let ids: Vec<String> = computers
                 .iter()
                 .enumerate()
@@ -154,6 +152,17 @@ impl Usage {
             };
             let computer = offer(&self.computer, "All devices", ids.iter().map(String::as_str), row, cx);
             self.on = computer.and_then(|id| find(&id).map(|(n, _)| *n));
+            // The chosen agent stays when it did nothing in this time. An account is only on this device.
+            let could = |name: &&String| !name.is_empty() && (self.on.is_none_or(|n| n == THIS) || !name.contains('/'));
+            let chosen = self.agent.read(cx).chosen(cx).filter(could).cloned();
+            let all = used.sums(None, self.on).agents;
+            let agent = offer(
+                &self.agent,
+                "All providers",
+                all.iter().map(|(name, ..)| name.as_str()).chain(chosen.as_deref()),
+                agent_row,
+                cx,
+            );
             self.sums = used.sums(agent.as_deref(), self.on);
             if self.cost() {
                 self.sums.agents.sort_by_key(|(_, spent, _)| -spent.cost.total());
@@ -161,6 +170,18 @@ impl Usage {
             }
         }
         cx.notify();
+    }
+
+    /// Whether the person chose a provider or a device.
+    fn filtered(&self, cx: &App) -> bool {
+        [&self.agent, &self.computer].into_iter().any(|menu| menu.read(cx).chosen(cx).is_some_and(|id| !id.is_empty()))
+    }
+
+    fn clear(&mut self, cx: &mut Context<Self>) {
+        for menu in [&self.agent, &self.computer] {
+            menu.update(cx, |menu, cx| menu.choose("", cx));
+        }
+        self.add_up(cx);
     }
 
     fn cost(&self) -> bool {

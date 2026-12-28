@@ -1,39 +1,41 @@
 //! The side panel: when it opens, and which file, commit or change it shows.
 
-use super::header::buttons_at_right;
 use super::{SessionView, Tab};
-use crate::changes_view::{Changes, Place, ShowCommits, Source, note};
+use crate::changes_view::{Changes, Of, Place, ShowCommits, Source, note};
 use crate::theme;
 use crate::ui::files::ShowFile;
-use crate::ui::parts::{self};
-use crate::ui::still;
+use crate::ui::parts::{self, Toast, Tone};
 use crate::ui::terminal::{Ended, Terminal};
+use crate::ui::{buttons_at_right, still};
 use agentmind_desktop::app::Link;
-use agentmind_desktop::graph::State;
+use agentmind_desktop::files::Root;
+use agentmind_desktop::graph::{Session, State};
 use agentmind_desktop::layout::Layout;
 use agentmind_desktop::words;
 use gpui_kit::component::{ActiveTheme as _, TitleBar, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
+/// How the panel stood beside a task: the tab in front if it was open, whether there are shells, and whether the person worked in it.
+pub struct Stood {
+    front: Option<Tab>,
+    shells: bool,
+    within: bool,
+}
+
 impl SessionView {
     pub(super) fn show_file(&mut self, path: &str, line: Option<u32>, window: &mut Window, cx: &mut Context<Self>) {
         if !self.changes_seen(window) {
             self.toggle_changes(window, cx);
         }
-        self.tab = Tab::Changes;
+        self.front(Tab::Changes, cx);
         self.changes.update(cx, |changes, cx| changes.show_file(path.into(), line, window, cx));
         cx.notify();
     }
 
     /// A file below the folder that the session did not change.
-    pub(super) fn read_file(
-        &mut self,
-        ShowFile { path, line }: &ShowFile,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.tab = Tab::Files;
+    pub fn read_file(&mut self, ShowFile { path, line }: &ShowFile, window: &mut Window, cx: &mut Context<Self>) {
+        self.front(Tab::Files, cx);
         self.files.update(cx, |files, cx| files.open(path.clone(), *line, window, cx));
         if self.changes_seen(window) {
             self.show_changes(window, cx)
@@ -41,6 +43,12 @@ impl SessionView {
             self.toggle_changes(window, cx)
         }
         cx.notify();
+    }
+
+    /// A file that the person picked by its name. The keyboard goes there, because the list that had it is gone.
+    pub fn open_found(&mut self, file: &ShowFile, window: &mut Window, cx: &mut Context<Self>) {
+        self.read_file(file, window, cx);
+        self.files.focus_handle(cx).focus(window, cx);
     }
 
     pub(super) fn show_wanted(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -52,7 +60,7 @@ impl SessionView {
         if !self.changes_seen(window) {
             self.toggle_changes(window, cx);
         }
-        self.tab = Tab::Commits;
+        self.front(Tab::Commits, cx);
         self.commits.update(cx, |commits, cx| commits.open_named(&name, window, cx));
         cx.notify();
     }
@@ -64,13 +72,13 @@ impl SessionView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.tab = Tab::Commits;
+        self.front(Tab::Commits, cx);
         self.commits.focus_handle(cx).focus(window, cx);
         cx.notify();
     }
 
     pub(super) fn show_context(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        (self.tab, self.with_context) = (Tab::Context, true);
+        self.front(Tab::Context, cx);
         if self.changes_seen(window) {
             self.show_changes(window, cx)
         } else {
@@ -87,6 +95,11 @@ impl SessionView {
         }
         if self.tab == Tab::Context && !self.unread {
             self.in_context.update(cx, |page, cx| page.show(&self.session, cx));
+        }
+        if self.task.is_some() {
+            let Some(folder) = self.session.folder.clone().filter(|_| !self.unread) else { return };
+            let source = Source { of: Of::Folder(folder), place: Place::Here, commit: None };
+            return self.changes.update(cx, |changes, cx| changes.show(source, window, cx));
         }
         let Some(detail) = self.detail.as_ref().filter(|_| !self.unread) else { return };
         let place = match self.session.state {
@@ -113,7 +126,7 @@ impl SessionView {
         self.commits.update(cx, |commits, cx| commits.show(session.clone(), place.clone(), list, today, cx));
         self.changes.update(cx, |changes, cx| {
             changes.remember(&edited, committed, cx);
-            changes.show(Source { session, place, commit: None }, window, cx);
+            changes.show(Source { of: Of::Session(session), place, commit: None }, window, cx);
         });
     }
 
@@ -122,7 +135,11 @@ impl SessionView {
             self.on_changes ^= true;
             self.focus(window, cx);
         } else {
-            self.shared.keep_layout(|layout| layout.panel_open ^= true, cx);
+            if self.task.is_some() {
+                self.beside_task ^= true;
+            } else {
+                self.shared.keep_layout(|layout| layout.panel_open ^= true, cx);
+            }
             self.whole = false;
             if !self.changes_seen(window) {
                 // The focus may have been in the panel.
@@ -133,17 +150,34 @@ impl SessionView {
         cx.notify();
     }
 
-    pub(super) fn open_terminal(&mut self, cx: &mut Context<Self>) {
+    /// Gives the panel the whole width, and back. A narrow window shows one of the two anyway.
+    pub fn toggle_whole(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let narrow = self.narrow(window);
+        if narrow || !self.changes_seen(window) {
+            self.toggle_changes(window, cx);
+        }
+        if !narrow {
+            self.whole ^= true;
+            // The prompt box may have the focus, and out of sight it would swallow every key.
+            if !self.in_side(window, cx) {
+                self.focus(window, cx);
+            }
+            cx.notify();
+        }
+    }
+
+    pub(super) fn open_terminal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(terminals) = self.shared.terminals(&self.session, cx) else { return };
         if self.terminals.as_ref().is_some_and(|(open, _)| *open == terminals) {
             return;
         }
-        let ended = cx.subscribe(&terminals, |this, _, _: &Ended, cx| {
+        let ended = cx.subscribe_in(&terminals, window, |this, _, _: &Ended, window, cx| {
             this.terminals = None;
-            if this.tab == Tab::Terminal {
-                this.tab = Tab::Changes;
+            this.close_tab(Tab::Terminal, cx);
+            // The keyboard was in it, and without a focus on the page no key would work.
+            if this.in_side(window, cx) {
+                this.side.focus(window, cx);
             }
-            cx.notify();
         });
         self.terminals = Some((terminals, ended));
     }
@@ -165,28 +199,72 @@ impl SessionView {
         }
     }
 
+    /// Why there is no terminal here.
+    pub(super) fn no_terminal(&self) -> Option<&'static str> {
+        let why = words::no_terminal(&self.session)?;
+        let unchosen = self.task.is_some() && self.session.computer.is_none();
+        Some(if unchosen { "No project is chosen" } else { why })
+    }
+
     /// To the terminal, and away from it once it has the keyboard.
     pub fn toggle_terminal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.session.folder.is_none() || self.session.computer.is_some() {
-            return;
+        if let Some(why) = self.no_terminal() {
+            let title = if self.task.is_some() { "No terminal for this task" } else { "No terminal for this session" };
+            return Toast::new("terminal", Tone::Calm, title).about(why).show(window, cx);
         }
         let seen = self.changes_seen(window);
         let typing =
             self.terminals.as_ref().is_some_and(|(terminals, _)| terminals.focus_handle(cx).is_focused(window));
-        if seen && self.tab == Tab::Terminal && typing {
+        if seen && self.shown(cx) == Some(Tab::Terminal) && typing {
             return self.toggle_changes(window, cx);
         }
-        if !seen {
+        self.show_tab(Tab::Terminal, window, cx);
+    }
+
+    /// Opens the panel with this tab in front.
+    pub(super) fn show_tab(&mut self, tab: Tab, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.changes_seen(window) {
             self.toggle_changes(window, cx);
         }
-        self.open_tab(Tab::Terminal, window, cx);
+        self.open_tab(tab, window, cx);
+    }
+
+    pub fn show_the_changes(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.show_tab(Tab::Changes, window, cx);
+        self.side.focus(window, cx);
+    }
+
+    pub fn show_files(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.files.read(cx).here() {
+            self.show_tab(Tab::Files, window, cx);
+        }
+    }
+
+    /// Whether the person works in the right panel, and not in the conversation.
+    pub fn in_side(&self, window: &Window, cx: &App) -> bool {
+        self.changes_seen(window) && self.side.contains_focused(window, cx)
+    }
+
+    /// Closes the tab in front there, and after the last one the panel.
+    pub fn close_front(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        match self.shown(cx) {
+            Some(tab) => {
+                self.close_tab(tab, cx);
+                self.side.focus(window, cx);
+            }
+            None => self.toggle_changes(window, cx),
+        }
     }
 
     pub fn changes_seen(&self, window: &Window) -> bool {
-        if self.narrow(window) { self.on_changes } else { self.shared.layout.get().panel_open }
+        match self.narrow(window) {
+            true => self.on_changes,
+            false if self.task.is_some() => self.beside_task,
+            false => self.shared.layout.get().panel_open,
+        }
     }
 
-    /// The changes, the commits, the files, the terminal and the agents, each behind a tab.
+    /// The changes, the commits, the files, the terminal and the agents, each behind a tab. Without one, what can be opened.
     pub(super) fn side(&self, window: &Window, cx: &mut Context<Self>) -> Div {
         let canvas = cx.theme().title_bar;
         let bar = (!self.in_one_row(window)).then(|| {
@@ -195,8 +273,17 @@ impl SessionView {
                 div().relative().flex_1().h_full().child(self.tabs(window, cx).absolute().inset_0().pr(theme::NEAR));
             TitleBar::new().window_controls(false).h(theme::HEADER).pl(px(10.)).bg(canvas).border_b_0().child(row)
         });
-        let body = match (self.tab, &self.failed) {
-            (Tab::Changes | Tab::Commits, Some(why)) if self.detail.is_none() => {
+        let body = match (self.shown(cx), &self.failed) {
+            (None, _) if self.task.is_some() && self.session.folder.is_none() => {
+                let why = if self.session.computer.is_some() {
+                    "This project is on another device. Its files and changes come with the session."
+                } else {
+                    "Choose a project to see its files and changes."
+                };
+                note(None, why, cx).into_any_element()
+            }
+            (None, _) => self.to_open(cx).into_any_element(),
+            (Some(Tab::Changes | Tab::Commits), Some(why)) if self.detail.is_none() => {
                 let retry = parts::normal("retry", "Try again")
                     .icon(assets::IconName::RefreshCw)
                     .on_click(cx.listener(|this, _, window, cx| this.read(window, cx)));
@@ -204,23 +291,87 @@ impl SessionView {
                     .child(retry.mt(theme::CLOSE))
                     .into_any_element()
             }
-            (Tab::Changes, _) => still(&self.changes, window),
-            (Tab::Commits, _) => still(&self.commits, window),
-            (Tab::Files, _) => still(&self.files, window),
-            (Tab::Agents, _) => still(&self.agents, window),
-            (Tab::Terminal, _) => {
+            (Some(Tab::Changes), _) => still(&self.changes, window),
+            (Some(Tab::Commits), _) => still(&self.commits, window),
+            (Some(Tab::Files), _) => still(&self.files, window),
+            (Some(Tab::Agents), _) => still(&self.agents, window),
+            (Some(Tab::Terminal), _) => {
                 self.terminals.as_ref().map_or(Empty.into_any_element(), |(terminals, _)| still(terminals, window))
             }
-            (Tab::Context, _) => self.in_context.clone().into_any_element(),
+            (Some(Tab::Context), _) => self.in_context.clone().into_any_element(),
+            (Some(Tab::Background), _) => self.background.clone().into_any_element(),
         };
         // The page header ends with a line here too, where it goes over the panel.
         let below = bar.is_some() && (self.narrow(window) || buttons_at_right(window, cx));
         v_flex()
+            .track_focus(&self.side)
             .size_full()
             .bg(canvas)
             .when(below, |d| d.border_t_1().border_color(cx.theme().border))
             .children(bar.map(|bar| div().id("side-header").flex_none().w_full().child(bar)))
             .child(div().flex_1().min_h_0().border_t_1().border_color(cx.theme().border).child(body))
+    }
+
+    /// The page of the new task comes on screen, with the cursor in the text.
+    pub fn write(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.watch(true, cx);
+        (self.on_changes, self.whole, self.unread) = (false, false, true);
+        self.follow_task(window, cx);
+        self.focus(window, cx);
+        cx.notify();
+    }
+
+    /// The panel shows the project that is chosen now.
+    pub(super) fn follow_task(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(now) = self.task.as_ref().and_then(|task| task.read(cx).becomes(cx)) else { return };
+        let before = std::mem::replace(&mut self.session, now);
+        let moved = (&before.folder, &before.computer) != (&self.session.folder, &self.session.computer);
+        if moved {
+            self.terminals = None;
+        }
+        self.shared.follow_task(&self.session, cx);
+        if !moved {
+            return;
+        }
+        let at = self.session.folder.clone().map(Root::Here);
+        self.files.update(cx, |files, cx| files.show(at, window, cx));
+        self.unread = true;
+        // It says why there is no terminal, which has changed.
+        Toast::close(&"terminal".into(), window, cx);
+        // Its tab stays open, with a shell in the new folder.
+        if self.open[Tab::Terminal as usize] {
+            self.open_terminal(window, cx);
+        }
+        cx.notify();
+    }
+
+    /// The task became this session. Its shells go on there, and the page of the next task begins without the panel.
+    pub fn hand_on(&mut self, session: &Session, window: &Window, cx: &mut Context<Self>) -> Stood {
+        let same = self.task.as_ref().is_some_and(|task| !task.read(cx).apart(cx));
+        let (front, within) = (self.shown(cx).filter(|_| self.changes_seen(window)), self.in_side(window, cx));
+        self.terminals = None;
+        let shells = self.shared.hand_terminals(session, same, cx);
+        (self.open[Tab::Terminal as usize], self.on_changes, self.beside_task) = (false, false, false);
+        Stood {
+            front: front.map(|tab| if tab == Tab::Terminal && !shells { Tab::Changes } else { tab }),
+            shells,
+            within,
+        }
+    }
+
+    /// The panel stands as it did beside the task that became this session.
+    pub fn stand(&mut self, Stood { front, shells, within }: Stood, window: &mut Window, cx: &mut Context<Self>) {
+        if shells {
+            self.keep_tab(Tab::Terminal, true, cx);
+            self.open_terminal(window, cx);
+        }
+        if let Some(tab) = front {
+            self.show_tab(tab, window, cx);
+        }
+        if !within {
+            self.focus(window, cx);
+        }
+        cx.notify();
     }
 
     /// Two clicks on the edge of the side panel give it the width that it has at first, as at the sidebar. The kit's edge

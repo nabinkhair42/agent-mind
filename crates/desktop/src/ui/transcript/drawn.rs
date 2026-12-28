@@ -3,7 +3,7 @@
 use super::done::{done, to_session};
 use super::prose::text_of;
 use super::rows::{Row, Told, copied, live};
-use super::{ENDS, Tail, Transcript, actions};
+use super::{ENDS, ShowBackground, Tail, Transcript, actions};
 use crate::theme;
 use crate::ui::files::{Whose, small_pictures};
 use crate::ui::{parts, secret};
@@ -112,35 +112,57 @@ pub(super) fn tail(
     let now = this.live.as_ref().filter(|_| this.lives);
     let (count, lives) = (tail.sent.len(), now.is_some());
     let before = if lives { this.taken() } else { count };
-    let sent = |(ix, (row, says)): (usize, &(Row, String))| {
+    let sent = |(ix, (rows, says)): (usize, &(Vec<Row>, String))| {
         let next = tail.sent.get(ix + 1).map(|(_, next)| next);
         // One line is enough for those that wait for the same.
         let says = says.clone();
         let own = (ix + 1 < count && !says.is_empty() && next != Some(&says) && !(lives && ix < before))
             .then(|| line(says, true));
         let space = if ix + 1 < count || lives && ix < before { theme::AFTER_YOU } else { px(0.) };
-        let text = message(std::slice::from_ref(row), 0, (names.0, None), view, window, cx);
+        let texts = rows.iter().enumerate().map(|(ix, row)| {
+            let text = message(rows, ix, (names.0, None), view, window, cx);
+            div().w_full().when(row.you, |d| d.opacity(0.65)).child(text)
+        });
         // What is in them has the same ids in each, and in the live words beside them.
-        v_flex()
-            .id(("sent", row.key as u64))
-            .w_full()
-            .pb(space)
-            .child(div().w_full().opacity(0.65).child(text))
-            .children(own)
+        v_flex().id(("sent", rows[0].key as u64)).w_full().pb(space).children(texts).children(own)
     };
     let (first, waiting): (Vec<_>, Vec<_>) = tail.sent.iter().enumerate().partition(|(ix, _)| *ix < before);
     // The last answer already has the room for its Copy button below it.
-    let above = rows
-        .last()
-        .filter(|_| !first.is_empty())
-        .map_or(px(0.), |row| between(row.you, true) - if row.you { px(0.) } else { theme::COPY });
+    let above = rows.last().filter(|_| !first.is_empty()).map_or(px(0.), |row| {
+        let next = tail.sent.first().is_some_and(|(rows, _)| rows[0].you);
+        (between(row.you, next) - if row.you { px(0.) } else { theme::COPY }).max(px(0.))
+    });
     // The quiet line would say the same once more.
     let working = tail.working.clone().filter(|_| now.is_none_or(|now| now.picture.line.is_none()));
     let now = now.map(|now| live(rows, now, names, view, window, cx));
     let gap = now.as_ref().filter(|_| !waiting.is_empty()).map_or(px(0.), |(_, space)| theme::BEFORE_YOU - *space);
     let says =
         tail.sent.last().map(|(_, says)| says.clone()).filter(|says| !says.is_empty() && !(lives && before == count));
-    let below = line(says.clone().or(working).unwrap_or_default(), says.is_some());
+    let behind = tail.behind.clone().filter(|_| says.is_none() && working.is_none());
+    let below = match behind {
+        Some(what) => {
+            let view = view.clone();
+            let words = h_flex()
+                .min_w_0()
+                .gap(theme::TIGHT)
+                .text_size(theme::SMALL)
+                .child(Icon::new(assets::IconName::Layers).with_size(theme::MARK).flex_none())
+                .child(div().min_w_0().truncate().child(what.clone()));
+            let button = Button::new("behind")
+                .ghost()
+                .small()
+                .max_w_full()
+                .ml(-theme::CLOSE)
+                .px(theme::CLOSE)
+                .text_color(cx.theme().link)
+                .accessibility_label(what)
+                .child(words)
+                .on_click(move |_, _, cx| view.update(cx, |_, cx| cx.emit(ShowBackground)));
+            let place = div().w_full().max_w(theme::MEASURE).flex().child(button);
+            h_flex().w_full().h(ENDS).justify_center().child(place)
+        }
+        None => line(says.clone().or(working).unwrap_or_default(), says.is_some()),
+    };
     let first = first.into_iter().map(sent).collect::<Vec<_>>();
     let waiting = waiting.into_iter().map(sent).collect::<Vec<_>>();
     v_flex()
@@ -181,7 +203,7 @@ pub(super) fn message(
     let below = if !row.you && copy.is_some() || row.ended.is_some() { below.max(theme::COPY) } else { below };
     let last = ix + 1 == rows.len();
     let sent = |count| {
-        small_pictures(&this.rich.files, &this.shared.backend, &Whose::Message(row.key), count, cx)
+        small_pictures(&this.rich.files, &this.spot(row.key, cx), &Whose::Message(row.key), count, cx)
             .max_w(relative(0.82))
             .justify_end()
     };

@@ -80,9 +80,26 @@ pub(crate) fn put_worked(tx: &Transaction, owner: &str, at: &str) -> Result<()> 
     tx.prepare_cached("INSERT OR IGNORE INTO worked(owner, at) VALUES (?1, ?2)")?.execute([owner, at]).map(drop)
 }
 
+/// Notes that a session goes on with another model than `before`, when it had one.
+pub(crate) fn put_model(
+    tx: &Transaction,
+    owner: &str,
+    at: &str,
+    before: Option<&str>,
+    now: Option<&str>,
+) -> Result<()> {
+    if let (Some(before), Some(now)) = (before, now)
+        && before != now
+    {
+        let sql = "INSERT OR REPLACE INTO model_change(owner, at, model) VALUES (?1, ?2, ?3)";
+        tx.prepare_cached(sql)?.execute([owner, at, now])?;
+    }
+    Ok(())
+}
+
 /// Before a transcript that was rewritten is read again.
 pub(crate) fn forget(tx: &Transaction, owner: &str) -> Result<()> {
-    for table in ["thought", "turn_time", "worked"] {
+    for table in ["thought", "turn_time", "worked", "model_change"] {
         tx.execute(&format!("DELETE FROM {table} WHERE owner = ?1"), [owner])?;
     }
     Ok(())
@@ -146,6 +163,7 @@ impl Notes {
         for (table, columns) in [
             ("thought", "owner, key, at, title, ms, text"),
             ("worked", "owner, at"),
+            ("model_change", "owner, at, model"),
             ("turn_time", "owner, ended, ms, exact"),
         ] {
             let count = columns.split(", ").count();

@@ -1,19 +1,23 @@
-//! The tabs of the side panel. Each has its name while there is room for all of them, then only the open one, and then none.
+//! The tabs of the side panel, which the person opens and closes. Each has its name while there is room for all of them, then only the open one, and then none.
 //! What still does not fit is scrolled into view.
 
 use super::{SessionView, Tab};
 use crate::theme;
-use crate::ui::{in_bar, parts};
+use crate::ui::popup::{Item, Opens, Row};
+use crate::ui::{ShowChanges, ShowFiles, ToggleTerminal, in_bar, parts};
+use agentmind_desktop::graph::Agent;
 use agentmind_desktop::words;
 use gpui_kit::base::ElementExt as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::{ActiveTheme as _, Icon, IconName, Sizable as _, h_flex};
+use gpui_kit::component::{ActiveTheme as _, Icon, IconName, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 /// The space at the sides of a tab, and between what is in it.
 const SIDE: Pixels = px(10.);
 const GAP: Pixels = px(6.);
+/// The button that closes the tab in front.
+const CROSS: Pixels = px(18.);
 /// The most of a page that the tabs keep for themselves beside its title.
 const SHARE: f32 = 0.5;
 
@@ -41,31 +45,135 @@ struct Head {
     icon: assets::IconName,
     /// How many things its page lists. Zero is not shown.
     count: usize,
+    keys: Option<Keystroke>,
 }
 
 impl SessionView {
-    fn tab_list(&self, cx: &App) -> Vec<Head> {
+    /// Every tab that this session can have. A new task has only what its folder has.
+    fn every_tab(&self, cx: &App) -> Vec<Head> {
         use assets::IconName::*;
         let agents = self.agents.read(cx).count();
-        let head = |tab, name, icon, count| Head { tab, name, icon, count };
+        let head = |tab, name, icon, count| {
+            let keys = match tab {
+                Tab::Changes => parts::keys(&ShowChanges, cx),
+                Tab::Files => parts::keys(&ShowFiles, cx),
+                Tab::Terminal => parts::keys(&ToggleTerminal, cx),
+                Tab::Commits | Tab::Agents | Tab::Context | Tab::Background => None,
+            };
+            Head { tab, name, icon, count, keys }
+        };
         let mut tabs = vec![
             head(Tab::Changes, "Changes", FileDiff, self.changes.read(cx).count()),
             head(Tab::Commits, "Commits", GitCommitHorizontal, self.commits.read(cx).count()),
         ];
         tabs.extend(self.files.read(cx).here().then(|| head(Tab::Files, "Files", Folder, 0)));
         let session = &self.session;
-        let shell = session.folder.is_some() && session.computer.is_none();
-        tabs.extend(shell.then(|| head(Tab::Terminal, "Terminal", SquareTerminal, 0)));
+        tabs.extend(words::no_terminal(session).is_none().then(|| head(Tab::Terminal, "Terminal", SquareTerminal, 0)));
         // Only for a session that has any, or may have some while older ones are still read.
         tabs.extend(agents.map(|count| head(Tab::Agents, "Agents", Bot, count)));
-        tabs.extend(self.with_context.then(|| head(Tab::Context, "Context", Gauge, 0)));
+        // Only Claude Code writes down what it runs there.
+        let writes = session.agent == Some(Agent::Claude) && session.computer.is_none();
+        tabs.extend(writes.then(|| head(Tab::Background, "Background", Layers, session.behind.len())));
+        tabs.push(head(Tab::Context, "Context", Gauge, 0));
+        if self.task.is_some() {
+            let of_folder = |tab| matches!(tab, Tab::Changes | Tab::Files | Tab::Terminal);
+            tabs.retain(|head| session.folder.is_some() && of_folder(head.tab));
+        }
         tabs
     }
 
-    /// The tabs of the panel, and at the end the buttons that widen and close it.
+    fn tab_list(&self, cx: &App) -> Vec<Head> {
+        self.every_tab(cx).into_iter().filter(|head| self.open[head.tab as usize]).collect()
+    }
+
+    /// The tab whose page is shown. None when all are closed.
+    pub(super) fn shown(&self, cx: &App) -> Option<Tab> {
+        let open = self.tab_list(cx);
+        open.iter().find(|head| head.tab == self.tab).or(open.first()).map(|head| head.tab)
+    }
+
+    pub(super) fn front(&mut self, tab: Tab, cx: &mut Context<Self>) {
+        self.tab = tab;
+        self.keep_tab(tab, true, cx);
+    }
+
+    /// Which ones are open is the same for every session. Only a shell is not started for the next one.
+    pub(super) fn keep_tab(&mut self, tab: Tab, open: bool, cx: &mut Context<Self>) {
+        if self.open[tab as usize] != open {
+            self.open[tab as usize] = open;
+            if tab != Tab::Terminal {
+                self.shared.keep_layout(|layout| layout.tabs[tab as usize] = open, cx);
+            }
+        }
+    }
+
+    /// What is in it stays, also a shell and what runs there.
+    pub(super) fn close_tab(&mut self, tab: Tab, cx: &mut Context<Self>) {
+        self.keep_tab(tab, false, cx);
+        if let Some(next) = self.shown(cx) {
+            // Its page may be out of date.
+            (self.tab, self.unread) = (next, true);
+        }
+        cx.notify();
+    }
+
+    /// The menu behind the plus. In front of a terminal it opens another one.
+    fn tab_rows(this: &Entity<Self>, cx: &mut App) -> Vec<Row> {
+        let view = this.read(cx);
+        let front = view.shown(cx) == Some(Tab::Terminal);
+        let rows = view.every_tab(cx).into_iter().map(|Head { tab, name, icon, keys, .. }| {
+            let another = tab == Tab::Terminal && front;
+            let this = this.clone();
+            let open = move |window: &mut Window, cx: &mut App| {
+                this.update(cx, |this, cx| {
+                    if another { drop(this.new_terminal(window, cx)) } else { this.open_tab(tab, window, cx) }
+                })
+            };
+            let (name, keys) = if another { ("New terminal", None) } else { (name, keys) };
+            Row::Item(Item { keys, ..Item::new(name, icon, open) })
+        });
+        let missing = view.no_terminal().map(|why| {
+            let icon = Some(Box::new(assets::IconName::SquareTerminal.into()));
+            Row::Item(Item { name: "Terminal".into(), icon, note: Some(why.into()), off: true, ..Item::default() })
+        });
+        rows.chain(missing).collect()
+    }
+
+    /// In place of a page while no tab is open: the same list, as in Claude's app.
+    pub(super) fn to_open(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let quiet = cx.theme().muted_foreground;
+        let rows = self.every_tab(cx).into_iter().map(|Head { tab, name, icon, count, keys }| {
+            let row = h_flex()
+                .w_full()
+                .gap(theme::CLOSE)
+                .text_size(theme::BODY)
+                .child(Icon::new(icon).with_size(theme::ICON))
+                .child(name)
+                .children(
+                    (count > 0)
+                        .then(|| div().text_color(quiet).font_features(theme::numbers()).child(words::number(count))),
+                )
+                .child(div().flex_1())
+                .children(keys.map(|keys| parts::caps(&keys, cx)));
+            Button::new(name)
+                .ghost()
+                .w_full()
+                .h(theme::TO_OPEN_ROW)
+                .px(theme::NEAR)
+                .rounded(theme::RADIUS)
+                .accessibility_label(name)
+                .child(row)
+                .on_click(cx.listener(move |this, _, window, cx| this.open_tab(tab, window, cx)))
+        });
+        let rows = v_flex().w(theme::TO_OPEN).max_w_full().children(rows);
+        v_flex().id("to-open").size_full().items_center().justify_center().p(theme::NEAR).child(rows)
+    }
+
+    /// The tabs of the panel, the plus that opens another one, and at the end the buttons that widen and close it.
     pub(super) fn tabs(&self, window: &Window, cx: &mut Context<Self>) -> Div {
         let list = self.tab_list(cx);
-        let open = list.iter().position(|head| head.tab == self.tab).unwrap_or(0);
+        let front = self.shown(cx);
+        let open = list.iter().position(|head| Some(head.tab) == front).unwrap_or(0);
         let long = |text: SharedString| {
             let run = TextRun {
                 len: text.len(),
@@ -89,74 +197,66 @@ impl SessionView {
             .collect();
         let (room, more) = self.room;
         // Nobody knows the room before the tabs were drawn once.
-        let names = if room == px(0.) { Named::Open } else { named(room, &wide, bare, open) };
-        if self.reached.replace((Some(self.tab), room)) != (Some(self.tab), room) {
+        let names = if room == px(0.) { Named::Open } else { named(room - CROSS, &wide, bare, open) };
+        if self.reached.replace((front, room)) != (front, room) {
             self.tab_scroll.scroll_to_item(open);
         }
-        let tabs = list.into_iter().map(|head| self.tab(head, names, cx)).collect::<Vec<_>>();
+        let tabs = list.into_iter().map(|head| self.tab(head, front, names, cx)).collect::<Vec<_>>();
         let row = h_flex()
             .id("tabs")
             .role(Role::TabList)
-            .aria_label("Changes, commits, files, terminal, agents and context")
+            .aria_label("Right panel")
             .min_w_0()
             .gap(theme::TIGHT)
             .p(theme::TIGHT);
         let row = row.overflow_x_scroll().track_scroll(&self.tab_scroll).children(tabs);
         let (canvas, gone) = (cx.theme().title_bar, -self.tab_scroll.offset().x);
-        let fade = |angle: f32| {
-            div().absolute().top_0().h_full().w(theme::TAB_FADE).bg(linear_gradient(
-                angle,
-                linear_color_stop(canvas, 0.),
-                linear_color_stop(canvas.opacity(0.), 1.),
-            ))
-        };
         let view = cx.entity();
         let scroll = self.tab_scroll.clone();
         // The space around the tabs is for the focus ring.
         // Around the whole row, so that the wheel still reaches it. It is as wide as the tabs: beside them the bar moves the window.
         let row = in_bar(row).flex().flex_shrink_1().min_w_0();
-        let row = h_flex().relative().flex_1().min_w_0().ml(-theme::TIGHT).child(row).on_prepaint(
-            move |bounds, window, _| {
-                let now = (bounds.size.width - theme::TIGHT, scroll.max_offset().x);
-                if now != (room, more) {
-                    window.on_next_frame(move |_, cx| {
-                        view.update(cx, |this, cx| {
-                            this.room = now;
-                            cx.notify();
-                        })
-                    });
-                }
-            },
-        );
-        let row = row
-            .children((gone > px(0.5)).then(|| fade(90.).left_0()))
-            .children((more - gone > px(0.5)).then(|| fade(270.).right_0()));
-        let another = (self.tab == Tab::Terminal).then(|| {
-            parts::icon("new-terminal", IconName::Plus, "New terminal")
-                .on_click(cx.listener(|this, _, window, cx| drop(this.new_terminal(window, cx))))
+        let row = h_flex().relative().flex_shrink_1().min_w_0().child(row).children(parts::fade_sides(
+            gone,
+            more - gone,
+            canvas,
+        ));
+        let plus = parts::icon("open-tab", IconName::Plus, "Open a tab");
+        let plus = Opens::new("open-tab-menu", "Open a tab", &cx.entity(), Self::tab_rows, plus);
+        let row = h_flex().flex_1().min_w_0().ml(-theme::TIGHT).child(row).child(in_bar(div().flex_none().child(plus)));
+        let row = row.on_prepaint(move |bounds, window, _| {
+            let now = (bounds.size.width - theme::TIGHT - theme::BUTTON, scroll.max_offset().x);
+            if now != (room, more) {
+                window.on_next_frame(move |_, cx| {
+                    view.update(cx, |this, cx| {
+                        this.room = now;
+                        cx.notify();
+                    })
+                });
+            }
         });
-        let count = 2. + another.is_some() as u8 as f32;
-        let (buttons, most) = (theme::BUTTON * count + theme::APART, self.page_width(window) * SHARE);
+        let (buttons, most) = (theme::BUTTON * 3. + theme::APART + CROSS, self.page_width(window) * SHARE);
         let whole = wide.iter().fold(buttons, |sum, one| sum + *one);
         // Without room for all names, what the open one does not need is for the title.
-        let least = if whole <= most { whole } else { most.min(buttons + wide[open] + bare * (wide.len() - 1) as f32) };
+        let first = wide.get(open).map_or(px(0.), |one| *one + bare * (wide.len() - 1) as f32);
+        let least = if whole <= most { whole } else { most.min(buttons + first) };
         h_flex()
             .gap(theme::TIGHT)
             // Beside the title of the page, which is cut before the tabs are.
             .when(self.in_one_row(window), |d| d.flex_1().min_w(least))
             .child(row)
-            .children(another.map(in_bar))
             .children((!self.narrow(window)).then(|| in_bar(self.widen(cx))))
             .child(in_bar(self.toggle(window, cx)))
     }
 
     fn tab(
         &self,
-        Head { tab, name, icon, count }: Head,
+        Head { tab, name, icon, count, .. }: Head,
+        front: Option<Tab>,
         names: Named,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
-        let (here, theme) = (self.tab == tab, cx.theme());
+        let (here, theme) = (front == Some(tab), cx.theme());
         let quiet = theme.muted_foreground;
         let says =
             SharedString::from(if count > 0 { format!("{name}, {}", words::number(count)) } else { name.into() });
@@ -177,28 +277,53 @@ impl SessionView {
             .role(Role::Tab)
             .aria_selected(here)
             .accessibility_label(says.clone())
-            .when(here, |b| b.bg(theme.sidebar_accent))
             .when(!shown, |b| b.tooltip(says))
             .child(words)
-            .on_click(cx.listener(move |this, _, window, cx| this.open_tab(tab, window, cx)));
-        div().flex_none().child(button)
+            .on_click(cx.listener(move |this, _, window, cx| {
+                this.open_tab(tab, window, cx);
+                if matches!(tab, Tab::Changes | Tab::Context | Tab::Background) {
+                    this.side.focus(window, cx);
+                }
+            }));
+        let close = here.then(|| {
+            Button::new("close-tab")
+                .ghost()
+                .size(CROSS)
+                .mr(theme::TIGHT)
+                .rounded(theme::SMALL_RADIUS)
+                .icon(Icon::new(IconName::Close).with_size(theme::MARK))
+                .accessibility_label(format!("Close {name}"))
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    this.close_tab(tab, cx);
+                    // The keyboard may have been in it.
+                    this.side.focus(window, cx);
+                }))
+        });
+        h_flex()
+            .flex_none()
+            .rounded(theme::RADIUS)
+            .when(here, |d| d.bg(theme.sidebar_accent))
+            .child(button)
+            .children(close)
     }
 
     pub(super) fn open_tab(&mut self, tab: Tab, window: &mut Window, cx: &mut Context<Self>) {
-        if self.tab == tab {
+        let was = self.shown(cx);
+        if was == Some(tab) {
             // A second click leaves the commit or the agent that is open.
             match tab {
                 Tab::Commits => self.commits.update(cx, |commits, cx| commits.close(window, cx)),
                 Tab::Files => self.files.update(cx, |files, cx| files.browse(window, cx)),
                 Tab::Agents => self.agents.update(cx, |agents, cx| agents.close(window, cx)),
-                Tab::Changes | Tab::Terminal | Tab::Context => {}
+                Tab::Changes | Tab::Terminal | Tab::Context | Tab::Background => {}
             }
         }
-        if std::mem::replace(&mut self.tab, tab) != tab && matches!(tab, Tab::Files | Tab::Context) {
+        self.front(tab, cx);
+        if was != Some(tab) && matches!(tab, Tab::Files | Tab::Context) {
             self.show_changes(window, cx);
         }
         if tab == Tab::Terminal {
-            self.open_terminal(cx);
+            self.open_terminal(window, cx);
         }
         // The arrow keys work in a list at once.
         match tab {
@@ -208,7 +333,7 @@ impl SessionView {
             Tab::Terminal => {
                 self.terminals.iter().for_each(|(terminals, _)| terminals.focus_handle(cx).focus(window, cx))
             }
-            Tab::Changes | Tab::Context => {}
+            Tab::Changes | Tab::Context | Tab::Background => {}
         }
         cx.notify();
     }

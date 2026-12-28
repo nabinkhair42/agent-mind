@@ -1,5 +1,5 @@
 use super::*;
-use crate::app::{Choice, Given, Mode, Model, Modes};
+use crate::app::{Choice, Given, Mode, Model, Modes, Pick};
 use crate::graph::{Session, State};
 use crate::kept::tests::session;
 
@@ -197,17 +197,50 @@ fn a_chosen_mode_holds_until_the_session_is_in_it() {
 }
 
 #[test]
+fn what_another_device_chose_takes_the_place_of_the_choice_here_and_goes_with_it() {
+    let (mode, model) = (
+        |id: &str| Pick::Mode(Mode { id: id.into(), ..Mode::default() }),
+        |id: &str| Pick::Model(Model { id: id.into(), name: id.into(), ..Model::default() }, None),
+    );
+    let now = |drafts: &Drafts| {
+        (drafts.chosen("s", None).map(|picked| picked.model.unwrap().id), drafts.mode("s", None).map(|mode| mode.id))
+    };
+    let ids = |model: &str, mode: &str| (Some(model.to_string()), Some(mode.to_string()));
+    let mut drafts = Drafts::default();
+    let opus = Picked { model: Some(Model { id: "opus".into(), ..Model::default() }), effort: None };
+    drafts.choose(&session("s", 0, State::Ready), opus.clone());
+    let told = std::mem::take(&mut drafts.picks);
+    assert!(matches!(told.as_slice(), [(id, pick, true)] if id == "s" && pick.is(&model("opus"))));
+    assert!(!drafts.follow("s", vec![model("opus")]), "it comes back");
+    assert!(drafts.follow("s", vec![model("sonnet"), mode("bypassPermissions")]));
+    assert_eq!(now(&drafts), ids("sonnet", "bypassPermissions"));
+    let all = vec![Mode { id: "bypassPermissions".into(), about: "Said here".into(), ..Mode::default() }];
+    assert!(drafts.mode("s", Some(&Modes { all, ..Modes::default() })).is_some(), "in other words it is the same");
+    assert!(drafts.kept().mode("s", None).is_none(), "nor is that one kept over a restart");
+    assert!(drafts.follow("s", Vec::new()));
+    assert_eq!((now(&drafts), drafts.picks.len()), ((None, None), 0), "nobody is told what they said");
+
+    // A text left with it, so it stays until the session's record is here.
+    drafts.choose(&session("s", 0, State::Ready), opus.clone());
+    drafts.leave("s", "next".into(), Vec::new(), false, opus.choice(), 0);
+    at(&mut drafts, State::Ready, &[], &[], 1);
+    assert!(!drafts.follow("s", Vec::new()) && now(&drafts).0.is_some());
+}
+
+#[test]
 fn a_refused_text_comes_back_before_what_was_typed_since() {
     let mut drafts = Drafts::default();
     drafts.write("s", "one".into());
-    assert!(drafts.leave("s", "one".into(), Vec::new(), false, Choice::default(), 0));
-    assert!(!drafts.leave("s", "two".into(), Vec::new(), false, Choice::default(), 0), "it goes behind the first");
+    drafts.leave("s", "one".into(), Vec::new(), false, Choice::default(), 0);
+    assert!(drafts.bring("s"));
+    drafts.leave("s", "two".into(), Vec::new(), false, Choice::default(), 0);
+    assert!(!drafts.bring("s"), "it goes behind the first");
     assert_eq!(drafts.text("s"), "", "Enter empties the box at once");
     drafts.write("s", "three".into());
     drafts.write("other", "mine".into());
     drafts.came_back("s", "No.".into());
     assert_eq!(
-        (drafts.text("s"), drafts.problem("s").unwrap().as_str(), drafts.next("s").is_none()),
+        (drafts.text("s"), drafts.problem("s").unwrap().as_str(), drafts.clone().next("s").is_none()),
         ("one\n\ntwo\n\nthree", "No.", true)
     );
     assert_eq!(
@@ -235,6 +268,13 @@ fn a_message_to_a_free_session_stands_in_the_conversation_until_the_record_has_i
     let new = [&old[..], &[(9, "go on")]].concat();
     assert_eq!(at(&mut drafts, State::Working, &[given], &new, 61), texts(&[], &[]), "never twice");
     assert_eq!((at(&mut drafts, State::Working, &[], &new, 62), drafts.newest("s")), (texts(&[], &[]), 0));
+    // The first one of a new session stands there before anything was read.
+    drafts.began("new", "go on".into(), Vec::new(), 63);
+    let unread = |drafts: &mut Drafts, now| {
+        let session = session("new", 0, State::Working);
+        drafts.look(&Look { session: &session, queue: &[], known: 0, asked: None, today: "", now }).1.len()
+    };
+    assert_eq!([unread(&mut drafts, 64), unread(&mut drafts, 80)], [1, 0]);
     // A second one with the same words is not the first one.
     drafts.leave("s", "go on".into(), Vec::new(), false, Choice::default(), 63);
     assert_eq!(ready(&mut drafts, &[], &new, 63), texts(&[], &["go on"]));
@@ -316,7 +356,7 @@ fn a_restart_keeps_the_texts_and_their_chips_but_no_secret() {
     std::fs::remove_dir_all(folder).unwrap();
     assert!(back.text("s").starts_with("in @src/cart.rs\n\n") && !back.text("s").contains("zebrafish1"));
     assert_eq!(back.named.keys().collect::<Vec<_>>(), ["@src/cart.rs"], "only what a text names");
-    assert!(back.next("s").is_none() && back.handed == handed("@src/cart.rs"));
+    assert!(back.clone().next("s").is_none() && back.handed == handed("@src/cart.rs"));
 }
 
 #[test]
@@ -334,4 +374,51 @@ fn the_agent_reads_below_the_sentence_what_a_session_is() {
     assert_eq!(drafts.sentence(&whole), "As in @Fix\n\nand @\"a b\"");
     assert_eq!(drafts.named["@\"a b\""], Named::Session { id: "session:y".into(), about: None });
     assert_eq!(drafts.sentence("no session"), "no session");
+}
+
+#[test]
+fn the_text_for_another_agent_stands_in_the_conversation_from_the_first_moment_until_its_record_shows_it() {
+    let another = || Another { agent: Agent::Grok, picked: Picked::default(), account: None };
+    let says = |drafts: &mut Drafts, id: &str, state, said: &[(i64, &str)], now| {
+        let (session, asked) = (session(id, 0, state), asked(said));
+        let known = drafts.newest(id);
+        let look = Look { session: &session, queue: &[], known, asked: Some(&asked), today: "", now };
+        let (tray, pending) = drafts.look(&look);
+        let tray: Vec<_> = tray.into_iter().map(|f| (f.text, f.failed.unwrap_or_default())).collect();
+        (tray, pending.into_iter().map(|p| (p.text, p.says, p.goes_on)).collect::<Vec<_>>())
+    };
+    let row = |text: &str, says: &str| (text.to_string(), says.to_string());
+    let old = [(3, "hello")];
+    let mut drafts = Drafts::default();
+    let id = drafts.leave_to("s", another(), "go on".into(), Vec::new(), 0);
+    drafts.leave("s", "and test it".into(), Vec::new(), false, Choice::default(), 1);
+    assert!(drafts.bring("s") && drafts.next("s").is_none(), "what follows is not for the old agent");
+    let begins = |says: &str| vec![("go on".to_string(), says.to_string(), Some(Agent::Grok))];
+    for state in [State::Ready, State::Working] {
+        let there = (vec![row("and test it", "")], begins("Starting Grok Build"));
+        assert_eq!(says(&mut drafts, "s", state, &old, 30), there, "however long it takes");
+    }
+    assert_eq!(drafts.kept().text("s"), "go on\n\nand test it", "a restart loses nothing");
+    let mut failed = drafts.clone();
+
+    drafts.runs("s", id);
+    assert_eq!(drafts.kept().text("s"), "and test it", "its agent has the first one");
+    drafts.write("s", "a draft".into());
+    drafts.move_to("s", "new");
+    assert_eq!((drafts.next("new").unwrap().text.as_str(), drafts.text("new")), ("and test it", "a draft"));
+    drafts.queued("new", 7, "and test it");
+    drafts.forget("new", 7);
+    assert_eq!(says(&mut drafts, "new", State::Working, &old, 90), (vec![], begins("Starting Grok Build")));
+    let new = [old[0], (9, "Continue the work of @x go on")];
+    assert_eq!(says(&mut drafts, "new", State::Working, &new, 91), (vec![], vec![]), "never twice");
+
+    failed.write("s", "a draft".into());
+    failed.did_not_start("s", id, "No.".into());
+    assert_eq!(says(&mut failed, "s", State::Ready, &old, 3), (vec![row("go on", "No.")], vec![]));
+    assert_eq!(
+        (failed.text("s"), failed.kept().text("s")),
+        ("and test it\n\na draft", "go on\n\nand test it\n\na draft")
+    );
+    assert_eq!(failed.take_failed("s", id), Some((another(), "go on".into(), Vec::new())));
+    assert_eq!(says(&mut failed, "s", State::Ready, &old, 4), (vec![], vec![]));
 }

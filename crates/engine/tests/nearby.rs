@@ -27,6 +27,7 @@ fn open(root: &Path, name: &str) -> App {
         cline: folder("cline"),
         cursor_editor: folder("cursor-editor"),
         vscode: folder("vscode"),
+        documents: folder("documents"),
     };
     std::fs::create_dir_all(&folders.data).unwrap();
     let network: Network = Arc::new(|port| {

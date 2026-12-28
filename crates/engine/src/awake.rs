@@ -107,8 +107,13 @@ mod tests {
     fn it_stays_awake_only_while_an_agent_works_and_the_person_wants_it() {
         // macOS says for whom it stays awake, which is a program that we started.
         let ours = || {
+            // Into a file: on macOS a program that starts at the same moment can inherit a pipe, and would keep it open.
+            let file = std::env::temp_dir().join(format!("agentmind-awake-{}", std::process::id()));
             let said = |program: &str, args: &[&str]| {
-                String::from_utf8(Command::new(program).args(args).output().unwrap().stdout).unwrap()
+                Command::new(program).args(args).stdout(std::fs::File::create(&file).unwrap()).status().unwrap();
+                let said = std::fs::read_to_string(&file).unwrap();
+                std::fs::remove_file(&file).unwrap();
+                said
             };
             let held = said("pmset", &["-g", "assertions"]);
             said("pgrep", &["-P", &std::process::id().to_string()])

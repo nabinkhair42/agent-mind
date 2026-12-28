@@ -482,6 +482,19 @@ test('a turn that ran before the mod was there gets its name, also while it wait
   expect(world.told).toContain('"turn":"07e48581-4e27-4215-a950-d59b41b012c9"')
 })
 
+test('one command in the background ends by its name, and a failure is not confirmed', async ($, on) => {
+  const world = fakes(on)
+  const said = child(world)
+  on('tool.call', (_$, e) => {
+    if ((e as { task_id?: string }).task_id !== 'b1') throw new Error('No task found')
+    return { result: {} } as never
+  })
+  await $.session.start(start)
+  said.say('beat\nstop task-b1\nstop task-b2\n')
+  await world.clock.advance(1)
+  expect(world.wrote.filter(([name]) => name === 'stopped').map(([, text]) => text)).toEqual(['ended b1'])
+})
+
 test('what goes on in the background after a turn is told, and nothing once the session is over', async ($, on) => {
   const world = fakes(on)
   on('classic.Stop', () => ({}))

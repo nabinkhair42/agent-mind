@@ -36,6 +36,7 @@ impl Composer {
             let modes = cx.background_spawn(async move { backend.session_modes(&asked) }).await.unwrap_or_default();
             let _ = this.update(cx, |this, cx| {
                 this.shared.drafts().is_in(&id, modes.now.as_ref());
+                this.shared.share_picks();
                 this.modes = Some(modes);
                 cx.notify();
             });
@@ -66,6 +67,7 @@ pub(super) fn mode_rows(this: &Entity<Composer>, cx: &mut App) -> Vec<Row> {
         this.update(cx, |this, cx| {
             if let Some(mode) = mode {
                 this.shared.drafts().choose_mode(&id, mode, modes.now.as_ref());
+                this.shared.share_picks();
             }
             this.shared.save_drafts(cx);
             cx.notify();

@@ -8,7 +8,7 @@ use crate::ui::live::Following;
 use crate::ui::{Backend, secret};
 use agentmind_desktop::app::{Output, QUOTES, Steps, clip, hide, own_words, sender, shown_path, teller, writer};
 use agentmind_desktop::drafts::plain;
-use agentmind_desktop::graph::{Kind, Page, Step};
+use agentmind_desktop::graph::{Agent, Kind, Page, Step};
 use agentmind_desktop::live::{Now, Todo, todo};
 use agentmind_desktop::pictures::split;
 use agentmind_desktop::talk::{Verb, printed as unquoted, talk};
@@ -93,6 +93,8 @@ pub enum What {
         label: SharedString,
         thought: bool,
     },
+    /// Another agent or another model has the conversation from here on.
+    GoesOn(Option<Agent>, SharedString),
     Step(Shown),
     /// What a thought says, which is the body of its row.
     Text,
@@ -214,10 +216,9 @@ pub(super) fn rows(page: Page) -> Rows {
         let agent = words::agent(m.agent);
         // Not the sentence with which it goes on: the line above it says that.
         let own = if m.goes_on { own_words(words) } else { words };
-        rows.extend(m.goes_on.then(|| {
-            let label = format!("{} goes on", words::speaker(m.agent)).into();
-            row(m.key, usize::MAX, 0, What::Line { label, thought: false }, Vec::new())
-        }));
+        let other = m.model.as_deref().map(|model| words::model(model).to_string());
+        let who = if m.goes_on { Some(words::speaker(m.agent).to_string()) } else { other };
+        rows.extend(who.map(|who| goes_on(m.key, m.agent, &who)));
         // Not the quotes that AgentMind put below it.
         let copy: Option<SharedString> = Some(if you { mention::sentence(own) } else { words })
             .filter(|words| !words.is_empty())
@@ -261,6 +262,11 @@ pub(super) fn rows(page: Page) -> Rows {
         });
     }
     Rows { rows, older: page.older, newer: page.newer }
+}
+
+/// The line above the message with this key, from which on another agent or model has the conversation.
+pub(super) fn goes_on(key: i64, agent: Option<Agent>, who: &str) -> Row {
+    row(key, usize::MAX, 0, What::GoesOn(agent, who.to_string().into()), Vec::new())
 }
 
 /// What a person wrote.

@@ -1,7 +1,7 @@
 //! New sessions in OpenCode, and what one can begin with.
 
 use super::{NO_MODE, Server, listed_models, listed_modes, model, of_folder, post, send, server};
-use crate::agents::start_opencode;
+use crate::agents::{QUICK, run, start_opencode};
 use crate::local::{gone, uuid};
 use crate::{Res, Sent, Words};
 use agentmind::models::{Choice, Model};
@@ -50,6 +50,23 @@ pub fn models_here(state: &Path) -> Res<Vec<Model>> {
 /// The same for the modes. Empty while the server does not run.
 pub fn modes_here(state: &Path) -> Res<Vec<Mode>> {
     server(state).map_or(Ok(Vec::new()), |server| Ok(listed_modes(&whole(&server, "/api/agent", |_| false)?)))
+}
+
+/// The providers of models that OpenCode knows, each with the names of its logins and without a secret. Unlike
+/// `/api/credential`, which is never asked. Without the server a private one answers, so that none stays behind.
+pub(crate) fn integrations(state: &Path) -> Res<Vec<Value>> {
+    let listed = match server(state).map(|server| whole(&server, "/api/integration", |_| false)) {
+        Some(Err(why)) if !gone(&why) => return Err(why),
+        Some(Ok(mut listed)) => listed["data"].take(),
+        _ => {
+            let list = ["--standalone", "auth", "list", "--format", "json"];
+            serde_json::from_str(&run("opencode", &list, Some(&std::env::temp_dir()), QUICK)?.checked()?)?
+        }
+    };
+    match listed {
+        Value::Array(all) => Ok(all),
+        _ => Err("OpenCode does not say who is signed in.".into()),
+    }
 }
 
 /// Starts a session in a folder with its first words, and returns its id. OpenCode shows it in its own window too.

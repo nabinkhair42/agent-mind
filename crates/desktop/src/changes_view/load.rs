@@ -1,7 +1,7 @@
 //! Asks for the changes in the background, and puts them on screen once their colors are ready.
 
 use super::drawn::number;
-use super::read::{File, Shown};
+use super::read::{File, Of, Shown};
 use super::{Changes, Unchanged, read, words};
 use agentmind_desktop::app::Compare;
 use gpui_kit::component::diff::{DiffLinePosition, DiffSide};
@@ -22,7 +22,7 @@ const SOON: usize = 20;
 impl Changes {
     /// A new task replaces the one before, so a late answer to an old question is never shown.
     pub(super) fn read(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(session) = self.session() else { return cx.notify() };
+        let Some(of) = self.of() else { return cx.notify() };
         let backend = self.backend.clone();
         let compare = self.compare.clone();
         let first = self.outdated;
@@ -32,7 +32,7 @@ impl Changes {
         (self.reading, self.again) = (true, false);
         self.wait(cx);
         self.read_task = cx.spawn_in(window, async move |this, cx| {
-            let ask = (backend.clone(), session.clone(), compare.clone());
+            let ask = (backend.clone(), of.clone(), compare.clone());
             let list = cx.background_spawn(async move { read::list(&ask.0, &ask.1, &ask.2, &open) }).await;
             let (mut shown, wanted) = match list {
                 Ok(list) => list,
@@ -40,7 +40,7 @@ impl Changes {
             };
             let soon = if first { wanted.len().min(SOON) } else { wanted.len() };
             for (part, last) in [(wanted[..soon].to_vec(), soon == wanted.len()), (wanted[soon..].to_vec(), true)] {
-                let ask = (backend.clone(), session.clone(), compare.clone());
+                let ask = (backend.clone(), of.clone(), compare.clone());
                 let filled = cx.background_spawn(async move {
                     read::fill(&mut shown, &part, &ask.0, &ask.1, &ask.2)?;
                     Ok::<_, String>((shown.clone(), shown))
@@ -201,7 +201,9 @@ impl Changes {
 
     /// Asks for the numbers in the menu, so that they are there before it opens.
     pub(super) fn read_counts(&mut self, cx: &mut Context<Self>) {
-        let Some(session) = self.session().filter(|_| !matches!(self.compare, Compare::Commit(_))) else { return };
+        let Some(Of::Session(session)) = self.of().filter(|_| !matches!(self.compare, Compare::Commit(_))) else {
+            return;
+        };
         let (backend, now) = (self.backend.clone(), self.compare.clone());
         self.counts_task = cx.spawn(async move |this, cx| {
             let ask = (backend.clone(), session.clone());

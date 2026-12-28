@@ -1,11 +1,10 @@
 //! How the list above the box looks.
 
-use super::chips::icon;
 use super::{Add, Chooser, Line, Open, Row};
 use crate::theme;
 use crate::ui::command::Says;
 use crate::ui::composer::tipped;
-use crate::ui::{command, panel};
+use crate::ui::{command, panel, parts};
 use agentmind_desktop::mention::Asks;
 use agentmind_desktop::{mention, words};
 use gpui_kit::assets::IconName as Lucide;
@@ -107,18 +106,7 @@ impl Chooser {
                     label,
                 }
             }
-            Row::File(file) => {
-                let ((name, folder), words) = (file.parts(), words.trim_end_matches('/'));
-                // What fits in the name is marked there, and else in the folder.
-                let marks = mention::marks(name, words.rsplit('/').next().unwrap_or_default());
-                let place = if marks.is_empty() || words.contains('/') {
-                    mention::marks(folder, words.rsplit_once('/').map_or(words, |(folder, _)| folder))
-                } else {
-                    Vec::new()
-                };
-                let beside = (!folder.is_empty()).then(|| (command::name(folder, place, cx), String::new()));
-                Says { icon: icon(&file.path), name: command::name(name, marks, cx), beside, label: file.path.clone() }
-            }
+            Row::File(file) => command::file(file, words, cx),
             Row::Command(command) => {
                 let (name, about) =
                     (format!("/{}", command.name), command.about.split_whitespace().collect::<Vec<_>>().join(" "));
@@ -185,6 +173,8 @@ impl Render for Chooser {
         .w_full()
         .h(theme::PALETTE_ROW * high as f32)
         .track_scroll(&self.scroll);
+        let fades = parts::fades(&self.scroll, theme.popover, px(0.));
+        let list = div().relative().child(list).child(fades);
         let goes_on = (self.searching && !self.rows.is_empty()).then_some("Searching…");
         let floating = v_flex()
             .id("chooser")

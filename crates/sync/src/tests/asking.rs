@@ -28,8 +28,8 @@ async fn requests_reach_one_computer_once() {
 
     assert_eq!(
         cat.live(&id).await.unwrap(),
-        Live { modes: false, limits: Vec::new(), ..app.live() },
-        "a teammate chooses no mode, and hears nothing about the subscription"
+        Live { modes: false, limits: Vec::new(), choices: None, ..app.live() },
+        "a teammate chooses nothing, and hears nothing about the subscription"
     );
     for _ in 0..2 {
         let started = cat.new_task(&id, "r2", "claude", "/work/shop", "add tests", &Choice::default()).await;
@@ -158,6 +158,15 @@ async fn a_mode_goes_only_to_a_computer_that_calls_this_one_its_own() {
         (1, 0)
     );
 
+    let pick = || Pick::Mode(known(Agent::Claude, "plan").unwrap());
+    assert_eq!(cat.choose(&ana.id(), "s", &pick(), true, 5).await.unwrap(), 7);
+    let refused = dan.choose(&ana.id(), "s", &pick(), true, 5).await.unwrap_err();
+    assert!(refused.to_string().contains("does not accept requests"), "{refused}");
+    assert_eq!(
+        (cat.live(&ana.id()).await.unwrap().choices, dan.live(&ana.id()).await.unwrap().choices),
+        (got.live().choices, None)
+    );
+
     // A teammate is told of none, and nothing leaves with one. Nor may one allow what an agent asks.
     for answer in [Answer::Allow, Answer::AllowSession, says("Red")] {
         assert!(dan.permit(&ana.id(), "s", "p1", &answer).await.is_err());
@@ -219,6 +228,9 @@ impl Handler for Models {
     }
     fn permit(&self, session: &str, id: &str, answer: &Answer) -> Result<(), String> {
         if (session, id) == ("s", "p1") && *answer != Answer::Deny { Ok(()) } else { Err("another question".into()) }
+    }
+    fn choose(&self, _: &str, _: Pick, _: bool, _: u64, _: &Peer) -> Result<i64, String> {
+        Ok(7)
     }
     fn stop(&self, session: &str, turn: &str) -> Result<(), String> {
         if turn == "t1" && session == "s" { Ok(()) } else { Err(format!("no {turn} in {session}")) }

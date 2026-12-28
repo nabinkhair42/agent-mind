@@ -1,9 +1,11 @@
 //! Starts the task, and waits until its session is known.
 
 use super::{DRAFT, Ended, NewTask, PATIENCE, Stage};
+use crate::ui::now;
 use agentmind_desktop::app::{App as Backend, HERE, RUNNING, Reply};
 use agentmind_desktop::drafts::whole;
-use agentmind_desktop::{task, words};
+use agentmind_desktop::task::{self, ALONE, NO_PROJECT};
+use agentmind_desktop::words;
 use gpui_kit::*;
 
 impl NewTask {
@@ -31,6 +33,7 @@ impl NewTask {
                         Some(start) => {
                             backend.start_in_worktree(agent, account.as_deref(), &folder.path, &start, task, &choice)
                         }
+                        None if folder.path == ALONE => backend.start_alone(agent, account.as_deref(), task, &choice),
                         None => backend.start_task(&computer, agent, account.as_deref(), &folder.path, task, &choice),
                     }),
                 )
@@ -46,12 +49,12 @@ impl NewTask {
         shared.drafts().write(DRAFT, String::new());
         shared.save_drafts(cx);
         cx.spawn_in(window, async move |this, cx| {
-            let (backend, task) = (shared.backend.clone(), text.clone());
+            let (backend, task, names) = (shared.backend.clone(), text.clone(), named.clone());
             let started = cx
                 .background_spawn(async move {
                     begin(
                         &backend,
-                        &whole(&task, &named, |id| {
+                        &whole(&task, &names, |id| {
                             if handed.as_deref() == Some(id) {
                                 backend.hand_over(id, task.len())
                             } else {
@@ -63,7 +66,10 @@ impl NewTask {
                 .await;
             let runs = started.as_ref().map_or_else(|e| e.contains(RUNNING), |_| true);
             if runs {
-                shared.drafts().handed = None;
+                let mut drafts = shared.drafts();
+                drafts.handed = None;
+                // Its page shows it from the first moment.
+                started.iter().for_each(|id| drafts.began(id, text.clone(), named.clone(), now()));
             } else {
                 shared.drafts().write(DRAFT, text);
                 let _ = cx.update(|_, cx| shared.save_drafts(cx));
@@ -80,7 +86,7 @@ impl NewTask {
                         (this.stage, this.told) = (stage, Some(Err(e)));
                         this.from.ended(false);
                         // The text that did not go out stays as it is.
-                        this.over = None;
+                        (this.over, this.within) = (None, None);
                     }
                 }
                 cx.emit(Ended);
@@ -91,10 +97,13 @@ impl NewTask {
             cx.background_executor().timer(PATIENCE).await;
             let _ = this.update_in(cx, |this, window, cx| {
                 if this.session() == Some(&id) {
-                    let (name, project) = (words::agent(Some(agent)).unwrap_or_default(), words::project(&project));
-                    let told = format!(
-                        "{name} started in {project}. The session comes to the board as soon as it says something."
-                    );
+                    let name = words::agent(Some(agent)).unwrap_or_default();
+                    let place = match words::project(&project) {
+                        _ if project == NO_PROJECT => String::new(),
+                        project => format!(" in {project}"),
+                    };
+                    let told =
+                        format!("{name} started{place}. The session comes to the board as soon as it says something.");
                     this.finish(Some(Ok(told)), window, cx);
                     cx.emit(Ended);
                 }
@@ -125,10 +134,13 @@ impl NewTask {
         if let Some((session, agent)) = self.over.take() {
             self.hand_over(session, agent, window, cx);
         }
+        if let Some((project, on)) = self.within.take() {
+            self.begin_in(project, on, window, cx);
+        }
         cx.notify();
     }
 
-    /// What the person should know now, in the line of the agent.
+    /// What the person should know now, below the box.
     pub(super) fn known(&self, cx: &App) -> Option<String> {
         let agent = words::agent(self.with(cx)).unwrap_or_default();
         let next = self.next().unwrap_or_default();

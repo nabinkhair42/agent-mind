@@ -5,7 +5,8 @@ use crate::{Blocked, Res};
 use agentmind::accounts::MAX_NAME;
 use agentmind::store::clip;
 use agentmind::worktree;
-use serde_json::Value;
+use serde_json::{Map, Value, json};
+use std::io::Write as _;
 use std::path::{Path, PathBuf};
 
 /// The folder in which Claude Code keeps its sessions, its settings and its login, where the person set another one than the
@@ -19,9 +20,33 @@ fn config() -> Option<PathBuf> {
 /// <https://code.claude.com/docs/en/permissions#project-allow-rules-and-workspace-trust>.
 ///
 /// A person trusts a folder and not an account, so what they said in the usual one counts for those that they added too.
-pub fn trusted(own: Own, folder: &Path) -> Res<()> {
-    let trusts = |own: Own| trusts(&known(own), folder);
-    if own.is_some() && trusts(own) || trusts(None) { Ok(()) } else { Err(Blocked::FolderNotTrusted.into()) }
+pub fn trusted(data: &Path, own: Own, folder: &Path) -> Res<()> {
+    let in_claude = |own: Own| trusts(&known(own), folder);
+    if own.is_some() && in_claude(own) || in_claude(None) || trusts(&made(data), folder) {
+        Ok(())
+    } else {
+        Err(Blocked::FolderNotTrusted.into())
+    }
+}
+
+/// Where AgentMind keeps which folders it made for tasks without a project, one in a line.
+fn list(data: &Path) -> PathBuf {
+    data.join("own-folders")
+}
+
+/// Notes that AgentMind has just made this folder, for a task of the person here. It was empty, so nothing in it could start by
+/// itself, and Claude Code need not be asked. Nothing is written to its settings.
+pub fn note_made(data: &Path, folder: &Path) -> Res<()> {
+    let line = format!("{}\n", folder.canonicalize()?.display());
+    let mut list = std::fs::OpenOptions::new().create(true).append(true).open(list(data))?;
+    Ok(list.write_all(line.as_bytes())?)
+}
+
+/// The same folders in the form of Claude Code's own list.
+fn made(data: &Path) -> Value {
+    let list = std::fs::read_to_string(list(data)).unwrap_or_default();
+    let yes = |folder: &str| (folder.to_string(), json!({ "hasTrustDialogAccepted": true }));
+    json!({ "projects": list.lines().map(yes).collect::<Map<_, _>>() })
 }
 
 fn known(own: Own) -> Value {
@@ -58,7 +83,6 @@ fn trusts(known: &Value, folder: &Path) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use serde_json::json;
 
     #[test]
     fn a_folder_counts_with_the_one_that_its_person_trusts() {
@@ -76,6 +100,10 @@ mod tests {
         assert!(!trusts("plain/deep", "plain") && !trusts("shop/src", "shop") && !trusts("plain", "shop"));
         assert!(!trusts("plain", "plain/other"), "another repository inside is asked for on its own");
         assert!(!super::trusts(&Value::Null, &dir));
+        // One that AgentMind made counts by the same rules, and no other.
+        note_made(&dir, &dir.join("plain")).unwrap();
+        let ours = |folder: &str| super::trusts(&made(&dir), &dir.join(folder));
+        assert!(ours("plain") && ours("plain/deep") && !ours("plain/other") && !ours("shop"));
         std::fs::remove_dir_all(dir).unwrap();
     }
 }

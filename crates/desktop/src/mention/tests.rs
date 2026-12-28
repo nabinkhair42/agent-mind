@@ -159,6 +159,7 @@ fn the_best_file_comes_first() {
 
 #[test]
 fn a_draft_knows_what_it_names_again() {
+    assert_eq!(names("Is @src/cart.rs, @\"my notes.md\"? @ a"), ["src/cart.rs", "my notes.md"]);
     let known = ["src/cart", "src/cart.rs", "my notes.md"].map(|path| (mention(path), ())).into();
     let text = "Is @src/cart.rs, @\"my notes.md\" or @src/cart right? Not @src/carts, a@src/x";
     let found: Vec<_> = mentions(text, &known).into_iter().map(|(range, name)| (&text[range], name)).collect();

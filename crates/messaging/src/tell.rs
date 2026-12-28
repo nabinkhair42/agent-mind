@@ -4,10 +4,10 @@
 use crate::Agent;
 use crate::free::{KEPT, is_free};
 use crate::queue::NUMBER;
-use crate::{Homes, Res, SCHEMA, insert, insert_to, signed, source, starts_again};
+use crate::{Homes, Res, SCHEMA, change, in_shell, insert, insert_to, signed, source, starts_again};
 use agentmind::models::Choice;
 use agentmind::secrets;
-use agentmind::store::{Store, clip};
+use agentmind::store::{Store, TELL, clip};
 use agentmind::team::BY_AGENT;
 
 /// In an hour, from one session. Two agents that answer each other would go on for ever.
@@ -16,7 +16,8 @@ const MOST: i64 = 10;
 /// Queues `text` for the session `to`, an id or a name, here or on another computer of the team. The same rules hold as for
 /// what a person writes: it waits until the session is free. Returns the number of this piece of work, by which
 /// `Store::read` says how far it is, and the id of the session. `teller` is the id of the session that gives it, when its
-/// agent tells that to the commands it runs. The others count as one, and are named by their `folder`.
+/// agent tells that to the commands it runs. The others count as one, and are named by their `folder`. With `back` it hears
+/// by itself what came of it, unless nobody knows which session it is, or only its person can write to it.
 // shortcut: two of them at the same moment can both be the last one, count in the step that saves once that matters.
 pub fn tell(
     store: &Store,
@@ -25,6 +26,7 @@ pub fn tell(
     folder: &str,
     to: &str,
     text: &str,
+    back: bool,
 ) -> Res<(i64, String)> {
     let node = store.meant(to, teller.unwrap_or_default())??;
     if let Some(why) = store.never_goes_on(&node)? {
@@ -53,7 +55,8 @@ pub fn tell(
         if store.apart(&computer)?.is_some() {
             return Err(format!("This computer is not connected to {name} any more. Nothing was sent.").into());
         }
-        return Ok((insert_to(store, bare, &text, &Choice::default(), Some(&id))?, node));
+        let number = insert_to(store, bare, &text, &Choice::default(), Some(&id))?;
+        return hears(store, homes, &id, number, back).map(|()| (number, node));
     }
     let agent = source(store, bare)?.map(|(path, _)| Agent::of_source(&path));
     let Some(agent) = agent
@@ -64,7 +67,32 @@ pub fn tell(
     if is_free(store, homes, agent, bare)? {
         return Err(format!("Refused: {KEPT} Nothing was sent. Ask your person to write there.").into());
     }
-    Ok((insert(store, bare, &text, None, Some(&id), &Choice::default())?, node))
+    let number = insert(store, bare, &text, None, Some(&id), &Choice::default())?;
+    hears(store, homes, &id, number, back).map(|()| (number, node))
+}
+
+fn hears(store: &Store, homes: &Homes, teller: &str, number: i64, back: bool) -> Res<()> {
+    let bare = teller.trim_start_matches("session:");
+    let Some((path, _)) = source(store, bare)?.filter(|_| back) else { return Ok(()) };
+    if !is_free(store, homes, Agent::of_source(&path), bare)? {
+        store.conn.execute("UPDATE follow_up SET back = 1 WHERE id = ?1", [number])?;
+    }
+    Ok(())
+}
+
+/// Tells the sessions that asked for it what came of the work that they gave. Each hears it once.
+pub(crate) fn report(store: &Store) -> Res<()> {
+    for one in store.reports(&in_shell())? {
+        let text = signed("Follow-up", &one.from, secrets::clean(&one.says).as_ref())? + BY_AGENT;
+        change(store, &one.to, |db| {
+            if db.execute("UPDATE follow_up SET back = NULL WHERE id = ?1 AND back = 1", [one.number])? > 0 {
+                let sql = "INSERT INTO follow_up(session, text, told, at) VALUES (?1, ?2, ?3, unixepoch())";
+                db.execute(sql, [&one.to, &text, &format!("{TELL}{}", one.number)])?;
+            }
+            Ok(())
+        })?;
+    }
+    Ok(())
 }
 
 #[cfg(test)]

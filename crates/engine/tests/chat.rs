@@ -3,7 +3,7 @@
 use agentmind::ingest::{Agent, Ingester};
 use agentmind::store::Store;
 use agentmind_engine::Folders;
-use agentmind_engine::app::{App, Compare};
+use agentmind_engine::app::{App, Compare, Pictured};
 use agentmind_engine::graph::Place;
 use agentmind_engine::pictures::Picture;
 use serde_json::{Value, json};
@@ -36,7 +36,10 @@ fn an_earlier_session_of_a_chat_shows_its_pictures_and_changes_until_it_is_delet
         ),
     ] {
         let edit = json!([{ "type": "tool_use", "id": "a", "name": "Write", "input": { "file_path": format!("{gone}/{file}"), "content": "x\n" } }]);
-        let rows = [("user", said), ("assistant", edit), ("assistant", json!([{ "type": "text", "text": "Done" }]))];
+        let looks = json!([{ "type": "tool_use", "id": format!("look {n}"), "name": "Read", "input": { "file_path": "/none/shot.png" } }]);
+        let shot = json!([{ "type": "tool_result", "tool_use_id": format!("look {n}"), "content": [{ "type": "image", "source": { "data": "AQID" } }] }]);
+        let answer = json!([{ "type": "text", "text": "Done\n\n![Cart](cart.png)" }]);
+        let rows = [("user", said), ("assistant", edit), ("assistant", looks), ("user", shot), ("assistant", answer)];
         let row = |(k, (who, content)): (usize, (&str, Value))| {
             json!({ "type": who, "timestamp": format!("2026-03-0{n}T00:00:0{k}Z"), "cwd": gone, "sessionId": id, "uuid": format!("{n}{k}"), "message": { "role": who, "content": content } }).to_string() + "\n"
         };
@@ -65,6 +68,15 @@ fn an_earlier_session_of_a_chat_shows_its_pictures_and_changes_until_it_is_delet
     let above = app.messages(&next, Place::Before(own.messages[0].key)).unwrap();
     let asked = above.messages[0].key;
     assert!(matches!(&app.pictures(asked).unwrap().unwrap()[..], [Picture::Bytes(bytes)] if *bytes == [1, 2, 3]));
+
+    // All of them in their order, also those of the page that is not loaded.
+    let step = |owner: &str, n: u8| Pictured::Step { owner: owner.into(), step: format!("look {n}"), count: 1 };
+    let words = |message: i64| Pictured::Words { message, words: "Done\n\n![Cart](cart.png)".into() };
+    let sent = Pictured::Sent { message: asked, count: 1 };
+    assert_eq!(
+        app.pictured(&next).unwrap(),
+        [sent, step(&first, 1), words(above.messages[1].key), step(&next, 2), words(own.messages[1].key)]
+    );
 
     app.delete(&[next.clone(), first]).unwrap();
     assert!(app.pictures(asked).is_err());

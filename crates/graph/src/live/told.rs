@@ -12,7 +12,8 @@ pub fn uses(id: &str, name: &str, input: &Value) -> Did {
         "askuserquestion" | "exitplanmode" | "ask_user" | "question" | "request_user_input" => Did::Asks(id.into()),
         _ => {
             let (kind, about) = tool(name, input);
-            Did::Uses { id: id.into(), kind, about }
+            let why = input["description"].as_str().filter(|_| kind == Kind::Ran).unwrap_or_default().into();
+            Did::Uses { id: id.into(), kind, about, why }
         }
     }
 }
@@ -128,7 +129,7 @@ fn codex(row: &Value) -> Vec<Did> {
             {
                 let failed = matches!(item["status"].as_str(), Some("failed" | "declined"));
                 out.extend([
-                    Did::Uses { id: text(&item["id"]), kind, about },
+                    Did::Uses { id: text(&item["id"]), kind, about, why: String::new() },
                     ends(&item["id"], failed, output.into()),
                 ]);
             }

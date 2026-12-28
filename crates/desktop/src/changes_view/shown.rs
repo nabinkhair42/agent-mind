@@ -1,7 +1,7 @@
 //! The bar above the changes, the changes, and what stands there when there are none.
 
 use super::drawn::{compares, counts, head, leave_files, loading, note, notice, number};
-use super::read::Shown;
+use super::read::{Of, Shown};
 use super::words::Changed;
 use super::{Changes, FindFile, FoldAll, ShowCommits, SideBySide, Wrap, words};
 use crate::theme;
@@ -61,8 +61,11 @@ impl Changes {
             h_flex().flex_none().w_full().h(theme::PANEL_HEADER).pl(theme::PANEL_SIDE).pr(theme::NEAR).gap(px(10.));
         let of_commit = matches!(self.compare, Compare::Commit(_));
         // Without git there is nothing to choose. Without a default branch some choices still work.
-        let choice = !of_commit && !(0..3).all(|ix| matches!(self.reads(ix), Some(Err(_))));
+        let of_folder = matches!(self.of(), Some(Of::Folder(_)));
+        let choice = !of_commit && !of_folder && !(0..3).all(|ix| matches!(self.reads(ix), Some(Err(_))));
         let bar = bar.children(choice.then(|| self.scope(cx)));
+        let only = of_folder && self.content().is_some();
+        let bar = bar.children(only.then(|| div().flex_none().text_size(theme::BODY).child("Uncommitted")));
         let Some(shown) = self.content().filter(|shown| !shown.files.is_empty() && !self.late()) else { return bar };
         let total = if of_commit {
             panel::size(shown.files.len(), shown.added, shown.removed, cx)
@@ -117,7 +120,9 @@ impl Changes {
             .trigger(parts::untold("files", Lucide::ListTree, "Go to a file"))
             .content(move |_, _, cx| {
                 let list = list.as_ref().map(|list| {
-                    List::new(list).max_h(theme::FINDER_HEIGHT).p(theme::TIGHT).search_placeholder("Go to a file")
+                    let fades = parts::fades(list.read(cx).scroll_handle(), cx.theme().popover, theme::SURFACE_RADIUS);
+                    let list = List::new(list).max_h(theme::FINDER_HEIGHT).p(theme::TIGHT);
+                    div().relative().child(list.search_placeholder("Go to a file")).child(fades)
                 });
                 floating(div().map(leave_files).children(list), cx).w(theme::MENU_WIDTH)
             });

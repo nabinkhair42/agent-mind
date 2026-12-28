@@ -3,14 +3,11 @@
 use agentmind_desktop::app::Part;
 use gpui_kit::component::highlighter::HighlightTheme;
 use gpui_kit::component::{Theme, ThemeConfig, ThemeMode};
-use gpui_kit::{Hsla, SharedString};
+use gpui_kit::{Hsla, SharedString, black, white};
 
 /// In the light and the dark look, like the amber of a context window that fills up and of a subscription that runs out.
 const AMBER: [u32; 2] = [0xb26a00, 0xe0a030];
 const MERGED: [u32; 2] = [0x7a3fd1, 0xb795f5];
-/// Input, cache read, cache write and output, in the light and the dark look. Greys, so that nobody has to tell colors
-/// apart, and those beside each other differ the most.
-const KIND_GREYS: [[u32; 4]; 2] = [[0x6a6a6a, 0x929292, 0x474747, 0x1c1c1c], [0x8e8e8e, 0x676767, 0xb9b9b9, 0xededed]];
 /// From these percentages on, a context window that fills up stands out, and one that is almost full.
 const FILLS_UP: i64 = 70;
 const ALMOST_FULL: i64 = 90;
@@ -184,9 +181,9 @@ fn fills(full: i64, from: i64, theme: &Theme) -> Hsla {
     }
 }
 
-/// Input, cache read, cache write and output, for the bar on the page Usage.
+/// Input, cache read, cache write and output, for the bar on the page Usage. Mostly it is all cache read, which is blue.
 pub fn kinds(theme: &Theme) -> [Hsla; 4] {
-    KIND_GREYS[theme.is_dark() as usize].map(|grey| gpui_kit::rgb(grey).into())
+    [1, 0, 2, 3].map(|ix| gpui_kit::rgb(PARTS[theme.is_dark() as usize][ix]).into())
 }
 
 /// A part of the context window.
@@ -237,6 +234,15 @@ pub fn mark(theme: &Theme, mark: Mark) -> Hsla {
         Mark::Here => 0.6,
         Mark::Other => 0.2,
     })
+}
+
+/// Over the whole window behind a large picture, the same in both looks, and words on it.
+pub fn behind_picture() -> Hsla {
+    black().opacity(0.88)
+}
+
+pub fn on_picture() -> Hsla {
+    white().opacity(0.85)
 }
 
 /// Labels and icons in the sidebar.

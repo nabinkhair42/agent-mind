@@ -101,9 +101,18 @@ pub fn ended(store: &Store, computer: &str, request: &str, status: &str) -> Res<
     Ok(())
 }
 
-/// The status of a follow-up that a teammate sent here. None when it was removed.
+/// Notes whether one that another computer has went into the running turn there, and is not read yet.
+pub fn joined(store: &Store, computer: &str, request: &str, joined: bool) -> Res<()> {
+    let sql =
+        "UPDATE follow_up SET now = ?3 WHERE computer = ?1 AND request = ?2 AND status = 'there' AND now IS NOT ?3";
+    store.conn.execute(sql, params![computer, request, joined.then_some(1)])?;
+    Ok(())
+}
+
+/// The status of a follow-up that a teammate sent here, or `joined` for one that the agent has for its running turn. None
+/// when it was removed.
 pub fn status_for(store: &Store, id: i64, sender: &str) -> Res<Option<String>> {
-    let sql = "SELECT status FROM follow_up WHERE id = ?1 AND sender = ?2";
+    let sql = "SELECT iif(status = 'given' AND now = 1, 'joined', status) FROM follow_up WHERE id = ?1 AND sender = ?2";
     Ok(store.conn.query_row(sql, params![id, sender], |r| r.get(0)).optional()?)
 }
 
@@ -131,13 +140,17 @@ pub struct FromTeammates {
     pub last: i64,
     pub count: i64,
     pub ended: i64,
+    /// In a running turn, and not read yet.
+    pub joined: i64,
 }
 
-/// Changes when a follow-up from a teammate or another agent session arrives, ends or is removed.
+/// Changes when a follow-up from a teammate or another agent session arrives, goes into a turn, ends or is removed.
 pub fn from_teammates(store: &Store) -> Res<FromTeammates> {
     store.conn.execute_batch(SCHEMA)?;
-    let sql = "SELECT coalesce(max(id), 0), count(*), count(*) FILTER (WHERE status = 'sent' OR status LIKE 'failed%') FROM follow_up WHERE sender IS NOT NULL OR told IS NOT NULL";
-    let row = |r: &rusqlite::Row| Ok(FromTeammates { last: r.get(0)?, count: r.get(1)?, ended: r.get(2)? });
+    let sql = "SELECT coalesce(max(id), 0), count(*), count(*) FILTER (WHERE status = 'sent' OR status LIKE 'failed%'), count(*) FILTER (WHERE status = 'given' AND now = 1) FROM follow_up WHERE sender IS NOT NULL OR told IS NOT NULL";
+    let row = |r: &rusqlite::Row| {
+        Ok(FromTeammates { last: r.get(0)?, count: r.get(1)?, ended: r.get(2)?, joined: r.get(3)? })
+    };
     Ok(store.conn.query_row(sql, [], row)?)
 }
 

@@ -8,6 +8,7 @@ use crate::line::Heard;
 use crate::{Command, What};
 use agentmind::live::{Answer, Did, now};
 use agentmind::models::is_id;
+use agentmind::modes::BYPASS;
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, HashSet};
 use std::time::{Duration, Instant};
@@ -73,6 +74,9 @@ pub struct Now {
     /// An answer came in this turn.
     pub answered: bool,
     pub mode: Option<String>,
+    /// The person turned off all checks while it worked. Claude Code takes that mode only at a start, so until then AgentMind
+    /// says yes for them.
+    pub free: bool,
     pub commands: Vec<Command>,
     /// The process, as it says itself.
     pub pid: Option<u64>,
@@ -106,6 +110,7 @@ impl Now {
             stops: false,
             answered: false,
             mode: None,
+            free: false,
             commands: Vec::new(),
             pid: None,
             told: Told::default(),
@@ -206,7 +211,7 @@ impl Now {
     }
 
     fn system(&mut self, row: &Value) {
-        if let Some(mode) = row["permissionMode"].as_str() {
+        if let Some(mode) = row["permissionMode"].as_str().filter(|_| !self.free) {
             self.mode = Some(mode.into());
         }
         match row["subtype"].as_str().unwrap_or_default() {
@@ -350,9 +355,21 @@ impl Now {
         let suggestions = request["permission_suggestions"].as_array().filter(|_| !once).cloned().unwrap_or_default();
         let asked = json!({ "name": request["tool_name"], "input": request["input"], "suggestions": suggestions });
         self.begin();
-        self.tell(Did::Wants(wants(name, &asked)));
+        let wants = wants(name, &asked);
         self.asks.insert(name.into(), asked);
+        if self.free && !wants.question {
+            return self.permitted(name, &Answer::Allow);
+        }
+        self.tell(Did::Wants(wants));
         None
+    }
+
+    /// From now on it works without checks. Returns the answers for what it asks already. A question to the person stays.
+    pub fn freed(&mut self) -> Vec<Value> {
+        (self.free, self.mode) = (true, Some(BYPASS.into()));
+        let asks: Vec<String> =
+            self.asks.iter().filter(|(id, asked)| !wants(id, asked).question).map(|(id, _)| id.clone()).collect();
+        asks.iter().filter_map(|id| self.permitted(id, &Answer::Allow)).collect()
     }
 
     fn closed(&mut self, id: &str) {

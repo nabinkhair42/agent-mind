@@ -1,8 +1,8 @@
 //! What Settings says about the team and the agents, and what it accepts.
 
 use crate::app::{
-    AgentState, App, CLAUDE_NEEDED, Computer, FollowUps, HERE, INVITE_LIFE, Link, MAX_NAME, Over, Reply, Step, Why,
-    loads_alone, program,
+    AgentState, App, CLAUDE_NEEDED, Computer, FollowUps, HERE, INVITE_LIFE, Link, Login, MAX_NAME, Over, Reply, Step,
+    Why, loads_alone, program,
 };
 use crate::graph::{Agent, Session};
 use crate::import::{Import, Imported, Unread};
@@ -279,6 +279,24 @@ fn install(name: &str) -> String {
     format!("Install {name}{again}. It is ready when this command works in a terminal.")
 }
 
+/// Which sessions run without the add-on, by the name of the first one, and when that ends.
+fn not_started(first: &str, all: usize) -> String {
+    let first = crate::mention::title(first);
+    match all {
+        1 => format!("\"{first}\" starts the add-on when its turn ends, or when you open it again."),
+        _ => format!(
+            "\"{first}\" and {} more start the add-on when their turn ends, or when you open them again.",
+            all - 1
+        ),
+    }
+}
+
+/// The account before this one that has the same address. They mostly share one limit.
+pub fn same_login(logins: &[Login], ix: usize) -> Option<&str> {
+    let email = Some(&logins[ix].who.email).filter(|email| !email.is_empty())?;
+    logins[..ix].iter().find(|other| other.who.email.eq_ignore_ascii_case(email)).map(Login::title)
+}
+
 /// Whether an agent is on this computer and follow-ups reach it.
 pub fn standing(agent: Agent, state: &AgentState, sessions: &[Arc<Session>]) -> Standing {
     let (name, program) = (words::agent(Some(agent)).unwrap_or_default(), program(agent));
@@ -300,7 +318,7 @@ pub fn standing(agent: Agent, state: &AgentState, sessions: &[Arc<Session>]) -> 
     let (version, follow_ups) = match state {
         // They also run in an editor or an app, without a command.
         AgentState::NotFound if agent == Agent::Copilot => ("", &FollowUps::Ready),
-        AgentState::NotFound if matches!(agent, Agent::Antigravity | Agent::Kiro | Agent::Cursor) => {
+        AgentState::NotFound if matches!(agent, Agent::Antigravity | Agent::Kiro | Agent::Cursor | Agent::Grok) => {
             let line = format!("Its sessions are shown here. To write to them, install its {program} command.");
             return Standing { line, ..Standing::default() };
         }
@@ -354,23 +372,23 @@ pub fn standing(agent: Agent, state: &AgentState, sessions: &[Arc<Session>]) -> 
             };
             match agent {
                 Agent::Claude if all == can => Standing { line, add_on: Some(AddOn::Remove), ..Standing::default() },
-                Agent::Claude => {
-                    let restart = match loads_alone(version) {
-                        true => step(
-                            "Add-on not started",
-                            &line,
-                            "Sessions that were already open start the add-on by themselves within seconds. Restart one that does not.",
-                            None,
-                        ),
-                        false => step(
-                            "Restart needed",
-                            &line,
-                            "Type this in each session that was open before the add-on was there, or restart the session.",
-                            Some("/reload-plugins"),
-                        ),
-                    };
-                    Standing { add_on: Some(AddOn::Remove), ..restart }
-                }
+                Agent::Claude if loads_alone(version) => Standing {
+                    // One that is reached shows that the add-on works.
+                    needs: (can == 0).then_some("Add-on not started"),
+                    line,
+                    step: open().find(|s| s.blocked.is_some()).map(|first| not_started(&first.title, all - can)),
+                    command: None,
+                    add_on: Some(AddOn::Remove),
+                },
+                Agent::Claude => Standing {
+                    add_on: Some(AddOn::Remove),
+                    ..step(
+                        "Restart needed",
+                        &line,
+                        "Type this in each session that was open before the add-on was there, or restart the session.",
+                        Some("/reload-plugins"),
+                    )
+                },
                 _ => Standing { line, ..Standing::default() },
             }
         }

@@ -158,6 +158,10 @@ pub(super) struct Placed {
 }
 
 impl At {
+    pub fn is_open(&self) -> bool {
+        self.0.is_some()
+    }
+
     pub fn show<T: 'static>(
         this: &Entity<Self>,
         at: Point<Pixels>,

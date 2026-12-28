@@ -11,8 +11,9 @@ use super::{
 };
 use crate::line::has;
 use crate::queue::THEIRS;
+pub use add_on::tasks_ended;
 pub use add_on::{CLAUDE_KEEPS, claude_done, claude_next, renew_mods, signs};
-pub(crate) use add_on::{behind, let_go, mod_is_new, mod_says, plugin_alive, signal};
+pub(crate) use add_on::{behind, let_go, mod_is_new, mod_says, not_behind, plugin_alive, signal};
 use agentmind::ingest::Ingester;
 use agentmind::models::Choice;
 use agentmind::opencode::Database;
@@ -350,14 +351,26 @@ pub(super) fn next_mode(store: &Store, session: &str) -> Res<Option<String>> {
     Ok(chosen(store.conn.query_row(&sql, [session], |r| r.get(0)).optional()?.flatten()).mode)
 }
 
-/// The one that the person wants in the running turn.
-const NEXT_NOW: &str = "SELECT id FROM follow_up WHERE session = ?1 AND status = 'waiting' AND now = 1 ORDER BY coalesce(place, id) LIMIT 1";
+/// The one for the running turn: `send_now` marked it, or the person wrote it on another computer that is theirs at this
+/// moment (ADR 0007). The running turn keeps its model and its mode, so one with a choice waits.
+pub(super) fn next_now() -> String {
+    format!(
+        "SELECT id FROM follow_up WHERE session = ?1 AND status = 'waiting'
+           AND (sender IS NULL AND now = 1 OR sender IS NOT NULL AND NOT {THEIRS} AND told IS NULL AND choice IS NULL) ORDER BY coalesce(place, id) LIMIT 1"
+    )
+}
+
+/// Whether something waits that goes into the running turn, where the agent can do that.
+pub(super) fn joins(db: &Connection, session: &str) -> rusqlite::Result<bool> {
+    db.prepare_cached(&format!("SELECT EXISTS ({})", next_now()))?.query_row([session], |r| r.get(0))
+}
 
 /// Whether the Claude Code mod in a session has something to do: one that can go, or one that it is sending.
 pub(super) fn goes(db: &Connection, session: &str) -> rusqlite::Result<bool> {
     let sql = format!(
-        "SELECT EXISTS ({}) OR EXISTS ({NEXT_NOW}) OR EXISTS (SELECT 1 FROM follow_up WHERE session = ?1 AND status = 'sending')",
-        next()
+        "SELECT EXISTS ({}) OR EXISTS ({}) OR EXISTS (SELECT 1 FROM follow_up WHERE session = ?1 AND status = 'sending')",
+        next(),
+        next_now()
     );
     db.prepare_cached(&sql)?.query_row([session], |r| r.get(0))
 }
@@ -413,7 +426,7 @@ impl Claimed {
 /// Takes the session's first waiting row, unless its queue is paused. One statement, so only one process can win it; a
 /// session whose agent has not started on the last one is skipped, so a later message never overtakes an earlier one.
 pub(super) fn claim(store: &Store, session: &str) -> Res<Option<Claimed>> {
-    let next = take(store, session, &next(), "'sending', 'given'")?;
+    let next = take(store, session, &next(), "'sending', 'given'", "now")?;
     // The turn that the person meant is over.
     store.conn.execute(
         "UPDATE follow_up SET now = NULL WHERE session = ?1 AND status IN ('waiting', 'sending') AND now = 1",
@@ -422,14 +435,14 @@ pub(super) fn claim(store: &Store, session: &str) -> Res<Option<Claimed>> {
     Ok(next.map(|next| Claimed { now: false, ..next }))
 }
 
-/// The same for a session that works: only one that `send_now` marked. It does not wait for the one that began the turn.
+/// The same for a session that works: only one of `next_now`. It does not wait for the one that began the turn.
 fn claim_now(store: &Store, session: &str) -> Res<Option<Claimed>> {
-    take(store, session, NEXT_NOW, "'sending'")
+    take(store, session, &next_now(), "'sending'", "1")
 }
 
-fn take(store: &Store, session: &str, next: &str, no_other: &str) -> Res<Option<Claimed>> {
+fn take(store: &Store, session: &str, next: &str, no_other: &str, now: &str) -> Res<Option<Claimed>> {
     let sql = format!(
-        "UPDATE follow_up SET status = 'sending', claimed_at = unixepoch(), key = coalesce(key, lower(hex(randomblob(16))))
+        "UPDATE follow_up SET status = 'sending', now = {now}, claimed_at = unixepoch(), key = coalesce(key, lower(hex(randomblob(16))))
          WHERE id = ({next}) AND NOT EXISTS (SELECT 1 FROM follow_up WHERE session = ?1 AND status IN ({no_other})) RETURNING id, text, iif({THEIRS}, sender, NULL), key, choice, told IS NOT NULL"
     );
     let row = |r: &rusqlite::Row| {

@@ -356,7 +356,7 @@ impl Now {
         self.whole();
         let (kind, about) = tool(&call);
         if new {
-            self.tell(Did::Uses { id: id.clone(), kind, about });
+            self.tell(Did::Uses { id: id.clone(), kind, about, why: String::new() });
         }
         let failed = call["status"] == "failed";
         if failed || call["status"] == "completed" {

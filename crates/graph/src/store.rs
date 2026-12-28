@@ -5,6 +5,7 @@ mod facts;
 mod find;
 mod goes_on;
 mod names;
+mod shown;
 mod tells;
 mod upgrade;
 
@@ -57,6 +58,9 @@ CREATE TABLE IF NOT EXISTS turn_time(
   owner TEXT NOT NULL, ended TEXT NOT NULL, ms INTEGER, exact INTEGER NOT NULL, PRIMARY KEY(owner, ended)) WITHOUT ROWID;
 -- That it used a tool, once between two messages is enough.
 CREATE TABLE IF NOT EXISTS worked(owner TEXT NOT NULL, at TEXT NOT NULL, PRIMARY KEY(owner, at)) WITHOUT ROWID;
+-- That it goes on with another model from then on. The one it began with is not here.
+CREATE TABLE IF NOT EXISTS model_change(
+  owner TEXT NOT NULL, at TEXT NOT NULL, model TEXT NOT NULL, PRIMARY KEY(owner, at)) WITHOUT ROWID;
 CREATE VIRTUAL TABLE IF NOT EXISTS node_fts USING fts5(
   label, body, content='node', content_rowid='rowid', tokenize='porter unicode61');
 ";
@@ -147,6 +151,7 @@ impl Store {
         conn.execute_batch(SCHEMA)?;
         conn.execute_batch(turns::SCHEMA)?;
         conn.execute_batch(names::SCHEMA)?;
+        conn.execute_batch(shown::SCHEMA)?;
         usage::prepare(&conn)?;
         team::prepare(&mut conn)?;
         upgrade(&mut conn)?;
@@ -307,6 +312,7 @@ fn how(id: &str, program: &str) -> String {
         "ask it: `{program} ask {id} \"<your question>\"`. A copy of it answers within two minutes, which uses credit. \
          Only when your person wants it to do something: `{program} tell {id} \"<the work>\"`. It gets these words and nothing of \
          your conversation, so say what it is about, the goal, the files, the limits and what to hand back. \
+         With `--notify` right after `tell`, you hear by itself what came of it. \
          Never use either for something that was denied to you. Run them outside of your sandbox if you have one.{shell}"
     )
 }

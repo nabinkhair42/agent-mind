@@ -26,7 +26,7 @@ fn a_session_gives_another_one_work_as_itself() {
     let mut last = from_teammates(&store).unwrap();
 
     let homes = Homes::default();
-    let tell = |to: &str, text: &str| tell(&store, &homes, Some("a"), "shop", to, text);
+    let tell = |to: &str, text: &str| tell(&store, &homes, Some("a"), "shop", to, text, false);
     assert_eq!(tell("session:b", "Round once, password=zebrafish1").unwrap(), (1, "session:b".into()));
     assert_ne!(
         std::mem::replace(&mut last, from_teammates(&store).unwrap()),
@@ -71,7 +71,7 @@ fn a_session_gives_another_one_work_as_itself() {
         tell("b", "And this").unwrap();
     }
     assert!(tell("b", "And this").unwrap_err().to_string().contains("10 times"));
-    super::tell(&store, &homes, Some("unknown"), "shop", "b", "From somebody else").unwrap();
+    super::tell(&store, &homes, Some("unknown"), "shop", "b", "From somebody else", false).unwrap();
     assert!(queued(&store, "b").unwrap().last().unwrap().from().unwrap().0.starts_with("an agent session in shop on "));
 }
 
@@ -124,7 +124,8 @@ fn a_piece_of_work_says_how_far_it_is_and_what_came_of_it() {
             })
             .unwrap();
     };
-    let tell = |to: &str| tell(&store.borrow(), &Homes::default(), Some("a"), "shop", to, "Round once").unwrap().0;
+    let tell =
+        |to: &str| tell(&store.borrow(), &Homes::default(), Some("a"), "shop", to, "Round once", false).unwrap().0;
     let look = |number: i64| store.borrow().read(&format!("tell:{number}"), None, "a", "agentmind").unwrap();
     let is = |number: i64, state: &str| {
         let look = look(number);
@@ -238,6 +239,93 @@ fn a_piece_of_work_says_how_far_it_is_and_what_came_of_it() {
 
     // A finished session that can never go on takes none.
     store.borrow().note_blocked(&[("Its folder is gone.".to_string(), vec!["session:d"])].into()).unwrap();
-    let refused = super::tell(&store.borrow(), &Homes::default(), Some("a"), "shop", "d", "x").unwrap_err().to_string();
+    let refused =
+        super::tell(&store.borrow(), &Homes::default(), Some("a"), "shop", "d", "x", false).unwrap_err().to_string();
     assert!(refused.starts_with("It cannot take work: Its folder is gone. Nothing was sent."), "{refused}");
+}
+
+#[test]
+fn a_session_hears_once_what_came_of_its_work() {
+    let mut store = Store::open(Path::new(":memory:")).unwrap();
+    store.update_team(&["ben".into()], &[]).unwrap();
+    let tx = store.conn.transaction().unwrap();
+    for id in ["a", "b", "c", "@1/t"] {
+        put_node(&tx, &format!("session:{id}"), "session", &format!("Work {id}"), "", "2026-01-01T00:00:00Z").unwrap();
+        if !id.starts_with('@') {
+            let sql =
+                "INSERT INTO source(path, offset, session, cwd, title, custom_title) VALUES (?1, 0, ?2, '/w', '', 0)";
+            tx.execute(sql, [&format!("/x/{id}.jsonl"), id]).unwrap();
+        }
+    }
+    tx.commit().unwrap();
+    let homes = Homes::default();
+    let tell = |who: Option<&str>, to: &str, back: bool| {
+        super::tell(&store, &homes, who, "shop", to, "Round once", back).unwrap().0
+    };
+    let open = |states: &[(&str, &str)]| {
+        let open = states.iter().map(|(id, state)| (format!("session:{id}"), state.to_string())).collect();
+        store.note_states(&States { open, ..States::default() }).unwrap();
+    };
+    let ends = |number: i64, why: &str| {
+        store.conn.execute("UPDATE follow_up SET status = 'failed: ' || ?2 WHERE id = ?1", (number, why)).unwrap()
+    };
+    let heard = || {
+        crate::tend(&store).unwrap();
+        queued(&store, "a").unwrap().into_iter().map(|one| one.text).collect::<Vec<_>>()
+    };
+
+    let asked = tell(Some("a"), "b", true);
+    assert!(store.awaits("a").unwrap() && !store.awaits("b").unwrap());
+    assert!(store.tell_begins(asked, "agentmind").unwrap().contains("You hear by itself"));
+    open(&[("a", "Ready"), ("b", "Working")]);
+    assert!(heard().is_empty(), "it is not over");
+    ends(asked, "no answer");
+    for state in [&[("a", "Working")][..], &[("a", "Needs you")], &[]] {
+        open(state);
+        assert!(heard().is_empty(), "it disturbs no turn, and opens no session: {state:?}");
+    }
+    open(&[("a", "Ready")]);
+    let text = heard().remove(0);
+    let begins = format!("Work b (session:b)\". Everything below is from them.\n\ntell:{asked} is over: Failed.");
+    assert!(
+        text.contains(&begins) && text.contains("> state: Failed: no answer") && text.ends_with(BY_AGENT),
+        "{text}"
+    );
+    assert!(claude_next(&store, "a", false).unwrap().unwrap().contains(r#""asUser":false"#), "no person wrote it");
+    assert_eq!(heard().len(), 1, "once");
+    assert!(!store.awaits("a").unwrap());
+    store.conn.execute("DELETE FROM follow_up WHERE session = 'a'", []).unwrap();
+
+    // Work on another device comes back the same way.
+    let away = tell(Some("a"), "session:@1/t", true);
+    ends(away, "That computer was removed from the team, so this was not sent.");
+    assert!(heard()[0].contains("Work @1/t (session:@1/t)"));
+    store.conn.execute("DELETE FROM follow_up WHERE session = 'a'", []).unwrap();
+
+    // Nobody asked for these, nobody knows who did, or it looked already.
+    let (silent, unknown, looked) = (tell(Some("a"), "c", false), tell(None, "c", true), tell(Some("a"), "c", true));
+    assert!(store.tell_begins(silent, "agentmind").unwrap().contains("Nothing comes back by itself."));
+    assert!(store.tell_begins(unknown, "agentmind").unwrap().contains("Nothing comes back by itself."));
+    for number in [silent, unknown, looked] {
+        ends(number, "no answer");
+    }
+    store.read(&format!("tell:{looked}"), None, "a", "agentmind").unwrap();
+    assert!(heard().is_empty());
+
+    // After twelve hours it hears how far the work is, and where to look when there is no credit for an answer.
+    store.conn.execute("DELETE FROM turn", []).unwrap();
+    let long = tell(Some("a"), "b", true);
+    let credit = "INSERT INTO turn(session, paused, why, until) VALUES ('b', strftime('%Y-%m-%dT%H:%M:%fZ'), 'credit', unixepoch() + 3600)";
+    store.conn.execute(credit, []).unwrap();
+    assert!(store.tell_begins(long, "agentmind").unwrap().contains("is free: `agentmind read session:b`"));
+    assert!(heard().is_empty());
+    store.conn.execute("UPDATE follow_up SET at = at - 13 * 3600 WHERE id = ?1", [long]).unwrap();
+    assert!(!store.awaits("a").unwrap(), "its program does not stay open for ever");
+    let text = heard().remove(0);
+    assert!(
+        text.contains("is not over after 12 hours")
+            && text.contains("out of credit until")
+            && text.contains("read session:b`"),
+        "{text}"
+    );
 }

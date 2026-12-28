@@ -8,7 +8,8 @@ mod usage;
 
 pub use events::{about_event, title_of};
 pub use queue::{
-    AddOn, Notice, Step, brief, fixed, held, lacks, notice, plainly, refusal, sending, still, stop_there, waits, wants,
+    AddOn, Notice, Step, brief, fixed, held, lacks, may, notice, plainly, refusal, sending, still, stop_there, waits,
+    wants,
 };
 pub use steps::{Many, bare, doing, looked, said, step};
 pub use time::{ago, clock, ended, lasts, moment, thinking, time, time_short, took, worked};
@@ -82,9 +83,11 @@ pub fn model(name: &str) -> &str {
     name.strip_prefix("Claude ").unwrap_or(name)
 }
 
-/// The agent of a session with the model and the effort it last used: "Claude Code · Opus · High".
+/// The model and the effort that a session last used, as its button in the box has them: "Opus 5.5 · High". Without a model
+/// it is the agent, whose sign stands before it.
 pub fn doer(session: &Session) -> String {
-    let parts = [agent(session.agent).map(String::from), session.model.clone(), session.effort.as_deref().map(effort)];
+    let model = session.model.as_deref().filter(|name| !name.is_empty()).map(model).or(agent(session.agent));
+    let parts = [model.map(String::from), session.effort.as_deref().map(effort)];
     parts.into_iter().flatten().filter(|part| !part.is_empty()).collect::<Vec<_>>().join(" · ")
 }
 
@@ -135,7 +138,7 @@ pub fn earlier(session: &Session) -> String {
     match session.queued {
         _ if session.failed.as_deref().is_some_and(no_answer) => "No answer".into(),
         _ if session.failed.is_some() => "Not delivered".into(),
-        0 => "Show".into(),
+        0 => state(session).into(),
         queued => format!("{} waiting", number(queued)),
     }
 }
@@ -151,9 +154,31 @@ pub fn deleting(session: &Session, team: bool) -> String {
     format!("{from} {kept}{tree}")
 }
 
+/// The same for all sessions of a project. `left` of them stay.
+pub fn deleting_all(name: &str, left: usize, team: bool) -> String {
+    let from = if team { "They go from AgentMind, here and for your team." } else { "They go from AgentMind." };
+    let stay = match left {
+        0 => String::new(),
+        1 => " 1 stays, because it works or is on another device.".into(),
+        n => format!(" {n} stay, because they work or are on another device."),
+    };
+    format!(
+        "Every session listed under {} on this device. {from} The providers keep their own copies.{stay}",
+        project(name)
+    )
+}
+
 /// Who worked on it and where, as far as that is known and worth saying.
 pub fn facts(session: &Session) -> String {
     [agent(session.agent), computer(session)].into_iter().flatten().collect::<Vec<_>>().join(" · ")
+}
+
+/// Why a session has no terminal here. None when it has one.
+pub fn no_terminal(session: &Session) -> Option<&'static str> {
+    if session.computer.is_some() {
+        return Some("On another device");
+    }
+    session.folder.is_none().then_some("Its folder is not known")
 }
 
 /// The project without the host that every project shares.
@@ -378,6 +403,13 @@ pub fn count(n: usize, thing: &str) -> String {
 /// "2 agents working". None when none does.
 pub fn agents_working(session: &Session) -> Option<String> {
     (session.agents_working > 0).then(|| format!("{} working", count(session.agents_working, "agent")))
+}
+
+/// What goes on while a session itself rests: its agents, and what it runs in the background.
+pub fn meanwhile(session: &Session) -> Option<String> {
+    let agents = agents_working(session).filter(|_| !session.works());
+    let all: Vec<_> = agents.into_iter().chain(behind(session)).collect();
+    (!all.is_empty()).then(|| all.join(" · "))
 }
 
 /// What goes on behind a session that does not work itself: "In the background: Run all tests".

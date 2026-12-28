@@ -1,6 +1,7 @@
 //! The project that a folder belongs to, named the same way on every computer.
 
 use super::{Ingester, Pass, Res};
+use crate::alone;
 use crate::models::Choice;
 use crate::secrets::clean;
 use crate::store::{Store, local_id, put_edge, put_node};
@@ -30,14 +31,17 @@ impl Ingester {
             let name = path[root.len()..].trim_start_matches('/');
             // A removed worktree is found through the repository around it.
             let name = name.strip_prefix(".claude/worktrees/").and_then(|n| n.split_once('/')).map_or(name, |(_, n)| n);
-            (self.project(tx, &root)?.id, name)
+            (self.project(tx, &root)?, name)
         } else if let Some(name) = path.strip_prefix(&cwd).and_then(|n| n.strip_prefix('/')) {
-            (self.project(tx, &cwd)?.id, name)
+            (self.project(tx, &cwd)?, name)
         } else {
-            (local_id(tx, "")?, path.as_str())
+            (Project { id: local_id(tx, "")?, label: String::new() }, path.as_str())
         };
         let name = clean(name); // The id is made from it.
-        let id = format!("file:{project}:{name}");
+        // Two tasks without a project have nothing to do with each other, also when both write an index.html.
+        let own = alone::of(Path::new(&path)).filter(|_| project.label == alone::PROJECT).and_then(Path::file_name);
+        let own = own.map_or(String::new(), |own| format!("{}/", own.to_string_lossy()));
+        let id = format!("file:{}:{own}{name}", project.id);
         put_node(tx, &id, "file", &name, "", at)?;
         Ok(pass.did(tx, "edited", &id, at)?)
     }
@@ -83,6 +87,9 @@ impl Ingester {
                         self.renamed(tx, &place, &project)?;
                         project
                     }
+                    None if alone::of(Path::new(&place)).is_some() => {
+                        Project { id: local_id(tx, alone::KEY)?, label: alone::PROJECT.into() }
+                    }
                     None => {
                         let name = place.rsplit('/').next().filter(|n| !n.is_empty()).unwrap_or("unknown");
                         Project { id: local_id(tx, &place)?, label: clean(&format!("local/{name}")) }
@@ -126,7 +133,9 @@ impl Ingester {
         if before.as_ref() == Some(&project.id) {
             return Ok(());
         }
-        if let Some(before) = before {
+        // Its folder was one without a project until now.
+        let alone = alone::of(Path::new(place)).map(|_| local_id(tx, alone::KEY)).transpose()?;
+        if let Some(before) = before.or(alone) {
             move_sessions(tx, &format!("project:{before}"), project, |session| {
                 let mut cwds = tx.prepare_cached("SELECT cwd FROM source WHERE 'session:' || session = ?1")?;
                 let cwds = cwds.query_map([session], |r| r.get(0))?.collect::<rusqlite::Result<Vec<String>>>()?;

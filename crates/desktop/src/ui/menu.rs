@@ -1,6 +1,7 @@
 //! The menu of the app: the menu bar on a Mac, and a row in the window on Windows.
 
 use super::settings::Page;
+use super::shortcuts::FEATURES;
 use super::sidebar::Go;
 use super::updates::Updates;
 use super::{
@@ -8,21 +9,26 @@ use super::{
     Shell, ToggleChanges, ToggleSidebar, ToggleTerminal, parts,
 };
 use crate::theme;
+use crate::ui::parts::{Toast, Tone};
 use gpui_kit::component::dialog::DialogEntrance;
 use gpui_kit::component::global_state::GlobalState;
 use gpui_kit::component::input::{Copy, Cut, Paste, Redo, SelectAll, Undo};
+use gpui_kit::component::kbd::Kbd;
 use gpui_kit::component::{WindowExt as _, h_flex, v_flex};
 use gpui_kit::*;
+use std::time::{Duration, Instant};
 
 actions!(
     agentmind,
     [
         About,
+        AskToQuit,
         CheckForUpdates,
         RestartToUpdate,
         HideApp,
         HideOthers,
         ShowAll,
+        Close,
         CloseWindow,
         ShowBoard,
         FullScreen,
@@ -49,9 +55,20 @@ pub struct Now {
     pub back: bool,
     pub previous: bool,
     pub next: bool,
+    /// What `Close` closes before the window: a tab, Settings or New task.
+    pub closes: Option<&'static str>,
     /// A newer version waits for the next start.
     pub update: bool,
 }
+
+/// So long a second press of the key still quits.
+const AGAIN: Duration = Duration::from_secs(3);
+
+/// When the key to quit was pressed.
+#[derive(Default)]
+struct Leaving(Option<Instant>);
+
+impl Global for Leaving {}
 
 struct Shown(Now);
 
@@ -62,7 +79,7 @@ pub fn bind_keys(cx: &mut App) {
         cx.bind_keys([
             KeyBinding::new("cmd-h", HideApp, None),
             KeyBinding::new("alt-cmd-h", HideOthers, None),
-            KeyBinding::new("cmd-w", CloseWindow, None),
+            KeyBinding::new("shift-cmd-w", CloseWindow, None),
             KeyBinding::new("cmd-m", Minimize, None),
             KeyBinding::new("ctrl-cmd-f", FullScreen, None),
         ]);
@@ -84,6 +101,14 @@ pub fn show(now: Now, cx: &mut App) -> bool {
         cx.set_menus(menus);
     }
     true
+}
+
+/// The keys have changed, and the menu bar shows them.
+pub fn again(cx: &mut App) {
+    if cx.has_global::<Shown>() {
+        let Shown(now) = cx.remove_global();
+        show(now, cx);
+    }
 }
 
 /// The window has closed.
@@ -158,7 +183,11 @@ fn menus(mac: bool, now: Now) -> Vec<Menu> {
             line(),
             MenuItem::action("Quit AgentMind", Quit),
         ]),
-        Menu::new("File").items(file.into_iter().chain([windowed("Close Window", CloseWindow, now)])),
+        Menu::new("File").items(
+            file.into_iter()
+                .chain([windowed(now.closes.unwrap_or("Close Window"), Close, now)])
+                .chain(now.closes.map(|_| MenuItem::action("Close Window", CloseWindow))),
+        ),
         edit,
         view,
         // macOS adds the list of windows to a menu with this name.
@@ -189,11 +218,21 @@ pub fn to(go: Go) -> Ask {
 /// What works also when there is nothing to show but a reason.
 pub fn handle(cx: &mut App) {
     cx.on_action(|_: &Quit, cx| cx.quit());
+    cx.on_action(|_: &AskToQuit, cx| ask_to_quit(cx));
     cx.on_action(|_: &HideApp, cx| cx.hide());
     cx.on_action(|_: &HideOthers, cx| cx.hide_other_apps());
     cx.on_action(|_: &ShowAll, cx| cx.unhide_other_apps());
     cx.on_action(|_: &BringToFront, cx| cx.activate(true));
     cx.on_action(|_: &About, cx| about(cx));
+    // Only where the shell has nothing to close.
+    cx.on_action(|_: &Close, cx| {
+        in_window(
+            cx,
+            |window, cx| {
+                if window.has_active_dialog(cx) { window.close_dialog(cx) } else { window.remove_window() }
+            },
+        )
+    });
     cx.on_action(|_: &CloseWindow, cx| in_window(cx, |window, _| window.remove_window()));
     cx.on_action(|_: &Minimize, cx| in_window(cx, |window, _| window.minimize_window()));
     cx.on_action(|_: &Zoom, cx| in_window(cx, |window, _| window.zoom_window()));
@@ -219,6 +258,23 @@ pub fn handle_asks(updates: Entity<Updates>, ask: impl Fn(Ask, &mut App) + Clone
 }
 
 /// Later, because the window is taken while an action from it runs. There is only one.
+/// The key is beside others, and the agents that AgentMind runs end with it. So it has to be pressed twice, as in Chrome.
+fn ask_to_quit(cx: &mut App) {
+    if cx.default_global::<Leaving>().0.replace(Instant::now()).is_some_and(|at| at.elapsed() < AGAIN) {
+        return cx.quit();
+    }
+    in_window(cx, |window, cx| {
+        let keys = parts::keys(&Quit, cx).map(|keys| Kbd::format(&keys)).unwrap_or_default();
+        Toast::new("quit", Tone::Calm, format!("Press {keys} again to quit")).show(window, cx);
+        window
+            .spawn(cx, async move |cx| {
+                cx.background_executor().timer(AGAIN).await;
+                let _ = cx.update(|window, cx| Toast::close(&"quit".into(), window, cx));
+            })
+            .detach();
+    });
+}
+
 fn in_window(cx: &mut App, act: impl FnOnce(&mut Window, &mut App) + 'static) {
     cx.defer(move |cx| {
         if let Some(window) = cx.windows().first() {
@@ -250,28 +306,18 @@ fn about(cx: &mut App) {
 pub fn shortcuts(window: &mut Window, cx: &mut App) {
     window.close_all_dialogs(cx);
     window.open_dialog(cx, |dialog, _, cx| {
-        let all: [(&str, &dyn Action); 14] = [
-            ("New task", &NewTask),
-            ("Search", &Search),
-            ("Settings", &OpenSettings),
-            ("Show or hide the sidebar", &ToggleSidebar),
-            ("Show or hide the changes", &ToggleChanges),
-            ("Show or hide the terminal", &ToggleTerminal),
+        let main = FEATURES.into_iter().flat_map(|(_, features)| features).map(|one| (one.name, one.action));
+        let others: [(&str, &dyn Action); 6] = [
             ("Back", &Back),
-            ("Previous session", &PreviousSession),
-            ("Next session", &NextSession),
             ("Previous question", &PreviousQuestion),
             ("Next question", &NextQuestion),
-            ("Send a follow-up now", &SendNow),
+            ("Let a follow-up wait, or send a waiting one now", &SendNow),
             ("Full screen", &FullScreen),
             ("These shortcuts", &Shortcuts),
         ];
-        let rows = all.map(|(name, action)| {
-            h_flex()
-                .h(theme::NAV_ROW)
-                .justify_between()
-                .child(name)
-                .children(parts::keys(action, cx).map(|keys| parts::caps(&keys, cx)))
+        let rows = main.chain(others).filter_map(|(name, action)| {
+            let caps = parts::caps(&parts::keys(action, cx)?, cx);
+            Some(h_flex().h(theme::NAV_ROW).justify_between().child(name).child(caps))
         });
         dialog
             .entrance(DialogEntrance::Fade)
@@ -313,6 +359,7 @@ mod tests {
             back: true,
             previous: false,
             next: true,
+            closes: Some("Close Tab"),
             update: true,
         };
         let mac = read(menus(true, session));
@@ -333,7 +380,7 @@ mod tests {
                 "Quit AgentMind"
             ]
         );
-        assert_eq!(mac[1].1, ["New Task", "Search…", "Close Window"]);
+        assert_eq!(mac[1].1, ["New Task", "Search…", "Close Tab", "Close Window"]);
         assert_eq!(
             mac[3].1,
             [

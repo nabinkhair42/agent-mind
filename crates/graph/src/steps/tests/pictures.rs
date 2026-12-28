@@ -38,6 +38,8 @@ fn a_picture_that_came_back_is_read_when_somebody_looks_and_no_address_is_opened
         used("c", "Read", json!({"file_path":"/none/a.rs"})),
         back("c", json!("fn main() {}")),
         row("assistant", json!({"type":"text","text":"Done."})),
+        used("d", "Read", json!({"file_path":"/none/last.png"})),
+        back("d", json!([image(json!({"data":png}))])),
     ];
     read(&mut store, Agent::Claude, &dir.join(format!("projects/s/{A}.jsonl")), &rows);
     assert_eq!(
@@ -55,6 +57,11 @@ fn a_picture_that_came_back_is_read_when_somebody_looks_and_no_address_is_opened
     let says = |id: &str| record.output(id).unwrap().map(|output| (output.text.unwrap(), output.pictures));
     assert_eq!([says("a"), says("b"), says("c")], [Some(("".into(), 1)), Some(("The page".into(), 3)), None]);
     assert!(column(&store, "SELECT body FROM node").iter().all(|body| !body.contains(&png)));
+    // The whole conversation in one go says the same, and also what came after the last message.
+    let ids = column(&store, "SELECT id FROM node WHERE kind = 'message' ORDER BY at, rowid");
+    let ids: Vec<&str> = ids.iter().map(String::as_str).collect();
+    let all = shots(&store.conn, &format!("session:{A}")).unwrap().unwrap().read(&ids).unwrap();
+    assert_eq!(all, [vec![], vec![("a".into(), 1), ("b".into(), 3)], vec![("d".into(), 1)]]);
     drop(store);
     std::fs::remove_dir_all(dir).unwrap();
 }

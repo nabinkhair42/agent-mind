@@ -1,7 +1,7 @@
 //! Pictures and files that go to another computer, and those that are opened there.
 
 use super::{direct, open, session, until, work};
-use agentmind_engine::app::{Choice, Link, Way, What};
+use agentmind_engine::app::{Choice, Link, Pictured, Way, What};
 use agentmind_engine::graph::Place;
 use agentmind_engine::pictures::{self, Picture};
 use std::fs;
@@ -14,9 +14,18 @@ pub fn files_cross(root: &Path) {
     let (png, there) = (&b"\x89PNG\r\n\x1a\n"[..], format!("session:@1/{}", session(2)));
     work(&ben.folders.claude, 2, 1);
     let picture = r#"{"type":"image","source":{"type":"base64","media_type":"image/png","data":"iVBORw0KGgo="}}"#;
-    let row = format!(
-        r#"{{"type":"user","timestamp":"2026-01-02T03:04:07Z","cwd":"/made/up","message":{{"content":[{{"type":"text","text":"made up look"}},{picture}]}}}}"#
-    ) + "\n";
+    let step = [
+        ("assistant", r#"{"type":"tool_use","id":"look","name":"Read","input":{"file_path":"/none/shot.png"}}"#.into()),
+        ("user", format!(r#"{{"type":"tool_result","tool_use_id":"look","content":[{picture}]}}"#)),
+    ];
+    let step = step.map(|(who, part): (_, String)| {
+        format!(r#"{{"type":"{who}","timestamp":"2026-01-02T03:04:06.500Z","cwd":"/made/up","message":{{"content":[{part}]}}}}"#) + "\n"
+    });
+    let row = step.concat()
+        + &format!(
+            r#"{{"type":"user","timestamp":"2026-01-02T03:04:07Z","cwd":"/made/up","message":{{"content":[{{"type":"text","text":"made up look"}},{picture}]}}}}"#
+        )
+        + "\n";
     let transcript = ben.folders.claude.join(format!("projects/shop/{}.jsonl", session(2)));
     fs::write(&transcript, fs::read_to_string(&transcript).unwrap() + &row).unwrap();
     ben.app.join(&ana.app.invite().unwrap()).unwrap();
@@ -38,6 +47,12 @@ pub fn files_cross(root: &Path) {
     let shown =
         || matches!(&ana.app.pictures(key().unwrap()).unwrap().unwrap()[..], [Picture::Bytes(bytes)] if bytes == png);
     assert!(shown());
+    // Only that computer knows of the pictures that came back there.
+    let (message, all) = (key().unwrap(), ana.app.pictured(&there).unwrap());
+    assert!(all.ends_with(&[Pictured::Ask(message), Pictured::Sent { message, count: 1 }]), "{all:?}");
+    let step = Pictured::Step { owner: there.clone(), step: "look".into(), count: 1 };
+    assert_eq!(ana.app.pictured_before(message).unwrap(), [step]);
+    assert_eq!(ana.app.step_pictures(&there, "look").unwrap().len(), 1);
 
     // What is sent while it is away waits, also over a restart, and goes once.
     let folders = ben.folders.clone();

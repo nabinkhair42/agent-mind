@@ -13,6 +13,7 @@ use gpui_kit::base::ElementExt as _;
 use gpui_kit::component::button::{Button, ButtonVariant, ButtonVariants as _};
 use gpui_kit::component::dialog::{AlertDialog, DialogEntrance};
 use gpui_kit::component::kbd::Kbd;
+use gpui_kit::component::scroll::ScrollbarHandle;
 use gpui_kit::component::skeleton::Skeleton;
 use gpui_kit::component::spinner::Spinner;
 use gpui_kit::component::tooltip::Tooltip;
@@ -43,6 +44,55 @@ pub fn normal(id: impl Into<ElementId>, label: impl Into<SharedString>) -> Butto
 /// Only words until the pointer is on it: a way to another page, not an action.
 pub fn quiet(id: impl Into<ElementId>, label: impl Into<SharedString>) -> Button {
     button(id, label).ghost().font_weight(FontWeight::NORMAL)
+}
+
+/// The same at the left and the right of a row, over what stands so far beyond its ends.
+pub fn fade_sides(left: Pixels, right: Pixels, ground: Hsla) -> impl Iterator<Item = Div> {
+    let fade = |angle: f32| {
+        div().absolute().top_0().h_full().w(theme::TAB_FADE).bg(linear_gradient(
+            angle,
+            linear_color_stop(ground, 0.),
+            linear_color_stop(ground.opacity(0.), 1.),
+        ))
+    };
+    let left = (left > px(0.5)).then(|| fade(90.).left_0());
+    left.into_iter().chain((right > px(0.5)).then(|| fade(270.).right_0()))
+}
+
+/// What is scrolled away fades at the edge above and below, as with Tallwatch's `scroll-fade`. `ground` is the color behind
+/// the list, and `round` how round its corners are. Stands after it in the same place, because the list knows how far it is scrolled only once it was painted.
+pub fn fades<S: ScrollbarHandle + Clone>(scroll: &S, ground: Hsla, round: Pixels) -> impl IntoElement + use<S> {
+    let scroll = scroll.clone();
+    let paint = move |area: Bounds<Pixels>, (), window: &mut Window, _: &mut App| {
+        let above = -scroll.offset().y;
+        let below = scroll.content_size().height - scroll.viewport_bounds().size.height - above;
+        // A field to search in can stand above the rows.
+        paint_fades(area.intersect(&scroll.viewport_bounds()), (above, below), ground, round, window);
+    };
+    canvas(|_, _, _| (), paint).absolute().inset_0()
+}
+
+/// `hidden` is how much is scrolled away above and below.
+pub fn paint_fades(area: Bounds<Pixels>, hidden: (Pixels, Pixels), ground: Hsla, round: Pixels, window: &mut Window) {
+    let mut edge = |hidden: Pixels, top: bool| {
+        // It grows with the first pixels, so nothing jumps.
+        let high = theme::SCROLL_FADE.min(hidden);
+        if high >= px(1.) {
+            let y = if top { area.top() } else { area.bottom() - high };
+            let away = linear_color_stop(ground.opacity(0.), 1.);
+            let color = linear_gradient(if top { 180. } else { 0. }, linear_color_stop(ground, 0.), away);
+            let round = round.min(high);
+            let corners = if top {
+                Corners { top_left: round, top_right: round, ..Corners::default() }
+            } else {
+                Corners { bottom_left: round, bottom_right: round, ..Corners::default() }
+            };
+            let edge = Bounds::new(point(area.left(), y), size(area.size.width, high));
+            window.paint_quad(fill(edge, color).corner_radii(corners));
+        }
+    };
+    edge(hidden.0, true);
+    edge(hidden.1, false);
 }
 
 /// Only an icon. Its name is the tooltip, and what a screen reader says.
@@ -96,6 +146,8 @@ fn faces(keys: &Keystroke) -> Vec<String> {
 pub fn caps(keys: &Keystroke, cx: &App) -> Div {
     let face = |face: String| match face.as_str() {
         "⏎" => cap(Icon::new(assets::IconName::CornerDownLeft).with_size(theme::MARK), cx),
+        // The sign of the letters hangs at the top of the cap.
+        "⌃" => cap(Icon::new(IconName::ChevronUp).with_size(theme::MARK), cx),
         "↑" => cap(Icon::new(IconName::ArrowUp).with_size(theme::MARK), cx),
         "↓" => cap(Icon::new(IconName::ArrowDown).with_size(theme::MARK), cx),
         _ => cap(face, cx),

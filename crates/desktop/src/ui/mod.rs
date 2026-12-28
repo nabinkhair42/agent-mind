@@ -2,12 +2,14 @@
 
 mod agent_menu;
 mod agents;
+mod background;
 mod board;
 mod command;
 mod commits;
 mod composer;
 pub mod files;
 pub mod folder;
+mod gallery;
 mod icons;
 mod in_context;
 pub mod links;
@@ -29,6 +31,7 @@ mod session_menu;
 mod session_view;
 mod settings;
 mod shell;
+mod shortcuts;
 pub mod sidebar;
 pub mod terminal;
 pub mod transcript;
@@ -45,7 +48,7 @@ use agentmind_desktop::app::{App as Backend, Login};
 use agentmind_desktop::drafts::Drafts;
 use agentmind_desktop::graph::{Agent, Hit, Session};
 use agentmind_desktop::kept::Kept;
-use agentmind_desktop::layout::{Accent, LastTask, Layout, Look};
+use agentmind_desktop::layout::{Accent, LastTask, Layout, Look, Shortcuts};
 use agentmind_desktop::task::{next_agent, next_agents};
 use agentmind_desktop::working::Working;
 use gpui_kit::component::menu::ShowContextMenu;
@@ -59,7 +62,7 @@ use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
-use terminal::{Terminal, Terminals};
+use terminal::{Environment, Terminal, Terminals};
 
 actions!(
     agentmind,
@@ -75,8 +78,14 @@ actions!(
         ToggleSidebar,
         ToggleChanges,
         ToggleTerminal,
+        WidenPanel,
+        ShowChanges,
+        ShowFiles,
+        FindFile,
         PreviousSession,
         NextSession,
+        PreviousTab,
+        NextTab,
         OpenSettings,
         PreviousQuestion,
         NextQuestion,
@@ -88,7 +97,13 @@ actions!(
     ]
 );
 
-pub fn bind_keys(cx: &mut App) {
+/// `changed` is what the person chose instead of the usual keys.
+pub fn bind_keys(changed: Shortcuts, cx: &mut App) {
+    shortcuts::start(changed, cx);
+}
+
+/// The keys that nobody can change. Those of the main features are in `shortcuts`.
+fn bind_others(cx: &mut App) {
     let key = |keys: &str, action: Box<dyn Action>, context: Option<&str>| {
         let context = context.map(|c| KeyBindingContextPredicate::parse(c).expect("a valid context").into());
         KeyBinding::load(keys, action, context, true, None, cx).expect("a valid shortcut")
@@ -107,14 +122,6 @@ pub fn bind_keys(cx: &mut App) {
         // Before Escape, because the menu shows the first one.
         key("secondary-[", Box::new(Back), Some("Shell")),
         key("escape", Box::new(Back), Some("Shell")),
-        key("secondary-k", Box::new(Search), Some("Shell")),
-        key("secondary-n", Box::new(NewTask), Some("Shell")),
-        key("secondary-b", Box::new(ToggleSidebar), Some("Shell")),
-        key("secondary-shift-b", Box::new(ToggleChanges), Some("Shell")),
-        key("secondary-j", Box::new(ToggleTerminal), Some("Shell")),
-        key("ctrl-pageup", Box::new(PreviousSession), Some("Shell")),
-        key("ctrl-pagedown", Box::new(NextSession), Some("Shell")),
-        key("secondary-,", Box::new(OpenSettings), Some("Shell")),
         key("alt-pageup", Box::new(PreviousQuestion), Some("Shell")),
         key("alt-pagedown", Box::new(NextQuestion), Some("Shell")),
         // The menu of the chosen session. The kit has Shift+F10 for it; these are the key of a PC and what a Mac uses.
@@ -122,10 +129,10 @@ pub fn bind_keys(cx: &mut App) {
         key("ctrl-enter", Box::new(ShowContextMenu), Some("Cards")),
         key("secondary-/", Box::new(menu::Shortcuts), None),
         key("secondary-q", Box::new(Quit), None),
+        // The later one wins for the key. The menu shows the key of the first one, and quits at once.
+        key("secondary-q", Box::new(menu::AskToQuit), None),
     ];
     cx.bind_keys(keys);
-    menu::bind_keys(cx);
-    terminal::bind_keys(cx);
 }
 
 /// What every view needs.
@@ -151,12 +158,16 @@ pub struct Shared {
     pub starters: Rc<RefCell<Vec<Agent>>>,
     /// All sessions with the names they have here, the latest first, to name one in a text.
     pub sessions: Rc<RefCell<Vec<Arc<Session>>>>,
+    /// The sessions that have a tab, in their order. The shell keeps it.
+    pub tabs: Rc<RefCell<Vec<Arc<Session>>>>,
+    /// How far that row is scrolled, on whichever page it is drawn.
+    pub tab_row: ScrollHandle,
     /// Pins, own names and the archive.
     pub kept: Arc<Mutex<Kept>>,
     /// Folders of sessions that are not there any more.
     pub gone: Rc<RefCell<HashSet<PathBuf>>>,
     pub updates: Entity<updates::Updates>,
-    /// The shells that were opened, by session. Outside the window, so they go on when it closes.
+    /// The shells that were opened, by session or by `new_task::DRAFT`. Outside the window, so they go on when it closes.
     pub terminals: Rc<RefCell<HashMap<String, Entity<Terminals>>>>,
 }
 
@@ -168,6 +179,12 @@ impl Shared {
     /// Never hold two at once: the second one would wait for ever.
     pub fn drafts(&self) -> MutexGuard<'_, Drafts> {
         self.drafts.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Tells the engine what was chosen for the next messages, for this person's other devices.
+    pub fn share_picks(&self) {
+        let picks = std::mem::take(&mut self.drafts().picks);
+        picks.into_iter().for_each(|(session, pick, on)| self.backend.pick(&session, pick, on));
     }
 
     /// Writes them soon, and not for every letter.
@@ -197,7 +214,7 @@ impl Shared {
     /// several only where the terms of the provider do not forbid it (`docs/adr/0029`).
     pub fn other_accounts(&self, session: &Session) -> Vec<Login> {
         let Some((agent, own)) = session.agent.zip(session.account.as_ref()) else { return Vec::new() };
-        self.backend.accounts(agent).into_iter().filter(|login| login.id != own.id).collect()
+        self.backend.accounts(agent).into_iter().filter(|login| login.id != own.id && !login.empty).collect()
     }
 
     /// The shells of a session on this device. One starts now if there is none.
@@ -205,12 +222,44 @@ impl Shared {
         let folder = session.folder.clone().filter(|_| session.computer.is_none())?;
         let known = self.terminals.borrow().get(&session.id).filter(|known| !known.read(cx).ended()).cloned();
         Some(known.unwrap_or_else(|| {
-            // Programs in it work with the account of the session.
-            let (backend, id) = (self.backend.clone(), session.id.clone());
-            let new = cx.new(|cx| Terminals::new(folder, Arc::new(move || backend.terminal_of(&id)), cx));
+            let new = cx.new(|cx| Terminals::new(folder, self.environment(session), cx));
             self.terminals.borrow_mut().insert(session.id.clone(), new.clone());
             new
         }))
+    }
+
+    /// Programs in a shell work with the account of the session, or with the one that is chosen for a new task.
+    fn environment(&self, session: &Session) -> Environment {
+        let (backend, id) = (self.backend.clone(), session.id.clone());
+        if id != new_task::DRAFT {
+            return Arc::new(move || backend.terminal_of(&id));
+        }
+        let (agent, account) = (session.agent, session.account.as_ref().and_then(|login| login.id.clone()));
+        Arc::new(move || agent.map(|agent| backend.terminal_for(agent, account.as_deref())).unwrap_or_default())
+    }
+
+    /// The new task has other choices now. In another folder nobody would see its shells any more, so they end.
+    pub fn follow_task(&self, task: &Session, cx: &mut App) {
+        let known = self.terminals.borrow().get(&task.id).cloned();
+        match known {
+            Some(known) if task.folder.as_ref() == Some(&known.read(cx).folder) => {
+                known.update(cx, |known, _| known.more = self.environment(task))
+            }
+            _ => self.end_terminals(&task.id, cx),
+        }
+    }
+
+    /// The new task became this session. Its shells go on there when it works in their folder, and end when it does not.
+    /// Returns whether there are any.
+    pub fn hand_terminals(&self, session: &Session, same: bool, cx: &mut App) -> bool {
+        if !same {
+            self.end_terminals(new_task::DRAFT, cx);
+        }
+        let known = self.terminals.borrow_mut().remove(new_task::DRAFT);
+        let Some(known) = known.filter(|known| !known.read(cx).ended()) else { return false };
+        known.update(cx, |known, _| known.more = self.environment(session));
+        self.terminals.borrow_mut().insert(session.id.clone(), known);
+        true
     }
 
     /// A shell in which nothing ran yet, as the open one of its session.
@@ -290,6 +339,11 @@ fn on_mac(window: &Window) -> bool {
     cfg!(target_os = "macos") && !window.is_fullscreen()
 }
 
+/// Always on Windows, and on Linux when the app draws them there. The page header then goes over the panel too.
+fn buttons_at_right(window: &Window, cx: &App) -> bool {
+    cfg!(windows) || !window_buttons(window, cx)[1].is_empty()
+}
+
 /// A button in a title bar, or a row of them. On Windows a press there moves the window, unless something hides the bar from
 /// the pointer completely: `block_mouse_except_scroll` does not.
 fn in_bar(button: impl IntoElement) -> Div {
@@ -360,6 +414,59 @@ mod tests {
                 .child(bar.absolute().inset_0())
                 .child(div().absolute().top_0().left_0().child(row))
         }
+    }
+
+    #[gpui_kit::test]
+    fn the_shells_of_a_new_task_go_on_in_its_session_or_end(cx: &mut TestAppContext) {
+        let data = std::env::temp_dir().join(format!("agentmind-task-{}", std::process::id()));
+        std::fs::create_dir_all(&data).unwrap();
+        let folders = agentmind_engine::Folders { data: data.clone(), ..Default::default() };
+        let shared = Shared {
+            backend: Arc::new(Backend::open(folders).unwrap()),
+            drafts: Default::default(),
+            said: Rc::default(),
+            saving: Rc::new(Cell::new(true)),
+            busy: Rc::default(),
+            layout: Rc::default(),
+            listed: Rc::default(),
+            name: Rc::default(),
+            last: Rc::default(),
+            starters: Rc::default(),
+            sessions: Rc::default(),
+            tabs: Rc::default(),
+            tab_row: Default::default(),
+            kept: Default::default(),
+            gone: Rc::default(),
+            terminals: Rc::default(),
+            updates: cx.new(|cx| updates::Updates::new(Rc::default(), cx)),
+        };
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            let of = |id: &str, folder: Option<&str>| Session {
+                id: id.into(),
+                folder: folder.map(Into::into),
+                ..Session::default()
+            };
+            let (shop, session) = (of(new_task::DRAFT, Some("shop")), of("session:a", Some("shop")));
+            let first = shared.terminals(&shop, cx).unwrap();
+            shared.follow_task(&shop, cx);
+            assert!(shared.hand_terminals(&session, true, cx));
+            assert!(shared.terminals(&session, cx) == Some(first), "the same shell");
+            assert!(!shared.hand_terminals(&session, true, cx), "the next task has none");
+            // Another project, no folder here, and a session in a worktree of its own.
+            let leave: [&dyn Fn(&mut App); 3] = [
+                &|cx| shared.follow_task(&of(new_task::DRAFT, Some("blog")), cx),
+                &|cx| shared.follow_task(&of(new_task::DRAFT, None), cx),
+                &|cx| assert!(!shared.hand_terminals(&of("session:b", Some("tree")), false, cx)),
+            ];
+            for leave in leave {
+                let shells = shared.terminals(&shop, cx).unwrap();
+                leave(cx);
+                assert!(shells.read(cx).ended());
+                assert_eq!(shared.terminals.borrow().len(), 1);
+            }
+        });
+        std::fs::remove_dir_all(data).unwrap();
     }
 
     #[gpui_kit::test]

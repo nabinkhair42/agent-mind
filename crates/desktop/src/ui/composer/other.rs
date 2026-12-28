@@ -1,21 +1,24 @@
 //! The same work with another agent: the next message starts that one on the computer of the session and in its folder, with
 //! all it needs to know, and the page goes on with it.
 
+use super::send::bring;
 use super::{Composer, Did};
+use crate::ui::parts::{Toast, Tone};
 use crate::ui::popup::{Item, Row};
-use crate::ui::{icons, model_menu};
+use crate::ui::{Shared, icons, model_menu, now};
 use agentmind_desktop::app::{Model, RUNNING, Reply, hide};
-use agentmind_desktop::drafts::{Mentioned, whole};
-use agentmind_desktop::graph::Agent;
+use agentmind_desktop::drafts::{Another, Mentioned, whole};
+use agentmind_desktop::graph::{Agent, Session};
 use agentmind_desktop::mention;
 use agentmind_desktop::task::{self, Picked, works_with};
 use agentmind_desktop::words;
 use gpui_kit::*;
 use std::rc::Rc;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-/// A new session has a page only when it was read, which can take so long.
-const PATIENCE: Duration = Duration::from_secs(20);
+/// A new session has a page only when it was read, which can take so long. The person can go on writing meanwhile.
+const PATIENCE: Duration = Duration::from_secs(120);
 const LOOK: Duration = Duration::from_millis(100);
 
 impl Composer {
@@ -59,79 +62,118 @@ impl Composer {
         cx.notify();
     }
 
-    /// Starts the other agent with this text. The text comes back when it does not start.
-    pub(super) fn send_to_other(
+    /// Has somebody else go on with this session, from this text on. When that fails and nobody looks at the page, a toast
+    /// says it.
+    pub fn begin(
         &mut self,
-        (agent, picked): (Agent, Picked),
+        another: Another,
         text: String,
-        mut named: Vec<Mentioned>,
+        named: Vec<Mentioned>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         let Some(session) = self.session.clone() else { return };
-        let (id, name) = (session.id.clone(), mention::mention(&hide(&mention::title(&session.title))));
-        let task = task::go_on_with(&name, &text, None);
-        named.retain(|known| known.id != id);
-        // First, because the chat is known by the first session that a message names.
-        named.insert(0, Mentioned { name, id: id.clone(), about: None });
-        self.starting = Some((id.clone(), agent));
-        {
-            let mut drafts = self.shared.drafts();
-            drafts.forgive(&id);
-            drafts.write(&id, String::new());
-        }
+        let name = words::agent(Some(another.agent)).unwrap_or_default();
+        let going = go_on(&self.shared, session, another, (text, named), cx.weak_entity(), window, cx);
         self.fill(window, cx);
+        cx.emit(Did::Left);
         cx.notify();
-        let shared = self.shared.clone();
         cx.spawn_in(window, async move |this, cx| {
-            let (backend, old, here) = (shared.backend.clone(), id.clone(), session.computer.is_none());
-            let started = cx
-                .background_spawn(async move {
-                    let task = whole(&task, &named, |id| {
-                        if id == old { backend.hand_over(id, task.len()) } else { backend.mention(id, here) }
-                    })?;
-                    backend.go_on_with(&old, agent, &task, &picked.choice())
-                })
-                .await;
-            let since = Instant::now();
-            let known = |id: &String| shared.sessions.borrow().iter().any(|session| session.id == *id);
-            while started.as_ref().is_ok_and(|new| !known(new)) && since.elapsed() < PATIENCE {
-                cx.background_executor().timer(LOOK).await;
+            let Err(why) = going.await else { return };
+            if !this.read_with(cx, |this, _| this.seen).unwrap_or_default() {
+                let toast = Toast::new("other", Tone::Bad, format!("{name} did not start"));
+                let _ = cx.update(|window, cx| toast.about(why).show(window, cx));
             }
-            {
-                let mut drafts = shared.drafts();
-                match &started {
-                    Ok(_) => drop(drafts.others.remove(&id)),
-                    // It runs, so the text must not go out again.
-                    Err(why) if why.contains(RUNNING) => drafts.trouble(&id, words::plainly(why)),
-                    Err(why) => {
-                        drafts.give_back(&id, &text);
-                        drafts.trouble(
-                            &id,
-                            format!(
-                                "{} did not start. {}",
-                                words::agent(Some(agent)).unwrap_or_default(),
-                                words::plainly(why)
-                            ),
-                        );
-                    }
-                }
-            }
-            let _ = this.update_in(cx, |this, window, cx| {
-                this.starting.take_if(|(starting, _)| *starting == id);
-                shared.save_drafts(cx);
-                // Someone who went on to another page stays there.
-                if this.id().as_ref() == Some(&id) {
-                    match started {
-                        Ok(new) if known(&new) => cx.emit(Did::Moved(new)),
-                        _ => this.refill(window, cx),
-                    }
-                }
-                cx.notify();
-            });
         })
         .detach();
     }
+}
+
+/// Has another agent or account go on with the work of a session. Its text stands in the conversation from now on, and what
+/// the person writes meanwhile goes behind it. `page` is the box of that session. The error says why nothing goes on.
+pub fn go_on(
+    shared: &Shared,
+    session: Arc<Session>,
+    another: Another,
+    (text, mut named): (String, Vec<Mentioned>),
+    page: WeakEntity<Composer>,
+    window: &mut Window,
+    cx: &mut App,
+) -> Task<Result<(), String>> {
+    let (shared, key) = (shared.clone(), session.id.clone());
+    let sent = shared.drafts().leave_to(&key, another.clone(), text.clone(), named.clone(), now());
+    shared.save_drafts(cx);
+    let agent = words::agent(Some(another.agent)).unwrap_or_default();
+    // This one can have been continued before.
+    let of_chat = |session: &&Arc<Session>| session.is(&key);
+    let before: Vec<_> = shared.sessions.borrow().iter().filter(of_chat).map(|s| s.id.clone()).collect();
+    window.spawn(cx, async move |cx| {
+        let (backend, old) = (shared.backend.clone(), key.clone());
+        let started = cx
+            .background_spawn(async move {
+                let name = mention::mention(&hide(&mention::title(&session.title)));
+                if let Some(account) = &another.account {
+                    return backend.go_on_as(&old, account.as_deref(), &name, &text);
+                }
+                let (task, here) = (task::go_on_with(&name, &text, None), session.computer.is_none());
+                named.retain(|known| known.id != old);
+                // First, because the chat is known by the first session that a message names.
+                named.insert(0, Mentioned { name, id: old.clone(), about: None });
+                let task = whole(&task, &named, |id| {
+                    if id == old { backend.hand_over(id, task.len()) } else { backend.mention(id, here) }
+                })?;
+                backend.go_on_with(&old, another.agent, &task, &another.picked.choice())
+            })
+            .await;
+        // The page of the new session is there as soon as its first message was read.
+        let next = || {
+            let sessions = shared.sessions.borrow();
+            let new = sessions.iter().find(|s| s.id != key && s.is(&key) && !before.contains(&s.id));
+            new.map(|new| new.id.clone())
+        };
+        let runs = started.as_ref().map_or_else(|why| why.contains(RUNNING), |_| true);
+        if runs {
+            shared.drafts().runs(&key, sent);
+            let since = Instant::now();
+            while next().is_none() && since.elapsed() < PATIENCE {
+                cx.background_executor().timer(LOOK).await;
+            }
+        }
+        let (late, new) = (next().is_none(), next().or_else(|| started.clone().ok()));
+        let went = match (&new, started) {
+            (Some(new), _) => {
+                let mut drafts = shared.drafts();
+                drafts.move_to(&key, new);
+                if late {
+                    drafts.trouble(
+                        &key,
+                        format!("{agent} started. Its session comes here as soon as it says something."),
+                    );
+                }
+                Ok(())
+            }
+            (None, why) => Err(words::plainly(&why.err().unwrap_or_default())),
+        };
+        if let Err(why) = &went {
+            shared.drafts().did_not_start(&key, sent, why.clone());
+        }
+        let _ = cx.update(|_, cx| shared.save_drafts(cx));
+        let _ = page.update_in(cx, |page, window, cx| {
+            // Someone who went on to another page stays there.
+            if page.id().as_ref() == Some(&key) {
+                match &new {
+                    Some(new) if !late => cx.emit(Did::Moved(new.clone())),
+                    _ => page.refill(window, cx),
+                }
+            }
+            cx.emit(Did::Sent);
+            cx.notify();
+        });
+        if let Some(new) = &new {
+            bring(&shared, new, &page, cx).await;
+        }
+        went
+    })
 }
 
 /// The agents, and below them the models of the one that is chosen, as in the menu of a new task.
@@ -184,6 +226,7 @@ pub(super) fn rows(this: &Entity<Composer>, cx: &mut App) -> Vec<Row> {
             let pick = move |picked: Picked, cx: &mut App| {
                 this.update(cx, |this, cx| {
                     this.shared.drafts().choose(&session, picked);
+                    this.shared.share_picks();
                     this.shared.save_drafts(cx);
                     cx.notify();
                 });

@@ -22,6 +22,8 @@ struct Part {
     id: String,
     what: What,
     text: String,
+    /// What the agent says that its command is for.
+    why: String,
     began: i64,
     done: Option<i64>,
 }
@@ -95,9 +97,12 @@ impl Turn {
                 if !self.parts.iter().any(|part| part.id == id && part.done.is_none()) => {}
             Did::Thinks { id, text, more } => self.write(id, What::Thought, text, more, at),
             Did::Says { id, text, more } => self.write(id, What::Words, text, more, at),
-            Did::Uses { id, kind, about } => {
+            Did::Uses { id, kind, about, why } => {
                 self.uses(&id, kind, &about, at);
-                self.write(id, What::Tool(kind), about, false, at);
+                self.write(id.clone(), What::Tool(kind), about, false, at);
+                for part in self.parts.iter_mut().filter(|part| part.id == id && matches!(part.what, What::Tool(_))) {
+                    part.why.clone_from(&why);
+                }
             }
             Did::Thought { id, text, ms } => {
                 self.goes(at);
@@ -190,7 +195,7 @@ impl Turn {
             self.thought(part.id, unfinished(&part.text), Some((at - part.began) * 1000).filter(|ms| *ms > 0), at);
         }
         self.parts.retain(|part| part.what != What::Words || part.done.is_none_or(|done| at - done < KEPT));
-        self.parts.push(Part { id, what, text, began: at, done: None });
+        self.parts.push(Part { id, what, text, why: String::new(), began: at, done: None });
     }
 
     /// It works, also when it goes on by itself or its beginning was missed.
@@ -302,6 +307,21 @@ impl Turn {
             Some((kind, about)) => Doing::Uses(kind, about),
             None if thinks.is_some() => Doing::Thinks(String::new()),
             None => Doing::Works,
+        })
+    }
+
+    /// The same for one line in a list, where what the agent says of its command tells more than the command.
+    pub fn task(&self) -> Option<Doing> {
+        Some(match self.doing()? {
+            Doing::Uses(Kind::Ran, command) => {
+                let why =
+                    self.parts.iter().rev().find(|part| matches!(part.what, What::Tool(_))).map(|part| &*part.why);
+                match why {
+                    Some(why) if !why.is_empty() => Doing::Thinks(about(Kind::Ran, why)),
+                    _ => Doing::Uses(Kind::Ran, command),
+                }
+            }
+            doing => doing,
         })
     }
 

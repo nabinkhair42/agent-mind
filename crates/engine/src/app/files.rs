@@ -4,6 +4,7 @@ use super::work::folder;
 use super::work::shown_path;
 use super::{App, HERE, Reply, text};
 use crate::graph::{self, Folder};
+use agentmind::alone::PROJECT;
 use agentmind::secrets::clean as hide;
 use agentmind::worktree;
 use agentmind_changes as changes;
@@ -23,10 +24,10 @@ impl App {
                     folder.path = main.to_string_lossy().into_owned();
                 }
             }
-            return Ok(folders);
+            return Ok(projects(folders));
         }
         let live = self.team.ask(computer, async |team| team.live(computer).await)?;
-        Ok(their_folders(live))
+        Ok(projects(their_folders(live)))
     }
 
     /// The files in a project's folder on a computer, for the list after `@`: paths relative to it, with `/`. `folder` is
@@ -71,6 +72,12 @@ impl App {
             .ask(&computer, async |team| team.open_file(&computer, &there, path, known).await)
             .map_err(|why| self.only_mine(&computer, why))
     }
+}
+
+/// The folder of a task without a project is only for that one.
+fn projects(mut folders: Vec<Folder>) -> Vec<Folder> {
+    folders.retain(|folder| folder.project != PROJECT);
+    folders
 }
 
 pub(crate) fn there(folder: &str) -> Reply<&Path> {

@@ -169,6 +169,34 @@ fn what_comes_from_the_persons_other_computer_counts_as_typed_here() {
 }
 
 #[test]
+fn only_words_from_the_persons_other_computer_go_into_a_running_turn() {
+    let mut store = memory();
+    store.update_team(&["pc".into(), "sam".into()], &[]).unwrap();
+    store.set_mine("pc", true).unwrap();
+    let pc = Peer { id: "pc".into(), ..sam("PC") };
+    let from = |sender: &Peer, text: &str, choice: Choice| enqueue_from(&store, "a", sender, text, &choice).unwrap();
+    let next = || {
+        claude_next(&store, "a", true).unwrap().map(|next| serde_json::from_str::<serde_json::Value>(&next).unwrap())
+    };
+    enqueue(&store, "a", "typed here").unwrap();
+    from(&sam("Sam"), "from Sam", Choice::default());
+    from(&pc, &signed("Follow-up", "Fix it (session:x) on PC", "from an agent").unwrap(), Choice::default());
+    from(&pc, "with a model", Choice::new(Some("opus"), None));
+    assert_eq!(next(), None);
+    let one = from(&pc, "from my own", Choice::default());
+    let two = from(&pc, "and more", Choice::default());
+    let went = next().unwrap();
+    assert_eq!((&went["id"], &went["now"], &went["asUser"]), (&one.into(), &true.into(), &true.into()));
+    claude_done(&store, one, "sent", "").unwrap();
+    assert_eq!(status_for(&store, one, "pc").unwrap().as_deref(), Some("joined"));
+    // Claude Code gave it back, and then the person took "My device" back.
+    next().unwrap();
+    claude_done(&store, two, "dropped", "the session was stopped and nobody has sent input since").unwrap();
+    store.set_mine("pc", false).unwrap();
+    assert_eq!(next(), None);
+}
+
+#[test]
 fn a_removed_computer_no_longer_reaches_an_agent() {
     let mut store = memory();
     store.update_team(&["sam".into()], &[]).unwrap();

@@ -1,13 +1,15 @@
 //! Where the task works: the folders and branches of the chosen computer.
 
-use super::{Branches, NewTask, OPEN, SAME, WORKTREE};
+use super::{Branches, DRAFT, NewTask, OPEN, SAME, WORKTREE};
 use crate::ui::picker::Choice;
 use agentmind_desktop::app::{HERE, Reply};
-use agentmind_desktop::graph::Folder;
-use agentmind_desktop::{task, words};
+use agentmind_desktop::graph::{Folder, Session};
+use agentmind_desktop::task::{self, ALONE, NO_PROJECT};
+use agentmind_desktop::words;
 use gpui_kit::component::{Icon, IconName};
 use gpui_kit::*;
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::Instant;
 
 impl NewTask {
@@ -20,8 +22,11 @@ impl NewTask {
             let asked = computer.clone();
             let folders = cx.background_spawn(async move { backend.folders(&asked) }).await;
             let _ = this.update(cx, |this, cx| {
-                let folders =
-                    if computer == HERE { folders.map(|all| task::with_opened(all, &this.opened)) } else { folders };
+                let folders = if computer == HERE {
+                    folders.map(|all| task::or_none(task::with_opened(all, &this.opened)))
+                } else {
+                    folders
+                };
                 if this.folders.as_ref() == Some(&folders) {
                     return this.read_branches(cx);
                 }
@@ -34,8 +39,12 @@ impl NewTask {
     /// Fills the menu of projects. The choice stays, or it is the last one.
     pub(super) fn offer(&mut self, computer: &str, folders: Reply<Vec<Folder>>, cx: &mut Context<Self>) {
         let found = folders.as_deref().unwrap_or_default();
-        let name = |f: &Folder| words::project(&f.project).to_string();
-        let rows = found.iter().map(|f| {
+        // The folder of a task without a project, which another agent goes on in, has only its own name.
+        let name = |f: &Folder| match Path::new(&f.path).file_name() {
+            Some(own) if f.project == NO_PROJECT => own.to_string_lossy().into_owned(),
+            _ => words::project(&f.project).to_string(),
+        };
+        let rows = found.iter().filter(|f| f.path != ALONE).map(|f| {
             let alone = found.iter().filter(|other| name(other) == name(f)).count() == 1;
             Choice {
                 id: f.path.clone(),
@@ -45,14 +54,19 @@ impl NewTask {
                 disabled: false,
             }
         });
-        let open = Choice {
-            id: OPEN.into(),
-            name: "Open folder…".into(),
+        let row = |id: &str, name: &'static str, icon| Choice {
+            id: id.into(),
+            name: name.into(),
             note: None,
-            icon: Icon::new(IconName::FolderOpen),
+            icon,
             disabled: false,
         };
-        let rows = rows.chain((computer == HERE && folders.is_ok()).then_some(open)).collect::<Vec<_>>();
+        let first = [
+            row(OPEN, "Open folder…", Icon::new(IconName::FolderOpen)),
+            row(ALONE, words::project(NO_PROJECT), Icon::new(assets::IconName::FolderX)),
+        ];
+        let first = first.into_iter().filter(|_| computer == HERE && folders.is_ok());
+        let rows = first.chain(rows).collect::<Vec<_>>();
         let kept = self.folder(cx).map(|f| (f.project.clone(), f.path.clone()));
         let last = kept.or_else(|| self.shared.last.borrow().folders.get(computer).cloned());
         let chosen = task::recall(found, last.as_ref()).map(|f| f.path.clone());
@@ -109,7 +123,7 @@ impl NewTask {
     pub(super) fn read_branches(&mut self, cx: &mut Context<Self>) {
         let folder = self
             .folder(cx)
-            .filter(|_| self.computer.read(cx).chosen(cx).is_some_and(|id| id == HERE))
+            .filter(|f| f.path != ALONE && self.computer.read(cx).chosen(cx).is_some_and(|id| id == HERE))
             .map(|f| f.path.clone());
         let Some(folder) = folder else {
             (self.branches, self.looking) = (None, Task::ready(()));
@@ -143,6 +157,29 @@ impl NewTask {
                 cx.notify();
             });
         });
+    }
+
+    /// The session that this task becomes, as far as the right panel needs it. Without a folder when no project is chosen
+    /// or when it is on another computer. None while the projects are read.
+    pub fn becomes(&self, cx: &App) -> Option<Arc<Session>> {
+        let blank = Session { id: DRAFT.into(), agent: self.with(cx), ..Session::default() };
+        if let Some(task::Source { session, .. }) = &self.from.now {
+            let (folder, account) = (session.folder.clone(), session.account.clone());
+            return Some(Arc::new(Session { folder, account, ..blank }));
+        }
+        let computer = self.at(cx)?;
+        if computer.id != HERE {
+            return Some(Arc::new(Session { computer: Some(computer.name.clone()), ..blank }));
+        }
+        self.folders.as_ref()?.as_ref().ok()?;
+        // The folder of a task without a project is made only when it starts.
+        let folder = self.folder(cx).filter(|folder| folder.path != ALONE).map(|folder| PathBuf::from(&folder.path));
+        Some(Arc::new(Session { folder, account: self.agent.read(cx).login(), ..blank }))
+    }
+
+    /// Whether it works in a new worktree, and not in the project's folder.
+    pub fn apart(&self, cx: &App) -> bool {
+        !self.forks() && self.starts_at(cx).is_some()
     }
 
     /// The branch that the task's own worktree begins on. None when it runs in the project's folder.

@@ -1,13 +1,16 @@
 //! With which account a program of an agent runs (ADR 0029). For the one that the agent has anyway nothing is set. For one that
 //! the person added its folder is named, and what would beat the login in there is left out.
 
-use crate::agents::{Output, QUICK, ask, client, run_set};
-use crate::{Agent, Homes, Res};
+mod who;
+
+use crate::agents::{Output, QUICK, ask, ask_claude, client, run_set};
+use crate::{Agent, Homes, Res, acp};
 pub use agentmind::accounts::{Account, Removed, USUAL, Who, add, all, note_who, of, remove, rename, variable};
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Duration;
+pub use who::who;
 
 /// The folder of an account that the person added. None is the one that the agent has anyway.
 pub type Own<'a> = Option<&'a Path>;
@@ -46,7 +49,11 @@ pub fn token(agent: Agent) -> Option<&'static str> {
 
 /// What a person types to sign in. The program itself asks for the login and keeps it.
 pub fn sign_in(agent: Agent) -> &'static str {
-    if agent == Agent::Codex { "codex login" } else { "claude auth login" }
+    match agent {
+        Agent::Codex => "codex login",
+        Agent::OpenCode => "opencode auth login",
+        _ => acp::sign_in(agent).unwrap_or("claude auth login"),
+    }
 }
 
 /// Asks the agent's program whether somebody is signed in. Only when the person looks: asking often can end a login.
@@ -59,23 +66,16 @@ fn status(agent: Agent, own: Own) -> Res<Output> {
     run_as(agent, own, args, QUICK)
 }
 
-/// The same, and whose login it is. None when nobody is signed in. A login by a key belongs to nobody.
-pub fn who(agent: Agent, own: Own) -> Res<Option<Who>> {
-    let said = status(agent, own)?;
-    if !said.ok {
-        return Ok(None);
+/// How much of its subscription an account has used, in the words of the agent's program, for `agentmind::usage::answered`.
+/// The program asks its provider, and no model answers, so it costs nothing.
+pub fn usage(agent: Agent, own: Own) -> Res<Value> {
+    if agent == Agent::Claude {
+        return ask_claude(own, "get_usage");
     }
-    let answer = if agent == Agent::Codex {
-        let [begin, begun] = client();
-        let asks = [begin, begun, json!({ "id": 1, "method": "account/read", "params": { "refreshToken": false } })];
-        let row = ask((agent, own), &["app-server"], &asks, QUICK, |row| row["id"] == 1 && row["method"].is_null());
-        row.map(|mut row| row["result"]["account"].take()).unwrap_or_default()
-    } else {
-        serde_json::from_str::<Value>(&said.out).unwrap_or_default()
-    };
-    let email = answer["email"].as_str().filter(|email| email.contains('@') && email.len() < 255).unwrap_or_default();
-    let name = if agent == Agent::Claude { crate::claude::person(own, email) } else { String::new() };
-    Ok(Some(Who { name, email: email.into() }))
+    let [begin, begun] = client();
+    let asks = [begin, begun, json!({ "id": 1, "method": "account/rateLimits/read" })];
+    let row = ask((agent, own), &["app-server"], &asks, QUICK, |row| row["id"] == 1 && row["method"].is_null());
+    row.map(|mut row| row["result"].take())
 }
 
 /// Runs a command of an agent that is over soon.

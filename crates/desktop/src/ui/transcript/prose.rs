@@ -26,6 +26,7 @@ pub(super) fn text_of(row: &Row, view: &Entity<Transcript>, cx: &App) -> TextVie
             Some((ready.text.clone(), ready.body.clone())),
             view,
             &view.read(cx).rich,
+            Some(row.key),
             cx,
         ),
         None => prose(
@@ -33,17 +34,20 @@ pub(super) fn text_of(row: &Row, view: &Entity<Transcript>, cx: &App) -> TextVie
             None,
             view,
             &view.read(cx).rich,
+            Some(row.key),
             cx,
         ),
     }
 }
 
-/// Markdown as the conversation shows it. `from` is the state and the source of a text that is ready.
+/// Markdown as the conversation shows it. `from` is the state and the source of a text that is ready, and `message` the one
+/// whose text it is.
 pub fn prose(
     text: TextView,
     from: Option<(Entity<TextViewState>, SharedString)>,
     view: &Entity<Transcript>,
     rich: &Rich,
+    message: Option<i64>,
     cx: &App,
 ) -> TextView {
     let theme = cx.theme();
@@ -112,7 +116,7 @@ pub fn prose(
         })
         // What an agent wrote must not make this computer fetch anything.
         .image_source(|_| ImageSource::Resource(Resource::Embedded("".into())));
-    rich.show(text, from)
+    rich.show(text, from, message.map(|message| view.read(cx).spot(message, cx)))
 }
 
 /// A session that a person named in a message.

@@ -26,6 +26,7 @@ fn a_session_stands_once_with_what_was_found_below_it() {
             Row::Hit(hit, s) => format!("- {} in {}", hit.text, s.id),
             Row::More(count, s) => format!("+ {count:?} in {}", s.id),
             Row::Command(command) => command.name.into(),
+            Row::File(_) => unreachable!("files are searched on their own"),
             Row::Failed(why) => why,
         };
         arranged(query, titled, &sessions, found).into_iter().map(name).collect()

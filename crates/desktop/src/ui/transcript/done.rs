@@ -58,8 +58,8 @@ pub(super) fn done(rows: &[Row], ix: usize, done: &Done, view: &Entity<Transcrip
                 )
                 .children((!text.is_empty()).then(|| secret::whole("printed", text, cx)))
                 .children(pictures.as_ref().map(|(step, count)| {
-                    let (files, backend) = (&view.read(cx).rich.files, &view.read(cx).shared.backend);
-                    small_pictures(files, backend, step, *count, cx).py(theme::TIGHT)
+                    let this = view.read(cx);
+                    small_pictures(&this.rich.files, &this.spot(key, cx), step, *count, cx).py(theme::TIGHT)
                 }));
             // The conversation takes the wheel from a plain area that scrolls, but not from one of the kit.
             let block = block(cx).when(*said, |d| d.font_family(cx.theme().font_family.clone()).text_size(theme::BODY));
@@ -85,6 +85,18 @@ pub(super) fn done(rows: &[Row], ix: usize, done: &Done, view: &Entity<Transcrip
         }
         What::Todos(list) => {
             place.py(theme::TIGHT).child(todos::card(ElementId::from(format!("to-do-{key}-{n}")), list, cx))
+        }
+        // A line through the conversation, as the checkpoint of AI Elements.
+        What::GoesOn(agent, who) => {
+            let line = || div().flex_1().h(px(1.)).bg(cx.theme().border);
+            let label = SharedString::from(format!("{who} goes on from here"));
+            let words = h_flex()
+                .flex_none()
+                .gap(theme::CLOSE)
+                .child(icons::agent(*agent).with_size(theme::SMALL_ICON))
+                .child(label.clone());
+            let row = h_flex().id("goes-on").role(Role::Status).aria_label(label).w_full().gap(theme::NEAR);
+            place.py(theme::NEAR).child(row.child(line()).child(words).child(line()))
         }
         What::Note(note) => place.py(theme::TIGHT).child(note.clone()),
         What::Text => {

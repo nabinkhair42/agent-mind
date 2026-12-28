@@ -5,7 +5,7 @@ use super::{ANY_TIME, Ask, MAX_PICTURE, News, Next, PACE, check, question, said}
 use crate::contact::why_not;
 use crate::{ASK, Error, Link, Res, Team};
 use agentmind::live::{Answer, Live as Picture, MOST_STEPS, Now, now};
-use agentmind::models::{Choice, Model};
+use agentmind::models::{Choice, Model, Pick};
 use agentmind::modes::Modes;
 use agentmind::steps::{Output, Step};
 use agentmind::usage::Breakdown;
@@ -152,6 +152,12 @@ impl Team {
             return Err(format!("{name} has an older AgentMind that cannot change the model.").into());
         }
         self.ask(computer, &Ask::SessionModels { session: session.into() }).await
+    }
+
+    /// Tells the computer with a session what was chosen for its next message, or that it was taken back. Returns
+    /// `Choices::at` there. It counts once, also when it is told again.
+    pub async fn choose(&self, computer: &str, session: &str, pick: &Pick, on: bool, ago: u64) -> Res<i64> {
+        self.ask(computer, &Ask::Choose { session: session.into(), pick: pick.clone(), on, ago }).await
     }
 
     /// Ends a turn on another computer. It counts only now, so nothing is kept for one that cannot be reached.

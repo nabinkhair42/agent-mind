@@ -1,12 +1,12 @@
 //! How the rows and buttons of the sidebar look.
 
-use super::{BESIDE, BUTTON, Go, PAD, Sidebar};
+use super::{BESIDE, BUTTON, Go, OF_PROJECT, PAD, Sidebar};
 use crate::theme;
 use crate::ui::menu::{RestartToUpdate, Shortcuts};
 use crate::ui::parts::{self, Tone, sign};
 use crate::ui::popup::{Item, Opens, Row};
 use crate::ui::preview::{card, here};
-use crate::ui::session_menu::{self, What};
+use crate::ui::session_menu::{self, Of, What};
 use crate::ui::settings::Page;
 use crate::ui::updates::{self, State};
 use crate::ui::{OpenSettings, icons, secret};
@@ -132,10 +132,10 @@ impl Sidebar {
                 let pinned = self.shared.kept().pinned.contains(&key);
                 let (lit, over) = (self.lit(&go, window), self.over(&key, window));
                 // A pin at rest would look like the button of the row below the pointer.
-                let pin = (lit || over).then(|| self.buttons(&key, &[What::Pin], lit, cx));
-                let mark = if folded && pin.is_none() { self.behind(name, cx) } else { None };
-                let beside = if pin.is_some() {
-                    theme::CLOSE + BUTTON
+                let buttons = (lit || over).then(|| self.buttons(&key, &OF_PROJECT, lit, cx));
+                let mark = if folded && buttons.is_none() { self.behind(name, cx) } else { None };
+                let beside = if buttons.is_some() {
+                    theme::CLOSE + BUTTON * OF_PROJECT.len() as f32
                 } else if mark.is_some() {
                     theme::CLOSE + theme::SMALL_ICON
                 } else {
@@ -146,6 +146,7 @@ impl Sidebar {
                 let button = self
                     .button(ElementId::Name(key.clone().into()), go, label, over, window, cx)
                     .aria_expanded(!folded);
+                let button = self.menus.of(button, &cx.entity(), Of::Project(key.clone()), lit, &self.shared);
                 let (title, cut) = secret::fading("project", &short, room, window, cx);
                 self.follow(row.pt(theme::CLOSE), key, false, cx)
                     .child(
@@ -154,7 +155,7 @@ impl Sidebar {
                                 Icon::new(icon).with_size(theme::ICON).flex_none().text_color(theme::label(cx.theme())),
                             )
                             .child(div().flex_1().min_w_0().child(title))
-                            .children(pin.map(|pin| div().flex_none().child(pin)))
+                            .children(buttons.map(|buttons| div().flex_none().child(buttons)))
                             .children(
                                 mark.map(|mark| {
                                     div().flex_none().w(theme::SMALL_ICON).flex().justify_center().child(mark)
@@ -216,7 +217,8 @@ impl Sidebar {
                     .children(
                         state.map(|(state, wide)| div().flex_none().w(wide).flex().justify_center().child(state)),
                     );
-                let button = self.menus.of(button, &cx.entity(), session, lit, &self.shared).test_support();
+                let whose = Of::Session(session.clone());
+                let button = self.menus.of(button, &cx.entity(), whose, lit, &self.shared).test_support();
                 let card = (self.card.as_ref() == Some(&session.id)).then(|| {
                     // Beside the sidebar. Near the bottom of the window it moves up.
                     let place = div().absolute().top_0().left(self.shared.sidebar() + theme::TIGHT);
@@ -252,7 +254,7 @@ impl Sidebar {
         state(first, kept.unread.contains(&first.id), cx)
     }
 
-    /// Pin and Archive, in place of the mark of a row.
+    /// What a click does for a session or a project, in place of the mark of its row.
     fn buttons(&self, id: &str, all: &[What], lit: bool, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme();
         let (quiet, ring) = (theme::label(theme), theme.ring);
@@ -388,24 +390,4 @@ fn state(session: &Session, unread: bool, cx: &App) -> Option<AnyElement> {
         Column::NeedsYou | Column::Working => Some(sign(Tone::of(session), cx)),
         _ => unread.then(|| sign(Tone::You, cx)),
     }
-}
-
-/// A fine line above and below the rows, only where some are scrolled away. Painted after the list, which knows its place only then.
-pub(super) fn edges(list: ListState) -> impl IntoElement {
-    let paint = move |area: Bounds<Pixels>, _: (), window: &mut Window, cx: &mut App| {
-        let (above, all) = (-list.scroll_px_offset_for_scrollbar().y, list.max_offset_for_scrollbar().y);
-        let mut line = |y| {
-            window.paint_quad(fill(
-                Bounds::new(point(area.left(), y), size(area.size.width, px(1.))),
-                cx.theme().sidebar_accent,
-            ))
-        };
-        if above > px(0.) {
-            line(area.top());
-        }
-        if all - above >= px(1.) {
-            line(area.bottom() - px(1.));
-        }
-    };
-    canvas(|_, _, _| (), paint).absolute().inset_0()
 }

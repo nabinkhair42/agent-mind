@@ -33,6 +33,8 @@ fn pictures_stand_above_the_text_and_other_files_in_it(cx: &mut TestAppContext) 
         last: Rc::default(),
         starters: Rc::default(),
         sessions: Rc::default(),
+        tabs: Rc::default(),
+        tab_row: Default::default(),
         kept: Default::default(),
         gone: Rc::default(),
         terminals: Rc::default(),

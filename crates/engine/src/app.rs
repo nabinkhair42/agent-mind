@@ -2,12 +2,14 @@
 //! so never make them on the window's thread.
 
 mod accounts;
+mod background;
 mod begin;
 mod delete;
 mod devices;
 mod files;
 mod log;
 mod overview;
+mod pictured;
 mod queue;
 mod subscriptions;
 mod talk;
@@ -16,11 +18,14 @@ mod wrote;
 
 use accounts::Accounts;
 pub use accounts::{Login, Who};
+pub use background::{BackgroundTask, TaskState};
+pub(crate) use begin::{their_models, their_modes};
 use devices::too_old;
 pub(crate) use files::there;
 pub use log::Log;
 pub use overview::Overview;
 use overview::apart;
+pub use pictured::Pictured;
 pub use subscriptions::{Allowance, Span};
 pub(crate) use talk::{no_steps, note_old_work};
 pub use work::{GONE, shown_path, whole};
@@ -28,11 +33,13 @@ pub(crate) use work::{changed_files, folder};
 
 pub use crate::agents::sender;
 use crate::agents::{Agents, Folders};
+use crate::choices::Choices;
 use crate::graph::{self, Commit, Graph, LiveMap, SubAgent, SubAgentState};
 use crate::import::{self, Import};
 use crate::team::Others;
+use agentmind::background::Tasks;
 pub use agentmind::mcp::QUOTES;
-pub use agentmind::models::{Choice, Model};
+pub use agentmind::models::{Choice, Model, Pick, is_used, same};
 pub use agentmind::modes::{Mode, Modes, unchecked};
 use agentmind::pictures::{self, Picture};
 pub use agentmind::secrets::clean as hide;
@@ -76,8 +83,18 @@ pub struct App {
     shown: Mutex<Vec<(String, Vec<Picture>)>>,
     /// The changes that its transcript told of the session that was last looked at.
     known: Mutex<Option<(String, Compare)>>,
+    /// What `overview` read last.
+    seen: Mutex<Option<Overview>>,
+    /// Taken while the first one is read.
+    opening: Mutex<()>,
+    /// The commands in the background of the session that was looked at last.
+    background: Mutex<Tasks>,
     /// By the computer and the agent, the modes for a new task of an agent that has to be asked for them.
     task_modes: Mutex<HashMap<(String, &'static str), Vec<Mode>>>,
+    /// What is chosen for the next messages.
+    choices: Arc<Choices>,
+    /// The ids of the other computers by their numbers, as they were last read.
+    numbers: Mutex<HashMap<i64, String>>,
     /// Those that the person added. Only this engine changes them.
     accounts: Mutex<Accounts>,
     /// The system frees it when the program ends, also after a crash.
@@ -230,15 +247,21 @@ impl App {
     }
 
     fn with(folders: Folders, network: Network, lock: File) -> Self {
+        let choices = Arc::<Choices>::default();
         Self {
             accounts: Mutex::new(Accounts::read(&folders.data)),
             folders,
             graph: OnceLock::new(),
             agents: Arc::default(),
-            team: Arc::new(Others::new(network)),
+            team: Arc::new(Others::new(network, choices.clone())),
+            choices,
+            numbers: Mutex::default(),
             work: Mutex::default(),
             shown: Mutex::default(),
             known: Mutex::default(),
+            seen: Mutex::default(),
+            opening: Mutex::default(),
+            background: Mutex::default(),
             task_modes: Mutex::default(),
             _lock: lock,
         }

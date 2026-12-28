@@ -1,5 +1,5 @@
 //! How much of a subscription is used. Claude Code tells its add-on, and Codex writes it into its transcripts.
-//! AgentMind asks no provider and reads no login.
+//! Where an agent has several accounts, AgentMind also asks the agent's own program. It reads no login.
 
 use super::Res;
 use crate::accounts::{self, Account};
@@ -105,6 +105,32 @@ pub fn claude(conn: &mut Connection, folder: Option<&Path>, told: &[String]) -> 
     Ok(tx.commit()?)
 }
 
+/// What the program of an agent said about an account when it was asked (`accounts::usage` in the crate `messaging`). Without a
+/// subscription or a login it names no window, and nothing changes.
+pub fn answered(conn: &mut Connection, agent: Agent, account: Option<Account>, answer: &Value) -> Result<()> {
+    let now = live::now();
+    let limit = |minutes: &Value, used: &Value, until| {
+        let minutes = minutes.as_i64().filter(|minutes| *minutes > 0)?;
+        Some(Limit::new(agent, minutes, used.as_f64()?, until, now))
+    };
+    let limits = if agent == Agent::Claude {
+        let window = |(name, minutes): (&str, i64)| {
+            let window = &answer["rate_limits"][name];
+            limit(&minutes.into(), &window["utilization"], window["resets_at"].as_str().and_then(live::seconds))
+        };
+        [("five_hour", 300), ("seven_day", 10_080)].into_iter().filter_map(window).collect()
+    } else {
+        let window = |name| {
+            let window = &answer["rateLimits"][name];
+            limit(&window["windowDurationMins"], &window["usedPercent"], window["resetsAt"].as_i64())
+        };
+        ["primary", "secondary"].into_iter().filter_map(window).collect()
+    };
+    let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    keep(&tx, limits, account)?;
+    tx.commit()
+}
+
 /// `rate_limits` in a `token_count` of Codex. Some models have limits of their own beside those of the subscription.
 pub(super) fn codex(told: &Value, at: i64) -> Vec<Limit> {
     if at == 0 || told["limit_id"].as_str().is_some_and(|id| id != "codex") {
@@ -127,6 +153,7 @@ pub(super) fn codex(told: &Value, at: i64) -> Vec<Limit> {
 mod tests {
     use super::*;
     use crate::store::Store;
+    use serde_json::json;
 
     #[test]
     fn claude_code_tells_its_windows_and_the_last_word_counts() {
@@ -140,6 +167,23 @@ mod tests {
         assert_eq!(tell("another 5 -"), both, "a window that nobody here knows says nothing about the others");
         assert_eq!(tell("five_hour 1 -"), [(300, 1., None)], "the week is gone");
         assert!(claude(&mut store.conn, None, &["five_hour", "NaN", "-"].map(String::from)).is_err());
+    }
+
+    #[test]
+    fn a_program_that_is_asked_tells_the_same() {
+        let mut store = Store::open(Path::new(":memory:")).unwrap();
+        let mut answer = |agent, answer| {
+            super::answered(&mut store.conn, agent, None, &answer).unwrap();
+            let all = limits(&store.conn).unwrap().into_iter().filter(|l| l.agent == agent.name());
+            all.map(|l| (l.minutes, l.used, l.until)).collect::<Vec<_>>()
+        };
+        let claude = json!({ "rate_limits": { "seven_day": { "utilization": 38, "resets_at": "2026-01-02T12:00:00+00:00" },
+            "five_hour": { "utilization": 2, "resets_at": null }, "seven_day_opus": null } });
+        let both = [(300, 2., None), (10_080, 38., Some(1_767_355_200))];
+        assert_eq!(answer(Agent::Claude, claude), both);
+        assert_eq!(answer(Agent::Claude, json!({ "rate_limits": null })), both, "nobody is signed in now");
+        let codex = json!({ "rateLimits": { "primary": { "usedPercent": 7, "windowDurationMins": 300, "resetsAt": 1_767_355_200 }, "secondary": null } });
+        assert_eq!(answer(Agent::Codex, codex), [(300, 7., Some(1_767_355_200))]);
     }
 
     #[test]

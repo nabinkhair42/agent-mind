@@ -2,7 +2,7 @@
 
 use super::parts::{self, Lit};
 use super::{Back, Down, Open, Up, secret, still};
-use crate::changes_view::{Changes, Place, Source, note};
+use crate::changes_view::{Changes, Of, Place, Source, note};
 use crate::theme;
 use agentmind_desktop::app::shown_path;
 use agentmind_desktop::graph::Commit;
@@ -84,8 +84,11 @@ impl Commits {
 
     fn open(&mut self, ix: usize, window: &mut Window, cx: &mut Context<Self>) {
         let Some(commit) = self.list.as_ref().and_then(|list| list.get(ix)).cloned() else { return };
-        let source =
-            Source { session: self.session.clone(), place: self.place.clone(), commit: Some(commit.hash.clone()) };
+        let source = Source {
+            of: Of::Session(self.session.clone()),
+            place: self.place.clone(),
+            commit: Some(commit.hash.clone()),
+        };
         self.changes.update(cx, |changes, cx| changes.show(source, window, cx));
         (self.selected, self.open) = (ix, Some(commit));
         self.focus_handle(cx).focus(window, cx);
@@ -242,6 +245,7 @@ impl Render for Commits {
             .on_action(cx.listener(|this, _: &Down, _, cx| this.select(this.selected + 1, cx)))
             .on_action(cx.listener(|this, _: &Open, window, cx| this.open(this.selected, window, cx)))
             .child(uniform_list("rows", list.len(), rows).track_scroll(&self.scroll).size_full().py(theme::ROW_SIDE))
+            .child(parts::fades(&self.scroll, cx.theme().title_bar, px(0.)))
             .child(Scrollbar::vertical(&self.scroll))
             .into_any_element()
     }

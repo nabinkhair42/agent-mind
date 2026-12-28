@@ -3,8 +3,9 @@
 use serde_json::{Value, json};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
+use std::sync::OnceLock;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::time::Duration;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 /// What the made-up model runs. Its seconds are only for telling it from others.
 pub const COMMAND: &str = "sleep 37";
@@ -41,6 +42,22 @@ fn answers(stream: TcpStream) -> Option<()> {
     let said = last["content"].as_str().or(texts.rfind(|text| !text.starts_with("<system-reminder>")));
     let main = asked["tools"].as_array().is_some_and(|tools| tools.len() > 5);
     let has = |word: &str| main && said.is_some_and(|said| said.contains(word));
+    // As for a subscription whose five hours are used up. It has credit again in a moment.
+    static UNTIL: OnceLock<u64> = OnceLock::new();
+    let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs();
+    if has("LIMIT") && now < *UNTIL.get_or_init(|| now + 10) {
+        let (until, body) =
+            (UNTIL.get()?, json!({ "type": "error", "error": { "type": "rate_limit_error", "message": "made up" } }));
+        let limit = "anthropic-ratelimit-unified";
+        return write!(
+            out,
+            "HTTP/1.1 429 Too Many Requests\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\
+             {limit}-status: rejected\r\n{limit}-reset: {until}\r\n{limit}-representative-claim: five_hour\r\n\
+             {limit}-5h-status: rejected\r\n{limit}-5h-reset: {until}\r\n{limit}-5h-utilization: 1.0\r\n\r\n{body}",
+            body.to_string().len()
+        )
+        .ok();
+    }
     let uses = match () {
         _ if has("COMMAND") => vec![("Bash", json!({ "command": format!("touch made && {COMMAND}") }))],
         _ if has("BEHIND") => vec![("Bash", json!({ "command": COMMAND, "run_in_background": true }))],

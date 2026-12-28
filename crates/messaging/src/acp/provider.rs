@@ -17,7 +17,7 @@ pub struct Provider {
     /// Where its installer puts it on Windows, below the local data folder of the person. Empty: only the PATH has it.
     windows: &'static str,
     /// What the person types in a terminal to sign in.
-    sign_in: &'static str,
+    pub sign_in: &'static str,
 }
 
 const ALL: [Provider; 5] = [
@@ -73,6 +73,8 @@ pub enum Steers {
     No,
     /// By a request of its own.
     Asks,
+    /// By another one, which only Copilot has. A second prompt would cut its turn off.
+    Injects,
     /// As the next prompt.
     Prompts,
 }
@@ -96,13 +98,12 @@ impl Provider {
         json!({"protocolVersion": 1, "clientCapabilities": can, "clientInfo": {"name": "agentmind", "title": "AgentMind", "version": env!("CARGO_PKG_VERSION")}})
     }
 
-    /// `version` is what the program says about itself.
-    pub fn steers(&self, version: &str) -> Steers {
+    /// `hello` is what the program says about itself.
+    pub fn steers(&self, hello: &Value) -> Steers {
         match self.agent {
             Agent::Kiro => Steers::Asks,
             Agent::Antigravity => Steers::Prompts,
-            // Before that version a second prompt cut the turn off.
-            Agent::Copilot if !version.is_empty() && !crate::agents::older(version, "1.0.125") => Steers::Prompts,
+            Agent::Copilot if hello["_meta"]["steering"]["supported"] == true => Steers::Injects,
             _ => Steers::No,
         }
     }
@@ -256,7 +257,18 @@ pub fn unchecked(mode: &str) -> bool {
 
 /// The commands that change what the agent may do without a question.
 pub fn frees(command: &str) -> bool {
-    matches!(command, "allow-all" | "yolo" | "permissions" | "autopilot" | "trust" | "tools" | "trust-all")
+    matches!(
+        command,
+        "allow-all"
+            | "always-approve"
+            | "auto-review"
+            | "yolo"
+            | "permissions"
+            | "autopilot"
+            | "trust"
+            | "tools"
+            | "trust-all"
+    )
 }
 
 /// Where AgentMind keeps its own notes about these providers.

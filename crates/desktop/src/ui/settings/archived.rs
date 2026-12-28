@@ -285,6 +285,7 @@ impl Render for Archived {
             .relative()
             .size_full()
             .child(list(self.list.clone(), items).size_full())
+            .child(parts::fades(&self.list, cx.theme().background, px(0.)))
             .child(Scrollbar::vertical(&self.list))
     }
 }

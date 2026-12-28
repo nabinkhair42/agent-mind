@@ -7,7 +7,7 @@ mod choice;
 pub mod chooser;
 mod drawn;
 mod looks;
-mod other;
+pub mod other;
 mod permission;
 mod pieces;
 mod queue;
@@ -17,7 +17,7 @@ use asking::Asking;
 pub use asking::Unsent;
 use chooser::{Chooser, Target};
 use drawn::{NAMES, add_on};
-pub use pieces::{field, known, problem, refused, send_button, shelf, tipped, writing};
+pub use pieces::{field, known, problem, quiet_line, refused, send_button, shelf, tipped, writing};
 use pieces::{hint, outline, outside, small_button};
 use queue::Lift;
 
@@ -90,8 +90,8 @@ pub struct Composer {
     /// The models of the other agents, as far as they said them.
     others: Vec<(Agent, Reply<Vec<Model>>)>,
     asking_other: Task<()>,
-    /// The session whose text starts another agent now.
-    starting: Option<(String, Agent)>,
+    /// Somebody sees its page.
+    pub seen: bool,
     /// The mode of this session, and those that it can go on with. None until its agent has said it.
     modes: Option<Modes>,
     asking_modes: Task<()>,
@@ -176,7 +176,7 @@ impl Composer {
             opener: cx.new(Opener::new),
             others: Vec::new(),
             asking_other: Task::ready(()),
-            starting: None,
+            seen: false,
             modes: None,
             asking_modes: Task::ready(()),
             mode_opener: cx.new(Opener::new),
@@ -225,7 +225,8 @@ impl Composer {
             self.lift = None;
             (self.usage, self.left) = (None, None);
             self.scroll = ScrollHandle::new();
-            self.fill(window, cx);
+            // The person can be writing while another agent goes on with the session.
+            self.refill(window, cx);
             self.hold(cx);
             (self.models, self.modes) = (None, None);
         }
@@ -327,9 +328,16 @@ impl Composer {
     /// there.
     pub fn arrange(&mut self, asked: Option<&[(i64, Arc<str>)]>, cx: &mut Context<Self>) -> Vec<Pending> {
         let Some(session) = self.session.clone() else { return Vec::new() };
+        let picks = self.shared.backend.picks(&session.id);
+        if picks.is_some_and(|picks| self.shared.drafts().follow(&session.id, picks)) {
+            // The session can be in another mode when a chosen one is gone.
+            self.ask_modes(cx);
+            cx.notify();
+        }
         let look =
             Look { session: &session, queue: &self.all, known: self.known, asked, today: &self.today, now: now() };
         let (tray, pending) = self.shared.drafts().look(&look);
+        self.shared.share_picks();
         if tray != self.queue {
             // A new one is seen at once. Otherwise the first stays in view, because it goes out next.
             if !self.queue.is_empty() && tray.len() > self.queue.len() {
@@ -370,9 +378,11 @@ impl Composer {
 
     /// Whether the box takes text, and so should have the cursor.
     pub fn open(&self) -> bool {
-        let starts = self.starting.as_ref().map(|(id, _)| id) == self.session.as_ref().map(|s| &s.id);
+        let starts = self.session.as_ref().is_some_and(|s| self.shared.drafts().starting(&s.id).is_some());
         self.edited().is_some()
-            || !starts && (self.other().is_some() || self.session.as_ref().is_some_and(|s| words::sending(s).is_ok()))
+            || starts
+            || self.other().is_some()
+            || self.session.as_ref().is_some_and(|s| words::sending(s).is_ok())
     }
 
     /// The page around the box, where files can be dropped too.

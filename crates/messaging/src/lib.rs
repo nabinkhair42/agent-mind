@@ -45,9 +45,10 @@ pub use begin::{
 pub use blocked::{ADD_ON_MISSING, ADD_ON_OFF, ADD_ON_RELOAD, ADD_ON_STARTING, Blocked, CLAUDE_SILENT};
 #[doc(hidden)]
 pub use claude::line::SILENCE;
-pub use claude::{attach, follow as claude_follow, in_shell, job_turn as claude_turn, wait_for_answer};
+pub use claude::note_made;
+pub use claude::{attach, end_task, follow as claude_follow, in_shell, job_turn as claude_turn, wait_for_answer};
 pub use cut::{edit, fork_at};
-pub use delivery::{CLAUDE_KEEPS, claude_done, claude_next, deliver, renew_mods, signs};
+pub use delivery::{CLAUDE_KEEPS, claude_done, claude_next, deliver, renew_mods, signs, tasks_ended};
 use delivery::{
     Sent, Words, caught_up, change, claim, mod_is_new, mod_says, next_mode, plugin_alive, set_status, signal, source,
 };
@@ -57,8 +58,8 @@ pub use log::{Event, What, events, note, note_answers, note_of, report, speaker}
 pub use modes::session_modes;
 use outgoing::insert_to;
 pub use outgoing::{
-    FromTeammates, Standing, awaited, ended, enqueue_to, fail_old, from_teammates, move_there, next_for, standing,
-    status_for, tried, unanswered,
+    FromTeammates, Standing, awaited, ended, enqueue_to, fail_old, from_teammates, joined, move_there, next_for,
+    standing, status_for, tried, unanswered,
 };
 pub use queue::{
     all_queued, claude_ended, claude_window, command, commands, enqueue, enqueue_command, enqueue_from, enqueue_with,
@@ -245,12 +246,13 @@ CREATE TABLE IF NOT EXISTS follow_up(
   place INTEGER, -- where it stands in the queue once somebody moved it, NULL means at its id
   arrived TEXT, -- the time of the row in which the agent wrote it down
   held INTEGER, -- until when it stays, with those behind it, because somebody edits it
-  now INTEGER, -- set when the person wants it in the running turn
+  now INTEGER, -- set when it goes into the running turn, here or on the other computer
   again INTEGER, -- id of the failed one that was sent again with it
   choice TEXT, -- the model, the effort and the mode chosen for it, one in each line, NULL leaves the session as it is
-  told TEXT, -- id of the agent session here that wrote it, empty when that is not known, NULL when a person did
+  told TEXT, -- id of the agent session here that wrote it, empty when that is not known, NULL when a person did; tell:<number> says what came of that work
   ended TEXT, -- how the work that an agent session here gave ended, when and why, see `Store::note_ends`
-  noted TEXT); -- what the log has of it last, see `log::follow`
+  noted TEXT, -- what the log has of it last, see `log::follow`
+  back INTEGER); -- set while the session in `told` hears by itself what comes of it, see `Store::reports`
 CREATE INDEX IF NOT EXISTS follow_up_session ON follow_up(session, id);
 CREATE INDEX IF NOT EXISTS follow_up_status ON follow_up(status);
 CREATE TRIGGER IF NOT EXISTS follow_up_sender_removed AFTER UPDATE OF removed ON computer WHEN new.removed BEGIN
@@ -378,6 +380,13 @@ fn ends(store: &Store, session: &str, runs: impl Fn() -> Res<bool>) -> Res<bool>
         }
         std::thread::sleep(Duration::from_millis(250));
     }
+}
+
+/// Gives a session of this computer another mode while it works. False when that is not possible, and then the next message
+/// does it. Only for the person of this computer. Can take ten seconds.
+pub fn turn_to(agent: Agent, session: &str, mode: &str) -> Res<bool> {
+    check_session(session)?;
+    if agent == Agent::Claude { claude::turn_to(session, mode) } else { Ok(false) }
 }
 
 /// Answers what an agent in a session of this computer asks, see `agentmind::live::Permission`. Only for the person of this

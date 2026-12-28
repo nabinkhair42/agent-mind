@@ -149,7 +149,8 @@ pub fn sessions(store: &Store, agent: Agent) -> Res<Vec<LiveSession>> {
         if now.agent != agent {
             continue;
         }
-        if line.rests() {
+        // One that waits for the work of another session would be closed when that is done, and hear nothing.
+        if line.rests() && !store.awaits(&id)? {
             line.close();
         }
         let gone = line.gone(); // Before its last notes are taken.

@@ -37,6 +37,7 @@ impl App {
             );
         }
         drop(store);
+        self.choices.forget(&ids);
         ids.iter().for_each(|id| messaging::delete_ours(&self.folders.data, id));
         for copy in copies {
             // One that cannot go now goes with the old ones, see `pictures::clean_up`.

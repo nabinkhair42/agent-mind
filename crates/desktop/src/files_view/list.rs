@@ -75,10 +75,11 @@ impl FilesView {
                         .text_color(cx.theme().muted_foreground)
                         .child(words)
                 });
+                let fades = parts::fades(list.read(cx).scroll_handle(), cx.theme().title_bar, px(0.));
                 let list = List::new(list).p(theme::ROW_SIDE).search_placeholder("Filter files");
                 v_flex()
                     .size_full()
-                    .child(leave_files(div().flex_1().min_h_0()).child(list))
+                    .child(leave_files(div().relative().flex_1().min_h_0()).child(list).child(fades))
                     .children(full)
                     .into_any_element()
             }

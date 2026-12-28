@@ -123,7 +123,7 @@ pub const TRAY_INSET: Pixels = px(14.);
 pub const COMPUTER: Pixels = px(144.);
 /// The words beside Cancel and Send keep this width. Where they cannot, the buttons go below them.
 pub const EDIT_NOTE: Pixels = px(240.);
-/// A prompt box narrower than this shows the state of a session as a dot.
+/// A prompt box narrower than this has only the icon of a mode, and its tray no words that say what a follow-up waits for.
 pub const NARROW_BOX: Pixels = px(480.);
 /// The corners of a small button.
 pub const MENU_ROW_RADIUS: Pixels = px(6.);
@@ -169,6 +169,14 @@ pub const LINK_STATE: Pixels = px(24.);
 pub const SITE_ICON: Pixels = px(16.);
 /// The most height of a picture in a conversation.
 pub const PICTURE: Pixels = px(360.);
+/// How much of the picture before and after shows at the edges of the large view, and how strong.
+pub const PICTURE_PEEK: Pixels = px(28.);
+pub const PEEK_STRENGTH: f32 = 0.2;
+/// The place of "66 of 98", and that of it with its two arrows.
+pub const PICTURE_COUNT: Pixels = px(72.);
+pub const PICTURES_NAV: Pixels = px(180.);
+/// A swipe over the trackpad this far goes to the next picture.
+pub const SWIPE: Pixels = px(40.);
 /// Each side of a picture that a person sent with a message.
 pub const SENT: Pixels = px(96.);
 /// The same in the box where a person writes, and the button there that takes it out.
@@ -192,6 +200,8 @@ pub const OVERLAP: Pixels = COMPOSER_RADIUS;
 /// In Settings: the least a row's text takes before its control goes below it, and a field.
 pub const SETTING: Pixels = px(120.);
 pub const SETTING_ROW: Pixels = px(60.);
+/// A shortcut, with room for why it cannot have some keys.
+pub const SHORTCUT_ROW: Pixels = px(44.);
 /// The terminal in which a person signs in to an account.
 pub const SIGN_IN: Pixels = px(240.);
 pub const SETTING_TITLE: Pixels = px(30.);
@@ -209,8 +219,8 @@ pub const LEAST_CHART: Pixels = px(360.);
 pub const CHART_NAMES: Pixels = px(40.);
 pub const CHART_NAME: Pixels = px(80.);
 /// Its bar by type, the least that a part of it is wide, and the columns of its table.
-pub const KINDS: Pixels = px(10.);
-pub const LEAST_KIND: Pixels = px(3.);
+pub const KINDS: Pixels = px(8.);
+pub const LEAST_KIND: Pixels = px(4.);
 pub const PLACE: Pixels = px(24.);
 pub const NUMBER: Pixels = px(56.);
 /// The same for money.
@@ -225,6 +235,11 @@ pub const DRAWING: Pixels = px(28.);
 /// The tabs above the changes, and how wide the soft edge is where more of them are.
 pub const TAB: Pixels = px(30.);
 pub const TAB_FADE: Pixels = px(24.);
+/// How far what is scrolled away fades at the edge of a list.
+pub const SCROLL_FADE: Pixels = px(24.);
+/// The list of what can be opened in an empty side panel.
+pub const TO_OPEN: Pixels = px(260.);
+pub const TO_OPEN_ROW: Pixels = px(40.);
 /// How far from the edge of a panel the pointer takes hold of it, as in the kit.
 pub const EDGE: Pixels = px(4.);
 pub const SEND: Pixels = px(28.);
@@ -246,9 +261,7 @@ pub const CLOSED: Pixels = px(52.);
 /// Below this width, without the sidebar, the session view shows the conversation or the changes, not both.
 pub const NARROW: Pixels = px(720.);
 pub const SMALLEST_CONVERSATION: Pixels = px(340.);
-/// From this width up a session's state stands in words beside its title.
-pub const WITH_STATE: Pixels = px(400.);
-/// The same for an agent that is open in the side panel.
+/// From this width up the state of an agent that is open in the right panel stands in words beside its title.
 pub const WITH_AGENT_STATE: Pixels = px(440.);
 /// The ring in the prompt box that shows how full the context window is.
 pub const RING: Pixels = px(18.);

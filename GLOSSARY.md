@@ -19,7 +19,7 @@ A session together with the earlier ones that it goes on with, each of its own a
 _Avoid_: Thread, merged session
 
 **Project**:
-The code that sessions work on. Copies of the same repository on different computers are one project.
+The code that sessions work on. Copies of the same repository on different computers are one project. Tasks that belong to none stand together under "No project".
 _Avoid_: Repo, workspace, folder
 
 **Worktree**:
@@ -196,7 +196,7 @@ What an agent does to another session when it needs to know something from it. A
 _Avoid_: Query, consult
 
 **Tell**:
-What an agent does to give another session work, when its person wants that. It becomes a follow-up there, which names the session it is from, and has a number such as `tell:42`. It is Waiting, Working, or Needs its person, and at the end Answered, Stopped, Failed, Refused, or Removed when a person took it out of the queue. Then it stays so.
+What an agent does to give another session work, when its person wants that. It becomes a follow-up there, which names the session it is from, and has a number such as `tell:42`. It is Waiting, Working, or Needs its person, and at the end Answered, Stopped, Failed, Refused, or Removed when a person took it out of the queue. Then it stays so. When the session asked for it, it hears once by itself what came of it.
 _Avoid_: Delegate, hand off, job
 
 **Continue in another agent**:
@@ -210,19 +210,19 @@ The first screen: every session as a card, in one column for each session state.
 _Avoid_: Dashboard, home
 
 **Session view**:
-The screen for one session: its conversation, with the side panel next to it when it is open.
+The screen for one session: its conversation, with the right panel next to it when it is open.
 _Avoid_: Workspace, detail page
 
 **Mark**:
 A short line beside the conversation that stands for one message a person sent, and leads to it.
 _Avoid_: Tick, minimap, bookmark
 
-**Side panel**:
-The part of the session view that shows the session's changes, commits, files, terminal and sub-agents.
+**Right panel**:
+The part of the session view that shows the session's changes, commits, files, terminal and sub-agents. Beside a new task it shows those of its project that need no session.
 _Avoid_: Drawer, inspector
 
 **Terminal**:
-The person's own shell in the folder of a session, in the side panel. It belongs to the person: no agent uses it.
+The person's own shell in the folder of a session, in the right panel. It belongs to the person: no agent uses it.
 _Avoid_: Console, command line
 
 **Composer**:

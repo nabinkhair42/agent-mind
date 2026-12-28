@@ -92,7 +92,10 @@ fn claude_session_is_read_incrementally() {
     write(
         &path,
         &[
-            user(&at, "<system-reminder>x</system-reminder>Add coupon support"),
+            user(
+                &at,
+                "<system-reminder>x</system-reminder>Spoken on a voice call, by a caller who may not know of the latest messages above: Add coupon support",
+            ),
             json!({"type":"user","isMeta":true,"timestamp":at,"message":{"content":"hidden meta"}}),
             json!({"type":"ai-title","aiTitle":"Coupon support"}),
             assistant(&at, json!({"type":"text","text":"Coupons now work at checkout"})),
@@ -426,6 +429,30 @@ fn a_copy_for_another_account_has_only_what_was_said_in_it() {
     assert_eq!(messages(&store), [words.clone(), "Fix the cart".into()]);
     let known = crate::store::before(&store.conn, &format!("session:{new}")).unwrap().unwrap().0;
     assert_eq!((&*known, crate::store::own_words(&words)), ("session:old", "Continue"));
+    drop(store); // Windows does not delete an open file.
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn another_model_is_noted_when_the_session_itself_changes_it() {
+    let (dir, mut store) = setup("model-change");
+    let path = dir.join(format!("{A}.jsonl"));
+    let says = |at: &str, model: &str| {
+        let mut row = assistant(at, json!({"type":"text","text":"Done"}));
+        row["message"]["model"] = json!(model);
+        row
+    };
+    let mut helper = says("2026-01-01T10:02:00.000Z", "claude-haiku-5-5");
+    helper["isSidechain"] = json!(true);
+    let first = [user("2026-01-01T10:00:00.000Z", "Fix it"), says("2026-01-01T10:01:00.000Z", "claude-sonnet-5-5")];
+    write(&path, &[&first[..], &[helper, says("2026-01-01T10:03:00.000Z", "<synthetic>")]].concat());
+    let changes = "SELECT at || ' ' || model FROM model_change";
+    Ingester::new().file(&mut store, Agent::Claude, &path).unwrap();
+    assert!(column(&store, changes).is_empty(), "neither the first one, nor that of a helper");
+    // Also when it comes with a later reading.
+    append(&path, format!("{}\n", says("2026-01-01T10:04:00.000Z", "claude-opus-5-5")).as_bytes());
+    Ingester::new().file(&mut store, Agent::Claude, &path).unwrap();
+    assert_eq!(column(&store, changes), ["2026-01-01T10:04:00.000Z claude-opus-5-5"]);
     drop(store); // Windows does not delete an open file.
     std::fs::remove_dir_all(dir).unwrap();
 }

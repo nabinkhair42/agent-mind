@@ -220,8 +220,8 @@ pub(crate) fn between(db: &Path, session: &str, from: &str, to: &str) -> Res<Opt
     Ok(None)
 }
 
-/// Every message of a session with its kind, its data and its parts, in order.
-pub(crate) fn each(db: &Path, session: &str, mut take: impl FnMut(&str, &Value, &[Value])) -> Res<()> {
+/// Every message of a session with its id, its kind, its data and its parts, in order.
+pub(crate) fn each(db: &Path, session: &str, mut take: impl FnMut(&str, &str, &Value, &[Value])) -> Res<()> {
     let Some((theirs, tables)) = connect(db)? else { return Ok(()) };
     let mut rows = theirs.prepare(tables.messages)?;
     let mut rows = rows.query((session, 0))?;
@@ -231,7 +231,7 @@ pub(crate) fn each(db: &Path, session: &str, mut take: impl FnMut(&str, &Value, 
             continue;
         };
         let data = serde_json::from_str(&data).unwrap_or_default();
-        take(&kind, &data, &all_parts(&theirs, &tables, &id, &data)?);
+        take(&id, &kind, &data, &all_parts(&theirs, &tables, &id, &data)?);
     }
     Ok(())
 }
@@ -239,7 +239,7 @@ pub(crate) fn each(db: &Path, session: &str, mut take: impl FnMut(&str, &Value, 
 /// The tool call with this id.
 pub(crate) fn call(db: &Path, session: &str, id: &str) -> Res<Option<Value>> {
     let mut found = None;
-    each(db, session, |_, _, parts| {
+    each(db, session, |_, _, _, parts| {
         found =
             found.take().or_else(|| parts.iter().find(|part| part["type"] == "tool" && call_id(part) == id).cloned())
     })?;

@@ -8,6 +8,7 @@ mod screen;
 mod several;
 mod shell;
 
+use super::ToggleTerminal;
 use super::parts;
 use super::picture::with_menu;
 use super::popup::{Item, Row};
@@ -36,11 +37,19 @@ const MOVES: u8 = 32;
 
 /// The keys that belong to the shell here, although they do something else in the rest of the window.
 pub fn bind_keys(cx: &mut App) {
-    let everywhere = ["escape", "tab", "shift-tab"];
-    // Ctrl with a letter is a command of the shell. On a Mac the window has Cmd instead.
-    let ctrl = ["ctrl-b", "ctrl-k", "ctrl-n", "ctrl-[", "ctrl-/", "ctrl-q"];
-    let ctrl = if cfg!(target_os = "macos") { &[][..] } else { &ctrl };
-    cx.bind_keys(everywhere.iter().chain(ctrl).map(|keys| KeyBinding::new(keys, NoAction, Some("Terminal"))));
+    cx.bind_keys(["escape", "tab", "shift-tab"].map(|keys| KeyBinding::new(keys, NoAction, Some("Terminal"))));
+    // Ctrl with a letter is a command of the shell, but for the one that leads out of it. On a Mac the window has Cmd instead.
+    if !cfg!(target_os = "macos") {
+        let out = parts::keys(&ToggleTerminal, cx).map(|keys| keys.unparse(cx.platform_info().os));
+        let ctrl = ('a'..='z').chain(['[', ']', '\\', '/']).map(|key| format!("ctrl-{key}"));
+        let in_terminal = Rc::new(KeyBindingContextPredicate::parse("Terminal").expect("a valid context"));
+        let shells = ctrl.filter(|keys| Some(keys) != out.as_ref()).map(|keys| {
+            KeyBinding::load(&keys, Box::new(NoAction), Some(in_terminal.clone()), false, None, cx)
+                .expect("a valid key")
+        });
+        let shells: Vec<_> = shells.collect();
+        cx.bind_keys(shells);
+    }
     // Elsewhere VS Code has no key for it either: Ctrl+K belongs to the shell.
     if cfg!(target_os = "macos") {
         cx.bind_keys([KeyBinding::new("cmd-k", Clear, Some("Terminal"))]);

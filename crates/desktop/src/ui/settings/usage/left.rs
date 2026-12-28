@@ -10,8 +10,11 @@ use gpui_kit::component::{ActiveTheme as _, h_flex, v_flex};
 use gpui_kit::*;
 
 /// One panel for each agent that says it.
-pub fn cards(all: Vec<&Allowance>, now: i64, cx: &App) -> Vec<impl IntoElement + use<>> {
-    all.into_iter().map(|left| card(left, now, cx)).collect()
+pub fn cards(all: Vec<&Allowance>, now: i64, cx: &App) -> Vec<AnyElement> {
+    // Always a grid of three, so one alone is as wide as each of three. In a narrow window fewer fit.
+    let empty = if all.is_empty() { 0 } else { 2 };
+    let empty = (0..empty).map(|_| div().flex_1().min_w(theme::LEFT_CARD).px(theme::TIGHT).into_any_element());
+    all.into_iter().map(|left| card(left, now, cx).into_any_element()).chain(empty).collect()
 }
 
 fn card(left: &Allowance, now: i64, cx: &App) -> impl IntoElement + use<> {

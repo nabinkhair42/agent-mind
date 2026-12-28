@@ -17,10 +17,10 @@ use gpui_kit::*;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-/// The key of an unsent task among the drafts. No session has it.
-const DRAFT: &str = "new-task";
+/// The key of an unsent task among the drafts and the terminals. No session has it.
+pub const DRAFT: &str = "new-task";
 
-/// The last row of the menu of projects. No folder has this name.
+/// The first row of the menu of projects. No folder has this name.
 const OPEN: &str = "";
 
 /// The choices of where to work.
@@ -76,11 +76,15 @@ pub struct NewTask {
     from: task::Origin,
     /// Chosen while a task starts: the session that another agent goes on with after that.
     over: Option<(Arc<Session>, Agent)>,
+    /// The same for a project, and the name of the other computer it is on.
+    within: Option<(String, Option<String>)>,
     text: Entity<TextareaState>,
     chooser: Entity<Chooser>,
     stage: Stage,
     /// How the last start ended, when that did not lead to its session: an error, or good to know.
     told: Option<Reply<String>>,
+    /// The box has no room for all its words, as in the follow-up box.
+    narrow: bool,
     /// The keyboard brought the cursor here, as in the follow-up box.
     ringed: bool,
     _watch: Vec<Subscription>,
@@ -92,7 +96,8 @@ impl NewTask {
     pub fn new(shared: Shared, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let agent = cx.new(|cx| AgentMenu::new(shared.clone(), cx));
         let computer = cx.new(|cx| Picker::new("Device", None, Vec::new(), None, window, cx));
-        let project = cx.new(|cx| Picker::new("Project", Some("Find a project"), Vec::new(), None, window, cx));
+        let project =
+            cx.new(|cx| Picker::new("Project", Some("Find a project"), Vec::new(), None, window, cx).keeps(OPEN, cx));
         let place = |id: &str, name: &'static str, icon| Choice {
             id: id.into(),
             name: name.into(),
@@ -175,10 +180,12 @@ impl NewTask {
             agent,
             from: task::Origin::default(),
             over: None,
+            within: None,
             text,
             chooser,
             stage: Stage::Writing,
             told: None,
+            narrow: false,
             ringed: false,
             _watch: watch,
         }
@@ -190,7 +197,7 @@ impl NewTask {
 
     /// Copies this session with the next task, or starts anew.
     pub fn go_on_from(&mut self, from: Option<task::Source>) {
-        self.over = None;
+        (self.over, self.within) = (None, None);
         // What the start of a plain task had to say stays readable for whoever comes back to it.
         if self.from.choose(from, self.stage != Stage::Writing) {
             self.told = None;
@@ -209,12 +216,9 @@ impl NewTask {
         self.agent.update(cx, |menu, cx| menu.turn_to(agent, cx));
         self.computer.update(cx, |menu, cx| menu.choose(HERE, cx));
         self.place.update(cx, |menu, cx| menu.choose(FOLDER, cx));
-        // The list is read again, and has this folder then, also when it is a worktree.
-        self.folders = None;
-        self.project.update(cx, |menu, cx| menu.offer(Vec::new(), None, cx));
-        self.shared.last.borrow_mut().folders.insert(HERE.into(), (session.project.clone(), path.clone()));
-        self.opened.push(Folder { project: session.project.clone(), path });
-        self.read_folders(window, cx);
+        // The list has this folder then, also when it is a worktree.
+        self.opened.push(Folder { project: session.project.clone(), path: path.clone() });
+        self.turn_to(HERE, session.project.clone(), path, window, cx);
 
         let before = self.shared.drafts().handed.take().map(|handed| handed.name);
         let held = self.chooser.read(cx).whole(cx);
@@ -231,10 +235,36 @@ impl NewTask {
         cx.notify();
     }
 
+    /// Chooses this project for the next task. `on` is the name of the other computer that has it.
+    pub fn begin_in(&mut self, project: String, on: Option<String>, window: &mut Window, cx: &mut Context<Self>) {
+        self.go_on_from(None);
+        if self.starts() {
+            self.within = Some((project, on));
+            return cx.notify();
+        }
+        self.told = None;
+        let computers = self.shared.backend.computers();
+        let there = computers.iter().find(|c| c.online && c.id != HERE && on.as_ref() == Some(&c.name));
+        let computer = there.map_or(HERE, |c| &c.id);
+        self.computer.update(cx, |menu, cx| menu.choose(computer, cx));
+        self.turn_to(computer, project, String::new(), window, cx);
+        cx.notify();
+    }
+
+    /// Reads the projects again and chooses this one. Without a path it is known by its name.
+    fn turn_to(&mut self, computer: &str, project: String, path: String, window: &mut Window, cx: &mut Context<Self>) {
+        self.folders = None;
+        self.project.update(cx, |menu, cx| menu.offer(Vec::new(), None, cx));
+        self.shared.last.borrow_mut().folders.insert(computer.into(), (project, path));
+        self.read_folders(window, cx);
+    }
+
     /// What waits for the start that goes on now to end, for the line of the agent.
     pub fn next(&self) -> Option<&'static str> {
         if self.over.is_some() {
             Some(" The session you continue comes next.")
+        } else if self.within.is_some() {
+            Some(" Your new task comes next.")
         } else {
             self.from
                 .next

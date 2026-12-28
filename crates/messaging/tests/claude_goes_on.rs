@@ -344,15 +344,17 @@ fn a_finished_session_goes_on_once_as_itself() {
     let refused = format!("failed: {KEPT}");
     enqueue_from(&store, free, &sam, "from Sam", &Choice::default()).unwrap();
     assert_eq!((goes(&mut store), last(&store, free).status), (None, refused.clone()), "a teammate");
-    assert!(tell(&store, &homes, None, "/made/up", free, "from an agent").unwrap_err().to_string().contains(KEPT));
+    assert!(
+        tell(&store, &homes, None, "/made/up", free, "from an agent", false).unwrap_err().to_string().contains(KEPT)
+    );
     // It can get the mode while the work waits.
     let before = Homes::default();
-    tell(&store, &before, None, "/made/up", free, "from an agent").unwrap();
+    tell(&store, &before, None, "/made/up", free, "from an agent", false).unwrap();
     assert_eq!((goes(&mut store), last(&store, free).status), (None, refused.clone()), "another agent");
     let alive = format!("data/claude/{free}.alive");
     write(&alive, "joins 2");
     enqueue_from(&store, free, &sam, "again", &Choice::default()).unwrap();
-    tell(&store, &before, None, "/made/up", free, "again").unwrap();
+    tell(&store, &before, None, "/made/up", free, "again", false).unwrap();
     enqueue(&store, free, "from here").unwrap();
     let next = claude_next(&store, free, false).unwrap().unwrap();
     assert!(
@@ -367,9 +369,14 @@ fn a_finished_session_goes_on_once_as_itself() {
     assert_eq!(goes(&mut store).as_deref(), Some("acceptEdits"));
     enqueue_from(&store, free, &sam, "from Sam", &Choice::default()).unwrap();
     assert_eq!(goes(&mut store).as_deref(), Some("default"));
-    // One that the person had in it only in Claude Code asks again.
+    // One that the person had in it only in Claude Code stays in it for them, and from then on for nobody else.
     fs::write(transcript(free), row("bypassPermissions", "Fix the cart")).unwrap();
-    assert_eq!(session_modes(&store, &homes, free).unwrap().now.unwrap().name, "Manual");
+    assert_eq!(session_modes(&store, &homes, free).unwrap().now.unwrap().name, "Bypass permissions");
+    enqueue(&store, free, "seven").unwrap();
+    assert_eq!(goes(&mut store).as_deref(), Some("bypassPermissions"));
+    enqueue_from(&store, free, &sam, "from Sam", &Choice::default()).unwrap();
+    assert_eq!((goes(&mut store), last(&store, free).status), (None, refused));
+    fs::write(root.join("started"), "{}").unwrap();
 
     // A teammate chooses no mode, and another computer of the same person does. That ends with "My device".
     assert!(

@@ -83,6 +83,23 @@ pub fn stop(data: &Path, own: Own, session: &str, turn: &str) -> Res<bool> {
     taken.and(Err(GOES_ON.into()))
 }
 
+/// Ends a command that goes on in the background, through the mod. An older mod takes it for the name of a turn that does not
+/// run, and says something else.
+pub fn end_task(data: &Path, session: &str, task: &str) -> Res<()> {
+    let stopped = signal(data, session, "stopped");
+    let _ = std::fs::remove_file(&stopped);
+    hand(data, session, "stop", &format!("task-{task}"))?;
+    let began = Instant::now();
+    while began.elapsed() < ENDS {
+        if std::fs::read_to_string(&stopped).is_ok_and(|ended| ended == format!("ended {task}")) {
+            let _ = std::fs::remove_file(&stopped);
+            return crate::delivery::not_behind(data, session, task);
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    Err("Claude Code did not say that it ended this. Look there.".into())
+}
+
 /// What Claude Code says about a session that is open.
 fn open(own: Own, session: &str) -> Res<Option<Value>> {
     Ok(claude_rows(own, &[])?.into_iter().find(|row| row["sessionId"] == session && row["pid"].is_u64()))

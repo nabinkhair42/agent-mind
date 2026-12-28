@@ -1,4 +1,4 @@
-//! The changes of one session, or of one commit: every changed file below the other, in one scroll.
+//! The changes of one session, of one commit, or of a folder without a session: every changed file below the other, in one scroll.
 
 mod drawn;
 mod files;
@@ -11,6 +11,7 @@ mod words;
 use drawn::counts;
 pub use drawn::{folder, leave_files, note, strip};
 use files::Files;
+pub use read::Of;
 use read::{File, Shown};
 pub use words::{Line, lines};
 
@@ -59,10 +60,10 @@ pub enum Place {
     },
 }
 
-/// The session whose changes are shown, and one of its commits when only that is.
+/// Whose changes are shown, and one commit of a session when only that is.
 #[derive(Clone, PartialEq)]
 pub struct Source {
-    pub session: String,
+    pub of: Of,
     pub place: Place,
     pub commit: Option<String>,
 }
@@ -218,7 +219,11 @@ impl Changes {
         if self.source.as_ref() == Some(&source) {
             return self.refresh(window, cx);
         }
-        self.compare = source.commit.clone().map_or(Compare::Session, Compare::Commit);
+        self.compare = match (&source.of, &source.commit) {
+            (Of::Folder(_), _) => Compare::Uncommitted,
+            (_, Some(commit)) => Compare::Commit(commit.clone()),
+            _ => Compare::Session,
+        };
         (self.source, self.reconnecting) = (Some(source), None);
         self.shown = None;
         self.next = None;
@@ -273,9 +278,9 @@ impl Changes {
         if self.reading { self.again = true } else { self.read(window, cx) }
     }
 
-    /// None when its changes cannot be read.
-    fn session(&self) -> Option<String> {
-        self.source.as_ref().filter(|s| s.place == Place::Here).map(|s| s.session.clone())
+    /// None when the changes cannot be read.
+    fn of(&self) -> Option<Of> {
+        self.source.as_ref().filter(|s| s.place == Place::Here).map(|s| s.of.clone())
     }
 
     fn content(&self) -> Option<&Rc<Shown>> {
@@ -320,6 +325,14 @@ impl Changes {
 
     fn mode(&self) -> DiffMode {
         if self.side_by_side && self.roomy() { DiffMode::Split } else { DiffMode::Unified }
+    }
+
+    /// As the person arranged it on another page.
+    pub fn take(&mut self, layout: Layout, cx: &mut Context<Self>) {
+        let now = (layout.side_by_side, layout.wrap, layout.file_list);
+        if now != (self.side_by_side, self.wrap, self.file_list) {
+            self.arrange(|this| (this.side_by_side, this.wrap, this.file_list) = now, cx);
+        }
     }
 
     fn arrange(&mut self, change: impl FnOnce(&mut Self), cx: &mut Context<Self>) {

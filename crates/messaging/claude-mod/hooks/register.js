@@ -65,6 +65,10 @@ async function follow($, program) {
         return
       }
       for (const line of lines) {
+        if (line.startsWith('stop task-')) {
+          void endTask($, session, line.slice(10)).catch(() => {})
+          continue
+        }
         if (line.startsWith('stop ')) {
           void stop($, session, line.slice(5)).catch(() => {})
           continue
@@ -101,6 +105,12 @@ async function stop($, session, turnId) {
   // Claude Code only puts these into the background. After Escape there it ends them.
   for (const id of behind.splice(0)) await $.tool.call({ tool: 'TaskStop', task_id: id }).catch(() => {})
   await $.fs.write(await signal($, session, 'stopped'), turnId)
+}
+
+// Ends a command in the background. Without a word from here it goes on, and AgentMind says so.
+async function endTask($, session, id) {
+  await $.tool.call({ tool: 'TaskStop', task_id: id })
+  await $.fs.write(await signal($, session, 'stopped'), `ended ${id}`)
 }
 
 // What the session does. The list of Claude Code calls it busy as long as a command runs in the background.
@@ -363,7 +373,7 @@ export function register(on, options) {
   on('session.end', async ($, e, next) => {
     listed = does = ''
     turn = []
-    for (const name of ['alive', 'state', 'commands', 'stopped', 'tasks']) await $.fs.remove(await signal($, e.sessionId, name)).catch(() => {})
+    for (const name of ['alive', 'state', 'commands', 'stopped', 'tasks', 'ended']) await $.fs.remove(await signal($, e.sessionId, name)).catch(() => {})
     return next(e)
   })
 }

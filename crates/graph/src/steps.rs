@@ -4,6 +4,7 @@
 
 mod notes;
 mod output;
+mod shots;
 mod stretch;
 mod thoughts;
 mod tools;
@@ -14,11 +15,13 @@ use crate::ingest::{Agent, can_commit};
 use crate::secrets::clean;
 use crate::store::{clean_body, clip};
 pub use notes::{Notes, Unnoted, unnoted};
-pub(crate) use notes::{end_turn, forget, put_thought, put_worked};
+pub(crate) use notes::{end_turn, forget, put_model, put_thought, put_worked};
 use output::last_lines;
+pub(crate) use output::{LONGEST_OUTPUT, end_of};
 pub use output::{Output, Record, record};
 use rusqlite::{Connection, Result};
 use serde::{Deserialize, Serialize};
+pub use shots::{Shots, shots};
 use std::path::PathBuf;
 pub use stretch::{Stretch, stretch};
 pub(crate) use thoughts::thought_id;

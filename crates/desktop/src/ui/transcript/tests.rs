@@ -52,6 +52,7 @@ pub(super) fn message(key: i64, who: &str, body: &str) -> agentmind_desktop::gra
         id: None,
         agent: None,
         goes_on: false,
+        model: None,
     }
 }
 
@@ -101,6 +102,7 @@ fn read(rows: &[Row]) -> Vec<String> {
                 }
                 What::Text => row.body.to_string(),
                 What::Note(note) => note.to_string(),
+                What::GoesOn(_, who) => format!("{who} goes on from here"),
                 What::Todos(list) => {
                     list.iter().map(|todo| format!("{:?} {}", todo.state, todo.text)).collect::<Vec<_>>().join(", ")
                 }
@@ -145,8 +147,16 @@ fn one_quiet_line_says_who_goes_on_and_the_message_has_only_the_words_of_the_per
     let goes_on =
         agentmind_desktop::graph::Message { agent: Some(Agent::Codex), goes_on: true, ..message(2, "user", body) };
     let rows = page(vec![message(1, "assistant", "Done."), goes_on]);
-    assert_eq!(read(&rows), ["Worked for 4 min", "Done.", "Codex goes on", "Now the tests"]);
+    assert_eq!(read(&rows), ["Worked for 4 min", "Done.", "Codex goes on from here", "Now the tests"]);
     assert_eq!(rows[3].copy.as_deref(), Some("Now the tests"));
+    let model = |goes_on| agentmind_desktop::graph::Message {
+        agent: Some(Agent::Claude),
+        goes_on,
+        model: Some("Claude Opus 5.5".into()),
+        ..message(2, "user", "Now the tests")
+    };
+    assert_eq!(read(&page(vec![model(false)])), ["Opus 5.5 goes on from here", "Now the tests"]);
+    assert_eq!(read(&page(vec![model(true)]))[0], "Claude goes on from here", "one line for both");
 }
 
 #[test]
@@ -361,6 +371,8 @@ pub(super) fn window<'a>(
         last: Rc::default(),
         starters: Rc::default(),
         sessions: Rc::default(),
+        tabs: Rc::default(),
+        tab_row: Default::default(),
         kept: Default::default(),
         gone: Rc::default(),
         terminals: Rc::default(),
@@ -484,9 +496,17 @@ fn the_message_takes_the_place_of_the_live_words(cx: &mut TestAppContext) {
 fn what_the_agent_does_stands_between_the_messages_it_has_and_those_that_wait(cx: &mut TestAppContext) {
     let (view, cx) =
         window("order", Live { doing: Some(Doing::Works), words: vec!["I look.".into()], ..Live::default() }, cx);
-    let sent =
-        |key, says: &str| Pending { key, text: "And the coupon?".into(), says: says.into(), begins: false, at: 60 };
-    view.update(cx, |view, cx| view.follow(vec![sent(-1, ""), sent(-2, "Sending")], Some("Working · 2 s".into()), cx));
+    let sent = |key, says: &str| Pending {
+        key,
+        text: "And the coupon?".into(),
+        says: says.into(),
+        begins: false,
+        at: 60,
+        goes_on: None,
+    };
+    view.update(cx, |view, cx| {
+        view.follow(vec![sent(-1, ""), sent(-2, "Sending")], (Some("Working · 2 s".into()), None), cx)
+    });
     cx.run_until_parked();
     let yours = |cx: &mut VisualTestContext| {
         cx.update(|window, _| {
@@ -506,8 +526,8 @@ fn what_the_agent_does_stands_between_the_messages_it_has_and_those_that_wait(cx
         view.update(cx, |view, cx| {
             let live = Live { doing: Some(Doing::Works), words: vec!["I look.".into()], since, ..Live::default() };
             view.live = Some(Following::fixed(live));
-            view.follow(vec![Pending { begins, ..sent(-3, "Sending") }], None, cx);
-            view.follow(vec![Pending { begins, ..sent(-4, "Sending") }], None, cx);
+            view.follow(vec![Pending { begins, ..sent(-3, "Sending") }], (None, None), cx);
+            view.follow(vec![Pending { begins, ..sent(-4, "Sending") }], (None, None), cx);
         });
         cx.run_until_parked();
         let (live, one) = (words_at(cx).0, yours(cx));

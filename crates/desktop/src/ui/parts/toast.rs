@@ -23,7 +23,7 @@ type Act = Rc<dyn Fn(&mut Window, &mut App)>;
 /// keyboard.
 pub struct Toast {
     key: SharedString,
-    /// Busy, Good or Bad.
+    /// Calm is a hint, which also goes away by itself.
     tone: Tone,
     title: SharedString,
     about: SharedString,
@@ -103,7 +103,7 @@ impl Toast {
     }
 
     fn wait(&mut self, window: &Window, cx: &mut Context<Self>) {
-        if self.tone != Tone::Good {
+        if !matches!(self.tone, Tone::Good | Tone::Calm) {
             return self.leaving = Task::ready(());
         }
         self.leaving = cx.spawn_in(window, async move |this, cx| {
@@ -136,7 +136,10 @@ impl Render for Toast {
         let face = match self.tone {
             Tone::Bad => Icon::new(IconName::CircleX).with_size(theme::ICON).text_color(color).into_any_element(),
             Tone::Good => Icon::new(IconName::CircleCheck).with_size(theme::ICON).text_color(color).into_any_element(),
-            _ => spinner(theme::ICON, color).into_any_element(),
+            Tone::You | Tone::Calm => {
+                Icon::new(IconName::Info).with_size(theme::ICON).text_color(color).into_any_element()
+            }
+            Tone::Busy => spinner(theme::ICON, color).into_any_element(),
         };
         let line = px(18.);
         // In a pile of toasts a higher one would stand out behind the others, so only a reason has more lines.

@@ -18,6 +18,7 @@ use agentmind_desktop::drafts::{Drafts, Handed, Mentioned, Named};
 use agentmind_desktop::graph::{Found, Hit, Session};
 use agentmind_desktop::mention::{self, Asks, File, Files};
 use agentmind_desktop::pictures::shown;
+use agentmind_desktop::task::ALONE;
 use agentmind_desktop::words;
 use gpui_kit::component::Theme;
 use gpui_kit::component::input::{InputContent, InputEvent, TextareaState};
@@ -52,6 +53,8 @@ impl Target {
     /// Asks the disk or another computer.
     fn files(&self, backend: &Backend) -> Reply<Files> {
         let paths = match self {
+            // Its folder is made when it starts, and is empty.
+            Self::Task { folder, .. } if folder == ALONE => Ok(Vec::new()),
             Self::Task { computer, folder, .. } => backend.files(computer, folder),
             Self::Session { folder: Some(folder), computer: None, .. } => backend.files(HERE, folder),
             Self::Session { computer: None, .. } => Err("The folder of this session is not known.".into()),
@@ -267,6 +270,66 @@ impl Chooser {
         })
     }
 
+    /// A pasted text, such as a copied message, can name sessions and files. They become chips as if they had been chosen.
+    pub fn recognize(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let words = self.text.read(cx).value().to_string();
+        let names = mention::names(&words);
+        if names.is_empty() {
+            return;
+        }
+        let known: Vec<_> = {
+            let sessions = self.shared.sessions.borrow();
+            let titled = |name: &&str| sessions.iter().find(|s| hide(&mention::title(&s.title)) == **name).cloned();
+            names.iter().filter_map(titled).collect()
+        };
+        for session in known {
+            self.name_session(&session, cx);
+        }
+        self.put_chips(window, cx);
+        let folder = match &self.target {
+            Some(Target::Session { folder: Some(folder), computer: None, .. }) => folder.clone(),
+            Some(Target::Task { folder, computer, .. }) if computer == HERE => folder.clone(),
+            _ => return,
+        };
+        let names: Vec<String> = names.into_iter().filter(|name| !name.contains("..")).map(String::from).collect();
+        let there = move |name: &String| Path::new(name).is_relative() && Path::new(&folder).join(name).exists();
+        let found = cx.background_spawn(async move { names.into_iter().filter(there).collect::<Vec<_>>() });
+        cx.spawn_in(window, async move |this, cx| {
+            let found = found.await;
+            let _ = this.update_in(cx, |this, window, cx| {
+                for path in found {
+                    this.shared.drafts().named.entry(mention::mention(&path)).or_insert(Named::File(path));
+                }
+                this.put_chips(window, cx);
+            });
+        })
+        .detach();
+    }
+
+    /// Makes a chip of every known name that still stands there as words.
+    fn put_chips(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let text = self.text.read(cx);
+        let (words, caret) = (text.value().to_string(), text.selected_range());
+        let chips: Vec<_> = text.tokens().iter().map(|token| token.range()).collect();
+        let new: Vec<_> = {
+            let drafts = self.shared.drafts();
+            let named = mention::mentions(&words, &drafts.named).into_iter();
+            let new =
+                named.filter(|(range, _)| chips.iter().all(|chip| chip.end <= range.start || range.end <= chip.start));
+            new.map(|(range, name)| (range, token(name, drafts.named.get(name)))).collect()
+        };
+        if new.is_empty() {
+            return;
+        }
+        self.text.update(cx, |text, cx| {
+            // The words of a chip are as long as before, so every place stays.
+            for (range, token) in new {
+                let _ = text.replace_range_with_token(range, token, window, cx);
+            }
+            text.set_selected_range(caret, cx);
+        });
+    }
+
     /// The sessions that the text names now, each once.
     pub fn named(&self, cx: &App) -> Vec<Mentioned> {
         let (mut found, drafts) = (Vec::<Mentioned>::new(), self.shared.drafts());
@@ -418,7 +481,13 @@ impl Chooser {
         window.defer(cx, move |window, cx| {
             text.update(cx, |text, cx| {
                 match (row, open) {
-                    (Row::File(_) | Row::Session(..), Open::Fitting(_, range, _)) => {
+                    (Row::File(_) | Row::Session(..), Open::Fitting(_, mut range, _)) => {
+                        // The cursor can stand within the whole name, which must not be left behind the chip.
+                        if let Some(name) = token.as_ref().map(|token| token.id().to_string())
+                            && text.value()[range.start..].starts_with(&name)
+                        {
+                            range.end = range.start + name.len();
+                        }
                         let spaced =
                             text.value().get(range.end..).is_some_and(|rest| rest.starts_with(char::is_whitespace));
                         let done =

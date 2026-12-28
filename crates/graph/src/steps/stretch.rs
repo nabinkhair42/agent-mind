@@ -61,7 +61,7 @@ pub fn stretch(conn: &Connection, message: i64) -> Result<Option<Stretch>> {
 impl Stretch {
     /// Reads it, which can take a while. None when the transcript is gone or was rewritten.
     pub fn steps(&self) -> Res<Option<Vec<Step>>> {
-        let mut found = Found { helper: self.helper.is_some(), ..Found::default() };
+        let mut found = Found::of(self.helper.is_some());
         let there = if self.agent == Agent::OpenCode { self.parts(&mut found)? } else { self.rows(&mut found)? };
         let mut steps = found.steps();
         self.with_todos(&mut steps);
@@ -124,7 +124,7 @@ impl Stretch {
             }
             let number = row["step_index"].as_i64().filter(|_| to.is_none()).map(|n| format!("s{n}"));
             if number.as_ref() == Some(&self.from) {
-                *found = Found { helper: self.helper.is_some(), ..Found::default() };
+                *found = Found::of(self.helper.is_some());
                 continue;
             }
             if from != Some(place) {
@@ -150,6 +150,11 @@ pub(super) struct Found {
 }
 
 impl Found {
+    /// `helper` says that it is the transcript of a sub-agent.
+    pub(super) fn of(helper: bool) -> Self {
+        Self { helper, ..Self::default() }
+    }
+
     pub(super) fn take(&mut self, agent: Agent, row: &Value) {
         let at = row["timestamp"].as_str().unwrap_or_default();
         if row["isSidechain"] == true && !self.helper {
@@ -355,9 +360,24 @@ impl Found {
         }
     }
 
+    /// Only those that gave pictures back: the id of each, and how many.
+    pub(super) fn shots(self) -> Vec<(String, usize)> {
+        let all = self.steps.iter().filter(|step| !self.is_script(step) && step.pictures > 0 && step.opens());
+        all.map(|step| (step.id.clone(), step.pictures)).collect()
+    }
+
+    fn is_script(&self, step: &Step) -> bool {
+        self.unpacked && step.kind == Kind::Used && step.text == "exec"
+    }
+
     pub(super) fn steps(self) -> Vec<Step> {
-        let script = |step: &Step| self.unpacked && step.kind == Kind::Used && step.text == "exec";
-        self.steps.iter().filter(|step| !script(step)).cloned().map(shown).filter(|step| !nothing(step)).collect()
+        self.steps
+            .iter()
+            .filter(|step| !self.is_script(step))
+            .cloned()
+            .map(shown)
+            .filter(|step| !nothing(step))
+            .collect()
     }
 }
 

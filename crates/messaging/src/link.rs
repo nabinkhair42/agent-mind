@@ -104,5 +104,23 @@ pub fn answer(message: &Value) -> Result<Value, Failed> {
     }
     // Cursor says it better in the details.
     let words = error["data"]["message"].as_str().or(error["message"].as_str()).unwrap_or("it gave no reason");
-    Err(Failed::Refused(error["code"].as_i64().unwrap_or_default(), words.into()))
+    // Kiro has the code of a missing login for much more, such as a used-up limit, and names beside it what it is.
+    let other = error["data"]["errorType"].as_str().is_some_and(|kind| kind != "SignInRequiredError");
+    let code = if other { 0 } else { error["code"].as_i64().unwrap_or_default() };
+    Err(Failed::Refused(code, words.into()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_used_up_limit_is_no_missing_login() {
+        let refused = |kind: &str| {
+            let error = json!({ "code": -32000, "message": "made up", "data": { "errorType": kind } });
+            answer(&json!({ "id": 1, "error": error })).unwrap_err()
+        };
+        assert!(refused("SignInRequiredError") == Failed::Refused(-32000, "made up".into()));
+        assert!(refused("MonthlyLimitError") == Failed::Refused(0, "made up".into()));
+    }
 }

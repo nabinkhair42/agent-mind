@@ -50,6 +50,8 @@ pub fn go_on_after_reset(store: &Store, since: i64, works: impl Fn(&str) -> bool
             match (one.let_go, one.over) {
                 (true, _) => {} // The person took the words out.
                 (false, false) => drop(later.insert(one.session, one.until)),
+                // Claude Code goes on by itself in a terminal, a little earlier, and may still think about its first words.
+                (false, true) if works(&one.session) => {}
                 (false, true) => send(store, &one.session)?,
             }
         } else if one.queued {
@@ -154,6 +156,8 @@ mod tests {
             "only what comes after the person asked for it"
         );
         assert!(texts("back").is_empty());
+        go_on_after_reset(&store, now - 3600, |session| session == "back").unwrap();
+        assert!(texts("back").is_empty(), "Claude Code was quicker");
         go_on_after_reset(&store, now - 3600, |_| false).unwrap();
         assert_eq!(texts("back"), [CONTINUE]);
         assert!(paused(&store.conn).unwrap().get("later").is_some_and(|Pause { why, .. }| *why == Why::Credit));

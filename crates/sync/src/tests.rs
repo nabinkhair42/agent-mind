@@ -11,7 +11,7 @@ use crate::invites::{INVITE_PREFIX, read_invite, write_invite};
 use crate::questions::{Ask, MAX_ANSWER, MAX_ASK, MAX_REQUESTS, MAX_TEXT, MAX_WHY, News, shorten};
 use agentmind::ingest::Agent;
 use agentmind::live::Live as Picture;
-use agentmind::models::{Choice, Model};
+use agentmind::models::{Choice, Model, Pick};
 use agentmind::modes::{Modes, known, offered};
 use agentmind::store::{put_edge, put_node};
 use agentmind::team::{Batch, Row};
@@ -87,6 +87,11 @@ impl Handler for App {
             chooses: true,
             switches: true,
             modes: true,
+            choices: Some(Choices {
+                at: 7,
+                all: vec![("done".into(), Pick::Mode(known(Agent::Claude, "plan").unwrap()))],
+            }),
+            joined: Some(Vec::new()),
             tells_steps: true,
             tells_context: true,
             takes_files: true,

@@ -13,7 +13,7 @@ use std::sync::LazyLock;
 use std::time::Duration;
 
 /// In `~/.cursor/projects/<project>`, with `<id>/<id>.jsonl` for each session.
-const LOGS: &str = "agent-transcripts";
+pub(crate) const LOGS: &str = "agent-transcripts";
 /// Beside that file, a transcript for each sub-agent.
 const HELPERS: &str = "subagents";
 
@@ -96,8 +96,8 @@ fn in_editor(db: &Path, id: &str) -> Option<Value> {
     )
 }
 
-/// One row of a database of Cursor's, which is only read. None when it is not there, or not as expected.
-fn look_up(db: &Path, sql: &str, key: &str) -> Option<Value> {
+/// One row of a database of Cursor's or of Antigravity's, which is only read. None when it is not there, or not as expected.
+pub(crate) fn look_up(db: &Path, sql: &str, key: &str) -> Option<Value> {
     let flags = OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX | OpenFlags::SQLITE_OPEN_URI;
     let mut path = db.to_str()?.replace('%', "%25").replace('?', "%3f").replace('#', "%23");
     if cfg!(windows) {

@@ -17,8 +17,6 @@ use gpui_kit::*;
 #[derive(Clone, Copy)]
 struct List {
     level: usize,
-    /// One of them opens a list beside it, so the others leave room for its arrow.
-    chevrons: bool,
     /// The light is known to stand behind the lit one.
     lamp: bool,
 }
@@ -49,7 +47,7 @@ impl Menu {
 
     fn row(
         &self,
-        List { level, chevrons, lamp }: List,
+        List { level, lamp }: List,
         ix: usize,
         row: &Row,
         window: &mut Window,
@@ -112,10 +110,7 @@ impl Menu {
             (None, Some(keys)) => Some(parts::caps(keys, cx)),
             (None, None) => item.letter.map(|letter| parts::cap(letter, cx)),
         };
-        let end = match item.beside.is_empty() {
-            false => Some(icon(IconName::ChevronRight).text_color(quiet).into_any_element()),
-            true => chevrons.then(|| div().flex_none().w(theme::SMALL_ICON).into_any_element()),
-        };
+        let end = (!item.beside.is_empty()).then(|| icon(IconName::ChevronRight).text_color(quiet));
         let row = menu_row(h_flex().id((SharedString::from(format!("choice-{level}")), ix)))
             .flex_none()
             .gap(theme::CLOSE)
@@ -179,11 +174,10 @@ impl Menu {
 
     fn panel(&self, level: usize, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let rows = self.level(level).to_vec();
-        let chevrons = rows.iter().any(|row| row.item().is_some_and(|item| !item.beside.is_empty()));
         let scroll = self.scrolls.get(level).cloned().unwrap_or_default();
         let high = theme::MODELS_MENU.min(window.viewport_size().height * theme::MENU_SHARE);
         let (lamp, known) = self.lamp(level, &scroll, window, cx);
-        let list = List { level, chevrons, lamp: known };
+        let list = List { level, lamp: known };
         let drawn: Vec<AnyElement> =
             rows.iter().enumerate().map(|(ix, row)| self.row(list, ix, row, window, cx)).collect();
         let [least, most] = if level == 0 { self.wide } else { [theme::STRENGTHS_MENU, theme::MENU] };
@@ -197,21 +191,28 @@ impl Menu {
             .track_scroll(&scroll)
             .child(lamp)
             .children(drawn);
-        floating(div().relative().child(list).vertical_scrollbar(&scroll), cx)
-            .text_size(theme::BODY)
-            .min_w(least)
-            .max_w(most)
-            .on_prepaint(move |bounds, _, cx| {
-                this.update(cx, |this, cx| {
-                    // Now the light can move to where the row stands.
-                    if this.panels.get(level) != Some(&bounds) {
-                        cx.notify();
-                    }
-                    this.panels.truncate(level);
-                    this.panels.push(bounds);
-                });
-            })
-            .into_any_element()
+        floating(
+            div()
+                .relative()
+                .child(list)
+                .child(parts::fades(&scroll, cx.theme().popover, theme::SURFACE_RADIUS))
+                .vertical_scrollbar(&scroll),
+            cx,
+        )
+        .text_size(theme::BODY)
+        .min_w(least)
+        .max_w(most)
+        .on_prepaint(move |bounds, _, cx| {
+            this.update(cx, |this, cx| {
+                // Now the light can move to where the row stands.
+                if this.panels.get(level) != Some(&bounds) {
+                    cx.notify();
+                }
+                this.panels.truncate(level);
+                this.panels.push(bounds);
+            });
+        })
+        .into_any_element()
     }
 }
 

@@ -1,5 +1,5 @@
 //! Does with a real Claude Code that is open in a terminal what a person does from AgentMind, through the add-on:
-//! `cargo run -p agentmind-messaging --example real_terminal -- <new folder> [send|stop|command|answer|there|close]...`
+//! `cargo run -p agentmind-messaging --example real_terminal -- <new folder> [send|stop|command|answer|there|close|own|limit|limit-closed]...`
 //!
 //! It costs nothing and needs no login: the home folder is made up, and this program plays Anthropic's server on this computer.
 //! It also plays `agentmind` for the add-on. `script` gives the terminal, so it runs on macOS and Linux only.
@@ -8,12 +8,13 @@
 
 mod server;
 
+use agentmind::background::{State, Task, Tasks};
 use agentmind::ingest::Ingester;
 use agentmind::live::{Answer, Did, Permission, Said};
 use agentmind::store::Store;
 use agentmind_messaging::{
-    self as messaging, Agent, Homes, LiveSession, deliver, enqueue, events, listen, live_sessions, permit, queued,
-    send_now, stop,
+    self as messaging, Agent, Homes, LiveSession, What, deliver, enqueue, events, listen, live_sessions, permit,
+    queued, send_now, stop,
 };
 use serde_json::json;
 use server::COMMAND;
@@ -28,13 +29,16 @@ const LONGEST: Duration = Duration::from_secs(40);
 
 /// Its name and what it does.
 type Check = (&'static str, fn(&mut Lab));
-const ALL: [Check; 6] = [
+const ALL: [Check; 9] = [
     ("send", sends),
     ("stop", stops),
     ("command", stops_a_command),
     ("answer", answers),
     ("there", answers_there),
     ("close", closes),
+    ("own", ends_our_own),
+    ("limit", |lab| runs_out(lab, true)),
+    ("limit-closed", |lab| runs_out(lab, false)),
 ];
 
 fn main() {
@@ -81,7 +85,7 @@ fn alone(root: &Path, args: &[String]) -> i32 {
     let folders =
         "HOME=home USERPROFILE=home TMPDIR=tmp CLAUDE_CODE_TMPDIR=tmp CLAUDE_CONFIG_DIR=claude AGENTMIND_HOME=data";
     me.envs(folders.split(' ').filter_map(|one| one.split_once('=')).map(|(name, folder)| (name, root.join(folder))));
-    let rest = "TERM=xterm-256color ANTHROPIC_API_KEY=made-up HTTPS_PROXY=http://127.0.0.1:9 NO_PROXY=127.0.0.1 \
+    let rest = "TERM=xterm-256color CLAUDE_CODE_OAUTH_TOKEN=made-up HTTPS_PROXY=http://127.0.0.1:9 NO_PROXY=127.0.0.1 \
                 CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1 DISABLE_AUTOUPDATER=1";
     me.envs(rest.split_whitespace().filter_map(|one| one.split_once('=')));
     me.env("ANTHROPIC_BASE_URL", server::start());
@@ -311,6 +315,40 @@ fn stops_a_command(lab: &mut Lab) {
     let heard = messaging::facts::facts(&lab.store, &lab.homes, Agent::Claude).facts;
     let behind: Vec<_> = heard.into_iter().flat_map(|fact| fact.behind).collect();
     lab.says(behind.len() == 1, &format!("a command goes on in the background: {behind:?}"));
+    ends_one(lab);
+}
+
+/// The latest command in the background, as the transcript tells it.
+fn latest(lab: &Lab) -> Option<Task> {
+    let (path, _) = agentmind::steps::transcript(&lab.store.conn, &format!("session:{}", lab.id)).unwrap();
+    Tasks::default().read(Agent::Claude, Path::new(&path?), Some(0)).unwrap().into_iter().next()
+}
+
+/// The same for a session that AgentMind itself runs.
+fn ends_our_own(lab: &mut Lab) {
+    lab.begins("made up");
+    lab.busy(false);
+    lab.look();
+    lab.terminal.kill().unwrap();
+    std::thread::sleep(Duration::from_secs(2));
+    lab.sends("BEHIND made up");
+    lab.until("a command goes on in the background", |lab| latest(lab).is_some());
+    ends_one(lab);
+    messaging::end_ours();
+}
+
+fn ends_one(lab: &mut Lab) {
+    let task = latest(lab).expect("a command in the background");
+    lab.says(task.state == State::Runs, &format!("the transcript has it too: {}", task.name));
+    let done = messaging::end_task(&lab.homes.data, &lab.id, &task.id);
+    lab.says(done.is_ok(), &format!("it is ended {:?}", done.err()));
+    let all = Command::new("ps").args(["-axo", "command"]).output().unwrap().stdout;
+    lab.says(!String::from_utf8_lossy(&all).lines().any(|line| line == COMMAND), "and does not run any more");
+    // Claude Code writes down only what it ended for a program of ours.
+    lab.until("and AgentMind knows that later too", |lab| {
+        let ours = messaging::tasks_ended(&lab.homes.data, &lab.id).contains(&task.id);
+        ours || latest(lab).is_some_and(|task| task.state == State::Stopped)
+    });
 }
 
 fn answers(lab: &mut Lab) {
@@ -339,6 +377,37 @@ fn answers_there(lab: &mut Lab) {
     let late = permit(&lab.store, &lab.homes, &lab.id, &asked.id, &Answer::Deny);
     lab.says(late.is_err(), &format!("an answer after that is refused: {late:?}"));
     lab.busy(false);
+}
+
+/// The limit is used up, and the session goes on by itself once it is over, open in its terminal or not.
+fn runs_out(lab: &mut Lab, open: bool) {
+    // Until the session answers again. The time is None when Claude Code did not say it.
+    let out = |lab: &Lab| {
+        let sql = "SELECT until FROM turn WHERE session = ?1 AND why = 'credit'";
+        lab.store.conn.query_row(sql, [&lab.id], |row| row.get::<_, Option<i64>>(0)).ok()
+    };
+    lab.sends("LIMIT made up");
+    lab.until("AgentMind reads that the credit is used up", |lab| out(lab).is_some());
+    lab.says(out(lab).flatten().is_some(), "and when there is some again");
+    if !open {
+        lab.terminal.kill().unwrap();
+        std::thread::sleep(Duration::from_secs(2));
+        lab.says(lab.live().is_none(), "it is no longer open");
+    }
+    let began = Instant::now();
+    // The reset comes after ten seconds, and AgentMind waits for a minute more.
+    while out(lab).is_some() && began.elapsed() < Duration::from_secs(100) {
+        let works = lab.live().is_some_and(|live| live.busy == Some(true));
+        messaging::go_on_after_reset(&lab.store, 0, |_| works).unwrap();
+        let _ = deliver(&lab.store, &lab.homes, Agent::Claude);
+        std::thread::sleep(Duration::from_millis(200));
+        lab.look();
+    }
+    let took = began.elapsed().as_secs();
+    // Claude Code does it in a terminal, and AgentMind where that was closed. Never both.
+    let by_us = events(&lab.store, Some(&lab.id), 0).unwrap().iter().any(|event| event.what == What::Reset);
+    lab.says(by_us != open && out(lab).is_none(), &format!("it went on by itself and answered ({took} s)"));
+    messaging::end_ours();
 }
 
 fn closes(lab: &mut Lab) {

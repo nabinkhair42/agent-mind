@@ -5,6 +5,7 @@
 
 mod files;
 mod follow_ups;
+mod own_device;
 
 use agentmind_engine::app::{App, Choice, Compare, HERE, Invited, Link, Overview, Reach, Way, only_nearby};
 use agentmind_engine::graph::Place;
@@ -91,6 +92,7 @@ fn open(root: &Path, name: &str, network: &Network) -> Computer {
         cline: folder("cline"),
         cursor_editor: folder("cursor-editor"),
         vscode: folder("vscode"),
+        documents: folder("documents"),
     };
     fs::create_dir_all(&folders.data).unwrap();
     let app = App::open_on(folders.clone(), network.clone()).unwrap();
@@ -201,6 +203,8 @@ fn computers_connect_and_come_back_by_themselves() {
     follow_ups_wait(&root.join("waiting"));
     files_cross(&root.join("files"));
     files_open(&root.join("open"));
+    own_device::its_words_join_the_running_turn(&root.join("own"));
+    own_device::a_choice_is_the_same_on_both(&root.join("choice"));
     fs::remove_dir_all(root).unwrap();
 }
 

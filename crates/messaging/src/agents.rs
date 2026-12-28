@@ -12,7 +12,7 @@ pub use add_on::{add_mod, add_mod_to_new, loads_alone, move_mod, remove_mod};
 use add_on::{add_on_of, claude_mod, no_plugin};
 use agentmind::store::held;
 pub use offers::models;
-pub(crate) use offers::{ask, client};
+pub(crate) use offers::{Cut, ask, ask_claude, client, talk};
 #[cfg(unix)]
 use run::SHELL_PATH;
 pub(crate) use run::{Output, collect, end_all, run, run_set, run_with};
@@ -114,13 +114,20 @@ pub fn agent(agent: Agent, restart: bool) -> AgentState {
 
 /// The same for an agent with all its accounts: the add-on has to be in each of them.
 pub fn agent_with_accounts(data: &Path, agent: Agent, restart: bool) -> AgentState {
-    let state = self::agent(agent, restart);
-    let AgentState::Found { version, follow_ups: FollowUps::Ready | FollowUps::RestartNeeded } = &state else {
-        return state;
-    };
     let added = if agent == Agent::Claude { owns(data, agent) } else { Vec::new() };
-    let lacks = added.iter().flatten().filter_map(|own| add_on_of(Some(own)).ok()).find(|is| *is != FollowUps::Ready);
-    lacks.map_or(state.clone(), |follow_ups| AgentState::Found { version: version.clone(), follow_ups })
+    // All at once: Claude Code takes about a second to list the add-ons of one account.
+    let (state, lacks) = std::thread::scope(|scope| {
+        let asked: Vec<_> = added.iter().flatten().map(|own| scope.spawn(|| add_on_of(Some(own)))).collect();
+        let state = self::agent(agent, restart);
+        let known = asked.into_iter().filter_map(|asked| asked.join().ok()?.ok());
+        (state, known.filter(|is| *is != FollowUps::Ready).collect::<Vec<_>>())
+    });
+    match (state, lacks.first()) {
+        (AgentState::Found { version, follow_ups: FollowUps::Ready | FollowUps::RestartNeeded }, Some(lacks)) => {
+            AgentState::Found { version, follow_ups: *lacks }
+        }
+        (state, _) => state,
+    }
 }
 
 /// Whether the program of an agent is here. Kept for some minutes: every look at a missing one asks the person's shell.

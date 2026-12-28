@@ -4,7 +4,7 @@ use super::NOT_ACCEPTED;
 use crate::files::Opened;
 use agentmind::attached::Attached;
 use agentmind::live::{Answer, Live as Picture};
-use agentmind::models::{Choice, Model};
+use agentmind::models::{Choice, Model, Pick};
 use agentmind::modes::Modes;
 use agentmind::steps::{Output, Step};
 use agentmind::store::Does;
@@ -67,6 +67,10 @@ pub struct Live {
     /// the mode out.
     #[serde(default)]
     pub modes: bool,
+    /// What is chosen for the next messages of its sessions, also of finished ones. Only the person's own computers hear it
+    /// and can change it. None also from an older AgentMind.
+    #[serde(default)]
+    pub choices: Option<Choices>,
     /// It tells what its agents do and did, step by step. An older AgentMind cannot, and would only hang up when asked.
     #[serde(default)]
     pub tells_steps: bool,
@@ -86,12 +90,25 @@ pub struct Live {
     /// How much of its subscriptions is used. Only the person's own computers hear it.
     #[serde(default)]
     pub limits: Vec<Limit>,
+    /// The requests from the computer that asks that went into a running turn there, and that the agent has not read yet.
+    /// None from an older AgentMind, where everything from another computer waits for the end of the turn.
+    #[serde(default)]
+    pub joined: Option<Vec<String>>,
     /// The sessions whose agent does not answer there, so nobody knows what they do. An older AgentMind leaves them out.
     #[serde(default)]
     pub unknown: Vec<String>,
     /// The version of its AgentMind. One from before 0.2 says none.
     #[serde(default)]
     pub version: String,
+}
+
+/// See `Live::choices`.
+#[derive(Debug, Default, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Choices {
+    /// Grows with each change, so that whoever changed something knows whether this has it already.
+    pub at: i64,
+    /// By the ids of `LiveSession`.
+    pub all: Vec<(String, Pick)>,
 }
 
 #[derive(Debug, Default, Clone, PartialEq, Serialize, Deserialize)]
@@ -220,6 +237,10 @@ pub trait Handler: Send + Sync + 'static {
     fn task_modes(&self, _agent: &str) -> Result<Modes, String> {
         Err(NOT_ACCEPTED.into())
     }
+    /// See `Ask::Choose`. Returns `Choices::at` after it. Only asked for a computer that this one `trusts`.
+    fn choose(&self, _session: &str, _pick: Pick, _on: bool, _ago: u64, _sender: &Peer) -> Result<i64, String> {
+        Err(NOT_ACCEPTED.into())
+    }
     /// Ends one turn, by the name that a picture from `follow` gave it, and never another one.
     fn stop(&self, _session: &str, _turn: &str) -> Result<(), String> {
         Err(NOT_ACCEPTED.into())
@@ -324,6 +345,10 @@ impl Handler for () {}
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum Fate {
     Waits,
+    /// The agent has it for its running turn, and reads it after its present step. It travels in `Live::joined`, because an
+    /// older AgentMind would understand nothing of an answer with it.
+    #[serde(skip)]
+    Joined,
     /// The agent has it.
     Sent,
     /// A sentence says why the agent does not.

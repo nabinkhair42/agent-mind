@@ -5,14 +5,14 @@ mod calls;
 mod handler;
 
 pub use calls::Delivery;
-pub use handler::{Changed, Fate, Handler, Live, LiveSession, Paused, Pictures, Work};
+pub use handler::{Changed, Choices, Fate, Handler, Live, LiveSession, Paused, Pictures, Work};
 
 use crate::contact::{cut, receive, why_closed};
 use crate::kept::{dropped, leave};
 use crate::{ANSWER_WAIT, Error, Link, MESSAGE_WAIT, Res, Team};
 use agentmind::attached::Attached;
 use agentmind::live::{Answer, Live as Picture};
-use agentmind::models::Choice;
+use agentmind::models::{Choice, Pick};
 use agentmind::team::Peer;
 use agentmind_changes::{Diff, Scope};
 use iroh::endpoint::{Connection, VarInt};
@@ -159,6 +159,14 @@ pub(crate) enum Ask {
         session: String,
         text: String,
     },
+    /// Chooses the model or the mode for the next message of a session, or takes it back while it still stands. Only for a
+    /// computer whose `Live` has `choices`. `ago` is in milliseconds.
+    Choose {
+        session: String,
+        pick: Pick,
+        on: bool,
+        ago: u64,
+    },
     /// Only for a turn that a picture of `Follow` named, and an older AgentMind names none.
     Stop {
         session: String,
@@ -284,6 +292,7 @@ pub(crate) fn check(ask: &Ask) -> Res<()> {
             return Ok(());
         }
         Ask::Give { file } if file.id.len() + file.name.len() <= MAX_ID => return Ok(()),
+        Ask::Choose { session, pick, .. } if session.len() <= MAX_ID => return Ok(pick.choice().check()?),
         Ask::SessionFiles { session } if session.len() <= MAX_ID => return Ok(()),
         Ask::FindFile { session, from, path } if session.len() <= MAX_ID && from.len() + path.len() <= MAX_ID => {
             return Ok(());
@@ -294,7 +303,8 @@ pub(crate) fn check(ask: &Ask) -> Res<()> {
         {
             return Ok(());
         }
-        Ask::SessionFiles { .. }
+        Ask::Choose { .. }
+        | Ask::SessionFiles { .. }
         | Ask::FindFile { .. }
         | Ask::OpenFile { .. }
         | Ask::Give { .. }

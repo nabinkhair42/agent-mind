@@ -265,21 +265,23 @@ impl Page {
         if stream.is_some() || works {
             // Nobody saw what it does, only that it is busy.
             let unseen = live.doing.is_none() && stream.is_none();
+            let todos = self.to_do(live.since);
             let live = if unseen {
                 Live { doing: Some(if asks { Doing::Asks } else { Doing::Works }), since: self.began, ..live }
             } else {
                 live
             };
-            return (Live { todos: self.to_do(live.since), ..live }, pause);
+            return (Live { todos, ..live }, pause);
         }
         (Live { words: live.words, ..Live::default() }, pause)
     }
 
-    /// The list, when it is one of the turn that began then.
+    /// The list, when it is one of the turn that began then. Without a beginning no turn runs, also when the session still
+    /// counts as busy for a moment.
     fn to_do(&self, since: Option<i64>) -> Vec<Todo> {
         let changed = self.list.as_ref().and_then(|list| list.changed);
         let open = self.todos.iter().any(|todo| todo.state != State::Done);
-        let now = changed.is_some_and(|at| if at == UNKNOWN { open } else { since.is_none_or(|since| at >= since) });
+        let now = changed.is_some_and(|at| if at == UNKNOWN { open } else { since.is_some_and(|since| at >= since) });
         if now { self.todos.clone() } else { Vec::new() }
     }
 

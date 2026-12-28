@@ -1,5 +1,6 @@
 //! A menu to choose one of a few things: its button, and a list above it that can have a field to search in.
 
+use super::parts;
 use super::popup::{INSET, Item, Opener, Opens, Row, floating, menu_row};
 use crate::theme;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
@@ -25,11 +26,16 @@ struct Choices {
     query: String,
     chosen: Option<String>,
     lit: Option<IndexPath>,
+    /// The id of a row that stays, whatever is typed.
+    stays: Option<&'static str>,
 }
 
 impl Choices {
     fn find(&mut self) {
         let fits = |ix: &usize| {
+            if self.stays == Some(self.all[*ix].id.as_str()) {
+                return true;
+            }
             let row =
                 format!("{} {}", self.all[*ix].name, self.all[*ix].note.as_deref().unwrap_or_default()).to_lowercase();
             self.query.split_whitespace().all(|word| row.contains(word))
@@ -49,9 +55,14 @@ impl Choices {
 impl ListDelegate for Choices {
     type Item = ListItem;
 
-    fn perform_search(&mut self, query: &str, _: &mut Window, _: &mut Context<ListState<Self>>) -> Task<()> {
+    fn perform_search(&mut self, query: &str, window: &mut Window, cx: &mut Context<ListState<Self>>) -> Task<()> {
         self.query = query.to_lowercase();
         self.find();
+        // Enter takes what was found, and not the row that is always there. Later, because the list lights its first row now.
+        let found = self.found.iter().position(|ix| self.stays != Some(self.all[*ix].id.as_str())).filter(|at| *at > 0);
+        if let Some(at) = found.filter(|_| !query.is_empty()) {
+            cx.defer_in(window, move |list, window, cx| list.set_selected_index(Some(IndexPath::new(at)), window, cx));
+        }
         Task::ready(())
     }
 
@@ -140,7 +151,7 @@ impl Picker {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let mut choices = Choices { all, found: Vec::new(), query: String::new(), chosen, lit: None };
+        let mut choices = Choices { all, found: Vec::new(), query: String::new(), chosen, lit: None, stays: None };
         choices.find();
         let list = cx.new(|cx| ListState::new(choices, window, cx).searchable(search.is_some()));
         let watch = cx.subscribe_in(&list, window, |this, list, event: &ListEvent, window, cx| match event {
@@ -167,6 +178,12 @@ impl Picker {
             opener: cx.new(Opener::new),
             _watch: watch,
         }
+    }
+
+    /// The row with this id stays, whatever is typed.
+    pub fn keeps(self, id: &'static str, cx: &mut Context<Self>) -> Self {
+        self.list.update(cx, |list, _| list.delegate_mut().stays = Some(id));
+        self
     }
 
     pub fn at_top(self) -> Self {
@@ -268,8 +285,9 @@ impl Picker {
             .trigger(button)
             .content(move |_, window, cx| {
                 let high = theme::CHOICES_MENU.min(window.viewport_size().height * theme::CHOICES_SHARE);
+                let fades = parts::fades(list.read(cx).scroll_handle(), cx.theme().popover, theme::SURFACE_RADIUS);
                 let list = List::new(&list).max_h(high).p(theme::TIGHT).search_placeholder(search);
-                floating(list, cx).w(theme::MENU).ml(-INSET)
+                floating(div().relative().child(list).child(fades), cx).w(theme::MENU).ml(-INSET)
             })
             .into_any_element()
     }

@@ -9,7 +9,7 @@ mod ui;
 use agentmind_desktop::app::App as Backend;
 use agentmind_desktop::drafts::Drafts;
 use agentmind_desktop::kept::Kept;
-use agentmind_desktop::layout::{LastTask, Layout, Place};
+use agentmind_desktop::layout::{LastTask, Layout, Place, Shortcuts};
 use agentmind_engine::Folders;
 use agentmind_engine::start::{Start, VERSION, start};
 use gpui_kit::component::{ActiveTheme as _, TitleBar, v_flex};
@@ -34,9 +34,12 @@ fn main() {
     }
     let folders = Folders::find().map_err(|e| e.to_string());
     let started = folders.as_ref().map_err(String::clone).and_then(|folders| start(folders, SOON));
-    if matches!(started, Ok(Start::Theirs)) {
-        return;
-    }
+    let started = match started {
+        Ok(Start::Theirs) => return,
+        Ok(Start::Mine(engine)) => Ok(Some(read_first(*engine))),
+        Ok(Start::Waiting) => Ok(None),
+        Err(why) => Err(why),
+    };
     std::thread::spawn(ui::folder::find_code);
     // Before the first letter is drawn, because it is read only once.
     #[cfg(target_os = "macos")]
@@ -59,7 +62,7 @@ fn main() {
         theme::paint(layout.accent, cx);
         theme::show(layout.look, None, cx);
         changes_view::bind_keys(cx);
-        ui::bind_keys(cx);
+        ui::bind_keys(Shortcuts::load(), cx);
         ui::menu::handle(cx);
         ui::menu::show(ui::menu::Now { window: true, ..Default::default() }, cx);
         let closed = main.clone();
@@ -71,8 +74,8 @@ fn main() {
         })
         .detach();
         match started {
-            Ok(Start::Mine(engine)) => main.begin(*engine, cx),
-            Ok(_) => main.wait(folders.expect("there was something to wait for"), cx),
+            Ok(Some(engine)) => main.begin(engine, cx),
+            Ok(None) => main.wait(folders.expect("there was something to wait for"), cx),
             Err(why) => {
                 *main.shared.borrow_mut() = Err(why);
                 cx.set_quit_mode(QuitMode::LastWindowClosed);
@@ -80,6 +83,15 @@ fn main() {
         }
         main.open(None, cx);
     });
+}
+
+/// Reads the sessions while the window is still being made, so that its first picture has them. Before the engine begins its
+/// work, because everybody else who opens the graph then waits for who writes into it.
+fn read_first(engine: Backend) -> Arc<Backend> {
+    let engine = Arc::new(engine);
+    let backend = engine.clone();
+    std::thread::spawn(move || backend.first());
+    engine
 }
 
 /// Windows shows notifications by it. The shortcut in packaging/windows/agentmind.nsi has the same one.
@@ -102,7 +114,7 @@ struct Main {
 
 impl Main {
     /// Starts the work. Reads what the person left only now, because the AgentMind before this one may just have saved it.
-    fn begin(self: &Rc<Self>, engine: Backend, cx: &mut App) {
+    fn begin(self: &Rc<Self>, engine: Arc<Backend>, cx: &mut App) {
         let changed = self.changes.0.clone();
         engine.start(move || {
             // A full channel means the window already knows it is out of date.
@@ -117,7 +129,7 @@ impl Main {
         engine.go_on_after_reset(layout.get().after_reset);
         let updates = cx.new(|cx| Updates::new(layout.clone(), cx));
         let shared = ui::Shared {
-            backend: Arc::new(engine),
+            backend: engine,
             drafts: Arc::new(Mutex::new(Drafts::load())),
             said: Default::default(),
             saving: Rc::default(),
@@ -129,6 +141,8 @@ impl Main {
             name: Rc::default(),
             starters: Rc::default(),
             sessions: Rc::default(),
+            tabs: Rc::default(),
+            tab_row: Default::default(),
             kept: Arc::new(Mutex::new(Kept::load())),
             gone: Rc::default(),
             terminals: Rc::default(),
@@ -194,7 +208,7 @@ impl Main {
             let started = cx.background_spawn(async move { start(&folders, Duration::MAX) }).await;
             let waiting = cx.update(|cx| {
                 match started {
-                    Ok(Start::Mine(engine)) => main.begin(*engine, cx),
+                    Ok(Start::Mine(engine)) => main.begin(read_first(*engine), cx),
                     Ok(_) => cx.quit(),
                     Err(why) => *main.shared.borrow_mut() = Err(why),
                 }

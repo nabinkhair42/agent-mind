@@ -89,7 +89,7 @@ impl Session {
             let mut now = held(&self.now);
             now.images = can["promptCapabilities"]["image"] == true;
             now.copies = can["sessionCapabilities"]["fork"].is_object();
-            now.steers = self.provider.steers(hello["agentInfo"]["version"].as_str().unwrap_or_default());
+            now.steers = self.provider.steers(&hello);
             // `session/load` tells the whole conversation once more, and that is no news.
             (now.id, now.replays) = (old.unwrap_or_default().into(), old.is_some());
         }
@@ -234,9 +234,7 @@ impl Session {
     }
 
     fn prompt(&self, now: &mut Now, text: &str, pictures: &[Sent], key: &str, steers: bool) -> Res<u64> {
-        let mut prompt = vec![json!({"type": "text", "text": text})];
-        prompt.extend(pictures.iter().map(|(kind, data)| json!({"type": "image", "mimeType": kind, "data": data})));
-        let (params, mut number) = (json!({"sessionId": now.id, "prompt": prompt}), 0);
+        let (params, mut number) = (words(now, text, pictures), 0);
         let sent = self.link.ask("session/prompt", params, |id| {
             number = id;
             now.prompts.insert(id, Prompt { waits: Some((key.into(), text.into())), steers, watched: !steers });
@@ -260,6 +258,21 @@ impl Session {
         match now.steers {
             Steers::No => Err(format!("{} takes nothing into a running turn.", self.provider.name).into()),
             Steers::Prompts => self.prompt(&mut now, text, pictures, key, true).map(|_| true),
+            Steers::Injects => {
+                let params = words(&now, text, pictures);
+                drop(now);
+                let taken =
+                    self.link.call("_session/steering", params, QUICK).map_err(|failed| self.not_taken(failed))?;
+                match taken["outcome"].as_str() {
+                    Some("injected") => {
+                        held(&self.now).notes.push(Note::Read(key.into()));
+                        Ok(true)
+                    }
+                    // The turn has just ended.
+                    Some("promptRequired") => Ok(false),
+                    _ => Err(UNSURE.into()),
+                }
+            }
             Steers::Asks if !pictures.is_empty() => {
                 Err("Kiro takes no pictures into a running turn. Send this without them, or after the turn.".into())
             }
@@ -267,19 +280,21 @@ impl Session {
                 let params = json!({"sessionId": now.id, "message": text});
                 drop(now);
                 let taken = self.link.call("_session/steer", params, QUICK);
-                let taken = taken.map_err(|failed| {
-                    if failed == Failed::Gone || failed == Failed::Silent {
-                        UNSURE.into()
-                    } else {
-                        self.provider.why(failed, "take this")
-                    }
-                })?;
+                let taken = taken.map_err(|failed| self.not_taken(failed))?;
                 if taken["queued"] != true {
                     return Err("Kiro did not take this into the running turn, so nothing was sent.".into());
                 }
                 held(&self.now).steered(taken["messageId"].as_str().unwrap_or_default(), key);
                 Ok(true)
             }
+        }
+    }
+
+    /// Why words for the running turn did not arrive, or that nobody knows.
+    fn not_taken(&self, failed: Failed) -> String {
+        match failed {
+            Failed::Gone | Failed::Silent => UNSURE.into(),
+            failed => self.provider.why(failed, "take this"),
         }
     }
 
@@ -405,4 +420,11 @@ pub fn hand_over(session: &Session, text: &str, pictures: &[Sent], followup: &Cl
     }
     session.choose(choice)?;
     session.say(text, pictures, &followup.key)
+}
+
+/// What a request takes to give the agent words of a person.
+fn words(now: &Now, text: &str, pictures: &[Sent]) -> Value {
+    let mut prompt = vec![json!({"type": "text", "text": text})];
+    prompt.extend(pictures.iter().map(|(kind, data)| json!({"type": "image", "mimeType": kind, "data": data})));
+    json!({"sessionId": now.id, "prompt": prompt})
 }

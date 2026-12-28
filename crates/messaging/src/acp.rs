@@ -40,6 +40,21 @@ pub fn program(agent: Agent) -> Option<&'static str> {
     provider(agent).map(|provider| provider.program)
 }
 
+/// Its name for a person.
+pub fn name(agent: Agent) -> Option<&'static str> {
+    provider(agent).map(|provider| provider.name)
+}
+
+/// What to start for it, see `Provider::place`.
+pub fn place(agent: Agent) -> Option<String> {
+    provider(agent).map(provider::Provider::place)
+}
+
+/// What the person types in a terminal to sign in.
+pub fn sign_in(agent: Agent) -> Option<&'static str> {
+    provider(agent).map(|provider| provider.sign_in)
+}
+
 /// Asks the program of an agent for its version. None for the others.
 pub fn version(agent: Agent) -> Option<Res<String>> {
     Some(agents::run(&provider(agent)?.place(), &["--version"], None, QUICK).and_then(agents::Output::checked))

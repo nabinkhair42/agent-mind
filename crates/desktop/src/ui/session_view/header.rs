@@ -1,66 +1,31 @@
-//! The row above a session: its title, its state and the button of the side panel.
+//! The row above a session: its title and the button of the side panel.
 
-use super::SessionView;
+use super::{CloseTab, SessionView};
 use crate::theme;
-use crate::ui::icons::{self, mark};
-use crate::ui::parts::{self, Tone};
+use crate::ui::icons;
+use crate::ui::parts;
 use crate::ui::popup::Opens;
 use crate::ui::session_menu::{self};
-use crate::ui::{ToggleChanges, header, header_side, in_bar, secret, window_buttons};
+use crate::ui::{OpenSession, ToggleChanges, WidenPanel, header, in_bar, secret};
+use agentmind_desktop::graph::Session;
 use agentmind_desktop::words;
-use gpui_kit::component::button::Button;
+use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{ActiveTheme as _, Icon, IconName, Sizable as _, h_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
+use std::sync::Arc;
+
+/// The button that closes the tab in front.
+const CROSS: Pixels = px(18.);
 
 impl SessionView {
-    /// The state beside the title. Where the title needs the room, only the agent's icon, and the words under the pointer.
-    pub(super) fn state(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
-        // What an earlier session asks can only be answered on its own page.
-        let earlier = self.session.earlier_one();
-        let show = earlier.clone().map(|earlier| {
-            parts::small(parts::quiet("show-earlier", words::earlier(&earlier)))
-                .on_click(cx.listener(move |this, _, window, cx| this.open(earlier.clone(), None, window, cx)))
-        });
-        let (session, theme) = (earlier.as_ref().unwrap_or(&self.session), cx.theme());
-        let beside = self.changes_seen(window) && !self.narrow(window) && !self.whole && !buttons_at_right(window, cx);
-        let changes = px(if beside { self.shared.layout.get().changes_width } else { 0. });
-        let room = (self.page_width(window) - changes).max(theme::SMALLEST_CONVERSATION)
-            - header_side(&self.shared, window, cx)
-            - theme::NEAR;
-        let (tone, beside) =
-            (Tone::of(session), h_flex().flex_none().gap(theme::CLOSE).text_color(theme.muted_foreground));
-        if room >= theme::WITH_STATE {
-            // The usual one goes without saying.
-            let added = session.account.as_ref().filter(|account| account.id.is_some());
-            return beside
-                .child(mark(session.agent, cx))
-                .children(added.map(|account| div().child(account.name.clone())))
-                .child(parts::badge(tone, words::state(session), cx))
-                .children(show)
-                .into_any_element();
-        }
-        let words = SharedString::from(format!(
-            "{} · {}",
-            words::with_account(words::agent(session.agent).unwrap_or("Unknown agent"), session.account.as_ref()),
-            words::state(session)
-        ));
-        let beside = beside
-            .h(theme::SMALL_BUTTON)
-            .id("state")
-            .role(Role::Image)
-            .aria_label(words.clone())
-            .child(icons::agent(session.agent).with_size(theme::MARK));
-        h_flex()
-            .flex_none()
-            .child(
-                beside
-                    .child(parts::sign(tone, cx))
-                    .tooltip(move |window, cx| Tooltip::new(words.clone()).build(window, cx)),
-            )
-            .children(show)
-            .into_any_element()
+    /// An earlier session of the chat that wants something: what it asks can only be answered on its own page. The state of
+    /// this one stands in the sidebar and in the conversation.
+    fn earlier(&self, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
+        let earlier = self.session.earlier_one()?;
+        let show = parts::small(parts::quiet("show-earlier", words::earlier(&earlier)));
+        Some(show.on_click(cx.listener(move |this, _, window, cx| this.open(earlier.clone(), None, window, cx))))
     }
 
     /// The branch of a worktree, whose name is cut before the title.
@@ -80,6 +45,7 @@ impl SessionView {
     /// Shows or hides the changes. It is in the row of tabs, and in the header while there are no tabs.
     pub(super) fn toggle(&self, window: &Window, cx: &mut Context<Self>) -> Stateful<Div> {
         let words = match (self.narrow(window), self.changes_seen(window)) {
+            (true, true) if self.task.is_some() => "Show the task",
             (true, true) => "Show the conversation",
             (_, false) => "Show the changes",
             (false, true) => "Hide the changes",
@@ -90,18 +56,16 @@ impl SessionView {
     }
 
     /// Gives the panel the whole width, and back.
-    pub(super) fn widen(&self, cx: &mut Context<Self>) -> Button {
+    pub(super) fn widen(&self, cx: &mut Context<Self>) -> Stateful<Div> {
         let (icon, words) = if self.whole {
-            (IconName::Minimize, "Show the conversation too")
+            let task = self.task.is_some();
+            (IconName::Minimize, if task { "Show the task too" } else { "Show the conversation too" })
         } else {
             (IconName::Maximize, "Use the whole width")
         };
-        parts::icon("widen", icon, words).flex_none().on_click(cx.listener(|this, _, window, cx| {
-            this.whole ^= true;
-            // The prompt box may have the focus, and out of sight it would swallow every key.
-            this.focus(window, cx);
-            cx.notify();
-        }))
+        let button = parts::untold("widen", icon, words)
+            .on_click(cx.listener(|this, _, window, cx| this.toggle_whole(window, cx)));
+        parts::keyed(button, words, &WidenPanel, cx)
     }
 
     /// Only the panel is there, and there is room for its tabs beside the title.
@@ -135,9 +99,10 @@ impl SessionView {
             .min_w_0()
             .px(theme::NEAR)
             .border_0()
-            .bg(cx.theme().sidebar_accent)
+            // In a tab, the tab has the color.
+            .bg(if self.shared.tabs.borrow().len() < 2 { cx.theme().sidebar_accent } else { transparent_black() })
             .rounded(theme::ROW_RADIUS)
-            .accessibility_label(format!("{title}, session menu"))
+            .accessibility_label(format!("{title}, {}, session menu", words::state(&self.session)))
             .child(name);
         // shortcut: a short title that only a very narrow window cuts has no tooltip, measure the real room if people miss it.
         let run = TextRun {
@@ -167,22 +132,92 @@ impl SessionView {
         menu.child(Opens::new("title", "Session", &view, rows, button).wide(theme::TITLE, theme::TITLE))
     }
 
-    pub(super) fn header(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let content = h_flex()
-            .flex_1()
+    /// The title. With more than one session open, a tab for each, as in the side panel.
+    fn sessions(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
+        let open = self.shared.tabs.borrow().clone();
+        if open.len() < 2 {
+            return self.title(window, cx).into_any_element();
+        }
+        let tabs: Vec<_> = open
+            .iter()
+            .map(|session| {
+                if !session.is(&self.session.id) {
+                    return self.other(session, cx).into_any_element();
+                }
+                let close = Button::new("close-session")
+                    .ghost()
+                    .size(CROSS)
+                    .mr(theme::TIGHT)
+                    .rounded(theme::SMALL_RADIUS)
+                    .icon(Icon::new(IconName::Close).with_size(theme::MARK))
+                    .accessibility_label("Close the tab")
+                    .tooltip("Close the tab. The session goes on")
+                    .on_click(cx.listener(move |_, _, _, cx| cx.emit(CloseTab)));
+                h_flex()
+                    .flex_none()
+                    .rounded(theme::ROW_RADIUS)
+                    .bg(cx.theme().sidebar_accent)
+                    .child(self.title(window, cx))
+                    .child(close)
+                    .into_any_element()
+            })
+            .collect();
+        let scroll = &self.shared.tab_row;
+        let row = h_flex()
+            .id("sessions")
+            .role(Role::TabList)
+            .aria_label("Open sessions")
             .min_w_0()
-            .gap(px(10.))
-            .text_size(theme::SMALL)
-            .child(self.title(window, cx))
-            .child(self.state(window, cx))
-            .children(self.worktree(cx))
+            .gap(theme::TIGHT)
+            .overflow_x_scroll()
+            .track_scroll(scroll)
+            .children(tabs);
+        let gone = -scroll.offset().x;
+        h_flex()
+            .relative()
+            .flex_shrink_1()
+            .min_w_0()
+            .child(in_bar(row).flex().flex_shrink_1().min_w_0())
+            .children(parts::fade_sides(gone, scroll.max_offset().x - gone, cx.theme().title_bar))
+            .into_any_element()
+    }
+
+    /// The tab of a session that is not on the page. Its state stands in the sidebar only.
+    fn other(&self, session: &Arc<Session>, cx: &mut Context<Self>) -> Button {
+        let id = session.id.clone();
+        let title = SharedString::from(session.title.clone());
+        let name = div().max_w(theme::BRANCH).text_color(cx.theme().muted_foreground);
+        let name = name.child(secret::line("tab", &title, cx));
+        Button::new(ElementId::Name(format!("tab:{id}").into()))
+            .ghost()
+            .flex_none()
+            .h(theme::SEND)
+            .px(theme::NEAR)
+            .rounded(theme::ROW_RADIUS)
+            .role(Role::Tab)
+            .accessibility_label(format!("{title}, {}", words::state(session)))
+            .tooltip(title)
+            .child(name.text_size(theme::BODY))
+            .on_click(cx.listener(move |_, _, _, cx| cx.emit(OpenSession { id: id.clone(), hit: None })))
+    }
+
+    pub(super) fn header(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        // The usual one goes without saying.
+        let account = self.session.account.as_ref().filter(|account| account.id.is_some());
+        let muted = div().min_w_0().max_w(theme::BRANCH).truncate().text_color(cx.theme().muted_foreground);
+        let content = h_flex().flex_1().min_w_0().gap(px(10.)).text_size(theme::SMALL);
+        let content = if self.task.is_some() {
+            content
+        } else {
+            content
+                .child(self.sessions(window, cx))
+                .children(account.map(|account| muted.child(account.name.clone())))
+                .children(self.earlier(cx))
+                .children(self.worktree(cx))
+        };
+        let content = content
             .when(!self.changes_seen(window), |d| d.child(div().flex_1()).child(in_bar(self.toggle(window, cx))))
             .when(self.in_one_row(window), |d| d.child(self.tabs(window, cx).pl(theme::CLOSE)));
         header(content, &self.shared, window, cx).into_any_element()
     }
-}
-
-/// Always on Windows, and on Linux when the app draws them there. The page header then goes over the panel too.
-pub(super) fn buttons_at_right(window: &Window, cx: &App) -> bool {
-    cfg!(windows) || !window_buttons(window, cx)[1].is_empty()
 }

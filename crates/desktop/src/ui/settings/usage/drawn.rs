@@ -17,7 +17,8 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 /// The number of this computer among those of `App::usage`.
-const THIS: i64 = 0;
+pub(super) const THIS: i64 = 0;
+const CLEAR: &str = "Clear filters";
 
 impl Usage {
     /// The tokens or what they would cost, whichever the page shows.
@@ -82,6 +83,10 @@ impl Usage {
                 .gap(theme::TIGHT)
                 .child(Picker::draw(&self.agent, "", agent_row(agent).1, None, false, cx))
                 .children(from)
+                .children(self.filtered(cx).then(|| {
+                    parts::icon("clear-filters", assets::IconName::Close, CLEAR)
+                        .on_click(cx.listener(|this, _, _, cx| this.clear(cx)))
+                }))
         });
         let (name, times) = (
             heading(Page::Usage, cx).p_0(),
@@ -212,35 +217,42 @@ impl Usage {
         }
     }
 
-    /// One bar of four greys. The words below it say the same, in the same order.
+    /// One bar, as in Tallwatch. The words below it say the same, in the same order, and the pointer tells the share.
     fn kinds(&self, cx: &App) -> Div {
         let all = self.n(&self.sums.total);
-        let greys = theme::kinds(cx.theme()).into_iter().chain([cx.theme().border]);
+        let colors = theme::kinds(cx.theme()).into_iter().chain([cx.theme().muted_foreground]);
         let kinds = ["Input", "Cache read", "Cache write", "Output", "Not split"]
             .into_iter()
             .zip(self.by_kind())
             .filter(|(name, n)| *n > 0 || *name != "Not split");
-        let kinds: Vec<_> = kinds.zip(greys).collect();
-        let parts = kinds.iter().filter(|((_, n), _)| *n > 0).map(|((_, n), grey)| {
+        let kinds: Vec<_> = kinds.zip(colors).collect();
+        let parts = kinds.iter().filter(|((_, n), _)| *n > 0).map(|((name, n), color)| {
+            let says = SharedString::from(format!("{name} {}", words::share(*n, all)));
             // A small part can still be seen, and the others give the room for it.
             div()
+                .id(*name)
                 .h_full()
                 .flex_basis(relative(*n as f32 / all as f32))
                 .flex_shrink_1()
                 .min_w(theme::LEAST_KIND)
-                .rounded(px(2.))
-                .bg(*grey)
+                .rounded_full()
+                .bg(*color)
+                .tooltip(move |window, cx| Tooltip::new(says.clone()).build(window, cx))
         });
         let bar = div()
             .flex()
             .w_full()
-            .h(theme::KINDS)
+            // The track around the parts.
+            .h(theme::KINDS + px(6.))
+            .p(px(2.))
             .gap(px(2.))
-            .rounded(theme::SMALL_RADIUS)
-            .overflow_hidden()
+            .rounded_full()
+            .border_1()
+            .border_color(cx.theme().border)
+            .bg(cx.theme().muted.opacity(0.5))
             .children(parts);
-        let legend = kinds.iter().map(|((name, n), grey)| {
-            let mark = div().flex_none().size(theme::CLOSE).rounded(px(2.)).bg(*grey);
+        let legend = kinds.iter().map(|((name, n), color)| {
+            let mark = div().flex_none().size(theme::CLOSE).rounded(px(2.)).bg(*color);
             h_flex()
                 .gap(theme::CLOSE)
                 .child(mark)
@@ -401,9 +413,21 @@ impl Render for Usage {
             .child("Antigravity, Kiro and Cursor write down no tokens, so they are missing here.");
         let content = v_flex().gap(theme::WIDE * 1.5);
         if self.sums.total.tokens.total() == 0 {
-            let counting = if used.complete { "No tokens in this time." } else { "Still counting older sessions" };
-            return page
-                .child(content.child(div().id("usage-state").role(Role::Status).child(counting)).child(missing));
+            let filtered = self.filtered(cx);
+            let counting = match used.complete {
+                false => "Still counting older sessions",
+                true if filtered => "No tokens for these filters in this time.",
+                true => "No tokens in this time.",
+            };
+            let clear = filtered.then(|| {
+                parts::small(parts::normal("clear-all", CLEAR)).on_click(cx.listener(|this, _, _, cx| this.clear(cx)))
+            });
+            let state = v_flex()
+                .items_start()
+                .gap(theme::NEAR)
+                .child(div().id("usage-state").role(Role::Status).child(counting))
+                .children(clear);
+            return page.child(content.child(state).child(missing));
         }
         page.child(
             content

@@ -1,12 +1,13 @@
 //! What a new task or a follow-up can choose, and how a task, a fork or an edit starts.
 
 use super::work::shown_path;
-use super::{App, Choice, HERE, Mode, Model, Modes, Reply, hide, text, there};
+use super::{App, Choice, HERE, Mode, Model, Modes, Pick, Reply, hide, text, there};
 use crate::graph::Agent;
 use crate::team::give;
 use agentmind::models::is_id;
 use agentmind::steps;
 use agentmind::store::{Store, held};
+use agentmind::team::from_computer;
 use agentmind_messaging as messaging;
 use agentmind_messaging::facts::FIRST;
 use agentmind_sync::{self as sync, Delivery, Near};
@@ -89,6 +90,39 @@ impl App {
             ));
         }
         crate::team::session_models(&self.folders, session.trim_start_matches("session:"))
+    }
+
+    /// What is chosen for the next message of a session, a model, a mode or both, on whichever device of this person that was.
+    /// None when only this window knows it: the session is a teammate's, or its device is offline or has an older AgentMind.
+    /// Only looks at what is in memory, like `modes`.
+    pub fn picks(&self, session: &str) -> Option<Vec<Pick>> {
+        let near = self.team.near();
+        if from_computer(session).is_none() {
+            let mine = |id: &str| near.iter().any(|near| near.mine && near.peer.id == id);
+            return self.choices.here(session.trim_start_matches("session:"), mine);
+        }
+        let (computer, there) = self.on(session)?;
+        self.choices.there(near.iter().find(|near| near.peer.id == computer)?, &there)
+    }
+
+    /// Tells this person's other devices that something was chosen for the next message of a session, or taken back. The one
+    /// with the session hears it when it is online. A teammate's never does. Only changes what is in memory.
+    pub fn pick(&self, session: &str, pick: Pick, on: bool) {
+        if from_computer(session).is_none() {
+            let session = session.trim_start_matches("session:");
+            self.choices.choose(session, pick.clone(), on, 0, None);
+            self.choices.at_once(session, pick, on);
+        } else if let Some((computer, there)) = self.on(session)
+            && self.team.near().iter().any(|near| near.mine && near.peer.id == computer)
+        {
+            self.choices.choose_there(&computer, &there, pick, on);
+        }
+    }
+
+    /// Like `elsewhere`, from what is in memory.
+    fn on(&self, session: &str) -> Option<(String, String)> {
+        let computer = held(&self.numbers).get(&from_computer(session)?).cloned()?;
+        Some((computer, session.split_once('/')?.1.into()))
     }
 
     /// Can take half a minute: the agent has to start before it says which session it is. `account` is as in `models`. Another
@@ -186,12 +220,12 @@ pub(super) fn starts_there(near: &Near) -> Vec<Agent> {
     first.chain(near.live.starts.iter().filter(|_| near.mine)).filter_map(|name| Agent::named(name)).collect()
 }
 
-fn their_modes(modes: Modes) -> Modes {
+pub(crate) fn their_modes(modes: Modes) -> Modes {
     modes.from_there(|text| shown_path(text.trim()).chars().take(100).collect())
 }
 
 /// The names come from the other computer, like those of `their_folders`, and so do the ids.
-pub(super) fn their_models(models: Vec<Model>) -> Vec<Model> {
+pub(crate) fn their_models(models: Vec<Model>) -> Vec<Model> {
     let short = |name: &str| shown_path(name.trim()).chars().take(100).collect::<String>();
     let models = models.into_iter().filter(|model| is_id(&model.id)).take(200);
     let model = |mut model: Model| {

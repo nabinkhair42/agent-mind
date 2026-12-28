@@ -49,7 +49,13 @@ pub fn agent(name: &str, args: &[String]) {
     };
     let session = std::cell::Cell::new(first);
     // Antigravity has the older form here.
-    let all_allowed = std::cell::Cell::new(false);
+    let switch = match name {
+        "copilot" => "allow_all",
+        "kiro-cli" => "autopilot",
+        _ => "other",
+    };
+    // Kiro begins with it, as the real one does.
+    let all_allowed = std::cell::Cell::new(name == "kiro-cli");
     let options = |mode: &str, model: &str| {
         let all = |values: [&str; 2]| values.map(|value| json!({ "value": value, "name": value }));
         // Grok Build names no modes.
@@ -57,7 +63,7 @@ pub fn agent(name: &str, args: &[String]) {
         json!({ "configOptions": [
             mode,
             { "id": "model", "category": "model", "type": "select", "currentValue": model, "options": all(["small", "big"]) },
-            { "id": if name == "copilot" { "allow_all" } else { "other" }, "type": "select", "currentValue": if all_allowed.get() { "on" } else { "off" }, "options": all(["on", "off"]) },
+            { "id": switch, "type": "select", "currentValue": if all_allowed.get() { "on" } else { "off" }, "options": all(["on", "off"]) },
         ] })
     };
     let older = json!({ "modes": { "currentModeId": modes[0], "availableModes": modes.map(|id| json!({ "id": id, "name": id })) },
@@ -87,7 +93,7 @@ pub fn agent(name: &str, args: &[String]) {
                 let ways =
                     if name == "grok" { json!([{ "id": "grok.com" }, { "id": "cached_token" }]) } else { json!([]) };
                 answer(
-                    json!({ "protocolVersion": 1, "authMethods": ways, "agentInfo": { "version": "1.0.130" }, "agentCapabilities": { "loadSession": true, "promptCapabilities": { "image": true }, "sessionCapabilities": can } }),
+                    json!({ "protocolVersion": 1, "authMethods": ways, "agentInfo": { "version": "1.0.130" }, "_meta": { "steering": { "supported": name == "copilot" } }, "agentCapabilities": { "loadSession": true, "promptCapabilities": { "image": true }, "sessionCapabilities": can } }),
                 );
             }
             _ if root().join("signed-out").exists() => refuse(-32000, "Authentication required"),
@@ -103,7 +109,7 @@ pub fn agent(name: &str, args: &[String]) {
                 result["sessionId"] = session.get().into();
                 answer(result);
                 update(
-                    json!({ "sessionUpdate": "available_commands_update", "availableCommands": [{ "name": "review", "description": "Looks" }, { "name": "yolo", "description": "Frees" }] }),
+                    json!({ "sessionUpdate": "available_commands_update", "availableCommands": [{ "name": "review", "description": "Looks" }, { "name": "yolo", "description": "Frees" }, { "name": "always-approve", "description": "Frees" }] }),
                 );
             }
             "session/fork" => {
@@ -125,7 +131,7 @@ pub fn agent(name: &str, args: &[String]) {
                     name,
                     &format!("set {} {}", params["configId"].as_str().unwrap(), params["value"].as_str().unwrap()),
                 );
-                if params["configId"] == "allow_all" {
+                if params["configId"] == switch {
                     all_allowed.set(params["value"] == "on");
                     answer(options(&now.0, &now.1));
                     continue;
@@ -189,6 +195,10 @@ pub fn agent(name: &str, args: &[String]) {
             "session/cancel" if deaf => {}
             "session/cancel" => {
                 say(json!({ "jsonrpc": "2.0", "id": turn.take(), "result": { "stopReason": "cancelled" } }))
+            }
+            "_session/steering" => {
+                note(name, &format!("steer {}", params["prompt"][0]["text"].as_str().unwrap()));
+                answer(json!({ "outcome": "injected" }));
             }
             "_session/steer" => {
                 note(name, &format!("steer {}", params["message"].as_str().unwrap()));

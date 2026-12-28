@@ -2,6 +2,7 @@
 
 use super::Chooser;
 use crate::theme;
+use crate::ui::command;
 use crate::ui::composer::outside;
 use crate::ui::icons;
 use crate::ui::parts::Tone;
@@ -35,7 +36,9 @@ pub fn with_chips(text: Textarea, chooser: &Entity<Chooser>) -> Textarea {
         let chooser = chooser.read(cx);
         let (shared, drafts) = (&chooser.shared, chooser.shared.drafts());
         let (icon, beside) = match drafts.named.get(name.as_ref()) {
-            Some(Named::File(path)) => (icon(path), Beside::Words(shown(path).unwrap_or(path).to_string().into())),
+            Some(Named::File(path)) => {
+                (command::icon_of(path), Beside::Words(shown(path).unwrap_or(path).to_string().into()))
+            }
             Some(Named::Session { id, .. }) => {
                 let session = shared.sessions.borrow().iter().find(|session| session.is(id)).cloned();
                 let icon = icons::agent(session.as_ref().and_then(|session| session.agent));
@@ -72,17 +75,4 @@ pub(super) fn token(name: &str, what: Option<&Named>) -> InlineToken {
         _ => name.trim_start_matches('@').trim_matches('"'),
     };
     InlineToken::new(name.to_string(), name.to_string()).with_label(label.to_string())
-}
-
-pub(super) fn icon(path: &str) -> Icon {
-    let code = path.rsplit_once('.').is_some_and(|(_, end)| {
-        !matches!(end, "md" | "txt" | "pdf" | "csv" | "png" | "jpg" | "svg") && !end.contains('/')
-    });
-    Icon::new(if path.ends_with('/') {
-        Lucide::Folder
-    } else if code {
-        Lucide::FileCode
-    } else {
-        Lucide::File
-    })
 }

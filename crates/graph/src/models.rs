@@ -1,5 +1,6 @@
 //! Which model an agent uses, how hard it thinks, and what a person chose for a task.
 
+use crate::modes::Mode;
 use serde::{Deserialize, Serialize};
 
 /// A model that an agent offers for a new task.
@@ -54,6 +55,61 @@ impl Choice {
         let mut lines = body.split('\n');
         Self::new(lines.next(), lines.next())
     }
+}
+
+/// One thing that a person chose for the next message of a session.
+#[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
+pub enum Pick {
+    /// With its effort.
+    Model(Model, Option<String>),
+    Mode(Mode),
+}
+
+impl Pick {
+    pub fn choice(&self) -> Choice {
+        match self {
+            Self::Model(model, effort) => {
+                Choice { model: Some(model.id.clone()), effort: effort.clone(), ..Choice::default() }
+            }
+            Self::Mode(mode) => Choice { mode: Some(mode.id.clone()), ..Choice::default() },
+        }
+    }
+
+    /// Whether both are a model, or both a mode.
+    pub fn is_like(&self, other: &Self) -> bool {
+        std::mem::discriminant(self) == std::mem::discriminant(other)
+    }
+
+    /// Whether both are the same, whatever their names say.
+    pub fn is(&self, other: &Self) -> bool {
+        self.choice() == other.choice()
+    }
+
+    /// Whether a message with this choice brings it.
+    pub fn is_in(&self, choice: &Choice) -> bool {
+        match self {
+            Self::Model(..) => Choice { mode: None, ..choice.clone() } == self.choice(),
+            Self::Mode(mode) => choice.mode.as_ref() == Some(&mode.id),
+        }
+    }
+}
+
+/// Whether a session works with this model and effort, as its own record says it. That can add to the name of the model how
+/// much it reads, and not every agent writes the effort down.
+pub fn is_used(model: &Model, effort: Option<&str>, used: Option<&str>, used_effort: Option<&str>) -> bool {
+    used.is_some_and(|used| same(&model.name, used))
+        && (used_effort.is_none() || effort.is_none() || effort == used_effort)
+}
+
+/// Whether two names mean one model: they can differ in what stands in brackets behind them.
+pub fn same(one: &str, other: &str) -> bool {
+    let bare = |name: &str| {
+        name.split([' ', '(', '['])
+            .filter(|word| !word.is_empty() && !word.ends_with([')', ']']))
+            .map(String::from)
+            .collect::<Vec<_>>()
+    };
+    bare(one) == bare(other)
 }
 
 /// Whether a text can be the id of a model, an effort or a mode. It ends up on a command line and can come from another computer,

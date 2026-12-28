@@ -157,7 +157,7 @@ impl App {
         record.map_or(Ok(None), |record| record.output(step).map_err(text))
     }
 
-    fn steps_there(&self, computer: &str, message: &str) -> Reply<Option<Vec<graph::Step>>> {
+    pub(super) fn steps_there(&self, computer: &str, message: &str) -> Reply<Option<Vec<graph::Step>>> {
         self.tells_steps(computer)?;
         let steps = self.team.ask(computer, async |team| team.steps(computer, message).await)?;
         Ok(steps.map(|steps| steps.into_iter().take(MOST_STEPS).map(steps::checked).collect()))

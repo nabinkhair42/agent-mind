@@ -88,6 +88,10 @@ pub(super) fn upgrade(conn: &mut Connection) -> Result<()> {
         // What another session of Claude Code wrote to one was left out.
         tx.execute_batch("UPDATE source SET size = -1, hash = 0 WHERE path LIKE '%.jsonl' AND path NOT LIKE '%rollout-%' AND path NOT LIKE '%subagents%'")?;
     }
+    if tx.execute("INSERT OR IGNORE INTO meta VALUES ('session_folders', '1')", [])? > 0 {
+        // Nobody knew the folder of these. Without a size only their end is looked at once more, not all of it.
+        tx.execute_batch("UPDATE source SET size = -1 WHERE cwd = '' AND (path LIKE '%agent-transcripts%' OR path LIKE '%transcript.jsonl' OR path LIKE '%transcript_full.jsonl')")?;
+    }
     tx.execute_batch("DROP INDEX IF EXISTS node_session_scan")?; // It lacked the model.
     upgrade_follow_ups(&tx)?;
     let ahead = format!("kind IN ('session', 'message', 'commit', 'project', 'file') AND at >= {LATEST_TIME}");
@@ -148,6 +152,9 @@ fn upgrade_follow_ups(tx: &Transaction) -> Result<()> {
              UPDATE follow_up SET noted = CASE WHEN status LIKE 'failed%' THEN 'failed' WHEN status = 'given' THEN 'sending' ELSE status END;",
         )?;
     }
+    if lacks("back")? {
+        tx.execute_batch("ALTER TABLE follow_up ADD COLUMN back INTEGER")?;
+    }
     Ok(())
 }
 
@@ -184,6 +191,7 @@ pub(super) fn clean_again(conn: &mut Connection) -> Result<()> {
         for (path, title) in titles {
             tx.execute("UPDATE source SET title = ?2 WHERE path = ?1", [path, secrets::clean(&title)])?;
         }
+        tx.execute("DELETE FROM shown", [])?;
         clean_names(&tx)?; // After the titles: the old ones have come into it.
         let mut thoughts = tx.prepare("SELECT rowid, title FROM thought WHERE title <> ''")?;
         let thoughts =

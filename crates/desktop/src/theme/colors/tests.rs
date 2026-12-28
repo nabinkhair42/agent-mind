@@ -63,12 +63,6 @@ fn text_can_be_read_wherever_it_stands() {
             [c.canvas, c.composer, c.raised].iter().all(|below| contrast(amber, parse(below)) >= 3.),
             "{look}: the amber ring"
         );
-        // The parts of the bar by type, against the page and against each other.
-        let greys = KIND_GREYS[(look == "dark") as usize].map(|grey| parse(&format!("#{grey:06x}")));
-        for (ix, grey) in greys.iter().enumerate() {
-            assert!(contrast(*grey, parse(c.canvas)) >= 3., "{look}: part {ix} on the page");
-            assert!(greys[..ix].iter().all(|other| contrast(*grey, *other) >= 1.6), "{look}: part {ix} beside another");
-        }
         // The word for a state, on its tint.
         for (color, below) in [c.accent, c.added, c.danger, c.quiet]
             .iter()

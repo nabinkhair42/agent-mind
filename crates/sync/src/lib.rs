@@ -20,7 +20,7 @@ pub use error::{Error, Res};
 pub use files::{NEEDS_NEW, Opened, What};
 pub use invites::{INVITE_LIFE, Invited, only_nearby};
 pub use nearby::{Found, Looking, Nearby, Over, Step, Why, shown_name};
-pub use questions::{Changed, Delivery, Fate, Handler, Live, LiveSession, ONLY_MINE, Paused, Work};
+pub use questions::{Changed, Choices, Delivery, Fate, Handler, Live, LiveSession, ONLY_MINE, Paused, Work};
 
 use agentmind::store::{Store, held};
 use agentmind::team::{Apart, Peer};

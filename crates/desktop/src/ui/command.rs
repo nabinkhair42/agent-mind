@@ -5,7 +5,9 @@ use super::{icons, now, parts, secret};
 use crate::theme;
 use agentmind_desktop::graph::{Hit, Session};
 use agentmind_desktop::kept::Kept;
+use agentmind_desktop::mention::{self, File};
 use agentmind_desktop::words;
+use gpui_kit::assets::IconName as Lucide;
 use gpui_kit::component::{ActiveTheme as _, Icon, Sizable as _, h_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -28,6 +30,33 @@ pub struct Says {
     pub beside: Option<(AnyElement, String)>,
     /// All of it for a screen reader.
     pub label: String,
+}
+
+/// The icon of a file or a folder by its name.
+pub fn icon_of(path: &str) -> Icon {
+    let code = path.rsplit_once('.').is_some_and(|(_, end)| {
+        !matches!(end, "md" | "txt" | "pdf" | "csv" | "png" | "jpg" | "svg") && !end.contains('/')
+    });
+    Icon::new(if path.ends_with('/') {
+        Lucide::Folder
+    } else if code {
+        Lucide::FileCode
+    } else {
+        Lucide::File
+    })
+}
+
+/// What the row of a file says. What fits in the name is marked there, and else in the folder.
+pub fn file(file: &File, words: &str, cx: &App) -> Says {
+    let ((name_of, folder), words) = (file.parts(), words.trim_end_matches('/'));
+    let marks = mention::marks(name_of, words.rsplit('/').next().unwrap_or_default());
+    let place = if marks.is_empty() || words.contains('/') {
+        mention::marks(folder, words.rsplit_once('/').map_or(words, |(folder, _)| folder))
+    } else {
+        Vec::new()
+    };
+    let beside = (!folder.is_empty()).then(|| (name(folder, place, cx), String::new()));
+    Says { icon: icon_of(&file.path), name: name(name_of, marks, cx), beside, label: file.path.clone() }
 }
 
 /// One row: its icon, its words, and quiet details at the right end. Of these the first is cut when it is long, never the

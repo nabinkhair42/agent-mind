@@ -90,9 +90,9 @@ impl Now {
         }))
     }
 
-    /// Copilot's own switch for its mode without checks.
+    /// Copilot's own switch for its mode without checks, and Kiro's for changing files unasked, which is on in every new session.
     fn switch(&self) -> Option<&Value> {
-        self.options.iter().find(|option| option["id"] == "allow_all")
+        self.options.iter().find(|option| option["id"] == "allow_all" || option["id"] == "autopilot")
     }
 
     /// What takes a session back that would do everything unasked, unless the person wants that. Nobody sits beside it to stop

@@ -6,6 +6,7 @@ use super::read::{Body, Shown};
 use super::words::Group;
 use super::{Changes, Jump, leave_files};
 use crate::theme;
+use crate::ui::parts;
 use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::component::diff::{DiffLinePosition, DiffSide};
 use gpui_kit::component::list::{List, ListEvent, ListState};
@@ -189,9 +190,11 @@ impl Changes {
         }
         let list = self.list.as_ref()?.0.clone();
         list.update(cx, |list, _| list.delegate_mut().show(shown));
+        let fades = parts::fades(list.read(cx).scroll_handle(), cx.theme().title_bar, px(0.));
         let list = List::new(&list).p(theme::ROW_SIDE).search_placeholder("Filter files");
         Some(
             div()
+                .relative()
                 .flex_none()
                 .w(theme::FILE_LIST)
                 .h_full()
@@ -199,7 +202,8 @@ impl Changes {
                 .border_l_1()
                 .border_t_1()
                 .border_color(cx.theme().border)
-                .child(list),
+                .child(list)
+                .child(fades),
         )
     }
 

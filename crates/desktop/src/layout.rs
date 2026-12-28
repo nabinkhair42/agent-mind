@@ -103,6 +103,8 @@ pub struct Layout {
     pub sidebar_width: f32,
     /// The side panel. Its old name, `changes_shown`, said yes for people who had never chosen.
     pub panel_open: bool,
+    /// Its open tabs, by the number of `Tab` in `ui/session_view.rs`.
+    pub tabs: [bool; 7],
     pub changes_width: f32,
     pub side_by_side: bool,
     /// Long lines of a diff go on below instead of to the right.
@@ -133,6 +135,7 @@ impl Default for Layout {
             sidebar_open: true,
             sidebar_width: 257.,
             panel_open: false,
+            tabs: [true, false, false, false, false, false, false],
             changes_width: 480.,
             side_by_side: false,
             wrap: false,
@@ -181,6 +184,21 @@ impl LastTask {
 
     pub fn save(&self) {
         save("new-task.json", self)
+    }
+}
+
+/// The shortcuts that the person changed, by the name of the action: other keys, or None for no keys. Only what was changed, so
+/// new first keys reach everybody else.
+#[derive(Clone, PartialEq, Debug, Default, Serialize, Deserialize)]
+pub struct Shortcuts(pub BTreeMap<String, Option<String>>);
+
+impl Shortcuts {
+    pub fn load() -> Self {
+        load("shortcuts.json")
+    }
+
+    pub fn save(&self) {
+        save("shortcuts.json", self)
     }
 }
 

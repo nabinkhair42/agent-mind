@@ -1,6 +1,7 @@
 //! The files and pictures that an agent names in its text, on this computer or on another one of the same person. Which of
 //! them open, `agentmind_engine::files` says, and nothing is fetched from the internet.
 
+mod in_chat;
 mod in_text;
 
 use super::picture::{Shot, with_menu};
@@ -12,6 +13,7 @@ use agentmind_desktop::pictures::{self, Sent};
 use gpui_kit::component::{ActiveTheme as _, Icon, IconName, Sizable as _, h_flex, tooltip::Tooltip, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
+pub use in_chat::{Place, Spot, Which};
 pub use in_text::{InFile, InPicture, in_line};
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -136,6 +138,11 @@ impl Files {
 
     pub fn changed(&mut self, files: &[String]) {
         self.changed = files.to_vec();
+    }
+
+    /// Where a text or a picture of a conversation stands.
+    pub fn spot(&self, backend: &Arc<Backend>, session: String, message: i64) -> Spot {
+        Spot { backend: backend.clone(), at: self.at.clone(), session, message }
     }
 
     fn changes_of(&self, path: &str) -> Option<&String> {
@@ -355,10 +362,7 @@ impl Files {
 
     /// A picture that an agent wrote into its text.
     fn shot(&self, url: &str, name: SharedString) -> Option<Shot> {
-        let at = self.at.clone()?;
-        let named = files::linked(url)?;
-        let from = self.from.clone();
-        Some(Shot::new(name, at.folder().is_some(), move || at.picture(&from, &named.path)))
+        named_shot(self.at.as_ref()?, &self.from, url, name)
     }
 
     /// The size of a picture that can be shown, and itself once it was read.
@@ -379,6 +383,17 @@ impl Files {
     }
 }
 
+/// The picture that a text in the file `from` names.
+fn named_shot(at: &Root, from: &str, url: &str, name: SharedString) -> Option<Shot> {
+    let (at, from, named) = (at.clone(), from.to_string(), files::linked(url)?);
+    Some(Shot::new(name, at.folder().is_some(), move || at.picture(&from, &named.path)))
+}
+
+/// What the picture at `ix` of so many is called, which have no names.
+fn label(ix: usize, count: usize) -> String {
+    if count == 1 { "Picture".into() } else { format!("Picture {} of {count}", ix + 1) }
+}
+
 /// One of these pictures.
 fn shot(backend: &Arc<Backend>, (whose, ix): (&Whose, usize), name: String) -> Shot {
     let (backend, whose) = (backend.clone(), whose.clone());
@@ -388,14 +403,8 @@ fn shot(backend: &Arc<Backend>, (whose, ix): (&Whose, usize), name: String) -> S
 }
 
 /// The `count` pictures that a person sent with a message, or that came back from a step. Each has its place from the start, so nothing jumps. Those on
-/// another computer are words until it gave them.
-pub fn small_pictures(
-    files: &Entity<Files>,
-    backend: &Arc<Backend>,
-    whose: &Whose,
-    count: usize,
-    cx: &App,
-) -> Stateful<Div> {
+/// another computer are words until it gave them. `spot` is where they stand.
+pub fn small_pictures(files: &Entity<Files>, spot: &Spot, whose: &Whose, count: usize, cx: &App) -> Stateful<Div> {
     // Else the pictures of two messages have the same ids, and one takes the clicks of the other.
     let row = h_flex().id(ElementId::from(format!("pictures-{whose:?}"))).flex_wrap().gap(theme::CLOSE);
     let read = files.read(cx).small.get(whose);
@@ -416,7 +425,7 @@ pub fn small_pictures(
     }
     let read = read.and_then(|read| read.pictures.as_ref());
     row.children((0..count).map(|ix| {
-        let label = if count == 1 { "Picture".into() } else { format!("Picture {} of {count}", ix + 1) };
+        let label = label(ix, count);
         let tile = v_flex()
             .id(("sent", ix))
             .role(Role::Image)
@@ -430,7 +439,7 @@ pub fn small_pictures(
         match read.map(|read| read.get(ix).cloned().flatten()) {
             None => tile,
             Some(Some(image)) => {
-                let shot = shot(backend, (whose, ix), label);
+                let shot = shot(&spot.backend, (whose, ix), label).among(spot, Which::Of(whose.clone(), ix));
                 let open = shot.clone();
                 // It can be read again once the agent has written it down.
                 tile.when(!whose.pending(), |d| {

@@ -37,6 +37,8 @@ pub struct Message {
     pub agent: Option<Agent>,
     /// The first message of a session that goes on with the one above it.
     pub goes_on: bool,
+    /// The model that the session goes on with from this question on, when it had another one before.
+    pub model: Option<String>,
 }
 
 /// All that an agent thought before one message.
@@ -138,6 +140,17 @@ pub fn messages(conn: &Connection, session: &str, place: Place) -> Result<Page> 
         page.messages.iter_mut().for_each(|message| message.goes_on = Some(message.key) == first);
     }
     Ok(page)
+}
+
+/// Every message of a session, oldest first: its key, its id, whether a person wrote it, and its text when that can have a
+/// picture.
+pub fn with_pictures(conn: &Connection, session: &str) -> Result<Vec<(i64, String, bool, String)>> {
+    conn.prepare_cached(
+        "SELECT n.rowid, n.id, n.label = 'user', iif(n.body LIKE '%![%' OR n.body LIKE '%<img%' OR n.body LIKE '%[Picture]%', n.body, '')
+         FROM edge e JOIN node n ON n.id = e.src WHERE e.dst = ?1 AND e.rel = 'said_in' ORDER BY n.at, n.rowid",
+    )?
+    .query_map([session], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?
+    .collect()
 }
 
 fn first(conn: &Connection, session: &str) -> Result<Option<i64>> {
@@ -272,6 +285,24 @@ fn with_work(conn: &Connection, session: &str, mut read: Vec<Timed>) -> Result<V
     for Timed { message, .. } in read.iter_mut().filter(|_| !session.contains(":@")) {
         message.worked |= message.who != "user" && message.after.is_some_and(|after| after >= 60);
     }
+    let mut stmt = conn.prepare_cached(
+        "SELECT at, model FROM model_change WHERE owner = ?1 AND at > ?2
+           AND at < coalesce((SELECT min(at) FROM edge WHERE dst = ?1 AND rel = 'said_in' AND at > ?3), '~') ORDER BY at",
+    )?;
+    let models: Vec<(String, String)> =
+        stmt.query_map([session, &from, &to], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<Result<_>>()?;
+    for (at, model) in models {
+        // Some agents write it down before the question that it is for, the others with the first answer after that.
+        let next = read.partition_point(|one| one.said < at);
+        let asks = |one: &&mut Timed| one.message.who == "user";
+        let to = match read.get(next).is_some_and(|one| one.message.who == "user") {
+            true => read.get_mut(next),
+            false => read[..next].iter_mut().rev().find(asks),
+        };
+        if let Some(to) = to {
+            to.message.model = Some(agentmind::models::name(&model));
+        }
+    }
     // Until something else was said, which may be on the next page.
     let mut stmt = conn.prepare_cached(
         "SELECT ended, coalesce(strftime('%Y-%m-%d %H:%M', ended, 'localtime'), ''), (ms + 500) / 1000 FROM turn_time WHERE owner = ?1 AND ended >= ?2
@@ -394,6 +425,7 @@ fn read(conn: &Connection, session: &str, from: &str, key: Option<i64>) -> Resul
                 id,
                 agent: None,
                 goes_on: false,
+                model: None,
             };
             Ok(Timed { message, said: r.get(5)?, before: r.get(6)? })
         })?

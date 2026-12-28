@@ -173,6 +173,7 @@ fn a_graph_cleaned_by_older_rules_is_cleaned_again() {
                 .unwrap();
         }
         store.conn.execute("INSERT INTO source(path, offset, session, cwd, title, custom_title) VALUES ('p', 0, 's', '', 'password: zebrafish', 0)", []).unwrap();
+        store.conn.execute("INSERT INTO shown VALUES ('session:s', '', 'token=quokka77')", []).unwrap();
         store.conn.execute("UPDATE meta SET value = '0'", []).unwrap();
     }
     let holds = |word: &str| {

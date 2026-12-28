@@ -7,6 +7,7 @@ mod computers;
 mod diagnostics;
 mod general;
 mod import;
+mod shortcuts;
 mod usage;
 
 use super::parts::{self, Toast, Tone};
@@ -25,6 +26,7 @@ use gpui_kit::component::{ActiveTheme as _, Icon, IconName, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use import::Imports;
+use shortcuts::Shortcuts;
 use std::sync::Arc;
 use usage::Usage;
 
@@ -33,6 +35,7 @@ pub enum Page {
     Computers,
     Agents,
     General,
+    Shortcuts,
     Usage,
     Import,
     Archived,
@@ -40,14 +43,23 @@ pub enum Page {
 }
 
 impl Page {
-    pub const ALL: [Self; 7] =
-        [Self::General, Self::Usage, Self::Computers, Self::Agents, Self::Import, Self::Archived, Self::Diagnostics];
+    pub const ALL: [Self; 8] = [
+        Self::General,
+        Self::Shortcuts,
+        Self::Usage,
+        Self::Computers,
+        Self::Agents,
+        Self::Import,
+        Self::Archived,
+        Self::Diagnostics,
+    ];
 
     pub fn name(self) -> &'static str {
         match self {
             Self::Computers => "Devices",
             Self::Agents => "Providers",
             Self::General => "General",
+            Self::Shortcuts => "Keyboard shortcuts",
             Self::Usage => "Usage",
             Self::Import => "Import",
             Self::Archived => "Archived sessions",
@@ -59,15 +71,18 @@ impl Page {
     pub fn group(self) -> &'static str {
         match self {
             Self::Computers | Self::Agents => "Connections",
-            Self::General | Self::Usage => "App",
+            Self::General | Self::Shortcuts | Self::Usage => "App",
             Self::Import | Self::Archived | Self::Diagnostics => "Data & privacy",
         }
     }
 
     /// Only where the name does not say what it is for.
     fn about(self) -> Option<&'static str> {
-        (self == Self::Computers)
-            .then_some("Your devices, and those of your team, share their sessions with each other.")
+        match self {
+            Self::Computers => Some("Your devices, and those of your team, share their sessions with each other."),
+            Self::Shortcuts => Some("Click keys to change them. Esc stops, Backspace removes them."),
+            _ => None,
+        }
     }
 
     pub fn icon(self) -> Icon {
@@ -75,6 +90,7 @@ impl Page {
             Self::Computers => Icon::new(assets::IconName::Laptop),
             Self::Agents => Icon::new(IconName::SquareTerminal),
             Self::General => Icon::new(IconName::Settings2),
+            Self::Shortcuts => Icon::new(assets::IconName::Keyboard),
             Self::Usage => Icon::new(assets::IconName::ChartColumn),
             Self::Import => Icon::new(assets::IconName::Download),
             Self::Archived => Icon::new(assets::IconName::Archive),
@@ -87,6 +103,7 @@ enum View {
     Computers(Entity<Computers>),
     Agents(Entity<Agents>),
     General,
+    Shortcuts(Entity<Shortcuts>),
     Usage(Entity<Usage>),
     Import(Entity<Imports>),
     Archived(Entity<Archived>),
@@ -140,6 +157,7 @@ impl Settings {
                 View::Agents(cx.new(|cx| Agents::new(self.shared.clone(), self.sessions.clone(), window, cx)))
             }
             Page::General => View::General,
+            Page::Shortcuts => View::Shortcuts(cx.new(Shortcuts::new)),
             Page::Usage => View::Usage(cx.new(|cx| Usage::new(self.shared.clone(), window, cx))),
             Page::Import => View::Import(cx.new(|cx| Imports::new(self.shared.clone(), cx))),
             Page::Archived => {
@@ -168,7 +186,7 @@ impl Settings {
             View::Agents(agents) => agents.update(cx, |agents, cx| agents.show(sessions.clone(), cx)),
             View::Archived(archived) => archived.update(cx, |archived, cx| archived.show(sessions.clone(), cx)),
             View::Diagnostics(page) => page.update(cx, |page, cx| page.show(sessions.clone(), cx)),
-            View::Computers(_) | View::General | View::Usage(_) | View::Import(_) => {}
+            View::Computers(_) | View::General | View::Shortcuts(_) | View::Usage(_) | View::Import(_) => {}
         }
         self.sessions = sessions;
     }
@@ -185,12 +203,19 @@ impl Render for Settings {
                 .overflow_y_scroll()
                 .track_scroll(&self.scroll)
                 .child(wide(width, page));
-            div().size_full().relative().child(page).child(Scrollbar::vertical(&self.scroll)).into_any_element()
+            div()
+                .size_full()
+                .relative()
+                .child(page)
+                .child(parts::fades(&self.scroll, cx.theme().background, px(0.)))
+                .child(Scrollbar::vertical(&self.scroll))
+                .into_any_element()
         };
         let view = match &self.view {
             View::Computers(view) => scrolling(view.clone().into_any_element()),
             View::Agents(view) => scrolling(view.clone().into_any_element()),
             View::General => scrolling(general::page(&self.shared, &cx.entity(), cx).into_any_element()),
+            View::Shortcuts(view) => scrolling(view.clone().into_any_element()),
             View::Usage(view) => scrolling(view.clone().into_any_element()),
             View::Import(view) => scrolling(view.clone().into_any_element()),
             View::Diagnostics(view) => scrolling(view.clone().into_any_element()),

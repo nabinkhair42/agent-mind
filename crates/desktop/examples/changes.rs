@@ -27,7 +27,7 @@ use agentmind::store::{Store, put_edge, put_node};
 use agentmind_desktop::app::App as Backend;
 use agentmind_desktop::layout::{Layout, Look};
 use agentmind_engine::Folders;
-use changes_view::{Changes, Place, Source};
+use changes_view::{Changes, Of, Place, Source};
 use gpui_kit::*;
 use std::path::Path;
 use std::process::Command;
@@ -128,7 +128,7 @@ fn since_start() -> f64 {
 
 fn make(case: &str, root: &Path, data: &Path) -> Source {
     let (mut folder, mut edited) = (root.to_path_buf(), Vec::new());
-    let mut source = Source { session: "session:made-up".into(), place: Place::Here, commit: None };
+    let mut source = Source { of: Of::Session("session:made-up".into()), place: Place::Here, commit: None };
     match case {
         "gone" => folder = root.join("gone"),
         "elsewhere" => {

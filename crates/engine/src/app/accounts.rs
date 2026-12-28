@@ -1,15 +1,22 @@
 //! Several accounts of one agent on this computer (ADR 0029). Nothing about them ever goes to another computer, also not to
 //! the person's own ones.
 
+use super::subscriptions::GOOD;
 use super::{App, HERE, Reply, hide, text};
 use crate::graph::Agent;
 use agentmind::store::{Store, held, same_work};
 use agentmind::usage;
 use agentmind_messaging as messaging;
 use agentmind_messaging::accounts;
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+use std::time::Instant;
 
 pub use agentmind::accounts::{Accounts, Login, Who};
+
+/// When somebody was signed in to each account, by its id or the name of its agent.
+static SIGNED_IN: Mutex<BTreeMap<String, Instant>> = Mutex::new(BTreeMap::new());
 
 impl App {
     /// The accounts of an agent, the usual one first. With only that one there is nothing to choose. Only looks at what is in
@@ -20,6 +27,7 @@ impl App {
 
     fn changed_accounts(&self) {
         *held(&self.accounts) = Accounts::read(&self.folders.data);
+        held(&super::subscriptions::ASKED).clear(); // Perhaps somebody signed in.
         self.agents.wake();
     }
 
@@ -32,6 +40,10 @@ impl App {
     /// account of Claude Code gets the add-on when the usual one has it. That can take a minute, and the account is there
     /// also when it fails.
     pub fn add_account(&self, agent: Agent, place: Option<(&Path, &Path)>) -> Reply<String> {
+        // One in which nobody signed in is still free.
+        if let Some(id) = self.accounts(agent).into_iter().find(|login| login.empty).and_then(|login| login.id) {
+            return Ok(id);
+        }
         let account = accounts::add(&self.folders.data, agent, "").map_err(text)?;
         self.changed_accounts();
         if agent == Agent::Claude
@@ -66,17 +78,29 @@ impl App {
         accounts::chosen(&self.folders.data, agent, id).map_err(text)
     }
 
-    /// Asks the agent's own program whether somebody is signed in to an account, and keeps whose login it is. Can take ten seconds. Only when the person
-    /// looks, because asking often can end a login.
-    pub fn signed_in(&self, agent: Agent, id: Option<&str>) -> Reply<bool> {
+    /// Asks the agent's own program whether somebody is signed in to an account, and keeps whose login it is. Can take ten seconds.
+    /// Only when the person looks, because asking often can end a login: a yes is good for some minutes, unless `again`.
+    pub fn signed_in(&self, agent: Agent, id: Option<&str>, again: bool) -> Reply<bool> {
+        let key = id.unwrap_or(agent.name());
+        if !again && held(&SIGNED_IN).get(key).is_some_and(|at| at.elapsed() < GOOD) {
+            return Ok(true);
+        }
         let account = self.account(agent, id)?;
-        let who = accounts::who(agent, account.as_ref().map(|account| &*account.folder)).map_err(|e| hide(&text(e)))?;
-        if let Some(who) = &who
-            && accounts::note_who(&self.folders.data, agent, id, who).map_err(text)?
+        let own = account.as_ref().map(|account| &*account.folder);
+        let who = accounts::who(&self.folders.homes(), agent, own).map_err(|e| hide(&text(e)))?;
+        let signed_in = who.is_some();
+        if signed_in {
+            held(&SIGNED_IN).insert(key.into(), Instant::now());
+        } else {
+            held(&SIGNED_IN).remove(key);
+        }
+        // Where there is only one account, nobody needs to know whose it was.
+        if let Some(who) = who.or_else(|| (!Self::takes_accounts(agent)).then(Who::default))
+            && accounts::note_who(&self.folders.data, agent, id, &who).map_err(text)?
         {
             self.changed_accounts();
         }
-        Ok(who.is_some())
+        Ok(signed_in)
     }
 
     /// What a terminal needs so that programs in it work with the account of a session. Empty for the usual one.
@@ -179,6 +203,7 @@ mod tests {
         write(&folders.codex, "11111111-0000-4000-8000-000000000001", 10);
         assert_eq!(read(), (vec![None], vec![(None, Some(10))]));
         let work = app.add_account(Agent::Codex, None).unwrap();
+        assert_eq!(app.add_account(Agent::Codex, None).as_ref(), Ok(&work), "nobody signed in to that one yet");
         app.rename_account(Agent::Codex, Some(&work), "Zebra").unwrap();
         write(&app.account_folder(Agent::Codex, &work).unwrap(), "11111111-0000-4000-8000-000000000002", 20);
         let both = [name("Default"), name("Zebra")];

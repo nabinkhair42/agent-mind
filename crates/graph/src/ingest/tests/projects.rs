@@ -127,6 +127,50 @@ fn a_program_that_does_not_answer_is_stopped() {
 }
 
 #[test]
+fn tasks_without_a_project_stand_under_one() {
+    let (dir, mut store) = setup("alone");
+    let home = dir.join("AgentMind");
+    let at = now(&store);
+    let edit = |cwd: &Path, file: &str| {
+        let part = json!({"type":"tool_use","id":"e","name":"Edit","input":{"file_path":cwd.join(file)}});
+        json!({"type":"assistant","timestamp":&at,"cwd":cwd,"message":{"content":[part]}})
+    };
+    let folders = ["2026-01-31-1", "2026-01-31-2", "2026-01-31-3", "shop", "notes"];
+    let files: Vec<_> =
+        (1..).zip(folders).map(|(n, name)| (home.join(name), dir.join(format!("{n}{}.jsonl", &A[1..])))).collect();
+    for (folder, file) in &files {
+        std::fs::create_dir_all(folder).unwrap();
+        write(file, &[edit(folder, "index.html")]);
+    }
+    // The agent of the second made a repository there, and `shop` is one of the person.
+    run_git(&files[1].0, &["init", "-q"]);
+    run_git(&files[3].0, &["init", "-q"]);
+    let read = |store: &mut Store| {
+        for (_, file) in &files {
+            Ingester::new().file(store, Agent::Claude, file).unwrap(); // As after a restart.
+        }
+    };
+    read(&mut store);
+    let filed = |store: &Store| {
+        column(
+            store,
+            "SELECT substr(e.src, 9, 1) || ' ' || p.label FROM edge e JOIN node p ON p.id = e.dst WHERE e.rel = 'in' ORDER BY 1",
+        )
+    };
+    let none = |n: u8| format!("{n} {}", crate::alone::PROJECT);
+    assert_eq!(filed(&store), [none(1), none(2), none(3), "4 local/shop".into(), "5 local/notes".into()]);
+    assert_eq!(column(&store, "SELECT id FROM node WHERE kind = 'project'").len(), 3);
+    assert_eq!(column(&store, "SELECT id FROM node WHERE kind = 'file' AND label = 'index.html'").len(), 5);
+    // One of them becomes a project of its own, and the others stay.
+    run_git(&files[1].0, &["remote", "add", "origin", "https://github.com/me/game.git"]);
+    append(&files[1].1, format!("{}\n", edit(&files[1].0, "more.html")).as_bytes());
+    read(&mut store);
+    assert_eq!(filed(&store)[..3], [none(1), "2 github.com/me/game".into(), none(3)]);
+    drop(store); // Windows does not delete an open file.
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 fn sessions_move_with_the_name_of_their_project_and_with_nothing_else() {
     let (dir, mut store) = setup("renamed");
     let (shop, other) = (dir.join("shop"), dir.join("other"));

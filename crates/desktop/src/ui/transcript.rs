@@ -14,10 +14,10 @@ use actions::Editing;
 use drawn::{message, shape, tail};
 pub use prose::prose;
 use read::{READ_AT, Ready};
-use rows::shown;
 pub use rows::{Done, Row, Shown, What, row, steps};
+use rows::{goes_on, shown};
 
-use super::files::PictureRead;
+use super::files::{PictureRead, Spot};
 use super::links::Rich;
 use super::live::{Following, Picture};
 use super::session_menu::Asked;
@@ -27,6 +27,7 @@ use agentmind_desktop::drafts::Pending;
 use agentmind_desktop::graph::{Permission, Place, Session};
 use agentmind_desktop::marks::Seen;
 use agentmind_desktop::pictures::{noted, split};
+use agentmind_desktop::words;
 use gpui_kit::assets::IconName as Lucide;
 use gpui_kit::base::ElementExt as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
@@ -39,7 +40,6 @@ use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 use std::rc::Rc;
 use std::sync::Arc;
-use std::time::Duration;
 
 /// Older messages are read when this many are left above the view, and as many texts are kept ready on both sides of it.
 const AHEAD: usize = 12;
@@ -54,13 +54,19 @@ pub struct OpenFile(pub String);
 /// Another question came into view.
 pub struct Moved;
 
+/// The person wants to see what runs in the background.
+pub struct ShowBackground;
+
 /// What stands below the last message. It has the same height with and without a line, so nothing jumps.
 #[derive(Default)]
 struct Tail {
-    /// The messages that the agent's own record does not show yet, and what is said about each.
-    sent: Vec<(Row, String)>,
+    /// The messages that the agent's own record does not show yet, and what is said about each. Above one that another agent
+    /// begins with stands the line that says so.
+    sent: Vec<(Vec<Row>, String)>,
     /// "Working · 12 s".
     working: Option<String>,
+    /// What goes on in the background while the session rests.
+    behind: Option<String>,
 }
 
 /// Where the conversation starts and ends on the screen, and where each row on it does.
@@ -90,6 +96,11 @@ impl Drawn {
     fn fits(&self, ix: usize, room: Pixels) -> bool {
         let y = |ix: usize| self.rows.iter().find(|(row, _)| *row == ix).map(|(_, y)| *y);
         y(ix).is_some_and(|y| y >= self.start) && y(ix + 1).is_some_and(|y| y + room <= self.end)
+    }
+
+    /// How much is scrolled away above. All that matters is whether it is more than the edge that fades.
+    fn above(&self) -> Pixels {
+        self.rows.iter().find(|(ix, _)| *ix == 0).map_or(Pixels::MAX, |(_, y)| self.start + ENDS - *y)
     }
 
     fn look(&mut self, rows: &[Row], end: Pixels, at_end: bool) -> Seen {
@@ -158,6 +169,7 @@ pub struct Transcript {
 impl EventEmitter<OpenFile> for Transcript {}
 impl EventEmitter<OpenSession> for Transcript {}
 impl EventEmitter<Moved> for Transcript {}
+impl EventEmitter<ShowBackground> for Transcript {}
 impl EventEmitter<Asked> for Transcript {}
 impl EventEmitter<Edited> for Transcript {}
 
@@ -215,8 +227,22 @@ impl Transcript {
         self.unfolded.clear();
         (self.tail, self.pending) = (Rc::default(), Vec::new());
         *self.drawn.borrow_mut() = Drawn::default();
-        self.scroller.update(cx, |scroller, cx| scroller.reset(0, cx));
+        // What is on its way stands there before the first page.
+        self.scroller.update(cx, |scroller, cx| scroller.reset(1, cx));
         self.read(message.map_or(Place::Latest, Place::Around), cx);
+        cx.notify();
+    }
+
+    /// Another session goes on with the conversation. What is there stays where it is, and the new messages come below it.
+    pub fn go_on(&mut self, session: String, agent: &'static str, cx: &mut Context<Self>) {
+        let last = self.asked().and_then(|_| self.rows.last()).map(|row| row.key);
+        let Some(last) = last else { return self.open(session, agent, None, cx) };
+        self.live = Some(Following::new(&self.shared, session.clone(), cx));
+        (self.session, self.agent) = (Some(session), agent);
+        (self.lives, self.again, self.editing, self.menu) = (false, false, None, None);
+        // Nothing of an earlier session can be edited, or branched from, in the one that goes on.
+        Rc::make_mut(&mut self.rows).iter_mut().for_each(|row| row.at = None);
+        self.read(Place::After(last), cx);
         cx.notify();
     }
 
@@ -264,8 +290,13 @@ impl Transcript {
     }
 
     /// What stands below the last message now.
-    pub fn follow(&mut self, pending: Vec<Pending>, working: Option<String>, cx: &mut Context<Self>) {
-        if self.pending == pending && self.tail.working == working {
+    pub fn follow(
+        &mut self,
+        pending: Vec<Pending>,
+        (working, behind): (Option<String>, Option<String>),
+        cx: &mut Context<Self>,
+    ) {
+        if self.pending == pending && self.tail.working == working && self.tail.behind == behind {
             return;
         }
         let row = |p: &Pending| {
@@ -276,10 +307,16 @@ impl Transcript {
                     .files
                     .update(cx, |files, cx| files.prepare_pending(p.key, p.text.clone(), &self.shared.backend, cx));
             }
-            Row { key: p.key, you: true, time: "Now".into(), body: shown(words), pictures, ..Row::default() }
+            let message =
+                Row { key: p.key, you: true, time: "Now".into(), body: shown(words), pictures, ..Row::default() };
+            p.goes_on
+                .map(|agent| goes_on(p.key, Some(agent), words::speaker(Some(agent))))
+                .into_iter()
+                .chain([message])
+                .collect()
         };
         let sent = pending.iter().map(row).zip(pending.iter().map(|p| p.says.clone())).collect();
-        self.tail = Rc::new(Tail { sent, working });
+        self.tail = Rc::new(Tail { sent, working, behind });
         self.pending = pending;
         let last = self.rows.len();
         self.scroller.update(cx, |scroller, cx| scroller.remeasure_items(last..last + 1, cx));
@@ -294,6 +331,12 @@ impl Transcript {
         } else {
             self.scroller.update(cx, |scroller, cx| scroller.scroll_to_end(cx));
         }
+    }
+
+    /// Where a message of this conversation stands, for its pictures.
+    fn spot(&self, message: i64, cx: &App) -> Spot {
+        let session = self.session.clone().unwrap_or_default();
+        self.rich.files.read(cx).spot(&self.shared.backend, session, message)
     }
 
     pub fn seen(&self) -> Seen {
@@ -396,6 +439,9 @@ impl Transcript {
     }
 
     fn latest(&mut self, cx: &mut Context<Self>) {
+        if !self.newer {
+            return self.scroller.update(cx, |scroller, cx| scroller.scroll_to_end(cx));
+        }
         self.read(Place::Latest, cx);
     }
 }
@@ -423,7 +469,7 @@ impl Render for Transcript {
         };
         let empty = self.rows.is_empty() && !self.lives;
         match &self.answer {
-            None => {
+            None if self.tail.sent.is_empty() => {
                 return div()
                     .id("opening")
                     .role(Role::Status)
@@ -478,6 +524,20 @@ impl Render for Transcript {
         let all = self.drawn.clone();
         let seen_rows = self.rows.clone();
         let scroller = self.scroller.clone();
+        let up = partial || scroller.read(cx).is_scrolled_up();
+        let (above, ground) = (self.drawn.clone(), cx.theme().title_bar);
+        let fade = move |area: Bounds<Pixels>, (), window: &mut Window, _: &mut App| {
+            // Beside the texts are the marks and the scrollbar.
+            let (origin, size) =
+                (area.origin + point(theme::BESIDE, px(0.)), area.size - size(theme::BESIDE * 2., over));
+            let hidden = (above.borrow().above(), if up { Pixels::MAX } else { px(0.) });
+            parts::paint_fades(Bounds::new(origin, size), hidden, ground, px(0.), window);
+            if up {
+                // Behind the round corners of the prompt box.
+                let origin = origin + point(px(0.), size.height);
+                window.paint_quad(fill(Bounds::new(origin, gpui_kit::size(size.width, over)), ground));
+            }
+        };
         let this = cx.entity();
         div()
             .relative()
@@ -493,12 +553,9 @@ impl Render for Transcript {
                     }
                     None => tail(&end, &rows, (agent, lead), &view, window, cx),
                 })
-                .jump_button(!partial)
-                .with_jump_button_label("Go to the latest message")
-                .with_jump_button_transition(Duration::ZERO)
+                .jump_button(false)
                 .with_list_style(StyleRefinement::default().px(theme::BESIDE).pt(ENDS).pb(over))
                 .with_row_style(StyleRefinement::default().pb(px(0.)))
-                .with_jump_button_style(StyleRefinement::default().mb(over).border_0().bg(theme::composer(cx.theme())))
                 .size_full(),
             )
             // After the rows, so it knows where they are now.
@@ -510,27 +567,21 @@ impl Render for Transcript {
                     cx.defer(move |cx| this.update(cx, |_, cx| cx.emit(Moved)));
                 }
             })
-            // Someone jumped here: the end of the conversation is not loaded, so the kit's own button cannot reach it.
-            .when(partial, |d| {
+            .child(canvas(|_, _, _| (), fade).absolute().inset_0())
+            // Not the kit's own button, which the edge would cover, and which cannot reach an end that is not loaded.
+            .when(up, |d| {
                 let look = theme::composer(cx.theme());
                 d.child(
-                    div()
-                        .absolute()
-                        .bottom(theme::OVERLAP + theme::APART)
-                        .left_0()
-                        .right_0()
-                        .flex()
-                        .justify_center()
-                        .child(
-                            Button::new("latest")
-                                .secondary()
-                                .icon(IconName::ArrowDown)
-                                .tooltip("Go to the latest message")
-                                .accessibility_label("Go to the latest message")
-                                .rounded_full()
-                                .bg(look)
-                                .on_click(cx.listener(|this, _, _, cx| this.latest(cx))),
-                        ),
+                    div().absolute().bottom(over + theme::APART).left_0().right_0().flex().justify_center().child(
+                        Button::new("latest")
+                            .secondary()
+                            .icon(IconName::ArrowDown)
+                            .tooltip("Go to the latest message")
+                            .accessibility_label("Go to the latest message")
+                            .rounded_full()
+                            .bg(look)
+                            .on_click(cx.listener(|this, _, _, cx| this.latest(cx))),
+                    ),
                 )
             })
             .into_any_element()

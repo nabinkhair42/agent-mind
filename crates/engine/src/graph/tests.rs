@@ -419,3 +419,35 @@ fn a_worktree_does_not_take_the_place_of_its_project() {
     );
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn the_first_list_after_a_start_is_the_last_one_and_the_next_is_read_anew() {
+    let before = graph("shown");
+    let path = std::env::temp_dir().join(format!("agentmind-graph-shown-{}.db", std::process::id()));
+    let line = |graph: &Graph| {
+        let sessions = graph.sessions(&LiveMap::new()).unwrap();
+        sessions.into_iter().find(|s| s.id == "session:a").unwrap().latest.line
+    };
+    let note = |graph: &Graph| graph.note_shown(&graph.list(), || Ok(())).unwrap();
+    assert_eq!(line(&before), "note 149 about coupons");
+    {
+        let mut other = Store::open(&path).unwrap();
+        let _writes = other.conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate).unwrap();
+        note(&before);
+    }
+    assert!(before.store().shown().unwrap().is_empty(), "it waits for nobody who writes");
+    note(&before);
+    let changes = "UPDATE node SET body = 'Other words' WHERE id = 'message:a:149';
+                   UPDATE node SET at = '2026-03-02' WHERE id = 'session:b';
+                   DELETE FROM node WHERE id = 'session:c';";
+    before.store().conn.execute_batch(changes).unwrap();
+    drop(before);
+
+    let after = Graph::open(&path).unwrap();
+    assert_eq!(after.store().shown().unwrap().len(), 2, "nothing stays of a session that is gone");
+    assert_eq!(line(&after), "note 149 about coupons");
+    assert!(held(&after.latest)["session:b"].fresh, "it did something since");
+    assert_eq!(line(&after), "Other words");
+    note(&after);
+    assert_eq!(line(&Graph::open(&path).unwrap()), "Other words");
+}

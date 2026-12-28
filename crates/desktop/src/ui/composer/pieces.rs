@@ -7,7 +7,7 @@ use crate::ui::in_context::InContext;
 use crate::ui::{folder, parts};
 use agentmind_desktop::app::{Allowance, Usage, VSCODE_OFF};
 use agentmind_desktop::graph::Session;
-use agentmind_desktop::words;
+use agentmind_desktop::words::{self, Notice};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Textarea, TextareaState};
 use gpui_kit::component::progress::ProgressCircle;
@@ -58,7 +58,7 @@ pub fn field(ringed: bool, cx: &App) -> Div {
         .when(ringed, |d| d.shadow(vec![outline(cx)]))
 }
 
-/// The text itself, as high as the words that stand there when nobody can write. It takes pictures and files while it is
+/// The text itself. It takes pictures and files while it is
 /// `open`.
 pub fn writing(text: &Entity<TextareaState>, chooser: &Entity<Chooser>, open: bool) -> Textarea {
     let field = chooser::with_chips(Textarea::new(text), chooser);
@@ -67,7 +67,13 @@ pub fn writing(text: &Entity<TextareaState>, chooser: &Entity<Chooser>, open: bo
     let field = field.on_paste(move |item, window, cx| {
         let sources = if open { chooser::pasted(item) } else { Vec::new() };
         if sources.is_empty() {
-            return looks::paste(&into, item, window, cx);
+            let code = looks::paste(&into, item, window, cx);
+            if !code {
+                // Once the field has it.
+                let to = to.clone();
+                window.defer(cx, move |window, cx| to.update(cx, |chooser, cx| chooser.recognize(window, cx)));
+            }
+            return code;
         }
         // Later, because the text is busy with this key.
         let to = to.clone();
@@ -99,7 +105,23 @@ pub fn problem(why: String, cx: &App) -> impl IntoElement {
         .tooltip(hint(why.into()))
 }
 
-/// The same, with the button that helps when `folder` is one of this computer and only VS Code is missing.
+/// What the person should know before they write, in a line like that one, and what they can do about it.
+pub fn quiet_line(Notice { short, whole, .. }: Notice, steps: Vec<AnyElement>, cx: &App) -> Div {
+    h_flex()
+        .h(theme::QUEUE_ROW)
+        // As much air around its button as in the queue.
+        .my(theme::TIGHT)
+        .pl(theme::NEAR)
+        .pr(theme::CLOSE)
+        .gap(theme::CLOSE)
+        .text_size(theme::SMALL)
+        .text_color(cx.theme().muted_foreground)
+        .child(Icon::new(IconName::Info).with_size(theme::SMALL_ICON).flex_none())
+        .child(div().flex_1().min_w_0().child(known(short, whole)))
+        .children(steps.into_iter().map(|step| div().flex_none().child(step)))
+}
+
+/// A `problem`, with the button that helps when `folder` is one of this computer and only VS Code is missing.
 pub fn refused(why: String, folder: Option<PathBuf>, cx: &App) -> impl IntoElement {
     let folder = folder.filter(|_| why.contains(VSCODE_OFF) && folder::has_code());
     let open = folder.map(|path| {

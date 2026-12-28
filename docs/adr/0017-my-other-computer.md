@@ -2,7 +2,7 @@
 
 Until now everything from another computer counted as a teammate's words. The agent read "Sent through AgentMind, not typed by this computer's user" above them, some finished sessions refused them, and a person with two computers of their own got the same treatment. So "My device" in the menu of a computer, on the page Devices, says that it belongs to the person here. After that, what comes from there goes to the agent as if it had been typed here: without the note, with the rights of the session, and also into a finished session.
 
-Only the computer that receives the words can say so, after a question, and it keeps the answer to itself. Nothing that arrives over the connection can set it, and the other computer cannot ask for it. For both directions the person says it on both.
+Only the computer that receives the words can say so, after a question, and it keeps the answer to itself. Nothing that arrives over the connection can set it, and the other computer cannot ask for it. For both directions the person says it on both. Since 28 December 2026 a session there can be answered from here as soon as that computer calls this one its own: the person had said it there only, and both devices stood at "Needs you" with no button here.
 
 ## Considered options
 

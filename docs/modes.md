@@ -51,7 +51,8 @@ A session can offer fewer modes than its provider has. The menu then ends with o
 Its own windows show the mode [at the prompt box](https://code.claude.com/docs/en/permission-modes), and Shift+Tab changes it in a terminal.
 
 - **Set:** `--permission-mode <mode>` (`claude --help`), at the start of [its own program](agents.md#the-direct-line-to-claude-code), and `set_permission_mode` while that runs. AgentMind writes `default` for Manual, as the transcript does.
-- **Read:** `permissionMode` on the newest row of the transcript that has one.
+- **At once:** in a session that AgentMind runs, another mode counts for the turn that runs too. Elsewhere it comes with the next message.
+- **Read:** `permissionMode` on the newest prompt of the transcript, or on a later choice ([two apps write an old one behind it](agents.md#the-direct-line-to-claude-code)).
 - **In Claude Code's own background:** when it is free, it is stopped there and goes on in a program of AgentMind in the other mode, as the same session.
 - **Open in a window of the person:** the add-on can turn on Plan with `/plan` and nothing else (tried). Out of Plan, and into any other mode, only Shift+Tab leads. Closing the window to start the session again is no way.
 - Without a choice, a task begins in the person's own default. Since 2.1.283 that is Auto until they choose another.
@@ -94,4 +95,4 @@ Copilot in the terminal, Antigravity, Kiro and Cursor name their modes when a se
 
 ## Another computer
 
-[Decision 0016](adr/0016-modes.md): a mode goes only to a computer that calls this one "My device". That computer looks at it again when it arrives and when it is sent.
+[Decision 0016](adr/0016-modes.md): a mode goes only to a computer that calls this one "My device". That computer looks at it again when it arrives and when it is sent. What is chosen for the next message, a mode or a model, shows on all devices of the person ([decision 0031](adr/0031-one-choice-on-all-devices.md)), and the one without checks in red on each.

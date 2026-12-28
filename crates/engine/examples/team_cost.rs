@@ -102,6 +102,7 @@ fn folders(root: &Path) -> Folders {
         cline: at("cline"),
         cursor_editor: at("config/Cursor/User/globalStorage/state.vscdb"),
         vscode: at("config/Code"),
+        documents: at("documents"),
     }
 }
 

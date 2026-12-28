@@ -1,7 +1,9 @@
 //! What can be done with one picture: look at it larger, copy it, save it, or find its file. Its bytes are read again for
 //! that, because only a small one is kept.
 
+use super::files::{Spot, Which};
 use super::folder;
+use super::gallery::Gallery;
 use super::parts::{Toast, Tone};
 use super::popup::{At, Item, Row};
 use crate::theme;
@@ -22,6 +24,8 @@ pub struct Shot {
     /// It is a file of the project on this device.
     pub here: bool,
     fetch: Fetch,
+    /// Where it stands in a conversation, whose other pictures are then beside the large one.
+    among: Option<(Spot, Which)>,
 }
 
 const GONE: &str = "It is no longer there, or is of a kind that AgentMind cannot read.";
@@ -39,7 +43,17 @@ impl Shot {
         here: bool,
         fetch: impl Fn() -> Result<Sent, String> + Send + Sync + 'static,
     ) -> Self {
-        Self { name: name.into(), here, fetch: Arc::new(fetch) }
+        Self { name: name.into(), here, fetch: Arc::new(fetch), among: None }
+    }
+
+    pub fn among(self, spot: &Spot, which: Which) -> Self {
+        Self { among: Some((spot.clone(), which)), ..self }
+    }
+
+    /// Reads it for the large view, in the background.
+    pub fn load(&self) -> impl FnOnce() -> Result<Arc<RenderImage>, String> + Send + use<> {
+        let fetch = self.fetch.clone();
+        move || pictures::load(&fetch()?, [LONGEST; 2]).ok_or_else(|| GONE.into())
     }
 
     /// Runs in the background, and what comes of it goes on in the window. A failure is told.
@@ -65,8 +79,12 @@ impl Shot {
         task.detach();
     }
 
-    pub fn enlarge(&self, window: &Window, cx: &App) {
+    pub fn enlarge(&self, window: &mut Window, cx: &mut App) {
         let shot = self.clone();
+        if let Some((spot, which)) = self.among.clone() {
+            Gallery::open(shot, spot, which, window, cx);
+            return;
+        }
         let read = |sent| pictures::load(&sent, [LONGEST; 2]).ok_or_else(|| GONE.into());
         self.then(
             "The picture cannot be shown",
@@ -80,7 +98,7 @@ impl Shot {
         );
     }
 
-    fn copy(&self, window: &Window, cx: &App) {
+    fn copy(&self, window: &mut Window, cx: &mut App) {
         // Few programs take another kind from the clipboard.
         let read = |sent| pictures::png(&pictures::bytes(sent).ok_or(GONE)?).ok_or_else(|| GONE.into());
         self.then(
@@ -100,7 +118,7 @@ impl Shot {
         );
     }
 
-    fn save(&self, window: &Window, cx: &App) {
+    fn save(&self, window: &mut Window, cx: &mut App) {
         let name = self.name.clone();
         let read = move |sent| {
             let bytes = pictures::bytes(sent).ok_or(GONE)?;
@@ -126,7 +144,7 @@ impl Shot {
         );
     }
 
-    fn reveal(&self, window: &Window, cx: &App) {
+    fn reveal(&self, window: &mut Window, cx: &mut App) {
         let read = |sent| if let Sent::File(path) = sent { Ok(path) } else { Err(GONE.to_string()) };
         self.then(
             "The picture cannot be found",
@@ -142,7 +160,7 @@ impl Shot {
     }
 
     fn rows(&self, open: bool) -> Vec<Row> {
-        type Act = fn(&Shot, &Window, &App);
+        type Act = fn(&Shot, &mut Window, &mut App);
         let item = |name: SharedString, icon: Icon, act: Act| {
             let shot = self.clone();
             Row::Item(Item::new(name, icon, move |window, cx| act(&shot, window, cx)))

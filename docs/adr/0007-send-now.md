@@ -4,14 +4,18 @@ A follow-up still waits until its session is free. New is "Send now" on one wait
 
 The owner decided this on 25 December 2026, with Codex as the model. Nearly every product that was looked at offers both ways, and "I cannot correct it while it works" is a repeated complaint. Waiting stays the default because a wrong word in a running turn costs more than a wait, and because our follow-ups can come hours later, from a computer whose person does not see the running step.
 
+**Changed on 28 December 2026.** What the person writes on another device that they called theirs here ([decision 0017](0017-my-other-computer.md)) goes into the running turn by itself, where the agent can take it. The owner wrote from their PC to a session on their Mac, and the message waited until all its sub-agents were done, because there was no "Send now" on the PC. The device with the session decides it when the message goes, so it waits again once "My device" is taken back. A message with another model or mode waits, because the running turn keeps its own.
+
+On the same day the owner decided the same for the device with the session: Enter sends into the running turn, as in the Codex terminal, and Cmd+Shift+Enter lets the text wait. A session whose sub-agents work for an hour counts as busy all that time, so waiting had become the wrong default.
+
 ## Considered options
 
-- **Sending into the running turn by default**, as in the Codex terminal: rejected for the reasons above.
+- **Sending into the running turn by default**, as in the Codex terminal: rejected at first for the reasons above, and chosen on 28 December 2026.
 - **One button that joins where it can and interrupts where it cannot**: rejected, because users of other products report lost work from exactly that.
 
 ## Consequences
 
 - It is offered only where the agent has a supported way to join without stopping a tool. Elsewhere the button is not there.
 - "Nothing is cut off" means tools. Codex breaks off the thought or the answer that it is writing and begins it again with the new message (tried with 0.178.0); a running command ends first. That is how Codex itself does it.
-- A teammate's follow-up always waits. Only the person at that computer sees what runs there.
+- A teammate's follow-up always waits, and so does one that an agent wrote. The sender's window says that the other device does not call theirs "My device".
 - A follow-up that was sent now stands in the conversation at its own place, with the work after it below.

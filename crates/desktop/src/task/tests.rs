@@ -78,9 +78,26 @@ fn the_last_project_comes_back_and_no_other_is_guessed() {
     assert_eq!(recall(&all, "api", "/moved/api").as_deref(), Some("/a/api"));
     assert_eq!(recall(&all, "shop", "/moved/shop"), None, "two have this name");
     assert_eq!(recall(&all, "gone", "/a/gone"), None);
+    assert_eq!(recall(&all, "api", "").as_deref(), Some("/a/api"), "the plus of a project knows no path");
     assert_eq!(recall(&all, "other name", "/a/api").as_deref(), Some("/a/api"));
     assert_eq!(super::recall(&all, None), None);
     assert_eq!(super::recall(&all[..1], None), Some(&all[0]));
+    // With the choice of no project before them.
+    let chosen = |folders: &[Folder], last: Option<(&str, &str)>| {
+        let last = last.map(|(project, path)| (project.into(), path.into()));
+        super::recall(&or_none(folders.into()), last.as_ref()).map(|f| f.path.clone())
+    };
+    assert_eq!(
+        [chosen(&all, None), chosen(&all[..1], None), chosen(&[], None)],
+        [None, Some("/a/shop".into()), Some(ALONE.into())]
+    );
+    for path in [ALONE, "", "/a/AgentMind/2026-01-31-1"] {
+        assert_eq!(
+            chosen(&all, Some((NO_PROJECT, path))).as_deref(),
+            Some(ALONE),
+            "also from its plus, and after a restart"
+        );
+    }
 }
 
 #[test]
@@ -177,7 +194,6 @@ fn what_is_in_the_way_is_said_and_an_empty_box_is_not() {
     assert_eq!(obstacle(&here, &some, false, " "), None);
     assert_eq!(obstacle(&here, &some, false, "Fix it").unwrap(), "Choose a project first.");
     assert!(obstacle(&here, &some, true, &"x".repeat(MAX_BYTES + 1)).unwrap().contains("too long"));
-    assert!(obstacle(&here, &Ok(vec![]), false, "").unwrap().starts_with("Choose a folder"));
     assert!(obstacle(&there, &Ok(vec![]), false, "").unwrap().contains("on Studio"));
     assert_eq!(obstacle(&there, &Err("Studio is offline.".into()), false, "").unwrap(), "Studio is offline.");
 }

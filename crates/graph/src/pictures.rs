@@ -465,13 +465,17 @@ fn asset(transcript: &Path, id: &str, before: u64) -> Res<Option<Value>> {
     Ok(None)
 }
 
-/// A file of this computer. The name of another one would have Windows log in there.
 fn local(path: &str) -> Option<PathBuf> {
+    here(path).filter(|path| path.is_file())
+}
+
+/// A whole path of this computer. The name of another one would have Windows log in there.
+pub(crate) fn here(path: &str) -> Option<PathBuf> {
     // `file:///C:/a.png` begins with the drive after one more slash.
     let path = path.strip_prefix('/').filter(|path| path.as_bytes().get(1) == Some(&b':')).unwrap_or(path);
     let away = path.len() > 1 && path.bytes().take(2).all(|c| matches!(c, b'/' | b'\\'));
     let path = PathBuf::from(path);
-    (!away && path.is_absolute() && path.is_file()).then_some(path)
+    (!away && path.is_absolute()).then_some(path)
 }
 
 #[cfg(test)]

@@ -24,6 +24,7 @@ const HELP: &str = "agentmind: a shared knowledge graph for your coding agents
   agentmind read <session> [messages] what is known about a session now, and its last messages: free
   agentmind ask <session> <question>  ask a session: a copy of it answers, or else the graph
   agentmind tell <session> <text>     give a session work, which waits in its queue and gets a number
+  agentmind tell --notify <session> <text>  the same, and hear by itself what came of it
   agentmind read tell:<number>        how far that work is, and what came of it
   agentmind log [session]             what AgentMind did for your sessions, and what came of it
   agentmind mcp                       run as an MCP server for an agent
@@ -100,7 +101,11 @@ fn run() -> Res<()> {
         ),
         "read" => read(&store, &args[1..])?,
         "ask" => ask(&store, &folders, arg(1), &args.get(2..).unwrap_or_default().join(" "))?,
-        "tell" => tell(&store, &folders, arg(1), &args.get(2..).unwrap_or_default().join(" "))?,
+        "tell" => {
+            let back = arg(1) == "--notify";
+            let to = 1 + usize::from(back);
+            tell(&store, &folders, arg(to), &args.get(to + 1..).unwrap_or_default().join(" "), back)?
+        }
         "log" => log(&store, &words)?,
         // The Claude Code plugin in crates/messaging/claude-mod calls these five, and the two above.
         "claude-next" => print!("{}", messaging::claude_next(&store, arg(1), arg(2) == "busy")?.unwrap_or_default()),
@@ -246,9 +251,10 @@ fn log(store: &Store, session: &str) -> Res<()> {
     Ok(())
 }
 
-fn tell(store: &Store, folders: &Folders, session: &str, text: &str) -> Res<()> {
+fn tell(store: &Store, folders: &Folders, session: &str, text: &str, back: bool) -> Res<()> {
     let folder = std::env::current_dir()?.file_name().unwrap_or_default().to_string_lossy().into_owned();
-    let (number, node) = messaging::tell(store, &folders.homes(), mcp::asker().as_deref(), &folder, session, text)?;
+    let (number, node) =
+        messaging::tell(store, &folders.homes(), mcp::asker().as_deref(), &folder, session, text, back)?;
     let title = store.about(&node)?.unwrap_or_default().1;
     println!(
         "{}\n\nTold {node}:\n{}{}",

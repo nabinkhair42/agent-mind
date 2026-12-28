@@ -1,20 +1,22 @@
-//! The page of one session: the conversation and its changes.
+//! The page of one session: the conversation and its changes. The page of a new task has the same right panel.
 
 mod header;
 mod side;
 mod tabs;
 
 use super::agents::Agents;
+use super::background::Tasks;
 use super::commits::Commits;
 use super::composer::{Composer, Did};
 use super::files::{ShowChanged, ShowFile};
 use super::in_context::InContext;
 use super::links::Rich;
 use super::marks::Marks;
+use super::new_task::NewTask;
 use super::session_menu::{Asked, What};
 use super::terminal::Terminals;
-use super::transcript::{Edited, OpenFile, Transcript};
-use super::{OpenSession, Shared, folded, now, still};
+use super::transcript::{Edited, OpenFile, ShowBackground, Transcript};
+use super::{OpenSession, Shared, buttons_at_right, folded, now, still};
 use crate::changes_view::{Arranged, Changes, Unchanged};
 use crate::files_view::FilesView;
 use crate::theme;
@@ -25,7 +27,6 @@ use agentmind_desktop::words;
 use gpui_kit::component::resizable::{ResizableState, h_resizable, resizable_panel};
 use gpui_kit::component::{ActiveTheme as _, v_flex};
 use gpui_kit::*;
-use header::buttons_at_right;
 use std::cell::Cell;
 use std::sync::Arc;
 use std::time::Duration;
@@ -38,10 +39,13 @@ enum Tab {
     Terminal,
     Agents,
     Context,
+    Background,
 }
 
 pub struct SessionView {
     shared: Shared,
+    /// The page of a new task, in place of a conversation. `session` is then only what that task becomes.
+    task: Option<Entity<NewTask>>,
     session: Arc<Session>,
     detail: Option<Detail>,
     /// Why it could not be read, while there is none.
@@ -63,15 +67,19 @@ pub struct SessionView {
     files: Entity<FilesView>,
     agents: Entity<Agents>,
     in_context: Entity<InContext>,
+    background: Entity<Tasks>,
     /// While its tab was opened for this session.
     terminals: Option<(Entity<Terminals>, Subscription)>,
-    /// The person asked for it in this session, so it has a tab.
-    with_context: bool,
+    /// The tabs that are open, by the number of `Tab`. The person opens and closes them.
+    open: [bool; 7],
     panes: Entity<ResizableState>,
     /// In a narrow window: the changes are shown and not the conversation.
     on_changes: bool,
+    /// Beside a new task the panel is open. It begins closed there, whatever the sessions have.
+    beside_task: bool,
     /// The person gave the panel the whole width.
     whole: bool,
+    /// The one in front, unless it is closed.
     tab: Tab,
     tab_scroll: ScrollHandle,
     /// How wide the row of tabs is, and how far it can be scrolled.
@@ -79,11 +87,18 @@ pub struct SessionView {
     /// The tab that was scrolled into view, and in how much room.
     reached: Cell<(Option<Tab>, Pixels)>,
     focus: FocusHandle,
+    /// Of the right panel, for what in it takes no focus of its own.
+    side: FocusHandle,
     _watch: Vec<Subscription>,
 }
 
 impl EventEmitter<Asked> for SessionView {}
 impl EventEmitter<OpenSession> for SessionView {}
+
+/// The person closed the tab of this page.
+pub struct CloseTab;
+
+impl EventEmitter<CloseTab> for SessionView {}
 
 impl SessionView {
     pub fn new(shared: Shared, session: Arc<Session>, window: &mut Window, cx: &mut Context<Self>) -> Self {
@@ -98,6 +113,7 @@ impl SessionView {
         let agents = cx.new(|cx| Agents::new(shared.clone(), of_agent.clone(), cx));
         let files = cx.new(|cx| FilesView::new(shared.clone(), transcript.clone(), window, cx));
         let in_context = cx.new(|_| InContext::new(shared.clone()));
+        let background = cx.new(|_| Tasks::new(shared.clone()));
         composer.update(cx, |composer, _| composer.inside = Some(in_context.clone()));
         let of_file = files.read(cx).rich.files.clone();
         let keep = |this: &mut Self, _: Entity<Changes>, arranged: &Arranged, cx: &mut Context<Self>| {
@@ -123,7 +139,11 @@ impl SessionView {
                 Did::OtherAccount(at) => {
                     cx.emit(Asked { id: this.session.id.clone(), what: What::OtherAccount, at: at.clone() })
                 }
-                Did::Moved(id) => cx.emit(OpenSession { id: id.clone(), hit: None }),
+                Did::Moved(id) => {
+                    let new = this.shared.sessions.borrow().iter().find(|s| s.id == *id).cloned();
+                    new.into_iter().for_each(|new| this.go_on(new, window, cx));
+                    cx.emit(OpenSession { id: id.clone(), hit: None })
+                }
             }),
             // The record can show a message that was on its way, in the same moment.
             cx.observe(&transcript, |this, _, cx| this.follow(cx)),
@@ -137,6 +157,10 @@ impl SessionView {
             }),
             cx.subscribe_in(&transcript, window, |this, _, OpenFile(path), window, cx| {
                 this.show_file(path, None, window, cx)
+            }),
+            cx.subscribe_in(&transcript, window, |this, _, _: &ShowBackground, window, cx| {
+                let tab = if this.session.agents_working > 0 { Tab::Agents } else { Tab::Background };
+                this.show_tab(tab, window, cx)
             }),
             cx.subscribe(&transcript, |_, _, open: &OpenSession, cx| cx.emit(open.clone())),
             cx.subscribe(&transcript, |_, _, asked: &Asked, cx| cx.emit(asked.clone())),
@@ -171,7 +195,9 @@ impl SessionView {
             }),
         ];
         Self {
+            open: shared.layout.get().tabs,
             shared,
+            task: None,
             session,
             detail: None,
             failed: None,
@@ -188,18 +214,33 @@ impl SessionView {
             files,
             agents,
             in_context,
+            background,
             terminals: None,
-            with_context: false,
             panes: cx.new(|_| ResizableState::default()),
             on_changes: false,
+            beside_task: false,
             whole: false,
             tab: Tab::Changes,
             tab_scroll: ScrollHandle::new(),
             room: Default::default(),
             reached: Default::default(),
             focus: cx.focus_handle(),
+            side: cx.focus_handle(),
             _watch: watch,
         }
+    }
+
+    /// The page of a new task, which has no session yet.
+    pub fn for_task(shared: Shared, task: Entity<NewTask>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let mut this = Self::new(shared, Arc::default(), window, cx);
+        this._watch.push(cx.observe_in(&task, window, |this, _, window, cx| this.follow_task(window, cx)));
+        this.task = Some(task);
+        this
+    }
+
+    /// Where its files are. None when that is not known.
+    pub fn root(&self, cx: &App) -> Option<Root> {
+        self.files.read(cx).at.clone()
     }
 
     pub fn session(&self) -> &Arc<Session> {
@@ -212,15 +253,28 @@ impl SessionView {
     }
 
     fn turn_to(&mut self, session: Arc<Session>, hit: Option<Hit>, window: &mut Window, cx: &mut Context<Self>) {
-        self.session = session.clone();
         let message = hit.as_ref().and_then(|hit| hit.message);
-        (self.wanted, self.failed) = (hit.filter(|_| message.is_none()), None);
+        self.wanted = hit.filter(|_| message.is_none());
         self.detail = None;
         self.tab = Tab::Changes;
         self.whole = false;
-        (self.with_context, self.terminals) = (false, None);
         self.commits.update(cx, |commits, cx| commits.clear(cx));
         let agent = words::speaker(session.agent);
+        self.transcript.update(cx, |t, cx| t.open(session.id.clone(), agent, message, cx));
+        self.show(session, window, cx);
+    }
+
+    /// The same work goes on in another session, so what the page shows stays until there is more.
+    fn go_on(&mut self, session: Arc<Session>, window: &mut Window, cx: &mut Context<Self>) {
+        self.shared.drafts().move_to(&self.session.id, &session.id);
+        self.transcript.update(cx, |t, cx| t.go_on(session.id.clone(), words::speaker(session.agent), cx));
+        self.show(session, window, cx);
+    }
+
+    fn show(&mut self, session: Arc<Session>, window: &mut Window, cx: &mut Context<Self>) {
+        (self.session, self.failed) = (session.clone(), None);
+        // A shell starts only when somebody asks for it.
+        (self.open[Tab::Terminal as usize], self.terminals) = (false, None);
         let at = match &session.computer {
             Some(_) => Some(Root::There(self.shared.backend.clone(), session.id.clone())),
             None => session.folder.clone().map(Root::Here),
@@ -228,26 +282,48 @@ impl SessionView {
         self.files.update(cx, |files, cx| files.show(at.clone(), window, cx));
         self.rich.files.update(cx, |files, cx| files.open(at, session.computer.clone(), cx));
         self.rich.card.update(cx, |card, cx| card.put_away(cx));
-        self.transcript.update(cx, |t, cx| t.open(session.id.clone(), agent, message, cx));
         self.agents.update(cx, |agents, cx| agents.show(&session, cx));
+        self.background.update(cx, |background, cx| background.show(&session.id, cx));
         self.marks.update(cx, |m, cx| m.open(session.id.clone(), cx));
         self.composer.update(cx, |c, cx| c.show(session, window, cx));
         self.follow(cx);
+        self.tab = self.shown(cx).unwrap_or(self.tab);
         self.read(window, cx);
         cx.notify();
     }
 
-    /// Whether somebody sees this page, or another one covers it.
-    pub fn watch(&self, seen: bool, cx: &mut App) {
-        self.rich.card.update(cx, |card, cx| card.put_away(cx));
-        self.transcript.update(cx, |t, cx| t.watch(seen, cx));
-        self.agents.update(cx, |agents, cx| agents.watch(seen, cx));
+    pub fn composer(&self) -> &Entity<Composer> {
+        &self.composer
     }
 
-    /// The cursor goes to the follow-up box when it takes text, so typing works at once.
+    /// Whether somebody sees this page, or another one covers it.
+    pub fn watch(&mut self, seen: bool, cx: &mut Context<Self>) {
+        self.rich.card.update(cx, |card, cx| card.put_away(cx));
+        self.composer.update(cx, |composer, _| composer.seen = seen);
+        self.transcript.update(cx, |t, cx| t.watch(seen, cx));
+        self.agents.update(cx, |agents, cx| agents.watch(seen, cx));
+        if seen {
+            // The panel can have changed on the page of another tab. It is the same on all of them.
+            let (terminal, layout) = (self.open[Tab::Terminal as usize], self.shared.layout.get());
+            self.open = layout.tabs;
+            self.open[Tab::Terminal as usize] = terminal;
+            self.panes = cx.new(|_| ResizableState::default());
+            self.changes.update(cx, |changes, cx| changes.take(layout, cx));
+            if self.task.is_none() {
+                self.follow(cx);
+            }
+        } else {
+            // Nobody sees the seconds.
+            self.clock = None;
+        }
+    }
+
+    /// The cursor goes to the follow-up box, or to the text of a new task, when it takes text, so typing works at once.
     pub fn focus(&self, window: &mut Window, cx: &mut App) {
         let composer = self.composer.read(cx);
-        if composer.open() && !self.on_changes && !self.whole {
+        if let Some(task) = self.task.as_ref().filter(|_| !self.on_changes && !self.whole) {
+            task.update(cx, |task, cx| task.focus(window, cx))
+        } else if composer.open() && !self.on_changes && !self.whole {
             self.composer.clone().update(cx, |c, cx| c.focus(window, cx))
         } else {
             self.focus.focus(window, cx)
@@ -265,10 +341,10 @@ impl SessionView {
         let pending = self.composer.update(cx, |c, cx| c.arrange(asked.as_deref(), cx));
         let working = self.shared.busy.borrow().line(&self.session, now());
         // The agent has it, so its record shows it soon.
-        let taken = pending.iter().any(|p| p.says.is_empty());
+        let taken = pending.iter().any(|p| p.says.is_empty() || p.goes_on.is_some());
         let lively = !pending.is_empty() || working.is_some();
-        let working = working.or_else(|| words::behind(&self.session));
-        self.transcript.update(cx, |t, cx| t.follow(pending, working, cx));
+        let behind = words::meanwhile(&self.session);
+        self.transcript.update(cx, |t, cx| t.follow(pending, (working, behind), cx));
         if !lively {
             self.clock = None;
         } else if self.clock.is_none() {
@@ -290,8 +366,7 @@ impl SessionView {
         let known = sessions.iter().find(|s| s.id == self.session.id);
         // Another agent goes on with it, and the page with that one.
         if let (None, Some(chat)) = (known, sessions.iter().find(|s| s.is(&self.session.id))) {
-            self.shared.drafts().move_text(&self.session.id, &chat.id);
-            return self.turn_to(chat.clone(), None, window, cx);
+            return self.go_on(chat.clone(), window, cx);
         }
         if let Some(now) = known.filter(|s| **s != self.session).cloned() {
             let spoke = now.at != self.session.at || now.latest != self.session.latest;
@@ -369,6 +444,9 @@ impl SessionView {
     }
 
     fn conversation(&self, window: &Window, cx: &App) -> Div {
+        if let Some(task) = &self.task {
+            return div().size_full().child(task.clone());
+        }
         self.composer
             .read(cx)
             .takes_files(v_flex())
@@ -407,6 +485,7 @@ impl Render for SessionView {
             ]
             .into_iter()
             .chain(self.terminals.as_ref().map(|(terminals, _)| terminals.focus_handle(cx)))
+            .chain([self.side.clone()])
             .any(|handle| handle.is_focused(window))
         {
             // The window became too narrow for the panel. Without a focus on the page no key would work.

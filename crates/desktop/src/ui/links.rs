@@ -1,7 +1,7 @@
 //! The links in a conversation, and the card below the one that the pointer rests on. An agent wrote the link, so a card
 //! says where it really leads. Only a pull request or an issue on GitHub is looked up, see `github::Address`.
 
-use super::files::{Files, InFile, InPicture};
+use super::files::{Files, InFile, InPicture, Spot};
 use super::now;
 use crate::theme;
 use agentmind_desktop::app::shown_path;
@@ -37,12 +37,18 @@ impl Rich {
         Self { files: cx.new(|_| Files::default()), card: cx.new(|_| LinkCard::default()) }
     }
 
-    /// Links, files and pictures in a text. `from` is its state and its source, to find the place of a link.
-    pub fn show(&self, text: TextView, from: Option<(Entity<TextViewState>, SharedString)>) -> TextView {
+    /// Links, files and pictures in a text. `from` is its state and its source, to find the place of a link. `spot` is
+    /// where it stands in a conversation.
+    pub fn show(
+        &self,
+        text: TextView,
+        from: Option<(Entity<TextViewState>, SharedString)>,
+        spot: Option<Spot>,
+    ) -> TextView {
         let (hovered, clicked) = (self.card.clone(), self.card.clone());
         text.plugin(InFile(self.files.clone()))
-            .plugin(InPicture { files: self.files.clone(), alone: false })
-            .plugin(InPicture { files: self.files.clone(), alone: true })
+            .plugin(InPicture { files: self.files.clone(), alone: false, spot: None })
+            .plugin(InPicture { files: self.files.clone(), alone: true, spot })
             // A link to nowhere is text. A footnote leads to another place in the same text.
             .link(|link, _| (is_web(&link.url) || link.url.starts_with('#')).then(|| link.clone()))
             .on_link_hover(move |url, window, cx| {

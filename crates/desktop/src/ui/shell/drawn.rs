@@ -2,13 +2,15 @@
 
 use super::{Shell, window_button, window_buttons};
 use crate::theme;
-use crate::ui::menu::{self, ShowBoard};
+use crate::ui::menu::{self, Close, ShowBoard};
 use crate::ui::parts::{self, Tone};
+use crate::ui::session_view::SessionView;
 use crate::ui::settings::Page;
 use crate::ui::sidebar::Go;
 use crate::ui::{
-    Back, NewTask, NextQuestion, NextSession, OpenSettings, PreviousQuestion, PreviousSession, Search, ToggleChanges,
-    ToggleSidebar, ToggleTerminal, folded, header, in_bar, still, toggle_at,
+    Back, FindFile, NewTask, NextQuestion, NextSession, NextTab, OpenSettings, PreviousQuestion, PreviousSession,
+    PreviousTab, Search, ShowChanges, ShowFiles, ToggleChanges, ToggleSidebar, ToggleTerminal, WidenPanel, folded,
+    header, in_bar, still, toggle_at,
 };
 use agentmind_desktop::board::Column;
 use agentmind_desktop::settings::look;
@@ -29,6 +31,17 @@ impl Render for Edge {
 }
 
 impl Shell {
+    /// Does something in the session or the new task on screen.
+    pub(super) fn in_page(
+        &self,
+        cx: &mut Context<Self>,
+        act: impl FnOnce(&mut SessionView, &mut Context<SessionView>),
+    ) {
+        if let Some(page) = self.with_panel() {
+            page.update(cx, act);
+        }
+    }
+
     /// The board's name and how many sessions are open.
     pub(super) fn title(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let of = |project: &Option<String>| project.as_deref().map_or("Board", words::project).to_string();
@@ -107,7 +120,7 @@ impl Shell {
     fn page(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         match (&self.settings, &self.session) {
             (Some(settings), _) => settings.clone().into_any_element(),
-            _ if self.writing => self.task.clone().into_any_element(),
+            _ if self.writing => self.beside.clone().into_any_element(),
             (None, Some(session)) => session.clone().into_any_element(),
             (None, None) => {
                 let empty = !matches!(&self.overview, Some(Ok(overview)) if !overview.sessions.is_empty());
@@ -190,25 +203,36 @@ impl Render for Shell {
             .when(now.back, |d| d.on_action(cx.listener(|this, _: &Back, window, cx| this.back(window, cx))))
             .on_action(cx.listener(|this, _: &ShowBoard, window, cx| this.go(Go::Board, window, cx)))
             .on_action(cx.listener(|this, _: &Search, window, cx| this.search(window, cx)))
+            .on_action(cx.listener(|this, _: &FindFile, window, cx| this.find_file(window, cx)))
             .on_action(cx.listener(|this, _: &NewTask, window, cx| this.go(Go::NewTask, window, cx)))
             .on_action(cx.listener(|this, _: &OpenSettings, window, cx| this.open_settings(Page::General, window, cx)))
             .when(now.previous, |d| {
                 d.on_action(cx.listener(|this, _: &PreviousSession, window, cx| this.step(-1, window, cx)))
             })
             .when(now.next, |d| d.on_action(cx.listener(|this, _: &NextSession, window, cx| this.step(1, window, cx))))
+            .when(now.closes.is_some(), |d| {
+                d.on_action(cx.listener(|this, _: &Close, window, cx| this.close(window, cx)))
+            })
+            .on_action(cx.listener(|this, _: &PreviousTab, window, cx| this.step_tab(-1, window, cx)))
+            .on_action(cx.listener(|this, _: &NextTab, window, cx| this.step_tab(1, window, cx)))
             .on_action(cx.listener(|this, _: &PreviousQuestion, window, cx| this.step_question(-1, window, cx)))
             .on_action(cx.listener(|this, _: &NextQuestion, window, cx| this.step_question(1, window, cx)))
             .on_action(cx.listener(|this, _: &ToggleSidebar, window, cx| this.fold(window, cx)))
             .when(now.changes.is_some(), |d| {
                 d.on_action(cx.listener(|this, _: &ToggleChanges, window, cx| {
-                    if let Some(session) = this.session.as_ref().filter(|_| !this.writing && this.settings.is_none()) {
-                        session.update(cx, |session, cx| session.toggle_changes(window, cx));
-                    }
+                    this.in_page(cx, |page, cx| page.toggle_changes(window, cx))
+                }))
+                .on_action(cx.listener(|this, _: &WidenPanel, window, cx| {
+                    this.in_page(cx, |page, cx| page.toggle_whole(window, cx))
                 }))
                 .on_action(cx.listener(|this, _: &ToggleTerminal, window, cx| {
-                    if let Some(session) = this.session.as_ref().filter(|_| !this.writing && this.settings.is_none()) {
-                        session.update(cx, |session, cx| session.toggle_terminal(window, cx));
-                    }
+                    this.in_page(cx, |page, cx| page.toggle_terminal(window, cx))
+                }))
+                .on_action(cx.listener(|this, _: &ShowChanges, window, cx| {
+                    this.in_page(cx, |page, cx| page.show_the_changes(window, cx))
+                }))
+                .on_action(cx.listener(|this, _: &ShowFiles, window, cx| {
+                    this.in_page(cx, |page, cx| page.show_files(window, cx))
                 }))
             })
             .on_drag_move(cx.listener(|this, moved: &DragMoveEvent<Edge>, window, cx| {

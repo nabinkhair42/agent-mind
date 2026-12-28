@@ -49,6 +49,8 @@ pub enum Did {
         id: String,
         kind: Kind,
         about: String,
+        /// What the agent says that its command is for.
+        why: String,
     },
     /// It waits for the person.
     Asks(String),

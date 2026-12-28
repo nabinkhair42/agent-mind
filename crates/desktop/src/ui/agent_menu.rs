@@ -98,14 +98,38 @@ impl AgentMenu {
 
     /// Those of the agent, when there is something to choose. Another computer never hears of them.
     fn logins(&self) -> Vec<Login> {
-        let all = if self.computer == HERE { self.shared.backend.accounts(self.agent) } else { Vec::new() };
+        let mut all = if self.computer == HERE { self.shared.backend.accounts(self.agent) } else { Vec::new() };
+        all.retain(|login| !login.empty);
         if all.len() > 1 { all } else { Vec::new() }
+    }
+
+    /// Whose login the agent has. Only what is known here: its program is asked while the menu is open.
+    fn whose(&self) -> Option<Login> {
+        let all = if self.computer == HERE { self.shared.backend.accounts(self.agent) } else { Vec::new() };
+        let account = self.account();
+        all.into_iter().find(|login| login.id == account)
+    }
+
+    /// Asks the agent's program whose login it has. An answer is good for some minutes.
+    fn look(&self, cx: &mut Context<Self>) {
+        let (backend, agent) = (self.shared.backend.clone(), self.agent);
+        let Some(login) = self.whose() else { return };
+        let ask = cx.background_spawn(async move { backend.signed_in(agent, login.id.as_deref(), false) });
+        cx.spawn(async move |this, cx| {
+            let _ = ask.await; // The menu works without it.
+            let _ = this.update(cx, |_, cx| cx.notify());
+        })
+        .detach();
     }
 
     /// The account that the task starts with, the one that was chosen last. None is the usual one.
     pub fn account(&self) -> Option<String> {
+        self.login()?.id
+    }
+
+    pub fn login(&self) -> Option<Login> {
         let last = self.shared.last.borrow().accounts.get(self.agent.name()).cloned()?;
-        self.logins().into_iter().filter_map(|login| login.id).find(|id| *id == last)
+        self.logins().into_iter().find(|login| login.id.as_ref() == Some(&last))
     }
 
     fn pick_account(&mut self, account: Option<String>, cx: &mut Context<Self>) {
@@ -180,6 +204,7 @@ impl AgentMenu {
 
     fn change(&mut self, agent: Agent, cx: &mut Context<Self>) {
         self.turn_to(agent, cx);
+        self.look(cx);
         cx.emit(Chosen);
     }
 
@@ -198,7 +223,16 @@ impl AgentMenu {
         let looks = Looks { bright: true, small: true, open: menu.opener.read(cx).is_open(), disabled };
         let button = picker::button("Agent", icons::agent(Some(menu.agent)), words, looks, cx)
             .accessibility_label(label.into_iter().flatten().collect::<Vec<_>>().join(", "));
-        Opens::new("agent", "Agent", this, rows, button).opener(&menu.opener).anchor(Anchor::BottomLeft).aside()
+        let view = this.clone();
+        Opens::new("agent", "Agent", this, rows, button)
+            .opener(&menu.opener)
+            .anchor(Anchor::BottomLeft)
+            .aside()
+            .on_open_change(move |open, _, cx| {
+                if open {
+                    view.update(cx, |this, cx| this.look(cx));
+                }
+            })
     }
 
     /// Nothing where the agent has only one account.
@@ -217,15 +251,15 @@ impl AgentMenu {
         )
     }
 
-    /// Nothing where no mode can be chosen.
-    pub fn draw_mode(this: &Entity<Self>, disabled: bool, cx: &App) -> Option<impl IntoElement + use<>> {
+    /// Nothing where no mode can be chosen. In a narrow box only its icon.
+    pub fn draw_mode(this: &Entity<Self>, narrow: bool, disabled: bool, cx: &App) -> Option<impl IntoElement + use<>> {
         let menu = this.read(cx);
         if menu.modes().is_empty() {
             return None;
         }
         let mode = menu.mode();
         let name = mode.as_ref().map_or("Default mode", |mode| &mode.name).to_string();
-        let shown = Shown { id: mode.as_ref().map(|mode| mode.id.as_str()), name, narrow: false, disabled };
+        let shown = Shown { id: mode.as_ref().map(|mode| mode.id.as_str()), name, narrow, disabled };
         Some(model_menu::mode_button(&menu.modes, this, mode_rows, shown, cx))
     }
 }
@@ -261,12 +295,15 @@ fn rows(this: &Entity<AgentMenu>, cx: &mut App) -> Vec<Row> {
     let picked = menu.picked();
     let list = menu.list().cloned();
     let speaker = words::speaker(Some(agent));
+    let whose = menu.whose().filter(Login::known).map(|login| SharedString::from(login.full()));
     let agents = menu.agents().into_iter().map(|each| {
         let this = this.clone();
         let take = move |_: &mut Window, cx: &mut App| this.update(cx, |this, cx| this.change(each, cx));
         Row::Item(Item {
             name: words::agent(Some(each)).unwrap_or_default().into(),
             icon: Some(Box::new(icons::agent(Some(each)))),
+            // Below all of them it would push the models out of view.
+            about: whose.clone().filter(|_| each == agent),
             now: each == agent,
             take: Some(Rc::new(take)),
             stays: true,

@@ -122,6 +122,8 @@ pub struct Session {
     pub joins: bool,
     pub stops: bool,
     pub answers: bool,
+    /// It is on a computer that does not call this one "My device", so what is sent there never goes into a running turn.
+    pub foreign: bool,
     /// Its person stopped it, and it takes nothing until they write where it is open.
     pub waits_there: bool,
     /// The command that opens it in a terminal. Only while it waits for the person in the background of this computer, where
@@ -228,6 +230,11 @@ impl Graph {
         let store = self.list();
         let (sources, logins) = (sources(&store.conn)?, accounts::by_session(&store.conn)?);
         let mut known = held(&self.latest);
+        // Reading the latest of every session anew takes a moment, which the next list has.
+        let first = known.is_empty();
+        if first {
+            *known = noted(&store)?;
+        }
         // The projects of every session first, from the few project nodes: a join from each session would look up
         // two rows at random for each of them. The plus keeps SQLite from walking every node in the order of ids.
         let mut projects: HashMap<String, Vec<String>> = HashMap::new();
@@ -253,10 +260,12 @@ impl Graph {
             let used = Choice::from_body(&body);
             let Some(in_projects) = projects.get(&id) else { continue };
             let latest = match known.get(&id) {
-                Some(known) if known.at == exact => known.latest.clone(),
-                _ => {
+                Some(known) if known.at == exact && (known.fresh || first) => known.latest.clone(),
+                last => {
                     let (latest, before) = (latest(&store.conn, &id)?, store::named_before(&store.conn, &id)?);
-                    known.insert(id.clone(), Known { at: exact, latest: latest.clone(), before });
+                    let same = |last: &Known| (&last.at, &last.latest, &last.before) == (&exact, &latest, &before);
+                    let noted = last.is_some_and(|last| last.noted && same(last));
+                    known.insert(id.clone(), Known { at: exact, latest: latest.clone(), before, fresh: true, noted });
                     latest
                 }
             };
@@ -302,6 +311,7 @@ impl Graph {
                     joins: open.is_some_and(|o| o.joins && o.can_send),
                     stops: open.is_some_and(|o| o.stops),
                     answers: open.is_some_and(|o| o.answers),
+                    foreign: false,
                     waits_there: false,
                     attach: open
                         .filter(|open| open.needs_you.is_some())
@@ -316,6 +326,33 @@ impl Graph {
         }
         Ok(sessions)
     }
+
+    pub(super) fn note_latest(&self, store: &Store) -> Result<()> {
+        let mut known = held(&self.latest);
+        let mut new: Vec<_> = known.iter_mut().filter(|(_, known)| !known.noted).collect();
+        if new.is_empty() {
+            return Ok(());
+        }
+        store.note_shown(new.iter().map(|(id, known)| (id.as_str(), known.at.as_str(), told(known))))?;
+        new.iter_mut().for_each(|(_, known)| known.noted = true);
+        Ok(())
+    }
+}
+
+/// What `noted` reads again.
+fn told(known: &Known) -> String {
+    let Latest { line, ask, file, files, commits } = &known.latest;
+    serde_json::json!([line, ask, file, files, commits, known.before]).to_string()
+}
+
+/// What the last list before this start noted. A note of another version that nobody can read is as good as none.
+fn noted(store: &Store) -> Result<HashMap<String, Known>> {
+    let read = |(id, at, what): (String, String, String)| {
+        let (line, ask, file, files, commits, before) = serde_json::from_str(&what).ok()?;
+        let latest = Latest { line, ask, file, files, commits };
+        Some((id, Known { at, latest, before, fresh: false, noted: true }))
+    };
+    Ok(store.shown()?.into_iter().filter_map(read).collect())
 }
 
 /// Why an open session takes no follow-ups. None when it does.

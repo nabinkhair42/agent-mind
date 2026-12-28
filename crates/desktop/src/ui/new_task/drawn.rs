@@ -1,21 +1,23 @@
-//! How the New task page looks.
+//! How the New task page looks. Its header and the right panel are those of a session (`SessionView::for_task`).
 
 use super::super::agent_menu::AgentMenu;
 use super::super::composer::chooser::{Target, add_button, boxed, page, pictures_row, with_list};
-use super::super::composer::{field, known, refused, send_button, shelf, tipped, writing};
+use super::super::composer::{field, known, quiet_line, refused, send_button, shelf, tipped, writing};
 use super::super::picker::Picker;
 use super::super::session_menu::{self, What};
-use super::super::{header, icons, parts, secret};
+use super::super::{icons, parts, secret};
 use super::{NewTask, Stage};
 use crate::theme;
 use agentmind_desktop::app::HERE;
-use agentmind_desktop::{task, words};
+use agentmind_desktop::task::{self, ALONE};
+use agentmind_desktop::words::{self, Notice};
 use gpui_kit::base::ElementExt as _;
 use gpui_kit::component::{ActiveTheme as _, Disableable as _, Icon, IconName, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use std::path::PathBuf;
 
+const NEW: &str = "A new folder of its own in AgentMind, below your documents. It is made when the task starts.";
 const WHAT: &str = "A copy of the project with a branch of its own, so the agent does not work in your files. Your changes that are not committed come along when it begins at the branch you are on.";
 
 impl NewTask {
@@ -69,20 +71,16 @@ impl Render for NewTask {
         let theme = cx.theme();
         let empty = match &self.folders {
             None => "Looking for projects",
-            Some(Ok(folders)) if folders.is_empty() => {
-                if self.computer.read(cx).chosen(cx).is_some_and(|id| id == HERE) {
-                    "Choose a folder"
-                } else {
-                    "No project yet"
-                }
-            }
+            Some(Ok(folders)) if folders.is_empty() => "No project yet",
             Some(Ok(_)) => "Choose a project",
             // The line below says why there is none to choose.
             Some(Err(_)) => "Project",
         };
-        let path = self.folder(cx).map(|f| SharedString::from(f.path.clone()));
+        let alone = self.folder(cx).is_some_and(|f| f.path == ALONE);
+        let path = self.folder(cx).map(|f| if alone { NEW.into() } else { SharedString::from(f.path.clone()) });
         let busy = self.stage != Stage::Writing;
         let menus = h_flex()
+            .flex_wrap()
             .p(theme::TIGHT)
             .gap(theme::TIGHT)
             .child(Picker::draw(
@@ -93,7 +91,14 @@ impl Render for NewTask {
                 busy,
                 cx,
             ))
-            .child(Picker::draw(&self.project, empty, Icon::new(IconName::Folder), path, busy, cx))
+            .child(Picker::draw(
+                &self.project,
+                empty,
+                if alone { Icon::new(assets::IconName::FolderX) } else { Icon::new(IconName::Folder) },
+                path,
+                busy,
+                cx,
+            ))
             // Last in the row, so nothing moves when git has answered.
             .when(self.has_branches(), |d| {
                 let apart = self.starts_at(cx);
@@ -134,12 +139,15 @@ impl Render for NewTask {
                 refused(why.clone(), folder, cx).into_any_element()
             }
         });
+        let say = |whole: &String| Notice { short: words::brief(whole), whole: whole.clone(), step: None };
+        let said = known_words.as_ref().filter(|_| self.told.is_none()).map(say);
+        let tip = known_words.map_or("Start the task".into(), SharedString::from);
         let line = h_flex()
             .w_full()
             .gap(theme::TIGHT)
             .child(add_button(&self.chooser, !busy, cx))
             .child(match &from {
-                None => AgentMenu::draw(&self.agent, busy, cx).into_any_element(),
+                None => div().min_w_0().child(AgentMenu::draw(&self.agent, busy, cx)).into_any_element(),
                 Some(_) => {
                     let icon = icons::agent(self.with(cx)).with_size(theme::SMALL_ICON);
                     let name = words::agent(self.with(cx)).unwrap_or_default();
@@ -153,18 +161,16 @@ impl Render for NewTask {
                         .into_any_element()
                 }
             })
-            .children(from.is_none().then(|| AgentMenu::draw_account(&self.agent, busy, cx)).flatten())
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .text_size(theme::SMALL)
-                    .text_color(theme.muted_foreground)
-                    .children(known_words.map(|whole| known(words::brief(&whole), whole))),
+            .children(
+                from.is_none()
+                    .then(|| AgentMenu::draw_account(&self.agent, busy, cx))
+                    .flatten()
+                    .map(|account| div().min_w_0().flex_shrink(8.).child(account)),
             )
-            .children(from.is_none().then(|| AgentMenu::draw_mode(&self.agent, busy, cx)).flatten())
+            .child(div().flex_1())
+            .children(from.is_none().then(|| AgentMenu::draw_mode(&self.agent, self.narrow, busy, cx)).flatten())
             .child(tipped(
-                "Start the task",
+                tip,
                 send_button("Start the task", self.ready(cx), cx)
                     .loading(busy)
                     .on_click(cx.listener(|this, _, window, cx| this.start(window, cx))),
@@ -186,24 +192,34 @@ impl Render for NewTask {
             .justify_end()
             .items_center()
             .child(mark);
-        let task =
-            v_flex().w_full().max_w(theme::MEASURE).on_prepaint(|_, window, cx| parts::keep_clear(None, window, cx));
+        let (view, narrow) = (cx.entity(), self.narrow);
+        let task = v_flex().w_full().max_w(theme::MEASURE).on_prepaint(move |bounds, window, cx| {
+            parts::keep_clear(None, window, cx);
+            let now = bounds.size.width < theme::NARROW_BOX;
+            if now != narrow {
+                window.on_next_frame(move |_, cx| {
+                    view.update(cx, |this, cx| {
+                        this.narrow = now;
+                        cx.notify();
+                    })
+                });
+            }
+        });
         // What it says comes below the box, so nothing moves.
-        let task =
-            task.child(shelf(cx).child(from.unwrap_or(menus))).child(with_list(&self.chooser, field)).children(told);
-        page(&self.chooser, !busy, v_flex())
-            .id("new-task")
-            .size_full()
-            .child(header(div(), &self.shared, window, cx))
-            .child(
-                v_flex()
-                    .flex_1()
-                    .min_h_0()
-                    .px(theme::BESIDE)
-                    .pb(theme::APART)
-                    .child(above)
-                    .child(heading.flex_none())
-                    .child(h_flex().flex_none().w_full().justify_center().pt(theme::BESIDE).child(task)),
-            )
+        let task = task
+            .child(shelf(cx).child(from.unwrap_or(menus)))
+            .child(with_list(&self.chooser, field))
+            .children(told)
+            .children(said.map(|said| quiet_line(said, Vec::new(), cx)));
+        page(&self.chooser, !busy, v_flex()).id("new-task").size_full().child(
+            v_flex()
+                .flex_1()
+                .min_h_0()
+                .px(theme::BESIDE)
+                .pb(theme::APART)
+                .child(above)
+                .child(heading.flex_none())
+                .child(h_flex().flex_none().w_full().justify_center().pt(theme::BESIDE).child(task)),
+        )
     }
 }

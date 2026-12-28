@@ -12,18 +12,19 @@ use super::{Ingester, Res, copilot_helper};
 use crate::accounts;
 use crate::cline;
 use crate::cursor;
+use crate::folder;
 use crate::grok;
 use crate::kiro;
 use crate::live;
 use crate::models::Choice;
 use crate::pictures;
 use crate::rollout;
-use crate::steps::{self, end_turn, put_thought, put_worked};
+use crate::steps::{self, end_turn, put_model, put_thought, put_worked};
 use crate::store::{Source, Store, index_later, index_now, is_deleted, load_source, put_names, save_source};
 use crate::subagents::Subagent;
 use crate::turns::Turn;
 use crate::usage::Meter;
-use rusqlite::{Transaction, TransactionBehavior};
+use rusqlite::{OptionalExtension, Transaction, TransactionBehavior};
 use serde_json::Value;
 use std::collections::HashMap;
 use std::hash::{DefaultHasher, Hasher};
@@ -112,6 +113,11 @@ impl Ingester {
             pass.src.worktree = self.moved_into(&pass.src.cwd, &now).unwrap_or_default();
         }
         let writes = tx.total_changes();
+        if last_at.is_empty() && before != pass.src.cwd {
+            // Its folder is known now, without a new row.
+            let known = tx.query_row("SELECT at FROM node WHERE id = ?1", [&pass.session], |r| r.get(0)).optional()?;
+            last_at = known.unwrap_or_default();
+        }
         if let Some(beside) = pass.beside.as_ref().filter(|_| !pass.subagent) {
             last_at = beside.latest(&tx, &pass.session, last_at)?;
         }
@@ -248,6 +254,18 @@ impl Ingester {
         if agent == Agent::Cline {
             cline::beside(tx, file.plain, pass)?;
         }
+        if pass.src.cwd.is_empty() {
+            let found = match agent {
+                Agent::Cursor | Agent::Grok => folder::of_project(file.plain).or_else(|| {
+                    // From a graph that did not know this. New rows are looked at one by one.
+                    let old = pass.src.size == u64::MAX;
+                    read().take_while(|_| old).find_map(|row| folder::of_row(file.plain, &row))
+                }),
+                Agent::Antigravity => folder::of_antigravity(file.plain, &pass.src.session),
+                _ => None,
+            };
+            pass.src.cwd = found.unwrap_or_default();
+        }
         Ok(used)
     }
 
@@ -291,6 +309,9 @@ impl Ingester {
             grok::complete(tx, &mut row)?;
             grok::join(pass, start, &mut row);
         }
+        if matches!(agent, Agent::Cursor | Agent::Grok) && pass.src.cwd.is_empty() {
+            pass.src.cwd = folder::of_row(file.plain, &row).unwrap_or_default();
+        }
         if agent == Agent::Copilot {
             pass.turns_to(tx, copilot_helper(&row))?;
             if row["type"] == "subagent.started"
@@ -303,6 +324,7 @@ impl Ingester {
                 pass.asked = serde_json::from_slice(&asked).unwrap_or_default();
             }
         }
+        let before = used.model.clone();
         last_used(agent, &row, used);
         if let Some(meter) = meter {
             meter.row(&row, used);
@@ -310,6 +332,9 @@ impl Ingester {
         pass.moved(agent, &row);
         if pass.since.as_deref().zip(row["timestamp"].as_str()).is_some_and(|(since, at)| at < since) {
             return Ok(());
+        }
+        if let (false, Some(at), Some(owner)) = (pass.subagent, row["timestamp"].as_str(), pass.owner()) {
+            put_model(tx, &owner, at, before.as_deref(), used.model.as_deref())?;
         }
         let mut events = events(agent, &row, pass);
         if agent == Agent::Claude && !pass.subagent {

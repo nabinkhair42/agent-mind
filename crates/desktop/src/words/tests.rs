@@ -126,6 +126,14 @@ fn a_follow_up_for_another_computer_says_where_it_is_and_what_can_be_done() {
         [says(Way::Here, on), says(Way::Leaving, on), says(Way::There, on)],
         ["On its way to Ben", "On its way to Ben", "Waits until Claude is done"]
     );
+    let foreign = Session { foreign: true, ..session(on) };
+    assert_eq!(
+        [Way::Leaving, Way::There].map(|way| waits(&away(way), &foreign, "")),
+        [
+            "On its way to Ben",
+            "Waits until Claude is done. Ben does not call this device “My device”, so it cannot go in earlier"
+        ]
+    );
     assert!(
         says(Way::Leaving, off).starts_with("May have reached Ben")
             && says(Way::There, off).starts_with("Ben has it. ")
@@ -258,7 +266,7 @@ fn the_box_says_only_what_changes_what_happens_to_a_message() {
     );
 
     let on = Session { goes_on: true, rights: Some(Rights::Read), ..session(State::Closed) };
-    assert_eq!(short(&on).unwrap(), "Goes on in shop · Read only");
+    assert_eq!((short(&on), on.rights.and_then(may)), (None, Some(("read-only", "Read only"))));
     assert_eq!(
         sending(&on).unwrap().unwrap(),
         "Closed. Your follow-up starts it again in shop. It can only read files, as before. What needs more is refused."
@@ -300,7 +308,7 @@ fn the_box_says_only_what_changes_what_happens_to_a_message() {
     assert_eq!(notice(&hidden).map(|n| (n.short, n.step)), Some(("Waits for you".into(), Some(Step::Attach))));
     let away = Session { computer: Some("Ben".into()), ..asked };
     assert_eq!(sending(&away).unwrap().unwrap(), "Needs your permission. Answer it in Claude Code on Ben.");
-    assert_eq!(short(&away), Some("Answer it there".into()), "the device stands right before it");
+    assert_eq!(short(&away).unwrap(), "Answer it in Claude Code on Ben");
 
     let paused = |agent, paused| Session { agent: Some(agent), paused: Some(paused), ..session(State::Ready) };
     let says =
@@ -320,7 +328,7 @@ fn the_box_says_only_what_changes_what_happens_to_a_message() {
         "You stopped Claude Code. Write in the session once, then this is sent."
     );
     assert_eq!(says(&codex, one), Some(("You stopped Codex".into(), Some(Step::Continue))));
-    assert_eq!((says(&codex, &[]), short(&codex)), (None, Some("Goes on in shop".into())), "nothing waits");
+    assert_eq!((says(&codex, &[]), short(&codex)), (None, None), "nothing waits");
     let error = Session { state: State::Failed, ..paused(Agent::Claude, Paused::Error) };
     assert_eq!(
         [
@@ -365,7 +373,7 @@ fn a_stop_that_changed_nothing_says_what_else_can_be_done() {
 fn an_offline_session_takes_follow_ups_unless_the_reason_is_known() {
     let offline = Session { computer: Some("Ben".into()), ..crate::kept::tests::session("a", 0, State::Elsewhere) };
     assert!(sending(&offline).unwrap().unwrap().starts_with("Ben is offline."));
-    assert_eq!([notice(&offline).unwrap().short.as_str(), state(&offline)], ["Waits until it is online", "Offline"]);
+    assert_eq!((notice(&offline), state(&offline)), (None, "Offline"));
     let closed = Session { blocked: Some("It was finished.".into()), ..offline.clone() };
     assert_eq!((sending(&closed), state(&closed)), (Err("It was finished.".into()), "Finished"));
     let failed = |why: &str| Session { failed: Some(why.into()), ..offline.clone() };
@@ -478,7 +486,7 @@ fn an_agent_says_how_long_it_took_or_when_it_was_last_heard() {
 #[test]
 fn another_account_is_named_and_the_person_hears_what_it_gets() {
     let who = Who { name: "Ana Lee".into(), email: "ana@shop.test".into() };
-    let work = Login { id: Some("claude-2".into()), name: "Work".into(), given: true, who };
+    let work = Login { id: Some("claude-2".into()), name: "Work".into(), given: true, who, empty: false };
     assert_eq!(
         [with_account("Codex", Some(&work)), with_account("Codex", None)],
         ["Codex · Work (ana@shop.test)", "Codex"]
@@ -499,4 +507,8 @@ fn a_session_that_rests_says_what_goes_on_behind_it() {
     assert_eq!(behind(&session(State::Ready, &["Run all tests"])).unwrap(), "In the background: Run all tests");
     assert_eq!(behind(&session(State::Ready, &["a", "b"])).unwrap(), "2 commands in the background");
     assert_eq!(behind(&session(State::Working, &["a"])), None, "it says what it does itself");
+    let leads = |state, behind: &[&str]| Session { agents_working: 5, ..session(state, behind) };
+    assert_eq!(meanwhile(&leads(State::Ready, &[])).unwrap(), "5 agents working");
+    assert_eq!(meanwhile(&leads(State::Ready, &["a"])).unwrap(), "5 agents working · In the background: a");
+    assert_eq!(meanwhile(&leads(State::Working, &[])), None);
 }

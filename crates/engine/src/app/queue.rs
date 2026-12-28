@@ -63,7 +63,9 @@ impl App {
             return Ok(id);
         }
         let command = self.is_command(session, message)?;
-        self.agents.send(&self.graph()?.store(), session, message, command, choice).map_err(text)
+        let id = self.agents.send(&self.graph()?.store(), session, message, command, choice).map_err(text)?;
+        self.choices.leaves(session.trim_start_matches("session:"), choice);
+        Ok(id)
     }
 
     pub fn send_again(&self, session: &str, id: i64) -> Reply<()> {
@@ -94,7 +96,9 @@ impl App {
 
     /// Removes a follow-up that waits or failed.
     pub fn remove_followup(&self, session: &str, id: i64) -> Reply<()> {
-        self.agents.remove_followup(&self.graph()?.store(), session, id).map_err(text)
+        self.agents.remove_followup(&self.graph()?.store(), session, id).map_err(text)?;
+        self.choices.stays(session.trim_start_matches("session:"));
+        Ok(())
     }
 
     /// Gives a follow-up that waits another place in the queue: before another one, or at the end. It goes on waiting

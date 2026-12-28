@@ -43,6 +43,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
+pub use trust::note_made;
 pub(crate) use trust::person;
 use trust::trusted;
 
@@ -65,6 +66,18 @@ pub fn listen(data: &Path, session: &str, tell: &mut Tell) -> Res<bool> {
 /// As `messaging::stop`. True when nobody else says how the turn ended.
 pub fn stop(data: &Path, own: Own, session: &str, turn: &str) -> Res<bool> {
     open::stop(data, own, session, turn)
+}
+
+/// Ends a command that an open session has in its background.
+pub fn end_task(data: &Path, session: &str, task: &str) -> Res<()> {
+    crate::check_session(session)?;
+    if !agentmind::models::is_id(task) {
+        return Err("There is no such command.".into());
+    }
+    match crate::line::own::<Session>(session) {
+        Some(line) => line.end_task(task),
+        None => open::end_task(data, session, task),
+    }
 }
 
 pub fn permit(store: &Store, data: &Path, session: &str, id: &str, answer: &agentmind::live::Answer) -> Res<()> {
@@ -378,12 +391,10 @@ pub fn choices(data: &Path, session: &str, transcript: &Path) -> modes::Modes {
     let given = free::since(data, session);
     match can_start(data, session, transcript) {
         Ok(()) => {
-            // Without a yes in AgentMind a finished one does not go on in that mode, see `mode`.
-            let now =
-                if now == Some(BYPASS) && given.is_none() && !plugin_alive(data, session) { Some(ASKS) } else { now };
-            let off = given.is_some_and(|since| {
-                last.iter().find(|mode| mode.prompt && mode.at >= since).is_some_and(|mode| mode.name != BYPASS)
-            });
+            let off = !is_free(session)
+                && given.is_some_and(|since| {
+                    last.iter().find(|mode| mode.prompt && mode.at >= since).is_some_and(|mode| mode.name != BYPASS)
+                });
             modes::Modes { now: known(now), all, note: if off { SWITCHED_OFF.into() } else { String::new() } }
         }
         Err(why) => {
@@ -443,7 +454,7 @@ fn go_on(store: &Store, data: &Path, live: &LiveSession, job: Option<&Value>, fo
     modes::check(Agent::Claude, choice.mode.as_deref())?;
     let own = own(data, &transcript)?;
     let signed = signed_in(own.as_deref())?;
-    trusted(own.as_deref(), folder)?;
+    trusted(data, own.as_deref(), folder)?;
     let (agreed, other) =
         (account::agreed(data, id, signed.as_deref()), account::differs(&transcript, signed.as_deref()));
     if other && !agreed {
@@ -453,7 +464,12 @@ fn go_on(store: &Store, data: &Path, live: &LiveSession, job: Option<&Value>, fo
     let modes = modes(&transcript)?;
     // What another session here wrote gives no right to read what a person sent: nothing is from "".
     let reader = sender.or(text.starts_with(NOT_TYPED).then_some(""));
-    let freed = reader.is_none() && free::since(data, id).is_some();
+    let present = if reader.is_none() { goes_on_in(data, id, &modes) } else { mode(&modes, false) };
+    let freed = present == BYPASS;
+    if freed && choice.mode.is_none() {
+        // From now on nobody else gets a word in.
+        free::note(data, id, true)?;
+    }
     let rights = Rights {
         reader: reader.map(String::from),
         free: choice.mode.as_deref().map_or(freed, |mode| mode == BYPASS),
@@ -481,7 +497,7 @@ fn go_on(store: &Store, data: &Path, live: &LiveSession, job: Option<&Value>, fo
             if let Some(job) = job.filter(|job| job["pid"].is_u64()) {
                 put_down(rights.own.as_deref(), id, job)?;
             }
-            let mode = match choice.mode.as_deref().unwrap_or(mode(&modes, freed)) {
+            let mode = match choice.mode.as_deref().unwrap_or(present) {
                 // Limits such as `--disallowedTools` are lost with this start, and the person does not see a teammate's words.
                 "acceptEdits" | "auto" if sender.is_some() && job.is_none() => ASKS,
                 mode => mode,
@@ -506,6 +522,25 @@ fn go_on(store: &Store, data: &Path, live: &LiveSession, job: Option<&Value>, fo
     session.say(&text, &pictures, &followup.key, false)
 }
 
+/// In which mode a session goes on with the words of its person. The one without checks when they had it there, in Claude Code
+/// or here, or turned it on after the last prompt.
+fn goes_on_in<'a>(data: &Path, session: &str, modes: &'a [mode::Mode]) -> &'a str {
+    let last = modes.iter().rfind(|mode| mode.prompt && mode.at > 0);
+    let since = line::ours(session).filter(|session| session.free()).map(|_| i64::MAX).or(free::since(data, session));
+    if since.zip(last).is_some_and(|(since, last)| since > last.at) { BYPASS } else { mode(modes, true) }
+}
+
+/// Changes the mode of a session that AgentMind runs, at once. False when it runs none, and then the next message does it.
+pub(crate) fn turn_to(session: &str, mode: &str) -> Res<bool> {
+    modes::check(Agent::Claude, Some(mode))?;
+    line::ours(session).map_or(Ok(false), |session| session.turn_to(mode).map(|()| true))
+}
+
+/// Whether a program of ours runs this session without checks.
+pub(crate) fn is_free(session: &str) -> bool {
+    line::ours(session).is_some_and(|session| session.free())
+}
+
 /// What a new session begins from.
 #[derive(Clone, Copy, Default)]
 pub struct Begins<'a> {
@@ -521,7 +556,7 @@ pub struct Begins<'a> {
 pub fn start(data: &Path, folder: &Path, begins: Begins, text: &str, choice: &Choice) -> Res<String> {
     let Begins { from, sender, own } = begins;
     signed_in(own)?;
-    trusted(own, folder)?;
+    trusted(data, own, folder)?;
     let (id, key) = (crate::local::uuid()?, crate::local::uuid()?.replace('-', ""));
     let (text, pictures) = with_pictures(data, text, sender)?;
     let free = free::frees(choice);

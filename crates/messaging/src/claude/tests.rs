@@ -64,6 +64,12 @@ fn it_goes_on_in_the_last_mode_and_never_without_any_check() {
     let mut helper = prompt("auto");
     helper["isSidechain"] = json!(true);
     assert_eq!(mode(&read(&[prompt("auto"), chosen, said, helper])), "plan");
+    // The apps repeat an old mode behind each prompt.
+    let old = json!({ "type": "permission-mode", "permissionMode": "default" });
+    let mut in_app = prompt("auto");
+    in_app["entrypoint"] = json!("claude-vscode");
+    let rows = [in_app.clone(), old.clone(), in_app, old];
+    assert_eq!([mode(&read(&rows[..2])), mode(&read(&rows))], ["auto", "auto"]);
     for other in ["bypassPermissions", "somethingNew"] {
         assert_eq!(mode(&read(&[prompt("auto"), prompt(other)])), "default");
     }

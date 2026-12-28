@@ -9,7 +9,7 @@ use crate::states::note_blocked;
 use crate::team::{last_open_on, worktrees_on};
 use crate::worktrees;
 use agentmind::pictures::{self};
-use agentmind::store::Store;
+use agentmind::store::{Store, held};
 use agentmind::team::from_computer;
 use agentmind::turns::{self, Rights};
 use agentmind_messaging as messaging;
@@ -43,6 +43,17 @@ impl Overview {
 }
 
 impl App {
+    /// What `overview` read last, and None before the first one. Waits for nothing, so the window can ask while it opens.
+    pub fn seen(&self) -> Option<Overview> {
+        held(&self.seen).clone()
+    }
+
+    /// The first overview since the start. Who asks while it is being read gets that one.
+    pub fn first(&self) -> Reply<Overview> {
+        let _opening = held(&self.opening);
+        self.seen().map_or_else(|| self.overview(), Ok)
+    }
+
     pub fn overview(&self) -> Reply<Overview> {
         let graph = self.graph()?;
         let silent = self.agents.keeper.silent();
@@ -51,6 +62,7 @@ impl App {
         let store = graph.list();
         let agents_working = graph::agents_working(&store.conn, &live).map_err(text)?;
         let computers = store.computers().map_err(text)?;
+        *held(&self.numbers) = computers.iter().map(|(n, (id, _))| (*n, id.clone())).collect();
         let mut queues = self.agents.queues(&store).map_err(text)?;
         let rights = turns::rights(&store.conn).map_err(text)?;
         let (paused, resumes) = (self.agents.paused(&store, &live).map_err(text)?, self.agents.resumes());
@@ -124,8 +136,9 @@ impl App {
             session.needs_you.take_if(|_| session.state != State::NeedsYou);
             show_queue(session, &queue);
         }
-        if let Err(e) = note_blocked(&store, &sessions) {
-            eprintln!("agentmind: why sessions cannot go on was not noted: {e}");
+        self.choices.settle(&sessions);
+        if let Err(e) = graph.note_shown(&store, || note_blocked(&store, &sessions)) {
+            eprintln!("agentmind: the list of sessions was not noted: {e}");
         }
         let sessions = graph.chats(&store.conn, sessions).map_err(text)?;
         let projects = graph::projects(&store.conn).map_err(text)?;
@@ -135,7 +148,9 @@ impl App {
             sessions.into_iter().map(Arc::new).partition(|s| from_computer(&s.id).is_some_and(|n| apart.contains(&n)));
         let called_own = |id: &String| near.iter().any(|near| near.mine && near.peer.id == *id);
         let own = computers.iter().filter(|(_, (id, _))| called_own(id)).map(|(n, _)| *n).collect();
-        Ok(Overview { sessions, apart, projects, today, own })
+        let overview = Overview { sessions, apart, projects, today, own };
+        *held(&self.seen) = Some(overview.clone());
+        Ok(overview)
     }
 
     /// Whether a finished session of this computer goes on with a follow-up, or why it does not. `there` remembers which
@@ -223,11 +238,13 @@ impl<'a> Teammates<'a> {
                 }
             }
         }
-        // Only its own person answers it.
-        session.answers &= near.is_some_and(|near| near.mine);
+        // Only its own person answers it. That computer decides who that is, and takes modes only from its own person too.
+        session.answers &= near.is_some_and(|near| near.mine || near.live.modes);
         if let Some(near) = near.filter(|near| near.mine && near.link.online()) {
             session.others = starts_there(near);
         }
+        // It takes a mode from its own person's devices only. An older AgentMind lets everything wait.
+        session.foreign = near.is_some_and(|near| near.live.joined.is_some() && !near.live.modes);
         session.computer = Some(name.clone());
         asked
     }

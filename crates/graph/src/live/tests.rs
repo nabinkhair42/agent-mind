@@ -105,7 +105,7 @@ fn every_agents_transcript_tells_what_runs_and_when_it_is_over() {
 
 #[test]
 fn steps_stay_until_the_words_that_they_led_to_and_failed_ones_say_why() {
-    let uses = |id: &str, kind, about: &str| Did::Uses { id: id.into(), kind, about: about.into() };
+    let uses = |id: &str, kind, about: &str| Did::Uses { id: id.into(), kind, about: about.into(), why: String::new() };
     let shown = |steps: Vec<Now>| {
         steps
             .into_iter()
@@ -329,4 +329,17 @@ fn a_question_stands_there_until_somebody_answers_it() {
     assert_eq!((words.open, words.question, words.text.as_str()), (false, true, "Which one?\n- Red\n- Blue"));
     turn.take(Did::Over, 8);
     assert_eq!(turn.live(8).permission, None);
+}
+
+#[test]
+fn a_list_of_agents_says_what_a_command_is_for() {
+    let ran = |id: &str, input| super::told::uses(id, "Bash", &input);
+    let mut turn = Turn::default();
+    turn.take(Did::Began, 10);
+    turn.take(ran("a", json!({ "command": "S=/tmp/x; make", "description": "Build the shop" })), 10);
+    turn.take(ran("b", json!({ "command": "ls" })), 11);
+    assert_eq!(turn.task(), Some(Doing::Uses(Kind::Ran, "ls".into())), "it says nothing about this one");
+    turn.take(Did::Ends("b".into()), 12);
+    assert_eq!(turn.task(), Some(Doing::Thinks("Build the shop".into())));
+    assert_eq!(turn.doing(), Some(Doing::Uses(Kind::Ran, "S=/tmp/x; make".into())));
 }

@@ -12,7 +12,7 @@ use agentmind::store::Store;
 use agentmind::team::Peer;
 use agentmind_messaging::{
     Agent, Homes, LiveSession, SILENCE, What, any_claude_account, commands, deliver, end_ours, enqueue, enqueue_from,
-    events, listen, live_sessions, permit, queued, send_now, set_any_claude_account, start_in, stop,
+    events, listen, live_sessions, permit, queued, send_now, set_any_claude_account, start_in, stop, turn_to,
 };
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
@@ -255,6 +255,18 @@ fn a_question_and_its_answer(lab: &mut Lab) {
     );
     assert_eq!(lab.deliver(), 1);
     lab.rests(&id);
+
+    // The checks that the person turns off while it asks are off at once, and also for the next message.
+    enqueue(&lab.store, &id, "ask").unwrap();
+    assert_eq!(lab.deliver(), 1);
+    lab.until(&id, |live| live.is_some_and(|live| live.needs_you.is_some())).unwrap();
+    assert!(turn_to(Agent::Claude, &id, "bypassPermissions").unwrap());
+    lab.rests(&id);
+    enqueue(&lab.store, &id, "the next one").unwrap();
+    assert_eq!(lab.deliver(), 1);
+    assert!(lab.read("started").contains(r#""--permission-mode","bypassPermissions""#), "{}", lab.read("started"));
+    lab.rests(&id);
+    assert!(!turn_to(Agent::Claude, "99999999-0000-4000-8000-00000000abcd", "plan").unwrap(), "it does not run");
 }
 
 fn a_stop_is_checked(lab: &mut Lab) {

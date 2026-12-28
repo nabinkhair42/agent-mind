@@ -188,6 +188,21 @@ pub fn mentions<'a, T>(text: &str, known: &'a BTreeMap<String, T>) -> Vec<(Range
     found
 }
 
+/// What follows each `@` of a text, as a path or a title could stand there.
+pub fn names(text: &str) -> Vec<&str> {
+    let name = |(at, _): (usize, _)| {
+        let rest = &text[at + 1..];
+        match rest.strip_prefix('"') {
+            Some(quoted) => quoted.split(['"', '\n']).next(),
+            None => rest
+                .split(char::is_whitespace)
+                .next()
+                .map(|name| name.trim_end_matches(['.', ',', ':', ';', '!', '?', ')'])),
+        }
+    };
+    text.match_indices('@').filter_map(name).filter(|name| !name.is_empty()).collect()
+}
+
 /// The address of a session in the Markdown of a message.
 pub const SESSION: &str = "session:";
 

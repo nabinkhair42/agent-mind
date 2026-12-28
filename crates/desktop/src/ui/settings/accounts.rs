@@ -1,4 +1,5 @@
-//! The accounts of Claude Code or of Codex on this computer: adding one, signing in to it, whose it is, its name, and forgetting it.
+//! The accounts of a provider on this computer: whose each is and signing in to it. Claude Code and Codex can have several, so
+//! theirs can be added, named and forgotten.
 
 use super::super::Shared;
 use super::super::parts;
@@ -8,11 +9,12 @@ use super::{Note, line, say};
 use crate::theme;
 use agentmind_desktop::app::{App as Backend, Login, Reply, shown_path};
 use agentmind_desktop::graph::Agent;
-use agentmind_desktop::settings::add_on_here;
+use agentmind_desktop::settings::{add_on_here, same_login};
 use agentmind_desktop::words;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::input::{Input, InputState};
 use gpui_kit::component::{ActiveTheme as _, WindowExt as _, h_flex, v_flex};
+use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use std::cell::Cell;
 use std::collections::BTreeMap;
@@ -39,23 +41,28 @@ pub struct Accounts {
 }
 
 impl Accounts {
-    pub fn new(shared: Shared, agent: Agent, cx: &mut Context<Self>) -> Self {
-        let mut this = Self { shared, agent, signed: BTreeMap::new(), signing: None, adding: false, failed: None };
-        // With one account nobody has to know, and asking starts a program.
-        if this.logins().len() > 1 {
-            this.logins().into_iter().for_each(|login| this.ask(login.id, cx));
+    pub fn new(shared: Shared, agent: Agent) -> Self {
+        Self { shared, agent, signed: BTreeMap::new(), signing: None, adding: false, failed: None }
+    }
+
+    /// Asks whose each is, once it is known that the program is here: the page itself does not wait for that. The person can
+    /// have signed in elsewhere since a no.
+    pub fn look(&mut self, cx: &mut Context<Self>) {
+        for login in self.logins() {
+            if self.signed.get(&login.id) != Some(&Ok(true)) {
+                self.ask(login.id, false, cx);
+            }
         }
-        this
     }
 
     fn logins(&self) -> Vec<Login> {
         self.shared.backend.accounts(self.agent)
     }
 
-    /// Asks once whether somebody is signed in.
-    fn ask(&mut self, id: Id, cx: &mut Context<Self>) {
+    /// Asks once whether somebody is signed in. `again` is for when that has probably changed.
+    fn ask(&mut self, id: Id, again: bool, cx: &mut Context<Self>) {
         let (backend, agent, asked) = (self.shared.backend.clone(), self.agent, id.clone());
-        let answer = cx.background_spawn(async move { backend.signed_in(agent, asked.as_deref()) });
+        let answer = cx.background_spawn(async move { backend.signed_in(agent, asked.as_deref(), again) });
         cx.spawn(async move |this, cx| {
             let answer = answer.await;
             let _ = this.update(cx, |this, cx| {
@@ -73,7 +80,7 @@ impl Accounts {
     /// The person came back to the window, perhaps from the page of the provider.
     pub fn back(&mut self, cx: &mut Context<Self>) {
         if let Some(id) = self.signing.as_ref().map(|(id, ..)| id.clone()) {
-            self.ask(id, cx);
+            self.ask(id, true, cx);
         }
     }
 
@@ -89,7 +96,7 @@ impl Accounts {
         terminals.focus_handle(cx).focus(window, cx);
         let ended = cx.subscribe(&terminals, |this, _, _: &Ended, cx| {
             if let Some((id, ..)) = this.signing.take() {
-                this.ask(id, cx);
+                this.ask(id, true, cx);
             }
             cx.notify();
         });
@@ -160,7 +167,7 @@ impl Accounts {
         .detach();
         // Now there is another one, so it matters.
         if first {
-            self.ask(None, cx);
+            self.ask(None, false, cx);
         }
     }
 
@@ -202,7 +209,7 @@ impl Accounts {
         });
     }
 
-    fn account(&self, ix: usize, login: Login, cx: &mut Context<Self>) -> AnyElement {
+    fn account(&self, ix: usize, login: Login, same: Option<String>, cx: &mut Context<Self>) -> AnyElement {
         let signing = self.signing.as_ref().is_some_and(|(id, ..)| *id == login.id);
         let from_outside = Backend::login_from_outside(self.agent).filter(|_| login.id.is_none());
         let note: Note = match self.signed.get(&login.id) {
@@ -210,6 +217,7 @@ impl Accounts {
             _ if let Some(variable) = from_outside => Err(format!("Uses the login in {variable}").into()),
             // The address stands there from the last time.
             None => Ok(login.email().unwrap_or("Looking").to_string().into()),
+            Some(Ok(true)) if let Some(same) = same => Ok(format!("{} · Same email as {same}", login.who.email).into()),
             Some(Ok(true)) => Ok(login.email().unwrap_or("Signed in").to_string().into()),
             Some(Ok(false)) => Ok(login.email().map_or(OUT.into(), |email| format!("{email} · {OUT}")).into()),
             Some(Err(why)) => Err(words::plainly(why).into()),
@@ -224,8 +232,11 @@ impl Accounts {
                 },
             ))
         });
-        let title = SharedString::from(login.title().to_string());
-        let menu = {
+        let several = self.logins().len() > 1;
+        let title =
+            if several || login.known() { login.title().to_string().into() } else { SharedString::from("Account") };
+        // With one there is no other to tell it from.
+        let menu = several.then(|| {
             let (id, name, about) = (login.id.clone(), login.full(), login.clone());
             let rows = move |this: &Entity<Self>, _: &mut App| {
                 let (view, about) = (this.clone(), about.clone());
@@ -244,8 +255,8 @@ impl Accounts {
             };
             let button = parts::icon(("account-menu", ix), IconName::Ellipsis, format!("More for {title}"));
             Opens::new(("account-more", ix), "Account", &cx.entity(), rows, button).anchor(Anchor::TopRight)
-        };
-        let control = h_flex().gap(theme::CLOSE).children(button).child(menu);
+        });
+        let control = h_flex().gap(theme::CLOSE).children(button).children(menu);
         let terminal = self.signing.as_ref().filter(|_| signing).map(|(_, terminals, _)| {
             div()
                 .h(theme::SIGN_IN)
@@ -265,18 +276,29 @@ impl Accounts {
             .child(div().flex_none().max_w(relative(0.5)).truncate().child(title))
             .child(say(("signed-in", ix), note, cx).flex_1().min_w_0().truncate())
             .child(control);
-        v_flex().border_t_1().border_color(cx.theme().sidebar_accent).child(row).children(terminal).into_any_element()
+        // The card has a line above the first one itself.
+        let below = ix > 0 || Backend::takes_accounts(self.agent);
+        v_flex()
+            .when(below, |d| d.border_t_1().border_color(cx.theme().sidebar_accent))
+            .child(row)
+            .children(terminal)
+            .into_any_element()
     }
 }
 
 impl Render for Accounts {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let logins = self.logins();
-        let add = parts::starts(parts::small(parts::normal("add-account", "Add account")), IconName::Plus, self.adding)
-            .on_click(cx.listener(|this, _, window, cx| this.add(window, cx)));
-        let about = say("about-accounts", self.failed.clone().map_or(Ok(ABOUT.into()), |why| Err(why.into())), cx);
-        let rows = if logins.len() > 1 { logins } else { Vec::new() };
-        let rows: Vec<_> = rows.into_iter().enumerate().map(|(ix, login)| self.account(ix, login, cx)).collect();
-        v_flex().child(line("Accounts", about, add)).children(rows)
+        let rows = self.logins();
+        let add = Backend::takes_accounts(self.agent).then(|| {
+            let add = parts::small(parts::normal("add-account", "Add account"));
+            let add = parts::starts(add, IconName::Plus, self.adding)
+                .on_click(cx.listener(|this, _, window, cx| this.add(window, cx)));
+            let about = self.failed.clone().map_or(Ok(ABOUT.into()), |why| Err(why.into()));
+            line("Accounts", say("about-accounts", about, cx), add)
+        });
+        let same: Vec<_> = (0..rows.len()).map(|ix| same_login(&rows, ix).map(str::to_string)).collect();
+        let rows = rows.into_iter().zip(same).enumerate();
+        let rows: Vec<_> = rows.map(|(ix, (login, same))| self.account(ix, login, same, cx)).collect();
+        v_flex().children(add).children(rows)
     }
 }

@@ -4,7 +4,7 @@
 mod choices;
 mod sent;
 
-use crate::app::{Followup, QUOTED, Reply, hide, sent_by};
+use crate::app::{Followup, Pick, QUOTED, Reply, hide, sent_by};
 use crate::graph::Agent;
 use crate::kept;
 use crate::pictures::{cleaned, noted, split};
@@ -12,9 +12,9 @@ use crate::task::Picked;
 use agentmind_engine::Folders;
 use choices::{Chosen, ChosenMode};
 use sent::Sent;
-pub use sent::{Look, Next, Pending};
+pub use sent::{Another, Look, Next, Pending};
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex, PoisonError};
 
 const FILE: &str = "drafts.json";
@@ -130,6 +130,9 @@ pub struct Drafts {
     /// By session.
     chosen: BTreeMap<String, Chosen>,
     modes: BTreeMap<String, ChosenMode>,
+    /// What was chosen here, or taken back, and the engine does not know yet, by session.
+    #[serde(skip)]
+    pub picks: Vec<(String, Pick, bool)>,
     /// By session: the other agent that its next text goes to, and with which model.
     #[serde(skip)]
     pub others: BTreeMap<String, (Agent, Picked)>,
@@ -138,6 +141,9 @@ pub struct Drafts {
     pub edits: BTreeMap<String, Edit>,
     #[serde(skip)]
     sent: BTreeMap<String, Vec<Sent>>,
+    /// The sessions whose texts are being brought to the queue.
+    #[serde(skip)]
+    brings: BTreeSet<String>,
     /// Why something was not done, by session.
     #[serde(skip)]
     problems: BTreeMap<String, String>,
@@ -198,13 +204,6 @@ impl Drafts {
             self.texts.remove(key);
         } else {
             self.texts.insert(key.into(), text);
-        }
-    }
-
-    /// What waits in the box of one session goes into that of another.
-    pub fn move_text(&mut self, from: &str, to: &str) {
-        if let Some(text) = self.texts.remove(from) {
-            self.give_back(to, &text);
         }
     }
 

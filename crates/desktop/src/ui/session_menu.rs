@@ -1,10 +1,10 @@
-//! The menu of one session, the same below its title and on its row and its card.
+//! The menu of one session, the same below its title and on its row and its card, and that of a project in the sidebar.
 
 use super::popup::{At, Item, Row, Take};
 use super::{Shared, folder};
 use agentmind_desktop::app::{hide, shown_path};
 use agentmind_desktop::graph::{Session, State};
-use agentmind_desktop::kept::stays;
+use agentmind_desktop::kept::{project_pin, stays};
 use agentmind_desktop::task::{can_fork, forks};
 use agentmind_desktop::words;
 use gpui_kit::assets::IconName;
@@ -14,6 +14,7 @@ use gpui_kit::*;
 use std::cell::RefCell;
 use std::path::Path;
 use std::rc::Rc;
+use std::sync::Arc;
 
 #[derive(Clone, Copy, PartialEq)]
 pub enum What {
@@ -42,6 +43,13 @@ pub enum What {
     SendAgain,
     /// Takes it out of AgentMind.
     Delete,
+    /// Begins a new task in it. On a project only, as all that follow.
+    NewTask,
+    /// Shows the sessions of every project in the sidebar, or hides them.
+    ExpandAll,
+    CollapseAll,
+    ArchiveAll,
+    DeleteAll,
 }
 
 /// What the person chose for a session. The shell does it.
@@ -75,6 +83,11 @@ pub fn face(what: What, id: &str, shared: &Shared) -> (&'static str, Icon) {
         What::Happened => ("What happened here", IconName::Activity),
         What::SendAgain => ("Send again", IconName::RefreshCw),
         What::Delete => ("Delete", IconName::Trash),
+        What::NewTask => ("New task here", IconName::Plus),
+        What::ExpandAll => ("Expand all", IconName::ChevronsUpDown),
+        What::CollapseAll => ("Collapse all", IconName::ChevronsDownUp),
+        What::ArchiveAll => ("Archive all", IconName::Archive),
+        What::DeleteAll => ("Delete all sessions", IconName::Trash),
     };
     (name, Icon::new(icon))
 }
@@ -158,14 +171,22 @@ pub fn rows<T: EventEmitter<Asked>>(from: &Entity<T>, session: &Session, shared:
         Some(path) => {
             let fork = forks(session).then(|| item(What::Fork, None, None));
             let works = session.works();
-            let accounts = shared.other_accounts(session).into_iter().map(|login| {
-                let (from, id) = (from.clone(), session.id.clone());
-                let asked = Asked { id, what: What::OtherAccount, at: login.id.clone() };
-                let take = move |_: &mut Window, cx: &mut App| from.update(cx, |_, cx| cx.emit(asked.clone()));
-                Row::Item(Item {
-                    note: works.then(|| "While it works".into()),
-                    off: works,
-                    ..Item::new(words::go_on_as(&login), IconName::User, take)
+            let accounts: Vec<Row> = shared
+                .other_accounts(session)
+                .into_iter()
+                .map(|login| {
+                    let (from, id) = (from.clone(), session.id.clone());
+                    let asked = Asked { id, what: What::OtherAccount, at: login.id.clone() };
+                    let take = move |_: &mut Window, cx: &mut App| from.update(cx, |_, cx| cx.emit(asked.clone()));
+                    Row::Item(Item::new(login.full(), IconName::User, take))
+                })
+                .collect();
+            let accounts = (!accounts.is_empty()).then(|| {
+                let (name, icon) = ("Switch account", Some(Box::new(IconName::User.into())));
+                Row::Item(if works {
+                    Item { name: name.into(), icon, note: Some("While it works".into()), off: true, ..Item::default() }
+                } else {
+                    Item { name: name.into(), icon, beside: accounts, ..Item::default() }
                 })
             });
             let next = next.map(|_| item(What::HandOver, None, None));
@@ -186,11 +207,46 @@ pub fn rows<T: EventEmitter<Asked>>(from: &Entity<T>, session: &Session, shared:
     // A teammate's session is theirs to delete, and what happened there only their device knows.
     if session.computer.is_none() {
         rows.push(item(What::Happened, None, None));
-        let works = |session: &Session| session.works() || session.agents_working > 0;
-        let works = works(session) || session.earlier_one().is_some_and(|earlier| works(&earlier));
-        rows.extend([Row::Rule, item(What::Delete, None, works.then_some("Stop it first"))]);
+        rows.extend([Row::Rule, item(What::Delete, None, busy(session).then_some("Stop it first"))]);
     }
     rows
+}
+
+/// The sessions of a project that `What::ArchiveAll` or `What::DeleteAll` takes: of those in the lists, what `rows` offers for each.
+pub fn all_of(what: What, project: &str, shared: &Shared) -> Vec<Arc<Session>> {
+    let (kept, sessions) = (shared.kept(), shared.sessions.borrow());
+    let of = sessions.iter().filter(|s| s.project == project && !kept.archived.contains_key(&s.id));
+    let takes = |s: &&Arc<Session>| match what {
+        What::ArchiveAll => stays(s).is_none(),
+        _ => s.computer.is_none() && !busy(s),
+    };
+    of.filter(takes).cloned().collect()
+}
+
+/// It or its agents work, so it cannot be deleted.
+fn busy(session: &Session) -> bool {
+    let works = |session: &Session| session.works() || session.agents_working > 0;
+    works(session) || session.earlier_one().is_some_and(|earlier| works(&earlier))
+}
+
+/// The menu of a project in the sidebar. `key` is as `project_pin` names it.
+fn of_project<T: EventEmitter<Asked>>(from: &Entity<T>, key: &str, shared: &Shared) -> Vec<Row> {
+    let project = key.strip_prefix(&project_pin("")).unwrap_or(key);
+    let item = |what: What| {
+        let (from, id) = (from.clone(), key.to_string());
+        let (name, icon) = face(what, key, shared);
+        let count = matches!(what, What::ArchiveAll | What::DeleteAll).then(|| all_of(what, project, shared).len());
+        Row::Item(Item {
+            letter: (what == What::Pin).then_some("P"),
+            note: count.map(|n| words::number(n).into()),
+            off: count == Some(0),
+            loses: what == What::DeleteAll,
+            ..Item::new(name, icon, move |_, cx| ask(&from, &id, what, cx))
+        })
+    };
+    let [new, pin, expand, collapse, archive, delete] =
+        [What::NewTask, What::Pin, What::ExpandAll, What::CollapseAll, What::ArchiveAll, What::DeleteAll].map(item);
+    vec![new, pin, Row::Rule, expand, collapse, Row::Rule, archive, Row::Rule, delete]
 }
 
 /// Where a folder can be opened.
@@ -211,7 +267,15 @@ pub struct Menus {
     chosen: Rc<RefCell<Option<Chosen>>>,
 }
 
-type Chosen = (Session, Point<Pixels>);
+type Chosen = (Of, Point<Pixels>);
+
+/// Whose menu it is.
+#[derive(Clone)]
+pub enum Of {
+    Session(Arc<Session>),
+    /// As `project_pin` names it.
+    Project(String),
+}
 
 impl Menus {
     pub fn new(cx: &mut App) -> Self {
@@ -228,30 +292,29 @@ impl Menus {
         &self,
         row: Stateful<Div>,
         from: &Entity<T>,
-        session: &Session,
+        whose: Of,
         chosen: bool,
         shared: &Shared,
     ) -> Stateful<Div> {
         let row = row.when(chosen, |row| {
-            let (chosen, session) = (self.chosen.clone(), session.clone());
-            row.on_prepaint(move |bounds, _, _| drop(chosen.replace(Some((session, bounds.bottom_left())))))
+            let (chosen, whose) = (self.chosen.clone(), whose.clone());
+            row.on_prepaint(move |bounds, _, _| drop(chosen.replace(Some((whose, bounds.bottom_left())))))
         });
         let at = self.at.clone();
         let from = from.clone();
-        let session = session.clone();
         let shared = shared.clone();
         row.on_mouse_down(MouseButton::Right, move |event, window, cx| {
             // The list behind would take the keyboard back.
             window.prevent_default();
             cx.stop_propagation();
-            show(&at, event.position, &from, session.clone(), shared.clone(), window, cx);
+            show(&at, event.position, &from, whose.clone(), shared.clone(), window, cx);
         })
     }
 
     pub fn show<T: EventEmitter<Asked>>(&self, from: &Entity<T>, shared: &Shared, window: &mut Window, cx: &mut App) {
         let chosen = self.chosen.borrow().clone();
-        if let Some((session, at)) = chosen {
-            show(&self.at, at, from, session, shared.clone(), window, cx);
+        if let Some((whose, at)) = chosen {
+            show(&self.at, at, from, whose, shared.clone(), window, cx);
         }
     }
 }
@@ -260,10 +323,15 @@ fn show<T: EventEmitter<Asked>>(
     at: &Entity<At>,
     place: Point<Pixels>,
     from: &Entity<T>,
-    session: Session,
+    whose: Of,
     shared: Shared,
     window: &mut Window,
     cx: &mut App,
 ) {
-    At::show(at, place, "Session", from, move |from, cx| rows(from, &session, &shared, cx), window, cx);
+    let name = if matches!(whose, Of::Session(_)) { "Session" } else { "Project" };
+    let rows = move |from: &Entity<T>, cx: &mut App| match &whose {
+        Of::Session(session) => rows(from, session, &shared, cx),
+        Of::Project(key) => of_project(from, key, &shared),
+    };
+    At::show(at, place, name, from, rows, window, cx);
 }

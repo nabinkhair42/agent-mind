@@ -7,6 +7,7 @@ use super::find::States;
 use super::{Store, line, quote};
 use crate::ingest::Agent;
 use crate::live::{now, seconds};
+use crate::mcp::QUOTES;
 use crate::steps;
 use crate::turns::{self, Why};
 use rusqlite::{OptionalExtension, Result, params};
@@ -22,8 +23,22 @@ pub const REFUSED: &str = "Only the person at that computer can go on with this 
 /// not write down the end of a turn, and when it does or nobody knows whether it works.
 const QUIET: i64 = 10;
 const SILENT: i64 = 120;
-/// The most of an answer, in characters and lines.
+/// The most of an answer, in characters and lines: for a session that looks, and for one that hears it by itself.
 const RESULT: (usize, usize) = (8000, 200);
+const HEARD: (usize, usize) = (2000, 60);
+/// After so many hours a session hears how far its work is, also when that is not over.
+const PATIENCE: i64 = 12;
+
+/// What a session here hears by itself of the work that it gave another one.
+pub struct Report {
+    /// The number of that work.
+    pub number: i64,
+    /// The agent's own id of the session that hears it.
+    pub to: String,
+    /// The session that had the work, as `team::teller` reads it.
+    pub from: String,
+    pub says: String,
+}
 
 /// How far a piece of work is.
 struct Stand {
@@ -232,7 +247,7 @@ impl Store {
     }
 
     /// How far a piece of work is, and what came of it.
-    pub(super) fn tell(&self, number: i64, program: &str) -> Result<String> {
+    pub(super) fn tell(&self, number: i64, me: &str, program: &str) -> Result<String> {
         let Some(row) = self.told_row(number)? else {
             let known = "SELECT 1 FROM sqlite_sequence WHERE name = 'follow_up' AND seq >= ?1 AND NOT EXISTS (SELECT 1 FROM follow_up WHERE id = ?1)";
             let known =
@@ -249,6 +264,15 @@ impl Store {
         let stand = self.stand(number, &row, states.as_ref())?;
         // It says the same without the note, for an agent whose sandbox lets it only read.
         let _ = self.note_end(&row, &stand);
+        if stand.over() {
+            // Nobody has to tell it what it reads here.
+            let known = "UPDATE follow_up SET back = NULL WHERE id = ?1 AND told = 'session:' || ?2";
+            let _ = self.conn.execute(known, params![number, me]);
+        }
+        self.became(number, &row, &stand, RESULT, program)
+    }
+
+    fn became(&self, number: i64, row: &Row, stand: &Stand, most: (usize, usize), program: &str) -> Result<String> {
         let node = format!("session:{}", row.session);
         let title = self.about(&node)?.map_or(String::new(), |(_, title, _)| title);
         let mut out = format!("session: {}\ntitle: {}\nstate: {}\n", line(&node, 120), line(&title, 120), stand.says());
@@ -261,7 +285,7 @@ impl Store {
             let said: Option<String> =
                 self.conn.prepare_cached(said)?.query_row([&node, began, ended], |r| r.get(0)).optional()?;
             out += &match said {
-                Some(said) => format!("it said last:\n{}\n", short(&said, RESULT)),
+                Some(said) => format!("it said last:\n{}\n", short(&said, most)),
                 None => "it said nothing\n".into(),
             };
             for (what, rel) in [("commits", "committed"), ("files changed", "edited")] {
@@ -280,7 +304,55 @@ impl Store {
             "Needs its person" => "Only its person can answer that. Tell your own person.",
             _ => "Nothing of it goes on by itself. Tell your person before you tell it again.",
         };
-        Ok(format!("## {TELL}{number}\n{}\n{next}", quote(&out)))
+        Ok(format!("## {TELL}{number}\n{}\n{next}{}", quote(&out), self.without_credit(row, program)?))
+    }
+
+    /// Where to look while a session has no credit for an answer. Empty when it has.
+    fn without_credit(&self, row: &Row, program: &str) -> Result<String> {
+        let paused = turns::paused(&self.conn)?.remove(&row.session);
+        Ok(match paused.filter(|pause| pause.why == Why::Credit && !pause.over) {
+            Some(_) => {
+                format!(" What it knew before it ran out of credit is free: `{program} read session:{}`.", row.session)
+            }
+            None => String::new(),
+        })
+    }
+
+    /// Whether a session here still hears by itself what comes of work that it gave.
+    pub fn awaits(&self, session: &str) -> Result<bool> {
+        let sql = "SELECT 1 FROM follow_up WHERE back = 1 AND told = 'session:' || ?1 AND at > unixepoch() - ?2 * 3600";
+        Ok(self.conn.table_exists(None, "follow_up")?
+            && self.conn.prepare_cached(sql)?.exists(params![session, PATIENCE])?)
+    }
+
+    /// What the sessions here can hear now of the work that they gave: those that are open and have nothing to do, so it
+    /// disturbs no turn and starts no session that its person closed. Whoever tells them takes away `back`.
+    pub fn reports(&self, program: &str) -> Result<Vec<Report>> {
+        let sql = "SELECT id, substr(told, 9) FROM follow_up WHERE back = 1 AND told LIKE 'session:%' AND at > unixepoch() - 7 * 86400";
+        let waits: Vec<(i64, String)> =
+            self.conn.prepare_cached(sql)?.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<Result<_>>()?;
+        let Some(states) = (if waits.is_empty() { None } else { self.states()? }) else { return Ok(Vec::new()) };
+        let mut reports = Vec::new();
+        for (number, to) in waits {
+            if states.open.get(&format!("session:{to}")).map(String::as_str) != Some("Ready") {
+                continue;
+            }
+            let Some(row) = self.told_row(number)? else { continue };
+            let stand = self.stand(number, &row, Some(&states))?;
+            let begins = if stand.over() {
+                format!("{TELL}{number} is over: {}.", stand.state)
+            } else if row.at < now() - PATIENCE * 3600 {
+                format!("{TELL}{number} is not over after {PATIENCE} hours, and you hear no more of it by itself.")
+            } else {
+                continue;
+            };
+            let node = format!("session:{}", row.session);
+            let title = self.about(&node)?.map_or(String::new(), |(_, title, _)| title);
+            let became = self.became(number, &row, &stand, HEARD, program)?;
+            let says = format!("{begins}\n\n{QUOTES}\n\n{became}\nAll that it said: `{program} read {TELL}{number}`.");
+            reports.push(Report { number, to, from: format!("{} ({node})", line(&title, 80)), says });
+        }
+        Ok(reports)
     }
 
     /// What a session that looks at another one gave it last, as a sentence.
@@ -303,16 +375,24 @@ impl Store {
     pub fn tell_begins(&self, number: i64, program: &str) -> Result<String> {
         let Some(row) = self.told_row(number)? else { return Ok(String::new()) };
         let says = self.stand(number, &row, self.states()?.as_ref())?.says();
-        Ok(format!(
-            "This is {TELL}{number}. {says}.\nNothing comes back by itself. When you need its answer, look once: `{program} read {TELL}{number}`."
-        ))
+        let back = self.conn.prepare_cached("SELECT 1 FROM follow_up WHERE id = ?1 AND back = 1")?.exists([number])?;
+        let next = if back {
+            format!(
+                "You hear by itself what came of it, as a message, when you have nothing else to do and AgentMind runs. So do not wait or look for it: go on, or end your turn. After {PATIENCE} hours you hear how far it is."
+            )
+        } else {
+            format!(
+                "Nothing comes back by itself. When you need its answer, look once: `{program} read {TELL}{number}`."
+            )
+        };
+        Ok(format!("This is {TELL}{number}. {says}.\n{next}{}", self.without_credit(&row, program)?))
     }
 
     /// Notes how each piece of work ended, while that can still be known: a stop is forgotten when its session goes on.
     pub fn note_ends(&self) -> Result<()> {
         // The first try gave it its number.
         let sql = "WITH RECURSIVE up(id, first) AS (
-                     SELECT id, id FROM follow_up WHERE status = 'sent' AND told IS NOT NULL AND sender IS NULL AND ended IS NULL AND at > unixepoch() - 7 * 86400
+                     SELECT id, id FROM follow_up WHERE status = 'sent' AND told IS NOT NULL AND told NOT LIKE 'tell:%' AND sender IS NULL AND ended IS NULL AND at > unixepoch() - 7 * 86400
                      UNION SELECT up.id, f.again FROM up JOIN follow_up f ON f.id = up.first WHERE f.again IS NOT NULL)
                    SELECT min(first) FROM up GROUP BY id";
         let open = self.conn.prepare_cached(sql)?.query_map([], |r| r.get(0))?.collect::<Result<Vec<i64>>>()?;

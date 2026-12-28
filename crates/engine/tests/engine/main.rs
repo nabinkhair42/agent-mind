@@ -38,6 +38,7 @@ fn sessions_here_and_on_another_computer_take_follow_ups() {
     alone::nobody_knows_about_a_silent_agent(&here);
     alone::a_stop_holds_up_the_queue(&here);
     alone::a_task_begins_in_any_folder(&here);
+    alone::a_task_without_a_project_has_a_folder_of_its_own(&here);
     let written = alone::a_task_has_a_worktree_of_its_own(&here);
     alone::an_agents_own_worktree_stays(&here, &written);
     alone::commands_go_only_where_they_run(&here);
@@ -101,6 +102,7 @@ impl Here {
             claude: root.join("claude"),
             codex: root.join("codex"),
             opencode: root.join("opencode"),
+            documents: root.join("documents"),
             ..Default::default()
         };
         let (bin, shop, day) = (root.join("bin"), root.join("shop"), folders.codex.join("sessions/2026/01/02"));

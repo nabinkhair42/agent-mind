@@ -5,7 +5,7 @@ use super::super::{Shared, icons::mark};
 use super::accounts::Accounts;
 use super::{Page, card, heading, row, still_loading};
 use crate::theme;
-use agentmind_desktop::app::{AgentState, App as Backend};
+use agentmind_desktop::app::AgentState;
 use agentmind_desktop::graph::{Agent, Session};
 use agentmind_desktop::settings::{Standing, absent, change_add_on, standing};
 use agentmind_desktop::words::{self, AddOn};
@@ -30,18 +30,28 @@ const AGENTS: [Agent; 9] = [
 
 const ANY_ACCOUNT: &str = "Go on with another account";
 
+type Found = [Option<AgentState>; 9];
+
+/// What the programs answered the last time, so that the page has it at once when it opens again.
+#[derive(Default)]
+struct Last(Found);
+
+impl Global for Last {}
+
 pub struct Agents {
     shared: Shared,
     sessions: Vec<Arc<Session>>,
     /// What each agent's program answered. None until it did.
-    found: [Option<AgentState>; 9],
+    found: Found,
     checking: bool,
+    /// Something changed while the programs were asked, so their answers can be old.
+    again: bool,
     /// The add-on is being added or removed, and why that did not work the last time.
     changing: bool,
     failed: Option<String>,
     /// Sessions of Claude Code go on with whoever is signed in, because the person said so once.
     any_account: bool,
-    /// Those that can have several.
+    /// Of each whose program can say whose login it has.
     accounts: Vec<(Agent, Entity<Accounts>)>,
     _watch: Subscription,
 }
@@ -55,13 +65,14 @@ impl Agents {
                 this.accounts.iter().for_each(|(_, accounts)| accounts.update(cx, |accounts, cx| accounts.back(cx)));
             }
         });
-        let several = AGENTS.into_iter().filter(|agent| Backend::takes_accounts(*agent));
-        let accounts = several.map(|agent| (agent, cx.new(|cx| Accounts::new(shared.clone(), agent, cx)))).collect();
+        let say = AGENTS.into_iter().filter(|agent| *agent != Agent::Cline);
+        let accounts = say.map(|agent| (agent, cx.new(|_| Accounts::new(shared.clone(), agent)))).collect();
         let mut this = Self {
             shared,
             sessions,
-            found: Default::default(),
+            found: cx.default_global::<Last>().0.clone(),
             checking: false,
+            again: false,
             changing: false,
             failed: None,
             any_account: false,
@@ -80,6 +91,7 @@ impl Agents {
     /// Asks all programs again. What they said before stays until they have answered.
     fn check(&mut self, cx: &mut Context<Self>) {
         if self.checking {
+            self.again = true;
             return;
         }
         self.checking = true;
@@ -90,18 +102,39 @@ impl Agents {
             let backend = self.shared.backend.clone();
             cx.background_spawn(async move { backend.agent(agent) })
         });
+        // Each is taken as soon as it is there, because one program can take ten seconds.
+        let ask = ask.into_iter().enumerate();
+        let shown: Vec<_> = ask
+            .map(|(ix, answer)| {
+                cx.spawn(async move |this, cx| {
+                    let answer = answer.await;
+                    // Also when the page has closed in between.
+                    cx.update(|cx| cx.default_global::<Last>().0[ix] = Some(answer.clone()));
+                    let _ = this.update(cx, |this: &mut Self, cx| {
+                        let accounts = this.accounts.iter().find(|(of, _)| *of == AGENTS[ix]);
+                        if let (AgentState::Found { .. }, Some((_, accounts))) = (&answer, accounts) {
+                            accounts.update(cx, |accounts, cx| accounts.look(cx));
+                        }
+                        this.found[ix] = Some(answer);
+                        cx.notify();
+                    });
+                })
+            })
+            .collect();
         cx.spawn(async move |this, cx| {
             let any = any.await;
-            let _ = this.update(cx, |this, _| this.any_account = any);
-            for (ix, answer) in ask.into_iter().enumerate() {
-                let answer = answer.await;
-                let _ = this.update(cx, |this, cx| {
-                    this.found[ix] = Some(answer);
-                    cx.notify();
-                });
+            let _ = this.update(cx, |this, cx| {
+                this.any_account = any;
+                cx.notify();
+            });
+            for one in shown {
+                one.await;
             }
             let _ = this.update(cx, |this, cx| {
                 this.checking = false;
+                if std::mem::take(&mut this.again) {
+                    this.check(cx);
+                }
                 cx.notify();
             });
         })
@@ -166,7 +199,7 @@ impl Agents {
         let version = div().text_color(cx.theme().muted_foreground).font_features(theme::numbers()).child(version);
         let name = named(agent, cx).child(version);
         let Standing { needs, line, step, command, add_on } =
-            self.found[ix].as_ref().map(|found| standing(agent, found, &self.sessions)).unwrap_or_default();
+            self.found[ix].as_ref().map(|found| standing(agent, found, &self.sessions)).unwrap_or_else(waiting);
         let broken = needs.is_some() && matches!(self.found[ix], Some(AgentState::NotFound | AgentState::Failed(_)));
         let theme = cx.theme();
         let needs = needs.map(|needs| parts::badge(Tone::You, needs, cx));
@@ -226,13 +259,18 @@ impl Agents {
                 "Sessions of another Claude account go on with the one you are signed in with, without a question.";
             row("any-account-note", ANY_ACCOUNT, Ok(note.into()), switch, cx).into_any_element()
         });
-        // Without its program nobody can sign in.
-        let found = matches!(self.found[ix], Some(AgentState::Found { .. }));
+        // Without its program nobody can sign in. It mostly is there, so the panel has its height from the start.
+        let found = matches!(self.found[ix], None | Some(AgentState::Found { .. }));
         let accounts = self.accounts.iter().find(|(of, _)| *of == agent && found);
         let accounts = accounts.map(|(_, accounts)| accounts.clone().into_any_element());
         let rows = std::iter::once(said.into_any_element()).chain(accounts).chain(any);
         card(name, Some(state.into_any_element()), rows, None, cx)
     }
+}
+
+/// Until the program has answered.
+fn waiting() -> Standing {
+    Standing { line: "Looking".into(), ..Standing::default() }
 }
 
 fn named(agent: Agent, cx: &App) -> Div {
@@ -242,14 +280,18 @@ fn named(agent: Agent, cx: &App) -> Div {
 impl Render for Agents {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let (mut here, mut others) = (Vec::new(), Vec::new());
-        for (ix, state) in self.found.iter().enumerate() {
-            match state {
-                Some(state) if !absent(AGENTS[ix], state, &self.sessions) => here.push(self.agent(ix, cx)),
-                Some(_) => others.push(named(AGENTS[ix], cx).py(theme::CLOSE).into_any_element()),
-                None => {}
+        // One with sessions here has a panel whatever its program answers. The first that may have none keeps those below it
+        // waiting, so none jumps from one place to another.
+        let sure = |(ix, state): &(usize, &Option<AgentState>)| {
+            state.is_some() || !absent(AGENTS[*ix], &AgentState::NotFound, &self.sessions)
+        };
+        for (ix, state) in self.found.iter().enumerate().take_while(sure) {
+            if state.as_ref().is_some_and(|state| absent(AGENTS[ix], state, &self.sessions)) {
+                others.push(named(AGENTS[ix], cx).py(theme::CLOSE).into_any_element());
+            } else {
+                here.push(self.agent(ix, cx));
             }
         }
-        // Those who have not answered yet have no panel, so none jumps from one place to another.
         let last = if self.found.contains(&None) {
             Some(card(
                 "Providers",

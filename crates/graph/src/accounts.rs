@@ -57,17 +57,24 @@ pub struct Removed;
 pub struct Login {
     /// None is the one that the agent has anyway.
     pub id: Option<String>,
-    /// What tells it from the others: the name that the person gave it, or else its address.
+    /// What tells it from the others: the name that the person gave it, or else its address, or else the name of the login.
     pub name: String,
     pub given: bool,
     pub who: Who,
+    /// It was added, and nobody has signed in to it or named it yet. Nothing can start with it.
+    pub empty: bool,
 }
 
 impl Login {
     fn new(id: Option<String>, given: &str, who: Who) -> Self {
         let unknown = if id.is_some() { NEW } else { USUAL };
-        let name = [given, &who.email].into_iter().find(|name| !name.is_empty()).unwrap_or(unknown).into();
-        Self { id, name, given: !given.is_empty(), who }
+        let name = [given, &who.email, &who.name].into_iter().find(|name| !name.is_empty()).unwrap_or(unknown).into();
+        Self { id, name, given: !given.is_empty(), who, empty: false }
+    }
+
+    /// Whether anything tells whose it is.
+    pub fn known(&self) -> bool {
+        self.given || self.who != Who::default()
     }
 
     /// Its name where the address stands beside it. Two accounts of one person have the same one.
@@ -107,7 +114,10 @@ impl Accounts {
         };
         let usual = Login::new(None, given(&self.logins, agent), who(agent.name()));
         let added = self.all.iter().filter(|account| account.agent == agent);
-        let added = added.map(|account| Login::new(Some(account.id.clone()), &account.name, who(&account.id)));
+        let added = added.map(|account| Login {
+            empty: account.name.is_empty() && self.logins[&account.id].is_null(),
+            ..Login::new(Some(account.id.clone()), &account.name, who(&account.id))
+        });
         std::iter::once(usual).chain(added).collect()
     }
 
@@ -385,6 +395,18 @@ mod tests {
         rename(&data, Agent::Claude, None, "Home").unwrap();
         assert!(rename(&data, Agent::Claude, id, "home").is_err());
         assert_eq!(shown(), [both("Home", "Home (ana@home.test)"), both("ana@shop.test", "ana@shop.test")]);
+
+        // Copilot says only the name of a login.
+        note_who(&data, Agent::Copilot, None, &who("ana-lee", "")).unwrap();
+        let copilot = Accounts::read(&data).logins(Agent::Copilot).remove(0);
+        assert_eq!((&*copilot.full(), copilot.title(), copilot.email()), ("ana-lee", "ana-lee", None));
+        assert!(copilot.known() && !Accounts::read(&data).logins(Agent::Kiro)[0].known());
+
+        let new = add(&data, Agent::Codex, "").unwrap();
+        let empty = || Accounts::read(&data).logins(Agent::Codex).iter().map(|login| login.empty).collect::<Vec<_>>();
+        assert_eq!(empty(), [false, false, true]);
+        note_who(&data, Agent::Codex, Some(&new.id), &Who::default()).unwrap();
+        assert_eq!(empty(), [false; 3], "a login by a key has no address");
 
         remove(&data, &work.id).unwrap();
         assert!(!fs::read_to_string(data.join("logins.json")).unwrap().contains("shop.test"));

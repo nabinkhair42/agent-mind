@@ -206,3 +206,12 @@ fn an_open_page_shows_what_a_session_and_its_sub_agent_do() {
     drop((app, store));
     fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn a_list_of_an_earlier_turn_is_not_shown() {
+    let mut page = Page::new("session:a");
+    page.todos = todo::from_text("- [x] Count\n- [~] Say it\n");
+    page.list.get_or_insert_default().changed = Some(100);
+    let shown = [Some(90), Some(110), None].map(|since| page.to_do(since).len());
+    assert_eq!(shown, [2, 0, 0], "its own turn, a later one, and none that runs");
+}

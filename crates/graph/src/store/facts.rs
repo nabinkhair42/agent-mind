@@ -87,7 +87,7 @@ impl Store {
     /// that looks.
     pub fn read(&self, session: &str, messages: Option<u32>, me: &str, program: &str) -> Result<String> {
         if let Some(number) = tells::number(session) {
-            return self.tell(number, program);
+            return self.tell(number, me, program);
         }
         let id = match self.about(&format!("session:{}", session.trim().trim_start_matches("session:")))? {
             Some((id, ..)) => id,

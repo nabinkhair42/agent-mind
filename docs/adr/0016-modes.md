@@ -9,12 +9,14 @@ The prompt box offers the modes that an agent takes from outside, under the agen
 - While it works without checks, what a teammate or another agent (`agentmind tell`) writes to it is refused: their words would run without anybody looking.
 - AgentMind never changes the provider's settings to make it possible. Where the provider refuses, the window says what the person can do.
 
+**Added on 28 December 2026.** A mode that waits for the next message shows on all devices of the same person ([decision 0031](0031-one-choice-on-all-devices.md)). One without checks was still turned on after a question, on the device where the person chose it. On the others it stands in red, a click on another mode takes it back, and it does not outlast a restart of the device with the session.
+
 ## Considered options
 
 - **A teammate may choose a stricter mode:** rejected. What is stricter cannot always be told. In Codex a mode takes the place of the person's own permission profile, so even Read only can open a file that the profile denied.
 - **One list of modes for all agents:** rejected. "Plan" does not mean the same in Claude Code and in Copilot, and a translation would promise something that the agent does not do.
 - **A teammate's words in such a session, after a switch to the mode that asks:** rejected. It would take the person's mode away behind their back.
-- **Going on without checks because the transcript says so:** rejected. A session that got the mode in the provider's own window goes on from AgentMind in the one that asks, until the person chooses here.
+- **Going on without checks because the transcript says so:** rejected at first. On 28 December 2026 the owner decided otherwise for Claude Code, "yes keep it in bypass mode": a session that got the mode in Claude Code's own window keeps it for what its person writes, here or on another own device. From the first such message on, a teammate and another agent are refused, as above. Before it, their words start it in the mode that asks. The other providers are as before.
 
 ## Consequences
 
@@ -22,4 +24,4 @@ The prompt box offers the modes that an agent takes from outside, under the agen
 - When the person takes "My device" back, a follow-up with a mode that still waits is refused.
 - A follow-up without a mode does the same as before, and so does a task.
 - A person who chooses a mode for a Codex session with a profile of their own loses that profile in this session.
-- A mode never goes into a running turn.
+- A mode that comes with a message never goes into a running turn. One that the person chooses while AgentMind runs the session counts at once, since 28 December 2026: the owner had turned on Bypass permissions, and Claude went on asking. AgentMind then answers for them, but never a question.

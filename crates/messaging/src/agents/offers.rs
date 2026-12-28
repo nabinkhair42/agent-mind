@@ -41,9 +41,8 @@ pub fn models(homes: &Homes, agent: Agent, own: Own) -> Res<Vec<Model>> {
     Ok(models)
 }
 
-/// What the Agent SDK calls `supportedModels()`. In safe mode nothing of the person's own runs: no hooks, plugins or MCP
-/// servers.
-fn claude_models(own: Own) -> Res<Vec<Model>> {
+/// Asks Claude Code itself, not a model. In safe mode nothing of the person's own runs: no hooks, plugins or MCP servers.
+pub(crate) fn ask_claude(own: Own, subtype: &str) -> Res<Value> {
     let args = [
         "--safe-mode",
         "-p",
@@ -54,11 +53,16 @@ fn claude_models(own: Own) -> Res<Vec<Model>> {
         "--verbose",
         "--no-session-persistence",
     ];
-    let question = json!({"type": "control_request", "request_id": "models", "request": {"subtype": "initialize"}});
-    let answer = ask((Agent::Claude, own), &args, &[question], QUICK, |row| row["type"] == "control_response")?;
-    let listed = answer["response"]["response"]["models"]
-        .as_array()
-        .ok_or("Claude Code did not list its models in a form AgentMind can read.")?;
+    let question = json!({"type": "control_request", "request_id": "ask", "request": {"subtype": subtype}});
+    let answer = ask((Agent::Claude, own), &args, &[question], QUICK, |row| row["type"] == "control_response");
+    answer.map(|mut row| row["response"]["response"].take())
+}
+
+/// What the Agent SDK calls `supportedModels()`.
+fn claude_models(own: Own) -> Res<Vec<Model>> {
+    let answer = ask_claude(own, "initialize")?;
+    let listed =
+        answer["models"].as_array().ok_or("Claude Code did not list its models in a form AgentMind can read.")?;
     let mut found: Vec<Model> = Vec::new();
     // `default` is what it does without a choice.
     for model in listed.iter().filter(|model| model["value"] != "default") {
@@ -125,10 +129,59 @@ pub(crate) fn client() -> [Value; 2] {
 
 /// Writes one row of JSON for each question to an agent's program, and returns the first row it prints that is the answer.
 pub(crate) fn ask(
+    who: (Agent, Own),
+    args: &[&str],
+    questions: &[Value],
+    limit: Duration,
+    answer: impl Fn(&Value) -> bool,
+) -> Res<Value> {
+    talk(who, args, questions, limit, Cut::Lines, answer)
+}
+
+/// What tells one message of a program from the next.
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) enum Cut {
+    Lines,
+    /// `Content-Length` and an empty line stand before each, as with a language server.
+    Counted,
+}
+
+impl Cut {
+    fn write(self, message: &Value) -> String {
+        let message = message.to_string();
+        if self == Self::Lines { message + "\n" } else { format!("Content-Length: {}\r\n\r\n{message}", message.len()) }
+    }
+
+    /// Takes the messages that are whole out of what was printed.
+    fn take(self, bytes: &mut Vec<u8>) -> Vec<Value> {
+        if self == Self::Lines {
+            let whole = bytes.iter().rposition(|b| *b == b'\n').map_or(0, |end| end + 1);
+            let rows: Vec<u8> = bytes.drain(..whole).collect();
+            return rows.split(|b| *b == b'\n').filter_map(|row| serde_json::from_slice(row).ok()).collect();
+        }
+        let mut found = Vec::new();
+        while let Some(head) = bytes.windows(4).position(|end| end == b"\r\n\r\n") {
+            let words = String::from_utf8_lossy(&bytes[..head]).to_ascii_lowercase();
+            let long =
+                words.lines().find_map(|line| line.split_once("content-length:")?.1.trim().parse::<usize>().ok());
+            let end = (head + 4).saturating_add(long.unwrap_or_default());
+            if end > bytes.len() {
+                break;
+            }
+            found.extend(serde_json::from_slice(&bytes[head + 4..end]).ok());
+            bytes.drain(..end);
+        }
+        found
+    }
+}
+
+/// The same as `ask`, for a program that cuts its messages in another way.
+pub(crate) fn talk(
     (agent, own): (Agent, Own),
     args: &[&str],
     questions: &[Value],
     limit: Duration,
+    cut: Cut,
     answer: impl Fn(&Value) -> bool,
 ) -> Res<Value> {
     let program = agent.name();
@@ -145,7 +198,7 @@ pub(crate) fn ask(
     })?;
     let deadline = Instant::now() + limit;
     let mut stdin = child.stdin.take();
-    let rows: String = questions.iter().map(|question| format!("{question}\n")).collect();
+    let rows: String = questions.iter().map(|question| cut.write(question)).collect();
     // It can have ended already. Then it prints nothing either.
     let _ = stdin.as_mut().map(|stdin| stdin.write_all(rows.as_bytes()));
     let (printed, mut bytes) = (read(child.stdout.take()), Vec::new());
@@ -159,10 +212,7 @@ pub(crate) fn ask(
                 break Err(format!("{program} did not answer. Update it, then try again."));
             }
         }
-        let whole = bytes.iter().rposition(|b| *b == b'\n').map_or(0, |end| end + 1);
-        let rows: Vec<u8> = bytes.drain(..whole).collect();
-        if let Some(row) = rows.split(|b| *b == b'\n').filter_map(|row| serde_json::from_slice(row).ok()).find(&answer)
-        {
+        if let Some(row) = cut.take(&mut bytes).into_iter().find(&answer) {
             break Ok(row);
         }
     };

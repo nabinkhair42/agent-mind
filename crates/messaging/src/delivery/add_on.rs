@@ -173,6 +173,22 @@ pub(crate) fn behind(data: &Path, session: &str) -> Vec<String> {
     crate::claude::commands_behind(&tasks)
 }
 
+/// Those of them that were ended from here. Claude Code does not write that down.
+pub fn tasks_ended(data: &Path, session: &str) -> Vec<String> {
+    std::fs::read_to_string(signal(data, session, "ended")).unwrap_or_default().lines().map(String::from).collect()
+}
+
+/// One of them was ended from here. The mod itself says it only at the end of the next turn.
+pub(crate) fn not_behind(data: &Path, session: &str, task: &str) -> Res<()> {
+    let file = signal(data, session, "tasks");
+    let mut tasks: Vec<serde_json::Value> =
+        serde_json::from_slice(&std::fs::read(&file).unwrap_or_default()).unwrap_or_default();
+    tasks.retain(|one| one["id"] != task);
+    std::fs::write(file, serde_json::to_vec(&tasks)?)?;
+    let all = tasks_ended(data, session).into_iter().chain([task.into()]).collect::<Vec<_>>().join("\n");
+    Ok(std::fs::write(signal(data, session, "ended"), all)?)
+}
+
 /// Whether that is one which names its turns and takes a model, see `beat` in the mod.
 pub(crate) fn mod_is_new(data: &Path, session: &str) -> bool {
     plugin_alive(data, session) && std::fs::read(signal(data, session, "alive")).is_ok_and(|says| says == b"joins 2")

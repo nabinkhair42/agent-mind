@@ -2,7 +2,7 @@
 
 Two questions, looked up in December 2026 from each project's own pages: how agents should talk to each other, and how to build knowledge from sessions. "Measured" figures come from the projects themselves unless it says otherwise.
 
-## Agents talking to each other: A2A
+## Agents talking to each other: A2A and Claude Code
 
 [A2A](https://github.com/a2aproject/A2A) (Agent2Agent) is the open protocol that Google started. Version 1.0 is released, and there is an [official Rust library](https://github.com/a2aproject/a2a-rs). It is made for agents of different companies that run on separate servers: they find each other, hand over long tasks, and keep their inner workings hidden. Its own guide says MCP connects an agent to tools, and A2A connects agents to each other.
 
@@ -21,7 +21,22 @@ AgentMind uses four different connections:
 - **An agent card.** Each computer can say what it offers: which agents are installed, which projects it has, and whether it can start tasks.
 - **An id for each message,** so that a message sent twice is handled once.
 
-A2A allows custom connections, so it could later run over iroh, or as a door for agents outside the team. That is worth building when a real agent needs it.
+A2A allows custom connections, so it could later run over iroh, or as a door for agents outside the team. That is worth building when a real agent needs it. Looked at again on 28 December 2026:
+
+- The [three standard connections](https://a2a-protocol.org/latest/specification/) are all network services. One of our own would have to carry every core operation and be declared in an agent card.
+- Local programs are only proposed: issues [1074](https://github.com/a2aproject/A2A/issues/1074), [2048](https://github.com/a2aproject/A2A/issues/2048) and [2605](https://github.com/a2aproject/A2A/issues/2605), all open. Look again when one is accepted.
+- It does not say how a message gets into a session that runs, which is the hard part here.
+
+**Claude Code** has [messages between its own sessions](https://code.claude.com/docs/en/cross-session-messaging). It does not mention A2A.
+
+| | Claude Code | AgentMind |
+|---|---|---|
+| Which agents | Its own sessions | Every provider that takes follow-ups |
+| On one computer | A socket for each session; the format of a message is not documented | The queue |
+| Between computers | Through Anthropic's servers, with Remote Control and a claude.ai login | Our own encrypted connection, also between accounts |
+| A busy session | Reads it between two tools | Gets it after its turn |
+| Hearing the end | `notify_when_idle`, once, for twelve hours, on the same computer | `tell --notify`, once, for twelve hours, on every computer of the team, with the result |
+| Out of credit | Not described | The graph answers |
 
 ## Knowledge from sessions
 

@@ -2,16 +2,16 @@
 
 use super::choice::mode_rows;
 use super::other::rows;
-use super::pieces::{field, known, send_button, tipped, writing};
-use super::pieces::{outside, ring, small_button};
+use super::pieces::{field, outside, quiet_line, ring, send_button, small_button, tipped, writing};
 use super::{Composer, Did, chooser};
 use crate::theme;
 use crate::ui::model_menu::{self, Shown};
-use crate::ui::parts::{self, Tone};
+use crate::ui::parts;
 use crate::ui::picker::{self, Looks};
 use crate::ui::popup::Opens;
 use crate::ui::{SendNow, StopEditing, folder, icons, session_menu};
 use agentmind_desktop::app::Mode;
+use agentmind_desktop::drafts::Another;
 use agentmind_desktop::graph::{Agent, Paused, Session, State};
 use agentmind_desktop::keeper::{self, Able, Turn};
 use agentmind_desktop::task::Picked;
@@ -80,16 +80,14 @@ struct Now {
     session: Arc<Session>,
     /// The agent that goes on with the text in place of the one of the session.
     other: Option<(Agent, Picked)>,
-    /// The session of that agent is about to start.
-    starting: bool,
+    /// The one that is about to go on with the session. What is written now is for that one.
+    starting: Option<Another>,
     mode: Option<Mode>,
     /// A waiting follow-up is in the box.
     editing: bool,
     open: bool,
     /// There is no text.
     empty: bool,
-    /// What became of a picture.
-    note: Option<SharedString>,
     /// Good to know before sending, or why the session takes nothing.
     sentence: Option<String>,
     takes: bool,
@@ -113,7 +111,7 @@ fn computer(session: &Session) -> Option<Div> {
         .child(name.clone())
         .when(long, |d| outside(d, name))
         .max_w(theme::COMPUTER);
-    // Where there is no room for all, this name gives way first, then that of the model, and the line after them last.
+    // Where there is no room for all, this name gives way before that of the model.
     Some(chip().flex_shrink(1000.).child(icons::computer(false).with_size(theme::SMALL_ICON).flex_none()).child(words))
 }
 
@@ -124,70 +122,45 @@ impl Composer {
         session || self.turn.is_some() && self.stopping == self.turn
     }
 
-    /// A few words below the text, all of it for the pointer, and what can be done about it.
-    fn line(&self, now: &Now, notice: Option<Notice>, cx: &mut Context<Self>) -> Option<Div> {
+    /// What the person should know before they write, on the tray, and what can be done about it. The box itself has only the
+    /// text and what can be chosen.
+    fn told(&self, now: &Now, notice: Option<Notice>, held: bool, cx: &mut Context<Self>) -> Option<Div> {
         let credit = matches!(now.session.paused, Some(Paused::Credit { .. })) && now.session.earlier_one().is_none();
         let accounts = if credit { self.shared.other_accounts(&now.session) } else { Vec::new() };
         // There is room for one. The menu of the title has all of them.
-        let accounts: Vec<_> = accounts
-            .into_iter()
-            .take(1)
-            .map(|login| {
-                let name = SharedString::from(words::go_on_as(&login));
-                small_button(name.clone(), name, cx)
-                    .on_click(cx.listener(move |_, _, _, cx| cx.emit(Did::OtherAccount(login.id.clone()))))
-            })
-            .collect();
-        let notice = match words::out_of_credit(&now.session, &self.today) {
-            Some(out) if !accounts.is_empty() => {
-                // The buttons need the room. The pointer shows until when.
-                let step = notice.and_then(|notice| notice.step);
-                Some(Notice { short: "Out of credit".into(), whole: out, step })
-            }
-            _ => notice,
-        };
-        let Notice { short, whole, step } = match notice {
-            _ if let Some(note) = &now.note => Notice { short: note.to_string(), whole: note.to_string(), step: None },
-            _ if self.is_stopping() => Notice { short: "Stopping".into(), whole: "Stopping".into(), step: None },
-            _ if now.editing => Notice {
-                short: "Editing a waiting follow-up".into(),
-                whole:
-                    "It is not sent while you edit it. Enter saves the change. Escape leaves the follow-up as it was."
-                        .into(),
-                step: None,
-            },
-            Some(notice) => notice,
-            // Where the reason would stand is a text that was typed before.
-            None => now.sentence.clone().filter(|_| !now.takes && !now.empty).map(|why| Notice {
-                short: words::brief(&why),
-                whole: why,
-                step: None,
-            })?,
-        };
-        let step = step.and_then(|step| self.step_button(step, &now.session, cx));
-        let words = match self.narrow && now.note.is_none() {
-            // Cut words would say less than none.
-            true => {
-                let dot = div().flex_none().child(parts::sign(Tone::Calm, cx));
-                outside(dot.id("known").role(Role::Status).aria_label(whole.clone()), whole.into()).into_any_element()
-            }
-            false => known(short, whole).into_any_element(),
-        };
-        Some(h_flex().min_w_0().gap(theme::CLOSE).child(words).children(step).children(accounts))
+        let account = accounts.into_iter().next().map(|login| {
+            let name = SharedString::from(words::go_on_as(&login));
+            small_button(name.clone(), name, cx)
+                .on_click(cx.listener(move |_, _, _, cx| cx.emit(Did::OtherAccount(login.id.clone()))))
+                .into_any_element()
+        });
+        let say = |words: String| Notice { short: words.clone(), whole: words, step: None };
+        let notice = notice
+            // The follow-up that waits says already that the credit is used up.
+            .or_else(|| account.as_ref().filter(|_| held).map(|_| say("Another account can go on".into())))
+            .or_else(|| account.as_ref().and_then(|_| words::out_of_credit(&now.session, &self.today)).map(say))
+            .or_else(|| {
+                let why = now.sentence.clone().filter(|_| !now.takes && !now.editing)?;
+                Some(Notice { short: words::brief(&why), whole: why, step: None })
+            })?;
+        let step = notice.step.and_then(|step| self.step_button(step, &now.session, cx));
+        Some(quiet_line(notice, step.into_iter().chain(account).collect(), cx))
     }
 
     /// Who receives the text: a menu, or only words where nothing can be chosen.
     fn doer(&self, now: &Now, cx: &Context<Self>) -> Option<AnyElement> {
         let some =
             matches!(&self.models, Some(Ok(models)) if now.open && !models.is_empty()) || !self.others().is_empty();
-        if some && !now.editing && !now.starting {
+        if some && !now.editing && now.starting.is_none() {
             return Some(self.model(now, cx));
         }
         let session = &now.session;
-        let shown = self.picked().map_or_else(
+        let agent = now.starting.as_ref().map_or(session.agent, |another| Some(another.agent));
+        let shown = now.starting.as_ref().map(|another| another.picked.clone()).or_else(|| self.picked()).map_or_else(
             || session.clone(),
             |picked| {
                 Arc::new(Session {
+                    agent,
                     model: picked.model.map(|model| model.name),
                     effort: picked.effort,
                     ..(**session).clone()
@@ -196,7 +169,8 @@ impl Composer {
         );
         // Nobody knows the agent of some sessions of a teammate.
         let doer = Some(words::doer(&shown)).filter(|doer| !doer.is_empty())?;
-        let why = self.models.as_ref().filter(|_| now.open && !now.editing).and_then(|models| models.as_ref().err());
+        let own = now.open && !now.editing && now.starting.is_none();
+        let why = self.models.as_ref().filter(|_| own).and_then(|models| models.as_ref().err());
         // The name is said again only where the box cuts it.
         let cut = doer.chars().count() > 30;
         let whole = [cut.then(|| doer.clone()), why.map(|why| words::plainly(why))]
@@ -209,7 +183,7 @@ impl Composer {
         Some(
             chip()
                 .flex_shrink(30.)
-                .child(icons::agent(session.agent).with_size(theme::MARK).flex_none())
+                .child(icons::agent(agent).with_size(theme::SMALL_ICON).flex_none())
                 .child(doer)
                 .into_any_element(),
         )
@@ -247,14 +221,17 @@ impl Composer {
 
     /// What the agent may do: a menu, or only words where nothing can be chosen.
     fn rights(&self, now: &Now, cx: &Context<Self>) -> Option<AnyElement> {
-        if now.other.is_some() {
+        if now.other.is_some() || now.starting.is_some() {
             return None;
         }
         let can = now.open && !now.editing && self.modes.as_ref().is_some_and(|modes| !modes.all.is_empty());
-        let (id, name) = match &now.mode {
-            Some(mode) => (Some(mode.id.as_str()), mode.name.clone()),
-            None if can => (None, "Mode".to_string()),
-            None => return None,
+        // One that goes on keeps what it was allowed.
+        let may = now.session.rights.filter(|_| now.takes && now.session.is_closed()).and_then(words::may);
+        let (id, name) = match (&now.mode, may) {
+            (Some(mode), _) => (Some(mode.id.as_str()), mode.name.clone()),
+            (None, Some((id, name))) => (Some(id), name.to_string()),
+            (None, None) if can => (None, "Mode".to_string()),
+            (None, None) => return None,
         };
         if can {
             return Some(
@@ -282,33 +259,22 @@ impl Composer {
         Some(if self.narrow { outside(quiet, whole).into_any_element() } else { quiet.child(words).into_any_element() })
     }
 
-    /// Where the person writes, or why nobody can.
-    fn text(&self, now: &Now, cx: &App) -> AnyElement {
-        // Whoever comes here with a screen reader hears at once what the line below says.
+    /// Where the person writes. Where nobody can, it is dimmed and the tray says why.
+    fn text(&self, now: &Now) -> impl IntoElement + use<> {
+        // Whoever comes here with a screen reader hears at once what the tray and the send button say.
         let label = match &now.sentence {
             _ if now.editing => "Edit the waiting follow-up".to_string(),
             Some(sentence) => format!("Follow-up. {sentence}"),
             None => "Follow-up".to_string(),
         };
-        if now.open || !now.empty {
-            return writing(&self.input, &self.chooser, now.open)
-                .aria_label(label)
-                .readonly(!now.open)
-                .into_any_element();
-        }
-        // Nobody can write here now, so the reason stands where one would write.
-        let why = div().id("closed").min_h(theme::CLOSED).px(theme::ROW_SIDE).py(theme::TIGHT);
-        let why = why
-            .text_size(theme::READING)
-            .line_height(relative(theme::READING_LINES))
-            .text_color(cx.theme().muted_foreground);
-        why.children(now.sentence.clone().map(|why| known(words::brief(&why), why))).into_any_element()
+        let writing = writing(&self.input, &self.chooser, now.open).aria_label(label).readonly(!now.open);
+        div().w_full().when(!now.open && now.empty, |d| d.opacity(0.5)).child(writing)
     }
 
-    /// The button at the end, which sends the text, saves it or stops the agent. Where nobody can stop it from here, the words
-    /// say where.
-    fn sends(&self, now: &Now, cx: &Context<Self>) -> AnyElement {
-        let Now { session, other, editing, open, empty, .. } = now;
+    /// The button at the end, which sends the text, saves it or stops the agent. It always stands there. When it cannot be
+    /// used, it is grey and says why.
+    fn sends(&self, now: &Now, cx: &Context<Self>) -> impl IntoElement + use<> {
+        let Now { session, other, editing, open, empty, sentence, .. } = now;
         let (editing, open, empty) = (*editing, *open, *empty);
         let turn = match self.nameless {
             None => Turn::Named,
@@ -316,33 +282,32 @@ impl Composer {
             Some(_) => Turn::Nameless,
         };
         let stop = keeper::can(session, turn).stop;
-        let free = empty && !editing && other.is_none();
-        // Until the page knows the turn, there is no button for it.
-        let stops = free && (stop.yes() && self.turn.is_some() || self.is_stopping());
-        if free && !stops && stop == Able::There {
-            let there = SharedString::from(words::stop_there(session));
-            let words = div().max_w(theme::COMPUTER).text_size(theme::SMALL).text_color(cx.theme().muted_foreground);
-            return words.child(known(there.clone(), there)).into_any_element();
-        }
-        let sends: SharedString = match other {
+        let there = stop == Able::There;
+        let stops = empty && !editing && other.is_none() && (stop.yes() || there || self.is_stopping());
+        let label: SharedString = match other {
+            _ if stops && self.is_stopping() => "Stopping".into(),
+            _ if stops && there => words::stop_there(session).into(),
             _ if stops => "Stop the agent".into(),
             _ if editing => "Save the follow-up".into(),
             Some((agent, _)) => format!("Go on with {}", words::agent(Some(*agent)).unwrap_or_default()).into(),
             None => "Send the follow-up".into(),
         };
+        // What happens to a message, or why there can be none.
+        let tip = sentence.clone().filter(|_| !stops && !editing).map_or(label.clone(), SharedString::from);
         let can = if stops {
-            self.turn.is_some() && !self.is_stopping()
+            // The page hears a moment later what the turn is called.
+            stop.yes() && self.turn.is_some() && !self.is_stopping()
         } else {
             open && !empty && !self.chooser.read(cx).adding()
         };
         let send =
-            send_button(sends.clone(), can, cx)
+            send_button(label, can, cx)
                 .when(editing, |b| b.icon(IconName::Check))
                 .when(stops, |b| b.icon(Icon::empty().path("stop.svg")))
                 .on_click(cx.listener(
                     move |this, _, window, cx| if stops { this.stop(cx) } else { this.send(false, window, cx) },
                 ));
-        tipped(sends, send).into_any_element()
+        tipped(tip, send)
     }
 
     /// Finds out whether the box has room for all its words.
@@ -372,13 +337,12 @@ impl Render for Composer {
             session
         };
         let (editing, open) = (self.edited().is_some(), self.open());
-        let starting = self.starting.as_ref().filter(|(id, _)| *id == session.id).map(|(_, agent)| *agent);
-        let other = self.other().filter(|_| !editing);
-        let (sentence, takes) = match starting {
-            Some(agent) => (Some(format!("Starting {}", words::agent(Some(agent)).unwrap_or_default())), false),
+        let starting = self.shared.drafts().starting(&session.id).cloned();
+        let other = self.other().filter(|_| !editing && starting.is_none());
+        let (sentence, takes) = match () {
             // What the present agent waits for or cannot do does not matter to the next one.
-            None if other.is_some() => (None, true),
-            None => match words::sending(&session) {
+            _ if other.is_some() || starting.is_some() => (None, true),
+            _ => match words::sending(&session) {
                 Ok(hint) => (hint, true),
                 Err(why) => (Some(why), false),
             },
@@ -396,16 +360,17 @@ impl Render for Composer {
             words::still(&session).filter(|_| !self.is_stopping()).or(known)
         };
         let question = self.question(&session, window, cx);
-        let (tray, add) =
-            (self.tray(question, held, trouble, window, cx), chooser::add_button(&self.chooser, open, cx));
         let focused = self.input.focus_handle(cx).is_focused(window);
         if focused != self.focused {
             (self.focused, self.ringed) = (focused, focused && window.last_input_was_keyboard());
         }
         let (empty, note) = (self.chooser.read(cx).whole(cx).trim().is_empty(), self.chooser.read(cx).note());
-        let now =
-            Now { session, other, starting: starting.is_some(), mode, editing, open, empty, note, sentence, takes };
-        let line = self.line(&now, notice, cx);
+        let now = Now { session, other, starting, mode, editing, open, empty, sentence, takes };
+        let told = self.told(&now, notice, held.is_some(), cx);
+        // Why a picture or a file was not added is gone after a moment.
+        let trouble = note.map(|note| note.to_string()).or(trouble);
+        let tray = self.tray(question, held, told, trouble, window, cx);
+        let add = chooser::add_button(&self.chooser, open, cx);
         let receiver = h_flex()
             .flex_1()
             .min_w_0()
@@ -417,8 +382,7 @@ impl Render for Composer {
             .text_size(theme::SMALL)
             .text_color(cx.theme().muted_foreground)
             .children(self.doer(&now, cx))
-            .children(computer(&now.session))
-            .children(line);
+            .children(computer(&now.session));
         let usage = self.usage.as_ref().map(|usage| {
             ring(
                 usage,
@@ -430,8 +394,9 @@ impl Render for Composer {
             )
         });
         let cancel = editing.then(|| {
-            small_button("stop-editing", "Cancel", cx)
-                .on_click(cx.listener(|this, _, window, cx| this.stop_editing(window, cx)))
+            let cancel = small_button("stop-editing", "Cancel", cx)
+                .on_click(cx.listener(|this, _, window, cx| this.stop_editing(window, cx)));
+            parts::keyed(cancel, "Leave the follow-up as it was", &StopEditing, cx)
         });
         let below = h_flex()
             .w_full()
@@ -446,13 +411,13 @@ impl Render for Composer {
         let this = cx.entity();
         let field = chooser::boxed(&self.chooser, open, field(self.ringed, cx), cx)
             .children(chooser::pictures_row(&self.chooser, open, window, cx))
-            .child(self.text(&now, cx))
+            .child(self.text(&now))
             .child(below)
             .on_prepaint(move |bounds, _, cx| Self::measure(&this, bounds, cx));
         let both = v_flex()
             .key_context("Prompt")
             .when(keeper::can(&now.session, Turn::Open).now.yes() && !editing, |d| {
-                d.on_action(cx.listener(|this, _: &SendNow, window, cx| this.send_at_once(window, cx)))
+                d.on_action(cx.listener(|this, _: &SendNow, window, cx| this.send_other(window, cx)))
             })
             .w_full()
             .max_w(theme::MEASURE)

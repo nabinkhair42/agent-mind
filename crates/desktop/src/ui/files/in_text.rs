@@ -1,11 +1,11 @@
 //! The files and pictures that the text of an answer names.
 
-use super::{Files, chip, icon, leads, tip};
+use super::{Files, Spot, Which, chip, icon, leads, tip};
 use crate::theme;
 use crate::ui::picture::fit;
 use crate::ui::secret;
 use agentmind_desktop::app::shown_path;
-use agentmind_desktop::files::{self, Named};
+use agentmind_desktop::files::{self, Kind, Named};
 use gpui_kit::component::text::{
     InlineElement, InlineRenderContext, MarkdownNode, MarkdownParseContext, MarkdownPlugin, markdown_ast::Node,
 };
@@ -79,11 +79,13 @@ impl MarkdownPlugin for InFile {
 pub struct InPicture {
     pub files: Entity<Files>,
     pub alone: bool,
+    /// The message whose text it is, when it is one of a conversation.
+    pub spot: Option<Spot>,
 }
 
-#[derive(Clone)]
-struct PictureNode {
-    url: String,
+#[derive(Clone, PartialEq, Debug)]
+pub(super) struct PictureNode {
+    pub(super) url: String,
     alt: String,
 }
 
@@ -92,21 +94,45 @@ impl PictureNode {
         match node {
             Node::Image(image) => Some(Self { url: image.url.clone(), alt: image.alt.clone() }),
             Node::ImageReference(image) => Some(Self { url: String::new(), alt: image.alt.clone() }),
-            Node::Html(html) => {
-                let tag = html.value.trim().strip_prefix("<img")?.strip_suffix('>')?;
-                let said = |name: &str| {
-                    let rest = tag.split_once(&format!(" {name}="))?.1;
-                    let quote = rest.chars().next().filter(|c| "\"'".contains(*c))?;
-                    Some(rest[1..].split_once(quote)?.0.to_string())
-                };
-                (!tag.contains('<'))
-                    .then(|| Self { url: said("src").unwrap_or_default(), alt: said("alt").unwrap_or_default() })
-            }
+            Node::Html(html) => Self::of_tag(&html.value),
             _ => None,
         }
     }
 
-    fn name(&self) -> String {
+    fn of_tag(html: &str) -> Option<Self> {
+        let tag = html.trim().strip_prefix("<img")?.strip_suffix('>')?;
+        let said = |name: &str| {
+            let rest = tag.split_once(&format!(" {name}="))?.1;
+            let quote = rest.chars().next().filter(|c| "\"'".contains(*c))?;
+            Some(rest[1..].split_once(quote)?.0.to_string())
+        };
+        (!tag.contains('<'))
+            .then(|| Self { url: said("src").unwrap_or_default(), alt: said("alt").unwrap_or_default() })
+    }
+
+    /// `![alt](url "title")` at the start of a text, and what stands behind it.
+    fn first(text: &str) -> Option<(Self, &str)> {
+        let (alt, rest) = text.strip_prefix("![")?.split_once("](")?;
+        let (url, rest) = match rest.strip_prefix('<') {
+            Some(rest) => rest.split_once('>')?,
+            None => {
+                let mut open = 0;
+                let end = rest.find(|c: char| {
+                    open += i32::from(c == '(') - i32::from(c == ')');
+                    open < 0 || c.is_whitespace()
+                })?;
+                rest.split_at(end)
+            }
+        };
+        let title = rest.trim_start();
+        let rest = match title.chars().next().filter(|c| "\"'".contains(*c)) {
+            Some(quote) => title[1..].split_once(quote)?.1.trim_start(),
+            None => title,
+        };
+        Some((Self { url: url.into(), alt: alt.into() }, rest.strip_prefix(')')?))
+    }
+
+    pub(super) fn name(&self) -> String {
         let last =
             || self.url.split(['?', '#']).next().unwrap_or_default().rsplit(['/', '\\']).next().unwrap_or_default();
         let name = if self.alt.trim().is_empty() { last() } else { &self.alt };
@@ -129,7 +155,7 @@ impl PictureNode {
         chip.when(web, |d| d.cursor_pointer().on_click(move |_, _, cx| cx.open_url(&url)))
     }
 
-    fn show(&self, files: &Entity<Files>, cx: &mut App) -> AnyElement {
+    fn show(&self, files: &Entity<Files>, spot: Option<&Spot>, cx: &mut App) -> AnyElement {
         let Some((size, image)) = files.update(cx, |files, cx| files.picture(&self.url, cx)) else {
             return div().flex().child(self.chip(cx)).into_any_element();
         };
@@ -143,10 +169,59 @@ impl PictureNode {
             .test_support();
         let Some(image) = image else { return frame(fits, place.bg(cx.theme().muted)) };
         let Some(shot) = files.read(cx).shot(&self.url, name) else { return frame(fits, place) };
+        let shot = match spot {
+            Some(spot) => shot.among(spot, Which::Named(spot.message, self.url.clone())),
+            None => shot,
+        };
         let larger = shot.clone();
         let place = shot.menu(place.cursor_pointer().on_click(move |_, window, cx| larger.enlarge(window, cx)), None);
         frame(fits, place.child(img(image).size_full().rounded(theme::SURFACE_RADIUS)))
     }
+}
+
+/// The pictures that a text shows, as `InPicture` finds them: those that stand alone in a paragraph, and no address of the
+/// network.
+// shortcut: it knows paragraphs, lists, quotes and code between fences and no other Markdown, take the kit's own reader when
+// it can be asked without drawing.
+pub(super) fn in_words(words: &str) -> Vec<PictureNode> {
+    let alone = |paragraph: &str| {
+        let (mut found, mut rest) = (Vec::new(), paragraph.trim());
+        if let Some(tag) = PictureNode::of_tag(rest) {
+            return vec![tag];
+        }
+        while !rest.is_empty() {
+            let Some((picture, more)) = PictureNode::first(rest) else { return Vec::new() };
+            found.push(picture);
+            rest = more.trim_start();
+        }
+        found
+    };
+    let (mut all, mut paragraph, mut fence) = (Vec::new(), String::new(), None);
+    for line in words.lines().chain([""]) {
+        let line = line.trim_start_matches(|c: char| c == '>' || c.is_whitespace());
+        let mark = ["```", "~~~"].into_iter().find(|mark| line.starts_with(mark));
+        if fence.is_some() {
+            fence = fence.filter(|_| mark != fence);
+            continue;
+        }
+        let number = line.trim_start_matches(|c: char| c.is_ascii_digit());
+        let item = ["- ", "* ", "+ "].iter().find_map(|sign| line.strip_prefix(sign));
+        let item = item.or_else(|| number.strip_prefix(". ").filter(|_| number.len() < line.len()));
+        if mark.is_some() || item.is_some() || line.is_empty() {
+            all.extend(alone(&std::mem::take(&mut paragraph)));
+        }
+        fence = mark;
+        if mark.is_none() {
+            paragraph.push_str(item.unwrap_or(line));
+            paragraph.push('\n');
+        }
+    }
+    // The kind that cannot be shown stays a chip.
+    let shows = |picture: &PictureNode| {
+        files::linked(&picture.url).is_some_and(|named| named.kind == Kind::Picture && !named.path.ends_with(".svg"))
+    };
+    all.retain(shows);
+    all
 }
 
 /// As large as the picture, and in its shape where the text is narrower. In one box alone, the height would be that of the full width.
@@ -190,7 +265,7 @@ impl MarkdownPlugin for InPicture {
             .w_full()
             .items_start()
             .gap(theme::CLOSE)
-            .children(found.iter().map(|picture| picture.show(&self.files, cx)).collect::<Vec<_>>())
+            .children(found.iter().map(|picture| picture.show(&self.files, self.spot.as_ref(), cx)).collect::<Vec<_>>())
     }
 
     fn render_inline(

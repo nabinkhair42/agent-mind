@@ -1,5 +1,6 @@
 //! The files that a session changed, and their lines.
 
+use super::files::there;
 use super::wrote::wrote;
 use super::{App, Compare, Diff, FileChange, Reply, hide, text};
 use crate::graph;
@@ -59,11 +60,25 @@ impl App {
                 changes::diffs(&folder, &compare, files).map_err(text)?
             }
         };
-        let shown = |(file, diff): (&FileChange, Reply<changes::Diff>)| {
-            diff.map(|diff| Diff { text: as_text(&file.path, &diff), cut: diff.cut })
-        };
-        Ok(files.iter().zip(diffs).map(shown).collect())
+        Ok(as_texts(files, diffs))
     }
+
+    /// What is not committed in a project's folder on this computer, where no session works yet.
+    pub fn uncommitted(folder: &Path) -> Reply<Vec<FileChange>> {
+        changes::changed_files(there(&folder.to_string_lossy())?, &Compare::Uncommitted).map_err(text)
+    }
+
+    /// Like `diffs`, for files that `uncommitted` found.
+    pub fn uncommitted_diffs(folder: &Path, files: &[FileChange]) -> Reply<Vec<Reply<Diff>>> {
+        changes::diffs(folder, &Compare::Uncommitted, files).map(|diffs| as_texts(files, diffs)).map_err(text)
+    }
+}
+
+fn as_texts(files: &[FileChange], diffs: Vec<Reply<changes::Diff>>) -> Vec<Reply<Diff>> {
+    let shown = |(file, diff): (&FileChange, Reply<changes::Diff>)| {
+        diff.map(|diff| Diff { text: as_text(&file.path, &diff), cut: diff.cut })
+    };
+    files.iter().zip(diffs).map(shown).collect()
 }
 
 /// The folder of a session on this computer.

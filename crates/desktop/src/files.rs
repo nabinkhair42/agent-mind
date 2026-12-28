@@ -4,6 +4,7 @@ use crate::app::{self, App, Diff, What};
 use crate::pictures::{self, Sent};
 pub use agentmind_engine::files::{find, find_from};
 use agentmind_engine::files::{stamp, text};
+use agentmind_engine::folder::decoded;
 use gpui_kit::RenderImage;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -71,17 +72,6 @@ fn without_scheme(text: &str) -> &str {
             path.as_bytes().first().is_some_and(u8::is_ascii_alphabetic) && path.as_bytes().get(1) == Some(&b':')
         })
         .unwrap_or(path)
-}
-
-fn decoded(text: &str) -> String {
-    let (mut bytes, mut rest) = (Vec::with_capacity(text.len()), text.as_bytes());
-    while let Some((first, more)) = rest.split_first() {
-        let sign =
-            (*first == b'%').then(|| u8::from_str_radix(std::str::from_utf8(more.get(..2)?).ok()?, 16).ok()).flatten();
-        bytes.push(sign.unwrap_or(*first));
-        rest = if sign.is_some() { &more[2..] } else { more };
-    }
-    String::from_utf8(bytes).unwrap_or_else(|_| text.into())
 }
 
 /// `a.rs:42`, `a.rs:42:7`, `a.rs:42-50` and `a.rs#L42`.

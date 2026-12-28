@@ -1,18 +1,30 @@
 //! What a new task needs before it can start.
 
-use crate::app::{Choice, Computer, GOES_ON, HERE, MAX_BYTES, Model, Reply};
+use crate::app::{Choice, Computer, GOES_ON, HERE, MAX_BYTES, Model, Reply, is_used, same};
 use crate::graph::{Agent, Folder, Session};
+pub use agentmind_engine::NO_PROJECT;
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 
-/// Where the last task on this computer ran, if that can still be told apart. A single project needs no choice.
-/// Otherwise nothing: a task must not start in a project that nobody chose.
+/// Stands for a folder that is made when the task starts. No folder has this path.
+pub const ALONE: &str = "no project";
+
+/// The projects of this computer, and before them the choice of none.
+pub fn or_none(mut folders: Vec<Folder>) -> Vec<Folder> {
+    folders.insert(0, Folder { project: NO_PROJECT.into(), path: ALONE.into() });
+    folders
+}
+
+/// Where the last task on this computer ran, if that can still be told apart. A single project needs no choice, nor does a
+/// computer without any. Otherwise nothing: a task must not start in a project that nobody chose.
 pub fn recall<'a>(folders: &'a [Folder], last: Option<&(String, String)>) -> Option<&'a Folder> {
     let same = last.and_then(|(project, path)| {
         let named = || folders.iter().filter(|f| f.project == *project);
-        named().find(|f| f.path == *path).or_else(|| folders.iter().find(|f| f.path == *path)).or_else(|| only(named()))
+        let at = |path: &str| folders.iter().find(|f| f.path == path);
+        let none = || at(ALONE).filter(|_| project == NO_PROJECT);
+        named().find(|f| f.path == *path).or_else(|| at(path)).or_else(none).or_else(|| only(named()))
     });
-    same.or_else(|| only(folders.iter()))
+    same.or_else(|| only(folders.iter().filter(|f| f.path != ALONE))).or_else(|| only(folders.iter()))
 }
 
 /// The projects, and the folders that the person opened for a task, until an agent has worked in them.
@@ -121,7 +133,6 @@ pub fn obstacle(computer: &Computer, folders: &Reply<Vec<Folder>>, chosen: bool,
     Some(match folders {
         Err(why) if here => format!("The projects cannot be read. {why}"),
         Err(why) => why.clone(),
-        Ok(folders) if folders.is_empty() && here => "Choose a folder to start in.".into(),
         Ok(folders) if folders.is_empty() => {
             format!("No project on {} yet. A folder appears here once an agent has worked in it there.", computer.name)
         }
@@ -156,23 +167,10 @@ impl Picked {
         Choice { model: self.model.as_ref().map(|model| model.id.clone()), effort: self.effort.clone(), mode: None }
     }
 
-    /// Whether a session works with this already, as its own record says it. That can add to the name of the model how much
-    /// it reads, and not every agent writes the effort down.
+    /// See `is_used`.
     pub fn is_in(&self, model: Option<&str>, effort: Option<&str>) -> bool {
-        self.model.as_ref().zip(model).is_some_and(|(own, model)| same(&own.name, model))
-            && (effort.is_none() || self.effort.is_none() || self.effort.as_deref() == effort)
+        self.model.as_ref().is_some_and(|own| is_used(own, self.effort.as_deref(), model, effort))
     }
-}
-
-/// Whether two names mean one model: they can differ in what stands in brackets behind them.
-fn same(one: &str, other: &str) -> bool {
-    let bare = |name: &str| {
-        name.split([' ', '(', '['])
-            .filter(|word| !word.is_empty() && !word.ends_with([')', ']']))
-            .map(String::from)
-            .collect::<Vec<_>>()
-    };
-    bare(one) == bare(other)
 }
 
 /// What a session works with, among the models that it can go on with.

@@ -3,7 +3,7 @@
 use super::{Page, Shell};
 use crate::ui::parts::{Toast, Tone};
 use crate::ui::session_menu::Asked;
-use crate::ui::session_view::SessionView;
+use crate::ui::session_view::{CloseTab, SessionView};
 use crate::ui::settings::Settings;
 use crate::ui::sidebar::Go;
 use crate::ui::{OpenSession, folded};
@@ -13,6 +13,9 @@ use gpui_kit::*;
 
 /// The toast about a new task. There is one at a time.
 const TASK: &str = "task";
+
+/// shortcut: with more tabs than this the oldest one goes, close the one unused for longest if people miss it.
+const TABS: usize = 12;
 
 impl Shell {
     pub(in crate::ui) fn go(&mut self, go: Go, window: &mut Window, cx: &mut Context<Self>) {
@@ -56,16 +59,25 @@ impl Shell {
 
     pub(super) fn open(&mut self, open: OpenSession, window: &mut Window, cx: &mut Context<Self>) {
         let sessions = || self.sessions.iter();
-        let Some(session) =
-            sessions().find(|s| s.id == open.id).or_else(|| sessions().find(|s| s.is(&open.id))).map(Session::itself)
+        let Some(session) = sessions()
+            .find(|s| s.id == open.id)
+            .or_else(|| sessions().find(|s| s.is(&open.id)))
+            .map(Session::itself)
+            // One that left the lists with its computer still has its tab.
+            .or_else(|| self.tab_of(&open.id, cx).map(|view| view.read(cx).session().clone()))
         else {
             // A click on a notification can open the window, before the sessions are read.
             self.wanted = self.overview.is_none().then_some(open);
             return;
         };
         let id = session.id.clone();
-        let view = match &self.session {
-            Some(view) => view.clone(),
+        let known = self.tab_of(&id, cx).or_else(|| session.earlier.iter().find_map(|id| self.tab_of(id, cx)));
+        if self.session != known {
+            self.leave(cx);
+        }
+        let again = known.is_some() && open.hit.is_none();
+        let view = match known {
+            Some(view) => view,
             None => {
                 let view = cx.new(|cx| SessionView::new(self.shared.clone(), session.clone(), window, cx));
                 cx.subscribe_in(&view, window, |this, _, asked: &Asked, window, cx| this.asked(asked, window, cx))
@@ -74,16 +86,91 @@ impl Shell {
                     this.open(open.clone(), window, cx)
                 })
                 .detach();
+                cx.subscribe_in(&view, window, |this, _, _: &CloseTab, window, cx| this.close_tab(window, cx)).detach();
+                if self.tabs.len() == TABS {
+                    self.tabs.remove(0);
+                }
+                self.tabs.push(view.clone());
                 view
             }
         };
-        view.update(cx, |view, cx| view.open(session, open.hit, window, cx));
+        if again {
+            view.update(cx, |view, cx| view.focus(window, cx));
+        } else {
+            view.update(cx, |view, cx| view.open(session, open.hit, window, cx));
+        }
         self.seen(&id, cx);
         self.sidebar.update(cx, |sidebar, cx| sidebar.turn_to(Go::Session(id), cx));
         self.close_settings();
         (self.session, self.writing) = (Some(view), false);
+        if again {
+            // What happened since the person left it.
+            self.sort(false, window, cx);
+        } else {
+            self.list_tabs(cx);
+        }
+        self.open_tab(cx).iter().for_each(|at| self.shared.tab_row.scroll_to_item(*at));
         self.watch(window, cx);
         cx.notify();
+    }
+
+    pub(super) fn tab_of(&self, id: &str, cx: &App) -> Option<Entity<SessionView>> {
+        self.tabs.iter().find(|tab| tab.read(cx).session().id == id).cloned()
+    }
+
+    /// The tabs beside the open one: those of its project. The others come back with a session of theirs.
+    fn row_of_tabs(&self, cx: &App) -> Vec<Entity<SessionView>> {
+        let project = self.session.as_ref().map(|open| open.read(cx).session().project.clone());
+        self.tabs.iter().filter(|tab| Some(&tab.read(cx).session().project) == project.as_ref()).cloned().collect()
+    }
+
+    /// Tells the pages which tabs there are, and what their sessions do now.
+    pub(super) fn list_tabs(&self, cx: &App) {
+        let known = self.shared.sessions.borrow();
+        let now = |tab: &Entity<SessionView>| {
+            let session = tab.read(cx).session();
+            known.iter().find(|s| s.is(&session.id)).unwrap_or(session).clone()
+        };
+        self.shared.tabs.replace(self.row_of_tabs(cx).iter().map(now).collect());
+    }
+
+    /// These sessions were archived or deleted. The caller leaves the page that shows one of them.
+    pub(super) fn drop_tabs(&mut self, ids: &[String], cx: &App) {
+        self.tabs.retain(|tab| !ids.contains(&tab.read(cx).session().id));
+        self.list_tabs(cx);
+    }
+
+    /// What is in front: Settings, a new task, or a tab, of the right panel when the person works there.
+    pub(super) fn close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        match self.with_panel().cloned() {
+            Some(page) if page.read(cx).in_side(window, cx) => page.update(cx, |page, cx| page.close_front(window, cx)),
+            _ if self.settings.is_some() || self.writing => self.back(window, cx),
+            _ => self.close_tab(window, cx),
+        }
+    }
+
+    /// Its session goes on. The next tab comes, or the board after the last one.
+    fn close_tab(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let (Some(at), Some(open)) = (self.open_tab(cx), self.session.clone()) else { return };
+        self.tabs.retain(|tab| *tab != open);
+        let left = self.row_of_tabs(cx);
+        match left.get(at).or(left.last()).map(|tab| tab.read(cx).session().id.clone()) {
+            Some(id) => self.open(OpenSession { id, hit: None }, window, cx),
+            None => self.show_board(self.project.clone(), window, cx),
+        }
+    }
+
+    fn open_tab(&self, cx: &App) -> Option<usize> {
+        let open = self.session.as_ref()?;
+        self.row_of_tabs(cx).iter().position(|tab| tab == open)
+    }
+
+    /// To the tab beside, and from the last one to the first.
+    pub(super) fn step_tab(&mut self, step: isize, window: &mut Window, cx: &mut Context<Self>) {
+        let (Some(at), row) = (self.open_tab(cx), self.row_of_tabs(cx)) else { return };
+        let next = (at as isize + step).rem_euclid(row.len() as isize) as usize;
+        let id = row[next].read(cx).session().id.clone();
+        self.open(OpenSession { id, hit: None }, window, cx);
     }
 
     /// Settings and a new task cover the open session, and then nobody sees what its agent does. How a new task starts is
@@ -169,30 +256,36 @@ impl Shell {
         self.writing = true;
         self.watch(window, cx);
         self.sidebar.update(cx, |sidebar, cx| sidebar.turn_to(Go::NewTask, cx));
-        self.task.update(cx, |task, cx| {
-            task.refresh(window, cx);
-            task.focus(window, cx);
-        });
+        self.task.update(cx, |task, cx| task.refresh(window, cx));
+        self.beside.update(cx, |page, cx| page.write(window, cx));
         cx.notify();
     }
 
     /// Opens the session of a task that just started, once it has been read. Someone who went on to another page stays there.
     pub(super) fn arrive(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let started = self.task.read(cx).session().and_then(|id| self.sessions.iter().find(|s| s.id == id));
-        let Some((id, title)) = started.map(|s| (s.id.clone(), s.title.clone())) else { return };
-        let next = self.task.update(cx, |task, cx| {
-            let next = task.next().is_some();
-            task.finish(None, window, cx);
-            next
-        });
+        let Some(session) = started.cloned() else { return };
+        let (id, title) = (session.id.clone(), session.title.clone());
+        let next = self.task.read(cx).next().is_some();
+        // With another task to come, the page and its panel stay with that one.
+        let stood = (!next).then(|| self.beside.update(cx, |page, cx| page.hand_on(&session, window, cx)));
+        self.task.update(cx, |task, cx| task.finish(None, window, cx));
         if self.writing && self.settings.is_none() {
-            if !next {
-                return self.open(OpenSession { id, hit: None }, window, cx);
+            if let Some(stood) = stood {
+                self.open(OpenSession { id, hit: None }, window, cx);
+                return self.in_page(cx, |page, cx| page.stand(stood, window, cx));
             }
             // The person chose what comes next meanwhile, and stays to write it.
-            self.task.update(cx, |task, cx| task.focus(window, cx));
+            self.focus_task(window, cx);
         }
         self.tell(Tone::Good, "Task started", title, ("Open", Go::Session(id)), window, cx);
+    }
+
+    /// The cursor goes to the text of the new task, unless the person works in the right panel.
+    fn focus_task(&self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.beside.read(cx).in_side(window, cx) {
+            self.beside.update(cx, |page, cx| page.focus(window, cx));
+        }
     }
 
     pub(super) fn ended(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -200,9 +293,7 @@ impl Shell {
         let show = ("Show", Go::Task);
         match self.task.read(cx).told().cloned() {
             None => {}
-            Some(_) if self.writing && self.settings.is_none() => {
-                self.task.update(cx, |task, cx| task.focus(window, cx))
-            }
+            Some(_) if self.writing && self.settings.is_none() => self.focus_task(window, cx),
             Some(Ok(good)) => self.tell(Tone::Good, "Task started", good, show, window, cx),
             Some(Err(why)) => self.tell(Tone::Bad, "The task did not start", why, show, window, cx),
         }

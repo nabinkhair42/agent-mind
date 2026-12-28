@@ -2,12 +2,13 @@
 
 use crate::agents::{Agents, Folders};
 use crate::app::{self, Reply, text};
+use crate::choices::{Choices, tidy};
 use crate::files;
 use crate::graph;
 use crate::states::Works;
 use agentmind::attached::{self, Attached};
 use agentmind::live::Answer;
-use agentmind::models::{Choice, Model};
+use agentmind::models::{Choice, Model, Pick};
 use agentmind::modes::Modes;
 use agentmind::pictures;
 use agentmind::secrets::clean;
@@ -28,6 +29,7 @@ pub(super) struct Here {
     pub(super) folders: Folders,
     pub(super) store: Arc<Mutex<Store>>,
     pub(super) agents: Arc<Agents>,
+    pub(super) choices: Arc<Choices>,
     pub(super) offer: Mutex<Option<Offer>>,
     pub(super) works: Works,
     pub(super) answering: Semaphore,
@@ -72,6 +74,7 @@ impl Handler for Here {
         }
         let text = attached::unpack(&self.folders.data, &sender.id, text).map_err(app::text)?;
         let id = messaging::enqueue_from(&store, session, sender, &text, choice).map_err(app::text)?;
+        self.choices.leaves(session, choice);
         self.agents.wake();
         Ok(id.to_string())
     }
@@ -118,6 +121,15 @@ impl Handler for Here {
 
     fn session_modes(&self, session: &str) -> Reply<Modes> {
         session_modes(&self.folders, session)
+    }
+
+    fn choose(&self, session: &str, pick: Pick, on: bool, ago: u64, sender: &Peer) -> Reply<i64> {
+        let sources = graph::sources(&held(&self.store).conn).map_err(app::text)?;
+        let (agent, _) = sources.get(&own(session)).ok_or("that session is not on this computer")?;
+        let pick = tidy(pick, Some(*agent)).ok_or("that cannot be chosen here")?;
+        let at = self.choices.choose(session, pick.clone(), on, ago, Some(&sender.id));
+        self.choices.at_once(session, pick, on);
+        Ok(at)
     }
 
     fn stop(&self, session: &str, turn: &str) -> Reply<()> {
@@ -209,6 +221,7 @@ impl Handler for Here {
             chooses: true,
             switches: true,
             modes: true,
+            choices: Some(self.choices.of_here(|id| store.is_mine(id).unwrap_or(false))),
             takes_files: true,
             limits,
             version: crate::start::VERSION.into(),
@@ -314,6 +327,7 @@ impl Handler for Here {
         let status = queued.parse().ok().map(|id| messaging::status_for(&held(&self.store), id, &sender.id));
         match status {
             Some(Ok(Some(status))) if status == "sent" => Fate::Sent,
+            Some(Ok(Some(status))) if status == "joined" => Fate::Joined,
             Some(Ok(Some(status))) => match status.strip_prefix("failed: ") {
                 Some(why) => Fate::Failed(why.into()),
                 None => Fate::Waits,
@@ -360,7 +374,12 @@ impl Handler for Here {
 
     fn ended(&self, computer: &str, request: &str, fate: Fate) {
         let status = match fate {
-            Fate::Waits => return,
+            Fate::Waits | Fate::Joined => {
+                if let Err(e) = messaging::joined(&held(&self.store), computer, request, fate == Fate::Joined) {
+                    eprintln!("agentmind: where a follow-up is was not saved: {e}");
+                }
+                return;
+            }
             Fate::Sent => "sent".into(),
             Fate::Failed(why) => format!("failed: {why}"),
             Fate::Gone => "failed: It was removed on that computer before its agent took it.".into(),

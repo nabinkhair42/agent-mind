@@ -213,12 +213,16 @@ impl Team {
                 about.iter().position(|asked| asked == request).map(|at| about.swap_remove(at)).is_some()
             });
             if !fates.is_empty() {
-                let told =
-                    |fate| if let Fate::Failed(why) = fate { Fate::Failed(said(&peer.name, &why)) } else { fate };
-                let fates: Vec<_> = fates.into_iter().map(|(request, fate)| (request, told(fate))).collect();
+                let joined = live.joined.as_deref().unwrap_or_default();
+                let told = |request: &String, fate| match fate {
+                    Fate::Failed(why) => Fate::Failed(said(&peer.name, &why)),
+                    Fate::Waits if joined.contains(request) => Fate::Joined,
+                    fate => fate,
+                };
+                let fates: Vec<_> = fates.into_iter().map(|(request, fate)| (told(&request, fate), request)).collect();
                 let (handler, from) = (self.handler.clone(), id.to_string());
                 let _ = tokio::task::spawn_blocking(move || {
-                    fates.into_iter().for_each(|(request, fate)| handler.ended(&from, &request, fate))
+                    fates.into_iter().for_each(|(fate, request)| handler.ended(&from, &request, fate))
                 })
                 .await;
             }

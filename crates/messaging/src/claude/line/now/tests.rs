@@ -49,7 +49,8 @@ fn a_turn_is_told_piece_by_piece() {
         result("tool-1", Value::Null, true),
     ]);
     let told: Vec<Did> = now.heard.so_far.into_iter().map(|(did, _)| did).collect();
-    let tool = |about: &str| Did::Uses { id: "tool-1".into(), kind: Kind::Ran, about: about.into() };
+    let tool =
+        |about: &str| Did::Uses { id: "tool-1".into(), kind: Kind::Ran, about: about.into(), why: String::new() };
     assert_eq!(
         told,
         [
@@ -127,6 +128,21 @@ fn a_question_gets_one_answer_and_only_what_was_offered() {
     assert_eq!(now.permitted("q", &Answer::Allow), None);
     let other = now.hear(&json!({ "type": "control_request", "request_id": "r", "request": { "subtype": "new" } }));
     assert_eq!(other.unwrap()["response"]["subtype"], "error");
+}
+
+#[test]
+fn without_checks_only_a_question_still_waits_for_the_person() {
+    let asks = |id: &str, tool: &str, input: Value| json!({ "type": "control_request", "request_id": id, "request": { "subtype": "can_use_tool", "tool_name": tool, "input": input } });
+    let question =
+        json!({ "questions": [{ "question": "Which one?", "options": [{ "label": "A" }, { "label": "B" }] }] });
+    let mut now = heard(&[asks("a", "Bash", json!({ "command": "ls" })), asks("b", "AskUserQuestion", question)]);
+    let given = now.freed();
+    assert_eq!(given.len(), 1, "{given:?}");
+    assert_eq!((&given[0]["response"]["request_id"], now.asks()), (&json!("a"), Some(true)));
+    let next = now.hear(&asks("c", "Bash", json!({ "command": "make" }))).unwrap();
+    assert_eq!(next["response"]["response"], json!({ "behavior": "allow", "updatedInput": { "command": "make" } }));
+    now.hear(&json!({ "type": "system", "subtype": "status", "permissionMode": "default" }));
+    assert_eq!(now.mode.as_deref(), Some(BYPASS));
 }
 
 /// What the real Claude Code said, see `examples/real_claude.rs`: all that a page hears, whether it asked, and how it ended.

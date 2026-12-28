@@ -3,8 +3,9 @@
 
 use super::{Drafts, Mentioned, joined, plain, whole};
 use crate::app::{Choice, Followup};
-use crate::graph::{Session, State};
+use crate::graph::{Agent, Session, State};
 use crate::pictures::cleaned;
+use crate::task::Picked;
 use crate::words;
 use std::sync::Arc;
 
@@ -37,6 +38,41 @@ pub(super) struct Sent {
     seen: bool,
     /// Since when the queue no longer has it.
     gone: Option<i64>,
+    /// It begins the session of somebody else, who goes on with the work. So it is for no queue.
+    start: Option<(Another, Start)>,
+}
+
+/// Who goes on with the work of a session, in a session of its own.
+#[derive(Clone, PartialEq, Debug)]
+pub struct Another {
+    pub agent: Agent,
+    pub picked: Picked,
+    /// Set for another account of the same agent, with the id that `Login` has.
+    pub account: Option<Option<String>>,
+}
+
+#[derive(Clone, PartialEq)]
+enum Start {
+    Asked,
+    /// The agent has the text, so it must not go out again.
+    Runs,
+    Failed(String),
+}
+
+impl Sent {
+    /// It is for the queue, and not there yet.
+    fn unqueued(&self) -> bool {
+        self.id.is_none() && self.start.is_none()
+    }
+
+    /// The session that it begins is not known yet. What is written after it is for that one.
+    fn starts(&self) -> bool {
+        self.id.is_none() && matches!(self.start, Some((_, Start::Asked | Start::Runs)))
+    }
+
+    fn failed(&self) -> bool {
+        matches!(self.start, Some((_, Start::Failed(_))))
+    }
 }
 
 /// The next text for the queue.
@@ -71,6 +107,8 @@ pub struct Pending {
     /// As in `Sent`, and when it was written.
     pub begins: bool,
     pub at: i64,
+    /// The agent that goes on with the conversation from this message on.
+    pub goes_on: Option<Agent>,
 }
 
 impl Pending {
@@ -82,13 +120,35 @@ impl Pending {
 }
 
 impl Drafts {
+    /// The texts that left the box and that neither the queue nor an agent has.
     pub(super) fn unsaved(&self, key: &str) -> impl Iterator<Item = &Sent> {
-        self.sent.get(key).into_iter().flatten().filter(|s| s.id.is_none())
+        let list = self.sent.get(key).into_iter().flatten();
+        list.filter(|s| s.id.is_none() && !matches!(s.start, Some((_, Start::Runs))))
     }
 
-    /// The text leaves the box, with the model that stood there. True when nobody brings the texts of this session to the
-    /// queue yet.
-    pub fn leave(
+    /// The text leaves the box, with the model that stood there.
+    pub fn leave(&mut self, key: &str, text: String, named: Vec<Mentioned>, now: bool, choice: Choice, at: i64) {
+        self.texts.remove(key);
+        self.problems.remove(key);
+        self.push(key, text, named, now, choice, at);
+    }
+
+    /// The text begins the session of somebody else, who goes on with the work of this one. Returns the id for `runs` and
+    /// `did_not_start`.
+    pub fn leave_to(&mut self, key: &str, another: Another, text: String, named: Vec<Mentioned>, at: i64) -> i64 {
+        self.problems.remove(key);
+        let sent = self.push(key, text, named, false, Choice::default(), at);
+        sent.start = Some((another, Start::Asked));
+        -sent.nr
+    }
+
+    /// The first text of a session that has just started. Its agent has it, and the record can show it a moment later.
+    pub fn began(&mut self, key: &str, text: String, named: Vec<Mentioned>, at: i64) {
+        let sent = self.push(key, text, named, false, Choice::default(), at);
+        (sent.id, sent.gone, sent.begins) = (Some(-sent.nr), Some(at), true);
+    }
+
+    fn push(
         &mut self,
         key: &str,
         text: String,
@@ -96,10 +156,7 @@ impl Drafts {
         now: bool,
         choice: Choice,
         at: i64,
-    ) -> bool {
-        let first = self.unsaved(key).next().is_none();
-        self.texts.remove(key);
-        self.problems.remove(key);
+    ) -> &mut Sent {
         self.count += 1;
         let shown = cleaned(&whole(&text, &named, |_| Err(String::new())).unwrap_or_else(|_| text.clone()));
         let sent = Sent {
@@ -117,18 +174,82 @@ impl Drafts {
             begins: false,
             seen: false,
             gone: None,
+            start: None,
         };
-        self.sent.entry(key.into()).or_default().push(sent);
-        first
+        self.sent.entry(key.into()).or_default().push_mut(sent)
     }
 
-    pub fn next(&self, key: &str) -> Option<Next> {
-        self.unsaved(key).next().map(|s| Next {
+    /// Who is about to go on with the work of this session.
+    pub fn starting(&self, key: &str) -> Option<&Another> {
+        self.sent.get(key)?.iter().find(|s| s.starts())?.start.as_ref().map(|(another, _)| another)
+    }
+
+    fn begun(&mut self, key: &str, id: i64) -> Option<&mut Start> {
+        let sent = self.sent.get_mut(key)?.iter_mut().find(|s| s.nr == -id && s.starts())?;
+        sent.start.as_mut().map(|(_, start)| start)
+    }
+
+    /// The agent has the text that begins its session.
+    pub fn runs(&mut self, key: &str, id: i64) {
+        self.begun(key, id).into_iter().for_each(|start| *start = Start::Runs);
+    }
+
+    /// The session of the other one did not come. The text stands on the tray with the reason, unless the agent has it. Those
+    /// behind it come back into the box.
+    pub fn did_not_start(&mut self, key: &str, id: i64, why: String) {
+        // Without it the session is there already, and says itself what went wrong.
+        let Some(start) = self.begun(key, id) else { return };
+        let runs = std::mem::replace(start, Start::Failed(why.clone())) == Start::Runs;
+        if runs {
+            self.take_failed(key, id);
+            self.trouble(key, why);
+        }
+        self.back(key, |s| s.nr > -id);
+    }
+
+    /// Takes a text that did not start its session off the tray, to send it again or not at all.
+    pub fn take_failed(&mut self, key: &str, id: i64) -> Option<(Another, String, Vec<Mentioned>)> {
+        let sent = self.sent.get_mut(key)?.extract_if(.., |s| s.nr == -id && s.failed()).next()?;
+        sent.start.map(|(another, _)| (another, sent.text, sent.named))
+    }
+
+    /// Another session goes on with the work of this one. It gets what waits in the box, the text that began it and those
+    /// behind that.
+    pub fn move_to(&mut self, from: &str, to: &str) {
+        self.others.remove(from);
+        if let Some(text) = self.texts.remove(from) {
+            self.give_back(to, &text);
+        }
+        let Some(list) = self.sent.get_mut(from) else { return };
+        let mut its = false;
+        let moves = |s: &mut Sent| {
+            if s.starts() {
+                // From now on it is like a follow-up that the agent took.
+                (its, s.id, s.begins) = (true, Some(-s.nr), true);
+            }
+            its || s.failed()
+        };
+        let moved: Vec<_> = list.extract_if(.., moves).collect();
+        self.sent.entry(to.into()).or_default().extend(moved);
+    }
+
+    /// True when nobody brings the texts of this session to the queue yet. The caller does then, until `next` has none.
+    pub fn bring(&mut self, key: &str) -> bool {
+        self.brings.insert(key.into())
+    }
+
+    pub fn next(&mut self, key: &str) -> Option<Next> {
+        let mut own = self.sent.get(key).into_iter().flatten().take_while(|s| !s.starts());
+        let next = own.find(|s| s.unqueued()).map(|s| Next {
             text: s.text.clone(),
             named: s.named.clone(),
             now: s.now,
             choice: s.choice.clone(),
-        })
+        });
+        if next.is_none() {
+            self.brings.remove(key);
+        }
+        next
     }
 
     /// The text that was `next` is in the queue, with all that the agent gets.
@@ -136,7 +257,7 @@ impl Drafts {
         let Some(list) = self.sent.get_mut(key) else { return };
         // The queue can have been looked at in between.
         list.retain(|s| s.id != Some(id));
-        if let Some(sent) = list.iter_mut().find(|s| s.id.is_none()) {
+        if let Some(sent) = list.iter_mut().find(|s| s.unqueued()) {
             (sent.id, sent.shown) = (Some(id), cleaned(whole));
             sent.plain = plain(&sent.shown);
         }
@@ -144,13 +265,17 @@ impl Drafts {
 
     /// `next` was refused, so it and those behind it come back into the box.
     pub fn came_back(&mut self, key: &str, why: String) {
-        let texts = joined(self.unsaved(key).map(|s| s.text.as_str()));
-        if let Some(list) = self.sent.get_mut(key) {
-            list.retain(|s| s.id.is_some());
-        }
+        let starts = self.sent.get(key).into_iter().flatten().find(|s| s.starts()).map(|s| s.nr);
+        self.back(key, |s| starts.is_none_or(|starts| s.nr < starts));
         self.stays(key);
-        self.give_back(key, &texts);
         self.trouble(key, why);
+    }
+
+    /// Those that nobody has yet come back into the box.
+    fn back(&mut self, key: &str, these: impl Fn(&Sent) -> bool) {
+        let Some(list) = self.sent.get_mut(key) else { return };
+        let texts: Vec<_> = list.extract_if(.., |s| s.unqueued() && these(s)).map(|s| s.text).collect();
+        self.give_back(key, &joined(texts.iter().map(String::as_str)));
     }
 
     /// Nothing went out with the choice, so it waits for another text.
@@ -191,7 +316,7 @@ impl Drafts {
                 continue;
             }
             let words = plain(&q.text);
-            if list.iter().any(|s| s.id.is_none() && s.plain == words) {
+            if list.iter().any(|s| s.unqueued() && s.plain == words) {
                 continue;
             }
             self.count += 1;
@@ -211,6 +336,7 @@ impl Drafts {
                 begins: false,
                 seen: false,
                 gone: None,
+                start: None,
             });
         }
         // What failed needs the person, and stands on the tray.
@@ -239,13 +365,23 @@ impl Drafts {
                 }
             }
         }
-        list.retain(|s| s.gone.is_none_or(|at| !s.seen && now - at < SOON));
+        // The record of a new session can take longer.
+        list.retain(|s| s.gone.is_none_or(|at| !s.seen && (now - at < SOON || s.start.is_some())));
 
         let sending = format!("Sending to {}", words::speaker(session.agent));
-        let pending =
-            |s: &Sent, says: String| Pending { key: -s.nr, text: s.shown.clone(), says, begins: s.begins, at: s.at };
-        let mut said: Vec<Pending> =
-            list.iter().filter(|s| s.gone.is_some()).map(|s| pending(s, String::new())).collect();
+        let pending = |s: &Sent, says: String| Pending {
+            key: -s.nr,
+            text: s.shown.clone(),
+            says,
+            begins: s.begins,
+            at: s.at,
+            goes_on: s.start.as_ref().map(|(another, _)| another.agent),
+        };
+        let starting =
+            |another: &Another| format!("Starting {}", words::agent(Some(another.agent)).unwrap_or_default());
+        // Until its session says something, nothing else would show that it works.
+        let says = |s: &Sent| s.start.as_ref().map(|(another, _)| starting(another)).unwrap_or_default();
+        let mut said: Vec<Pending> = list.iter().filter(|s| s.gone.is_some()).map(|s| pending(s, says(s))).collect();
         let free = free(session);
         let mut waits = false;
         let mut tray = Vec::new();
@@ -274,33 +410,50 @@ impl Drafts {
             }
         }
         for sent in list.iter_mut().filter(|s| s.gone.is_none() && row(s.id).is_none()) {
+            match &sent.start {
+                Some((_, Start::Failed(why))) => {
+                    tray.push(Followup { failed: Some(why.clone()), sending: false, ..on_tray(sent) });
+                    continue;
+                }
+                // Whatever the present agent does, the other one begins at once.
+                Some((another, _)) => {
+                    waits = true;
+                    said.push(pending(sent, starting(another)));
+                    continue;
+                }
+                None => {}
+            }
             sent.near |= free && !waits;
             sent.begins |= sent.near && free;
             waits = true;
             if sent.near {
                 said.push(pending(sent, sending.clone()));
             } else {
-                let text = sent.shown.clone();
-                tray.push(Followup {
-                    id: -sent.nr,
-                    text,
-                    from: None,
-                    failed: None,
-                    unsure: false,
-                    sending: true,
-                    given: None,
-                    hidden: false,
-                    editable: false,
-                    to: None,
-                    at: None,
-                    until: None,
-                });
+                tray.push(on_tray(sent));
             }
         }
         let failed = queue.iter().any(|q| q.from.is_none() && q.failed.is_some());
         self.settle(session, failed, now);
         self.settle_mode(session, failed, now);
         (tray, said)
+    }
+}
+
+/// The row of a text that the queue does not have.
+fn on_tray(sent: &Sent) -> Followup {
+    Followup {
+        id: -sent.nr,
+        text: sent.shown.clone(),
+        from: None,
+        failed: None,
+        unsure: false,
+        sending: true,
+        given: None,
+        hidden: false,
+        editable: false,
+        to: None,
+        at: None,
+        until: None,
     }
 }
 

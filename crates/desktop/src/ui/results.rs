@@ -1,12 +1,15 @@
 //! The search, as Tallwatch's command palette: a field and a list on one tray. Without a query, the latest sessions.
 
 use super::command::Says;
+use super::files::ShowFile;
 use super::settings::Page;
 use super::sidebar::Go;
 use super::{OpenSession, Shared, command, icons, now, panel, parts};
 use crate::theme;
+use agentmind_desktop::files::Root;
 use agentmind_desktop::graph::{Found, Hit, Session};
 use agentmind_desktop::layout::Look;
+use agentmind_desktop::mention::{File, Files};
 use agentmind_desktop::{mention, words};
 use gpui_kit::assets::IconName as Lucide;
 use gpui_kit::component::input::{Input, InputState};
@@ -32,6 +35,8 @@ enum Row {
     /// The rest of what was found in that session, and how much it is when that is known.
     More(Option<usize>, Arc<Session>),
     Command(&'static Command),
+    /// Of the session on the page, see `Results::among`.
+    File(File),
     /// Messages, commits and files could not be searched. Choosing this row tries again.
     Failed(String),
 }
@@ -50,13 +55,14 @@ struct Command {
     does: Does,
 }
 
-static COMMANDS: [Command; 11] = [
+static COMMANDS: [Command; 12] = [
     Command { name: "New task", also: "start", does: Does::NewTask },
     Command {
         name: "Settings: General",
         also: "preferences version updates awake sleep continue credit limit reset",
         does: Does::Settings(Page::General),
     },
+    Command { name: "Settings: Keyboard shortcuts", also: "preferences keys", does: Does::Settings(Page::Shortcuts) },
     Command { name: "Settings: Usage", also: "preferences tokens", does: Does::Settings(Page::Usage) },
     // Looking for computers shows this one to the network, so that is left to the button on the page.
     Command { name: "Settings: Devices", also: "preferences connect look for", does: Does::Settings(Page::Computers) },
@@ -121,6 +127,8 @@ fn arranged(query: &str, titled: &[Arc<Session>], sessions: &[Arc<Session>], fou
 
 pub struct Results {
     shared: Shared,
+    /// Only the files of this folder are searched, as with Cmd+P in VS Code. None until they were read.
+    among: Option<(Root, Option<Result<Files, String>>)>,
     query: String,
     sessions: Vec<Arc<Session>>,
     /// Those whose title, project, computer or agent matches.
@@ -135,11 +143,13 @@ pub struct Results {
 
 impl EventEmitter<OpenSession> for Results {}
 impl EventEmitter<Go> for Results {}
+impl EventEmitter<ShowFile> for Results {}
 
 impl Results {
     pub fn new(shared: Shared) -> Self {
         Self {
             shared,
+            among: None,
             query: String::new(),
             sessions: Vec::new(),
             titled: Vec::new(),
@@ -152,8 +162,36 @@ impl Results {
         }
     }
 
+    /// Searches the files of a folder from now on, or everything again.
+    pub fn look_among(&mut self, files: Option<Root>, cx: &mut Context<Self>) {
+        self.among = files.clone().map(|root| (root, None));
+        let Some(root) = files else { return };
+        let backend = self.shared.backend.clone();
+        self.task = cx.spawn(async move |this, cx| {
+            let asked = root.clone();
+            let read = cx.background_spawn(async move { asked.list(&backend).map(Files::new) }).await;
+            let _ = this.update(cx, |this, cx| {
+                this.among = Some((root, Some(read)));
+                this.name_files(cx);
+            });
+        });
+    }
+
+    fn name_files(&mut self, cx: &mut Context<Self>) {
+        let read = self.among.as_ref().and_then(|(_, read)| read.as_ref());
+        self.searching = read.is_none();
+        let files = read.and_then(|read| read.as_ref().ok()).map(|files| files.find(&self.query)).unwrap_or_default();
+        self.rows = files.into_iter().filter(|file| !file.folder()).cloned().map(Row::File).collect();
+        (self.scroll, self.selected) = (VirtualListScrollHandle::new(), 0);
+        self.arrange(cx);
+    }
+
     /// Titles, projects, computers and agents are matched at once from memory; messages, commits and files follow.
     pub fn search(&mut self, query: String, sessions: &[Arc<Session>], cx: &mut Context<Self>) {
+        if self.among.is_some() {
+            self.query = query;
+            return self.name_files(cx);
+        }
         let all = query.trim().is_empty();
         self.titled = mention::sessions(&query, sessions);
         self.sessions = sessions.to_vec();
@@ -229,6 +267,7 @@ impl Results {
         match self.rows.get(row.unwrap_or(self.selected)) {
             Some(Row::Session(s) | Row::More(_, s)) => cx.emit(OpenSession { id: s.id.clone(), hit: None }),
             Some(Row::Hit(hit, s)) => cx.emit(OpenSession { id: s.id.clone(), hit: Some(hit.clone()) }),
+            Some(Row::File(file)) => cx.emit(ShowFile { path: file.path.clone(), line: None }),
             Some(Row::Command(command)) => match command.does {
                 Does::NewTask => cx.emit(Go::NewTask),
                 Does::Settings(page) => cx.emit(Go::Settings(page)),
@@ -299,6 +338,7 @@ impl Results {
                 let label = format!("{}{}", command.name, if chosen { ", chosen" } else { "" });
                 Says { icon, name: div().truncate().child(command.name).into_any_element(), beside: None, label }
             }
+            Row::File(file) => command::file(file, &self.query, cx),
             Row::Failed(why) => {
                 let text = "Messages, commits and files could not be searched. Select to try again.";
                 Says {
@@ -348,7 +388,8 @@ impl Render for Results {
             });
         }
         if self.rows.is_empty() {
-            let text = "No matches. Try a different search.";
+            let failed = self.among.as_ref().and_then(|(_, read)| read.as_ref()?.as_ref().err());
+            let text = failed.cloned().unwrap_or_else(|| "No matches. Try a different search.".into());
             let empty = div().id("empty").role(Role::Status).w_full().py(theme::WIDE).text_center();
             return empty
                 .text_size(theme::READING)
@@ -359,7 +400,8 @@ impl Render for Results {
         let rows = v_virtual_list(cx.entity(), "results", self.sizes.clone(), |this, range, _, cx| {
             range.map(|ix| this.row(ix, cx)).collect()
         });
-        rows.track_scroll(&self.scroll).into_any_element()
+        let fades = parts::fades(&self.scroll, cx.theme().popover, px(0.));
+        div().relative().size_full().child(rows.track_scroll(&self.scroll)).child(fades).into_any_element()
     }
 }
 

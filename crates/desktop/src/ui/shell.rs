@@ -6,6 +6,7 @@ mod pages;
 mod window_buttons;
 
 use super::board::Board;
+use super::files::ShowFile;
 use super::menu::{self};
 use super::new_task::{Ended, NewTask as TaskPage};
 use super::parts::{self, Toast, Tone};
@@ -18,6 +19,7 @@ use super::{OpenSession, Shared, folded, notify, now};
 use crate::theme;
 use agentmind_desktop::app::Overview;
 use agentmind_desktop::board::Column;
+use agentmind_desktop::files::Root;
 use agentmind_desktop::graph::Session;
 use agentmind_desktop::import::Import;
 use agentmind_desktop::layout::{Look, Place};
@@ -36,6 +38,8 @@ const CLOCK: Duration = Duration::from_secs(30);
 
 /// One step of an agent is told more than once: when it was read, and when the graph changed. All are one reading.
 const TOLD: Duration = Duration::from_millis(50);
+
+const SEARCHES: &str = "Search sessions, messages, commits and files…";
 
 /// How often new sessions appear while the first reading runs.
 const FILLS: Duration = Duration::from_secs(1);
@@ -66,12 +70,16 @@ pub struct Shell {
     results: Entity<Results>,
     /// The session that is open, in place of the board.
     session: Option<Entity<SessionView>>,
+    /// The pages that have a tab, with the one that is open. Each stays as the person left it.
+    tabs: Vec<Entity<SessionView>>,
     /// The one to open once the sessions are read.
     wanted: Option<OpenSession>,
     /// In front of the board or the session, which stay as they are.
     settings: Option<Entity<Settings>>,
     search: Entity<InputState>,
     task: Entity<TaskPage>,
+    /// That page with its right panel.
+    beside: Entity<SessionView>,
     /// The New task page is shown, over the board or the session it was opened from.
     writing: bool,
     changed: async_channel::Sender<()>,
@@ -109,10 +117,10 @@ impl Shell {
 
         let board = cx.new(|cx| Board::new(shared.clone(), cx));
         let results = cx.new(|_| Results::new(shared.clone()));
-        let search =
-            cx.new(|cx| InputState::new(window, cx).placeholder("Search sessions, messages, commits and files…"));
+        let search = cx.new(|cx| InputState::new(window, cx).placeholder(SEARCHES));
         let sidebar = cx.new(|cx| Sidebar::new(shared.clone(), cx));
         let task = cx.new(|cx| TaskPage::new(shared.clone(), window, cx));
+        let beside = cx.new(|cx| SessionView::for_task(shared.clone(), task.clone(), window, cx));
         let mut watch = vec![
             cx.subscribe_in(&task, window, |this, _, _: &Ended, window, cx| this.ended(window, cx)),
             cx.subscribe_in(&board, window, |this, _, open: &OpenSession, window, cx| {
@@ -122,6 +130,10 @@ impl Shell {
                 // First, because closing gives the focus back to where it was.
                 window.close_dialog(cx);
                 this.open(open.clone(), window, cx);
+            }),
+            cx.subscribe_in(&results, window, |this, _, file: &ShowFile, window, cx| {
+                window.close_dialog(cx);
+                this.in_page(cx, |page, cx| page.open_found(file, window, cx));
             }),
             cx.subscribe_in(&results, window, |this, _, go: &Go, window, cx| {
                 window.close_dialog(cx);
@@ -140,7 +152,8 @@ impl Shell {
         // A Mac and Windows know the look by now; on Linux this and the call above are what reads it.
         theme::show(layout.look, Some(window), cx);
         board.focus_handle(cx).focus(window, cx);
-        let this = Self {
+        let seen = shared.backend.seen().filter(|seen| !seen.sessions.is_empty());
+        let mut this = Self {
             shared,
             overview: None,
             import: None,
@@ -148,6 +161,7 @@ impl Shell {
             listed: Vec::new(),
             stale: None,
             task,
+            beside,
             writing: false,
             project: None,
             sidebar,
@@ -156,6 +170,7 @@ impl Shell {
             board,
             results,
             session: None,
+            tabs: Vec::new(),
             wanted: None,
             settings: None,
             search,
@@ -169,6 +184,10 @@ impl Shell {
         };
         this.read_name(cx);
         this.look_for_starters(cx);
+        // From before the window was closed, or read while it was made. So its first picture has the sessions already.
+        if let Some(seen) = seen {
+            this.show(Ok(seen), window, cx);
+        }
         this
     }
 
@@ -177,10 +196,12 @@ impl Shell {
         cx.spawn_in(window, async move |this, cx| {
             let mut first = true;
             loop {
-                let Ok(backend) = this.read_with(cx, |this, _| this.shared.backend.clone()) else { return };
+                let known = this.read_with(cx, |this, _| (this.shared.backend.clone(), this.overview.is_some()));
+                let Ok((backend, known)) = known else { return };
                 // Asked before the sessions, which would else miss what was read between the two.
                 let read = cx.background_spawn(async move {
-                    (first.then(|| backend.import().ok()).flatten().filter(|import| import.reading), backend.overview())
+                    let import = first.then(|| backend.import().ok()).flatten().filter(|import| import.reading);
+                    (import, if known { backend.overview() } else { backend.first() })
                 });
                 let (import, overview) = read.await;
                 first = import.is_some();
@@ -376,6 +397,15 @@ impl Shell {
         cx.notify();
     }
 
+    /// The page on screen that can have the right panel: a session or a new task.
+    fn with_panel(&self) -> Option<&Entity<SessionView>> {
+        match &self.settings {
+            Some(_) => None,
+            None if self.writing => Some(&self.beside),
+            None => self.session.as_ref(),
+        }
+    }
+
     /// The session on the page.
     fn on_screen(&self, cx: &App) -> Option<String> {
         self.session
@@ -411,6 +441,7 @@ impl Shell {
                 self.sidebar.update(cx, |sidebar, cx| sidebar.turn_to(page, cx));
             }
         }
+        self.list_tabs(cx);
         if let Some(settings) = &self.settings {
             settings.update(cx, |settings, cx| settings.show(self.sessions.clone(), cx));
         }
@@ -427,11 +458,31 @@ impl Shell {
         self.results.update(cx, |results, cx| results.search(query, &self.sessions, cx));
     }
 
+    /// Any file of the session or the project on the page, by its name.
+    fn find_file(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        match self.with_panel().map(|page| page.read(cx).root(cx)) {
+            Some(Some(root)) => self.palette(Some(root), window, cx),
+            Some(None) => Toast::new("no files", Tone::Calm, "The files are not known here").show(window, cx),
+            None => Toast::new("no files", Tone::Calm, "Open a session first")
+                .about("Its files are searched")
+                .show(window, cx),
+        }
+    }
+
     fn search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.palette(None, window, cx)
+    }
+
+    fn palette(&mut self, among: Option<Root>, window: &mut Window, cx: &mut Context<Self>) {
         if window.has_active_dialog(cx) {
             return;
         }
-        self.search.update(cx, |search, cx| search.set_value("", window, cx));
+        let words = if among.is_some() { "Find a file by name…" } else { SEARCHES };
+        self.search.update(cx, |search, cx| {
+            search.set_placeholder(words, window, cx);
+            search.set_value("", window, cx)
+        });
+        self.results.update(cx, |results, cx| results.look_among(among, cx));
         self.find(cx);
         self.sidebar.update(cx, |sidebar, cx| sidebar.put_away(cx));
         let search = self.search.clone();
@@ -484,13 +535,12 @@ impl Shell {
 
     /// What the menu says and offers now.
     fn menu(&self, window: &Window, cx: &App) -> menu::Now {
-        let session = self.session.as_ref().filter(|_| !self.writing && self.settings.is_none());
-        let sidebar = self.sidebar.read(cx);
+        let (page, sidebar) = (self.with_panel(), self.sidebar.read(cx));
         menu::Now {
             window: true,
             full: window.is_fullscreen(),
             sidebar: self.over || !folded(&self.shared, window),
-            changes: session.map(|session| session.read(cx).changes_seen(window)),
+            changes: page.map(|page| page.read(cx).changes_seen(window)),
             back: self.over
                 || self.settings.is_some()
                 || self.writing
@@ -498,6 +548,12 @@ impl Shell {
                 || self.project.is_some(),
             previous: sidebar.beside(-1).is_some(),
             next: sidebar.beside(1).is_some(),
+            closes: match (&self.settings, &self.session) {
+                (Some(_), _) => Some("Close Settings"),
+                _ if self.writing && !self.beside.read(cx).in_side(window, cx) => Some("Close New Task"),
+                _ if self.writing => Some("Close Tab"),
+                (None, open) => open.as_ref().map(|_| "Close Tab"),
+            },
             update: self.shared.updates.read(cx).waiting().is_some(),
         }
     }

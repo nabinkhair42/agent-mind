@@ -8,7 +8,15 @@ A session on another computer of the team answers in the same way. The question 
 
 Work is something else than a question. `agentmind tell <session> "<text>"` puts a follow-up into the session's own queue, where it waits until the session is free. It begins with a line that says which session it is from and that no person typed it, and ends with one that says that it approves nothing.
 
-Such a piece of work has a number, as in `tell:42`, which the asking agent gets at once. `agentmind read tell:42` says how far it is and what came of it, for free: Waiting, Working, Needs its person, Answered, Stopped, Failed, Refused or Removed. The last five are final. The result is what the session said last in that turn, with the commits and files of that session in it. Nothing comes back by itself, and nobody polls: the agent looks when it needs the answer. The number is that of the follow-up in the queue, and it stands in the first line of the words, so they are found again in the conversation, on whatever device it is. There is no second table.
+Such a piece of work has a number, as in `tell:42`, which the asking agent gets at once. `agentmind read tell:42` says how far it is and what came of it, for free: Waiting, Working, Needs its person, Answered, Stopped, Failed, Refused or Removed. The last five are final. The result is what the session said last in that turn, with the commits and files of that session in it. Nothing comes back unasked, and nobody polls: the agent looks when it needs the answer, or says `--notify` when it gives the work. The number is that of the follow-up in the queue, and it stands in the first line of the words, so they are found again in the conversation, on whatever device it is. There is no second table.
+
+**With `agentmind tell --notify` the session that gave the work hears once what came of it** (28 December 2026), also when the work was done on another computer or failed. It gets a message with the state, the last words, the commits and the files, taken from the graph. The rules come from the [notice of Claude Code](https://code.claude.com/docs/en/cross-session-messaging) for sessions that go idle:
+
+- It comes only while that session is open and has nothing to do. So it cuts into no turn, and starts no session that its person closed. One that is opened again within seven days hears it then.
+- After twelve hours it hears how far the work is, and then no more. Until then AgentMind keeps the program of a session open that it runs itself.
+- It is signed as the words of an agent, and approves nothing. A session that works without checks gets none, by the rule for everything that its person did not write.
+- It does not count among the ten in an hour. Two sessions still cannot go on for ever, because each new piece of work counts.
+- When a session has no credit for an answer, the message and the command say how to read in the graph what it knew.
 
 ## Considered options
 
@@ -18,6 +26,9 @@ Such a piece of work has a number, as in `tell:42`, which the asking agent gets 
 - **A copy that is saved, and deleted after the answer** (the forks of OpenCode, Copilot in VS Code and Antigravity): rejected. It would show up in the agent's own list and on the board, and a copy that cannot be deleted because of a crash would stay. The copies of the last two could also use tools. Copilot, Cursor, Antigravity and Kiro are answered by the graph.
 - **A2A, the open protocol between agents:** not now. It expects every agent to be a web service with an address, and none of these is one. A command and our own encrypted connection do the same with nothing to set up. We took over [its model](https://a2a-protocol.org/latest/specification/) where it fits, because it was thought through for the same case: a question leaves nothing behind and work is a task with an id, a task that ended never starts again and more work is a new one that names it, and the result stands apart from the talk. Only its person can bring a failed or refused one back, by sending it again from the queue, and it keeps its number then.
 - **`ask` as a tool of our MCP server:** not now. The server answers one request after the other and knows only the graph, so a question would hold it up for a minute and a half.
+
+- **Claude Code's own messages between sessions** as the way for all: rejected. On one computer they go through a socket whose message format is not documented, between computers through the servers of Anthropic with one account, and the documentation speaks only of sessions of Claude Code.
+- **A notice for every piece of work:** rejected. Each one is a turn that costs credit, so the agent asks for it.
 
 ## Consequences
 

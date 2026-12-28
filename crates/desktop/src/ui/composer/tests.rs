@@ -28,6 +28,8 @@ fn an_empty_box_stops_the_turn_that_runs_and_one_with_text_sends(cx: &mut TestAp
         name: Rc::default(),
         last: Rc::default(),
         sessions: Rc::default(),
+        tabs: Rc::default(),
+        tab_row: Default::default(),
         kept: Default::default(),
         gone: Rc::default(),
         terminals: Rc::default(),
@@ -59,8 +61,8 @@ fn an_empty_box_stops_the_turn_that_runs_and_one_with_text_sends(cx: &mut TestAp
     };
     assert_eq!(
         [button(None, ""), button(Some("t"), ""), button(Some("t"), "And the coupon?")],
-        ["", "Stop the agent", "Send the follow-up"],
-        "where nobody can stop it from here there is no button"
+        ["Stop it in its agent", "Stop the agent", "Send the follow-up"],
+        "where nobody can stop it from here the button says where"
     );
     // A stop that is on its way stands there also for a page that was opened since.
     composer.update_in(cx, |composer, window, cx| {
@@ -70,7 +72,7 @@ fn an_empty_box_stops_the_turn_that_runs_and_one_with_text_sends(cx: &mut TestAp
     });
     cx.run_until_parked();
     cx.update(|window, _| {
-        assert_eq!(window.find_all("send")[0].label().unwrap().to_string(), "Stop the agent");
+        assert_eq!(window.find_all("send")[0].label().unwrap().to_string(), "Stopping");
     });
     assert!(icons::Icons.load("stop.svg").unwrap().is_some());
     // What it asks stands above the box, and only who may answer has the buttons.
@@ -99,5 +101,25 @@ fn an_empty_box_stops_the_turn_that_runs_and_one_with_text_sends(cx: &mut TestAp
         })
     };
     assert_eq!([asks(true), asks(false)], [1, 0].map(|n| ("The agent wants to run this".to_string(), 3 * n, n)));
+    // A copied message has the names of a session and a file as words, and pasted they are chips again.
+    std::fs::write(data.join("cart.rs"), "").unwrap();
+    let words = "@\"Start From Zero\" and @cart.rs, not @gone.rs";
+    composer.update_in(cx, |composer, window, cx| {
+        let named = Session { id: "session:b".into(), title: "Start From Zero".into(), ..Session::default() };
+        composer.shared.sessions.replace(vec![Arc::new(named)]);
+        let here = Session { folder: Some(data.clone()), ..Session::clone(composer.session.as_ref().unwrap()) };
+        composer.input.update(cx, |input, cx| input.set_value(words.to_string(), window, cx));
+        composer.chooser.update(cx, |chooser, cx| {
+            chooser.aim(Some(chooser::Target::session(&here)), window, cx);
+            chooser.recognize(window, cx);
+        });
+    });
+    cx.run_until_parked();
+    composer.read_with(cx, |composer, cx| {
+        let input = composer.input.read(cx);
+        let chips: Vec<_> = input.tokens().iter().map(|token| words[token.range()].to_string()).collect();
+        assert_eq!((chips, &*input.value()), (vec!["@\"Start From Zero\"".into(), "@cart.rs".to_string()], words));
+        assert_eq!(composer.chooser.read(cx).named(cx)[0].id, "session:b");
+    });
     std::fs::remove_dir_all(data).unwrap();
 }

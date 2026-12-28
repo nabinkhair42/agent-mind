@@ -1,15 +1,17 @@
 //! What a person asks for in the menu of a session: another name, the archive, a fork, or something about its worktree.
 
 use super::Shell;
+use crate::ui::composer::other::go_on;
 use crate::ui::now;
 use crate::ui::parts::{self, Toast, Tone};
-use crate::ui::session_menu::{Asked, What};
+use crate::ui::session_menu::{Asked, What, all_of};
 use crate::ui::settings::Page;
-use agentmind_desktop::app::{Login, Reply, hide, shown_path};
+use crate::ui::sidebar::Go;
+use agentmind_desktop::app::{Login, Reply, shown_path};
+use agentmind_desktop::drafts::Another;
 use agentmind_desktop::graph::Session;
 use agentmind_desktop::kept::project_pin;
-use agentmind_desktop::mention;
-use agentmind_desktop::task::Source;
+use agentmind_desktop::task::{Picked, Source};
 use agentmind_desktop::words;
 use gpui_kit::component::WindowExt as _;
 use gpui_kit::component::input::{Input, InputState};
@@ -22,8 +24,24 @@ const WORKTREE: &str = "worktree";
 
 impl Shell {
     pub(super) fn asked(&mut self, Asked { id, what, at }: &Asked, window: &mut Window, cx: &mut Context<Self>) {
-        if id.starts_with(&project_pin("")) {
-            self.shared.kept().pin(id);
+        if let Some(project) = id.strip_prefix(&project_pin("")) {
+            if *what == What::NewTask {
+                // Where its latest session is, but on this device if there is one.
+                let mut of = self.sessions.iter().filter(|s| s.project == project).map(|s| s.computer.clone());
+                let first = of.next().flatten();
+                let on = first.filter(|_| of.all(|computer| computer.is_some()));
+                self.task.update(cx, |task, cx| task.begin_in(project.into(), on, window, cx));
+                return self.go(Go::Task, window, cx);
+            }
+            match what {
+                What::ArchiveAll => return self.archive_all(project, window, cx),
+                What::DeleteAll => return self.delete_all(project, window, cx),
+                What::ExpandAll => self.shared.kept().folded.clear(),
+                What::CollapseAll => {
+                    self.shared.kept().folded.extend(self.listed.iter().map(|s| s.project.clone()));
+                }
+                _ => self.shared.kept().pin(id),
+            }
             return self.sort(true, window, cx);
         }
         let Some(Ok(overview)) = &self.overview else { return };
@@ -83,12 +101,16 @@ impl Shell {
             What::OtherAccount => return self.other_account(session, at.clone(), window, cx),
             What::Mark => self.shared.kept().mark(&session),
             What::Pin => self.shared.kept().pin(id),
+            What::NewTask | What::ExpandAll | What::CollapseAll | What::ArchiveAll | What::DeleteAll => return,
             What::Archive => self.shared.kept().archive(&session, now()),
         }
         self.sort(true, window, cx);
         let gone = self.shared.kept().archived.contains_key(id);
         if *what == What::Archive {
             self.archived(id, gone, window, cx);
+        }
+        if gone {
+            self.drop_tabs(std::slice::from_ref(id), cx);
         }
         if gone && self.session.as_ref().is_some_and(|open| open.read(cx).session().id == *id) {
             if self.writing {
@@ -122,24 +144,28 @@ impl Shell {
         });
     }
 
-    fn go_on_as(&mut self, session: &Session, login: Login, window: &mut Window, cx: &mut Context<Self>) {
-        const WORDS: &str = "Continue";
+    /// On the page of the session the conversation shows it. From elsewhere a toast does.
+    fn go_on_as(&mut self, session: &Arc<Session>, login: Login, window: &mut Window, cx: &mut Context<Self>) {
+        // One that starts already shows it on the page.
+        let Some(agent) = session.agent.filter(|_| self.shared.drafts().starting(&session.id).is_none()) else {
+            return;
+        };
+        let another = Another { agent, picked: Picked::default(), account: Some(login.id) };
+        let page = self.tab_of(&session.id, cx).map(|tab| tab.read(cx).composer().clone());
+        let words = "Continue".to_string();
+        if let Some(page) = page.as_ref().filter(|page| page.read(cx).seen) {
+            return page.update(cx, |page, cx| page.begin(another, words, Vec::new(), window, cx));
+        }
         let key = SharedString::from(format!("account {}", session.id));
         Toast::new(key.clone(), Tone::Busy, format!("Starting with {}", login.name)).show(window, cx);
-        let name = mention::mention(&hide(&mention::title(&session.title)));
-        let (backend, id, account) = (self.shared.backend.clone(), session.id.clone(), login.id);
-        let work = cx.background_spawn(async move { backend.go_on_as(&id, account.as_deref(), &name, WORDS) });
-        let changed = self.changed.clone();
-        cx.spawn_in(window, async move |this, cx| {
-            let started = work.await;
-            let _ = changed.try_send(());
-            let _ = this.update_in(cx, |_, window, cx| match started {
-                // The page of the old session goes on with the new one as soon as that is read.
-                Ok(_) => Toast::new(key, Tone::Good, format!("{} goes on with it", login.name)).show(window, cx),
-                Err(why) => Toast::new(key, Tone::Bad, format!("{} did not start", login.name))
-                    .about(words::plainly(&why))
-                    .show(window, cx),
-            });
+        let page = page.map_or_else(WeakEntity::new_invalid, |page| page.downgrade());
+        let going = go_on(&self.shared, session.clone(), another, (words, Vec::new()), page, window, cx);
+        cx.spawn_in(window, async move |_, cx| {
+            let toast = match going.await {
+                Ok(()) => Toast::new(key, Tone::Good, format!("{} goes on with it", login.name)),
+                Err(why) => Toast::new(key, Tone::Bad, format!("{} did not start", login.name)).about(why),
+            };
+            let _ = cx.update(|window, cx| toast.show(window, cx));
         })
         .detach();
     }
@@ -204,36 +230,85 @@ impl Shell {
         window.open_alert_dialog(cx, move |alert, _, cx| {
             let (this, session) = (this.clone(), session.clone());
             parts::asking_to_lose(alert, "Delete session?", about.clone(), "Delete", cx).on_ok(move |_, window, cx| {
-                let _ = this.update(cx, |this, cx| this.delete_now(&session, window, cx));
+                let _ = this.update(cx, |this, cx| this.delete_now(std::slice::from_ref(&session), window, cx));
                 true
             })
         });
     }
 
-    fn delete_now(&mut self, session: &Arc<Session>, window: &mut Window, cx: &mut Context<Self>) {
-        let ids: Vec<String> = std::iter::once(&session.id).chain(&session.earlier).cloned().collect();
+    fn delete_all(&mut self, project: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let sessions = all_of(What::DeleteAll, project, &self.shared);
+        let left = self.listed.iter().filter(|s| s.project == project).count().saturating_sub(sessions.len());
+        let about = words::deleting_all(project, left, self.shared.backend.computers().len() > 1);
+        let title = format!("Delete {}?", words::count(sessions.len(), "session"));
+        let this = cx.weak_entity();
+        window.open_alert_dialog(cx, move |alert, _, cx| {
+            let (this, sessions) = (this.clone(), sessions.clone());
+            parts::asking_to_lose(alert, title.clone(), about.clone(), "Delete", cx).on_ok(move |_, window, cx| {
+                let _ = this.update(cx, |this, cx| this.delete_now(&sessions, window, cx));
+                true
+            })
+        });
+    }
+
+    /// Those that work or need the person stay, as with a single one.
+    fn archive_all(&mut self, project: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let sessions = all_of(What::ArchiveAll, project, &self.shared);
+        let ids: Vec<String> = sessions.iter().map(|s| s.id.clone()).collect();
+        let pinned = self.shared.kept().pinned.clone();
+        sessions.iter().for_each(|session| self.shared.kept().archive(session, now()));
+        self.drop_tabs(&ids, cx);
+        self.sort(true, window, cx);
+        if self.session.as_ref().is_some_and(|open| ids.contains(&open.read(cx).session().id)) {
+            if self.writing { self.leave(cx) } else { self.show_board(self.project.clone(), window, cx) }
+        }
+        let title = format!("{} archived", words::count(ids.len(), "session"));
+        let this = cx.weak_entity();
+        let undo = move |window: &mut Window, cx: &mut App| {
+            let _ = this.update(cx, |this, cx| {
+                let mut kept = this.shared.kept();
+                kept.archived.retain(|id, _| !ids.contains(id));
+                let back = pinned.iter().filter(|pin| ids.contains(pin)).cloned().collect::<Vec<_>>();
+                kept.pinned.extend(back);
+                drop(kept);
+                this.sort(true, window, cx);
+            });
+        };
+        Toast::new("archived all", Tone::Good, title)
+            .about(words::project(project).to_string())
+            .act("Undo", undo)
+            .show(window, cx);
+        cx.notify();
+    }
+
+    fn delete_now(&mut self, sessions: &[Arc<Session>], window: &mut Window, cx: &mut Context<Self>) {
+        let ids: Vec<String> =
+            sessions.iter().flat_map(|s| std::iter::once(&s.id).chain(&s.earlier)).cloned().collect();
+        let many = (sessions.len() > 1).then(|| words::count(sessions.len(), "session"));
         let (backend, all) = (self.shared.backend.clone(), ids.clone());
         let deleting = cx.background_spawn(async move { backend.delete(&all) });
         cx.spawn_in(window, async move |this, cx| {
             let done = deleting.await;
             let _ = this.update_in(cx, |this, window, cx| {
                 if let Err(why) = done {
-                    return Toast::new("deleted", Tone::Bad, "The session was not deleted")
-                        .about(words::plainly(&why))
-                        .show(window, cx);
+                    let what =
+                        if many.is_some() { "The sessions were not deleted" } else { "The session was not deleted" };
+                    return Toast::new("deleted", Tone::Bad, what).about(words::plainly(&why)).show(window, cx);
                 }
                 ids.iter().for_each(|id| this.shared.end_terminals(id, cx));
                 this.shared.kept().forget(&ids);
                 this.shared.drafts().drop_all(&ids);
                 this.shared.save_kept(cx);
                 this.shared.save_drafts(cx);
+                this.drop_tabs(&ids, cx);
                 if this.session.as_ref().is_some_and(|open| ids.contains(&open.read(cx).session().id)) {
                     match this.writing || this.settings.is_some() {
                         true => this.session = None,
                         false => this.show_board(this.project.clone(), window, cx),
                     }
                 }
-                Toast::new("deleted", Tone::Good, "Session deleted").show(window, cx);
+                let done = many.map_or("Session deleted".into(), |many| format!("{many} deleted"));
+                Toast::new("deleted", Tone::Good, done).show(window, cx);
                 this.refresh();
             });
         })

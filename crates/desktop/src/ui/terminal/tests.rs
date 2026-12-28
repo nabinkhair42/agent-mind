@@ -41,7 +41,7 @@ fn what_is_typed_reaches_the_shell_and_escape_too(cx: &mut TestAppContext) {
     cx.update(|cx| {
         gpui_kit::init(cx);
         crate::theme::apply(cx);
-        crate::ui::bind_keys(cx);
+        crate::ui::bind_keys(Default::default(), cx);
     });
     let folder = std::env::temp_dir();
     let mut made = None;
@@ -69,7 +69,8 @@ fn what_is_typed_reaches_the_shell_and_escape_too(cx: &mut TestAppContext) {
     cx.simulate_keystrokes("enter");
     wait(&terminal, "c3d", cx); // Until then the shell itself would take the next keys.
     cx.simulate_keystrokes("escape tab enter");
-    wait(&terminal, "^[", cx);
+    // The terminal shows them first, and then `cat` once more. Before that nothing runs that Ctrl-C could stop.
+    wait_until(&terminal, "^[ twice", |shown| shown.matches("^[").count() > 1, cx);
     cx.simulate_keystrokes("ctrl-c");
     prompt(&terminal, cx);
     if cfg!(target_os = "macos") {

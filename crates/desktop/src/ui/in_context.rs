@@ -41,6 +41,7 @@ pub struct InContext {
     found: Option<Reply<Option<Breakdown>>>,
     shows: Shows,
     width: Pixels,
+    scroll: ScrollHandle,
     /// The session did more while it was read.
     again: bool,
     reading: Option<Task<()>>,
@@ -54,6 +55,7 @@ impl InContext {
             found: None,
             shows: Shows::Added,
             width: px(0.),
+            scroll: ScrollHandle::new(),
             again: false,
             reading: None,
         }
@@ -396,22 +398,19 @@ impl Render for InContext {
         let bars = self.bars(&found.bars, cx);
         let setup = [Part::System, Part::Skills, Part::Rules];
         let session: Vec<_> = Part::ALL.into_iter().filter(|part| !setup.contains(part)).collect();
-        div()
-            .id("in-context")
-            .size_full()
-            .overflow_y_scroll()
-            .child(
-                v_flex()
-                    .p(theme::APART)
-                    .gap(theme::PAGE)
-                    .text_size(theme::BODY)
-                    .child(self.top(&found, cx))
-                    .child(v_flex().gap(theme::CLOSE).child(title("What it holds", cx)).child(map))
-                    .child(bars)
-                    .children(self.rows("Session", &session, &found, cx))
-                    .children(self.rows("Setup and rules", &setup, &found, cx))
-                    .child(div().text_size(theme::SMALL).text_color(cx.theme().muted_foreground).child(ABOUT)),
-            )
-            .into_any_element()
+        let page = div().id("in-context").size_full().overflow_y_scroll().track_scroll(&self.scroll).child(
+            v_flex()
+                .p(theme::APART)
+                .gap(theme::PAGE)
+                .text_size(theme::BODY)
+                .child(self.top(&found, cx))
+                .child(v_flex().gap(theme::CLOSE).child(title("What it holds", cx)).child(map))
+                .child(bars)
+                .children(self.rows("Session", &session, &found, cx))
+                .children(self.rows("Setup and rules", &setup, &found, cx))
+                .child(div().text_size(theme::SMALL).text_color(cx.theme().muted_foreground).child(ABOUT)),
+        );
+        let fades = parts::fades(&self.scroll, cx.theme().title_bar, px(0.));
+        div().relative().size_full().child(page).child(fades).into_any_element()
     }
 }

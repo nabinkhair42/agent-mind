@@ -25,7 +25,9 @@ fn a_command_to_another_session_is_known_however_it_is_written() {
         ask(r#"Is it "5 & 6" or $5; don't guess…"#),
         "it was cut"
     );
-    assert_eq!(says("agentmind tell 1b 'Do it'"), Some((Verb::Tell, "1b".into(), "Do it".into())));
+    for tell in ["agentmind tell 1b 'Do it'", "agentmind tell --notify 1b 'Do it'"] {
+        assert_eq!(says(tell), Some((Verb::Tell, "1b".into(), "Do it".into())));
+    }
     assert_eq!(says("agentmind sessions 'sign in'"), Some((Verb::Find, "sign in".into(), String::new())));
     assert_eq!(says("agentmind sessions"), Some((Verb::Find, String::new(), String::new())));
     for command in

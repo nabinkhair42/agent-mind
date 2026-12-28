@@ -5,7 +5,7 @@ use crate::theme;
 use crate::ui::icons::{self, mark};
 use crate::ui::parts::{self, Tone, sign};
 use crate::ui::preview::here;
-use crate::ui::session_menu::{self, Asked, What};
+use crate::ui::session_menu::{self, Asked, Of, What};
 use crate::ui::{now, panel, secret};
 use agentmind_desktop::app::{Size as Changed, no_answer};
 use agentmind_desktop::board::Column;
@@ -181,7 +181,8 @@ impl Board {
         selected: bool,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        self.menus.of(card, &cx.entity(), session, selected, &self.shared).test_support().into_any_element()
+        let whose = Of::Session(session.clone());
+        self.menus.of(card, &cx.entity(), whose, selected, &self.shared).test_support().into_any_element()
     }
 }
 
@@ -205,13 +206,14 @@ fn pressable(session: &Session, more: &[&str]) -> Stateful<Div> {
         .cursor_pointer()
 }
 
-/// The project keeps its room; the computer beside it is cut first. The account is never cut away.
+/// The project keeps its room; the computer beside it is cut first. A long account gives way before the project does.
 fn name_of(place: String, shares: bool, session: &Session) -> Div {
     // The usual one goes without saying.
     let account = session.account.as_ref().filter(|account| account.id.is_some());
     let account = account.map(|account| format!("· {}", account.name));
     let name = div().min_w_0().truncate().child(place);
-    let account = account.map(|account| div().flex_none().max_w(theme::BRANCH).truncate().child(account));
+    let account =
+        account.map(|account| div().min_w_0().flex_shrink(100.).max_w(theme::BRANCH).truncate().child(account));
     h_flex()
         .min_w_0()
         .when(shares, |d| d.flex_none().max_w(relative(0.7)))

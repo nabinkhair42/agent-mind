@@ -580,7 +580,7 @@ fn fake_agents_receive_exactly_what_the_user_wrote() {
             fs::write(&file, format!("{}\n", row("2026-01-02T03:04:05.000Z", shows))).unwrap();
             if teller {
                 known(); // The reader takes it out when it finds the transcript written anew and empty.
-                tell(&store, &Homes::default(), None, "/made/up", moded, "from an agent").map(drop).unwrap()
+                tell(&store, &Homes::default(), None, "/made/up", moded, "from an agent", false).map(drop).unwrap()
             } else {
                 enqueue_from(&store, moded, &sam, "from Sam", &Choice::default()).map(drop).unwrap()
             }
@@ -598,7 +598,7 @@ fn fake_agents_receive_exactly_what_the_user_wrote() {
     // Codex shows a later turn in another mode, so it was changed there.
     fs::write(&file, format!("{}\n", row("2099-01-02T03:04:05.000Z", "workspace-write"))).unwrap();
     rests();
-    tell(&store, &homes, None, "/made/up", moded, "from an agent").unwrap();
+    tell(&store, &homes, None, "/made/up", moded, "from an agent", false).unwrap();
     assert_eq!(deliver(), 1);
 
     // A teammate starts one only where it is known that it has no full access. What the person wrote behind it goes on.

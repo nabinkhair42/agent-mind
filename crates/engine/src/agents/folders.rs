@@ -6,7 +6,7 @@ use crate::graph::Agent;
 use agentmind::accounts;
 use agentmind::ingest::{Ingester, transcripts};
 use agentmind_messaging as messaging;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 /// Where AgentMind keeps its data, and where the agents keep theirs.
 #[derive(Clone, Default)]
@@ -30,6 +30,21 @@ pub struct Folders {
     pub cursor_editor: PathBuf,
     /// VS Code's user data folder.
     pub vscode: PathBuf,
+    /// The person's documents, for tasks without a project.
+    pub documents: PathBuf,
+}
+
+/// Where the person keeps documents, or else the home folder. Linux can name it otherwise, in `user-dirs.dirs` of its folder
+/// for settings.
+// shortcut: Windows can keep it anywhere, and only the usual places are looked at. Ask its registry if people miss theirs.
+fn documents(home: &Path, settings: &Path) -> PathBuf {
+    let named = || {
+        let list = std::fs::read_to_string(settings.join("user-dirs.dirs")).ok()?;
+        let named = list.lines().find_map(|line| line.trim().strip_prefix("XDG_DOCUMENTS_DIR="))?.trim_matches('"');
+        Some(named.strip_prefix("$HOME").map_or_else(|| named.into(), |rest| home.join(rest.trim_start_matches('/'))))
+    };
+    let usual = ["Documents", "OneDrive/Documents"].map(|name| home.join(name));
+    named().into_iter().chain(usual).find(|folder| folder.is_absolute() && folder.is_dir()).unwrap_or(home.into())
 }
 
 impl Folders {
@@ -69,6 +84,7 @@ impl Folders {
             grok: folder("GROK_HOME", ".grok")?,
             cline,
             cursor_editor: editors.join("Cursor").join("User").join("globalStorage").join("state.vscdb"),
+            documents: documents(&home, &editors),
             vscode: editors.join("Code"),
         };
         create_private(&found.data)?;
@@ -118,5 +134,26 @@ impl Folders {
 
     pub fn graph(&self) -> PathBuf {
         self.data.join("graph.db")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn documents_are_found_where_the_person_has_them() {
+        let home = std::env::temp_dir().join(format!("agentmind-documents-{}", std::process::id()));
+        let settings = home.join(".config");
+        std::fs::create_dir_all(&settings).unwrap();
+        assert_eq!(documents(&home, &settings), home, "there are none");
+        for folder in ["Documents", "Dokumente"] {
+            std::fs::create_dir(home.join(folder)).unwrap();
+        }
+        assert_eq!(documents(&home, &settings), home.join("Documents"));
+        let named = "XDG_MUSIC_DIR=\"$HOME/Musik\"\nXDG_DOCUMENTS_DIR=\"$HOME/Dokumente\"\n";
+        std::fs::write(settings.join("user-dirs.dirs"), named).unwrap();
+        assert_eq!(documents(&home, &settings), home.join("Dokumente"));
+        std::fs::remove_dir_all(home).unwrap();
     }
 }

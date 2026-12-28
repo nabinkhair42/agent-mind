@@ -1,13 +1,17 @@
 //! What is left of the subscriptions, on this computer and on the person's other ones.
 
 use super::accounts::Accounts;
-use super::{App, Login, Reply, text};
+use super::{App, Login, Reply, hide, text};
 use crate::graph::Agent;
 use agentmind::live;
 use agentmind::store::held;
 use agentmind::usage::{self, Limit};
 use agentmind::usage_by_time::HERE;
+use agentmind_messaging::accounts;
 use rusqlite::{Connection, Result};
+use std::collections::BTreeMap;
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
 
 /// How much of the subscription of an agent is used, as it said it last.
 #[derive(Clone, PartialEq, Debug)]
@@ -40,7 +44,45 @@ pub struct Span {
     pub until: Option<(i64, String)>,
 }
 
+/// How long an answer is good for. Asking often can end a login.
+pub(super) const GOOD: Duration = Duration::from_secs(5 * 60);
+/// When each account was asked, by its id or the name of its agent.
+pub(super) static ASKED: Mutex<BTreeMap<String, Instant>> = Mutex::new(BTreeMap::new());
+
 impl App {
+    /// Where an agent has several accounts, asks its own program what is left of each: one that nothing was sent to says it
+    /// nowhere else. Only when the person looks. Takes seconds, and returns whether somebody was asked.
+    pub fn ask_limits(&self) -> bool {
+        let several = |agent| Some((agent, self.accounts(agent))).filter(|(_, logins)| logins.len() > 1);
+        let all = [Agent::Claude, Agent::Codex].into_iter().filter_map(several);
+        let all = all.flat_map(|(agent, logins)| logins.into_iter().map(move |login| (agent, login)));
+        let due = |(agent, login): &(Agent, Login)| {
+            let (key, mut asked) = (login.id.as_deref().unwrap_or(agent.name()), held(&ASKED));
+            let due = !login.empty && asked.get(key).is_none_or(|last| last.elapsed() > GOOD);
+            if due {
+                asked.insert(key.into(), Instant::now());
+            }
+            due
+        };
+        let due: Vec<_> = all.filter(due).collect();
+        std::thread::scope(|scope| {
+            for (agent, login) in &due {
+                scope.spawn(|| {
+                    if let Err(e) = self.ask_limit(*agent, login.id.as_deref()) {
+                        eprintln!("agentmind: {} did not say what is left: {}", agent.name(), hide(&e));
+                    }
+                });
+            }
+        });
+        !due.is_empty()
+    }
+
+    fn ask_limit(&self, agent: Agent, id: Option<&str>) -> Reply<()> {
+        let account = self.account(agent, id)?;
+        let answer = accounts::usage(agent, account.as_ref().map(|account| &*account.folder)).map_err(text)?;
+        usage::answered(&mut self.graph()?.adder().conn, agent, account, &answer).map_err(text)
+    }
+
     /// By the number of the computer, as in `usage`. A teammate's never comes here.
     pub fn subscriptions(&self) -> Reply<Vec<(i64, Allowance)>> {
         let store = self.graph()?.adder();

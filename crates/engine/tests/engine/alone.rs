@@ -35,6 +35,12 @@ pub fn what_the_agents_left_is_shown(here: &Here) {
     assert_eq!(files.iter().map(|f| f.path.as_str()).collect::<Vec<_>>(), ["cart.rs"]);
     assert!(app.diffs(asks, &Compare::Session, &files).unwrap()[0].as_ref().unwrap().text.contains("+let cents = 0;"));
     assert_eq!(app.size(asks).unwrap().added, 1);
+    // The same folder for a page that has no session yet.
+    let files = App::uncommitted(&here.shop).unwrap();
+    assert_eq!(files.iter().map(|f| f.path.as_str()).collect::<Vec<_>>(), ["cart.rs"]);
+    let diffs = App::uncommitted_diffs(&here.shop, &files).unwrap();
+    assert!(diffs[0].as_ref().unwrap().text.contains("+let cents = 0;"));
+    assert!(App::uncommitted(&here.root.join("not there")).is_err());
     let usage = app.detail(asks).unwrap().usage.unwrap();
     assert_eq!((usage.total.total(), usage.window.unwrap().used, app.detail(open).unwrap().usage), (90, 90, None));
     let (used, computers) = app.usage(Past::Days(100_000)).unwrap();
@@ -162,6 +168,27 @@ pub fn a_task_begins_in_any_folder(here: &Here) {
         fs::canonicalize(fs::read_to_string(root.join("codex-in")).unwrap().trim()).unwrap(),
         new.canonicalize().unwrap()
     );
+}
+
+/// A task without a project gets a new folder when it starts, and leaves none behind when it does not.
+pub fn a_task_without_a_project_has_a_folder_of_its_own(here: &Here) {
+    let Here { root, folders, app, .. } = here;
+    let home = folders.documents.join("AgentMind");
+    let task = || app.start_alone(Agent::Codex, None, "Draw a cat", &Default::default());
+    let made = || {
+        let mut names: Vec<_> = fs::read_dir(&home).unwrap().map(|entry| entry.unwrap().path()).collect();
+        names.sort();
+        names
+    };
+    fs::write(root.join("refuse"), "").unwrap();
+    assert!(task().is_err() && made().is_empty(), "nothing stays of it");
+    fs::remove_file(root.join("refuse")).unwrap();
+    task().unwrap();
+    task().unwrap();
+    let made = made();
+    assert!(made.len() == 2 && made[0].to_str().unwrap().ends_with("-1") && made[1].to_str().unwrap().ends_with("-2"));
+    let ran = fs::read_to_string(root.join("codex-in")).unwrap();
+    assert_eq!(Path::new(ran.trim()).canonicalize().unwrap(), made[1].canonicalize().unwrap());
 }
 
 /// A task in a worktree of its own, which the team never hears of. Returns the transcript of that task.
