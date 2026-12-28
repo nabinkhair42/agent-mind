@@ -1,0 +1,85 @@
+---
+// The board of the app, built again for the web with made-up sessions. The light covers it, and the pointer opens it.
+const icons = import.meta.glob('../agents/*.svg', { eager: true, query: '?raw', import: 'default' });
+const icon = (name) => icons[`../agents/${name}.svg`];
+const projects = [
+  ['acme/shop', ['Fix rounding in the cart total', 'Move the checkout to the new form', 'Speed up product search', 'Print the delivery note']],
+  ['acme/api', ['Find out why sign-in is slow', 'Make the invoice export faster', 'Explain the tax rules', 'Remove the old address fields']],
+  ['acme/website', ['Compare the prices on a phone', 'Write the page about our team', 'Find pages without a description']],
+  ['notes', ['Sort the meeting notes by week']],
+];
+// Agent, project, computer, time, title, text, and the line below.
+const columns = [
+  ['Needs you', 4, [
+    ['claude', 'acme/shop', 'Ana’s Mac', '1 min', 'Fix rounding in the cart total', 'Do you want me to correct the old orders too?', 'Asks a question'],
+    ['codex', 'acme/api', 'Ben’s PC', '2 min', 'Update the payment library', 'Wants to run cargo update', 'Needs your permission'],
+    ['githubcopilot', 'acme/website', 'Ana’s Mac', '6 min', 'Write the page about our team', 'Which of the two pictures should be at the top?', 'Asks a question'],
+    ['claude', 'acme/api', 'Studio', '9 min', 'Make the nightly import faster', 'Shall I move the exchange rate out of the loop?', 'Asks a question'],
+  ]],
+  ['Working', 5, [
+    ['claude', 'acme/api', 'Ana’s Mac', '3 min', 'Find out why sign-in is slow on Mondays', 'Comparing the two password checks', '2 messages wait'],
+    ['cursor', 'acme/shop', 'Ben’s PC', '5 min', 'Speed up product search', 'Edited search/index.rs', ''],
+    ['codex', 'acme/shop', 'Studio', '14 min', 'Move the checkout to the new payment form', '3 agents working', '1 message waits'],
+    ['opencode', 'notes', 'Ana’s Mac', '20 min', 'Sort the meeting notes by week', 'Reading 48 files', ''],
+    ['grok', 'acme/website', 'Ben’s PC', '31 min', 'Find pages without a description', 'Ran npm test', ''],
+  ]],
+  ['Ready', 4, [
+    ['claude', 'acme/api', 'Ana’s Mac', '21 min', 'Make the invoice export faster', 'The export now takes 19 seconds instead of 118.', ''],
+    ['kiro', 'acme/website', 'Studio', '40 min', 'Compare the prices on a phone', 'All prices fit now, also the long ones.', '1 commit'],
+    ['codex', 'acme/api', 'Ana’s Mac', '1 h', 'Explain how the tax rules are chosen', 'The country of the delivery address decides.', ''],
+    ['antigravity', 'acme/shop', 'Ben’s PC', '1 h', 'Print the delivery note in two languages', 'Both notes are on one page.', '2 commits'],
+  ]],
+  ['Finished', 12, [
+    ['claude', 'acme/shop', 'Ana’s Mac', '2 h', 'Add a dark look to the admin page', '14 files changed, all tests pass.', '3 commits'],
+    ['cline', 'acme/shop', 'Ben’s PC', '3 h', 'Remove unused email templates', 'Nine templates are gone.', '1 commit'],
+    ['opencode', 'acme/api', 'Studio', '5 h', 'Check every price for its currency', 'Two prices had none. Both are fixed.', '1 commit'],
+    ['claude', 'acme/website', 'Ana’s Mac', '1 d', 'Clean up the log messages', 'The log is half as long.', '2 commits'],
+  ]],
+];
+---
+<div class="board" aria-hidden="true" inert>
+  <aside>
+    <b>New task</b><b>Search</b><b class="on">Board</b>
+    {projects.map(([name, sessions]) => <><i>{name}</i>{sessions.map((title) => <span>{title}</span>)}</>)}
+  </aside>
+  {columns.map(([state, count, cards], column) => (
+    <section class={column === 0 && 'needs'}>
+      <h2>{state} <span>{count}</span></h2>
+      {cards.map(([agent, project, computer, time, title, text, below]) => (
+        <article>
+          <header><Fragment set:html={icon(agent)} />{project}<span>{computer}</span><time>{time}</time></header>
+          <div><h3>{title}</h3><p>{text}</p></div>
+          {below && <footer>{below}</footer>}
+        </article>
+      ))}
+    </section>
+  ))}
+</div>
+
+<style>
+  .board {
+    --tray: light-dark(#eef2f9, #16203a); --card: light-dark(#fff, #243253); --soft: light-dark(#5a6478, #a9bbdd); --blue: light-dark(#1450d8, #8dbaff); /* The greys of the app with some of the light in them. */
+    position: absolute; inset: 12px; z-index: -2; overflow: hidden; border-radius: 28px;
+    display: grid; grid-template-columns: 236px repeat(4, minmax(230px, 1fr)); gap: 18px; padding-right: 18px;
+    background: light-dark(#fff, #0c1326); color: light-dark(#131a2a, #f4f7ff); font-size: 13px; line-height: 1.45;
+  }
+  aside { display: flex; flex-direction: column; padding: 92px 14px 0; background: light-dark(#f3f6fb, #111a31) }
+  aside > * { padding: 6px 10px; border-radius: 9px; font-weight: 400; font-style: normal; white-space: nowrap; overflow: hidden }
+  aside .on { background: light-dark(#00000012, #ffffff14) }
+  aside i { margin-top: 14px; color: var(--soft) }
+  section { display: flex; flex-direction: column; gap: 12px; padding-top: 28px }
+  h2 { font-size: 14px; font-weight: 500; letter-spacing: 0 }
+  h2 span, header { color: var(--soft) }
+  article { flex: none; padding: 4px; border-radius: 16px; background: var(--tray) }
+  header { display: flex; align-items: center; gap: 7px; padding: 5px 9px 8px; font-size: 12px; white-space: nowrap }
+  header :global(svg) { width: 14px; height: 14px; flex: none }
+  time { margin-left: auto }
+  article > div { padding: 11px 12px 12px; border-radius: 12px; background: var(--card) }
+  h3 { font-size: 14px; font-weight: 500; line-height: 1.35 }
+  article p { margin-top: 5px; color: var(--soft) }
+  article footer { display: block; padding: 8px 10px 5px; color: var(--soft); font-size: 12px }
+  .needs footer { color: var(--blue) }
+  .needs footer::before { content: ''; display: inline-block; width: 7px; height: 7px; margin-right: 8px; border-radius: 50%; background: currentColor }
+  @media (max-width: 900px) { .board { grid-template-columns: repeat(4, 250px); padding: 0 14px } aside { display: none } }
+  @media (max-width: 600px) { .board { inset: 8px } }
+</style>

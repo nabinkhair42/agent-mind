@@ -13,6 +13,7 @@ A native app, in Rust, that shows every coding agent session on a team's compute
 | `crates/engine/` | The work that joins the parts, without a window |
 | `crates/desktop/` | The window: board and session view |
 | `crates/cli/` | The `agentmind` command |
+| `site/` | The website for early access, with Astro: no TypeScript |
 
 `docs/architecture.md` explains how they fit together. Read `docs/agents.md` before you touch the reader or follow-ups, and `docs/design.md` before you touch the window.
 

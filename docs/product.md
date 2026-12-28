@@ -205,6 +205,10 @@ Sending was tested with stand-in agents, and with the real Claude Code, OpenCode
 | Learn that a follow-up failed later on another computer | Built; tried between two engines on one computer, and the window with made-up data on macOS |
 | Write follow-ups for a computer that is closed or asleep | Built in the engine: they wait for 7 days at most, and go out by themselves when it is back. The window takes new ones meanwhile, shows what waits and until when, and can change and remove it, on macOS. If the session was closed in that time, they start it again there, wait until it is open, or fail with the reason, depending on its agent and its rights. Tried between two engines on one computer |
 
+## Website
+
+`site/` holds one page for early access and a privacy page. The program that serves them keeps the sign-ups in a file on the same server and sends no emails. Built and tried on this Mac only; it is not online.
+
 ## Platforms
 
 The app is for macOS, Windows and Linux. On Linux, everything builds and all tests pass on Ubuntu 24.04. The window opens on X11 and Wayland, shows the board and a session in all three looks, and follows the desktop's setting. That was on virtual screens without a graphics card, on an ARM processor and with made-up sessions; no real Linux desktop has run it yet. For Windows, everything except the window compiles, and its tests pass in Wine, a stand-in for Windows. There, the command line also shared a team with a Mac program on the same computer. The owner runs the app on a Windows PC. iPhone and Android are on hold.

@@ -1,0 +1,31 @@
+---
+import Page from '../layouts/Page.astro';
+const icons = import.meta.glob('../agents/*.svg', { eager: true, query: '?raw', import: 'default' });
+const agents = Object.entries({
+  claude: 'Claude Code', codex: 'Codex', githubcopilot: 'GitHub Copilot', cursor: 'Cursor', opencode: 'OpenCode',
+  antigravity: 'Antigravity', kiro: 'Kiro', grok: 'Grok Build', cline: 'Cline',
+});
+---
+<Page poster title="AgentMind" description="See the coding agent sessions of all your computers on one board, and which one is waiting for you.">
+  <h1>Every agent.<br />One board.</h1>
+  <p id="note">See the coding agent sessions of all your computers, and which one is waiting for you.</p>
+  <form method="post" action="/early-access">
+    <input type="email" name="email" aria-label="Email address" placeholder="you@example.com" autocomplete="email" maxlength="254" required />
+    <span role="status"></span>
+    <button>
+      <span>Get early access</span>
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.6 4.6L19 7.5" pathLength="1" /></svg>
+    </button>
+    <input class="trap" name="website" tabindex="-1" autocomplete="off" aria-hidden="true" />
+  </form>
+  <p id="fails" role="alert"></p>
+  <footer slot="foot">
+    <div class="agents">
+      <span id="works">Works with</span>
+      <ul aria-labelledby="works">
+        {agents.map(([file, name]) => <li role="img" aria-label={name} data-name={name} set:html={icons[`../agents/${file}.svg`]} />)}
+      </ul>
+    </div>
+    <a href="/privacy">Privacy</a>
+  </footer>
+</Page>

@@ -1,0 +1,85 @@
+@font-face { font-family: Geist; src: url(/fonts/geist-Regular.woff2); font-weight: 400; font-display: swap }
+@font-face { font-family: Geist; src: url(/fonts/geist-Medium.woff2); font-weight: 500; font-display: swap }
+
+:root {
+  color-scheme: light dark;
+  --ground: light-dark(#fff, #000);
+  --ink: light-dark(#0d1526, #f5f8ff);
+  --quiet: light-dark(#45506a, #b4bdd0);
+  --link: light-dark(#1450d8, #7fb0ff);
+}
+* { box-sizing: border-box; margin: 0 }
+body { background: var(--ground); color: var(--ink); font: 400 18px/1.55 Geist, system-ui, sans-serif }
+h1, h2 { font-weight: 400; letter-spacing: -.035em; text-wrap: balance }
+a { color: inherit; text-underline-offset: 4px }
+:focus-visible { outline: 3px solid var(--link); outline-offset: 3px }
+body > header a { display: inline-flex; align-items: center; gap: 9px; min-height: 44px; font-weight: 500; font-size: 18px; letter-spacing: -.02em; text-decoration: none }
+body > header svg { width: 24px }
+
+.poster { position: relative; display: grid; grid-template-rows: auto 1fr auto; min-height: 100svh; padding: 34px 44px; isolation: isolate }
+.poster canvas {
+  position: absolute; inset: 12px; z-index: -1; width: calc(100% - 24px); height: calc(100% - 24px); border-radius: 28px;
+  background: radial-gradient(circle at 75% 60%, light-dark(#9cc3ff, #1f5fd0), light-dark(#f5f8fd, #090a0c) 60%);
+}
+.poster main { display: grid; align-content: center; justify-items: center; text-align: center; padding: 32px 0 }
+.poster h1 { font-size: clamp(34px, 3.9vw, 56px); line-height: 1.1; letter-spacing: -.04em }
+.poster main p { max-width: 36ch; margin-top: 16px; color: var(--quiet); font-size: 17px; line-height: 1.45; text-wrap: balance }
+
+form { display: flex; width: min(480px, 100%); margin-top: 32px; padding: 6px; border: 1px solid light-dark(#0d152638, #ffffff3d); border-radius: 20px; background: light-dark(#ffffffb8, #0c1018a6); backdrop-filter: blur(18px) }
+form { position: relative; height: 66px; transition: width .55s cubic-bezier(.3, 1.2, .4, 1), height .4s cubic-bezier(.2, 0, 0, 1) }
+form input, form button span { transition: opacity .16s ease-out }
+form button { position: relative; margin-left: auto; transition: scale .15s ease-out, background-color .15s, width .45s cubic-bezier(.2, 0, 0, 1) }
+form button svg { position: absolute; inset: 0; width: 26px; margin: auto; fill: none; stroke: currentColor; stroke-width: 2.4; stroke-linecap: round; stroke-linejoin: round; stroke-dasharray: 1; stroke-dashoffset: 1; opacity: 0 }
+form [role=status] { position: absolute; left: 26px; top: 0; bottom: 0; display: flex; align-items: center; font-weight: 500; white-space: nowrap; opacity: 0; pointer-events: none }
+[data-state=sending] button { opacity: .6 }
+:is([data-state=sent], [data-state=done]) :is(input, button span) { opacity: 0 }
+[data-state=done] { width: 252px }
+[data-state=done] input { display: none }
+[data-state=done] button { padding: 0; background: light-dark(#1f5fd0, #2f7bff); color: #fff; cursor: default }
+[data-state=done] button span { position: absolute }
+[data-state=done] button svg { opacity: 1; stroke-dashoffset: 0; transition: stroke-dashoffset .45s .28s cubic-bezier(.3, 0, .2, 1) }
+[data-state=done] [role=status] { opacity: 1; transition: opacity .35s .2s ease-out }
+.poster main #fails { min-height: 24px; margin-top: 12px; font-size: 15px; color: light-dark(#b3122b, #ff9aa6) }
+.poster main #note { overflow-wrap: anywhere }
+form:has(input:focus) { border-color: var(--link); box-shadow: 0 0 0 1px var(--link) }
+input { flex: 1; min-width: 0; height: 52px; padding: 0 18px; border: 0; background: none; color: inherit; font: inherit }
+input:focus-visible { outline: 0 } /* The whole form shows it. */
+input::placeholder { color: var(--quiet); opacity: 1 }
+button { height: 52px; padding: 0 22px; border: 0; border-radius: 14px; background: var(--ink); color: light-dark(#fff, #0d1526); font: 500 17px Geist, system-ui, sans-serif; white-space: nowrap; cursor: pointer; transition: scale .15s ease-out, background-color .15s }
+@media (hover: hover) { button:enabled:hover { background: light-dark(#26324c, #d9e6ff) } }
+button:enabled:active { scale: .96 }
+button:focus-visible { outline-width: 2px; outline-offset: 2px }
+.trap { position: absolute; left: -9999px }
+body > footer { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 0 32px; color: var(--quiet); font-size: 15px }
+body > footer a { display: inline-flex; align-items: center; min-height: 44px }
+
+.agents { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px }
+.agents ul { display: flex; padding: 0; list-style: none }
+.agents li { position: relative; display: grid; place-items: center; width: 40px; height: 40px; border-radius: 50%; color: var(--ink); background: light-dark(#fff, #141a27); box-shadow: 0 0 0 1px light-dark(#0d15261f, #ffffff2e), 0 0 0 3px light-dark(#f1f5fc, #090b10); transition: translate .15s ease-out }
+.agents li + li { margin: 0 0 0 -9px }
+.agents svg { width: 20px; height: 20px }
+.agents li::after { content: attr(data-name); position: absolute; bottom: calc(100% + 8px); padding: 4px 10px; border-radius: 9px; background: var(--ink); color: light-dark(#fff, #0d1526); font-size: 14px; white-space: nowrap; opacity: 0; pointer-events: none; transition: opacity .15s }
+.agents li:first-child::after { left: 0 }
+@media (hover: hover) {
+  .agents li:hover { z-index: 1; translate: 0 -4px }
+  .agents li:hover::after { opacity: 1 }
+}
+
+.text { padding: 34px max(24px, (100vw - 640px) / 2) 96px; font-size: 15px; line-height: 1.6 }
+.text h1 { margin: 40px 0 16px; font-size: 32px; line-height: 1.15 }
+.text h2 { margin: 36px 0 8px; font-size: 18px; font-weight: 500; line-height: 1.3; letter-spacing: -.015em }
+.text p, .text li { color: var(--quiet) }
+.text p + p, .text li + li { margin-top: 10px }
+.text p a { color: var(--link) }
+.text ul { padding-left: 18px }
+.text strong { color: var(--ink); font-weight: 500 }
+
+@media (max-width: 600px) {
+  .poster { padding: 26px 28px }
+  .poster canvas { inset: 8px; width: calc(100% - 16px); height: calc(100% - 16px) }
+  form { flex-direction: column; height: 118px }
+  form button { width: 100%; justify-content: center }
+  [data-state=done] { flex-direction: row; height: 66px }
+  input { flex: none }
+}
+@media (prefers-reduced-motion: reduce) { button, form, form *, .agents li { transition: none !important } }

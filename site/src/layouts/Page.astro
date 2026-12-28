@@ -1,0 +1,36 @@
+---
+import '../style.css';
+import Board from './Board.astro';
+const { title, description, poster } = Astro.props;
+---
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width" />
+    <meta name="color-scheme" content="light dark" />
+    <title>{title}</title>
+    <meta name="description" content={description} />
+    <meta property="og:title" content={title} />
+    <meta property="og:description" content={description} />
+    <link rel="icon" href="/icon.svg" type="image/svg+xml" />
+    <link rel="preload" href="/fonts/geist-Regular.woff2" as="font" type="font/woff2" crossorigin />
+  </head>
+  <body class={poster ? 'poster' : 'text'}>
+    {poster && <><Board /><canvas aria-hidden="true"></canvas></>}
+    <header>
+      <a href="/">
+        <svg viewBox="1.5 1.5 21 21" aria-hidden="true"><path fill="currentColor" fill-rule="evenodd" d="M5.9 1.5h5.2a4.4 4.4 0 014.4 4.4v5.2a4.4 4.4 0 01-4.4 4.4h-5.2a4.4 4.4 0 01-4.4-4.4v-5.2a4.4 4.4 0 014.4-4.4zM12.9 8.5h5.2a4.4 4.4 0 014.4 4.4v5.2a4.4 4.4 0 01-4.4 4.4h-5.2a4.4 4.4 0 01-4.4-4.4v-5.2a4.4 4.4 0 014.4-4.4zM10.25 12a1.75 1.75 0 103.5 0 1.75 1.75 0 00-3.5 0z"></path></svg>AgentMind
+      </a>
+    </header>
+    <main><slot /></main>
+    <slot name="foot" />
+    {poster && <script>
+      import { shine } from '../light.js';
+      import { join } from '../join.js';
+      const light = shine(document.querySelector('canvas'));
+      const form = document.querySelector('form');
+      if (form) join(form, document.querySelector('#note'), light);
+    </script>}
+  </body>
+</html>
