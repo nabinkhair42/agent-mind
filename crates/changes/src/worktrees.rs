@@ -84,8 +84,7 @@ pub fn make(folder: &Path, start: &str, root: &Path, branch: &str) -> Res<PathBu
         repo.include(&included, &made)
     };
     if let Err(e) = fill() {
-        // Nothing is in it that is not in the main checkout, and without force git would refuse otherwise.
-        let _ = remove(folder, root, &Left { files: 0, commits: 0, branch: Some(branch.into()) });
+        let _ = undo(folder, root);
         return Err(e);
     }
     let same = root.join(&repo.prefix);
