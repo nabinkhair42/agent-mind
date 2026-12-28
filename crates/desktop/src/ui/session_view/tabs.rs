@@ -24,11 +24,9 @@ enum Named {
 
 /// `named` is how wide each one is with its name, and `bare` how wide without it.
 fn named(room: Pixels, named: &[Pixels], bare: Pixels, open: usize) -> Named {
-    let all = |named: Pixels, bare_ones: usize| named + bare * bare_ones as f32;
-    let more = named.len().saturating_sub(1);
     match named.get(open) {
         _ if named.iter().copied().fold(px(0.), |sum, one| sum + one) <= room => Named::All,
-        Some(one) if all(*one, more) <= room => Named::Open,
+        Some(one) if *one + bare * named.len().saturating_sub(1) as f32 <= room => Named::Open,
         _ => Named::None,
     }
 }

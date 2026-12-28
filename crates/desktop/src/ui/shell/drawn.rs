@@ -39,7 +39,6 @@ impl Shell {
     }
 
     pub(super) fn title(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let of = |project: &Option<String>| project.as_deref().map_or("Board", words::project).to_string();
         let open = self.overview.as_ref().and_then(|o| o.as_ref().ok()).map(|_| {
             let mine = self.listed.iter().filter(|s| self.project.as_ref().is_none_or(|p| *p == s.project));
             mine.filter(|s| Column::of(s) != Column::Finished).count()
@@ -54,7 +53,7 @@ impl Shell {
                     .truncate()
                     .text_size(theme::READING)
                     .font_weight(FontWeight::MEDIUM)
-                    .child(of(&self.project)),
+                    .child(self.project.as_deref().map_or("Board", words::project).to_string()),
             )
             .children(open.map(|n| {
                 div()
@@ -194,7 +193,7 @@ impl Render for Shell {
             // An item of the menu is dimmed when nothing takes its action.
             .when(now.back, |d| d.on_action(cx.listener(|this, _: &Back, window, cx| this.back(window, cx))))
             .on_action(cx.listener(|this, _: &ShowBoard, window, cx| this.go(Go::Board, window, cx)))
-            .on_action(cx.listener(|this, _: &Search, window, cx| this.search(window, cx)))
+            .on_action(cx.listener(|this, _: &Search, window, cx| this.palette(None, window, cx)))
             .on_action(cx.listener(|this, _: &FindFile, window, cx| this.find_file(window, cx)))
             .on_action(cx.listener(|this, _: &NewTask, window, cx| this.go(Go::NewTask, window, cx)))
             .on_action(cx.listener(|this, _: &OpenSettings, window, cx| this.open_settings(Page::General, window, cx)))

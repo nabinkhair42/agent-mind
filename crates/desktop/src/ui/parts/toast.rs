@@ -135,12 +135,11 @@ impl Render for Toast {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let (theme, key) = (cx.theme(), self.key.clone());
         let color = self.tone.color(theme);
+        let mark = |name| Icon::new(name).with_size(theme::ICON).text_color(color).into_any_element();
         let face = match self.tone {
-            Tone::Bad => Icon::new(IconName::CircleX).with_size(theme::ICON).text_color(color).into_any_element(),
-            Tone::Good => Icon::new(IconName::CircleCheck).with_size(theme::ICON).text_color(color).into_any_element(),
-            Tone::You | Tone::Calm => {
-                Icon::new(IconName::Info).with_size(theme::ICON).text_color(color).into_any_element()
-            }
+            Tone::Bad => mark(IconName::CircleX),
+            Tone::Good => mark(IconName::CircleCheck),
+            Tone::You | Tone::Calm => mark(IconName::Info),
             Tone::Busy => spinner(theme::ICON, color).into_any_element(),
         };
         let line = px(18.);

@@ -25,7 +25,7 @@ impl Shell {
                 self.new_task(window, cx)
             }
             Go::Task => self.new_task(window, cx),
-            Go::Search => self.search(window, cx),
+            Go::Search => self.palette(None, window, cx),
             Go::Board => self.show_board(None, window, cx),
             Go::Project(name) => self.show_board(Some(name), window, cx),
             Go::Session(id) => self.open(OpenSession { id, hit: None }, window, cx),

@@ -270,12 +270,11 @@ impl Chooser {
         let text = self.text.read(cx);
         let (words, caret) = (text.value().to_string(), text.selected_range());
         let names: Vec<String> = text.tokens().iter().map(|token| token.token().id().to_string()).collect();
-        let before = names.len();
         let files = {
             let mut drafts = self.shared.drafts();
             names.into_iter().filter(|name| matches!(drafts.named.get(name), Some(Named::File(path)) if shown(path).is_none() && (moved || !Path::new(path).is_absolute())) && drafts.named.remove(name).is_some()).count()
         };
-        if before == 0 || files == 0 {
+        if files == 0 {
             return;
         }
         let content = self.content(words);

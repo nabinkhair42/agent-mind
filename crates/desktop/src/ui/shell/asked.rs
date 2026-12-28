@@ -292,15 +292,10 @@ impl Shell {
         let (backend, name) = (self.shared.backend.clone(), shown_path(&main.to_string_lossy()));
         let changed = self.changed.clone();
         window.open_alert_dialog(cx, move |alert, _, cx| {
-            let backend = backend.clone();
-            let session = session.clone();
-            let name = name.clone();
-            let changed = changed.clone();
+            let (backend, session, name, changed) = (backend.clone(), session.clone(), name.clone(), changed.clone());
             let what = format!("All work of this worktree goes into {name}, where you can look at it and commit it. If you changed the same places there, nothing happens.");
             parts::asking(alert, "Bring work back?", what, "Bring back", cx).on_ok(move |_, window, cx| {
-                let backend = backend.clone();
-                let id = session.id.clone();
-                let name = name.clone();
+                let (backend, id, name) = (backend.clone(), session.id.clone(), name.clone());
                 let work = move || backend.bring_back(&id).map(|files| format!("{} changed in {name}.", words::count(files, "file")));
                 report(work, ["Bringing work back", "Work brought back", "The work was not brought back"], changed.clone(), window, cx);
                 true

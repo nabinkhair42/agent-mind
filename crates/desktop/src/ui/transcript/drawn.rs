@@ -68,10 +68,9 @@ fn letter(rows: &[Row], ix: usize, told: &Told, view: &Entity<Transcript>, cx: &
 fn between(first: bool, second: bool) -> Pixels {
     match (first, second) {
         (false, true) => theme::BEFORE_YOU,
-        (true, false) => theme::AFTER_YOU,
         (false, false) => theme::WIDE,
-        // The time stands there under the pointer.
-        (true, true) => theme::AFTER_YOU,
+        // Between two of the person the time stands there under the pointer.
+        (true, _) => theme::AFTER_YOU,
     }
 }
 

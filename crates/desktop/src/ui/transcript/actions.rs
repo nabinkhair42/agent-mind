@@ -9,7 +9,7 @@ use crate::ui::session_menu::{self, Asked, What};
 use crate::ui::{OpenSession, Shared, StopEditing};
 use agentmind_desktop::drafts::whole;
 use agentmind_desktop::graph::{Place, Session};
-use agentmind_desktop::task::{can_fork, too_long};
+use agentmind_desktop::task::too_long;
 use agentmind_desktop::words;
 use gpui_kit::assets::IconName as Lucide;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
@@ -323,7 +323,7 @@ pub fn pencil(row: &Row, view: &Entity<Transcript>, cx: &App) -> Option<Button> 
 
 pub fn more(row: &Row, view: &Entity<Transcript>, cx: &App) -> Option<(AnyElement, bool)> {
     let this = view.read(cx);
-    let (at, session) = row.at.clone().zip(this.now.clone().filter(|session| can_fork(session)))?;
+    let (at, session) = row.at.clone().zip(this.now.clone().filter(|session| session.copies))?;
     let icon = session_menu::face(What::Fork, &session.id, &this.shared).1;
     let why = if session.computer.is_some() {
         Some("On another device")

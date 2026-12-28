@@ -217,12 +217,12 @@ impl Menu {
             self.level(level).iter().enumerate().filter(|(_, row)| row.can()).map(|(ix, _)| ix).collect();
         let at = self.lit[level].and_then(|lit| items.iter().position(|ix| *ix == lit));
         let next = match at {
-            None if back => items.len().checked_sub(1),
-            None => Some(0),
-            Some(at) if back => Some(at.checked_sub(1).unwrap_or(items.len() - 1)),
-            Some(at) => Some((at + 1) % items.len()),
+            None | Some(0) if back => items.len().wrapping_sub(1),
+            None => 0,
+            Some(at) if back => at - 1,
+            Some(at) => (at + 1) % items.len(),
         };
-        if let Some(ix) = next.and_then(|next| items.get(next)) {
+        if let Some(ix) = items.get(next) {
             self.light(level, Some(*ix), false, cx);
             if let Some(scroll) = self.scrolls.get(level) {
                 scroll.scroll_to_item(ix + 1);

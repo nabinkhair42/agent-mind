@@ -39,12 +39,7 @@ fn only<T>(mut all: impl Iterator<Item = T>) -> Option<T> {
 
 /// Only where that is certain to work, and on this computer.
 pub fn forks(session: &Session) -> bool {
-    session.computer.is_none() && can_fork(session)
-}
-
-/// On the session's own computer.
-pub fn can_fork(session: &Session) -> bool {
-    session.copies
+    session.computer.is_none() && session.copies
 }
 
 /// In the order of the menu. Which of them can on one computer, `App::can_start` says.

@@ -35,12 +35,7 @@ impl SessionView {
     pub fn read_file(&mut self, ShowFile { path, line }: &ShowFile, window: &mut Window, cx: &mut Context<Self>) {
         self.front(Tab::Files, cx);
         self.files.update(cx, |files, cx| files.open(path.clone(), *line, window, cx));
-        if self.changes_seen(window) {
-            self.show_changes(window, cx)
-        } else {
-            self.toggle_changes(window, cx)
-        }
-        cx.notify();
+        self.see(window, cx);
     }
 
     /// The keyboard goes there, because the list that had it is gone.
@@ -77,6 +72,10 @@ impl SessionView {
 
     pub(super) fn show_context(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.front(Tab::Context, cx);
+        self.see(window, cx);
+    }
+
+    fn see(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.changes_seen(window) {
             self.show_changes(window, cx)
         } else {

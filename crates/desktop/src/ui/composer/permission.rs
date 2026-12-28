@@ -58,22 +58,18 @@ impl Composer {
                 let _ = this.update(cx, |this, _| this.answering.take_if(|answering| *answering == asked));
                 return;
             };
-            {
-                let _ = this.update(cx, |this, cx| {
-                    this.answering.take_if(|answering| *answering == asked);
-                    this.answered = false;
-                    // When somebody else was first, the question is gone and there is nothing to say.
-                    if this.permission.as_ref().is_some_and(|still| still.id == asked) {
-                        shared
-                            .drafts()
-                            .trouble(&session, format!("Your answer did not arrive. {}", words::plainly(&why)));
-                    }
-                    if let Some(asking) = this.asking_words.as_ref().filter(|asking| asking.read(cx).id == asked) {
-                        asking.update(cx, |asking, _| asking.sent = false);
-                    }
-                    cx.notify();
-                });
-            }
+            let _ = this.update(cx, |this, cx| {
+                this.answering.take_if(|answering| *answering == asked);
+                this.answered = false;
+                // When somebody else was first, the question is gone and there is nothing to say.
+                if this.permission.as_ref().is_some_and(|still| still.id == asked) {
+                    shared.drafts().trouble(&session, format!("Your answer did not arrive. {}", words::plainly(&why)));
+                }
+                if let Some(asking) = this.asking_words.as_ref().filter(|asking| asking.read(cx).id == asked) {
+                    asking.update(cx, |asking, _| asking.sent = false);
+                }
+                cx.notify();
+            });
         })
         .detach();
     }

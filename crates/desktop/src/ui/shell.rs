@@ -460,10 +460,6 @@ impl Shell {
         }
     }
 
-    fn search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.palette(None, window, cx)
-    }
-
     fn palette(&mut self, among: Option<Root>, window: &mut Window, cx: &mut Context<Self>) {
         if window.has_active_dialog(cx) {
             return;
