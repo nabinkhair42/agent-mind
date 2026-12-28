@@ -324,7 +324,7 @@ fn sessions_run_over_the_protocol() {
             // It can name a model that it does not use, and say yes without changing it.
             let before = has(name, "set model big");
             for text in ["another model", "the same model"] {
-                enqueue_with(&store, session, text, &choose("")).unwrap();
+                enqueue_with(&store, session, text, &Choice { mode: None, ..choose("") }).unwrap();
                 deliver(&store, &homes, agent).unwrap();
                 assert_eq!((status(session).as_str(), has(name, &format!("prompt {text}"))), ("sent", 1));
                 next();
