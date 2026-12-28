@@ -1,5 +1,6 @@
 use super::work::{folder, shown_path};
 use super::{App, Choice, Command, Reply, hide, text};
+use crate::agents::bare;
 use crate::graph::Agent;
 use agentmind::live::Answer;
 use agentmind::store::{Store, held};
@@ -57,20 +58,22 @@ impl App {
             if let Some(near) = self.team.one(&computer).filter(|near| near.link.apart()) {
                 return Err(near.link.problem(&near.peer.name).unwrap_or_default());
             }
-            let id =
-                messaging::enqueue_to(&self.graph()?.store(), session.trim_start_matches("session:"), message, choice)
-                    .map_err(text)?;
+            let id = messaging::enqueue_to(&self.graph()?.store(), bare(session), message, choice).map_err(text)?;
             self.team.post();
             return Ok(id);
         }
         let command = self.is_command(session, message)?;
-        let id = self.agents.send(&self.graph()?.store(), session, message, command, choice).map_err(text)?;
-        self.choices.leaves(session.trim_start_matches("session:"), choice);
+        let enqueue = if command { messaging::enqueue_command } else { messaging::enqueue_with };
+        let id = enqueue(&self.graph()?.store(), bare(session), message, choice).map_err(text)?;
+        self.agents.wake();
+        self.choices.leaves(bare(session), choice);
         Ok(id)
     }
 
+    /// As it was written, which the window never sees if it holds a secret.
     pub fn send_again(&self, session: &str, id: i64) -> Reply<()> {
-        self.agents.send_again(&self.graph()?.store(), session, id).map_err(text)?;
+        messaging::send_again(&self.graph()?.store(), bare(session), id).map_err(text)?;
+        self.agents.wake();
         self.team.post();
         Ok(())
     }
@@ -91,19 +94,22 @@ impl App {
             self.can_go(&computer, message)?;
         }
         let command = self.is_command(session, message)?;
-        self.agents.reword(&self.graph()?.store(), session, id, was, message, command).map_err(text)
+        messaging::reword(&self.graph()?.store(), bare(session), id, was, message, command).map_err(text)?;
+        self.agents.wake();
+        Ok(())
     }
 
     pub fn remove_followup(&self, session: &str, id: i64) -> Reply<()> {
-        self.agents.remove_followup(&self.graph()?.store(), session, id).map_err(text)?;
-        self.choices.stays(session.trim_start_matches("session:"));
+        messaging::remove(&self.graph()?.store(), bare(session), id).map_err(text)?;
+        self.agents.wake();
+        self.choices.stays(bare(session));
         Ok(())
     }
 
     /// None is the end. It goes on waiting where it is, here or on a teammate's computer, and only changes places with
     /// others that wait there too. Moved before one that an agent is taking, it comes right after that one.
     pub fn move_followup(&self, session: &str, id: i64, before: Option<i64>) -> Reply<()> {
-        let bare = session.trim_start_matches("session:");
+        let bare = bare(session);
         let there = messaging::move_there(&self.graph()?.store(), bare, id, before).map_err(text)?;
         if let Some((request, next)) = there {
             let (computer, _) = self.elsewhere(session)?.ok_or("That session is not on another computer.")?;
@@ -124,13 +130,19 @@ impl App {
         if self.elsewhere(session)?.is_some() {
             return Err("Only the person at that computer can send it now.".into());
         }
-        self.agents.send_now(&self.graph()?.store(), session, id).map_err(text)
+        messaging::send_now(&self.graph()?.store(), bare(session), id).map_err(text)?;
+        self.agents.wake();
+        Ok(())
     }
 
     /// Also holds those behind it. Ends by itself 30 seconds after the last call, so the window has to repeat it. Fails
     /// when the follow-up has left already.
     pub fn hold_followup(&self, session: &str, id: i64, held: bool) -> Reply<()> {
-        self.agents.hold_followup(&self.graph()?.store(), session, id, held).map_err(text)
+        messaging::hold(&self.graph()?.store(), bare(session), id, held).map_err(text)?;
+        if !held {
+            self.agents.wake();
+        }
+        Ok(())
     }
 
     /// The first one goes when the session can take it. Two agents take nothing after a stop, so it fails for their
@@ -153,7 +165,9 @@ impl App {
                 "You stopped this session, so its agent takes nothing until you write in the session itself.".into()
             );
         }
-        self.agents.go_on(&store, session).map_err(text)
+        messaging::go_on(&store, bare(session)).map_err(text)?;
+        self.agents.wake();
+        Ok(())
     }
 
     /// Empty when the agent reads them as plain text, when the session takes nothing, and for a teammate's session:
@@ -170,7 +184,7 @@ impl App {
             None => {
                 // Its own connection, because Codex is asked.
                 let store = Store::open(&self.folders.graph()).map_err(text)?;
-                messaging::finished_commands(&store, &homes, session.trim_start_matches("session:")).map_err(text)?
+                messaging::finished_commands(&store, &homes, bare(session)).map_err(text)?
             }
         };
         Ok(self.know(all))
@@ -185,14 +199,14 @@ impl App {
 
     pub(super) fn know(&self, listed: Vec<Command>) -> Vec<Command> {
         let listed: Vec<_> = listed.into_iter().filter_map(offered).collect();
-        if let Ok(graph) = self.graph() {
-            self.load_skills(&graph.store()); // An agent can answer before the first overview.
-        }
+        let Ok(graph) = self.graph() else { return listed };
+        let store = graph.store(); // Held to the end, because two agents can answer at once.
+        self.load_skills(&store); // Perhaps before the first overview.
         let known = self.skills();
         if listed.iter().any(|command| !known.contains(&command.name)) && known.len() < MOST_SKILLS {
             let all: HashSet<_> = known.iter().cloned().chain(listed.iter().map(|one| one.name.clone())).collect();
             let kept = serde_json::to_string(&all).unwrap_or_default();
-            if let Err(e) = self.graph().and_then(|graph| graph.store().set_meta(SKILLS, &kept).map_err(text)) {
+            if let Err(e) = store.set_meta(SKILLS, &kept) {
                 eprintln!("agentmind: the names of the skills were not kept: {e}");
             }
             *held(&self.skills) = Arc::new(all);
@@ -261,7 +275,7 @@ impl App {
         let elsewhere = self.elsewhere(session)?;
         self.agents.keeper.stop(session, || match &elsewhere {
             Some((computer, there)) => self.team.ask(computer, async |team| team.stop(computer, there, turn).await),
-            None => crate::team::stop(&self.folders, session.trim_start_matches("session:"), turn),
+            None => crate::team::stop(&self.folders, bare(session), turn),
         })?;
         self.agents.wake();
         Ok(())
@@ -274,7 +288,7 @@ impl App {
             Some((computer, there)) => {
                 self.team.ask(computer, async |team| team.permit(computer, there, id, answer).await)
             }
-            None => crate::team::permit(&self.folders, session.trim_start_matches("session:"), id, answer),
+            None => crate::team::permit(&self.folders, bare(session), id, answer),
         })?;
         self.agents.wake();
         Ok(())

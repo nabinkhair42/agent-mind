@@ -1,13 +1,13 @@
 use super::work::shown_path;
 use super::{App, Choice, HERE, Mode, Model, Modes, Pick, Reply, hide, text, there};
+use crate::agents::bare;
 use crate::graph::Agent;
 use crate::team::give;
 use agentmind::models::is_id;
 use agentmind::steps;
 use agentmind::store::{Store, held};
 use agentmind::team::from_computer;
-use agentmind_messaging as messaging;
-use agentmind_messaging::facts::FIRST;
+use agentmind_messaging::{self as messaging, facts::FIRST};
 use agentmind_sync::{self as sync, Delivery, Near};
 
 impl App {
@@ -76,7 +76,7 @@ impl App {
             let modes = self.team.ask(&computer, async |team| team.session_modes(&computer, &there).await)?;
             return Ok(their_modes(modes));
         }
-        crate::team::session_modes(&self.folders, session.trim_start_matches("session:"))
+        crate::team::session_modes(&self.folders, bare(session))
     }
 
     /// The error says why it keeps its own. Can take ten seconds.
@@ -86,7 +86,7 @@ impl App {
                 self.team.ask(&computer, async |team| team.session_models(&computer, &there).await)?,
             ));
         }
-        crate::team::session_models(&self.folders, session.trim_start_matches("session:"))
+        crate::team::session_models(&self.folders, bare(session))
     }
 
     /// What is chosen for the next message of a session, on whichever device of this person that was. None when only
@@ -96,7 +96,7 @@ impl App {
         let near = self.team.near();
         if from_computer(session).is_none() {
             let mine = |id: &str| near.iter().any(|near| near.mine && near.peer.id == id);
-            return self.choices.here(session.trim_start_matches("session:"), mine);
+            return self.choices.here(bare(session), mine);
         }
         let (computer, there) = self.on(session)?;
         self.choices.there(near.iter().find(|near| near.peer.id == computer)?, &there)
@@ -105,7 +105,7 @@ impl App {
     /// The device with the session hears it when it is online. A teammate's never does. Only changes what is in memory.
     pub fn pick(&self, session: &str, pick: Pick, on: bool) {
         if from_computer(session).is_none() {
-            let session = session.trim_start_matches("session:");
+            let session = bare(session);
             self.choices.choose(session, pick.clone(), on, 0, None);
             self.choices.at_once(session, pick, on);
         } else if let Some((computer, there)) = self.on(session)
@@ -178,7 +178,14 @@ impl App {
     /// The new session knows this one up to and with the message `at`, or all of it.
     pub fn fork(&self, agent: Agent, session: &str, at: Option<&str>, task: &str) -> Reply<String> {
         let store = Store::open(&self.folders.graph()).map_err(text)?;
-        self.agents.fork(&self.folders, &store, agent, session, at, task).map_err(|e| hide(&text(e)))
+        let (homes, session) = (self.folders.homes(), bare(session));
+        let id = match at {
+            Some(at) => messaging::fork_at(&store, &homes, session, at, task),
+            None => messaging::fork(&store, &homes, agent, session, task),
+        };
+        let id = id.map_err(|e| hide(&text(e)))?;
+        self.agents.wake();
+        Ok(format!("session:{id}"))
     }
 
     /// That message of the person, its answer and all later ones are gone from the session. Returns the id of the
@@ -188,7 +195,10 @@ impl App {
             return Err(format!("This message cannot be changed. {why}."));
         }
         let store = Store::open(&self.folders.graph()).map_err(self::text)?;
-        self.agents.edit(&self.folders, &store, session, at, text, choice).map_err(|e| hide(&self::text(e)))
+        let id = messaging::edit(&store, &self.folders.homes(), bare(session), at, text, choice);
+        let id = id.map_err(|e| hide(&self::text(e)))?;
+        self.agents.wake();
+        Ok(format!("session:{id}"))
     }
 
     /// Why the messages of this session cannot be edited now. None: they can.

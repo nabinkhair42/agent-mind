@@ -215,12 +215,14 @@ impl Page {
         {
             agents.turned(source.agent);
         }
-        if let (Some(stream), Some(busy), false) = (stream, open.as_ref().and_then(|open| open.busy), self.helper()) {
-            let differs =
-                agents.keeper.differs(&self.lead, (facts::Source::Server, stream.runs()), (facts::Source::List, busy));
-            if let Some(why) = differs.filter(|_| !facts::ours(self.bare())) {
-                messaging::note(&held(store).conn, self.bare(), messaging::What::Differs, &why);
-            }
+        // For one of ours, `watch` compares the program itself with the list.
+        if let (Some(stream), Some(busy)) = (stream, open.as_ref().and_then(|open| open.busy))
+            && !self.helper()
+            && !facts::ours(self.bare())
+            && let Some(why) =
+                agents.keeper.differs(&self.lead, (facts::Source::Server, stream.runs()), (facts::Source::List, busy))
+        {
+            messaging::note(&held(store).conn, self.bare(), messaging::What::Differs, &why);
         }
         // What it said is in its transcript now, so the conversation need not wait for the next round.
         let said = self.said();

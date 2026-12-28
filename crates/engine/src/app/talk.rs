@@ -1,7 +1,6 @@
 use super::work::shown_path;
 use super::{App, Reply, Steps, text};
-use crate::graph;
-use crate::graph::{Page, Place, Question};
+use crate::graph::{self, Page, Place, Question};
 use agentmind::live::MOST_STEPS;
 use agentmind::pictures::Picture;
 use agentmind::store::{Store, held};

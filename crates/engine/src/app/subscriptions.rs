@@ -137,7 +137,7 @@ fn by_room(logins: Vec<Login>, left: &[Allowance], agent: Agent, now: i64) -> Ve
                 left.agent == agent && left.account.as_ref().is_some_and(|account| account.id == login.id)
             };
             let windows = left.iter().find(own).map(|left| &*left.windows);
-            let runs = |span: &&Span| span.minutes > 0 && span.until.as_ref().is_some_and(|(until, _)| *until > now);
+            let runs = |span: &&Span| span.minutes > 0 && span.until.as_ref().is_none_or(|(until, _)| *until > now);
             let running = || windows.unwrap_or_default().iter().filter(runs);
             let full = running().filter(|span| span.used >= Some(100)).filter_map(|span| span.until.clone()).max();
             // One that nobody knows anything about comes after those that surely have something left.
@@ -190,7 +190,7 @@ mod tests {
                 .map(|&(minutes, used, until)| Span {
                     minutes,
                     used: Some(used),
-                    until: Some((until, until.to_string())),
+                    until: (until > 0).then(|| (until, until.to_string())),
                 })
                 .collect(),
         };
@@ -199,13 +199,15 @@ mod tests {
             has("soon", &[(300, 100, 1500), (10_080, 8, 9000)]),
             has("half", &[(300, 3, 2000), (10_080, 49, 9000)]),
             has("anew", &[(300, 100, 900), (10_080, 20, 9000)]),
+            // Its agent did not say when it begins anew.
+            has("endless", &[(10_080, 60, 0)]),
             // Money that is used up stops no subscription.
             has("money", &[(300, 1, 2000), (0, 120, 9000)]),
         ];
-        let logins = ["later", "soon", "unknown", "half", "anew", "money"].map(login).to_vec();
+        let logins = ["later", "soon", "unknown", "endless", "half", "anew", "money"].map(login).to_vec();
         let all = by_room(logins, &left, Agent::Claude, 1000);
         let all: Vec<_> = all.iter().map(|other| (&*other.login.name, other.full.as_deref())).collect();
-        let free = ["money", "anew", "half", "unknown"].map(|name| (name, None));
+        let free = ["money", "anew", "half", "endless", "unknown"].map(|name| (name, None));
         assert_eq!(all, [&free[..], &[("soon", Some("1500")), ("later", Some("9000"))]].concat());
     }
 }

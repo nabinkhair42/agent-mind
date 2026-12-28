@@ -1,13 +1,11 @@
-use super::work::folder;
-use super::work::shown_path;
+use super::work::{folder, shown_path};
 use super::{App, HERE, Reply, text};
 use crate::graph::{self, Folder};
 use agentmind::alone::PROJECT;
 use agentmind::secrets::clean as hide;
 use agentmind::worktree;
 use agentmind_changes as changes;
-use agentmind_sync::Opened;
-use agentmind_sync::{self as sync};
+use agentmind_sync::{self as sync, Opened};
 use std::path::Path;
 use std::time::SystemTime;
 
@@ -87,9 +85,9 @@ pub(super) fn their_folders(live: sync::Live) -> Vec<Folder> {
     let known = live.projects.len() == live.folders.len();
     let names = live.projects.into_iter().filter(|_| known).map(Some).chain(std::iter::repeat(None));
     let folder = |(path, name): (String, Option<String>)| {
-        let name: String = name.map(|name| shown_path(name.trim())).unwrap_or_default().chars().take(100).collect();
         let last = path.rsplit(['/', '\\']).find(|part| !part.is_empty()).unwrap_or(&path);
-        Folder { project: if name.is_empty() { last.to_string() } else { name }, path }
+        let name = name.filter(|name| !name.trim().is_empty()).unwrap_or_else(|| last.into());
+        Folder { project: shown_path(name.trim()).chars().take(100).collect(), path }
     };
     live.folders.into_iter().zip(names).map(folder).collect()
 }

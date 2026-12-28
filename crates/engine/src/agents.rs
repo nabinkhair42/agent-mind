@@ -303,52 +303,6 @@ impl Agents {
         Ok(by_session.into_iter().map(|(session, all)| (session, shown(all, &names))).collect())
     }
 
-    pub fn send(&self, store: &Store, session: &str, message: &str, command: bool, choice: &Choice) -> Res<i64> {
-        let enqueue = if command { messaging::enqueue_command } else { messaging::enqueue_with };
-        let id = enqueue(store, bare(session), message, choice)?;
-        self.wake();
-        Ok(id)
-    }
-
-    pub fn go_on(&self, store: &Store, session: &str) -> Res<()> {
-        messaging::go_on(store, bare(session))?;
-        self.wake();
-        Ok(())
-    }
-
-    /// As it was written, which the window never sees if it holds a secret.
-    pub fn send_again(&self, store: &Store, session: &str, id: i64) -> Res<()> {
-        messaging::send_again(store, bare(session), id)?;
-        self.wake();
-        Ok(())
-    }
-
-    pub fn reword(&self, store: &Store, session: &str, id: i64, was: &str, message: &str, command: bool) -> Res<()> {
-        messaging::reword(store, bare(session), id, was, message, command)?;
-        self.wake();
-        Ok(())
-    }
-
-    pub fn send_now(&self, store: &Store, session: &str, id: i64) -> Res<()> {
-        messaging::send_now(store, bare(session), id)?;
-        self.wake();
-        Ok(())
-    }
-
-    pub fn hold_followup(&self, store: &Store, session: &str, id: i64, held: bool) -> Res<()> {
-        messaging::hold(store, bare(session), id, held)?;
-        if !held {
-            self.wake();
-        }
-        Ok(())
-    }
-
-    pub fn remove_followup(&self, store: &Store, session: &str, id: i64) -> Res<()> {
-        messaging::remove(store, bare(session), id)?;
-        self.wake();
-        Ok(())
-    }
-
     /// The person at this computer chose the folder, or it was made for the task.
     pub fn start_in(
         &self,
@@ -362,37 +316,6 @@ impl Agents {
         // Its own connection, because the agent can take half a minute.
         let store = Store::open(&folders.graph())?;
         let id = messaging::start_typed(&store, &folders.homes(), agent, folder, account, task, choice)?;
-        self.wake();
-        Ok(format!("session:{id}"))
-    }
-
-    pub fn fork(
-        &self,
-        folders: &Folders,
-        store: &Store,
-        agent: Agent,
-        session: &str,
-        at: Option<&str>,
-        task: &str,
-    ) -> Res<String> {
-        let id = match at {
-            Some(at) => messaging::fork_at(store, &folders.homes(), bare(session), at, task)?,
-            None => messaging::fork(store, &folders.homes(), agent, bare(session), task)?,
-        };
-        self.wake();
-        Ok(format!("session:{id}"))
-    }
-
-    pub fn edit(
-        &self,
-        folders: &Folders,
-        store: &Store,
-        session: &str,
-        at: &str,
-        text: &str,
-        choice: &Choice,
-    ) -> Res<String> {
-        let id = messaging::edit(store, &folders.homes(), bare(session), at, text, choice)?;
         self.wake();
         Ok(format!("session:{id}"))
     }
@@ -446,7 +369,7 @@ fn followup(q: messaging::Queued, names: &HashMap<i64, (String, String)>) -> Opt
     })
 }
 
-fn bare(session: &str) -> &str {
+pub(crate) fn bare(session: &str) -> &str {
     session.strip_prefix("session:").unwrap_or(session)
 }
 

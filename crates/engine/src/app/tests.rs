@@ -90,6 +90,8 @@ fn a_project_there_has_its_name_and_one_that_cannot_pass_for_more() {
         names(&["\n", &format!("a\n{}", "b".repeat(200))]),
         ["api".to_string(), format!("a␊{}", "b".repeat(98))]
     );
+    let live = sync::Live { folders: vec![format!("/work/\u{202e}{}", "b".repeat(200))], ..Default::default() };
+    assert_eq!(their_folders(live)[0].project, format!("<U+202E>{}", "b".repeat(92)), "a folder is no better");
 }
 
 #[test]
@@ -193,6 +195,17 @@ fn the_names_of_skills_are_known_after_a_restart_too() {
     let app = open();
     app.know(listed(&["new"]));
     assert_eq!(app.skills().len(), 3, "an agent can answer before the first overview");
+    let begin = std::sync::Barrier::new(8);
+    std::thread::scope(|scope| {
+        for n in 0..8 {
+            let (app, begin) = (&app, &begin);
+            scope.spawn(move || {
+                begin.wait();
+                app.know(listed(&[&format!("skill{n}")]));
+            });
+        }
+    });
+    assert_eq!(app.skills().len(), 11, "several agents can answer at once");
     drop(app); // Windows does not delete an open file.
     std::fs::remove_dir_all(data).unwrap();
 }

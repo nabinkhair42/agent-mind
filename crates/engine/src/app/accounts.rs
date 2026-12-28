@@ -26,8 +26,10 @@ impl App {
     }
 
     fn changed_accounts(&self) {
+        // Held while the list is read, or of two changes at once an older list could come last.
+        let mut asked = held(&super::subscriptions::ASKED);
         *held(&self.accounts) = Accounts::read(&self.folders.data);
-        held(&super::subscriptions::ASKED).clear(); // Perhaps somebody signed in.
+        asked.clear(); // Perhaps somebody signed in.
         self.agents.wake();
     }
 

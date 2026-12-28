@@ -114,6 +114,7 @@ impl Choices {
             kept.map_err(|e| e.to_string()).and_then(|kept| store.set_meta(KEY, &kept).map_err(|e| e.to_string()))
         {
             eprintln!("agentmind: what was chosen for the next messages was not saved: {e}");
+            held(&self.all).unsaved = true;
         }
         true
     }
@@ -144,16 +145,25 @@ impl Choices {
     /// A session that AgentMind runs takes a mode while it works, and then nothing waits for the next message. For the others
     /// it stays chosen. In the background, because the agent can take long.
     pub fn at_once(self: &Arc<Self>, session: &str, pick: Pick, on: bool) {
+        if on {
+            let (choices, session) = (self.clone(), session.to_string());
+            std::thread::spawn(move || {
+                choices.turn(&session, pick, |mode| messaging::turn_to(Agent::Claude, &session, mode));
+            });
+        }
+    }
+
+    fn turn(&self, session: &str, pick: Pick, turn_to: impl FnOnce(&str) -> messaging::Res<bool>) {
         let Pick::Mode(mode) = &pick else { return };
-        if !on {
+        // One that another device chose before what is chosen here can come after it.
+        if !held(&self.all).here.iter().any(|one| one.session == session && one.pick.is(&pick)) {
             return;
         }
-        let (choices, session, mode) = (self.clone(), session.to_string(), mode.id.clone());
-        std::thread::spawn(move || match messaging::turn_to(Agent::Claude, &session, &mode) {
-            Ok(true) => drop(choices.choose(&session, pick, false, 0, None)),
+        match turn_to(&mode.id) {
+            Ok(true) => drop(self.choose(session, pick, false, 0, None)),
             Ok(false) => {}
             Err(e) => eprintln!("agentmind: the mode comes with the next message: {e}"),
-        });
+        }
     }
 
     pub fn choose_there(&self, computer: &str, session: &str, pick: Pick, on: bool) {
@@ -316,5 +326,38 @@ mod tests {
         again.load(&store);
         let here = &held(&again.all).here;
         assert_eq!(here.iter().map(|one| (one.session.as_str(), one.left)).collect::<Vec<_>>(), [("a", None)]);
+    }
+
+    fn mode(id: &str) -> Pick {
+        Pick::Mode(agentmind::modes::Mode { id: id.into(), name: id.into(), about: String::new() })
+    }
+
+    #[test]
+    fn a_mode_that_was_chosen_earlier_and_comes_later_turns_no_session() {
+        let choices = Choices::default();
+        choices.choose("a", mode("plan"), true, 0, None);
+        choices.choose("a", mode("acceptEdits"), true, 60_000, Some("ben"));
+        let turned = |pick| {
+            let mut turned = false;
+            choices.turn("a", pick, |_| {
+                turned = true;
+                Ok(true)
+            });
+            turned
+        };
+        assert_eq!([turned(mode("acceptEdits")), turned(mode("plan"))], [false, true]);
+        assert!(held(&choices.all).here.is_empty(), "nothing waits for the next message");
+    }
+
+    #[test]
+    fn a_choice_that_could_not_be_saved_is_saved_later() {
+        let store = Store::open(std::path::Path::new(":memory:")).unwrap();
+        let choices = Choices::default();
+        choices.choose("a", mode("plan"), true, 0, None);
+        store.conn.execute_batch("ALTER TABLE meta RENAME TO away").unwrap();
+        choices.save(&store);
+        store.conn.execute_batch("ALTER TABLE away RENAME TO meta").unwrap();
+        choices.save(&store);
+        assert!(store.meta(KEY).unwrap().is_some_and(|kept| kept.contains("plan")));
     }
 }
