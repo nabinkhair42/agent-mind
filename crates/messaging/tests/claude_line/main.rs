@@ -8,12 +8,13 @@ mod stand_in;
 use agentmind::ingest::Ingester;
 use agentmind::live::{Answer, Did, Said};
 use agentmind::models::Choice;
-use agentmind::store::Store;
+use agentmind::store::{States, Store};
 use agentmind::team::Peer;
 use agentmind_messaging::{
     Agent, Command, Homes, LiveSession, SILENCE, What, any_claude_account, commands, deliver, end_ours, enqueue,
     enqueue_command, enqueue_from, enqueue_with, events, finished_commands, listen, live_sessions, permit, queued,
-    send_now, set_any_claude_account, start_from, start_in, start_typed, stop, task_commands, turn_model, turn_to,
+    send_now, set_any_claude_account, start_from, start_in, start_typed, stop, task_commands, tell, tend, turn_model,
+    turn_to,
 };
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
@@ -203,8 +204,13 @@ fn a_task_and_what_follows_it(lab: &mut Lab, project: &Path) {
     assert_eq!(lab.last(&id), "waiting");
     let words: Vec<String> = lab.read("said").lines().map(|line| serde_json::from_str(line).unwrap()).collect();
     assert_eq!(words, ["Begin", "More", "waits", "into it"]);
+    let other = lab.finished(&[]);
+    another_agent_writes_into_the_turn(lab, &id, &other);
+    let said = lab.read("said");
+    assert!(said.contains("Round up") && said.matches(" is over: Failed.").count() == 1, "{said}");
     stop(&lab.store, &lab.homes, &id, &lab.turn(&id)).unwrap();
     assert!(lab.live(&id).is_none(), "nobody needs the program any more");
+    a_notice_starts_nothing(lab, &id, &other);
     let next = lab.finished(&[]);
     lab.says(&next, "one");
     lab.write("rows", &json!([{ "sessionId": next, "pid": 1, "kind": "interactive", "status": "idle" }]).to_string());
@@ -503,4 +509,52 @@ fn silence_is_an_error(lab: &mut Lab) {
         ("silent", "failed: Claude sent nothing for 10 minutes.")
     );
     assert_eq!(lab.deliver(), 0, "only the person sends it again");
+}
+
+/// The turn of the session `id` runs, and something of its person waits for the end.
+fn another_agent_writes_into_the_turn(lab: &Lab, id: &str, other: &str) {
+    let (work, _) = tell(&lab.store, &lab.homes, Some(other), "shop", id, "Round up", false).unwrap();
+    assert_eq!(lab.deliver(), 1);
+    lab.until(id, |live| {
+        assert_eq!(live.unwrap().busy, Some(true), "the turn goes on");
+        queued(&lab.store, id).unwrap().iter().any(|one| one.id == work && one.status == "sent")
+    });
+    let before = queued(&lab.store, id).unwrap().len();
+    work_is_over(lab, id, other);
+    work_is_over_once(lab, id, before + 1);
+    assert_eq!(lab.deliver(), 1);
+    lab.until(id, |live| {
+        assert_eq!(live.unwrap().busy, Some(true), "the turn goes on");
+        queued(&lab.store, id).unwrap().iter().filter(|one| one.status == "waiting").count() == 1
+    });
+    assert_eq!((lab.deliver(), lab.last(id).as_str(), lab.starts()), (0, "waiting", 1), "what the person wrote waits");
+}
+
+/// The session `id` gave work to the `other` one, and hears by itself what came of it.
+fn work_is_over(lab: &Lab, id: &str, other: &str) {
+    let (number, _) = tell(&lab.store, &lab.homes, Some(id), "shop", other, "Round down", true).unwrap();
+    lab.store.conn.execute("UPDATE follow_up SET status = 'failed: made up' WHERE id = ?1", [number]).unwrap();
+    let open = [(format!("session:{id}"), "Working".to_string())].into();
+    lab.store.note_states(&States { open, ..States::default() }).unwrap();
+}
+
+fn work_is_over_once(lab: &Lab, id: &str, count: usize) {
+    for _ in 0..2 {
+        tend(&lab.store).unwrap();
+        assert_eq!(queued(&lab.store, id).unwrap().len(), count);
+    }
+}
+
+fn a_notice_starts_nothing(lab: &Lab, id: &str, other: &str) {
+    let waits = queued(&lab.store, id).unwrap().pop().unwrap();
+    assert_eq!(waits.status, "waiting");
+    agentmind_messaging::remove(&lab.store, id, waits.id).unwrap();
+    work_is_over(lab, id, other);
+    work_is_over_once(lab, id, queued(&lab.store, id).unwrap().len() + 1);
+    agentmind_messaging::go_on(&lab.store, id).unwrap();
+    let starts = lab.starts();
+    assert_eq!((lab.deliver(), lab.starts()), (0, starts), "its person closed it");
+    let notice = queued(&lab.store, id).unwrap().into_iter().find(|one| one.status == "waiting").unwrap();
+    agentmind_messaging::remove(&lab.store, id, notice.id).unwrap();
+    lab.store.note_states(&States::default()).unwrap();
 }

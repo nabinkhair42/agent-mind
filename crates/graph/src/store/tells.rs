@@ -8,7 +8,7 @@ use crate::ingest::Agent;
 use crate::live::{now, seconds};
 use crate::mcp::QUOTES;
 use crate::steps;
-use crate::team::told_agent;
+use crate::team::{NOT_TYPED, told_agent};
 use crate::turns::{self, Why};
 use rusqlite::{OptionalExtension, Result, params};
 
@@ -136,9 +136,12 @@ impl Store {
         let one = |sql: &str, params: &[&dyn rusqlite::ToSql]| {
             self.conn.prepare_cached(sql)?.query_row(params, |r| r.get::<_, Option<String>>(0))
         };
+        // What another agent wrote goes into a running turn too, so before the first answer it ends nothing.
         let next = one(
-            "SELECT min(e.at) FROM edge e JOIN node n ON n.id = e.src WHERE e.dst = ?1 AND e.rel = 'said_in' AND n.label = 'user' AND e.at > ?2",
-            &[&node, &began],
+            "SELECT min(e.at) FROM edge e JOIN node n ON n.id = e.src WHERE e.dst = ?1 AND e.rel = 'said_in' AND n.label = 'user' AND e.at > ?2
+               AND (substr(n.body, 1, length(?3)) <> ?3 OR EXISTS (SELECT 1 FROM edge a JOIN node s ON s.id = a.src
+                 WHERE a.dst = ?1 AND a.rel = 'said_in' AND s.label = 'assistant' AND s.body <> '' AND a.at >= ?2 AND a.at < e.at))",
+            &[&node, &began, &NOT_TYPED],
         )?;
         let end = one("SELECT min(ended) FROM turn_time WHERE owner = ?1 AND exact AND ended >= ?2", &[&node, &began])?;
         let said = one(
@@ -233,7 +236,10 @@ impl Store {
         }
         let first = match states.open.get(&node).map(String::as_str) {
             Some("Needs you") => "it begins after its person has answered a question there",
-            Some("Working" | "Stopping") => "it begins after the turn that runs",
+            Some("Working") => {
+                "its agent reads it after its present step, or where it cannot, after the turn that runs"
+            }
+            Some("Stopping") => "it begins after the turn that runs",
             Some(_) => "it begins now",
             None if self.silent(states, &node)? => "its device or its agent cannot be asked now",
             None => "AgentMind starts the finished session again for it",
@@ -321,8 +327,8 @@ impl Store {
             && self.conn.prepare_cached(sql)?.exists(params![session, PATIENCE])?)
     }
 
-    /// What the sessions here can hear now of the work that they gave: those that are open and have nothing to do, so
-    /// it disturbs no turn and starts no session that its person closed. Whoever tells them takes away `back`.
+    /// What the sessions here can hear now of the work that they gave: those that are open, also in the middle of a turn.
+    /// It starts no session that its person closed. Whoever tells them takes away `back`.
     pub fn reports(&self, program: &str) -> Result<Vec<Report>> {
         let sql = "SELECT id, substr(told, 9) FROM follow_up WHERE back = 1 AND told LIKE 'session:%' AND at > unixepoch() - 7 * 86400";
         let waits: Vec<(i64, String)> =
@@ -330,7 +336,8 @@ impl Store {
         let Some(states) = (if waits.is_empty() { None } else { self.states()? }) else { return Ok(Vec::new()) };
         let mut reports = Vec::new();
         for (number, to) in waits {
-            if states.open.get(&format!("session:{to}")).map(String::as_str) != Some("Ready") {
+            let state = states.open.get(&format!("session:{to}")).map(String::as_str);
+            if !matches!(state, Some("Ready" | "Working" | "Needs you")) {
                 continue;
             }
             let Some(row) = self.told_row(number)? else { continue };
@@ -369,7 +376,7 @@ impl Store {
         let back = self.conn.prepare_cached("SELECT 1 FROM follow_up WHERE id = ?1 AND back = 1")?.exists([number])?;
         let next = if back {
             format!(
-                "You hear by itself what came of it, as a message, when you have nothing else to do and AgentMind runs. So do not wait or look for it: go on, or end your turn. After {PATIENCE} hours you hear how far it is."
+                "You hear by itself what came of it, as a message, also in the middle of a turn, while AgentMind runs. So do not wait or look for it: go on, or end your turn. After {PATIENCE} hours you hear how far it is."
             )
         } else {
             format!(

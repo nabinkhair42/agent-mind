@@ -10,7 +10,7 @@ use super::{
     modes, opencode, runs_itself, vscode,
 };
 use crate::line::has;
-use crate::queue::THEIRS;
+use crate::queue::{STARTS, THEIRS};
 pub use add_on::tasks_ended;
 pub use add_on::{CLAUDE_KEEPS, claude_done, claude_next, renew_mods, signs};
 pub(crate) use add_on::{behind, let_go, mod_is_new, mod_says, not_behind, plugin_alive, signal};
@@ -56,7 +56,12 @@ pub fn deliver(store: &Store, homes: &Homes, agent: Agent) -> Res<usize> {
             .filter(|(session, _)| theirs.contains(session) && !may_start(store, agent, session).unwrap_or(false))
             .cloned()
             .collect();
-        let start: Vec<_> = wanted.iter().filter(|one| !refused.contains(one)).cloned().collect();
+        let mut stmt = store.conn.prepare_cached(&format!(
+            "SELECT session FROM follow_up WHERE status = 'waiting' AND computer IS NULL GROUP BY session HAVING NOT max({STARTS})"
+        ))?;
+        let closed = stmt.query_map([], |r| r.get(0))?.collect::<Result<Vec<String>, _>>()?;
+        let start: Vec<_> =
+            wanted.iter().filter(|one| !refused.contains(one) && !closed.contains(&one.0)).cloned().collect();
         let listed = match agent {
             Agent::OpenCode => opencode::sessions(&homes.opencode, &start),
             Agent::Copilot => {
@@ -363,12 +368,16 @@ pub(super) fn next_mode(store: &Store, session: &str) -> Res<Option<String>> {
     Ok(chosen(store.conn.query_row(&sql, [session], |r| r.get(0)).optional()?.flatten()).mode)
 }
 
-/// `send_now` marked it, or the person wrote it on another computer that is theirs at this
-/// moment (ADR 0007). One from there with a choice waits, because not every agent can change its model in a turn.
+/// `send_now` marked it, or the person wrote it on another computer that is theirs at this moment, or an agent of the
+/// person did, here or there (ADR 0007). An agent ends no pause, and goes behind the person. The running turn keeps its
+/// model and its mode, so one with a choice waits.
 pub(super) fn next_now() -> String {
+    let paused = turns::PAUSED;
     format!(
         "SELECT id FROM follow_up WHERE session = ?1 AND status = 'waiting'
-           AND (sender IS NULL AND now = 1 OR sender IS NOT NULL AND NOT {THEIRS} AND told IS NULL AND choice IS NULL) ORDER BY coalesce(place, id) LIMIT 1"
+           AND (told IS NULL AND sender IS NULL AND now = 1 OR NOT {THEIRS} AND choice IS NULL AND (told IS NULL AND sender IS NOT NULL
+             OR told IS NOT NULL AND NOT EXISTS (SELECT 1 FROM turn t WHERE t.session = ?1 AND {paused})))
+         ORDER BY told IS NOT NULL, coalesce(place, id) LIMIT 1"
     )
 }
 

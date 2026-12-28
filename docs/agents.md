@@ -286,6 +286,19 @@ That an agent took a message does not say that it will read it. A follow-up is "
 | OpenCode | `delivery: "steer"` |
 | Copilot in VS Code | `kind: "steering"`. When the person stops the turn, VS Code throws such a message away, and it ends as one that can still arrive |
 
+What another agent session of the same person writes goes the same way by itself ([decision 0012](adr/0012-ask-a-session.md)). "First" means first in the queue, for after the turn:
+
+| Session | `tell` and the notice of `--notify` |
+|---|---|
+| Claude Code with the add-on, or run by AgentMind | into the turn |
+| Codex in its shared server, or run by AgentMind | into the turn |
+| Codex in a program of its own | first |
+| OpenCode, Copilot in VS Code | into the turn |
+| Antigravity, Kiro and Grok Build, run by AgentMind | into the turn |
+| Copilot in a terminal, run by AgentMind | into the turn when its hello offers steering, else first |
+| Cursor | first: a second prompt ends its turn |
+| Cline | never, it takes no messages |
+
 ### A finished session
 
 | Agent | What starts it again |
@@ -549,7 +562,7 @@ After 100 seconds the copy is ended together with all that it started, because C
 
 1. A stop, an error or used-up credit after it (`turn`). The engine notes that on the follow-up at once, because it is forgotten when the session goes on.
 2. The end of the turn as the agent wrote it down (`turn_time.exact`). A session on another device does not send that.
-3. For an agent that writes none, the next message of its person.
+3. For an agent that writes none, the next message. One of another agent counts only after an answer, because several can go into the same turn.
 4. The session is not working and has said nothing for ten seconds. Two minutes when its agent usually writes the end down, or does not say whether it works.
 
 The commits and files are those that its transcript shows in that time. They are never compared with git, so what a program changed by itself is not among them.

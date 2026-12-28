@@ -19,6 +19,7 @@ use crate::delivery::{Claimed, deliver_to, waiting, with_pictures};
 use crate::facts::{Fact, Heard, Source, account_fact, fact, own_fact};
 use crate::line::{Line as _, end, has, keep};
 use crate::modes::NOT_YOURS;
+use crate::queue::STARTS;
 use crate::{
     Agent, AgentState, Blocked, CLAUDE_KEEPS, Command, Error, FollowUps, Homes, LiveSession, Res, Tell, caught_up,
     claim, cut_off, free, last_used, mod_is_new, next_mode, offered, plugin_alive, set_status, signal, source,
@@ -296,7 +297,7 @@ fn deliver_ours(
 fn quiet(store: &Store, data: &Path) -> Res<Vec<Quiet>> {
     let mut stmt = store.conn.prepare_cached(&format!(
         "SELECT s.session, s.path, s.cwd, max(f.id) FROM follow_up f JOIN source s ON s.session = f.session
-         WHERE f.status = 'waiting' AND f.computer IS NULL
+         WHERE f.status = 'waiting' AND f.computer IS NULL AND {STARTS}
            AND NOT EXISTS (SELECT 1 FROM turn t WHERE t.session = s.session AND {PAUSED}) GROUP BY s.path",
     ))?;
     let rows = stmt.query_map([], |r| {

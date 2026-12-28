@@ -20,8 +20,9 @@ const HELP: &str = "agentmind: a shared knowledge graph for your coding agents
   agentmind search <words>            search every session
   agentmind sessions [words]          find a session by its name or words from it (default: the newest)
   agentmind read <session> [messages] what is known about a session now, and its last messages: free
-  agentmind ask <session> <question>  ask a session: a copy of it answers, or else the graph
-  agentmind tell <session> <text>     give a session work, which waits in its queue and gets a number
+  agentmind ask <session> <question>  ask a session: a copy of it answers at once, or else the graph
+  agentmind tell <session> <text>     give a session work or news, which gets a number: for a question use ask,
+                                      because one in tell is answered late or never
   agentmind tell --notify <session> <text>  the same, and hear by itself what came of it
   agentmind read tell:<number>        how far that work is, and what came of it
   agentmind log [session]             what AgentMind did for your sessions, and what came of it

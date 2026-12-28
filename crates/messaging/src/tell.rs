@@ -1,9 +1,9 @@
-//! One agent session gives another one work. It goes through the queue in which the follow-ups of a person wait, and says
-//! that no person wrote it.
+//! One agent session gives another one work or news. It goes into the turn that runs there, or else stands first in the
+//! queue in which the follow-ups of a person wait, and says that no person wrote it.
 
 use crate::Agent;
 use crate::free::{KEPT, is_free};
-use crate::queue::NUMBER;
+use crate::queue::{NUMBER, agents_first};
 use crate::{Homes, Res, SCHEMA, change, in_shell, insert, insert_to, signed, source, starts_again};
 use agentmind::models::Choice;
 use agentmind::secrets;
@@ -43,7 +43,8 @@ pub fn tell(
         None => (String::new(), format!("an agent session in {folder}")),
     };
     store.conn.execute_batch(SCHEMA)?;
-    let sql = "SELECT count(*) FROM follow_up WHERE told = ?1 AND again IS NULL AND at > unixepoch() - 3600";
+    // What came from another device has no id of a session here either.
+    let sql = "SELECT count(*) FROM follow_up WHERE told = ?1 AND sender IS NULL AND again IS NULL AND at > unixepoch() - 3600";
     if store.conn.query_row(sql, [&id], |r| r.get::<_, i64>(0))? >= MOST {
         return Err(format!("Limit reached: this session told others something {MOST} times in the last hour. Nothing was sent. Leave the rest to your person.").into());
     }
@@ -88,6 +89,7 @@ pub(crate) fn report(store: &Store) -> Res<()> {
             if db.execute("UPDATE follow_up SET back = NULL WHERE id = ?1 AND back = 1", [one.number])? > 0 {
                 let sql = "INSERT INTO follow_up(session, text, told, at) VALUES (?1, ?2, ?3, unixepoch())";
                 db.execute(sql, [&one.to, &text, &format!("{TELL}{}", one.number)])?;
+                agents_first(db, &one.to, db.last_insert_rowid())?;
             }
             Ok(())
         })?;

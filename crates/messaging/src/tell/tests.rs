@@ -1,6 +1,11 @@
 use super::*;
-use crate::{awaited, claude_next, from_teammates, queued, remove, reword, send_again, send_now, set_status};
+use crate::delivery::deliver_to;
+use crate::{
+    LiveSession, awaited, claude_next, deliver, enqueue, enqueue_from, free, from_teammates, queued, remove, reword,
+    send_again, send_now, set_status,
+};
 use agentmind::store::{States, put_edge, put_node};
+use agentmind::team::Peer;
 use agentmind::turns::{self, Why};
 use std::path::Path;
 
@@ -44,7 +49,7 @@ fn a_session_gives_another_one_work_as_itself() {
     assert!(one.text.starts_with("Sent through AgentMind, not typed by this computer's user. "), "{}", one.text);
     assert!(one.text.ends_with(BY_AGENT), "{}", one.text);
     assert!(claude_next(&store, "b", false).unwrap().is_none(), "only the person ends a pause");
-    assert!(send_now(&store, "b", one.id).is_err(), "it never goes into a running turn");
+    assert!(send_now(&store, "b", one.id).is_err(), "it needs no button");
     assert!(reword(&store, "b", one.id, &one.text, "mine now", false).is_err());
     turns::go_on(&store.conn, "b").unwrap();
     let next = claude_next(&store, "b", false).unwrap().unwrap();
@@ -144,12 +149,12 @@ fn a_piece_of_work_says_how_far_it_is_and_what_came_of_it() {
     let one = tell("b");
     is(one, "Waiting: AgentMind does not run here");
     for (state, why) in [
-        ("Working", "after the turn that runs"),
-        ("Needs you", "after its person has answered"),
+        ("Working", "its agent reads it after its present step, or"),
+        ("Needs you", "it begins after its person has answered"),
         ("Ready", "it begins now"),
     ] {
         open(&[("b", state)], &[]);
-        is(one, &format!("Waiting: it begins {}", why.trim_start_matches("it begins ")));
+        is(one, &format!("Waiting: {why}"));
     }
     open(&[], &[]);
     assert!(
@@ -273,18 +278,19 @@ fn a_session_hears_once_what_came_of_its_work() {
     open(&[("a", "Ready"), ("b", "Working")]);
     assert!(heard().is_empty(), "it is not over");
     ends(asked, "no answer");
-    for state in [&[("a", "Working")][..], &[("a", "Needs you")], &[]] {
+    for state in [&[("a", "Stopping")][..], &[]] {
         open(state);
-        assert!(heard().is_empty(), "it disturbs no turn, and opens no session: {state:?}");
+        assert!(heard().is_empty(), "it opens no session: {state:?}");
     }
-    open(&[("a", "Ready")]);
+    open(&[("a", "Working")]);
     let text = heard().remove(0);
     let begins = format!("Work b (session:b)\". Everything below is from them.\n\ntell:{asked} is over: Failed.");
     assert!(
         text.contains(&begins) && text.contains("> state: Failed: no answer") && text.ends_with(BY_AGENT),
         "{text}"
     );
-    assert!(claude_next(&store, "a", false).unwrap().unwrap().contains(r#""asUser":false"#), "no person wrote it");
+    let next = claude_next(&store, "a", true).unwrap().unwrap();
+    assert!(next.contains(r#""asUser":false"#) && next.contains(r#""now":true"#), "no person wrote it: {next}");
     assert_eq!(heard().len(), 1, "once");
     assert!(!store.awaits("a").unwrap());
     store.conn.execute("DELETE FROM follow_up WHERE session = 'a'", []).unwrap();
@@ -336,4 +342,136 @@ fn an_answer_with_a_character_that_no_agent_takes_comes_back_without_it() {
     store.note_states(&States { open, ..States::default() }).unwrap();
     report(&store).unwrap();
     assert!(queued(&store, "a").unwrap()[0].text.contains("Failed: done"));
+}
+
+/// With sessions of Claude Code, and `o` of OpenCode.
+fn sessions(path: &Path, all: &[&str]) -> Store {
+    let mut store = Store::open(path).unwrap();
+    store.update_team(&["pc".into(), "sam".into()], &[]).unwrap();
+    store.set_mine("pc", true).unwrap();
+    let tx = store.conn.transaction().unwrap();
+    for id in all {
+        put_node(&tx, &format!("session:{id}"), "session", &format!("Work {id}"), "", "2026-01-01T00:00:00Z").unwrap();
+        let file = if *id == "o" { "opencode.db#o".into() } else { format!("/x/{id}.jsonl") };
+        let sql = "INSERT INTO source(path, offset, session, cwd, title, custom_title) VALUES (?1, 0, ?2, '/w', '', 0)";
+        tx.execute(sql, [&file, *id]).unwrap();
+    }
+    tx.commit().unwrap();
+    store
+}
+
+#[test]
+fn what_an_agent_writes_goes_into_the_running_turn_or_stands_first() {
+    let store = sessions(Path::new(":memory:"), &["a", "b"]);
+    let homes = Homes::default();
+    let tell = |text: &str| tell(&store, &homes, Some("a"), "shop", "b", text, false).unwrap().0;
+    let from = |id: &str, text: &str| {
+        let peer = Peer { id: id.into(), name: id.into(), synced_at: String::new() };
+        enqueue_from(&store, "b", &peer, text, &Choice::default()).unwrap()
+    };
+    let away = |id: &str| from(id, &(signed("Follow-up", "Work x (session:x) on PC", "news").unwrap() + BY_AGENT));
+    let order =
+        || queued(&store, "b").unwrap().iter().filter(|q| q.status == "waiting").map(|q| q.id).collect::<Vec<_>>();
+    let live = |busy, joins, needs_you: Option<&str>| LiveSession {
+        busy: Some(busy),
+        joins,
+        needs_you: needs_you.map(String::from),
+        ..LiveSession::free(Agent::OpenCode, "b", "")
+    };
+    let goes = |live: LiveSession| {
+        let went = std::cell::Cell::new(None);
+        deliver_to(&store, &[live], |_, one| {
+            went.set(Some((one.id, one.now)));
+            Ok(())
+        })
+        .unwrap();
+        went.get().inspect(|(id, _)| set_status(&store, "b", *id, "sent").unwrap())
+    };
+
+    let (waits, theirs) = (enqueue(&store, "b", "later").unwrap(), away("sam"));
+    let (one, two, three) = (tell("one"), away("pc"), tell("three"));
+    assert_eq!(order(), [one, two, three, waits, theirs], "before all others, in their own order");
+    assert_eq!(goes(live(true, false, None)), None, "its agent cannot do that");
+    assert_eq!(goes(live(true, true, Some("asks"))), None, "it waits for its person");
+    let now = enqueue(&store, "b", "now").unwrap();
+    send_now(&store, "b", now).unwrap();
+    assert_eq!(goes(live(true, true, None)), Some((now, true)), "the person's own words first");
+    assert_eq!(goes(live(true, true, None)), Some((one, true)));
+    assert_eq!(goes(live(false, false, None)), Some((two, false)), "it was the first in the queue");
+    turns::stops(&store.conn, "b", Why::Stopped).unwrap();
+    assert_eq!(goes(live(true, true, None)), None, "only the person ends a pause");
+    turns::go_on(&store.conn, "b").unwrap();
+    assert_eq!(goes(live(true, true, None)), Some((three, true)));
+    assert_eq!(goes(live(true, true, None)), None, "a teammate's agent waits, and so do these words of the person");
+    assert_eq!(goes(live(false, true, None)), Some((waits, false)));
+    assert_eq!(goes(live(false, true, None)), Some((theirs, false)));
+}
+
+#[test]
+fn a_session_without_checks_refuses_and_a_closed_one_is_not_opened_by_a_notice() {
+    let dir = std::env::temp_dir().join(format!("agentmind-first-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let store = sessions(&dir.join("graph.db"), &["a", "b", "o"]);
+    let homes = Homes { data: dir.clone(), codex: dir.clone(), opencode: dir.clone(), vscode: dir.clone() };
+    tell(&store, &homes, Some("a"), "shop", "b", "one", false).unwrap();
+    // Its person chose that after the words were written.
+    free::note(&dir, "b", true).unwrap();
+    assert_eq!(claude_next(&store, "b", true).unwrap(), None);
+    assert_eq!(queued(&store, "b").unwrap()[0].status, format!("failed: {KEPT}"));
+
+    let number = tell(&store, &homes, Some("o"), "shop", "a", "two", true).unwrap().0;
+    store.conn.execute("UPDATE follow_up SET status = 'failed: no answer' WHERE id = ?1", [number]).unwrap();
+    let open = [("session:o".to_string(), "Needs you".to_string())].into();
+    store.note_states(&States { open, ..States::default() }).unwrap();
+    crate::tend(&store).unwrap();
+    assert_eq!(queued(&store, "o").unwrap().len(), 1, "it waits for the answer of the person");
+    assert_eq!(deliver(&store, &homes, Agent::OpenCode).unwrap(), 0);
+    assert_eq!(queued(&store, "o").unwrap()[0].status, "waiting", "the session was closed meanwhile");
+    drop(store);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn two_sessions_that_answer_each_other_end_at_the_limit() {
+    let homes = Homes::default();
+    // Each is on a device of the same person, and each device counts what its own sessions told.
+    let (here, there) = (sessions(Path::new(":memory:"), &["a"]), sessions(Path::new(":memory:"), &["b"]));
+    for (store, id) in [(&here, "@1/b"), (&there, "@1/a")] {
+        let sql = "INSERT INTO node(id, kind, label, body, at) VALUES ('session:' || ?1, 'session', 'Other', '', '2026-01-01T00:00:00Z')";
+        store.conn.execute(sql, [id]).unwrap();
+    }
+    let pc = Peer { id: "pc".into(), name: "PC".into(), synced_at: String::new() };
+    let mut turns = 0;
+    'all: loop {
+        for (from, me, to, other, its) in [(&here, "a", "@1/b", &there, "b"), (&there, "b", "@1/a", &here, "a")] {
+            let Ok((number, _)) = tell(from, &homes, Some(me), "shop", &format!("session:{to}"), "And you?", false)
+            else {
+                break 'all;
+            };
+            let text = queued(from, to).unwrap().into_iter().find(|q| q.id == number).unwrap().text;
+            enqueue_from(other, its, &pc, &text, &Choice::default()).unwrap();
+            let next = claude_next(other, its, true).unwrap().expect("it goes into the turn");
+            let next: serde_json::Value = serde_json::from_str(&next).unwrap();
+            crate::claude_done(other, next["id"].as_i64().unwrap(), "sent", "").unwrap();
+            turns += 1;
+        }
+    }
+    assert_eq!(turns, 20, "ten in an hour from each");
+}
+
+#[test]
+fn work_that_joined_a_turn_is_not_ended_by_the_next_words_of_an_agent() {
+    let store = sessions(Path::new(":memory:"), &["a", "b"]);
+    let tell = |text: &str| tell(&store, &Homes::default(), Some("a"), "shop", "b", text, false).unwrap().0;
+    let numbers = [tell("one"), tell("two")];
+    for one in queued(&store, "b").unwrap() {
+        store.conn.execute("UPDATE follow_up SET status = 'sent' WHERE id = ?1", [one.id]).unwrap();
+        crate::tests::arrive(&store, "b", &one.text);
+    }
+    let open = [("session:b".to_string(), "Working".to_string())].into();
+    store.note_states(&States { open, ..States::default() }).unwrap();
+    for number in numbers {
+        let says = store.read(&format!("tell:{number}"), None, "a", "agentmind").unwrap();
+        assert!(says.contains("> state: Working\n"), "{says}");
+    }
 }

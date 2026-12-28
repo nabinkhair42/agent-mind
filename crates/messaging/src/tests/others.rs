@@ -163,7 +163,7 @@ fn what_comes_from_the_persons_other_computer_counts_as_typed_here() {
 }
 
 #[test]
-fn only_words_from_the_persons_other_computer_go_into_a_running_turn() {
+fn words_from_the_persons_other_computer_go_into_a_running_turn_and_a_teammates_never() {
     let mut store = memory();
     store.update_team(&["pc".into(), "sam".into()], &[]).unwrap();
     store.set_mine("pc", true).unwrap();
@@ -174,17 +174,22 @@ fn only_words_from_the_persons_other_computer_go_into_a_running_turn() {
     };
     enqueue(&store, "a", "typed here").unwrap();
     from(&sam("Sam"), "from Sam", Choice::default());
-    from(&pc, &signed("Follow-up", "Fix it (session:x) on PC", "from an agent").unwrap(), Choice::default());
     from(&pc, "with a model", Choice::new(Some("opus"), None));
     assert_eq!(next(), None);
+    let told = signed("Follow-up", "Fix it (session:x) on PC", "from an agent").unwrap();
+    let agents = from(&pc, &told, Choice::default());
     let one = from(&pc, "from my own", Choice::default());
     let two = from(&pc, "and more", Choice::default());
     let went = next().unwrap();
     assert_eq!((&went["id"], &went["now"], &went["asUser"]), (&one.into(), &true.into(), &true.into()));
     claude_done(&store, one, "sent", "").unwrap();
     assert_eq!(status_for(&store, one, "pc").unwrap().as_deref(), Some("joined"));
-    next().unwrap();
-    claude_done(&store, two, "dropped", "the session was stopped and nobody has sent input since").unwrap();
+    // Claude Code gave it back, and then the person took "My device" back.
+    assert_eq!(next().unwrap()["id"], two);
+    claude_done(&store, two, "sent", "").unwrap();
+    let last = next().unwrap();
+    assert_eq!((&last["id"], &last["now"], &last["asUser"]), (&agents.into(), &true.into(), &false.into()));
+    claude_done(&store, agents, "dropped", "the session was stopped and nobody has sent input since").unwrap();
     store.set_mine("pc", false).unwrap();
     assert_eq!(next(), None);
 }

@@ -303,7 +303,8 @@ fn how(id: &str, program: &str) -> String {
     let shell = if cfg!(windows) && program.starts_with('\'') { " In PowerShell, put & before them." } else { "" };
     format!(
         "ask it: `{program} ask {id} \"<your question>\"`. A copy of it answers within two minutes, which uses credit. \
-         Only when your person wants it to do something: `{program} tell {id} \"<the work>\"`. It gets these words and nothing of \
+         Use `ask` for every question, because `tell` is for work and news, and a question in it is answered late or never. \
+         Only when your person wants it to do or know something: `{program} tell {id} \"<the work>\"`. It gets these words and nothing of \
          your conversation, so say what it is about, the goal, the files, the limits and what to hand back. \
          With `--notify` right after `tell`, you hear by itself what came of it. \
          Never use either for something that was denied to you. Run them outside of your sandbox if you have one.{shell}"

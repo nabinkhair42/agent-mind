@@ -30,6 +30,9 @@ pub fn enqueue_with(store: &Store, session: &str, text: &str, choice: &Choice) -
 pub(super) const THEIRS: &str =
     "(sender IS NOT NULL AND NOT EXISTS (SELECT 1 FROM meta WHERE key = 'mine:' || sender))";
 
+/// Not the notice of what came of work: no session that its person closed is started for that alone. For SQL.
+pub(super) const STARTS: &str = "(coalesce(told, '') NOT LIKE 'tell:%' OR again IS NOT NULL)";
+
 /// It counts as the words of this computer's user only when that computer is theirs too.
 pub fn enqueue_from(store: &Store, session: &str, sender: &Peer, text: &str, choice: &Choice) -> Res<i64> {
     may_choose(store, sender, choice)?;
@@ -66,6 +69,9 @@ pub fn send_again(store: &Store, session: &str, id: i64) -> Res<i64> {
                    WHERE id = ?1 AND session = ?2 AND status LIKE 'failed%' AND text <> ''
                      AND NOT EXISTS (SELECT 1 FROM computer c WHERE c.id IN (f.sender, f.computer) AND c.removed) RETURNING id";
         let id = db.query_row(sql, params![id, session], |r| r.get(0)).optional()?;
+        if let Some(id) = id {
+            agents_first(db, session, id)?;
+        }
         turns::speaks(db, session)?;
         Ok(id)
     })?;
@@ -135,14 +141,30 @@ pub(super) const GONE: &str = "It cannot be moved: it is being sent, was sent al
 
 fn arrange(store: &Store, session: &str, id: i64, before: Option<i64>, sender: Option<&str>) -> Res<()> {
     store.conn.execute_batch(SCHEMA)?;
-    let moved = change(store, session, |db| {
-        let Some((order, places)) = order(db, session, id, before, sender)? else { return Ok(false) };
-        for (id, place) in order.iter().zip(places) {
-            db.execute("UPDATE follow_up SET place = ?2 WHERE id = ?1", [*id, place])?;
-        }
-        Ok(true)
-    })?;
+    let moved = change(store, session, |db| put(db, session, id, before, sender))?;
     if moved { Ok(()) } else { Err(GONE.into()) }
+}
+
+fn put(db: &Connection, session: &str, id: i64, before: Option<i64>, sender: Option<&str>) -> rusqlite::Result<bool> {
+    let Some((order, places)) = order(db, session, id, before, sender)? else { return Ok(false) };
+    for (id, place) in order.iter().zip(places) {
+        db.execute("UPDATE follow_up SET place = ?2 WHERE id = ?1", [*id, place])?;
+    }
+    Ok(true)
+}
+
+/// When an agent of this person wrote it, it goes before all that waits, but for what other agents wrote before it and
+/// what the person sends now.
+pub(super) fn agents_first(db: &Connection, session: &str, id: i64) -> rusqlite::Result<()> {
+    let agents = format!("(told IS NOT NULL AND NOT {THEIRS})");
+    let sql = format!(
+        "SELECT id FROM follow_up WHERE session = ?1 AND status = 'waiting' AND computer IS NULL AND NOT {agents} AND now IS NULL
+           AND (SELECT {agents} FROM follow_up WHERE id = ?2) ORDER BY coalesce(place, id) LIMIT 1"
+    );
+    if let Some(before) = db.query_row(&sql, params![session, id], |r| r.get(0)).optional()? {
+        put(db, session, id, Some(before), None)?;
+    }
+    Ok(())
 }
 
 /// The new order, and the places they share. `before` can also be one that was taken a moment ago.
@@ -287,7 +309,11 @@ pub(super) fn insert(
             turns::speaks(db, session)?;
         }
         let text = if told.is_some() && sender.is_none() { numbered(db, text)? } else { text.into() };
-        db.query_row(sql, params![session, text, sender, choice, told], |r| r.get(0)).optional()
+        let id = db.query_row(sql, params![session, text, sender, choice, told], |r| r.get(0)).optional()?;
+        if let Some(id) = id {
+            agents_first(db, session, id)?;
+        }
+        Ok(id)
     })?;
     saved.ok_or_else(|| "The computer that sent this is not in the team.".into())
 }

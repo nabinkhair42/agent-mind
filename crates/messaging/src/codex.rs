@@ -12,6 +12,7 @@ use crate::accounts;
 use crate::agents::{self, older};
 use crate::delivery::Claimed;
 use crate::line::{has, sessions as ours};
+use crate::queue::STARTS;
 use crate::{Agent, AgentState, Blocked, Homes, LiveSession, REFUSED, Res};
 use agentmind::store::Store;
 use agentmind::{ingest, models::Choice, modes, turns};
@@ -146,10 +147,10 @@ fn keeps(state: AgentState) -> Result<bool, Blocked> {
 }
 
 pub fn finished(store: &Store, live: &[LiveSession]) -> Res<Vec<LiveSession>> {
-    let mut stmt = store.conn.prepare_cached(
+    let mut stmt = store.conn.prepare_cached(&format!(
         "SELECT s.session, s.cwd, s.path FROM source s
-         WHERE s.session IN (SELECT session FROM follow_up WHERE status = 'waiting' AND computer IS NULL) GROUP BY s.session",
-    )?;
+         WHERE s.session IN (SELECT session FROM follow_up WHERE status = 'waiting' AND computer IS NULL AND {STARTS}) GROUP BY s.session",
+    ))?;
     let waiting = stmt
         .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
         .collect::<Result<Vec<(String, String, String)>, _>>()?;

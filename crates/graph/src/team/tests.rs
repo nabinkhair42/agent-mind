@@ -445,4 +445,7 @@ fn a_message_of_an_agent_is_told_from_one_of_a_person() {
         signed("Follow-up", "Ana", &signed("Follow-up", "Cart (session:a) on Ana's Mac", "Look").unwrap()).unwrap();
     assert_eq!(writer(&twice), (Some("Cart (session:a) on Ana's Mac"), "Look"));
     assert_eq!(writer("Look"), (None, "Look"));
+    for end in [BY_AGENT, BY_AGENT_BEFORE] {
+        assert_eq!(writer(&format!("{twice}{end}")).1, "Look", "what AgentMind adds is for the agent");
+    }
 }

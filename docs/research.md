@@ -34,7 +34,7 @@ A2A allows custom connections, so it could later run over iroh, or as a door for
 | Which agents | Its own sessions | Every provider that takes follow-ups |
 | On one computer | A socket for each session; the format of a message is not documented | The queue |
 | Between computers | Through Anthropic's servers, with Remote Control and a claude.ai login | Our own encrypted connection, also between accounts |
-| A busy session | Reads it between two tools | Gets it after its turn |
+| A busy session | Reads it between two tools | The same where its agent can, else it comes first after the turn. A teammate's waits |
 | Hearing the end | `notify_when_idle`, once, for twelve hours, on the same computer | `tell --notify`, once, for twelve hours, on every computer of the team, with the result |
 | Out of credit | Not described | The graph answers |
 

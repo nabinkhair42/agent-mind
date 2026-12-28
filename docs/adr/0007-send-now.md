@@ -8,6 +8,8 @@ The owner decided this on 25 December 2026, with Codex as the model. Nearly ever
 
 On the same day the owner decided the same for the device with the session: Enter sends into the running turn, as in the Codex terminal, and Cmd+Shift+Enter lets the text wait. A session whose sub-agents work for an hour counts as busy all that time, so waiting had become the wrong default.
 
+**Changed on 29 December 2026.** What another agent session of the same person writes with `agentmind tell`, here or on "My device", goes there by itself too, and so does the notice of what came of work: [decision 0012](0012-ask-a-session.md). It goes behind what the person sends now.
+
 ## Considered options
 
 - **Sending into the running turn by default**, as in the Codex terminal: rejected at first for the reasons above, and chosen on 28 December 2026.
@@ -17,5 +19,5 @@ On the same day the owner decided the same for the device with the session: Ente
 
 - It is offered only where the agent has a supported way to join without stopping a tool. Elsewhere the button is not there.
 - "Nothing is cut off" means tools. Codex breaks off the thought or the answer that it is writing and begins it again with the new message (tried with 0.178.0); a running command ends first. That is how Codex itself does it.
-- A teammate's follow-up always waits, and so does one that an agent wrote. The sender's window says that the other device does not call theirs "My device".
+- A teammate's follow-up always waits, also one that their agent wrote. The sender's window says that the other device does not call theirs "My device".
 - A follow-up that was sent now stands in the conversation at its own place, with the work after it below.
