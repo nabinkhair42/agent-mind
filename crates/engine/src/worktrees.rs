@@ -56,7 +56,11 @@ impl App {
             .ok_or("This project has no git repository.")?;
         let main = worktree::of(repository).and_then(|tree| tree.main).unwrap_or_else(|| repository.into());
         let root = self.own_worktrees().join(&id).join(folder_name(&main));
-        let place = git::make(Path::new(project), start, &root, &branch_name(task, &id)).map_err(text)?;
+        let empty = || root.parent().map(std::fs::remove_dir);
+        let place = git::make(Path::new(project), start, &root, &branch_name(task, &id)).map_err(|e| {
+            let _ = empty();
+            text(e)
+        })?;
         let started = self
             .agents
             .start_in(&self.folders, agent, account.as_ref(), &place, task, choice)
@@ -64,7 +68,7 @@ impl App {
         if started.as_ref().is_err_and(|why| !why.contains(RUNNING)) {
             // When somebody has worked there after all, it stays.
             let _ = git::undo(&main, &root);
-            let _ = root.parent().map(std::fs::remove_dir);
+            let _ = empty();
         }
         started
     }

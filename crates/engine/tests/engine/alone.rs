@@ -194,6 +194,9 @@ pub fn a_task_has_a_worktree_of_its_own(here: &Here) -> PathBuf {
     fs::write(root.join("refuse"), "").unwrap();
     assert!(task("Will not start").is_err());
     fs::remove_file(root.join("refuse")).unwrap();
+    here.git("branch agentmind"); // In the way of `agentmind/…`.
+    assert!(task("Git refuses it").is_err());
+    here.git("branch -D agentmind");
     assert_eq!(
         (fs::read_dir(folders.data.join("worktrees")).unwrap().count(), here.git("branch --list agentmind/*")),
         (0, String::new()),
