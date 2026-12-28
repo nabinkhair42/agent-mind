@@ -1,10 +1,9 @@
 //! Cursor's sessions, from the transcripts that its editor and its command line write. Nothing of it is documented, and
 //! the reader was never tried with a real Cursor: it knows what `docs/agents.md` lists, and leaves out everything else.
 
-use crate::ingest::{Event, Pass, can_commit, said, texts};
+use crate::ingest::{Event, Pass, can_commit, edited, read_json, said, texts};
 use crate::kiro::{Beside, name};
 use crate::models::Choice;
-use crate::steps::{Kind, tool};
 use regex::Regex;
 use rusqlite::{Connection, OpenFlags, Result, Transaction};
 use serde_json::{Value, json};
@@ -71,10 +70,7 @@ fn in_terminal(path: &Path, id: &str) -> Option<Value> {
     let home = path.ancestors().find(|folder| folder.ends_with(LOGS))?.ancestors().nth(3)?;
     let mut folders = std::fs::read_dir(home.join("chats")).ok()?.flatten().map(|hash| hash.path().join(id));
     let folder = folders.find(|folder| folder.is_dir())?;
-    let about: Value = std::fs::read(folder.join("meta.json"))
-        .ok()
-        .and_then(|text| serde_json::from_slice(&text).ok())
-        .unwrap_or_default();
+    let about = read_json(&folder.join("meta.json"));
     // The same row holds a key, which stays there.
     let row = "SELECT json_extract(CAST(unhex(value) AS TEXT), '$.name', '$.lastUsedModel') FROM meta WHERE key = ?1";
     let row = look_up(&folder.join("store.db"), row, "0").unwrap_or_default();
@@ -171,11 +167,7 @@ pub(crate) fn events(row: &Value, waiting: &[(String, u64)]) -> Vec<Event> {
             out.extend(texts(content).filter_map(|text| said("assistant", &shown(text), false)));
             for Tool { id, name, input } in tools(row) {
                 out.push(Event::Worked);
-                if let (Kind::Changed, files) = tool(name, input) {
-                    out.extend(
-                        files.split(", ").filter(|file| !file.is_empty()).map(|file| Event::Edited(file.into())),
-                    );
-                }
+                out.extend(edited(name, input));
                 out.extend(
                     input["command"].as_str().filter(|command| can_commit(command)).map(|_| Event::Called(id.into())),
                 );

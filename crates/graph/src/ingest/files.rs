@@ -2,6 +2,7 @@
 
 use crate::{cline, cursor, grok, kiro, rollout};
 use ruzstd::decoding::{FrameDecoder, StreamingDecoder};
+use serde_json::Value;
 use std::ffi::OsStr;
 use std::fs::File;
 use std::io::{self, BufRead, BufReader, Read, Seek, SeekFrom};
@@ -155,6 +156,11 @@ fn wanted_file(agent: Agent, path: &Path, depth: u8) -> bool {
         Agent::Cline => cline::wanted_file(path, depth),
         Agent::OpenCode => false,
     }
+}
+
+/// A file beside a transcript is written anew each time, so it can be caught half written. Then what is known stays.
+pub(crate) fn read_json(path: &Path) -> Value {
+    std::fs::read(path).ok().and_then(|text| serde_json::from_slice(&text).ok()).unwrap_or_default()
 }
 
 /// Codex compresses a transcript after a week without use, and unpacks it again when its session goes on.

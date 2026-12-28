@@ -1,7 +1,7 @@
 use super::*;
 use crate::edits::{What, wrote};
 use crate::ingest::{Agent, Ingester, transcripts};
-use crate::steps::{self, stretch};
+use crate::steps::{self, Kind, stretch};
 use crate::store::Store;
 use crate::turns::{Why, paused};
 

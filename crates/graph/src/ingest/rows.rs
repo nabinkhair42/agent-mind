@@ -5,7 +5,7 @@ use super::files::Agent;
 use super::{Pass, copilot_helper};
 use crate::models::Choice;
 use crate::secrets::clean;
-use crate::steps::thought;
+use crate::steps::{Kind, antigravity_call, thought, tool};
 use crate::store::clean_body;
 use crate::team::signed;
 use crate::turns::{Rights, Why};
@@ -327,13 +327,8 @@ pub(super) fn antigravity_events(row: &Value, pass: &mut Pass) -> Vec<Event> {
     }
     for call in row["tool_calls"].as_array().into_iter().flatten() {
         out.push(Event::Worked);
-        let args =
-            ["args", "parameters", "input"].iter().map(|k| &call[*k]).find(|a| a.is_object()).unwrap_or(&Value::Null);
-        if let Some(path) =
-            args["Path"].as_str().filter(|_| matches!(call["name"].as_str(), Some("edit_file" | "write_file")))
-        {
-            out.push(Event::Edited(path.to_string()));
-        }
+        let (name, args) = antigravity_call(call);
+        out.extend(edited(name, args));
         if let Some(command) = args["CommandLine"].as_str() {
             let cwd = args["Cwd"].as_str().or(row["cwd"].as_str()).unwrap_or_default();
             let output = texts(&call["output"]).chain(texts(&call["result"])).collect::<Vec<_>>().join("\n");
@@ -360,6 +355,14 @@ pub(crate) fn calls(row: &Value) -> impl Iterator<Item = (&str, String)> {
         .chain(grok::command(row))
         .filter(|(_, command)| can_commit(command))
         .map(|(id, command)| (id, command.to_string()))
+}
+
+/// The files that a tool changes. Only a patch names several.
+pub(crate) fn edited(name: &str, input: &Value) -> Vec<Event> {
+    let (Kind::Changed, files) = tool(name, input) else { return Vec::new() };
+    let files =
+        if name.to_ascii_lowercase().contains("patch") { files.split(", ").collect() } else { vec![files.as_str()] };
+    files.into_iter().filter(|file| !file.is_empty()).map(|file| Event::Edited(file.into())).collect()
 }
 
 pub(crate) fn texts(content: &Value) -> impl Iterator<Item = &str> {

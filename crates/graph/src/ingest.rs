@@ -15,13 +15,13 @@ pub use commits::output;
 pub(crate) use commits::{Run, can_commit};
 pub use copilot::helper as copilot_helper;
 pub use files::{ANTIGRAVITY, Agent, open, transcripts};
-pub(crate) use files::{open_alone, packed, parent_session, plain, session_id};
+pub(crate) use files::{open_alone, packed, parent_session, plain, read_json, session_id};
 pub(crate) use pass::{Pass, iso, said_in};
 pub(crate) use project::Project;
 pub use project::main_of_removed;
 use read::Transcript;
 pub(crate) use rows::{
-    Event, calls, claude_events, claude_running, last_used, letter, patched, said, texts, unescape_patch,
+    Event, calls, claude_events, claude_running, edited, last_used, letter, patched, said, texts, unescape_patch,
 };
 
 use crate::cline;

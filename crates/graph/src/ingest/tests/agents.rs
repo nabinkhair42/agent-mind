@@ -263,6 +263,7 @@ fn antigravity_steps_can_repeat_and_the_uncut_log_is_preferred() {
     works["tool_calls"] = json!([
         {"name":"run_command","args":{"CommandLine":"git commit -m x","Cwd":"/none/shop"},"output":"[main 1a2b3c4] Add coupons"},
         {"name":"write_file","args":{"Path":"/none/shop/src/cart.rs"}},
+        {"name":"replace_file_content","args":{"TargetFile":"/none/shop/src/Invoices, March.md"}},
     ]);
     let rows = [
         step(0, "USER_EXPLICIT", "USER_INPUT", "Add coupon support"),
@@ -285,8 +286,8 @@ fn antigravity_steps_can_repeat_and_the_uncut_log_is_preferred() {
     assert_eq!(projects(&store), ["local/shop"]);
     assert_eq!(messages(&store), ["Add coupon support", "Coupons work now"]);
     assert_eq!(
-        column(&store, "SELECT label FROM node WHERE kind IN ('commit', 'file') ORDER BY kind"),
-        ["1a2b3c4 Add coupons", "src/cart.rs"]
+        column(&store, "SELECT label FROM node WHERE kind IN ('commit', 'file') ORDER BY kind, label"),
+        ["1a2b3c4 Add coupons", "src/Invoices, March.md", "src/cart.rs"]
     );
     drop(store);
     std::fs::remove_dir_all(dir).unwrap();
@@ -311,6 +312,8 @@ fn a_patch_names_its_files_however_it_is_escaped() {
             "{input}"
         );
     }
+    let named = |tool: &str, input: Value| edited(tool, &input).len();
+    assert_eq!((named("ApplyPatch", json!({"input": raw})), named("Write", json!({"file_path": "a, b.md"}))), (2, 1));
 }
 
 #[test]

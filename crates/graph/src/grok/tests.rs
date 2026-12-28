@@ -1,6 +1,6 @@
 use super::*;
 use crate::ingest::{Agent, Ingester, transcripts};
-use crate::steps;
+use crate::steps::{self, Kind};
 use crate::store::Store;
 
 fn setup(name: &str) -> (PathBuf, Store) {

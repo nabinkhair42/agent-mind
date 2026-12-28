@@ -3,7 +3,7 @@
 //! login it is as that program says it. It never looks for a login there.
 
 use crate::error::Res;
-use crate::ingest::Agent;
+use crate::ingest::{Agent, read_json};
 use crate::store::held;
 use rusqlite::Connection;
 use serde_json::{Value, json};
@@ -146,7 +146,7 @@ fn folders(data: &Path) -> PathBuf {
 /// Whose each login is, by the id of the account, or by the agent for the usual one, which also has its given name here.
 /// Only for the eyes of this person: it never leaves the computer.
 fn logins(data: &Path) -> Value {
-    fs::read(data.join("logins.json")).ok().and_then(|text| serde_json::from_slice(&text).ok()).unwrap_or_default()
+    read_json(&data.join("logins.json"))
 }
 
 fn given(logins: &Value, agent: Agent) -> &str {

@@ -44,7 +44,7 @@ fn a_session_of_the_editor_is_read() {
             row(4, json!({"type":"agent_note","content":"hidden note"})),
             row(5, json!({"type":"assistant","operationType":"Say","content":"Working on it"})),
             tool(6, "1", "fs_write", json!({"path":"src/cart.rs","text":"x"})),
-            tool(7, "2", "str_replace", json!({"path":"/none/shop/src/coupon.rs"})),
+            tool(7, "2", "strReplace", json!({"path":"/none/shop/src/coupon.rs"})),
             tool(8, "3", "delete_file", json!({"targetFile":"src/old.rs"})),
             tool(9, "4", "read_file", json!({"path":"src/only_read.rs"})),
             row(
