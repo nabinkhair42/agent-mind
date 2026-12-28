@@ -5,7 +5,7 @@ use crate::ui::parts::{self, Tone, sign};
 use crate::ui::preview::here;
 use crate::ui::session_menu::{self, Asked, Of, What};
 use crate::ui::{now, panel, secret};
-use agentmind_desktop::app::{Size as Changed, no_answer};
+use agentmind_desktop::app::{Other, Size as Changed, no_answer};
 use agentmind_desktop::board::Column;
 use agentmind_desktop::graph::Session;
 use agentmind_desktop::words;
@@ -60,7 +60,8 @@ impl Board {
             _ if silent => vec![self.way_out(ask(What::SendAgain), None, cx)],
             None => Vec::new(),
             Some(_) => {
-                let accounts = self.shared.other_accounts(session).into_iter().map(|login| {
+                let free = self.shared.other_accounts(session).into_iter().filter(|other| other.full.is_none());
+                let accounts = free.map(|Other { login, .. }| {
                     (Asked { at: login.id.clone(), ..ask(What::OtherAccount) }, Some(words::go_on_as(&login)))
                 });
                 let next = self.shared.next_agent(session).map(|_| (ask(What::HandOver), None));

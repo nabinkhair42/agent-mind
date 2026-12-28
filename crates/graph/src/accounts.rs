@@ -295,6 +295,11 @@ pub(crate) fn of_graph(conn: &Connection, transcript: &Path) -> Result<Option<Ac
     folder_of(conn).map_or(Ok(None), |data| of(data, transcript))
 }
 
+/// Whether the person added one to those that the agent has anyway.
+pub(crate) fn several(conn: &Connection, agent: Agent) -> bool {
+    folder_of(conn).is_some_and(|data| all(data).iter().any(|account| account.agent == agent))
+}
+
 /// The account of every session here whose agent has several.
 pub fn by_session(conn: &Connection) -> rusqlite::Result<HashMap<String, Login>> {
     let Some(known) = folder_of(conn).map(Accounts::read).filter(|known| !known.all.is_empty()) else {

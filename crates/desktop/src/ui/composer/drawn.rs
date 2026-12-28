@@ -10,7 +10,7 @@ use crate::ui::parts;
 use crate::ui::picker::{self, Looks};
 use crate::ui::popup::Opens;
 use crate::ui::{SendNow, StopEditing, folder, icons, session_menu};
-use agentmind_desktop::app::{Blocked, Mode};
+use agentmind_desktop::app::{Blocked, Mode, Other};
 use agentmind_desktop::drafts::Another;
 use agentmind_desktop::graph::{Agent, Paused, Session, State};
 use agentmind_desktop::keeper::{self, Able, Turn};
@@ -128,9 +128,10 @@ impl Composer {
     /// text and what can be chosen.
     fn told(&self, now: &Now, notice: Option<Notice>, held: bool, cx: &mut Context<Self>) -> Option<Div> {
         let credit = matches!(now.session.paused, Some(Paused::Credit { .. })) && now.session.earlier_one().is_none();
-        let accounts = if credit { self.shared.other_accounts(&now.session) } else { Vec::new() };
         // There is room for one. The menu of the title has all of them.
-        let account = accounts.into_iter().next().map(|login| {
+        let best = credit.then(|| self.shared.other_accounts(&now.session)).and_then(|all| all.into_iter().next());
+        let full = best.as_ref().and_then(|other| Some((other.login.clone(), other.full.clone()?)));
+        let account = best.filter(|other| other.full.is_none()).map(|Other { login, .. }| {
             let name = SharedString::from(words::go_on_as(&login));
             small_button(name.clone(), name, cx)
                 .on_click(cx.listener(move |_, _, _, cx| cx.emit(Did::OtherAccount(login.id.clone()))))
@@ -141,6 +142,12 @@ impl Composer {
             // The follow-up that waits says already that the credit is used up.
             .or_else(|| account.as_ref().filter(|_| held).map(|_| say("Another account can go on".into())))
             .or_else(|| account.as_ref().and_then(|_| words::out_of_credit(&now.session, &self.today)).map(say))
+            .or_else(|| {
+                let (login, until) = full.as_ref()?;
+                let sooner = words::free_sooner(&now.session, login, until, &self.today)?;
+                let credit = words::out_of_credit(&now.session, &self.today).filter(|_| !held);
+                Some(say(credit.into_iter().chain([sooner]).collect::<Vec<_>>().join(". ")))
+            })
             .or_else(|| {
                 let why = now.sentence.clone().filter(|_| !now.takes && !now.editing)?;
                 let step = (!Self::is_gone(&now.session)).then_some(Step::OpenIn);

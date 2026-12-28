@@ -42,11 +42,26 @@ pub struct Span {
     pub until: Option<(i64, String)>,
 }
 
+/// An account that can go on with a session of another one.
+#[derive(Clone, PartialEq, Debug)]
+pub struct Other {
+    pub login: Login,
+    /// It has nothing left until then: the local time, as in `Span`.
+    pub full: Option<String>,
+}
+
 /// How long an answer is good for. Asking often can end a login.
 pub(super) const GOOD: Duration = Duration::from_secs(5 * 60);
 pub(super) static ASKED: Mutex<BTreeMap<String, Instant>> = Mutex::new(BTreeMap::new());
 
 impl App {
+    /// The other accounts of an agent that somebody is signed in to: first the one with the most left, and last those with
+    /// nothing. `own` is as in `Login::id`. Only looks at what is in memory, so the window's thread can call it.
+    pub fn others(&self, agent: Agent, own: Option<&str>) -> Vec<Other> {
+        let logins = self.accounts(agent).into_iter().filter(|login| login.id.as_deref() != own && !login.empty);
+        by_room(logins.collect(), &held(&self.left), agent, live::now())
+    }
+
     /// Where an agent has several accounts, asks its own program what is left of each: one that nothing was sent to says it
     /// nowhere else. Only when the person looks. Takes seconds, and returns whether somebody was asked.
     pub fn ask_limits(&self) -> bool {
@@ -71,10 +86,16 @@ impl App {
                 });
             }
         });
+        if !due.is_empty()
+            && let Ok(graph) = self.graph()
+            && let Ok(left) = self.subscriptions_on(&graph.adder().conn, None)
+        {
+            *held(&self.left) = left;
+        }
         !due.is_empty()
     }
 
-    fn ask_limit(&self, agent: Agent, id: Option<&str>) -> Reply<()> {
+    pub(super) fn ask_limit(&self, agent: Agent, id: Option<&str>) -> Reply<()> {
         let account = self.account(agent, id)?;
         let answer = accounts::usage(agent, account.as_ref().map(|account| &*account.folder)).map_err(text)?;
         usage::answered(&mut self.graph()?.adder().conn, agent, account, &answer).map_err(text)
@@ -112,6 +133,26 @@ impl App {
     }
 }
 
+fn by_room(logins: Vec<Login>, left: &[Allowance], agent: Agent, now: i64) -> Vec<Other> {
+    let mut all: Vec<_> = logins
+        .into_iter()
+        .map(|login| {
+            let own = |left: &&Allowance| {
+                left.agent == agent && left.account.as_ref().is_some_and(|account| account.id == login.id)
+            };
+            let windows = left.iter().find(own).map(|left| &*left.windows);
+            let runs = |span: &&Span| span.minutes > 0 && span.until.as_ref().is_some_and(|(until, _)| *until > now);
+            let running = || windows.unwrap_or_default().iter().filter(runs);
+            let full = running().filter(|span| span.used >= Some(100)).filter_map(|span| span.until.clone()).max();
+            // One that nobody knows anything about comes after those that surely have something left.
+            let used = windows.map_or(100, |_| running().filter_map(|span| span.used).max().unwrap_or(0));
+            (full.as_ref().map(|(until, _)| *until), used, Other { login, full: full.map(|(_, at)| at) })
+        })
+        .collect();
+    all.sort_by_key(|(full, used, _)| (*full, *used));
+    all.into_iter().map(|(.., other)| other).collect()
+}
+
 /// `limits` are by agent and account.
 fn read(conn: &Connection, limits: Vec<Limit>, known: Option<&Accounts>) -> Result<Vec<Allowance>> {
     let now = live::now();
@@ -133,4 +174,42 @@ fn read(conn: &Connection, limits: Vec<Limit>, known: Option<&Accounts>) -> Resu
         }
     }
     Ok(all)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::app::Who;
+
+    #[test]
+    fn the_account_with_the_most_left_goes_on() {
+        let login =
+            |id: &str| Login { id: Some(id.into()), name: id.into(), given: true, who: Who::default(), empty: false };
+        let has = |id: &str, windows: &[(i64, i64, i64)]| Allowance {
+            agent: Agent::Claude,
+            account: Some(login(id)),
+            at: 0,
+            windows: windows
+                .iter()
+                .map(|&(minutes, used, until)| Span {
+                    minutes,
+                    used: Some(used),
+                    until: Some((until, until.to_string())),
+                })
+                .collect(),
+        };
+        let left = [
+            has("later", &[(300, 100, 2000), (10_080, 100, 9000)]),
+            has("soon", &[(300, 100, 1500), (10_080, 8, 9000)]),
+            has("half", &[(300, 3, 2000), (10_080, 49, 9000)]),
+            has("anew", &[(300, 100, 900), (10_080, 20, 9000)]),
+            // Money that is used up stops no subscription.
+            has("money", &[(300, 1, 2000), (0, 120, 9000)]),
+        ];
+        let logins = ["later", "soon", "unknown", "half", "anew", "money"].map(login).to_vec();
+        let all = by_room(logins, &left, Agent::Claude, 1000);
+        let all: Vec<_> = all.iter().map(|other| (&*other.login.name, other.full.as_deref())).collect();
+        let free = ["money", "anew", "half", "unknown"].map(|name| (name, None));
+        assert_eq!(all, [&free[..], &[("soon", Some("1500")), ("later", Some("9000"))]].concat());
+    }
 }

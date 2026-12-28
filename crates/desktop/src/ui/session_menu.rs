@@ -2,7 +2,7 @@
 
 use super::popup::{At, Item, Row, Take};
 use super::{Shared, folder};
-use agentmind_desktop::app::{hide, shown_path};
+use agentmind_desktop::app::{Other, hide, shown_path};
 use agentmind_desktop::graph::{Session, State};
 use agentmind_desktop::kept::{project_pin, stays};
 use agentmind_desktop::task::{can_fork, forks};
@@ -169,11 +169,12 @@ pub fn rows<T: EventEmitter<Asked>>(from: &Entity<T>, session: &Session, shared:
             let accounts: Vec<Row> = shared
                 .other_accounts(session)
                 .into_iter()
-                .map(|login| {
+                .map(|Other { login, full }| {
                     let (from, id) = (from.clone(), session.id.clone());
                     let asked = Asked { id, what: What::OtherAccount, at: login.id.clone() };
                     let take = move |_: &mut Window, cx: &mut App| from.update(cx, |_, cx| cx.emit(asked.clone()));
-                    Row::Item(Item::new(login.full(), IconName::User, take))
+                    let note = full.map(|until| format!("Full until {}", words::clock(&until, "")).into());
+                    Row::Item(Item { note, ..Item::new(login.full(), IconName::User, take) })
                 })
                 .collect();
             let accounts = (!accounts.is_empty()).then(|| {

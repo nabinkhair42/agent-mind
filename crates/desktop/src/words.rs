@@ -49,6 +49,13 @@ pub fn go_on_as(login: &Login) -> String {
     format!("Continue with {}", login.name)
 }
 
+/// When another account can go on with a session that is out of credit, if that is sooner. `full` is as in `Other`.
+pub fn free_sooner(session: &Session, other: &Login, full: &str, today: &str) -> Option<String> {
+    let Some(Paused::Credit { until }) = &session.paused else { return None };
+    let sooner = until.as_deref().is_none_or(|until| full < until);
+    sooner.then(|| format!("{} has credit again at {}", other.name, clock(full, today)))
+}
+
 /// What the person has to know before another account goes on with a session.
 pub fn other_account(name: &str, agent: Option<Agent>) -> String {
     let how = match agent {

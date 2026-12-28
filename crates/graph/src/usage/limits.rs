@@ -82,6 +82,22 @@ pub fn limits(conn: &Connection) -> Result<Vec<Limit>> {
         .collect()
 }
 
+/// A window that still runs cannot end at another time, so `limits` are of another login. A session of Claude Code keeps the one
+/// that it began with, also after somebody else signed in to its folder.
+fn of_another_login(tx: &Transaction, limits: &[Limit], key: &str, now: i64) -> Result<bool> {
+    // The same end is told a little differently at times.
+    let sql = "SELECT EXISTS (SELECT 1 FROM allowance WHERE agent = ?1 AND minutes = ?2 AND until > ?3 AND abs(until - ?4) > 120)";
+    let mut differs = tx.prepare_cached(sql)?;
+    for limit in limits.iter().filter(|limit| limit.minutes > 0) {
+        if let Some(until) = limit.until
+            && differs.query_row(params![key, limit.minutes, now, until], |r| r.get(0))?
+        {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
 /// What the add-on of Claude Code says: for each window its name, the percent, and when it begins anew, or `-`. `folder` is the
 /// one that Claude Code was started with, if any.
 pub fn claude(conn: &mut Connection, folder: Option<&Path>, told: &[String]) -> Res<()> {
@@ -98,7 +114,13 @@ pub fn claude(conn: &mut Connection, folder: Option<&Path>, told: &[String]) -> 
         let used = used.parse::<f64>().ok().filter(|used| used.is_finite()).ok_or("the percent must be a number")?;
         limits.push(Limit::new(Agent::Claude, minutes, used, live::seconds(until), now));
     }
+    let several = accounts::several(conn, Agent::Claude);
     let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    // With one account nobody asks Claude Code itself, so there the last word counts.
+    let key = account.as_ref().map_or(Agent::Claude.name(), |account| &account.id);
+    if several && of_another_login(&tx, &limits, key, now)? {
+        return Ok(());
+    }
     keep(&tx, limits, account)?;
     Ok(tx.commit()?)
 }
@@ -165,6 +187,27 @@ mod tests {
         assert_eq!(tell("another 5 -"), both, "a window that nobody here knows says nothing about the others");
         assert_eq!(tell("five_hour 1 -"), [(300, 1., None)], "the week is gone");
         assert!(claude(&mut store.conn, None, &["five_hour", "NaN", "-"].map(String::from)).is_err());
+    }
+
+    #[test]
+    fn a_session_with_the_login_from_before_does_not_speak_for_the_new_one() {
+        let dir = std::env::temp_dir().join(format!("agentmind-logins-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut store = Store::open(&dir.join("graph.db")).unwrap();
+        let end = |hours: i64| {
+            let sql = "SELECT strftime('%Y-%m-%dT%H:%M:%SZ', 'now', ?1 || ' hours')";
+            store.conn.query_row(sql, [hours], |r| r.get::<_, String>(0)).unwrap()
+        };
+        let (new, old) = (end(50), end(90));
+        let mut tell = |used: &str, until: &str| {
+            claude(&mut store.conn, None, &["seven_day", used, until].map(String::from)).unwrap();
+            limits(&store.conn).unwrap()[0].used
+        };
+        assert_eq!([tell("48", &old), tell("8", &new)], [48., 8.], "with one account the last word counts");
+        accounts::add(&dir, Agent::Claude, "Work").unwrap();
+        assert_eq!([tell("49", &old), tell("9", &new)], [8., 9.]);
+        drop(store);
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

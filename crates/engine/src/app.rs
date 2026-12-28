@@ -26,7 +26,7 @@ pub use log::Log;
 pub use overview::Overview;
 use overview::apart;
 pub use pictured::Pictured;
-pub use subscriptions::{Allowance, Span};
+pub use subscriptions::{Allowance, Other, Span};
 pub(crate) use talk::{no_steps, note_old_work};
 pub use work::{GONE, shown_path, whole};
 pub(crate) use work::{changed_files, folder};
@@ -94,6 +94,8 @@ pub struct App {
     numbers: Mutex<HashMap<i64, String>>,
     /// Those that the person added. Only this engine changes them.
     accounts: Mutex<Accounts>,
+    /// What is left on this computer, for `others`.
+    left: Mutex<Vec<Allowance>>,
     /// The system frees it when the program ends, also after a crash.
     _lock: File,
 }
@@ -248,6 +250,7 @@ impl App {
             team: Arc::new(Others::new(network, choices.clone())),
             choices,
             numbers: Mutex::default(),
+            left: Mutex::default(),
             work: Mutex::default(),
             shown: Mutex::default(),
             known: Mutex::default(),

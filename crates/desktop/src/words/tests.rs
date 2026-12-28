@@ -346,6 +346,10 @@ fn the_box_says_only_what_changes_what_happens_to_a_message() {
         out_of_credit(&Session { resumes: true, ..credit.clone() }, "2026-01-31").unwrap(),
         "Continues at 14:05"
     );
+    let other = Login { id: None, name: "Work".into(), given: true, who: Default::default(), empty: false };
+    let sooner = |full| free_sooner(&credit, &other, full, "2026-01-31");
+    assert_eq!(sooner("2026-01-31 12:30").unwrap(), "Work has credit again at 12:30");
+    assert_eq!(sooner("2026-01-31 15:00"), None);
     assert_eq!(out_of_credit(&codex, ""), None, "it was stopped");
     let there = Session { computer: Some("Ben".into()), ..codex };
     assert_eq!(says(&there, one), Some(("Codex was stopped there".into(), None)));

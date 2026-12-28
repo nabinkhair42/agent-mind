@@ -62,6 +62,7 @@ impl App {
         let agents_working = graph::agents_working(&store.conn, &live).map_err(text)?;
         let computers = store.computers().map_err(text)?;
         *held(&self.numbers) = computers.iter().map(|(n, (id, _))| (*n, id.clone())).collect();
+        *held(&self.left) = self.subscriptions_on(&store.conn, None)?;
         let mut queues = self.agents.queues(&store).map_err(text)?;
         let rights = turns::rights(&store.conn).map_err(text)?;
         let (paused, resumes) = (self.agents.paused(&store, &live).map_err(text)?, self.agents.resumes());

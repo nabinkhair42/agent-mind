@@ -44,7 +44,7 @@ pub use icons::Icons;
 pub use shell::Shell;
 
 use crate::theme;
-use agentmind_desktop::app::{App as Backend, Login};
+use agentmind_desktop::app::{App as Backend, Other};
 use agentmind_desktop::drafts::Drafts;
 use agentmind_desktop::graph::{Agent, Hit, Session};
 use agentmind_desktop::kept::Kept;
@@ -215,9 +215,9 @@ impl Shared {
 
     /// The other accounts that can go on with a session, only for one of this device whose agent has several. AgentMind offers
     /// several only where the terms of the provider do not forbid it (`docs/adr/0029`).
-    pub fn other_accounts(&self, session: &Session) -> Vec<Login> {
+    pub fn other_accounts(&self, session: &Session) -> Vec<Other> {
         let Some((agent, own)) = session.agent.zip(session.account.as_ref()) else { return Vec::new() };
-        self.backend.accounts(agent).into_iter().filter(|login| login.id != own.id && !login.empty).collect()
+        self.backend.others(agent, own.id.as_deref())
     }
 
     /// The shells of a session on this device. One starts now if there is none.

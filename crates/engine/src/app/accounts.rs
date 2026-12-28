@@ -97,6 +97,13 @@ impl App {
             && accounts::note_who(&self.folders.data, agent, id, &who).map_err(text)?
         {
             self.changed_accounts();
+            // What is known of its limits can be of the login from before.
+            usage::forget_limits(&self.graph()?.adder().conn, key).map_err(text)?;
+            if self.accounts(agent).len() > 1
+                && let Err(e) = self.ask_limit(agent, id)
+            {
+                eprintln!("agentmind: {} did not say what is left: {}", agent.name(), hide(&e));
+            }
         }
         Ok(signed_in)
     }

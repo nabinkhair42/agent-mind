@@ -26,7 +26,7 @@ use super::popup::Opener;
 use super::{Shared, now};
 use agentmind_desktop::app::{Allowance, Followup, Model, Modes, Reply, Usage};
 use agentmind_desktop::drafts::{Look, Pending};
-use agentmind_desktop::graph::{Agent, Permission, Session};
+use agentmind_desktop::graph::{Agent, Paused, Permission, Session};
 use agentmind_desktop::keeper::{self, Turn};
 use agentmind_desktop::settings::change_add_on;
 use agentmind_desktop::words::{self, AddOn};
@@ -217,7 +217,12 @@ impl Composer {
         if self.session.as_ref().is_some_and(|s| s.computer != session.computer) {
             self.others.clear(); // An agent can offer other models there.
         }
+        let out = |session: &Session| matches!(session.paused, Some(Paused::Credit { .. }));
+        let ran_out = out(&session) && (other || !self.session.as_ref().is_some_and(|session| out(session)));
         self.session = Some(session);
+        if ran_out {
+            self.ask_accounts(cx);
+        }
         if other {
             self.all = Vec::new();
             self.queue = Vec::new();
@@ -240,6 +245,20 @@ impl Composer {
             self.ask_modes(cx);
         }
         cx.notify();
+    }
+
+    /// Which other account has something left can have changed since somebody asked.
+    fn ask_accounts(&self, cx: &mut Context<Self>) {
+        if self.session.as_ref().is_none_or(|session| self.shared.other_accounts(session).is_empty()) {
+            return;
+        }
+        let backend = self.shared.backend.clone();
+        cx.spawn(async move |this, cx| {
+            if cx.background_spawn(async move { backend.ask_limits() }).await {
+                let _ = this.update(cx, |_, cx| cx.notify());
+            }
+        })
+        .detach();
     }
 
     /// Which turn runs, as the live line has it, and whether that saw the last one end.

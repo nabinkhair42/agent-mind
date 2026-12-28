@@ -129,7 +129,9 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(login) = self.shared.other_accounts(&session).into_iter().find(|login| login.id == account) else {
+        let Some(login) =
+            self.shared.other_accounts(&session).into_iter().map(|other| other.login).find(|login| login.id == account)
+        else {
             return;
         };
         let this = cx.weak_entity();
