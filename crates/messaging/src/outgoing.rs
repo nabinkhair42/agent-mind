@@ -151,9 +151,9 @@ pub fn from_teammates(store: &Store) -> Res<FromTeammates> {
     Ok(store.conn.query_row(sql, [], row)?)
 }
 
-/// Another computer remembers a request for 7 days, so it can also not say later what became of it, and what may have arrived there must not go again after that. The day
-/// less is for clocks that change. And what nobody could take for a week is probably no longer wanted, here too.
-/// Returns how many failed.
+/// Another computer remembers a request for 7 days. After that it cannot say what became of it, and what may be there
+/// must not go again. The day less is for clocks that change. What nobody could take for a week is probably no longer
+/// wanted, here too. Returns how many failed.
 pub fn fail_old(store: &Store) -> Res<usize> {
     let failed = store.conn.execute(
         &format!(

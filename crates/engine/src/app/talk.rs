@@ -266,8 +266,7 @@ pub(crate) fn no_steps(near: &Near) -> Option<String> {
 }
 
 /// A session from before the graph noted thoughts, steps and turns gets them once, when somebody opens it. Says whether
-/// it was one. The graph is
-/// free for others while its transcript is read.
+/// it was one. The graph is free for others while its transcript is read.
 pub(crate) fn note_old_work(store: &Mutex<Store>, session: &str) -> crate::error::Res<bool> {
     let Some(old) = steps::unnoted(&held(store).conn, session)? else { return Ok(false) };
     if let Some(notes) = old.read()? {

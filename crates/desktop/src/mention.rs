@@ -210,8 +210,7 @@ pub fn sentence(text: &str) -> &str {
     &text[..end.unwrap_or(text.len())]
 }
 
-/// A sent text as the window shows it, in Markdown: the files and sessions that it names stand out as in the box, and the
-/// quotes below it, which tell the agent about those sessions, are left out.
+/// The same in Markdown, as the window shows it: the files and sessions that it names stand out as in the box.
 pub fn told(text: &str) -> String {
     let mut end = text.len();
     let mut from = 0;

@@ -46,7 +46,7 @@ impl Ingester {
         Ok(pass.did(tx, "edited", &id, at)?)
     }
 
-    /// Writes the session and its project, and returns the node of the project.
+    /// Returns the node of the project.
     pub(crate) fn put_session(&mut self, tx: &Transaction, pass: &mut Pass, used: &Choice, at: &str) -> Res<String> {
         let project = self.project(tx, &pass.src.cwd)?;
         let title = if pass.src.title.is_empty() { "Untitled session" } else { &pass.src.title };

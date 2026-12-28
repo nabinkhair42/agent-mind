@@ -34,7 +34,7 @@ pub const SMALL_RADIUS: Pixels = px(4.);
 /// A panel: a grey tray around a raised surface. The space between them is the difference of the corners.
 pub const TRAY_RADIUS: Pixels = px(13.);
 pub const SURFACE_RADIUS: Pixels = px(9.);
-/// Buttons, with the sizes, paddings and corners of Tallwatch: the usual height, that of a row or a toast, and the space beside their words.
+/// Buttons, as in Tallwatch: the usual height, that of a row or a toast, and the space beside their words.
 pub const BUTTON: Pixels = px(32.);
 pub const SMALL_BUTTON: Pixels = px(28.);
 pub const BUTTON_SIDE: Pixels = px(10.);

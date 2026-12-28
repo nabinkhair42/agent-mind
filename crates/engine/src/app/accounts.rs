@@ -35,9 +35,8 @@ impl App {
         accounts::variable(agent).is_some()
     }
 
-    /// Adds an account with a folder of its own. Nobody is signed in to it yet, and until then it has no name. `place` is as in `messaging::add_mod`: a new
-    /// account of Claude Code gets the add-on when the usual one has it. That can take a minute, and the account is there
-    /// also when it fails.
+    /// The new account has no name until somebody signs in to it. `place` is as in `messaging::add_mod`: one of Claude
+    /// Code gets the add-on when the usual one has it. That can take a minute, and when it fails the account is there.
     pub fn add_account(&self, agent: Agent, place: Option<(&Path, &Path)>) -> Reply<String> {
         // One in which nobody signed in is still free.
         if let Some(id) = self.accounts(agent).into_iter().find(|login| login.empty).and_then(|login| login.id) {
@@ -76,7 +75,7 @@ impl App {
         accounts::chosen(&self.folders.data, agent, id).map_err(text)
     }
 
-    /// Asks the agent's own program whether somebody is signed in to an account, and keeps whose login it is. Can take ten seconds.
+    /// Asks the agent's own program whether somebody is signed in, and keeps whose login it is. Can take ten seconds.
     /// Only when the person looks, because asking often can end a login: a yes is good for some minutes, unless `again`.
     pub fn signed_in(&self, agent: Agent, id: Option<&str>, again: bool) -> Reply<bool> {
         let key = id.unwrap_or(agent.name());

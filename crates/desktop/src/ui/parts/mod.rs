@@ -58,8 +58,8 @@ pub fn fade_sides(left: Pixels, right: Pixels, ground: Hsla) -> impl Iterator<It
     left.into_iter().chain((right > px(0.5)).then(|| fade(270.).right_0()))
 }
 
-/// What is scrolled away fades at the edge above and below, as with Tallwatch's `scroll-fade`. `ground` is the color behind
-/// the list, and `round` how round its corners are. Stands after it in the same place, because the list knows how far it is scrolled only once it was painted.
+/// What is scrolled away fades, as with Tallwatch's `scroll-fade`. `ground` is the color behind the list. Stands after
+/// it in the same place, because the list knows how far it is scrolled only once it was painted.
 pub fn fades<S: ScrollbarHandle + Clone>(scroll: &S, ground: Hsla, round: Pixels) -> impl IntoElement + use<S> {
     let scroll = scroll.clone();
     let paint = move |area: Bounds<Pixels>, (), window: &mut Window, _: &mut App| {

@@ -88,7 +88,7 @@ struct Door {
     theirs: String,
 }
 
-/// The lines of all pages, the newest first. The same session can be open here and on another device, whose page is followed from here too.
+/// The lines of all pages, the newest first. The page of another device that shows the session has one here too.
 static DOORS: Mutex<Vec<(PathBuf, String)>> = Mutex::new(Vec::new());
 
 /// Writes the lines for one session, and nothing that a killed AgentMind left there. The child never sees half of them.

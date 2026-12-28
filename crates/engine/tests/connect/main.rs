@@ -132,7 +132,7 @@ impl Computer {
 }
 
 impl Computer {
-    /// The follow-ups for a session here or, with `far`, on the other computer: their words, how far they got, and why they failed.
+    /// Of a session here or, with `far`, on the other computer: the words, how far they got, and why they failed.
     fn queue(&self, n: u8, far: bool) -> Vec<(String, Option<Way>, Option<String>)> {
         let id = if far { format!("session:@1/{}", session(n)) } else { format!("session:{}", session(n)) };
         self.app.detail(&id).unwrap().queue.into_iter().map(|f| (f.text, f.to.map(|(_, way)| way), f.failed)).collect()

@@ -45,8 +45,7 @@ pub fn field(ringed: bool, cx: &App) -> Div {
         .when(ringed, |d| d.shadow(vec![parts::outline(cx)]))
 }
 
-/// The text itself. It takes pictures and files while it is
-/// `open`.
+/// It takes pictures and files while it is `open`.
 pub fn writing(text: &Entity<TextareaState>, chooser: &Entity<Chooser>, open: bool) -> Textarea {
     let field = chooser::with_chips(Textarea::new(text), chooser);
     let to = chooser.clone();
@@ -231,7 +230,7 @@ pub(super) fn small_button(id: impl Into<ElementId>, label: impl Into<SharedStri
     parts::small(parts::normal(id, label))
 }
 
-/// The round button at the end of the box. Grey while there is nothing to send, but always a button.
+/// Grey while there is nothing to send, but always a button.
 pub fn send_button(words: impl Into<SharedString>, ready: bool, cx: &App) -> Button {
     let theme = cx.theme();
     Button::new("send")

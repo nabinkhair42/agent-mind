@@ -56,7 +56,8 @@ pub fn starts(folder: &Path) -> Res<Vec<String>> {
 }
 
 /// Makes a worktree at `root` with a new branch that begins at `start`, one of `starts`. When that is checked out in
-/// `folder`, what is not committed there comes along, and so do the files of `.worktreeinclude`. Returns the folder in it that is the same as `folder`.
+/// `folder`, what is not committed there comes along, and so do the files of `.worktreeinclude`. Returns the folder in
+/// it that is the same as `folder`.
 pub fn make(folder: &Path, start: &str, root: &Path, branch: &str) -> Res<PathBuf> {
     let repo = Repo::open(folder)?.patient();
     let commit = repo.commit(start)?.ok_or("That branch is no longer there. Choose another one.")?;

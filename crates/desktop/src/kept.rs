@@ -1,5 +1,5 @@
-//! What the person did with single sessions: pinned, named, archived, and left unread, and the projects they pinned or folded. Kept on this computer only, never in the
-//! files of an agent.
+//! The sessions that the person pinned, named, archived or left unread, and the projects they pinned or folded. Kept on
+//! this computer only, never in the files of an agent.
 
 use crate::app::hide;
 use crate::board::Column;
@@ -233,7 +233,6 @@ impl Kept {
         self.archived.len() < before
     }
 
-    /// The sessions with the names that the person gave them.
     pub fn named(&self, sessions: &[Arc<Session>]) -> Vec<Arc<Session>> {
         let name = |s: &Arc<Session>| match self.names.get(&s.id) {
             Some(name) => Arc::new(Session { title: name.clone(), ..Session::clone(s) }),

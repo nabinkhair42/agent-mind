@@ -229,7 +229,6 @@ impl SessionView {
         }
     }
 
-    /// The page of a new task, which has no session yet.
     pub fn for_task(shared: Shared, task: Entity<NewTask>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let mut this = Self::new(shared, Arc::default(), window, cx);
         this._watch.push(cx.observe_in(&task, window, |this, _, window, cx| this.follow_task(window, cx)));
@@ -441,7 +440,6 @@ impl SessionView {
         });
     }
 
-    /// Only while the conversation is on the screen.
     pub fn step_question(&mut self, step: isize, window: &Window, cx: &mut Context<Self>) {
         if !self.covered(window) {
             self.marks.update(cx, |m, cx| m.step(step, cx));

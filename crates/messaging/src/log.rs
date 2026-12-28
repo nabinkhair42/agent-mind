@@ -175,7 +175,6 @@ fn write(
     Ok(())
 }
 
-/// How AgentMind reaches a session.
 fn way(db: &Connection, agent: Agent, session: &str, path: &str) -> &'static str {
     match agent {
         _ if crate::line::has(session) || acp::takes(path) => "a program of AgentMind",
@@ -275,7 +274,6 @@ pub(crate) fn tend(store: &Store) -> Res<()> {
     Ok(())
 }
 
-/// What an agent said to one follow-up.
 struct Answers {
     to: i64,
     session: String,

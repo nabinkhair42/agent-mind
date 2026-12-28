@@ -389,8 +389,8 @@ fn shot(backend: &Arc<Backend>, (whose, ix): (&Whose, usize), name: String) -> S
     })
 }
 
-/// The `count` pictures that a person sent with a message, or that came back from a step. Each has its place from the start, so nothing jumps. Those on
-/// another computer are words until it gave them. `spot` is where they stand.
+/// The `count` pictures of a message or a step. Each has its place from the start, so nothing jumps. Those on another
+/// computer are words until it gave them. `spot` is where they stand.
 pub fn small_pictures(files: &Entity<Files>, spot: &Spot, whose: &Whose, count: usize, cx: &App) -> Stateful<Div> {
     // Else the pictures of two messages have the same ids, and one takes the clicks of the other.
     let row = h_flex().id(ElementId::from(format!("pictures-{whose:?}"))).flex_wrap().gap(theme::CLOSE);

@@ -207,7 +207,7 @@ pub fn rows<T: EventEmitter<Asked>>(from: &Entity<T>, session: &Session, shared:
     rows
 }
 
-/// The sessions of a project that `What::ArchiveAll` or `What::DeleteAll` takes: of those in the lists, what `rows` offers for each.
+/// What `What::ArchiveAll` or `What::DeleteAll` takes: of the sessions in the lists, those for which `rows` offers it.
 pub fn all_of(what: What, project: &str, shared: &Shared) -> Vec<Arc<Session>> {
     let (kept, sessions) = (shared.kept(), shared.sessions.borrow());
     let of = sessions.iter().filter(|s| s.project == project && !kept.archived.contains_key(&s.id));

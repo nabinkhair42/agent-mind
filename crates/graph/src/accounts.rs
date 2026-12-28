@@ -102,7 +102,7 @@ impl Accounts {
         Self { data: data.into(), all: all(data), logins: logins(data) }
     }
 
-    /// The accounts of an agent, the usual one first.
+    /// The usual one first.
     pub fn logins(&self, agent: Agent) -> Vec<Login> {
         let who = |key: &str| {
             let of = |what: &str| self.logins[key][what].as_str().unwrap_or_default().to_string();
@@ -153,7 +153,7 @@ fn given(logins: &Value, agent: Agent) -> &str {
     logins[agent.name()]["given"].as_str().unwrap_or_default()
 }
 
-/// Changes what is known about one login. Returns whether anything is new.
+/// Returns whether anything is new.
 fn note(data: &Path, key: &str, change: impl FnOnce(&mut Value)) -> Res<bool> {
     let before = logins(data);
     let mut now = if before.is_object() { before.clone() } else { json!({}) };
@@ -164,7 +164,7 @@ fn note(data: &Path, key: &str, change: impl FnOnce(&mut Value)) -> Res<bool> {
     Ok(now != before)
 }
 
-/// Keeps whose login an account is. None is the usual one.
+/// None is the usual account.
 pub fn note_who(data: &Path, agent: Agent, id: Option<&str>, who: &Who) -> Res<bool> {
     let _one = held(&CHANGING);
     note(data, id.unwrap_or(agent.name()), |login| {

@@ -16,7 +16,7 @@ use gpui_kit::component::{ActiveTheme as _, TitleBar, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
-/// How the panel stood beside a task: the tab in front if it was open, whether there are shells, and whether the person worked in it.
+/// How the panel stood beside a task: the tab in front if it was open, and whether the person worked `within` it.
 pub struct Stood {
     front: Option<Tab>,
     shells: bool,
@@ -261,7 +261,7 @@ impl SessionView {
         }
     }
 
-    /// The changes, the commits, the files, the terminal and the agents, each behind a tab. Without one, what can be opened.
+    /// Without a tab, what can be opened.
     pub(super) fn side(&self, window: &Window, cx: &mut Context<Self>) -> Div {
         let canvas = cx.theme().title_bar;
         let bar = (!self.in_one_row(window)).then(|| {

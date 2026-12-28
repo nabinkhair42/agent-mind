@@ -96,7 +96,7 @@ pub struct Menu {
     lit: Vec<Option<usize>>,
     panels: Vec<Bounds<Pixels>>,
     scrolls: Vec<ScrollHandle>,
-    /// The least height of the first one. While something is looked for it does not shrink, so no row moves away from the pointer.
+    /// The least height of the first one: while something is looked for, no row moves away from the pointer.
     high: Pixels,
     focus: FocusHandle,
     trail: VecDeque<Point<Pixels>>,

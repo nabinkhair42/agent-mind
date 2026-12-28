@@ -74,8 +74,8 @@ impl Agent {
 /// The folders Antigravity's programs have in Google's.
 pub const ANTIGRAVITY: [&str; 3] = ["antigravity", "antigravity-cli", "antigravity-ide"];
 
-/// Transcript files in the agents' home folders, for Cline in its folder of sessions. A session comes before its subagents, which sit in a folder
-/// named after it. A missing folder just means that agent is not installed.
+/// In the agents' home folders, for Cline in its folder of sessions. A session comes before its subagents, which sit in
+/// a folder named after it. A missing folder just means that agent is not installed.
 pub fn transcripts(homes: &[(Agent, &Path)]) -> Vec<(Agent, PathBuf)> {
     let mut found = Vec::new();
     for &(agent, home) in homes {

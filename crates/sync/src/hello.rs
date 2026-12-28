@@ -80,7 +80,6 @@ impl Log {
     }
 }
 
-/// A network that this computer is in.
 #[derive(Clone)]
 pub(crate) struct Net {
     on: String,

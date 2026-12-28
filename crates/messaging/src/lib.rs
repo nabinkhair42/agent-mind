@@ -102,7 +102,6 @@ pub struct Homes {
     pub vscode: PathBuf,
 }
 
-/// An agent session that is running on this machine right now.
 #[derive(Debug, Clone, PartialEq)]
 pub struct LiveSession {
     pub agent: Agent,
@@ -123,7 +122,6 @@ pub struct LiveSession {
     pub joins: bool,
 }
 
-/// What this computer has of an agent.
 #[derive(Debug, Clone, PartialEq)]
 pub enum AgentState {
     NotFound,

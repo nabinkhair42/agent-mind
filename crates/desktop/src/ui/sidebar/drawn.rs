@@ -42,7 +42,7 @@ impl Sidebar {
         ))
     }
 
-    /// What every row shares, and `over` for one that has buttons: that it can be clicked, reached with the arrow keys, and be the page on screen.
+    /// What every row shares, and `over` for one that has buttons.
     pub(super) fn button(
         &self,
         id: impl Into<ElementId>,
@@ -380,7 +380,7 @@ pub(super) fn target(line: &Line) -> Option<Go> {
     }
 }
 
-/// The buttons of a session's row. One that works or needs the person cannot be archived.
+/// One that works or needs the person cannot be archived.
 pub(super) fn buttons(session: &Session) -> &'static [What] {
     if stays(session).is_some() { &[What::Pin] } else { &[What::Pin, What::Archive] }
 }

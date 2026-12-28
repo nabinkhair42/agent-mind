@@ -312,7 +312,7 @@ fn obey(app: &Arc<App>, words: &[&str]) -> Res<String> {
             let found = app.computers().into_iter().find(|c| c.name == *name).ok_or("no such computer")?;
             app.remove(&found.id).map(|()| "removed".into())?
         }
-        // As two people do it: this one looks until it sees a computer of this name, then calls it and types its code, or shows one.
+        // As two people do it: it looks for a computer of this name, calls it and types its code, or shows one.
         ["find", name, part @ ("call" | "wait"), limit] => {
             find(app, name, *part == "call", Duration::from_secs(number(limit)))?
         }

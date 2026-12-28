@@ -356,7 +356,7 @@ impl Ingester {
         Ok(())
     }
 
-    /// Stores one event, the one at the place `nr` of its row. Returns whether the session did something by it.
+    /// `nr` is its place in the row. Returns whether the session did something by it.
     fn event(
         &mut self,
         tx: &Transaction,

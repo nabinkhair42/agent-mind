@@ -402,7 +402,6 @@ pub fn runs_turn(user_data: &Path, session: &str, turn: &str) -> Res<bool> {
     }
 }
 
-/// Answers what the session asks before it uses a tool.
 pub fn permit(user_data: &Path, session: &str, id: &str, answer: &Answer) -> Res<()> {
     let (wanted, id, said) = (session.to_string(), id.to_string(), answer.clone());
     let answer = move |host: Res<Host>| {

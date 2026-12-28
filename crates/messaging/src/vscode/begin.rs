@@ -106,7 +106,6 @@ fn named(host: &mut Host, chat: &str) -> Res<Option<String>> {
     Ok(None)
 }
 
-/// A folder as VS Code names it.
 fn file_uri(path: &str) -> String {
     let path = if cfg!(windows) { path.trim_start_matches(r"\\?\").replace('\\', "/") } else { path.into() };
     let path = coded(&path, "/-._~");

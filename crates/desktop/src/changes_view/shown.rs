@@ -25,7 +25,7 @@ use std::collections::HashSet;
 use std::rc::Rc;
 
 impl Changes {
-    /// Chooses what is compared. It says of each choice what it holds, how much that is, or why it is not possible.
+    /// Chooses what is compared.
     fn scope(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let now = words::scopes()
             .into_iter()

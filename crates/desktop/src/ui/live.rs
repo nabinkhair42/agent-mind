@@ -279,7 +279,7 @@ impl Following {
         Some(end - self.picture.since? - self.picture.waited).filter(|seconds| *seconds > 0 && !self.picture.still)
     }
 
-    /// What it does, or only that it works where the steps below say it or nobody knows. `listed` says that there are steps below.
+    /// What it does, or only that it works where the steps below say it or nobody knows. `listed`: steps stand below.
     pub fn line(&self, listed: bool, view: &Entity<Transcript>, cx: &App) -> Option<Div> {
         let (line, seconds) = (self.picture.line.clone()?, self.seconds());
         let calm = self.picture.calm || self.picture.step && listed;
