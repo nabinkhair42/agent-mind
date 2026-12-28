@@ -77,7 +77,8 @@ pub struct App {
     graph: OnceLock<Graph>,
     pub(crate) agents: Arc<Agents>,
     pub(crate) team: Arc<Others>,
-    /// What teammates' computers told about their messages, by the key here, and whether that is all there will be.
+    /// What teammates' computers told about their messages, by the key here, and whether that is all there will be. Its
+    /// `message` is the time of the message, because the key of a deleted one can go to another one.
     work: Mutex<HashMap<i64, (sync::Work, bool)>>,
     /// The last pictures of teammates' messages, by their ids.
     shown: Mutex<Vec<(String, Vec<Picture>)>>,

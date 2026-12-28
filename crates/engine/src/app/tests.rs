@@ -209,3 +209,33 @@ fn the_names_of_skills_are_known_after_a_restart_too() {
     drop(app); // Windows does not delete an open file.
     std::fs::remove_dir_all(data).unwrap();
 }
+
+/// The database gives the number of a deleted last message to the next one.
+#[test]
+fn what_a_teammate_told_about_a_deleted_message_shows_on_no_other() {
+    let data = std::env::temp_dir().join(format!("agentmind-reused-{}", std::process::id()));
+    std::fs::create_dir_all(&data).unwrap();
+    let app = App::open(Folders { data: data.clone(), ..Folders::default() }).unwrap();
+    app.graph()
+        .unwrap()
+        .store()
+        .conn
+        .execute_batch(
+            "INSERT INTO node(id, kind, label, body, at) VALUES ('session:a', 'session', 'Cart', '', ''), ('message:a', 'message', 'assistant', 'Hi', '2026-01-02T00:00:00.000Z');
+             INSERT INTO edge VALUES ('message:a', 'said_in', 'session:a', '2026-01-02T00:00:00.000Z')",
+        )
+        .unwrap();
+    let shown = || app.messages("session:a", graph::Place::Latest).unwrap().messages.remove(0);
+    let now = shown();
+    let tells = |at: &str| {
+        let work =
+            sync::Work { message: at.into(), thought: Some(("Plans".into(), None, false)), ..Default::default() };
+        app.work.lock().unwrap().insert(now.key, (work, true));
+    };
+    tells("2026-01-01 14:05");
+    assert!(shown().thought.is_none());
+    tells(&now.at);
+    assert!(shown().thought.is_some());
+    drop(app);
+    std::fs::remove_dir_all(data).unwrap();
+}
