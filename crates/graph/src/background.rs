@@ -121,10 +121,7 @@ impl Tasks {
                     }
                 }
             }
-            "user" if row["origin"]["kind"] == "task-notification" => {
-                let text = content.as_str().map_or_else(|| texts(content), String::from);
-                self.told(&text, at);
-            }
+            "user" if row["origin"]["kind"] == "task-notification" => self.told(&texts(content), at),
             "user" => {
                 let came = &row["toolUseResult"];
                 for part in content.as_array().into_iter().flatten().filter(|part| part["type"] == "tool_result") {

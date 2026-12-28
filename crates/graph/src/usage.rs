@@ -87,11 +87,6 @@ impl Tokens {
             reasoning: row.get(from + 4)?,
         })
     }
-
-    /// For agents whose input includes the cache.
-    fn split(input: i64, cached: i64, written: i64, output: i64, reasoning: i64) -> Self {
-        Self { fresh: (input - cached - written).max(0), cached, written, output, reasoning }
-    }
 }
 
 impl AddAssign for Tokens {

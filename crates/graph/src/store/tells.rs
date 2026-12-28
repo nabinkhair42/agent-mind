@@ -362,11 +362,8 @@ impl Store {
             return Ok(String::new());
         }
         let number: Option<i64> = self.conn.prepare_cached(last)?.query_row([session, me], |r| r.get(0)).optional()?;
-        let Some((number, row)) = number.map(|number| self.told_row(number).map(|row| (number, row))).transpose()?
-        else {
-            return Ok(String::new());
-        };
-        let Some(row) = row else { return Ok(String::new()) };
+        let Some(number) = number else { return Ok(String::new()) };
+        let Some(row) = self.told_row(number)? else { return Ok(String::new()) };
         let stand = self.stand(number, &row, self.states()?.as_ref())?;
         Ok(format!("You told it {TELL}{number}. {}. More: `{program} read {TELL}{number}`.\n", stand.state))
     }

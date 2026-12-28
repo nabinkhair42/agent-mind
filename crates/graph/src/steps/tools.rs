@@ -1,5 +1,5 @@
 use super::Kind;
-use crate::ingest::{patched, unescape_patch};
+use crate::ingest::{self, patched, unescape_patch};
 use regex::Regex;
 use serde_json::Value;
 use std::sync::LazyLock;
@@ -182,6 +182,5 @@ pub(crate) fn copilot_end(d: &Value) -> (bool, &str) {
 
 /// It is either a string or a list of parts.
 pub(crate) fn texts(content: &Value) -> String {
-    let parts = content.as_array().into_iter().flatten().filter_map(|part| part["text"].as_str());
-    content.as_str().into_iter().chain(parts).collect::<Vec<_>>().join("\n")
+    ingest::texts(content).collect::<Vec<_>>().join("\n")
 }

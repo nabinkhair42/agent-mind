@@ -332,7 +332,6 @@ impl Turn {
         let thought = self.parts.iter().rfind(|part| part.what == What::Thought).map(shown).unwrap_or_default();
         Live {
             doing: self.doing(),
-            todos: Vec::new(),
             thought: titled(&thought).1.into(),
             steps: self.steps(None),
             told: self.speaks(),
@@ -341,9 +340,8 @@ impl Turn {
             waited: self.waited,
             turn: self.name.clone(),
             permission: self.asks.first().cloned(),
-            answering: false,
             word: self.word.clone(),
-            note: String::new(),
+            ..Live::default()
         }
     }
 }

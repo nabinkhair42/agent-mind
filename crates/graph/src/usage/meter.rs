@@ -2,14 +2,14 @@ use super::limits::{self, Limit};
 use super::{Mode, Tokens};
 use crate::accounts;
 use crate::grok;
-use crate::ingest::{Agent, copilot_helper, open};
+use crate::ingest::{Agent, copilot_helper};
 use crate::live;
 use crate::models::{Choice, is_id};
+use crate::rollout;
 use crate::secrets::clean;
 use rusqlite::{Connection, Result, Transaction, params};
 use serde_json::Value;
 use std::collections::BTreeSet;
-use std::io::BufRead;
 use std::path::{Path, PathBuf};
 
 enum Found {
@@ -222,14 +222,8 @@ impl Meter {
             None => vec![(model, about)],
         };
         for (model, part) in parts {
-            let n = |name: &str| count(&part[name]);
-            let tokens = Tokens::split(
-                n("inputTokens"),
-                n("cachedReadTokens"),
-                n("cacheCreationTokens"),
-                n("outputTokens"),
-                n("reasoningTokens"),
-            );
+            let names = ["inputTokens", "cachedReadTokens", "cacheCreationTokens", "outputTokens", "reasoningTokens"];
+            let tokens = split(part, names);
             // 10,000 to a millionth of a dollar.
             let ticks = part["costUsdTicks"].as_i64().or(about["costUsdTicks"].as_i64().filter(|_| alone));
             let cost = sane(ticks.filter(|_| about["costIsPartial"] != true).unwrap_or_default() / 10_000);
@@ -384,25 +378,26 @@ pub(super) fn opencode(t: &Value) -> Tokens {
     }
 }
 
+/// For agents whose input includes the cache.
+fn split(u: &Value, names: [&str; 5]) -> Tokens {
+    let [input, cached, written, output, reasoning] = names.map(|name| count(&u[name]));
+    Tokens { fresh: (input - cached - written).max(0), cached, written, output, reasoning }
+}
+
 pub(super) fn codex(u: &Value) -> Tokens {
-    let [input, cached, written, output, reasoning] =
-        ["input_tokens", "cached_input_tokens", "cache_write_input_tokens", "output_tokens", "reasoning_output_tokens"]
-            .map(|name| count(&u[name]));
-    Tokens::split(input, cached, written, output, reasoning)
+    split(
+        u,
+        ["input_tokens", "cached_input_tokens", "cache_write_input_tokens", "output_tokens", "reasoning_output_tokens"],
+    )
 }
 
 pub(super) fn copilot(u: &Value) -> Tokens {
-    let [input, cached, written, output, reasoning] =
-        ["inputTokens", "cacheReadTokens", "cacheWriteTokens", "outputTokens", "reasoningTokens"]
-            .map(|name| count(&u[name]));
-    Tokens::split(input, cached, written, output, reasoning)
+    split(u, ["inputTokens", "cacheReadTokens", "cacheWriteTokens", "outputTokens", "reasoningTokens"])
 }
 
 /// The thread it began as a copy of, or itself, and whether it is from before Codex 0.153, the first with records.
 fn begun(path: &Path, session: &str) -> (String, bool) {
-    let mut first = Vec::new();
-    let _ = open(path, 0).and_then(|mut text| text.read_until(b'\n', &mut first));
-    let row: Value = serde_json::from_slice(&first).unwrap_or_default();
+    let row: Value = serde_json::from_slice(&rollout::first_row(path).unwrap_or_default()).unwrap_or_default();
     let p = &row["payload"];
     let from = p["forked_from_id"].as_str().or(p["source"]["subagent"]["thread_spawn"]["parent_thread_id"].as_str());
     let mut version =

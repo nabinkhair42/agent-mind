@@ -69,9 +69,7 @@ impl Pass {
         }
         Ok(())
     }
-}
 
-impl Pass {
     pub(super) fn moved(&mut self, agent: Agent, row: &Value) {
         if agent == Agent::Claude
             && !self.subagent

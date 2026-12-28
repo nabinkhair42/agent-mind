@@ -76,7 +76,7 @@ pub(crate) fn forget_archived(tx: &Transaction) -> rusqlite::Result<()> {
     Ok(())
 }
 
-fn first_row(path: &Path) -> io::Result<Vec<u8>> {
+pub(crate) fn first_row(path: &Path) -> io::Result<Vec<u8>> {
     let mut first = Vec::new();
     open_alone(path, 0)?.read_until(b'\n', &mut first)?;
     Ok(first)

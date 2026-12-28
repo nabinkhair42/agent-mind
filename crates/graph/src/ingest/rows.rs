@@ -5,7 +5,7 @@ use super::files::Agent;
 use super::{Pass, copilot_helper};
 use crate::models::Choice;
 use crate::secrets::clean;
-use crate::steps::{Kind, antigravity_call, thought, tool};
+use crate::steps::{self, Kind, antigravity_call, thought, tool};
 use crate::store::clean_body;
 use crate::team::signed;
 use crate::turns::{Rights, Why};
@@ -368,7 +368,7 @@ pub(crate) fn texts(content: &Value) -> impl Iterator<Item = &str> {
 }
 
 pub(crate) fn returned(id: &Value, output: &Value) -> Option<Event> {
-    Some(Event::Returned { id: id.as_str()?.to_string(), output: texts(output).collect::<Vec<_>>().join("\n") })
+    Some(Event::Returned { id: id.as_str()?.to_string(), output: steps::texts(output) })
 }
 
 /// What Claude's app writes before the words of a person who speaks on a call.
