@@ -2,6 +2,7 @@
 
 use crate::changes_view::{self, Line};
 use crate::theme;
+use agentmind_desktop::paste;
 use gpui_kit::component::diff::{DiffLinePosition, DiffSide, DiffSpanHighlight};
 use gpui_kit::component::text::{
     InlineElement, InlineRenderContext, MarkdownNode, MarkdownParseContext, MarkdownPlugin, markdown_ast::Node,
@@ -154,11 +155,9 @@ fn plain_dollars(body: &str) -> String {
     let mut code = 0;
     let mut before = ' ';
     for line in body.split_inclusive('\n') {
-        let start = line.trim_start();
-        if start.starts_with("```") || start.starts_with("~~~") {
-            fenced = !fenced;
-        }
-        if fenced || start.starts_with("```") || start.starts_with("~~~") {
+        let fence = paste::fence(line);
+        fenced ^= fence;
+        if fenced || fence {
             out += line;
             continue;
         }
@@ -184,7 +183,7 @@ fn plain_dollars(body: &str) -> String {
                 before = c;
             }
         }
-        if start.is_empty() {
+        if line.trim_start().is_empty() {
             code = 0;
         }
     }
@@ -454,6 +453,7 @@ mod tests {
         assert_eq!(markdown("plain"), "plain");
         let money = "**$3** is not `$HOME`\n```sh\necho $A\n```\n$4";
         assert_eq!(markdown(money), "**\\$3** is not `$HOME`\n```sh\necho $A\n```\n\\$4");
+        assert_eq!(markdown("```a``` costs\n$4"), "```a``` costs\n\\$4");
         assert_eq!(
             markdown("a [secret removed] b [secret removed]"),
             "[secret removed]: <secret:>\n\na [secret removed] b [secret removed]"

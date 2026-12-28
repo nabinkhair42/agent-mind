@@ -22,7 +22,7 @@ pub fn code(before: &str, range: Range<usize>, pasted: &str) -> Option<String> {
 /// Whether a block of code begins or ends with this line. One with all of its code between two fences is no block.
 pub fn fence(line: &str) -> bool {
     let line = line.trim_start();
-    line.starts_with("```") && !line.trim_start_matches('`').contains('`')
+    line.starts_with("~~~") || line.starts_with("```") && !line.trim_start_matches('`').contains('`')
 }
 
 /// The name of the language, empty for code that nobody can name. None for what is surely or maybe no code.

@@ -261,7 +261,9 @@ fn a_skill_stands_out_where_it_is_known_and_nothing_else_does() {
     ] {
         assert_eq!(told(plain), plain);
     }
-    assert_eq!(told("```\n/ship\n```"), "```\n/ship\n```");
+    for block in ["```\n/ship\n```", "~~~\n/ship\n~~~"] {
+        assert_eq!(told(block), block);
+    }
     let text = "Größe /ship, dann $deep_dive";
     let found: Vec<_> = skills(text, &known).into_iter().map(|(range, name)| (&text[range], name)).collect();
     assert_eq!(found, [("/ship", "/ship"), ("$deep_dive", "$deep_dive")]);
