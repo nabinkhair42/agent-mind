@@ -207,10 +207,11 @@ fn last_runs(host: &mut Host, session: &str, turn: &str) -> Res<bool> {
 
 fn joins(host: &mut Host, session: &str) -> Res<(Told, Value)> {
     let turns = json!({ "limit": 1, "sortDirection": "desc", "itemsView": "full" });
-    let mut got =
+    let got =
         host.call("thread/resume", json!({ "threadId": session, "excludeTurns": true, "initialTurnsPage": turns }))?;
     let told = Told::new(got["cwd"].as_str().unwrap_or_default());
-    Ok((told, got["initialTurnsPage"]["data"][0].take()))
+    // A session without a turn has none there, and `take` would panic.
+    Ok((told, got["initialTurnsPage"]["data"][0].clone()))
 }
 
 /// Answers what the session asks. Codex sends an open question to every client that joins the session, and
