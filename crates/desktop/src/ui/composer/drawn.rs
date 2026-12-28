@@ -1,5 +1,4 @@
-use super::choice::mode_rows;
-use super::other::rows;
+use super::choice::{mode_rows, model_rows};
 use super::pieces::{field, outside, quiet_line, ring, send_button, small_button, tipped, writing};
 use super::{Composer, Did, chooser};
 use crate::theme;
@@ -57,6 +56,12 @@ impl Composer {
             Step::Restore => small_button("restore", "Restore worktree", cx)
                 .on_click(cx.listener(|_, _, _, cx| cx.emit(Did::Restore)))
                 .into_any_element(),
+            Step::OwnModel | Step::OwnMode => {
+                let name = if step == Step::OwnModel { "Keep its model" } else { "Keep its mode" };
+                small_button("keep-own", name, cx)
+                    .on_click(cx.listener(move |this, _, _, cx| this.keep_own(step, cx)))
+                    .into_any_element()
+            }
             Step::OpenCode => {
                 let path = path.filter(|_| folder::has_code())?;
                 small_button("open-code", "Open VS Code", cx)
@@ -212,7 +217,7 @@ impl Composer {
             .flex_shrink(30.)
             .ml(-theme::CLOSE)
             .child(
-                Opens::new("model", "Model", &cx.entity(), rows, button)
+                Opens::new("model", "Model", &cx.entity(), model_rows, button)
                     .opener(&self.opener)
                     .anchor(Anchor::BottomLeft)
                     .aside(),
@@ -336,11 +341,12 @@ impl Render for Composer {
         let (editing, open) = (self.edited().is_some(), self.open());
         let starting = self.shared.drafts().starting(&session.id).cloned();
         let other = self.other().filter(|_| !editing && starting.is_none());
+        let unusable = self.unusable().filter(|_| !editing && other.is_none() && starting.is_none());
         let (sentence, takes) = match () {
             // What the present agent waits for or cannot do does not matter to the next one.
             _ if other.is_some() || starting.is_some() => (None, true),
             _ => match words::sending(&session) {
-                Ok(hint) => (hint, true),
+                Ok(hint) => (unusable.as_ref().map(|notice| notice.whole.clone()).or(hint), true),
                 Err(why) => (Some(why), false),
             },
         };
@@ -349,6 +355,7 @@ impl Render for Composer {
             .filter(|_| other.is_none() && starting.is_none())
             .filter(|notice| notice.step.is_some() || held.is_none());
         let notice = notice.filter(|_| !self.permission.as_ref().is_some_and(|asked| asked.answerable()));
+        let notice = unusable.or(notice);
         let trouble = {
             let drafts = self.shared.drafts();
             let known = drafts.problem(&session.id).or_else(|| drafts.problem(&add_on(&session))).cloned();

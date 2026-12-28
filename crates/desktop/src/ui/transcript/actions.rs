@@ -7,6 +7,7 @@ use crate::ui::popup::{self, Item, Opens};
 use crate::ui::secret;
 use crate::ui::session_menu::{self, Asked, What};
 use crate::ui::{OpenSession, Shared, StopEditing};
+use agentmind_desktop::app::Choice;
 use agentmind_desktop::drafts::whole;
 use agentmind_desktop::graph::{Place, Session};
 use agentmind_desktop::task::{can_fork, too_long};
@@ -130,7 +131,11 @@ impl EditBox {
             return;
         }
         self.busy = true;
-        let choice = self.shared.drafts().chosen(&self.session, None).unwrap_or_default().choice();
+        let choice = {
+            let drafts = self.shared.drafts();
+            let mode = drafts.mode(&self.session).map(|mode| mode.id);
+            Choice { mode, ..drafts.chosen(&self.session).unwrap_or_default().choice() }
+        };
         let shared = self.shared.clone();
         let session = self.session.clone();
         let at = self.at.clone();

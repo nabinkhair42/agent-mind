@@ -3,7 +3,7 @@
 
 use crate::agents::Folders;
 use crate::graph::{Agent, Session};
-use agentmind::models::{Choice, Pick, is_id, is_used};
+use agentmind::models::{Choice, Pick, is_id, is_surely, is_used};
 use agentmind::modes::{Modes, known};
 use agentmind::store::{Store, held};
 use agentmind_messaging as messaging;
@@ -289,11 +289,14 @@ impl Choices {
             let Some(session) = sessions.iter().find(|session| session.id == id) else { return true };
             let shows = matches!(&one.pick, Pick::Model(model, effort)
                 if is_used(model, effort.as_deref(), session.model.as_deref(), session.effort.as_deref()));
-            let Some(left) = one.left else { return !(one.turned && shows) };
-            if session.failed.is_some() && !shows {
+            let surely =
+                shows && matches!(&one.pick, Pick::Model(model, _) if is_surely(model, session.model_id.as_deref()));
+            let Some(left) = one.left else { return !(one.turned && surely) };
+            if session.failed.is_some() && !surely {
                 one.left = None;
                 return true;
             }
+            let shows = surely || shows && session.queued == 0;
             !shows && (session.works() || session.queued > 0 || now() - left < SHOWS)
         });
         if all.here.len() != before {
@@ -393,13 +396,18 @@ mod tests {
         let choices = Choices::default();
         let model = agentmind::models::Model { id: "far/glm-7".into(), name: "GLM 7".into(), ..Default::default() };
         let pick = Pick::Model(model, None);
-        let session = |model: &str| Session { id: "session:a".into(), model: Some(model.into()), ..Session::default() };
+        let session = |name: &str, id: &str| Session {
+            id: "session:a".into(),
+            model: Some(name.into()),
+            model_id: Some(id.into()),
+            ..Session::default()
+        };
         let left = || held(&choices.all).here.len();
         choices.choose("a", pick.clone(), true, 0, None);
         choices.turn("a", &pick, true, |now| Ok(now == Some(&pick)));
-        choices.settle(&[session("GLM 6")]);
+        choices.settle(&[session("GLM 6", "far/glm-6")]);
         assert_eq!(left(), 1, "no step came after it, so the next message goes with it too");
-        choices.settle(&[session("GLM 7")]);
+        choices.settle(&[session("GLM 7", "far/glm-7")]);
         assert_eq!(left(), 0);
         // Taken back while the agent still takes it.
         choices.choose("a", pick.clone(), true, 0, None);
@@ -410,6 +418,31 @@ mod tests {
             Ok(true)
         });
         assert_eq!(*held(&given), [Some(pick.clone()), None]);
+    }
+
+    #[test]
+    fn the_same_model_of_another_provider_waits_until_a_message_went_out_with_it() {
+        let choices = Choices::default();
+        let glm = |id: &str| agentmind::models::Model { id: id.into(), name: "GLM 6".into(), ..Default::default() };
+        choices.choose("a", Pick::Model(glm("far/glm-6"), None), true, 0, None);
+        choices.leaves("a", &Choice::new(Some("far/glm-6"), None));
+        let session = Session {
+            id: "session:a".into(),
+            model: Some("GLM 6".into()),
+            model_id: Some("near/glm-6".into()),
+            ..Session::default()
+        };
+        let stands = |session: &Session| {
+            choices.settle(std::slice::from_ref(session));
+            !held(&choices.all).here.is_empty()
+        };
+        assert!(stands(&Session { queued: 1, ..session.clone() }));
+        assert!(stands(&Session { failed: Some("no".into()), ..session.clone() }), "nothing went out with it");
+        choices.leaves("a", &Choice::new(Some("far/glm-6"), None));
+        assert!(!stands(&session));
+        choices.choose("a", Pick::Model(glm("near/glm-6"), None), true, 0, None);
+        choices.leaves("a", &Choice::new(Some("near/glm-6"), None));
+        assert!(!stands(&Session { queued: 1, ..session }), "the record shows it");
     }
 
     #[test]

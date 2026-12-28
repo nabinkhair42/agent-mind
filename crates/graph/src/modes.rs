@@ -27,6 +27,8 @@ pub struct Modes {
     pub all: Vec<Mode>,
     /// Why there are fewer than the agent has, in one short line. Else empty.
     pub note: String,
+    /// One that is chosen holds at once, and not only with the next message.
+    pub at_once: bool,
 }
 
 struct Row {
@@ -124,6 +126,7 @@ impl Modes {
             now: self.now.and_then(mode),
             all: self.all.into_iter().filter_map(mode).take(50).collect(),
             note: short(&self.note),
+            at_once: self.at_once,
         }
     }
 }
@@ -160,10 +163,11 @@ mod tests {
             now: Some(mode("--yolo", "Plan")),
             all: vec![mode("a b", "Odd"), mode("plan", "")],
             note: "Open there".into(),
+            at_once: true,
         };
         assert_eq!(
             said.from_there(str::to_string),
-            Modes { now: None, all: vec![mode("plan", "plan")], note: "Open there".into() }
+            Modes { now: None, all: vec![mode("plan", "plan")], note: "Open there".into(), at_once: true }
         );
     }
 }

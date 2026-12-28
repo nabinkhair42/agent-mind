@@ -2,10 +2,12 @@ use super::{Composer, Did};
 use crate::ui::{Shared, now, parts};
 use agentmind_desktop::app::{Choice, from_computer};
 use agentmind_desktop::drafts::{Another, Edit, Mentioned, Next, whole};
+use agentmind_desktop::graph::Session;
 use agentmind_desktop::keeper::{self, Turn};
-use agentmind_desktop::{queue, words};
+use agentmind_desktop::{queue, task, words};
 use gpui_kit::component::WindowExt as _;
 use gpui_kit::*;
+use std::sync::Arc;
 use std::time::Duration;
 
 /// How often a follow-up is held while somebody edits it. It ends by itself after 30 seconds.
@@ -95,13 +97,19 @@ impl Composer {
             self.shared.drafts().write(&id, String::new());
             return self.begin(Another { agent, picked, account: None }, text, named, window, cx);
         }
+        if !starts && self.unusable().is_some() {
+            // It says so above the text. It can be there again since the agent was asked.
+            self.ask_models(cx);
+            return self.ask_modes(cx);
+        }
         let choice = match starts {
             true => Choice::default(),
             false => Choice { mode: self.mode().map(|mode| mode.id), ..self.picked().unwrap_or_default().choice() },
         };
-        // A command is a turn of its own, and a running turn keeps its model and mode.
-        let joins = !waits && !starts && choice == Choice::default() && !text.trim_start().starts_with('/');
-        let now = joins && self.session.as_ref().is_some_and(|s| keeper::can(s, Turn::Open).now.yes());
+        // A command is a turn of its own.
+        let joins = !waits && !starts && !text.trim_start().starts_with('/');
+        let into = |s: &Arc<Session>| keeper::can(s, Turn::Open).now.yes() && task::joins(s, &choice);
+        let now = joins && self.session.as_ref().is_some_and(into);
         self.leave(id, Next { text, named, now, choice }, window, cx);
     }
 
@@ -181,7 +189,9 @@ impl Composer {
             }
             // That agent has the conversation by now, or gets it soon.
             let box_text = drafts.text(&id).to_string();
-            drafts.leave(&id, text, named, false, Choice::default(), now());
+            let choice =
+                if own && drafts.starting(&id).is_none() { another.picked.choice() } else { Choice::default() };
+            drafts.leave(&id, text, named, false, choice, now());
             drafts.write(&id, box_text);
             drop(drafts);
             cx.emit(Did::Left);

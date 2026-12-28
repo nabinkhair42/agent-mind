@@ -97,6 +97,8 @@ pub struct Session {
     pub followup: Option<String>,
     /// As a person reads it.
     pub model: Option<String>,
+    /// The same as its record has it.
+    pub model_id: Option<String>,
     /// As its agent calls it, such as `high`.
     pub effort: Option<String>,
     /// With `State::Unknown`: what it did when its agent last answered. None when it was not open.
@@ -286,6 +288,7 @@ impl Graph {
                     failed: None,
                     followup: None,
                     model: used.model.as_deref().map(models::name),
+                    model_id: used.model.clone(),
                     effort: used.effort.clone(),
                     was: None,
                     still: open.filter(|o| o.works()).and_then(|o| o.still.clone()),

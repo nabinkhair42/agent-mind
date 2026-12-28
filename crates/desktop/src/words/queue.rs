@@ -1,11 +1,12 @@
 use super::time::clock;
 use super::{asks, computer, folder, place, program, shown_path, speaker, there, who};
 use crate::app::{
-    ADD_ON_MISSING, ADD_ON_OFF, ADD_ON_RELOAD, ADD_ON_STARTING, Blocked, CLAUDE_SILENT, Followup, Given, REFUSED, Way,
-    no_answer, unsure,
+    ADD_ON_MISSING, ADD_ON_OFF, ADD_ON_RELOAD, ADD_ON_STARTING, Blocked, CLAUDE_SILENT, Choice, Followup, Given,
+    REFUSED, Way, no_answer, unsure,
 };
-use crate::graph::{Kind, Paused, Permission, Removed, Rights, Session, State};
+use crate::graph::{Agent, Kind, Paused, Permission, Removed, Rights, Session, State};
 use crate::keeper::{self, Able, Can, Turn, takes_nothing};
+use crate::task::joins;
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum AddOn {
@@ -159,6 +160,9 @@ pub enum Step {
     /// Opens the session in the terminal of the app.
     Attach,
     Restore,
+    /// Takes back what is chosen for the next message.
+    OwnModel,
+    OwnMode,
 }
 
 /// What the person should know now, on the tray above the box.
@@ -199,6 +203,23 @@ pub fn notice(session: &Session) -> Option<Notice> {
     };
     Some(Notice { short, whole, step })
 }
+
+/// When a model holds that is chosen now, as the last line of its menu. `ours` is a session that AgentMind runs.
+pub fn model_holds(session: &Session, ours: bool) -> &'static str {
+    let chosen = Choice { model: Some(String::new()), ..Choice::default() };
+    match can(session).now.yes() && joins(session, &chosen) {
+        true if ours || session.agent == Some(Agent::OpenCode) => "Holds from the next step on",
+        // The add-on gets it with a message.
+        true => "Holds from the next step on, with your next message",
+        false => NEXT,
+    }
+}
+
+pub fn mode_holds(at_once: bool) -> &'static str {
+    if at_once { "Holds at once" } else { NEXT }
+}
+
+const NEXT: &str = "Holds from your next message on";
 
 /// Why the first follow-up that waits does not go out as soon as the agent is free, beside its text on the tray. A failed one
 /// says itself what happened.

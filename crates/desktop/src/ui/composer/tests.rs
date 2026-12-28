@@ -3,6 +3,7 @@ use crate::ui::icons;
 use agentmind_desktop::app::{Blocked, Login, Who};
 use agentmind_desktop::drafts::Another;
 use agentmind_desktop::graph::{AskedQuestion, Kind, State};
+use agentmind_desktop::task::Picked;
 use gpui_kit::test::TestWindowExt as _;
 // The kit has a `test` of its own.
 use core::prelude::v1::test;
@@ -196,6 +197,37 @@ fn a_question_whose_answer_was_lost_takes_another_one(cx: &mut TestAppContext) {
         composer.asks(Some(question), false, cx);
         assert!(composer.shared.drafts().problem("session:a").unwrap().contains("Answer it again"));
         assert!(!asking.read(cx).sent);
+    });
+    let _ = std::fs::remove_dir_all(data);
+}
+
+#[gpui_kit::test]
+fn a_model_that_cannot_be_used_keeps_the_text_until_the_person_decides(cx: &mut TestAppContext) {
+    let data = std::env::temp_dir().join(format!("agentmind-unusable-{}", std::process::id()));
+    let (composer, cx) = resting(&data, Session::default(), cx);
+    let picked =
+        Picked { model: Some(Model { id: "a/glm-6".into(), name: "GLM 6".into(), ..Model::default() }), effort: None };
+    composer.update_in(cx, |composer, window, cx| {
+        let session = composer.session.clone().unwrap();
+        composer.shared.drafts().choose(&session, picked.clone());
+        composer.models = Some(Err("OpenCode did not answer.".into()));
+        composer.input.update(cx, |input, cx| input.set_value("Go on".to_string(), window, cx));
+    });
+    cx.run_until_parked();
+    composer.update_in(cx, |composer, window, cx| {
+        composer.send(false, window, cx);
+        assert_eq!((composer.chooser.read(cx).whole(cx).as_str(), composer.picked()), ("Go on", Some(picked)));
+        assert!(composer.shared.drafts().clone().next("session:a").is_none(), "nothing left");
+    });
+    cx.run_until_parked();
+    cx.update(|window, _| assert_eq!(window.find_all("keep-own").len(), 1));
+    composer.update(cx, |composer, cx| composer.keep_own(composer.unusable().unwrap().step.unwrap(), cx));
+    cx.run_until_parked();
+    cx.update(|window, _| assert!(window.find_all("keep-own").is_empty()));
+    composer.update_in(cx, |composer, window, cx| {
+        assert_eq!(composer.picked(), None);
+        composer.send(false, window, cx);
+        assert_eq!(composer.shared.drafts().clone().next("session:a").map(|next| next.text).as_deref(), Some("Go on"));
     });
     let _ = std::fs::remove_dir_all(data);
 }

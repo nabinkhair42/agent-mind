@@ -378,7 +378,12 @@ pub fn choices(data: &Path, session: &str, transcript: &Path) -> modes::Modes {
                 && given.is_some_and(|since| {
                     last.iter().find(|mode| mode.prompt && mode.at >= since).is_some_and(|mode| mode.name != BYPASS)
                 });
-            modes::Modes { now: known(now), all, note: if off { SWITCHED_OFF.into() } else { String::new() } }
+            modes::Modes {
+                now: known(now),
+                all,
+                note: if off { SWITCHED_OFF.into() } else { String::new() },
+                ..modes::Modes::default()
+            }
         }
         Err(why) => {
             // The present one stands there too, so that a choice can be taken back.
@@ -389,6 +394,7 @@ pub fn choices(data: &Path, session: &str, transcript: &Path) -> modes::Modes {
                 now: known(now),
                 all: if open || able { all.into_iter().filter(few).collect() } else { Vec::new() },
                 note: if open { OPEN_THERE.into() } else { String::new() },
+                ..modes::Modes::default()
             }
         }
     }

@@ -50,6 +50,34 @@ fn the_newest_models_come_first_and_the_strengths_begin_with_the_weakest() {
 }
 
 #[test]
+fn a_chosen_model_goes_into_the_running_turn_only_where_the_agent_can_change_it() {
+    let works =
+        |agent, joins| Session { agent: Some(agent), joins, ..crate::kept::tests::session("a", 1, State::Working) };
+    let holds = |agent, joins, ours| words::model_holds(&works(agent, joins), ours);
+    assert_eq!(
+        [holds(Agent::Claude, true, true), holds(Agent::OpenCode, true, false)],
+        ["Holds from the next step on"; 2]
+    );
+    assert!(holds(Agent::Claude, true, false).ends_with("on, with your next message"));
+    let next = "Holds from your next message on";
+    assert_eq!([holds(Agent::Claude, false, true), holds(Agent::Codex, true, false)], [next; 2]);
+    let plan = Choice { model: Some("opus".into()), mode: Some("plan".into()), ..Choice::default() };
+    assert!(!joins(&works(Agent::Claude, true), &plan) && joins(&works(Agent::Codex, true), &Choice::default()));
+}
+
+#[test]
+fn the_menu_marks_the_model_of_the_provider_that_the_session_uses() {
+    let model = |id: &str, name: &str| Model { id: id.into(), name: name.into(), ..Model::default() };
+    let all = [model("far/glm-6", "GLM 6 (far)"), model("near/glm-6", "GLM 6 (near)")];
+    let session = Session {
+        model: Some("GLM 6".into()),
+        model_id: Some("near/glm-6".into()),
+        ..crate::kept::tests::session("a", 1, State::Ready)
+    };
+    assert_eq!(works_with(&session, &all).model.as_ref(), Some(&all[1]));
+}
+
+#[test]
 fn a_record_names_the_same_model_in_its_own_way() {
     let picked = |name: &str, effort: Option<&str>| Picked {
         model: Some(Model { name: name.into(), ..Model::default() }),

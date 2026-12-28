@@ -1,6 +1,6 @@
 //! Which mode a session of this computer is in, and which ones a follow-up can choose for it.
 
-use crate::{Agent, Homes, Res, acp, claude, codex, opencode, source, vscode};
+use crate::{Agent, Homes, Res, acp, claude, codex, line, opencode, source, vscode};
 use agentmind::ingest;
 use agentmind::modes::{self, Modes};
 use agentmind::store::Store;
@@ -23,7 +23,10 @@ pub fn session_modes(store: &Store, homes: &Homes, session: &str) -> Res<Modes> 
         ..Modes::default()
     };
     match agent {
-        Agent::Claude => Ok(claude::choices(&homes.data, session, path)),
+        Agent::Claude => {
+            let at_once = line::ours(session).is_some();
+            Ok(Modes { at_once, ..claude::choices(&homes.data, session, path) })
+        }
         Agent::Codex => {
             let home = homes.codex_of(&path.to_string_lossy())?;
             let can = codex::can_choose(&home, session).map_err(|why| why.to_string());
@@ -44,6 +47,7 @@ pub fn session_modes(store: &Store, homes: &Homes, session: &str) -> Res<Modes> 
                     all: last.iter().cloned().collect(),
                     now: last,
                     note: "Open it in VS Code to change the mode.".into(),
+                    ..Modes::default()
                 };
                 return Ok(vscode::modes(&homes.vscode, session).unwrap_or_else(closed));
             }

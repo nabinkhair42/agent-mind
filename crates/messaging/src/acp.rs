@@ -217,7 +217,8 @@ pub fn session_modes(data: &Path, agent: Agent, session: &str) -> Modes {
         all: modes(agent),
         ..Modes::default()
     };
-    ours(session).map_or_else(finished, |session| session.modes())
+    // As `turn_to` does it.
+    ours(session).map_or_else(finished, |session| Modes { at_once: !session.free(), ..session.modes() })
 }
 
 /// False when AgentMind runs none, and then the next message does it.

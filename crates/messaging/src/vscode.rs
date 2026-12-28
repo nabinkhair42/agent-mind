@@ -238,6 +238,7 @@ pub fn modes(user_data: &Path, session: &str) -> Res<Modes> {
         now: Some(now),
         all,
         note: if frees { String::new() } else { "VS Code does not offer Allow all here.".into() },
+        ..Modes::default()
     })
 }
 

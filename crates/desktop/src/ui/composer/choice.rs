@@ -1,10 +1,11 @@
 use super::Composer;
+use super::other::rows;
 use crate::ui::model_menu;
 use crate::ui::popup::Row;
 use agentmind_desktop::app::{Mode, from_computer};
 use agentmind_desktop::keeper::{self, Turn};
 use agentmind_desktop::task::Picked;
-use agentmind_desktop::words;
+use agentmind_desktop::words::{self, Notice, Step};
 use gpui_kit::*;
 use std::rc::Rc;
 
@@ -31,11 +32,11 @@ impl Composer {
         let (backend, asked) = (self.shared.backend.clone(), id.clone());
         self.asking_modes = cx.spawn(async move |this, cx| {
             // Without an answer nothing is known, and then nothing stands there.
-            let modes = cx.background_spawn(async move { backend.session_modes(&asked) }).await.unwrap_or_default();
+            let modes = cx.background_spawn(async move { backend.session_modes(&asked) }).await.ok();
             let _ = this.update(cx, |this, cx| {
-                this.shared.drafts().is_in(&id, modes.now.as_ref());
+                this.shared.drafts().is_in(&id, modes.as_ref().and_then(|modes| modes.now.as_ref()));
                 this.shared.share_picks();
-                this.modes = Some(modes);
+                this.modes = modes;
                 cx.notify();
             });
         });
@@ -43,13 +44,41 @@ impl Composer {
 
     /// The mode that the person chose and that the session is not in yet.
     pub(super) fn mode(&self) -> Option<Mode> {
-        self.shared.drafts().mode(&self.session.as_ref()?.id, self.modes.as_ref())
+        self.shared.drafts().mode(&self.session.as_ref()?.id)
     }
 
     /// The model that the person chose and that the session does not show yet.
     pub(super) fn picked(&self) -> Option<Picked> {
-        self.shared.drafts().chosen(&self.session.as_ref()?.id, self.models.as_ref())
+        self.shared.drafts().chosen(&self.session.as_ref()?.id)
     }
+
+    /// Why the next message cannot go with what is chosen. While nobody can ask the session, it goes, and its agent says so.
+    pub(super) fn unusable(&self) -> Option<Notice> {
+        self.shared.drafts().unusable(&self.chooses()?, self.models.as_ref(), self.modes.as_ref())
+    }
+
+    pub(super) fn keep_own(&mut self, step: Step, cx: &mut Context<Self>) {
+        let Some(id) = self.id() else { return };
+        match step {
+            Step::OwnModel => self.shared.drafts().drop_model(&id),
+            _ => self.shared.drafts().drop_mode(&id),
+        }
+        self.shared.share_picks();
+        self.shared.save_drafts(cx);
+        cx.notify();
+    }
+}
+
+/// The models and the other agents, with when a chosen model holds.
+pub(super) fn model_rows(this: &Entity<Composer>, cx: &mut App) -> Vec<Row> {
+    let mut rows = rows(this, cx);
+    let composer = this.read(cx);
+    let listed = matches!(&composer.models, Some(Ok(models)) if !models.is_empty());
+    if let Some(session) = composer.session.as_ref().filter(|_| listed && composer.other().is_none()) {
+        let ours = composer.modes.as_ref().is_some_and(|modes| modes.at_once);
+        rows.extend([Row::Rule, Row::Line(words::model_holds(session, ours).into())]);
+    }
+    rows
 }
 
 pub(super) fn mode_rows(this: &Entity<Composer>, cx: &mut App) -> Vec<Row> {
@@ -71,5 +100,11 @@ pub(super) fn mode_rows(this: &Entity<Composer>, cx: &mut App) -> Vec<Row> {
             cx.notify();
         });
     };
-    model_menu::modes(&modes.all, now.as_ref().map(|mode| mode.id.as_str()), None, &risk, &modes.note, Rc::new(pick))
+    let now = now.as_ref().map(|mode| mode.id.as_str());
+    let mut rows = model_menu::modes(&modes.all, now, None, &risk, &modes.note, Rc::new(pick));
+    if modes.note.is_empty() {
+        rows.push(Row::Rule);
+    }
+    rows.push(Row::Line(words::mode_holds(modes.at_once).into()));
+    rows
 }

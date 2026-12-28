@@ -1,9 +1,10 @@
 //! The model and the mode that a person chose for a session, until the agent uses them.
 
 use super::{Drafts, SHOWS};
-use crate::app::{Mode, Model, Modes, Pick, Reply};
+use crate::app::{Mode, Model, Modes, Pick, Reply, is_surely};
 use crate::graph::Session;
 use crate::task::Picked;
+use crate::words::{Notice, Step};
 use serde::{Deserialize, Serialize};
 
 /// The model that the person chose for a session. It holds for each text until the session's own record shows it.
@@ -24,7 +25,7 @@ pub(super) struct ChosenMode {
 impl Drafts {
     /// The person chose a model. What the session works with already needs no choice, unless something before it changes that.
     pub fn choose(&mut self, session: &Session, picked: Picked) {
-        let same = picked.is_in(session.model.as_deref(), session.effort.as_deref()) && picked.effort == session.effort;
+        let same = surely(&picked, session) && picked.effort == session.effort;
         if same && self.sent.get(&session.id).is_none_or(Vec::is_empty) {
             self.drop_model(&session.id);
         } else {
@@ -33,13 +34,25 @@ impl Drafts {
         }
     }
 
-    /// The model that the next text of a session goes with, while the record does not show it. `list` are those that can be
-    /// chosen now, and None is not known yet.
-    pub fn chosen(&self, key: &str, list: Option<&Reply<Vec<Model>>>) -> Option<Picked> {
-        let chosen = self.chosen.get(key)?;
-        // Its first text is on its way, so the others follow it.
-        let picked = if chosen.left.is_some() { chosen.picked.clone() } else { chosen.picked.among(list) };
-        picked.model.is_some().then_some(picked)
+    /// The model that the next text of a session goes with, while the record does not show it.
+    pub fn chosen(&self, key: &str) -> Option<Picked> {
+        self.chosen.get(key).map(|chosen| chosen.picked.clone()).filter(|picked| picked.model.is_some())
+    }
+
+    /// Why the next text cannot go with what is chosen. None for the models or the modes is not known yet: then the agent is
+    /// asked when the text is there.
+    pub fn unusable(&self, key: &str, models: Option<&Reply<Vec<Model>>>, modes: Option<&Modes>) -> Option<Notice> {
+        // Once a text is on its way with it, the others follow that one.
+        let model = self.chosen.get(key).filter(|chosen| chosen.left.is_none());
+        let mode = self.modes.get(key).filter(|chosen| chosen.left.is_none());
+        model.and_then(|chosen| chosen.picked.unusable(models?)).or_else(|| {
+            // By its id: another device can say it in other words.
+            let (mode, modes) = (&mode?.mode, modes?);
+            let short = format!("{} is not offered now", mode.name);
+            let whole = format!("{short}. {}", modes.note);
+            let gone = modes.all.iter().all(|one| one.id != mode.id);
+            gone.then(|| Notice { whole: whole.trim().into(), short, step: Some(Step::OwnMode) })
+        })
     }
 
     /// The person chose a mode. `now` is the one that the session is in.
@@ -52,21 +65,17 @@ impl Drafts {
         }
     }
 
-    /// The mode that the next text of a session goes with, while the session is not in it. None for the modes is not known yet.
-    pub fn mode(&self, key: &str, modes: Option<&Modes>) -> Option<Mode> {
-        let chosen = self.modes.get(key)?;
-        // By its id: another device can say it in other words.
-        let can =
-            chosen.left.is_some() || modes.is_none_or(|modes| modes.all.iter().any(|one| one.id == chosen.mode.id));
-        can.then(|| chosen.mode.clone())
+    /// The mode that the next text of a session goes with, while the session is not in it.
+    pub fn mode(&self, key: &str) -> Option<Mode> {
+        self.modes.get(key).map(|chosen| chosen.mode.clone())
     }
 
-    fn drop_model(&mut self, key: &str) {
+    pub fn drop_model(&mut self, key: &str) {
         let pick = self.chosen.remove(key).and_then(|chosen| model(&chosen.picked));
         self.picks.extend(pick.map(|pick| (key.into(), pick, false)));
     }
 
-    fn drop_mode(&mut self, key: &str) {
+    pub fn drop_mode(&mut self, key: &str) {
         let pick = self.modes.remove(key).map(|chosen| Pick::Mode(chosen.mode));
         self.picks.extend(pick.map(|pick| (key.into(), pick, false)));
     }
@@ -133,12 +142,16 @@ impl Drafts {
         let shows = chosen.picked.is_in(session.model.as_deref(), session.effort.as_deref());
         let other = (model, effort) != (&record.0, &record.1);
         if !list.is_empty() {
-        } else if failed && !shows {
+        } else if failed && !(shows && surely(&chosen.picked, session)) {
             chosen.left = None;
         } else if shows || other || !session.works() && now - at > SHOWS {
             self.drop_model(&session.id);
         }
     }
+}
+
+fn surely(picked: &Picked, session: &Session) -> bool {
+    picked.model.as_ref().is_some_and(|model| is_surely(model, session.model_id.as_deref()))
 }
 
 fn model(picked: &Picked) -> Option<Pick> {

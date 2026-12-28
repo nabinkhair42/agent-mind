@@ -39,7 +39,7 @@ use crate::import::{self, Import};
 use crate::team::Others;
 use agentmind::background::Tasks;
 pub use agentmind::mcp::QUOTES;
-pub use agentmind::models::{Choice, Model, Pick, is_used, same};
+pub use agentmind::models::{Choice, Model, Pick, is_surely, is_used, same};
 pub use agentmind::modes::{Mode, Modes, unchecked};
 use agentmind::pictures::{self, Picture};
 pub use agentmind::secrets::clean as hide;

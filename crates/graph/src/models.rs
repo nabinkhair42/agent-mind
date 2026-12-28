@@ -89,6 +89,13 @@ pub fn is_used(model: &Model, effort: Option<&str>, used: Option<&str>, used_eff
         && (used_effort.is_none() || effort.is_none() || effort == used_effort)
 }
 
+/// Whether a session certainly works with this model. `used` is the id in its record. Two providers can sell one model, and
+/// only the id says which.
+pub fn is_surely(model: &Model, used: Option<&str>) -> bool {
+    let named = |used: &str| !used.contains('/') && !model.id.contains('/') && model.name == name(used);
+    used.is_some_and(|used| used == model.id || named(used))
+}
+
 /// Whether two names mean one model: they can differ in what stands in brackets behind them.
 pub fn same(one: &str, other: &str) -> bool {
     let bare = |name: &str| {

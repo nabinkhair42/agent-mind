@@ -1,5 +1,6 @@
-use crate::app::{Choice, Computer, GOES_ON, HERE, MAX_BYTES, Model, Reply, is_used, same};
+use crate::app::{Choice, Computer, GOES_ON, HERE, MAX_BYTES, Model, Reply, is_surely, is_used, same};
 use crate::graph::{Agent, Folder, Session};
+use crate::words::{self, Notice, Step};
 pub use agentmind_engine::NO_PROJECT;
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
@@ -163,6 +164,22 @@ impl Picked {
         Self { model, effort }
     }
 
+    /// Why a session cannot go on with it. `list` are the models that it can have now, or why it keeps its own.
+    pub fn unusable(&self, list: &Reply<Vec<Model>>) -> Option<Notice> {
+        let own = self.model.as_ref()?;
+        let name = words::model(&own.name);
+        let (short, why) = match list.as_ref().map(|all| all.iter().find(|model| model.id == own.id)) {
+            Err(why) => (format!("{name} cannot be used now"), words::plainly(why)),
+            Ok(None) => (format!("{name} is not offered now"), "Choose another model or keep the one it has.".into()),
+            Ok(Some(model)) => {
+                let effort = self.effort.as_ref().filter(|effort| !model.efforts.contains(effort))?;
+                let short = format!("{name} does not offer {} now", words::effort(effort));
+                (short, "Choose another effort or keep the model it has.".into())
+            }
+        };
+        Some(Notice { whole: format!("{short}. {why}"), short, step: Some(Step::OwnModel) })
+    }
+
     pub fn choice(&self) -> Choice {
         Choice { model: self.model.as_ref().map(|model| model.id.clone()), effort: self.effort.clone(), mode: None }
     }
@@ -172,10 +189,19 @@ impl Picked {
     }
 }
 
+/// Whether a text with this choice can go into the running turn. A mode counts from the next turn on, and Codex keeps the
+/// model of the turn too.
+pub fn joins(session: &Session, choice: &Choice) -> bool {
+    *choice == Choice::default()
+        || choice.mode.is_none() && matches!(session.agent, Some(Agent::Claude | Agent::OpenCode))
+}
+
 pub fn works_with(session: &Session, models: &[Model]) -> Picked {
     let name = session.model.as_deref().unwrap_or_default();
-    let model =
-        models.iter().find(|model| model.name == name).or_else(|| models.iter().find(|model| same(&model.name, name)));
+    let find = |is: &dyn Fn(&Model) -> bool| models.iter().find(|model| is(model));
+    let model = find(&|model| is_surely(model, session.model_id.as_deref()))
+        .or_else(|| find(&|model| model.name == name))
+        .or_else(|| find(&|model| same(&model.name, name)));
     Picked { model: model.cloned(), effort: session.effort.clone() }
 }
 

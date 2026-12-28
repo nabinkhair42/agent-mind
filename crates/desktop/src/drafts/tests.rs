@@ -61,6 +61,7 @@ fn a_chosen_model_holds_until_the_record_shows_it() {
     let picked = |id: &str| Picked { model: Some(model(id)), effort: Some("high".into()) };
     let with = |id: &str, state| Session {
         model: Some(id.to_uppercase()),
+        model_id: Some(id.into()),
         effort: Some("high".into()),
         ..session("s", 0, state)
     };
@@ -73,31 +74,38 @@ fn a_chosen_model_holds_until_the_record_shows_it() {
             today: "",
             now,
         });
-        drafts.chosen("s", Some(&Ok(vec![]))).map(|picked| picked.model.unwrap().id)
+        drafts.chosen("s").map(|picked| picked.model.unwrap().id)
     };
     let old = with("old", State::Ready);
     let mut drafts = Drafts::default();
     drafts.choose(&old, picked("old"));
-    assert_eq!(drafts.chosen("s", None), None, "it works with that already");
+    assert_eq!(drafts.chosen("s"), None, "it works with that already");
     drafts.choose(&old, picked("new"));
     assert_eq!(
-        serde_json::from_value::<Drafts>(serde_json::to_value(drafts.kept()).unwrap()).unwrap().chosen("s", None),
+        serde_json::from_value::<Drafts>(serde_json::to_value(drafts.kept()).unwrap()).unwrap().chosen("s"),
         Some(picked("new")),
         "a restart"
     );
+    let short = |drafts: &Drafts, list: Reply<Vec<Model>>| {
+        drafts.unusable("s", Some(&list), None).map(|notice| notice.short).unwrap_or_default()
+    };
+    let weaker = Model { efforts: vec!["low".into()], ..model("new") };
     assert_eq!(
-        (drafts.chosen("s", Some(&Ok(vec![model("new")]))), drafts.chosen("s", Some(&Err("no".into())))),
-        (Some(picked("new")), None)
+        [Ok(vec![model("new")]), Ok(vec![weaker]), Ok(vec![]), Err("Offline.".into())].map(|list| short(&drafts, list)),
+        ["", "NEW does not offer High now", "NEW is not offered now", "NEW cannot be used now"]
     );
-    assert_eq!(look(&mut drafts, &old, &[], 0), None, "nothing goes with one that cannot be chosen any more");
+    assert_eq!(drafts.unusable("s", None, None), None, "nobody knows yet");
+    assert_eq!(look(&mut drafts, &old, &[], 0).as_deref(), Some("new"), "only the person takes it back");
 
     // Once a text left with it, the next ones follow, whatever can be chosen then.
     drafts.leave("s", "next".into(), Vec::new(), false, picked("new").choice(), 0);
     assert_eq!(drafts.next("s").unwrap().choice, picked("new").choice());
+    look(&mut drafts, &old, &[], 0);
+    assert_eq!(short(&drafts, Ok(vec![])), "");
     drafts.queued("s", 7, "next");
     assert_eq!(look(&mut drafts, &old, &[row(7, "next")], 300).as_deref(), Some("new"));
     drafts.choose(&old, picked("old"));
-    assert_eq!(drafts.chosen("s", None), Some(picked("old")), "what waits changes the session before the next one");
+    assert_eq!(drafts.chosen("s"), Some(picked("old")), "what waits changes the session before the next one");
     drafts.choose(&old, picked("new"));
     look(&mut drafts, &old, &[row(7, "next")], 300);
     assert_eq!(look(&mut drafts, &old, &[], 301).as_deref(), Some("new"), "the record has no answer yet");
@@ -113,15 +121,44 @@ fn a_chosen_model_holds_until_the_record_shows_it() {
     look(&mut drafts, &old, &[older.clone(), row(9, "next")], 1);
     look(&mut drafts, &old, std::slice::from_ref(&older), 300);
     look(&mut drafts, &with("new", State::Working), &[older], 312);
-    assert_eq!(drafts.chosen("s", None), None);
+    assert_eq!(drafts.chosen("s"), None);
 
     drafts.choose(&old, picked("new"));
     drafts.leave("s", "one".into(), Vec::new(), false, picked("new").choice(), 0);
     drafts.queued("s", 8, "one");
     look(&mut drafts, &old, &[row(8, "one")], 1);
     look(&mut drafts, &old, &[Followup { failed: Some("no".into()), ..row(8, "one") }], 2);
-    assert_eq!(drafts.chosen("s", Some(&Ok(vec![model("new")]))), Some(picked("new")));
-    assert_eq!(drafts.chosen("s", Some(&Err("no".into()))), None);
+    assert_eq!(
+        (drafts.chosen("s"), short(&drafts, Ok(vec![]))),
+        (Some(picked("new")), "NEW is not offered now".into())
+    );
+}
+
+#[test]
+fn the_same_model_of_another_provider_is_a_choice() {
+    let of = |provider: &str| Picked {
+        model: Some(Model { id: format!("{provider}/glm-6"), name: format!("GLM 6 ({provider})"), ..Model::default() }),
+        effort: None,
+    };
+    let with =
+        |id: &str| Session { model: Some("GLM 6".into()), model_id: Some(id.into()), ..session("s", 0, State::Ready) };
+    let look = |drafts: &mut Drafts, queue: &[Followup], now| {
+        let session = with("near/glm-6");
+        drafts.look(&Look { session: &session, queue, known: drafts.newest("s"), asked: None, today: "", now });
+        drafts.chosen("s")
+    };
+    let mut drafts = Drafts::default();
+    for (record, picked, kept) in [("near/glm-6", "far", true), ("near/glm-6", "near", false), ("glm-6", "near", true)]
+    {
+        drafts.choose(&with(record), of(picked));
+        assert_eq!(drafts.chosen("s").is_some(), kept, "{record} and {picked}");
+    }
+    drafts.choose(&with("near/glm-6"), of("far"));
+    drafts.leave("s", "next".into(), Vec::new(), false, of("far").choice(), 0);
+    drafts.queued("s", 7, "next");
+    look(&mut drafts, &[row(7, "next")], 1);
+    let failed = Followup { failed: Some("no".into()), ..row(7, "next") };
+    assert_eq!(look(&mut drafts, &[failed], 2), Some(of("far")), "nothing went out with it");
 }
 
 #[test]
@@ -137,7 +174,7 @@ fn a_model_that_left_together_with_a_mode_is_settled_too() {
     for now in [2, 20, 500] {
         at(&mut drafts, State::Ready, &[], &[], now);
     }
-    assert_eq!(drafts.chosen("s", None), None);
+    assert_eq!(drafts.chosen("s"), None);
 }
 
 #[test]
@@ -160,17 +197,15 @@ fn a_chosen_mode_holds_until_the_session_is_in_it() {
             today: "",
             now,
         });
-        drafts.mode("s", Some(&can(&[]))).map(|mode| mode.id)
+        drafts.mode("s").map(|mode| mode.id)
     };
     let mut drafts = Drafts::default();
     drafts.choose_mode("s", ask.clone(), Some(&ask));
-    assert_eq!(drafts.mode("s", None), None, "it is in that already");
+    assert_eq!(drafts.mode("s"), None, "it is in that already");
     drafts.choose_mode("s", plan.clone(), Some(&ask));
-    assert_eq!(
-        (drafts.mode("s", Some(&can(&[&plan]))), look(&mut drafts, &[], 0)),
-        (Some(plan.clone()), None),
-        "only while it can be chosen"
-    );
+    let gone = |drafts: &Drafts, all: &[&Mode]| drafts.unusable("s", None, Some(&can(all))).is_some();
+    assert_eq!((gone(&drafts, &[&plan]), gone(&drafts, &[])), (false, true));
+    assert_eq!(look(&mut drafts, &[], 0).as_deref(), Some("plan"), "only the person takes it back");
     let choice = Choice { mode: Some("plan".into()), ..Choice::default() };
     let leaves = |drafts: &mut Drafts| {
         drafts.leave("s", "next".into(), Vec::new(), false, choice.clone(), 0);
@@ -189,11 +224,11 @@ fn a_chosen_mode_holds_until_the_session_is_in_it() {
     drafts.choose_mode("s", plan.clone(), None);
     leaves(&mut drafts);
     look(&mut drafts, &[Followup { failed: Some("no".into()), ..row(7, "next") }], 2);
-    assert_eq!((drafts.mode("s", Some(&can(&[&plan]))), drafts.mode("s", Some(&can(&[])))), (Some(plan.clone()), None));
+    assert_eq!((drafts.mode("s"), gone(&drafts, &[])), (Some(plan.clone()), true));
     // After a restart the person is asked again before nothing is checked.
-    assert_eq!(drafts.kept().mode("s", None), Some(plan));
+    assert_eq!(drafts.kept().mode("s"), Some(plan));
     drafts.choose_mode("s", mode("bypassPermissions"), None);
-    assert!(drafts.mode("s", None).is_some() && drafts.kept().mode("s", None).is_none());
+    assert!(drafts.mode("s").is_some() && drafts.kept().mode("s").is_none());
 }
 
 #[test]
@@ -203,7 +238,7 @@ fn what_another_device_chose_takes_the_place_of_the_choice_here_and_goes_with_it
         |id: &str| Pick::Model(Model { id: id.into(), name: id.into(), ..Model::default() }, None),
     );
     let now = |drafts: &Drafts| {
-        (drafts.chosen("s", None).map(|picked| picked.model.unwrap().id), drafts.mode("s", None).map(|mode| mode.id))
+        (drafts.chosen("s").map(|picked| picked.model.unwrap().id), drafts.mode("s").map(|mode| mode.id))
     };
     let ids = |model: &str, mode: &str| (Some(model.to_string()), Some(mode.to_string()));
     let mut drafts = Drafts::default();
@@ -215,8 +250,9 @@ fn what_another_device_chose_takes_the_place_of_the_choice_here_and_goes_with_it
     assert!(drafts.follow("s", vec![model("sonnet"), mode("bypassPermissions")]));
     assert_eq!(now(&drafts), ids("sonnet", "bypassPermissions"));
     let all = vec![Mode { id: "bypassPermissions".into(), about: "Said here".into(), ..Mode::default() }];
-    assert!(drafts.mode("s", Some(&Modes { all, ..Modes::default() })).is_some(), "in other words it is the same");
-    assert!(drafts.kept().mode("s", None).is_none(), "nor is that one kept over a restart");
+    let modes = Modes { all, ..Modes::default() };
+    assert_eq!(drafts.unusable("s", None, Some(&modes)), None, "in other words it is the same");
+    assert!(drafts.kept().mode("s").is_none(), "nor is that one kept over a restart");
     assert!(drafts.follow("s", Vec::new()));
     assert_eq!((now(&drafts), drafts.picks.len()), ((None, None), 0), "nobody is told what they said");
 

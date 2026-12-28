@@ -200,7 +200,7 @@ impl Now {
         } else {
             format!("{} offers no other modes here.", self.provider.name)
         };
-        Modes { now, all, note }
+        Modes { now, all, note, ..Modes::default() }
     }
 }
 
