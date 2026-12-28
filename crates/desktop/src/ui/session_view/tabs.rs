@@ -58,7 +58,7 @@ impl SessionView {
                 Tab::Changes => parts::keys(&ShowChanges, cx),
                 Tab::Files => parts::keys(&ShowFiles, cx),
                 Tab::Terminal => parts::keys(&ToggleTerminal, cx),
-                Tab::Commits | Tab::Agents | Tab::Context | Tab::Background => None,
+                Tab::Commits | Tab::Agents | Tab::Context | Tab::Background | Tab::Aside => None,
             };
             Head { tab, name, icon, count, more: false, keys }
         };
@@ -81,6 +81,7 @@ impl SessionView {
             writes.then(|| Head { more: behind == MOST_BEHIND, ..head(Tab::Background, "Background", Layers, behind) }),
         );
         tabs.push(head(Tab::Context, "Context", Gauge, 0));
+        tabs.push(head(Tab::Aside, "Side chat", MessagesSquare, 0));
         if self.task.is_some() {
             let of_folder = |tab| matches!(tab, Tab::Changes | Tab::Files | Tab::Terminal);
             tabs.retain(|head| session.folder.is_some() && of_folder(head.tab));
@@ -323,7 +324,7 @@ impl SessionView {
                 Tab::Commits => self.commits.update(cx, |commits, cx| commits.close(window, cx)),
                 Tab::Files => self.files.update(cx, |files, cx| files.browse(window, cx)),
                 Tab::Agents => self.agents.update(cx, |agents, cx| agents.close(window, cx)),
-                Tab::Changes | Tab::Terminal | Tab::Context | Tab::Background => {}
+                Tab::Changes | Tab::Terminal | Tab::Context | Tab::Background | Tab::Aside => {}
             }
         }
         self.front(tab, cx);
@@ -337,6 +338,7 @@ impl SessionView {
             Tab::Commits => self.commits.focus_handle(cx).focus(window, cx),
             Tab::Files => self.files.focus_handle(cx).focus(window, cx),
             Tab::Agents => self.agents.focus_handle(cx).focus(window, cx),
+            Tab::Aside => self.aside.focus_handle(cx).focus(window, cx),
             Tab::Terminal => {
                 self.terminals.iter().for_each(|(terminals, _)| terminals.focus_handle(cx).focus(window, cx))
             }

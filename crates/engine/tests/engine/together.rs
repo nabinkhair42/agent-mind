@@ -11,6 +11,7 @@ use std::fs::{self, File};
 use std::path::PathBuf;
 use std::process::Command;
 use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
 use std::sync::mpsc::{Receiver, channel};
 use std::time::{Duration, Instant};
 
@@ -124,7 +125,8 @@ pub fn a_follow_up_goes_there(here: &Here, ben: &Ben) {
     here.until(10, &|find| find(theirs).is_some_and(|s| s.queued == 0 && s.failed.is_none()));
 }
 
-pub fn a_session_there_answers(here: &Here) {
+pub fn a_session_there_answers(here: &Here, ben: &Ben) {
+    let Ben { there, .. } = ben;
     let Here { root, folders, app, .. } = here;
     let team = app.computers();
     let asks_there = Store::open(&folders.graph()).unwrap();
@@ -140,7 +142,11 @@ pub fn a_session_there_answers(here: &Here) {
     let before = here.got();
     assert_eq!(ask(THEIRS).unwrap(), "It is about password=[secret removed: password]");
     assert!(fs::read_to_string(root.join("codex-asked")).unwrap().ends_with("What is it about?"));
-    assert_eq!((ask("--help").unwrap_err().as_str(), here.got()), ("ben: It is not on this computer.", before));
+    assert_eq!((ask("--help").unwrap_err().as_str(), here.got()), ("ben: It is not on this computer.", before.clone()));
+    let aside = app.ask_aside(there, "And on the side?", &AtomicBool::new(false)).unwrap();
+    assert_eq!((aside.0.as_str(), here.got()), ("It is about password=[secret removed: password]", before));
+    let asked = fs::read_to_string(root.join("codex-asked")).unwrap();
+    assert!(asked.starts_with("A person who reads this session") && asked.ends_with("And on the side?"), "{asked}");
     drop(asks_there);
 }
 

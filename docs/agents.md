@@ -542,7 +542,7 @@ The command in the text has its full path, because an app is on nobody's `PATH`.
 | Codex | `codex exec --json --ephemeral --ignore-user-config --skip-git-repo-check --sandbox=read-only -c approval_policy="never" -c web_search="disabled" --disable=shell_tool --disable=apps --disable=plugins --disable=hooks --disable=multi_agent fork <id> -` | `codex exec --help`, `codex features list`, [source of 0.178.0](https://github.com/openai/codex/blob/rust-v0.178.0/codex-rs/exec/src/lib.rs) |
 | OpenCode | `POST /api/session/<id>/generate` with `prompt`, to its server. "Generate transient text from the current session context without mutating session history" | its own `/openapi.json`, [source of 2.6.4](https://github.com/anomalyco/opencode/blob/v2.6.4/packages/core/src/session/generate.ts) |
 | Copilot | none, the graph answers. Its `/ask` uses no tools and saves nothing, but opens a dialog of its own terminal, and what needs one [does not run over the protocol](https://docs.github.com/en/copilot/reference/copilot-cli-reference/acp-server). VS Code saves every chat, and a chat cannot be told to use no tools | [side questions](https://docs.github.com/en/copilot/how-tos/copilot-cli/use-copilot-cli/ask-a-side-question), source of VS Code 1.151.1 |
-| Cursor, Antigravity, Kiro, Grok Build | none, the graph answers. The protocol has no request without tools, and what is asked is saved | [protocol](https://agentclientprotocol.com/protocol/schema) |
+| Cursor, Antigravity, Kiro, Grok Build | none, the graph answers. The protocol has no request without tools, and what is asked is saved. Grok Build saves every run of `grok -p` too. `/btw` of Grok Build and Antigravity is for their own windows, and that of Antigravity can use tools and does not run with `-p` | [protocol](https://agentclientprotocol.com/protocol/schema), [Grok Build](https://docs.x.ai/build/cli/headless-scripting), [Antigravity](https://antigravity.google/docs/commands/btw/) |
 
 Tried with OpenCode 2.6.4, a made-up home and a stand-in model that asked for a shell command: with every tool allowed in the configuration, the same words as a prompt made a file, and as a question they made none. The messages of the session stayed the same, also when a turn ran at that moment.
 
@@ -554,7 +554,7 @@ Tried with Claude Code 2.1.352 and Codex 0.178.0 on macOS, in made-up folders wi
 - `claude agents` lists the copy while it answers, under an id of its own. The board does not, because a session is on it only once the graph has it.
 - Used-up credit ends the turn with `is_error` in the row `result` of Claude Code, and with `turn.failed` in Codex. The sentence of the agent is passed on. When the graph already knows a time of new credit, nothing is started.
 
-After 100 seconds the copy is ended together with all that it started, because Claude Code ends a command of its own after two minutes.
+After 100 seconds the copy is ended together with all that it started, because Claude Code ends a command of its own after two minutes. A person who asks in the tab "Side chat" waits up to five minutes, and can stop it.
 
 `agentmind tell <session> <text>` needs to know who tells. Claude Code gives its commands `CLAUDE_CODE_SESSION_ID` ([documented](https://code.claude.com/docs/en/env-vars)), and Codex `CODEX_THREAD_ID` ([source](https://github.com/openai/codex/blob/rust-v0.178.0/codex-rs/protocol/src/shell_environment.rs)). For another agent the text only says "an agent session", with the folder it runs in.
 

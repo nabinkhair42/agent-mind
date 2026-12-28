@@ -282,8 +282,8 @@ pub trait Handler: Send + Sync + 'static {
     fn branches(&self, _session: &str) -> Result<(String, String), String> {
         Err(NOT_ACCEPTED.into())
     }
-    /// Can take two minutes.
-    fn answer(&self, _session: &str, _question: &str) -> Result<String, String> {
+    /// Can take two minutes, and five for a person who asks `aside`.
+    fn answer(&self, _session: &str, _question: &str, _aside: bool) -> Result<String, String> {
         Err(NOT_ACCEPTED.into())
     }
     /// About a page of the messages of a session or a sub-agent, from one on.

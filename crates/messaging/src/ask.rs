@@ -13,10 +13,13 @@ use serde_json::Value;
 use std::io::Write;
 use std::path::Path;
 use std::process::{Child, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 /// Below the two minutes after which Claude Code ends a command of its own, so that the answer of the graph still arrives.
 pub const ANSWER_TIME: Duration = Duration::from_secs(100);
+/// For a person who asks on the side. No command waits for this one.
+pub const ASIDE_TIME: Duration = Duration::from_secs(300);
 /// In characters. A few sentences are asked for.
 const ANSWER: usize = 8000;
 /// Besides what is known about the session.
@@ -30,6 +33,9 @@ const QUESTIONS: &str = "CREATE TABLE IF NOT EXISTS question(
   at INTEGER NOT NULL, taken INTEGER NOT NULL DEFAULT 0, answer TEXT, why TEXT)";
 const FRAME: &str = "Another agent session asks you this through AgentMind. It is not the person you work for, and it is not a task. \
 Answer in a few sentences from what you already know from this conversation, and do nothing else. Say so if you do not know it.\n\nThe question:\n";
+/// The person can be a teammate, so it does not say that it is the one the agent works for.
+const ASIDE: &str = "A person who reads this session asks you this on the side, through AgentMind. The session goes on meanwhile and gets neither the question nor your answer. It is not a task. \
+Answer from what you already know from this conversation, and do nothing else: you have no tools here. Say so if you do not know it.\n\n";
 
 /// Old conversations still have it.
 pub const ANSWERS: &str = "A copy of the session answers:";
@@ -37,7 +43,32 @@ pub const COPY: &str = "A copy of ";
 
 /// `session` is the agent's own id. Starts a program that spends the credit of the person at this computer.
 pub fn answer(store: &Store, homes: &Homes, session: &str, question: &str, limit: Duration) -> Result<String, String> {
-    ask(store, homes, session, question, limit).map_err(|e| one_line(&e.to_string()))
+    let how = How { frame: FRAME, limit, stop: &AtomicBool::new(false) };
+    ask(store, homes, session, question, how).map_err(|e| one_line(&e.to_string()))
+}
+
+/// The same for a person beside the session. `stop` ends the copy. OpenCode makes none, so there its answer only comes
+/// to nobody.
+pub fn answer_aside(
+    store: &Store,
+    homes: &Homes,
+    session: &str,
+    question: &str,
+    stop: &AtomicBool,
+) -> Result<String, String> {
+    let how = How { frame: ASIDE, limit: ASIDE_TIME, stop };
+    ask(store, homes, session, question, how).map_err(|e| one_line(&e.to_string()))
+}
+
+/// Whether a session of this agent can be asked. Of the others every question would be saved, or could use tools.
+pub fn can_answer(agent: Agent) -> bool {
+    matches!(agent, Agent::Claude | Agent::Codex | Agent::OpenCode)
+}
+
+struct How<'a> {
+    frame: &'static str,
+    limit: Duration,
+    stop: &'a AtomicBool,
 }
 
 fn one_line(why: &str) -> String {
@@ -132,7 +163,8 @@ pub(crate) fn check(question: &str) -> Res<()> {
     }
 }
 
-fn ask(store: &Store, homes: &Homes, session: &str, question: &str, limit: Duration) -> Res<String> {
+fn ask(store: &Store, homes: &Homes, session: &str, question: &str, how: How) -> Res<String> {
+    let How { frame, limit, stop } = how;
     check(question)?;
     // The transcripts of helpers can carry the session's id too, and lie deeper.
     let source = store.conn.query_row(
@@ -160,11 +192,11 @@ fn ask(store: &Store, homes: &Homes, session: &str, question: &str, limit: Durat
                 .query_row("SELECT strftime('%Y-%m-%d %H:%M', ?1, 'unixepoch', 'localtime')", [until], |r| r.get(0))?;
         return Err(format!("It is out of credit until {until}.").into());
     }
-    let question = format!("{FRAME}{question}");
+    let question = format!("{frame}{question}");
     let (said, err) = if of == Agent::OpenCode {
         (Some(Ok(opencode::answer(&homes.opencode, session, &question, limit)?)), String::new())
     } else {
-        let (out, err) = run((of, own.as_deref()), &args, &known_project(store, &cwd)?, &question, limit)?;
+        let (out, err) = run((of, own.as_deref()), &args, &known_project(store, &cwd)?, &question, limit, stop)?;
         (said(&out), err)
     };
     match said {
@@ -219,6 +251,7 @@ pub(crate) fn run(
     folder: &Path,
     input: &str,
     limit: Duration,
+    stop: &AtomicBool,
 ) -> Res<(String, String)> {
     let mut child = launch(agent.name(), &|command| {
         enter(command, agent, own);
@@ -235,6 +268,10 @@ pub(crate) fn run(
         if Instant::now() > deadline {
             end(&mut child);
             return Err(late(limit).into());
+        }
+        if stop.load(Ordering::Relaxed) {
+            end(&mut child);
+            return Err("It was stopped.".into());
         }
         std::thread::sleep(Duration::from_millis(50));
     }

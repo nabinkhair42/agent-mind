@@ -634,8 +634,12 @@ impl Handler for Tells {
     fn work(&self, _: &str, from: &str) -> Result<Vec<Work>, String> {
         Ok(vec![Work { message: from.into(), worked: true, ..Work::default() }])
     }
-    fn answer(&self, session: &str, question: &str) -> Result<String, String> {
-        if session == "s" { Ok(format!("password=zebrafish1 {question}")) } else { Err("It is out of credit.".into()) }
+    fn answer(&self, session: &str, question: &str, aside: bool) -> Result<String, String> {
+        if session == "s" {
+            Ok(format!("password=zebrafish1 {question}{}", if aside { " Aside." } else { "" }))
+        } else {
+            Err("It is out of credit.".into())
+        }
     }
 }
 
@@ -723,10 +727,15 @@ async fn a_teammate_follows_an_agent_and_hears_only_what_is_new() {
     assert!(c.steps(&a.id(), &"x".repeat(MAX_ANSWER / 1000)).await.unwrap_err().to_string().contains("not valid"));
     let older = serde_json::from_str::<Live>(r#"{"sessions":[],"folders":[],"agents":[]}"#).unwrap();
     assert!(!older.tells_steps && !older.answers);
-    assert_eq!(c.ask_session(&a.id(), "s", "Why?").await.unwrap(), "password=[secret removed: password] Why?");
-    assert_eq!(c.ask_session(&a.id(), "t", "Why?").await.unwrap_err().to_string(), "ana: It is out of credit.");
+    assert_eq!(c.ask_session(&a.id(), "s", "Why?", false).await.unwrap(), "password=[secret removed: password] Why?");
+    assert!(c.ask_session(&a.id(), "s", "Why?", true).await.unwrap().ends_with("Why? Aside."));
+    assert_eq!(c.ask_session(&a.id(), "t", "Why?", false).await.unwrap_err().to_string(), "ana: It is out of credit.");
     assert!(
-        c.ask_session(&a.id(), "s", &"x".repeat(MAX_TEXT + 1)).await.unwrap_err().to_string().contains("not valid")
+        c.ask_session(&a.id(), "s", &"x".repeat(MAX_TEXT + 1), false)
+            .await
+            .unwrap_err()
+            .to_string()
+            .contains("not valid")
     );
 
     a.remove(&c.id()).await.unwrap();

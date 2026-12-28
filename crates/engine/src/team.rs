@@ -208,7 +208,9 @@ impl Others {
                 tokio::spawn(async move {
                     let answer = match others.apart(&asked.computer) {
                         Some(why) => Err(why),
-                        None => team.ask_session(&asked.computer, &asked.session, &asked.text).await.map_err(text),
+                        None => {
+                            team.ask_session(&asked.computer, &asked.session, &asked.text, false).await.map_err(text)
+                        }
                     };
                     if let Err(e) = block_in_place(|| messaging::told(&held(&store), asked.id, answer).map_err(text)) {
                         eprintln!("agentmind: the answer of another computer was not saved: {e}");

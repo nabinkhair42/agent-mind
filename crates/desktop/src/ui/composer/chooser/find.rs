@@ -1,5 +1,6 @@
 use super::{Add, Chooser, Line, Open, Row, Target};
 use agentmind_desktop::app::Command;
+use agentmind_desktop::aside::{BTW, can};
 use agentmind_desktop::graph::{Found, Session};
 use agentmind_desktop::mention::{self, Asks};
 use gpui_kit::*;
@@ -162,7 +163,16 @@ impl Chooser {
         let (skill, codex) = (self.names_skill(), self.codex());
         let refused = self.copies && !codex && !self.inside();
         let own = move |name: &str| name == "compact" || codex && name == "review";
-        self.commands.iter().flatten().flatten().filter(move |command| !refused && !(skill && own(&command.name)))
+        // An agent's own one never reaches it from here.
+        let (btw, ours) = (self.btw(), !skill);
+        let theirs = self.commands.iter().flatten().flatten();
+        let theirs = theirs.filter(move |command| !refused && !(skill && own(&command.name)));
+        btw.into_iter().chain(theirs.filter(move |command| !(ours && command.name == BTW.name)))
+    }
+
+    fn btw(&self) -> Option<&'static Command> {
+        let Some(Target::Session { agent, computer, .. }) = &self.target else { return None };
+        (!self.names_skill() && can(*agent, computer.is_some())).then_some(&*BTW)
     }
 
     pub(super) fn sessions(&self, words: &str) -> Vec<Arc<Session>> {

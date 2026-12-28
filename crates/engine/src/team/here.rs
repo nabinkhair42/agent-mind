@@ -19,6 +19,7 @@ use agentmind_changes::{self as changes, Diff, FileChange, Scope};
 use agentmind_messaging::{self as messaging, Agent};
 use agentmind_sync::{self as sync, Behind, Changed, Fate, Handler, Live, Opened, Work};
 use std::collections::BTreeMap;
+use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime};
 use tokio::sync::{Semaphore, watch};
@@ -314,19 +315,18 @@ impl Handler for Here {
         app::branches(&self.store, &own(session))
     }
 
-    fn answer(&self, session: &str, question: &str) -> Reply<String> {
+    fn answer(&self, session: &str, question: &str, aside: bool) -> Reply<String> {
         let _place = self
             .answering
             .try_acquire()
             .map_err(|_| "Its computer already answers other questions. Ask again in a minute.")?;
         // Its own connection, because the agent can take long.
-        messaging::answer(
-            &Store::open(&self.folders.graph()).map_err(text)?,
-            &self.folders.homes(),
-            session,
-            question,
-            messaging::ANSWER_TIME,
-        )
+        let (store, homes) = (Store::open(&self.folders.graph()).map_err(text)?, self.folders.homes());
+        if aside {
+            // shortcut: a stop there does not come here, so the copy still answers. Tell it when copies get expensive.
+            return messaging::answer_aside(&store, &homes, session, question, &AtomicBool::new(false));
+        }
+        messaging::answer(&store, &homes, session, question, messaging::ANSWER_TIME)
     }
 
     fn work(&self, id: &str, from: &str) -> Reply<Vec<Work>> {

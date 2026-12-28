@@ -1,5 +1,6 @@
 //! The box where a person writes to an agent. What waits or was not delivered stands on a tray behind its top edge.
 
+mod aside;
 mod asking;
 mod choice;
 pub mod chooser;
@@ -50,6 +51,8 @@ pub enum Did {
     Restore,
     /// The id that `Login` has.
     OtherAccount(Option<String>),
+    /// The person asks this beside the session. Empty when they only want to see that tab.
+    Aside(String),
 }
 
 pub struct Composer {

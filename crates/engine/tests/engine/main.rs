@@ -43,7 +43,7 @@ fn sessions_here_and_on_another_computer_take_follow_ups() {
     let ben = Ben::new(&here);
     let other = together::a_second_computer_joins(&here, &ben);
     together::a_follow_up_goes_there(&here, &ben);
-    together::a_session_there_answers(&here);
+    together::a_session_there_answers(&here, &ben);
     together::an_agent_there_refuses(&here, &ben);
     together::changes_there_come_without_secrets(&here, &ben);
     together::files_there_have_names(&here, &ben);

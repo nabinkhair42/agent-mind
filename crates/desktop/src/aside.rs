@@ -1,0 +1,97 @@
+//! Questions on the side: a copy of the session answers the person, and the session does not hear of it.
+
+use crate::app::{Command, MAX_BYTES, can_answer};
+use crate::graph::{Agent, Session};
+use std::sync::LazyLock;
+
+/// It stands among the commands of the agent, which never gets it.
+pub static BTW: LazyLock<Command> =
+    LazyLock::new(|| Command { name: "btw".into(), about: "Ask on the side while the session goes on".into() });
+
+/// For the words around the questions.
+const ROOM: usize = 1000;
+
+/// What a text asks on the side. Empty for the command alone.
+pub fn question(text: &str) -> Option<&str> {
+    let rest = text.trim_start().strip_prefix("/btw")?;
+    (rest.is_empty() || rest.starts_with(char::is_whitespace)).then(|| rest.trim())
+}
+
+/// Every question goes to a new copy, so it brings those before it, the oldest left out first where there is no room.
+pub fn with_earlier<'a>(earlier: impl DoubleEndedIterator<Item = (&'a str, &'a str)>, question: &str) -> String {
+    let mut room = MAX_BYTES.saturating_sub(question.len() + ROOM);
+    let fits = |part: &String| {
+        let fits = part.len() <= room;
+        room = room.saturating_sub(part.len());
+        fits
+    };
+    let told = earlier.rev().map(|(asked, said)| format!("The person asked:\n{asked}\n\nYou answered:\n{said}\n\n"));
+    let mut parts: Vec<_> = told.take_while(fits).collect();
+    if parts.is_empty() {
+        return question.into();
+    }
+    parts.reverse();
+    format!("Before this one, on the side:\n\n{}The question now:\n{question}", parts.concat())
+}
+
+/// For the prompt box.
+pub fn quote(answer: &str) -> String {
+    let lines: Vec<_> = answer.trim().lines().map(|line| format!("> {line}").trim_end().to_string()).collect();
+    lines.join("\n")
+}
+
+/// Nobody knows the agent of some sessions on another device. That device then says whether it answers.
+pub fn can(agent: Option<Agent>, elsewhere: bool) -> bool {
+    agent.map_or(elsewhere, can_answer)
+}
+
+pub fn answers(session: &Session) -> bool {
+    can(session.agent, session.computer.is_some())
+}
+
+/// What works in place of it, as far as the agent's own documentation says.
+pub fn instead(agent: Option<Agent>) -> &'static str {
+    match agent {
+        Some(Agent::Copilot) => "In a terminal its own /ask does. Here, send a follow-up.",
+        Some(Agent::Grok | Agent::Antigravity) => "In its own window /btw does. Here, send a follow-up.",
+        Some(Agent::Cursor) => "In Cursor itself a side chat does. Here, send a follow-up.",
+        _ => "Send a follow-up, which it answers when it is free.",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_the_command_itself_asks_on_the_side() {
+        assert_eq!(question(" /btw  why cents? \n"), Some("why cents?"));
+        assert_eq!([question("/btw"), question("/btw\n")], [Some(""), Some("")]);
+        assert_eq!([question("/btwo x"), question("see /btw x"), question("")], [None; 3]);
+    }
+
+    #[test]
+    fn a_question_brings_the_newest_ones_before_it_that_fit() {
+        assert_eq!(with_earlier([].into_iter(), "Why?"), "Why?");
+        let all = with_earlier([("a?", "A."), ("b?", "B.")].into_iter(), "c?");
+        assert!(all.find("a?") < all.find("A.") && all.find("A.") < all.find("b?") && all.ends_with(":\nc?"), "{all}");
+        let long = "x".repeat(MAX_BYTES / 2);
+        let all = with_earlier([("old?", long.as_str()), ("new?", &long)].into_iter(), "c?");
+        assert!(all.len() <= MAX_BYTES && all.contains("new?") && !all.contains("old?"));
+    }
+
+    #[test]
+    fn an_answer_is_quoted_line_by_line() {
+        assert_eq!(quote("Two:\n\n- a\n"), "> Two:\n>\n> - a");
+    }
+
+    #[test]
+    fn three_agents_answer_and_the_others_say_what_works() {
+        for agent in Agent::ALL {
+            let can = matches!(agent, Agent::Claude | Agent::Codex | Agent::OpenCode);
+            assert_eq!(answers(&Session { agent: Some(agent), ..Session::default() }), can, "{agent:?}");
+            assert!(instead(Some(agent)).contains("end a follow-up"));
+        }
+        assert_eq!([can(None, true), can(None, false)], [true, false]);
+    }
+}

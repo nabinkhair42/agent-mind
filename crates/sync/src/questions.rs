@@ -7,7 +7,7 @@ pub use handler::{Behind, Changed, Choices, Fate, Handler, Live, LiveSession, Pa
 
 use crate::contact::{cut, receive, why_closed};
 use crate::kept::{dropped, leave};
-use crate::{ANSWER_WAIT, Error, Link, MESSAGE_WAIT, Res, Team};
+use crate::{ANSWER_WAIT, ASIDE_WAIT, Error, Link, MESSAGE_WAIT, Res, Team};
 use agentmind::attached::Attached;
 use agentmind::live::{Answer, Live as Picture};
 use agentmind::models::{Choice, Pick};
@@ -167,6 +167,9 @@ pub(crate) enum Ask {
     Question {
         session: String,
         text: String,
+        /// A person asks it beside the session, and waits longer. An older AgentMind takes it for one of an agent.
+        #[serde(default)]
+        aside: bool,
     },
     /// `on` is false to take it back, and `ago` is in milliseconds. Only for a computer whose `Live` has `choices`.
     Choose {
@@ -299,7 +302,7 @@ pub(crate) fn check(ask: &Ask) -> Res<()> {
         Ask::Choose { session, pick, .. } => fits(&[session]) && pick.choice().check().map(|()| true)?,
         Ask::FindFile { session, from, path } => fits(&[session]) && fits(&[from, path]),
         Ask::OpenFile { session, path, .. } => fits(&[session]) && fits(&[path]),
-        Ask::Question { session, text } => fits(&[session]) && !text.trim().is_empty() && text.len() <= MAX_TEXT,
+        Ask::Question { session, text, .. } => fits(&[session]) && !text.trim().is_empty() && text.len() <= MAX_TEXT,
         Ask::ChangedFiles { scope, .. } | Ask::Diff { scope, .. } => match scope {
             // The hash ends up on a git command line.
             Scope::Commit(hash) if !is_id(hash) => return Err("That is not a commit.".into()),
@@ -330,7 +333,11 @@ pub(crate) fn said(name: &str, why: &str) -> String {
 }
 
 fn patience(ask: &Ask) -> Duration {
-    if matches!(ask, Ask::Question { .. }) { ANSWER_WAIT } else { MESSAGE_WAIT }
+    match ask {
+        Ask::Question { aside: true, .. } => ASIDE_WAIT,
+        Ask::Question { .. } => ANSWER_WAIT,
+        _ => MESSAGE_WAIT,
+    }
 }
 
 pub(crate) async fn question<T: DeserializeOwned>(conn: &Connection, peer: &Peer, ask: &Ask) -> Res<T> {

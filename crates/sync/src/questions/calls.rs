@@ -253,13 +253,13 @@ impl Team {
         self.ask(computer, &Ask::Branches { session: session.into() }).await
     }
 
-    /// Can take two minutes.
-    pub async fn ask_session(&self, computer: &str, session: &str, question: &str) -> Res<String> {
+    /// Can take two minutes, and five for a person who asks `aside`.
+    pub async fn ask_session(&self, computer: &str, session: &str, question: &str, aside: bool) -> Res<String> {
         if !self.live(computer).await?.answers {
             let name = self.name_of(computer).await;
             return Err(format!("{name} has an older AgentMind whose sessions answer no questions.").into());
         }
-        self.ask(computer, &Ask::Question { session: session.into(), text: question.into() }).await
+        self.ask(computer, &Ask::Question { session: session.into(), text: question.into(), aside }).await
     }
 
     pub async fn work(&self, computer: &str, id: &str, from: &str) -> Res<Vec<Work>> {

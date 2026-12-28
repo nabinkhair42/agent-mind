@@ -3,11 +3,12 @@
 #![expect(clippy::unwrap_used, reason = "a test ends where something fails")]
 
 use agentmind::store::{Store, put_edge, put_node};
-use agentmind_messaging::{Homes, answer, answered};
+use agentmind_messaging::{Homes, answer, answer_aside, answered};
 use serde_json::json;
 use std::io::Read;
 use std::path::Path;
 use std::process::{Command, exit};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 use std::{env, fs};
 
@@ -165,8 +166,26 @@ fn a_copy_answers_or_else_the_graph() {
     );
     std::thread::sleep(Duration::from_secs(5));
     assert!(!root.join("lived").exists(), "what it started is gone too");
+    let stop = AtomicBool::new(false);
+    let aside = |question: &str| answer_aside(&store, &Homes::default(), CLAUDE, question, &stop);
+    std::thread::scope(|scope| {
+        scope.spawn(|| {
+            std::thread::sleep(Duration::from_secs(1));
+            stop.store(true, Ordering::Relaxed);
+        });
+        assert_eq!(aside(question), Err("It was stopped.".into()));
+    });
+    std::thread::sleep(Duration::from_secs(5));
+    assert!(!root.join("lived").exists(), "a stop ends all of it");
 
     does("answers");
+    stop.store(false, Ordering::Relaxed);
+    fs::write(&transcript, "{}\n").unwrap();
+    assert!(aside(question).unwrap().starts_with("The total was wrong."));
+    let asked = fs::read_to_string(root.join("asked")).unwrap();
+    assert!(asked.contains("A person who reads this session") && !asked.contains("Another agent"), "{asked}");
+    assert!(asked.contains("--no-session-persistence"));
+    assert_eq!(fs::read_to_string(&transcript).unwrap(), "{}\n", "the session gets nothing");
     fs::remove_file(root.join("asked")).unwrap();
     store.conn.execute("INSERT INTO turn(session, paused, why, until) VALUES (?1, strftime('%Y-%m-%dT%H:%M:%fZ'), 'credit', unixepoch() + 3600)", [CODEX]).unwrap();
     assert!(ask(CODEX).unwrap_err().starts_with("It is out of credit until 2"));

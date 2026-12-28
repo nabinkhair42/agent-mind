@@ -58,6 +58,7 @@ gpui_kit::assets::icon_assets!(
         Keyboard,
         ListChecks,
         MessageSquare,
+        MessagesSquare,
         FoldVertical,
         GitCommitHorizontal,
         GitMerge,

@@ -110,6 +110,26 @@ fn a_skill_is_found_and_taken_within_a_text(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn a_question_on_the_side_stands_in_the_list_where_the_session_can_answer(cx: &mut TestAppContext) {
+    let (page, cx) = page("btw", cx);
+    for (target, words, there) in [
+        (session(Agent::Claude), "/b", vec!["btw"]),
+        (session(Agent::Codex), "/b", vec!["btw"]),
+        (session(Agent::Copilot), "/b", vec![]),
+        (session(Agent::Claude), "see /b", vec![]),
+        (task(Agent::Claude, HERE), "/b", vec![]),
+    ] {
+        assert!(typed(&page, target, words, cx).iter().filter(|name| *name == "btw").eq(there), "{words}");
+    }
+    // An agent can have one of its own, which stands there once.
+    typed(&page, session(Agent::Claude), "/bt", cx);
+    answer(&page, Some(["btw", "a", "b", "c", "d"]), cx);
+    assert_eq!(rows(&page, cx), ["btw"]);
+    cx.simulate_keystrokes("enter");
+    assert_eq!(value(&page, cx), "/btw ");
+}
+
+#[gpui_kit::test]
 fn a_known_skill_is_a_chip_also_when_it_was_typed_pasted_or_kept(cx: &mut TestAppContext) {
     let (page, cx) = page("known", cx);
     let data = std::env::temp_dir().join(format!("agentmind-known-{}", std::process::id()));
@@ -159,7 +179,7 @@ fn a_draft_that_comes_back_has_its_colors(cx: &mut TestAppContext) {
 fn only_skills_are_offered_within_a_text_and_in_a_new_task(cx: &mut TestAppContext) {
     let (page, cx) = page("offered", cx);
     let mut count = |target: Target, words: &str| typed(&page, target, words, cx).len();
-    assert_eq!([count(session(Agent::Claude), "/"), count(session(Agent::Codex), "/")], [5, 5]);
+    assert_eq!([count(session(Agent::Claude), "/"), count(session(Agent::Codex), "/")], [6, 6]);
     assert_eq!([count(session(Agent::Claude), "use /"), count(session(Agent::Codex), "use /")], [4, 3]);
     assert_eq!([count(task(Agent::Claude, HERE), "/"), count(task(Agent::Codex, HERE), "/")], [4, 3]);
     cx.simulate_keystrokes("enter");

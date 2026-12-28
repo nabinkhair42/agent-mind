@@ -1,0 +1,449 @@
+//! The tab "Side chat": questions beside a session, which a copy of it answers. They stay in memory only.
+
+use super::composer::{field, send_button, tipped};
+use super::links::Rich;
+use super::transcript::{Transcript, prose};
+use super::{PAGE, PageDown, PageUp, Shared, StopEditing, icons, parts, scroll, secret};
+use crate::changes_view::note;
+use crate::theme;
+use agentmind_desktop::app::{Reply, hide};
+use agentmind_desktop::graph::Session;
+use agentmind_desktop::{aside, words};
+use gpui_kit::component::clipboard::Clipboard;
+use gpui_kit::component::input::{InputEvent, Textarea, TextareaState};
+use gpui_kit::component::scroll::Scrollbar;
+use gpui_kit::component::text::TextView;
+use gpui_kit::component::tooltip::Tooltip;
+use gpui_kit::component::{ActiveTheme as _, Icon, Sizable as _, Size, h_flex, v_flex};
+use gpui_kit::prelude::FluentBuilder as _;
+use gpui_kit::*;
+use std::collections::HashMap;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant};
+
+/// How far from its end a page still counts as being there.
+const NEAR_END: Pixels = px(2.);
+
+enum Answer {
+    /// With the local time, as `2026-01-31 14:05`.
+    Said(String, String),
+    Failed(String),
+    Stopped,
+}
+
+struct Exchange {
+    asked: String,
+    /// None while it is being answered.
+    answer: Option<Answer>,
+}
+
+/// It ends the copy when it is dropped.
+struct Running {
+    stop: Arc<AtomicBool>,
+    since: Instant,
+    _tasks: [Task<()>; 2],
+}
+
+impl Drop for Running {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::Relaxed);
+    }
+}
+
+/// What was asked beside one session.
+#[derive(Default)]
+struct Thread {
+    all: Vec<Exchange>,
+    running: Option<Running>,
+    draft: String,
+}
+
+/// By session, for every page and window.
+#[derive(Default)]
+struct Threads(HashMap<String, Entity<Thread>>);
+
+impl Global for Threads {}
+
+/// Nothing is kept for sessions that the person deleted.
+pub fn forget(ids: &[String], cx: &mut App) {
+    cx.default_global::<Threads>().0.retain(|id, _| !ids.contains(id));
+}
+
+impl Thread {
+    /// The question goes out with those that were answered before it. `ask` can take minutes.
+    fn ask(
+        &mut self,
+        question: &str,
+        ask: impl FnOnce(String, &AtomicBool) -> Reply<(String, String)> + Send + 'static,
+        cx: &mut Context<Self>,
+    ) {
+        let asked = hide(question);
+        let earlier = self.all.iter().filter_map(|one| match &one.answer {
+            Some(Answer::Said(said, _)) => Some((one.asked.as_str(), said.as_str())),
+            _ => None,
+        });
+        let whole = aside::with_earlier(earlier, &asked);
+        self.all.push(Exchange { asked, answer: None });
+        let stop = Arc::new(AtomicBool::new(false));
+        let (tell, told) = async_channel::bounded(1);
+        let stopped = stop.clone();
+        // A thread of its own, because the few of the app are for what is over soon.
+        std::thread::spawn(move || drop(tell.try_send(ask(whole, &stopped))));
+        let hears = cx.spawn(async move |this, cx| {
+            let Ok(answer) = told.recv().await else { return };
+            let _ = this.update(cx, |this, cx| {
+                this.end(answer.map_or_else(Answer::Failed, |(said, at)| Answer::Said(said, at)), cx);
+            });
+        });
+        let clock = cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor().timer(Duration::from_secs(1)).await;
+                if this.update(cx, |_, cx| cx.notify()).is_err() {
+                    return;
+                }
+            }
+        });
+        self.running = Some(Running { stop, since: Instant::now(), _tasks: [hears, clock] });
+        cx.notify();
+    }
+
+    fn end(&mut self, answer: Answer, cx: &mut Context<Self>) {
+        if self.running.take().is_some()
+            && let Some(last) = self.all.last_mut()
+        {
+            last.answer = Some(answer);
+            cx.notify();
+        }
+    }
+}
+
+pub enum Does {
+    /// The person wants this answer in the prompt box.
+    Add(String),
+    /// Back to the prompt box.
+    Leaves,
+}
+
+pub struct Aside {
+    shared: Shared,
+    /// Opens the sessions that an answer names.
+    transcript: Entity<Transcript>,
+    rich: Rich,
+    session: Arc<Session>,
+    thread: Entity<Thread>,
+    input: Entity<TextareaState>,
+    /// While there is no box.
+    focus: FocusHandle,
+    ringed: bool,
+    scroll: ScrollHandle,
+    /// How many questions there were, and whether the last one was answered.
+    seen: (usize, bool),
+    _watch: [Subscription; 2],
+    _thread: Subscription,
+}
+
+impl EventEmitter<Does> for Aside {}
+
+impl Aside {
+    pub fn new(
+        shared: Shared,
+        transcript: Entity<Transcript>,
+        rich: Rich,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let input = cx.new(|cx| {
+            TextareaState::new(window, cx).auto_grow(1, 6).placeholder("Ask on the side").submit_on_enter(true)
+        });
+        let watch = [
+            cx.subscribe_in(&input, window, |this, _, event: &InputEvent, window, cx| match event {
+                InputEvent::Change => {
+                    let draft = this.input.read(cx).value().to_string();
+                    this.thread.update(cx, |thread, _| thread.draft = draft);
+                    cx.notify();
+                }
+                InputEvent::PressEnter { shift: false, .. } => this.send(window, cx),
+                _ => {}
+            }),
+            cx.on_focus(&input.focus_handle(cx), window, |this, window, cx| {
+                this.ringed = window.last_input_was_keyboard();
+                cx.notify();
+            }),
+        ];
+        let thread = cx.new(|_| Thread::default());
+        Self {
+            shared,
+            transcript,
+            rich,
+            session: Arc::default(),
+            _thread: cx.observe(&thread, Self::follow),
+            thread,
+            input,
+            focus: cx.focus_handle(),
+            ringed: false,
+            scroll: ScrollHandle::new(),
+            seen: (0, false),
+            _watch: watch,
+        }
+    }
+
+    pub fn show(&mut self, session: &Arc<Session>, window: &mut Window, cx: &mut Context<Self>) {
+        let other = self.session.id != session.id;
+        self.session = session.clone();
+        if other {
+            let known = cx.default_global::<Threads>().0.get(&session.id).cloned();
+            let thread = known.unwrap_or_else(|| cx.new(|_| Thread::default()));
+            cx.default_global::<Threads>().0.insert(session.id.clone(), thread.clone());
+            self._thread = cx.observe(&thread, Self::follow);
+            self.seen = seen(thread.read(cx));
+            self.write(&thread.read(cx).draft.clone(), window, cx);
+            self.thread = thread;
+            self.scroll = ScrollHandle::new();
+            self.scroll.scroll_to_bottom();
+        }
+        cx.notify();
+    }
+
+    /// Another session goes on with the work, and what was asked beside this one goes along.
+    pub fn go_on(&self, session: &str, cx: &mut Context<Self>) {
+        let threads = &mut cx.default_global::<Threads>().0;
+        threads.remove(&self.session.id);
+        threads.entry(session.into()).or_insert(self.thread.clone());
+    }
+
+    fn follow(&mut self, thread: Entity<Thread>, cx: &mut Context<Self>) {
+        let now = seen(thread.read(cx));
+        if now != self.seen {
+            let at_end = self.scroll.offset().y - NEAR_END <= -self.scroll.max_offset().y;
+            match now {
+                (_, false) => self.scroll.scroll_to_bottom(),
+                // A long answer is read from its question on. Somebody who reads further up stays there.
+                (count, true) if at_end => self.scroll.scroll_to_top_of_item(count.saturating_sub(1)),
+                _ => {}
+            }
+            self.seen = now;
+        }
+        cx.notify();
+    }
+
+    fn write(&self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.input.update(cx, |input, cx| {
+            input.set_value(text.to_string(), window, cx);
+            input.set_selected_range(text.len()..text.len(), cx);
+        });
+    }
+
+    fn send(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let text = self.input.read(cx).value().trim().to_string();
+        if !text.is_empty() && self.thread.read(cx).running.is_none() {
+            self.write("", window, cx);
+            self.thread.update(cx, |thread, _| thread.draft.clear());
+            self.ask(&text, window, cx);
+        }
+    }
+
+    /// While another one is being answered, it waits in the box.
+    pub fn ask(&mut self, question: &str, window: &mut Window, cx: &mut Context<Self>) {
+        if question.is_empty() || !aside::answers(&self.session) {
+            return;
+        }
+        if self.thread.read(cx).running.is_some() {
+            let draft = [self.thread.read(cx).draft.trim_end(), question].join("\n").trim_start().to_string();
+            self.write(&draft, window, cx);
+            return self.thread.update(cx, |thread, _| thread.draft = draft);
+        }
+        let (backend, session) = (self.shared.backend.clone(), self.session.id.clone());
+        let ask = move |whole: String, stop: &AtomicBool| backend.ask_aside(&session, &whole, stop);
+        self.thread.update(cx, |thread, cx| thread.ask(question, ask, cx));
+    }
+
+    fn ask_again(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let last = self.thread.update(cx, |thread, _| thread.all.pop());
+        last.into_iter().for_each(|last| self.ask(&last.asked, window, cx));
+        self.input.update(cx, |input, cx| input.focus(window, cx));
+    }
+
+    fn clear(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.thread.update(cx, |thread, cx| {
+            (thread.running, thread.all) = (None, Vec::new());
+            cx.notify();
+        });
+        self.input.update(cx, |input, cx| input.focus(window, cx));
+    }
+
+    fn text(&self, id: (&'static str, usize), text: &str, cx: &App) -> Div {
+        let view = TextView::markdown(id, SharedString::from(secret::markdown(text)));
+        div().min_w_0().text_size(theme::BODY).line_height(relative(theme::READING_LINES)).child(prose(
+            view,
+            None,
+            &self.transcript,
+            &self.rich,
+            None,
+            cx,
+        ))
+    }
+
+    fn exchange(&self, ix: usize, last: bool, cx: &mut Context<Self>) -> Div {
+        let quiet = cx.theme().muted_foreground;
+        let thread = self.thread.read(cx);
+        let one = &thread.all[ix];
+        let question = self
+            .text(("aside-asked", ix), &one.asked, cx)
+            .ml_auto()
+            .max_w(relative(0.82))
+            .px(theme::NEAR)
+            .py(theme::CLOSE)
+            .rounded(theme::BUBBLE_RADIUS)
+            .bg(theme::bubble(cx.theme()));
+        let failed = |why: String, color: Hsla, cx: &Context<Self>| {
+            let again = last.then(|| {
+                parts::small(parts::normal("ask-again", "Ask again"))
+                    .on_click(cx.listener(|this, _, window, cx| this.ask_again(window, cx)))
+            });
+            let why = div().id("not-answered").role(Role::Status).text_size(theme::BODY).text_color(color).child(why);
+            v_flex().items_start().gap(theme::CLOSE).child(why).children(again)
+        };
+        let answer = match &one.answer {
+            None => {
+                let since = thread.running.as_ref().map_or(0, |running| running.since.elapsed().as_secs() as i64);
+                let time = (since > 0).then(|| format!("· {}", words::took(Some(since * 1000))));
+                let mark = div().flex_none().pr(theme::TIGHT).child(icons::works(theme::SMALL_ICON, cx.theme().link));
+                h_flex().child(
+                    h_flex()
+                        .id("answering")
+                        .role(Role::Status)
+                        .aria_label("Answering")
+                        .gap(theme::TIGHT)
+                        .text_size(theme::BODY)
+                        .text_color(quiet)
+                        .child(mark)
+                        .child("Answering")
+                        .children(time.map(|time| div().font_features(theme::numbers()).child(time))),
+                )
+            }
+            Some(Answer::Failed(why)) => failed(words::plainly(why), theme::danger(cx.theme()), cx),
+            Some(Answer::Stopped) => failed("You stopped it.".into(), quiet, cx),
+            Some(Answer::Said(said, at)) => {
+                let (moment, words) = (SharedString::from(words::moment(at)), said.clone());
+                let time = div()
+                    .id(("aside-at", ix))
+                    .ml_auto()
+                    .text_size(theme::SMALL)
+                    .text_color(quiet)
+                    .font_features(theme::numbers())
+                    .child(at.split_once(' ').map_or(String::new(), |(_, time)| time.into()))
+                    .tooltip(move |window, cx| Tooltip::new(moment.clone()).build(window, cx));
+                let copy = Clipboard::new(("aside-copy", ix)).value(said.clone());
+                let add = parts::small(parts::quiet(("aside-add", ix), "Add to message"))
+                    .text_color(quiet)
+                    .on_click(cx.listener(move |_, _, _, cx| cx.emit(Does::Add(words.clone()))));
+                let below = h_flex()
+                    .w_full()
+                    .gap(theme::TIGHT)
+                    .child(
+                        div().ml(-theme::COPY_SIDE).child(copy.tooltip("Copy").accessibility_label("Copy the answer")),
+                    )
+                    .child(add)
+                    .child(time);
+                let said = self.text(("aside-said", ix), said, cx).id(("aside-answer", ix)).test_support();
+                v_flex().gap(theme::TIGHT).child(said.group("message").w_full()).child(below)
+            }
+        };
+        v_flex()
+            .flex_none()
+            .w_full()
+            .max_w(theme::MEASURE)
+            .mx_auto()
+            .gap(theme::NEAR)
+            .child(h_flex().w_full().child(question))
+            .child(answer.w_full())
+    }
+
+    fn write_box(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let thread = self.thread.read(cx);
+        let (runs, any) = (thread.running.is_some(), !thread.all.is_empty());
+        let empty = self.input.read(cx).value().trim().is_empty();
+        let label = if runs { "Stop the answer" } else { "Ask on the side" };
+        let send = send_button(label, runs || !empty, cx)
+            .when(runs, |b| b.icon(Icon::empty().path("stop.svg")))
+            .on_click(cx.listener(move |this, _, window, cx| {
+                if runs {
+                    this.thread.update(cx, |thread, cx| thread.end(Answer::Stopped, cx));
+                } else {
+                    this.send(window, cx);
+                }
+            }));
+        let clear = any.then(|| {
+            parts::small(parts::quiet("clear-aside", "Clear"))
+                .text_color(cx.theme().muted_foreground)
+                // Its words begin where those above it do.
+                .ml(-theme::TIGHT)
+                .on_click(cx.listener(|this, _, window, cx| this.clear(window, cx)))
+        });
+        let text = Textarea::new(&self.input)
+            .appearance(false)
+            .with_size(Size::XSmall)
+            .text_size(theme::BODY)
+            .px(theme::TEXT_SIDE)
+            .py(theme::TIGHT)
+            .aria_label("Ask on the side");
+        let ringed = self.ringed && self.input.focus_handle(cx).is_focused(window);
+        let below = h_flex().w_full().children(clear).child(div().flex_1()).child(tipped(label, send));
+        let field = field(ringed, cx).mx_auto().child(text).child(below);
+        div().flex_none().w_full().p(theme::NEAR).pt(theme::TIGHT).child(field)
+    }
+}
+
+fn seen(thread: &Thread) -> (usize, bool) {
+    (thread.all.len(), thread.all.last().is_some_and(|last| last.answer.is_some()))
+}
+
+impl Focusable for Aside {
+    fn focus_handle(&self, cx: &App) -> FocusHandle {
+        if aside::answers(&self.session) { self.input.focus_handle(cx) } else { self.focus.clone() }
+    }
+}
+
+impl Render for Aside {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let page = v_flex()
+            .size_full()
+            // Escape is the key of that context.
+            .key_context("Editing")
+            .on_action(cx.listener(|_, _: &StopEditing, _, cx| cx.emit(Does::Leaves)))
+            .on_action(cx.listener(|this, _: &PageUp, _, cx| {
+                scroll(&this.scroll, -PAGE);
+                cx.notify();
+            }))
+            .on_action(cx.listener(|this, _: &PageDown, _, cx| {
+                scroll(&this.scroll, PAGE);
+                cx.notify();
+            }));
+        if !aside::answers(&self.session) {
+            let name = words::agent(self.session.agent).unwrap_or("This agent");
+            let instead = format!("{name} cannot answer on the side from here. {}", aside::instead(self.session.agent));
+            return page.track_focus(&self.focus).child(note(None, instead, cx));
+        }
+        let count = self.thread.read(cx).all.len();
+        let above = if count == 0 {
+            let there = words::computer(&self.session).map_or(String::new(), |name| format!(" on {name}"));
+            let about =
+                format!("A copy of the session answers. The session hears nothing. Each question costs credit{there}.");
+            note(Some("Ask on the side"), about, cx)
+        } else {
+            let all = (0..count).map(|ix| self.exchange(ix, ix + 1 == count, cx)).collect::<Vec<_>>();
+            let list = v_flex().id("aside").size_full().overflow_y_scroll().track_scroll(&self.scroll);
+            div()
+                .relative()
+                .size_full()
+                .child(list.p(theme::APART).gap(theme::WIDE).children(all))
+                .child(parts::fades(&self.scroll, cx.theme().title_bar, px(0.)))
+                .child(Scrollbar::vertical(&self.scroll))
+        };
+        page.child(div().flex_1().min_h_0().child(above)).child(self.write_box(window, cx))
+    }
+}
+
+#[cfg(test)]
+mod tests;

@@ -1,4 +1,5 @@
 use super::Shell;
+use crate::ui::aside;
 use crate::ui::composer::other::go_on;
 use crate::ui::now;
 use crate::ui::parts::{self, Toast, Tone};
@@ -286,6 +287,7 @@ impl Shell {
                 ids.iter().for_each(|id| this.shared.end_terminals(id, cx));
                 this.shared.kept().forget(&ids);
                 this.shared.drafts().drop_all(&ids);
+                aside::forget(&ids, cx);
                 this.shared.save_kept(cx);
                 this.shared.save_drafts(cx);
                 this.drop_tabs(&ids, cx);

@@ -1,6 +1,7 @@
 use super::{SessionView, Tab};
 use crate::changes_view::{Changes, Of, Place, ShowCommits, Source, note, strip};
 use crate::theme;
+use crate::ui::aside::Does;
 use crate::ui::files::ShowFile;
 use crate::ui::parts::{self, Toast, Tone};
 use crate::ui::terminal::{Ended, Terminal};
@@ -138,7 +139,7 @@ impl SessionView {
             Tab::Agents => true,
             Tab::Context => self.in_context.read(cx).holds(),
             Tab::Background => self.background.read(cx).holds(),
-            Tab::Terminal => false,
+            Tab::Terminal | Tab::Aside => false,
         };
         match self.place(self.detail.as_ref().filter(|_| holds)?) {
             Place::Elsewhere { why, .. } => Some(shown_path(&why)),
@@ -242,6 +243,22 @@ impl SessionView {
         self.open_tab(tab, window, cx);
     }
 
+    /// The question of `/btw`, or only its tab.
+    pub(super) fn ask_aside(&mut self, question: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.show_tab(Tab::Aside, window, cx);
+        self.aside.update(cx, |aside, cx| aside.ask(question, window, cx));
+    }
+
+    pub(super) fn leave_aside(&mut self, does: &Does, window: &mut Window, cx: &mut Context<Self>) {
+        if let Does::Add(answer) = does {
+            self.composer.update(cx, |composer, cx| composer.quote(answer, window, cx));
+        }
+        // The panel can cover the prompt box.
+        (self.on_changes, self.whole) = (false, false);
+        self.focus(window, cx);
+        cx.notify();
+    }
+
     pub fn show_the_changes(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.show_tab(Tab::Changes, window, cx);
         self.side.focus(window, cx);
@@ -310,6 +327,7 @@ impl SessionView {
             }
             (Some(Tab::Context), _) => self.in_context.clone().into_any_element(),
             (Some(Tab::Background), _) => self.background.clone().into_any_element(),
+            (Some(Tab::Aside), _) => still(&self.aside, window),
         };
         // The page header ends with a line here too, where it goes over the panel.
         let below = bar.is_some() && (self.narrow(window) || buttons_at_right(window, cx));

@@ -78,6 +78,9 @@ impl Composer {
 
     /// The text goes into the running turn where the agent can take it, unless the person wants that it `waits`.
     pub(super) fn send(&mut self, waits: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if self.ask_aside(window, cx) {
+            return;
+        }
         let text = self.chooser.read(cx).whole(cx);
         let Some(id) = self.id().filter(|_| self.open() && !text.trim().is_empty() && !self.chooser.read(cx).adding())
         else {

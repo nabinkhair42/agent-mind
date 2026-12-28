@@ -139,7 +139,7 @@ fn the_page_gets_the_keyboard_when_what_had_it_goes_away(cx: &mut TestAppContext
 fn a_click_on_another_tab_does_not_leave_the_keyboard_in_the_list_that_went(cx: &mut TestAppContext) {
     let (shell, cx) = window("tabs", 800., cx);
     // Changes and Commits are open.
-    let tabs = [true, true, false, false, false, false, false];
+    let tabs = std::array::from_fn(|ix| ix < 2);
     shell.update(cx, |shell, _| shell.shared.layout.set(Layout { panel_open: true, tabs, ..Layout::default() }));
     go(Go::Session("session:a".into()), &shell, cx);
     tab_to("Commits", cx);

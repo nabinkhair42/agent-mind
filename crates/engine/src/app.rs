@@ -1,6 +1,7 @@
 //! All calls but `open` and `start` touch the disk or wait for a program, so never make them on the window's thread.
 
 mod accounts;
+mod aside;
 mod background;
 mod begin;
 mod delete;
@@ -59,7 +60,7 @@ pub use agentmind_changes::{FileChange, Kind};
 pub use agentmind_messaging::{
     ADD_ON_MISSING, ADD_ON_OFF, ADD_ON_RELOAD, ADD_ON_STARTING, ANSWERS, AgentState, Blocked, CLAUDE_NEEDED,
     CLAUDE_SILENT, COPY, Command, Event, FollowUps, Given, MAX_BYTES, REFUSED, RUNNING, VSCODE_OFF, What as Happened,
-    loads_alone, no_answer, program, speaker, unsure,
+    can_answer, loads_alone, no_answer, program, speaker, unsure,
 };
 use agentmind_sync::{self as sync, Near, Network};
 pub use agentmind_sync::{

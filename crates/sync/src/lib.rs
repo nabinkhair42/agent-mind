@@ -52,6 +52,8 @@ const HELLO_WAIT: Duration = Duration::from_secs(10);
 const MESSAGE_WAIT: Duration = Duration::from_secs(60);
 /// For the answer of a session. The other computer gives up after 100 seconds, see `ANSWER_TIME` in agentmind-messaging.
 const ANSWER_WAIT: Duration = Duration::from_secs(105);
+/// The same for a person who asks on the side, see `ASIDE_TIME`.
+const ASIDE_WAIT: Duration = Duration::from_secs(305);
 
 const MAX_SHORT: usize = 4 * 1024;
 /// In characters.

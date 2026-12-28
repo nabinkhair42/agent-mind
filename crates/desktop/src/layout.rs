@@ -4,7 +4,7 @@ use crate::kept;
 use crate::task::Picked;
 use agentmind_engine::Folders;
 use serde::de::DeserializeOwned;
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 use std::collections::BTreeMap;
 
 #[derive(Clone, Copy, PartialEq, Debug, Default, Serialize, Deserialize)]
@@ -93,6 +93,14 @@ impl Place {
     }
 }
 
+pub const TABS: usize = 8;
+
+/// Another version of AgentMind can have more or fewer of them.
+fn tabs<'de, D: Deserializer<'de>>(from: D) -> Result<[bool; TABS], D::Error> {
+    let kept = Vec::<bool>::deserialize(from)?;
+    Ok(std::array::from_fn(|ix| kept.get(ix).copied().unwrap_or_default()))
+}
+
 #[derive(Clone, Copy, PartialEq, Debug, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Layout {
@@ -103,7 +111,8 @@ pub struct Layout {
     /// The side panel. Its old name, `changes_shown`, said yes for people who had never chosen.
     pub panel_open: bool,
     /// Its open tabs, by the number of `Tab` in `ui/session_view.rs`.
-    pub tabs: [bool; 7],
+    #[serde(deserialize_with = "tabs")]
+    pub tabs: [bool; TABS],
     pub changes_width: f32,
     pub side_by_side: bool,
     pub wrap: bool,
@@ -129,7 +138,7 @@ impl Default for Layout {
             sidebar_open: true,
             sidebar_width: 257.,
             panel_open: false,
-            tabs: [true, false, false, false, false, false, false],
+            tabs: [true, false, false, false, false, false, false, false],
             changes_width: 480.,
             side_by_side: false,
             wrap: false,
@@ -235,7 +244,11 @@ mod tests {
             let saved = serde_json::to_vec(&Layout { look, ..Layout::default() }).unwrap();
             assert_eq!(serde_json::from_slice::<Layout>(&saved).unwrap().look, look);
         }
-        for (file, width) in [(r#"{"changes_width":300}"#, 300.), (r#"{"look":"sepia","changes_width":310}"#, 310.)] {
+        for (file, width) in [
+            (r#"{"changes_width":300}"#, 300.),
+            (r#"{"look":"sepia","changes_width":310}"#, 310.),
+            (r#"{"tabs":[true],"changes_width":320}"#, 320.),
+        ] {
             let layout: Layout = serde_json::from_str(file).unwrap();
             assert_eq!((layout.look, layout.changes_width), (Look::System, width));
         }

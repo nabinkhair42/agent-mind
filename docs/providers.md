@@ -29,7 +29,7 @@ The goal is one row of "yes" for every feature. "no" means not built yet, "impos
 | Tokens | yes | yes | yes | yes | yes | impossible³ | no³ | impossible³ | yes | yes |
 | How full its context window is, in percent | yes | yes | yes⁵ | yes⁵ | yes⁵ | yes⁵ | yes⁵ | yes⁵ | yes⁵ | no⁵ |
 | Knows by itself how to find, read, ask and tell other sessions | with the add-on | yes¹¹ | with our MCP server¹¹ | with our MCP server¹¹ | yes¹¹ | yes¹¹ | yes¹¹ | yes¹¹ | yes¹¹ | no¹⁸ |
-| A copy of the session answers another agent | yes | yes | yes | impossible⁶ | impossible⁶ | impossible⁶ | impossible⁶ | impossible⁶ | impossible⁶ | impossible⁶ |
+| A copy of the session answers another agent, or a person in the tab Side chat | yes | yes | yes | impossible⁶ | impossible⁶ | impossible⁶ | impossible⁶ | impossible⁶ | impossible⁶ | impossible⁶ |
 
 Copilot in a terminal, Cursor, Antigravity, Kiro and Grok Build each have a server that speaks the [Agent Client Protocol](https://agentclientprotocol.com), and AgentMind [runs it](adr/0022-agent-client-protocol.md) for the sessions that it starts and for closed ones. The "yes" of these five is about such sessions, and was tested with stand-ins only. No protocol joins a session that a person has open in the provider's own window. Which closed ones go on:
 
@@ -46,7 +46,7 @@ The notes in the table:
 - ³ Cursor and Antigravity do not write tokens down, and Kiro counts credits. Antigravity's server tells those of a turn, but not of the turns before, so a sum would be wrong.
 - ⁴ A new task for Copilot goes to its program `copilot`, which needs no open window. Where that is not installed, VS Code takes it, and has to run.
 - ⁵ OpenCode and VS Code tell the size of the window only while the session is open there. Of the other five that have a server here, AgentMind hears it in sessions that it runs, where the provider's server says it. Cline's files name only what stands in the window.
-- ⁶ Such a copy must use no tool and leave nothing behind. These save every chat, and none can be told over a public way to use no tools. The knowledge graph answers instead. [More](agents.md#one-session-asks-another)
+- ⁶ Such a copy must use no tool and leave nothing behind. These save every chat, and none can be told over a public way to use no tools. The knowledge graph answers another agent instead, and the tab says that it cannot. [More](agents.md#one-session-asks-another)
 - ⁷ Its skills, and `/compact` and `/review` for a session in its shared server or run by AgentMind. The rest is impossible: only the terminal reads the other commands, and Codex lists neither them nor the old prompts to another program. [More](agents.md#commands)
 - ⁸ VS Code makes the copy while the session is open there, and Antigravity's server only of a whole session. The others have no public way: Copilot's `/fork` works only inside its terminal, Grok Build's `--fork-session` too, and the servers of Cursor, Kiro and Cline name none. [More](agents.md#forking-a-session)
 - ⁹ OpenCode has no such mode: the person's own rules say what its agents may do. For Cursor nothing public says how to set it for its server.

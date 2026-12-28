@@ -2,6 +2,7 @@
 
 mod agent_menu;
 mod agents;
+mod aside;
 mod background;
 mod board;
 mod command;

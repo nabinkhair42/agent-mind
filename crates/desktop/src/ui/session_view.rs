@@ -3,6 +3,7 @@ mod side;
 mod tabs;
 
 use super::agents::Agents;
+use super::aside::{Aside, Does};
 use super::background::Tasks;
 use super::commits::Commits;
 use super::composer::{Composer, Did};
@@ -21,6 +22,7 @@ use crate::theme;
 use agentmind_desktop::app::{Allowance, Detail};
 use agentmind_desktop::files::Root;
 use agentmind_desktop::graph::{Hit, Session, State};
+use agentmind_desktop::layout::TABS;
 use agentmind_desktop::words;
 use gpui_kit::component::resizable::{ResizableState, h_resizable, resizable_panel};
 use gpui_kit::component::{ActiveTheme as _, v_flex};
@@ -38,6 +40,7 @@ enum Tab {
     Agents,
     Context,
     Background,
+    Aside,
 }
 
 pub struct SessionView {
@@ -63,10 +66,11 @@ pub struct SessionView {
     agents: Entity<Agents>,
     in_context: Entity<InContext>,
     background: Entity<Tasks>,
+    aside: Entity<Aside>,
     /// While its tab was opened for this session.
     terminals: Option<(Entity<Terminals>, Subscription)>,
     /// By the number of `Tab`.
-    open: [bool; 7],
+    open: [bool; TABS],
     panes: Entity<ResizableState>,
     /// In a narrow window: the changes are shown and not the conversation.
     on_changes: bool,
@@ -107,6 +111,7 @@ impl SessionView {
         let files = cx.new(|cx| FilesView::new(shared.clone(), transcript.clone(), window, cx));
         let in_context = cx.new(|_| InContext::new(shared.clone()));
         let background = cx.new(|_| Tasks::new(shared.clone()));
+        let aside = cx.new(|cx| Aside::new(shared.clone(), transcript.clone(), rich.clone(), window, cx));
         composer.update(cx, |composer, _| composer.inside = Some(in_context.clone()));
         let of_file = files.read(cx).rich.files.clone();
         let keep = |this: &mut Self, _: Entity<Changes>, arranged: &Arranged, cx: &mut Context<Self>| {
@@ -128,6 +133,7 @@ impl SessionView {
                 Did::Read => this.follow(cx),
                 Did::Asked => this.show_context(window, cx),
                 Did::Attached(line) => this.run_in_terminal(line.clone(), window, cx),
+                Did::Aside(question) => this.ask_aside(question, window, cx),
                 Did::Restore => cx.emit(Asked { id: this.session.id.clone(), what: What::Restore, at: None }),
                 Did::OtherAccount(at) => {
                     cx.emit(Asked { id: this.session.id.clone(), what: What::OtherAccount, at: at.clone() })
@@ -138,6 +144,7 @@ impl SessionView {
                     cx.emit(OpenSession { id: id.clone(), hit: None })
                 }
             }),
+            cx.subscribe_in(&aside, window, |this, _, does: &Does, window, cx| this.leave_aside(does, window, cx)),
             // The record can show a message that was on its way, in the same moment.
             cx.observe(&transcript, |this, _, cx| this.follow(cx)),
             cx.subscribe(&changes, keep),
@@ -207,6 +214,7 @@ impl SessionView {
             agents,
             in_context,
             background,
+            aside,
             terminals: None,
             panes: cx.new(|_| ResizableState::default()),
             on_changes: false,
@@ -257,6 +265,7 @@ impl SessionView {
     /// The same work goes on in another session, so what the page shows stays until there is more.
     fn go_on(&mut self, session: Arc<Session>, window: &mut Window, cx: &mut Context<Self>) {
         self.shared.drafts().move_to(&self.session.id, &session.id);
+        self.aside.update(cx, |aside, cx| aside.go_on(&session.id, cx));
         self.transcript.update(cx, |t, cx| t.go_on(session.id.clone(), words::speaker(session.agent), cx));
         self.show(session, window, cx);
     }
@@ -269,6 +278,7 @@ impl SessionView {
         self.rich.card.update(cx, |card, cx| card.put_away(cx));
         self.agents.update(cx, |agents, cx| agents.show(&session, cx));
         self.background.update(cx, |background, cx| background.show(&session, cx));
+        self.aside.update(cx, |aside, cx| aside.show(&session, window, cx));
         self.marks.update(cx, |m, cx| m.open(session.id.clone(), cx));
         self.composer.update(cx, |c, cx| c.show(session, window, cx));
         self.follow(cx);
@@ -382,6 +392,7 @@ impl SessionView {
             }
             self.transcript.update(cx, |t, cx| t.refresh(cx));
             self.background.update(cx, |background, cx| background.show(&self.session, cx));
+            self.aside.update(cx, |aside, cx| aside.show(&self.session, window, cx));
             if spoke {
                 self.marks.update(cx, |m, cx| m.refresh(cx));
             }
@@ -493,6 +504,7 @@ impl Render for SessionView {
                 self.commits.focus_handle(cx),
                 self.files.focus_handle(cx),
                 self.agents.focus_handle(cx),
+                self.aside.focus_handle(cx),
             ]
             .into_iter()
             .chain(self.terminals.as_ref().map(|(terminals, _)| terminals.focus_handle(cx)))

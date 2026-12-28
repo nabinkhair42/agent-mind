@@ -37,7 +37,9 @@ pub use agents::{
     CLAUDE_NEEDED, RUNNING, add_mod, add_mod_to_new, agent_with_accounts as agent, loads_alone, models, move_mod,
     remove_mod,
 };
-pub use ask::{ANSWER_TIME, ANSWERS, Asked, COPY, answer, answer_there, answered, questions, told};
+pub use ask::{
+    ANSWER_TIME, ANSWERS, Asked, COPY, answer, answer_aside, answer_there, answered, can_answer, questions, told,
+};
 use begin::known_project;
 pub use begin::{
     Again, REFUSED, again, can_start, copies, fork, go_on_as, has_transcript, refuses, start, start_from, start_in,

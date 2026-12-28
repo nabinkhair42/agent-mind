@@ -22,6 +22,7 @@ use serde_json::{Value, json};
 use std::fs::File;
 use std::io::{BufRead, Read};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::AtomicBool;
 use std::time::{Duration, Instant};
 
 const GONE: &str = "Its agent no longer has this message.";
@@ -269,8 +270,14 @@ fn claude_copied(
         "--verbose",
     ]);
     let note = json!({ "type": "user", "parent_tool_use_id": null, "isSynthetic": true, "shouldQuery": false, "message": { "role": "user", "content": NOTE } });
-    let (_, err) =
-        run((Agent::Claude, accounts::home(&homes.data, path).as_deref()), &args, folder, &format!("{note}\n"), LIMIT)?;
+    let (_, err) = run(
+        (Agent::Claude, accounts::home(&homes.data, path).as_deref()),
+        &args,
+        folder,
+        &format!("{note}\n"),
+        LIMIT,
+        &AtomicBool::new(false),
+    )?;
     let copy = path.with_file_name(format!("{new}.jsonl"));
     if !copy.exists() {
         return Err(format!("Claude Code did not make a copy that ends there. {}", clip(err.trim(), 300))
