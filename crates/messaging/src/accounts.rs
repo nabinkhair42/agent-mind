@@ -3,10 +3,10 @@
 
 mod who;
 
-use crate::agents::{Output, QUICK, ask, ask_claude, client, run_set};
+use crate::agents::{Output, QUICK, ask_claude, ask_codex, run_set};
 use crate::{Agent, Homes, Res, acp};
 pub use agentmind::accounts::{Account, Removed, USUAL, Who, add, all, note_who, of, remove, rename, variable};
-use serde_json::{Value, json};
+use serde_json::Value;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Duration;
@@ -71,10 +71,7 @@ pub fn usage(agent: Agent, own: Own) -> Res<Value> {
     if agent == Agent::Claude {
         return ask_claude(own, "get_usage");
     }
-    let [begin, begun] = client();
-    let asks = [begin, begun, json!({ "id": 1, "method": "account/rateLimits/read" })];
-    let row = ask((agent, own), &["app-server"], &asks, QUICK, |row| row["id"] == 1 && row["method"].is_null());
-    row.map(|mut row| row["result"].take())
+    ask_codex(own, "account/rateLimits/read", None, QUICK).map(|mut row| row["result"].take())
 }
 
 /// Runs a command of an agent that is over soon.

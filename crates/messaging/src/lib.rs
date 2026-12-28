@@ -44,6 +44,7 @@ pub use begin::{
 };
 pub use blocked::{ADD_ON_MISSING, ADD_ON_OFF, ADD_ON_RELOAD, ADD_ON_STARTING, Blocked, CLAUDE_SILENT};
 #[doc(hidden)]
+pub use claude::account::{any as any_claude_account, set_any as set_any_claude_account};
 pub use claude::line::SILENCE;
 pub use claude::note_made;
 pub use claude::{attach, end_task, follow as claude_follow, in_shell, job_turn as claude_turn, wait_for_answer};
@@ -54,6 +55,7 @@ use delivery::{
 };
 pub use error::{Error, Res};
 pub use free::KEPT;
+pub use line::end_all as end_ours;
 pub use log::{Event, What, events, note, note_answers, note_of, report, speaker};
 pub use modes::session_modes;
 use outgoing::insert_to;
@@ -480,20 +482,6 @@ pub fn delete_ours(data: &Path, session: &str) {
     acp::delete(data, session);
     line::end(session);
     ASKED.iter().for_each(|agent| cut_off::over(data, *agent, session));
-}
-
-/// Ends the programs that AgentMind runs for sessions, when it ends itself. Can take four seconds.
-pub fn end_ours() {
-    line::end_all();
-}
-
-/// Whether sessions of Claude Code go on with the account that is signed in without a question, see `claude::account`.
-pub fn any_claude_account(data: &Path) -> bool {
-    claude::account::any(data)
-}
-
-pub fn set_any_claude_account(data: &Path, on: bool) -> Res<()> {
-    claude::account::set_any(data, on)
 }
 
 /// Whether VS Code runs. Without it a finished session of Copilot cannot go on. Can take ten seconds.

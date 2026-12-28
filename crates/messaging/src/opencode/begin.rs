@@ -118,11 +118,7 @@ pub(super) fn start_with(
             .filter(|id| crate::is_id(id))
             .ok_or("OpenCode did not say which session it started.")?,
         _ => {
-            return Err(format!(
-                "OpenCode could not start the task ({status}): {}",
-                answer["message"].as_str().unwrap_or_default()
-            )
-            .into());
+            return Err(super::refused("OpenCode could not start the task", status, &answer));
         }
     };
     let key = uuid()?;

@@ -12,7 +12,7 @@ pub use add_on::{add_mod, add_mod_to_new, loads_alone, move_mod, remove_mod};
 use add_on::{add_on_of, claude_mod, no_plugin};
 use agentmind::store::held;
 pub use offers::models;
-pub(crate) use offers::{Cut, ask, ask_claude, client, talk};
+pub(crate) use offers::{Cut, ask_claude, ask_codex, client, talk};
 #[cfg(unix)]
 use run::SHELL_PATH;
 pub(crate) use run::{Output, collect, end_all, run, run_set, run_with};

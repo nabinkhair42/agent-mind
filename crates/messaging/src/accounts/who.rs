@@ -2,7 +2,7 @@
 //! that holds a token is asked for. `docs/switching.md` has the source of each answer.
 
 use super::{Own, Who, status};
-use crate::agents::{Cut, QUICK, ask, client, run, talk};
+use crate::agents::{Cut, QUICK, ask_codex, run, talk};
 use crate::{Agent, Homes, Res, acp, opencode};
 use agentmind::secrets::clean;
 use agentmind::store::clip;
@@ -48,9 +48,7 @@ fn with_folder(agent: Agent, own: Own) -> Res<Option<Who>> {
         return Ok(None);
     }
     let answer = if agent == Agent::Codex {
-        let [begin, begun] = client();
-        let asks = [begin, begun, json!({ "id": 1, "method": "account/read", "params": { "refreshToken": false } })];
-        let row = ask((agent, own), &["app-server"], &asks, QUICK, |row| row["id"] == 1 && row["method"].is_null());
+        let row = ask_codex(own, "account/read", Some(json!({ "refreshToken": false })), QUICK);
         row.map(|mut row| row["result"]["account"].take()).unwrap_or_default()
     } else {
         serde_json::from_str::<Value>(&said.out).unwrap_or_default()

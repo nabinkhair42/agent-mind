@@ -53,6 +53,7 @@ fn mark(data: &Path) -> PathBuf {
     data.join("claude-any-account")
 }
 
+/// Whether sessions go on with the account that is signed in without a question.
 pub fn any(data: &Path) -> bool {
     mark(data).exists()
 }

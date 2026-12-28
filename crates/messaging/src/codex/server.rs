@@ -158,12 +158,7 @@ pub fn note_joins(home: &Path, live: &mut [LiveSession]) {
 pub fn join(home: &Path, session: &str, key: &str, text: &str) -> Res<bool> {
     // Until the words leave, every fault means that they go the normal way.
     let Ok(Some(mut host)) = with(home, session) else { return Ok(false) };
-    let last = host.call(
-        "thread/turns/list",
-        json!({ "threadId": session, "limit": 1, "sortDirection": "desc", "itemsView": "notLoaded" }),
-    );
-    let last = last.unwrap_or_default();
-    let turn = &last["data"][0];
+    let turn = last_turn(&mut host, session).unwrap_or_default();
     if turn["status"] != "inProgress" {
         return Ok(false);
     }
@@ -196,12 +191,13 @@ pub fn runs(home: &Path, session: &str, turn: &str) -> Res<bool> {
     with(home, session)?.map_or(Ok(false), |mut host| last_runs(&mut host, session, turn))
 }
 
+fn last_turn(host: &mut Host, session: &str) -> Res<Value> {
+    let asks = json!({ "threadId": session, "limit": 1, "sortDirection": "desc", "itemsView": "notLoaded" });
+    Ok(host.call("thread/turns/list", asks)?["data"][0].clone())
+}
+
 fn last_runs(host: &mut Host, session: &str, turn: &str) -> Res<bool> {
-    let last = host.call(
-        "thread/turns/list",
-        json!({ "threadId": session, "limit": 1, "sortDirection": "desc", "itemsView": "notLoaded" }),
-    )?;
-    let last = &last["data"][0];
+    let last = last_turn(host, session)?;
     Ok(last["id"] == turn && last["status"] == "inProgress")
 }
 

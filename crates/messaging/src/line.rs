@@ -130,7 +130,8 @@ pub fn end(session: &str) {
     }
 }
 
-/// Ends every program, when AgentMind ends. What the agents wrote down stays, and so does each session.
+/// Ends every program, when AgentMind ends. What the agents wrote down stays, and so does each session. Can take four
+/// seconds.
 pub fn end_all() {
     let all = std::mem::take(&mut *held(&OURS));
     std::thread::scope(|scope| all.values().for_each(|line| drop(scope.spawn(|| line.close()))));

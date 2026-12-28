@@ -2,7 +2,7 @@
 
 use super::{Host, LIMIT, ask};
 use crate::Res;
-use serde_json::{Value, json};
+use serde_json::Value;
 use std::path::Path;
 use std::time::Instant;
 
@@ -13,9 +13,7 @@ pub fn sizes(user_data: &Path, sessions: Vec<(String, String)>) -> Vec<(String, 
         let models = host.offers().ok()?;
         let mut size = |session: &str| {
             let chat = host.chat(session)?;
-            let state =
-                host.call("subscribe", json!({ "channel": chat, "view": { "turns": 1 } })).ok()?["snapshot"]["state"]
-                    .take();
+            let state = host.state(&chat).ok()?;
             let turn =
                 if state["activeTurn"].is_null() { state["turns"].as_array()?.last()? } else { &state["activeTurn"] };
             let asked = &turn["message"]["model"];
@@ -42,6 +40,7 @@ fn of(model: &Value, asked: &Value) -> Option<i64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
 
     #[test]
     fn a_window_is_as_large_as_the_person_lets_it_be() {

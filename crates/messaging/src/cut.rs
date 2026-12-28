@@ -3,7 +3,7 @@
 //! in the queue like any follow-up, so what holds there for rights, pictures and the model holds here too.
 
 use crate::accounts::{self, Own};
-use crate::agents::{ask, client};
+use crate::agents::ask_codex;
 use crate::ask::run;
 use crate::delivery::with_pictures;
 use crate::local::uuid;
@@ -277,11 +277,8 @@ fn codex_copy(store: &Store, homes: &Homes, message: &Message, own: Own, ends: E
     let after = |turn: &String| first(path, start, "\"turn_id\"", |row| turn_of(row).filter(|next| next != turn));
     let (side, gone) =
         if ends == Ends::Before { ("beforeTurnId", Some(turn.clone())) } else { ("lastTurnId", after(&turn)?) };
-    let [begin, begun] = client();
-    let fork = json!({ "id": 1, "method": "thread/fork", "params": { "threadId": message.session, side: turn, "excludeTurns": true } });
-    let answer = ask((Agent::Codex, own), &["app-server"], &[begin, begun, fork], LIMIT, |row| {
-        row["id"] == 1 && row["method"].is_null()
-    })?;
+    let fork = json!({ "threadId": message.session, side: turn, "excludeTurns": true });
+    let answer = ask_codex(own, "thread/fork", Some(fork), LIMIT)?;
     if let Some(why) = answer["error"]["message"].as_str() {
         return Err(format!("Codex did not make a copy that ends there: {why}").into());
     }

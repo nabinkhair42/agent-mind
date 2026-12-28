@@ -17,8 +17,7 @@ use std::time::Duration;
 pub fn listen(user_data: &Path, session: &str, tell: &mut Tell) -> Res<bool> {
     let Some((mut host, chat)) = find(user_data, session) else { return Ok(false) };
     let mut told = Chat::default();
-    let got = host.call("subscribe", json!({ "channel": chat, "view": { "turns": 1 } }))?;
-    let (mut new, mut text) = (told.joined(&got["snapshot"]["state"]["activeTurn"]), Vec::new());
+    let (mut new, mut text) = (told.joined(&host.state(&chat)?["activeTurn"]), Vec::new());
     loop {
         let on = if new.is_empty() { tell(None) } else { new.drain(..).all(|did| tell(Some(did))) };
         // The host has nothing to say while the chat rests, so silence is no fault.

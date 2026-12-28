@@ -3,9 +3,9 @@
 
 use super::{ELSEWHERE, first_row, server, transcript};
 use crate::accounts;
-use crate::agents::{QUICK, ask, client};
+use crate::agents::{QUICK, ask_codex};
 use crate::queue::{command, offered};
-use crate::{Agent, Command, Res};
+use crate::{Command, Res};
 use agentmind::models::Choice;
 use serde_json::{Value, json};
 use std::borrow::Cow;
@@ -31,13 +31,8 @@ pub(super) fn with_own(skills: Vec<Command>) -> Vec<Command> {
 fn skills(home: &Path, session: &str) -> Res<Vec<Command>> {
     let row = transcript(home, session).and_then(|path| first_row(&path)).ok_or("no transcript")?;
     let folder = row["payload"]["cwd"].as_str().ok_or("no folder")?;
-    let [begin, begun] = client();
-    let questions = [begin, begun, json!({ "id": 1, "method": "skills/list", "params": { "cwds": [folder] } })];
-    Ok(listed(
-        &ask((Agent::Codex, accounts::codex(home)), &["app-server"], &questions, QUICK, |row| {
-            row["id"] == 1 && row["method"].is_null()
-        })?["result"],
-    ))
+    let answer = ask_codex(accounts::codex(home), "skills/list", Some(json!({ "cwds": [folder] })), QUICK)?;
+    Ok(listed(&answer["result"]))
 }
 
 pub(super) fn listed(answer: &Value) -> Vec<Command> {

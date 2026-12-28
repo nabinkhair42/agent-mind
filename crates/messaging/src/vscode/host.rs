@@ -88,12 +88,16 @@ impl Host {
     pub(super) fn set(&mut self, chat: &str, setting: &Value) -> Res<()> {
         let action = json!({ "type": "chat/configChanged", "config": setting });
         let _ = self.ask("dispatchAction", json!({ "channel": chat, "clientSeq": 1, "action": action }));
-        let now = self.call("subscribe", json!({ "channel": chat, "view": { "turns": 1 } })).unwrap_or_default();
-        if took(&now["snapshot"]["state"]["config"]["values"], setting) {
+        if took(&self.state(chat).unwrap_or_default()["config"]["values"], setting) {
             Ok(())
         } else {
             Err("VS Code did not change the mode, so nothing was sent.".into())
         }
+    }
+
+    /// What a chat is and does now, with its last turn.
+    pub(super) fn state(&mut self, chat: &str) -> Res<Value> {
+        Ok(self.call("subscribe", json!({ "channel": chat, "view": { "turns": 1 } }))?["snapshot"]["state"].take())
     }
 
     /// The models for Copilot, as the editor describes them.

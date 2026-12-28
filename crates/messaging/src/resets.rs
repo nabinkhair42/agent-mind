@@ -1,6 +1,7 @@
 //! Sessions that ran out of credit in the middle of their work go on by themselves when they have some again, when the
 //! person wants that.
 
+use super::cut_off::says;
 use super::delivery::change;
 use super::silent::{CONTINUE, QUIET, give_up};
 use super::{Res, SCHEMA, What, note};
@@ -83,10 +84,7 @@ fn again(store: &Store, session: &str, enough: bool) -> Res<()> {
     if enough {
         return give_up(store, session, CONTINUE, "Its limit is over. ", None);
     }
-    change(store, session, |db| {
-        db.execute("INSERT INTO follow_up(session, text, at) VALUES (?1, ?2, unixepoch())", [session, CONTINUE])
-    })?;
-    Ok(())
+    says(store, session, CONTINUE, None)
 }
 
 fn send(store: &Store, session: &str) -> Res<()> {
