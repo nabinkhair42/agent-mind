@@ -40,6 +40,10 @@ pub struct Live {
     /// the session.
     #[serde(default)]
     pub goes_on: Vec<String>,
+    /// The agents that nobody there has asked yet, because AgentMind has just started, and those that do not answer. That the
+    /// other lists do not name them or their sessions means nothing then. An older AgentMind does not say.
+    #[serde(default)]
+    pub looks: Vec<String>,
     /// Finished sessions of these agents that only the person there can go on with.
     #[serde(default)]
     pub refuses: Vec<String>,
@@ -332,7 +336,7 @@ pub trait Handler: Send + Sync + 'static {
     fn move_follow_up(&self, _queued: &str, _before: Option<&str>, _sender: &Peer) -> Result<(), String> {
         Err(NOT_ACCEPTED.into())
     }
-    /// The requests that a teammate took and whose end the app wants to know, 100 at most.
+    /// The requests that a teammate took and whose end the app wants to know.
     fn unanswered(&self, _computer: &str) -> Vec<String> {
         Vec::new()
     }

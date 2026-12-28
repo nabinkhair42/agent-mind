@@ -3,6 +3,7 @@
 
 use super::{Chooser, Target, token};
 use crate::theme;
+use crate::ui::parts;
 use crate::ui::picture::Shot;
 use agentmind_desktop::app::App as Backend;
 use agentmind_desktop::drafts::Named;
@@ -367,7 +368,7 @@ pub fn boxed(chooser: &Entity<Chooser>, open: bool, field: Div, cx: &App) -> Div
     if !open {
         return field;
     }
-    let ring = crate::ui::composer::outline(cx);
+    let ring = parts::outline(cx);
     let lit = move |style: StyleRefinement| style.shadow(vec![ring.clone()]);
     dropped(chooser, field)
         .drag_over::<ExternalPaths>({
@@ -404,7 +405,6 @@ pub fn row(chooser: &Entity<Chooser>, open: bool, window: &Window, cx: &App) -> 
             .role(Role::Button)
             .aria_label(label.clone())
             .test_support()
-            .tab_index(0)
             .cursor_pointer()
             .size_full()
             .flex()
@@ -413,9 +413,7 @@ pub fn row(chooser: &Entity<Chooser>, open: bool, window: &Window, cx: &App) -> 
             .rounded(theme::SURFACE_RADIUS)
             .overflow_hidden()
             .bg(theme::idle(theme));
-        let picture = picture
-            .focus_visible(|s| s.shadow(vec![crate::ui::composer::outline(cx)]))
-            .on_click(move |_, window, cx| larger.enlarge(window, cx));
+        let picture = parts::reached(picture, cx).on_click(move |_, window, cx| larger.enlarge(window, cx));
         let picture = shot.menu(picture, None);
         let picture = match &held.image {
             Some(image) => picture

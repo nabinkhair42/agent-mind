@@ -67,6 +67,7 @@ pub use agentmind_sync::{
 pub use agentmind_sync::{Opened, What};
 use std::collections::HashMap;
 use std::fs::{File, TryLockError};
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex, OnceLock};
 
 pub type Reply<T> = Result<T, String>;
@@ -81,8 +82,8 @@ pub struct App {
     work: Mutex<HashMap<i64, (sync::Work, bool)>>,
     /// The pictures of teammates' messages that were looked at last, by their ids. Also in memory only.
     shown: Mutex<Vec<(String, Vec<Picture>)>>,
-    /// The changes that its transcript told of the session that was last looked at.
-    known: Mutex<Option<(String, Compare)>>,
+    /// The session whose changes were last listed, where they are and what was compared. Its diffs need the same.
+    known: Mutex<Option<(String, PathBuf, Compare)>>,
     /// What `overview` read last.
     seen: Mutex<Option<Overview>>,
     /// Taken while the first one is read.

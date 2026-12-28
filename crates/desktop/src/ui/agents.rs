@@ -2,7 +2,7 @@
 
 use super::parts::{self, Lit};
 use super::transcript::Transcript;
-use super::{Back, Down, Open, Shared, Up, icons, now, secret, still};
+use super::{Back, Down, Open, PAGE, PageDown, PageUp, Shared, Up, icons, now, secret, still};
 use crate::changes_view::note;
 use crate::theme;
 use agentmind_desktop::agents::{Line, lines};
@@ -331,8 +331,15 @@ impl Agents {
             .child("The session leads this agent, so it takes no follow-ups.");
         measured(v_flex(), self.width, cx)
             .size_full()
+            .relative()
             .track_focus(&self.focus)
             .on_action(cx.listener(|this, _: &Back, window, cx| this.close(window, cx)))
+            .on_action(cx.listener(|this, _: &PageUp, window, cx| {
+                this.transcript.update(cx, |t, cx| t.scroll(-PAGE, window, cx))
+            }))
+            .on_action(cx.listener(|this, _: &PageDown, window, cx| {
+                this.transcript.update(cx, |t, cx| t.scroll(PAGE, window, cx))
+            }))
             .child(parts::opened(back, &agent.task, facts, None, doing, cx))
             .child(div().flex_1().min_h_0().child(still(&self.transcript, window)))
             .child(
@@ -345,6 +352,7 @@ impl Agents {
                     .border_color(cx.theme().border)
                     .child(small),
             )
+            .children(parts::ringed(&self.focus, window, cx))
             .into_any_element()
     }
 }

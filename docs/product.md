@@ -14,7 +14,7 @@ People run several agents at once, on several computers. They lose track of whic
 
 ## Features
 
-"Built" means it runs and has passing tests. "Built on macOS" means it was also tried in the window on a Mac, with made-up sessions, and not on Windows. What was tried on Linux is under Platforms. "Planned" means nothing exists yet. The owner uses version 0.2.2 on a Mac and a Windows PC that share a team; what came after it was tried only with tests and made-up sessions.
+"Built" means it runs and has passing tests. "Built on macOS" means it was also tried in the window on a Mac, with made-up sessions, and not on Windows. What was tried on Linux is under Platforms. "Planned" means nothing exists yet. On 27 December 2026 the owner has version 0.5.2 on a Mac, in a team with a Windows PC; what came after it was tried only with tests and made-up sessions.
 
 ### Board
 
@@ -32,7 +32,7 @@ People run several agents at once, on several computers. They lose track of whic
 | The sidebar and the right panel keep the width they were dragged to, and two clicks on the edge give them their first one | Built; tried on macOS with the test driver |
 | Projects without an open session behind one row at the end of the sidebar | Built |
 | Pin a project, so it stays first in the sidebar | Built; looked at on macOS |
-| A menu of this computer at the foot of the sidebar, with buttons for Settings and new versions beside it | Built; looked at on macOS. New versions are not public yet, so that button only opens General |
+| A menu of this computer at the foot of the sidebar, with buttons for Settings and new versions beside it | Built; looked at on macOS. The one for new versions shows only while there is one |
 | A card beside a session in the sidebar while the pointer rests on it: whole title, last message or what it needs, project, computer and agent | Built |
 | Pin a session to the top of the sidebar, and archive one until something happens in it; both on this computer only | Built on macOS |
 | Sessions in worktrees, also those that Claude Code and Codex make, stand under their project with a mark and the branch, also when the worktree is gone. The mark and the branch of sessions on other computers too, as they were when that computer was last online; it needs this version as well | Built; tested with made-up computers |
@@ -52,7 +52,7 @@ People run several agents at once, on several computers. They lose track of whic
 | [Several accounts](adr/0029-several-accounts.md) of Claude Code and of Codex on one device: Settings > Providers adds one, signs in with the provider's own program, shows the person's name and address, renames it and forgets it. A new task chooses the account, a session shows it, and Usage has the limits and the tokens of each. "Switch account" in the menu of a session, and "Continue with <account>" where it is out of credit, go on after a question | Built for local sessions. After confirmation [changing accounts](switching.md#accounts-and-conversation-history) sends “Continue” in a Claude Code fork or a new Codex task with a quote. Tried on macOS with stand-ins and with Claude Code without a login. Two real logins, Windows and Linux remain untested |
 | [Delete a session](adr/0021-delete-a-session.md) from AgentMind, here and for the team. The provider keeps its transcript | Built; looked at on macOS with made-up sessions |
 | Change the agent inside the prompt box of a session of this device, or of another one that the person called theirs while it is online: the next message goes to another provider that can start a task there, the page goes on with it, and the old conversation stands above. The message stands there from the click on, and comes back with "Send again" when the agent does not start | Built with [known gaps](switching.md#what-happens-on-send). Uses the default account, omits the mode and can start while the earlier agent works. A restart loses the destination. Tried on macOS with stand-ins |
-| Show the agents a session started: their task, state, conversation and edited files | Built on macOS for Claude Code and OpenCode |
+| Show the agents a session started: their task, state, conversation and edited files | Built for all but Antigravity; looked at on macOS for Claude Code and OpenCode. [Which ones were tried](providers.md) |
 | Search sessions, messages, commits and files from every page | Built: each session once with its three best lines, and commands such as New task |
 | A session that stopped with an error says so in red on its card and on its page | Built; looked at on macOS |
 | A calmer look, with Codex as the reference | Built on macOS; the owner still judges the details |
@@ -70,8 +70,8 @@ People run several agents at once, on several computers. They lose track of whic
 | Files and sessions are blue chips in the box and chips in the sent message; Markdown and code have their colors while they are written, and pasted code becomes a block of code | Built and seen in the window with made-up sessions |
 | A mark for every question at the left of the conversation, with a card, a click and shortcuts to go there | Built on macOS |
 | Between two messages, how long the agent worked, which files it edited and what it committed | Built on macOS |
-| That line opens to thoughts, commands, files read, searches, started agents, files and commits in their order, with failed steps in red; also for a sub-agent | Built. Tested with made-up transcripts of all seven agents, and seen in the window with made-up sessions of Claude Code and Codex |
-| A step opens to the whole command and the last lines of what came back, also while the agent goes on, and for a teammate's session. It is read from the agent's transcript at that moment and never stored | Built for Claude Code, Codex, OpenCode, Copilot and Cline; tested with made-up transcripts. So do steps of Grok Build 1, and of Cursor sessions that AgentMind runs. Those of Antigravity, Kiro, Grok Build 2 and Cursor's own windows do not open |
+| That line opens to thoughts, commands, files read, searches, started agents, files and commits in their order, with failed steps in red; also for a sub-agent | Built. Tested with made-up transcripts of Claude Code, Codex, OpenCode, Copilot, Antigravity, Kiro, Cursor, Grok Build and Cline, and seen in the window with made-up sessions of Claude Code and Codex |
+| A step opens to the whole command and the last lines of what came back, also while the agent goes on, and for a teammate's session. It is read from the agent's transcript at that moment and never stored | Built for Claude Code, Codex, OpenCode, Copilot and Cline; tested with made-up transcripts. So do steps of Grok Build 1, and of Cursor sessions that AgentMind runs. Those of Antigravity and Kiro open once the turn is over. Those of Grok Build 2 and of Cursor's own windows do not open |
 | The list of things to do that an agent keeps stands as a card above the line of the running turn: what is done, what it does now, what is open. In a finished turn one line, "Updated the plan", opens to the same card | Built for Claude Code, its desktop app, Codex, Copilot, Cursor, Grok Build and OpenCode; tested with made-up transcripts, and seen in the window with a made-up session of the Claude desktop app |
 | The commands that a session runs in the background, in the tab Background: what runs, with a button that ends it, what is over, and what each printed | Built for Claude Code; ending one was tried with the real program and a stand-in for its server. Not yet for a session on another computer, nor for other agents |
 | The agents that a session started, with their task, state, conversation and steps, in the tab Agents; those that work are counted on the card | Built for all but Antigravity. Codex was read from transcripts that the real program wrote with a stand-in model, and seen in the window; GitHub Copilot was seen there with a made-up session. Kiro, Cursor and Grok Build only with made-up transcripts. A chat that went on in another session lists the agents of all its sessions |
@@ -89,10 +89,11 @@ People run several agents at once, on several computers. They lose track of whic
 | Pictures from the session's folder, and tables that scroll inside themselves | Built and seen in the window with made-up sessions |
 | Pictures that a person sent with a message, for Claude Code, Codex, OpenCode and Copilot, also in a session on another computer | Built. Seen in the window with a made-up Claude Code session, the others and those on another computer only in tests |
 | [Pictures that a tool returned](adr/0025-pictures-of-tools.md), such as a screenshot, in the opened step, for Claude Code, Codex and OpenCode, also in a session on another computer | Built. Seen in the window with a made-up Claude Code session, the others and those on another computer only in tests |
+- [Questions, plans and a yes for the session are answered in AgentMind](adr/0026-more-answers.md)
 | Photos of an iPhone: HEIC shows and can be attached, and a photo stands as it was held | HEIC built for macOS only: elsewhere a sentence says so. Tried with made-up photos |
 | A large view that goes through all pictures of a conversation with the arrow keys, also of a session on another computer | Built. Seen in the window on macOS with a made-up Claude Code session; those of another computer only in tests, a swipe on a real trackpad, Windows and Linux were not tried |
 | A menu on every picture: copy, save, show in the file manager | Built. Seen in the window on macOS; copying is only tested with a stand-in clipboard, and Windows and Linux were not tried |
-| All changed files with their lines in one scroll, in a right panel that can take the whole width; a list of the files, side by side, and wrapped lines | Built on macOS |
+| All changed files with their lines in one scroll, in a right panel that can take the whole width; a list of the files, side by side, and wrapped lines. While the agent works they are read again every two seconds at most | Built on macOS |
 | A choice of changes: this session's files (also after a push or a merge), everything uncommitted, or the whole branch | Built |
 | The session's commits with their times; one opens in the same place and in the same way | Built on macOS |
 | Changes and commits of a session whose worktree was removed, read from the main checkout; without one, or when git finds nothing, its edits from the conversation (Claude Code, Codex and Copilot) | Built; the reading is tested, and the page without a folder was looked at on macOS |
@@ -127,16 +128,16 @@ The session view is for reading. It does not edit, stage or undo changes; the pe
 | Show within a moment what happens to a waiting follow-up, also when another program takes it, and read transcripts twice a second while an agent works | Built |
 | The board is there with the first picture of the window, after a start and when it opens again | Built; about 0.2 s after a start on macOS with 950 made-up sessions in 260 MB, before that 0.9 to 1.6 s |
 | Open a session at once, also one with a very long transcript. Thoughts and steps that an older version did not note follow a moment later | Built; 13 ms at most for 60 large sessions on macOS, without the drawing |
-| Stop the turn that runs, here and on another computer, with the button of the empty prompt box: Claude Code with the add-on or run by AgentMind, Codex in its shared server or run by AgentMind, OpenCode, and Copilot in VS Code. Elsewhere the button is grey and says where to stop it. The queue then waits. An offline computer never gets it later | Built; tried with stand-in models, for Claude Code in a terminal also with the real 2.1.358, where a stop ends the running command too |
+| Stop the turn that runs, here and on another computer, with the button of the empty prompt box: Claude Code with the add-on or run by AgentMind, Codex in its shared server or run by AgentMind, OpenCode, Copilot in VS Code, and sessions of Cursor, Antigravity, Kiro, Grok Build and Copilot in a terminal that AgentMind runs. Elsewhere the button is grey and says where to stop it. The queue then waits. An offline computer never gets it later | Built; tried with stand-in models, for Claude Code in a terminal also with the real 2.1.358, where a stop ends the running command too |
 | See what a session of Claude Code, Codex (in its shared server or run by AgentMind), OpenCode or Copilot in VS Code asks, and allow or deny it, here and on the person's own other computer ([decision 0019](adr/0019-answer-a-question.md)). Claude Code, Codex and Copilot in VS Code also take a yes for the rest of the session ([decision 0026](adr/0026-more-answers.md)). Questions in words are answered here for all of these and over the Agent Client Protocol, and plans for Claude Code and VS Code; what cannot be answered here says where | Built; allow and deny tried with each of them and a stand-in model on macOS, the rest with Claude Code and OpenCode, and with stand-ins for the others |
 | The question with which the Claude desktop app ends a turn stands as text below the last words of the agent | Built; tested with made-up rows, not tried with the app |
 | "Answer in the terminal" for a Claude Code session in the background that waits in a dialog that only a terminal shows | Built. Seen on macOS with made-up data, not yet with a real dialog |
-| Say that nobody knows what a session does while its agent does not answer | Built |
+| Say that nobody knows what a session does while its agent does not answer, or was not asked yet after a start, here and on another device | Built. Another device needs this version too |
 | [One keeper](adr/0030-one-keeper-one-contract.md) says for the whole app what a session does and what can be done with it. A button is there only when it works, a stop shows as Stopping on every page and device until the provider confirms it, and two sources that contradict each other are noted in the activity log | Built; tested with stand-in agents and made-up sessions, not with real ones |
 | Show each step of a running Claude Code session within half a second of the transcript having it, also without the add-on. Claude Code writes an answer down only when it is complete, so a long thought shows late | Built; tried with made-up transcripts on macOS |
 | Follow what a Claude Code session with the add-on thinks, writes and does at this moment, piece by piece, with the word that Claude Code itself shows meanwhile, also when a follow-up started it again. So does a Codex session that AgentMind runs | Built; tried with Claude Code 2.1.352 and a stand-in model on macOS. The word only in the add-on's own tests |
 | Give a waiting follow-up another place in the queue, also when it waits for or on another computer | Built, by dragging or with the keyboard |
-| Send a `/command` to a Claude Code, Codex, OpenCode or Copilot session on this computer, from the list its agent offers. [What Codex offers](providers.md) | Built. Codex's skills, `/compact` and `/review` tried with a real Codex and a stand-in model |
+| Send a `/command` to a Claude Code, Codex, OpenCode or Copilot session on this computer, or to one that AgentMind runs over the Agent Client Protocol, from the list its agent offers. [What Codex offers](providers.md) | Built. Codex's skills, `/compact` and `/review` tried with a real Codex and a stand-in model |
 | Name files and folders of the project with `@`, here and on another computer | Built |
 | Name another session with `#` in a follow-up or a task, with a search in all titles, projects, computers, agents and messages: the agent gets what `agentmind read` knows at that moment, shorter, as a quote | Built |
 | Ask such a session: the agent runs `agentmind ask <session> "<question>"`, and [a copy of that session answers](adr/0012-ask-a-session.md), which can change nothing and is saved nowhere. For Claude Code, Codex and OpenCode, here and on another computer of the team. Out of credit, without an answer in time or for another agent, the graph answers and says why | Built; tried with stand-in agents, and on macOS with Claude Code 2.1.352, Codex 0.178.0, OpenCode 2.6.4 and a stand-in model |
@@ -181,7 +182,7 @@ Sending was tested with stand-in agents, and with the real Claude Code, OpenCode
 | Keeps working on a computer without a screen, with `agentmind run` | Built, tried on macOS and Linux, not on a real Windows computer |
 | Keeps working when the window is closed, until the person quits | Built on macOS and on Windows, there with an icon beside the clock that nobody has tried yet. On Linux built with an icon in the tray, which was only checked by the compiler; where no tray shows it, closing the window quits |
 | Keeps the computer awake while an agent works on it, for a minute after, and for the last five hours before a session goes on by itself, when the person turns that on in Settings > General. The screen can turn off. Closing the lid still puts it to sleep, and Windows on battery can too. `agentmind run` without a window does not do it | Built; tested on macOS, only compiled for Windows, not tried on Linux, where it needs systemd |
-| A notification of the system when a session finished, stopped with an error or without credit, or needs the person, on this device and on those marked "My device"; a click opens the session, also when the window was closed. Settings > General says when they come. Codex does not say that it waits for a permission, so nothing can tell that | Built; tested with a stand-in for the system, and the settings were looked at on macOS. No real notification was seen yet on macOS, Windows or Linux. On Linux closing the window quits, so they come only while it is open |
+| A notification of the system when a session finished, stopped with an error or without credit, or needs the person, on this device and on those marked "My device"; a click opens the session, also when the window was closed. Settings > General says when they come. Codex does not say that it waits for a permission, so nothing can tell that | Built; tested with a stand-in for the system, and the settings were looked at on macOS. No real notification was seen yet on macOS, Windows or Linux. On Linux they also come from the tray; where no tray shows, closing the window quits |
 | Diagnostics: what AgentMind did for each session in the last 14 days and what came of it, the problems first, in Settings, from the menu of a session with "What happened here", and with `agentmind log [session]`. It never holds words of a conversation, a command or a file. "Copy report" copies the last hour without titles, folders and names | Built; looked at on macOS |
 | Reads OpenCode sessions, versions 1 and 2 | Built |
 | Reads GitHub Copilot sessions, from the terminal and VS Code | Built |
@@ -245,7 +246,23 @@ The app is for macOS, Windows and Linux. On Linux, everything builds and all tes
 | Opening another session | Under 100 ms |
 | Drawing one frame | Under 8.3 ms, which allows 120 frames a second |
 
-These are targets. The window has not been measured against them.
+The window meets them, except for two single frames at their first time. Measured on one Mac on 27 December 2026, with 1,800 sessions in 40 projects, two conversations of 2,000 messages, and a window of 1728 × 1117 points:
+
+| What | Typical | First time |
+|---|---|---|
+| First screen, from opening the engine's data | 34 ms | 104 ms |
+| Another session, until its messages are there | 15 ms | 22 ms |
+| The whole board drawn again | 1.3 ms | 1.7 ms |
+| A new board of 1,800 sessions, with its frame | 3.7 ms | 8.9 ms, with every column new |
+| A long conversation drawn again | 1.2 ms | 1.4 ms |
+| One step of scrolling in it | 1.7 ms, at most 4.3 ms | 3.4 ms |
+| A step of an answer that grows to 8,000 letters | 1.1 ms | 1.2 ms |
+| A session with 3,000 changed lines, its longest piece | 3.9 ms | 10 ms |
+| One step of scrolling in those lines | 3.5 ms | 4.3 ms |
+
+The numbers have real fonts, layout, painting and handing the frame to the graphics card. They leave out what the card does then, the start of the program, the system's own window, and the search for running agents. While other programs were busy, single frames took up to 31 ms. Windows and Linux were not measured.
+
+Code gets its colors a moment after its text when its language comes up for the first time: preparing a language takes up to 110 ms, so that happens in the background. To measure again, run the example `window_speed` in `crates/desktop`.
 
 A new message should show on every computer of a team within 2 seconds. With ten engines on one Mac the longest took 1.7 seconds, and with two 1.9. Real networks were not measured. Issue 05 has all numbers.
 
@@ -303,9 +320,11 @@ Settings > Providers asks the program of each agent, which takes a moment. With 
 - [Only the person of a computer chooses the mode of an agent](adr/0016-modes.md)
 - [A person says which other computers are theirs](adr/0017-my-other-computer.md)
 - [Another agent goes on in a new session that shows the old one above it](adr/0018-another-agent-goes-on.md)
+- [The person answers what an agent asks from AgentMind](adr/0019-answer-a-question.md)
 - [A conversation that went on with another agent is one chat](adr/0020-one-chat.md)
 - [Delete takes a session out of AgentMind and not from its agent](adr/0021-delete-a-session.md)
 - [A teammate may open the files of a project](adr/0024-files-for-teammates.md)
 - [Pictures that a tool returned show like those of a person](adr/0025-pictures-of-tools.md)
 - [Another agent goes on with a session on the person's other device, there](adr/0027-another-agent-on-my-other-device.md)
+- [AgentMind runs Claude Code itself for what it starts and goes on with](adr/0028-a-direct-line-to-claude.md)
 - [An account of a provider is a folder of its own](adr/0029-several-accounts.md)

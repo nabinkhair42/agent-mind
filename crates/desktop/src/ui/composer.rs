@@ -18,7 +18,7 @@ pub use asking::Unsent;
 use chooser::{Chooser, Target};
 use drawn::{NAMES, add_on};
 pub use pieces::{field, known, problem, quiet_line, refused, send_button, shelf, tipped, writing};
-use pieces::{hint, outline, outside, small_button};
+use pieces::{hint, outside, small_button};
 use queue::Lift;
 
 use super::in_context::InContext;
@@ -111,11 +111,15 @@ pub struct Composer {
     /// Looks again when it should have one.
     naming: Task<()>,
     stopping: Option<String>,
+    /// The page saw the turn end, also while the session still counts as working.
+    ended: bool,
     /// What the agent asks, and the question that the person has just answered.
     permission: Option<Permission>,
     answering: Option<String>,
     /// The engine says that this answer is on its way.
     answered: bool,
+    /// How far the text of what it asks is scrolled.
+    asked: ScrollHandle,
     /// The same when it asks in words, with what the person has said so far.
     asking_words: Option<Entity<Asking>>,
     /// Holds the follow-up that is being edited, and those behind it.
@@ -188,9 +192,11 @@ impl Composer {
             nameless: Some(Instant::now()),
             naming: Task::ready(()),
             stopping: None,
+            ended: false,
             permission: None,
             answering: None,
             answered: false,
+            asked: ScrollHandle::new(),
             asking_words: None,
             holding: Task::ready(()),
             ringed: false,
@@ -242,8 +248,12 @@ impl Composer {
         cx.notify();
     }
 
-    /// Which turn runs, as the live line has it.
-    pub fn works(&mut self, turn: Option<String>, cx: &mut Context<Self>) {
+    /// Which turn runs, as the live line has it, and whether that saw the last one end.
+    pub fn works(&mut self, turn: Option<String>, ended: bool, cx: &mut Context<Self>) {
+        if self.ended != ended {
+            self.ended = ended;
+            cx.notify();
+        }
         if self.turn != turn {
             self.turn = turn;
             self.look_for_turn(cx);

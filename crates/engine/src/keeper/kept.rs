@@ -2,6 +2,7 @@
 
 use super::{ASKED, BEHIND, Fact, STOPS, best};
 use crate::graph::{Agent, LiveMap};
+use agentmind::live::now;
 use agentmind::store::held;
 use agentmind_messaging as messaging;
 use agentmind_messaging::facts::Source;
@@ -67,9 +68,18 @@ impl Keeper {
 
     /// Takes in what an agent said when it was asked at `asked`. `silent` says that the provider gave no answer. Returns
     /// whether that changes anything.
-    pub fn hear(&self, agent: Agent, facts: HashMap<String, Vec<Fact>>, asked: Instant, silent: bool) -> bool {
+    pub fn hear(&self, agent: Agent, mut facts: HashMap<String, Vec<Fact>>, asked: Instant, silent: bool) -> bool {
         let mut all = held(&self.said);
         let before = all.get(agent.name());
+        // Codex does not say when a session was opened. One that was closed at the last answer was opened since.
+        for (id, facts) in facts.iter_mut().filter(|_| agent == Agent::Codex) {
+            for fact in facts.iter_mut().filter(|fact| fact.from != Source::Own && fact.says.started_at.is_none()) {
+                fact.says.started_at = before.filter(|last| last.ever).and_then(|last| match last.facts.get(id) {
+                    Some(known) => known.iter().find_map(|fact| fact.says.started_at),
+                    None => Some(now() - last.asked.elapsed().as_secs() as i64),
+                });
+            }
+        }
         let now = match before {
             _ if !silent => Said { facts, asked, ever: true, silent: 0 },
             Some(last) => {

@@ -37,7 +37,8 @@ const MOVES: u8 = 32;
 
 /// The keys that belong to the shell here, although they do something else in the rest of the window.
 pub fn bind_keys(cx: &mut App) {
-    cx.bind_keys(["escape", "tab", "shift-tab"].map(|keys| KeyBinding::new(keys, NoAction, Some("Terminal"))));
+    let everywhere = ["escape", "tab", "shift-tab", "shift-f10", "pageup", "pagedown"];
+    cx.bind_keys(everywhere.map(|keys| KeyBinding::new(keys, NoAction, Some("Terminal"))));
     // Ctrl with a letter is a command of the shell, but for the one that leads out of it. On a Mac the window has Cmd instead.
     if !cfg!(target_os = "macos") {
         let out = parts::keys(&ToggleTerminal, cx).map(|keys| keys.unparse(cx.platform_info().os));

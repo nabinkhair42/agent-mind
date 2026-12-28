@@ -51,7 +51,7 @@ impl Changes {
             .wide(theme::MENU_LEAST.min(most), most)
             .on_open_change(move |open, _, cx| {
                 if open {
-                    let _ = this.update(cx, |this, cx| this.read_counts(cx));
+                    let _ = this.update(cx, |this, cx| this.read_counts(true, cx));
                 }
             })
     }

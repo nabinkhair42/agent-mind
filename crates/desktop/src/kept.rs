@@ -4,7 +4,7 @@
 use crate::app::hide;
 use crate::board::Column;
 use crate::graph::{Session, State};
-use agentmind_engine::Folders;
+use agentmind_engine::{Folders, NO_PROJECT};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -111,6 +111,37 @@ impl Kept {
                 }
                 // Work goes on, so the chat is out of the archive.
                 some |= self.archived.remove(old).is_some();
+            }
+        }
+        some
+    }
+
+    /// A folder that gets a git remote is a project with another name from then on. Its pin goes along, and it stays folded.
+    /// Says whether there was any.
+    pub fn moved(&mut self, before: &[Arc<Session>], now: &[Arc<Session>]) -> bool {
+        fn names(sessions: &[Arc<Session>]) -> BTreeSet<&str> {
+            sessions.iter().map(|s| s.project.as_str()).collect()
+        }
+        let (were, are) = (names(before), names(now));
+        let mut some = false;
+        // Tasks without a project are no folder that moves.
+        for old in were.difference(&are).filter(|old| **old != NO_PROJECT) {
+            let new = before.iter().filter(|s| s.project == *old).find_map(|s| now.iter().find(|n| n.id == s.id));
+            let Some(new) = new.map(|s| &s.project) else { continue };
+            if let Some(at) = self.pinned.iter().position(|pin| *pin == project_pin(old)) {
+                let pin = project_pin(new);
+                if self.pinned.contains(&pin) {
+                    drop(self.pinned.remove(at))
+                } else {
+                    self.pinned[at] = pin
+                }
+                some = true;
+            }
+            if self.folded.remove(*old) {
+                if !were.contains(new.as_str()) {
+                    self.folded.insert(new.clone());
+                }
+                some = true;
             }
         }
         some

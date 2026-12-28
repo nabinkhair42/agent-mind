@@ -1,8 +1,8 @@
 //! What this computer answers when another one of the team asks.
 
 use super::{
-    Ask, Changed, Fate, Handler, Live, MAX_ANSWER, MAX_ASK, MAX_PICTURE, MAX_REQUESTS, NOT_ACCEPTED, News, Next, PACE,
-    check, clean, shorten,
+    Ask, Changed, Fate, Handler, Live, MAX_ABOUT, MAX_ANSWER, MAX_ASK, MAX_PICTURE, MAX_REQUESTS, NOT_ACCEPTED, News,
+    Next, PACE, check, clean, shorten,
 };
 use crate::contact::{receive, send};
 use crate::exchange::last_change;
@@ -173,10 +173,15 @@ fn look_up(
         Ask::Live { about } => {
             let last = last_change(&held(store));
             let mut joined = Vec::new();
-            let fates = about.into_iter().take(100).map(|request| {
+            let fates = about.into_iter().take(MAX_ABOUT).map(|request| {
                 // Only this teammate's own requests are found.
-                let queued = held(store).reply(&peer.id, &request).ok().flatten();
-                let mut fate = queued.map_or(Fate::Gone, |queued| handler.fate(&queued, peer));
+                let queued = held(store).reply(&peer.id, &request);
+                let mut fate = match queued {
+                    Ok(Some(queued)) => handler.fate(&queued, peer),
+                    Ok(None) => Fate::Gone,
+                    // It could not be read now. The teammate asks again.
+                    Err(_) => Fate::Waits,
+                };
                 if fate == Fate::Joined {
                     joined.push(request.clone());
                     fate = Fate::Waits;

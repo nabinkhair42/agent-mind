@@ -131,6 +131,8 @@ struct Page {
     ask_again: Instant,
     /// It waits for the person, as the list of sessions has it.
     asks: bool,
+    /// A turn ran at the last look.
+    runs: bool,
     said: u32,
     /// What the computer tells where the agent runs, when that is another one.
     theirs: Option<Theirs>,
@@ -167,6 +169,7 @@ impl Page {
             streamed: None,
             ask_again: now,
             asks: false,
+            runs: false,
             said: 0,
             theirs: None,
             without: Live::default(),
@@ -217,6 +220,12 @@ impl Page {
         let late =
             |stream: &Turn| self.file.runs() && self.file.last > stream.last + if stream.runs() { STUCK } else { 0 };
         let stream = self.streamed.as_ref().filter(|stream| !late(stream));
+        let runs = stream.unwrap_or(&self.file).runs();
+        if std::mem::replace(&mut self.runs, runs) != runs
+            && let Some(source) = self.source.as_ref().filter(|_| self.id == self.lead)
+        {
+            agents.turned(source.agent);
+        }
         if let (Some(stream), Some(busy), false) = (stream, open.as_ref().and_then(|open| open.busy), self.helper()) {
             let differs =
                 agents.keeper.differs(&self.lead, (facts::Source::Server, stream.runs()), (facts::Source::List, busy));
@@ -258,7 +267,7 @@ impl Page {
             let gone = gone.and_then(|source| agents.keeper.asked(source.agent));
             let says = LiveSession { busy: Some(self.file.runs()), ..LiveSession::default() };
             facts.push(Fact { from: facts::Source::Transcript, age: now - self.file.last, says });
-            keeper::works(&facts, gone)
+            keeper::works(&facts, gone, self.file.tools() > 0)
         };
         let pause = if stream.is_some() { STREAM } else { LOOK };
         // The stream of the agent itself knows it best.

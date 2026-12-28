@@ -1,5 +1,6 @@
 use super::rows::{Rows, came_back, copied, opened, renewed, rows, under};
 use super::*;
+use crate::ui::files::ShowChanged;
 use agentmind_desktop::app::{Output, Steps};
 use agentmind_desktop::graph::{Doing, Kind, Page, Step};
 use agentmind_desktop::live::{Live, Now};
@@ -605,4 +606,93 @@ fn a_covered_conversation_is_not_followed(cx: &mut TestAppContext) {
         assert!(view.live.is_some());
         view.watch(false, cx);
     });
+}
+
+/// The conversation with the place of the menus over it, as the window has them.
+struct Whole(Entity<Transcript>);
+
+impl Render for Whole {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        div().size_full().child(self.0.clone()).child(crate::ui::picture::place(cx))
+    }
+}
+
+#[gpui_kit::test]
+fn what_a_text_names_can_be_reached_opened_and_has_its_menu_by_keyboard(cx: &mut TestAppContext) {
+    let (view, cx) = window("named", Live::default(), cx);
+    cx.update(|_, cx| crate::ui::bind_keys(Default::default(), cx));
+    let body = "Look at `src/cart.rs:42` and `src/coupon.rs` as [Cart](<session:session:b>) said.";
+    view.update(cx, |view, cx| {
+        view.shared.sessions.replace(vec![crate::ui::results::tests::session("session:b", "Cart")]);
+        let mut rows = opened(1, false, Steps { steps: vec![Step::new(Kind::Read, "src/shop.rs")], note: None });
+        rows.extend(page(vec![message(1, "agent", body)]));
+        view.add(Place::Latest, Rows { rows, ..Rows::default() }, cx);
+    });
+    let told = Rc::new(RefCell::new(Vec::new()));
+    let (heard, page) = (told.clone(), view.clone());
+    let (_, cx) = cx.add_window_view(|_, cx| {
+        let too = heard.clone();
+        cx.subscribe(&page, move |_, _, open: &OpenSession, _| heard.borrow_mut().push(open.id.clone())).detach();
+        let files = page.read(cx).rich.files.clone();
+        files.update(cx, |files, cx| {
+            files.open(Some(agentmind_desktop::files::Root::Here(std::env::temp_dir())), None, cx);
+            files.changed(&["src/cart.rs", "src/coupon.rs", "src/shop.rs"].map(String::from))
+        });
+        cx.subscribe(&files, move |_, _, ShowChanged(path, line): &ShowChanged, _| {
+            too.borrow_mut().push(format!("{path}:{line:?}"))
+        })
+        .detach();
+        Whole(page)
+    });
+    cx.run_until_parked();
+    let within = |name: &str, cx: &mut VisualTestContext| {
+        cx.run_until_parked();
+        cx.update(|window, _| window.context_stack().iter().any(|context| context.contains(name)))
+    };
+    let mut reached = Vec::new();
+    for _ in 0..12 {
+        cx.update(|window, cx| window.focus_next(cx));
+        let on = cx.update(|window, cx| window.focused(cx));
+        if !within("Opens", cx) || reached.contains(&on) {
+            continue;
+        }
+        cx.update(|window, cx| window.press("enter", cx));
+        reached.push(on.clone());
+        // A file and a picture have a menu, and a session has none here.
+        cx.simulate_keystrokes("ctrl-enter");
+        let menu = within("PopupMenu", cx);
+        assert_eq!(menu, reached.len() < 4);
+        if menu {
+            cx.simulate_keystrokes("escape");
+            cx.run_until_parked();
+            assert_eq!(cx.update(|window, cx| window.focused(cx)), on, "it gives the keyboard back");
+        }
+    }
+    // The file of a step, two in a sentence, and a session.
+    assert_eq!(*told.borrow(), ["src/shop.rs:None", "src/cart.rs:Some(42)", "src/coupon.rs:None", "session:b"]);
+}
+
+#[gpui_kit::test]
+fn the_page_keys_move_the_conversation_and_come_back_to_its_end(cx: &mut TestAppContext) {
+    let (view, cx) = window("page-keys", Live::default(), cx);
+    let long = "The cart counts in cents now.\n\n".repeat(12);
+    let said = |key: i64| message(key, if key % 2 == 0 { "agent" } else { "user" }, &long);
+    view.update(cx, |view, cx| {
+        view.add(Place::Latest, Rows { rows: page((1..=20).map(said).collect()), ..Rows::default() }, cx)
+    });
+    cx.run_until_parked();
+    let mut step = |pages: f32| {
+        cx.update(|window, cx| view.update(cx, |view, cx| view.scroll(pages, window, cx)));
+        cx.run_until_parked();
+        let up = view.read_with(cx, |view, cx| view.scroller.read(cx).is_scrolled_up());
+        (words_at(cx).1, up)
+    };
+    let end = step(0.8);
+    assert!(!end.1);
+    let up = step(-0.8);
+    // Of 500 px. What is above the last messages has never been drawn before.
+    assert_eq!((up.0[0] - end.0[0], up.1), (px(400.), true));
+    assert_ne!(step(-0.8), up);
+    assert_eq!(step(0.8), up);
+    assert_eq!([step(0.8), step(0.8)], [end.clone(), end], "at its end, which it follows again");
 }

@@ -394,6 +394,12 @@ impl States {
         crate::team::from_computer(session).is_some_and(|n| self.silent.contains(&format!("@{n}")))
     }
 
+    /// Whether the agent of a session does not answer on the device where the session is.
+    pub(super) fn silent_there(&self, session: &str, agent: Option<Agent>) -> bool {
+        let there = crate::team::from_computer(session).map_or(String::new(), |n| format!("@{n} "));
+        agent.is_some_and(|agent| self.silent.contains(&format!("{there}{}", agent.name())))
+    }
+
     pub(super) fn of(&self, session: &str, agent: Option<Agent>) -> String {
         match self.open.get(session) {
             // For the agent that reads this, "you" would be somebody else.
@@ -403,11 +409,7 @@ impl States {
             },
             Some(state) => line(state, 40),
             None if self.offline(session) => "Offline, so this can be old".into(),
-            None if crate::team::from_computer(session).is_none()
-                && agent.is_some_and(|agent| self.silent.contains(agent.name())) =>
-            {
-                "not known, its agent does not answer".into()
-            }
+            None if self.silent_there(session, agent) => "not known, its agent does not answer".into(),
             None => "Finished".into(),
         }
     }

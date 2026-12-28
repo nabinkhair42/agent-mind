@@ -219,7 +219,9 @@ impl Sidebar {
                     );
                 let whose = Of::Session(session.clone());
                 let button = self.menus.of(button, &cx.entity(), whose, lit, &self.shared).test_support();
-                let card = (self.card.as_ref() == Some(&session.id)).then(|| {
+                // Of the pointer and the arrow keys, the one that was used last has a card.
+                let rests = self.card.as_ref() == Some(&session.id) && (lit || !window.last_input_was_keyboard());
+                let card = rests.then(|| {
                     // Beside the sidebar. Near the bottom of the window it moves up.
                     let place = div().absolute().top_0().left(self.shared.sidebar() + theme::TIGHT);
                     place.child(deferred(anchored().snap_to_window_with_margin(theme::CLOSE).child(card(

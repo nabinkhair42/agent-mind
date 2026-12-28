@@ -20,9 +20,8 @@ impl App {
             None => {
                 let found = changed_files(&self.graph()?.main, session, compare)?;
                 if *compare == Compare::Session {
-                    // The transcript is not read once more for the diffs.
-                    *held(&self.known) =
-                        matches!(found.scope, Compare::Known(_)).then(|| (session.into(), found.scope));
+                    // Neither git nor the transcript is asked for this once more for the diffs.
+                    *held(&self.known) = Some((session.into(), found.folder, found.scope));
                 }
                 Ok(found.files)
             }
@@ -51,12 +50,9 @@ impl App {
             None => {
                 let known = held(&self.known)
                     .as_ref()
-                    .filter(|(of, _)| of == session && *compare == Compare::Session)
-                    .map(|(_, known)| known.clone());
-                let (folder, compare) = known.map_or_else(
-                    || compared(&self.graph()?.main, session, compare),
-                    |known| Ok((PathBuf::new(), known)),
-                )?;
+                    .filter(|(of, ..)| of == session && *compare == Compare::Session)
+                    .map(|(_, folder, known)| (folder.clone(), known.clone()));
+                let (folder, compare) = known.map_or_else(|| compared(&self.graph()?.main, session, compare), Ok)?;
                 changes::diffs(&folder, &compare, files).map_err(text)?
             }
         };
@@ -91,7 +87,7 @@ pub(crate) fn folder(store: &Mutex<Store>, session: &str) -> Reply<PathBuf> {
 pub const GONE: &str = "This session's folder is gone.";
 
 /// The folder of a session on this computer, and what is compared there. The list and its diffs must begin at the same
-/// commit, so both ask this.
+/// commit, so the diffs only ask this when no list came before them.
 fn compared(store: &Mutex<Store>, session: &str, compare: &Compare) -> Reply<(PathBuf, Compare)> {
     let folder = folder(store, session)?;
     if !folder.is_dir() {
@@ -100,13 +96,16 @@ fn compared(store: &Mutex<Store>, session: &str, compare: &Compare) -> Reply<(Pa
     if *compare != Compare::Session {
         return Ok((folder, compare.clone()));
     }
-    let (commits, edited) = {
-        let store = held(store);
-        (graph::commits(&store.conn, session).map_err(text)?, graph::files(&store.conn, session).map_err(text)?)
-    };
-    let commits: Vec<String> = commits.into_iter().map(|commit| commit.hash).collect();
+    let (commits, edited) = own(store, session)?;
     let scope = changes::session_scope(&folder, &commits, &edited).map_err(text)?;
     Ok((folder, scope))
+}
+
+/// The commits that a session made, and the files that it edited.
+fn own(store: &Mutex<Store>, session: &str) -> Reply<(Vec<String>, Vec<String>)> {
+    let store = held(store);
+    let commits = graph::commits(&store.conn, session).map_err(text)?;
+    Ok((commits.into_iter().map(|commit| commit.hash).collect(), graph::files(&store.conn, session).map_err(text)?))
 }
 
 /// The commits of a session outlast its worktree, in the main checkout. What lies there on disk is not the session's.
@@ -149,6 +148,14 @@ pub(crate) fn changed_files(store: &Mutex<Store>, session: &str, compare: &Compa
 }
 
 pub(super) fn in_git(store: &Mutex<Store>, session: &str, compare: &Compare) -> Reply<Changed> {
+    if *compare == Compare::Session
+        && let folder = folder(store, session)?
+        && folder.is_dir()
+    {
+        let (commits, edited) = own(store, session)?;
+        let (scope, files) = changes::of_session(&folder, &commits, &edited).map_err(text)?;
+        return Ok(Changed { folder, scope, files });
+    }
     let (folder, scope) = compared(store, session, compare)?;
     let mut files = changes::changed_files(&folder, &scope).map_err(text)?;
     if *compare == Compare::Session {

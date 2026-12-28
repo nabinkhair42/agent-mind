@@ -8,9 +8,9 @@ use crate::ui::session_view::SessionView;
 use crate::ui::settings::Page;
 use crate::ui::sidebar::Go;
 use crate::ui::{
-    Back, FindFile, NewTask, NextQuestion, NextSession, NextTab, OpenSettings, PreviousQuestion, PreviousSession,
-    PreviousTab, Search, ShowChanges, ShowFiles, ToggleChanges, ToggleSidebar, ToggleTerminal, WidenPanel, folded,
-    header, in_bar, still, toggle_at,
+    Back, FindFile, NewTask, NextQuestion, NextSession, NextTab, OpenSettings, PAGE, PageDown, PageUp,
+    PreviousQuestion, PreviousSession, PreviousTab, Search, ShowChanges, ShowFiles, ToggleChanges, ToggleSidebar,
+    ToggleTerminal, WidenPanel, folded, header, in_bar, still, toggle_at,
 };
 use agentmind_desktop::board::Column;
 use agentmind_desktop::settings::look;
@@ -217,6 +217,8 @@ impl Render for Shell {
             .on_action(cx.listener(|this, _: &NextTab, window, cx| this.step_tab(1, window, cx)))
             .on_action(cx.listener(|this, _: &PreviousQuestion, window, cx| this.step_question(-1, window, cx)))
             .on_action(cx.listener(|this, _: &NextQuestion, window, cx| this.step_question(1, window, cx)))
+            .on_action(cx.listener(|this, _: &PageUp, window, cx| this.scroll(-PAGE, window, cx)))
+            .on_action(cx.listener(|this, _: &PageDown, window, cx| this.scroll(PAGE, window, cx)))
             .on_action(cx.listener(|this, _: &ToggleSidebar, window, cx| this.fold(window, cx)))
             .when(now.changes.is_some(), |d| {
                 d.on_action(cx.listener(|this, _: &ToggleChanges, window, cx| {

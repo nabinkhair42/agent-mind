@@ -42,6 +42,8 @@ pub(crate) fn note_states(
     for (n, (computer, _)) in store.computers()? {
         match near.iter().find(|near| near.peer.id == computer && near.link.online()) {
             Some(near) => {
+                let looks = near.live.looks.iter().filter_map(|name| Agent::named(name));
+                now.silent.extend(looks.map(|agent| format!("@{n} {}", agent.name())));
                 for open in &near.live.sessions {
                     let id = format!("session:@{n}/{}", open.session);
                     let paused = open.paused.as_ref().and_then(|paused| Why::named(&paused.why));
@@ -127,6 +129,22 @@ impl Works {
 mod tests {
     use super::*;
     use agentmind::store::put_node;
+
+    #[test]
+    fn an_agent_that_another_device_still_looks_for_is_noted_as_silent() {
+        let mut store = Store::open(std::path::Path::new(":memory:")).unwrap();
+        store.update_team(&["ben".into()], &[]).unwrap();
+        let near = Near {
+            peer: agentmind::team::Peer { id: "ben".into(), name: "Ben".into(), synced_at: String::new() },
+            mine: false,
+            link: agentmind_sync::Link::Online,
+            live: agentmind_sync::Live { looks: vec!["codex".into(), "made up".into()], ..Default::default() },
+        };
+        let mut noted = None;
+        note_states(&store, &Agents::default(), &[near], &mut noted).unwrap();
+        let there: Vec<String> = noted.unwrap().0.silent.into_iter().filter(|name| name.starts_with('@')).collect();
+        assert_eq!(there, ["@1 codex"]);
+    }
 
     #[test]
     fn other_devices_hear_what_an_open_session_does() {

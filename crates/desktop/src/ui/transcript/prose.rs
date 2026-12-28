@@ -6,7 +6,7 @@ use crate::theme;
 use crate::ui::files::{chip, in_line};
 use crate::ui::links::Rich;
 use crate::ui::preview::on_rest;
-use crate::ui::{OpenSession, icons, secret};
+use crate::ui::{OpenSession, icons, parts, secret};
 use agentmind_desktop::{mention, talk};
 use gpui_kit::component::clipboard::Clipboard;
 use gpui_kit::component::text::markdown_ast::Node;
@@ -156,7 +156,7 @@ impl MarkdownPlugin for InSession {
             at,
             chip.when_some(session, |d, session| {
                 let open = OpenSession { id: session.id.clone(), hit: None };
-                on_rest(d, session, shared, false)
+                parts::reached(on_rest(d, session, shared, false), cx)
                     .cursor_pointer()
                     .hover(|d| d.bg(cx.theme().sidebar_accent.blend(cx.theme().list_hover)))
                     .on_click(move |_, _, cx| view.update(cx, |_, cx| cx.emit(open.clone())))

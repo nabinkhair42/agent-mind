@@ -1,6 +1,7 @@
 //! Every size, space and color the window uses. Change the look here and nowhere else.
 
 mod accents;
+mod code;
 mod colors;
 mod sizes;
 mod terminal;
@@ -98,6 +99,7 @@ pub fn show(look: Look, window: Option<&mut Window>, cx: &mut App) {
         Some(look) => Theme::change(look, window, cx),
         None => Theme::sync_system_appearance(window, cx),
     }
+    code::color(cx);
 }
 
 /// Digits of one width, for times and counts.

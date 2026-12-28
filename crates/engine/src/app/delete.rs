@@ -20,13 +20,17 @@ impl App {
         if sessions.iter().any(|id| helpers.contains_key(id) || live.get(id).is_some_and(|open| open.works())) {
             return Err("It is still working. Stop it first, then delete it.".into());
         }
+        let sources = graph::sources(&store.conn).map_err(text)?;
+        if sessions.iter().any(|id| sources.get(id).is_some_and(|(agent, _)| self.agents.may_be_open(*agent, id))) {
+            return Err("Its agent does not say yet whether it still works. Try again in a moment.".into());
+        }
         let ids: Vec<String> = sessions.iter().map(|id| id.trim_start_matches("session:").into()).collect();
         let mut copies = Vec::new();
         for id in sessions {
             copies.extend(pictures::copies_of(&store.conn, id).map_err(text)?);
         }
         store.delete(&ids).map_err(text)?;
-        held(&self.known).take_if(|(of, _)| sessions.contains(of));
+        held(&self.known).take_if(|(of, ..)| sessions.contains(of));
         for id in &ids {
             let waited = messaging::forget(&store, id).map_err(text)?;
             copies.extend(

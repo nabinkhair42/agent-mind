@@ -13,7 +13,7 @@ mod gallery;
 mod icons;
 mod in_context;
 pub mod links;
-mod live;
+pub mod live;
 mod marks;
 pub mod menu;
 mod model_menu;
@@ -92,6 +92,8 @@ actions!(
         StopEditing,
         MoveEarlier,
         MoveLater,
+        PageUp,
+        PageDown,
         SendNow,
         Quit
     ]
@@ -124,9 +126,15 @@ fn bind_others(cx: &mut App) {
         key("escape", Box::new(Back), Some("Shell")),
         key("alt-pageup", Box::new(PreviousQuestion), Some("Shell")),
         key("alt-pagedown", Box::new(NextQuestion), Some("Shell")),
-        // The menu of the chosen session. The kit has Shift+F10 for it; these are the key of a PC and what a Mac uses.
-        key("menu", Box::new(ShowContextMenu), Some("Cards")),
-        key("ctrl-enter", Box::new(ShowContextMenu), Some("Cards")),
+        key("pageup", Box::new(PageUp), Some("Shell")),
+        key("pagedown", Box::new(PageDown), Some("Shell")),
+        // In the box they would only move the cursor by its few lines.
+        key("pageup", Box::new(PageUp), Some("Prompt > Input")),
+        key("pagedown", Box::new(PageDown), Some("Prompt > Input")),
+        // The menu of the chosen session, or of a file or picture in a text. The kit has Shift+F10 for it; these are the key of
+        // a PC and what a Mac uses.
+        key("menu", Box::new(ShowContextMenu), Some("Cards || Opens")),
+        key("ctrl-enter", Box::new(ShowContextMenu), Some("Cards || Opens")),
         key("secondary-/", Box::new(menu::Shortcuts), None),
         key("secondary-q", Box::new(Quit), None),
         // The later one wins for the key. The menu shows the key of the first one, and quits at once.
@@ -375,6 +383,15 @@ fn header(content: impl IntoElement, shared: &Shared, window: &Window, cx: &App)
 
 fn now() -> i64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64)
+}
+
+/// How far Page Down goes, so that the last lines stay in view.
+pub const PAGE: f32 = 0.8;
+
+/// Moves a page by so many of its heights, down when that is more than nothing.
+fn scroll(page: &ScrollHandle, pages: f32) {
+    let (at, most) = (page.offset(), page.max_offset().y);
+    page.set_offset(point(at.x, (at.y - page.bounds().size.height * pages).clamp(-most, px(0.))));
 }
 
 /// Whether a menu has the keyboard. What only the pointer opened would lie over it.

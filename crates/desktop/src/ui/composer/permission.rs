@@ -4,7 +4,7 @@ use super::Composer;
 use super::asking::{Answered, Asking};
 use super::pieces::small_button;
 use crate::theme;
-use crate::ui::secret;
+use crate::ui::{PAGE, PageDown, PageUp, scroll, secret};
 use agentmind_desktop::graph::{Answer, Permission, Session};
 use agentmind_desktop::words;
 use gpui_kit::component::button::ButtonVariants as _;
@@ -26,8 +26,20 @@ impl Composer {
         if let Some(id) = self.id().filter(|_| same && permission.is_some() && self.answered && !answering) {
             self.shared.drafts().trouble(&id, "It did not take your answer. Answer it again, or there.".into());
         }
+        if !same {
+            self.asked = ScrollHandle::new();
+        }
         (self.permission, self.answered) = (permission, answering);
         cx.notify();
+    }
+
+    fn scroll_asked(&mut self, pages: f32, cx: &mut Context<Self>) {
+        if self.asked.max_offset().y > px(0.) {
+            scroll(&self.asked, pages);
+            cx.notify();
+        } else {
+            cx.propagate();
+        }
     }
 
     fn permit(&mut self, answer: Answer, cx: &mut Context<Self>) {
@@ -124,6 +136,7 @@ impl Composer {
                 .id("asked")
                 .max_h(high.min(window.viewport_size().height * theme::QUEUE_SHARE))
                 .overflow_y_scroll()
+                .track_scroll(&self.asked)
                 .p(theme::CLOSE)
                 .rounded(theme.radius)
                 .bg(theme.background)
@@ -176,6 +189,9 @@ impl Composer {
             .test_support()
             .role(Role::Alert)
             .aria_label(title.clone())
+            // From its answers a long command or plan can be read to its end.
+            .on_action(cx.listener(|this, _: &PageUp, _, cx| this.scroll_asked(-PAGE, cx)))
+            .on_action(cx.listener(|this, _: &PageDown, _, cx| this.scroll_asked(PAGE, cx)))
             .p(theme::NEAR)
             .gap(theme::CLOSE);
         let card = card

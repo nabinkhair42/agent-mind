@@ -161,7 +161,8 @@ fn copilot(row: &Value, helper: bool) -> Vec<Did> {
             let (failed, output) = steps::copilot_end(d);
             out.push(ends(&d["toolCallId"], failed, output.into()));
         }
-        Some("abort") => out.push(Did::Over),
+        // The second one when Copilot is closed, also in the middle of a tool.
+        Some("abort" | "session.shutdown") => out.push(Did::Over),
         _ => {}
     }
     out

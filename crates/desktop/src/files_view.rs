@@ -9,7 +9,7 @@ use crate::ui::files;
 use crate::ui::folder as places;
 use crate::ui::links::Rich;
 use crate::ui::transcript::{Transcript, prose};
-use crate::ui::{Back, Shared, parts};
+use crate::ui::{Back, PAGE, PageDown, PageUp, Shared, parts};
 use agentmind_desktop::app::{GONE, is_full, shown_path};
 use agentmind_desktop::files::{Root, find};
 use agentmind_desktop::tree::Tree;
@@ -233,6 +233,18 @@ impl FilesView {
         cx.notify();
     }
 
+    /// Only a Markdown text. Lines have keys of their own.
+    fn scroll(&mut self, pages: f32, cx: &mut Context<Self>) {
+        match &self.shown {
+            Some(Shown { body: Body::Lines(Lines { prose: Some((text, _)), .. }), .. }) if !self.source => {
+                let list = text.read(cx).list_state().clone();
+                list.scroll_by(list.viewport_bounds().size.height * pages);
+                cx.notify();
+            }
+            _ => cx.propagate(),
+        }
+    }
+
     fn wrap(&mut self, cx: &mut Context<Self>) {
         self.shared.keep_layout(|layout| layout.wrap ^= true, cx);
         cx.notify();
@@ -416,7 +428,10 @@ impl Render for FilesView {
         let file = v_flex()
             .id("file")
             .key_context("ChangedLines")
+            .relative()
             .track_focus(&self.focus)
+            .on_action(cx.listener(|this, _: &PageUp, _, cx| this.scroll(-PAGE, cx)))
+            .on_action(cx.listener(|this, _: &PageDown, _, cx| this.scroll(PAGE, cx)))
             .flex_1()
             .min_w_0()
             .h_full()
@@ -432,6 +447,7 @@ impl Render for FilesView {
             None if self.wanted.is_none() => file.child(note(None, "No file is open.", cx)),
             None => file,
         };
+        let file = file.children(parts::ringed(&self.focus, window, cx));
         page.child(self.rich.card.clone()).child(h_flex().items_start().flex_1().min_h_0().child(file).children(side))
     }
 }

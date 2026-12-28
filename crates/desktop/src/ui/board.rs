@@ -14,6 +14,7 @@ use card::{Ends, Marks, finished};
 use gpui_kit::component::menu::ShowContextMenu;
 use gpui_kit::component::scroll::Scrollbar;
 use gpui_kit::component::{ActiveTheme as _, h_flex, v_flex};
+use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -321,7 +322,8 @@ impl Render for Board {
         div()
             .id("board")
             .child(self.menus.at.clone())
-            .key_context("Cards")
+            // Only then, because Enter also presses the buttons on the board.
+            .when(self.focus.is_focused(window), |d| d.key_context("Cards"))
             .track_focus(&self.focus)
             .on_action(cx.listener(|this, _: &Up, _, cx| this.along(-1, cx)))
             .on_action(cx.listener(|this, _: &Down, _, cx| this.along(1, cx)))

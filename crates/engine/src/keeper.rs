@@ -7,6 +7,7 @@
 pub(crate) mod kept;
 
 use crate::graph::{Removed, Session, State};
+use agentmind::live::LONGEST_TOOL;
 use agentmind::turns::Why;
 use agentmind_messaging as messaging;
 use agentmind_messaging::facts::Source;
@@ -19,8 +20,7 @@ pub const ASKED: i64 = 60;
 /// A list and what the agent writes down are read one after the other, so for so many seconds the newer of the two is
 /// right, whichever it is.
 const BEHIND: i64 = 10;
-/// How long an agent that nobody lists can write nothing and still count as working, in seconds.
-// shortcut: a tool that runs longer looks finished until its next row, find out whether the agent runs if that matters.
+/// How long an agent that nobody lists can write nothing between two tools and still count as working, in seconds.
 const UNLISTED: i64 = 120;
 /// The same while its session is open, but nobody says whether it works: a model can think for minutes.
 const SILENT: i64 = 10 * 60;
@@ -48,8 +48,9 @@ pub fn best(facts: &[Fact]) -> Option<&LiveSession> {
     facts.iter().filter(|fact| fact.counts()).max_by_key(|fact| (fact.from, -fact.age)).map(|fact| &fact.says)
 }
 
-/// Whether a session works, also by its transcript. `gone` is how many seconds ago a list no longer had it.
-pub fn works(facts: &[Fact], gone: Option<i64>) -> bool {
+/// Whether a session works, also by its transcript. `gone` is how many seconds ago a list no longer had it, and `tool` says
+/// that by its transcript a tool runs, which has no row until it ends. One that a crash cut off never has.
+pub fn works(facts: &[Fact], gone: Option<i64>, tool: bool) -> bool {
     let top = facts.iter().filter(|fact| fact.counts()).max_by_key(|fact| (fact.from, -fact.age));
     let wrote = facts.iter().find(|fact| fact.from == Source::Transcript);
     let busy = |fact: &Fact| fact.says.busy == Some(true);
@@ -58,7 +59,10 @@ pub fn works(facts: &[Fact], gone: Option<i64>) -> bool {
         (Some(top), Some(wrote)) if wrote.age < top.age + BEHIND => busy(wrote),
         (Some(top), Some(wrote)) if top.says.busy.is_none() => busy(wrote) && wrote.age < SILENT,
         (Some(top), _) => busy(top),
-        (None, Some(wrote)) => busy(wrote) && wrote.age < gone.map_or(UNLISTED, |gone| gone + BEHIND),
+        (None, Some(wrote)) => {
+            let silent = if tool { LONGEST_TOOL } else { UNLISTED };
+            busy(wrote) && wrote.age < gone.map_or(silent, |gone| gone + BEHIND)
+        }
         (None, None) => false,
     }
 }

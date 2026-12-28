@@ -244,6 +244,11 @@ impl Transcript {
         self.editing.as_ref().filter(|editing| editing.key == row.key).map(|editing| editing.edit.clone())
     }
 
+    /// The keyboard is in that box.
+    pub fn edits(&self, window: &Window, cx: &App) -> bool {
+        self.editing.as_ref().is_some_and(|editing| editing.edit.read(cx).text.focus_handle(cx).is_focused(window))
+    }
+
     fn edit(&mut self, key: i64, window: &mut Window, cx: &mut Context<Self>) {
         // One that is on its way stays, to say how it ended.
         if self.editing.as_ref().is_some_and(|editing| editing.edit.read(cx).busy) {

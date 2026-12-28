@@ -3,7 +3,7 @@
 use super::{Files, Spot, Which, chip, icon, leads, tip};
 use crate::theme;
 use crate::ui::picture::fit;
-use crate::ui::secret;
+use crate::ui::{parts, secret};
 use agentmind_desktop::app::shown_path;
 use agentmind_desktop::files::{self, Kind, Named};
 use gpui_kit::component::text::{
@@ -70,7 +70,7 @@ impl MarkdownPlugin for InFile {
             .aria_label(whole)
             .child(h_flex().min_w_0().children(folder).child(name).children(line))
             .when(opens, |d| d.cursor_pointer().hover(|d| d.bg(theme.sidebar_accent.blend(theme.list_hover))));
-        in_line(at, leads(&self.0, named.path.clone(), named.line, chip).test_support())
+        in_line(at, leads(&self.0, named.path.clone(), named.line, chip, cx).test_support())
     }
 }
 
@@ -152,7 +152,7 @@ impl PictureNode {
                     .into()
             }))
         });
-        chip.when(web, |d| d.cursor_pointer().on_click(move |_, _, cx| cx.open_url(&url)))
+        chip.when(web, |d| parts::reached(d, cx).cursor_pointer().on_click(move |_, _, cx| cx.open_url(&url)))
     }
 
     fn show(&self, files: &Entity<Files>, spot: Option<&Spot>, cx: &mut App) -> AnyElement {
@@ -174,7 +174,8 @@ impl PictureNode {
             None => shot,
         };
         let larger = shot.clone();
-        let place = shot.menu(place.cursor_pointer().on_click(move |_, window, cx| larger.enlarge(window, cx)), None);
+        let place = parts::reached(place, cx).cursor_pointer();
+        let place = shot.menu(place.on_click(move |_, window, cx| larger.enlarge(window, cx)), None);
         frame(fits, place.child(img(image).size_full().rounded(theme::SURFACE_RADIUS)))
     }
 }

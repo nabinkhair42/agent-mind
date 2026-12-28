@@ -284,3 +284,10 @@ fn a_command_reaches_the_mod_as_one_and_a_teammates_never() {
     enqueue_from(&store, "a", &sam("Sam"), "please /compact", &Choice::default()).unwrap();
     assert!(next(&store)["command"].is_null());
 }
+
+#[test]
+fn every_follow_up_that_waits_on_another_computer_is_asked_about() {
+    let store = with_team(&["one"; 101]);
+    set(&store, "status = 'there'");
+    assert_eq!(unanswered(&store, "ben").unwrap().len(), 101);
+}
