@@ -19,12 +19,26 @@ pub fn commits(conn: &Connection, session: &str) -> Result<Vec<Commit>> {
     Ok(all)
 }
 
-// shortcut: shows the newest 500 commits, add paging if a session ever has more.
+const MOST: usize = 500;
+
+/// Whether a session of the chat has more than `commits` gives.
+// shortcut: a device gets about the newest 2,500 links of a session on another one, and nobody says when that cut some.
+pub fn more_commits(conn: &Connection, session: &str) -> Result<bool> {
+    let mut count = conn.prepare_cached("SELECT count(*) FROM edge WHERE src = ?1 AND rel = 'committed'")?;
+    for id in chain(conn, session)? {
+        if count.query_row([id], |r| r.get::<_, i64>(0))? > MOST as i64 {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+// shortcut: shows the newest 500 commits, add paging when somebody misses the others.
 fn own_commits(conn: &Connection, session: &str) -> Result<Vec<Commit>> {
-    conn.prepare_cached(
+    conn.prepare_cached(&format!(
         "SELECT n.label, coalesce(strftime('%Y-%m-%d %H:%M', e.at, 'localtime'), '') FROM edge e JOIN node n ON n.id = e.dst
-         WHERE e.src = ?1 AND e.rel = 'committed' ORDER BY e.at DESC, n.label LIMIT 500",
-    )?
+         WHERE e.src = ?1 AND e.rel = 'committed' ORDER BY e.at DESC, n.label LIMIT {MOST}"
+    ))?
     .query_map([session], |r| Ok(commit(&r.get::<_, String>(0)?, r.get(1)?)))?
     .collect()
 }

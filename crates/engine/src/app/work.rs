@@ -26,12 +26,14 @@ impl App {
         }
     }
 
-    /// The second is the one it is compared with. None for a teammate, whose computer does not say it.
+    /// The second is the one it is compared with. None for a teammate, whose computer does not say it, and for an older
+    /// AgentMind.
     pub fn branches(&self, session: &str) -> Reply<Option<(String, String)>> {
-        if self.elsewhere(session)?.is_some() {
-            return Ok(None);
-        }
-        let (current, base) = changes::branches(&folder(&self.graph()?.main, session)?).map_err(text)?;
+        let (current, base) = match self.elsewhere(session)? {
+            Some((computer, _)) if self.shows(&computer).is_err() => return Ok(None),
+            Some((computer, there)) => self.team.ask(&computer, async |team| team.branches(&computer, &there).await)?,
+            None => branches(&self.graph()?.main, session)?,
+        };
         Ok(Some((shown_path(&current), shown_path(&base))))
     }
 
@@ -76,6 +78,10 @@ fn as_texts(files: &[FileChange], diffs: Vec<Reply<changes::Diff>>) -> Vec<Reply
 pub(crate) fn folder(store: &Mutex<Store>, session: &str) -> Reply<PathBuf> {
     let folder = graph::folder(store, session).map_err(text)?;
     folder.ok_or("The folder of this session is not known on this computer.".into())
+}
+
+pub(crate) fn branches(store: &Mutex<Store>, session: &str) -> Reply<(String, String)> {
+    changes::branches(&folder(store, session)?).map_err(text)
 }
 
 pub const GONE: &str = "This session's folder is gone.";

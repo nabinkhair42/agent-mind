@@ -8,7 +8,7 @@ use super::*;
 use crate::contact::{ADDRESS, LIVE, address_at, keep_address, possible, receive, send};
 use crate::exchange::{Hello, MAX_BATCH, MAX_HELLO, Member, fitting};
 use crate::invites::{INVITE_PREFIX, read_invite, write_invite};
-use crate::questions::{Ask, MAX_ANSWER, MAX_ASK, MAX_REQUESTS, MAX_TEXT, MAX_WHY, News, shorten};
+use crate::questions::{Ask, MAX_ANSWER, MAX_ASK, MAX_REQUESTS, MAX_TEXT, MAX_WHY, MOST_OPEN, News, check, shorten};
 use agentmind::ingest::Agent;
 use agentmind::live::Live as Picture;
 use agentmind::models::{Choice, Model, Pick};
@@ -103,6 +103,7 @@ impl Handler for App {
             again: vec!["done".into()],
             worktrees: [("done".into(), Some("fix/cart".into()))].into(),
             starts: vec!["kiro".into()],
+            shows: None,
             limits: vec![Limit { agent: "claude".into(), minutes: 300, used: 62., ..Limit::default() }],
             version: "0.1.0".into(),
         }

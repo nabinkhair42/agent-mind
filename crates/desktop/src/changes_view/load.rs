@@ -23,6 +23,9 @@ impl Changes {
     /// A new task replaces the one before, so a late answer to an old question is never shown.
     pub(super) fn read(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(of) = self.of() else { return cx.notify() };
+        if !self.front {
+            return self.read_number(of, window, cx);
+        }
         let backend = self.backend.clone();
         let compare = self.compare.clone();
         let first = self.outdated;
@@ -59,6 +62,23 @@ impl Changes {
             }
         });
         cx.notify();
+    }
+
+    fn read_number(&mut self, of: Of, window: &mut Window, cx: &mut Context<Self>) {
+        let (backend, compare) = (self.backend.clone(), self.compare.clone());
+        (self.reading, self.again) = (true, false);
+        (self.asked, self.later) = (Some(Instant::now()), Task::ready(()));
+        self.read_task = cx.spawn_in(window, async move |this, cx| {
+            let found = cx.background_spawn(async move { read::changed(&backend, &of, &compare) }).await;
+            let _ = this.update_in(cx, |this, window, cx| {
+                this.reading = false;
+                this.number = found.ok().map(|files| files.len()).or(this.number);
+                if this.again {
+                    this.read(window, cx);
+                }
+                cx.notify();
+            });
+        });
     }
 
     fn wait(&mut self, cx: &mut Context<Self>) {
@@ -168,6 +188,7 @@ impl Changes {
     fn settle(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         (self.colored, self.next_task) = (None, Task::ready(()));
         self.failed = None;
+        self.number = None;
         self.outdated = false;
         self.slow = false;
         self.slow_task = Task::ready(());

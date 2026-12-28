@@ -1,5 +1,7 @@
 use super::*;
-use agentmind::live::{Answer, AskedQuestion, Said};
+use agentmind::background::Task;
+use agentmind::live::{Answer, AskedQuestion, Doing, Said};
+use agentmind::steps::Output;
 
 #[tokio::test(flavor = "multi_thread")]
 async fn requests_reach_one_computer_once() {
@@ -26,7 +28,7 @@ async fn requests_reach_one_computer_once() {
 
     assert_eq!(
         cat.live(&id).await.unwrap(),
-        Live { modes: false, limits: Vec::new(), choices: None, ..app.live() },
+        Live { modes: false, limits: Vec::new(), choices: None, shows: Some(false), ..app.live() },
         "a teammate chooses nothing, and hears nothing about the subscription"
     );
     for _ in 0..2 {
@@ -172,6 +174,30 @@ async fn a_mode_goes_only_to_a_computer_that_calls_this_one_its_own() {
         (got.live().choices, None)
     );
 
+    // What runs in the background: the outputs of those that are asked for, and never where they lie.
+    let open = ["one".to_string()];
+    let all = cat.background(&ana.id(), "s", &open).await.unwrap();
+    let told: Vec<_> =
+        all.iter().map(|(task, output)| (&*task.id, output.as_ref().map(|output| output.asked.as_str()))).collect();
+    assert_eq!(told, [("one", Some("make password=[secret removed: password]")), ("two", None)]);
+    cat.end_background(&ana.id(), "s", "one").await.unwrap();
+    assert!(cat.end_background(&ana.id(), "s", "two").await.unwrap_err().to_string().contains("no two in s"));
+    assert_eq!(cat.branches(&ana.id(), "s").await.unwrap(), ("cents".into(), "main".into()));
+    let many: Vec<String> = (0..=MOST_OPEN).map(|n| n.to_string()).collect();
+    assert!(check(&Ask::Background { session: "s".into(), open: many }).is_err());
+    for refused in [
+        dan.background(&ana.id(), "s", &open).await.err(),
+        dan.end_background(&ana.id(), "s", "one").await.err(),
+        dan.branches(&ana.id(), "s").await.err(),
+    ] {
+        assert!(refused.unwrap().to_string().contains("does not accept requests"));
+    }
+    let (own, theirs) = (cat.live(&ana.id()).await.unwrap(), dan.live(&ana.id()).await.unwrap());
+    assert_eq!((own.shows, theirs.shows), (Some(true), Some(false)));
+    assert_eq!((own.sessions[0].helpers.len(), theirs.sessions[0].helpers.len()), (1, 0));
+    let older: Live = serde_json::from_str(r#"{"sessions":[],"folders":[],"agents":[]}"#).unwrap();
+    assert_eq!(older.shows, None);
+
     // A teammate is told of none, and nothing leaves with one. Nor may one allow what an agent asks.
     for answer in [Answer::Allow, Answer::AllowSession, says("Red")] {
         assert!(dan.permit(&ana.id(), "s", "p1", &answer).await.is_err());
@@ -240,8 +266,28 @@ impl Handler for Models {
     fn stop(&self, session: &str, turn: &str) -> Result<(), String> {
         if turn == "t1" && session == "s" { Ok(()) } else { Err(format!("no {turn} in {session}")) }
     }
+    fn background(&self, _: &str, open: &[String]) -> Result<Behind, String> {
+        let task = |id: &str| {
+            let mut task = Task::default();
+            task.id = id.into();
+            task
+        };
+        let output = |id: &str| {
+            let output = Output { asked: "make password=zebrafish1".into(), ..Output::default() };
+            open.iter().any(|open| open == id).then_some(output)
+        };
+        Ok(["one", "two"].map(|id| (task(id), output(id))).into())
+    }
+    fn end_background(&self, session: &str, task: &str) -> Result<(), String> {
+        if task == "one" { Ok(()) } else { Err(format!("no {task} in {session}")) }
+    }
+    fn branches(&self, _: &str) -> Result<(String, String), String> {
+        Ok(("cents".into(), "main".into()))
+    }
     fn live(&self) -> Live {
-        Live { chooses: self.1, switches: self.1, ..self.0.live() }
+        let mut live = Live { chooses: self.1, switches: self.1, ..self.0.live() };
+        live.sessions.iter_mut().for_each(|session| session.helpers = vec![("s/a1".into(), Doing::Works)]);
+        live
     }
 }
 

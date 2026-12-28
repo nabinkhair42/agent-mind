@@ -461,11 +461,21 @@ pub fn it_follows_the_agents_of_a_session_here(here: &Here, other: &Arc<App>, th
     };
     sees("cart.rs");
     let run = r#"{"type":"tool_use","id":"r","name":"Bash","input":{"command":"make password=zebrafish1"}}"#;
-    let run = format!(r#"{{"type":"assistant","timestamp":"2026-01-02T03:04:07Z","message":{{"content":[{run}]}}}}"#);
+    // Of a step that began long ago the list says nothing.
+    let now = "SELECT strftime('%Y-%m-%dT%H:%M:%SZ', 'now')";
+    let now: String = here.graph.conn.query_row(now, [], |r| r.get(0)).unwrap();
+    let run = format!(r#"{{"type":"assistant","timestamp":"{now}","message":{{"content":[{run}]}}}}"#);
     let written = project.join(ASKS).join("subagents/agent-a1.jsonl");
     fs::write(&written, fs::read_to_string(&written).unwrap() + &run + "\n").unwrap();
     let (live, took) = sees("make");
     println!("a step reached the other computer after {took:?}");
+    // In the list too, but only on a device of the same person.
+    let ben = app.computers()[1].id.clone();
+    let doing = || other.sub_agents(&format!("session:{shared}")).unwrap().agents[0].doing.clone();
+    assert_eq!(doing(), None);
+    app.set_mine(&ben, true).unwrap();
+    assert!(until_true(40, &|| matches!(doing(), Some(Doing::Uses(_, what)) if what.contains("[secret removed"))));
+    app.set_mine(&ben, false).unwrap();
     assert!(live.note.is_empty() && !format!("{live:?}").contains("zebrafish1"), "{live:?}");
     // What came back is read there when somebody opens the step, and is the same on both computers.
     let back = r#"{"type":"tool_result","tool_use_id":"r","content":"Built. password=zebrafish1"}"#;
@@ -520,7 +530,10 @@ pub fn another_agent_goes_on_for_an_own_device(here: &Here, other: &Arc<App>, th
     for refused in [start().unwrap_err(), other.next_models(&there, Agent::Codex).unwrap_err()] {
         assert!(refused.contains("does not know that this device is yours"), "{refused}");
     }
+    assert_eq!(other.branches(&there).unwrap(), None);
     app.set_mine(&ben, true).unwrap();
+    assert!(until_true(40, &|| other.branches(&there).unwrap().is_some()));
+    assert_eq!(other.branches(&there), app.branches(&format!("session:{first}")));
     assert_eq!(start().unwrap(), format!("session:@1/{TASK}"));
     let ran_in = fs::read_to_string(root.join("codex-in")).unwrap();
     assert_eq!(fs::canonicalize(ran_in.trim()).unwrap(), fs::canonicalize(shop).unwrap());

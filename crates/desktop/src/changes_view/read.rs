@@ -85,13 +85,16 @@ impl Shown {
     }
 }
 
+pub fn changed(backend: &App, of: &Of, compare: &Compare) -> Result<Vec<FileChange>, String> {
+    match of {
+        Of::Session(session) => backend.changed_files(session, compare),
+        Of::Folder(folder) => App::uncommitted(folder),
+    }
+}
+
 /// The changed files without their lines, and which of them are to be read. `open` has those that a person opened.
 pub fn list(backend: &App, of: &Of, compare: &Compare, open: &HashSet<String>) -> Result<(Shown, Vec<usize>), String> {
-    let found = match of {
-        Of::Session(session) => backend.changed_files(session, compare)?,
-        Of::Folder(folder) => App::uncommitted(folder)?,
-    };
-    let rows: Vec<Row> = found.into_iter().map(Row::new).collect();
+    let rows: Vec<Row> = changed(backend, of, compare)?.into_iter().map(Row::new).collect();
     let closed = words::closed(&rows);
     let files: Vec<File> = rows.into_iter().zip(closed).map(|(row, closed)| waiting(row, closed)).collect();
     let wanted = |f: &File| f.body == Body::Waiting && (f.closed.is_none() || open.contains(&f.row.file.path));

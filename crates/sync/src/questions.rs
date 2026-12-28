@@ -3,7 +3,7 @@ mod calls;
 mod handler;
 
 pub use calls::Delivery;
-pub use handler::{Changed, Choices, Fate, Handler, Live, LiveSession, Paused, Pictures, Work};
+pub use handler::{Behind, Changed, Choices, Fate, Handler, Live, LiveSession, Paused, Pictures, Work};
 
 use crate::contact::{cut, receive, why_closed};
 use crate::kept::{dropped, leave};
@@ -33,6 +33,8 @@ const MAX_ID: usize = 8 * 1024;
 /// What an older AgentMind answers a teammate that asks for a file. Nothing here says it any more.
 pub const ONLY_MINE: &str =
     "files open only for the person's own devices. Choose \"My device\" for this one there, under Devices";
+/// How many outputs one question asks for.
+pub(crate) const MOST_OPEN: usize = 50;
 const NOT_ACCEPTED: &str = "this computer does not accept requests";
 /// The most requests that one question asks about. The other computer leaves out what is more.
 pub(crate) const MAX_ABOUT: usize = 100;
@@ -123,6 +125,18 @@ pub(crate) enum Ask {
     },
     /// Only for a computer that `tells_context`.
     Context {
+        session: String,
+    },
+    /// Only for a computer that `shows`, like the next two.
+    Background {
+        session: String,
+        open: Vec<String>,
+    },
+    EndBackground {
+        session: String,
+        task: String,
+    },
+    Branches {
         session: String,
     },
     /// Only for a computer that `takes_files`, like the next one. The bytes follow once it says that it wants them.
@@ -272,6 +286,7 @@ pub(crate) fn check(ask: &Ask) -> Res<()> {
         | Ask::Pictures { message: id }
         | Ask::Context { session: id }
         | Ask::SessionFiles { session: id }
+        | Ask::Branches { session: id }
             if id.len() <= MAX_ID =>
         {
             return Ok(());
@@ -280,6 +295,7 @@ pub(crate) fn check(ask: &Ask) -> Res<()> {
         | Ask::Output { id, step: other }
         | Ask::StepPictures { id, step: other }
         | Ask::Stop { session: id, turn: other }
+        | Ask::EndBackground { session: id, task: other }
         | Ask::Permit { session: id, id: other, .. }
             if id.len() + other.len() <= MAX_ID =>
         {
@@ -288,6 +304,11 @@ pub(crate) fn check(ask: &Ask) -> Res<()> {
         Ask::Answer { session, id, answer }
             if session.len() + id.len() <= MAX_ID
                 && serde_json::to_string(answer).is_ok_and(|answer| answer.len() <= MAX_TEXT) =>
+        {
+            return Ok(());
+        }
+        Ask::Background { session, open }
+            if open.len() <= MOST_OPEN && session.len() + open.iter().map(String::len).sum::<usize>() <= MAX_ID =>
         {
             return Ok(());
         }

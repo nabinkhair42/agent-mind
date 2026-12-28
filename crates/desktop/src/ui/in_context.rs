@@ -1,7 +1,7 @@
 use super::{PAGE, PageDown, PageUp, Shared, parts, scroll, settings};
 use crate::changes_view::note;
 use crate::theme;
-use agentmind_desktop::app::{Bar, Breakdown, Part, Reply, Window as Size};
+use agentmind_desktop::app::{Bar, Breakdown, Part, Reply, Window as Size, from_computer};
 use agentmind_desktop::graph::Session;
 use agentmind_desktop::{chart, words};
 use gpui_kit::component::button::{Toggle, ToggleGroup};
@@ -52,6 +52,11 @@ impl InContext {
             again: false,
             reading: None,
         }
+    }
+
+    /// Something that was read can be seen.
+    pub fn holds(&self) -> bool {
+        matches!(self.found, Some(Ok(_)))
     }
 
     pub fn show(&mut self, session: &Session, cx: &mut Context<Self>) {
@@ -365,7 +370,11 @@ impl Render for InContext {
                     .child(parts::spinner(theme::ICON, cx.theme().muted_foreground))
                     .into_any_element();
             }
-            Some(Err(why)) => return note(Some("The context cannot be read"), why.clone(), cx).into_any_element(),
+            // Another device says why in a whole sentence, such as that it has to be updated.
+            Some(Err(why)) => {
+                let title = from_computer(&self.session).is_none().then_some("The context cannot be read");
+                return note(title, why.clone(), cx).into_any_element();
+            }
             Some(Ok(None)) => {
                 return note(None, "The agent wrote down no tokens for this session, or its transcript is gone.", cx)
                     .into_any_element();

@@ -45,6 +45,24 @@ fn graph(name: &str) -> Graph {
 }
 
 #[test]
+fn a_session_with_more_commits_than_the_list_has_says_so() {
+    let graph = graph("many-commits");
+    let mut store = graph.store();
+    let mut add = |ids: std::ops::Range<usize>| {
+        let tx = store.conn.transaction().unwrap();
+        for n in ids {
+            put_node(&tx, &format!("commit:{n}"), "commit", &format!("{n:07x} Step {n}"), "", "2026-02-01").unwrap();
+            put_edge(&tx, "session:a", "committed", &format!("commit:{n}"), "2026-02-01").unwrap();
+        }
+        tx.commit().unwrap();
+        let listed = commits(&store.conn, "session:a").unwrap().len();
+        (listed, more_commits(&store.conn, "session:a").unwrap())
+    };
+    // One is there already.
+    assert_eq!([add(0..499), add(499..500)], [(500, false), (500, true)]);
+}
+
+#[test]
 fn a_session_that_goes_on_with_another_shows_the_older_one_above_it() {
     let graph = graph("goes-on");
     let mut store = graph.store();

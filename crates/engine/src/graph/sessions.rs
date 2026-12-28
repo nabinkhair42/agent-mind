@@ -119,6 +119,8 @@ pub struct Session {
     pub answers: bool,
     /// It is on a computer that does not call this one "My device", so what is sent there never goes into a running turn.
     pub foreign: bool,
+    /// It is on another device of the person, so its page has what a teammate does not get.
+    pub shows: bool,
     /// Its person stopped it, and it takes nothing until they write where it is open.
     pub waits_there: bool,
     /// The command that opens it in a terminal. Only while it waits for the person in the background of this computer, where
@@ -300,6 +302,7 @@ impl Graph {
                     stops: open.is_some_and(|o| o.stops),
                     answers: open.is_some_and(|o| o.answers),
                     foreign: false,
+                    shows: false,
                     waits_there: false,
                     attach: open
                         .filter(|open| open.needs_you.is_some())

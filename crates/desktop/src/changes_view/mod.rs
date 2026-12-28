@@ -103,6 +103,9 @@ pub struct Changes {
     edited: Vec<String>,
     committed: bool,
     compare: Compare,
+    /// Its lines can be seen. Else only the number of files is read, for the name of its tab.
+    front: bool,
+    number: Option<usize>,
     /// None until the first answer.
     shown: Option<Result<Rc<Shown>, SharedString>>,
     /// Why the last refresh did not work. What was read before it stays.
@@ -179,6 +182,8 @@ impl Changes {
             edited: Vec::new(),
             committed: false,
             compare: Compare::Session,
+            front: true,
+            number: None,
             shown: None,
             failed: None,
             wanted: None,
@@ -225,6 +230,9 @@ impl Changes {
         if self.source.as_ref() == Some(&source) {
             return self.news(window, cx);
         }
+        if self.source.as_ref().is_some_and(|now| now.of == source.of && now.commit == source.commit) {
+            return self.moved(source, window, cx);
+        }
         self.compare = match (&source.of, &source.commit) {
             (Of::Folder(_), _) => Compare::Uncommitted,
             (_, Some(commit)) => Compare::Commit(commit.clone()),
@@ -234,6 +242,7 @@ impl Changes {
         self.wanted.take_if(|_| self.source.is_some());
         (self.source, self.reconnecting) = (Some(source), None);
         self.shown = None;
+        self.number = None;
         self.next = None;
         self.failed = None;
         self.jump = None;
@@ -245,12 +254,36 @@ impl Changes {
         self.read(window, cx);
     }
 
+    /// The device with the changes went away or came back. What was read before stays.
+    fn moved(&mut self, source: Source, window: &mut Window, cx: &mut Context<Self>) {
+        (self.source, self.reconnecting) = (Some(source), None);
+        self.outdated |= self.content().is_none();
+        (self.read_task, self.later) = (Task::ready(()), Task::ready(()));
+        (self.reading, self.again, self.failed) = (false, false, None);
+        self.read(window, cx);
+    }
+
+    /// Say it before `show`, which then reads at once what was only counted.
+    pub fn turn(&mut self, front: bool) {
+        if front && !self.front {
+            (self.asked, self.reading) = (None, false);
+        }
+        self.front = front;
+    }
+
+    /// Something that was read can be seen.
+    pub fn holds(&self) -> bool {
+        self.content().is_some() && !self.outdated
+    }
+
     /// Shows one file among what the session changed, now or once it has been read.
     pub fn show_file(&mut self, path: String, line: Option<u32>, window: &mut Window, cx: &mut Context<Self>) {
         self.wanted = Some((path, line));
+        let counted = !self.front;
+        self.turn(true);
         self.choose(Compare::Session, window, cx);
         self.show_wanted(window, cx);
-        if self.wanted.is_some() && !self.reading {
+        if (counted || self.wanted.is_some()) && !self.reading {
             self.read(window, cx);
         }
         cx.notify();
@@ -267,7 +300,8 @@ impl Changes {
     }
 
     fn choose(&mut self, compare: Compare, window: &mut Window, cx: &mut Context<Self>) {
-        if self.compare != compare {
+        // From a device that is away nothing else can be read.
+        if self.compare != compare && self.of().is_some() {
             self.compare = compare;
             (self.outdated, self.jump) = (true, None);
             self.read(window, cx);
@@ -275,7 +309,7 @@ impl Changes {
     }
 
     pub fn count(&self) -> usize {
-        self.files().len()
+        self.number.unwrap_or(self.files().len())
     }
 
     /// Reads the changes again. The place and the closed files stay.
@@ -311,7 +345,11 @@ impl Changes {
     }
 
     fn reads(&self, ix: usize) -> Reads {
-        if self.compare != words::scopes()[ix].compare || self.outdated {
+        let other = self.compare != words::scopes()[ix].compare;
+        if let Some(Source { place: Place::Elsewhere { why, .. }, .. }) = self.source.as_ref().filter(|_| other) {
+            return Some(Err(shown_path(why).into()));
+        }
+        if other || self.outdated {
             return self.counts[ix].clone();
         }
         self.shown.as_ref().map(|shown| shown.as_ref().map(|shown| shown.files.len()).map_err(Clone::clone))
@@ -384,7 +422,9 @@ impl Render for Changes {
         let Some(source) = &self.source else { return outside };
         let focus = self.focus.clone();
         let empty = |instead: AnyElement| div().id("changes").track_focus(&focus).flex_1().min_h_0().child(instead);
-        if let Place::Elsewhere { why, reconnect } = &source.place {
+        if let Place::Elsewhere { why, reconnect } = &source.place
+            && !self.holds()
+        {
             let why = match &self.reconnecting {
                 Some(Err(failed)) => failed.clone(),
                 _ => shown_path(why).into(),

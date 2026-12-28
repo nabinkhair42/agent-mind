@@ -1,16 +1,16 @@
 use super::{SessionView, Tab};
-use crate::changes_view::{Changes, Of, Place, ShowCommits, Source, note};
+use crate::changes_view::{Changes, Of, Place, ShowCommits, Source, note, strip};
 use crate::theme;
 use crate::ui::files::ShowFile;
 use crate::ui::parts::{self, Toast, Tone};
 use crate::ui::terminal::{Ended, Terminal};
 use crate::ui::{buttons_at_right, still};
-use agentmind_desktop::app::Link;
+use agentmind_desktop::app::{Detail, Link, shown_path};
 use agentmind_desktop::files::Root;
 use agentmind_desktop::graph::{Session, State};
 use agentmind_desktop::layout::Layout;
 use agentmind_desktop::words;
-use gpui_kit::component::{ActiveTheme as _, TitleBar, v_flex};
+use gpui_kit::component::{ActiveTheme as _, IconName, TitleBar, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
@@ -94,38 +94,57 @@ impl SessionView {
         if self.tab == Tab::Context && !self.unread {
             self.in_context.update(cx, |page, cx| page.show(&self.session, cx));
         }
+        // Of what stands in front of another tab only its number is read.
+        let front = self.shown(cx) == Some(Tab::Changes);
+        self.changes.update(cx, |changes, _| changes.turn(front));
         if self.task.is_some() {
             let Some(folder) = self.session.folder.clone().filter(|_| !self.unread) else { return };
             let source = Source { of: Of::Folder(folder), place: Place::Here, commit: None };
             return self.changes.update(cx, |changes, cx| changes.show(source, window, cx));
         }
         let Some(detail) = self.detail.as_ref().filter(|_| !self.unread) else { return };
-        let place = match self.session.state {
-            State::Elsewhere => {
-                let (backend, name) =
-                    (&self.shared.backend, words::computer(&self.session).unwrap_or("The other device"));
-                let id = detail.computer.clone().unwrap_or_default();
-                let link = backend.link(&id);
-                let why = match link.problem(name) {
-                    Some(why) => why,
-                    None if backend.computers().iter().any(|computer| computer.id == id) => {
-                        format!("Connecting to {name}.")
-                    }
-                    None => format!("{name} is no longer in the team."),
-                };
-                Place::Elsewhere { why, reconnect: (link == Link::Disconnected).then_some(id) }
-            }
-            _ => Place::Here,
-        };
+        let place = self.place(detail);
         let session = self.session.id.clone();
-        let list = detail.commits.clone();
+        let list = (detail.commits.clone(), detail.more_commits);
         let today = detail.today.clone();
-        let (edited, committed) = (detail.files.clone(), !list.is_empty());
-        self.commits.update(cx, |commits, cx| commits.show(session.clone(), place.clone(), list, today, cx));
+        let (edited, committed) = (detail.files.clone(), !detail.commits.is_empty());
+        self.commits.update(cx, |commits, cx| commits.show(session.clone(), place.clone(), list, today, window, cx));
         self.changes.update(cx, |changes, cx| {
             changes.remember(&edited, committed, cx);
             changes.show(Source { of: Of::Session(session), place, commit: None }, window, cx);
         });
+    }
+
+    fn place(&self, detail: &Detail) -> Place {
+        if self.session.state != State::Elsewhere {
+            return Place::Here;
+        }
+        let (backend, name) = (&self.shared.backend, words::computer(&self.session).unwrap_or("The other device"));
+        let id = detail.computer.clone().unwrap_or_default();
+        let link = backend.link(&id);
+        let why = match link.problem(name) {
+            Some(why) => why,
+            None if backend.computers().iter().any(|computer| computer.id == id) => format!("Connecting to {name}."),
+            None => format!("{name} is no longer in the team."),
+        };
+        Place::Elsewhere { why, reconnect: (link == Link::Disconnected).then_some(id) }
+    }
+
+    /// Why the tab in front shows only what was read before. None also for one that has nothing, which says it itself.
+    fn away(&self, cx: &App) -> Option<String> {
+        let holds = match self.shown(cx)? {
+            Tab::Changes => self.changes.read(cx).holds(),
+            Tab::Commits => self.commits.read(cx).holds(cx),
+            Tab::Files => self.files.read(cx).holds(),
+            Tab::Agents => true,
+            Tab::Context => self.in_context.read(cx).holds(),
+            Tab::Background => self.background.read(cx).holds(),
+            Tab::Terminal => false,
+        };
+        match self.place(self.detail.as_ref().filter(|_| holds)?) {
+            Place::Elsewhere { why, .. } => Some(shown_path(&why)),
+            Place::Here => None,
+        }
     }
 
     pub fn toggle_changes(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -301,7 +320,18 @@ impl SessionView {
             .bg(canvas)
             .when(below, |d| d.border_t_1().border_color(cx.theme().border))
             .children(bar.map(|bar| div().id("side-header").flex_none().w_full().child(bar)))
-            .child(div().flex_1().min_h_0().border_t_1().border_color(cx.theme().border).child(body))
+            .child(
+                v_flex()
+                    .flex_1()
+                    .min_h_0()
+                    .border_t_1()
+                    .border_color(cx.theme().border)
+                    .children(
+                        self.away(cx)
+                            .map(|why| div().flex_none().pt(px(10.)).child(strip(IconName::Info, why.into(), cx))),
+                    )
+                    .child(div().flex_1().min_h_0().child(body)),
+            )
     }
 
     pub fn write(&mut self, window: &mut Window, cx: &mut Context<Self>) {

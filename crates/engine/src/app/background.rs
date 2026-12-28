@@ -1,31 +1,67 @@
 use super::{App, Reply, text};
+use crate::agents::{Agents, Folders, bare};
 use crate::graph::Agent;
+use agentmind::background::Tasks;
 use agentmind::steps::{self, file};
-use agentmind::store::held;
+use agentmind::store::{Store, held};
 use agentmind_messaging as messaging;
+use agentmind_sync::Behind;
+use std::sync::Mutex;
 
 pub use agentmind::background::{State as TaskState, Task as BackgroundTask};
 
 impl App {
-    /// The latest first. The first look at a long transcript takes a second.
-    pub fn background(&self, session: &str) -> Reply<Vec<BackgroundTask>> {
-        let path = steps::transcript(&self.graph()?.store().conn, session).map_err(text)?.0;
-        let Some((agent, path)) = path.and_then(|path| Some((Agent::of_source(&path), file(&path)?))) else {
-            return Ok(Vec::new());
-        };
-        let since = self.agents.keeper.open(session).map(|open| open.started_at.unwrap_or_default());
-        let mut all = held(&self.background).read(agent, &path, since).map_err(text)?;
-        let ended = messaging::tasks_ended(&self.folders.data, session.trim_start_matches("session:"));
-        for task in all.iter_mut().filter(|task| task.state == TaskState::Runs && ended.contains(&task.id)) {
-            task.state = TaskState::Stopped;
+    /// The latest first, each with its output when its id is in `open`. The first look at a long transcript takes a second.
+    pub fn background(&self, session: &str, open: &[String]) -> Reply<Behind> {
+        match self.elsewhere(session)? {
+            Some((computer, there)) => {
+                self.shows(&computer)?;
+                self.team.ask(&computer, async |team| team.background(&computer, &there, open).await)
+            }
+            None => behind(&self.graph()?.main, &self.agents, &self.folders, &self.background, session, open),
         }
-        Ok(all)
     }
 
     /// Can take ten seconds.
     pub fn end_background(&self, session: &str, task: &str) -> Reply<()> {
-        messaging::end_task(&self.folders.data, session.trim_start_matches("session:"), task).map_err(text)?;
-        self.agents.wake();
-        Ok(())
+        match self.elsewhere(session)? {
+            Some((computer, there)) => {
+                self.shows(&computer)?;
+                self.team.ask(&computer, async |team| team.end_background(&computer, &there, task).await)
+            }
+            None => end_behind(&self.agents, &self.folders, session, task),
+        }
     }
+}
+
+/// `known` is what the last look read.
+pub(crate) fn behind(
+    store: &Mutex<Store>,
+    agents: &Agents,
+    folders: &Folders,
+    known: &Mutex<Tasks>,
+    session: &str,
+    open: &[String],
+) -> Reply<Behind> {
+    let path = steps::transcript(&held(store).conn, session).map_err(text)?.0;
+    let Some((agent, path)) = path.and_then(|path| Some((Agent::of_source(&path), file(&path)?))) else {
+        return Ok(Vec::new());
+    };
+    let since = agents.keeper.open(session).map(|open| open.started_at.unwrap_or_default());
+    let mut all = held(known).read(agent, &path, since).map_err(text)?;
+    let ended = messaging::tasks_ended(&folders.data, bare(session));
+    for task in all.iter_mut().filter(|task| task.state == TaskState::Runs && ended.contains(&task.id)) {
+        task.state = TaskState::Stopped;
+    }
+    let with_output = |task: BackgroundTask| {
+        let output = open.contains(&task.id).then(|| task.output());
+        (task, output)
+    };
+    Ok(all.into_iter().map(with_output).collect())
+}
+
+pub(crate) fn end_behind(agents: &Agents, folders: &Folders, session: &str, task: &str) -> Reply<()> {
+    messaging::end_task(&folders.data, bare(session), task).map_err(text)?;
+    agents.wake();
+    Ok(())
 }

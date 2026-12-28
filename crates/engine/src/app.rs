@@ -19,17 +19,18 @@ mod wrote;
 use accounts::Accounts;
 pub use accounts::{Login, Who};
 pub use background::{BackgroundTask, TaskState};
+pub(crate) use background::{behind, end_behind};
 pub(crate) use begin::{their_models, their_modes};
-use devices::too_old;
+use devices::{not_shown, too_old};
 pub(crate) use files::there;
 pub use log::Log;
 pub use overview::Overview;
-use overview::apart;
+use overview::{apart, own_id};
 pub use pictured::Pictured;
 pub use subscriptions::{Allowance, Other, Span};
 pub(crate) use talk::{no_steps, note_old_work};
 pub use work::{GONE, shown_path, whole};
-pub(crate) use work::{changed_files, folder};
+pub(crate) use work::{branches, changed_files, folder};
 
 pub use crate::agents::sender;
 use crate::agents::{Agents, Folders};
@@ -143,6 +144,8 @@ pub struct Detail {
     /// In local time.
     pub today: String,
     pub commits: Vec<Commit>,
+    /// It has older ones than those.
+    pub more_commits: bool,
     /// Paths relative to the session's folder.
     pub files: Vec<String>,
     pub queue: Vec<Followup>,
@@ -312,12 +315,15 @@ impl App {
         let store = self.graph()?.store();
         let mut agents = Vec::new();
         for session in graph::chain(&store.conn, session).map_err(text)? {
-            agents.extend(graph::sub_agents(&store.conn, &session, live.get(&session)).map_err(text)?);
+            let open = live.get(&session);
+            let mut own = graph::sub_agents(&store.conn, &session, open).map_err(text)?;
+            for agent in own.iter_mut().filter(|agent| agent.state == SubAgentState::Working) {
+                let told = open.and_then(|open| open.helpers.iter().find(|(id, _)| id == own_id(&agent.id)));
+                agent.doing = self.agents.doing(&agent.id).or(told.map(|(_, doing)| doing.clone().checked()));
+            }
+            agents.extend(own);
         }
         agents.sort_by_key(|agent| agent.state != SubAgentState::Working);
-        for agent in agents.iter_mut().filter(|agent| agent.state == SubAgentState::Working) {
-            agent.doing = self.agents.doing(&agent.id);
-        }
         Ok(SubAgents { today: graph::today(&store.conn).map_err(text)?, complete, agents })
     }
 
@@ -360,6 +366,7 @@ impl App {
         Ok(Detail {
             today: graph::today(&store.conn).map_err(text)?,
             commits: graph::commits(&store.conn, session).map_err(text)?,
+            more_commits: graph::more_commits(&store.conn, session).map_err(text)?,
             files: graph::files(&store.conn, session).map_err(text)?,
             queue: self.agents.queue(&store, session).map_err(text)?,
             usage: usage::of(&store.conn, session).map_err(text)?,
@@ -414,13 +421,18 @@ impl App {
         )
     }
 
+    /// Refuses at once what a device shows only to those of its own person.
+    fn shows(&self, computer: &str) -> Reply<()> {
+        self.team.one(computer).as_ref().and_then(not_shown).map_or(Ok(()), Err)
+    }
+
     /// Refuses at once what an older AgentMind on a teammate's computer does not know, and would only hang up on.
     fn newer(&self, computer: &str) -> Reply<()> {
         self.team.one(computer).as_ref().and_then(too_old).map_or(Ok(()), Err)
     }
 }
 
-pub const CHANGED_ONLY: &str = "Only the files that this session changed open here.";
+const CHANGED_ONLY: &str = "Only the files that this session changed open here.";
 
 impl Drop for App {
     fn drop(&mut self) {

@@ -5,6 +5,7 @@ use crate::files;
 use crate::graph;
 use crate::states::Works;
 use agentmind::attached::{self, Attached};
+use agentmind::background::{State, Tasks};
 use agentmind::live::Answer;
 use agentmind::models::{Choice, Model, Pick};
 use agentmind::modes::Modes;
@@ -16,7 +17,7 @@ use agentmind::team::Peer;
 use agentmind::usage::{self, Breakdown};
 use agentmind_changes::{self as changes, Diff, FileChange, Scope};
 use agentmind_messaging::{self as messaging, Agent};
-use agentmind_sync::{self as sync, Changed, Fate, Handler, Live, Opened, Work};
+use agentmind_sync::{self as sync, Behind, Changed, Fate, Handler, Live, Opened, Work};
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime};
@@ -31,6 +32,8 @@ pub(super) struct Here {
     pub(super) offer: Mutex<Option<Offer>>,
     pub(super) works: Works,
     pub(super) answering: Semaphore,
+    // shortcut: it remembers one session, so two devices that look at two of them have it read again each time.
+    pub(super) background: Mutex<Tasks>,
 }
 
 /// Where a new task could start and with which agents, as it was after the last change of this computer's own rows.
@@ -54,6 +57,9 @@ struct Offered {
 
 /// A folder can be removed without a change in the graph. Until this is over, a task there fails with a message.
 const OFFER: Duration = Duration::from_secs(10 * 60);
+
+/// The commands of one session that another device gets, beside those that still run.
+const MOST_TASKS: usize = 500;
 
 impl Handler for Here {
     fn trusts(&self, peer: &Peer) -> bool {
@@ -153,6 +159,7 @@ impl Handler for Here {
             .map(|(id, session)| sync::LiveSession {
                 paused: pause(&id),
                 does: works.remove(&id).unwrap_or_default(),
+                helpers: self.agents.helpers(&session.session),
                 ..session
             })
             .collect();
@@ -288,6 +295,24 @@ impl Handler for Here {
             usage::written(&store.conn, &session).map_err(text)?
         };
         written.map_or(Ok(None), |written| written.read().map_err(text))
+    }
+
+    fn background(&self, session: &str, open: &[String]) -> Reply<Behind> {
+        let session = own(session);
+        row(&held(&self.store), &session, ["session", "session"])?;
+        let all = app::behind(&self.store, &self.agents, &self.folders, &self.background, &session, open)?;
+        let counts = |ix: usize, state| ix < MOST_TASKS || state == State::Runs;
+        Ok(all.into_iter().enumerate().filter(|(ix, (task, _))| counts(*ix, task.state)).map(|(_, one)| one).collect())
+    }
+
+    fn end_background(&self, session: &str, task: &str) -> Reply<()> {
+        let session = own(session);
+        row(&held(&self.store), &session, ["session", "session"])?;
+        app::end_behind(&self.agents, &self.folders, &session, task)
+    }
+
+    fn branches(&self, session: &str) -> Reply<(String, String)> {
+        app::branches(&self.store, &own(session))
     }
 
     fn answer(&self, session: &str, question: &str) -> Reply<String> {

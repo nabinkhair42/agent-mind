@@ -1,5 +1,5 @@
 use super::begin::their_models;
-use super::devices::older;
+use super::devices::{not_shown, older};
 use super::files::{showable, their_folders};
 use super::overview::finished_there;
 use super::queue::{MAX_ABOUT, offered};
@@ -32,6 +32,17 @@ fn an_older_agentmind_is_not_asked_what_it_does_not_know() {
     };
     assert!(near(Link::Online, false).unwrap().starts_with("Ben has an older AgentMind"));
     assert_eq!([near(Link::Online, true), near(Link::Offline, false)], [None, None], "offline has its own reason");
+}
+
+#[test]
+fn what_only_an_own_device_gets_says_why_it_is_not_there() {
+    let near = |link, shows| {
+        let peer = agentmind::team::Peer { id: "ben".into(), name: "Ben".into(), synced_at: String::new() };
+        not_shown(&Near { peer, mine: true, link, live: sync::Live { shows, ..Default::default() } })
+    };
+    assert!(near(Link::Online, None).unwrap().ends_with("Update it there."));
+    assert!(near(Link::Online, Some(false)).unwrap().contains("My device"));
+    assert_eq!([near(Link::Online, Some(true)), near(Link::Offline, None)], [None, None]);
 }
 
 #[test]

@@ -28,7 +28,7 @@ use std::sync::{Mutex, MutexGuard};
 use std::time::Duration;
 pub(crate) use sub_agents::agent_state;
 pub use sub_agents::{SubAgent, SubAgentState, agents_working, sub_agents};
-pub use work::{Commit, changed, commits, files};
+pub use work::{Commit, changed, commits, files, more_commits};
 
 struct Known {
     at: String,

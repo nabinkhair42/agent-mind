@@ -72,6 +72,17 @@ pub enum Doing {
     Asks,
 }
 
+impl Doing {
+    /// For what another computer sent.
+    pub fn checked(self) -> Self {
+        match self {
+            Self::Thinks(title) => Self::Thinks(line(&title)),
+            Self::Uses(kind, about) => Self::Uses(kind, line(&about)),
+            other => other,
+        }
+    }
+}
+
 /// Everything here went through the secret filter.
 #[derive(Clone, PartialEq, Debug, Default, Serialize, Deserialize)]
 #[serde(default)]
@@ -110,13 +121,8 @@ const MOST_WORDS: usize = 100;
 impl Live {
     /// For what another computer sent: through this computer's secret filter, and never long.
     pub fn checked(self, now: i64) -> Self {
-        let doing = self.doing.map(|doing| match doing {
-            Doing::Thinks(title) => Doing::Thinks(line(&title)),
-            Doing::Uses(kind, about) => Doing::Uses(kind, line(&about)),
-            other => other,
-        });
         Self {
-            doing,
+            doing: self.doing.map(Doing::checked),
             thought: clean_body(&self.thought),
             steps: self
                 .steps

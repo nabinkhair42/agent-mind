@@ -14,6 +14,8 @@ const SIDE: Pixels = px(10.);
 const GAP: Pixels = px(6.);
 /// The most of a page that the tabs keep for themselves beside its title.
 const SHARE: f32 = 0.5;
+/// A session names no more of its commands in the background than that.
+const MOST_BEHIND: usize = 20;
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Named {
@@ -39,7 +41,14 @@ struct Head {
     icon: assets::IconName,
     /// Zero is not shown.
     count: usize,
+    /// There are more than that.
+    more: bool,
     keys: Option<Keystroke>,
+}
+
+/// None for a tab without a number.
+fn counted(count: usize, more: bool) -> Option<String> {
+    (count > 0).then(|| format!("{}{}", words::number(count), if more { "+" } else { "" }))
 }
 
 impl SessionView {
@@ -53,11 +62,14 @@ impl SessionView {
                 Tab::Terminal => parts::keys(&ToggleTerminal, cx),
                 Tab::Commits | Tab::Agents | Tab::Context | Tab::Background => None,
             };
-            Head { tab, name, icon, count, keys }
+            Head { tab, name, icon, count, more: false, keys }
         };
         let mut tabs = vec![
             head(Tab::Changes, "Changes", FileDiff, self.changes.read(cx).count()),
-            head(Tab::Commits, "Commits", GitCommitHorizontal, self.commits.read(cx).count()),
+            Head {
+                more: self.commits.read(cx).more(),
+                ..head(Tab::Commits, "Commits", GitCommitHorizontal, self.commits.read(cx).count())
+            },
         ];
         tabs.extend(self.files.read(cx).here().then(|| head(Tab::Files, "Files", Folder, 0)));
         let session = &self.session;
@@ -65,14 +77,21 @@ impl SessionView {
         // Only for a session that has any, or may have some while older ones are still read.
         tabs.extend(agents.map(|count| head(Tab::Agents, "Agents", Bot, count)));
         // Only Claude Code writes down what it runs there.
-        let writes = session.agent == Some(Agent::Claude) && session.computer.is_none();
-        tabs.extend(writes.then(|| head(Tab::Background, "Background", Layers, session.behind.len())));
+        let writes = session.agent == Some(Agent::Claude) && (session.computer.is_none() || session.shows);
+        let behind = session.behind.len();
+        tabs.extend(
+            writes.then(|| Head { more: behind == MOST_BEHIND, ..head(Tab::Background, "Background", Layers, behind) }),
+        );
         tabs.push(head(Tab::Context, "Context", Gauge, 0));
         if self.task.is_some() {
             let of_folder = |tab| matches!(tab, Tab::Changes | Tab::Files | Tab::Terminal);
             tabs.retain(|head| session.folder.is_some() && of_folder(head.tab));
         }
         tabs
+    }
+
+    pub(super) fn has_tab(&self, tab: Tab, cx: &App) -> bool {
+        self.every_tab(cx).iter().any(|head| head.tab == tab)
     }
 
     fn tab_list(&self, cx: &App) -> Vec<Head> {
@@ -132,7 +151,7 @@ impl SessionView {
 
     pub(super) fn to_open(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let quiet = cx.theme().muted_foreground;
-        let rows = self.every_tab(cx).into_iter().map(|Head { tab, name, icon, count, keys }| {
+        let rows = self.every_tab(cx).into_iter().map(|Head { tab, name, icon, count, more, keys }| {
             let row = h_flex()
                 .w_full()
                 .gap(theme::CLOSE)
@@ -140,8 +159,8 @@ impl SessionView {
                 .child(Icon::new(icon).with_size(theme::ICON))
                 .child(name)
                 .children(
-                    (count > 0)
-                        .then(|| div().text_color(quiet).font_features(theme::numbers()).child(words::number(count))),
+                    counted(count, more)
+                        .map(|count| div().text_color(quiet).font_features(theme::numbers()).child(count)),
                 )
                 .child(div().flex_1())
                 .children(keys.map(|keys| parts::caps(&keys, cx)));
@@ -181,7 +200,7 @@ impl SessionView {
             .map(|head| {
                 bare + GAP
                     + long(head.name.into())
-                    + if head.count > 0 { GAP + long(words::number(head.count).into()) } else { px(0.) }
+                    + counted(head.count, head.more).map_or(px(0.), |count| GAP + long(count.into()))
             })
             .collect();
         let (room, more) = self.room;
@@ -241,24 +260,26 @@ impl SessionView {
 
     fn tab(
         &self,
-        Head { tab, name, icon, count, .. }: Head,
+        Head { tab, name, icon, count, more, .. }: Head,
         front: Option<Tab>,
         names: Named,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
         let (here, theme) = (front == Some(tab), cx.theme());
         let quiet = theme.muted_foreground;
-        let says =
-            SharedString::from(if count > 0 { format!("{name}, {}", words::number(count)) } else { name.into() });
+        let count = counted(count, more);
+        let says = SharedString::from(count.as_ref().map_or(name.into(), |count| format!("{name}, {count}")));
         let shown = names == Named::All || names == Named::Open && here;
         let words = h_flex()
             .gap(GAP)
             .text_size(theme::BODY)
             .child(Icon::new(icon).with_size(theme::SMALL_ICON).text_color(if here { theme.foreground } else { quiet }))
             .when(shown, |d| d.child(div().when(!here, |d| d.text_color(quiet)).child(name)))
-            .when(shown && count > 0, |d| {
-                d.child(div().text_color(quiet).font_features(theme::numbers()).child(words::number(count)))
-            });
+            .children(
+                count
+                    .filter(|_| shown)
+                    .map(|count| div().text_color(quiet).font_features(theme::numbers()).child(count)),
+            );
         let button = Button::new(name)
             .ghost()
             .h(theme::TAB)
@@ -308,7 +329,7 @@ impl SessionView {
             }
         }
         self.front(tab, cx);
-        if was != Some(tab) && matches!(tab, Tab::Files | Tab::Context) {
+        if was != Some(tab) && matches!(tab, Tab::Changes | Tab::Files | Tab::Context) {
             self.show_changes(window, cx);
         }
         if tab == Tab::Terminal {
@@ -342,6 +363,14 @@ mod tests {
             [Named::All, Named::Open, Named::Open, Named::None]
         );
         assert_eq!([of(199., 2), of(160., 1)], [Named::None, Named::Open], "the open one decides");
+    }
+
+    #[test]
+    fn a_number_that_is_a_limit_says_so() {
+        assert_eq!(
+            [counted(0, false), counted(1_234, false), counted(500, true)],
+            [None, Some("1,234".into()), Some("500+".into())]
+        );
     }
 
     #[gpui_kit::test]

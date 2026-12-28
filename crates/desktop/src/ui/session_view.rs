@@ -181,7 +181,7 @@ impl SessionView {
             cx.observe(&commits, |_, _, cx| cx.notify()),
             cx.observe(&agents, |this, agents, cx| {
                 if this.tab == Tab::Agents && agents.read(cx).count().is_none() {
-                    this.tab = Tab::Changes;
+                    (this.tab, this.unread) = (Tab::Changes, true);
                 }
                 cx.notify();
             }),
@@ -273,7 +273,7 @@ impl SessionView {
         self.rich.files.update(cx, |files, cx| files.open(at, session.computer.clone(), cx));
         self.rich.card.update(cx, |card, cx| card.put_away(cx));
         self.agents.update(cx, |agents, cx| agents.show(&session, cx));
-        self.background.update(cx, |background, cx| background.show(&session.id, cx));
+        self.background.update(cx, |background, cx| background.show(&session, cx));
         self.marks.update(cx, |m, cx| m.open(session.id.clone(), cx));
         self.composer.update(cx, |c, cx| c.show(session, window, cx));
         self.follow(cx);
@@ -346,8 +346,8 @@ impl SessionView {
         let taken = pending.iter().any(|p| p.says.is_empty() || p.goes_on.is_some());
         let lively = !pending.is_empty() || working.is_some();
         let behind = words::meanwhile(&self.session);
-        // Another device tells what runs there, and has no tab for it, so there it is a line and no button.
-        let opens = self.session.agents_working > 0 || self.session.computer.is_none();
+        // Without a tab for it, it is a line and no button.
+        let opens = self.session.agents_working > 0 || self.has_tab(Tab::Background, cx);
         let (working, behind) = if opens { (working, behind) } else { (working.or(behind), None) };
         self.transcript.update(cx, |t, cx| t.follow(pending, (working, behind), cx));
         if !lively {
@@ -382,7 +382,7 @@ impl SessionView {
                 self.focus(window, cx);
             }
             self.transcript.update(cx, |t, cx| t.refresh(cx));
-            self.background.update(cx, |background, cx| background.show(&self.session.id, cx));
+            self.background.update(cx, |background, cx| background.show(&self.session, cx));
             if spoke {
                 self.marks.update(cx, |m, cx| m.refresh(cx));
             }

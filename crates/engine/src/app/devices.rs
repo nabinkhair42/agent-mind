@@ -157,6 +157,21 @@ pub(super) fn older(near: &Near) -> Option<String> {
     }
 }
 
+pub(super) fn outdated(name: &str) -> String {
+    format!("{name} has an older AgentMind that cannot show this. Update it there.")
+}
+
+pub(super) fn not_shown(near: &Near) -> Option<String> {
+    let name = &near.peer.name;
+    match near.live.shows.filter(|_| near.link.online()) {
+        None if near.link.online() => Some(outdated(name)),
+        Some(false) => Some(format!(
+            "{name} does not know that this device is yours. Choose “My device” for this one there, in Settings under Devices."
+        )),
+        _ => None,
+    }
+}
+
 pub(super) fn too_old(near: &Near) -> Option<String> {
     let old = near.link.online() && !near.live.lists_and_moves;
     old.then(|| format!("{} has an older AgentMind that cannot do this yet. Update it there first.", near.peer.name))

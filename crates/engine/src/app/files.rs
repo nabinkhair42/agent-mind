@@ -1,3 +1,4 @@
+use super::devices::outdated;
 use super::work::{folder, shown_path};
 use super::{App, HERE, Reply, text};
 use crate::graph::{self, Folder};
@@ -39,7 +40,7 @@ impl App {
     pub fn session_files(&self, session: &str) -> Reply<Vec<String>> {
         match self.elsewhere(session)? {
             Some((computer, there)) => {
-                self.takes_files(&computer)?;
+                self.opens_files(&computer)?;
                 self.team
                     .ask(&computer, async |team| team.session_files(&computer, &there).await)
                     .map(showable)
@@ -52,16 +53,20 @@ impl App {
     /// The path below the folder of the session that `path` means in the file `from`.
     pub fn find_file(&self, session: &str, from: &str, path: &str) -> Reply<Option<String>> {
         let (computer, there) = self.elsewhere(session)?.ok_or("That session is on this computer.")?;
-        self.takes_files(&computer)?;
+        self.opens_files(&computer)?;
         self.team
             .ask(&computer, async |team| team.find_file(&computer, &there, from, path).await)
             .map_err(|why| self.only_mine(&computer, why))
     }
 
+    fn opens_files(&self, computer: &str) -> Reply<()> {
+        self.takes_files(computer).map_err(|why| self.team.one(computer).map_or(why, |near| outdated(&near.peer.name)))
+    }
+
     /// `known` is the stamp of what is here already.
     pub fn open_file(&self, session: &str, path: &str, known: Option<(SystemTime, u64)>) -> Reply<Opened> {
         let (computer, there) = self.elsewhere(session)?.ok_or("That session is on this computer.")?;
-        self.takes_files(&computer)?;
+        self.opens_files(&computer)?;
         self.team
             .ask(&computer, async |team| team.open_file(&computer, &there, path, known).await)
             .map_err(|why| self.only_mine(&computer, why))

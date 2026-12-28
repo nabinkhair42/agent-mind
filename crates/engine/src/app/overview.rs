@@ -236,6 +236,7 @@ impl<'a> Teammates<'a> {
         if let Some(near) = near.filter(|near| near.mine && near.link.online()) {
             session.others = starts_there(near);
         }
+        session.shows = near.is_some_and(|near| near.mine || near.live.shows == Some(true));
         // It takes a mode from its own person's devices only. An older AgentMind lets everything wait.
         session.foreign = near.is_some_and(|near| near.live.joined.is_some() && !near.live.modes);
         session.computer = Some(name.clone());
@@ -278,7 +279,7 @@ fn was(last: &LiveSession) -> State {
     keeper::state(&About { open: Some(last), asked: Asked::Yes, starts: false, paused: None, helpers: 0 })
 }
 
-fn own_id(session: &str) -> &str {
+pub(super) fn own_id(session: &str) -> &str {
     session.split_once('/').map_or("", |(_, there)| there)
 }
 

@@ -13,6 +13,8 @@ use gpui_kit::*;
 
 pub struct Commits {
     list: Option<Vec<Commit>>,
+    /// It has older ones than those.
+    more: bool,
     today: String,
     session: String,
     place: Place,
@@ -35,6 +37,7 @@ impl Commits {
         let (focus, scroll) = (cx.focus_handle().tab_stop(true), UniformListScrollHandle::new());
         Self {
             list: None,
+            more: false,
             today: String::new(),
             session: String::new(),
             place: Place::Here,
@@ -55,15 +58,46 @@ impl Commits {
         cx.notify();
     }
 
-    pub fn show(&mut self, session: String, place: Place, list: Vec<Commit>, today: String, cx: &mut Context<Self>) {
+    pub fn show(
+        &mut self,
+        session: String,
+        place: Place,
+        (list, more): (Vec<Commit>, bool),
+        today: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         // A new commit comes first, so the selected one moves down.
         let chosen = self.list.as_ref().and_then(|old| old.get(self.selected)).map(|c| c.hash.clone());
         self.selected = list.iter().position(|c| Some(&c.hash) == chosen.as_ref()).unwrap_or(0);
         self.session = session;
-        self.place = place;
         self.list = Some(list);
+        self.more = more;
         self.today = today;
+        if std::mem::replace(&mut self.place, place) != self.place
+            && let Some(commit) = self.open.clone()
+        {
+            self.read(&commit, window, cx);
+        }
         cx.notify();
+    }
+
+    fn read(&mut self, commit: &Commit, window: &mut Window, cx: &mut Context<Self>) {
+        let source = Source {
+            of: Of::Session(self.session.clone()),
+            place: self.place.clone(),
+            commit: Some(commit.hash.clone()),
+        };
+        self.changes.update(cx, |changes, cx| changes.show(source, window, cx));
+    }
+
+    /// Something that was read can be seen.
+    pub fn holds(&self, cx: &App) -> bool {
+        self.open.is_none() || self.changes.read(cx).holds()
+    }
+
+    pub fn more(&self) -> bool {
+        self.more
     }
 
     pub fn count(&self) -> usize {
@@ -78,12 +112,7 @@ impl Commits {
 
     fn open(&mut self, ix: usize, window: &mut Window, cx: &mut Context<Self>) {
         let Some(commit) = self.list.as_ref().and_then(|list| list.get(ix)).cloned() else { return };
-        let source = Source {
-            of: Of::Session(self.session.clone()),
-            place: self.place.clone(),
-            commit: Some(commit.hash.clone()),
-        };
-        self.changes.update(cx, |changes, cx| changes.show(source, window, cx));
+        self.read(&commit, window, cx);
         (self.selected, self.open) = (ix, Some(commit));
         self.focus_handle(cx).focus(window, cx);
         cx.notify();
@@ -197,7 +226,7 @@ impl Render for Commits {
         if let Some(commit) = self.open.clone() {
             return self.one(&commit, window, cx);
         }
-        let page = div().id("commits").key_context("Cards").track_focus(&self.focus).relative().size_full();
+        let page = v_flex().id("commits").key_context("Cards").track_focus(&self.focus).size_full();
         let Some(list) = &self.list else {
             let shape = parts::shape("commits", window, cx, |cx| {
                 let row =
@@ -215,6 +244,7 @@ impl Render for Commits {
         let rows = cx.processor(move |this, range: std::ops::Range<usize>, _, cx| {
             range.filter_map(|ix| this.row(ix, lit, cx)).collect::<Vec<_>>()
         });
+        let rows = uniform_list("rows", list.len(), rows);
         page.role(Role::ListBox)
             .aria_label("Commits")
             .on_hover(cx.listener(|this, over: &bool, _, cx| {
@@ -226,9 +256,16 @@ impl Render for Commits {
             .on_action(cx.listener(|this, _: &Up, _, cx| this.select(this.selected.saturating_sub(1), cx)))
             .on_action(cx.listener(|this, _: &Down, _, cx| this.select(this.selected + 1, cx)))
             .on_action(cx.listener(|this, _: &Open, window, cx| this.open(this.selected, window, cx)))
-            .child(uniform_list("rows", list.len(), rows).track_scroll(&self.scroll).size_full().py(theme::ROW_SIDE))
-            .child(parts::fades(&self.scroll, cx.theme().title_bar, px(0.)))
-            .child(Scrollbar::vertical(&self.scroll))
+            .child(
+                div()
+                    .relative()
+                    .flex_1()
+                    .min_h_0()
+                    .child(rows.track_scroll(&self.scroll).size_full().py(theme::ROW_SIDE))
+                    .child(parts::fades(&self.scroll, cx.theme().title_bar, px(0.)))
+                    .child(Scrollbar::vertical(&self.scroll)),
+            )
+            .children(self.more.then(|| parts::foot("Older commits are not listed.", cx)))
             .into_any_element()
     }
 }

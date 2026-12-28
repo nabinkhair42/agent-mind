@@ -194,6 +194,10 @@ fn look_up(
             let mine = handler.trusts(peer);
             let refuses = if mine { Vec::new() } else { live.refuses };
             let limits = if mine { live.limits } else { Vec::new() };
+            let mut sessions = live.sessions;
+            if !mine {
+                sessions.iter_mut().for_each(|session| session.helpers.clear());
+            }
             let news: News = (
                 Live {
                     lists_and_moves: true,
@@ -201,6 +205,8 @@ fn look_up(
                     tells_context: true,
                     answers: true,
                     hands_over: true,
+                    shows: Some(mine),
+                    sessions,
                     refuses,
                     limits,
                     modes: mine && live.modes,
@@ -263,6 +269,12 @@ fn look_up(
         Ask::Work { id, from } => serde_json::to_value(handler.work(&id, &from)?),
         Ask::Output { id, step } => serde_json::to_value(handler.output(&id, &step)?),
         Ask::Context { session } => serde_json::to_value(handler.context(&session)?),
+        Ask::Background { .. } | Ask::EndBackground { .. } | Ask::Branches { .. } if !handler.trusts(peer) => {
+            return Err(NOT_ACCEPTED.into());
+        }
+        Ask::Background { session, open } => serde_json::to_value(handler.background(&session, &open)?),
+        Ask::EndBackground { session, task } => serde_json::to_value(handler.end_background(&session, &task)?),
+        Ask::Branches { session } => serde_json::to_value(handler.branches(&session)?),
         Ask::Question { session, text } => serde_json::to_value(handler.answer(&session, &text)?),
         _ => return Err(NOT_ACCEPTED.into()),
     };

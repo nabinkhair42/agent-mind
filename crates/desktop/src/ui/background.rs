@@ -1,8 +1,9 @@
 use super::parts::{self, fades};
 use super::{Shared, now, secret};
-use crate::changes_view::note;
+use crate::changes_view::{note, strip};
 use crate::theme;
-use agentmind_desktop::app::{BackgroundTask as Task, Output, TaskState as State, shown_path};
+use agentmind_desktop::app::{BackgroundTask as Task, Output, Reply, TaskState as State, from_computer, shown_path};
+use agentmind_desktop::graph::{Session, State as Does};
 use agentmind_desktop::words;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::scroll::{ScrollableElement as _, Scrollbar};
@@ -13,17 +14,23 @@ use std::collections::{HashMap, HashSet};
 use std::time::Duration;
 
 const LOOK: Duration = Duration::from_secs(1);
+/// The same for a session on another device, which has to be asked.
+const LOOK_THERE: Duration = Duration::from_secs(3);
 /// So many of those that are over stand there at first, and come with each click on "Show more".
 const MORE: usize = 10;
 
 pub struct Tasks {
     shared: Shared,
     session: String,
-    all: Option<Result<Vec<Task>, String>>,
+    all: Option<Reply<Vec<Task>>>,
+    /// Why the last look did not work. What was read before it stays.
+    late: Option<String>,
+    /// Its device cannot be asked now.
+    away: bool,
     /// The session did something since.
     stale: bool,
-    /// By their id. None until it was read.
-    open: HashMap<String, Option<Output>>,
+    /// By their id. None until it was read, or why it cannot be.
+    open: HashMap<String, Option<Reply<Output>>>,
     ending: HashSet<String>,
     failed: Option<String>,
     /// Whether those that are over are folded away, and how many of them stand there.
@@ -39,6 +46,8 @@ impl Tasks {
             shared,
             session: String::new(),
             all: None,
+            late: None,
+            away: false,
             stale: true,
             open: HashMap::new(),
             ending: HashSet::new(),
@@ -51,12 +60,18 @@ impl Tasks {
     }
 
     /// The session on the page, again whenever it did something. It is only read while somebody looks.
-    pub fn show(&mut self, session: &str, cx: &mut Context<Self>) {
-        if self.session != session {
-            *self = Self { session: session.into(), ..Self::new(self.shared.clone()) };
+    pub fn show(&mut self, session: &Session, cx: &mut Context<Self>) {
+        if self.session != session.id {
+            *self = Self { session: session.id.clone(), ..Self::new(self.shared.clone()) };
         }
+        self.away = session.state == Does::Elsewhere;
         self.stale = true;
         cx.notify();
+    }
+
+    /// Something that was read can be seen.
+    pub fn holds(&self) -> bool {
+        matches!(self.all, Some(Ok(_)))
     }
 
     fn runs(&self) -> bool {
@@ -68,22 +83,45 @@ impl Tasks {
         self.stale = false;
         self.reading = Some(cx.spawn(async move |this, cx| {
             cx.background_executor().timer(wait).await;
-            let Ok(open) = this.update(cx, |this, _| this.open.keys().cloned().collect::<Vec<_>>()) else { return };
-            let read = cx.background_spawn(async move {
-                let all = backend.background(&session);
-                let of = |id: &String| all.as_ref().ok()?.iter().find(|task| task.id == *id).map(Task::output);
-                let printed: Vec<_> = open.iter().map(|id| (id.clone(), of(id))).collect();
-                (all, printed)
-            });
-            let (all, printed) = read.await;
+            let Ok(open) = this.update(cx, |this, _| this.unprinted()) else { return };
+            let asked = open.clone();
+            let found = cx.background_spawn(async move { backend.background(&session, &asked) }).await;
             let _ = this.update(cx, |this, cx| {
-                (this.reading, this.all) = (None, Some(all));
-                for (id, output) in printed {
-                    this.open.entry(id).and_modify(|now| *now = output);
+                this.reading = None;
+                let mut why = "It is not there any more.".to_string();
+                let mut printed = HashMap::new();
+                match found {
+                    Ok(all) => {
+                        let split = all.into_iter().map(|(task, output)| {
+                            printed.extend(output.map(|output| (task.id.clone(), output)));
+                            task
+                        });
+                        (this.all, this.late) = (Some(Ok(split.collect())), None);
+                    }
+                    Err(e) => {
+                        why.clone_from(&e);
+                        if this.holds() { this.late = Some(e) } else { this.all = Some(Err(e)) }
+                    }
+                }
+                for id in open {
+                    let new = printed.remove(&id).ok_or(why.clone());
+                    if let Some(now) = this.open.get_mut(&id).filter(|now| new.is_ok() || !matches!(now, Some(Ok(_)))) {
+                        *now = Some(new);
+                    }
                 }
                 cx.notify();
             });
         }));
+    }
+
+    /// Those that are open and can have printed more than was read.
+    fn unprinted(&self) -> Vec<String> {
+        let over = |id: &String| {
+            let task = self.all.iter().flatten().flatten().find(|task| task.id == *id);
+            task.is_some_and(|task| task.state != State::Runs)
+        };
+        let whole = |(id, output): &(&String, &Option<Reply<Output>>)| matches!(output, Some(Ok(_))) && over(id);
+        self.open.iter().filter(|one| !whole(one)).map(|(id, _)| id.clone()).collect()
     }
 
     fn press(&mut self, id: String, cx: &mut Context<Self>) {
@@ -176,7 +214,7 @@ impl Tasks {
             .into_any_element()
     }
 
-    fn printed(&self, task: &Task, output: Option<&Output>, cx: &App) -> Div {
+    fn printed(&self, task: &Task, output: Option<&Reply<Output>>, cx: &App) -> Div {
         let theme = cx.theme();
         let place = v_flex()
             .px(theme::NEAR)
@@ -186,7 +224,11 @@ impl Tasks {
             .text_size(theme::SMALL)
             .line_height(theme::CODE_LINE)
             .text_color(theme.muted_foreground);
-        let Some(output) = output else { return place.child("Reading it") };
+        let output = match output {
+            None => return place.child("Reading it"),
+            Some(Err(why)) => return place.child(shown_path(why)),
+            Some(Ok(output)) => output,
+        };
         let cut = (output.cut > 0).then(|| format!("… {} earlier", words::count(output.cut, "line")));
         let text = match output.text.as_deref() {
             None => "What it printed is not there any more.",
@@ -214,12 +256,19 @@ impl Tasks {
 impl Render for Tasks {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         // Only a page that is seen is drawn, so it looks only then.
-        if self.reading.is_none() && (self.stale || self.runs()) {
-            self.read(if self.stale { Duration::ZERO } else { LOOK }, cx);
+        // Without its device, only what was not read yet says why.
+        let asks = !(self.away && self.holds()) || self.open.values().any(Option::is_none);
+        if self.reading.is_none() && asks && (self.stale || self.runs()) {
+            let look = if from_computer(&self.session).is_some() { LOOK_THERE } else { LOOK };
+            self.read(if self.stale { Duration::ZERO } else { look }, cx);
         }
         let all = match &self.all {
             None => return note(None, "What runs in the background is being read.", cx).into_any_element(),
-            Some(Err(why)) => return note(Some("This cannot be read"), why.clone(), cx).into_any_element(),
+            // Another device says why in a whole sentence, such as that it has to be updated.
+            Some(Err(why)) => {
+                let title = from_computer(&self.session).is_none().then_some("This cannot be read");
+                return note(title, shown_path(why), cx).into_any_element();
+            }
             Some(Ok(all)) if all.is_empty() => {
                 return note(
                     Some("Nothing in the background"),
@@ -275,13 +324,18 @@ impl Render for Tasks {
             .overflow_y_scroll()
             .track_scroll(&self.scroll)
             .child(v_flex().w_full().p(theme::NEAR).gap(theme::WIDE).children(now).children(ended));
-        div()
+        let list = div()
             .relative()
-            .size_full()
+            .flex_1()
+            .min_h_0()
             .child(page)
             .child(fades(&self.scroll, cx.theme().title_bar, px(0.)))
-            .child(Scrollbar::vertical(&self.scroll))
-            .into_any_element()
+            .child(Scrollbar::vertical(&self.scroll));
+        let late = self.late.as_ref().filter(|_| !self.away).map(|why| {
+            let words = format!("This may be out of date. {}", shown_path(why)).into();
+            div().flex_none().pt(px(10.)).child(strip(IconName::TriangleAlert, words, cx))
+        });
+        v_flex().size_full().children(late).child(list).into_any_element()
     }
 }
 
@@ -295,11 +349,12 @@ mod tests {
         let data = std::env::temp_dir().join(format!("agentmind-ends-{}", std::process::id()));
         let shared = Shared::made_up(data.clone(), cx);
         let tasks = cx.new(|_| Tasks::new(shared));
+        let session = |id: &str| Session { id: id.into(), ..Session::default() };
         let ends = |then: &str, cx: &mut TestAppContext| {
             tasks.update(cx, |tasks, cx| {
-                tasks.show("session:a", cx);
+                tasks.show(&session("session:a"), cx);
                 tasks.end("none".into(), cx);
-                tasks.show(then, cx);
+                tasks.show(&session(then), cx);
             });
             cx.run_until_parked();
             tasks.read_with(cx, |tasks, _| tasks.failed.is_some())

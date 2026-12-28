@@ -47,6 +47,8 @@ const QUICK: Duration = Duration::from_millis(200);
 const LONG: Duration = Duration::from_secs(10);
 /// Longer than an agent may take to accept a follow-up.
 const LONGEST_STOP: Duration = Duration::from_secs(35);
+/// The sub-agents of one session of which another device hears what they do.
+const MOST_HELPERS: usize = 100;
 
 #[derive(Default)]
 pub struct Agents {
@@ -144,6 +146,19 @@ impl Agents {
 
     pub fn doing(&self, sub_agent: &str) -> Option<Doing> {
         held(&self.doing).get(sub_agent).cloned()
+    }
+
+    /// For the person's other devices: what each sub-agent of a session does, by its id without `subagent:`.
+    pub fn helpers(&self, session: &str) -> Vec<(String, Doing)> {
+        let lead = format!("{session}/");
+        let of = |(id, doing): (&String, &Doing)| {
+            let id = id.strip_prefix("subagent:").filter(|id| id.starts_with(&lead))?;
+            Some((id.to_string(), doing.clone()))
+        };
+        let mut all: Vec<_> = held(&self.doing).iter().filter_map(of).collect();
+        all.sort_by(|a, b| a.0.cmp(&b.0));
+        all.truncate(MOST_HELPERS);
+        all
     }
 
     pub fn wake(&self) {

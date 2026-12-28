@@ -127,6 +127,11 @@ impl FilesView {
         cx.notify();
     }
 
+    /// Something that was read can be seen.
+    pub fn holds(&self) -> bool {
+        self.listed == Some(Ok(()))
+    }
+
     pub fn here(&self) -> bool {
         self.at.is_some()
     }
@@ -188,7 +193,9 @@ impl FilesView {
                         }
                     }
                     // What was listed before stays, unless the folder went.
-                    Err(why) if this.listed != Some(Ok(())) || why == GONE => this.listed = Some(Err(why.into())),
+                    Err(why) if this.listed != Some(Ok(())) || why.ends_with(GONE) => {
+                        this.listed = Some(Err(why.into()))
+                    }
                     Err(_) => {}
                 }
                 if this.list_again {

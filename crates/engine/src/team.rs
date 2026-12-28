@@ -76,6 +76,7 @@ impl Others {
             offer: Mutex::default(),
             works: Works::default(),
             answering: Semaphore::new(ANSWERING),
+            background: Mutex::default(),
         };
         let runtime = Arc::new(Runtime::new()?);
         let team = Team::open(&folders.data, store.clone(), here, self.network.clone());

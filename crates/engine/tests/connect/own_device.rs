@@ -135,3 +135,73 @@ pub fn a_choice_is_the_same_on_both(root: &Path) {
     let kept = Store::open(&folders.graph()).unwrap().meta("choices").unwrap().unwrap();
     assert!(!kept.contains("bypassPermissions"), "{kept}");
 }
+
+/// Ben's session has a command that failed and one that goes on. Ana sees both and ends the second one.
+pub fn what_runs_behind_is_shown_and_ended(root: &Path) {
+    println!("Commands in the background:");
+    let network = direct();
+    let (ana, ben) = (open(root, "ana", &network), open(root, "ben", &network));
+    work(&ben.folders.claude, 2, 3);
+    let printed = root.join("tasks/one.output");
+    fs::create_dir_all(printed.parent().unwrap()).unwrap();
+    fs::write(&printed, "running 2 tests\npassword=zebrafish1\n").unwrap();
+    let row = |who: &str, more: serde_json::Value| {
+        let mut row = serde_json::json!({ "type": who, "timestamp": "2026-01-02T03:04:07Z", "cwd": "/made/up" });
+        row.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+        format!("{row}\n")
+    };
+    let begins = |id: &str| {
+        let input = serde_json::json!({ "command": format!("make {id}"), "description": format!("Run {id}") });
+        let call = serde_json::json!({ "type": "tool_use", "id": id, "name": "Bash", "input": input });
+        let back = serde_json::json!({ "type": "tool_result", "tool_use_id": id, "content": "Running" });
+        let came = serde_json::json!({ "backgroundTaskId": id, "backgroundOutputPath": printed });
+        row("assistant", serde_json::json!({ "message": { "content": [call] } }))
+            + &row("user", serde_json::json!({ "message": { "content": [back] }, "toolUseResult": came }))
+    };
+    let failed = "<task-notification><task-id>one</task-id><status>failed</status><summary>exit code 101</summary></task-notification>";
+    let failed = row("queue-operation", serde_json::json!({ "operation": "enqueue", "content": failed }));
+    let written = ben.folders.claude.join(format!("projects/shop/{}.jsonl", session(2)));
+    let rows = fs::read_to_string(&written).unwrap() + &begins("one") + &begins("two") + &failed;
+    fs::write(&written, rows).unwrap();
+    is_open(&ben);
+    ben.app.join(&ana.app.invite().unwrap()).unwrap();
+    until("ben's session is there", 20, || ana.sees(2, 3) && ana.link() == Some(Link::Online));
+    let there = format!("session:@1/{}", session(2));
+    let shows = || ana.app.overview().unwrap().sessions.iter().any(|s| s.id == there && s.shows);
+    let mine = |mine| ben.app.set_mine(&ben.app.computers()[1].id.clone(), mine).unwrap();
+
+    let refused = ana.app.background(&there, &[]).unwrap_err();
+    assert!(refused.contains("does not know that this device is yours") && !shows(), "{refused}");
+    assert!(ana.app.end_background(&there, "two").is_err());
+    mine(true);
+    until("ana may see it", 10, shows);
+    let all = ana.app.background(&there, &["one".into()]).unwrap();
+    let names: Vec<_> = all.iter().map(|(task, output)| (&*task.name, task.code, output.is_some())).collect();
+    assert_eq!(names, [("Run two", None, false), ("Run one", Some(101), true)]);
+    let output = all[1].1.clone().unwrap();
+    assert_eq!(output.asked, "make one");
+    assert_eq!(output.text.as_deref(), Some("running 2 tests\npassword=[secret removed: password]"));
+
+    // The add-on in the session of ben ends it, and this stands in for it.
+    let signal = |name: &str| ben.folders.data.join(format!("claude/{}.{name}", session(2)));
+    is_open(&ben);
+    std::thread::scope(|scope| {
+        scope.spawn(|| {
+            until("the add-on hears it", 10, || {
+                fs::read_to_string(signal("stop")).is_ok_and(|asked| asked == "task-two")
+            });
+            fs::remove_file(signal("stop")).unwrap();
+            fs::write(signal("stopped"), "ended two").unwrap();
+        });
+        ana.app.end_background(&there, "two").unwrap();
+    });
+    assert_eq!(fs::read_to_string(signal("ended")).unwrap(), "two");
+    assert!(ana.app.end_background(&there, "--two").is_err());
+
+    mine(false);
+    until("ana may not any more", 10, || !shows());
+    assert!(ana.app.background(&there, &[]).is_err());
+    drop(ben);
+    until("ben is offline", 5, || ana.link() == Some(Link::Offline));
+    assert!(ana.app.background(&there, &[]).unwrap_err().contains("is offline"));
+}

@@ -382,17 +382,8 @@ impl Render for Agents {
         let list = div().relative().flex_1().min_h_0().child(
             uniform_list("rows", self.lines.len(), rows).track_scroll(&self.scroll).size_full().py(theme::ROW_SIDE),
         );
-        let more = (!self.found.complete).then(|| {
-            let more = div()
-                .id("more-agents")
-                .role(Role::Status)
-                .flex_none()
-                .px(theme::APART)
-                .py(px(10.))
-                .text_size(theme::SMALL)
-                .text_color(cx.theme().muted_foreground);
-            more.child("Older agents are still being read, so there may be more.")
-        });
+        let more =
+            (!self.found.complete).then(|| parts::foot("Older agents are still being read, so there may be more.", cx));
         parts::measured(page, self.width, cx, |this, width, _| this.width = width)
             .role(Role::List)
             .aria_label("Agents")

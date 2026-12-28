@@ -118,7 +118,8 @@ pub(super) fn notice(file: &File, width: Pixels, reading: bool, view: &Entity<Ch
         .text_size(theme::BODY)
         .text_color(cx.theme().muted_foreground);
     match &file.body {
-        Body::Waiting => quiet.child("Reading the lines").into_any_element(),
+        Body::Waiting if reading => quiet.child("Reading the lines").into_any_element(),
+        Body::Waiting => quiet.child("These lines were not read.").into_any_element(),
         Body::Nothing(why) => quiet.child(div().min_w_0().child(why.clone())).into_any_element(),
         Body::Failed(why) => {
             let (id, view) = (SharedString::from(format!("retry {}", file.diff.path())), view.clone());

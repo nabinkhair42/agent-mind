@@ -1,7 +1,8 @@
 use super::NOT_ACCEPTED;
 use crate::files::Opened;
 use agentmind::attached::Attached;
-use agentmind::live::{Answer, Live as Picture};
+use agentmind::background::Task;
+use agentmind::live::{Answer, Doing, Live as Picture};
 use agentmind::models::{Choice, Model, Pick};
 use agentmind::modes::Modes;
 use agentmind::steps::{Output, Step};
@@ -17,6 +18,9 @@ use tokio::sync::watch;
 
 /// None for one that is gone.
 pub type Pictures = Result<Vec<Option<Vec<u8>>>, String>;
+
+/// What an agent runs beside its work, the latest first, and what was printed by those that were asked for.
+pub type Behind = Vec<(Task, Option<Output>)>;
 
 #[derive(Debug, Default, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Live {
@@ -87,6 +91,10 @@ pub struct Live {
     /// up.
     #[serde(default)]
     pub hands_over: bool,
+    /// It shows what runs in the background of its sessions, ends it, and names their branches. False for a computer that it
+    /// does not call its own, and None from an older AgentMind, which would only hang up.
+    #[serde(default)]
+    pub shows: Option<bool>,
     /// How much of its subscriptions is used. Only the person's own computers hear it.
     #[serde(default)]
     pub limits: Vec<Limit>,
@@ -147,6 +155,10 @@ pub struct LiveSession {
     /// The commands that go on in the background, each in a few words. An older AgentMind does not say.
     #[serde(default)]
     pub behind: Vec<String>,
+    /// What its sub-agents do now, by their ids without `subagent:`. Only the person's own computers hear it. An older
+    /// AgentMind does not say.
+    #[serde(default)]
+    pub helpers: Vec<(String, Doing)>,
 }
 
 impl LiveSession {
@@ -266,6 +278,19 @@ pub trait Handler: Send + Sync + 'static {
     }
     /// None when its transcript is gone or has no numbers.
     fn context(&self, _session: &str) -> Result<Option<Breakdown>, String> {
+        Err(NOT_ACCEPTED.into())
+    }
+    /// `open` has the ids of those whose output is wanted. This and the next two are only asked for a computer that this one
+    /// `trusts`.
+    fn background(&self, _session: &str, _open: &[String]) -> Result<Behind, String> {
+        Err(NOT_ACCEPTED.into())
+    }
+    /// Can take ten seconds.
+    fn end_background(&self, _session: &str, _task: &str) -> Result<(), String> {
+        Err(NOT_ACCEPTED.into())
+    }
+    /// The branch of a session, and the one it is compared with.
+    fn branches(&self, _session: &str) -> Result<(String, String), String> {
         Err(NOT_ACCEPTED.into())
     }
     /// Can take two minutes.

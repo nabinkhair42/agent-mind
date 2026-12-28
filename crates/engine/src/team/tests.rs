@@ -98,6 +98,7 @@ fn an_agent_that_does_not_answer_here_is_named_to_the_team() {
         agents: agents.clone(),
         offer: Mutex::default(),
         works: Works::default(),
+        background: Mutex::default(),
         answering: Semaphore::new(ANSWERING),
     };
     let looks = || sync::Handler::live(&here).looks;

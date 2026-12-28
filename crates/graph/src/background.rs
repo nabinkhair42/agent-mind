@@ -8,6 +8,7 @@ use crate::steps::{LONGEST_OUTPUT, Output, end_of, texts};
 use crate::store::{clean_body, clip};
 use regex::Regex;
 use regex::bytes::Regex as Bytes;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::HashMap;
 use std::fs::File;
@@ -15,20 +16,24 @@ use std::io::{BufRead, BufReader, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 
-#[derive(Clone, Copy, PartialEq, Debug)]
+#[derive(Clone, Copy, PartialEq, Debug, Serialize, Deserialize, Default)]
 pub enum State {
     Runs,
     Done,
     Failed,
     Stopped,
     /// No end was written down, and the program that it belonged to is gone.
+    #[default]
     Unknown,
 }
 
-#[derive(Clone, PartialEq, Debug)]
+/// Another device gets it without the command and the place of what it printed, see `output`.
+#[derive(Clone, PartialEq, Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
 pub struct Task {
     pub id: String,
     pub name: String,
+    #[serde(skip)]
     command: String,
     /// In seconds since 1970, as the end.
     pub began: i64,
@@ -36,10 +41,22 @@ pub struct Task {
     pub state: State,
     /// The number with which it ended, when that is not 0.
     pub code: Option<i64>,
+    #[serde(skip)]
     printed: Option<PathBuf>,
 }
 
 impl Task {
+    /// For one that another computer sent.
+    pub fn checked(self) -> Self {
+        let time = |at: i64| at.clamp(0, i64::from(u32::MAX));
+        Self {
+            name: clip(&clean(&self.name), 200),
+            began: time(self.began),
+            ended: self.ended.map(|at| time(at).max(time(self.began))),
+            ..self
+        }
+    }
+
     /// The command and the end of what it printed until now. None as its text when Claude Code has thrown that away.
     pub fn output(&self) -> Output {
         let asked = clean_body(self.command.trim_end());

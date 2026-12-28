@@ -544,6 +544,19 @@ pub fn shape(
     if *late.read(cx) { draw(cx) } else { div().size_full().into_any_element() }
 }
 
+/// One quiet line below a list that is not the whole of it.
+pub fn foot(words: &'static str, cx: &App) -> Stateful<Div> {
+    div()
+        .id("foot")
+        .role(Role::Status)
+        .flex_none()
+        .px(theme::APART)
+        .py(px(10.))
+        .text_size(theme::SMALL)
+        .text_color(cx.theme().muted_foreground)
+        .child(words)
+}
+
 /// One bar of such a shape, in the place of a line of text. It fades in and out quietly, and stands still when the
 /// system asks for less motion.
 pub fn bar(width: impl Into<DefiniteLength>, cx: &App) -> Skeleton {

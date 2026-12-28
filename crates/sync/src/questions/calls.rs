@@ -1,5 +1,5 @@
-use super::handler::{Live, Work};
-use super::{ANY_TIME, Ask, MAX_PICTURE, News, Next, PACE, check, question, said};
+use super::handler::{Behind, Live, Work};
+use super::{ANY_TIME, Ask, MAX_PICTURE, MOST_OPEN, News, Next, PACE, check, question, said};
 use crate::contact::why_not;
 use crate::{ASK, Error, Link, Res, Team};
 use agentmind::live::{Answer, Live as Picture, MOST_STEPS, Now, now};
@@ -238,6 +238,24 @@ impl Team {
         }
         let found: Option<Breakdown> = self.ask(computer, &Ask::Context { session: session.into() }).await?;
         Ok(found.map(Breakdown::checked))
+    }
+
+    // shortcut: what is open beyond the first 50 stays unread, ask in parts when somebody opens so many.
+    pub async fn background(&self, computer: &str, session: &str, open: &[String]) -> Res<Behind> {
+        let open = open.iter().take(MOST_OPEN).cloned().collect();
+        let all: Behind = self.ask(computer, &Ask::Background { session: session.into(), open }).await?;
+        let checked =
+            move || all.into_iter().map(|(task, output)| (task.checked(), output.map(Output::checked))).collect();
+        Ok(tokio::task::spawn_blocking(checked).await?)
+    }
+
+    /// Can take ten seconds.
+    pub async fn end_background(&self, computer: &str, session: &str, task: &str) -> Res<()> {
+        self.ask(computer, &Ask::EndBackground { session: session.into(), task: task.into() }).await
+    }
+
+    pub async fn branches(&self, computer: &str, session: &str) -> Res<(String, String)> {
+        self.ask(computer, &Ask::Branches { session: session.into() }).await
     }
 
     /// Can take two minutes.
