@@ -1,5 +1,3 @@
-//! The archived sessions, the latest first.
-
 use super::super::picker::{Choice, Chosen, Picker};
 use super::super::session_menu::{Asked, What};
 use super::super::{
@@ -22,9 +20,7 @@ use gpui_kit::*;
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
-/// With more archived sessions than this, they can be filtered.
 const FEW: usize = 10;
-/// Chosen in a menu when it leaves out nothing.
 const ALL: &str = "";
 
 pub struct Archived {
@@ -128,7 +124,6 @@ impl Archived {
         let Some((session, _)) = self.rows.get(ix) else { return };
         cx.emit(Asked { id: session.id.clone(), what: What::Archive, at: None });
         self.cursor = ix;
-        // The button goes away with its row.
         self.focus.focus(window, cx);
     }
 
@@ -243,8 +238,8 @@ impl Archived {
     }
 }
 
-/// The things that a menu can choose from, and the one that is chosen. None for all of them, also when the chosen one has no
-/// archived session any more.
+/// The things that a menu can choose from, and the one that is chosen. None for all of them, also when the chosen one
+/// has no archived session any more.
 pub fn offer<'a>(
     picker: &Entity<Picker>,
     all: &'static str,

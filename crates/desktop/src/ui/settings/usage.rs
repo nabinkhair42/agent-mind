@@ -1,6 +1,3 @@
-//! How many tokens the agents used, or what they would cost, over time, by type, agent and model, as on the page of T3
-//! Code. Above that, what is left of the subscriptions.
-
 mod chart;
 mod drawn;
 mod left;
@@ -36,7 +33,6 @@ type Left = Vec<(i64, Allowance)>;
 
 pub struct Usage {
     shared: Shared,
-    /// One for each of `TIMES` that was read.
     read: [Option<Read>; 4],
     /// Which of them the person chose, and which one the page shows until that is read.
     chosen: usize,

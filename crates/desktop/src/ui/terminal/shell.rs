@@ -1,5 +1,4 @@
-//! The shell behind a terminal: the person's own, in the folder of a session. It reads and writes on a thread of its own, and
-//! its screen is kept in memory only.
+//! The shell reads and writes on a thread of its own, and its screen is kept in memory only.
 
 use crate::theme;
 use alacritty_terminal::event::{Event, EventListener, WindowSize};
@@ -15,7 +14,6 @@ use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, OnceLock};
 
-/// How many lines above the screen are kept.
 const HISTORY: usize = 10_000;
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -175,8 +173,8 @@ impl Drop for Shell {
     }
 }
 
-/// On a Mac an app that the Dock starts does not have the folders of the person's programs: only a login shell finds them.
-/// The library's own way there ends in a program that belongs to the system, which AgentMind could not stop.
+/// On a Mac an app that the Dock starts does not have the folders of the person's programs: only a login shell finds
+/// them. The library's own way there ends in a program that belongs to the system, which AgentMind could not stop.
 #[cfg(target_os = "macos")]
 fn login_shell() -> Option<tty::Shell> {
     let shell = std::env::var("SHELL").ok().filter(|shell| !shell.is_empty());

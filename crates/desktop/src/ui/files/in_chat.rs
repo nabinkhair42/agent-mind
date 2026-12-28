@@ -11,7 +11,6 @@ use std::sync::Arc;
 #[derive(Clone)]
 pub struct Spot {
     pub backend: Arc<Backend>,
-    /// Where the files of the session are, when that is known.
     pub(super) at: Option<Root>,
     pub session: String,
     pub message: i64,
@@ -20,7 +19,6 @@ pub struct Spot {
 #[derive(Clone, PartialEq, Debug)]
 pub enum Which {
     Of(Whose, usize),
-    /// The text of this message names this address.
     Named(i64, String),
 }
 

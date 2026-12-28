@@ -1,5 +1,3 @@
-//! The list of things an agent has to do, with what is over and what it works on.
-
 use crate::theme;
 use crate::ui::{panel, secret};
 use agentmind_desktop::app::shown_path;
@@ -33,7 +31,6 @@ pub fn card(id: impl Into<ElementId>, all: &[Todo], cx: &App) -> Stateful<Div> {
             State::Open => (Icon::new(assets::IconName::CircleDashed), "Open"),
         };
         let mark = if state == State::Now { theme.link } else { theme.muted_foreground };
-        // The line joins the marks, as in Tallwatch's timeline.
         let joined = |on: bool| div().w(px(1.)).when(on, |d| d.bg(theme.muted_foreground.opacity(0.35)));
         let marks = v_flex()
             .flex_none()
@@ -83,7 +80,6 @@ pub fn card(id: impl Into<ElementId>, all: &[Todo], cx: &App) -> Stateful<Div> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    // The kit has a `test` of its own.
     use agentmind_desktop::live::todo::from_text;
     use core::prelude::v1::test;
 

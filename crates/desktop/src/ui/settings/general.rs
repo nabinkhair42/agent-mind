@@ -1,5 +1,3 @@
-//! The look, what closing the window does, what sessions may do on their own, notifications, and new versions.
-
 use super::super::popup::{Item, Opens, Row};
 use super::super::updates::State;
 use super::super::{RestartToUpdate, Shared, parts, updates};

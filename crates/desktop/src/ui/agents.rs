@@ -1,5 +1,3 @@
-//! The agents a session started. Opening one shows its conversation in the same place, with a way back.
-
 use super::parts::{self, Lit};
 use super::transcript::Transcript;
 use super::{Back, Down, Open, PAGE, PageDown, PageUp, Shared, Up, icons, now, secret, still};
@@ -25,12 +23,10 @@ pub struct Agents {
     session: String,
     speaker: &'static str,
     no_end: &'static str,
-    /// Nothing until it was read.
     found: SubAgents,
     lines: Vec<Line>,
     folds: HashMap<SubAgentState, bool>,
     selected: usize,
-    /// The pointer is over the list, so the selected row is lit.
     pointed: bool,
     open: Option<String>,
     transcript: Entity<Transcript>,
@@ -91,7 +87,8 @@ impl Agents {
     }
 
     fn take(&mut self, found: SubAgents, cx: &mut Context<Self>) {
-        // Not only when the agent in the list looks new: its time is in seconds, and two messages can have the same one.
+        // Not only when the agent in the list looks new: its time is in seconds, and two messages can have the same
+        // one.
         if self.open.is_some() {
             self.transcript.update(cx, |transcript, cx| transcript.refresh(cx));
         }
@@ -201,7 +198,6 @@ impl Agents {
                 .border_color(if lit && ringed { cx.theme().ring } else { transparent_black() })
                 .when(lit, |d| d.bg(cx.theme().sidebar_accent))
                 .cursor_pointer()
-                // One lit row for the pointer and the arrow keys together.
                 .on_mouse_move(cx.listener(move |this, _, _, cx| {
                     if this.selected != ix || !this.pointed {
                         (this.selected, this.pointed) = (ix, true);

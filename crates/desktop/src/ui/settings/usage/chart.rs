@@ -1,5 +1,3 @@
-//! The tokens of each hour or day as one smooth area, with the value of the nearest one under the pointer.
-
 use crate::theme;
 use agentmind_desktop::{chart, words};
 use gpui_kit::component::ActiveTheme as _;
@@ -7,16 +5,14 @@ use gpui_kit::component::chart::AreaChart;
 use gpui_kit::component::plot::{IntoPlot, Plot, TooltipState};
 use gpui_kit::*;
 
-/// The spaces between the lines of the grid.
 const LINES: i64 = 4;
-/// About how many straight pieces the smooth line has.
 const PIECES: usize = 400;
 
 type Point = (SharedString, f64);
 type Area = AreaChart<Point, SharedString, f64>;
 
-/// Two charts of the kit in one place: a line of many small pieces, which is drawn, and the real values, which the pointer
-/// finds. The kit's own smooth line would fall below zero beside a peak.
+/// Two charts of the kit in one place: a line of many small pieces, which is drawn, and the real values, which the
+/// pointer finds. The kit's own smooth line would fall below zero beside a peak.
 #[derive(IntoPlot)]
 struct Smooth {
     drawn: Area,

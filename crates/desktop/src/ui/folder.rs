@@ -75,13 +75,14 @@ pub fn has_code() -> bool {
     matches!(CODE.get(), Some(Some(_)))
 }
 
-/// With the folder as one argument, and in a window of its own: a setting of VS Code can make a folder replace the last one.
+/// With the folder as one argument, and in a window of its own: a setting of VS Code can make a folder replace the last
+/// one.
 pub fn open_in_code(folder: PathBuf, window: &Window, cx: &App) {
     start_code(move || is_there(&folder).then(|| ["--new-window".into(), folder.into()]), window, cx);
 }
 
-/// Opens a file in VS Code at a line, or marks it in the file manager. Never with the program it belongs to, which could
-/// run it. Whether it may be opened was decided before.
+/// Opens a file in VS Code at a line, or marks it in the file manager. Never with the program it belongs to, which
+/// could run it. Whether it may be opened was decided before.
 pub fn open_file(file: PathBuf, line: Option<u32>, window: &Window, cx: &App) {
     // Windows wants its own separators.
     let file: PathBuf = file.components().collect();
@@ -93,7 +94,6 @@ pub fn open_file(file: PathBuf, line: Option<u32>, window: &Window, cx: &App) {
     start_code(move || Some(["--goto".into(), place]), window, cx);
 }
 
-/// `with` can read the disk, and finds nothing when the folder is gone.
 fn start_code(with: impl FnOnce() -> Option<[OsString; 2]> + Send + 'static, window: &Window, cx: &App) {
     let Some(Some(code)) = CODE.get() else { return };
     let (tell, told) = async_channel::bounded(1);

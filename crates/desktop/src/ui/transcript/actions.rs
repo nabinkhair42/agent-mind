@@ -1,6 +1,3 @@
-//! What can be done with a message that was said: a person's own is sent again in other words, from a box in its place, and
-//! a new session goes on from an answer.
-
 use super::{Row, Transcript, land};
 use crate::theme;
 use crate::ui::composer::chooser::{Chooser, Target, with_list};
@@ -32,7 +29,7 @@ const ROOM: Pixels = px(100.);
 /// The box is gone, so the keyboard needs another place.
 pub struct Edited;
 
-/// How the box was left: with the session in which the chat goes on, or without a change.
+/// The session in which the chat goes on. None without a change.
 pub struct Left(Option<String>);
 
 pub struct EditBox {
@@ -45,7 +42,6 @@ pub struct EditBox {
     /// It is on its way, which can take half a minute.
     busy: bool,
     failed: Option<String>,
-    /// The keyboard brought the cursor here.
     ringed: bool,
     _watch: [Subscription; 2],
 }
@@ -64,7 +60,6 @@ impl EditBox {
     ) -> Self {
         let text = cx.new(|cx| TextareaState::new(window, cx).auto_grow(1, 12).submit_on_enter(true));
         let chooser = cx.new(|cx| Chooser::new(shared.clone(), &text, window, cx));
-        // What was typed before somebody left this page.
         let (was, kept) = {
             let mut drafts = shared.drafts();
             (drafts.sentence(asked), drafts.text(&draft(&session.id, &at)).to_string())
@@ -262,7 +257,6 @@ impl Transcript {
         self.put_away(cx);
         self.editing = Some(Editing { key, edit, _watch: watch });
         self.hold(key, cx);
-        // At an edge the box would open out of view.
         let ix = self.rows.iter().position(|row| row.key == key && row.done.is_none());
         if let Some(ix) = ix.filter(|ix| !self.drawn.borrow().fits(*ix, ROOM)) {
             self.scroller.update(cx, |scroller, cx| land(scroller, ix, cx));
@@ -304,7 +298,7 @@ impl Transcript {
     }
 }
 
-/// The pencil below a message of the person, dimmed with the reason when it cannot be changed.
+/// Dimmed with the reason when it cannot be changed.
 pub fn pencil(row: &Row, view: &Entity<Transcript>, cx: &App) -> Option<Button> {
     let this = view.read(cx);
     row.at.as_ref().filter(|_| row.you && row.from.is_none() && this.now.is_some())?;
@@ -329,7 +323,6 @@ pub fn pencil(row: &Row, view: &Entity<Transcript>, cx: &App) -> Option<Button> 
     )
 }
 
-/// "…" below an answer, and whether its menu is open.
 pub fn more(row: &Row, view: &Entity<Transcript>, cx: &App) -> Option<(AnyElement, bool)> {
     let this = view.read(cx);
     let (at, session) = row.at.clone().zip(this.now.clone().filter(|session| can_fork(session)))?;
@@ -415,12 +408,10 @@ mod tests {
                 assert!(edit.busy);
             });
         });
-        // No agent knows this session.
         cx.run_until_parked();
         edit.read_with(cx, |edit, _| assert!(!edit.busy && edit.failed.is_some()));
         assert_eq!(words(&edit, cx), "The cart counts twice.");
 
-        // Another session was opened meanwhile.
         view.update(cx, |view, _| view.editing = None);
         let edit = open(&view, cx);
         assert_eq!(words(&edit, cx), "The cart counts twice.");

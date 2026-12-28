@@ -1,5 +1,3 @@
-//! What AgentMind did for each session, and what came of it.
-
 use super::super::picker::{Chosen, Picker};
 use super::super::{Shared, parts};
 use super::archived::offer;
@@ -14,7 +12,6 @@ use gpui_kit::*;
 use std::sync::Arc;
 use std::time::Duration;
 
-/// Between two readings while the page is open.
 const AGAIN: Duration = Duration::from_secs(2);
 const COPIED: Duration = Duration::from_secs(2);
 /// The most rows of each card. One session alone has fewer.

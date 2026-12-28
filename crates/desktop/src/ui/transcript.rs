@@ -1,5 +1,3 @@
-//! The conversation of one session, newest message at the bottom.
-
 mod actions;
 mod done;
 mod drawn;
@@ -41,13 +39,13 @@ use std::ops::Range;
 use std::rc::Rc;
 use std::sync::Arc;
 
-/// Older messages are read when this many are left above the view, and as many texts are kept ready on both sides of it.
+/// Older messages are read when this many are left above the view, and as many texts are kept ready on both sides of
+/// it.
 const AHEAD: usize = 12;
 const ENDS: Pixels = px(28.);
 /// The key of the steps that the agent does now. No message has it.
 pub const NOW: i64 = i64::MIN;
 
-/// Someone wants to see what became of a file the agent edited.
 pub struct OpenFile(pub String);
 
 /// Another question came into view.
@@ -55,11 +53,11 @@ pub struct Moved;
 
 pub struct ShowBackground;
 
-/// What stands below the last message. It has the same height with and without a line, so nothing jumps.
+/// It has the same height with and without a line, so nothing jumps.
 #[derive(Default)]
 struct Tail {
-    /// The messages that the agent's own record does not show yet, and what is said about each. Above one that another agent
-    /// begins with stands the line that says so.
+    /// The messages that the agent's own record does not show yet, and what is said about each. Above one that another
+    /// agent begins with stands the line that says so.
     sent: Vec<(Vec<Row>, String)>,
     /// "Working · 12 s".
     working: Option<String>,
@@ -124,7 +122,6 @@ impl Drawn {
 
 pub struct Transcript {
     shared: Shared,
-    /// The links, files and pictures in the texts.
     rich: Rich,
     session: Option<String>,
     agent: &'static str,
@@ -228,7 +225,8 @@ impl Transcript {
         cx.notify();
     }
 
-    /// Another session goes on with the conversation. What is there stays where it is, and the new messages come below it.
+    /// Another session goes on with the conversation. What is there stays where it is, and the new messages come below
+    /// it.
     pub fn go_on(&mut self, session: String, agent: &'static str, cx: &mut Context<Self>) {
         let last = self.asked().and_then(|_| self.rows.last()).map(|row| row.key);
         let Some(last) = last else { return self.open(session, agent, None, cx) };
@@ -261,8 +259,8 @@ impl Transcript {
         }
     }
 
-    /// Adds what was said since, and shows the last message as it is now: some agents write it bit by bit, and its turn may
-    /// have ended. A reader who is further up is not moved.
+    /// Adds what was said since, and shows the last message as it is now: some agents write it bit by bit, and its turn
+    /// may have ended. A reader who is further up is not moved.
     pub fn refresh(&mut self, cx: &mut Context<Self>) {
         if self.task.is_some() {
             self.again = true;
@@ -271,7 +269,7 @@ impl Transcript {
         }
     }
 
-    /// The person's messages with their words. None while the end of the conversation is not loaded.
+    /// None while the end of the conversation is not loaded.
     pub fn asked(&self) -> Option<Vec<(i64, Arc<str>)>> {
         let whole = matches!(self.answer, Some(Ok(()))) && !self.newer;
         whole.then(|| self.rows.iter().filter_map(|row| Some((row.key, row.plain.clone()?))).collect())
@@ -334,8 +332,8 @@ impl Transcript {
         self.rich.files.read(cx).spot(&self.shared.backend, session, message)
     }
 
-    /// Moves by so many heights of the page, down when that is more than nothing. It turns the wheel beside the text, because
-    /// the list itself goes only to a row, and nobody knows how high those above are.
+    /// Moves by so many heights of the page, down when that is more than nothing. It turns the wheel beside the text,
+    /// because the list itself goes only to a row, and nobody knows how high those above are.
     pub fn scroll(&self, pages: f32, window: &mut Window, cx: &mut App) {
         let (from, high) = (self.drawn.borrow().start, self.drawn.borrow().end - self.drawn.borrow().start);
         let turn = |position, y| ScrollEvent {
@@ -358,7 +356,6 @@ impl Transcript {
         self.drawn.borrow().seen
     }
 
-    /// Shows one message of this session, and reads around it only when it is not loaded.
     pub fn jump(&mut self, key: i64, cx: &mut Context<Self>) {
         self.drawn.borrow_mut().jumped = Some((key, None));
         match self.rows.iter().position(|row| row.key == key) {
@@ -430,8 +427,8 @@ impl Transcript {
         cx.notify();
     }
 
-    /// Tells the list that there are other rows in this place. `keep` holds what is on the screen where it is: at its end
-    /// the list grows upward, which would take a line away from under the pointer.
+    /// Tells the list that there are other rows in this place. `keep` holds what is on the screen where it is: at its
+    /// end the list grows upward, which would take a line away from under the pointer.
     fn resize(&mut self, range: Range<usize>, count: usize, keep: bool, cx: &mut Context<Self>) {
         let drawn = self.drawn.borrow();
         let top = drawn.start + ENDS;
@@ -463,7 +460,6 @@ impl Transcript {
     }
 }
 
-/// Puts a message at the top of the view, with the space above it that the first one has.
 fn land(scroller: &mut MessageScrollerState, item_ix: usize, cx: &mut Context<MessageScrollerState>) {
     // Less than nothing of the row is scrolled away. What shows above it is the space below the row before.
     let offset_in_item = if item_ix == 0 { px(0.) } else { -ENDS };

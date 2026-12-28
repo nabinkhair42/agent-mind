@@ -1,5 +1,3 @@
-//! Letters that are typed, also by an input method, on their way to the shell.
-
 use super::Terminal;
 use gpui_kit::*;
 use std::ops::Range;

@@ -1,5 +1,3 @@
-//! Connecting to a computer on the same network: press Connect, and type the code that the other computer shows.
-
 use super::super::super::Shared;
 use super::super::super::parts::{self, Tone};
 use super::super::{Note, line, row, say};
@@ -40,9 +38,7 @@ pub struct Finder {
     failed: Option<String>,
     now: Nearby,
     code: Entity<OtpState>,
-    /// Around everything here.
     focus: FocusHandle,
-    /// Around the code that this computer shows.
     showing: FocusHandle,
     /// The button to look or to stop, which gets the focus when the others go away.
     button: FocusHandle,
@@ -169,7 +165,6 @@ impl Finder {
         ))
     }
 
-    /// Before looking, and once it has ended.
     fn before(&self, note: Note, cx: &mut Context<Self>) -> AnyElement {
         let starting = matches!(self.look, Look::Starting { .. });
         let button = parts::starts(parts::main("look", "Look for devices"), IconName::Search, starting)

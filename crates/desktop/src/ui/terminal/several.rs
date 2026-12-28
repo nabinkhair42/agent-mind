@@ -1,5 +1,3 @@
-//! The terminals of one session, or of a new task. Each has a tab once there is more than one.
-
 use super::{Ended, Environment, Terminal};
 use crate::theme;
 use crate::ui::{parts, still};
@@ -19,7 +17,6 @@ struct One {
 pub struct Terminals {
     pub folder: PathBuf,
     pub more: Environment,
-    /// Empty once the last one has ended.
     all: Vec<One>,
     open: usize,
     /// The one with the keyboard has ended, so the next one gets it.
@@ -28,7 +25,6 @@ pub struct Terminals {
     scroll: ScrollHandle,
 }
 
-/// Tells when the last one has ended.
 impl EventEmitter<Ended> for Terminals {}
 
 impl Focusable for Terminals {
@@ -152,7 +148,6 @@ impl Render for Terminals {
 #[cfg(test)]
 mod tests {
     use super::*;
-    // The kit has a `test` of its own.
     use core::prelude::v1::test;
     use std::cell::Cell;
     use std::rc::Rc;

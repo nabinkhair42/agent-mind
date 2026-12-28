@@ -20,18 +20,15 @@ fn the_question_in_view_is_known_from_where_the_rows_are() {
     // At its end the last question counts, wherever it is.
     assert_eq!(drawn.look(&rows, px(500.), true), seen(Some(3), None, false, true));
 
-    // The first is cut off above, and nothing is known of what is below the last.
     assert_eq!([1, 2, 3, 4].map(|ix| drawn.fits(ix, px(20.))), [false, true, true, false]);
     assert!(!drawn.fits(3, px(21.)));
 
-    // The one a person jumped to counts until it moves.
     drawn.jumped = Some((3, None));
     assert_eq!(drawn.look(&rows, px(500.), false).now, Some(3));
     assert_eq!(drawn.look(&rows, px(500.), false).now, Some(3));
     drawn.rows[2] = at(3, 290.);
     assert_eq!((drawn.look(&rows, px(500.), false).now, drawn.jumped), (Some(0), None));
 
-    // Its page is still being read.
     drawn.jumped = Some((90, None));
     assert_eq!(drawn.look(&rows, px(500.), false).now, Some(90));
     assert_eq!(drawn.look(&[], px(500.), false).now, Some(90));
@@ -78,7 +75,6 @@ fn a_teammates_words_stand_without_the_note_for_the_agent() {
         [(Some("Debian"), "Run it **again**"), (Some("Fix it (session)"), "Run it **again**"), (None, "Mine")]
     );
     assert_eq!((rows[0].copy.as_deref(), seen[3].0), (Some("Run it **again**"), None));
-    // Only one of an agent is a quiet line, and it shows no signs of Markdown.
     let told: Vec<_> = rows
         .iter()
         .map(|row| row.told.as_ref().map(|told| (told.title.as_ref(), told.by.as_deref(), told.words.as_ref())))
@@ -90,7 +86,6 @@ pub(super) fn page(messages: Vec<agentmind_desktop::graph::Message>) -> Vec<Row>
     rows(Page { messages, older: false, newer: false, today: "2026-01-31".into() }, &["ship".into()].into()).rows
 }
 
-/// Each row as it reads, with a sign for one that opens.
 fn read(rows: &[Row]) -> Vec<String> {
     let word = |row: &Row| match &row.done {
         None => row.body.to_string(),
@@ -191,7 +186,6 @@ fn a_step_opens_to_what_came_back_when_it_is_over() {
     };
     following.printed(2, vec![row(NOW, 3, 2, output(Some("ok"), 120), Vec::new())]);
     assert_eq!(read(&following.steps(&[]))[..2], ["  Ran make >", "    make all | … 120 earlier lines | ok"]);
-    // It stays open while the agent goes on, and closes with a click.
     following.show(Picture::of(live(&[&list[..], &[now(false, step("f", Kind::Ran, "ls"))]].concat())));
     assert_eq!(read(&following.steps(&[])).len(), 8);
     assert_eq!(following.unfold_step(2), None);
@@ -227,7 +221,6 @@ fn what_sessions_say_to_each_other_reads_as_that() {
             _ => None,
         })
         .collect();
-    // The title of the session stands behind these words.
     assert_eq!(
         read(&rows),
         [
@@ -321,12 +314,10 @@ fn an_opened_line_shows_the_steps_and_joins_those_of_one_kind() {
     numbers.sort_unstable();
     numbers.dedup();
     assert!(numbers.len() == 12 && numbers[0] > 0, "each has its own, and the line has 0");
-    // A changed list opens to what it said.
     let plan = Step { more: "- [x] Tests\n- [~] Docs\n".into(), ..step(Kind::Used, "ccd_turn update_plan") };
     let rows = opened(7, false, Steps { steps: vec![plan, step(Kind::Used, "TodoWrite")], note: None });
     assert_eq!(read(&rows), ["  Updated the plan >", "  Updated the plan"]);
     assert_eq!(read(&rows[0].done.as_ref().unwrap().inner), ["    Done Tests, Now Docs"]);
-    // A line that is only a thought opens to its words at once.
     assert_eq!(read(&opened(7, true, Steps { steps: vec![thought], note: None })), ["  In cents."]);
 }
 
@@ -349,7 +340,6 @@ fn a_message_that_grew_keeps_what_is_open_above_it() {
     assert!(new[..2] == old[..2]);
 }
 
-/// A made-up conversation that ends with a question, in a window that nobody sees.
 pub(super) fn window<'a>(
     name: &str,
     live: Live,
@@ -410,7 +400,6 @@ fn the_message_takes_the_place_of_the_live_words(cx: &mut TestAppContext) {
         };
         let (view, cx) = window(&n.to_string(), works, cx);
         if open {
-            // The thought is the only step, and opens to its words.
             view.update(cx, |view, cx| view.unfold(NOW, 2, cx));
         }
         cx.run_until_parked();
@@ -455,7 +444,6 @@ fn the_message_takes_the_place_of_the_live_words(cx: &mut TestAppContext) {
         }
         view.update(cx, |view, cx| {
             assert_eq!((view.lives, view.scroller.read(cx).item_count()), (!over, view.rows.len() + 1), "{case}");
-            // The same message again, with more in it.
             let mut answer = message(10, "agent", &format!("{}\n\nAnd in one more place.", words[0]));
             answer.worked = !open; // The line of work can lose what it opens to, and is as high as before.
             view.add(Place::From(10), Rows { rows: page(vec![answer]), ..Rows::default() }, cx);
@@ -500,7 +488,8 @@ fn what_the_agent_does_stands_between_the_messages_it_has_and_those_that_wait(cx
     let (live, both) = (words_at(cx).0, yours(cx));
     assert!(live.len() == 1 && both.len() == 2 && both[0] < live[0] && live[0] < both[1], "{both:?} around {live:?}");
 
-    // The agent works on a message before it says that it has it: one that found it at rest, or that is older than the turn.
+    // The agent works on a message before it says that it has it: one that found it at rest, or that is older than the
+    // turn.
     for (begins, since, above) in [(true, None, true), (false, Some(60), true), (false, Some(59), false)] {
         view.update(cx, |view, cx| {
             let live = Live { doing: Some(Doing::Works), words: vec!["I look.".into()], since, ..Live::default() };

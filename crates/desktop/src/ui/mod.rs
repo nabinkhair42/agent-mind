@@ -131,8 +131,8 @@ fn bind_others(cx: &mut App) {
         // In the box they would only move the cursor by its few lines.
         key("pageup", Box::new(PageUp), Some("Prompt > Input")),
         key("pagedown", Box::new(PageDown), Some("Prompt > Input")),
-        // The menu of the chosen session, or of a file or picture in a text. The kit has Shift+F10 for it; these are the key of
-        // a PC and what a Mac uses.
+        // The menu of the chosen session, or of a file or picture in a text. The kit has Shift+F10 for it; these are
+        // the key of a PC and what a Mac uses.
         key("menu", Box::new(ShowContextMenu), Some("Cards || Opens")),
         key("ctrl-enter", Box::new(ShowContextMenu), Some("Cards || Opens")),
         key("secondary-/", Box::new(menu::Shortcuts), None),
@@ -154,7 +154,8 @@ pub struct Shared {
     pub saving: Rc<Cell<bool>>,
     pub busy: Rc<RefCell<Working>>,
     pub layout: Rc<Cell<Layout>>,
-    /// While Settings are open: whether their list stands beside the page. It does in every window, until the person hides it.
+    /// While Settings are open: whether their list stands beside the page. It does in every window, until the person
+    /// hides it.
     pub listed: Rc<Cell<Option<bool>>>,
     /// The name of this computer. None until it was read.
     pub name: Rc<RefCell<Option<String>>>,
@@ -171,7 +172,8 @@ pub struct Shared {
     pub kept: Arc<Mutex<Kept>>,
     pub gone: Rc<RefCell<HashSet<PathBuf>>>,
     pub updates: Entity<updates::Updates>,
-    /// The shells that were opened, by session or by `new_task::DRAFT`. Outside the window, so they go on when it closes.
+    /// The shells that were opened, by session or by `new_task::DRAFT`. Outside the window, so they go on when it
+    /// closes.
     pub terminals: Rc<RefCell<HashMap<String, Entity<Terminals>>>>,
 }
 
@@ -244,8 +246,8 @@ impl Shared {
         next_agents(session, &self.starters.borrow())
     }
 
-    /// The other accounts that can go on with a session, only for one of this device whose agent has several. AgentMind offers
-    /// several only where the terms of the provider do not forbid it (`docs/adr/0029`).
+    /// The other accounts that can go on with a session, only for one of this device whose agent has several. AgentMind
+    /// offers several only where the terms of the provider do not forbid it (`docs/adr/0029`).
     pub fn other_accounts(&self, session: &Session) -> Vec<Other> {
         let Some((agent, own)) = session.agent.zip(session.account.as_ref()) else { return Vec::new() };
         self.backend.others(agent, own.id.as_deref())
@@ -283,8 +285,8 @@ impl Shared {
         }
     }
 
-    /// The new task became this session. Its shells go on there when it works in their folder, and end when it does not.
-    /// Returns whether there are any.
+    /// The new task became this session. Its shells go on there when it works in their folder, and end when it does
+    /// not. Returns whether there are any.
     pub fn hand_terminals(&self, session: &Session, same: bool, cx: &mut App) -> bool {
         if !same {
             self.end_terminals(new_task::DRAFT, cx);
@@ -323,7 +325,6 @@ impl Shared {
         }
     }
 
-    /// How wide the sidebar is, open or not.
     pub fn sidebar(&self) -> Pixels {
         let [least, most] = theme::SIDEBAR_WIDTHS;
         px(self.layout.get().sidebar_width).clamp(least, most)
@@ -341,7 +342,6 @@ impl Shared {
     }
 }
 
-/// Opens a session, at the message, commit or file that was found by searching.
 #[derive(Clone)]
 pub struct OpenSession {
     pub id: String,
@@ -366,7 +366,6 @@ fn header_side(shared: &Shared, window: &Window, cx: &App) -> Pixels {
     if folded(shared, window) { toggle_at(window, cx) + theme::TOGGLE + theme::CLOSE } else { theme::PAGE }
 }
 
-/// Whether the Mac's three window buttons lie in the top left corner of the page.
 fn on_mac(window: &Window) -> bool {
     cfg!(target_os = "macos") && !window.is_fullscreen()
 }
@@ -376,8 +375,8 @@ fn buttons_at_right(window: &Window, cx: &App) -> bool {
     cfg!(windows) || !window_buttons(window, cx)[1].is_empty()
 }
 
-/// A button in a title bar, or a row of them. On Windows a press there moves the window, unless something hides the bar from
-/// the pointer completely: `block_mouse_except_scroll` does not.
+/// A button in a title bar, or a row of them. On Windows a press there moves the window, unless something hides the bar
+/// from the pointer completely: `block_mouse_except_scroll` does not.
 fn in_bar(button: impl IntoElement) -> Div {
     div().flex_none().occlude().child(button)
 }
@@ -396,7 +395,8 @@ fn header(content: impl IntoElement, shared: &Shared, window: &Window, cx: &App)
         .pl(left)
         .bg(cx.theme().title_bar)
         .border_b_0();
-    // The kit's bar is never narrower than what is in it, so the content stands outside its layout. Then a long title is cut.
+    // The kit's bar is never narrower than what is in it, so the content stands outside its layout. Then a long title
+    // is cut.
     let content = h_flex().absolute().inset_0().pr(theme::NEAR).gap(px(10.)).child(content);
     div()
         .id("page-header")
@@ -434,7 +434,6 @@ fn still<V: Render>(view: &Entity<V>, window: &Window) -> AnyElement {
 #[cfg(test)]
 mod tests {
     use super::*;
-    // The kit has a `test` of its own.
     use core::prelude::v1::test;
 
     /// A bar of 200 px with a row of 50 px in it, and the place of the bar for the pointer.

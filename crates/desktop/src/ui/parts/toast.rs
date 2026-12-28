@@ -10,15 +10,14 @@ use std::collections::HashMap;
 use std::rc::Rc;
 use std::time::Duration;
 
-/// How long a toast stays that says that something worked.
 const STAYS: Duration = Duration::from_secs(5);
 const STEP: Duration = Duration::from_millis(250);
 
 type Act = Rc<dyn Fn(&mut Window, &mut App)>;
 
-/// A short message at the bottom right, for a result that the page does not show. Showing one with the same key changes the
-/// one that is there. It goes away by itself only when it says that something worked, and never under the pointer or the
-/// keyboard.
+/// A short message at the bottom right, for a result that the page does not show. Showing one with the same key changes
+/// the one that is there. It goes away by itself only when it says that something worked, and never under the pointer
+/// or the keyboard.
 pub struct Toast {
     key: SharedString,
     /// Calm is a hint, which also goes away by itself.
@@ -59,13 +58,12 @@ impl Toast {
         }
     }
 
-    /// What it is about, or why it failed.
     pub fn about(mut self, words: impl Into<SharedString>) -> Self {
         self.about = words.into();
         self
     }
 
-    /// The one thing that can be done about it. It also closes the toast.
+    /// It also closes the toast.
     pub fn act(mut self, verb: &'static str, act: impl Fn(&mut Window, &mut App) + 'static) -> Self {
         self.act = Some((verb, Rc::new(act)));
         self
@@ -87,8 +85,8 @@ impl Toast {
             self
         });
         cx.default_global::<Toasts>().all.insert(key.clone(), toast.downgrade());
-        // The kit stacks them, moves them and tells a screen reader that this is an alert. It would close them by a clock of
-        // its own, which cannot be started later.
+        // The kit stacks them, moves them and tells a screen reader that this is an alert. It would close them by a
+        // clock of its own, which cannot be started later.
         let note = Notification::new()
             .id1::<Toast>(ElementId::Name(key))
             .autohide(false)

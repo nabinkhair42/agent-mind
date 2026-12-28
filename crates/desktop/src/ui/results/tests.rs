@@ -1,6 +1,5 @@
 use super::*;
 use agentmind_desktop::graph::State;
-// The kit has a `test` of its own.
 use core::prelude::v1::test;
 
 pub fn session(id: &str, title: &str) -> Arc<Session> {

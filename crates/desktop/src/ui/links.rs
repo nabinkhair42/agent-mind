@@ -1,5 +1,5 @@
-//! The links in a conversation, and the card below the one that the pointer rests on. An agent wrote the link, so a card
-//! says where it really leads. Only a pull request or an issue on GitHub is looked up, see `github::Address`.
+//! An agent wrote the link, so its card says where it really leads. Only a pull request or an issue on GitHub is looked
+//! up, see `github::Address`.
 
 use super::files::{Files, InFile, InPicture, Spot};
 use super::now;
@@ -15,9 +15,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-/// How long the pointer rests on a link before its card comes.
 const REST: Duration = Duration::from_millis(400);
-/// How long an answer counts.
 const FRESH: Duration = Duration::from_secs(60);
 
 /// Whether a click may give it to the browser.
@@ -25,7 +23,6 @@ pub fn is_web(url: &str) -> bool {
     url.starts_with("https://") || url.starts_with("http://")
 }
 
-/// What the texts of one page share.
 #[derive(Clone)]
 pub struct Rich {
     pub files: Entity<Files>,
@@ -212,7 +209,7 @@ impl LinkCard {
         .detach();
     }
 
-    /// The card of a pull request or an issue. It is as high while it waits, so nothing jumps.
+    /// It is as high while it waits, so nothing jumps.
     fn item(&self, address: &Address, item: Option<&Item>, cx: &App) -> Div {
         let theme = cx.theme();
         let blank = |width: Pixels, height: Pixels| {
@@ -357,7 +354,6 @@ impl Render for LinkCard {
             .text_color(theme.foreground)
             .child(content)
             .test_support();
-        // Near the bottom of the window it stands above the link.
         let fits = link.bottom() + theme::LINK_CARD + theme::APART * 3. < window.viewport_size().height;
         let (corner, y) = if fits {
             (Anchor::TopLeft, link.bottom() + theme::TIGHT)
@@ -372,7 +368,6 @@ impl Render for LinkCard {
 #[cfg(test)]
 mod tests {
     use super::*;
-    // The kit has a `test` of its own.
     use core::prelude::v1::test;
 
     #[test]

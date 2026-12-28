@@ -1,5 +1,4 @@
-//! The files and pictures that an agent names in its text, on this computer or on another one of the same person. Which of
-//! them open, `agentmind_engine::files` says, and nothing is fetched from the internet.
+//! Which files open, `agentmind_engine::files` says. Nothing is fetched from the internet.
 
 mod in_chat;
 mod in_text;
@@ -29,10 +28,9 @@ const DRAWN: Duration = Duration::from_secs(1);
 /// The longest side in memory of a small one, which fills `theme::SENT` on a sharp screen also when it is not square.
 const SMALL: u32 = 320;
 
-/// So many small ones, in the same way.
 const SMALL_KEPT: usize = 60;
-/// A picture that could not be shown is tried again after this time, when it is looked at. The agent may have been writing
-/// it, or the other device was away.
+/// A picture that could not be shown is tried again after this time, when it is looked at. The agent may have been
+/// writing it, or the other device was away.
 const AGAIN: Duration = Duration::from_secs(10);
 
 /// Someone wants to see what became of a file that the session changed, and the line that was named.
@@ -83,7 +81,6 @@ pub struct Files {
     failed: HashMap<String, Instant>,
     /// The teammate's computer that the session is on.
     computer: Option<String>,
-    /// The small pictures of the person's messages, and those that came back from steps.
     small: HashMap<Whose, Small>,
     /// A teammate's computer is asked for those of one message at a time.
     asking: bool,
@@ -104,7 +101,6 @@ struct Small {
     known: bool,
     reading: bool,
     asked: Option<Instant>,
-    /// They were near the screen.
     near: Option<Instant>,
 }
 
@@ -174,7 +170,6 @@ impl Files {
         }
     }
 
-    /// The pointer came to it.
     fn look(&mut self, path: String, cx: &mut Context<Self>) {
         let (Some(at), from) = (self.at.clone(), self.from.clone()) else { return };
         cx.spawn(async move |this, cx| {
@@ -211,7 +206,6 @@ impl Files {
         .detach();
     }
 
-    /// Reads a picture that will soon be on the screen.
     pub fn prepare(&mut self, url: &str, cx: &mut Context<Self>) {
         if !self.pictures.contains_key(url) {
             self.read(url, cx);
@@ -257,7 +251,6 @@ impl Files {
         }
     }
 
-    /// Reads the pictures of a person's message that will soon be on the screen.
     pub fn prepare_sent(&mut self, message: i64, backend: &Arc<Backend>, cx: &mut Context<Self>) {
         let (backend, there) = (backend.clone(), self.computer.is_some());
         // Without an answer from there its words stay.
@@ -483,7 +476,6 @@ fn tip(whole: String, says: impl Fn(&App) -> String + 'static) -> impl Fn(&mut W
     }
 }
 
-/// What names a file: the pointer on it says what a click does, and the click does it.
 pub fn leads(files: &Entity<Files>, path: String, line: Option<u32>, on: Stateful<Div>, cx: &App) -> Stateful<Div> {
     let shown = shown_path(&path);
     let whole = line.map_or(shown.clone(), |line| format!("{shown}:{line}"));

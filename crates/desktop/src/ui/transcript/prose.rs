@@ -1,5 +1,3 @@
-//! How the words of a message look: Markdown, with links to files and sessions.
-
 use super::Transcript;
 use super::rows::Row;
 use crate::theme;
@@ -18,7 +16,6 @@ use gpui_kit::component::{ActiveTheme as _, Icon, h_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
-/// The text of a row, which is ready near the view.
 pub(super) fn text_of(row: &Row, view: &Entity<Transcript>, cx: &App) -> TextView {
     let (text, from) = match view.read(cx).texts.get(&row.id()) {
         Some(ready) => (TextView::new(&ready.text), Some((ready.text.clone(), ready.body.clone()))),
@@ -30,8 +27,7 @@ pub(super) fn text_of(row: &Row, view: &Entity<Transcript>, cx: &App) -> TextVie
     prose(text, from, view, &view.read(cx).rich, Some(row.key), cx)
 }
 
-/// Markdown as the conversation shows it. `from` is the state and the source of a text that is ready, and `message` the one
-/// whose text it is.
+/// `from` is the state and the source of a text that is ready, and `message` the one whose text it is.
 pub fn prose(
     text: TextView,
     from: Option<(Entity<TextViewState>, SharedString)>,
@@ -54,7 +50,6 @@ pub fn prose(
         .style(
             TextViewStyle::default()
                 .code_block(StyleRefinement::default().border_0().rounded(theme::SURFACE_RADIUS))
-                // As in Tallwatch: a quiet frame, the names of the columns on a tint, and one line between the rows.
                 .table(
                     wide.font_features(theme::numbers())
                         .border_color(theme.border)
@@ -67,7 +62,6 @@ pub fn prose(
                         .text_color(theme.muted_foreground)
                         .font_weight(FontWeight::MEDIUM),
                 )
-                // A short cell beside a long one stands at the first line of that, where the eye reads on.
                 .table_cell(
                     StyleRefinement::default()
                         .border_color(transparent_black())
@@ -110,7 +104,6 @@ pub fn prose(
     rich.show(text, from, message.map(|message| view.read(cx).spot(message, cx)))
 }
 
-/// A session that a person named in a message.
 #[derive(Clone)]
 struct InSession(Entity<Transcript>);
 

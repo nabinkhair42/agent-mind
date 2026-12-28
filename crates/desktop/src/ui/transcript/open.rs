@@ -1,5 +1,3 @@
-//! Opens and closes the work of a turn, its steps and long messages.
-
 use super::rows::{Row, Shown, What};
 use super::rows::{opened, printed, said, under};
 use super::{NOW, Transcript};
@@ -83,7 +81,6 @@ impl Transcript {
         }
     }
 
-    /// Reads what stands below a row that was just opened: what the agent did before a message, or what came back from a step.
     fn look_up(
         &mut self,
         key: i64,

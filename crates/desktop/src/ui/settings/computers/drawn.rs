@@ -1,5 +1,3 @@
-//! What the page shows: this computer, the others of the team, and how to connect one.
-
 use super::{Act, CONNECTED, Computers, Doing, Invite};
 use crate::theme;
 use crate::ui::parts::{self, Tone};
@@ -269,13 +267,11 @@ pub(super) fn state(word: &'static str, link: &Link, cx: &App) -> Div {
     parts::badge(tone, word, cx)
 }
 
-/// The button for what is seldom done with a computer.
 pub(super) fn more(id: impl Into<ElementId>, name: &str, cx: &App) -> Button {
     let icon = Icon::new(IconName::Ellipsis).text_color(cx.theme().muted_foreground);
     parts::icon(id, icon, "More").accessibility_label(format!("More for {name}"))
 }
 
-/// Two computers that are not connected yet.
 pub(super) fn drawing(cx: &App) -> Div {
     let quiet = cx.theme().muted_foreground;
     let device = |icon: assets::IconName| Icon::new(icon).with_size(theme::DRAWING);

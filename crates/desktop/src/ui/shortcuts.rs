@@ -1,5 +1,3 @@
-//! The keyboard shortcuts of the main features, and what the person changed of them in Settings.
-
 use super::{
     FindFile, NewTask, NextSession, NextTab, OpenSettings, PreviousSession, PreviousTab, Search, ShowChanges,
     ShowFiles, ToggleChanges, ToggleSidebar, ToggleTerminal, WidenPanel, menu, terminal,
@@ -234,7 +232,6 @@ fn spelled(action: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    // The kit has a `test` of its own.
     use core::prelude::v1::test;
     use gpui_kit::TestAppContext;
 
@@ -309,7 +306,6 @@ mod tests {
                 (of("Search"), Some("no-such-keys".into())),
                 (of("Settings"), Some(String::new())),
                 (of("Files"), Some("a".into())),
-                // A choice of the person goes before a default.
                 (of("Changes"), Some(main_key("n").unparse(cx.platform_info().os))),
                 ("agentmind::Later".into(), None),
             ];

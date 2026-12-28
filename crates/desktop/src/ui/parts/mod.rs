@@ -1,5 +1,5 @@
-//! The parts that every page shares: buttons, the sign of a state, toasts, and the shapes of what still loads. Their
-//! sizes and states are those of Tallwatch, on top of the kit's controls. What each color means stands in docs/design.md.
+//! Sizes and states are those of Tallwatch, on top of the kit's controls. What each color means stands in
+//! docs/design.md.
 
 mod toast;
 
@@ -130,7 +130,6 @@ pub fn cap(face: impl IntoElement, cx: &App) -> Div {
     cap.text_color(theme.muted_foreground).when(!theme.is_dark(), |d| d.shadow_xs()).child(face)
 }
 
-/// What stands on each key of a shortcut: signs on a Mac, words on Windows and Linux.
 fn faces(keys: &Keystroke) -> Vec<String> {
     let held = &keys.modifiers;
     let held = [(held.control, "ctrl"), (held.alt, "alt"), (held.shift, "shift"), (held.platform, "cmd")];
@@ -177,7 +176,8 @@ pub fn keyed(button: impl IntoElement, words: impl Into<SharedString>, action: &
     })
 }
 
-/// A tooltip right above a part, in the middle: at the pointer it would lie over the text. In the top row it stands below.
+/// A tooltip right above a part, in the middle: at the pointer it would lie over the text. In the top row it stands
+/// below.
 pub fn above(part: Stateful<Div>, tip: impl Fn() -> Tooltip + 'static) -> Stateful<Div> {
     let place = Rc::new(Cell::new(Bounds::default()));
     let now = place.clone();
@@ -216,8 +216,8 @@ pub fn outline(cx: &App) -> BoxShadow {
     }
 }
 
-/// What a click opens and is no button, such as a file named in a text: Tab comes to it too, and Enter does what the click
-/// does. A click leaves the keyboard where the person writes.
+/// What a click opens and is no button, such as a file named in a text: Tab comes to it too, and Enter does what the
+/// click does. A click leaves the keyboard where the person writes.
 pub fn reached<E: StatefulInteractiveElement>(part: E, cx: &App) -> E {
     part.tab_index(0)
         .key_context("Opens")
@@ -231,8 +231,8 @@ pub fn ringed(focus: &FocusHandle, window: &Window, cx: &App) -> Option<Div> {
     ringed.then(|| div().absolute().inset_0().border_1().border_color(cx.theme().ring))
 }
 
-/// The one row above something that was opened from a list: the way back, what it is, and what stands at its end. Only the
-/// title gives way. `about` says more in its tooltip, and `within` stands beside it while there is room.
+/// The one row above something that was opened from a list: the way back, what it is, and what stands at its end. Only
+/// the title gives way. `about` says more in its tooltip, and `within` stands beside it while there is room.
 pub fn opened(
     back: Option<(&'static str, Button)>,
     title: &str,
@@ -294,7 +294,8 @@ pub fn back(
     Some((words, untold("back", IconName::ChevronLeft, words).on_click(back)))
 }
 
-/// A question before something happens, with `verb` on its button. It comes in the middle of the window and does not move.
+/// A question before something happens, with `verb` on its button. It comes in the middle of the window and does not
+/// move.
 pub fn asking(
     alert: AlertDialog,
     title: impl Into<SharedString>,
@@ -355,12 +356,12 @@ pub fn asking_to_lose(
     asking(alert, title, about, verb, cx).ok_variant(ButtonVariant::Danger)
 }
 
-/// For a row, a sentence or a toast.
 pub fn small(button: Button) -> Button {
     button.h(theme::SMALL_BUTTON).rounded(theme::MENU_ROW_RADIUS)
 }
 
-/// A button that starts something. While that runs, its icon is a spinner of the same size, and it cannot be pressed again.
+/// A button that starts something. While that runs, its icon is a spinner of the same size, and it cannot be pressed
+/// again.
 pub fn starts(button: Button, icon: impl Into<Icon>, running: bool) -> Button {
     // An icon has more space of its own than a letter. The button would cut off what is moved out of its content.
     let button = button.pl(theme::BUTTON_SIDE - px(2.));
@@ -543,8 +544,8 @@ pub fn shape(
     if *late.read(cx) { draw(cx) } else { div().size_full().into_any_element() }
 }
 
-/// One bar of such a shape, in the place of a line of text. It fades in and out quietly, and stands still when the system
-/// asks for less motion.
+/// One bar of such a shape, in the place of a line of text. It fades in and out quietly, and stands still when the
+/// system asks for less motion.
 pub fn bar(width: impl Into<DefiniteLength>, cx: &App) -> Skeleton {
     Skeleton::new().w(width.into()).h(theme::CLOSE).rounded(theme::SMALL_RADIUS).bg(cx.theme().sidebar_accent)
 }

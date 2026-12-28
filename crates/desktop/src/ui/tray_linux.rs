@@ -1,5 +1,4 @@
-//! The icon in the tray on Linux, over the StatusNotifierItem protocol on D-Bus. AgentMind goes on behind it when its window
-//! is closed. Where no tray shows it, closing the window quits.
+//! Over the StatusNotifierItem protocol on D-Bus. Where no tray shows the icon, closing the window quits.
 
 use agentmind_desktop::settings::IN_TRAY;
 use gpui_kit::{App, AppContext as _, QuitMode};

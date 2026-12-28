@@ -1,5 +1,3 @@
-//! The commits of a session. Opening one shows its changes in the same place, with a way back.
-
 use super::parts::{self, Lit};
 use super::{Back, Down, Open, Up, secret, still};
 use crate::changes_view::{Changes, Of, Place, Source, note};
@@ -14,13 +12,11 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 pub struct Commits {
-    /// None until they have been read.
     list: Option<Vec<Commit>>,
     today: String,
     session: String,
     place: Place,
     selected: usize,
-    /// The pointer is over the list, so the selected row is lit.
     pointed: bool,
     open: Option<Commit>,
     changes: Entity<Changes>,
@@ -152,7 +148,6 @@ impl Commits {
             .child(div().flex_1().min_w_0().child(secret::line("commit", &message, cx)))
             .child(facts)
             .tooltip(move |window, cx| Tooltip::new(whole.clone()).max_w(theme::DIALOG_WIDTH).build(window, cx))
-            // One lit row for the pointer and the arrow keys together.
             .on_mouse_move(cx.listener(move |this, _, _, cx| {
                 if this.selected != ix || !this.pointed {
                     (this.selected, this.pointed) = (ix, true);

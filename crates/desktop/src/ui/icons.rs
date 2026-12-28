@@ -1,5 +1,3 @@
-//! The kit's icons, and the marks of the agents.
-
 use crate::theme;
 use agentmind_desktop::graph::{Agent, Session};
 use agentmind_desktop::words;
@@ -95,7 +93,6 @@ gpui_kit::assets::icon_assets!(
     ]
 );
 
-/// How strong the part of a sign is that has no light.
 const DIM: f32 = 0.25;
 
 pub struct Icons;
@@ -117,8 +114,9 @@ pub fn agentmind() -> Icon {
     Icon::empty().path("agentmind.svg")
 }
 
-/// From one strength to another and back. Only the picture that is there gets another strength, so no view is drawn again,
-/// and few frames are enough. It stands at `from` for somebody who wants less motion, and in a window that nobody sees.
+/// From one strength to another and back. Only the picture that is there gets another strength, so no view is drawn
+/// again, and few frames are enough. It stands at `from` for somebody who wants less motion, and in a window that
+/// nobody sees.
 fn fades(from: f32, to: f32) -> TimedTransformation {
     let of = Transformation::alpha;
     TimedTransformation::new(Duration::from_millis(1800))

@@ -1,5 +1,3 @@
-//! The keyboard shortcuts of the main features. A click on one records the next keys.
-
 use super::super::parts;
 use super::super::shortcuts::{self, FEATURES, Feature};
 use super::{Page, card, heading, say};

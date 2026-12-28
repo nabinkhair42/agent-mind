@@ -1,7 +1,6 @@
 use super::*;
 use alacritty_terminal::grid::Dimensions as _;
 use alacritty_terminal::index::{Column, Point as Place};
-// The kit has a `test` of its own.
 use core::prelude::v1::test;
 use std::time::{Duration, Instant};
 

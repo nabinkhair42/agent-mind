@@ -1,5 +1,3 @@
-//! What stands in a conversation, row by row.
-
 use super::Transcript;
 use super::drawn::message;
 use crate::theme;
@@ -42,7 +40,6 @@ pub struct Row {
     pub(super) at: Option<String>,
     /// All that the person sent, with the quotes below it. None when the graph has only the beginning.
     pub(super) asked: Option<SharedString>,
-    /// The words that the person sent, to know them again.
     pub(super) plain: Option<Arc<str>>,
     /// The time and length of the turn that ended with this message.
     pub(super) ended: Option<SharedString>,
@@ -59,7 +56,6 @@ pub struct Told {
 }
 
 impl Row {
-    /// It is a bubble, which has more space above it.
     pub(super) fn asks(&self) -> bool {
         self.you && self.told.is_none()
     }
@@ -89,7 +85,6 @@ pub enum What {
         label: SharedString,
         thought: bool,
     },
-    /// Another agent or another model has the conversation from here on.
     GoesOn(Option<Agent>, SharedString),
     Step(Shown),
     /// What a thought says, which is the body of its row.
@@ -109,7 +104,6 @@ pub enum What {
     Todos(Vec<Todo>),
 }
 
-/// One step in the words of the window, such as "Changed", "cart.rs" and "in src".
 #[derive(Clone, PartialEq)]
 pub struct Shown {
     pub(super) kind: Kind,
@@ -121,7 +115,6 @@ pub struct Shown {
     pub(super) to: Option<String>,
     pub(super) rest: SharedString,
     pub(super) took: SharedString,
-    /// The last lines of a failed one.
     pub(super) last: SharedString,
     /// The path of the file, as the graph has it.
     pub(super) file: Option<String>,
@@ -131,12 +124,11 @@ pub struct Shown {
     pub opens: Option<String>,
 }
 
-/// What the agent said last, since the person did.
 pub(super) fn said(rows: &[Row]) -> Vec<&str> {
     rows.iter().rev().filter(|row| row.done.is_none()).take_while(|row| !row.you).map(|row| row.body.as_str()).collect()
 }
 
-/// What the agent does and says now, as the messages before it look, and the free space at its end.
+/// With the free space at its end.
 pub(super) fn live(
     rows: &[Row],
     live: &Following,
@@ -181,7 +173,6 @@ pub(super) fn live(
     )
 }
 
-/// A part of a conversation, and whether there are messages before and after it.
 #[derive(Default)]
 pub(super) struct Rows {
     pub(super) rows: Vec<Row>,
@@ -266,19 +257,18 @@ pub(super) fn shown(text: &str, skills: &HashSet<String>) -> SharedString {
     secret::markdown(&mention::told(text, skills)).into()
 }
 
-/// What Copy gives below a message: a person's, or an answer, which is the last thing the agent said before the person did.
+/// Below a message of the agent only when it is an answer: the last thing it said before the person did.
 pub(super) fn copied(rows: &[Row], ix: usize) -> Option<&SharedString> {
     let next = rows[ix + 1..].iter().find(|row| row.done.is_none());
     rows[ix].copy.as_ref().filter(|_| rows[ix].you || next.is_none_or(|next| next.you))
 }
 
-/// The end of the rows that close with the one at `ix`.
 pub(super) fn under(rows: &[Row], ix: usize) -> usize {
     let depth = |row: &Row| row.done.as_ref().map_or(0, |done| done.depth);
     ix + 1 + rows[ix + 1..].iter().take_while(|row| depth(row) > depth(&rows[ix])).count()
 }
 
-/// The rows of the last message as they were read again. What is open there stays open.
+/// What is open in the last message stays open when it is read again.
 pub(super) fn renewed(old: &[Row], mut new: Vec<Row>) -> Vec<Row> {
     if let Some(Done { open: Some(true), inner, what, .. }) = old.first().and_then(|row| row.done.as_ref())
         && let Some(done) = new.first_mut().and_then(|row| row.done.as_mut())
@@ -369,8 +359,8 @@ pub(super) fn text(key: i64, n: usize, depth: usize, thought: &Step) -> Row {
     Row { body: secret::markdown(&thought.more).into(), ..row(key, n, depth, What::Text, Vec::new()) }
 }
 
-/// A row for each step, and one for many of the same kind. Its number comes from its place, so it stays the same while more
-/// steps follow. Runs in the background.
+/// A row for each step, and one for many of the same kind. Its number comes from its place, so it stays the same while
+/// more steps follow. Runs in the background.
 pub fn steps(key: i64, steps: &[Now]) -> Vec<Row> {
     let one = |depth: usize, ix: usize| {
         let Now { step, runs } = &steps[ix];

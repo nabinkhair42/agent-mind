@@ -1,5 +1,4 @@
-//! What a key means to a program in the terminal. Letters are not here: they come as text, so that every keyboard and input
-//! method works.
+//! Letters are not here: they come as text, so that every keyboard and input method works.
 
 use alacritty_terminal::term::TermMode;
 use gpui_kit::{Keystroke, Modifiers};
@@ -97,8 +96,8 @@ pub fn mouse(button: u8, held: Modifiers, at: (usize, usize), pressed: bool) -> 
     format!("\x1b[<{button};{};{}{}", at.0 + 1, at.1 + 1, if pressed { 'M' } else { 'm' }).into_bytes()
 }
 
-/// Text from the clipboard. Where the program asked for it, it is told where the text begins and ends, and no text can end it
-/// early and run what follows.
+/// Text from the clipboard. Where the program asked for it, it is told where the text begins and ends, and no text can
+/// end it early and run what follows.
 pub fn pasted(text: &str, mode: TermMode) -> Vec<u8> {
     let text = text.replace("\r\n", "\r").replace('\n', "\r");
     if mode.contains(TermMode::BRACKETED_PASTE) {
@@ -111,7 +110,6 @@ pub fn pasted(text: &str, mode: TermMode) -> Vec<u8> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    // The kit has a `test` of its own.
     use core::prelude::v1::test;
 
     fn of(keys: &'static str, mode: TermMode, mac: bool) -> Option<String> {

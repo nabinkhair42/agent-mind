@@ -1,6 +1,3 @@
-//! The accounts of a provider on this computer: whose each is and signing in to it. Claude Code and Codex can have several, so
-//! theirs can be added, named and forgotten.
-
 use super::super::Shared;
 use super::super::parts;
 use super::super::popup::{Item, Opens, Row};
@@ -41,8 +38,8 @@ impl Accounts {
         Self { shared, agent, signed: BTreeMap::new(), signing: None, adding: false, failed: None }
     }
 
-    /// Asks whose each is, once it is known that the program is here: the page itself does not wait for that. The person can
-    /// have signed in elsewhere since a no.
+    /// Asks whose each is, once it is known that the program is here: the page itself does not wait for that. The
+    /// person can have signed in elsewhere since a no.
     pub fn look(&mut self, cx: &mut Context<Self>) {
         for login in self.logins() {
             if self.signed.get(&login.id) != Some(&Ok(true)) {
@@ -107,7 +104,6 @@ impl Accounts {
         cx.notify();
     }
 
-    /// Asks for another name.
     fn name(&mut self, login: Login, window: &mut Window, cx: &mut Context<Self>) {
         let now = if login.given { login.name.clone() } else { String::new() };
         let own = [&login.who.name, &login.who.email].into_iter().find(|name| !name.is_empty());
@@ -153,7 +149,6 @@ impl Accounts {
         }
     }
 
-    /// Changes the list away from the window's thread.
     fn change(&mut self, cx: &mut Context<Self>, change: impl FnOnce(&Backend) -> Reply<()> + Send + 'static) {
         self.failed = None;
         cx.notify();

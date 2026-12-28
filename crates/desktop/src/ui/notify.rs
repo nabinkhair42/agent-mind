@@ -1,5 +1,5 @@
-//! Notifications of the operating system: a session finished or needs the person. The window library talks to the system on
-//! threads of its own, asks for its permission with the first one, and does nothing in a program that is no app, as in tests.
+//! The window library talks to the system on threads of its own, asks for its permission with the first one, and does
+//! nothing in a program that is no app, as in tests.
 
 use agentmind_desktop::app::Overview;
 use agentmind_desktop::kept::Kept;
@@ -21,7 +21,6 @@ pub fn on_click(open: impl Fn(String, &mut App) + 'static, cx: &App) {
     cx.on_system_notification_response(move |clicked, cx| open(clicked.tag.to_string(), cx));
 }
 
-/// Takes in what the sessions do now, and tells what is worth it in a moment.
 pub fn see(overview: &Overview, layout: &Rc<Cell<Layout>>, kept: &Arc<Mutex<Kept>>, cx: &mut App) {
     let now = cx.background_executor().now();
     if !cx.default_global::<Told>().0.see(overview, now) {
@@ -55,7 +54,6 @@ pub fn see(overview: &Overview, layout: &Rc<Cell<Layout>>, kept: &Arc<Mutex<Kept
 mod tests {
     use super::*;
     use agentmind_desktop::graph::{Session, State};
-    // The kit has a `test` of its own.
     use core::prelude::v1::test;
 
     fn overview(state: State, needs_you: Option<&str>) -> Overview {

@@ -1,5 +1,3 @@
-//! Settings: one calm column for each page, with one thing that can be set in each row.
-
 mod accounts;
 mod agents;
 mod archived;
@@ -179,7 +177,6 @@ impl Settings {
         cx.notify();
     }
 
-    /// What happened in one session, on the page Diagnostics.
     pub fn happened(&mut self, id: &str, cx: &mut Context<Self>) {
         if let View::Diagnostics(page) = &self.view {
             page.update(cx, |page, cx| page.of_session(Some(id.into()), cx));
@@ -317,11 +314,11 @@ fn say(about: impl Into<ElementId>, note: Note, cx: &App) -> Stateful<Div> {
     let theme = cx.theme();
     let (role, color) =
         if note.is_ok() { (Role::Status, theme.muted_foreground) } else { (Role::Alert, theme::danger(theme)) };
-    let words = Some(note.unwrap_or_else(|why| why)).filter(|words| !words.is_empty()); // An empty line would be as high as one with words.
+    // An empty line would be as high as one with words.
+    let words = Some(note.unwrap_or_else(|why| why)).filter(|words| !words.is_empty());
     div().id(about).role(role).text_color(color).children(words)
 }
 
-/// The rows of a panel that are still being read, and for a screen reader what is.
 fn still_loading(id: &'static str, words: &'static str, window: &mut Window, cx: &mut App) -> AnyElement {
     let rows = v_flex().id(id).role(Role::Status).aria_label(words);
     let shape = parts::shape(id, window, cx, |cx| {

@@ -1,5 +1,3 @@
-//! How the page Usage looks: the total with the chart, the sums, the kinds of tokens and the table.
-
 use super::super::super::picker::Picker;
 use super::super::super::{icons, now, panel, parts};
 use super::super::{Page, choice, heading, say, still_loading};
@@ -73,7 +71,6 @@ impl Usage {
         let menus = self.read[self.shown].as_ref().map(|(_, computers)| {
             let agent = self.agent.read(cx).chosen(cx).map_or("", String::as_str);
             let here = self.computer.read(cx).chosen(cx).is_none_or(|id| id == HERE);
-            // Without a team there is nothing to choose.
             let from =
                 (computers.len() > 1).then(|| Picker::draw(&self.computer, "", icons::computer(here), None, false, cx));
             h_flex()
@@ -163,7 +160,6 @@ impl Usage {
         h_flex().flex_wrap().items_start().gap_x(theme::WIDE * 2.).gap_y(theme::WIDE).child(left).child(right)
     }
 
-    /// What the chart and the table have one of.
     fn each(&self) -> &'static str {
         if matches!(TIMES[self.shown].1, Past::Hours(_)) { "hour" } else { "day" }
     }
@@ -197,7 +193,6 @@ impl Usage {
                 .border_color(line)
         });
         let [one, two, three, four] = columns;
-        // A narrow window has two and two.
         let pairs = [[one, two.border_l_1()], [three.when(wide, |d| d.border_l_1()), four.border_l_1()]];
         let [first, second] = pairs.map(|pair| h_flex().flex_1().min_w_0().items_stretch().children(pair));
         let card = panel::card(cx).id("totals").role(Role::Group).aria_label("Totals").when(wide, |d| d.flex_row());
@@ -239,7 +234,6 @@ impl Usage {
         let bar = div()
             .flex()
             .w_full()
-            // The track around the parts.
             .h(theme::KINDS + px(6.))
             .p(px(2.))
             .gap(px(2.))
@@ -363,7 +357,6 @@ fn provider(name: &str) -> (Option<Agent>, String) {
     (agent, account.map_or(called.into(), |account| format!("{called} · {account}")))
 }
 
-/// The name and the icon of an agent in the menu, and the icon for all of them.
 pub(super) fn agent_row(name: &str) -> (SharedString, Icon) {
     let (agent, called) = provider(name);
     (called.into(), if name.is_empty() { Icon::new(assets::IconName::Bot) } else { icons::agent(agent) })

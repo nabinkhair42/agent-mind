@@ -1,5 +1,3 @@
-//! The marks at the left of a conversation: one short line for each question, with a card that says what it was.
-
 use super::transcript::{Moved, Transcript};
 use super::{Down, Open, Shared, Up, secret};
 use crate::theme::{self, Mark};
@@ -73,7 +71,7 @@ impl Marks {
         cx.notify();
     }
 
-    /// Reads what was asked since. The task is dropped when another session opens.
+    /// The task is dropped when another session opens.
     pub fn refresh(&mut self, cx: &mut Context<Self>) {
         let (Some(session), backend) = (self.session.clone(), self.shared.backend.clone()) else { return };
         let from = self.questions.last().map(|q| q.key);
@@ -120,7 +118,6 @@ impl Marks {
         }
     }
 
-    /// How many marks fit. A card at either end still stays on the page.
     fn fit(&self) -> f32 {
         let room = (self.page.get().size.height - theme::HEADER * 2.).min(theme::MARKS).max(px(0.));
         (room / theme::MARK_STEP).floor().min(self.questions.len() as f32)
@@ -281,7 +278,8 @@ impl Render for Marks {
             // The keyboard stays where the person writes.
             .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
             .when(count as f32 > fit, |d| {
-                // It covers the conversation, which would take the wheel first. Without more marks the wheel goes on to it.
+                // It covers the conversation, which would take the wheel first. Without more marks the wheel goes on to
+                // it.
                 d.occlude().on_scroll(cx.listener(move |this, event: &ScrollEvent, _, cx| {
                     let by = event.delta.pixel_delta(theme::MARK_STEP).y / theme::MARK_STEP;
                     this.scroll = marks::within(this.scroll - by, fit, count);
@@ -301,7 +299,6 @@ impl Render for Marks {
 
         let seen = transition("card", if active.is_some() { 1. } else { 0. }, Transition::new(MOTION), window, cx);
         let card = (seen > 0.).then(|| {
-            // Its middle is at the mark, however many lines it has.
             let middle = top + from_top(self.card, self.scroll) + theme::MARK_STEP / 2.;
             let place = div()
                 .absolute()

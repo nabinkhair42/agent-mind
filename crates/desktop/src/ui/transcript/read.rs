@@ -1,5 +1,3 @@
-//! Asks for the messages in the background, and gets them ready to draw.
-
 use super::rows::{Row, Rows, What, renewed, rows, said};
 use super::{AHEAD, Transcript, land};
 use crate::ui::live::Following;
@@ -18,7 +16,6 @@ pub(super) const READ_AT: f32 = 0.25;
 pub(super) struct Ready {
     pub(super) body: SharedString,
     pub(super) text: Entity<TextViewState>,
-    /// Until it was read for the first time.
     _wait: Option<Subscription>,
 }
 
@@ -56,8 +53,8 @@ impl Transcript {
         }));
     }
 
-    /// Finds out which of these messages have steps to open, where that takes longer: on a teammate's computer, and in a
-    /// transcript that an older AgentMind read. The conversation is there meanwhile.
+    /// Finds out which of these messages have steps to open, where that takes longer: on a teammate's computer, and in
+    /// a transcript that an older AgentMind read. The conversation is there meanwhile.
     fn add_work(&self, session: String, page: Page, cx: &mut Context<Self>) {
         let (backend, id) = (self.shared.backend.clone(), session.clone());
         cx.spawn(async move |this, cx| {
@@ -158,8 +155,8 @@ impl Transcript {
                 .live
                 .as_ref()
                 .is_some_and(|live| live.new_words(&said(&self.rows)).any(|(still, _)| still == *key));
-            // shortcut: words that became the end of a longer message move up by the height of the line above them, hold
-            // them by their end when the list can do that.
+            // shortcut: words that became the end of a longer message move up by the height of the line above them,
+            // hold them by their end when the list can do that.
             let Some(ix) = self
                 .rows
                 .iter()
@@ -179,17 +176,16 @@ impl Transcript {
         }
     }
 
-    /// Where the live words stand, when somebody further up reads them: they begin in the view, or nothing else does. The
-    /// list itself holds what stands at the top, or its end, but the steps above the words fold into one line.
+    /// Where the live words stand, when somebody further up reads them: they begin in the view, or nothing else does.
+    /// The list itself holds what stands at the top, or its end, but the steps above the words fold into one line.
     fn held(&self, cx: &App) -> Option<Pixels> {
         let drawn = self.drawn.borrow();
         let only = !drawn.rows.iter().any(|(_, y)| *y > drawn.start);
         drawn.words.filter(|y| self.lives && (only || *y >= drawn.start) && self.scroller.read(cx).is_scrolled_up())
     }
 
-    /// Keeps the texts ready that are near the view, and lets go of all others.
-    // shortcut: a jump of more than `AHEAD` rows can still meet a long text that was not read, prepare its place when that
-    // is seen to matter.
+    // shortcut: a jump of more than `AHEAD` rows can still meet a long text that was not read, prepare its place when
+    // that is seen to matter.
     pub(super) fn prepare(&mut self, cx: &mut Context<Self>) {
         let (rows, top) = (self.rows.clone(), self.scroller.read(cx).logical_scroll_top().item_ix);
         let (first, last) =

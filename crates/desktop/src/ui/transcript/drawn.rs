@@ -1,5 +1,3 @@
-//! How the messages of a conversation look, and its end.
-
 use super::done::{done, to_session};
 use super::prose::text_of;
 use super::rows::{Row, Told, copied, live};
@@ -14,7 +12,6 @@ use gpui_kit::component::{ActiveTheme as _, Icon, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
-/// A message of another agent session: one quiet line, which opens to all of it.
 fn letter(rows: &[Row], ix: usize, told: &Told, view: &Entity<Transcript>, cx: &App) -> AnyElement {
     let row = &rows[ix];
     let quiet = cx.theme().muted_foreground;
@@ -55,7 +52,6 @@ fn letter(rows: &[Row], ix: usize, told: &Told, view: &Entity<Transcript>, cx: &
         .child(div().flex().flex_1().min_w_0().child(button))
         .child(time);
     let whole = open.then(|| {
-        // Below the name, and quiet, because no person wrote it.
         let text = div().pl(theme::SMALL_ICON + theme::CLOSE).text_size(theme::BODY).opacity(0.65);
         text.line_height(relative(theme::READING_LINES)).child(text_of(row, view, cx))
     });
@@ -69,7 +65,6 @@ fn letter(rows: &[Row], ix: usize, told: &Told, view: &Entity<Transcript>, cx: &
         .into_any_element()
 }
 
-/// The space between two messages, by whether the person wrote them.
 fn between(first: bool, second: bool) -> Pixels {
     match (first, second) {
         (false, true) => theme::BEFORE_YOU,
@@ -80,8 +75,7 @@ fn between(first: bool, second: bool) -> Pixels {
     }
 }
 
-/// What the agent does now, between the messages it has and those that wait, and one quiet line. When the record has them
-/// they stand where they stood, because the line has its place also when it is empty.
+/// A message stands where it stood once the record has it, because the quiet line has its place also when it is empty.
 pub(super) fn tail(
     tail: &Tail,
     rows: &[Row],
@@ -127,7 +121,6 @@ pub(super) fn tail(
         let next = tail.sent.first().is_some_and(|(rows, _)| rows[0].you);
         (between(row.you, next) - if row.you { px(0.) } else { theme::COPY }).max(px(0.))
     });
-    // The quiet line would say the same once more.
     let working = tail.working.clone().filter(|_| now.is_none_or(|now| now.picture.line.is_none()));
     let now = now.map(|now| live(rows, now, names, view, window, cx));
     let gap = now.as_ref().filter(|_| !waiting.is_empty()).map_or(px(0.), |(_, space)| theme::BEFORE_YOU - *space);
@@ -223,7 +216,6 @@ pub(super) fn message(
     let text = text_of(row, view, cx);
     let text = div().min_w_0().text_size(theme::READING).line_height(relative(theme::READING_LINES)).child(text);
     let text = match row.you {
-        // No person wrote this, so it is no blue bubble.
         true if lead.is_some() => v_flex()
             .w_full()
             .px(theme::APART)
@@ -296,7 +288,6 @@ pub(super) fn message(
             .child(dated("said-at", said_at))
     });
     let copy = copy.map(|button| {
-        // One quiet line in the free space below the answer. The icon stands below the first letter of the text.
         h_flex()
             .absolute()
             .left(-theme::COPY_SIDE)
@@ -327,7 +318,6 @@ pub(super) fn message(
         .into_any_element()
 }
 
-/// A question and its answer, where the end of the conversation is going to be.
 pub(super) fn shape(cx: &App) -> AnyElement {
     let bars = [0.9, 0.95, 0.6].map(|width| h_flex().h(theme::CODE_LINE).child(parts::bar(relative(width), cx)));
     let question = h_flex()

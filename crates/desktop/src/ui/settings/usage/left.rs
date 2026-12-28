@@ -1,5 +1,3 @@
-//! What is left of each subscription, above the numbers of the page Usage.
-
 use super::super::super::panel;
 use super::super::named;
 use super::sign;

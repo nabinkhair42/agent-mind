@@ -1,5 +1,4 @@
 use super::*;
-// The kit has a `test` of its own.
 use alacritty_terminal::event::VoidListener;
 use alacritty_terminal::selection::{Selection, SelectionType};
 use alacritty_terminal::term::Config;
@@ -82,6 +81,5 @@ fn clearing_keeps_only_the_command() {
     let rows: Vec<_> = shown.rows.iter().filter(|row| !row.pieces.is_empty()).map(|row| texts(row)[0].1).collect();
     assert_eq!((rows, term.history_size()), (vec!["$ a long c", "ommand"], 0));
     let cursor = shown.cursor.unwrap();
-    // On Windows the line stays where it is.
     assert_eq!((cursor.line, cursor.column), (if cfg!(windows) { 3 } else { 1 }, 6));
 }

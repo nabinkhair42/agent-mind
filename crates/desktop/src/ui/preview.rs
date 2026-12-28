@@ -1,5 +1,3 @@
-//! The card that says what a session is about: beside its row in the sidebar, and at its name in a text.
-
 use super::parts::{Tone, sign};
 use super::{Shared, icons, now, secret};
 use crate::theme;
@@ -17,7 +15,7 @@ pub fn here(shared: &Shared) -> String {
     shared.name.borrow().clone().unwrap_or_else(|| app::THIS_COMPUTER.into())
 }
 
-/// What a session is about. It holds nothing to click, so the pointer goes through it.
+/// It holds nothing to click, so the pointer goes through it.
 pub fn card(session: &Session, shared: &Shared, window: &Window, cx: &App) -> Div {
     let theme = cx.theme();
     let quiet = theme.muted_foreground;
@@ -27,7 +25,6 @@ pub fn card(session: &Session, shared: &Shared, window: &Window, cx: &App) -> Di
             return div().text_color(quiet).child(text);
         }
         let tone = Tone::of(session);
-        // The dot stands beside the first line.
         let dot = div().flex_none().h(px(18.)).flex().items_center().child(sign(tone, cx));
         div().flex().gap(px(7.)).text_color(tone.color(theme)).child(dot).child(div().min_w_0().child(text))
     });

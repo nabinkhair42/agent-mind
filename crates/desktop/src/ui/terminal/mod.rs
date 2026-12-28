@@ -1,5 +1,5 @@
-//! The terminal of a session: the person's own shell in its folder. It goes on while other pages are open and while the window
-//! is closed, and ends with AgentMind. Nothing of it is stored or shared, and AgentMind never types into it by itself.
+//! The shell goes on while other pages are open and while the window is closed, and ends with AgentMind. Nothing of it
+//! is stored or shared, and AgentMind never types into it by itself.
 
 mod bar;
 mod input;
@@ -39,7 +39,8 @@ const MOVES: u8 = 32;
 pub fn bind_keys(cx: &mut App) {
     let everywhere = ["escape", "tab", "shift-tab", "shift-f10", "pageup", "pagedown"];
     cx.bind_keys(everywhere.map(|keys| KeyBinding::new(keys, NoAction, Some("Terminal"))));
-    // Ctrl with a letter is a command of the shell, but for the one that leads out of it. On a Mac the window has Cmd instead.
+    // Ctrl with a letter is a command of the shell, but for the one that leads out of it. On a Mac the window has Cmd
+    // instead.
     if !cfg!(target_os = "macos") {
         let out = parts::keys(&ToggleTerminal, cx).map(|keys| keys.unparse(cx.platform_info().os));
         let ctrl = ('a'..='z').chain(['[', ']', '\\', '/']).map(|key| format!("ctrl-{key}"));
@@ -85,10 +86,8 @@ pub struct Terminal {
     size: Option<Size>,
     /// Where its first letter was drawn, and how large a letter is.
     drawn: Option<(Point<Pixels>, Letters)>,
-    /// The same for the scrollbar.
     place: Rc<Cell<Place>>,
     focus: FocusHandle,
-    /// What an input method has not finished yet.
     composing: String,
     /// The part of a line that the wheel has gone so far.
     wheel: f32,
@@ -135,7 +134,8 @@ impl Terminal {
         cx.notify();
     }
 
-    /// The shell has ended by itself. Where nobody typed anything yet, it could not work here, and the person must hear of that.
+    /// The shell has ended by itself. Where nobody typed anything yet, it could not work here, and the person must hear
+    /// of that.
     fn over(&mut self, cx: &mut Context<Self>) {
         if self.typed {
             return self.end(cx);
@@ -144,7 +144,6 @@ impl Terminal {
         cx.notify();
     }
 
-    /// Types a command, once the shell is there.
     pub fn run(&mut self, line: String, cx: &mut Context<Self>) {
         let line = line + "\r";
         if self.shell().is_some() { self.send(line.into_bytes(), cx) } else { self.first = Some(line) }

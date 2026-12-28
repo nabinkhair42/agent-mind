@@ -1,5 +1,4 @@
-//! The end of an open conversation while its agent works: a line with a mark that moves and a word, the steps since its
-//! last message, and the words it is writing. The page of a session and that of a sub-agent have the same.
+//! The page of a session and that of a sub-agent have the same.
 
 use super::transcript::todos;
 use super::transcript::{self, Done, NOW, Row, Shown, Transcript, What};
@@ -14,7 +13,6 @@ use gpui_kit::*;
 use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
 
-/// The least time between two pictures.
 const PACE: Duration = Duration::from_millis(100);
 /// How long the line stays after the turn, for the finished message to take its place.
 const STAY: Duration = Duration::from_secs(3);
@@ -27,7 +25,6 @@ const MOST: usize = 8;
 const EARLIER: usize = usize::MAX;
 const NOTE: usize = usize::MAX - 1;
 
-/// What is drawn, prepared in the background.
 #[derive(Clone, Default, PartialEq)]
 pub struct Picture {
     pub line: Option<SharedString>,
@@ -57,7 +54,6 @@ pub struct Picture {
 impl Picture {
     pub fn of(live: Live) -> Self {
         let mut steps = live.steps;
-        // The list itself stands there.
         steps.retain(|now| !todo::ends(&now.step) && (live.todos.is_empty() || !todo::changed(&now.step)));
         if !live.thought.is_empty() {
             let title = if let Some(Doing::Thinks(title)) = &live.doing { title } else { "" };
@@ -98,11 +94,10 @@ pub struct Following {
     /// The last turn that this page saw is over. The list of sessions can take seconds to say that.
     pub ended: bool,
     came: Option<Instant>,
-    /// Tells the words of the picture apart, also when some before them are gone. No message has such a key, not even one
-    /// that is on its way.
+    /// Tells the words of the picture apart, also when some before them are gone. No message has such a key, not even
+    /// one that is on its way.
     keys: Vec<i64>,
     last_key: i64,
-    /// Only the line is there.
     folded: bool,
     open: HashSet<usize>,
     printed: HashMap<usize, Vec<Row>>,
@@ -152,7 +147,6 @@ impl Following {
         }
     }
 
-    /// One that nothing feeds.
     #[cfg(test)]
     pub fn fixed(live: Live) -> Self {
         let mut following = Self::with([Task::ready(()), Task::ready(())]);
@@ -210,7 +204,6 @@ impl Following {
         }
     }
 
-    /// Whether something is new after another second.
     pub fn second(&mut self) -> bool {
         if self.over.is_some_and(|(since, _)| since.elapsed() >= STAY) {
             self.settled();
@@ -219,7 +212,6 @@ impl Following {
         self.picture.line.is_some() && self.over.is_none() && !self.picture.still
     }
 
-    /// Whether there is anything to show, when the conversation ends with these messages of the agent.
     pub fn there(&self, said: &[&str]) -> bool {
         self.picture.line.is_some() || self.new_words(said).next().is_some()
     }
@@ -232,8 +224,8 @@ impl Following {
             .filter(|(_, words)| !said.iter().any(|body| has(body, words)))
     }
 
-    /// The steps as they stand there, when the conversation ends with these messages of the agent. It has those that led to
-    /// a message together with that one.
+    /// The steps as they stand there, when the conversation ends with these messages of the agent. It has those that
+    /// led to a message together with that one.
     pub fn steps(&self, said: &[&str]) -> Vec<Row> {
         let (rows, mut out) = (&self.picture.rows, Vec::new());
         let last = self.picture.words.last().filter(|_| self.picture.told);
@@ -265,7 +257,6 @@ impl Following {
         inner.iter().filter(|_| open).for_each(|row| self.opened(row, out));
     }
 
-    /// How many seconds it worked, without waiting for the person.
     fn seconds(&self) -> Option<i64> {
         let end = self.over.map_or_else(now, |(_, at)| at);
         Some(end - self.picture.since? - self.picture.waited).filter(|seconds| *seconds > 0 && !self.picture.still)

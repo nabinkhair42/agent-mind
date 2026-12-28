@@ -1,5 +1,3 @@
-//! What is known about a newer AgentMind, for the menu, Settings and the end of the program.
-
 use agentmind_desktop::layout::Layout;
 use agentmind_desktop::update::{New, Program, Ready, Source};
 pub use agentmind_engine::start::VERSION;
@@ -51,7 +49,6 @@ impl Updates {
         self.source.is_some()
     }
 
-    /// The version that comes with the next start.
     pub fn waiting(&self) -> Option<&str> {
         match &self.state {
             State::Ready(ready) => Some(&ready.version),
@@ -117,7 +114,6 @@ impl Updates {
         .detach();
     }
 
-    /// Sees whether a newer AgentMind was put in place of this one.
     pub fn notice(&mut self, cx: &mut Context<Self>) {
         let Some(program) = self.program.clone().filter(|_| !matches!(self.state, State::Replaced(_))) else { return };
         cx.spawn(async move |this, cx| {

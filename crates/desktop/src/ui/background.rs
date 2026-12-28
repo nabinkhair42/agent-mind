@@ -1,6 +1,3 @@
-//! What the agent of a session runs in the background, as in Claude's app: what runs now, with a button that ends it, and
-//! below that what is over. One opens to its command and what it printed.
-
 use super::parts::{self, fades};
 use super::{Shared, now, secret};
 use crate::changes_view::note;
@@ -15,7 +12,6 @@ use gpui_kit::*;
 use std::collections::{HashMap, HashSet};
 use std::time::Duration;
 
-/// How often it looks while something runs.
 const LOOK: Duration = Duration::from_secs(1);
 /// So many of those that are over stand there at first, and come with each click on "Show more".
 const MORE: usize = 10;
@@ -23,13 +19,11 @@ const MORE: usize = 10;
 pub struct Tasks {
     shared: Shared,
     session: String,
-    /// None until they were read.
     all: Option<Result<Vec<Task>, String>>,
     /// The session did something since.
     stale: bool,
-    /// What the open ones printed, by their id. None until that was read.
+    /// By their id. None until it was read.
     open: HashMap<String, Option<Output>>,
-    /// Those that a click ends.
     ending: HashSet<String>,
     failed: Option<String>,
     /// Whether those that are over are folded away, and how many of them stand there.
@@ -88,7 +82,6 @@ impl Tasks {
                 if this.session == session {
                     this.all = Some(all);
                     for (id, output) in printed {
-                        // It can have been closed meanwhile.
                         this.open.entry(id).and_modify(|now| *now = output);
                     }
                 }
@@ -299,7 +292,6 @@ impl Render for Tasks {
 #[cfg(test)]
 mod tests {
     use super::*;
-    // The kit has a `test` of its own.
     use core::prelude::v1::test;
 
     #[gpui_kit::test]

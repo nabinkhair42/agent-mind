@@ -16,7 +16,6 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use std::sync::Arc;
 
-/// One of the rows before a message, with all of them.
 pub(super) fn done(rows: &[Row], ix: usize, done: &Done, view: &Entity<Transcript>, cx: &App) -> AnyElement {
     let row = &rows[ix];
     let next = rows.get(ix + 1);
@@ -35,7 +34,6 @@ pub(super) fn done(rows: &[Row], ix: usize, done: &Done, view: &Entity<Transcrip
         .text_color(quiet);
     let place = place.when(last && next.is_some_and(|next| next.you), |d| d.pb(theme::AFTER_YOU));
     let join = || div().absolute().left(theme::SMALL_ICON / 2. - px(0.5)).w(px(1.)).bg(quiet.opacity(0.4));
-    // Half a row, without the icon and a little space.
     let half = theme::STEP / 2. - theme::SMALL_ICON / 2. - px(3.);
     let icons = done.depth == 1 && matches!(done.what, What::Step(_));
     let place = match done.depth {
@@ -86,7 +84,6 @@ pub(super) fn done(rows: &[Row], ix: usize, done: &Done, view: &Entity<Transcrip
         What::Todos(list) => {
             place.py(theme::TIGHT).child(todos::card(ElementId::from(format!("to-do-{key}-{n}")), list, cx))
         }
-        // A line through the conversation, as the checkpoint of AI Elements.
         What::GoesOn(agent, who) => {
             let line = || div().flex_1().h(px(1.)).bg(cx.theme().border);
             let label = SharedString::from(format!("{who} goes on from here"));
@@ -119,7 +116,6 @@ fn unfolds(row: &Row, done: &Done, view: &Entity<Transcript>, label: String) -> 
     })
 }
 
-/// What a program said, on a ground of its own.
 fn block(cx: &App) -> Div {
     let theme = cx.theme();
     div()
@@ -234,7 +230,6 @@ fn icon(step: &Shown) -> Icon {
     }
 }
 
-/// The name of a session in a line that opens, as a link to it when this computer knows the session.
 pub(super) fn to_session(
     session: Option<Arc<agentmind_desktop::graph::Session>>,
     title: SharedString,

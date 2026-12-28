@@ -1,5 +1,4 @@
 use super::*;
-// The kit has a `test` of its own.
 use core::prelude::v1::test;
 
 #[test]
@@ -33,7 +32,6 @@ fn the_line_waits_for_the_message_and_its_time_stands_still() {
     live.show(Picture::of(works));
     assert!(!live.ended, "the next turn runs");
 
-    // Here the message comes first, and then the end of the turn.
     let mut live = Following::fixed(Live { doing: Some(Doing::Works), ..Live::default() });
     live.arrived();
     assert!(live.there(&[]));
@@ -58,7 +56,6 @@ fn the_last_steps_stand_there_until_the_conversation_has_them() {
     live.show(Picture::of(Live { words: vec!["It works.".into()], ..Live::default() }));
     assert_eq!((live.steps(&["It builds."]).len(), live.steps(&["It works."]).len()), (21, 0));
 
-    // A thought opens to its words, and keeps its number when it is over.
     let thought = |runs| {
         let step = Step { more: "In cents.".into(), ..Step::new(Kind::Thought, "Counting") };
         Live { doing: Some(Doing::Works), steps: vec![ran(1), Now { step, runs }], ..Live::default() }

@@ -57,7 +57,6 @@ impl<T: EventListener + 'static> ScrollbarHandle for Lines<T> {
 mod tests {
     use super::super::screen::tests::term;
     use super::*;
-    // The kit has a `test` of its own.
     use core::prelude::v1::test;
 
     fn lines(printed: &str) -> Lines<alacritty_terminal::event::VoidListener> {
@@ -68,7 +67,6 @@ mod tests {
 
     #[test]
     fn the_bar_moves_the_lines() {
-        // Ten lines, of which four are seen.
         let bar = lines(&(0..10).map(|n| n.to_string()).collect::<Vec<_>>().join("\r\n"));
         assert_eq!((bar.offset().y, bar.content_size().height), (px(-120.), px(200.)));
         bar.set_offset(point(px(0.), px(-45.)));

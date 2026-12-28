@@ -1,5 +1,5 @@
-//! The icon beside the clock on Windows. AgentMind goes on behind it when its window is closed, so there has to be a way to
-//! open it again and to quit it.
+//! AgentMind goes on behind the icon when its window is closed, so there has to be a way to open it again and to quit
+//! it.
 
 use agentmind_desktop::settings::IN_TRAY;
 use gpui_kit::{App, QuitMode};

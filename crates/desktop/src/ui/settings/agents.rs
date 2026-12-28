@@ -1,5 +1,3 @@
-//! Which agents this computer has, and whether follow-ups reach them.
-
 use super::super::parts::{self, Tone};
 use super::super::{Shared, icons::mark};
 use super::accounts::Accounts;
@@ -39,7 +37,6 @@ pub struct Agents {
     failed: Option<String>,
     /// Sessions of Claude Code go on with whoever is signed in, because the person said so once.
     any_account: bool,
-    /// Of each whose program can say whose login it has.
     accounts: Vec<(Agent, Entity<Accounts>)>,
     _watch: Subscription,
 }
@@ -267,8 +264,8 @@ pub(super) fn named(agent: Agent, cx: &App) -> Div {
 impl Render for Agents {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let (mut here, mut others) = (Vec::new(), Vec::new());
-        // One with sessions here has a panel whatever its program answers. The first that may have none keeps those below it
-        // waiting, so none jumps from one place to another.
+        // One with sessions here has a panel whatever its program answers. The first that may have none keeps those
+        // below it waiting, so none jumps from one place to another.
         let sure = |(ix, state): &(usize, &Option<AgentState>)| {
             state.is_some() || !absent(Agent::ALL[*ix], &AgentState::NotFound, &self.sessions)
         };

@@ -32,7 +32,6 @@ pub fn any(text: &str) -> bool {
     !markers(text).is_empty()
 }
 
-/// "secret removed: Slack token" as a sentence.
 fn describe(name: &str) -> String {
     name.replacen("secret", "Secret", 1)
 }
@@ -107,7 +106,6 @@ fn fades(ends: impl Iterator<Item = (Range<usize>, Pixels)>, room: Pixels) -> Ve
     ends.map(|(at, x)| (at, fade(x))).filter(|(_, fade)| *fade > 0.).collect()
 }
 
-/// The same over a few lines.
 // shortcut: text with a secret stays on one line, wrap around the bar if that ever hides something that matters.
 pub fn lines(id: &'static str, text: &str, most: usize, cx: &App) -> AnyElement {
     if markers(text).is_empty() {
@@ -272,7 +270,6 @@ const IN_CODE: &str = "••••••••";
 
 #[derive(Clone, PartialEq, Debug)]
 struct Secret {
-    /// In the file's line.
     at: Range<usize>,
     /// Where it begins in the drawn one.
     drawn: usize,
@@ -407,7 +404,6 @@ impl Cover {
 #[cfg(test)]
 mod tests {
     use super::*;
-    // The kit has a `test` of its own.
     use core::prelude::v1::test;
 
     #[test]

@@ -1,5 +1,3 @@
-//! The search, as Tallwatch's command palette: a field and a list on one tray. Without a query, the latest sessions.
-
 use super::command::Says;
 use super::files::ShowFile;
 use super::settings::Page;
@@ -30,7 +28,6 @@ const PAUSE: Duration = Duration::from_millis(120);
 enum Row {
     Heading(&'static str),
     Session(Arc<Session>),
-    /// Something found in the session above it.
     Hit(Hit, Arc<Session>),
     /// The rest of what was found in that session, and how much it is when that is known.
     More(Option<usize>, Arc<Session>),
@@ -79,7 +76,6 @@ static COMMANDS: [Command; 12] = [
     Command { name: "System look", also: "theme", does: Does::Look(Look::System) },
 ];
 
-/// The commands with a word that starts as each typed one does.
 fn commands(query: &str) -> impl Iterator<Item = &'static Command> {
     let query = query.trim().to_lowercase();
     let fits = move |c: &&Command| {
@@ -131,7 +127,6 @@ pub struct Results {
     among: Option<(Root, Option<Result<Files, String>>)>,
     query: String,
     sessions: Vec<Arc<Session>>,
-    /// Those whose title, project, computer or agent matches.
     titled: Vec<Arc<Session>>,
     rows: Vec<Row>,
     sizes: Rc<Vec<Size<Pixels>>>,
@@ -235,7 +230,6 @@ impl Results {
         self.reveal();
     }
 
-    /// With the heading above the first row.
     fn reveal(&self) {
         self.scroll.scroll_to_item(if self.selected == 1 { 0 } else { self.selected }, ScrollStrategy::Nearest);
     }
@@ -359,7 +353,6 @@ impl Results {
             .aria_label(label)
             .when(matches!(self.rows[ix], Row::Hit(..) | Row::More(..)), |d| d.text_color(theme.muted_foreground))
             .when(chosen, |d| d.child(command::icon(Icon::new(IconName::Check), cx)))
-            // There is one lit row for the pointer and the arrow keys together.
             .on_mouse_move(cx.listener(move |this, _, _, cx| {
                 if this.selected != ix {
                     this.selected = ix;
@@ -424,7 +417,6 @@ pub fn palette(search: &Entity<InputState>, results: &Entity<Results>, window: &
     );
     let height = theme::PALETTE_LIST.min(window.viewport_size().height * theme::PALETTE_SHARE);
     let list = panel::card(cx).h(height).p(theme::TIGHT).child(results.clone());
-    // In place of an empty list it is said there.
     let searching = results.read(cx).searching && !results.read(cx).rows.is_empty();
     let keys = command::keys(searching.then_some("Searching…"), cx);
     v_flex().w_full().p(theme::TIGHT).gap(theme::TIGHT).child(field).child(list).child(keys)

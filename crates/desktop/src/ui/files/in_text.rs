@@ -1,5 +1,3 @@
-//! The files and pictures that the text of an answer names.
-
 use super::{Files, Spot, Which, chip, icon, leads, tip};
 use crate::theme;
 use crate::ui::picture::fit;
@@ -18,7 +16,6 @@ pub fn in_line(at: &InlineRenderContext, shown: impl IntoElement) -> Option<Inli
     Some(InlineElement::new(div().h(at.line_height()).flex().items_center().text_size(at.font_size()).child(shown)))
 }
 
-/// `src/cart.rs:42` in a sentence, and a Markdown link to a file.
 #[derive(Clone)]
 pub struct InFile(pub Entity<Files>);
 
@@ -55,16 +52,15 @@ impl MarkdownPlugin for InFile {
         let FileNode { named, label } = node.data()?;
         let (theme, opens) = (cx.theme(), self.0.read(cx).opens(&named.path));
         let shown = shown_path(&named.path);
-        // Split the shown path itself: making a name visible changes its length, and the raw one's would cut a letter in two.
+        // Split the shown path itself: making a name visible changes its length, and the raw one's would cut a letter
+        // in two.
         let (folder, name) = shown.split_at(shown.rfind(['/', '\\']).map_or(0, |at| at + 1));
         let name = div().min_w_0().truncate().text_color(theme.foreground).child(label.clone().unwrap_or(name.into()));
-        // A long folder is cut before the name of the file.
         let folder = (label.is_none() && !folder.is_empty())
             .then(|| div().min_w_0().flex_shrink(1000.).truncate().child(folder.to_string()));
         let line = named.line.filter(|_| label.is_none()).map(|line| div().flex_none().child(format!(":{line}")));
         let whole = named.line.map_or(shown.clone(), |line| format!("{shown}:{line}"));
         let chip = chip("file", icon(Some(named.kind)), cx)
-            // Words are no code.
             .when(label.is_some(), |d| d.font_family(theme.font_family.clone()).text_size(theme::BODY))
             .role(Role::Link)
             .aria_label(whole)
@@ -74,7 +70,6 @@ impl MarkdownPlugin for InFile {
     }
 }
 
-/// A picture that the agent wrote into its text: alone in a paragraph, where it is shown, or inside a sentence.
 #[derive(Clone)]
 pub struct InPicture {
     pub files: Entity<Files>,
@@ -179,10 +174,10 @@ impl PictureNode {
     }
 }
 
-/// The pictures that a text shows, as `InPicture` finds them: those that stand alone in a paragraph, and no address of the
-/// network.
-// shortcut: it knows paragraphs, lists, quotes and code between fences and no other Markdown, take the kit's own reader when
-// it can be asked without drawing.
+/// The pictures that a text shows, as `InPicture` finds them: those that stand alone in a paragraph, and no address of
+/// the network.
+// shortcut: it knows paragraphs, lists, quotes and code between fences and no other Markdown, take the kit's own reader
+// when it can be asked without drawing.
 pub(super) fn in_words(words: &str) -> Vec<PictureNode> {
     let alone = |paragraph: &str| {
         let (mut found, mut rest) = (Vec::new(), paragraph.trim());

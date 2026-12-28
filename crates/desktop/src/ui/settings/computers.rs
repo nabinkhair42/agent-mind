@@ -1,5 +1,3 @@
-//! The computers of the team, this one first, and connecting one more.
-
 mod drawn;
 mod nearby;
 
@@ -51,7 +49,6 @@ pub struct Computers {
     name_field: Entity<InputState>,
     renaming: bool,
     name_problem: Option<String>,
-    /// The button to rename, which gets the focus back.
     rename: FocusHandle,
     /// The button for the invite, which gets it when Cancel goes away.
     inviting: FocusHandle,

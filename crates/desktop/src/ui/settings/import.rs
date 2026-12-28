@@ -1,5 +1,3 @@
-//! What was imported from the agents, and where AgentMind keeps it.
-
 use super::super::{Shared, folder, now, parts};
 use super::agents::named;
 use super::{Note, Page, card, heading, line, say, still_loading};
@@ -23,7 +21,6 @@ pub struct Imports {
     shared: Shared,
     /// Where the data is and how much room it takes. None until it was measured.
     folder: Option<Result<(PathBuf, u64), String>>,
-    /// None until it was read.
     import: Option<Result<Import, String>>,
     /// It read while this page was open, so what it found is news.
     seen: bool,

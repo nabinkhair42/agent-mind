@@ -1,5 +1,3 @@
-//! What a terminal shows, as rows of text and color, and how they are drawn.
-
 use super::shell::Size;
 use crate::theme;
 use alacritty_terminal::event::EventListener;
@@ -15,7 +13,6 @@ use gpui_kit::*;
 const FAINT: f32 = 0.66;
 pub const AROUND: Pixels = px(10.);
 
-/// Letters of one kind beside each other, from this column on.
 #[derive(Clone, PartialEq, Debug)]
 pub struct Piece {
     column: usize,
@@ -49,7 +46,6 @@ pub struct Cursor {
     pub shape: CursorShape,
     pub line: usize,
     pub column: usize,
-    /// It stands on a letter of two columns.
     pub wide: bool,
     /// The letter below a block is drawn again on it.
     pub letter: String,
@@ -74,7 +70,8 @@ fn of(Rgb { r, g, b }: Rgb) -> Hsla {
 fn color(color: Color, own: &Colors, bold: bool, dark: bool) -> Hsla {
     let index = match color {
         Color::Spec(color) => return of(color),
-        // There is no bold letter in the font, so bold text of the first eight colors is bright, as terminals always did it.
+        // There is no bold letter in the font, so bold text of the first eight colors is bright, as terminals always
+        // did it.
         Color::Named(named) if bold && (named as usize) < 8 => named.to_bright() as usize,
         Color::Named(named) => named as usize,
         Color::Indexed(index) => index.into(),
@@ -181,7 +178,8 @@ pub struct Under {
     pub side: Direction,
 }
 
-/// The letters of a terminal: all as wide as the widest one of the font, and lines without a gap, so that frames are whole.
+/// The letters of a terminal: all as wide as the widest one of the font, and lines without a gap, so that frames are
+/// whole.
 #[derive(Clone)]
 pub struct Letters {
     font: Font,
@@ -312,7 +310,8 @@ fn arms(letter: char) -> impl Iterator<Item = (&'static str, f32)> {
     up.into_iter().chain(down)
 }
 
-/// The address of a page at a place, also one that goes on in the next line. Only the web: a program chooses what it prints.
+/// The address of a page at a place, also one that goes on in the next line. Only the web: a program chooses what it
+/// prints.
 pub fn link<T>(term: &Term<T>, at: Place) -> Option<String> {
     let web = |text: &str| ["https://", "http://"].into_iter().filter_map(|start| text.find(start)).min();
     if let Some(named) = term.grid()[at].hyperlink() {
@@ -348,7 +347,8 @@ pub fn link<T>(term: &Term<T>, at: Place) -> Option<String> {
     (from + url.len() >= before).then(|| url.into())
 }
 
-/// Takes away what stands above the line of the cursor, and what went out of view. A long command keeps all of its lines.
+/// Takes away what stands above the line of the cursor, and what went out of view. A long command keeps all of its
+/// lines.
 pub fn clear<T>(term: &mut Term<T>) {
     let mut first = term.grid().cursor.point.line;
     while first > 0 && term.grid()[Line(first.0 - 1)][term.last_column()].flags.contains(Flags::WRAPLINE) {
@@ -356,7 +356,8 @@ pub fn clear<T>(term: &mut Term<T>) {
     }
     term.selection = None;
     let grid = term.grid_mut();
-    // Windows keeps a page of its own behind this one and counts its lines from the top, so there the line stays where it is.
+    // Windows keeps a page of its own behind this one and counts its lines from the top, so there the line stays where
+    // it is.
     if cfg!(windows) {
         grid.reset_region(..first);
     } else {

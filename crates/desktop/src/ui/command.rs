@@ -1,5 +1,4 @@
-//! What Search and the list above the box have in common, after Tallwatch's command list: rows of one height on a raised card,
-//! one of them lit, their details at the right end, and below the card the keys that work.
+//! What Search and the list above the box have in common, after Tallwatch's command list.
 
 use super::{now, parts, secret};
 use crate::theme;
@@ -26,7 +25,6 @@ pub struct Says {
     pub name: AnyElement,
     /// Quiet details, and after them how long ago it was.
     pub beside: Option<(AnyElement, String)>,
-    /// All of it for a screen reader.
     pub label: String,
 }
 
@@ -56,8 +54,8 @@ pub fn file(file: &File, words: &str, cx: &App) -> Says {
     Says { icon: icon_of(&file.path), name: name(name_of, marks, cx), beside, label: file.path.clone() }
 }
 
-/// One row: its icon, its words, and quiet details at the right end. Of these the first is cut when it is long, never the
-/// last one.
+/// One row: its icon, its words, and quiet details at the right end. Of these the first is cut when it is long, never
+/// the last one.
 pub fn row(
     id: (&'static str, usize),
     lit: bool,

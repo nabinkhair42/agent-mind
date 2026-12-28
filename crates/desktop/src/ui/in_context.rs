@@ -1,5 +1,3 @@
-//! What stands in the context window of a session, by kind, and how it grew. It opens with the ring in the prompt box.
-
 use super::{PAGE, PageDown, PageUp, Shared, parts, scroll, settings};
 use crate::changes_view::note;
 use crate::theme;
@@ -18,7 +16,6 @@ use std::time::{Duration, Instant};
 const REST: u32 = 20;
 const LEAST_REST: Duration = Duration::from_secs(1);
 
-/// So many parts have a name on the card of the ring.
 const NAMED: usize = 3;
 
 const ABOUT: &str = "The total is what the agent wrote down. The parts are worked out from the length of each text.";
@@ -35,12 +32,10 @@ const SHOWS: [(Shows, &str); 3] = [(Shows::Added, "Added"), (Shows::Total, "Tota
 pub struct InContext {
     shared: Shared,
     session: String,
-    /// Nothing until it was read.
     found: Option<Reply<Option<Breakdown>>>,
     shows: Shows,
     width: Pixels,
     scroll: ScrollHandle,
-    /// The session did more while it was read.
     again: bool,
     reading: Option<Task<()>>,
 }
@@ -59,7 +54,6 @@ impl InContext {
         }
     }
 
-    /// Reads it, or once more after it was read.
     pub fn show(&mut self, session: &Session, cx: &mut Context<Self>) {
         if self.session != session.id {
             self.session = session.id.clone();
@@ -109,7 +103,7 @@ impl InContext {
         v_flex().gap(theme::NEAR).child(head).child(line(found, cx))
     }
 
-    /// The same line and the largest parts, for the card of the ring. None when nobody knows them.
+    /// None when nobody knows them.
     pub fn largest(&self, cx: &App) -> Option<Div> {
         let (quiet, row) = (cx.theme().muted_foreground, || h_flex().h(theme::CODE_LINE).gap(theme::CLOSE));
         let card = v_flex().gap(theme::CLOSE);

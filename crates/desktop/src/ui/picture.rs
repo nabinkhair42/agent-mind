@@ -1,5 +1,4 @@
-//! What can be done with one picture: look at it larger, copy it, save it, or find its file. Its bytes are read again for
-//! that, because only a small one is kept.
+//! The bytes of a picture are read again for all of this, because only a small one is kept.
 
 use super::files::{Spot, Which};
 use super::folder;
@@ -34,7 +33,6 @@ pub struct Shot {
 
 const GONE: &str = "It is no longer there, or is of a kind that AgentMind cannot read.";
 
-/// A picture on its way to a file, and what the dialog offers for it.
 struct Save {
     name: String,
     folder: PathBuf,
@@ -54,7 +52,6 @@ impl Shot {
         Self { among: Some((spot.clone(), which)), ..self }
     }
 
-    /// Reads it for the large view, in the background.
     pub fn load(&self) -> impl FnOnce() -> Result<Arc<RenderImage>, String> + Send + use<> {
         let fetch = self.fetch.clone();
         move || pictures::load(&fetch()?, [LONGEST; 2]).ok_or_else(|| GONE.into())
@@ -261,7 +258,6 @@ fn file_name(name: &str, bytes: &[u8]) -> String {
     format!("{}.{end}", if stem.is_empty() { "Picture" } else { stem })
 }
 
-/// As large as it is, or as the room allows.
 pub fn fit(size: Size<Pixels>, room: Size<Pixels>) -> Size<Pixels> {
     let part = (room.width / size.width).min(room.height / size.height).min(1.);
     size.map(|side| side * part)
@@ -301,7 +297,6 @@ pub fn enlarge(image: Arc<RenderImage>, shot: Shot, window: &mut Window, cx: &mu
 #[cfg(test)]
 mod tests {
     use super::*;
-    // The kit has a `test` of its own.
     use core::prelude::v1::test;
     use gpui_kit::component::Root;
 
@@ -342,7 +337,6 @@ mod tests {
         cx.simulate_new_path_selection(|_| Some(to.clone()));
         cx.run_until_parked();
         assert_eq!(std::fs::read(&to).unwrap(), jpeg);
-        // What is gone is told, and changes nothing.
         let gone = Shot::new("Shop", false, || Ok(Sent::Gone));
         cx.update(|window, cx| gone.enlarge(window, cx));
         cx.run_until_parked();
