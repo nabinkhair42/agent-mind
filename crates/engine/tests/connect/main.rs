@@ -432,7 +432,8 @@ fn asleep(root: &Path) {
     signal(&sleeper, "-STOP");
     ana.send(9, "sent into its sleep");
     until("a computer that fell asleep shows offline", 90, || ana.link() == Some(Link::Offline));
-    assert_eq!(ana.queue(9, true), [row("sent into its sleep", Some(Way::Leaving))], "it may have arrived");
+    // It shows offline a moment before the message gives up.
+    until("it may have arrived", 20, || ana.queue(9, true) == [row("sent into its sleep", Some(Way::Leaving))]);
     ana.send(9, "written while it slept");
     work(&ana.folders.claude, 1, 1);
     std::thread::sleep(Duration::from_secs(12));
