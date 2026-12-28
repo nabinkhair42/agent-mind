@@ -53,22 +53,20 @@ fn read(message: &[u8]) -> Option<Hello> {
 /// What the last looking tried and heard, for a person to send when it finds nothing. It has no names of computers, no keys
 /// and no whole addresses. Each line stands in it once, so nobody on the network can make it grow.
 #[derive(Clone, Default)]
-pub(crate) struct Log(Option<Arc<Mutex<Written>>>, Option<Instant>);
+pub(crate) struct Log(Option<(Arc<Mutex<Written>>, Instant)>);
 
 type Written = (File, HashSet<String>);
 
 impl Log {
     pub(crate) fn new(path: &Path) -> Self {
-        let log = Self(
-            File::create(path).ok().map(|file| Arc::new(Mutex::new((file, HashSet::new())))),
-            Some(Instant::now()),
-        );
+        let file = File::create(path).ok();
+        let log = Self(file.map(|file| (Arc::new(Mutex::new((file, HashSet::new()))), Instant::now())));
         log.say(format!("AgentMind {} on {} looks for computers", env!("CARGO_PKG_VERSION"), std::env::consts::OS));
         log
     }
 
     pub(crate) fn say(&self, line: String) {
-        let (Some(log), Some(begun)) = (&self.0, self.1) else { return };
+        let Some((log, begun)) = &self.0 else { return };
         let (file, said) = &mut *held(log);
         if said.len() < 300 && !said.contains(&line) {
             let _ = writeln!(file, "{:6.1} s  {line}", begun.elapsed().as_secs_f32());

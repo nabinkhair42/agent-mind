@@ -167,9 +167,7 @@ impl Names {
             // This is said only once.
             id.is_none_or(|id| notice.try_send(Seen::Gone(id)).is_ok())
         } else {
-            if !self.known.contains(name) {
-                self.known.insert(name.into());
-            }
+            self.known.insert(name.into());
             if let Some(id) = id {
                 let addrs = at.iter().map(|at| TransportAddr::Ip((*at).into()));
                 // It is said again within seconds, so it does not matter when there is no room.

@@ -52,17 +52,12 @@ impl Team {
                 Err(e) => return Delivery::NotSent(why_not(e)),
             }
         }
-        let answer = match self.answer_to::<String>(computer, &ask).await {
-            Err(Error::Unsure(_)) => return Delivery::Unsure,
-            Err(e) => return Delivery::NotSent(why_not(e)),
-            Ok(answer) => answer,
-        };
-        match answer {
-            Ok(_) => Delivery::Done,
+        match self.answer_to::<String>(computer, &ask).await {
+            Ok(Ok(_)) => Delivery::Done,
+            Err(Error::Unsure(_)) | Ok(Err(Error::Unsure(_))) => Delivery::Unsure,
             // It hung up before it read this.
-            Err(e @ Error::Cut { .. }) => Delivery::NotSent(why_not(e)),
-            Err(Error::Unsure(_)) => Delivery::Unsure,
-            Err(e) => Delivery::Refused(e.to_string()),
+            Err(e) | Ok(Err(e @ Error::Cut { .. })) => Delivery::NotSent(why_not(e)),
+            Ok(Err(e)) => Delivery::Refused(e.to_string()),
         }
     }
 

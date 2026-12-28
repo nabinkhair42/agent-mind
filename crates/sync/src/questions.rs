@@ -254,77 +254,53 @@ pub(crate) fn clean(message: &impl Serialize) -> Res<Value> {
 }
 
 pub(crate) fn check(ask: &Ask) -> Res<()> {
-    let (request, text, names) = match ask {
+    let fits = |parts: &[&str]| parts.iter().map(|part| part.len()).sum::<usize>() <= MAX_ID;
+    let valid = match ask {
         Ask::Live { .. }
         | Ask::Files { .. }
         | Ask::Move { .. }
         | Ask::Models { .. }
         | Ask::SessionModels { .. }
         | Ask::SessionModes { .. }
-        | Ask::TaskModes { .. } => return Ok(()),
+        | Ask::TaskModes { .. } => true,
         Ask::Follow { id }
         | Ask::Steps { message: id }
         | Ask::Pictures { message: id }
         | Ask::Context { session: id }
-        | Ask::SessionFiles { session: id }
-            if id.len() <= MAX_ID =>
-        {
-            return Ok(());
-        }
+        | Ask::SessionFiles { session: id } => fits(&[id]),
         Ask::Work { id, from: other }
         | Ask::Output { id, step: other }
         | Ask::StepPictures { id, step: other }
         | Ask::Stop { session: id, turn: other }
-        | Ask::Permit { session: id, id: other, .. }
-            if id.len() + other.len() <= MAX_ID =>
-        {
-            return Ok(());
+        | Ask::Permit { session: id, id: other, .. } => fits(&[id, other]),
+        Ask::Answer { session, id, answer } => {
+            fits(&[session, id]) && serde_json::to_string(answer).is_ok_and(|answer| answer.len() <= MAX_TEXT)
         }
-        Ask::Answer { session, id, answer }
-            if session.len() + id.len() <= MAX_ID
-                && serde_json::to_string(answer).is_ok_and(|answer| answer.len() <= MAX_TEXT) =>
-        {
-            return Ok(());
-        }
-        Ask::Give { file } if file.id.len() + file.name.len() <= MAX_ID => return Ok(()),
-        Ask::Choose { session, pick, .. } if session.len() <= MAX_ID => return Ok(pick.choice().check()?),
-        Ask::FindFile { session, from, path } if session.len() <= MAX_ID && from.len() + path.len() <= MAX_ID => {
-            return Ok(());
-        }
-        Ask::OpenFile { session, path, .. } if session.len() <= MAX_ID && path.len() <= MAX_ID => return Ok(()),
-        Ask::Question { session, text }
-            if session.len() <= MAX_ID && !text.trim().is_empty() && text.len() <= MAX_TEXT =>
-        {
-            return Ok(());
-        }
-        Ask::ChangedFiles { scope, .. } | Ask::Diff { scope, .. } => {
+        Ask::Give { file } => fits(&[&file.id, &file.name]),
+        Ask::Choose { session, pick, .. } => fits(&[session]) && pick.choice().check().map(|()| true)?,
+        Ask::FindFile { session, from, path } => fits(&[session]) && fits(&[from, path]),
+        Ask::OpenFile { session, path, .. } => fits(&[session]) && fits(&[path]),
+        Ask::Question { session, text } => fits(&[session]) && !text.trim().is_empty() && text.len() <= MAX_TEXT,
+        Ask::ChangedFiles { scope, .. } | Ask::Diff { scope, .. } => match scope {
             // The hash ends up on a git command line.
-            return match scope {
-                Scope::Commit(hash) if !is_id(hash) => Err("That is not a commit.".into()),
-                _ => Ok(()),
-            };
-        }
-        Ask::FollowUp { request, session, text, choice } => {
+            Scope::Commit(hash) if !is_id(hash) => return Err("That is not a commit.".into()),
+            _ => true,
+        },
+        Ask::FollowUp { request, session: at, text, choice }
+        | Ask::NewTask { request, folder: at, text, choice, .. }
+        | Ask::GoOn { request, session: at, text, choice, .. } => {
             choice.check()?;
-            (request, text, session.len())
+            if text.trim().is_empty() {
+                return Err("The message is empty.".into());
+            }
+            if text.len() > MAX_TEXT {
+                return Err(format!("The message is too long. The limit is {MAX_TEXT} bytes.").into());
+            }
+            let agent = if let Ask::NewTask { agent, .. } | Ask::GoOn { agent, .. } = ask { agent } else { "" };
+            !request.is_empty() && request.len() <= 100 && fits(&[agent, at])
         }
-        Ask::NewTask { request, agent, folder: at, text, choice }
-        | Ask::GoOn { request, agent, session: at, text, choice } => {
-            choice.check()?;
-            (request, text, agent.len() + at.len())
-        }
-        _ => return Err("The request is not valid.".into()),
     };
-    if text.trim().is_empty() {
-        return Err("The message is empty.".into());
-    }
-    if text.len() > MAX_TEXT {
-        return Err(format!("The message is too long. The limit is {MAX_TEXT} bytes.").into());
-    }
-    if request.is_empty() || request.len() > 100 || names > MAX_ID {
-        return Err("The request is not valid.".into());
-    }
-    Ok(())
+    if valid { Ok(()) } else { Err("The request is not valid.".into()) }
 }
 
 /// A person or an agent there may have written `why`, so it must not pass for a sentence of this AgentMind.
