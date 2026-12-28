@@ -6,4 +6,8 @@
 <circle cx="300" cy="171" r="25" fill="#dce8ff"/>
 <circle cx="300" cy="171" r="20" fill="#1450d8"/>
 <path d="M292 171h16m-6.500-6.500l6.500 6.500l-6.500 6.500" fill="none" stroke="#ffffff" stroke-width="2.500" stroke-linecap="round" stroke-linejoin="round"/>
+<g font-family="-apple-system, Helvetica Neue, Helvetica" font-size="13" fill="#5c616b" text-anchor="middle">
+<text x="300" y="316">If your Mac does not open AgentMind the first time, go to</text>
+<text x="300" y="336">System Settings, Privacy &amp; Security, and click Open Anyway.</text>
+</g>
 </svg>

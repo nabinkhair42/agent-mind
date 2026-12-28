@@ -78,7 +78,7 @@ When Claude Code has the add-on of an AgentMind in another folder, or of an olde
 
 ## The window of the Mac disk image
 
-`packaging/macos/image/` holds what Finder shows when the image is opened: `background.tiff`, drawn in `background.svg`, and `DS_Store`, which has the size of the window, the places of the two icons and the name of the picture. Both are stored finished, as Firefox and Chromium do it, so a build needs no more tools. They fit only a volume named `AgentMind`.
+`packaging/macos/image/` holds what Finder shows when the image is opened: `background.tiff`, drawn in `background.svg`, and `DS_Store`, which has the size of the window, the places of the two icons and the name of the picture. Both are stored finished, as Firefox and Chromium do it, so a build needs no more tools. They fit only a volume named `AgentMind`. The picture also says where Open Anyway is; take that out once the app is signed with a Developer ID.
 
 - **Another picture:** turn the SVG into a PNG of 600 x 400 and one of 1200 x 800 at 144 dpi with `sips`, and join them with `tiffutil -cathidpicheck`.
 - **Other places:** make an image with [dmgbuild](https://github.com/dmgbuild/dmgbuild) (window 600 x 400, icons of 96, centres at 160,156 and 440,156, all bars off) and take its `.DS_Store`.
