@@ -1,5 +1,3 @@
-//! The follow-ups on the tray behind the box: what each one waits for, and changing and removing them.
-
 mod moving;
 
 pub use moving::Lift;
@@ -23,24 +21,19 @@ use gpui_kit::component::{
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
-/// A follow-up on the tray while it is drawn once.
 struct Row<'a> {
     followup: &'a Followup,
-    /// It is in the box now, to be changed.
     edited: bool,
-    /// All of its text shows.
     open: bool,
     can_move: bool,
     lifted: bool,
     waits: String,
-    /// That, or that it failed.
     says: String,
     /// Why the person here cannot change it, and whether it can be removed all the same.
     fixed: Option<(String, bool)>,
 }
 
 impl Row<'_> {
-    /// What the pointer is over, for the mark that becomes a handle.
     fn group(&self) -> SharedString {
         format!("followup-{}", self.followup.id).into()
     }
@@ -75,7 +68,6 @@ impl Composer {
         }
     }
 
-    /// The mark that says what happens to it. Under the pointer it becomes a handle, but the whole row can be dragged.
     fn mark(&self, row: &Row, cx: &App) -> Stateful<Div> {
         let Row { followup, can_move, lifted, .. } = *row;
         let theme = cx.theme();
@@ -135,7 +127,6 @@ impl Composer {
             .tooltip(about)
     }
 
-    /// Its text, and why it failed. A click opens it in the box, or unfolds it.
     fn words(&self, row: &Row, place: String, cx: &Context<Self>) -> Button {
         let Row { followup, open, .. } = *row;
         let theme = cx.theme();
@@ -173,7 +164,6 @@ impl Composer {
             .min_w_0()
             .py_0()
             .px(theme::TIGHT)
-            // One that can be changed opens in the box. The others unfold.
             .when(!editable, |button| button.aria_expanded(open))
             .accessibility_label(label)
             .child(
@@ -198,7 +188,6 @@ impl Composer {
                             below(theme::danger(theme), why).when(!open, |d| d.line_clamp(2).text_ellipsis())
                         }),
                     )
-                    // The mark says it too.
                     .children((open && followup.failed.is_none()).then(|| below(quiet, format!("{}.", row.waits)))),
             )
             .on_click(cx.listener(move |this, _, window, cx| {
@@ -292,7 +281,6 @@ impl Composer {
             .children(remove)
     }
 
-    /// Gives it to the agent while that works, when the agent can take it.
     fn join(&self, followup: &Followup, cx: &Context<Self>) -> Option<AnyElement> {
         if !self.session.as_ref().is_some_and(|s| keeper::can(s, Turn::Open).now.yes()) || !queue::joins(followup) {
             return None;
@@ -320,7 +308,7 @@ impl Composer {
     ) -> impl IntoElement + use<> {
         let row = self.row(ix);
         let (id, lift) = (row.followup.id, self.lift.as_ref());
-        // The others make room for the lifted one. Nothing moves in its place, so the row under the pointer stays the same.
+        // Nothing moves in its place, so the row under the pointer stays the same.
         let top = match lift {
             Some(lift) if row.lifted => lift.by,
             Some(lift) => px(transition(
@@ -374,7 +362,6 @@ impl Composer {
                 cx.new(|_| Lifted)
             })
         });
-        // On top of the others while it is lifted.
         let slot = if row.lifted { deferred(slot).into_any_element() } else { slot.into_any_element() };
         div().w_full().flex_none().child(slot).on_prepaint({
             let this = cx.entity().downgrade();
@@ -397,13 +384,11 @@ impl Composer {
         for followup in &self.queue {
             self.rows.entry(followup.id).or_insert_with(|| cx.focus_handle());
         }
-        // It ended without a drop, or its row is gone: then everything goes back.
         if self.lift.as_ref().is_some_and(|lift| {
             !cx.has_active_drag() || self.queue.get(lift.from).is_none_or(|f| f.id != lift.id || !queue::movable(f))
         }) {
             self.lift = None;
         }
-        // The row that the keyboard comes to may be out of sight.
         let reached = self.queue.iter().position(|f| self.rows[&f.id].contains_focused(window, cx));
         let id = reached.map(|ix| self.queue[ix].id);
         if let Some(ix) = reached.filter(|_| id != self.reached && window.last_input_was_keyboard()) {
@@ -431,7 +416,6 @@ impl Composer {
             .on_drag_move(
                 cx.listener(|this, event: &DragMoveEvent<Lifted>, _, cx| this.drag(event.event.position.y, cx)),
             )
-            // Wherever the pointer lets go.
             .capture_any_mouse_up(cx.listener(|this, _, window, cx| this.drop_lifted(window, cx)))
             .on_mouse_up_out(MouseButton::Left, cx.listener(|this, _, window, cx| this.drop_lifted(window, cx)));
         let folder = self

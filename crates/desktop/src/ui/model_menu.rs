@@ -1,5 +1,4 @@
-//! What the menus of a model and of a mode hold: the models, and beside each one how hard it can think. New task and the
-//! prompt box of a session share them.
+//! The menus of models and of modes, which New task and the prompt box of a session share.
 
 use super::picker::{self, Looks};
 use super::popup::{Item, Opener, Opens, Row, Take};
@@ -16,7 +15,6 @@ use std::rc::Rc;
 pub type Pick = Rc<dyn Fn(Picked, &mut App)>;
 pub type PickMode = Rc<dyn Fn(Option<Mode>, &mut App)>;
 
-/// The models with their strengths. The first ones stand here, and the rest behind a last row.
 pub fn models(all: &[Model], now: &Picked, pick: Pick) -> Vec<Row> {
     let row = |model: &Model| {
         let same = now.model.as_ref().is_some_and(|now| now.id == model.id);
@@ -50,9 +48,8 @@ pub fn models(all: &[Model], now: &Picked, pick: Pick) -> Vec<Row> {
     main.into_iter().map(row).chain(last).collect()
 }
 
-/// The modes with what each allows, and last the one without checks, which asks before it is turned on. `free` is the line of
-/// a first row that leaves it to the agent, where that is possible. `risk` is what the question says, and `note` why there are
-/// so few.
+/// `free` is the line of a first row that leaves it to the agent. `risk` is what the question before the mode without
+/// checks says, and `note` why there are so few.
 pub fn modes(
     all: &[Mode],
     now: Option<&str>,
@@ -110,7 +107,7 @@ pub fn modes(
     rows
 }
 
-/// The words of the button: "Opus 5.5 · High". The strength is quieter.
+/// "Opus 5.5 · High".
 pub fn label(model: impl Into<SharedString>, effort: Option<String>, cx: &App) -> Div {
     let quiet = cx.theme().muted_foreground;
     h_flex()
@@ -124,7 +121,6 @@ pub struct Shown<'a> {
     /// None for the agent's own.
     pub id: Option<&'a str>,
     pub name: String,
-    /// Only its icon is left.
     pub narrow: bool,
     pub disabled: bool,
 }

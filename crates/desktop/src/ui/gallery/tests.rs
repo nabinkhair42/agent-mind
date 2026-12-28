@@ -28,7 +28,6 @@ fn step(id: &str, ix: usize) -> Place {
     Place::Shot(which, shot)
 }
 
-/// Opens one, without anything that the graph knows of its conversation, and does something with it.
 fn with(name: &str, opened: Place, cx: &mut TestAppContext, act: impl FnOnce(Entity<Gallery>, &mut VisualTestContext)) {
     let data = std::env::temp_dir().join(format!("agentmind-gallery-{name}-{}", std::process::id()));
     std::fs::create_dir_all(&data).unwrap();

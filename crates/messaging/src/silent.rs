@@ -20,14 +20,11 @@ pub enum Does {
     /// It is open and has nothing to do.
     Rests,
     Closed,
-    /// Its agent does not say it, or did not answer.
     Unknown,
 }
 
-/// Puts the last message of each session that got no answer into its queue as one that failed, so its person sees why and
-/// can send it again. `resets` says that `go_on_after_reset` looks after those that ran out of credit.
-///
-/// A closed session counts only when AgentMind gave it the message: the others were closed by their person.
+/// `resets` says that `go_on_after_reset` looks after those that ran out of credit. A closed session counts only when
+/// AgentMind gave it the message: the others were closed by their person.
 pub fn tell_silent(store: &Store, resets: bool, does: impl Fn(&str) -> Does) -> Res<()> {
     let db = &store.conn;
     db.execute_batch(SCHEMA)?;
@@ -66,8 +63,7 @@ pub fn tell_silent(store: &Store, resets: bool, does: impl Fn(&str) -> Does) -> 
     Ok(())
 }
 
-/// Puts "Continue" into the queue of each session whose agent stopped with an error on something that AgentMind gave it, as
-/// failed and with the agent's words. The others have a window of their own that says it.
+/// Only on something that AgentMind gave it: the others have a window of their own that says it.
 fn tell_errors(store: &Store) -> Res<()> {
     let ours = "WITH said(at) AS (SELECT unixepoch(max(e.at)) FROM edge e JOIN node n ON n.id = e.src
                   WHERE e.dst = 'session:' || ?1 AND e.rel = 'said_in' AND n.label = 'user')
@@ -84,8 +80,8 @@ fn tell_errors(store: &Store) -> Res<()> {
     Ok(())
 }
 
-/// Whether these are the words as their person wrote them. The graph leaves out secrets and pictures and cuts what is long,
-/// and what somebody else wrote never goes as the words of the person here.
+/// The graph leaves out secrets and pictures and cuts what is long, and what somebody else wrote never goes as the
+/// words of the person here.
 fn whole(body: &str) -> bool {
     body.len() < BODY
         && !body.contains("[secret removed: ")

@@ -9,7 +9,6 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
-/// To add the mod or take it away.
 const CHANGE: Duration = Duration::from_secs(60);
 const ADD_ON: &str = "agentmind@agentmind";
 /// The first Claude Code whose open sessions load a new add-on by themselves.
@@ -18,7 +17,7 @@ const LOADS_ALONE: &str = "2.1.339";
 type ByAccount<T> = Mutex<BTreeMap<Option<PathBuf>, (Instant, T)>>;
 static NO_MOD: ByAccount<Blocked> = Mutex::new(BTreeMap::new());
 static MODS: ByAccount<FollowUps> = Mutex::new(BTreeMap::new());
-/// Held while the mod is added or moved, so that two changes never mix.
+/// So that two changes never mix.
 static CHANGING: Mutex<()> = Mutex::new(());
 
 pub(super) fn claude_mod(own: Own) -> Res<FollowUps> {
@@ -47,13 +46,13 @@ pub(super) fn mod_in(listed: &str) -> Res<FollowUps> {
     })
 }
 
-/// Whether the open sessions of this Claude Code start a new add-on by themselves. Before, a person has to say so in each.
+/// Before that version a person has to say so in each open session.
 pub fn loads_alone(version: &str) -> bool {
     !older(version, LOADS_ALONE)
 }
 
-/// Adds the mod to every account of Claude Code, or switches it on. Only after a click of the person, whose settings
-/// change. `place` is the folder of the mod and the `agentmind` program, which Claude Code keeps. Twice is harmless.
+/// Only after a click of the person, whose settings change. `place` is the folder of the mod and the `agentmind`
+/// program, which Claude Code keeps. Twice is harmless.
 pub fn add_mod(data: &Path, place: Option<(&Path, &Path)>) -> Res<()> {
     let _one = CHANGING.lock().unwrap_or_else(|e| e.into_inner());
     let done = owns(data, Agent::Claude).iter().try_for_each(|own| add_to(own.as_deref(), place));
@@ -73,7 +72,7 @@ fn add_to(own: Own, place: Option<(&Path, &Path)>) -> Res<()> {
     }
 }
 
-/// Gives a new account the mod when the usual one has it: the person said yes to it there, and this folder is new.
+/// Only when the usual account has it: the person said yes to it there, and this folder is new.
 pub fn add_mod_to_new(own: &Path, place: Option<(&Path, &Path)>) -> Res<()> {
     let _one = CHANGING.lock().unwrap_or_else(|e| e.into_inner());
     let done = if claude_mod(None)? == FollowUps::Ready { add_to(Some(own), place) } else { Ok(()) };
@@ -81,8 +80,8 @@ pub fn add_mod_to_new(own: &Path, place: Option<(&Path, &Path)>) -> Res<()> {
     done
 }
 
-/// Moves a mod that the person added before to this AgentMind, when Claude Code still has the one of an AgentMind elsewhere,
-/// whose folder may be gone, or an older one. Never adds it for someone who does not have it, and leaves one that is off.
+/// When Claude Code still has the mod of an AgentMind elsewhere, whose folder may be gone, or an older one. Never adds
+/// it for someone who does not have it, and leaves one that is off.
 pub fn move_mod(data: &Path, folder: &Path, program: &Path) -> Res<()> {
     let _one = CHANGING.lock().unwrap_or_else(|e| e.into_inner());
     // One that fails keeps no other from it.
@@ -134,7 +133,6 @@ fn take_out(own: Own) -> Res<()> {
     change(own, &["uninstall", ADD_ON]).and_then(|_| change(own, &["marketplace", "remove", "agentmind"]))
 }
 
-/// Takes the mod away again, with everything that `add_mod` wrote into Claude Code's settings.
 pub fn remove_mod(data: &Path) -> Res<()> {
     let _one = CHANGING.lock().unwrap_or_else(|e| e.into_inner());
     let has = |own: &PathBuf| !matches!(claude_mod(Some(own)), Ok(FollowUps::ModMissing));
@@ -155,8 +153,7 @@ fn forget() {
     held(&MODS).clear();
 }
 
-/// Why no plugin answers in an open session. Remembered for half a minute, because the dashboard asks for the live
-/// sessions every few seconds.
+/// Remembered for half a minute, because the dashboard asks for the live sessions every few seconds.
 pub(super) fn no_plugin(own: Own) -> Blocked {
     let mut last = held(&NO_MOD);
     let account = own.map(PathBuf::from);

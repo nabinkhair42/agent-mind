@@ -8,13 +8,12 @@ use std::time::{Duration, Instant};
 /// For one whole exchange, however many questions it takes.
 pub const LIMIT: Duration = Duration::from_secs(10);
 
-/// A new random id, as programs write them.
 pub fn uuid() -> Res<String> {
     let new = "SELECT lower(format('%s-%s-4%s-8%s-%s', hex(randomblob(4)), hex(randomblob(2)), substr(hex(randomblob(2)), 2), substr(hex(randomblob(2)), 2), hex(randomblob(6))))";
     Ok(rusqlite::Connection::open_in_memory()?.query_row(new, [], |r| r.get(0))?)
 }
 
-/// Text for a web address. Everything but letters, digits and what is in `plain` is written as its bytes.
+/// Everything but letters, digits and what is in `plain` is written as its bytes.
 pub fn coded(text: &str, plain: &str) -> String {
     let byte = |b: u8| {
         if b.is_ascii_alphanumeric() || plain.as_bytes().contains(&b) {
@@ -26,13 +25,12 @@ pub fn coded(text: &str, plain: &str) -> String {
     text.bytes().map(byte).collect()
 }
 
-/// A connection that fails when its time is over, also when the other side keeps sending a little.
+/// Fails when its time is over, also when the other side keeps sending a little.
 pub struct Timed<S> {
     stream: S,
     ends: Instant,
 }
 
-/// Limits how long the next read or write can take.
 pub trait Limited: Read + Write + Send {
     fn limit(&self, left: Duration) -> Result<()>;
 
@@ -127,7 +125,7 @@ impl<S: Limited> Write for Timed<S> {
     }
 }
 
-/// A connection that can get another end, for one that stays open.
+/// For a connection that stays open.
 pub trait Until {
     fn until(&mut self, ends: Instant);
 }
@@ -144,8 +142,8 @@ impl<S: Until + ?Sized> Until for Box<S> {
     }
 }
 
-/// Waits until the other side says something, and then gives it `LIMIT` for all of it. Once a second it asks whether to go
-/// on, and gives false when not.
+/// Waits until the other side says something, and then gives it `LIMIT` for all of it. False when `go_on`, asked once a
+/// second, says so.
 pub fn wait<S: Read + Until>(
     stream: &mut BufReader<S>,
     silence: Duration,
@@ -178,7 +176,7 @@ fn left(ends: Instant) -> Result<Duration> {
     if left.is_zero() { Err(Error::new(ErrorKind::TimedOut, "no answer in time")) } else { Ok(left) }
 }
 
-/// Connects to `host:port`, but only on this computer: what is sent there holds a password.
+/// Only on this computer: what is sent there holds a password.
 pub fn connect(address: &str, ends: Instant) -> Res<Timed<TcpStream>> {
     let mut failed = "its address is not on this computer".into();
     for socket in address.to_socket_addrs()?.filter(|s| s.ip().is_loopback() || s.ip().is_unspecified()) {
@@ -190,7 +188,7 @@ pub fn connect(address: &str, ends: Instant) -> Res<Timed<TcpStream>> {
     Err(failed)
 }
 
-/// Whether nobody listens there any more: an agent that has quit can leave its address behind.
+/// An agent that has quit can leave its address behind.
 pub fn gone(e: &crate::Error) -> bool {
     matches!(e, crate::Error::Io(e) if matches!(e.kind(), ErrorKind::ConnectionRefused | ErrorKind::NotFound))
 }

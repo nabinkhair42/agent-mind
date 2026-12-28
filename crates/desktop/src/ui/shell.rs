@@ -1,5 +1,3 @@
-//! The window's frame: the sidebar, and the page beside it.
-
 mod asked;
 mod drawn;
 mod pages;
@@ -63,7 +61,7 @@ pub struct Shell {
     /// Every session, by the name that the person gave it.
     sessions: Vec<Arc<Session>>,
     listed: Vec<Arc<Session>>,
-    /// The project whose board is shown; none for all of them.
+    /// None for the board of all.
     project: Option<String>,
     sidebar: Entity<Sidebar>,
     /// The sidebar lies over the page, because the window is too narrow for both.
@@ -71,11 +69,9 @@ pub struct Shell {
     toggle: FocusHandle,
     board: Entity<Board>,
     results: Entity<Results>,
-    /// The session that is open, in place of the board.
     pub session: Option<Entity<SessionView>>,
-    /// The pages that have a tab, with the one that is open. Each stays as the person left it.
+    /// With the one that is open. Each stays as the person left it.
     tabs: Vec<Entity<SessionView>>,
-    /// The one to open once the sessions are read.
     wanted: Option<OpenSession>,
     /// In front of the board or the session, which stay as they are.
     settings: Option<Entity<Settings>>,
@@ -93,7 +89,6 @@ pub struct Shell {
     placing: Task<()>,
     /// The sidebar just got this width, which is kept once it rests.
     widening: Task<()>,
-    /// The person asked to read it again.
     trying: bool,
     _watch: Vec<Subscription>,
 }
@@ -254,7 +249,7 @@ impl Shell {
                 if look == Look::System {
                     theme::show(look, Some(window), cx);
                 }
-                // On Linux this also comes when the desktop begins or stops to draw the title bar. The sidebar is drawn from its last picture until then.
+                // On Linux also when the desktop begins or stops to draw the title bar. The sidebar is a kept picture.
                 window.refresh();
             }),
             cx.observe_button_layout_changed(window, |_, window, _| window.refresh()),
@@ -290,7 +285,7 @@ impl Shell {
         .detach();
     }
 
-    /// Asks which agents a task can start with. One that was found is not asked again.
+    /// One that was found is not asked again.
     fn look_for_starters(&self, cx: &mut Context<Self>) {
         for agent in STARTS.into_iter().filter(|agent| !self.shared.starters.borrow().contains(agent)) {
             let (backend, starters) = (self.shared.backend.clone(), self.shared.starters.clone());
@@ -307,7 +302,6 @@ impl Shell {
         }
     }
 
-    /// The window opens there again.
     fn keep_place(&self, window: &Window, cx: &App) {
         let now = window.inner_window_bounds();
         let Bounds { origin, size } = now.get_bounds();
@@ -413,8 +407,7 @@ impl Shell {
             .map(|open| open.read(cx).session().id.clone())
     }
 
-    /// Gives every session its own name, and the sidebar and the board all but the archived ones. `now` says that the person
-    /// just asked for a change, so the rows move although the pointer is over them.
+    /// `now` says that the person just asked for a change, so the rows move although the pointer is over them.
     fn sort(&mut self, now: bool, window: &mut Window, cx: &mut Context<Self>) {
         let Some(Ok(overview)) = &self.overview else { return };
         let woken = self.shared.kept().wake(&overview.sessions);
@@ -501,7 +494,6 @@ impl Shell {
                     .id("search")
                     .role(Role::Group)
                     .aria_label("Search")
-                    // The arrow keys move through what was found while the cursor stays in the field.
                     .capture_key_down(move |event: &KeyDownEvent, _, cx| {
                         let step = match event.keystroke.key.as_str() {
                             "up" => -1,
@@ -564,8 +556,7 @@ impl Shell {
         self.listed.iter().filter(|s| Column::of(s) == Column::NeedsYou && !here(s)).count()
     }
 
-    /// What had the keyboard is gone from the window, such as a button that went away with its row. Without it no key would
-    /// work, so the page gets it.
+    /// What had the keyboard is gone, such as a button that went away with its row. Without it no key would work.
     fn regain(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         cx.spawn_in(window, async move |this, cx| {
             cx.background_executor().timer(GIVES_BACK).await;

@@ -16,12 +16,11 @@ use std::sync::mpsc::RecvTimeoutError;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-/// How long a list of models is good for. New ones come with an update of the agent, or a few times a year.
+/// New ones come with an update of the agent, or a few times a year.
 const MODELS_KEPT: Duration = Duration::from_secs(10 * 60);
 
-/// The models an agent offers for a new task, in its own order. Empty when it cannot start tasks from here, or offers none.
-/// Starts the agent's program without a request to a model, which takes one to three seconds, and longer for one of ADR 0022.
-/// `own` is the folder of an account that the person added, which can have other ones.
+/// In the agent's own order. Empty when it cannot start tasks from here. Starts its program without a request to a
+/// model, which takes one to three seconds, and longer for one of ADR 0022.
 pub fn models(homes: &Homes, agent: Agent, own: Own) -> Res<Vec<Model>> {
     type Last = Arc<Mutex<Option<(Instant, Vec<Model>)>>>;
     static LAST: Mutex<BTreeMap<(&str, Option<PathBuf>), Last>> = Mutex::new(BTreeMap::new());
@@ -41,7 +40,7 @@ pub fn models(homes: &Homes, agent: Agent, own: Own) -> Res<Vec<Model>> {
     Ok(models)
 }
 
-/// Asks Claude Code itself, not a model. In safe mode nothing of the person's own runs: no hooks, plugins or MCP servers.
+/// In safe mode nothing of the person's own runs: no hooks, plugins or MCP servers. No model is asked.
 pub(crate) fn ask_claude(own: Own, subtype: &str) -> Res<Value> {
     let args = [
         "--safe-mode",
@@ -82,7 +81,7 @@ fn claude_models(own: Own) -> Res<Vec<Model>> {
     Ok(found)
 }
 
-/// Asks Codex's app server one thing, and returns the whole answer. No model is asked.
+/// No model is asked.
 pub(crate) fn ask_codex(own: Own, method: &str, params: Option<Value>, limit: Duration) -> Res<Value> {
     let [begin, begun] = client();
     let mut question = json!({ "id": 1, "method": method });
@@ -94,7 +93,7 @@ pub(crate) fn ask_codex(own: Own, method: &str, params: Option<Value>, limit: Du
     })
 }
 
-/// `model/list` of the app server: the models of Codex's own picker.
+/// The models of Codex's own picker.
 fn codex_models(own: Own) -> Res<Vec<Model>> {
     let answer = ask_codex(own, "model/list", Some(json!({})), QUICK)?;
     if let Some(why) = answer["error"]["message"].as_str() {
@@ -127,7 +126,7 @@ fn ids(list: &Value, id: fn(&Value) -> &Value) -> Vec<String> {
         .collect()
 }
 
-/// What Codex's app server hears first. Only so does it take the turn before which a copy ends.
+/// Only with `experimentalApi` does Codex's app server take the turn before which a copy ends.
 pub(crate) fn client() -> [Value; 2] {
     let client = json!({"name": "agentmind", "version": env!("CARGO_PKG_VERSION")});
     [
@@ -136,7 +135,6 @@ pub(crate) fn client() -> [Value; 2] {
     ]
 }
 
-/// Writes one row of JSON for each question to an agent's program, and returns the first row it prints that is the answer.
 pub(crate) fn ask(
     who: (Agent, Own),
     args: &[&str],

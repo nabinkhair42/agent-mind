@@ -8,8 +8,7 @@ use agentmind::models::Choice;
 use serde_json::Value;
 use std::path::Path;
 
-/// The options that a session from the background was started with, as far as they still count: the mode is always given anew.
-/// An error where it would lose something that forbids it things.
+/// The mode is always given anew. An error where the session would lose something that forbids it things.
 pub(super) fn carried(data: &Path, transcript: &Path, row: &Value, choice: &Choice) -> Res<Vec<String>> {
     if row["kind"] != "background" {
         return Ok(Vec::new());
@@ -39,14 +38,14 @@ pub(super) fn carried(data: &Path, transcript: &Path, row: &Value, choice: &Choi
     Ok(kept)
 }
 
-/// Ends a session in Claude Code's own background. Its conversation stays, and it goes on in a program of ours.
+/// Its conversation stays, and it goes on in a program of ours.
 pub(super) fn put_down(own: Own, session: &str, row: &Value) -> Res<()> {
     let short =
         row["id"].as_str().filter(|id| session.starts_with(id) && !id.is_empty()).ok_or(Blocked::OpenElsewhere)?;
     claude(own, &["stop", short], QUICK)?.checked().map(drop)
 }
 
-/// What Claude Code notes of a session in the background (tried with 2.1.352).
+/// Tried with 2.1.352.
 // shortcut: that file is not documented. When it changes, such a session has to be opened in Claude Code.
 fn job(transcript: &Path, row: &Value) -> Option<Value> {
     let folder = transcript.ancestors().nth(3)?; // `<folder>/projects/<project>/<id>.jsonl`
@@ -54,7 +53,6 @@ fn job(transcript: &Path, row: &Value) -> Option<Value> {
     serde_json::from_slice(&state).ok()
 }
 
-/// The options that it was started with. Empty when there were none.
 pub(super) fn flags(job: &Value) -> Option<Vec<String>> {
     Some(job["respawnFlags"].as_array()?.iter().filter_map(Value::as_str).map(String::from).collect())
 }

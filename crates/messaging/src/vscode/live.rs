@@ -37,16 +37,16 @@ pub fn listen(user_data: &Path, session: &str, tell: &mut Tell) -> Res<bool> {
 
 #[derive(Default)]
 struct Chat {
-    /// The names of the tools that run, by the id of the call: only its start holds it.
+    /// By the id of the call: only its start holds the name.
     tools: HashMap<String, String>,
-    /// The questions that are open, by the id of the call.
+    /// By the id of the call.
     asks: HashMap<String, String>,
-    /// The part it writes. The host does not say when one ends: the next thing it does ends it.
+    /// The host does not say when a part ends: the next thing it does ends it.
     writes: Option<String>,
 }
 
 impl Chat {
-    /// The running turn so far. What it said to its end is in its transcript.
+    /// What the turn said to its end is in its transcript.
     fn joined(&mut self, turn: &Value) -> Vec<(Did, i64)> {
         let mut out = at(vec![Did::Rested], None);
         if !turn.is_null() {
@@ -165,7 +165,7 @@ fn fields(input: &Value) -> Value {
     serde_json::from_str(text).ok().filter(Value::is_object).unwrap_or_else(|| json!({ "command": text }))
 }
 
-/// What a call asks before it runs. One call can ask twice, so the name of the question holds what it is about.
+/// One call can ask twice, so the name of the question holds what it is about.
 pub(super) fn wants(id: &str, name: &str, call: &Value) -> Permission {
     let words = |name: &str| call[name].as_str().or(call[name]["markdown"].as_str()).unwrap_or_default();
     let mut hash = DefaultHasher::new();
@@ -185,8 +185,8 @@ pub(super) fn wants(id: &str, name: &str, call: &Value) -> Permission {
     asked
 }
 
-/// The choice that VS Code offers for an answer: `group` stands at those that hold for longer than once. Null when it offers
-/// none at all, which means the same as a plain yes or no.
+/// `group` stands at the choices that hold for longer than once. Null when VS Code offers none at all, which means the
+/// same as a plain yes or no.
 pub(super) fn option(call: &Value, answer: &Answer) -> Option<Value> {
     let Some(all) = call["options"].as_array().filter(|all| !all.is_empty()) else {
         return (*answer != Answer::AllowSession).then_some(Value::Null);
@@ -202,8 +202,8 @@ pub(super) fn option(call: &Value, answer: &Answer) -> Option<Value> {
     all.iter().find(fits).map(|one| one["id"].clone())
 }
 
-/// What one of VS Code's choices allows until the session ends, from the id that its host gives it (`sessionPermissions.ts`).
-/// None for every other choice, most of all for one that it would keep in its settings.
+/// What a choice allows until the session ends, from the id that the host gives it (`sessionPermissions.ts`). None for
+/// every other choice, most of all for one that VS Code would keep in its settings.
 fn session_rules(id: &str, tool: &str) -> Option<String> {
     if id == "allow-session" {
         return Some(format!("Every use of {tool}"));
@@ -212,7 +212,7 @@ fn session_rules(id: &str, tool: &str) -> Option<String> {
     (!rules.is_empty()).then(|| rules.join("\n"))
 }
 
-/// A question in words, or a plan (`planReview`). One with a number or a page of the web is answered in VS Code.
+/// A question with a number or a page of the web is answered in VS Code.
 pub(super) fn input(request: &Value) -> Permission {
     let text = |from: &Value, name: &str| from[name].as_str().unwrap_or_default().to_string();
     let plan = &request["planReview"];
@@ -261,7 +261,6 @@ pub(super) fn input(request: &Value) -> Permission {
     }
 }
 
-/// What a part of the running turn waits for the person with.
 pub(super) fn asks(part: &Value) -> Option<Permission> {
     let call = &part["toolCall"];
     if part["kind"] == "inputRequest" {
@@ -271,7 +270,6 @@ pub(super) fn asks(part: &Value) -> Option<Permission> {
     (call["status"] == "pending-confirmation").then(|| wants(text("toolCallId"), text("toolName"), call))
 }
 
-/// The action that answers it.
 pub(super) fn answering(part: &Value, turn: &Value, answer: &Answer) -> Option<Value> {
     if let Answer::Says(all) = answer {
         let answers = answers(&asks(part)?, all)?;

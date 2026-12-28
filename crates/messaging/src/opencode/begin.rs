@@ -11,10 +11,10 @@ use serde_json::{Value, json};
 use std::path::Path;
 use std::time::{Duration, Instant};
 
-/// How long a folder may take until all it offers is known. Less than `LIMIT`, which holds for all answers together.
+/// For all that a folder offers. Less than `LIMIT`, which holds for all answers together.
 const BOOT: Duration = Duration::from_secs(5);
 
-/// The server, started when none runs. That opens no window.
+/// Starts the server when none runs. That opens no window.
 pub(super) fn awake(state: &Path, start: impl FnOnce() -> Res<()>) -> Res<Server> {
     let answers = |server: &Server| !server.get("/api/session/active").is_err_and(|e| gone(&e));
     if let Some(server) = server(state).filter(answers) {
@@ -24,8 +24,8 @@ pub(super) fn awake(state: &Path, start: impl FnOnce() -> Res<()>) -> Res<Server
     server(state).ok_or_else(|| crate::agents::OPENCODE_OFF.into())
 }
 
-/// A list of a folder once it is whole. The server begins to read a folder when it is first asked about it, and until that
-/// is done it lists nothing or only a part: it took half a second with 2.6.4.
+/// The server begins to read a folder when it is first asked about it, and until that is done it lists nothing or only
+/// a part: it took half a second with 2.6.4.
 fn whole(server: &Server, path: &str, enough: impl Fn(&Value) -> bool) -> Res<Value> {
     let began = Instant::now();
     let mut last = Value::Null;
@@ -42,18 +42,18 @@ fn whole(server: &Server, path: &str, enough: impl Fn(&Value) -> bool) -> Res<Va
     }
 }
 
-/// The models for a task, in whatever folder: a project can add some of its own, and those are left out.
+/// In whatever folder: a project can add some of its own, and those are left out.
 pub fn models_here(state: &Path) -> Res<Vec<Model>> {
     listed_models(&whole(&awake(state, start_opencode)?, "/api/model", |_| false)?, "")
 }
 
-/// The same for the modes. Empty while the server does not run.
+/// Empty while the server does not run.
 pub fn modes_here(state: &Path) -> Res<Vec<Mode>> {
     server(state).map_or(Ok(Vec::new()), |server| Ok(listed_modes(&whole(&server, "/api/agent", |_| false)?)))
 }
 
-/// The providers of models that OpenCode knows, each with the names of its logins and without a secret. Unlike
-/// `/api/credential`, which is never asked. Without the server a private one answers, so that none stays behind.
+/// Each with the names of its logins and without a secret, unlike `/api/credential`, which is never asked. Without the
+/// server a private one answers, so that none stays behind.
 pub(crate) fn integrations(state: &Path) -> Res<Vec<Value>> {
     let listed = match server(state).map(|server| whole(&server, "/api/integration", |_| false)) {
         Some(Err(why)) if !gone(&why) => return Err(why),
@@ -69,7 +69,7 @@ pub(crate) fn integrations(state: &Path) -> Res<Vec<Value>> {
     }
 }
 
-/// Starts a session in a folder with its first words, and returns its id. OpenCode shows it in its own window too.
+/// OpenCode shows it in its own window too.
 pub fn start(state: &Path, folder: &Path, text: &str, pictures: &[Sent], choice: &Choice) -> Res<String> {
     start_with(state, folder, text, pictures, choice, start_opencode)
 }

@@ -37,12 +37,10 @@ fn questions_are_answered_one_after_the_other_with_the_keyboard_or_a_click(cx: &
     });
     let at = |cx: &mut VisualTestContext| asking.read_with(cx, |asking, _| (asking.at, asking.lit));
 
-    // A number alone answers nothing.
     cx.simulate_keystrokes("2");
     assert_eq!(at(cx), (0, Some(1)));
     cx.simulate_keystrokes("up down enter");
     assert_eq!(at(cx), (1, None));
-    // Several are ticked first, and Enter goes on. The first question can be changed until then.
     cx.simulate_keystrokes("1 left");
     assert_eq!(at(cx), (0, Some(1)), "on what was chosen before");
     cx.simulate_keystrokes("up enter 2 enter");
@@ -50,7 +48,6 @@ fn questions_are_answered_one_after_the_other_with_the_keyboard_or_a_click(cx: &
     cx.simulate_keystrokes("1 enter");
     assert_eq!(answers.borrow().len(), 1, "it answers once");
 
-    // Own words take the place of a choice, and stand beside several.
     asking.update_in(cx, |asking, window, cx| {
         (asking.sent, asking.said) = (false, vec![Said::default(); 2]);
         asking.turn(0, window, cx);

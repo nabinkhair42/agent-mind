@@ -1,5 +1,3 @@
-//! Moving a follow-up to another place in the queue, with the pointer or the keyboard.
-
 use super::super::{Composer, Did};
 use agentmind_desktop::queue;
 use gpui_kit::*;
@@ -15,7 +13,6 @@ pub struct Lift {
 }
 
 impl Lift {
-    /// How far another row steps aside.
     pub(super) fn room(&self, ix: usize) -> f32 {
         let height = f32::from(self.height);
         if ix > self.from && ix <= self.to {
@@ -28,7 +25,7 @@ impl Lift {
     }
 }
 
-/// What the pointer carries. The row itself moves on the tray, so nothing is drawn beside the pointer.
+/// The row itself moves on the tray, so nothing is drawn beside the pointer.
 pub(super) struct Lifted;
 
 impl Render for Lifted {
@@ -44,14 +41,12 @@ impl Composer {
         cx.notify();
     }
 
-    /// The lifted row follows the pointer, and stays on the tray.
     pub(super) fn drag(&mut self, y: Pixels, cx: &mut Context<Self>) {
         let Some(lift) = &mut self.lift else { return };
         let (Some(first), Some(last)) = (self.places.first(), self.places.last()) else { return };
         let Some(home) = self.places.get(lift.from) else { return };
         lift.by = (y - lift.grab).clamp(first.top(), (last.bottom() - lift.height).max(first.top())) - home.top();
         let middle = home.top() + lift.by + lift.height / 2.;
-        // It passes a row when its middle does.
         lift.to =
             self.places.iter().enumerate().filter(|(ix, place)| *ix != lift.from && place.center().y < middle).count();
         // The next row in that direction comes into view, so the way goes on in a long queue.

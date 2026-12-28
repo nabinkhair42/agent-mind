@@ -1,5 +1,3 @@
-//! The row above a session: its title and the button of the side panel.
-
 use super::{CloseTab, SessionView};
 use crate::theme;
 use crate::ui::icons;
@@ -19,15 +17,13 @@ use std::sync::Arc;
 const CROSS: Pixels = px(18.);
 
 impl SessionView {
-    /// An earlier session of the chat that wants something: what it asks can only be answered on its own page. The state of
-    /// this one stands in the sidebar and in the conversation.
+    /// An earlier session of the chat that wants something: what it asks can only be answered on its own page.
     fn earlier(&self, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
         let earlier = self.session.earlier_one()?;
         let show = parts::small(parts::quiet("show-earlier", words::earlier(&earlier)));
         Some(show.on_click(cx.listener(move |this, _, window, cx| this.open(earlier.clone(), None, window, cx))))
     }
 
-    /// The branch of a worktree, whose name is cut before the title.
     fn worktree(&self, cx: &App) -> Option<impl IntoElement + use<>> {
         let branch = self.session.worktree.as_ref()?.branch.clone().map(SharedString::from);
         let name = div().min_w_0().max_w(theme::BRANCH).truncate().text_color(cx.theme().muted_foreground);
@@ -41,7 +37,6 @@ impl SessionView {
         )
     }
 
-    /// In the row of tabs, and in the header while there are none.
     pub(super) fn toggle(&self, window: &Window, cx: &mut Context<Self>) -> Stateful<Div> {
         let words = match (self.narrow(window), self.changes_seen(window)) {
             (true, true) if self.task.is_some() => "Show the task",
@@ -96,7 +91,6 @@ impl SessionView {
             .min_w_0()
             .px(theme::NEAR)
             .border_0()
-            // In a tab, the tab has the color.
             .bg(if self.shared.tabs.borrow().len() < 2 { cx.theme().sidebar_accent } else { transparent_black() })
             .rounded(theme::ROW_RADIUS)
             .accessibility_label(format!("{title}, {}, session menu", words::state(&self.session)))
@@ -129,7 +123,6 @@ impl SessionView {
         menu.child(Opens::new("title", "Session", &view, rows, button).wide(theme::TITLE, theme::TITLE))
     }
 
-    /// The title. With more than one session open, a tab for each, as in the side panel.
     fn sessions(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let open = self.shared.tabs.borrow().clone();
         if open.len() < 2 {
@@ -179,7 +172,6 @@ impl SessionView {
             .into_any_element()
     }
 
-    /// The tab of a session that is not on the page. Its state stands in the sidebar only.
     fn other(&self, session: &Arc<Session>, cx: &mut Context<Self>) -> Button {
         let id = session.id.clone();
         let title = SharedString::from(session.title.clone());

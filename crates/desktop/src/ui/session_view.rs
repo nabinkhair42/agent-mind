@@ -1,5 +1,3 @@
-//! The page of one session: the conversation and its changes. The page of a new task has the same right panel.
-
 mod header;
 mod side;
 mod tabs;
@@ -48,17 +46,14 @@ pub struct SessionView {
     task: Option<Entity<NewTask>>,
     session: Arc<Session>,
     detail: Option<Detail>,
-    /// Why it could not be read, while there is none.
     failed: Option<String>,
     /// The commit or file that a search found, until the session was read.
     wanted: Option<Hit>,
     /// The changes were not asked for, because nobody could see them.
     unread: bool,
     detail_task: Task<()>,
-    /// Counts the seconds while the agent works or takes a message.
     clock: Option<Task<()>>,
     pub transcript: Entity<Transcript>,
-    /// What the texts of both conversations share.
     rich: Rich,
     marks: Entity<Marks>,
     composer: Entity<Composer>,
@@ -70,14 +65,13 @@ pub struct SessionView {
     background: Entity<Tasks>,
     /// While its tab was opened for this session.
     terminals: Option<(Entity<Terminals>, Subscription)>,
-    /// The tabs that are open, by the number of `Tab`. The person opens and closes them.
+    /// By the number of `Tab`.
     open: [bool; 7],
     panes: Entity<ResizableState>,
     /// In a narrow window: the changes are shown and not the conversation.
     on_changes: bool,
     /// Beside a new task the panel is open. It begins closed there, whatever the sessions have.
     beside_task: bool,
-    /// The person gave the panel the whole width.
     whole: bool,
     /// The one in front, unless it is closed.
     tab: Tab,
@@ -183,7 +177,6 @@ impl SessionView {
             }),
             // The card of the ring shows them too.
             cx.observe(&in_context, |_, _, cx| cx.notify()),
-            // The tab says how many there are.
             cx.observe(&changes, |_, _, cx| cx.notify()),
             cx.observe(&commits, |_, _, cx| cx.notify()),
             cx.observe(&agents, |this, agents, cx| {
@@ -236,7 +229,6 @@ impl SessionView {
         this
     }
 
-    /// Where its files are. None when that is not known.
     pub fn root(&self, cx: &App) -> Option<Root> {
         self.files.read(cx).at.clone()
     }
@@ -294,7 +286,6 @@ impl SessionView {
         &self.composer
     }
 
-    /// Whether somebody sees this page, or another one covers it.
     pub fn watch(&mut self, seen: bool, cx: &mut Context<Self>) {
         self.rich.card.update(cx, |card, cx| card.put_away(cx));
         self.composer.update(cx, |composer, _| composer.seen = seen);
@@ -316,7 +307,6 @@ impl SessionView {
         }
     }
 
-    /// The cursor goes to the follow-up box, or to the text of a new task, when it takes text, so typing works at once.
     pub fn focus(&self, window: &mut Window, cx: &mut App) {
         let composer = self.composer.read(cx);
         if let Some(task) = self.task.as_ref().filter(|_| !self.on_changes && !self.whole) {
@@ -328,7 +318,7 @@ impl SessionView {
         }
     }
 
-    /// The same after the keyboard was lost. A message that is edited keeps it while it is scrolled out of sight.
+    /// A message that is edited keeps the keyboard while it is scrolled out of sight.
     pub fn regain(&self, window: &mut Window, cx: &mut App) {
         if !self.transcript.read(cx).edits(window, cx) {
             self.focus(window, cx);
@@ -342,7 +332,6 @@ impl SessionView {
         }
     }
 
-    /// Puts each message of the person where it stands now: on the tray, or below the conversation.
     fn follow(&mut self, cx: &mut Context<Self>) {
         let (asked, turn) = (self.transcript.read(cx).asked(), self.transcript.read(cx).turn());
         let transcript = self.transcript.read(cx);
@@ -377,7 +366,6 @@ impl SessionView {
         }
     }
 
-    /// Something changed on this computer. Only what belongs to this session is read again.
     pub fn update(&mut self, sessions: &[Arc<Session>], window: &mut Window, cx: &mut Context<Self>) {
         let known = sessions.iter().find(|s| s.id == self.session.id);
         // Another agent goes on with it, and the page with that one.
@@ -466,7 +454,6 @@ impl SessionView {
             .takes_files(v_flex())
             .relative()
             .size_full()
-            // Text scrolls away below the header, so a line shows where.
             .border_t_1()
             .border_color(cx.theme().border)
             .child(div().flex_1().min_h_0().child(still(&self.transcript, window)))
@@ -487,7 +474,6 @@ impl Render for SessionView {
         let narrow = self.narrow(window);
         let seen = self.changes_seen(window);
         if seen && self.unread {
-            // The window became wide enough for them.
             cx.on_next_frame(window, |this, window, cx| this.show_changes(window, cx));
         }
         if !seen

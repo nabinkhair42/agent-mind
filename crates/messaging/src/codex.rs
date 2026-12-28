@@ -99,7 +99,7 @@ fn newest<'a>(all: &'a [(Agent, PathBuf)], session: &str) -> Option<&'a PathBuf>
     named.max_by_key(|path| (path.to_string_lossy().trim_end_matches(".zst").to_string(), path.ends_with(".jsonl")))
 }
 
-/// The folder of the account that has a session, for whoever does not know its transcript.
+/// For whoever does not know the transcript of the session.
 pub(crate) fn home_of(homes: &Homes, session: &str) -> PathBuf {
     let has = |home: &PathBuf| {
         let named = |(_, path): &(Agent, PathBuf)| path.to_string_lossy().contains(session);
@@ -113,7 +113,7 @@ pub(crate) fn is_open(home: &Path, session: &str) -> bool {
     is_locked(&home.join("thread-writer-locks").join(format!("{session}.lock")))
 }
 
-/// The same for the session with this transcript, which lies in `sessions` below the folder of its account.
+/// The transcript lies in `sessions` below the folder of its account.
 pub fn is_open_by(transcript: &Path, session: &str) -> bool {
     let sessions = transcript.ancestors().find(|folder| folder.ends_with("sessions"));
     sessions.and_then(Path::parent).is_some_and(|home| is_open(home, session))
@@ -134,7 +134,7 @@ fn first_row(path: &Path) -> Option<Value> {
     serde_json::from_str(&line).ok()
 }
 
-/// Whether a finished session goes on with a follow-up here, or why Codex cannot do that. False without Codex.
+/// False without Codex.
 pub fn goes_on() -> Result<bool, Blocked> {
     type Last = Option<(Instant, Result<bool, Blocked>)>;
     static LAST: Mutex<Last> = Mutex::new(None);
@@ -176,9 +176,8 @@ pub fn finished(store: &Store, live: &[LiveSession]) -> Res<Vec<LiveSession>> {
 }
 
 /// A session that is open elsewhere gets the text through Codex's own queue, and the program that has it open does the
-/// writing. A finished one goes on in a program of ours as the same session, with the rights it had. Codex sees to it that
-/// only one program writes in a session.
-/// `may_start` says whether this follow-up may start a finished session, and one that would be finished without our program.
+/// writing. Codex sees to it that only one program writes in a session. `may_start` is also about a session that would
+/// be finished without our program.
 pub fn send(
     store: &Store,
     data: &Path,
@@ -193,7 +192,7 @@ pub fn send(
     if may_start { line::go_on(store, data, home, session, followup) } else { Err(REFUSED.into()) }
 }
 
-/// With a `choice` the session changes its model or its mode first, and gets the text only after Codex accepted that.
+/// The session gets the text only after Codex accepted the `choice`.
 fn elsewhere(home: &Path, session: &LiveSession, text: &str, choice: &Choice) -> Res<()> {
     let Some(text) = commands::run(home, &session.session, text, choice)? else { return Ok(()) };
     if *choice != Choice::default() {
@@ -202,7 +201,7 @@ fn elsewhere(home: &Path, session: &LiveSession, text: &str, choice: &Choice) ->
     agents::send(accounts::codex(home), session, &text)
 }
 
-/// What a mode is made of: the sandbox, the permission profile that is the same, when Codex asks, and who decides then.
+/// The sandbox, the permission profile that is the same, when Codex asks, and who decides then.
 pub(crate) fn settings(mode: &str) -> Result<[&'static str; 4], &'static str> {
     match mode {
         "read-only" => Ok(["read-only", ":read-only", "on-request", "user"]),
@@ -213,7 +212,7 @@ pub(crate) fn settings(mode: &str) -> Result<[&'static str; 4], &'static str> {
     }
 }
 
-/// The mode of a session, from the last turn in its transcript. None for rights that the person put together themselves.
+/// From the last turn in its transcript. None for rights that the person put together themselves.
 pub(crate) fn present(transcript: &Path) -> Option<&'static str> {
     let turn = crate::modes::last(transcript, "turn_context")?;
     let turn = &turn["payload"];
@@ -232,8 +231,7 @@ pub(crate) fn last_turn(transcript: &Path) -> Option<String> {
     Some(crate::modes::last(transcript, "turn_context")?["timestamp"].as_str()?.into())
 }
 
-/// Whether a follow-up can choose a model or a mode for a session: a finished one that can go on, one that AgentMind runs,
-/// or one in Codex's shared server.
+/// Also for a finished one that can go on.
 pub fn can_choose(home: &Path, session: &str) -> Res<()> {
     if has(session) {
         return Ok(());
@@ -248,8 +246,7 @@ pub fn can_choose(home: &Path, session: &str) -> Res<()> {
     }
 }
 
-/// Whether a finished session can go on in its folder. `can` is what `goes_on` says. A session can also close between the
-/// listing and the sending.
+/// `can` is what `goes_on` says. A session can also close between the listing and the sending.
 fn able(can: Result<bool, Blocked>, folder: &Path) -> Res<()> {
     if !can.map_err(|why| why.to_string())? {
         return Err("Nothing was sent: AgentMind could not read the version of Codex, and an older one can forget what a session may do.".into());

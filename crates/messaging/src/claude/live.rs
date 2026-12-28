@@ -23,7 +23,7 @@ const GREETING: Duration = Duration::from_secs(1);
 
 type Stream = BufReader<Timed<TcpStream>>;
 
-/// Follows an open session. It has no stream without the mod, and neither has a sub-agent.
+/// Without the mod a session has no stream, and neither has a sub-agent.
 pub fn listen(data: &Path, session: &str, tell: &mut Tell) -> Res<bool> {
     let ends = Instant::now() + LIMIT;
     // A session that was just started is open before its mod is there.
@@ -88,10 +88,10 @@ struct Door {
     theirs: String,
 }
 
-/// The lines of all pages, the newest first. The page of another device that shows the session has one here too.
+/// The newest first. The page of another device that shows the session has one here too.
 static DOORS: Mutex<Vec<(PathBuf, String)>> = Mutex::new(Vec::new());
 
-/// Writes the lines for one session, and nothing that a killed AgentMind left there. The child never sees half of them.
+/// Leaves out what a killed AgentMind left there. The child never sees half of them.
 fn write(file: &Path, doors: &[(PathBuf, String)]) -> Res<()> {
     let lines: Vec<&str> = doors.iter().filter(|(of, _)| of == file).map(|(_, line)| line.as_str()).collect();
     if lines.is_empty() {
@@ -123,7 +123,7 @@ impl Door {
         written.map(|()| door)
     }
 
-    /// The child of the mod, once it is there. Any program here can knock.
+    /// None until the child of the mod is there. Any program here can knock.
     fn answer(&self) -> Res<Option<Stream>> {
         let stream = match self.listener.accept() {
             Ok((stream, _)) => stream,
@@ -146,7 +146,7 @@ impl Drop for Door {
     }
 }
 
-/// The side of the child: the pages that follow its session, if there are any.
+/// The side of the child.
 #[derive(Clone)]
 pub struct Page {
     file: PathBuf,
@@ -157,7 +157,6 @@ pub struct Page {
 struct Now {
     said: String,
     streams: Vec<(String, Stream)>,
-    /// The mod tells what the session does.
     live: bool,
 }
 
@@ -166,7 +165,7 @@ impl Page {
         Self { file, now: Arc::default() }
     }
 
-    /// What to say to the mod, when that is new: `live` when a page wants to hear all, and `quiet` when none does any more.
+    /// What to say to the mod, when that is new.
     pub fn look(&self) -> Option<&'static str> {
         let said = std::fs::read_to_string(&self.file).unwrap_or_default();
         let mut now = held(&self.now);
@@ -208,20 +207,18 @@ fn greet(said: &str) -> Option<Stream> {
     Some(stream)
 }
 
-/// Makes one picture of the pieces of an answer.
 #[derive(Default)]
 pub(super) struct Told {
-    /// Which answer of the turn it is.
     step: u64,
-    /// The part that is being written. The next one ends it.
+    /// The next one ends it.
     open: Option<Part>,
-    /// The tools of this answer. The next answer comes when all of them are done.
+    /// The next answer comes when all of them are done.
     tools: Vec<String>,
 }
 
 enum Part {
     Text(String),
-    /// With its input, which comes in pieces of JSON.
+    /// The input comes in pieces of JSON.
     Tool {
         id: String,
         name: String,

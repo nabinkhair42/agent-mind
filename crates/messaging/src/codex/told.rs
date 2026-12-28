@@ -7,10 +7,9 @@ use std::collections::HashMap;
 
 #[derive(Default)]
 pub struct Told {
-    /// The thought or the words it writes. When a follow-up joins, Codex cuts them off and does not say so: the next thing
-    /// ends them.
+    /// When a follow-up joins, Codex cuts off what it writes and does not say so: the next thing ends it.
     writes: Option<String>,
-    /// What each change of files would do, by its id. The question about one only names it.
+    /// By the id of each change of files. The question about one only names it.
     changes: HashMap<String, Value>,
     asks: HashMap<String, String>,
     cwd: String,
@@ -22,7 +21,7 @@ impl Told {
         Self { cwd: cwd.into(), ..Self::default() }
     }
 
-    /// The last turn so far. What it said to its end is in its transcript.
+    /// What the turn said to its end is in its transcript.
     pub fn joined(&mut self, turn: &Value) -> Vec<(Did, i64)> {
         let mut out = vec![(Did::Rested, now())];
         if turn["status"] == "inProgress" {
@@ -55,7 +54,6 @@ impl Told {
             "item/completed" => self.ended(&params["item"]),
             "item/agentMessage/delta" => vec![Did::Says { id, text: text("delta"), more: true }],
             "item/reasoning/summaryPartAdded" => {
-                // The part before it is whole.
                 let mut out: Vec<Did> = self
                     .writes
                     .take_if(|writes| writes.starts_with(&format!("{id}/")))
@@ -104,14 +102,14 @@ impl Told {
         at(did, &message["emittedAtMs"])
     }
 
-    /// Something that a sub-agent began. Its question about a change of files only names the change.
+    /// The question of a sub-agent about a change of files only names the change.
     pub fn helper(&mut self, item: &Value) {
         if item["type"] == "fileChange" {
             self.changes.insert(item["id"].as_str().unwrap_or_default().into(), item["changes"].clone());
         }
     }
 
-    /// What it asks, with all that would happen after a yes. No answer from here where a yes would hold for longer.
+    /// With all that would happen after a yes. No answer from here where a yes would hold for longer.
     fn wants(&self, id: String, params: &Value, command: bool) -> Permission {
         if params["questions"].is_array() {
             return Permission { asks: questions(params), ..permission(&id, "request_user_input", params) };
@@ -296,7 +294,7 @@ fn questions(params: &Value) -> Vec<AskedQuestion> {
     all.iter().map(question).collect()
 }
 
-/// What Codex gets for the answer of a person. None when that was not offered.
+/// None when that was not offered.
 pub fn given(asked: &Permission, answer: &Answer) -> Option<Value> {
     if !asked.takes(answer) {
         return None;
@@ -322,8 +320,7 @@ fn answers(asked: &Permission, said: &[Said]) -> Option<Value> {
     Some(json!({ "answers": asked.told(said)?.into_iter().map(one).collect::<serde_json::Map<_, _>>() }))
 }
 
-/// What Codex does not ask again in this session, which it only keeps in memory: the cache of its `sandboxing.rs`, and the
-/// hosts of its `network_approval.rs`.
+/// Codex keeps this only in memory: the cache of its `sandboxing.rs`, and the hosts of its `network_approval.rs`.
 fn same(params: &Value) -> String {
     let network = &params["networkApprovalContext"];
     match (network["protocol"].as_str(), network["host"].as_str()) {

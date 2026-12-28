@@ -1,4 +1,4 @@
-//! A copy of a Copilot session in VS Code, up to its end or to one of its turns, which goes on with other words.
+//! A copy of a Copilot session in VS Code, which goes on with other words.
 
 use super::begin::{first, start};
 use super::{ALL, APPROVES, Host, copilot_id, find, fits, setting, used_by};
@@ -12,7 +12,8 @@ use std::time::Instant;
 
 const UNFORKED: &str = "VS Code did not make a copy that ends there, so nothing was sent.";
 
-/// A message in the transcript, which names no turn of VS Code: when it was written, and the words when a person wrote it.
+/// The transcript names no turn of VS Code, so this is when the message was written, and the words when a person wrote
+/// it.
 pub struct Said<'a> {
     pub at: &'a str,
     pub words: Option<&'a str>,
@@ -20,13 +21,13 @@ pub struct Said<'a> {
 
 pub enum Keep<'a> {
     All,
-    /// All to the end of the turn with this message.
+    /// To the end of the turn with this message.
     With(Said<'a>),
-    /// All before the turn that this message began.
+    /// Up to the turn that this message began.
     Before(Said<'a>),
 }
 
-/// Makes the copy, gives it its first words and returns Copilot's id for it. Like `start` it waits for the first answer.
+/// Returns Copilot's id for the copy. Like `start` it waits for the first answer.
 pub fn fork(
     user_data: &Path,
     session: &str,
@@ -68,7 +69,7 @@ pub fn fork(
     first(&mut host, &copy, text, pictures, choice)
 }
 
-/// The settings that a copy with these `values` gets. Without a new yes of the person it asks again (ADR 0016).
+/// Without a new yes of the person a copy asks again (ADR 0016).
 fn changed(choice: &Choice, values: &Value) -> Option<Value> {
     choice
         .mode
@@ -77,7 +78,7 @@ fn changed(choice: &Choice, values: &Value) -> Option<Value> {
         .or_else(|| (values[APPROVES] == ALL).then(|| json!({ APPROVES: "default" })))
 }
 
-/// The last turn that the copy keeps. None when there is nothing before the message.
+/// None when there is nothing before the message.
 fn last_kept<'a>(state: &'a Value, keep: &Keep) -> Res<Option<&'a Value>> {
     let turns = state["turns"].as_array().map(Vec::as_slice).unwrap_or_default();
     let said = match keep {
@@ -102,7 +103,7 @@ fn last_kept<'a>(state: &'a Value, keep: &Keep) -> Res<Option<&'a Value>> {
     Ok(place.checked_sub(1).map(|before| &turns[before]))
 }
 
-/// Copilot's id of a chat. A copy shows the id of the old session on what it took from there, until it has an answer of its own.
+/// A copy shows the id of the old session on what it took from there, until it has an answer of its own.
 pub(super) fn own_id(host: &mut Host, chat: &Value) -> Option<String> {
     let (id, origin) = (copilot_id(chat)?, &chat["snapshot"]["state"]["origin"]);
     let Some(old) = origin["chat"].as_str() else { return Some(id) };
@@ -113,8 +114,7 @@ pub(super) fn own_id(host: &mut Host, chat: &Value) -> Option<String> {
     (!taken).then_some(id)
 }
 
-/// The chats of a session as the host lists it, each with what it does. A session can have more than one, and those of
-/// sub-agents are left out.
+/// Each with what it does. A session can have more than one, and those of sub-agents are left out.
 pub(super) fn chats(item: &Value) -> Vec<(String, u64)> {
     let status = |chat: &Value| chat["status"].as_u64().or(item["status"].as_u64()).unwrap_or(0);
     let all: Vec<_> =

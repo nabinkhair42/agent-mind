@@ -22,12 +22,11 @@ use std::sync::mpsc::Receiver;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::Duration;
 
-/// How long a program is kept after its last turn, for the next follow-up. Short, because Codex lets nobody else open the
-/// session meanwhile, and a new program is there in half a second.
+/// Short, because Codex lets nobody else open the session meanwhile, and a new program is there in half a second.
 const IDLE: Duration = Duration::from_secs(30);
-/// How long a stop waits for the end of the turn. After that the program is ended.
+/// After that the program is ended.
 const STOPS: Duration = Duration::from_secs(10);
-/// How long the reason may take to come after a program ended.
+/// The reason can come after a program ended.
 const REASON: Duration = Duration::from_secs(3);
 const ENDED: &str = "Codex ended a moment ago, so nothing was sent. Send this again.";
 
@@ -39,7 +38,7 @@ pub enum Opens<'a> {
 }
 
 pub struct Session {
-    /// The teammate whose words the program works for. What the person allows for the rest of a session is not for others.
+    /// A teammate. What the person allows for the rest of a session is not for others.
     pub sender: Option<String>,
     link: Link,
     data: PathBuf,
@@ -50,7 +49,7 @@ pub struct Session {
 }
 
 impl Session {
-    /// Starts the program with the account in `home`, and in it a session in `folder`. Can take a minute.
+    /// With the account in `home`. Can take a minute.
     pub fn open(data: &Path, home: &Path, folder: &Path, opens: Opens, sender: Option<&str>) -> Res<Arc<Self>> {
         let mut errors = None;
         let setup = |command: &mut std::process::Command| {
@@ -118,7 +117,7 @@ impl Session {
         }
     }
 
-    /// Changes something for the next turns. What is not named stays.
+    /// What is not named stays.
     fn set(&self, mut settings: Value) -> Res<()> {
         settings["threadId"] = self.id().into();
         let done = self.link.call("thread/settings/update", settings, QUICK);
@@ -168,7 +167,7 @@ impl Session {
         if *choice == Choice::default() { Ok(()) } else { self.set(server::chosen(choice)?) }
     }
 
-    /// Gives Codex words of a person, as a turn of their own. `key` names them in the transcript.
+    /// `key` names the words in the transcript.
     pub fn say(&self, text: &str, key: &str) -> Res<()> {
         self.turn("turn/start", self.words(text, key), Some(key))
     }
@@ -177,7 +176,7 @@ impl Session {
         json!({ "threadId": self.id(), "clientUserMessageId": named(key), "input": [{ "type": "text", "text": text }] })
     }
 
-    /// Begins a turn with a request. An error says that Codex does not have it, or that nobody knows.
+    /// An error says that Codex does not have it, or that nobody knows.
     pub fn turn(&self, method: &str, params: Value, key: Option<&str>) -> Res<()> {
         {
             let mut now = held(&self.now);
@@ -202,8 +201,7 @@ impl Session {
         }
     }
 
-    /// Puts words into the turn that runs. Codex reads them after its present step. False when that turn is over, so they
-    /// need one of their own.
+    /// Codex reads them after its present step. False when the turn is over, so they need one of their own.
     pub fn steer(&self, text: &str, key: &str) -> Res<bool> {
         let mut words = self.words(text, key);
         {
@@ -307,8 +305,7 @@ impl Line for Session {
     }
 }
 
-/// The options that give a session AgentMind's own tools. Only for this program: nothing in the person's settings changes. A
-/// string of JSON is one of TOML too.
+/// Only for this program: nothing in the person's settings changes. A string of JSON is one of TOML too.
 fn tools() -> Vec<String> {
     let Some(program) = claude::server() else { return Vec::new() };
     let home = std::env::var("AGENTMIND_HOME").ok();
@@ -318,9 +315,9 @@ fn tools() -> Vec<String> {
     options
 }
 
-/// What Codex has to be told so that a session keeps the rights of its last turn. `turn` is that one, from the transcript,
-/// and `opened` what Codex goes on with. It forgets a sandbox that has no name, and would take the one of the person's
-/// settings, which can allow more (`persisted_resume_settings.rs` of its app server).
+/// `turn` is the last one, from the transcript, and `opened` what Codex goes on with. Codex forgets a sandbox that has
+/// no name, and would take the one of the person's settings, which can allow more (`persisted_resume_settings.rs` of
+/// its app server).
 fn kept(turn: &Value, opened: &Value) -> Option<Value> {
     let (saved, network) = (&turn["sandbox_policy"], turn["sandbox_policy"]["network_access"] == true);
     let sandbox = match saved["type"].as_str() {

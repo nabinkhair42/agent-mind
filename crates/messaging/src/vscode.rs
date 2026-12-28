@@ -29,19 +29,19 @@ use std::sync::mpsc::channel;
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
-/// The largest message that is read. A chat comes in one piece and can be long.
+/// A chat comes in one piece and can be long.
 const LARGEST: usize = 64 << 20;
-/// The protocol versions this client speaks, most preferred first. The editor picks one or refuses.
+/// The most preferred first. The editor picks one or refuses.
 const VERSIONS: [&str; 3] = ["1.1.0", "1.0.0", "0.1.0"];
-/// Session status bits, from the protocol.
+/// From the protocol.
 const IN_PROGRESS: u64 = 8;
 const INPUT_NEEDED: u64 = 24;
 const ARCHIVED: u64 = 64;
 
-/// The sessions that each editor listed last, by where it listens.
+/// By where each editor listens.
 static LAST: Mutex<BTreeMap<String, Vec<LiveSession>>> = Mutex::new(BTreeMap::new());
 
-/// Where one running editor or agent host listens. The token is a secret and is never written anywhere.
+/// The token is a secret and is never written anywhere.
 struct Endpoint {
     path: Option<String>,
     address: Option<String>,
@@ -54,8 +54,7 @@ impl Endpoint {
     }
 }
 
-/// Every endpoint the editor published, from `agent-host/local-endpoint/entries/*.json`. A stale entry fails to
-/// connect, which costs nothing more than a refused connection.
+/// A stale entry fails to connect, which costs nothing more than a refused connection.
 fn endpoints(user_data: &Path) -> Vec<Endpoint> {
     let entries = user_data.join("agent-host").join("local-endpoint").join("entries");
     let mut found = Vec::new();
@@ -83,21 +82,21 @@ fn endpoints(user_data: &Path) -> Vec<Endpoint> {
     found
 }
 
-/// Whether a transcript is from VS Code. The terminal's own sessions lie in the same place, and VS Code does not go on
-/// with them. Copilot names the program in a file of its own beside it.
+/// The terminal's own sessions lie in the same place, and VS Code does not go on with them. Copilot names the program
+/// in a file of its own beside the transcript.
 pub fn wrote(transcript: &Path) -> bool {
     let about = std::fs::read_to_string(transcript.with_file_name("workspace.yaml")).unwrap_or_default();
     about.lines().any(|line| line.strip_prefix("client_name:").is_some_and(|name| name.trim() == "vscode-agent-host"))
 }
 
-/// Whether an editor runs that can take a follow-up, also one that does not answer now.
+/// Also one that does not answer now.
 pub fn runs(user_data: &Path) -> bool {
     ask(user_data, Instant::now() + LIMIT, |host| (!host.is_err_and(|e| gone(&e))).then_some(())).next().is_some()
 }
 
-/// The Copilot sessions every running editor lists, with what they are doing. An error when none of those that run answers.
-/// Of one that is silent while another answers, those that it listed last are still open, and nobody knows what they do.
-/// Those in `finished`, with their folders, come too when the editor still has them.
+/// An error when none of the editors that run answers. Of one that is silent while another answers, those that it
+/// listed last are still open, and nobody knows what they do. Those in `finished`, with their folders, come too when
+/// the editor still has them.
 pub fn sessions(user_data: &Path, finished: &[(String, String)]) -> Res<Vec<LiveSession>> {
     let (hosts, finished) = (endpoints(user_data), finished.to_vec());
     let all = finished.is_empty();
@@ -142,8 +141,7 @@ fn live(Listed { item, id: session, .. }: Listed) -> LiveSession {
     }
 }
 
-/// Asks every host at the same time and gives the answers as they come. They share one limit, so one that hangs neither
-/// uses up the time of another nor makes the round longer.
+/// They share one limit, so one that hangs neither uses up the time of another nor makes the round longer.
 fn ask<T: Send + 'static>(
     user_data: &Path,
     ends: Instant,
@@ -152,7 +150,7 @@ fn ask<T: Send + 'static>(
     ask_each(user_data, ends, question).map(|(_, answer)| answer)
 }
 
-/// The same, with the place of the host that each answer is from.
+/// With the place of the host that each answer is from.
 fn ask_each<T: Send + 'static>(
     user_data: &Path,
     ends: Instant,
@@ -166,7 +164,7 @@ fn ask_each<T: Send + 'static>(
     std::iter::from_fn(move || told.recv_timeout(ends.saturating_duration_since(Instant::now())).ok())
 }
 
-/// What the editor offers after a `/` in the session's chat. It runs a follow-up that begins with one like a typed one.
+/// The editor runs a follow-up that begins with one like a typed one.
 pub fn commands(user_data: &Path, session: &str) -> Vec<crate::Command> {
     let wanted = session.to_string();
     let listed = ask(user_data, Instant::now() + LIMIT, move |host| {
@@ -191,9 +189,9 @@ pub fn commands(user_data: &Path, session: &str) -> Vec<crate::Command> {
 
 /// Where a model keeps how hard it thinks (VS Code 1.151).
 const EFFORT: &str = "thinkingLevel";
-/// Where a chat keeps how the agent works.
+/// How the agent works.
 const MODE: &str = "mode";
-/// Where it keeps what the agent may do without a question. AgentMind changes that only for "Allow all" and back.
+/// What the agent may do without a question. AgentMind changes that only for "Allow all" and back.
 const APPROVES: &str = "autoApprove";
 const ALL: &str = "autoApprove";
 
@@ -205,7 +203,7 @@ fn setting(mode: &str, values: &Value) -> Value {
     }
 }
 
-/// Whether a chat with these `values` has taken over a `setting`. The editor answers also when it refused.
+/// The editor answers also when it refused.
 fn took(values: &Value, setting: &Value) -> bool {
     setting.as_object().into_iter().flatten().all(|(name, wanted)| values[name] == *wanted)
 }
@@ -220,7 +218,7 @@ pub fn models(user_data: &Path, session: &str) -> Res<Vec<Model>> {
     Ok(listed.take(1).next().ok_or("Open this session in VS Code to choose another model.")??)
 }
 
-/// The modes of a session's chat. An editor that has none does not say which it is in.
+/// None of an editor that does not say which one the chat is in.
 pub fn modes(user_data: &Path, session: &str) -> Res<Modes> {
     let wanted = session.to_string();
     let state = ask(user_data, Instant::now() + LIMIT, move |host| {
@@ -274,10 +272,10 @@ fn message(text: &str, pictures: &[Sent], choice: &Choice) -> Value {
     message
 }
 
-/// Queues a follow-up in the session's chat. The editor sends it as a new turn when the current one finishes, and at once
-/// when the session is idle. With `now` the running turn reads it. The same `key` replaces a message that still waits there.
-/// `go_on` says that the person wants a failed turn repeated, which then goes first. A chosen model belongs to the
-/// message, and the editor changes the one of the chat with the turn that it begins. A chosen mode changes the chat first.
+/// The editor sends it as a new turn when the current one finishes, and at once when the session is idle. With `now`
+/// the running turn reads it. The same `key` replaces a message that still waits there. `go_on` says that the person
+/// wants a failed turn repeated, which then goes first. A chosen model belongs to the message, and a chosen mode
+/// changes the chat first.
 pub fn send(user_data: &Path, session: &str, words: &Words, go_on: bool) -> Res<()> {
     let Words { key, text, now, pictures, choice } = *words;
     modes::check(Agent::Copilot, choice.mode.as_deref())?;
@@ -350,8 +348,8 @@ pub fn send(user_data: &Path, session: &str, words: &Words, go_on: bool) -> Res<
     }
 }
 
-/// Ends the turn with this name in the session's chat. VS Code would stop whatever runs there, so it is asked for the name
-/// of that first. False when it was over before.
+/// VS Code would stop whatever runs there, so it is asked for the name of that first. False when the turn was over
+/// before.
 pub fn stop(user_data: &Path, session: &str, turn: &str) -> Res<bool> {
     let (wanted, turn) = (session.to_string(), turn.to_string());
     let stop = move |host: Res<Host>| {
@@ -380,7 +378,7 @@ pub fn stop(user_data: &Path, session: &str, turn: &str) -> Res<bool> {
     Ok(last?)
 }
 
-/// Whether the turn with this name still runs in the session's chat. None does without VS Code.
+/// None runs without VS Code.
 pub fn runs_turn(user_data: &Path, session: &str, turn: &str) -> Res<bool> {
     let (session, turn) = (session.to_string(), turn.to_string());
     let hosts = endpoints(user_data).len();
@@ -432,7 +430,7 @@ pub fn permit(user_data: &Path, session: &str, id: &str, answer: &Answer) -> Res
     Ok(last?)
 }
 
-/// Whether a follow-up waits in the session's chat, or is what it works on now.
+/// It waits there, or is what the chat works on now.
 fn has(user_data: &Path, session: &str, key: &str, text: &str) -> bool {
     let (wanted, id, words) = (session.to_string(), format!("agentmind-{key}"), text.to_string());
     let look = move |host: Res<Host>| {
@@ -446,7 +444,6 @@ fn has(user_data: &Path, session: &str, key: &str, text: &str) -> bool {
     ask(user_data, Instant::now() + LIMIT, look).next().is_some()
 }
 
-/// The host that has the session, and its chat.
 fn find(user_data: &Path, session: &str) -> Option<(Host, String)> {
     let wanted = session.to_string();
     let find = move |host: Res<Host>| {
@@ -457,8 +454,8 @@ fn find(user_data: &Path, session: &str) -> Option<(Host, String)> {
     ask(user_data, Instant::now() + LIMIT, find).next()
 }
 
-/// The id Copilot files the transcript under. The editor gives a session an id of its own and names Copilot's only
-/// in the chat, beside what each answer used, so there is none before the model has answered once.
+/// The transcript lies under this id. The editor gives a session an id of its own and names Copilot's only in the chat,
+/// beside what each answer used, so there is none before the model has answered once.
 fn copilot_id(chat: &Value) -> Option<String> {
     let state = &chat["snapshot"]["state"];
     let turns = state["turns"].as_array().into_iter().flatten().chain([&state["activeTurn"]]);
@@ -482,5 +479,5 @@ fn file_path(uri: &str) -> String {
     path.strip_prefix('/').filter(|rest| rest.as_bytes().get(1) == Some(&b':')).map_or(path.clone(), str::to_string)
 }
 
-/// Copilot's id for each chat of each host. Reading a chat to find it is slow and the id stays, so it is done once.
+/// By host and chat. Reading a chat to find Copilot's id is slow and the id stays, so it is done once.
 static IDS: Mutex<BTreeMap<[String; 2], String>> = Mutex::new(BTreeMap::new());

@@ -13,11 +13,10 @@ use agentmind::team::BY_AGENT;
 /// In an hour, from one session. Two agents that answer each other would go on for ever.
 const MOST: i64 = 10;
 
-/// Queues `text` for the session `to`, an id or a name, here or on another computer of the team. The same rules hold as for
-/// what a person writes: it waits until the session is free. Returns the number of this piece of work, by which
-/// `Store::read` says how far it is, and the id of the session. `teller` is the id of the session that gives it, when its
-/// agent tells that to the commands it runs. The others count as one, and are named by their `folder`. With `back` it hears
-/// by itself what came of it, unless nobody knows which session it is, or only its person can write to it.
+/// `to` is an id or a name. Returns the number of this piece of work, by which `Store::read` says how far it is, and
+/// the id of the session. `teller` is the session that gives it, when its agent tells that to the commands it runs: the
+/// others count as one, and are named by their `folder`. With `back` it hears by itself what came of it, unless nobody
+/// knows which session it is, or only its person can write to it.
 // shortcut: two of them at the same moment can both be the last one, count in the step that saves once that matters.
 pub fn tell(
     store: &Store,
@@ -80,7 +79,6 @@ fn hears(store: &Store, homes: &Homes, teller: &str, number: i64, back: bool) ->
     Ok(())
 }
 
-/// Tells the sessions that asked for it what came of the work that they gave. Each hears it once.
 pub(crate) fn report(store: &Store) -> Res<()> {
     for one in store.reports(&in_shell())? {
         let text = signed("Follow-up", &one.from, secrets::clean(&one.says).as_ref())? + BY_AGENT;

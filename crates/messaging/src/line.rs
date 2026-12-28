@@ -15,17 +15,15 @@ pub type Timed = (Did, i64);
 pub trait Line: Any + Send + Sync {
     fn id(&self) -> String;
 
-    /// What it does at this moment, and what can be done with it.
     fn live(&self) -> LiveSession;
 
-    /// Ends the turn with this name, and comes back when it is over, if need be with its program. False when it was over
-    /// before. Can take fifteen seconds.
+    /// Comes back when the turn is over, if need be with its program. False when it was over before. Can take fifteen
+    /// seconds.
     fn stop(&self, turn: &str) -> Res<bool>;
 
-    /// Answers what the agent asks. An answer counts once.
+    /// An answer counts once.
     fn permit(&self, id: &str, answer: &Answer) -> Res<()>;
 
-    /// The commands that go on in the background, each in a few words.
     fn behind(&self) -> Vec<String> {
         Vec::new()
     }
@@ -41,14 +39,12 @@ pub trait Line: Any + Send + Sync {
     /// Whether nobody needs its program any more.
     fn rests(&self) -> bool;
 
-    /// Whether its program has ended.
     fn gone(&self) -> bool;
 
-    /// Ends the program, also in the middle of a turn. False when it still runs.
+    /// Also in the middle of a turn. False when it still runs.
     fn close(&self) -> bool;
 }
 
-/// What the turn that runs told so far, and the pages that hear the rest.
 #[derive(Default)]
 pub struct Heard {
     pub so_far: Vec<Timed>,
@@ -74,31 +70,27 @@ impl Heard {
         (self.so_far.clone(), told)
     }
 
-    /// Another turn begins, or none runs.
     pub fn clear(&mut self) {
         self.so_far.clear();
     }
 
-    /// Nothing comes any more.
     pub fn leave(&mut self) {
         self.pages.clear();
     }
 }
 
-/// The sessions whose programs run.
 static OURS: Mutex<BTreeMap<String, Arc<dyn Line>>> = Mutex::new(BTreeMap::new());
 
 pub fn ours(session: &str) -> Option<Arc<dyn Line>> {
     held(&OURS).get(session).filter(|line| !line.gone()).cloned()
 }
 
-/// The same for the module of its provider, which knows more about it. None for a session of another one.
+/// None for a session of another provider.
 pub fn own<T: Line>(session: &str) -> Option<Arc<T>> {
     let line: Arc<dyn Any + Send + Sync> = ours(session)?;
     line.downcast().ok()
 }
 
-/// The commands that go on in the background of a session.
 pub fn behind(session: &str) -> Vec<String> {
     ours(session).map_or(Vec::new(), |line| line.behind())
 }
@@ -111,13 +103,11 @@ pub fn keep(line: Arc<dyn Line>) {
     held(&OURS).insert(line.id(), line);
 }
 
-/// Those of one kind of program.
 pub fn all<T: Line>() -> Vec<Arc<T>> {
     let every: Vec<_> = held(&OURS).values().cloned().collect();
     every.into_iter().filter_map(|line| (line as Arc<dyn Any + Send + Sync>).downcast().ok()).collect()
 }
 
-/// What each of them does at this moment.
 pub fn lives() -> Vec<LiveSession> {
     let every: Vec<_> = held(&OURS).values().cloned().collect();
     every.iter().filter(|line| !line.gone()).map(|line| line.live()).collect()
@@ -130,14 +120,13 @@ pub fn end(session: &str) {
     }
 }
 
-/// Ends every program, when AgentMind ends. What the agents wrote down stays, and so does each session. Can take four
-/// seconds.
+/// What the agents wrote down stays, and so does each session. Can take four seconds.
 pub fn end_all() {
     let all = std::mem::take(&mut *held(&OURS));
     std::thread::scope(|scope| all.values().for_each(|line| drop(scope.spawn(|| line.close()))));
 }
 
-/// The sessions of an agent that AgentMind runs. Also ends the programs that nobody needs any more.
+/// Also ends the programs that nobody needs any more.
 pub fn sessions(store: &Store, agent: Agent) -> Res<Vec<LiveSession>> {
     let all: Vec<_> = held(&OURS).iter().map(|(id, line)| (id.clone(), line.clone())).collect();
     let mut live = Vec::new();

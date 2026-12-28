@@ -1,6 +1,6 @@
-//! Codex's shared server, in which most terminals run their sessions: what such a session does at this moment, and the way
-//! into its running turn. It speaks JSON-RPC over a WebSocket, and `codex app-server proxy` leads there on every system.
-//! AgentMind never starts this server, and asks only for sessions that are open in it.
+//! Codex's shared server, in which most terminals run their sessions. It speaks JSON-RPC over a WebSocket, and `codex
+//! app-server proxy` leads there on every system. AgentMind never starts this server, and asks only for sessions that
+//! are open in it.
 
 use super::told::{Told, given};
 use crate::accounts::{codex, enter};
@@ -90,7 +90,7 @@ fn connect(home: &Path) -> Res<Option<Host>> {
     Ok(Some(host))
 }
 
-/// A connection to the server that has the session open. To resume another one would open it there.
+/// Only for a session that is open there. To resume another one would open it.
 pub(super) fn with(home: &Path, session: &str) -> Res<Option<Host>> {
     let Some(mut host) = connect(home)? else { return Ok(None) };
     let read = host.call("thread/read", json!({ "threadId": session, "includeTurns": false }));
@@ -105,8 +105,7 @@ pub fn has(home: &Path, session: &str) -> Res<()> {
     with(home, session)?.map(drop).ok_or(ELSEWHERE.into())
 }
 
-/// Changes the model, the effort and the mode of an open session for its next turns. Codex answers after it accepted that,
-/// and what is not named stays.
+/// For the next turns. Codex answers after it accepted that, and what is not named stays.
 pub fn switch(home: &Path, session: &str, choice: &Choice) -> Res<()> {
     let mut settings = chosen(choice)?;
     settings["threadId"] = session.into();
@@ -128,9 +127,8 @@ pub fn chosen(choice: &Choice) -> Res<Value> {
     Ok(settings)
 }
 
-/// Notes which open sessions are in this server, and so take words into a running turn.
+/// Only a session in this server takes words into a running turn.
 pub fn note_joins(home: &Path, live: &mut [LiveSession]) {
-    /// When each account's server was asked, and what it had open.
     type Asked = BTreeMap<PathBuf, (Option<Instant>, Vec<String>)>;
     static LAST: Mutex<Asked> = Mutex::new(BTreeMap::new());
     let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
@@ -152,9 +150,8 @@ pub fn note_joins(home: &Path, live: &mut [LiveSession]) {
     live.iter_mut().for_each(|session| session.joins = last.1.contains(&session.session));
 }
 
-/// Sends words into the turn that runs: the model reads them after its present step. A command
-/// runs to its end, but what the model is writing it begins again. False means that nothing was sent,
-/// because no turn runs in this server or it takes none.
+/// The model reads the words after its present step. A command runs to its end, but what the model is writing it begins
+/// again. False means that nothing was sent, because no turn runs in this server or it takes none.
 pub fn join(home: &Path, session: &str, key: &str, text: &str) -> Res<bool> {
     // Until the words leave, every fault means that they go the normal way.
     let Ok(Some(mut host)) = with(home, session) else { return Ok(false) };
@@ -173,8 +170,7 @@ pub fn join(home: &Path, session: &str, key: &str, text: &str) -> Res<bool> {
     Ok(answer.get("error").is_none())
 }
 
-/// Ends the turn with this name. Codex refuses when another one runs, and answers when the turn is over. False when it was
-/// over before.
+/// Codex refuses when another turn runs, and answers when this one is over. False when it was over before.
 pub fn stop(home: &Path, session: &str, turn: &str) -> Res<bool> {
     let mut host =
         with(home, session)?.ok_or("This session is open in a program that AgentMind cannot reach. Stop it there.")?;
@@ -186,7 +182,7 @@ pub fn stop(home: &Path, session: &str, turn: &str) -> Res<bool> {
     if last_runs(&mut host, session, turn)? { host.result("turn/interrupt", answer).map(|_| true) } else { Ok(false) }
 }
 
-/// Whether the turn with this name still runs. False when the session is no longer open there.
+/// False when the session is no longer open there.
 pub fn runs(home: &Path, session: &str, turn: &str) -> Res<bool> {
     with(home, session)?.map_or(Ok(false), |mut host| last_runs(&mut host, session, turn))
 }
@@ -210,8 +206,8 @@ fn joins(host: &mut Host, session: &str) -> Res<(Told, Value)> {
     Ok((told, got["initialTurnsPage"]["data"][0].clone()))
 }
 
-/// Answers what the session asks. Codex sends an open question to every client that joins the session, and
-/// takes the first answer (`replay_requests_to_connection` and `notify_client_response` of its app server).
+/// Codex sends an open question to every client that joins the session, and takes the first answer
+/// (`replay_requests_to_connection` and `notify_client_response` of its app server).
 pub fn permit(home: &Path, session: &str, id: &str, answer: &Answer) -> Res<()> {
     let mut host =
         with(home, session)?.ok_or("This session is open in a program that AgentMind cannot reach. Answer there.")?;
@@ -251,8 +247,8 @@ pub fn permit(home: &Path, session: &str, id: &str, answer: &Answer) -> Res<()> 
     }
 }
 
-/// Only the page on screen may listen: for as long as somebody does, the server keeps the session open, and no other program
-/// can go on with it.
+/// Only for the page on screen: for as long as somebody listens, the server keeps the session open, and no other
+/// program can go on with it.
 pub fn listen(home: &Path, session: &str, tell: &mut Tell) -> Res<bool> {
     let Some(mut host) = with(home, session)? else { return Ok(false) };
     let (mut told, last) = joins(&mut host, session)?;

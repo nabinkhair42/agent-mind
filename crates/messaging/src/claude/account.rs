@@ -16,26 +16,24 @@ const LOOK: Duration = Duration::from_millis(500);
 const QUESTION: &str = "This session was started with another Claude account. Go on with the one you are signed in with? \
 That account gets the whole conversation, and its organization may be able to read it.";
 const GO_ON: [[&str; 2]; 3] = [["once", "Go on"], ["always", "Go on, and do not ask again"], ["no", "Do not send it"]];
-/// What the follow-up says after a no. It stays, so that the person can send it again or take it out.
+/// It stays, so that the person can send it again or take it out.
 const NOT_SENT: &str = "Not sent, because this session belongs to another Claude account.";
-/// What the person gets when Anthropic still refuses the conversation after a yes.
 pub const REFUSED_THERE: &str = "The organization of the account you are signed in with cannot go on with this conversation. \
 Sign in with the account from before, or choose Continue in another agent and Claude Code there, to go on in a new session.";
 
 struct Asking {
     question: String,
     cwd: String,
-    /// The organization that is signed in, as Claude Code names it. The yes is only for this one.
+    /// As Claude Code names it. The yes is only for this one.
     signed: Option<String>,
     since: i64,
 }
 
 static ASKING: Mutex<BTreeMap<String, Asking>> = Mutex::new(BTreeMap::new());
-/// The sessions that may go on with another account, and with which one. Only until AgentMind ends.
+/// With which one. Only until AgentMind ends.
 static AGREED: Mutex<BTreeMap<String, Option<String>>> = Mutex::new(BTreeMap::new());
 
-/// Whether the transcript names another organization than the one that is signed in. False when one of them is not known:
-/// then Claude Code itself says it, which has the last word.
+/// False when one of them is not known: then Claude Code itself says it, which has the last word.
 pub fn differs(transcript: &Path, signed: Option<&str>) -> bool {
     let Some(signed) = signed else { return false };
     let owner = last(transcript, "session-owner");
@@ -53,7 +51,6 @@ fn mark(data: &Path) -> PathBuf {
     data.join("claude-any-account")
 }
 
-/// Whether sessions go on with the account that is signed in without a question.
 pub fn any(data: &Path) -> bool {
     mark(data).exists()
 }
@@ -66,7 +63,7 @@ pub fn set_any(data: &Path, on: bool) -> Res<()> {
     if any(data) { Ok(std::fs::remove_file(mark(data))?) } else { Ok(()) }
 }
 
-/// Lets a session ask. Its follow-ups wait meanwhile.
+/// Its follow-ups wait meanwhile.
 pub fn ask(data: &Path, session: &str, cwd: &str, signed: Option<String>) -> Res<()> {
     let question = crate::local::uuid()?;
     let asking = Asking { question, cwd: cwd.into(), signed, since: now() };

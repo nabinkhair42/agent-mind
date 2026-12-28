@@ -75,7 +75,6 @@ pub fn writing(text: &Entity<TextareaState>, chooser: &Entity<Chooser>, open: bo
         .py(theme::TIGHT)
 }
 
-/// Why something was not sent, in one line on the tray or above it. All of it comes with the pointer.
 pub fn problem(why: String, cx: &App) -> impl IntoElement {
     let color = theme::danger(cx.theme());
     h_flex()
@@ -91,11 +90,9 @@ pub fn problem(why: String, cx: &App) -> impl IntoElement {
         .tooltip(hint(why.into()))
 }
 
-/// What the person should know before they write, in a line like that one, and what they can do about it.
 pub fn quiet_line(Notice { short, whole, .. }: Notice, steps: Vec<AnyElement>, cx: &App) -> Div {
     h_flex()
         .h(theme::QUEUE_ROW)
-        // As much air around its button as in the queue.
         .my(theme::TIGHT)
         .pl(theme::NEAR)
         .pr(theme::CLOSE)
@@ -107,7 +104,7 @@ pub fn quiet_line(Notice { short, whole, .. }: Notice, steps: Vec<AnyElement>, c
         .children(steps.into_iter().map(|step| div().flex_none().child(step)))
 }
 
-/// A `problem`, with the button that helps when `folder` is one of this computer and only VS Code is missing.
+/// `folder` is one of this computer.
 pub fn refused(why: String, folder: Option<PathBuf>, cx: &App) -> impl IntoElement {
     let folder = folder.filter(|_| why.contains(VSCODE_OFF) && folder::has_code());
     let open = folder.map(|path| {
@@ -117,8 +114,7 @@ pub fn refused(why: String, folder: Option<PathBuf>, cx: &App) -> impl IntoEleme
     h_flex().child(div().flex_1().min_w_0().child(problem(why, cx))).children(open)
 }
 
-/// What the person should know now. It never adds a line, so the box keeps its height when it changes. `whole` is the
-/// complete sentence, for the pointer, when it says more.
+/// `whole` is the complete sentence, for the pointer, when it says more.
 pub fn known(words: impl Into<SharedString>, whole: impl Into<SharedString>) -> impl IntoElement {
     let (words, whole) = (words.into(), whole.into());
     // shortcut: the length stands for the width, measure the real room if a cut sentence has no tooltip.
@@ -135,9 +131,7 @@ pub(super) fn outside(part: Stateful<Div>, words: SharedString) -> Stateful<Div>
     parts::above(part, move || Tooltip::new(words.clone()).max_w(theme::DIALOG_WIDTH))
 }
 
-/// A ring that fills with the context window of a session, and all else in its card: the parts that fill it, and what the
-/// session used in all. While nobody knows the size of the window it is the icon of the page about it, because an empty ring
-/// would say that there is room. A click opens that page. `inside` knows the parts, and is asked when the pointer comes.
+/// While nobody knows the size of the window it is an icon, because an empty ring would say that there is room.
 pub(super) fn ring<F: Fn(&ClickEvent, &mut Window, &mut App) + 'static>(
     usage: &Usage,
     session: &Arc<Session>,
@@ -225,12 +219,11 @@ pub fn tipped(words: impl Into<SharedString>, button: impl IntoElement) -> impl 
     outside(div().id(words.clone()).flex_none().child(button), words)
 }
 
-/// A small button beside the text. Its grey is see-through, so it is a button on the tray, on a lit row and in the box.
+/// Its grey is see-through, so it is a button on the tray, on a lit row and in the box.
 pub(super) fn small_button(id: impl Into<ElementId>, label: impl Into<SharedString>, _: &App) -> Button {
     parts::small(parts::normal(id, label))
 }
 
-/// Grey while there is nothing to send, but always a button.
 pub fn send_button(words: impl Into<SharedString>, ready: bool, cx: &App) -> Button {
     let theme = cx.theme();
     Button::new("send")

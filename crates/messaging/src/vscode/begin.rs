@@ -16,7 +16,7 @@ use std::time::Instant;
 pub const OFF: &str = "VS Code is not running, and Copilot starts tasks only there. Open VS Code, then try again.";
 const SIGNED_OUT: &str = "Copilot offers no model in VS Code. Sign in to it there first.";
 
-/// An editor that can start a session, and its models. One without a model is a server of its own that nobody signed in to.
+/// An editor without a model is a server of its own that nobody signed in to.
 fn open(user_data: &Path) -> Res<(Host, Vec<Model>)> {
     let models = |host: Res<Host>| host.ok().and_then(|mut host| host.models().ok().map(|models| (host, models)));
     let mut runs = false;
@@ -30,8 +30,7 @@ pub fn models_here(user_data: &Path) -> Res<Vec<Model>> {
     Ok(open(user_data)?.1)
 }
 
-/// Starts a session in a folder with its first words, and returns Copilot's id for it. The editor lists it like one that was
-/// started there. Its id is known once the model has answered for the first time, so this can take half a minute.
+/// Returns Copilot's id, which is known once the model has answered for the first time, so this can take half a minute.
 pub fn start(user_data: &Path, folder: &Path, text: &str, pictures: &[Sent], choice: &Choice) -> Res<String> {
     modes::check(Agent::Copilot, choice.mode.as_deref())?;
     let folder = file_uri(folder.to_str().ok_or("VS Code cannot read the name of this folder.")?);
@@ -64,7 +63,7 @@ pub fn start(user_data: &Path, folder: &Path, text: &str, pictures: &[Sent], cho
     first(&mut host, &chat, text, pictures, choice)
 }
 
-/// Gives a new chat its first words, and waits until it says which session of Copilot it is.
+/// Waits until the chat says which session of Copilot it is.
 pub(super) fn first(host: &mut Host, chat: &str, text: &str, pictures: &[Sent], choice: &Choice) -> Res<String> {
     let action = json!({ "type": "chat/pendingMessageSet", "kind": "queued", "id": format!("agentmind-{}", uuid()?), "message": message(text, pictures, choice) });
     let sent = host.ask("dispatchAction", json!({ "channel": chat, "clientSeq": 2, "action": action }));
@@ -82,7 +81,7 @@ pub(super) fn first(host: &mut Host, chat: &str, text: &str, pictures: &[Sent], 
     Ok(copilot)
 }
 
-/// Waits until the chat says which session of Copilot it is. An error means that its turn ended with one before.
+/// An error means that the turn ended with one before.
 fn named(host: &mut Host, chat: &str) -> Res<Option<String>> {
     while let Ok(message) = host.read() {
         let action = &message["params"]["action"];

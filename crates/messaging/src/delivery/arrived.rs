@@ -7,8 +7,7 @@ use agentmind::store::{Store, clean_body};
 use rusqlite::params;
 use std::path::Path;
 
-/// Finds the follow-ups that an agent took in what it wrote down since: then it has started on them. That also puts right
-/// what was given up on while the agent had it.
+/// Also puts right what was given up on while the agent had it.
 pub(crate) fn confirm(store: &Store) -> Res<()> {
     let taken: Vec<(i64, String, String, String, i64)> = store
         .conn
@@ -34,8 +33,7 @@ pub(crate) fn confirm(store: &Store) -> Res<()> {
     Ok(())
 }
 
-/// When the agent wrote down a follow-up that it was given at `since`: the first message with its words after the last
-/// one that was found. No agent but OpenCode writes our id beside them.
+/// The first message with its words after the last one that was found: no agent but OpenCode writes our id beside them.
 // shortcut: a text that begins with `<` can look like one that a tool wrote, so the reader leaves it out and this never
 // finds it. Read the ids that Codex and VS Code give when that happens.
 fn arrived(store: &Store, session: &str, text: &str, since: i64) -> Res<Option<String>> {
@@ -60,7 +58,6 @@ fn arrived(store: &Store, session: &str, text: &str, since: i64) -> Res<Option<S
 /// How long an agent that is free may take to start on a follow-up. Codex looks every 10 seconds for new ones.
 const LATE: i64 = 120;
 
-/// The follow-ups that an agent took and has not started on, while its session did nothing.
 pub(crate) fn late(store: &Store) -> Res<Vec<(i64, String)>> {
     let sql = format!(
         "SELECT f.id, f.session FROM follow_up f LEFT JOIN node n ON n.id = 'session:' || f.session
@@ -69,8 +66,7 @@ pub(crate) fn late(store: &Store) -> Res<Vec<(i64, String)>> {
     Ok(store.conn.prepare_cached(&sql)?.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<Result<_, _>>()?)
 }
 
-/// Says of the late ones that nothing shows that they arrived, unless their agent works on something else. They never go
-/// again by themselves.
+/// They never go again by themselves.
 pub(crate) fn give_up(store: &Store, live: &[LiveSession], late: &[(i64, String)]) -> Res<()> {
     for (id, session) in late {
         let open = live.iter().find(|s| s.session == *session);
@@ -81,9 +77,9 @@ pub(crate) fn give_up(store: &Store, live: &[LiveSession], late: &[(i64, String)
     Ok(())
 }
 
-/// A process that died mid-send may or may not have delivered its row. Sending it again could make an
-/// agent do the work twice, so it is marked failed and the user decides. Two minutes is well past the
-/// longest a send can take, except in a Claude session whose plugin still runs: it can wait for a turn to end.
+/// It may have arrived, and sending it again could make an agent do the work twice, so the user decides. Two minutes is
+/// well past the longest a send can take, except in a Claude session whose plugin still runs: it can wait for a turn to
+/// end.
 pub(crate) fn fail_abandoned(store: &Store, data: Option<&Path>) -> Res<()> {
     let mut stmt = store
         .conn

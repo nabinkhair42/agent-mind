@@ -6,7 +6,7 @@ use serde_json::Value;
 use std::path::Path;
 use std::time::Instant;
 
-/// Each session, of those with their folders, with its size. Those that no editor tells are left out.
+/// Those that no editor tells are left out.
 pub fn sizes(user_data: &Path, sessions: Vec<(String, String)>) -> Vec<(String, i64)> {
     let look = move |host: Res<Host>| {
         let mut host = host.ok()?;

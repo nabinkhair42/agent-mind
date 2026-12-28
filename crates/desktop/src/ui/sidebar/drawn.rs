@@ -1,5 +1,3 @@
-//! How the rows and buttons of the sidebar look.
-
 use super::{BESIDE, BUTTON, Go, OF_PROJECT, PAD, Sidebar};
 use crate::theme;
 use crate::ui::menu::{RestartToUpdate, Shortcuts};
@@ -25,7 +23,6 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 impl Sidebar {
-    /// The row of a session, which also opens its card, or of a project.
     fn follow(&self, row: Div, key: String, card: bool, cx: &mut Context<Self>) -> Stateful<Div> {
         row.id(ElementId::Name(format!("over:{key}").into())).on_hover(cx.listener(
             move |this, hovered: &bool, window, cx| {
@@ -42,7 +39,7 @@ impl Sidebar {
         ))
     }
 
-    /// What every row shares, and `over` for one that has buttons.
+    /// `over` is for a row that has buttons.
     pub(super) fn button(
         &self,
         id: impl Into<ElementId>,
@@ -77,7 +74,6 @@ impl Sidebar {
             .on_click(cx.listener(move |this, _, _, cx| this.press(go.clone(), cx)))
     }
 
-    /// New task, Search and Board, or the pages of Settings.
     pub(super) fn action(
         &self,
         go: Go,
@@ -88,7 +84,6 @@ impl Sidebar {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let here = self.page == go;
-        // The shortcut shows under the pointer, and on the row the arrow keys are on.
         let shown = self.lit(&go, window);
         let row = self.button(name, go, name.to_string(), false, window, cx);
         let theme = cx.theme();
@@ -222,7 +217,6 @@ impl Sidebar {
                 // Of the pointer and the arrow keys, the one that was used last has a card.
                 let rests = self.card.as_ref() == Some(&session.id) && (lit || !window.last_input_was_keyboard());
                 let card = rests.then(|| {
-                    // Beside the sidebar. Near the bottom of the window it moves up.
                     let place = div().absolute().top_0().left(self.shared.sidebar() + theme::TIGHT);
                     place.child(deferred(anchored().snap_to_window_with_margin(theme::CLOSE).child(card(
                         session,
@@ -239,7 +233,6 @@ impl Sidebar {
         }
     }
 
-    /// The mark of a folded project: that of the hidden session which matters most.
     fn behind(&self, project: &str, cx: &App) -> Option<AnyElement> {
         let kept = self.shared.kept();
         let hidden = self
@@ -256,7 +249,6 @@ impl Sidebar {
         state(first, kept.unread.contains(&first.id), cx)
     }
 
-    /// What a click does for a session or a project, in place of the mark of its row.
     fn buttons(&self, id: &str, all: &[What], lit: bool, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme();
         let (quiet, ring) = (theme::label(theme), theme.ring);
@@ -276,14 +268,13 @@ impl Sidebar {
                 .when(lit && self.button == Some(what), |b| b.border_1().border_color(ring))
                 .on_click(cx.listener(move |this, _, _, cx| this.ask(id.clone(), what, cx)))
         };
-        // A click here is not one on the row.
         h_flex()
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .children(all.iter().map(button))
             .into_any_element()
     }
 
-    /// This computer, by its name, because AgentMind has no accounts. Beside its menu stand Settings and new versions.
+    /// This computer, by its name, because AgentMind has no accounts.
     pub(super) fn user(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let (name, quiet) = (here(&self.shared), theme::label(cx.theme()));
         let laptop = move || Icon::new(assets::IconName::Laptop).with_size(theme::ICON).flex_none().text_color(quiet);
@@ -331,7 +322,6 @@ impl Sidebar {
             .children(self.update_button(cx))
     }
 
-    /// Only while there is a newer version: how far it is, and starts it. General says the rest.
     fn update_button(&self, cx: &App) -> Option<impl IntoElement + use<>> {
         let (updates, quiet) = (self.shared.updates.read(cx), theme::label(cx.theme()));
         if !updates.is_out() {
@@ -365,7 +355,6 @@ fn in_full(row: Stateful<Div>, text: SharedString, sidebar: Pixels) -> Stateful<
     })
 }
 
-/// None for a heading, which leads nowhere.
 pub(super) fn target(line: &Line) -> Option<Go> {
     match line {
         Line::Pinned => None,
@@ -376,7 +365,6 @@ pub(super) fn target(line: &Line) -> Option<Go> {
     }
 }
 
-/// One that works or needs the person cannot be archived.
 pub(super) fn buttons(session: &Session) -> &'static [What] {
     if stays(session).is_some() { &[What::Pin] } else { &[What::Pin, What::Archive] }
 }

@@ -13,11 +13,10 @@ fn config() -> Option<PathBuf> {
     std::env::var_os("CLAUDE_CONFIG_DIR").filter(|folder| !folder.is_empty()).map(PathBuf::from)
 }
 
-/// Claude Code asks once whether a folder is to be trusted, because a project can hold hooks and servers that it starts. Without
-/// a window it does not ask and starts them all, so AgentMind looks first. The file and the name in it are documented:
-/// <https://code.claude.com/docs/en/permissions#project-allow-rules-and-workspace-trust>.
-///
-/// A person trusts a folder and not an account, so what they said in the usual one counts for those that they added too.
+/// Claude Code asks once whether a folder is to be trusted, because a project can hold hooks and servers that it
+/// starts. Without a window it does not ask and starts them all, so AgentMind looks first. The file and the name in it
+/// are documented: <https://code.claude.com/docs/en/permissions#project-allow-rules-and-workspace-trust>. A person
+/// trusts a folder and not an account, so what they said in the usual one counts for those that they added too.
 pub fn trusted(data: &Path, own: Own, folder: &Path) -> Res<()> {
     let in_claude = |own: Own| trusts(&known(own), folder);
     if own.is_some() && in_claude(own) || in_claude(None) || trusts(&made(data), folder) {
@@ -27,13 +26,13 @@ pub fn trusted(data: &Path, own: Own, folder: &Path) -> Res<()> {
     }
 }
 
-/// Where AgentMind keeps which folders it made for tasks without a project, one in a line.
+/// The folders that AgentMind made for tasks without a project, one in a line.
 fn list(data: &Path) -> PathBuf {
     data.join("own-folders")
 }
 
-/// Notes that AgentMind has just made this folder, for a task of the person here. It was empty, so nothing in it could start by
-/// itself, and Claude Code need not be asked. Nothing is written to its settings.
+/// Only for one that AgentMind has just made: it was empty, so nothing in it could start by itself, and Claude Code
+/// need not be asked. Nothing is written to its settings.
 pub fn note_made(data: &Path, folder: &Path) -> Res<()> {
     let line = format!("{}\n", folder.canonicalize()?.display());
     let mut list = std::fs::OpenOptions::new().create(true).append(true).open(list(data))?;
@@ -52,7 +51,7 @@ fn known(own: Own) -> Value {
     text.and_then(|text| serde_json::from_slice(&text).ok()).unwrap_or_default()
 }
 
-/// The name of the person with this address. Claude Code notes it when somebody signs in, and has no command that says it.
+/// Claude Code notes it when somebody signs in, and has no command that says it.
 pub fn person(own: Own, email: &str) -> String {
     let login = &known(own)["oauthAccount"];
     let same = !email.is_empty() && login["emailAddress"] == email;

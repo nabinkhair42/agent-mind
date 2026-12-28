@@ -35,7 +35,7 @@ fn signed_in(home: &Path) -> Res<()> {
     .into())
 }
 
-/// Starts a session with a task, or a copy of another one, and returns its id. Can take a minute.
+/// Can take a minute.
 pub fn start(homes: &Homes, folder: &Path, begins: Begins, text: &str, choice: &Choice) -> Res<String> {
     let home = begins.own.unwrap_or(&homes.codex);
     signed_in(home)?;
@@ -51,8 +51,7 @@ pub fn start(homes: &Homes, folder: &Path, begins: Begins, text: &str, choice: &
     Ok(id)
 }
 
-/// Gives a session a follow-up, and starts its program first when it has none. An error says that nothing was sent, or that
-/// nobody knows.
+/// An error says that nothing was sent, or that nobody knows.
 pub fn go_on(store: &Store, data: &Path, home: &Path, live: &LiveSession, followup: &Claimed) -> Res<()> {
     let Claimed { text, key, choice, .. } = followup;
     let mut runs = line::own::<Session>(&live.session);

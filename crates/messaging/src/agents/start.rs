@@ -29,7 +29,7 @@ pub(crate) fn claude(own: Own, args: &[&str], limit: Duration) -> Res<Output> {
 
 pub(crate) const SIGNED_OUT: &str = "This account is not signed in. Sign in to it in Settings > Providers.";
 
-/// An error when nobody is signed in to Claude Code. Else the organization of the account, when it has one.
+/// The organization of the account, when it has one. An error when nobody is signed in.
 pub(crate) fn signed_in(own: Own) -> Res<Option<String>> {
     let said = claude(own, &["auth", "status", "--json"], QUICK)?;
     if !said.ok && own.is_some() {

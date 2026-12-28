@@ -1,5 +1,3 @@
-//! What a menu opens from: a button, or the place of a right click.
-
 use super::{INSET, Menu, Row, Rows};
 use crate::theme;
 use gpui_kit::base::{POPUP_PRIORITY, layer_priority};
@@ -11,7 +9,6 @@ use std::rc::Rc;
 
 type Told = Rc<dyn Fn(bool, &mut Window, &mut App)>;
 
-/// Whether the menu of a button is open.
 pub struct Opener {
     button: FocusHandle,
     open: Option<(Entity<Menu>, Subscription)>,
@@ -85,7 +82,6 @@ impl<T: 'static> Opens<T> {
         }
     }
 
-    /// Somebody else asks whether it is open.
     pub fn opener(self, opener: &Entity<Opener>) -> Self {
         Self { opener: Some(opener.clone()), ..self }
     }
@@ -95,7 +91,7 @@ impl<T: 'static> Opens<T> {
         Self { focus: Some(focus.clone()), ..self }
     }
 
-    /// The corner that the menu shares with the button. Without it, it stands below and begins where the button does.
+    /// The corner that the menu shares with the button.
     pub fn anchor(self, anchor: Anchor) -> Self {
         Self { anchor, ..self }
     }
@@ -144,7 +140,6 @@ impl<T: 'static> RenderOnce for Opens<T> {
     }
 }
 
-/// A menu at a place of the window: where the pointer is, or at what the keyboard has chosen.
 #[derive(Default)]
 pub struct At(pub(super) Option<Placed>);
 

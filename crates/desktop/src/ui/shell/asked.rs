@@ -1,5 +1,3 @@
-//! What a person asks for in the menu of a session: another name, the archive, a fork, or something about its worktree.
-
 use super::Shell;
 use crate::ui::composer::other::go_on;
 use crate::ui::now;
@@ -139,7 +137,6 @@ impl Shell {
         });
     }
 
-    /// On the page of the session the conversation shows it. From elsewhere a toast does.
     fn go_on_as(&mut self, session: &Arc<Session>, login: Login, window: &mut Window, cx: &mut Context<Self>) {
         // One that starts already shows it on the page.
         let Some(agent) = session.agent.filter(|_| self.shared.drafts().starting(&session.id).is_none()) else {
@@ -165,7 +162,6 @@ impl Shell {
         .detach();
     }
 
-    /// It is out of sight at once, so a toast says where it went and brings it back.
     fn archived(&self, id: &str, gone: bool, window: &mut Window, cx: &mut Context<Self>) {
         let key = SharedString::from(format!("archived {id}"));
         if !gone {
@@ -227,7 +223,6 @@ impl Shell {
         });
     }
 
-    /// Those that work or need the person stay, as with a single one.
     fn archive_all(&mut self, project: &str, window: &mut Window, cx: &mut Context<Self>) {
         let sessions = all_of(What::ArchiveAll, project, &self.shared);
         let ids: Vec<String> = sessions.iter().map(|s| s.id.clone()).collect();
@@ -359,8 +354,7 @@ impl Shell {
     }
 }
 
-/// Works away from the window's thread. One toast says that it runs, and then that it worked or failed. With a word in
-/// `changed` the sessions are read again.
+/// One toast says that it runs, and then how it ended. A word in `changed` has the sessions read again.
 fn report(
     work: impl FnOnce() -> Reply<String> + Send + 'static,
     [runs, good, bad]: [&'static str; 3],

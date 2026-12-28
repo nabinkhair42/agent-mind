@@ -1,5 +1,3 @@
-//! The menu of one session, the same below its title and on its row and its card, and that of a project in the sidebar.
-
 use super::popup::{At, Item, Row, Take};
 use super::{Shared, folder};
 use agentmind_desktop::app::{Other, hide, shown_path};
@@ -29,17 +27,13 @@ pub enum What {
     Archive,
     /// Brings the work of its worktree into the main checkout.
     BringBack,
-    /// Removes its worktree.
     Remove,
-    /// Brings its removed worktree back.
     Restore,
-    /// Shows what AgentMind did for it.
     Happened,
     /// Sends the last message again that got no answer. On its card only.
     SendAgain,
-    /// Takes it out of AgentMind.
     Delete,
-    /// Begins a new task in it. On a project only, as all that follow.
+    /// On a project only, as all that follow.
     NewTask,
     ExpandAll,
     CollapseAll,
@@ -47,7 +41,6 @@ pub enum What {
     DeleteAll,
 }
 
-/// What the person chose for a session. The shell does it.
 #[derive(Clone)]
 pub struct Asked {
     pub id: String,
@@ -57,7 +50,6 @@ pub struct Asked {
     pub at: Option<String>,
 }
 
-/// The name and the icon, which say what a click does now.
 pub fn face(what: What, id: &str, shared: &Shared) -> (&'static str, Icon) {
     let kept = shared.kept();
     let (name, icon) = match what {
@@ -91,8 +83,7 @@ fn ask<T: EventEmitter<Asked>>(from: &Entity<T>, id: &str, what: What, cx: &mut 
     from.update(cx, |_, cx| cx.emit(Asked { id: id.into(), what, at: None }));
 }
 
-/// Whether a folder is still there. That is read in the background, so until then it is taken to be, and `from` is told when
-/// it is not so.
+/// Read in the background: until then the folder is taken to be there, and `from` is told when it is not so.
 fn is_there<T: 'static>(from: &Entity<T>, path: &Path, shared: &Shared, cx: &mut App) -> bool {
     let gone = shared.gone.clone();
     let from = from.downgrade();
@@ -219,13 +210,12 @@ pub fn all_of(what: What, project: &str, shared: &Shared) -> Vec<Arc<Session>> {
     of.filter(takes).cloned().collect()
 }
 
-/// It or its agents work, so it cannot be deleted.
 fn busy(session: &Session) -> bool {
     let works = |session: &Session| session.works() || session.agents_working > 0;
     works(session) || session.earlier_one().is_some_and(|earlier| works(&earlier))
 }
 
-/// The menu of a project in the sidebar. `key` is as `project_pin` names it.
+/// `key` is as `project_pin` names it.
 fn of_project<T: EventEmitter<Asked>>(from: &Entity<T>, key: &str, shared: &Shared) -> Vec<Row> {
     let project = key.strip_prefix(&project_pin("")).unwrap_or(key);
     let item = |what: What| {
@@ -255,7 +245,6 @@ pub fn places(path: &Path) -> Vec<Row> {
     std::iter::once(files).chain(code).map(Row::Item).collect()
 }
 
-/// The menu in a list of sessions: on a right click, and by the keyboard on the chosen one.
 pub struct Menus {
     pub at: Entity<At>,
     /// The chosen one, and where the menu begins on it. None while it is out of sight.

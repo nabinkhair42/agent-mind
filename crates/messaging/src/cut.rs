@@ -1,6 +1,6 @@
-//! Goes on from one message of a session of this computer, for a branch and for an edit. Every agent does that in a copy
-//! that ends there, so the session itself stays whole (`docs/adr/0015-a-copy-goes-on.md`). The new words wait for the copy
-//! in the queue like any follow-up, so what holds there for rights, pictures and the model holds here too.
+//! Goes on from one message of a session, for a branch and for an edit. Every agent does that in a copy that ends
+//! there, so the session itself stays whole (`docs/adr/0015-a-copy-goes-on.md`). The new words wait in the queue of the
+//! copy, so what holds there for rights, pictures and the model holds here too.
 
 use crate::accounts::{self, Own};
 use crate::agents::ask_codex;
@@ -25,9 +25,9 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 const GONE: &str = "Its agent no longer has this message.";
-/// How long an agent may take for a copy. It asks no model, but a long session takes a few seconds to read.
+/// A copy asks no model, but a long session takes a few seconds to read.
 const LIMIT: Duration = Duration::from_secs(60);
-/// Longest row that is read, as for the pictures in one.
+/// As for the pictures in a row.
 const ROW: u64 = 200_000_000;
 /// Claude Code saves a copy only when something is written into it. It marks this as not from the person, asks no model,
 /// and the reader leaves it out.
@@ -35,7 +35,7 @@ const NOTE: &str = "This is a copy of the conversation up to here. The person go
 
 struct Message<'a> {
     session: &'a str,
-    /// What the agent or the place of its row names it.
+    /// As the agent or the place of its row names it.
     key: &'a str,
     node: i64,
     who: String,
@@ -54,7 +54,7 @@ pub fn fork_at(store: &Store, homes: &Homes, session: &str, at: &str, text: &str
     cut(store, homes, &message(store, session, at)?, text, &Choice::default(), Ends::With)
 }
 
-/// The same with a copy that ends before the person's message `at`, whose pictures go along with the new `text`.
+/// The copy ends before the person's message `at`, whose pictures go along with the new `text`.
 pub fn edit(store: &Store, homes: &Homes, session: &str, at: &str, text: &str, choice: &Choice) -> Res<String> {
     let message = message(store, session, at)?;
     if message.who != "user" {
@@ -168,7 +168,7 @@ fn row(message: &Message, path: &Path) -> Res<(u64, Value)> {
     Ok((start, row.ok_or(GONE)?))
 }
 
-/// The first row from `start` on that `wanted` finds something in. Only rows with the text `with` are looked at.
+/// From `start` on. Only rows with the text `with` are looked at.
 fn first<T>(path: &Path, start: u64, with: &str, wanted: impl Fn(&Value) -> Option<T>) -> Res<Option<T>> {
     let (mut rows, mut line) = (open(path, start)?, Vec::new());
     while rows.read_until(b'\n', &mut line)? > 0 {
@@ -183,12 +183,12 @@ fn first<T>(path: &Path, start: u64, with: &str, wanted: impl Fn(&Value) -> Opti
     Ok(None)
 }
 
-/// An id that a transcript names. Anybody can have written it there.
+/// Anybody can have written it in the transcript.
 fn id(value: &Value) -> Option<String> {
     value.as_str().filter(|id| is_id(id)).map(String::from)
 }
 
-/// The id of the copy and its transcript. None when there is nothing before the message.
+/// None when there is nothing before the message.
 // shortcut: Claude Code documents the place of the cut only for a run without a window, and says nothing when it is left
 // out. So the copy is made by such a run, looked at, and then goes on like any finished session.
 fn claude_copy(

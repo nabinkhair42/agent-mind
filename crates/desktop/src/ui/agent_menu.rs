@@ -1,5 +1,4 @@
-//! Which agent does a new task, with which model and how hard that thinks: one quiet button and its menu. A second one is
-//! for the mode that it works in.
+//! The menus of a new task: its agent with the model and how hard that thinks, the account, and the mode.
 
 use super::model_menu::{self, Pick, PickMode, Shown};
 use super::picker::{self, Chosen, Looks};
@@ -17,7 +16,6 @@ use std::rc::Rc;
 pub struct AgentMenu {
     shared: Shared,
     agent: Agent,
-    /// Models are listed by the agent's program on the computer that the task is for.
     computer: String,
     /// By computer, agent and account.
     lists: HashMap<Key, Reply<Vec<Model>>>,
@@ -60,7 +58,6 @@ impl AgentMenu {
         self.opener.read(cx).is_open()
     }
 
-    /// Those that can start there, and the one that is chosen.
     fn agents(&self) -> Vec<Agent> {
         STARTS
             .into_iter()
@@ -74,7 +71,6 @@ impl AgentMenu {
         self.read(cx);
     }
 
-    /// Asks a program or another computer. What it said the last time stands there until then.
     fn read(&mut self, cx: &mut Context<Self>) {
         let backend = self.shared.backend.clone();
         let key = self.key();
@@ -96,21 +92,21 @@ impl AgentMenu {
         (self.computer.clone(), self.agent.name(), self.account())
     }
 
-    /// Those of the agent, when there is something to choose. Another computer never hears of them.
+    /// Another computer never hears of them.
     fn logins(&self) -> Vec<Login> {
         let mut all = if self.computer == HERE { self.shared.backend.accounts(self.agent) } else { Vec::new() };
         all.retain(|login| !login.empty);
         if all.len() > 1 { all } else { Vec::new() }
     }
 
-    /// Whose login the agent has. Only what is known here: its program is asked while the menu is open.
+    /// Only what is known here: its program is asked while the menu is open.
     fn whose(&self) -> Option<Login> {
         let all = if self.computer == HERE { self.shared.backend.accounts(self.agent) } else { Vec::new() };
         let account = self.account();
         all.into_iter().find(|login| login.id == account)
     }
 
-    /// Asks the agent's program whose login it has. An answer is good for some minutes.
+    /// An answer is good for some minutes.
     fn look(&self, cx: &mut Context<Self>) {
         let (backend, agent) = (self.shared.backend.clone(), self.agent);
         let Some(login) = self.whose() else { return };
@@ -122,7 +118,7 @@ impl AgentMenu {
         .detach();
     }
 
-    /// The account that the task starts with, the one that was chosen last. None is the usual one.
+    /// None is the usual one.
     pub fn account(&self) -> Option<String> {
         self.login()?.id
     }
@@ -160,7 +156,7 @@ impl AgentMenu {
         self.shared.backend.modes(&self.computer, self.agent)
     }
 
-    /// The one that was chosen last. None leaves it to the agent.
+    /// None leaves it to the agent.
     fn mode(&self) -> Option<Mode> {
         let free = self.free.as_ref().filter(|(key, _)| *key == self.key()).map(|(_, id)| id.clone());
         let last = free
@@ -168,7 +164,7 @@ impl AgentMenu {
         self.modes().into_iter().find(|mode| mode.id == last)
     }
 
-    /// The task started, and the next one begins with the usual checks.
+    /// The next task begins with the usual checks.
     pub fn started(&mut self, cx: &mut Context<Self>) {
         self.free = None;
         cx.notify();
@@ -216,7 +212,6 @@ impl AgentMenu {
             model.as_ref().map(|name| format!("model: {name}")),
             effort.as_ref().map(|effort| format!("effort: {effort}")),
         ];
-        // Without a model the agent decides.
         let words = model_menu::label(model.unwrap_or(agent.into()), effort, cx);
         let looks = Looks { bright: true, small: true, open: menu.opener.read(cx).is_open(), disabled };
         let button = picker::button("Agent", icons::agent(Some(menu.agent)), words, looks, cx)
@@ -233,7 +228,6 @@ impl AgentMenu {
             })
     }
 
-    /// Nothing where the agent has only one account.
     pub fn draw_account(this: &Entity<Self>, disabled: bool, cx: &App) -> Option<impl IntoElement + use<>> {
         let menu = this.read(cx);
         let (account, logins) = (menu.account(), menu.logins());
@@ -249,7 +243,6 @@ impl AgentMenu {
         )
     }
 
-    /// Nothing where no mode can be chosen. In a narrow box only its icon.
     pub fn draw_mode(this: &Entity<Self>, narrow: bool, disabled: bool, cx: &App) -> Option<impl IntoElement + use<>> {
         let menu = this.read(cx);
         if menu.modes().is_empty() {

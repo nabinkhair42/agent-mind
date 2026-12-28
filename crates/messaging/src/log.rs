@@ -13,16 +13,13 @@ const MOST: i64 = 20_000;
 /// The most that one reading gives.
 const PAGE: i64 = 500;
 const LONGEST: usize = 300;
-/// What a follow-up says when its agent has it and gave no answer.
 pub(crate) const NO_ANSWER: &str = "It took this and never answered.";
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum What {
     Queued,
     Handed,
-    /// It waits on the other computer.
     There,
-    /// The agent began with it.
     Arrived,
     FirstAnswer,
     Answered,
@@ -31,9 +28,7 @@ pub enum What {
     StopAsked,
     StopTaken,
     Stopped,
-    /// The turn was over before.
     StopLate,
-    /// The program of the agent had to be ended for it.
     Forced,
     NotStopped,
     Asked,
@@ -43,7 +38,6 @@ pub enum What {
     Started,
     NotStarted,
     Limit,
-    /// The limit is over, and "Continue" was sent.
     Reset,
     Broke,
     ProgramStarted,
@@ -108,14 +102,13 @@ pub struct Event {
 }
 
 impl Event {
-    /// In plain words: "Message handed to Claude".
     pub fn says(&self) -> String {
         let says = self.what.row().1.replacen("{}", self.agent.map_or("the agent", speaker), 1);
         let mut rest = says.chars();
         rest.next().into_iter().flat_map(char::to_uppercase).chain(rest).collect()
     }
 
-    /// The same after the title of its session: "Next app version: message handed to Claude".
+    /// After the title of its session: "Next app version: message handed to Claude".
     pub fn line(&self, title: Option<&str>) -> String {
         let says = self.says();
         let Some(title) = title else { return says };
@@ -127,7 +120,6 @@ impl Event {
     }
 }
 
-/// The agent in a sentence.
 pub fn speaker(agent: Agent) -> &'static str {
     match agent {
         Agent::Claude => "Claude",
@@ -142,13 +134,12 @@ pub fn speaker(agent: Agent) -> &'static str {
     }
 }
 
-/// Notes what happened just now. Every part of AgentMind calls this. `why` is only for the words of an error, and is cleaned
-/// here. The log is no reason for anything else to fail.
+/// `why` is only for the words of an error, and is cleaned here. The log is no reason for anything else to fail.
 pub fn note(db: &Connection, session: &str, what: What, why: &str) {
     note_of(db, None, session, what, why);
 }
 
-/// The same for a session that the graph may not know yet.
+/// For a session that the graph may not know yet.
 pub fn note_of(db: &Connection, agent: Option<Agent>, session: &str, what: What, why: &str) {
     write(db, agent, session, what, why, None, None).unwrap_or_else(|e| eprintln!("agentmind: not in the log: {e}"));
 }
@@ -189,7 +180,7 @@ fn way(db: &Connection, agent: Agent, session: &str, path: &str) -> &'static str
     }
 }
 
-/// The words of an error without what they can name: secrets, addresses, accounts, folders and files. In one line.
+/// Without what they can name: secrets, addresses, accounts, folders and files. In one line.
 fn plain(why: &str) -> String {
     let hidden = |word: &str| {
         let bare = word.trim_matches(|c: char| !c.is_alphanumeric() && c != '/' && c != '~' && c != '\\');
@@ -211,12 +202,11 @@ fn plain(why: &str) -> String {
     clip(&words.join(" "), LONGEST)
 }
 
-/// How far a follow-up is, for the log. In `noted` each row has what was written down of it last.
+/// In `noted` each row has what was written down of it last.
 const STAGE: &str =
     "CASE WHEN status LIKE 'failed%' THEN 'failed' WHEN status = 'given' THEN 'sending' ELSE status END";
 
-/// Writes down what became of the follow-ups of a session, or of all, since it was last asked. So nothing that changes a row
-/// has to think of the log.
+/// Since it was last asked, so nothing that changes a row has to think of the log.
 pub(crate) fn follow(db: &Connection, session: Option<&str>) -> rusqlite::Result<()> {
     let which = if session.is_some() { "session = ?1" } else { "?1 IS NULL" };
     let sql = format!(
@@ -247,7 +237,6 @@ pub(crate) fn follow(db: &Connection, session: Option<&str>) -> rusqlite::Result
     Ok(())
 }
 
-/// Brings the log up to date with what the reader found, and takes out what is old.
 pub(crate) fn tend(store: &Store) -> Res<()> {
     let db = &store.conn;
     follow(db, None)?;
@@ -279,15 +268,13 @@ struct Answers {
     session: String,
     /// The agent began with the next one, so it was done with this one.
     over: bool,
-    /// The log has the first answer.
     begun: bool,
-    /// When it said the first and the last of it, in seconds since 1970.
+    /// In seconds since 1970.
     first: i64,
     last: i64,
 }
 
-/// Writes down the first answer to each follow-up that arrived in the last day, and when its turn was over. `works` says
-/// whether a session is at it or waits for its person.
+/// Of the last day. `works` says whether a session is at it or waits for its person.
 pub fn note_answers(store: &Store, works: impl Fn(&str) -> bool) -> Res<()> {
     let db = &store.conn;
     db.execute_batch(SCHEMA)?;
@@ -324,7 +311,7 @@ pub fn note_answers(store: &Store, works: impl Fn(&str) -> bool) -> Res<()> {
     Ok(())
 }
 
-/// The last events, the newest first: of one session, by the agent's own id, or of all. `since` is in seconds since 1970.
+/// The newest first. `session` is the agent's own id, and `since` in seconds since 1970.
 pub fn events(store: &Store, session: Option<&str>, since: i64) -> Res<Vec<Event>> {
     store.conn.execute_batch(SCHEMA)?;
     let sql = "SELECT id, session, agent, way, what, why, strftime('%Y-%m-%d %H:%M:%S', at, 'unixepoch', 'localtime') FROM event
@@ -347,7 +334,7 @@ pub fn events(store: &Store, session: Option<&str>, since: i64) -> Res<Vec<Event
     Ok(rows.filter_map(Result::transpose).collect::<Result<_, _>>()?)
 }
 
-/// The last hour for somebody who looks for a mistake in AgentMind: without any title, folder or name.
+/// For somebody who looks for a mistake in AgentMind: without any title, folder or name.
 pub fn report(store: &Store) -> Res<String> {
     let hour: i64 = store.conn.query_row("SELECT unixepoch() - 3600", [], |r| r.get(0))?;
     let mut names: Vec<String> = store.computers()?.into_values().map(|(_, name)| name).collect();

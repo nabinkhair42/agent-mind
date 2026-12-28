@@ -24,8 +24,8 @@ pub struct Pipe {
 }
 
 impl Pipe {
-    /// Starts a program. `setup` adds its options, and says what becomes of its errors, which else go nowhere. Its output is
-    /// for `read`. `errors` gets what it writes there.
+    /// `setup` adds its options, and says what becomes of its errors, which else go nowhere. `errors` gets what it
+    /// writes there.
     pub fn open(program: &str, setup: Setup, errors: impl FnOnce(&mut Child)) -> Res<(Self, ChildStdout)> {
         let mut child = launch(program, &|command| {
             command.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null());
@@ -50,7 +50,6 @@ impl Pipe {
         Ok((Self { program, input: Mutex::new(Some(input)), ended }, stdout))
     }
 
-    /// Reads until the program ends.
     pub fn read(&self, output: ChildStdout, mut hear: impl FnMut(Value)) {
         let (mut output, mut row) = (BufReader::new(output), Vec::new());
         loop {
@@ -71,13 +70,12 @@ impl Pipe {
         held(&self.input).as_ref().is_some_and(|input| input.send(format!("{message}\n")).is_ok())
     }
 
-    /// The code with which the program ended, when it has one.
     pub fn code(&self) -> Option<i32> {
         self.ended.get().copied().flatten()
     }
 
-    /// Ends the program with everything it started. Some do not end when their input does. Can take four seconds, and is
-    /// false when it still runs after that.
+    /// With everything it started: some do not end when their input does. Can take four seconds, and is false when it
+    /// still runs.
     pub fn close(&self) -> bool {
         held(&self.input).take();
         for how in ["-TERM", "-KILL"] {

@@ -16,7 +16,7 @@ pub struct Listed {
     pub chat: String,
 }
 
-/// One JSON-RPC conversation over a WebSocket, after the handshake. Codex's server speaks the same way.
+/// JSON-RPC over a WebSocket. Codex's server speaks the same way.
 pub struct Host {
     /// For what goes wrong.
     pub(super) app: &'static str,
@@ -50,8 +50,7 @@ impl Host {
         Ok(host)
     }
 
-    /// The WebSocket opening handshake. The key only has to be 16 bytes: it guards against caches, which a connection on
-    /// this computer does not pass.
+    /// The key only has to be 16 bytes: it guards against caches, which a connection on this computer does not pass.
     pub fn open(app: &'static str, name: String, stream: Box<dyn Stream>, path: &str) -> Res<Self> {
         let mut host = Self { app, name, stream: BufReader::new(stream), next_id: 0 };
         let request = format!(
@@ -95,12 +94,11 @@ impl Host {
         }
     }
 
-    /// What a chat is and does now, with its last turn.
+    /// With its last turn.
     pub(super) fn state(&mut self, chat: &str) -> Res<Value> {
         Ok(self.call("subscribe", json!({ "channel": chat, "view": { "turns": 1 } }))?["snapshot"]["state"].take())
     }
 
-    /// The models for Copilot, as the editor describes them.
     pub(super) fn offers(&mut self) -> Res<Vec<Value>> {
         let root = self.call("subscribe", json!({ "channel": "ahp-root://" }))?;
         let agents = root["snapshot"]["state"]["agents"]
@@ -129,9 +127,8 @@ impl Host {
         Ok(self.offers()?.iter().filter_map(model).collect())
     }
 
-    /// The open Copilot sessions. The host lists
-    /// every session it ever had, so an idle one counts as open for a day, like in OpenCode. Those in `finished` are
-    /// looked for among the older ones of the same folder.
+    /// The host lists every session it ever had, so an idle one counts as open for a day, like in OpenCode. Those in
+    /// `finished` are looked for among the older ones of the same folder.
     pub(super) fn sessions(&mut self, finished: &[(String, String)]) -> Res<Vec<Listed>> {
         let listed = self.call("listSessions", json!({ "channel": "ahp-root://", "limit": 500 }))?;
         let clock = rusqlite::Connection::open_in_memory()?;
@@ -174,7 +171,6 @@ impl Host {
         self.result(method, answer)
     }
 
-    /// What a request gave, or why it was refused.
     pub fn result(&self, method: &str, mut answer: Value) -> Res<Value> {
         match answer.get("error") {
             Some(error) => Err(format!(
@@ -187,8 +183,7 @@ impl Host {
         }
     }
 
-    /// One JSON-RPC request and its answer. What else arrives in between is left aside, also a question of the other side,
-    /// which counts its own ids.
+    /// What else arrives in between is left aside, also a question of the other side, which counts its own ids.
     pub fn ask(&mut self, method: &str, params: Value) -> Res<Value> {
         self.next_id += 1;
         let id = self.next_id;
@@ -201,7 +196,7 @@ impl Host {
         }
     }
 
-    /// Sends one text frame. A client masks every frame; the mask need not be hard to guess.
+    /// A client masks every frame; the mask need not be hard to guess.
     pub fn write(&mut self, text: &str) -> std::io::Result<()> {
         let mask = (std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.subsec_nanos())
             ^ self.next_id as u32)
@@ -217,7 +212,7 @@ impl Host {
         self.stream.get_mut().write_all(&frame)
     }
 
-    /// Reads the next text message, answering pings and joining a message the host split into pieces.
+    /// Answers pings, and joins a message that the host split into pieces.
     pub fn read(&mut self) -> Res<Value> {
         let mut text = Vec::new();
         loop {
@@ -227,7 +222,7 @@ impl Host {
         }
     }
 
-    /// One piece of what the host sends. `text` keeps a message until its last piece is there.
+    /// `text` keeps a message until its last piece is there.
     pub fn next(&mut self, text: &mut Vec<u8>) -> Res<Option<Value>> {
         let mut head = [0; 2];
         self.stream.read_exact(&mut head)?;
@@ -281,7 +276,7 @@ fn socket(path: &str) -> std::io::Result<impl Limited + use<>> {
     std::os::unix::net::UnixStream::connect(path)
 }
 
-/// A named pipe, which Windows opens like a file.
+/// Windows opens a named pipe like a file.
 #[cfg(windows)]
 fn socket(path: &str) -> std::io::Result<impl Limited + use<>> {
     std::fs::OpenOptions::new().read(true).write(true).open(path)

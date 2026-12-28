@@ -9,7 +9,7 @@ const EDITS: &str = "acceptEdits";
 const ALL_EDITS: &str =
     "Accept edits: changes to every file in the folders of the session, also with mkdir, touch, mv, cp, rm and sed";
 
-/// The question, with what can be answered from here. A mod from before AgentMind 0.5.4 only takes a plain yes or no.
+/// A mod from before AgentMind 0.5.4 only takes a plain yes or no.
 pub(super) fn wants(id: &str, asked: &Value) -> Permission {
     let wants = permission(id, asked["name"].as_str().unwrap_or_default(), &asked["input"]);
     let mut wants =
@@ -21,7 +21,7 @@ pub(super) fn wants(id: &str, asked: &Value) -> Permission {
     wants
 }
 
-/// What Claude Code gets for an answer. None for one that it did not offer.
+/// None for an answer that Claude Code did not offer.
 pub(super) fn decision(asked: &Value, answer: &Answer) -> Option<Value> {
     Some(match answer {
         Answer::Allow => json!({ "behavior": "allow" }),
@@ -51,7 +51,7 @@ pub(super) fn decision(asked: &Value, answer: &Answer) -> Option<Value> {
     })
 }
 
-/// The questions of `AskUserQuestion`, each with own words as in Claude Code itself, or the plan of `ExitPlanMode`.
+/// Those of `AskUserQuestion`, each with own words as in Claude Code itself, or the plan of `ExitPlanMode`.
 fn questions(asked: &Value) -> Vec<AskedQuestion> {
     let (name, input) = (&asked["name"], &asked["input"]);
     if name == PLAN {
@@ -95,8 +95,7 @@ fn choice(value: &str, name: &str, about: &str) -> Choice {
 }
 
 const PLAN: &str = "ExitPlanMode";
-/// The modes in which Claude Code itself offers to go on with a plan, without those that check nothing or that not every
-/// account has.
+/// Those that Claude Code itself offers, without the ones that check nothing or that not every account has.
 const WAYS: [[&str; 3]; 2] = [
     [EDITS, "Go on in Accept edits", "Edits files without asking"],
     ["default", "Go on in Manual", "Asks before each change"],
@@ -108,8 +107,7 @@ struct Lasting {
     shown: String,
 }
 
-/// The rules that Claude Code itself suggests, or else its mode for edits. Always for this session: with any other
-/// destination it would write them into a settings file.
+/// Always for this session: with any other destination Claude Code would write the rules into a settings file.
 fn lasting(asked: &Value) -> Option<Lasting> {
     let all = asked["suggestions"].as_array()?;
     let mut rules: Vec<Value> =
@@ -127,7 +125,7 @@ fn lasting(asked: &Value) -> Option<Lasting> {
     Some(Lasting { shown: shown.collect::<Option<Vec<_>>>()?.join("\n"), updates: rules })
 }
 
-/// A rule as Claude Code writes it. None for one that would allow every command.
+/// As Claude Code writes it. None for a rule that would allow every command.
 fn shown(rule: &Value) -> Option<String> {
     let name = rule["toolName"].as_str()?;
     match rule["ruleContent"].as_str() {

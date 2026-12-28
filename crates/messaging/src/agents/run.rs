@@ -104,8 +104,8 @@ pub fn launch(program: &str, setup: Setup) -> Res<Child> {
     })
 }
 
-/// Ends a program of `launch` with everything it started: what npm installs is a script, and the agent behind it would go on.
-/// Windows knows only one way to do that, whatever `how` says.
+/// With everything it started: what npm installs is a script, and the agent behind it would go on. Windows knows only
+/// one way to do that, whatever `how` says.
 pub(crate) fn end_all(program: u32, how: &str) {
     // `find` gave it a group of its own.
     #[cfg(unix)]

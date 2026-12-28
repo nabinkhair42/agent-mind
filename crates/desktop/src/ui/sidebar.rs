@@ -1,5 +1,3 @@
-//! The way through the app, beside every page: actions, the board, and each project with its sessions.
-
 mod drawn;
 
 use super::menu::ShowBoard;
@@ -20,14 +18,12 @@ use gpui_kit::*;
 use std::sync::Arc;
 use std::time::Duration;
 
-/// The space inside a row at its sides, and what it leaves for the icon and the text.
 const PAD: Pixels = px(7.);
 /// What stands beside the content of a row: the line of the sidebar, twice CLOSE around the row, its own ring and twice PAD.
 const BESIDE: Pixels = px(33.);
 /// How long the pointer rests on a session before its card comes, and how long the card stays on the way to another row.
 const REST: Duration = Duration::from_millis(400);
 const LINGER: Duration = Duration::from_millis(120);
-/// Pin and Archive in a row.
 const BUTTON: Pixels = px(22.);
 const OF_PROJECT: [What; 2] = [What::Pin, What::NewTask];
 
@@ -45,7 +41,6 @@ pub enum Go {
     /// The same for the older sessions of this project.
     Rest(String),
     Settings(Page),
-    /// Out of Settings.
     Back,
 }
 
@@ -59,15 +54,14 @@ pub struct Sidebar {
     cursor: Go,
     button: Option<What>,
     menus: Menus,
-    /// The session below the pointer, or the project as `project_pin` names it. Its row is lit and has the buttons, and no
-    /// other one, so between two rows none is without them for a moment.
+    /// The session below the pointer, or the project as `project_pin` names it.
     hovered: Option<String>,
     card: Option<String>,
     resting: Task<()>,
     /// Rows keep their places while the pointer is over them.
     pointed: bool,
     unfolded: Unfolded,
-    /// The menu of the app, on Windows.
+    /// Only on Windows.
     pub menu: Option<Entity<AppMenuBar>>,
 }
 
@@ -133,7 +127,7 @@ impl Sidebar {
         cx.notify();
     }
 
-    /// The pointer or the arrow keys came to a session or left one. An open card changes to the next session at once.
+    /// An open card changes to the next session at once.
     fn rest(&mut self, on: Option<String>, window: &mut Window, cx: &mut Context<Self>) {
         if on.is_some() && self.card.is_some() {
             (self.card, self.resting) = (on, Task::ready(()));
@@ -154,7 +148,6 @@ impl Sidebar {
         self.card.is_some()
     }
 
-    /// Closes the card, until the pointer comes to a session again.
     pub fn put_away(&mut self, cx: &mut Context<Self>) {
         self.resting = Task::ready(());
         if self.card.take().is_some() {
@@ -226,7 +219,6 @@ impl Sidebar {
                     self.unfolded.sessions.insert(project);
                 }
             }
-            // Its board comes, and its sessions go or come back.
             Go::Project(name) => {
                 self.shared.kept().fold(&name);
                 self.shared.save_kept(cx);
@@ -250,7 +242,6 @@ impl Sidebar {
         })
     }
 
-    /// To the next button in the row of the arrow keys, and from the first one back to the row itself.
     fn across(&mut self, step: isize, cx: &mut Context<Self>) {
         let all = match (&self.cursor, self.chosen()) {
             (Go::Project(_), _) => &OF_PROJECT[..],
@@ -278,7 +269,7 @@ impl Sidebar {
         }
     }
 
-    /// Pins, archives or begins a task. The row moves away, so the pointer and the arrow keys have to leave it.
+    /// The row moves away, so the pointer and the arrow keys have to leave it.
     fn ask(&mut self, id: String, what: What, cx: &mut Context<Self>) {
         (self.hovered, self.button) = (None, None);
         if what == What::Archive && self.cursor == Go::Session(id.clone()) {
@@ -289,8 +280,7 @@ impl Sidebar {
         cx.emit(Asked { id, what, at: None });
     }
 
-    /// Lit while the pointer is over the row or the space below it, so on the way to the next row its buttons do not go away
-    /// and come back. A key takes the light to its own row.
+    /// Also over the space below the row, or its buttons would go away and come back on the way to the next one.
     fn over(&self, key: &str, window: &Window) -> bool {
         self.hovered.as_deref() == Some(key) && !window.last_input_was_keyboard()
     }
@@ -390,7 +380,6 @@ impl Render for Sidebar {
             .bg(side)
             .border_r_1()
             .border_color(line)
-            // The window can be moved by its top row, where its button lies.
             .child(div().id("sidebar-top").flex_none().w_full().child(top.child(name)))
             .child(actions);
         if self.in_settings() {

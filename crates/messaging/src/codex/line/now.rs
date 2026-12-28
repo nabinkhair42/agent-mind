@@ -12,9 +12,9 @@ use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::time::Instant;
 
-/// How a follow-up is named to Codex, before its key.
+/// Before the key of a follow-up.
 const OURS: &str = "agentmind-";
-/// How much of what the program wrote as errors is kept, in bytes.
+/// In bytes.
 const ERRORS: usize = 4000;
 
 #[derive(Debug, PartialEq)]
@@ -22,22 +22,21 @@ pub enum Note {
     Read(String),
     /// Its turn ended before that, so the conversation does not have it.
     Unread(String),
-    /// The turn ended with an error, for this reason. With the key of words that the conversation does not have.
+    /// For this reason, and with the key of words that the conversation does not have.
     Failed(String, Option<String>),
-    /// Only for the log: its program, and that a stop had to end it.
+    /// Only for the log.
     Log(What, String),
 }
 
-/// The request that began a turn last: its number, and what Codex said to it.
+/// The number of the request that began a turn last, and what Codex said to it.
 type Begun = Option<(u64, Option<Result<(), Failed>>)>;
 
 pub struct Now {
     pub thread: String,
     pub turn: Option<String>,
     pub begun: Begun,
-    /// The keys of the follow-ups that Codex has and did not write down yet.
     pub unread: Vec<String>,
-    /// What waits for the person, by our ids, with the id of Codex's request.
+    /// By our ids, with the id of Codex's request.
     asks: BTreeMap<String, (Value, Permission)>,
     pub told: Told,
     pub heard: Heard,
@@ -47,7 +46,6 @@ pub struct Now {
     pub notes: Vec<Note>,
     pub last: Instant,
     pub gone: bool,
-    /// The end of what the program wrote as errors.
     pub errors: String,
 }
 
@@ -75,12 +73,12 @@ impl Now {
         self.turn.is_some() || matches!(self.begun, Some((_, None)))
     }
 
-    /// Whether it asks, and whether that is a question that needs words.
+    /// True for a question that needs words.
     pub fn asks(&self) -> Option<bool> {
         (!self.asks.is_empty()).then(|| self.asks.values().any(|(_, asked)| asked.question || !asked.asks.is_empty()))
     }
 
-    /// The answer to a request that nobody waits for at that place. It comes before the first row of the turn.
+    /// For a request that nobody waits for at that place. The answer comes before the first row of the turn.
     pub fn answered(&mut self, number: u64, how: Result<Value, Failed>) {
         self.last = Instant::now();
         let Some((_, said)) = self.begun.as_mut().filter(|(begun, _)| *begun == number) else { return };
@@ -91,7 +89,7 @@ impl Now {
         }
     }
 
-    /// Takes in a row. A request that nobody here can answer gets what this returns, and null for one that is not known.
+    /// A request that nobody here can answer gets what this returns, and null for one that is not known.
     pub fn hear(&mut self, message: &Value) -> Option<Value> {
         self.last = Instant::now();
         let (method, params) = (message["method"].as_str().unwrap_or_default(), &message["params"]);
@@ -132,7 +130,7 @@ impl Now {
         }
     }
 
-    /// A turn runs. One can also begin by itself, when something waited in Codex's own queue.
+    /// A turn can also begin by itself, when something waited in Codex's own queue.
     fn begin(&mut self, turn: &str) {
         if self.turn.as_deref() == Some(turn) {
             return;
@@ -169,7 +167,6 @@ impl Now {
         self.heard.clear();
     }
 
-    /// The program is gone, and the turn with it. `code` is how it ended, when it said so.
     pub fn lost(&mut self, code: Option<i32>) {
         let code = code.map_or(String::new(), |code| format!("code {code}"));
         self.notes.push(Note::Log(What::ProgramEnded, code));
@@ -186,8 +183,8 @@ impl Now {
         self.gone = true;
     }
 
-    /// Codex asks before it does something, or asks the person something. No other program has this session open, so what
-    /// cannot be answered on the page is refused, as `codex exec` does it.
+    /// No other program has this session open, so what cannot be answered on the page is refused, as `codex exec` does
+    /// it.
     fn asked(&mut self, method: &str, message: &Value) -> Option<Value> {
         if self.turn.is_some() {
             for (did, at) in self.told.message(message) {
@@ -213,8 +210,7 @@ impl Now {
         })
     }
 
-    /// The id of Codex's request, and what it gets for the answer of a person. None when it did not offer that, or does not
-    /// wait for it.
+    /// With the id of Codex's request. None when Codex did not offer that, or does not wait for it.
     pub fn permitted(&mut self, id: &str, answer: &Answer) -> Option<(Value, Value)> {
         let result = given(&self.asks.get(id)?.1, answer)?;
         let (request, _) = self.asks.remove(id)?;

@@ -1,5 +1,3 @@
-//! Starts the task, and waits until its session is known.
-
 use super::{DRAFT, Ended, NewTask, PATIENCE, Stage};
 use crate::ui::now;
 use agentmind_desktop::app::{App as Backend, HERE, RUNNING, Reply};

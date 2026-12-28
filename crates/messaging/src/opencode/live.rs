@@ -45,14 +45,13 @@ pub fn listen(state: &Path, session: &str, tell: &mut Tell) -> Res<bool> {
 #[derive(Default)]
 struct Session {
     id: String,
-    /// The name and the input of each tool that runs.
+    /// The name and the input.
     tools: HashMap<String, (String, Value)>,
-    /// The texts whose beginning was before the stream. Their pieces have no place, so the server is asked for all of
-    /// them again: at most once a second for words, and when it ends for a thought, which is empty there until then.
+    /// Texts whose beginning was before the stream. Their pieces have no place, so the server is asked for all of them
+    /// again: at most once a second for words, and when it ends for a thought, which is empty there until then.
     joined: HashSet<String>,
-    /// There is a new piece of such words.
+    /// A new piece of `joined` words came.
     behind: bool,
-    /// It tries again to reach its model.
     retries: bool,
 }
 
@@ -102,12 +101,12 @@ impl Session {
         Ok(out)
     }
 
-    /// Nothing from an OpenCode that does not say it: then the turn cannot be stopped here.
+    /// None from an OpenCode that does not say it: then the turn cannot be stopped here.
     fn named(&self, server: &Server) -> Option<(Did, i64)> {
         Some((Did::Turn(server.turn(&self.id).ok()?), now()))
     }
 
-    /// What it asks before it uses a tool. That can reach further than the input of the tool says, such as into another folder.
+    /// That can reach further than the input of the tool says, such as into another folder.
     fn wants(&self, ask: &Value) -> Permission {
         let text = |name: &str| ask[name].as_str().unwrap_or_default();
         let (id, action, more) = (text("id"), text("action"), &ask["metadata"]);
@@ -129,7 +128,6 @@ impl Session {
         asked
     }
 
-    /// All of the words whose beginning was missed.
     fn words(&mut self, server: &Server) -> Res<Vec<(Did, i64)>> {
         self.behind = false;
         let messages = server.get(&format!("/api/session/{}/message?limit=1&order=desc&type=assistant", self.id))?;
@@ -219,8 +217,8 @@ impl Session {
     }
 }
 
-/// A question of its tool, or a form of a plugin. Only one with nothing but texts and choices is answered from here: a field can
-/// also depend on another one, or lead to a page of the web.
+/// Only a form with nothing but texts and choices is answered from here: a field can also depend on another one, or
+/// lead to a page of the web.
 pub(super) fn form(form: &Value) -> Permission {
     let fields = form["fields"].as_array().map(Vec::as_slice).unwrap_or_default();
     let text = |from: &Value, name: &str| from[name].as_str().unwrap_or_default().to_string();
@@ -261,7 +259,7 @@ pub(super) fn form(form: &Value) -> Permission {
     }
 }
 
-/// The parts of an answer that is still being written, with the ids they have in the events.
+/// With the ids that the parts have in the events.
 fn unfinished(message: &Value) -> Option<Vec<(String, &Value)>> {
     let mut counts = HashMap::new();
     let parts = message["content"]
@@ -284,7 +282,6 @@ fn unfinished(message: &Value) -> Option<Vec<(String, &Value)>> {
 struct Events {
     stream: BufReader<Timed<TcpStream>>,
     chunked: bool,
-    /// What came and was not used yet.
     rest: Vec<u8>,
 }
 
@@ -306,7 +303,7 @@ impl Events {
         Ok(Self { stream, chunked, rest: Vec::new() })
     }
 
-    /// Waits until something can be read, or gives false when `go_on` does.
+    /// False when `go_on` gives that.
     fn ready(&mut self, go_on: &mut dyn FnMut() -> bool) -> Res<bool> {
         Ok(self.rest.contains(&b'\n') || wait(&mut self.stream, SILENCE, go_on)?)
     }

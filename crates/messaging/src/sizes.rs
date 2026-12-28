@@ -11,7 +11,6 @@ use std::sync::Mutex;
 /// The time of the answer after which the size of a session was asked for. The next one can come from another model.
 static ASKED: Mutex<BTreeMap<String, i64>> = Mutex::new(BTreeMap::new());
 
-/// Keeps the sizes for those of the open sessions that answered since the last time.
 pub fn note_sizes(store: &Store, homes: &Homes, agent: Agent, open: &[LiveSession]) -> Res<()> {
     if !matches!(agent, Agent::OpenCode | Agent::Copilot) {
         return Ok(());

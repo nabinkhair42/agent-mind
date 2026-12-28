@@ -24,9 +24,9 @@ use std::time::Duration;
 
 /// How long a program is kept after its last turn, for the next follow-up.
 const IDLE: Duration = Duration::from_secs(5 * 60);
-/// How long a stop waits for the end of the turn. After that the program is ended.
+/// After that the program is ended.
 const STOPS: Duration = Duration::from_secs(10);
-/// How long the reason may take to come after a program ended.
+/// The reason can come after a program ended.
 const REASON: Duration = Duration::from_secs(3);
 const ENDED: &str = "Claude Code ended a moment ago, so nothing was sent. Send this again.";
 /// Tells the add-on that AgentMind itself runs this session, so that it takes no follow-ups there.
@@ -38,20 +38,18 @@ const STATES: &str = "CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS";
 pub enum Opens<'a> {
     New,
     Old,
-    /// A new session that knows what this one does. Of another account it is named by its transcript.
+    /// Of another account it is named by its transcript.
     Copy(&'a str),
 }
 
-/// What a program is started with, and keeps until it ends.
 #[derive(Clone, PartialEq, Default)]
 pub struct Rights {
     /// Whose pictures and files it reads without a question, see `claude::settings`.
     pub reader: Option<String>,
-    /// It may work without checks, because the person chose that.
+    /// Without checks, because the person chose that.
     pub free: bool,
-    /// It may go on with another account, because the person said yes.
+    /// With another account, because the person said yes.
     pub switched: bool,
-    /// The folder of its account, when the person added that one.
     pub own: Option<PathBuf>,
 }
 
@@ -68,7 +66,7 @@ pub struct Session {
 }
 
 impl Session {
-    /// Starts the program, and in it a session in `folder`. `options` are those of the person. Can take half a minute.
+    /// `options` are those of the person. Can take half a minute.
     pub fn open(
         data: &Path,
         folder: &Path,
@@ -170,7 +168,7 @@ impl Session {
         self.news.notify_all();
     }
 
-    /// Asks Claude Code for something and waits for its answer. An error is its reason, or empty when there is none.
+    /// An error is Claude Code's reason, or empty when there is none.
     fn ask(&self, request: Value, limit: Duration) -> Result<Value, String> {
         let (tell, told) = channel();
         let id = self.request(request, Some(tell)).ok_or_else(String::new)?;
@@ -231,9 +229,9 @@ impl Session {
         Ok(())
     }
 
-    /// Gives Claude Code words of a person. `into` puts them into the turn that runs, after its present step. An error says
-    /// that it does not have them, or that nobody knows. `key` makes sure that the same words never arrive twice: Claude
-    /// Code knows them by their id, also in a program that comes later.
+    /// `into` puts the words into the turn that runs, after its present step. An error says that Claude Code does not
+    /// have them, or that nobody knows. It knows them by the id from `key`, also in a program that comes later, so they
+    /// never arrive twice.
     pub fn say(&self, text: &str, pictures: &[Sent], key: &str, into: bool) -> Res<()> {
         let id = id(key);
         let mut content = vec![json!({ "type": "text", "text": text })];
@@ -261,7 +259,7 @@ impl Session {
         if now.gone && now.waits(&id) { Err(UNSURE.into()) } else { Ok(()) }
     }
 
-    /// Another mode for the turn that runs and all after it.
+    /// For the turn that runs and all after it.
     pub fn turn_to(&self, mode: &str) -> Res<()> {
         if self.rights.reader.is_some() {
             return Err("It works on somebody else's words.".into());
@@ -276,7 +274,6 @@ impl Session {
         free::note(&self.data, &self.id, mode == BYPASS)
     }
 
-    /// Whether it works without checks, also when its program did not begin so.
     pub fn free(&self) -> bool {
         self.rights.free || held(&self.now).free
     }
@@ -292,7 +289,7 @@ impl Session {
             .map_err(|why| format!("Claude Code did not end this. {}", clip(&clean(&why), 300)).trim_end().into())
     }
 
-    /// Whether commands or agents go on behind the turn, which would end with the program.
+    /// Commands or agents go on behind the turn, and would end with the program.
     pub fn works_behind(&self) -> bool {
         held(&self.now).background
     }
@@ -305,7 +302,7 @@ impl Session {
         std::mem::take(&mut held(&self.now).notes)
     }
 
-    /// Ends the program when Claude Code waits for its server and heard nothing for so long. The turn has failed then.
+    /// The turn has failed then.
     pub fn gives_up(&self, limit: Duration) {
         {
             let mut now = held(&self.now);

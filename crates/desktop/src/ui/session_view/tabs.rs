@@ -1,6 +1,3 @@
-//! The tabs of the side panel. Each has its name while there is room for all, then only the open one, and then none.
-//! What still does not fit is scrolled into view.
-
 use super::{SessionView, Tab};
 use crate::theme;
 use crate::ui::popup::{Item, Opens, Row};
@@ -13,7 +10,6 @@ use gpui_kit::component::{ActiveTheme as _, Icon, IconName, Sizable as _, h_flex
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
-/// The space at the sides of a tab, and between what is in it.
 const SIDE: Pixels = px(10.);
 const GAP: Pixels = px(6.);
 const CROSS: Pixels = px(18.);
@@ -27,7 +23,7 @@ enum Named {
     None,
 }
 
-/// Which tabs have their name in so much room. `named` is how wide each one is then, and `bare` how wide without it.
+/// `named` is how wide each one is with its name, and `bare` how wide without it.
 fn named(room: Pixels, named: &[Pixels], bare: Pixels, open: usize) -> Named {
     let all = |named: Pixels, bare_ones: usize| named + bare * bare_ones as f32;
     let more = named.len().saturating_sub(1);
@@ -42,13 +38,12 @@ struct Head {
     tab: Tab,
     name: &'static str,
     icon: assets::IconName,
-    /// How many things its page lists. Zero is not shown.
+    /// Zero is not shown.
     count: usize,
     keys: Option<Keystroke>,
 }
 
 impl SessionView {
-    /// Every tab that this session can have. A new task has only what its folder has.
     fn every_tab(&self, cx: &App) -> Vec<Head> {
         use assets::IconName::*;
         let agents = self.agents.read(cx).count();
@@ -85,7 +80,6 @@ impl SessionView {
         self.every_tab(cx).into_iter().filter(|head| self.open[head.tab as usize]).collect()
     }
 
-    /// None when all are closed.
     pub(super) fn shown(&self, cx: &App) -> Option<Tab> {
         let open = self.tab_list(cx);
         open.iter().find(|head| head.tab == self.tab).or(open.first()).map(|head| head.tab)
@@ -116,7 +110,6 @@ impl SessionView {
         cx.notify();
     }
 
-    /// The menu behind the plus. In front of a terminal it opens another one.
     fn tab_rows(this: &Entity<Self>, cx: &mut App) -> Vec<Row> {
         let view = this.read(cx);
         let front = view.shown(cx) == Some(Tab::Terminal);
@@ -138,7 +131,6 @@ impl SessionView {
         rows.chain(missing).collect()
     }
 
-    /// In place of a page while no tab is open: the same list, as in Claude's app.
     pub(super) fn to_open(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let quiet = cx.theme().muted_foreground;
         let rows = self.every_tab(cx).into_iter().map(|Head { tab, name, icon, count, keys }| {
@@ -293,7 +285,6 @@ impl SessionView {
                 .accessibility_label(format!("Close {name}"))
                 .on_click(cx.listener(move |this, _, window, cx| {
                     this.close_tab(tab, cx);
-                    // The keyboard may have been in it.
                     this.side.focus(window, cx);
                 }))
         });
@@ -323,7 +314,6 @@ impl SessionView {
         if tab == Tab::Terminal {
             self.open_terminal(window, cx);
         }
-        // The arrow keys work in a list at once.
         match tab {
             Tab::Commits => self.commits.focus_handle(cx).focus(window, cx),
             Tab::Files => self.files.focus_handle(cx).focus(window, cx),

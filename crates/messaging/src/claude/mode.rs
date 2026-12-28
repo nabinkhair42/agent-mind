@@ -8,12 +8,11 @@ use std::path::Path;
 
 pub(super) struct Mode {
     pub(super) name: String,
-    /// The row is a prompt, so the mode was used.
     pub(super) prompt: bool,
     pub(super) at: i64,
 }
 
-/// Every mode that a transcript names, in order. It also notes one that was chosen and never used.
+/// In order. Also one that was chosen and never used.
 pub(super) fn modes(transcript: &Path) -> Res<Vec<Mode>> {
     let mut modes = Vec::new();
     // The app of Claude and its extension for VS Code write a row `permission-mode` after each prompt that repeats an old mode.
@@ -49,9 +48,9 @@ pub(crate) fn present(transcript: &Path) -> Option<String> {
     modes(transcript).ok()?.pop().map(|mode| mode.name)
 }
 
-/// The mode to go on in: the last one. Where that is not known, and instead of the one that allows everything, it asks
-/// before each change. `plan` is stricter, but there nothing could be done. `freed` says that the person turned that one on
-/// for this session, in AgentMind or in Claude Code, and that these are their words.
+/// The last one. Where that is not known, and instead of the one that allows everything, it asks before each change.
+/// `plan` is stricter, but there nothing could be done. `freed` says that the person turned that one on for this
+/// session, and that these are their words.
 pub(super) fn mode(modes: &[Mode], freed: bool) -> &str {
     const KNOWN: [&str; 5] = [ASKS, "acceptEdits", "plan", "auto", "dontAsk"];
     modes

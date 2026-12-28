@@ -12,10 +12,9 @@ use std::collections::BTreeMap;
 /// So often a session gets words before the person hears that it does not answer.
 const TRIES: i64 = 3;
 
-/// Sends "Continue" to every session here whose time of new credit is over for a minute, and returns when the others get
-/// theirs, by the agent's own id, in seconds since 1970. `since` is when the person asked for this: what ended before that
-/// is not begun again. One whose follow-ups wait goes on with these instead. That an agent took the words does not say that
-/// it works, so without an answer they go again, unless `works` knows that the session is at it or waits for the person.
+/// Returns when the others get theirs, in seconds since 1970. `since` is when the person asked for this: what ended
+/// before that is not begun again. That an agent took the words does not say that it works, so without an answer they
+/// go again, unless `works` knows that the session is at it or waits for the person.
 pub fn go_on_after_reset(store: &Store, since: i64, works: impl Fn(&str) -> bool) -> Res<BTreeMap<String, i64>> {
     // A time that was over when the agent stopped would bring the same answer again and again. After a day the person has
     // moved on.
@@ -69,7 +68,6 @@ pub fn go_on_after_reset(store: &Store, since: i64, works: impl Fn(&str) -> bool
 struct Stopped {
     session: String,
     until: i64,
-    /// It has credit again.
     over: bool,
     let_go: bool,
     tries: i64,
@@ -160,7 +158,6 @@ mod tests {
             assert!(texts(other).is_empty(), "{other}");
         }
         assert_eq!(texts("queue"), ["my own words"]);
-        // Taken out, it stays out until the credit runs out once more.
         remove(&store, "back", queued(&store, "back").unwrap()[0].id).unwrap();
         go_on_after_reset(&store, now - 3600, |_| false).unwrap();
         assert!(texts("back").is_empty());

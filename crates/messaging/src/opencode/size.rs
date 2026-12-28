@@ -6,10 +6,10 @@ use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::Mutex;
 
-/// The size for a folder, a provider and its model. The list of models is long, and a size there stays while the server runs.
+/// By a folder, a provider and its model. The list of models is long, and a size there stays while the server runs.
 static KNOWN: Mutex<BTreeMap<[String; 3], i64>> = Mutex::new(BTreeMap::new());
 
-/// Each session with its size. Those that the server does not tell are left out.
+/// Those that the server does not tell are left out.
 pub fn sizes(state: &Path, sessions: &[(String, String)]) -> Vec<(String, i64)> {
     let Some(server) = server(state) else { return Vec::new() };
     let size = |session: &str, folder: &str| {

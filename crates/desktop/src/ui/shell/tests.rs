@@ -1,5 +1,3 @@
-//! The whole window, used from the keyboard.
-
 use super::*;
 use crate::ui::results::tests::session;
 use agentmind_desktop::graph::{Agent, State};
@@ -10,13 +8,11 @@ use std::rc::Rc;
 // The kit has a `test` of its own.
 use core::prelude::v1::test;
 
-/// The window with one open and one finished session, both made up. It starts no agent and writes nothing outside of a
-/// temporary folder.
+/// It starts no agent and writes nothing outside of a temporary folder.
 fn window<'a>(name: &str, high: f32, cx: &'a mut TestAppContext) -> (Entity<Shell>, &'a mut VisualTestContext) {
     let root = std::env::temp_dir().join(format!("agentmind-keys-{name}-{}", std::process::id()));
     let shared = Shared {
-        // The New task page asks the agent of the last task for its models. For this one nothing is started: VS Code would
-        // have to run.
+        // The New task page asks the agent of the last task for its models. For this one VS Code would have to run.
         last: Rc::new(LastTask { agent: Agent::Copilot.name().into(), ..LastTask::default() }.into()),
         // All are known, so the window starts none to find out.
         starters: Rc::new(STARTS.to_vec().into()),
@@ -109,7 +105,6 @@ fn enter_presses_the_button_that_has_the_keyboard_and_not_the_row_beside_it(cx: 
     tab_to("settings", cx);
     press("enter", cx);
     assert!(shell.read_with(cx, |shell, _| shell.settings.is_some() && shell.session.is_none()));
-    // The rows of the sidebar have the keyboard now.
     press("escape", cx);
     press("down enter", cx);
     assert!(shell.read_with(cx, |shell, _| shell.settings.is_none() && shell.session.is_some()));
@@ -131,7 +126,6 @@ fn the_page_gets_the_keyboard_when_what_had_it_goes_away(cx: &mut TestAppContext
         assert!(cx.update(|window, _| window.find_all("close").is_empty()), "Escape closes it");
         let page = on(cx).expect("the page has it");
         assert_eq!(shell.read_with(cx, |shell, _| (shell.settings.is_some(), shell.session.is_some())), shown);
-        // The keys of the window work again.
         press("secondary-k", cx);
         assert!(cx.update(|window, cx| window.has_active_dialog(cx)));
         press("escape", cx);

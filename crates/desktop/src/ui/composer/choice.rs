@@ -1,5 +1,3 @@
-//! The model and the mode that the next message goes with.
-
 use super::Composer;
 use crate::ui::model_menu;
 use crate::ui::popup::Row;

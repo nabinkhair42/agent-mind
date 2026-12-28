@@ -1,4 +1,4 @@
-//! All pictures of a conversation, one at a time over the dark window. Only the one in front and its two neighbors are read.
+//! All pictures of a conversation. Only the one in front and its two neighbors are read.
 
 use super::files::{Place, Spot, Which, Whose};
 use super::picture::{Shot, fit};
@@ -30,12 +30,10 @@ enum Slot {
 }
 
 enum Seen {
-    /// Not in memory.
     No,
     /// At most one at a time. Without the task it would end.
     Reading(#[expect(dead_code, reason = "it is only held")] Task<()>),
     Yes(Arc<RenderImage>),
-    /// Why not.
     Gone(SharedString),
 }
 
@@ -52,9 +50,8 @@ pub struct Gallery {
     spot: Spot,
     /// In the order of the conversation. Until that is known, only the one that was opened.
     slots: Vec<Slot>,
-    /// The one in front, which is always a picture.
+    /// Always a picture.
     at: usize,
-    /// The order was read.
     whole: bool,
     asking: Task<()>,
     menu: Entity<At>,
@@ -141,7 +138,6 @@ impl Gallery {
         cx.notify();
     }
 
-    /// Asks for what is nearest to the one in front, one after the other.
     fn ask(&mut self, window: &Window, cx: &mut Context<Self>) {
         let asks = self.slots.iter().enumerate();
         let asks =
@@ -186,7 +182,6 @@ impl Gallery {
         cx.notify();
     }
 
-    /// The next one in a direction, when it is known which that is.
     fn beside(&self, from: usize, by: isize) -> Option<usize> {
         let mut ix = from;
         loop {
@@ -199,7 +194,6 @@ impl Gallery {
         }
     }
 
-    /// Reads the one in front and then its neighbors, and lets go of all others.
     fn read_near(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let near = [Some(self.at), self.beside(self.at, 1), self.beside(self.at, -1)];
         for (ix, slot) in self.slots.iter_mut().enumerate() {
@@ -302,7 +296,6 @@ impl Slot {
     }
 }
 
-/// Only an icon, for the dark ground in both looks.
 fn button(id: &'static str, icon: IconName, name: &'static str, off: bool, cx: &App) -> Button {
     let icon = Icon::new(icon).text_color(theme::on_picture().opacity(if off { 0.35 } else { 1. }));
     let look = ButtonCustomVariant::new(cx)
@@ -376,7 +369,6 @@ impl Render for Gallery {
         let corner = if buttons_at_right(window, cx) { theme::HEADER } else { (theme::HEADER - theme::BUTTON) / 2. };
         let cross = button("close-pictures", IconName::Close, "Close", false, cx)
             .on_click(|_, window, cx| window.close_dialog(cx));
-        // What stands on it is read more easily than the page behind.
         let shade = |angle: f32| {
             let ground = linear_gradient(
                 angle,

@@ -1,5 +1,3 @@
-//! How the window is laid out: the sidebar, the title and the page.
-
 use super::{Shell, window_button, window_buttons};
 use crate::theme;
 use crate::ui::menu::{self, Close, ShowBoard};
@@ -21,7 +19,6 @@ use gpui_kit::component::{ActiveTheme as _, Icon, IconName, InteractiveElementEx
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
-/// The edge of the sidebar is dragged.
 struct Edge;
 
 impl Render for Edge {

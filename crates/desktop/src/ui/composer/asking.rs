@@ -1,4 +1,4 @@
-//! The questions of an agent that the person answers here, one after the other as in Codex, and the ways to go on with a plan.
+//! The questions of an agent that the person answers here, and the ways to go on with a plan.
 
 use super::pieces::small_button;
 use crate::theme;
@@ -22,10 +22,8 @@ pub struct Asking {
     pub id: String,
     asks: Vec<AskedQuestion>,
     said: Vec<Said>,
-    /// They can be answered here, not only read.
     open: bool,
     at: usize,
-    /// The choice that the keyboard is on.
     lit: Option<usize>,
     words: Entity<InputState>,
     focus: FocusHandle,
@@ -33,7 +31,6 @@ pub struct Asking {
     _watch: Subscription,
 }
 
-/// What the person has said to a question that they left without an answer.
 pub struct Unsent {
     session: String,
     id: String,
@@ -42,7 +39,7 @@ pub struct Unsent {
     at: usize,
 }
 
-/// So many of them are kept, for as long as AgentMind runs.
+/// Kept for as long as AgentMind runs.
 const UNSENT: usize = 10;
 
 impl EventEmitter<Answered> for Asking {}
@@ -134,7 +131,7 @@ impl Asking {
         self.asks[self.at].text.is_empty()
     }
 
-    /// What is said to the present one, with the words as they stand there. They take the place of a single choice.
+    /// The words take the place of a single choice.
     fn now(&self, cx: &App) -> Said {
         let words: String = self.words.read(cx).value().trim().into();
         let keeps = self.asks[self.at].many || words.is_empty();
@@ -231,8 +228,6 @@ impl Asking {
         }
     }
 
-    /// A choice as a card that is all one button, after the choice cards of Tallwatch. Where it can only be read, it is a
-    /// plain line.
     fn row(&self, ix: usize, window: &Window, cx: &Context<Self>) -> impl IntoElement + use<> {
         let (one, theme) = (&self.asks[self.at], cx.theme());
         let (choice, picked) = (&one.choices[ix], self.said[self.at].picks.contains(&ix));
@@ -304,7 +299,6 @@ impl Asking {
     }
 }
 
-/// The name of a choice without the word that agents write behind the one they would take, and whether it was there.
 fn advised(name: &str) -> (&str, bool) {
     match name.trim_end().strip_suffix("(Recommended)").map(str::trim_end) {
         Some(rest) if !rest.is_empty() => (rest, true),
@@ -388,7 +382,6 @@ impl Render for Asking {
                     .on_key_down(cx.listener(Self::key))
             })
         });
-        // The last card. Its sign says that own words take the place of a choice, or stand beside several.
         let words = (one.own && self.open).then(|| {
             let (own, writes) = (!said.words.is_empty(), self.words.focus_handle(cx).is_focused(window));
             let field = Input::new(&self.words)

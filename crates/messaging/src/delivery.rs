@@ -25,8 +25,7 @@ use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, 
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::Path;
 
-/// Delivers what the sessions of one agent can take now, and returns how many it took. Safe to call from several
-/// processes, and at the same time for every agent.
+/// Safe to call from several processes, and at the same time for every agent.
 pub fn deliver(store: &Store, homes: &Homes, agent: Agent) -> Res<usize> {
     store.conn.execute_batch(SCHEMA)?;
     // Before the agent is asked: what was read by now is over, or its session says that it works.
@@ -96,7 +95,6 @@ pub fn deliver(store: &Store, homes: &Homes, agent: Agent) -> Res<usize> {
     deliver_to(store, &live, |session, followup| hand_over(store, homes, session, followup))
 }
 
-/// Fails what teammates sent to finished sessions of which nobody knows the rights.
 fn refuse<'a>(
     store: &Store,
     own: &mut Option<Store>,
@@ -163,7 +161,7 @@ fn over_acp(store: &Store, agent: Agent, start: &[(String, String)]) -> Res<Vec<
     Ok([crate::line::sessions(store, agent)?, acp::finished(store, agent, start)?].concat())
 }
 
-/// A picture for an agent that takes it itself: its kind and its bytes in base64.
+/// Its kind and its bytes in base64.
 pub(super) type Sent = (&'static str, String);
 
 pub(super) struct Words<'a> {
@@ -176,8 +174,8 @@ pub(super) struct Words<'a> {
     pub choice: &'a Choice,
 }
 
-/// The words of a follow-up and its pictures. A command has no place for them, so there their paths stay in the text.
-/// They also stay when a teammate names a picture that another person sent.
+/// A command has no place for pictures, so there their paths stay in the text. They also stay when a teammate names a
+/// picture that another person sent.
 pub(super) fn with_pictures(data: &Path, text: &str, sender: Option<&str>) -> Res<(String, Vec<Sent>)> {
     let foreign = |path: &String| {
         sender.is_some_and(|sender| {
@@ -203,7 +201,7 @@ pub(super) fn waiting(store: &Store) -> Res<Vec<String>> {
     Ok(stmt.query_map([], |r| r.get(0))?.collect::<Result<_, _>>()?)
 }
 
-/// The transcript of a session here, which names its agent, and its folder.
+/// Its transcript, which names its agent, and its folder.
 pub(super) fn source(store: &Store, session: &str) -> Res<Option<(String, String)>> {
     let find = |sql| {
         let mut stmt = store.conn.prepare_cached(sql)?;
@@ -221,8 +219,7 @@ pub(super) fn source(store: &Store, session: &str) -> Res<Option<(String, String
     })
 }
 
-/// Reads what a session wrote down until now, if it has a follow-up that would go. The reader can be behind, most of all
-/// right after the start, and a stop that it has not seen yet would not hold the follow-up back.
+/// The reader can be behind, most of all after a start, and a stop it has not seen would not hold the follow-up back.
 pub(super) fn catch_up(store: &Store, own: &mut Option<Store>, session: &str) -> Res<()> {
     spoke(store, session)?;
     if goes(&store.conn, session)? { read(store, own, session) } else { Ok(()) }
@@ -251,7 +248,7 @@ pub(crate) fn read(store: &Store, own: &mut Option<Store>, session: &str) -> Res
     spoke(store, session)
 }
 
-/// `catch_up`, or false when a follow-up has to wait because the session could not be read.
+/// False when a follow-up has to wait because the session could not be read.
 pub(super) fn caught_up(store: &Store, own: &mut Option<Store>, session: &str) -> bool {
     let read = catch_unwind(AssertUnwindSafe(|| catch_up(store, own, session)))
         .unwrap_or_else(|_| Err("an unexpected problem in AgentMind".into()));
@@ -269,9 +266,8 @@ fn spoke(store: &Store, session: &str) -> Res<()> {
     Ok(())
 }
 
-/// Open sessions of Claude Code are not among them: the plugin running inside each one collects its own messages. Each session
-/// gets one, and the next one only when the agent wrote that one down and is free again. After an error an agent can take
-/// everything it has at once and lose it.
+/// One at a time, and the next only when the agent wrote that one down and is free: after an error it can take all it
+/// has at once and lose it. Open sessions of Claude Code are not in `live`: their add-on collects its own.
 pub(super) fn deliver_to(
     store: &Store,
     live: &[LiveSession],
@@ -307,9 +303,8 @@ pub(super) fn deliver_to(
     Ok(given)
 }
 
-/// Whether a session can take a follow-up. A busy one waits, so that a follow-up never joins the turn that is running,
-/// whatever the agent would do with it. So does one that needs its user, and one that may be busy. Codex itself never
-/// says, but its transcript does.
+/// So a follow-up never joins the running turn, whatever the agent would do with it. Codex itself never says whether it
+/// is busy, but its transcript does.
 fn free(store: &Store, session: &LiveSession) -> Res<bool> {
     Ok(session.needs_you.is_none()
         && match session.busy {
@@ -318,9 +313,8 @@ fn free(store: &Store, session: &LiveSession) -> Res<bool> {
         })
 }
 
-/// "sent" always wins, because it is certain. Anything else only replaces "sending" and "given": a row that was already
-/// given up on must not go back to waiting after the user has seen it fail. Those behind one that failed wait for the
-/// person, because the next one could fail the same way.
+/// "sent" always wins, because it is certain. A row that was already given up on must not go back to waiting. Those
+/// behind one that failed wait for the person, because the next one could fail the same way.
 pub(super) fn set_status(store: &Store, session: &str, id: i64, status: &str) -> Res<()> {
     change(store, session, |db| {
         let changed = db.execute(
@@ -337,13 +331,11 @@ pub(super) fn set_status(store: &Store, session: &str, id: i64, status: &str) ->
     })
 }
 
-/// The follow-up with this key, while its agent has it and nobody knows more.
 pub(super) fn given(store: &Store, session: &str, key: &str) -> Res<Option<i64>> {
     let sql = "SELECT id FROM follow_up WHERE session = ?1 AND key = ?2 AND status IN ('sending', 'given') ORDER BY id DESC LIMIT 1";
     Ok(store.conn.query_row(sql, [session, key], |row| row.get(0)).optional()?)
 }
 
-/// The follow-up of session `?1` that goes next. None while its queue is paused, or while somebody edits it.
 pub(super) fn next() -> String {
     let paused = turns::PAUSED;
     format!(
@@ -357,7 +349,7 @@ pub(super) fn next_mode(store: &Store, session: &str) -> Res<Option<String>> {
     Ok(chosen(store.conn.query_row(&sql, [session], |r| r.get(0)).optional()?.flatten()).mode)
 }
 
-/// The one for the running turn: `send_now` marked it, or the person wrote it on another computer that is theirs at this
+/// `send_now` marked it, or the person wrote it on another computer that is theirs at this
 /// moment (ADR 0007). The running turn keeps its model and its mode, so one with a choice waits.
 pub(super) fn next_now() -> String {
     format!(
@@ -366,12 +358,10 @@ pub(super) fn next_now() -> String {
     )
 }
 
-/// Whether something waits that goes into the running turn, where the agent can do that.
 pub(super) fn joins(db: &Connection, session: &str) -> rusqlite::Result<bool> {
     db.prepare_cached(&format!("SELECT EXISTS ({})", next_now()))?.query_row([session], |r| r.get(0))
 }
 
-/// Whether the Claude Code mod in a session has something to do: one that can go, or one that it is sending.
 pub(super) fn goes(db: &Connection, session: &str) -> rusqlite::Result<bool> {
     let sql = format!(
         "SELECT EXISTS ({}) OR EXISTS ({}) OR EXISTS (SELECT 1 FROM follow_up WHERE session = ?1 AND status = 'sending')",
@@ -381,8 +371,8 @@ pub(super) fn goes(db: &Connection, session: &str) -> rusqlite::Result<bool> {
     db.prepare_cached(&sql)?.query_row([session], |r| r.get(0))
 }
 
-/// Makes a change and then matches the session's `.waiting` file to the table, inside one write transaction,
-/// so a message added at the same moment never loses its file.
+/// The session's `.waiting` file changes in the same transaction, so a message added at that moment never loses its
+/// file.
 pub(super) fn change<T>(
     store: &Store,
     session: &str,
@@ -410,26 +400,21 @@ pub(super) struct Claimed {
     pub(super) text: String,
     /// The computer of a teammate. None for this one and for another one of the same person.
     pub(super) sender: Option<String>,
-    /// Another agent session of this computer wrote it. It goes by the rules for what the person writes, and does not count
-    /// as their words.
+    /// Another agent session here wrote it: it goes by the rules for the person's words, and does not count as theirs.
     told: bool,
-    /// Tells an agent that it already has this message.
     pub(super) key: String,
-    /// It goes into the running turn, and not behind it.
     pub(super) now: bool,
-    /// What the session has to work with from this one on.
     pub(super) choice: Choice,
 }
 
 impl Claimed {
-    /// Whether the person of this computer wrote it, here or on another computer of theirs.
     pub(super) fn by_person(&self) -> bool {
         self.sender.is_none() && !self.told
     }
 }
 
-/// Takes the session's first waiting row, unless its queue is paused. One statement, so only one process can win it; a
-/// session whose agent has not started on the last one is skipped, so a later message never overtakes an earlier one.
+/// One statement, so only one process can win it. A session whose agent has not started on the last one is skipped, so
+/// a later message never overtakes an earlier one.
 pub(super) fn claim(store: &Store, session: &str) -> Res<Option<Claimed>> {
     let next = take(store, session, &next(), "'sending', 'given'", "now")?;
     // The turn that the person meant is over.
@@ -440,7 +425,7 @@ pub(super) fn claim(store: &Store, session: &str) -> Res<Option<Claimed>> {
     Ok(next.map(|next| Claimed { now: false, ..next }))
 }
 
-/// The same for a session that works: only one of `next_now`. It does not wait for the one that began the turn.
+/// It does not wait for the one that began the turn.
 fn claim_now(store: &Store, session: &str) -> Res<Option<Claimed>> {
     take(store, session, &next_now(), "'sending'", "1")
 }

@@ -8,7 +8,6 @@ use agentmind::models::Choice;
 use agentmind::store::Store;
 use rusqlite::{OptionalExtension, Transaction, TransactionBehavior, params};
 
-/// Saves a follow-up for a session on another computer of the team. It goes out when that computer can be reached.
 /// `session` is the graph's id without `session:`, as in `@2/<id>`.
 pub fn enqueue_to(store: &Store, session: &str, text: &str, choice: &Choice) -> Res<i64> {
     insert_to(store, session, text, choice, None)
@@ -38,8 +37,8 @@ pub fn awaited(store: &Store) -> Res<Vec<String>> {
     Ok(stmt.query_map([], |r| r.get(0))?.collect::<Result<_, _>>()?)
 }
 
-/// Takes the first follow-up for a computer: one that waits, or one that may have arrived already. Nothing behind it goes
-/// before it. Only one engine runs for each graph, so nobody else takes it too.
+/// One that waits, or one that may have arrived already: nothing behind it goes before it. Only one engine runs for
+/// each graph, so nobody else takes it too.
 pub fn next_for(store: &Store, computer: &str) -> Res<Option<Outgoing>> {
     store.conn.execute_batch(SCHEMA)?;
     fail_old(store)?;
@@ -70,7 +69,6 @@ pub fn next_for(store: &Store, computer: &str) -> Res<Option<Outgoing>> {
     Ok(next)
 }
 
-/// Records what became of a follow-up from `next_for`.
 pub fn tried(store: &Store, sent: &Outgoing, outcome: &Outcome) -> Res<()> {
     let status = match outcome {
         Outcome::There => "there".to_string(),
@@ -84,7 +82,6 @@ pub fn tried(store: &Store, sent: &Outgoing, outcome: &Outcome) -> Res<()> {
     Ok(())
 }
 
-/// The requests that another computer took, and whose end is not known yet.
 pub fn unanswered(store: &Store, computer: &str) -> Res<Vec<String>> {
     store.conn.execute_batch(SCHEMA)?;
     let mut stmt = store
@@ -93,14 +90,14 @@ pub fn unanswered(store: &Store, computer: &str) -> Res<Vec<String>> {
     Ok(stmt.query_map([computer], |r| r.get(0))?.collect::<Result<_, _>>()?)
 }
 
-/// Records the end that another computer told: "sent", or "failed: <why>".
+/// `status` is "sent", or "failed: <why>".
 pub fn ended(store: &Store, computer: &str, request: &str, status: &str) -> Res<()> {
     let sql = "UPDATE follow_up SET status = ?3 WHERE computer = ?1 AND request = ?2 AND status = 'there'";
     store.conn.execute(sql, [computer, request, status])?;
     Ok(())
 }
 
-/// Notes whether one that another computer has went into the running turn there, and is not read yet.
+/// It went into the running turn there, and is not read yet.
 pub fn joined(store: &Store, computer: &str, request: &str, joined: bool) -> Res<()> {
     let sql =
         "UPDATE follow_up SET now = ?3 WHERE computer = ?1 AND request = ?2 AND status = 'there' AND now IS NOT ?3";
@@ -108,8 +105,7 @@ pub fn joined(store: &Store, computer: &str, request: &str, joined: bool) -> Res
     Ok(())
 }
 
-/// The status of a follow-up that a teammate sent here, or `joined` for one that the agent has for its running turn. None
-/// when it was removed.
+/// `joined` for one that the agent has for its running turn.
 pub fn status_for(store: &Store, id: i64, sender: &str) -> Res<Option<String>> {
     let sql = "SELECT iif(status = 'given' AND now = 1, 'joined', status) FROM follow_up WHERE id = ?1 AND sender = ?2";
     Ok(store.conn.query_row(sql, params![id, sender], |r| r.get(0)).optional()?)
@@ -131,7 +127,6 @@ pub fn standing(store: &Store) -> Res<Vec<Standing>> {
     Ok(stmt.query_map([], row)?.collect::<Result<_, _>>()?)
 }
 
-/// The follow-ups from teammates and other agent sessions.
 #[derive(Debug, Default, Clone, Copy, PartialEq)]
 pub struct FromTeammates {
     pub last: i64,
@@ -141,7 +136,6 @@ pub struct FromTeammates {
     pub joined: i64,
 }
 
-/// Changes when a follow-up from a teammate or another agent session arrives, goes into a turn, ends or is removed.
 pub fn from_teammates(store: &Store) -> Res<FromTeammates> {
     store.conn.execute_batch(SCHEMA)?;
     let sql = "SELECT coalesce(max(id), 0), count(*), count(*) FILTER (WHERE status = 'sent' OR status LIKE 'failed%'), count(*) FILTER (WHERE status = 'given' AND now = 1) FROM follow_up WHERE sender IS NOT NULL OR told IS NOT NULL";
@@ -151,9 +145,8 @@ pub fn from_teammates(store: &Store) -> Res<FromTeammates> {
     Ok(store.conn.query_row(sql, [], row)?)
 }
 
-/// Another computer remembers a request for 7 days. After that it cannot say what became of it, and what may be there
-/// must not go again. The day less is for clocks that change. What nobody could take for a week is probably no longer
-/// wanted, here too. Returns how many failed.
+/// Another computer remembers a request for 7 days, and what may be there must not go again after that. The day less is
+/// for clocks that change. What nobody could take for a week is probably no longer wanted, here too.
 pub fn fail_old(store: &Store) -> Res<usize> {
     let failed = store.conn.execute(
         &format!(
@@ -168,7 +161,7 @@ pub fn fail_old(store: &Store) -> Res<usize> {
     Ok(failed)
 }
 
-/// For a follow-up that waits on the other computer: its request, and the one it would then stand before there.
+/// Its request, and the one it would then stand before there. None when it does not wait on the other computer.
 pub fn move_there(store: &Store, session: &str, id: i64, before: Option<i64>) -> Res<Option<(String, Option<String>)>> {
     store.conn.execute_batch(SCHEMA)?;
     let request = |id: i64| {
@@ -183,5 +176,5 @@ pub fn move_there(store: &Store, session: &str, id: i64, before: Option<i64>) ->
     Ok(Some((moved, next.map(|next| request(*next)).transpose()?.flatten())))
 }
 
-/// How long a follow-up waits here for another computer, in seconds.
+/// In seconds.
 pub(super) const LONGEST: i64 = 7 * 86400;

@@ -1,5 +1,3 @@
-//! The New task page: what to do, on which computer, in which project and with which agent.
-
 mod drawn;
 mod place;
 mod start;
@@ -44,7 +42,7 @@ enum Stage {
 /// A task started, or did not. `NewTask::told` says why there is no session to open.
 pub struct Ended;
 
-/// The branches of a project. There are none for one without git.
+/// `names` is empty for a project without git.
 struct Branches {
     folder: String,
     read: Instant,
@@ -56,7 +54,6 @@ pub struct NewTask {
     shared: Shared,
     computers: Vec<Computer>,
     computer: Entity<Picker>,
-    /// None until they have been read.
     folders: Option<Reply<Vec<Folder>>>,
     project: Entity<Picker>,
     /// Folders without a session that the person opened here.
@@ -64,13 +61,11 @@ pub struct NewTask {
     opening: Task<()>,
     reading: Task<()>,
     place: Entity<Picker>,
-    /// The branch that a new worktree begins on.
     start: Entity<Picker>,
-    /// Of the project that was looked at last.
     branches: Option<Branches>,
     looking: Task<()>,
     agent: Entity<AgentMenu>,
-    /// The session that the task goes on from, as a copy. Its folder and its agent take the place of the menus.
+    /// Its folder and its agent take the place of the menus.
     from: task::Origin,
     /// Chosen while a task starts: the session that another agent goes on with after that.
     over: Option<(Arc<Session>, Agent)>,
@@ -81,7 +76,6 @@ pub struct NewTask {
     stage: Stage,
     /// How the last start ended, when that did not lead to its session: an error, or good to know.
     told: Option<Reply<String>>,
-    /// The box has no room for all its words, as in the follow-up box.
     narrow: bool,
     /// The keyboard brought the cursor here, as in the follow-up box.
     ringed: bool,
@@ -107,7 +101,6 @@ impl NewTask {
             TextareaState::new(window, cx).auto_grow(2, 10).placeholder("Describe the task").submit_on_enter(true)
         });
         let chooser = cx.new(|cx| Chooser::new(shared.clone(), &text, window, cx));
-        // With the chips that it had.
         let (draft, _) = chooser.update(cx, |chooser, cx| chooser.show(&draft, cx));
         text.update(cx, |text, cx| text.set_value(draft, window, cx));
         let watch = vec![
@@ -147,7 +140,6 @@ impl NewTask {
             cx.subscribe_in(&start, window, |this, _, _: &Chosen, window, cx| this.chose(window, cx)),
             cx.subscribe_in(&agent, window, |this, menu, _: &Chosen, window, cx| {
                 this.keep(cx);
-                // It goes on with the models.
                 if !menu.read(cx).is_open(cx) {
                     this.later(window, cx);
                 }
@@ -186,7 +178,6 @@ impl NewTask {
         self.text.update(cx, |text, cx| text.focus(window, cx));
     }
 
-    /// Copies this session with the next task, or starts anew.
     pub fn go_on_from(&mut self, from: Option<task::Source>) {
         (self.over, self.within) = (None, None);
         // What the start of a plain task had to say stays readable for whoever comes back to it.
@@ -195,7 +186,7 @@ impl NewTask {
         }
     }
 
-    /// Fills the page for another agent that goes on with the work of this session, in the same folder. The person sends it.
+    /// Fills the page for another agent, in the same folder. The person sends it.
     pub fn hand_over(&mut self, session: Arc<Session>, agent: Agent, window: &mut Window, cx: &mut Context<Self>) {
         self.go_on_from(None);
         if self.starts() {
@@ -226,7 +217,7 @@ impl NewTask {
         cx.notify();
     }
 
-    /// Chooses this project for the next task. `on` is the name of the other computer that has it.
+    /// `on` is the name of the other computer that has it.
     pub fn begin_in(&mut self, project: String, on: Option<String>, window: &mut Window, cx: &mut Context<Self>) {
         self.go_on_from(None);
         if self.starts() {
@@ -242,7 +233,7 @@ impl NewTask {
         cx.notify();
     }
 
-    /// Reads the projects again and chooses this one. Without a path it is known by its name.
+    /// Without a path the project is known by its name.
     fn turn_to(&mut self, computer: &str, project: String, path: String, window: &mut Window, cx: &mut Context<Self>) {
         self.folders = None;
         self.project.update(cx, |menu, cx| menu.offer(Vec::new(), None, cx));
@@ -268,7 +259,6 @@ impl NewTask {
         self.from.now.is_some()
     }
 
-    /// A menu was used: the choice is kept for the next task, and the cursor goes back to the text.
     fn chose(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.keep(cx);
         self.later(window, cx);

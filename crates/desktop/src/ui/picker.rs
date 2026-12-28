@@ -1,5 +1,3 @@
-//! A menu to choose one of a few things: its button, and a list above it that can have a field to search in.
-
 use super::parts;
 use super::popup::{INSET, Item, Opener, Opens, Row, floating, menu_row};
 use crate::theme;
@@ -184,7 +182,6 @@ impl Picker {
         }
     }
 
-    /// The row with this id stays, whatever is typed.
     pub fn keeps(self, id: &'static str, cx: &mut Context<Self>) -> Self {
         self.list.update(cx, |list, _| list.delegate_mut().stays = Some(id));
         self

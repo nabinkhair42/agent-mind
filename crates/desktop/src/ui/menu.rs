@@ -44,20 +44,18 @@ actions!(agentmind, [Unavailable]);
 /// Windows has no menu bar, so there it is part of the window, as in Codex.
 pub const IN_WINDOW: bool = cfg!(windows);
 
-/// What the names of the items and what can be chosen depend on.
 #[derive(Clone, Copy, PartialEq, Default)]
 pub struct Now {
     pub window: bool,
     pub full: bool,
     pub sidebar: bool,
-    /// Whether the side panel of the session on screen is open. None without a session.
+    /// Whether the side panel is open. None without a session.
     pub changes: Option<bool>,
     pub back: bool,
     pub previous: bool,
     pub next: bool,
     /// What `Close` closes before the window: a tab, Settings or New task.
     pub closes: Option<&'static str>,
-    /// A newer version waits for the next start.
     pub update: bool,
 }
 
@@ -87,7 +85,7 @@ pub fn bind_keys(cx: &mut App) {
     }
 }
 
-/// Shows the menu as it is now. Returns whether it looked different before.
+/// Returns whether it looked different before.
 pub fn show(now: Now, cx: &mut App) -> bool {
     if cx.try_global::<Shown>().is_some_and(|shown| shown.0 == now) {
         return false;
@@ -117,7 +115,6 @@ pub fn without_window(cx: &mut App) {
 
 fn menus(mac: bool, now: Now) -> Vec<Menu> {
     let line = MenuItem::separator;
-    // An item that needs the window is dimmed without one.
     fn windowed(name: &'static str, action: impl Action, now: Now) -> MenuItem {
         if now.window { MenuItem::action(name, action) } else { MenuItem::action(name, Unavailable).disabled(true) }
     }
@@ -199,10 +196,8 @@ fn menus(mac: bool, now: Now) -> Vec<Menu> {
     ]
 }
 
-/// What is asked of the window from outside it.
 pub type Ask = Box<dyn FnOnce(&mut Shell, &mut Window, &mut Context<Shell>)>;
 
-/// Opens this page, over whatever is there.
 pub fn to(go: Go) -> Ask {
     Box::new(move |shell, window, cx| {
         // An open search stays as it is.
@@ -237,7 +232,7 @@ pub fn handle(cx: &mut App) {
     cx.on_action(|_: &FullScreen, cx| in_window(cx, |window, _| window.toggle_fullscreen()));
 }
 
-/// What needs the window's data. `ask` opens the window when it is closed.
+/// `ask` opens the window when it is closed.
 pub fn handle_asks(updates: Entity<Updates>, ask: impl Fn(Ask, &mut App) + Clone + 'static, cx: &mut App) {
     let open = ask.clone();
     cx.on_action(move |_: &NewTask, cx| open(to(Go::NewTask), cx));

@@ -51,8 +51,7 @@ impl Blocked {
         Self::OtherRights,
     ];
 
-    /// The one that a sentence stands for, also when it is the reason of a failed follow-up. Then the window can offer
-    /// what helps.
+    /// Also when it is the reason of a failed follow-up. Then the window can offer what helps.
     pub fn named(sentence: &str) -> Option<Self> {
         Self::ALL.into_iter().find(|why| why.to_string() == sentence)
     }

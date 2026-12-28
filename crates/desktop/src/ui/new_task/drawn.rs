@@ -1,4 +1,4 @@
-//! How the New task page looks. Its header and the right panel are those of a session (`SessionView::for_task`).
+//! The header and the right panel are those of a session, see `SessionView::for_task`.
 
 use super::super::agent_menu::AgentMenu;
 use super::super::composer::chooser::{Target, add_button, boxed, page, pictures_row, with_list};
@@ -21,7 +21,6 @@ const NEW: &str = "A new folder of its own in AgentMind, below your documents. I
 const WHAT: &str = "A copy of the project with a branch of its own, so the agent does not work in your files. Your changes that are not committed come along when it begins at the branch you are on.";
 
 impl NewTask {
-    /// In place of the menus: the session that this one goes on from, and a way to start anew.
     fn origin(&self, task::Source { session, at }: &task::Source, cx: &mut Context<Self>) -> Div {
         let quiet = cx.theme().muted_foreground;
         let title = secret::line("from", &session.title, cx);

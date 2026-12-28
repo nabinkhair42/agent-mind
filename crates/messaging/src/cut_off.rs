@@ -21,7 +21,7 @@ fn folder(data: &Path, agent: Agent) -> PathBuf {
     data.join(format!("{}-line", agent.name()))
 }
 
-/// A turn runs. `answered` says that the agent answered in it, so the tries before it count no more.
+/// `answered` says that the agent answered in it, so the tries before it count no more.
 pub fn runs(data: &Path, agent: Agent, session: &str, answered: bool) {
     let file = folder(data, agent).join(session);
     if answered || !file.exists() {
@@ -29,20 +29,19 @@ pub fn runs(data: &Path, agent: Agent, session: &str, answered: bool) {
     }
 }
 
-/// It has ended, or nobody wants it to go on.
 pub fn over(data: &Path, agent: Agent, session: &str) {
     let _ = std::fs::remove_file(folder(data, agent).join(session));
 }
 
-/// Whether the last turn in a transcript came to its end, also in a program of the person. Only Codex writes that down.
+/// Also in a program of the person. Only Codex writes that down.
 fn done(store: &Store, session: &str) -> Res<bool> {
     let sql = "SELECT EXISTS (SELECT 1 FROM turn WHERE session = ?1 AND started <> '' AND ended >= started AND paused IS NULL)";
     Ok(store.conn.query_row(sql, [session], |r| r.get(0))?)
 }
 
-/// Lets each turn go on that was cut off. Words that the agent has not written down go again. Should Claude Code have them
-/// after all, it knows them by their id. Else what waits for the session anyway goes in place of our word. `elsewhere` says
-/// that the person has a session open in a program of their own, so it is theirs to go on.
+/// Words that the agent has not written down go again: should Claude Code have them after all, it knows them by their
+/// id. Else what waits for the session anyway goes in place of our word. `elsewhere` says that the person has a session
+/// open in a program of their own, so it is theirs to go on.
 pub fn go_on(
     store: &Store,
     own: &mut Option<Store>,
@@ -97,15 +96,14 @@ pub fn go_on(
     Ok(())
 }
 
-/// A turn failed. The words that the conversation does not have, or else our own, stand there as failed.
+/// The words that the conversation does not have, or else our own, stand there as failed.
 pub fn fails(store: &Store, session: &str, row: Option<i64>, why: &str) -> Res<()> {
     let Some(row) = row else { return says(store, session, CONTINUE, Some(why)) };
     set_status(store, session, row, &format!("failed: {why}"))?;
     change(store, session, |db| turns::stops(db, session, Why::Error))
 }
 
-/// Puts words into the queue of a session. With `why` they stand there as failed, so that the person sees it and can send
-/// them again.
+/// With `why` they stand there as failed, so that the person sees it and can send them again.
 pub fn says(store: &Store, session: &str, words: &str, why: Option<&str>) -> Res<()> {
     store.conn.execute_batch(SCHEMA)?;
     let status = why.map_or("waiting".into(), |why| format!("failed: {why}"));

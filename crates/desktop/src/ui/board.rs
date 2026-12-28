@@ -1,5 +1,3 @@
-//! The first screen: every session as a panel, in one column for each state.
-
 mod card;
 
 use super::parts::{self};
@@ -148,7 +146,7 @@ impl Board {
         if !list.bounds_for_item(row).is_some_and(|b| b.top() >= view.top() && b.bottom() <= view.bottom()) {
             list.scroll_to_reveal_item(row);
         }
-        // The whole column, with the space beside it. The drawing keeps this within the board.
+        // The drawing keeps this within the board.
         let page = self.sideways.bounds().size.width;
         let width = column_width(page);
         let left = (width + theme::COLUMN_GAP) * column as f32;
@@ -188,7 +186,6 @@ impl Board {
         }
     }
 
-    /// Asks Git about the cards that were drawn, one after the other, away from the window's thread.
     // shortcut: asks again only after the session did something, watch the folder if edits by hand must count at once.
     fn measure(&mut self, session: &Arc<Session>, cx: &mut Context<Self>) {
         if session.folder.is_none() || self.sizes.get(&session.id).is_some_and(|(at, _)| *at == session.at) {
@@ -251,7 +248,6 @@ impl Board {
                     ),
             )
             .child(if ix == FINISHED && (count > 0 || older) {
-                // As high as its rows, until the column ends.
                 let rows = if count > 0 { theme::FINISHED_ROW * count as f32 + theme::TIGHT * 2. } else { px(0.) };
                 let surface = (count > 0).then(|| panel::surface(cx).flex_1().min_h_0().child(scrolled));
                 let button = older.then(|| {
@@ -263,7 +259,6 @@ impl Board {
                     button.on_click(cx.listener(move |this, _, _, cx| {
                         this.all ^= true;
                         this.arrange(cx);
-                        // The first of the older ones, or the top again.
                         let item_ix = if this.all { count.saturating_sub(1) } else { 0 };
                         this.lists[FINISHED].scroll_to(ListOffset { item_ix, ..ListOffset::default() });
                     }))
@@ -355,7 +350,7 @@ impl Render for Board {
     }
 }
 
-/// The least width of a column on a page this wide. Where they do not all fit, a piece of the next one always shows.
+/// Where they do not all fit, a piece of the next one always shows.
 fn column_width(page: Pixels) -> Pixels {
     let (step, room) = (theme::COLUMN_WIDTH + theme::COLUMN_GAP, page - theme::PAGE);
     // A column that is hardly cut off looks like a whole one, so it counts as one.

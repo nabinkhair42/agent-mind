@@ -19,7 +19,6 @@ pub(super) struct Device {
     name: SharedString,
 }
 
-/// What a card shows that is not of the session itself.
 #[derive(Clone, Copy)]
 pub(super) struct Marks {
     pub(super) unread: bool,
@@ -39,7 +38,7 @@ impl Board {
         }
     }
 
-    /// What a card says beside the agent's mark. On the board of one project its name would be on every card.
+    /// On the board of one project its name would be on every card.
     pub(super) fn place_name(&self, session: &Session) -> String {
         let agent = words::agent(session.agent).filter(|_| self.project.is_some());
         agent.unwrap_or_else(|| words::project(&session.project)).into()
@@ -68,7 +67,7 @@ impl Board {
                 accounts.chain(next).map(|(asked, name)| self.way_out(asked, name, cx)).collect()
             }
         };
-        // Their words begin where those above them do. A line of its own, because a card has no room for both in one.
+        // A line of its own, because a card has no room for both in one.
         let ways = (!ways.is_empty())
             .then(|| h_flex().flex_wrap().px(theme::NEAR - theme::TIGHT).pb(theme::TIGHT).children(ways));
         let theme = cx.theme();
@@ -81,7 +80,6 @@ impl Board {
             Column::NeedsYou => latest.ask.as_deref().unwrap_or(&latest.line),
             _ => &latest.line,
         };
-        // The session itself waits, and only its agents work.
         let waits = column == Column::Working && !session.works();
         let doing = latest.file.as_deref().filter(|_| column == Column::Working && !waits).map(words::short_path);
         let agents = words::agents_working(session);
@@ -156,7 +154,6 @@ impl Board {
         )
     }
 
-    /// The way out of used-up credit or of silence, in words as quiet as those above it.
     fn way_out(&self, asked: Asked, name: Option<String>, cx: &mut Context<Self>) -> Div {
         let quiet = cx.theme().muted_foreground;
         let name = name.unwrap_or_else(|| session_menu::face(asked.what, &asked.id, &self.shared).0.into());
@@ -167,7 +164,6 @@ impl Board {
             .rounded(theme::MENU_ROW_RADIUS)
             .text_color(quiet);
         let button = button.on_click(cx.listener(move |_, _, _, cx| cx.emit(asked.clone())));
-        // A click here is not one on the card.
         div().on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation()).child(button)
     }
 
@@ -247,7 +243,7 @@ pub(super) fn finished(
         .flex()
         .pt(px(9.))
         .gap(theme::CLOSE)
-        // The first and the last row follow the corners of the surface, which does not cut them off.
+        // The surface does not cut off their corners.
         .when(first, |d| d.rounded_t(theme::SURFACE_RADIUS))
         .when(last, |d| d.rounded_b(theme::SURFACE_RADIUS))
         .when(!last, |d| d.border_b_1().border_color(theme.sidebar_accent))
@@ -275,7 +271,7 @@ pub(super) fn finished(
                         .text_size(theme::SMALL)
                         .line_height(px(16.))
                         .text_color(theme.muted_foreground)
-                        // Together they take what the commits leave, so a long name is cut and nothing goes past the edge.
+                        // Together they take what the commits leave, so a long name is cut.
                         .child(
                             h_flex()
                                 .flex_1()
@@ -299,7 +295,7 @@ fn small(cx: &App) -> Div {
         .text_color(cx.theme().muted_foreground)
 }
 
-/// The agents that work for the session. Its own mark moves when the session itself `waits` for them.
+/// Its mark moves when the session itself `waits` for them.
 fn behind_line(what: &str, icon: assets::IconName, waits: bool, cx: &App) -> Div {
     let quiet = cx.theme().muted_foreground;
     let icon = Icon::new(icon).with_size(theme::SMALL).text_color(quiet);
@@ -333,7 +329,6 @@ fn now_line(doing: Option<&str>, said: &str, cx: &App) -> Div {
     h_flex().mt(theme::CLOSE).gap(theme::CLOSE).child(sign(Tone::Busy, cx)).child(what)
 }
 
-/// The last row of a card: what the person has to know or do, or what came of the work.
 fn footer(session: &Session, column: Column, size: Option<Changed>, credit: Option<&str>, cx: &App) -> Option<Div> {
     let theme = cx.theme();
     let followup = session.followup.as_deref().unwrap_or_default();
@@ -376,7 +371,6 @@ fn waiting(session: &Session) -> String {
     format!("{} waiting", words::number(session.queued))
 }
 
-/// The dot has its word beside it only under the pointer; a card has no room for more.
 pub(super) fn new(cx: &App) -> Stateful<Div> {
     div()
         .flex_none()

@@ -8,11 +8,10 @@ use std::fmt;
 use std::process::Command;
 use std::time::Duration;
 
-/// The largest picture of a person or a site that is taken.
+/// Of a person or a site.
 const FACE_BYTES: usize = 200_000;
 const FACE_TIME: Duration = Duration::from_secs(5);
 
-/// A pull request or an issue on github.com.
 #[derive(Clone, PartialEq, Eq, Hash, Debug)]
 pub struct Address {
     pub owner: String,
@@ -63,7 +62,7 @@ pub struct Item {
     /// In seconds since 1970.
     pub at: i64,
     pub state: State,
-    /// Added lines, removed lines and files, which only a pull request has.
+    /// Added lines, removed lines and files.
     pub changes: Option<[u64; 3]>,
 }
 
@@ -79,7 +78,7 @@ pub fn ask(address: &Address) -> Result<Item, Refused> {
     ask_with("gh", address)
 }
 
-/// What it means for the other questions that `gh` gave no answer to one.
+/// What this means for the other questions.
 fn silent(e: Error) -> Refused {
     if matches!(e, Error::NoCommand(_)) { Refused::All } else { Refused::This }
 }
@@ -120,18 +119,17 @@ fn item(json: &str) -> Option<Item> {
     })
 }
 
-/// The picture of an account, as GitHub gives it to anyone.
 pub fn face(login: &str) -> Option<Vec<u8>> {
     is_login(login).then(|| load(&format!("https://github.com/{login}.png?size=64")))?
 }
 
-/// The icon of a site, from the one place where most have it. The site learns that somebody asked, and nothing of the
-/// address or the conversation.
+/// The one place where most sites have it. The site learns that somebody asked, and nothing of the address or the
+/// conversation.
 pub fn icon(site: &str) -> Option<Vec<u8>> {
     is_public(site).then(|| load(&format!("https://{site}/favicon.ico")))?
 }
 
-/// Whether it is a plain name on the internet: no number, no port, and nothing that only a network at home or at work knows.
+/// No number, no port, and nothing that only a network at home or at work knows.
 fn is_public(site: &str) -> bool {
     let parts: Vec<&str> = site.split('.').collect();
     let plain = |part: &&str| {

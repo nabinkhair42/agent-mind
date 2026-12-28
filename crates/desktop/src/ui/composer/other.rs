@@ -1,5 +1,4 @@
-//! The same work with another agent: the next message starts that one on the computer of the session and in its folder, with
-//! all it needs to know, and the page goes on with it.
+//! The next message starts another agent on the computer of the session, and the page goes on with that one.
 
 use super::send::bring;
 use super::{Composer, Did};
@@ -61,8 +60,7 @@ impl Composer {
         cx.notify();
     }
 
-    /// Has somebody else go on with this session, from this text on. When that fails and nobody looks at the page, a toast
-    /// says it.
+    /// When that fails and nobody looks at the page, a toast says it.
     pub fn begin(
         &mut self,
         another: Another,
@@ -88,8 +86,7 @@ impl Composer {
     }
 }
 
-/// Has another agent or account go on with the work of a session. Its text stands in the conversation from now on, and what
-/// the person writes meanwhile goes behind it. `page` is the box of that session. The error says why nothing goes on.
+/// `page` is the box of that session. The error says why nothing goes on.
 pub fn go_on(
     shared: &Shared,
     session: Arc<Session>,
@@ -175,7 +172,6 @@ pub fn go_on(
     })
 }
 
-/// The agents, and below them the models of the one that is chosen, as in the menu of a new task.
 pub(super) fn rows(this: &Entity<Composer>, cx: &mut App) -> Vec<Row> {
     let composer = this.read(cx);
     let Some(session) = composer.session.clone() else { return Vec::new() };

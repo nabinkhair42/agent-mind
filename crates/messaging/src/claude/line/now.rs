@@ -21,13 +21,13 @@ pub enum Note {
     /// A stop came before Claude Code wrote this one down, so the conversation does not have it.
     Unread(String),
     Failed,
-    /// Claude Code gave up to reach its server. The conversation has the words, and no answer to them.
+    /// The conversation has the words, and no answer to them.
     Unreached,
     /// The organization of the account that is signed in now may not go on with the conversation. These words had no answer.
     Refused(String),
-    /// Only for the log: its program, and that a stop had to end it.
+    /// Only for the log.
     Log(What, String),
-    /// Nothing came for too long, so the turn was ended. With the key of the words that the conversation does not have.
+    /// With the key of the words that the conversation does not have.
     Silent(Option<String>),
 }
 
@@ -46,22 +46,18 @@ pub struct Now {
     pub turn: Option<String>,
     turns: u64,
     prompts: Vec<Prompt>,
-    /// The words of the turn that runs, for the case that nobody may answer them.
+    /// For the case that nobody may answer them.
     words: String,
     /// It says itself when a turn begins and ends.
     tells: bool,
-    /// What waits for the person, by the id of the request.
     asks: BTreeMap<String, Value>,
     /// The tools that run, also those of sub-agents.
     tools: HashSet<String>,
-    /// Commands or agents go on behind the turn.
     pub background: bool,
-    /// Those that are commands, each in a few words.
     pub behind: Vec<String>,
-    /// It waits until a used-up limit is over.
     limit: bool,
     retries: bool,
-    /// The session goes on with another account than the one it began with.
+    /// With another account than the one it began with.
     pub switched: bool,
     pub stops: bool,
     pub answered: bool,
@@ -124,14 +120,13 @@ impl Now {
         self.prompts.iter().any(|prompt| prompt.id == id && !prompt.begun)
     }
 
-    /// Whether it asks, and whether that is a question that needs words.
+    /// True for a question that needs words.
     pub fn asks(&self) -> Option<bool> {
         let words = |asked: &Value| matches!(asked["name"].as_str(), Some("AskUserQuestion" | "ExitPlanMode"));
         (!self.asks.is_empty()).then(|| self.asks.values().any(words))
     }
 
-    /// Whether Claude Code waits for its server and heard nothing for so long. A tool, the person and a used-up limit may take
-    /// their time.
+    /// Claude Code waits for its server. A tool, the person and a used-up limit may take their time.
     pub fn silent(&self, limit: Duration) -> bool {
         self.turn.is_some()
             && self.tools.is_empty()
@@ -151,7 +146,7 @@ impl Now {
         self.pid = said["pid"].as_u64();
     }
 
-    /// Takes in a row. A request that nobody here can answer gets the answer that this returns.
+    /// A request that nobody here can answer gets the answer that this returns.
     pub fn hear(&mut self, row: &Value) -> Option<Value> {
         (self.last, self.limit) = (Instant::now(), false);
         let own = row["parent_tool_use_id"].is_null();
@@ -224,7 +219,7 @@ impl Now {
         }
     }
 
-    /// A turn runs. One can also begin by itself, when a command in the background has ended.
+    /// A turn can also begin by itself, when a command in the background has ended.
     fn begin(&mut self) {
         if self.turn.is_some() {
             return;
@@ -253,7 +248,6 @@ impl Now {
         self.heard.clear();
     }
 
-    /// The program is gone, and the turn with it. `code` is how it ended, when it said so.
     pub fn lost(&mut self, code: Option<i32>) {
         let code = code.map_or(String::new(), |code| format!("code {code}"));
         self.notes.push(Note::Log(What::ProgramEnded, code));
@@ -302,7 +296,7 @@ impl Now {
         }
     }
 
-    /// A piece of the answer, in the words in which the add-on tells it.
+    /// In the words in which the add-on tells it.
     fn piece(&mut self, event: &Value) {
         let (index, delta, block) = (&event["index"], &event["delta"], &event["content_block"]);
         let row = match event["type"].as_str().unwrap_or_default() {
@@ -347,7 +341,7 @@ impl Now {
         None
     }
 
-    /// From now on it works without checks. Returns the answers for what it asks already. A question to the person stays.
+    /// Returns the answers for what it asks already. A question to the person stays.
     pub fn freed(&mut self) -> Vec<Value> {
         (self.free, self.mode) = (true, Some(BYPASS.into()));
         let asks: Vec<String> =
@@ -366,7 +360,7 @@ impl Now {
         asks.iter().for_each(|id| self.closed(id));
     }
 
-    /// What Claude Code gets for the answer of a person. None when it did not offer that, or does not wait for it.
+    /// None when Claude Code did not offer that, or does not wait for it.
     pub fn permitted(&mut self, id: &str, answer: &Answer) -> Option<Value> {
         let asked = self.asks.get(id)?;
         let mut decision = decision(asked, answer)?;

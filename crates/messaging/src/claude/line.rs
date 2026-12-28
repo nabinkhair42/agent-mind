@@ -31,8 +31,7 @@ pub fn programs() -> Vec<(String, u64)> {
     line::all::<Session>().iter().filter_map(|session| Some((session.id.clone(), session.pid()?))).collect()
 }
 
-/// The sessions that AgentMind runs. Also ends those that are silent. `elsewhere` are the processes of Claude Code that have a
-/// session open.
+/// Also ends those that are silent. `elsewhere` are the processes of Claude Code that have a session open.
 pub fn sessions(store: &Store, elsewhere: &[(String, u64)]) -> Res<Vec<LiveSession>> {
     for session in line::all::<Session>() {
         session.gives_up(Duration::from_secs(SILENCE.load(Ordering::Relaxed)));

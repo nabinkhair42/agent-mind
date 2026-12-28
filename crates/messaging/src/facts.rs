@@ -30,10 +30,9 @@ impl Source {
 pub struct Fact {
     pub from: Source,
     pub live: LiveSession,
-    /// Its turn can be stopped from here, and its questions answered.
     pub stops: bool,
     pub answers: bool,
-    /// The commands that go on in the background, each in a few words. Claude Code, Grok Build and Antigravity say it.
+    /// Each in a few words. Claude Code, Grok Build and Antigravity say it.
     pub behind: Vec<String>,
 }
 
@@ -44,7 +43,7 @@ pub struct Heard {
     pub error: Option<Error>,
 }
 
-/// Asks one agent about its open sessions. Takes as long as `live_sessions`.
+/// Takes as long as `live_sessions`.
 pub fn facts(store: &Store, homes: &Homes, agent: Agent) -> Heard {
     match agent {
         Agent::Claude => claude::facts(store, &homes.data),
@@ -68,7 +67,7 @@ fn heard(homes: &Homes, said: Res<Vec<LiveSession>>) -> Heard {
     }
 }
 
-/// What the programs of AgentMind say at this moment. Asks nobody, so it can be called at any time.
+/// Asks nobody, so it can be called at any time.
 pub fn own_facts() -> Vec<Fact> {
     let asks = claude::account::sessions().into_iter().map(account_fact);
     line::lives().into_iter().map(own_fact).chain(asks).collect()
@@ -110,13 +109,12 @@ pub(crate) fn fact(homes: &Homes, live: LiveSession) -> Fact {
     Fact { from, stops: reached, answers: reached, behind: Vec::new(), live }
 }
 
-/// The name of a turn for a stop, when nobody else gave it one: what a session in the background does.
+/// For a stop, when nobody else gave the turn a name: what a session in the background does.
 pub fn turn_of(session: &str) -> Option<String> {
     claude::job_turn(session)
 }
 
-/// Whether an open session takes nothing after its person stopped it there, until they write in it. `opened` is when it
-/// was opened, and `stopped` when that was.
+/// After its person stopped an open session there, it can take nothing until they write in it.
 pub fn waits_there(agent: Agent, session: &str, opened: Option<i64>, stopped: i64) -> bool {
     match agent {
         _ if line::has(session) => false,
@@ -132,8 +130,7 @@ pub fn stays_stopped(agent: &str) -> bool {
     agent == Agent::Codex.name()
 }
 
-/// Why nobody can go on with a closed session from here, where its provider keeps some of them to itself. None when it only
-/// has to be opened again.
+/// Where its provider keeps some sessions to itself. None when it only has to be opened again.
 pub fn keeps(agent: Agent, here: bool) -> Option<&'static str> {
     Some(match agent {
         Agent::Cursor if here => {
@@ -150,7 +147,6 @@ pub fn keeps(agent: Agent, here: bool) -> Option<&'static str> {
     })
 }
 
-/// Nothing can be sent to its sessions, whatever they do.
 pub fn takes_nothing(agent: Agent) -> bool {
     agent == Agent::Cline
 }
@@ -161,7 +157,6 @@ pub const FIRST: [Agent; 2] = [Agent::Claude, Agent::Codex];
 /// The agent whose ids of sessions begin with the time.
 pub const NUMBERS: Agent = Agent::Codex;
 
-/// The agent whose sessions can live in VS Code, which is looked for with them.
 pub const IN_VSCODE: Agent = Agent::Copilot;
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -187,7 +182,7 @@ pub fn goes_on_by_start(agent: Agent) -> bool {
     agent == Agent::OpenCode
 }
 
-/// Whether a new session can begin as a copy, for a session on any device. None when only its own device can tell.
+/// None when only its own device can tell.
 pub fn copies_there(agent: Agent, open: bool) -> Option<bool> {
     match agent {
         Agent::Claude | Agent::Codex => Some(true),
@@ -197,8 +192,7 @@ pub fn copies_there(agent: Agent, open: bool) -> Option<bool> {
     }
 }
 
-/// Why the messages of a session here cannot be changed. None says that they can while it does not work. `open` is
-/// whether the session is.
+/// None says that they can while it does not work. `open` is whether the session is.
 pub fn keeps_messages(transcript: &str, open: bool) -> Option<&'static str> {
     match Agent::of_source(transcript) {
         Agent::Claude | Agent::Codex | Agent::OpenCode => None,
@@ -213,17 +207,16 @@ pub fn keeps_messages(transcript: &str, open: bool) -> Option<&'static str> {
     }
 }
 
-/// Whether a session can be cut only between two turns, and not at any message.
+/// And not at any message.
 pub fn cuts_between_turns(agent: Agent) -> bool {
     matches!(agent, Agent::Codex | Agent::Copilot)
 }
 
-/// Whether it takes long to ask for the commands of its sessions, so that the queue does it before a follow-up goes.
+/// Asking takes long, so the queue does it before a follow-up goes.
 pub fn commands_later(agent: Agent) -> bool {
     matches!(agent, Agent::OpenCode | Agent::Copilot)
 }
 
-/// What the page of a session has to know of the way in which its agent tells and writes.
 #[derive(Clone, Copy, PartialEq, Debug, Default)]
 pub struct Tells {
     /// Its stream says all of a running turn again to a page that opens.
@@ -236,7 +229,6 @@ pub struct Tells {
     pub one_stream: bool,
     /// One transcript has the rows of its sub-agents too.
     pub one_file: bool,
-    /// It has a database in place of transcripts.
     pub database: bool,
 }
 

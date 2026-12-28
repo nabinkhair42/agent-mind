@@ -70,7 +70,6 @@ fn an_empty_box_stops_the_turn_that_runs_and_one_with_text_sends(cx: &mut TestAp
         composer.show(Arc::new(session.clone()), window, cx);
     });
     assert!(icons::Icons.load("stop.svg").unwrap().is_some());
-    // What it asks stands above the box, and only who may answer has the buttons.
     let mut asks = |open| {
         let asked = Permission {
             id: "p".into(),
@@ -96,7 +95,6 @@ fn an_empty_box_stops_the_turn_that_runs_and_one_with_text_sends(cx: &mut TestAp
         })
     };
     assert_eq!([asks(true), asks(false)], [1, 0].map(|n| ("The agent wants to run this".to_string(), 3 * n, n)));
-    // All of a long command can be read from its answers, before one is given.
     composer.update(cx, |composer, cx| {
         let mut long = composer.permission.clone().unwrap();
         (long.open, long.text) = (true, "cargo publish\n".repeat(80));
@@ -117,7 +115,7 @@ fn an_empty_box_stops_the_turn_that_runs_and_one_with_text_sends(cx: &mut TestAp
     cx.dispatch_action(crate::ui::PageUp);
     assert_eq!(at(cx), px(0.));
 
-    // A copied message has the names of a session and a file as words, and pasted they are chips again.
+    // A copied message has the names of a session and a file only as words.
     std::fs::write(data.join("cart.rs"), "").unwrap();
     let words = "@\"Start From Zero\" and @cart.rs, not @gone.rs";
     composer.update_in(cx, |composer, window, cx| {
@@ -138,7 +136,6 @@ fn an_empty_box_stops_the_turn_that_runs_and_one_with_text_sends(cx: &mut TestAp
         assert_eq!(composer.chooser.read(cx).named(cx)[0].id, "session:b");
     });
 
-    // A closed box says why, and where the person can go on. Not into a folder that is gone.
     let mut way = |blocked: Option<Blocked>| {
         let blocked = blocked.map(|why| why.to_string());
         let closed = Session {

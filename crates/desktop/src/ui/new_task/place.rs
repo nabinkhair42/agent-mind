@@ -1,5 +1,3 @@
-//! Where the task works: the folders and branches of the chosen computer.
-
 use super::{Branches, DRAFT, NewTask, OPEN, SAME, WORKTREE};
 use crate::ui::picker::Choice;
 use agentmind_desktop::app::{HERE, Reply};
@@ -36,7 +34,6 @@ impl NewTask {
         });
     }
 
-    /// Fills the menu of projects. The choice stays, or it is the last one.
     pub(super) fn offer(&mut self, computer: &str, folders: Reply<Vec<Folder>>, cx: &mut Context<Self>) {
         let found = folders.as_deref().unwrap_or_default();
         // The folder of a task without a project, which another agent goes on in, has only its own name.
@@ -101,12 +98,10 @@ impl NewTask {
         let folders = task::with_opened(folders, &self.opened);
         let Some(folder) = folders.iter().find(|f| Path::new(&f.path) == path).cloned() else { return };
         self.shared.last.borrow_mut().folders.insert(HERE.into(), (folder.project, folder.path));
-        // Not the one that was chosen before.
         self.project.update(cx, |menu, cx| menu.offer(Vec::new(), None, cx));
         self.offer(HERE, Ok(folders), cx);
     }
 
-    /// Asks git which branches the chosen project has, when it is on this computer.
     pub(super) fn read_branches(&mut self, cx: &mut Context<Self>) {
         let folder = self
             .folder(cx)
@@ -143,8 +138,7 @@ impl NewTask {
         });
     }
 
-    /// The session that this task becomes, as far as the right panel needs it. Without a folder when no project is chosen
-    /// or when it is on another computer. None while the projects are read.
+    /// Its folder is None without a project and for one on another computer. None while the projects are read.
     pub fn becomes(&self, cx: &App) -> Option<Arc<Session>> {
         let blank = Session { id: DRAFT.into(), agent: self.with(cx), ..Session::default() };
         if let Some(task::Source { session, .. }) = &self.from.now {
@@ -165,7 +159,7 @@ impl NewTask {
         !self.forks() && self.starts_at(cx).is_some()
     }
 
-    /// The branch that the task's own worktree begins on. None when it runs in the project's folder.
+    /// None when it runs in the project's folder.
     pub(super) fn starts_at<'a>(&self, cx: &'a App) -> Option<&'a String> {
         let apart = self.place.read(cx).chosen(cx).is_some_and(|place| place == WORKTREE) && self.has_branches();
         self.start.read(cx).chosen(cx).filter(|_| apart)

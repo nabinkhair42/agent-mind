@@ -1,5 +1,3 @@
-//! How a menu looks: its rows, the light behind the lit one, and the card and the tray around them.
-
 use super::super::{icons, panel, parts};
 use super::{INSET, Menu, ROW_RADIUS, Row};
 use crate::theme;
@@ -21,7 +19,7 @@ struct List {
 }
 
 impl Menu {
-    /// The light behind the lit row, and whether that row is known to stand there. It is always the first child of the list.
+    /// Also says whether the lit row is known to stand there. The light is always the first child of the list.
     fn lamp(&self, level: usize, scroll: &ScrollHandle, window: &mut Window, cx: &mut Context<Self>) -> (Div, bool) {
         let lamp = div().absolute();
         let Some((ix, row)) = self.lit[level].and_then(|ix| Some((ix, scroll.bounds_for_item(ix + 1)?))) else {
@@ -153,7 +151,6 @@ impl Menu {
         }
         let beside = self.panel(level + 1, window, cx);
         let priority = layer_priority(POPUP_PRIORITY + level + 1);
-        // Beside the row, or on the other side where the window ends. Its first row stands in line with this one.
         let place = canvas(
             move |row, window, cx| {
                 let target = row.extend(Edges { top: INSET, right: theme::NEAR, bottom: INSET, left: theme::NEAR });
@@ -245,7 +242,6 @@ impl Render for Menu {
     }
 }
 
-/// What every menu and list that floats looks like: a raised card on a grey tray.
 pub fn floating(inside: impl IntoElement, cx: &App) -> Div {
     let theme = cx.theme();
     let tray = panel::tray(cx)
@@ -261,7 +257,6 @@ pub fn menu_row<T: Styled>(row: T) -> T {
     row.h(theme::NAV_ROW).my(px(1.)).px(theme::CLOSE).py_0().rounded(ROW_RADIUS)
 }
 
-/// Behind the lit row. What takes something away has a red one.
 fn light(loses: bool, cx: &App) -> Hsla {
     if loses { theme::danger(cx.theme()).opacity(theme::RED_LIGHT) } else { cx.theme().sidebar_accent }
 }

@@ -19,11 +19,9 @@ use rusqlite::OptionalExtension;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
-/// What a teammate gets for a finished session that only its person may start again.
 pub use agentmind::store::REFUSED;
 
-/// Whether a teammate's follow-up may start a finished session again: only where it is known that the session then has no
-/// full access, because nobody is beside it. An open session takes what teammates write.
+/// Only where it is known that the session then has no full access, because nobody is beside it.
 pub(super) fn may_start(store: &Store, agent: Agent, session: &str) -> Res<bool> {
     Ok(match agent {
         // It goes on in a mode that AgentMind chose or knows, see `claude::go_on`.
@@ -82,14 +80,12 @@ pub fn stuck(store: &Store) -> Res<BTreeMap<String, Vec<String>>> {
     Ok(stuck)
 }
 
-/// Starts a new session on this computer and returns its id. `cwd` must be a project the graph already
-/// knows, because another device can ask for this. It can also make up the `choice`.
+/// `cwd` must be a project the graph already knows, because another device can ask for this and make up the `choice`.
 pub fn start(store: &Store, homes: &Homes, agent: Agent, cwd: &str, text: &str, choice: &Choice) -> Res<String> {
     start_in(store, homes, agent, &known_project(store, cwd)?, None, text, choice)
 }
 
-/// Starts a new session in any folder, and with an account that the person added or None for the usual one. Never with a
-/// folder or an account that another device names.
+/// Never with a folder or an account that another device names.
 pub fn start_in(
     store: &Store,
     homes: &Homes,
@@ -103,7 +99,7 @@ pub fn start_in(
     noted(store, agent, check(text).and_then(|()| starts(homes, agent, folder, begins, text, choice)))
 }
 
-/// The same with what the person typed at this computer. Only that can begin with a command, one of `task_commands`.
+/// Only what the person typed at this computer can begin with a command, one of `task_commands`.
 pub fn start_typed(
     store: &Store,
     homes: &Homes,
@@ -130,7 +126,7 @@ pub fn start_typed(
     }
 }
 
-/// The commands and skills that the text of a new task can name. Can take ten seconds for Codex.
+/// Can take ten seconds for Codex.
 pub fn task_commands(
     store: &Store,
     homes: &Homes,
@@ -184,7 +180,7 @@ fn starts(homes: &Homes, agent: Agent, folder: &Path, begins: Begins, text: &str
     Ok(session)
 }
 
-/// Whether a new task can start with an agent on this computer. Can take ten seconds.
+/// Can take ten seconds.
 pub fn can_start(homes: &Homes, agent: Agent) -> bool {
     match agent {
         Agent::Claude | Agent::Codex => agents::agent(agent, false) != AgentState::NotFound,
@@ -193,14 +189,13 @@ pub fn can_start(homes: &Homes, agent: Agent) -> bool {
     }
 }
 
-/// Copilot starts with its own program, which needs no other window, and in VS Code only where that is missing. What a task
-/// can choose has to come from the same one. VS Code leaves this folder when its agents have run once.
+/// Copilot starts with its own program, which needs no other window, and in VS Code only where that is missing. VS Code
+/// leaves this folder when its agents have run once.
 fn in_vscode(homes: &Homes, agent: Agent) -> bool {
     agent == Agent::Copilot && !agents::is_here(agent) && homes.vscode.join("agent-host").is_dir()
 }
 
-/// The models that an agent here offers for a new task. Empty when it offers none. Can take ten seconds, and longer for one of
-/// ADR 0022.
+/// Can take ten seconds, and longer for one of ADR 0022.
 pub fn task_models(homes: &Homes, agent: Agent, account: Option<&Account>) -> Res<Vec<Model>> {
     match agent {
         Agent::OpenCode => opencode::models_here(&homes.opencode),
@@ -209,7 +204,7 @@ pub fn task_models(homes: &Homes, agent: Agent, account: Option<&Account>) -> Re
     }
 }
 
-/// The modes that a new task can begin in. Can take ten seconds for an agent that is asked for them.
+/// Can take ten seconds for an agent that is asked for them.
 pub fn task_modes(homes: &Homes, agent: Agent) -> Res<Vec<Mode>> {
     match agent {
         Agent::OpenCode => opencode::modes_here(&homes.opencode),
@@ -218,7 +213,7 @@ pub fn task_modes(homes: &Homes, agent: Agent) -> Res<Vec<Mode>> {
     }
 }
 
-/// Those that are known without asking. Of Copilot they are the ones that both of its ways have.
+/// Without asking. Of Copilot the ones that both of its ways have.
 pub fn start_modes(agent: Agent) -> Vec<Mode> {
     if acp::speaks(agent) { acp::modes(agent) } else { modes::offered(agent) }
 }
@@ -231,7 +226,7 @@ pub struct Again {
     pub session: String,
 }
 
-/// The finished sessions of the agents other than Claude Code and Codex that can go on with a follow-up, the newest first.
+/// Not those of Claude Code and Codex. The newest first.
 // shortcut: only 200, for the same reason as in `refuses`. An older one goes on from this computer.
 pub fn again(store: &Store) -> Res<Vec<Again>> {
     let mut stmt = store.conn.prepare_cached("SELECT session, path FROM source ORDER BY modified DESC")?;
@@ -244,7 +239,6 @@ pub fn again(store: &Store) -> Res<Vec<Again>> {
     Ok(all.into_iter().filter_map(goes).take(200).collect())
 }
 
-/// Like `start`, for another computer in the team. The agent is told who sent the task.
 pub fn start_from(
     store: &Store,
     homes: &Homes,
@@ -267,7 +261,6 @@ pub fn start_from(
     noted(store, agent, check(&text).and_then(|()| starts(homes, agent, &folder, begins, &text, choice)))
 }
 
-/// Goes on from a session of this computer in a new one, which begins with `text`, and returns its id. The old one stays.
 pub fn fork(store: &Store, homes: &Homes, agent: Agent, session: &str, text: &str) -> Res<String> {
     noted(store, agent, forked(store, homes, agent, session, text))
 }
@@ -320,8 +313,7 @@ fn forked(store: &Store, homes: &Homes, agent: Agent, session: &str, text: &str)
     }
 }
 
-/// Goes on with a session of Claude Code in a copy that belongs to another account, and returns its id. None is the usual
-/// account. Only after a click: the other account gets the whole conversation.
+/// None is the usual account. Only after a click: the other account gets the whole conversation.
 pub fn copy_to(store: &Store, homes: &Homes, session: &str, account: Option<&Account>, text: &str) -> Res<String> {
     let copied = || {
         check(text)?;
@@ -351,7 +343,7 @@ pub fn copies(store: &Store, homes: &Homes, agent: Agent, session: &str, open: b
     if runs_itself(store, session)? { Ok(acp::copies(&homes.data, agent)) } else { Ok(open && agent == Agent::Copilot) }
 }
 
-/// Whether Claude Code still has the transcript of a session. Those of its helpers carry its id too.
+/// Those of its helpers carry its id too.
 pub fn has_transcript(store: &Store, session: &str) -> Res<bool> {
     let mut stmt = store.conn.prepare_cached("SELECT path FROM source WHERE session = ?1")?;
     let paths = stmt.query_map([session], |r| r.get::<_, String>(0))?.collect::<Result<Vec<_>, _>>()?;

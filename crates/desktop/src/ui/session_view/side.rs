@@ -1,5 +1,3 @@
-//! The side panel: when it opens, and which file, commit or change it shows.
-
 use super::{SessionView, Tab};
 use crate::changes_view::{Changes, Of, Place, ShowCommits, Source, note};
 use crate::theme;
@@ -45,7 +43,7 @@ impl SessionView {
         cx.notify();
     }
 
-    /// A file that the person picked by its name. The keyboard goes there, because the list that had it is gone.
+    /// The keyboard goes there, because the list that had it is gone.
     pub fn open_found(&mut self, file: &ShowFile, window: &mut Window, cx: &mut Context<Self>) {
         self.read_file(file, window, cx);
         self.files.focus_handle(cx).focus(window, cx);
@@ -150,7 +148,7 @@ impl SessionView {
         cx.notify();
     }
 
-    /// Gives the panel the whole width, and back. A narrow window shows one of the two anyway.
+    /// A narrow window shows one of the two anyway.
     pub fn toggle_whole(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let narrow = self.narrow(window);
         if narrow || !self.changes_seen(window) {
@@ -182,7 +180,7 @@ impl SessionView {
         self.terminals = Some((terminals, ended));
     }
 
-    /// Opens a new terminal in front of the others, with the keyboard in it. None where the session has no folder here.
+    /// None where the session has no folder here.
     pub fn new_terminal(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<Entity<Terminal>> {
         let terminal = self.shared.new_terminal(&self.session, cx)?;
         if !self.changes_seen(window) {
@@ -192,7 +190,7 @@ impl SessionView {
         Some(terminal)
     }
 
-    /// Types a command into a new terminal, because something else can run in the others.
+    /// In a new terminal, because something else can run in the others.
     pub(super) fn run_in_terminal(&mut self, line: String, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(terminal) = self.new_terminal(window, cx) {
             terminal.update(cx, |terminal, cx| terminal.run(line, cx));
@@ -205,7 +203,6 @@ impl SessionView {
         Some(if unchosen { "No project is chosen" } else { why })
     }
 
-    /// To the terminal, and away from it once it has the keyboard.
     pub fn toggle_terminal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(why) = self.no_terminal() {
             let title = if self.task.is_some() { "No terminal for this task" } else { "No terminal for this session" };
@@ -242,7 +239,6 @@ impl SessionView {
         self.changes_seen(window) && self.side.contains_focused(window, cx)
     }
 
-    /// Closes the tab in front there, and after the last one the panel.
     pub fn close_front(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         match self.shown(cx) {
             Some(tab) => {
@@ -261,7 +257,6 @@ impl SessionView {
         }
     }
 
-    /// Without a tab, what can be opened.
     pub(super) fn side(&self, window: &Window, cx: &mut Context<Self>) -> Div {
         let canvas = cx.theme().title_bar;
         let bar = (!self.in_one_row(window)).then(|| {
@@ -368,8 +363,7 @@ impl SessionView {
         cx.notify();
     }
 
-    /// Two clicks on the edge of the side panel give it the width that it has at first, as at the sidebar. The kit's edge
-    /// keeps every click from what is below it, so its place is read here.
+    /// The kit's edge keeps every click from what is below it, so its place is read here.
     pub(super) fn usual_width(&self, x: Pixels, window: &mut Window, cx: &mut Context<Self>) {
         let Some(edge) = self.panes.read(cx).sizes().get(1).map(|side| window.viewport_size().width - *side) else {
             return;

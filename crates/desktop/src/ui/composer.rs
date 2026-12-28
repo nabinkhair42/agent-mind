@@ -1,5 +1,4 @@
-//! The composer: the box where a person writes to an agent. The follow-ups that wait or were not delivered stand on a
-//! tray behind its top edge, so the box itself is only for writing.
+//! The box where a person writes to an agent. What waits or was not delivered stands on a tray behind its top edge.
 
 mod asking;
 mod choice;
@@ -49,7 +48,7 @@ pub enum Did {
     Attached(String),
     /// The person wants the worktree of the session back.
     Restore,
-    /// The person wants another account to go on, with the id that `Login` has.
+    /// The id that `Login` has.
     OtherAccount(Option<String>),
 }
 
@@ -59,19 +58,15 @@ pub struct Composer {
     /// All that wait or failed, as they were last read, and what `Drafts::newest` said before.
     all: Vec<Followup>,
     known: i64,
-    /// Those on the tray.
     queue: Vec<Followup>,
-    /// What the session used so far, for the ring beside the send button.
     pub usage: Option<Usage>,
     /// What stands in its context window, for the card of that ring.
     pub inside: Option<Entity<InContext>>,
-    /// What is left of the subscription that the session uses.
     pub left: Option<Allowance>,
-    /// The local date, to leave it out of today's times.
     today: String,
     unfolded: Vec<i64>,
     scroll: ScrollHandle,
-    /// By the id of the follow-up, to know which one the keyboard is in, also after a move.
+    /// By the id of the follow-up.
     rows: HashMap<i64, FocusHandle>,
     reached: Option<i64>,
     /// Where each row stands on the screen, for dragging, and what a screen reader hears after a move.
@@ -79,14 +74,14 @@ pub struct Composer {
     said: SharedString,
     input: Entity<TextareaState>,
     chooser: Entity<Chooser>,
-    /// The models that this session can go on with, or why it keeps its own. None until its agent has said it.
+    /// None until its agent has said it. The error says why the session keeps its own.
     models: Option<Reply<Vec<Model>>>,
     asking: Task<()>,
     opener: Entity<Opener>,
     others: Vec<(Agent, Reply<Vec<Model>>)>,
     asking_other: Task<()>,
     pub seen: bool,
-    /// The mode of this session, and those that it can go on with. None until its agent has said it.
+    /// None until its agent has said it.
     modes: Option<Modes>,
     asking_modes: Task<()>,
     mode_opener: Entity<Opener>,
@@ -96,33 +91,26 @@ pub struct Composer {
     /// The follow-up whose button began that. 0 is Continue, which is for all, and -1 is none.
     pressed: i64,
     checking: Task<()>,
-    /// The turn that runs, when it can be stopped from here, and the one that the person stopped a moment ago: the session
-    /// says it from then on.
+    /// The turn that runs, when it can be stopped from here. `stopping` is the one that the person just stopped.
     turn: Option<String>,
     /// Since when it has none. None while it has one.
     nameless: Option<Instant>,
-    /// Looks again when it should have one.
     naming: Task<()>,
     stopping: Option<String>,
     /// The page saw the turn end, also while the session still counts as working.
     ended: bool,
-    /// What the agent asks, and the question that the person has just answered.
     permission: Option<Permission>,
     answering: Option<String>,
     /// The engine says that this answer is on its way.
     answered: bool,
-    /// How far the text of what it asks is scrolled.
     asked: ScrollHandle,
-    /// The same when it asks in words, with what the person has said so far.
     asking_words: Option<Entity<Asking>>,
-    /// Holds the follow-up that is being edited, and those behind it.
     holding: Task<()>,
-    /// The keyboard brought the cursor here, so the box shows that it has it. After a click the caret is enough.
+    /// The keyboard brought the cursor here. After a click the caret is enough.
     ringed: bool,
     focused: bool,
-    /// The box has no room for words beside the names.
     narrow: bool,
-    /// The add-on of Claude Code is being added, which every open session of it waits for.
+    /// The add-on of Claude Code.
     adding: bool,
     _watch: Subscription,
 }
@@ -262,7 +250,6 @@ impl Composer {
         .detach();
     }
 
-    /// Which turn runs, as the live line has it, and whether that saw the last one end.
     pub fn works(&mut self, turn: Option<String>, ended: bool, cx: &mut Context<Self>) {
         if self.ended != ended {
             self.ended = ended;
@@ -283,7 +270,6 @@ impl Composer {
         cx.notify();
     }
 
-    /// Ends the turn that runs, and nothing after it.
     fn stop(&mut self, cx: &mut Context<Self>) {
         let Some((id, turn)) = self.id().zip(self.turn.clone()) else { return };
         self.stopping = Some(turn.clone());
@@ -308,8 +294,7 @@ impl Composer {
         self.session.as_ref().map(|s| s.id.clone())
     }
 
-    /// Reads the queue again while something is in it or on its way. A follow-up can be taken and sent without any other
-    /// trace in the session, and then its row must not stay.
+    /// A follow-up can be taken and sent without any other trace in the session, and then its row must not stay.
     pub fn check(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(id) = self.id() else { return };
         let known = self.shared.drafts().newest(&id);
@@ -348,8 +333,7 @@ impl Composer {
         cx.notify();
     }
 
-    /// Puts each follow-up where it stands now, and returns those for the conversation. `asked` are the person's messages
-    /// there.
+    /// Returns those for the conversation. `asked` are the person's messages there.
     pub fn arrange(&mut self, asked: Option<&[(i64, Arc<str>)]>, cx: &mut Context<Self>) -> Vec<Pending> {
         let Some(session) = self.session.clone() else { return Vec::new() };
         let picks = self.shared.backend.picks(&session.id);
@@ -399,7 +383,7 @@ impl Composer {
         });
     }
 
-    /// Whether the box takes text, and so should have the cursor.
+    /// Whether the box takes text.
     pub fn open(&self) -> bool {
         let starts = self.session.as_ref().is_some_and(|s| self.shared.drafts().starting(&s.id).is_some());
         self.edited().is_some()
@@ -408,7 +392,6 @@ impl Composer {
             || self.session.as_ref().is_some_and(|s| words::sending(s).is_ok())
     }
 
-    /// The page around the box, where files can be dropped too.
     pub fn takes_files(&self, page: Div) -> Div {
         chooser::page(&self.chooser, self.open(), page)
     }

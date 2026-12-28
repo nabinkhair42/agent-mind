@@ -27,17 +27,16 @@ use std::path::Path;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
-/// How long ago a session may have changed to still count as open. OpenCode has no "closed" session: the
-/// server can continue any of them, so the board shows the ones a person is likely still working with.
+/// OpenCode has no "closed" session: the server can continue any of them, so the board shows the ones a person is
+/// likely still working with.
 const RECENT: Duration = Duration::from_secs(24 * 3600);
 
-/// The copies that nobody wrote to yet. OpenCode puts a note into each, and gives it a turn of its own before a message
-/// that waits in its queue.
+/// Nobody wrote to these yet. OpenCode puts a note into each copy, and gives it a turn of its own before a message that
+/// waits in its queue.
 static COPIES: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
 
 const OFF: &str = "OpenCode's background server is not running on this computer.";
 
-/// What went wrong between AgentMind and the server, for a person.
 fn plain(why: Error) -> Error {
     match why {
         why if gone(&why) => OFF.into(),
@@ -46,18 +45,16 @@ fn plain(why: Error) -> Error {
     }
 }
 
-/// The largest answer that is read. Fifty sessions take a few hundred kilobytes.
+/// Fifty sessions take a few hundred kilobytes.
 const LARGEST: u64 = 16 << 20;
 
 struct Server {
     url: String,
     password: String,
-    /// When all its answers must be in.
     ends: Instant,
 }
 
-/// The server's address and password, or None when it is not running. The password is a secret: it never
-/// leaves this module, not even in an error.
+/// None when it is not running. The password is a secret: it never leaves this module, not even in an error.
 fn server(state: &Path) -> Option<Server> {
     let file: Value = serde_json::from_slice(&std::fs::read(state.join("service.json")).ok()?).ok()?;
     let url = file["url"].as_str()?.to_string();
@@ -65,8 +62,8 @@ fn server(state: &Path) -> Option<Server> {
     Some(Server { url, password, ends: Instant::now() + LIMIT })
 }
 
-/// What the server knows: every session changed lately, whether it runs, and whether it waits for a person. None without
-/// a server. Those in `finished`, with their folders, come too: without a server they do nothing, and `send` starts one.
+/// None as an answer of `busy` is unknown. Those in `finished`, with their folders, come too: without a server they do
+/// nothing, and `send` starts one.
 pub fn sessions(state: &Path, finished: &[(String, String)]) -> Res<Vec<LiveSession>> {
     let session = |id: &str, cwd: &str, busy, needs_you| LiveSession {
         agent: Agent::OpenCode,
@@ -137,7 +134,7 @@ pub fn sessions(state: &Path, finished: &[(String, String)]) -> Res<Vec<LiveSess
     Ok(open)
 }
 
-/// What the server runs in the folder of a session, the project's own commands included.
+/// The project's own commands included.
 pub fn commands(state: &Path, session: &str) -> Res<Vec<crate::Command>> {
     let (_, listed) = offers(state, session, "command")?;
     let command = |row: &Value| {
@@ -162,7 +159,7 @@ fn of_folder(what: &str, folder: &str) -> String {
     format!("/api/{what}?location%5Bdirectory%5D={}", coded(folder, ""))
 }
 
-/// The models of a session's folder, as `provider/model`. Those of the provider that it uses now come first.
+/// As `provider/model`. Those of the provider that the session uses now come first.
 pub fn models(state: &Path, session: &str) -> Res<Vec<Model>> {
     let (found, listed) = offers(state, session, "model")?;
     listed_models(&listed, found["data"]["model"]["providerID"].as_str().unwrap_or_default())
@@ -203,7 +200,7 @@ fn listed_models(listed: &Value, own: &str) -> Res<Vec<Model>> {
     Ok(models)
 }
 
-/// The agents of a session's folder that a person talks to, which are its modes: Build, Plan and the person's own.
+/// The agents that a person talks to: Build, Plan and the person's own.
 pub fn modes(state: &Path, session: &str) -> Res<Modes> {
     let (found, listed) = offers(state, session, "agent")?;
     let all = listed_modes(&listed);
@@ -267,8 +264,8 @@ fn model(choice: &Choice) -> Res<Value> {
     Ok(model)
 }
 
-/// Hands something to the server. When none runs, `start` starts one, which opens no window. An outer error says that
-/// nothing was sent, and an inner one that it may have arrived.
+/// When no server runs, `start` starts one, which opens no window. An outer error says that nothing was sent, and an
+/// inner one that it may have arrived.
 fn post(state: &Path, path: &str, body: Value, start: impl FnOnce() -> Res<()>) -> Res<Res<(u16, Value)>> {
     let post = || {
         server(state)
@@ -289,7 +286,7 @@ fn post(state: &Path, path: &str, body: Value, start: impl FnOnce() -> Res<()>) 
     Err(crate::agents::OPENCODE_OFF.into())
 }
 
-/// Runs a command as a turn of its own. OpenCode takes no id with one, so it could arrive twice.
+/// OpenCode takes no id with a command, so it could arrive twice.
 fn run(state: &Path, session: &str, name: &str, args: &str) -> Res<()> {
     let body = json!({ "name": name, "text": args, "delivery": "queue" });
     let answer = post(state, &format!("/api/session/{session}/command"), body, crate::agents::start_opencode)?;
@@ -302,9 +299,8 @@ fn run(state: &Path, session: &str, name: &str, args: &str) -> Res<()> {
     }
 }
 
-/// Queues a follow-up, or with `now` has the running turn read it after its present step; without one, that begins a turn
-/// too. OpenCode takes one message id only once, so the same `key` never arrives twice. Starts the server when none runs.
-/// With a `choice` the session changes its model or its mode first.
+/// With `now` the running turn reads it after its present step; without one, that begins a turn too. OpenCode takes one
+/// message id only once, so the same `key` never arrives twice.
 pub fn send(state: &Path, session: &str, words: &Words) -> Res<()> {
     let Words { key, text, now, pictures, choice } = *words;
     if *choice != Choice::default() {
@@ -336,8 +332,8 @@ pub fn send(state: &Path, session: &str, words: &Words) -> Res<()> {
     }
 }
 
-/// Ends the turn that `Server::turn` named. OpenCode stops whatever runs, so AgentMind looks first whether it still is that
-/// one. False when it was over before.
+/// OpenCode stops whatever runs, so AgentMind looks first whether it still is the turn that `Server::turn` named. False
+/// when that was over before.
 // shortcut: a turn that begins between the two questions would be stopped, name the turn when OpenCode takes one.
 pub fn stop(state: &Path, session: &str, turn: &str) -> Res<bool> {
     let server = server(state).ok_or(OFF)?;
@@ -354,7 +350,7 @@ pub fn stop(state: &Path, session: &str, turn: &str) -> Res<bool> {
     }
 }
 
-/// Whether the turn that `Server::turn` named still runs. None does without a server.
+/// None runs without a server.
 pub fn runs(state: &Path, session: &str, turn: &str) -> Res<bool> {
     let Some(server) = server(state) else { return Ok(false) };
     let active = match server.get("/api/session/active") {
@@ -364,8 +360,8 @@ pub fn runs(state: &Path, session: &str, turn: &str) -> Res<bool> {
     Ok(!active["data"][session].is_null() && server.turn(session).map_err(plain)? == turn)
 }
 
-/// Answers what the session asks, only this once: OpenCode keeps an `always` for the project, also for later sessions. After
-/// a no it goes on without it.
+/// Only this once: OpenCode keeps an `always` for the project, also for later sessions. After a no the session goes on
+/// without it.
 pub fn permit(state: &Path, session: &str, id: &str, answer: &Answer) -> Res<()> {
     let server = server(state).ok_or(OFF)?;
     let what = if matches!(answer, Answer::Says(_)) { "form" } else { "permission" };
@@ -405,8 +401,7 @@ fn refused(what: &str, status: u16, answer: &Value) -> Error {
     format!("{what} ({status}): {}", answer["message"].as_str().unwrap_or_default()).into()
 }
 
-/// Copies a session with all it holds, or with all that stands before one message, and returns the copy's id. No model is
-/// asked.
+/// With all that the session holds, or with all that stands before one message. No model is asked.
 pub fn fork(state: &Path, session: &str, before: Option<&str>) -> Res<String> {
     let body = before.map_or_else(|| json!({}), |message| json!({ "before": message }));
     let (status, answer) = post(state, &format!("/api/session/{session}/fork"), body, crate::agents::start_opencode)?
@@ -428,8 +423,8 @@ pub fn fork(state: &Path, session: &str, before: Option<&str>) -> Res<String> {
     }
 }
 
-/// What a session answers from what it knows. The server asks its model once and carries out nothing that the model wants, so
-/// no tool runs, and neither the question nor the answer enters the session. The tokens count for it.
+/// The server asks its model once and carries out nothing that the model wants, so no tool runs, and neither the
+/// question nor the answer enters the session. The tokens count for it.
 pub fn answer(state: &Path, session: &str, question: &str, limit: Duration) -> Res<String> {
     let ends = Instant::now() + limit;
     let server = Server { ends, ..begin::awake(state, crate::agents::start_opencode)? };
@@ -458,14 +453,14 @@ impl Server {
         Ok(answer)
     }
 
-    /// A name for the turn that runs. OpenCode gives a turn none, so it is the end of the turn before, which stays the same
-    /// until this one ends too.
+    /// OpenCode gives a turn no name, so it is the end of the turn before, which stays the same until this one ends
+    /// too.
     fn turn(&self, session: &str) -> Res<String> {
         let ended = self.get(&format!("/api/session/{session}/message?limit=1&order=desc&type=idle"))?;
         Ok(ended["data"][0]["id"].as_str().unwrap_or("first").into())
     }
 
-    /// One HTTP/1.1 request to the local server, without a library: the answer is small JSON.
+    /// HTTP/1.1 without a library: the answer is small JSON.
     fn request(&self, method: &str, path: &str, body: Option<&str>) -> Res<(u16, Value)> {
         let stream = self.open(method, path, body)?;
         let mut answer = Vec::new();
@@ -476,7 +471,7 @@ impl Server {
         Ok((status, serde_json::from_slice(&body).unwrap_or_default()))
     }
 
-    /// Sends a request. What can be read then is the answer.
+    /// What can be read then is the answer.
     fn open(&self, method: &str, path: &str, body: Option<&str>) -> Res<Timed<TcpStream>> {
         let address = self.url.strip_prefix("http://").ok_or("OpenCode's service file names no local address")?;
         let mut stream = connect(address, self.ends)?;
@@ -492,7 +487,7 @@ impl Server {
     }
 }
 
-/// The status and body of an HTTP answer read to its end, whether chunked or not.
+/// `answer` is read to its end, and may be chunked.
 fn parse(answer: &[u8]) -> Option<(u16, Vec<u8>)> {
     let split = answer.windows(4).position(|w| w == b"\r\n\r\n")?;
     let (head, mut body) = (String::from_utf8_lossy(&answer[..split]).to_lowercase(), answer[split + 4..].to_vec());

@@ -1,6 +1,5 @@
-//! The menu of the whole window, after Tallwatch's: a raised card on a grey tray, and one light that slides from row to
-//! row. The kit's own menu cannot look like that. It can also neither choose nor mark a row that opens another menu, and
-//! closes that menu when the pointer crosses the next row on its way to it.
+//! The kit's own menu can neither choose nor mark a row that opens another menu, and closes that menu when the pointer
+//! crosses the next row on its way to it.
 
 mod drawn;
 mod opens;
@@ -17,8 +16,7 @@ use std::time::Duration;
 /// How long the pointer may rest on another row while it is on its way to the menu beside.
 const REST: Duration = Duration::from_millis(250);
 
-/// From the edge of a menu to its rows. A menu begins that far before its button, so the icons in it stand in one line with
-/// the one on the button.
+/// From the edge of a menu to its rows. It begins that far before its button, so their icons stand in one line.
 pub const INSET: Pixels = px(10.);
 /// The corners of a row, of the card and of the tray share one center.
 pub const ROW_RADIUS: Pixels = px(5.);
@@ -29,7 +27,6 @@ type Rows<T> = Rc<dyn Fn(&Entity<T>, &mut App) -> Vec<Row>>;
 #[derive(Clone)]
 pub enum Row {
     Item(Item),
-    /// Words that cannot be chosen.
     Line(SharedString),
     /// Such words while something is looked for.
     Soon(SharedString),
@@ -43,11 +40,10 @@ pub struct Item {
     pub note: Option<SharedString>,
     pub keys: Option<Keystroke>,
     pub about: Option<SharedString>,
-    /// The key that takes it while the menu is open. It stands at the end when there is nothing else.
+    /// The key that takes it while the menu is open.
     pub letter: Option<&'static str>,
-    /// It is what holds now.
     pub now: bool,
-    /// It is not possible now. The note or the line below its name says why.
+    /// Not possible now. The note or the line below its name says why.
     pub off: bool,
     /// It takes something away for good, so it is red.
     pub loses: bool,
@@ -107,8 +103,7 @@ pub struct Menu {
 impl EventEmitter<DismissEvent> for Menu {}
 
 impl Menu {
-    /// It has the keyboard. `rows` is asked again whenever the owner changes, as when a list came meanwhile. Not inside an
-    /// update of the owner when `rows` reads it.
+    /// `rows` is asked again whenever the owner changes. Not inside an update of the owner when `rows` reads it.
     fn new<T: 'static>(
         name: &'static str,
         wide: [Pixels; 2],
@@ -152,7 +147,6 @@ impl Menu {
         self.level(level).get((*self.lit.get(level)?)?)?.item()
     }
 
-    /// Other rows. What is open stays when it is still there.
     fn set(&mut self, rows: Vec<Row>, cx: &mut Context<Self>) {
         let names = |menu: &Self| {
             (0..menu.lit.len())
@@ -173,7 +167,6 @@ impl Menu {
         cx.notify();
     }
 
-    /// Lights a row or none, and with `open` also shows the menu beside it.
     fn light(&mut self, level: usize, ix: Option<usize>, open: bool, cx: &mut Context<Self>) {
         self.later = Task::ready(());
         let mut lit = self.lit[..level].to_vec();
@@ -238,7 +231,6 @@ impl Menu {
         }
     }
 
-    /// Into the menu beside, on what holds now or else on its first row.
     fn enter(&mut self, cx: &mut Context<Self>) {
         let level = self.keyed();
         let Some(beside) = self.item(level).map(|item| &item.beside).filter(|beside| !beside.is_empty()) else {

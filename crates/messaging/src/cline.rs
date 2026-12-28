@@ -12,8 +12,8 @@ use std::time::UNIX_EPOCH;
 
 pub const ELSEWHERE: &str = "Go on with this session in Cline.";
 
-/// Only those that work. An idle one can have no window any more: Cline's background program keeps it, and its files do not
-/// tell that apart. A crash leaves `running` behind, so the program has to be there too, and to have written something in the
+/// Only those that work: Cline's background program keeps an idle one without a window, and its files do not tell that
+/// apart. A crash leaves `running` behind, so the program has to be there too, and to have written something in the
 /// last hour.
 pub fn sessions(store: &Store) -> Res<Vec<LiveSession>> {
     let sql = "SELECT s.session, s.path, s.cwd, (SELECT max(ended) FROM turn_time WHERE owner = 'session:' || s.session),

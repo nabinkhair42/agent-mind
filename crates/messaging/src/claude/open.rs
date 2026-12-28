@@ -23,8 +23,8 @@ const UNKNOWN: &str = "Claude Code took the stop, but did not say whether the tu
 const GOES_ON: &str = "Claude Code took the stop and works on. Press Esc there.";
 
 /// Runs beside one open session for as long as the mod in it holds it, and tells the mod when to do something: `beat`
-/// every ten seconds, `look` when its follow-ups changed, and `again` every two seconds while one waits.
-/// `live` and `quiet` say whether a page follows the session, see [`listen`], and `stop` names a turn to end, see [`stop`].
+/// every ten seconds, `look` when its follow-ups changed, and `again` every two seconds while one waits. `live` and
+/// `quiet` say whether a page follows the session, and `stop` names a turn to end.
 // shortcut: it looks at one small file five times a second, use the system's file watching when many open sessions make
 // that felt.
 pub fn follow(data: &Path, session: &str, out: impl Write) -> Res<()> {
@@ -43,12 +43,11 @@ pub fn follow(data: &Path, session: &str, out: impl Write) -> Res<()> {
     })
 }
 
-/// Hands the name of a turn to the mod, which stops it if it still runs. The child of the mod takes the file away, so
-/// one that nobody took is gone again and stops nothing later.
-///
-/// That the mod took it does not say that the turn ended. The mod says that in a file of its own, and for an older one the
-/// list of Claude Code is asked. A session of the background that works on is put down as a whole: nobody has a window of it
-/// that would close, and it goes on with the next follow-up. True then, because no mod says how the turn ended.
+/// The child of the mod takes the file with the name of the turn away, so one that nobody took stops nothing later.
+/// That the mod took it does not say that the turn ended: the mod says that in a file of its own, and for an older one
+/// the list of Claude Code is asked. A session of the background that works on is put down as a whole: nobody has a
+/// window of it that would close, and it goes on with the next follow-up. True then, because no mod says how the turn
+/// ended.
 pub fn stop(data: &Path, own: Own, session: &str, turn: &str) -> Res<bool> {
     if let Some(pid) = turn.strip_prefix(JOB) {
         let row = open(own, session)?.filter(|row| row["pid"].as_u64() == pid.parse().ok());
@@ -83,8 +82,7 @@ pub fn stop(data: &Path, own: Own, session: &str, turn: &str) -> Res<bool> {
     taken.and(Err(GOES_ON.into()))
 }
 
-/// Ends a command that goes on in the background, through the mod. An older mod takes it for the name of a turn that does not
-/// run, and says something else.
+/// Through the mod. An older one takes it for the name of a turn that does not run, and says something else.
 pub fn end_task(data: &Path, session: &str, task: &str) -> Res<()> {
     let stopped = signal(data, session, "stopped");
     let _ = std::fs::remove_file(&stopped);
@@ -111,13 +109,13 @@ fn put_down(own: Own, session: &str, row: &Value) -> Res<bool> {
     claude(own, &["stop", short], QUICK)?.checked().map(|_| true)
 }
 
-/// A name for [`stop`] for what a session of the background does when nobody named a turn: its mod is an old one, or it waits
-/// before a turn begins, as with the question whose account it belongs to.
+/// A name for [`stop`] when nobody named a turn: the mod is an old one, or the session waits before a turn begins, as
+/// with the question whose account it belongs to.
 pub fn job_turn(session: &str) -> Option<String> {
     held(&JOBS).get(session).map(|(pid, _)| format!("{JOB}{pid}"))
 }
 
-/// The program of a session in the background, and the folder of its account when the person added that one.
+/// Its process, and the folder of its account when the person added that one.
 type Job = (u64, Option<PathBuf>);
 static JOBS: Mutex<BTreeMap<String, Job>> = Mutex::new(BTreeMap::new());
 
@@ -129,14 +127,13 @@ pub(crate) fn note_job(session: &str, job: Option<Job>) {
     };
 }
 
-/// The command by which the person opens a session of the background in a terminal, to see what it waits for. Claude Code
-/// names it by the beginning of its id.
+/// For a session of the background, to see what it waits for. Claude Code names it by the beginning of its id.
 pub fn attach(session: &str) -> Option<String> {
     let short = session.get(..8).filter(|short| short.bytes().all(|c| c.is_ascii_alphanumeric()))?;
     held(&JOBS).contains_key(session).then(|| format!("claude attach {short}"))
 }
 
-/// Answers a question of Claude Code, see `Permission`. Nothing happens when it was answered there meanwhile.
+/// Nothing happens when it was answered there meanwhile.
 pub fn permit(data: &Path, session: &str, id: &str, answer: &Answer) -> Res<()> {
     let answer = match answer {
         // Also for a child that is as old as its session.
@@ -147,8 +144,8 @@ pub fn permit(data: &Path, session: &str, id: &str, answer: &Answer) -> Res<()> 
     hand(data, session, "answer", &format!("{id} {answer}"))
 }
 
-/// Runs beside one question for as long as the mod waits for its answer, and prints what Claude Code gets for it. The first
-/// line of its input is the question. `plain` is for a mod from before AgentMind 0.5.4, which sends none and takes one word.
+/// Runs beside one question for as long as the mod waits, and prints what Claude Code gets for it. The first line of
+/// its input is the question. `plain` is for a mod from before AgentMind 0.5.4, which sends none and takes one word.
 pub fn wait_for_answer(data: &Path, session: &str, id: &str, plain: bool) -> Res<()> {
     let mut asked = String::new();
     if !plain {
@@ -190,7 +187,7 @@ fn gives(said: &str, asked: Option<&Value>) -> Option<String> {
     }
 }
 
-/// Leaves something for a child of the mod, which takes the file away.
+/// The child of the mod takes the file away.
 pub(super) fn hand(data: &Path, session: &str, name: &str, text: &str) -> Res<()> {
     if !plugin_alive(data, session) {
         return Err(SILENT.into());

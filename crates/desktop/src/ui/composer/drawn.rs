@@ -1,5 +1,3 @@
-//! How the box looks.
-
 use super::choice::mode_rows;
 use super::other::rows;
 use super::pieces::{field, outside, quiet_line, ring, send_button, small_button, tipped, writing};
@@ -74,15 +72,12 @@ pub(super) fn add_on(session: &Session) -> String {
     format!("{} {}", session.id, session.blocked.as_deref().unwrap_or_default())
 }
 
-/// The box as it is while it is drawn once.
 struct Now {
     session: Arc<Session>,
-    /// The agent that goes on with the text in place of the one of the session.
     other: Option<(Agent, Picked)>,
     /// The one that is about to go on with the session. What is written now is for that one.
     starting: Option<Another>,
     mode: Option<Mode>,
-    /// A waiting follow-up is in the box.
     editing: bool,
     open: bool,
     empty: bool,
@@ -98,7 +93,6 @@ fn chip() -> Div {
     h_flex().min_w_0().gap(px(6.))
 }
 
-/// The computer that receives the text, when it is not this one.
 fn computer(session: &Session) -> Option<Div> {
     let name = SharedString::from(words::computer(session)?.to_string());
     let long = name.chars().count() > 20;
@@ -124,8 +118,6 @@ impl Composer {
         session || self.turn.is_some() && self.stopping == self.turn
     }
 
-    /// What the person should know before they write, on the tray, and what can be done about it. The box itself has only the
-    /// text and what can be chosen.
     fn told(&self, now: &Now, notice: Option<Notice>, held: bool, cx: &mut Context<Self>) -> Option<Div> {
         let credit = matches!(now.session.paused, Some(Paused::Credit { .. })) && now.session.earlier_one().is_none();
         // There is room for one. The menu of the title has all of them.
@@ -204,7 +196,6 @@ impl Composer {
         let own = || self.picked().unwrap_or_else(|| Picked { effort: session.effort.clone(), ..Picked::default() });
         let shown = now.other.as_ref().map_or_else(own, |(_, picked)| picked.clone());
         let name = shown.model.map(|model| model.name).or_else(|| session.model.clone().filter(|_| agent.is_none()));
-        // Without a model the agent decides.
         let name =
             name.as_deref().map(words::model).or(words::agent(agent.or(session.agent))).unwrap_or("Model").to_string();
         let effort = shown.effort.as_deref().map(words::effort);
@@ -266,7 +257,6 @@ impl Composer {
         Some(if self.narrow { outside(quiet, whole).into_any_element() } else { quiet.child(words).into_any_element() })
     }
 
-    /// Where the person writes. Where nobody can, it is dimmed and the tray says why.
     fn text(&self, now: &Now) -> impl IntoElement + use<> {
         // Whoever comes here with a screen reader hears at once what the tray and the send button say.
         let label = match &now.sentence {
@@ -278,8 +268,6 @@ impl Composer {
         div().w_full().when(!now.open && now.empty, |d| d.opacity(0.5)).child(writing)
     }
 
-    /// The button at the end, which sends the text, saves it or stops the agent. It always stands there. When it cannot be
-    /// used, it is grey and says why.
     fn sends(&self, now: &Now, cx: &Context<Self>) -> impl IntoElement + use<> {
         let Now { session, other, editing, open, empty, sentence, .. } = now;
         let (editing, open, empty) = (*editing, *open, *empty);
@@ -301,7 +289,6 @@ impl Composer {
             Some((agent, _)) => format!("Go on with {}", words::agent(Some(*agent)).unwrap_or_default()).into(),
             None => "Send the follow-up".into(),
         };
-        // What happens to a message, or why there can be none.
         let tip = sentence.clone().filter(|_| !stops && !editing).map_or(label.clone(), SharedString::from);
         let can = if stops {
             // The page hears a moment later what the turn is called.
@@ -356,11 +343,9 @@ impl Render for Composer {
             },
         };
         let held = words::held(&session, &self.queue, &self.today);
-        // Nothing is said twice.
         let notice = words::notice(&session)
             .filter(|_| other.is_none() && starting.is_none())
             .filter(|notice| notice.step.is_some() || held.is_none());
-        // The answers stand above the box.
         let notice = notice.filter(|_| !self.permission.as_ref().is_some_and(|asked| asked.answerable()));
         let trouble = {
             let drafts = self.shared.drafts();

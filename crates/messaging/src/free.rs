@@ -27,7 +27,7 @@ pub(crate) fn note(data: &Path, session: &str, free: bool) -> Res<()> {
     Ok(())
 }
 
-/// When AgentMind last gave a session such a mode, in seconds since 1970.
+/// In seconds since 1970.
 pub(crate) fn since(data: &Path, session: &str) -> Option<i64> {
     let at = marks(data, session).iter().find_map(|mark| mark.metadata().ok()?.modified().ok())?;
     Some(at.duration_since(UNIX_EPOCH).unwrap_or_default().as_secs() as i64)
@@ -37,7 +37,7 @@ pub(crate) fn frees(choice: &Choice) -> bool {
     choice.mode.as_deref().is_some_and(unchecked)
 }
 
-/// Notes the mode of `choice` around what gives it to a session: before it, when it is one without checks.
+/// A mode without checks is noted before the session gets it.
 pub(crate) fn around<T>(data: &Path, session: &str, choice: &Choice, give: impl FnOnce() -> Res<T>) -> Res<T> {
     let before = since(data, session).is_some();
     if frees(choice) {
@@ -55,7 +55,7 @@ pub(crate) fn around<T>(data: &Path, session: &str, choice: &Choice, give: impl 
     Ok(done)
 }
 
-/// Whether a session works without checks because of a choice in AgentMind. The person can have changed it in the agent.
+/// The person can have changed it in the agent.
 pub(crate) fn runs(data: &Path, agent: Agent, session: &str, transcript: &Path) -> bool {
     let Some(since) = since(data, session) else { return false };
     match agent {
@@ -69,12 +69,11 @@ pub(crate) fn runs(data: &Path, agent: Agent, session: &str, transcript: &Path) 
     }
 }
 
-/// Refuses what somebody else than the person wrote for a session that works without checks.
 pub(crate) fn check(store: &Store, homes: &Homes, agent: Agent, session: &str, followup: &Claimed) -> Res<()> {
     if !followup.by_person() && is_free(store, homes, agent, session)? { Err(KEPT.into()) } else { Ok(()) }
 }
 
-/// Whether a session works without checks now, as far as this process can know. Can take ten seconds for VS Code.
+/// As far as this process can know. Can take ten seconds for VS Code.
 pub(crate) fn is_free(store: &Store, homes: &Homes, agent: Agent, session: &str) -> Res<bool> {
     if agent == Agent::OpenCode {
         return Ok(false);
@@ -88,7 +87,7 @@ pub(crate) fn is_free(store: &Store, homes: &Homes, agent: Agent, session: &str)
     })
 }
 
-/// What a copy of a session begins with. Codex would give it the rights of the first one.
+/// Codex would give a copy the rights of the first one.
 pub(crate) fn copied(data: &Path, agent: Agent, session: &str, transcript: &Path, choice: &Choice) -> Choice {
     let again = agent == Agent::Codex && choice.mode.is_none() && runs(data, agent, session, transcript);
     Choice { mode: if again { Some("workspace".into()) } else { choice.mode.clone() }, ..choice.clone() }

@@ -17,12 +17,12 @@ use std::time::{Duration, Instant};
 
 /// Below the two minutes after which Claude Code ends a command of its own, so that the answer of the graph still arrives.
 pub const ANSWER_TIME: Duration = Duration::from_secs(100);
-/// Longest answer, in characters. A few sentences are asked for.
+/// In characters. A few sentences are asked for.
 const ANSWER: usize = 8000;
-/// How many messages the graph answers with, besides what is known about the session.
+/// Besides what is known about the session.
 const MESSAGES: u32 = 10;
-/// How long a question for another computer waits for the engine, which looks every second, and then for the answer. The
-/// two together stay below the two minutes as well.
+/// A question for another computer waits for the engine, which looks every second, and then for the answer. The two
+/// together stay below the two minutes as well.
 const ENGINE: Duration = Duration::from_secs(5);
 const THERE: Duration = Duration::from_secs(105);
 /// Only the engine has the connection to the team, and a command is a program of its own. A row is gone once the command
@@ -38,8 +38,7 @@ pub const ANSWERS: &str = "A copy of the session answers:";
 /// Stands there now, before the id of the session.
 pub const COPY: &str = "A copy of ";
 
-/// What a copy of a session says, or a sentence that tells why there is no answer. `session` is the agent's own id.
-/// Takes up to `limit`, and starts a program that spends the credit of the person at this computer.
+/// `session` is the agent's own id. Starts a program that spends the credit of the person at this computer.
 pub fn answer(store: &Store, homes: &Homes, session: &str, question: &str, limit: Duration) -> Result<String, String> {
     ask(store, homes, session, question, limit).map_err(|e| one_line(&e.to_string()))
 }
@@ -97,7 +96,7 @@ fn ask_there(
     Ok(answer)
 }
 
-/// Takes the questions for other computers. Those of a command that was ended go away here.
+/// Those of a command that was ended go away here.
 pub fn questions(store: &Store) -> Res<Vec<Asked>> {
     store.conn.execute_batch(QUESTIONS)?;
     // Most of the time there is none, and only a look locks nobody out.
@@ -211,7 +210,7 @@ fn said(printed: &str) -> Option<Result<String, String>> {
     said.next_back()
 }
 
-/// What a program prints until it ends, to both of its outputs.
+/// Of both of its outputs.
 pub(crate) fn run(
     (agent, own): (Agent, Own),
     args: &[&str],
@@ -250,7 +249,7 @@ fn end(child: &mut Child) {
     let _ = child.wait();
 }
 
-/// The answer as the agent that asked gets it. Without one, the graph's record of the session, and why. `node` is the id
+/// As the agent that asked gets it. Without an answer, the graph's record of the session, and why. `node` is the id
 /// that the session has in the graph.
 pub fn answered(store: &Store, node: &str, answer: Result<String, String>) -> Res<String> {
     Ok(match answer {

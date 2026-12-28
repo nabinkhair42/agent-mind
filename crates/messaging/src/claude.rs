@@ -89,7 +89,7 @@ pub fn permit(store: &Store, data: &Path, session: &str, id: &str, answer: &agen
 
 static LISTED: Mutex<BTreeMap<PathBuf, Vec<Value>>> = Mutex::new(BTreeMap::new());
 
-/// What an added account listed. One that does not answer counts as it was, so it hides nothing of the others.
+/// One that does not answer counts as it was, so it hides nothing of the others.
 fn remembered(own: &Path, rows: Res<Vec<Value>>) -> Vec<Value> {
     let mut listed = held(&LISTED);
     match rows {
@@ -128,7 +128,7 @@ pub fn sessions(store: &Store, data: &Path) -> Res<Vec<LiveSession>> {
     Ok(found)
 }
 
-/// The same with who says it, the best first.
+/// The best first.
 pub fn facts(store: &Store, data: &Path) -> Heard {
     let ours = line::programs();
     let mut rows = listed(data);
@@ -164,8 +164,7 @@ pub fn facts(store: &Store, data: &Path) -> Heard {
     }
 }
 
-/// Those of its tasks in the background that are commands, each in a few words. A sub-agent has a place of its own. The mod
-/// and the input of a program of ours name the fields a little differently.
+/// A sub-agent has a place of its own. The mod and the input of a program of ours name the fields a little differently.
 pub(crate) fn commands_behind(tasks: &[Value]) -> Vec<String> {
     let runs = |task: &&Value| {
         let kind = task["type"].as_str().or(task["task_type"].as_str()).unwrap_or_default();
@@ -178,12 +177,12 @@ pub(crate) fn commands_behind(tasks: &[Value]) -> Vec<String> {
     tasks.iter().filter(runs).take(20).map(words).collect()
 }
 
-/// A command as a card shows it, on other computers too.
+/// As a card shows it, on other computers too.
 pub(crate) fn few_words(command: &str) -> String {
     clip(&clean(command.lines().next().unwrap_or_default()), 120)
 }
 
-/// Whether a finished session goes on with a follow-up here, or why Claude Code cannot do that. False without Claude Code.
+/// False without Claude Code.
 pub fn goes_on() -> Result<bool, Blocked> {
     static LAST: Mutex<Option<(Instant, Result<bool, Blocked>)>> = Mutex::new(None);
     let mut last = held(&LAST);
@@ -218,8 +217,7 @@ struct Quiet {
     other_mode: bool,
 }
 
-/// Hands each session that AgentMind runs its next follow-up, and starts a program for each finished one that has any. One that
-/// is free in Claude Code's own background is taken over when a follow-up needs another mode. Returns how many took one.
+/// One that is free in Claude Code's own background is taken over when a follow-up needs another mode.
 pub fn deliver(store: &Store, homes: &Homes, graph: &mut Option<Store>) -> Res<usize> {
     let waiting = waiting(store)?;
     account::tidy(&waiting);
@@ -325,10 +323,10 @@ fn quiet(store: &Store, data: &Path) -> Res<Vec<Quiet>> {
     Ok(found)
 }
 
-/// The sessions that were looked at a moment ago, and the last follow-up that each had then.
+/// With the last follow-up that each had then.
 static ASKED: Mutex<Option<HashMap<String, (i64, Instant)>>> = Mutex::new(None);
 
-/// Lets the engine ask at once what a session does. It looks at these files, see `signs`.
+/// The engine looks at these files, see `signs`.
 fn wake(data: &Path, session: &str) {
     let file = signal(data, session, "state");
     let _ = std::fs::create_dir_all(data.join("claude")).and_then(|()| std::fs::write(file, ""));
@@ -339,7 +337,7 @@ pub(crate) fn look_again(session: &str) {
     held(&ASKED).get_or_insert_default().remove(session);
 }
 
-/// Leaves out those that were looked at a moment ago for the same follow-ups, because each question starts a program.
+/// Each question starts a program, so one that was looked at a moment ago for the same follow-ups waits.
 fn due(quiet: Vec<Quiet>) -> Vec<Quiet> {
     let mut asked = held(&ASKED);
     let asked = asked.get_or_insert_default();
@@ -356,7 +354,7 @@ fn due(quiet: Vec<Quiet>) -> Vec<Quiet> {
         .collect()
 }
 
-/// Whether a follow-up can choose a model for a session: the mod in an open one takes it, and else the start of a finished one.
+/// The mod in an open one takes it, and else the start of a finished one.
 pub fn can_choose(data: &Path, session: &str, transcript: &Path) -> Res<()> {
     if plugin_alive(data, session) {
         return if mod_is_new(data, session) { Ok(()) } else { Err(CLAUDE_KEEPS.into()) };
@@ -364,7 +362,7 @@ pub fn can_choose(data: &Path, session: &str, transcript: &Path) -> Res<()> {
     can_start(data, session, transcript)
 }
 
-/// Whether a session can be started, or started again, with other options. One that AgentMind runs takes all of them.
+/// With other options. One that AgentMind runs takes all of them.
 fn can_start(data: &Path, session: &str, transcript: &Path) -> Res<()> {
     if has(session) {
         return Ok(());
@@ -416,7 +414,7 @@ const OPEN_THERE: &str = "Open in Claude Code. Change other modes there with Shi
 const SWITCHED_OFF: &str =
     "Claude Code did not take Bypass permissions. Your settings or your organization switched it off.";
 
-/// Whether an open session runs in the background, where nobody has a window of it that would close. False without an answer.
+/// Nobody has a window of such a one that would close. False without an answer.
 pub(crate) fn in_background(data: &Path, session: &str) -> bool {
     jobs(data).iter().any(|job| job == session)
 }
@@ -430,8 +428,8 @@ pub(crate) fn jobs(data: &Path) -> Vec<String> {
         .collect()
 }
 
-/// Gives a session a follow-up, and starts its program first when it has none. `job` is what Claude Code keeps of one that ran
-/// in its background before. An error says that nothing was sent, or that nobody knows.
+/// `job` is what Claude Code keeps of one that ran in its background before. An error says that nothing was sent, or
+/// that nobody knows.
 fn go_on(store: &Store, data: &Path, live: &LiveSession, job: Option<&Value>, followup: &Claimed) -> Res<()> {
     let Claimed { text, sender, choice, .. } = followup;
     let (id, sender, folder) = (live.session.as_str(), sender.as_deref(), Path::new(&live.cwd));
@@ -527,15 +525,14 @@ fn go_on(store: &Store, data: &Path, live: &LiveSession, job: Option<&Value>, fo
     session.say(&text, &pictures, &followup.key, false)
 }
 
-/// In which mode a session goes on with the words of its person. The one without checks when they had it there, in Claude Code
-/// or here, or turned it on after the last prompt.
+/// Without checks when they had it there, in Claude Code or here, or turned it on after the last prompt.
 fn goes_on_in<'a>(data: &Path, session: &str, modes: &'a [mode::Mode]) -> &'a str {
     let last = modes.iter().rfind(|mode| mode.prompt && mode.at > 0);
     let since = line::ours(session).filter(|session| session.free()).map(|_| i64::MAX).or(free::since(data, session));
     if since.zip(last).is_some_and(|(since, last)| since > last.at) { BYPASS } else { mode(modes, true) }
 }
 
-/// Changes the mode of a session that AgentMind runs, at once. False when it runs none, and then the next message does it.
+/// False when AgentMind runs none, and then the next message does it.
 pub(crate) fn turn_to(session: &str, mode: &str) -> Res<bool> {
     modes::check(Agent::Claude, Some(mode))?;
     line::ours(session).map_or(Ok(false), |session| session.turn_to(mode).map(|()| true))
@@ -550,11 +547,10 @@ pub struct Begins<'a> {
     /// It is a copy of this one, which is named by its transcript when it is of another account.
     pub from: Option<&'a str>,
     pub sender: Option<&'a str>,
-    /// The folder of its account, when the person added that one.
     pub own: Own<'a>,
 }
 
-/// Starts a session with a task, or a copy of another one, and returns its id. Can take a minute.
+/// Can take a minute.
 pub fn start(data: &Path, folder: &Path, begins: Begins, text: &str, choice: &Choice) -> Res<String> {
     let Begins { from, sender, own } = begins;
     signed_in(own)?;

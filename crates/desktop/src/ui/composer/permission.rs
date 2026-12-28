@@ -1,5 +1,3 @@
-//! What the agent asks before it goes on, at the top of the tray, with the answers.
-
 use super::Composer;
 use super::asking::{Answered, Asking};
 use super::pieces::small_button;
@@ -17,7 +15,6 @@ use std::time::Duration;
 const PICTURE: Duration = Duration::from_secs(1);
 
 impl Composer {
-    /// What the agent asks now, as the live line has it, and whether an answer is on its way.
     pub fn asks(&mut self, permission: Option<Permission>, answering: bool, cx: &mut Context<Self>) {
         if (&self.permission, self.answered) == (&permission, answering) {
             return;
@@ -127,7 +124,6 @@ impl Composer {
         let theme = cx.theme();
         let title = words::wants(asked, session);
         let done = self.answered || self.answering.as_ref() == Some(&asked.id);
-        // A plan is read here, and the questions stand with their choices.
         let whole = in_words.is_none() || asked.plan();
         let high = if asked.plan() { theme::MODELS_MENU } else { theme::QUEUE };
         let text = (whole && !asked.text.trim().is_empty()).then(|| {
@@ -194,7 +190,6 @@ impl Composer {
             .p(theme::NEAR)
             .gap(theme::CLOSE);
         let card = card
-            // A question is its own title, and the header says that the agent asks.
             .children(whole.then(|| div().text_size(theme::BODY).child(secret::line("asked-title", &title, cx))))
             .children(text)
             .children(lasting)

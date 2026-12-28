@@ -20,7 +20,7 @@ pub fn enqueue(store: &Store, session: &str, text: &str) -> Res<i64> {
     enqueue_with(store, session, text, &Choice::default())
 }
 
-/// The same, and from this one on the session works with the `choice`. It fails when the session cannot take that.
+/// From this one on the session works with the `choice`.
 pub fn enqueue_with(store: &Store, session: &str, text: &str, choice: &Choice) -> Res<i64> {
     check(text)?;
     insert(store, session, text, None, None, choice)
@@ -30,8 +30,7 @@ pub fn enqueue_with(store: &Store, session: &str, text: &str, choice: &Choice) -
 pub(super) const THEIRS: &str =
     "(sender IS NOT NULL AND NOT EXISTS (SELECT 1 FROM meta WHERE key = 'mine:' || sender))";
 
-/// Saves a follow-up from another computer in the team. The agent is told who sent it, and it does not count as the words
-/// of this computer's user, unless that computer is theirs too. It fails if that computer is removed before it is delivered.
+/// It counts as the words of this computer's user only when that computer is theirs too.
 pub fn enqueue_from(store: &Store, session: &str, sender: &Peer, text: &str, choice: &Choice) -> Res<i64> {
     may_choose(store, sender, choice)?;
     let (text, told) = named(store, "Follow-up", sender, text)?;
@@ -41,13 +40,11 @@ pub fn enqueue_from(store: &Store, session: &str, sender: &Peer, text: &str, cho
     insert(store, session, &text, Some(&sender.id), told.then_some(""), choice)
 }
 
-/// Refuses a mode that a teammate chose. From another computer of the same person it is as good as chosen here.
 pub(super) fn may_choose(store: &Store, sender: &Peer, choice: &Choice) -> Res<()> {
     if choice.mode.is_none() || store.is_mine(&sender.id)? { Ok(()) } else { Err(modes::NOT_YOURS.into()) }
 }
 
-/// The words of another computer as the agent gets them, and whether an agent there wrote them. That one signed them
-/// itself (`tell`), so they are never taken for the person's, also on a computer of the same person.
+/// Also whether an agent there wrote them: it signed them itself (`tell`), so they are never taken for the person's.
 pub(super) fn named(store: &Store, what: &str, sender: &Peer, text: &str) -> Res<(String, bool)> {
     if !store.is_mine(&sender.id)? {
         return Ok((signed(what, &sender.name, text)?, false));
@@ -56,7 +53,6 @@ pub(super) fn named(store: &Store, what: &str, sender: &Peer, text: &str) -> Res
     Ok((text.into(), text.starts_with(NOT_TYPED)))
 }
 
-/// Queues a failed follow-up again as it was written, and still from whoever sent it.
 pub fn send_again(store: &Store, session: &str, id: i64) -> Res<i64> {
     store.conn.execute_batch(SCHEMA)?;
     let saved = change(store, session, |db| {
@@ -73,15 +69,13 @@ pub fn send_again(store: &Store, session: &str, id: i64) -> Res<i64> {
     })
 }
 
-/// Saves a command that this computer's user typed for a session here, such as `/compact`. For Claude Code only one that
-/// `commands` names: it can read any other as plain text. For the others `deliver` looks.
+/// For Claude Code only one that `commands` names: it can read any other as plain text. For the others `deliver` looks.
 pub fn enqueue_command(store: &Store, session: &str, text: &str, choice: &Choice) -> Res<i64> {
     check_command(text)?;
     insert(store, session, text.trim(), None, None, choice)
 }
 
-/// The commands that an open session on this computer runs when a follow-up begins with one, as its agent names them
-/// itself. Empty for an agent that reads them as text, or that cannot be asked now. Can take ten seconds.
+/// Empty for an agent that reads them as text, or that cannot be asked now. Can take ten seconds.
 pub fn commands(homes: &Homes, agent: Agent, session: &str) -> Vec<Command> {
     match agent {
         _ if crate::line::has(session) => crate::line::ours(session).map(|line| line.commands()).unwrap_or_default(),
@@ -93,7 +87,7 @@ pub fn commands(homes: &Homes, agent: Agent, session: &str) -> Vec<Command> {
     }
 }
 
-/// The same for a finished session, which goes on in a program of AgentMind. The other agents list none without a session.
+/// The other agents list none without a session.
 pub fn finished_commands(store: &Store, homes: &Homes, session: &str) -> Res<Vec<Command>> {
     let Some((path, folder)) = source(store, session)? else { return Ok(Vec::new()) };
     match Agent::of_source(&path) {
@@ -103,8 +97,7 @@ pub fn finished_commands(store: &Store, homes: &Homes, session: &str) -> Res<Vec
     }
 }
 
-/// Refuses a command that the agent does not list. Some that it knows are not in the list, because they change what the
-/// agent may do. `listed` can take ten seconds and is asked only for a command.
+/// Some that the agent knows are not in the list, because they change what it may do. `listed` can take ten seconds.
 pub(super) fn offered(text: &str, listed: impl FnOnce() -> Vec<Command>) -> Res<()> {
     match command(text) {
         Some((name, _)) if !listed().iter().any(|command| command.name == name) => {
@@ -120,13 +113,12 @@ pub fn command(text: &str) -> Option<(&str, &str)> {
     (!name.is_empty()).then(|| (name, rest.trim_start()))
 }
 
-/// Gives a follow-up that waits another place: before another one of its session, or at the end. It changes places only
-/// with others that wait as well, so nothing goes before one that is being sent.
+/// To the end without `before`. Only others that wait change places with it, so none overtakes one that is being sent.
 pub fn move_to(store: &Store, session: &str, id: i64, before: Option<i64>) -> Res<()> {
     arrange(store, session, id, before, None)
 }
 
-/// The same for one that a teammate sent here. It changes places only with others from there, so nobody else waits longer.
+/// It changes places only with others from there, so nobody else waits longer.
 pub fn move_from(store: &Store, id: i64, before: Option<i64>, sender: &str) -> Res<()> {
     store.conn.execute_batch(SCHEMA)?;
     let sql = "SELECT session FROM follow_up WHERE id = ?1 AND sender = ?2";
@@ -148,8 +140,7 @@ fn arrange(store: &Store, session: &str, id: i64, before: Option<i64>, sender: O
     if moved { Ok(()) } else { Err(GONE.into()) }
 }
 
-/// The follow-ups that wait where this one waits, in their new order, and the places they share. None when it no longer
-/// waits, or `before` was removed. `before` can be any follow-up of the session, also one that was taken a moment ago.
+/// The new order, and the places they share. `before` can also be one that was taken a moment ago.
 pub(super) fn order(
     db: &Connection,
     session: &str,
@@ -178,9 +169,7 @@ pub(super) fn order(
     Ok(Some((order, places)))
 }
 
-/// Gives a waiting follow-up new words, and it keeps its place. `was` is the text the person saw: when that is not
-/// what is stored, as with a hidden secret, nothing changes. The words of a teammate or another agent are theirs alone.
-/// `command` says that the new words are one that `commands` names.
+/// `was` is the text the person saw: when that is not what is stored, as with a hidden secret, nothing changes.
 pub fn reword(store: &Store, session: &str, id: i64, was: &str, text: &str, command: bool) -> Res<()> {
     if command {
         check_command(text)?
@@ -200,8 +189,8 @@ pub fn reword(store: &Store, session: &str, id: i64, was: &str, text: &str, comm
     if changed.is_none() { Err(TOO_LATE.into()) } else { Ok(()) }
 }
 
-/// Holds a follow-up that waits here, and those behind it, while somebody edits it. It ends by itself 30 seconds after the
-/// last call: whoever edited it can be gone, and the mod in a Claude Code session takes follow-ups in a program of its own.
+/// Ends by itself after 30 seconds: whoever edited it can be gone, and the mod takes follow-ups in a program of its
+/// own.
 pub fn hold(store: &Store, session: &str, id: i64, held: bool) -> Res<()> {
     store.conn.execute_batch(SCHEMA)?;
     let sql = "UPDATE follow_up SET held = iif(?3, unixepoch() + 30, NULL) WHERE id = ?1 AND session = ?2 AND status = 'waiting'";
@@ -211,8 +200,8 @@ pub fn hold(store: &Store, session: &str, id: i64, held: bool) -> Res<()> {
 
 const TOO_LATE: &str = "It is being sent or was sent already.";
 
-/// Marks a follow-up that waits here to go into the running turn, before the others. When the turn has ended by the time
-/// it is delivered, it goes as a normal one. One that has left already is fine too: it never goes twice.
+/// When the turn has ended by then, it goes as a normal one. One that has left already is fine too: it never goes
+/// twice.
 pub fn send_now(store: &Store, session: &str, id: i64) -> Res<()> {
     store.conn.execute_batch(SCHEMA)?;
     let sql = "SELECT text, status, sender IS NULL AND told IS NULL AND computer IS NULL, choice IS NOT NULL FROM follow_up WHERE id = ?1 AND session = ?2";
@@ -239,7 +228,6 @@ pub fn send_now(store: &Store, session: &str, id: i64) -> Res<()> {
     Ok(())
 }
 
-/// Removes a follow-up that waits or failed, whoever wrote it.
 pub fn remove(store: &Store, session: &str, id: i64) -> Res<()> {
     store.conn.execute_batch(SCHEMA)?;
     let removed = change(store, session, |db| {
@@ -251,7 +239,6 @@ pub fn remove(store: &Store, session: &str, id: i64) -> Res<()> {
     if removed { Ok(()) } else { Err(TOO_LATE.into()) }
 }
 
-/// Takes everything of a session out of the queue, for one that the person deletes. Returns the texts.
 pub fn forget(store: &Store, session: &str) -> Res<Vec<String>> {
     store.conn.execute_batch(SCHEMA)?;
     store.conn.execute("DELETE FROM event WHERE session = ?1", [session])?;
@@ -312,7 +299,7 @@ pub(super) fn numbered(db: &Connection, text: &str) -> rusqlite::Result<String> 
     Ok(text.replacen(&format!("{NUMBER}\""), &format!("{TELL}{next}\""), 1))
 }
 
-/// A choice as the table keeps it. It can come from another computer, and ends on a command line.
+/// It can come from another computer, and ends on a command line.
 pub(super) fn kept(choice: &Choice) -> Res<Option<String>> {
     choice.check()?;
     let lines = [&choice.model, &choice.effort, &choice.mode].map(|id| id.as_deref().unwrap_or_default()).join("\n");
@@ -329,13 +316,11 @@ pub(super) fn check_session(session: &str) -> Res<()> {
     if is_id(session) { Ok(()) } else { Err("That session does not exist.".into()) }
 }
 
-/// Every follow-up for one session, in the order in which they go.
 pub fn queued(store: &Store, session: &str) -> Res<Vec<Queued>> {
     select(store, "WHERE session = ?1 ORDER BY coalesce(place, id)", [session])
 }
 
-/// Every follow-up of every session, within a session in the order in which they go. Of those that were sent only the ones
-/// that say which failure is over.
+/// Of those that were sent only the ones that say which failure is over.
 pub fn all_queued(store: &Store) -> Res<Vec<Queued>> {
     select(store, "WHERE status <> 'sent' OR again IS NOT NULL ORDER BY session, coalesce(place, id)", [])
 }
@@ -379,7 +364,7 @@ fn select(store: &Store, rest: &str, params: impl rusqlite::Params) -> Res<Vec<Q
     Ok(rows.collect::<Result<_, _>>()?)
 }
 
-/// Brings the queue up to date with what is known without asking an agent. Safe to call from several processes.
+/// Safe to call from several processes.
 pub fn tend(store: &Store) -> Res<()> {
     store.conn.execute_batch(SCHEMA)?;
     let tx = Transaction::new_unchecked(&store.conn, TransactionBehavior::Immediate)?;
@@ -409,13 +394,12 @@ pub fn tend(store: &Store) -> Res<()> {
     Ok(())
 }
 
-/// The person lets the queue of a session go on that waits after a stop, an error or used-up credit.
 pub fn go_on(store: &Store, session: &str) -> Res<()> {
     store.conn.execute_batch(SCHEMA)?;
     change(store, session, |db| turns::go_on(db, session))
 }
 
-/// The mod in a Claude Code session says how a turn ended there, in Claude Code's own word for it.
+/// `reason` is Claude Code's own word.
 pub fn claude_ended(store: &Store, session: &str, reason: &str) -> Res<()> {
     let why = match reason {
         "aborted" => Why::Stopped,
@@ -427,7 +411,7 @@ pub fn claude_ended(store: &Store, session: &str, reason: &str) -> Res<()> {
     change(store, session, |db| turns::stops(db, session, why))
 }
 
-/// The mod says how many tokens the context window of a session holds.
+/// `size` is in tokens.
 pub fn claude_window(store: &Store, session: &str, size: i64) -> Res<()> {
     check_session(session)?;
     Ok(usage::sized(&store.conn, &format!("session:{session}"), size)?)

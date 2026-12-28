@@ -1,5 +1,3 @@
-//! What happens to the words: sent, changed while they wait, or taken away.
-
 use super::{Composer, Did};
 use crate::ui::{Shared, now, parts};
 use agentmind_desktop::app::{Choice, from_computer};
@@ -76,8 +74,7 @@ impl Composer {
         cx.notify();
     }
 
-    /// Enter. The box is empty at once, also while an earlier text is still on its way to the queue. The text goes into the
-    /// running turn where the agent can take it, unless the person wants that it `waits`.
+    /// The text goes into the running turn where the agent can take it, unless the person wants that it `waits`.
     pub(super) fn send(&mut self, waits: bool, window: &mut Window, cx: &mut Context<Self>) {
         let text = self.chooser.read(cx).whole(cx);
         let Some(id) = self.id().filter(|_| self.open() && !text.trim().is_empty() && !self.chooser.read(cx).adding())
@@ -123,8 +120,7 @@ impl Composer {
         cx.spawn_in(window, async move |_, cx| bring(&shared, &id, &page, cx).await).detach();
     }
 
-    /// The other way than Enter: the text in the box waits until the agent is done. From an empty box the first follow-up
-    /// that waits goes into the running turn.
+    /// The other way than Enter: a text waits, and from an empty box the first follow-up that waits goes now.
     pub(super) fn send_other(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if !self.chooser.read(cx).whole(cx).trim().is_empty() {
             return self.send(true, window, cx);
@@ -135,7 +131,7 @@ impl Composer {
         }
     }
 
-    /// Saves the new words of a waiting follow-up. The box goes back to the draft at once, and when they are refused, to them.
+    /// The box goes back to the draft at once, and when the new words are refused, to them.
     fn reword(&mut self, id: String, edit: Edit, named: Vec<Mentioned>, window: &mut Window, cx: &mut Context<Self>) {
         self.shared.drafts().edits.remove(&id);
         self.hold(cx);
@@ -273,7 +269,6 @@ impl Composer {
         );
     }
 
-    /// The button that was pressed for this follow-up, or for all of them, is at work.
     pub(super) fn runs(&self, followup: i64) -> bool {
         self.is_busy() && self.pressed == followup
     }
@@ -282,8 +277,7 @@ impl Composer {
         self.session.as_ref().is_some_and(|s| self.busy.contains(&s.id))
     }
 
-    /// Asks the engine in the background. `failed` begins the sentence for the person when it refuses, and `refused` puts back
-    /// what must not be lost, also without a window.
+    /// `failed` begins the sentence for the person. `refused` puts back what must not be lost, also without a window.
     pub(super) fn hand_over(
         &mut self,
         failed: &'static str,
@@ -325,8 +319,7 @@ impl Composer {
     }
 }
 
-/// Brings the texts of a session that left the box to the queue, one after the other. It goes on when the page or the window
-/// closes.
+/// One after the other. It goes on when the page or the window closes.
 pub(super) async fn bring(shared: &Shared, id: &String, page: &WeakEntity<Composer>, cx: &mut AsyncWindowContext) {
     if !shared.drafts().bring(id) {
         return;
