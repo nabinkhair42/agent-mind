@@ -60,6 +60,8 @@ fn a_session_that_finished_out_of_sight_is_unread_until_it_works_again() {
         "a teammate's work is not this person's"
     );
     assert!(!kept.notice(&busy, &at(State::Unknown), None, true), "its agent is silent, so nobody knows");
+    let silent = at(State::Unknown).map(|one| Arc::new(Session { was: Some(State::Working), ..(*one).clone() }));
+    assert!(kept.clone().notice(&silent, &free, None, true), "it finished while its agent was silent");
     assert!(kept.notice(&busy, &free, Some("seen"), true));
     assert_eq!(kept.unread.iter().collect::<Vec<_>>(), ["a", "b"]);
 

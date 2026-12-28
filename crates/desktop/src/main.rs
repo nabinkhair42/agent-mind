@@ -185,11 +185,25 @@ impl Main {
     fn read_alone(self: &Rc<Self>, cx: &mut App) {
         let Ok(shared) = self.shared.borrow().as_ref().cloned() else { return };
         let changes = self.changes.1.clone();
+        let mut before = shared.backend.seen();
         *self.alone.borrow_mut() = cx.spawn(async move |cx| {
             loop {
                 let backend = shared.backend.clone();
                 if let Ok(overview) = cx.background_spawn(async move { backend.overview() }).await {
-                    cx.update(|cx| ui::notify::see(&overview, &shared.layout, &shared.kept, cx));
+                    cx.update(|cx| {
+                        ui::notify::see(&overview, &shared.layout, &shared.kept, cx);
+                        let mut kept = shared.kept();
+                        let moved = before.as_ref().is_some_and(|before| {
+                            // Both, because the window compares only with what it saw itself.
+                            kept.moved(&before.sessions, &overview.sessions)
+                                | kept.notice(&before.sessions, &overview.sessions, None, false)
+                        });
+                        drop(kept);
+                        if moved {
+                            shared.save_kept(cx);
+                        }
+                    });
+                    before = Some(overview);
                 }
                 cx.background_executor().timer(ALONE).await;
                 if changes.recv().await.is_err() {

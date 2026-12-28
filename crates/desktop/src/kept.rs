@@ -191,7 +191,8 @@ impl Kept {
     /// need the person again. The one on the page gets no mark while the person is `here` and sees it. Says whether there
     /// were any.
     pub fn notice(&mut self, before: &[Arc<Session>], now: &[Arc<Session>], page: Option<&str>, here: bool) -> bool {
-        let worked = |s: &&Arc<Session>| s.computer.is_none() && Column::of(s) == Column::Working;
+        let works = |s: &Session| Column::of(s) == Column::Working || s.was == Some(State::Working);
+        let worked = |s: &&Arc<Session>| s.computer.is_none() && works(s);
         let worked: BTreeSet<&str> = before.iter().filter(worked).map(|s| s.id.as_str()).collect();
         let was = self.unread.clone();
         for session in now {
