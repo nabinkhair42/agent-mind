@@ -74,7 +74,9 @@ impl App {
         let mut there: HashMap<PathBuf, bool> = HashMap::new();
         let homes = self.folders.homes();
         let trees = worktrees::removed(&store).map_err(text)?;
+        let mut leads = store.leads().map_err(text)?;
         for session in &mut sessions {
+            session.lead = leads.remove(&session.id);
             if let Some(tree) = &mut session.worktree {
                 tree.ours = self.made(&tree.root);
             }

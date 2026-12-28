@@ -196,6 +196,13 @@ pub fn worktree(session: &Session, cx: &App) -> Option<impl IntoElement + use<>>
     )
 }
 
+pub fn control_room(session: &Session, cx: &App) -> Option<impl IntoElement + use<>> {
+    let words = words::control_room(session)?;
+    let icon = Icon::new(assets::IconName::Network).with_size(theme::MARK).text_color(cx.theme().muted_foreground);
+    let mark = div().id("control-room").flex_none().role(Role::Image).aria_label(words);
+    Some(mark.tooltip(move |window, cx| Tooltip::new(words).build(window, cx)).child(icon))
+}
+
 pub fn named(of: Option<Agent>, icon: Icon) -> impl IntoElement + use<> {
     let name = SharedString::from(words::agent(of).unwrap_or("Unknown agent"));
     div()

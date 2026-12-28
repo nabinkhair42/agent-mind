@@ -125,6 +125,7 @@ impl Board {
                                 .min_w_0()
                                 .gap(px(6.))
                                 .child(name_of(self.place_name(session), device.is_some(), session))
+                                .children(icons::control_room(session, cx))
                                 .children(icons::worktree(session, cx))
                                 .children(device.map(|device| computer(device, cx))),
                         )
@@ -187,6 +188,7 @@ fn pressable(session: &Session, more: &[&str]) -> Stateful<Div> {
     label.extend(words::computer(session));
     let worktree = words::worktree(session);
     label.extend(worktree.as_deref());
+    label.extend(words::control_room(session));
     label.extend(more);
     label.retain(|part| !part.is_empty());
     div()
@@ -278,6 +280,7 @@ pub(super) fn finished(
                                 .min_w_0()
                                 .gap(px(6.))
                                 .child(name_of(place, device.is_some(), session))
+                                .children(icons::control_room(session, cx))
                                 .children(icons::worktree(session, cx))
                                 .children(device.map(|device| computer(device, cx))),
                         )

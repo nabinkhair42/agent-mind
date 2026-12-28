@@ -70,7 +70,11 @@ pub(crate) fn runs(data: &Path, agent: Agent, session: &str, transcript: &Path) 
 }
 
 pub(crate) fn check(store: &Store, homes: &Homes, agent: Agent, session: &str, followup: &Claimed) -> Res<()> {
-    if !followup.by_person() && is_free(store, homes, agent, session)? { Err(KEPT.into()) } else { Ok(()) }
+    if !followup.by_person() && !followup.pushed && is_free(store, homes, agent, session)? {
+        Err(KEPT.into())
+    } else {
+        Ok(())
+    }
 }
 
 /// The same for whoever cannot wait: VS Code is not asked, and what it would refuse fails when it goes.

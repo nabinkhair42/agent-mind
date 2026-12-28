@@ -34,6 +34,7 @@ pub(crate) fn take_out(tx: &Transaction, id: &str) -> Result<()> {
         tx.execute("DELETE FROM source WHERE session = ?1", [owner.rsplit(['/', ':']).next().unwrap_or_default()])?;
     }
     tx.execute("DELETE FROM turn WHERE session = ?1", [id])?;
+    tx.execute("DELETE FROM mode_by WHERE owner = 'session:' || ?1", [id])?;
     tx.execute("DELETE FROM context WHERE session = 'session:' || ?1", [id])?;
     Ok(())
 }

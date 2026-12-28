@@ -200,6 +200,8 @@ pub(super) fn rows(page: Page, skills: &HashSet<String>) -> Rows {
         let other = m.model.as_deref().map(|model| words::model(model).to_string());
         let who = if m.goes_on { Some(words::speaker(m.agent).to_string()) } else { other };
         rows.extend(who.map(|who| goes_on(m.key, m.agent, &who)));
+        let mode = m.mode.map(|mode| What::Note(format!("Mode: {}", hide(&mode)).into()));
+        rows.extend(mode.map(|mode| row(m.key, usize::MAX - 1, 0, mode, Vec::new())));
         // Not the quotes that AgentMind put below it.
         let copy: Option<SharedString> = Some(if you { mention::sentence(own) } else { words })
             .filter(|words| !words.is_empty())

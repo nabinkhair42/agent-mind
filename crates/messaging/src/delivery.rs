@@ -6,8 +6,8 @@ mod arrived;
 use super::begin::{REFUSED, may_start};
 use super::queue::{chosen, command, commands, offered};
 use super::{
-    Agent, Error, Homes, LiveSession, Res, SCHEMA, acp, claude, codex, cut_off, data_folder, free, live_sessions, log,
-    modes, opencode, runs_itself, vscode,
+    Agent, Error, Homes, LiveSession, Res, SCHEMA, acp, claude, codex, cut_off, data_folder, free, lead, live_sessions,
+    log, opencode, runs_itself, unsure, vscode,
 };
 use crate::line::has;
 use crate::queue::{STARTS, THEIRS};
@@ -17,7 +17,7 @@ pub(crate) use add_on::{behind, let_go, mod_is_new, mod_says, not_behind, plugin
 use agentmind::ingest::Ingester;
 use agentmind::models::Choice;
 use agentmind::opencode::Database;
-use agentmind::store::Store;
+use agentmind::store::{Lead, Store};
 use agentmind::turns::Why;
 use agentmind::{attached, pictures, steps, turns};
 pub(crate) use arrived::{confirm, fail_abandoned, give_up, late};
@@ -130,8 +130,8 @@ fn refuse<'a>(
 fn hand_over(store: &Store, homes: &Homes, session: &LiveSession, followup: &Claimed) -> Res<()> {
     let Claimed { key, text, now, choice, .. } = followup;
     match session.agent {
-        // The person took "My device" back while it waited.
-        _ if !followup.by_person() && choice.mode.is_some() => Err(modes::NOT_YOURS.into()),
+        // The person took "My device" or the role back while it waited.
+        _ if let Err(why) = lead::may_choose(store, &session.session, followup) => Err(why),
         agent if let Err(why) = free::check(store, homes, agent, &session.session, followup) => Err(why),
         Agent::Codex => {
             // One that is not read yet is open, and its account is found by that.
@@ -300,8 +300,22 @@ pub(super) fn deliver_to(
             _ => None,
         };
         let Some(followup) = next else { continue };
+        let begins = agentmind::live::now();
         // A panic must not keep the follow-ups to other agents waiting.
         let result = catch_unwind(AssertUnwindSafe(|| send(session, &followup))).unwrap_or_else(|_| Err(UNSURE.into()));
+        let sure = |e: &Error| {
+            !matches!(e, Error::LastTurnFailed | Error::OtherAccount | Error::IdTaken) && !unsure(&e.to_string())
+        };
+        if let Err(e) = &result
+            && followup.chosen_by_agent()
+            && sure(e)
+        {
+            lead::without_choice(store, &session.session, &followup, &e.to_string())?;
+            continue;
+        }
+        if result.is_ok() {
+            lead::note_choice(store, &session.session, &followup, begins)?;
+        }
         let status = match &result {
             Ok(()) if followup.sender.is_none() && command(&followup.text).is_some() => "sent".to_string(),
             Ok(()) => "given".into(),
@@ -425,6 +439,12 @@ pub(super) struct Claimed {
     pub(super) sender: Option<String>,
     /// Another agent session here wrote it: it goes by the rules for the person's words, and does not count as theirs.
     told: bool,
+    /// The id of that session as the graph here knows it, with `session:`. Empty when nobody knows it.
+    pub(super) by: String,
+    /// It is the control room of this session.
+    pub(super) lead: Option<Lead>,
+    /// So it goes also into a session that works without checks.
+    pub(super) pushed: bool,
     pub(super) key: String,
     pub(super) now: bool,
     pub(super) choice: Choice,
@@ -433,6 +453,10 @@ pub(super) struct Claimed {
 impl Claimed {
     pub(super) fn by_person(&self) -> bool {
         self.sender.is_none() && !self.told
+    }
+
+    pub(super) fn chosen_by_agent(&self) -> bool {
+        self.sender.is_none() && self.told && self.choice != Choice::default()
     }
 }
 
@@ -456,10 +480,10 @@ fn claim_now(store: &Store, session: &str) -> Res<Option<Claimed>> {
 fn take(store: &Store, session: &str, next: &str, no_other: &str, now: &str) -> Res<Option<Claimed>> {
     let sql = format!(
         "UPDATE follow_up SET status = 'sending', now = {now}, claimed_at = unixepoch(), key = coalesce(key, lower(hex(randomblob(16))))
-         WHERE id = ({next}) AND NOT EXISTS (SELECT 1 FROM follow_up WHERE session = ?1 AND status IN ({no_other})) RETURNING id, text, iif({THEIRS}, sender, NULL), key, choice, told IS NOT NULL"
+         WHERE id = ({next}) AND NOT EXISTS (SELECT 1 FROM follow_up WHERE session = ?1 AND status IN ({no_other})) RETURNING id, text, iif({THEIRS}, sender, NULL), key, choice, told IS NOT NULL, coalesce(told, ''), coalesce(mark, '')"
     );
     let row = |r: &rusqlite::Row| {
-        Ok(Claimed {
+        let claimed = Claimed {
             id: r.get(0)?,
             text: r.get(1)?,
             sender: r.get(2)?,
@@ -467,9 +491,17 @@ fn take(store: &Store, session: &str, next: &str, no_other: &str, now: &str) -> 
             now: true,
             choice: chosen(r.get(4)?),
             told: r.get(5)?,
-        })
+            by: r.get(6)?,
+            lead: None,
+            pushed: false,
+        };
+        Ok((claimed, r.get::<_, String>(7)?))
     };
-    let taken = store.conn.query_row(&sql, [session], row).optional()?;
+    let mut taken = None;
+    if let Some((one, mark)) = store.conn.query_row(&sql, [session], row).optional()? {
+        let (lead, pushed) = if one.told { lead::role(store, &one.by, session, &mark)? } else { (None, false) };
+        taken = Some(Claimed { lead, pushed, ..one });
+    }
     if let Some(taken) = &taken {
         if taken.choice.model.is_some() {
             store.chose_model(session)?;

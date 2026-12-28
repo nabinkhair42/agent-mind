@@ -199,6 +199,7 @@ impl SessionView {
             content
                 .child(self.sessions(window, cx))
                 .children(account.map(|account| muted.child(account.name.clone())))
+                .children(icons::control_room(&self.session, cx))
                 .children(self.earlier(cx))
                 .children(self.worktree(cx))
         };

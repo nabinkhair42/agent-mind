@@ -90,7 +90,8 @@ impl Others {
         let sending =
             runtime.spawn(self.clone().send_all(team.clone(), store.clone(), folders.data.clone(), changed.clone()));
         let choosing = runtime.spawn(self.clone().share_choices(team.clone(), store.clone(), changed.clone()));
-        let asking = runtime.spawn(self.clone().ask_all(team.clone(), Store::open(&folders.graph())?));
+        let acts = (folders.clone(), store.clone(), agents.clone());
+        let asking = runtime.spawn(self.clone().ask_all(team.clone(), Store::open(&folders.graph())?, acts));
         let mut noted = None;
         let end = loop {
             if !wait(woken, PAUSE) {
@@ -197,7 +198,7 @@ impl Others {
     }
 
     /// For `agentmind ask`, which wrote them down here.
-    async fn ask_all(self: Arc<Self>, team: Arc<Team>, store: Store) {
+    async fn ask_all(self: Arc<Self>, team: Arc<Team>, store: Store, acts: (Folders, Arc<Mutex<Store>>, Arc<Agents>)) {
         let store = Arc::new(Mutex::new(store));
         loop {
             let asked = block_in_place(|| messaging::questions(&held(&store)).map_err(text));
@@ -205,11 +206,18 @@ impl Others {
                 eprintln!("agentmind: the questions for other computers cannot be read: {e}");
                 Vec::new()
             }) {
-                let (others, team, store) = (self.clone(), team.clone(), store.clone());
+                let (others, team, store, acts) = (self.clone(), team.clone(), store.clone(), acts.clone());
                 tokio::spawn(async move {
-                    let answer = match others.apart(&asked.computer) {
-                        Some(why) => Err(why),
-                        None => {
+                    let answer = match (others.apart(&asked.computer), &asked.act) {
+                        (_, Some((by, act))) if asked.computer.is_empty() => block_in_place(|| {
+                            let (folders, store, agents) = &acts;
+                            crate::lead::act(folders, store, agents, &format!("session:{by}"), &asked.session, act)
+                        }),
+                        (Some(why), _) => Err(why),
+                        (None, Some((by, act))) => {
+                            team.lead(&asked.computer, &asked.session, by, act).await.map_err(text)
+                        }
+                        (None, None) => {
                             team.ask_session(&asked.computer, &asked.session, &asked.text, false).await.map_err(text)
                         }
                     };
@@ -356,6 +364,13 @@ type Open = BTreeMap<String, Option<String>>;
 /// Keeps what is open on a computer, its system, and which of its sessions are in a worktree, for when it is offline, also after a
 /// restart here. `noted` saves writing the same again.
 fn note_open(store: &Store, near: &Near, noted: &mut HashMap<String, String>) {
+    let theirs = near.live.leads.as_deref().filter(|_| near.mine).unwrap_or_default();
+    // Without a version it has not said anything yet.
+    if !near.live.version.is_empty()
+        && let Err(e) = store.hear_leads(&near.peer.id, theirs)
+    {
+        eprintln!("agentmind: the control rooms of another device were not noted: {e}");
+    }
     let now = near.live.sessions.iter().map(|s| (s.session.clone(), graph::refusal(s).as_deref().map(clean)));
     let open: Option<Open> = if near.live.looks.is_empty() {
         Some(now.collect())

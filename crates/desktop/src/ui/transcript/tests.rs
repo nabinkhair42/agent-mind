@@ -48,6 +48,7 @@ pub(super) fn message(key: i64, who: &str, body: &str) -> agentmind_desktop::gra
         agent: None,
         goes_on: false,
         model: None,
+        mode: None,
     }
 }
 
@@ -150,6 +151,11 @@ fn one_quiet_line_says_who_goes_on_and_the_message_has_only_the_words_of_the_per
     };
     assert_eq!(read(&page(vec![model(false)])), ["Opus 5.5 goes on from here", "Now the tests"]);
     assert_eq!(read(&page(vec![model(true)]))[0], "Claude goes on from here", "one line for both");
+    let led = agentmind_desktop::graph::Message {
+        mode: Some("Auto, by Fix the cart".into()),
+        ..message(2, "user", "Now the tests")
+    };
+    assert_eq!(read(&page(vec![led])), ["Mode: Auto, by Fix the cart", "Now the tests"]);
 }
 
 #[test]

@@ -583,6 +583,27 @@ pub fn two_sessions_talk(here: &Here, ben: &Ben, other: &Arc<App>) {
     assert_eq!((one.began.session, one.other.session), (format!("session:{OPEN}"), ben.there.clone()));
     assert_eq!((one.began.computer, one.other.computer.as_deref(), one.open), (None, Some("ben"), true));
     assert!(one.said[1].words == "Which branch?" && !one.said[1].first, "{:?}", one.said);
+
+    // Its person makes it the control room. The device with the other session hears that, looks at it, and forgets it.
+    let (ana, bens) = (other.computers()[1].id.clone(), app.computers()[1].id.clone());
+    app.set_mine(&bens, true).unwrap();
+    other.set_mine(&ana, true).unwrap();
+    let leads = || its.lead_of(&its.theirs(&ana, OPEN).unwrap(), &format!("session:{THEIRS}")).unwrap().is_some();
+    let stop = || {
+        let act = agentmind::store::Act::Mode("No such mode".into());
+        agentmind_messaging::direct(&mine, Some(OPEN), &ben.there, &act, Duration::from_secs(30))
+            .unwrap_err()
+            .to_string()
+    };
+    assert!(!leads() && stop() == agentmind_messaging::NO_ROLE);
+    app.make_lead(&format!("session:{OPEN}"), true, false).unwrap();
+    assert!(app.make_lead(&ben.there, true, false).is_err(), "only on its own device");
+    assert!(until_true(20, &leads));
+    assert!(stop().contains("It cannot take this mode."), "{}", stop());
+    app.end_lead(&format!("session:{OPEN}")).unwrap();
+    assert!(until_true(20, &|| !leads()) && stop() == agentmind_messaging::NO_ROLE);
+    app.set_mine(&bens, false).unwrap();
+    other.set_mine(&ana, false).unwrap();
     // What comes next needs an empty queue.
     for store in [&mine, &its] {
         store.conn.execute("UPDATE follow_up SET status = 'sent', back = 0", []).unwrap();

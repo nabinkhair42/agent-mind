@@ -3,6 +3,7 @@ mod exchanges;
 mod facts;
 mod find;
 mod goes_on;
+mod leads;
 mod names;
 mod shown;
 mod tells;
@@ -14,6 +15,7 @@ pub use exchanges::{ASK, Exchange, MOST_SAID, Party, Said};
 pub use facts::{Does, does};
 pub use find::{FILLERS, States};
 pub use goes_on::{before, began_before, named_before, own_words};
+pub use leads::{Act, Lead};
 pub(crate) use names::put_names;
 pub use tells::{KEPT, REFUSED, TELL};
 use upgrade::{clean_again, upgrade};
@@ -62,6 +64,9 @@ CREATE TABLE IF NOT EXISTS worked(owner TEXT NOT NULL, at TEXT NOT NULL, PRIMARY
 -- An empty model says that the person chose one in AgentMind then.
 CREATE TABLE IF NOT EXISTS model_change(
   owner TEXT NOT NULL, at TEXT NOT NULL, model TEXT NOT NULL, PRIMARY KEY(owner, at)) WITHOUT ROWID;
+-- That a control room gave it another mode, in words.
+CREATE TABLE IF NOT EXISTS mode_by(
+  owner TEXT NOT NULL, at TEXT NOT NULL, words TEXT NOT NULL, PRIMARY KEY(owner, at)) WITHOUT ROWID;
 CREATE VIRTUAL TABLE IF NOT EXISTS node_fts USING fts5(
   label, body, content='node', content_rowid='rowid', tokenize='porter unicode61');
 ";

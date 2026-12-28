@@ -12,7 +12,7 @@ use std::path::Path;
 const NOW: Patience = Patience::new(Duration::ZERO, Duration::ZERO);
 
 /// `a` and `b` are sessions of Claude Code, `c` is one of Codex and `k` one that takes no messages.
-fn device(path: &Path, sessions: &[&str], other: &str, theirs: &[&str]) -> Store {
+pub(crate) fn device(path: &Path, sessions: &[&str], other: &str, theirs: &[&str]) -> Store {
     let mut store = Store::open(path).unwrap();
     store.update_team(&[other.into(), "sam".into()], &[]).unwrap();
     store.set_mine(other, true).unwrap();
@@ -37,7 +37,7 @@ fn open(store: &Store, states: &[(&str, &str)]) {
 }
 
 /// What the turn of a session of Claude Code gets at its next step.
-fn hears(store: &Store, session: &str) -> Option<String> {
+pub(crate) fn hears(store: &Store, session: &str) -> Option<String> {
     let next: Value = serde_json::from_str(&claude_next(store, session, true).unwrap()?).unwrap();
     assert_eq!((&next["now"], &next["asUser"]), (&true.into(), &false.into()));
     claude_done(store, next["id"].as_i64().unwrap(), "sent", "").unwrap();
@@ -57,7 +57,7 @@ fn codex_hears(store: &Store) -> Option<String> {
 }
 
 /// Takes all that waits for the other device there. Says why it was refused.
-fn carry(from: &Store, me: &str, to: &Store, other: &str) -> Vec<String> {
+pub(crate) fn carry(from: &Store, me: &str, to: &Store, other: &str) -> Vec<String> {
     let mut refused = Vec::new();
     while let Some(next) = next_for(from, other).unwrap() {
         let sender = Peer { id: me.into(), name: me.into(), synced_at: String::new() };

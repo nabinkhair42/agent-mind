@@ -1,6 +1,6 @@
 use super::{UNSURE, change, claim, claim_now, set_status, source};
 use crate::queue::{chosen, command};
-use crate::{Agent, Blocked, Res, SCHEMA, accounts, claude, data_folder, free};
+use crate::{Agent, Blocked, Res, SCHEMA, accounts, claude, data_folder, free, lead};
 use agentmind::models::Choice;
 use agentmind::store::Store;
 use agentmind::turns;
@@ -35,15 +35,22 @@ pub fn claude_next(store: &Store, session: &str, busy: bool) -> Res<Option<Strin
     })?;
     let next = loop {
         match if busy { claim_now(store, session)? } else { claim(store, session)? } {
-            Some(c) if !c.by_person() && works_free(store, session)? => {
+            Some(c) if !c.by_person() && !c.pushed && works_free(store, session)? => {
                 set_status(store, session, c.id, &format!("failed: {}", free::KEPT))?
             }
+            Some(c) if let Err(why) = lead::may_choose(store, session, &c) => {
+                lead::without_choice(store, session, &c, &why.to_string())?
+            }
             Some(c) => match holds(store, session, &c.choice)? {
-                Holds::Yes => break Some(c),
+                Holds::Yes => {
+                    lead::note_choice(store, session, &c, agentmind::live::now())?;
+                    break Some(c);
+                }
                 Holds::Later => {
                     set_status(store, session, c.id, "waiting")?;
                     break None;
                 }
+                Holds::No if c.chosen_by_agent() => lead::without_choice(store, session, &c, CLAUDE_KEEPS)?,
                 Holds::No => set_status(store, session, c.id, &format!("failed: {CLAUDE_KEEPS}"))?,
                 Holds::OtherAccount => {
                     set_status(store, session, c.id, &format!("failed: {}", Blocked::OpenElsewhere))?

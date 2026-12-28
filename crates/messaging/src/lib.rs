@@ -17,6 +17,7 @@ mod exchange;
 pub mod facts;
 mod free;
 pub mod github;
+mod lead;
 mod line;
 mod link;
 mod local;
@@ -59,6 +60,7 @@ use delivery::{
 pub use error::{Error, Res};
 pub use exchange::{COMMAND, Patience, TOOL, ask_session, reply};
 pub use free::KEPT;
+pub use lead::{NO_ROLE, NOT_FREED, direct, mode_id, note_mode, note_stop};
 pub use line::end_all as end_ours;
 pub use log::{Event, What, events, note, note_answers, note_of, report, speaker};
 pub use modes::session_modes;
@@ -74,7 +76,7 @@ use queue::{check, check_session, offered, signed};
 pub use resets::go_on_after_reset;
 pub use silent::{Does, tell_silent};
 pub use sizes::note_sizes;
-pub use tell::tell;
+pub use tell::{tell, tell_with};
 pub use vscode::OFF as VSCODE_OFF;
 
 use agentmind::live::{Answer, Did};

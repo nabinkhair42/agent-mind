@@ -12,6 +12,7 @@ use crate::{ANSWER_WAIT, ASIDE_WAIT, Error, Link, MESSAGE_WAIT, Res, Team};
 use agentmind::attached::Attached;
 use agentmind::live::{Answer, Live as Picture};
 use agentmind::models::{Choice, Pick};
+use agentmind::store::Act;
 use agentmind::team::Peer;
 use agentmind_changes::{Diff, Scope, is_id};
 use iroh::endpoint::{Connection, VarInt};
@@ -179,6 +180,12 @@ pub(crate) enum Ask {
         on: bool,
         ago: u64,
     },
+    /// Only for a computer whose `Live` has `leads`. `by` is the session of the asking one that is a control room.
+    Lead {
+        session: String,
+        by: String,
+        act: Act,
+    },
     /// Only for a turn that a picture of `Follow` named, and an older AgentMind names none.
     Stop {
         session: String,
@@ -305,6 +312,14 @@ pub(crate) fn check(ask: &Ask) -> Res<()> {
         Ask::Shell(wanted) => wanted.fits(),
         Ask::Give { file } => fits(&[&file.id, &file.name]),
         Ask::Choose { session, pick, .. } => fits(&[session]) && pick.choice().check().map(|()| true)?,
+        Ask::Lead { session, by, act } => {
+            let words = match act {
+                Act::Mode(mode) => mode.len(),
+                Act::Model(model, effort) => model.len() + effort.as_ref().map_or(0, String::len),
+                Act::Stop => 0,
+            };
+            fits(&[session, by]) && words <= MAX_ID
+        }
         Ask::FindFile { session, from, path } => fits(&[session]) && fits(&[from, path]),
         Ask::OpenFile { session, path, .. } => fits(&[session]) && fits(&[path]),
         Ask::Question { session, text, .. } => fits(&[session]) && !text.trim().is_empty() && text.len() <= MAX_TEXT,
@@ -340,7 +355,7 @@ pub(crate) fn said(name: &str, why: &str) -> String {
 fn patience(ask: &Ask) -> Duration {
     match ask {
         Ask::Question { aside: true, .. } => ASIDE_WAIT,
-        Ask::Question { .. } => ANSWER_WAIT,
+        Ask::Question { .. } | Ask::Lead { .. } => ANSWER_WAIT,
         _ => MESSAGE_WAIT,
     }
 }

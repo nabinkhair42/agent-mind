@@ -104,6 +104,9 @@ pub(super) fn upgrade(conn: &mut Connection) -> Result<()> {
 
 /// The messaging crate makes this table with the first follow-up.
 fn upgrade_follow_ups(tx: &Transaction) -> Result<()> {
+    if !lacks(tx, "question", "id")? && lacks(tx, "question", "act")? {
+        tx.execute_batch("ALTER TABLE question ADD COLUMN act TEXT")?;
+    }
     if lacks(tx, "follow_up", "id")? {
         return Ok(());
     }

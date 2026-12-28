@@ -13,7 +13,7 @@ use agentmind::ingest::Agent;
 use agentmind::live::Live as Picture;
 use agentmind::models::{Choice, Model, Pick};
 use agentmind::modes::{Modes, known, offered};
-use agentmind::store::{put_edge, put_node};
+use agentmind::store::{Lead, put_edge, put_node};
 use agentmind::team::{Batch, Row};
 use agentmind::usage::Limit;
 use agentmind_changes::{Diff, FileChange, Hunk, Kind, Line, LineKind, Scope};
@@ -91,6 +91,7 @@ impl Handler for App {
                 at: 7,
                 all: vec![("done".into(), Pick::Mode(known(Agent::Claude, "plan").unwrap()))],
             }),
+            leads: Some(vec![Lead { session: "done".into(), ..Lead::default() }]),
             joined: Some(Vec::new()),
             tells_steps: true,
             tells_context: true,

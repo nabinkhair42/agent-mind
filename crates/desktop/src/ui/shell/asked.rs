@@ -1,4 +1,5 @@
 use super::Shell;
+use crate::theme;
 use crate::ui::aside;
 use crate::ui::composer::other::go_on;
 use crate::ui::parts::{self, Toast, Tone};
@@ -6,13 +7,16 @@ use crate::ui::session_menu::{Asked, What, all_of};
 use crate::ui::settings::Page;
 use crate::ui::sidebar::Go;
 use crate::ui::{OpenSession, now};
-use agentmind_desktop::app::{Login, Reply, shown_path};
+use agentmind_desktop::app::{App as Backend, Login, Reply, shown_path};
 use agentmind_desktop::graph::Session;
 use agentmind_desktop::kept::project_pin;
 use agentmind_desktop::task::Source;
 use agentmind_desktop::words;
-use gpui_kit::component::WindowExt as _;
+use gpui_kit::component::switch::Switch;
+use gpui_kit::component::{WindowExt as _, h_flex, v_flex};
 use gpui_kit::*;
+use std::cell::Cell;
+use std::rc::Rc;
 use std::sync::Arc;
 
 const WORKTREE: &str = "worktree";
@@ -54,6 +58,7 @@ impl Shell {
                 return report(work, says, self.changed.clone(), window, cx);
             }
             What::Delete => return self.delete(session, window, cx),
+            What::Lead => return self.lead(session, window, cx),
             What::Happened => {
                 self.open_settings(Page::Diagnostics, window, cx);
                 let settings = self.settings.iter();
@@ -187,6 +192,53 @@ impl Shell {
             let _ = cx.update(|window, cx| toast.show(window, cx));
         })
         .detach();
+    }
+
+    /// No agent gets here: only a click gives the role, and only after this question.
+    fn lead(&mut self, session: Arc<Session>, window: &mut Window, cx: &mut Context<Self>) {
+        let this = cx.weak_entity();
+        if session.lead.is_some() {
+            let work = move |backend: &Backend| backend.end_lead(&session.id);
+            return self.set_lead(work, "It is no control room any more", window, cx);
+        }
+        let (all, frees) = (Rc::new(Cell::new(false)), Rc::new(Cell::new(false)));
+        window.open_alert_dialog(cx, move |alert, _, cx| {
+            let choose = |id: &'static str, words: &'static str, on: &Rc<Cell<bool>>| {
+                let (now, on) = (on.get(), on.clone());
+                let switch = Switch::new(id).accessibility_label(words).checked(now).on_click(move |now, window, _| {
+                    on.set(*now);
+                    window.refresh();
+                });
+                h_flex().w_full().gap(theme::NEAR).child(div().flex_1().min_w_0().child(words)).child(switch)
+            };
+            let choices = v_flex()
+                .w_full()
+                .gap(theme::NEAR)
+                .text_size(theme::BODY)
+                .child(choose("leads-all", "In all projects, not only in its own", &all))
+                .child(choose("leads-free", "It may turn on modes without checks", &frees));
+            let (this, session, all, frees) = (this.clone(), session.clone(), all.clone(), frees.clone());
+            parts::asking(alert, "Make this the control room?", words::ABOUT_LEADS, "Make it", cx).child(choices).on_ok(
+                move |_, window, cx| {
+                    let (id, all, frees) = (session.id.clone(), all.get(), frees.get());
+                    let work = move |backend: &Backend| backend.make_lead(&id, all, frees);
+                    let _ = this.update(cx, |this, cx| this.set_lead(work, "It is the control room now", window, cx));
+                    true
+                },
+            )
+        });
+    }
+
+    fn set_lead(
+        &self,
+        work: impl FnOnce(&Backend) -> Reply<()> + Send + 'static,
+        done: &'static str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let backend = self.shared.backend.clone();
+        let says = ["One moment", done, "That did not work"];
+        report(move || work(&backend).map(|()| String::new()), says, self.changed.clone(), window, cx);
     }
 
     fn archived(&self, id: &str, gone: bool, window: &mut Window, cx: &mut Context<Self>) {

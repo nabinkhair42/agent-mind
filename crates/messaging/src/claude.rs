@@ -18,7 +18,6 @@ use crate::agents::{
 use crate::delivery::{Claimed, deliver_to, waiting, with_pictures};
 use crate::facts::{Fact, Heard, Source, account_fact, fact, own_fact};
 use crate::line::{Line as _, end, has, keep};
-use crate::modes::NOT_YOURS;
 use crate::queue::STARTS;
 use crate::{
     Agent, AgentState, Blocked, CLAUDE_KEEPS, Command, Error, FollowUps, Homes, LiveSession, Res, Tell, caught_up,
@@ -279,9 +278,7 @@ fn deliver_ours(
 ) -> Res<usize> {
     live.retain(|session| caught_up(store, graph, &session.session));
     deliver_to(store, &live, |live, followup| {
-        if !followup.by_person() && followup.choice.mode.is_some() {
-            return Err(NOT_YOURS.into());
-        }
+        crate::lead::may_choose(store, &live.session, followup)?;
         free::check(store, homes, Agent::Claude, &live.session, followup)?;
         let job = jobs.get(&live.session);
         let done = free::around(&homes.data, &live.session, &followup.choice, || {
@@ -477,7 +474,8 @@ fn go_on(store: &Store, data: &Path, live: &LiveSession, job: Option<&Value>, fo
     }
     let modes = modes(&transcript)?;
     // What another session here wrote gives no right to read what a person sent: nothing is from "".
-    let reader = sender.or(text.starts_with(NOT_TYPED).then_some(""));
+    // The control room of the person leads it as it is, in the mode that they gave it.
+    let reader = sender.or((text.starts_with(NOT_TYPED) && !followup.pushed).then_some(""));
     let present = if reader.is_none() { goes_on_in(data, id, &transcript, &modes) } else { mode(&modes, false) };
     let freed = present == BYPASS;
     if freed && choice.mode.is_none() {

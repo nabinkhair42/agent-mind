@@ -36,6 +36,8 @@ pub struct Message {
     pub goes_on: bool,
     /// The model that the session goes on with from this question on, when it had another one before.
     pub model: Option<String>,
+    /// The mode in which a control room put the session before this message, and which one that was.
+    pub mode: Option<String>,
 }
 
 #[derive(Clone, PartialEq, Debug)]
@@ -287,6 +289,17 @@ fn with_work(conn: &Connection, session: &str, mut read: Vec<Timed>) -> Result<V
             let elsewhere = if elsewhere(conn, session, &to.said, &at)? { " (changed outside AgentMind)" } else { "" };
             to.message.model = Some(agentmind::models::name(&model) + elsewhere);
         }
+    }
+    let mut stmt = conn.prepare_cached(
+        "SELECT at, words FROM mode_by WHERE owner = ?1 AND at > ?2
+           AND at < coalesce((SELECT min(at) FROM edge WHERE dst = ?1 AND rel = 'said_in' AND at > ?3), '~') ORDER BY at",
+    )?;
+    let modes: Vec<(String, String)> =
+        stmt.query_map([session, &from, &to], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<Result<_>>()?;
+    for (at, words) in modes {
+        // The last one too, so that a change after it is seen before something else is said.
+        let next = read.partition_point(|one| one.said < at).min(read.len() - 1);
+        read[next].message.mode = Some(words);
     }
     // Until something else was said, which may be on the next page.
     let mut stmt = conn.prepare_cached(

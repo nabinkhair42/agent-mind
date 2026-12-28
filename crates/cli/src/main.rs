@@ -1,12 +1,17 @@
 use agentmind::ingest::Agent;
-use agentmind::store::{self, Store};
+use agentmind::models::Choice;
+use agentmind::store::{self, Act, Store};
 use agentmind::{accounts, mcp};
 use agentmind_engine::Folders;
 use agentmind_engine::app::{App, only_nearby};
 use agentmind_messaging as messaging;
 use std::path::Path;
+use std::time::Duration;
 
 type Res<T> = Result<T, Box<dyn std::error::Error>>;
+
+/// For what a control room wants of a session: below the 60 seconds that Codex gives a tool.
+const LIMIT: Duration = Duration::from_secs(45);
 
 const HELP: &str = "agentmind: a shared knowledge graph for your coding agents
 
@@ -24,9 +29,13 @@ const HELP: &str = "agentmind: a shared knowledge graph for your coding agents
                                       two minutes, and its own answer comes later by itself
   agentmind tell <session> <text>     give a session work or news, which gets a number: for a question use ask,
                                       because one in tell is answered late or never. You hear by itself what came of it
-  agentmind tell --quiet <session> <text>  the same without that
+  agentmind tell --quiet <session> <text>  the same without that. A control room can also give --mode, --model and
+                                      --effort, each with its value, before the session
   agentmind reply <ask:57> <text>     write in an exchange of your session: an answer, a question back, how far it is
   agentmind read <ask:57>             how far a question or work is, and what both said
+  agentmind mode <session> <mode>     the next three are for a control room, a role that only the person gives
+  agentmind model <session> <model> [effort]
+  agentmind stop <session>            stop the turn that it works on
   agentmind log [session]             what AgentMind did for your sessions, and what came of it
   agentmind mcp                       run as an MCP server for an agent
 
@@ -56,6 +65,9 @@ fn run() -> Res<()> {
         "ask",
         "tell",
         "reply",
+        "mode",
+        "model",
+        "stop",
         "log",
         "mcp",
         "claude-follow",
@@ -109,9 +121,44 @@ fn run() -> Res<()> {
             print!("{}", messaging::ask_session(&store, &homes, me.as_deref(), arg(1), &question, &messaging::COMMAND)?)
         }
         "tell" => {
-            let to = 1 + usize::from(["--notify", "--quiet"].contains(&arg(1)));
-            let text = args.get(to + 1..).unwrap_or_default().join(" ");
-            println!("{}", tell(&store, &folders, mcp::asker().as_deref(), arg(to), &text, arg(1) != "--quiet")?)
+            let (mut at, mut back, mut choice) = (1, true, Choice::default());
+            loop {
+                let value = || Some(arg(at + 1).to_string());
+                at += match arg(at) {
+                    "--notify" => 1,
+                    "--quiet" => {
+                        back = false;
+                        1
+                    }
+                    "--mode" => {
+                        choice.mode = value();
+                        2
+                    }
+                    "--model" => {
+                        choice.model = value();
+                        2
+                    }
+                    "--effort" => {
+                        choice.effort = value();
+                        2
+                    }
+                    _ => break,
+                };
+            }
+            let text = args.get(at + 1..).unwrap_or_default().join(" ");
+            println!("{}", tell(&store, &folders, mcp::asker().as_deref(), arg(at), &text, back, &choice)?)
+        }
+        "mode" | "model" | "stop" => {
+            let effort = Some(arg(3).to_string()).filter(|effort| !effort.is_empty());
+            let act = match command {
+                "stop" => Act::Stop,
+                _ if arg(2).is_empty() => {
+                    return Err(format!("name the {command}, as in: agentmind {command} <session> <{command}>").into());
+                }
+                "mode" => Act::Mode(args[2..].join(" ")),
+                _ => Act::Model(arg(2).into(), effort),
+            };
+            println!("{}", messaging::direct(&store, mcp::asker().as_deref(), arg(1), &act, LIMIT)?)
         }
         "reply" => {
             let words = args.get(2..).unwrap_or_default().join(" ");
@@ -243,9 +290,30 @@ fn act(folders: &Folders, name: &str, args: &mcp::Value, me: Option<&str>) -> Re
         mcp::ASK => {
             messaging::ask_session(&store, &folders.homes(), me, text("session")?, text("question")?, &messaging::TOOL)?
         }
-        mcp::TELL => tell(&store, folders, me, text("session")?, text("work")?, args["quiet"] != true)?,
+        mcp::TELL => {
+            let back = args["quiet"] != true;
+            tell(&store, folders, me, text("session")?, text("work")?, back, &chosen(args)?)?
+        }
+        mcp::STOP => messaging::direct(&store, me, text("session")?, &Act::Stop, LIMIT)?,
+        mcp::CHANGE => {
+            let Choice { mode, model, effort } = chosen(args)?;
+            let acts = mode.map(Act::Mode).into_iter().chain(model.map(|model| Act::Model(model, effort)));
+            let to = text("session")?;
+            let done: Vec<_> = acts
+                .map(|act| messaging::direct(&store, me, to, &act, LIMIT / 2).unwrap_or_else(|e| e.to_string()))
+                .collect();
+            if done.is_empty() {
+                return Err("Name a mode or a model.".into());
+            }
+            done.join("\n")
+        }
         _ => messaging::reply(&store, &folders.homes(), me, text("exchange")?, text("words")?)?,
     })
+}
+
+fn chosen(args: &mcp::Value) -> Res<Choice> {
+    let one = |key| mcp::text(args, key, false).map(|text| Some(text.to_string()).filter(|text| !text.is_empty()));
+    Ok(Choice { mode: one("mode")?, model: one("model")?, effort: one("effort")? })
 }
 
 /// The newest last, because the end is what stays on screen.
@@ -263,9 +331,17 @@ fn log(store: &Store, session: &str) -> Res<()> {
     Ok(())
 }
 
-fn tell(store: &Store, folders: &Folders, me: Option<&str>, session: &str, text: &str, back: bool) -> Res<String> {
+fn tell(
+    store: &Store,
+    folders: &Folders,
+    me: Option<&str>,
+    session: &str,
+    text: &str,
+    back: bool,
+    choice: &Choice,
+) -> Res<String> {
     let folder = std::env::current_dir()?.file_name().unwrap_or_default().to_string_lossy().into_owned();
-    let (number, node) = messaging::tell(store, &folders.homes(), me, &folder, session, text, back)?;
+    let (number, node) = messaging::tell_with(store, &folders.homes(), (me, &folder), session, text, back, choice)?;
     let title = store.about(&node)?.unwrap_or_default().1;
     Ok(format!(
         "{}\n\nTold {node}:\n{}{}",

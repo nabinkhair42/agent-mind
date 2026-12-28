@@ -3,8 +3,10 @@
 
 use crate::exchange::{begin, frame, takes};
 use crate::free::{KEPT, is_free};
+use crate::lead::{HOW, NO_ROLE, leads_any, mode_id};
 use crate::queue::agents_first;
 use crate::{Agent, Homes, Res, change, in_shell, signed, source};
+use agentmind::models::Choice;
 use agentmind::secrets;
 use agentmind::store::{Store, TELL};
 use agentmind::team::Way;
@@ -22,21 +24,41 @@ pub fn tell(
     text: &str,
     back: bool,
 ) -> Res<(i64, String)> {
+    tell_with(store, homes, (teller, folder), to, text, back, &Choice::default())
+}
+
+/// From a control room, which also chooses the model and the mode with which the session does this work and goes on.
+pub fn tell_with(
+    store: &Store,
+    homes: &Homes,
+    (teller, folder): (Option<&str>, &str),
+    to: &str,
+    text: &str,
+    back: bool,
+    choice: &Choice,
+) -> Res<(i64, String)> {
     let node = store.meant(to, teller.unwrap_or_default())??;
     if let Some(why) = store.never_goes_on(&node)? {
         return Err(format!("It cannot take work: {why} Nothing was sent. Read it instead, or ask your person.").into());
     }
-    if !takes(store, homes, &node)? {
-        return Err(format!("Refused: {KEPT} Nothing was sent. Ask your person to write there.").into());
+    let led = teller.map_or(Ok(None), |me| store.lead_of(&format!("session:{me}"), &node))?.is_some();
+    if *choice != Choice::default() && !led {
+        return Err(NO_ROLE.into());
     }
-    let (number, by) = begin(store, teller, folder, &node, TELL, text)?;
+    let mode = choice.mode.as_deref().map(|mode| mode_id(store, &node, mode)).transpose()?;
+    let choice = Choice { mode, ..choice.clone() };
+    choice.check()?;
+    if !takes(store, homes, &node, teller)? {
+        return Err(format!("Refused: {KEPT} Nothing was sent. {HOW}").into());
+    }
+    let (number, by) = begin(store, (teller, folder), &node, TELL, text, &choice)?;
     hears(store, homes, &by, number, back).map(|()| (number, node))
 }
 
 fn hears(store: &Store, homes: &Homes, teller: &str, number: i64, back: bool) -> Res<()> {
     let bare = teller.trim_start_matches("session:");
     let Some((path, _)) = source(store, bare)? else { return Ok(()) };
-    if !is_free(store, homes, Agent::of_source(&path), bare)? {
+    if leads_any(store, teller)? || !is_free(store, homes, Agent::of_source(&path), bare)? {
         store.conn.execute("UPDATE follow_up SET back = ?2 WHERE id = ?1", (number, back))?;
     }
     Ok(())

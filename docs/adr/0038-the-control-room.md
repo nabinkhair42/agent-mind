@@ -1,0 +1,49 @@
+# The person makes one session the control room of their others
+
+The owner wants one session that leads the others: it gives them work in whatever mode they are, also without checks, and can change that mode (29 December 2026). [Decision 0016](0016-modes.md) refuses that for words of an agent, because they would run without anybody looking. So it is a role that the person gives, and all other sessions stay as they were.
+
+- **Only a click gives it:** "Make this the control room" in the menu of a session, on the device with that session, after a question. No command and no tool can, and nothing that arrives from another device gives a role to a session here. There is one for each project, and one for all projects. The newest wins, also between two devices. A mark on the card and in the header shows it, and the same menu takes it back.
+- **What it may do** with every session of the person on their own devices: read it, ask it, give it work, stop it, and change its model, effort and mode. Its work goes into the running turn, also into a session without checks.
+- **Another mode comes with the work:** `agentmind tell --mode Auto <session> "<work>"`. For a session that AgentMind runs, `agentmind mode` counts at once where the agent can do that. The conversation shows "Mode: Auto, by Fix the cart". The session stays in that mode afterwards.
+- **A mode without checks** it turns on only when the person allowed that too, with a switch of its own in the question, off at first. A session that is in one already stays in it.
+- **Where a mode cannot be had, the work arrives all the same,** and the control room hears why.
+- **It answers no question for the person.** What the other session asks because of its mode, it still asks them. Each message keeps the line that no person typed it.
+- **Its own stop** does not hold back what it says next. A stop of the person does, as always.
+- **Sixty new exchanges in an hour,** where others have ten. An exchange still ends at 20 messages.
+
+The role is looked at on the device with the session that gets something, at the moment when it goes. So work that waits when the person takes the role back goes by the rules for every agent. A device hears of the roles on the person's other devices with the state of their sessions (`Live::leads`), and believes only a device that it calls "My device" ([decision 0017](0017-my-other-computer.md)). A session of a teammate is never led, and never leads.
+
+A control room that works without checks itself hears the answers in the exchanges that it began. Every other session without checks still reads them itself ([decision 0036](0036-two-sessions-talk.md)).
+
+## Considered options
+
+- **A switch in Settings for all sessions:** rejected. Then every agent could write to a session without checks.
+- **A mode only for the work, and the old one after it:** not now. Nobody can tell when work with questions back is over.
+- **Refuse work whose mode cannot be had:** rejected by the owner. The work matters more.
+
+## Consequences
+
+- **Whoever leads has the rights of all that it leads.** A page or a file that misleads the control room can make a session without checks do harm. The question says that its work runs there too.
+- **AgentMind believes the name that a command brings.** An agent that may run any command could start `agentmind` with the id of the control room in a variable, or change AgentMind's files. It can do all that a program of the person can, and that is not prevented here. A sandbox without AgentMind's folder is.
+- The role belongs to one session. A chat that goes on in another session, as after `/clear` or with another provider, begins without it.
+- A device that is offline when the person takes the role back hears it when it is there again. Until then the control room cannot reach it either, but work that already waits there can still go.
+
+## What it can do with each provider
+
+"Ours" is a session that AgentMind runs, also a closed one that it starts again.
+
+| | Work without a mode | Mode | Model | Stop |
+|---|---|---|---|---|
+| Claude Code, ours | into the turn | at once | at once while it works, else with the work | yes |
+| Claude Code, open with the add-on | into the turn | Plan with the work, else it keeps its own | with the work | yes |
+| Codex, ours or in its shared server | into the turn | with the work | with the work | yes |
+| Codex in a program of its own | first after the turn | keeps its own | keeps its own | no |
+| OpenCode | into the turn | with the work, its own agents | at once | yes |
+| Copilot in VS Code | into the turn | with the work | with the work | yes |
+| Copilot in a terminal, ours | into the turn where it can, else first | at once | with the work | yes |
+| Cursor, ours | first after the turn | at once, it has none without checks | with the work | yes |
+| Antigravity, Kiro, Grok Build, ours | into the turn | at once | with the work | yes |
+| The last five, open in their own window | waits, or fails with the reason | no | no | no |
+| Cline | no | no | no | no |
+
+A mode without checks that counts at once does so for Claude Code. The others of these take it with the work.

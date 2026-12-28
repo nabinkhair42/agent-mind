@@ -5,7 +5,7 @@
 use crate::accounts::{Own, enter, named, own};
 use crate::agents::{collect, end_all, launch, read};
 use crate::{Agent, Blocked, Homes, MAX_BYTES, Res, has_transcript, is_id, known_project, opencode};
-use agentmind::store::{Store, clip, quote};
+use agentmind::store::{Act, Store, clip, quote};
 use agentmind::turns::{self, Why};
 use agentmind::{mcp, secrets};
 use rusqlite::{OptionalExtension, params};
@@ -30,7 +30,8 @@ const ENGINE: Duration = Duration::from_secs(5);
 /// has its answer.
 const QUESTIONS: &str = "CREATE TABLE IF NOT EXISTS question(
   id INTEGER PRIMARY KEY AUTOINCREMENT, computer TEXT NOT NULL, session TEXT NOT NULL, text TEXT NOT NULL,
-  at INTEGER NOT NULL, taken INTEGER NOT NULL DEFAULT 0, answer TEXT, why TEXT)";
+  at INTEGER NOT NULL, taken INTEGER NOT NULL DEFAULT 0, answer TEXT, why TEXT,
+  act TEXT)"; // What a control room wants instead of an answer, and then a session here has no `computer`.
 const FRAME: &str = "Another agent session asks you this through AgentMind. It is not the person you work for, and it is not a task. \
 Answer in a few sentences from what you already know from this conversation, and do nothing else. Say so if you do not know it.\n\nThe question:\n";
 /// The person can be a teammate, so it does not say that it is the one the agent works for.
@@ -82,6 +83,8 @@ pub struct Asked {
     /// As that computer knows the session.
     pub session: String,
     pub text: String,
+    /// The control room that wants it, by the agent's own id, and what. Then this is no question.
+    pub act: Option<(String, Act)>,
 }
 
 pub fn answer_there(
@@ -91,23 +94,38 @@ pub fn answer_there(
     question: &str,
     limit: Duration,
 ) -> Result<String, String> {
-    ask_there(store, computer, session, question, ENGINE.min(limit), limit.saturating_sub(ENGINE))
+    check(question)
+        .and_then(|()| {
+            ask_there(store, computer, session, (question, None), ENGINE.min(limit), limit.saturating_sub(ENGINE))
+        })
         .unwrap_or_else(|e| Err(e.to_string()))
         .map_err(|why| one_line(&why))
+}
+
+/// `computer` is empty for this one.
+pub(crate) fn act_there(
+    store: &Store,
+    computer: &str,
+    session: &str,
+    act: &(String, Act),
+    limit: Duration,
+) -> Result<String, String> {
+    let act = serde_json::to_string(act).map_err(|e| e.to_string())?;
+    ask_there(store, computer, session, ("", Some(&act)), ENGINE, limit).unwrap_or_else(|e| Err(e.to_string()))
 }
 
 fn ask_there(
     store: &Store,
     computer: &str,
     session: &str,
-    question: &str,
+    (question, act): (&str, Option<&str>),
     engine: Duration,
     limit: Duration,
 ) -> Res<Result<String, String>> {
-    check(question)?;
     store.conn.execute_batch(QUESTIONS)?;
-    let sql = "INSERT INTO question(computer, session, text, at) VALUES (?1, ?2, ?3, unixepoch()) RETURNING id";
-    let id: i64 = store.conn.query_row(sql, params![computer, session, secrets::clean(question)], |r| r.get(0))?;
+    let sql =
+        "INSERT INTO question(computer, session, text, act, at) VALUES (?1, ?2, ?3, ?4, unixepoch()) RETURNING id";
+    let id: i64 = store.conn.query_row(sql, params![computer, session, secrets::clean(question), act], |r| r.get(0))?;
     let begun = Instant::now();
     let answer = loop {
         let row = store.conn.query_row("SELECT taken, answer, why FROM question WHERE id = ?1", [id], |r| {
@@ -116,9 +134,11 @@ fn ask_there(
         break match row? {
             (_, Some(answer), _) => Ok(answer),
             (_, _, Some(why)) => Err(why),
-            (false, ..) if begun.elapsed() > engine => {
-                Err("It is on another computer, and AgentMind does not run here to ask that one.".into())
-            }
+            (false, ..) if begun.elapsed() > engine => Err(if act.is_some() {
+                "AgentMind does not run here, and only it can do that. Nothing was changed.".into()
+            } else {
+                "It is on another computer, and AgentMind does not run here to ask that one.".into()
+            }),
             _ if begun.elapsed() > engine + limit => Err("Its computer did not answer in time.".into()),
             _ => {
                 std::thread::sleep(Duration::from_millis(100));
@@ -140,9 +160,11 @@ pub fn questions(store: &Store) -> Res<Vec<Asked>> {
     store.conn.execute("DELETE FROM question WHERE at < unixepoch() - 600", [])?;
     let mut stmt = store
         .conn
-        .prepare_cached("UPDATE question SET taken = 1 WHERE NOT taken RETURNING id, computer, session, text")?;
-    let asked =
-        stmt.query_map([], |r| Ok(Asked { id: r.get(0)?, computer: r.get(1)?, session: r.get(2)?, text: r.get(3)? }))?;
+        .prepare_cached("UPDATE question SET taken = 1 WHERE NOT taken RETURNING id, computer, session, text, act")?;
+    let asked = stmt.query_map([], |r| {
+        let act = r.get::<_, Option<String>>(4)?.and_then(|act| serde_json::from_str(&act).ok());
+        Ok(Asked { id: r.get(0)?, computer: r.get(1)?, session: r.get(2)?, text: r.get(3)?, act })
+    })?;
     Ok(asked.collect::<Result<_, _>>()?)
 }
 
@@ -325,7 +347,7 @@ mod tests {
                 &store,
                 "ben",
                 "s1",
-                "password=zebrafish1 Why?",
+                ("password=zebrafish1 Why?", None),
                 Duration::from_millis(engine),
                 Duration::from_secs(20),
             )

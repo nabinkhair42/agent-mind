@@ -7,7 +7,7 @@ use agentmind::live::{Answer, Doing, Live as Picture};
 use agentmind::models::{Choice, Model, Pick};
 use agentmind::modes::Modes;
 use agentmind::steps::{Output, Step};
-use agentmind::store::Does;
+use agentmind::store::{Act, Does, Lead};
 use agentmind::team::Peer;
 use agentmind::usage::{Breakdown, Limit};
 use agentmind_changes::{Diff, FileChange, Scope};
@@ -72,6 +72,10 @@ pub struct Live {
     /// For the next messages, also of finished sessions. Only the person's own computers hear it. An older one: None.
     #[serde(default)]
     pub choices: Option<Choices>,
+    /// Its sessions that are a control room. Only the person's own computers hear it. None from an older AgentMind, which
+    /// would only hang up when a control room wants something of a session there.
+    #[serde(default)]
+    pub leads: Option<Vec<Lead>>,
     /// An older AgentMind would only hang up when it is asked, as with the next ones.
     #[serde(default)]
     pub tells_steps: bool,
@@ -237,6 +241,11 @@ pub trait Handler: Send + Sync + 'static {
     }
     /// See `Ask::Choose`. Returns `Choices::at` after it. Only asked for a computer that this one `trusts`.
     fn choose(&self, _session: &str, _pick: Pick, _on: bool, _ago: u64, _sender: &Peer) -> Result<i64, String> {
+        Err(NOT_ACCEPTED.into())
+    }
+    /// What the control room `by`, a session of the sender, wants of a session here. Only asked for a computer that this one
+    /// `trusts`. Can take half a minute.
+    fn lead(&self, _session: &str, _by: &str, _act: &Act, _sender: &Peer) -> Result<String, String> {
         Err(NOT_ACCEPTED.into())
     }
     /// Ends one turn, by the name that a picture from `follow` gave it, and never another one.

@@ -41,7 +41,8 @@ pub fn enqueue_from(store: &Store, session: &str, sender: &Peer, text: &str, cho
     may_choose(store, sender, choice)?;
     let agent = arrives(store, session, sender, text)?;
     let (text, told) = named(store, "Follow-up", sender, text)?;
-    if told && choice.mode.is_some() {
+    let by = agent.as_ref().map_or("", |agent| &agent.by);
+    if told && choice.mode.is_some() && store.lead_of(by, &format!("session:{session}"))?.is_none() {
         return Err(modes::NOT_YOURS.into());
     }
     let told = agent.or(told.then(Told::default));
@@ -442,6 +443,7 @@ pub fn tend(store: &Store) -> Res<()> {
     fail_old(store)?;
     store.note_ends()?;
     tell::report(store)?;
+    crate::lead::go_on(store)?;
     log::tend(store)?;
     // The reader can have found that a session stopped or answered, and time ends a hold and some pauses.
     if let Some(folder) = data_folder(store) {

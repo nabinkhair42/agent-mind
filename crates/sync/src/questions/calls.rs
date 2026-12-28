@@ -6,6 +6,7 @@ use agentmind::live::{Answer, Live as Picture, MOST_STEPS, Now, now};
 use agentmind::models::{Choice, Model, Pick};
 use agentmind::modes::Modes;
 use agentmind::steps::{Output, Step};
+use agentmind::store::Act;
 use agentmind::usage::Breakdown;
 use agentmind_changes::{Diff, FileChange, Scope};
 use iroh::endpoint::VarInt;
@@ -144,6 +145,15 @@ impl Team {
     /// Returns `Choices::at` there. It counts once, also when it is told again.
     pub async fn choose(&self, computer: &str, session: &str, pick: &Pick, on: bool, ago: u64) -> Res<i64> {
         self.ask(computer, &Ask::Choose { session: session.into(), pick: pick.clone(), on, ago }).await
+    }
+
+    /// It counts only now, as with `stop`. Returns what came of it.
+    pub async fn lead(&self, computer: &str, session: &str, by: &str, act: &Act) -> Res<String> {
+        if self.live(computer).await?.leads.is_none() {
+            let name = self.name_of(computer).await;
+            return Err(format!("{name} has an older AgentMind, or does not call this device its own.").into());
+        }
+        self.ask(computer, &Ask::Lead { session: session.into(), by: by.into(), act: act.clone() }).await
     }
 
     /// It counts only now, so nothing is kept for one that cannot be reached.

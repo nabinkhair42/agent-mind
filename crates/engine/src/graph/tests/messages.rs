@@ -128,6 +128,9 @@ fn a_message_has_the_work_since_the_one_before_it() {
     let other = change("2026-03-01T10:04:00.000Z", "claude-sonnet-5");
     assert_eq!(other.as_deref(), Some("Claude Sonnet 5 (changed outside AgentMind)"), "nobody chose it here");
     store.conn.execute("DELETE FROM model_change", []).unwrap();
+    store.note_mode("b", "Auto, by Shop", agentmind::live::seconds("2026-03-01T10:04:00Z").unwrap()).unwrap();
+    let modes: Vec<_> = read(Place::Latest).into_iter().filter_map(|m| m.mode.map(|mode| (m.at, mode))).collect();
+    assert!(matches!(&modes[..], [(_, mode)] if mode == "Auto, by Shop"), "{modes:?}");
     let all = read(Place::Latest);
     let thought = |title: &str, ms, text| Some(Thought { title: title.into(), ms, text });
     assert_eq!(

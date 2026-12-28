@@ -5,6 +5,7 @@ use crate::graph::{self, Page, Place, Question};
 use agentmind::live::MOST_STEPS;
 use agentmind::pictures::Picture;
 use agentmind::store::{Exchange, Store, held};
+use agentmind::team::from_computer;
 use agentmind::usage::{self, Breakdown};
 use agentmind::{attached, pictures, steps};
 use agentmind_sync::{self as sync, Near};
@@ -265,6 +266,26 @@ impl App {
 
     pub fn all_exchanges(&self) -> Reply<Vec<Exchange>> {
         self.graph()?.store().exchanges(None).map_err(text)
+    }
+
+    /// Only after a click of the person, for a session of this device (ADR 0038). `all`: not only in its project. `frees`: it
+    /// may turn on modes without checks.
+    pub fn make_lead(&self, session: &str, all: bool, frees: bool) -> Reply<()> {
+        if from_computer(session).is_some() {
+            return Err("This can only be done on the device with the session.".into());
+        }
+        if !self.graph()?.store().make_lead(bare(session), all, frees).map_err(text)? {
+            return Err("This session has no project, so it can only lead in all projects.".into());
+        }
+        self.team.tell();
+        Ok(())
+    }
+
+    /// Counts at once here, and on another device of the person as soon as that is online.
+    pub fn end_lead(&self, session: &str) -> Reply<()> {
+        self.graph()?.store().end_lead(bare(session)).map_err(text)?;
+        self.team.tell();
+        Ok(())
     }
 
     pub fn questions(&self, session: &str, from: Option<i64>) -> Reply<Vec<Question>> {

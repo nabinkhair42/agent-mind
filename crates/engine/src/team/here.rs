@@ -13,7 +13,7 @@ use agentmind::modes::Modes;
 use agentmind::pictures;
 use agentmind::secrets::clean;
 use agentmind::steps::{Output, Step, record, stretch};
-use agentmind::store::{Store, held};
+use agentmind::store::{Act, Store, held};
 use agentmind::team::Peer;
 use agentmind::usage::{self, Breakdown};
 use agentmind_changes::{self as changes, Diff, FileChange, Scope};
@@ -137,6 +137,11 @@ impl Handler for Here {
         Ok(self.choices.pick(&self.folders, session, pick, on, ago, Some(&sender.id)))
     }
 
+    fn lead(&self, session: &str, by: &str, act: &Act, sender: &Peer) -> Reply<String> {
+        let by = held(&self.store).theirs(&sender.id, by).map_err(text)?;
+        crate::lead::act(&self.folders, &self.store, &self.agents, &by, session, act)
+    }
+
     fn stop(&self, session: &str, turn: &str) -> Reply<()> {
         self.agents.keeper.stop(&own(session), || stop(&self.folders, session, turn))?;
         self.agents.wake();
@@ -242,6 +247,7 @@ impl Handler for Here {
             chooses: true,
             switches: true,
             modes: true,
+            leads: Some(store.own_leads().unwrap_or_default()),
             choices: Some(self.choices.of_here(|id| store.is_mine(id).unwrap_or(false))),
             takes_files: true,
             limits,

@@ -15,7 +15,7 @@ use rusqlite::{OptionalExtension, Result, params};
 pub const TELL: &str = "tell:";
 
 /// Why nobody but its person can give a session work. A piece of work that ended so was refused, and did not fail.
-pub const KEPT: &str = "This session works without checks, so only its person can write to it.";
+pub const KEPT: &str = "This session works without checks, so only its person and their control room can write to it.";
 pub const REFUSED: &str = "Only the person at that computer can go on with this session.";
 
 /// How long a session that is free says nothing until its last words count as its answer: in seconds, when its agent

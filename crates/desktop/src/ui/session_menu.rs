@@ -1,7 +1,7 @@
 use super::popup::{At, Item, Row, Take};
 use super::{Shared, folder};
 use agentmind_desktop::app::{Other, hide, shown_path};
-use agentmind_desktop::graph::{Session, State};
+use agentmind_desktop::graph::{Agent, Session, State};
 use agentmind_desktop::kept::{project_pin, stays};
 use agentmind_desktop::task::forks;
 use agentmind_desktop::words;
@@ -32,6 +32,8 @@ pub enum What {
     Remove,
     Restore,
     Happened,
+    /// Gives the session the role of the control room after a question, or takes it back.
+    Lead,
     /// Sends the last message again that got no answer. On its card only.
     SendAgain,
     Delete,
@@ -71,6 +73,7 @@ pub fn face(what: What, id: &str, shared: &Shared) -> (&'static str, Icon) {
         What::Remove => ("Remove worktree", IconName::Trash),
         What::Restore => ("Restore worktree", IconName::FolderDown),
         What::Happened => ("What happened here", IconName::Activity),
+        What::Lead => (words::LEADS, IconName::Network),
         What::SendAgain => ("Send again", IconName::RefreshCw),
         What::Delete => ("Delete", IconName::Trash),
         What::NewTask => ("New task here", IconName::Plus),
@@ -191,6 +194,16 @@ pub fn rows<T: EventEmitter<Asked>>(from: &Entity<T>, session: &Session, shared:
     rows.extend([Row::Rule, item(What::Archive, Some("A"), stays(session).filter(|_| !archived))]);
     // A teammate's session is theirs to delete, and what happened there only their device knows.
     if session.computer.is_none() {
+        // Cline runs none of our commands and takes no messages.
+        if session.agent.is_some_and(|agent| agent != Agent::Cline) {
+            let row = item(What::Lead, None, None);
+            rows.push(match row {
+                Row::Item(item) if session.lead.is_some() => {
+                    Row::Item(Item { name: words::LEADS_NO_MORE.into(), ..item })
+                }
+                row => row,
+            });
+        }
         rows.push(item(What::Happened, None, None));
         rows.extend([Row::Rule, item(What::Delete, None, busy(session).then_some("Stop it first"))]);
     }

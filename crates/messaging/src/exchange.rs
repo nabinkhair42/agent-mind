@@ -2,6 +2,7 @@
 //! message is a row of the queue, and goes into the turn that runs like all that an agent of the same person writes.
 
 use crate::free::{KEPT, is_free, known_free};
+use crate::lead::{HOW, leads_any, role};
 use crate::outgoing::insert_to;
 use crate::queue::insert;
 use crate::{Agent, Homes, Res, SCHEMA, ask, change, in_shell, signed, source, starts_again};
@@ -14,6 +15,8 @@ use std::time::{Duration, Instant};
 
 /// In an hour, from one session. Two agents that answer each other would go on for ever.
 const MOST: i64 = 10;
+/// The same for a control room.
+const MOST_LED: i64 = 60;
 /// Stands for the number of a row until it is saved. No text has it: it is of nobody's use, and taken out.
 pub(crate) const NUMBER: char = '\u{e000}';
 const UNKNOWN: &str = "AgentMind cannot tell which session you are, so nothing was sent. Only the two sessions of an exchange can \
@@ -99,8 +102,9 @@ pub(crate) fn runs_here(text: String) -> String {
     format!("{words}{}", frame.replace("`agentmind reply ", &format!("`{} reply ", in_shell())))
 }
 
-/// Whether the session with this id in the graph can take a message, or why not. False for one that works without checks.
-pub(crate) fn takes(store: &Store, homes: &Homes, node: &str) -> Res<bool> {
+/// Whether the session with this id in the graph can take a message of the session `by`, or why not. False for one that
+/// works without checks, but for its control room.
+pub(crate) fn takes(store: &Store, homes: &Homes, node: &str, by: Option<&str>) -> Res<bool> {
     let bare = node.trim_start_matches("session:");
     if let Some((computer, name, _)) = store.owner(node)? {
         if store.apart(&computer)?.is_some() {
@@ -114,15 +118,16 @@ pub(crate) fn takes(store: &Store, homes: &Homes, node: &str) -> Res<bool> {
     else {
         return Err("It cannot take work: its agent takes no messages. Nothing was sent.".into());
     };
-    Ok(!is_free(store, homes, agent, bare)?)
+    let led = by.map_or(Ok(None), |by| store.lead_of(&format!("session:{by}"), node))?.is_some();
+    Ok(led || !is_free(store, homes, agent, bare)?)
 }
 
-fn save(store: &Store, node: &str, text: &str, told: &Told) -> Res<i64> {
+fn save(store: &Store, node: &str, text: &str, told: &Told, choice: &Choice) -> Res<i64> {
     let bare = node.trim_start_matches("session:");
     if store.owner(node)?.is_some() {
-        insert_to(store, bare, text, &Choice::default(), Some(told))
+        insert_to(store, bare, text, choice, Some(told))
     } else {
-        insert(store, bare, text, None, Some(told), &Choice::default())
+        insert(store, bare, text, None, Some(told), choice)
     }
 }
 
@@ -130,11 +135,11 @@ fn save(store: &Store, node: &str, text: &str, told: &Told) -> Res<i64> {
 // shortcut: two of them at the same moment can both be the last one, count in the step that saves once that matters.
 pub(crate) fn begin(
     store: &Store,
-    me: Option<&str>,
-    folder: &str,
+    (me, folder): (Option<&str>, &str),
     node: &str,
     kind: &str,
     words: &str,
+    choice: &Choice,
 ) -> Res<(i64, String)> {
     let id = format!("{kind}{NUMBER}");
     let (by, name) = writer(store, me, folder, &id)?;
@@ -142,12 +147,13 @@ pub(crate) fn begin(
     // What came from another device can have no id of a session either.
     let sql = "SELECT count(*) FROM follow_up WHERE told = ?1 AND sender IS NULL AND again IS NULL AND at > unixepoch() - 3600
                  AND (mark IS NULL OR mark LIKE 'tell:%' OR mark LIKE 'ask:%')";
-    if store.conn.query_row(sql, [&by], |r| r.get::<_, i64>(0))? >= MOST {
-        return Err(format!("Limit reached: this session told or asked others something {MOST} times in the last hour. Nothing was sent. Leave the rest to your person.").into());
+    let most = if leads_any(store, &by)? { MOST_LED } else { MOST };
+    if store.conn.query_row(sql, [&by], |r| r.get::<_, i64>(0))? >= most {
+        return Err(format!("Limit reached: this session told or asked others something {most} times in the last hour. Nothing was sent. Leave the rest to your person.").into());
     }
     let text = compose(&name, words, &frame(Way::Begins, (!by.is_empty()).then_some(&*id)))?;
     let told = Told { by: by.clone(), thread: Some(id.clone()), mark: Some(id), kept: false };
-    Ok((save(store, node, &text, &told)?, by))
+    Ok((save(store, node, &text, &told, choice)?, by))
 }
 
 fn compose(name: &str, words: &str, frame: &str) -> Res<String> {
@@ -168,16 +174,17 @@ pub fn reply(store: &Store, homes: &Homes, me: Option<&str>, id: &str, words: &s
             "The other agent did not say which session it is, so nobody can reply to it. Nothing was sent.".into()
         );
     }
-    let free = !takes(store, homes, &to.session)?;
-    if free && first {
-        return Err(format!("Refused: {KEPT} Nothing was sent.").into());
-    }
     let way = if first { Way::GoesOn } else { Way::Answers };
     let mark = Mark::write(way, &one.id, &NUMBER.to_string());
+    let bare = to.session.trim_start_matches("session:");
+    let free = !takes(store, homes, &to.session, Some(me))? && !role(store, &format!("session:{me}"), bare, &mark)?.1;
+    if free && first {
+        return Err(format!("Refused: {KEPT} Nothing was sent. {HOW}").into());
+    }
     let (by, name) = writer(store, Some(me), "", &mark)?;
     let text = compose(&name, words, &frame(way, Some(&one.id)))?;
     let told = Told { by, thread: Some(key.clone()), mark: Some(mark), kept: free };
-    let number = save(store, &to.session, &text, &told)?;
+    let number = save(store, &to.session, &text, &told, &Choice::default())?;
     if first && !one.question {
         // From now on the end of what follows is meant.
         let sql = "UPDATE follow_up SET back = iif(id = ?2, 1, NULL) WHERE thread = ?1 AND (id = ?2 OR back = 1)
@@ -186,13 +193,23 @@ pub fn reply(store: &Store, homes: &Homes, me: Option<&str>, id: &str, words: &s
     }
     let left = MOST_SAID - one.said.iter().filter(|said| !said.end).count() - 1;
     let how = if free {
-        "That session works without checks, so it gets no words of another agent. It reads this when it looks."
+        "That session works without checks and is no control room, so it gets no words of another agent. It reads this when it looks."
     } else if !first && !store.takes_questions(&to.session)? {
         "That session is not open or cannot go on now, and gets this when it is and does. Go on with your work."
     } else {
         "It goes to that session at its next step, or first when that is free. Go on with your work, and do not wait."
     };
     Ok(format!("Sent in {}. {how} {left} messages are left in this exchange.", one.id))
+}
+
+/// AgentMind answers for a session of this device in one of its exchanges.
+pub(crate) fn says(store: &Store, session: &str, key: &str, words: &str) -> Res<()> {
+    let Some(one) = store.exchange(key)?.filter(|one| one.open && !one.began.session.is_empty()) else { return Ok(()) };
+    let mark = Mark::write(Way::Answers, &one.id, &NUMBER.to_string());
+    let (by, name) = writer(store, Some(session), "", &mark)?;
+    let text = compose(&name, words, &frame(Way::Answers, Some(&one.id)))?;
+    let told = Told { by, thread: Some(key.into()), mark: Some(mark), kept: false };
+    save(store, &one.began.session, &text, &told, &Choice::default()).map(drop)
 }
 
 /// Whether somebody can still write in it.
@@ -234,7 +251,7 @@ pub(crate) fn arrives(store: &Store, session: &str, sender: &Peer, text: &str) -
         (Some(one), _) if fits(one) => writes(one)?,
         _ => return Err(format!("Only the two sessions of {} can write in it.", mark.id).into()),
     }
-    let kept = mark.way == Way::Answers && known_free(store, session)?;
+    let kept = mark.way == Way::Answers && !role(store, &by, session, raw)?.1 && known_free(store, session)?;
     Ok(Some(Told { by, thread: Some(key), mark: Some(raw.into()), kept }))
 }
 
@@ -274,7 +291,9 @@ pub fn ask_session(
     }
     let later = match waits(store, &key)? {
         Waits::Never => "It will not answer itself.".into(),
-        _ if known_free(store, me.unwrap_or_default())? => {
+        _ if known_free(store, me.unwrap_or_default())?
+            && !leads_any(store, &format!("session:{}", me.unwrap_or_default()))? =>
+        {
             format!(
                 "You work without checks, so its own answer does not come by itself. Look for it later: `{} read {key}`.",
                 in_shell()
@@ -299,12 +318,12 @@ fn asks_itself(
     let known = me.map_or(Ok(None), |me| store.about(&format!("session:{me}")))?;
     if known.is_none_or(|(id, ..)| id.starts_with("session:@"))
         || !store.takes_questions(node)?
-        || !takes(store, homes, node).unwrap_or(false)
+        || !takes(store, homes, node, me).unwrap_or(false)
     {
         return Ok(None);
     }
     // After too many of them a copy still answers.
-    let Ok((number, _)) = begin(store, me, "", node, ASK, question) else { return Ok(None) };
+    let Ok((number, _)) = begin(store, (me, ""), node, ASK, question, &Choice::default()) else { return Ok(None) };
     // Until then the command takes the answer, and not the turn that runs it.
     let sql = "UPDATE follow_up SET back = unixepoch() + ?2 WHERE id = ?1";
     store.conn.execute(sql, params![number, patience.own.as_secs() as i64 + 1])?;
@@ -353,4 +372,4 @@ fn its_own(store: &Store, key: &str, node: &str) -> Res<Option<String>> {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

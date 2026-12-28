@@ -104,6 +104,20 @@ pub fn worktree(session: &Session) -> Option<String> {
     })
 }
 
+pub const LEADS: &str = "Make this the control room";
+pub const LEADS_NO_MORE: &str = "Take back the control room";
+
+pub fn control_room(session: &Session) -> Option<&'static str> {
+    Some(match session.lead.as_ref()?.project {
+        Some(_) => "Control room of its project",
+        None => "Control room of all projects",
+    })
+}
+
+pub const ABOUT_LEADS: &str = "It can read, ask and stop your other sessions, give them work, and change their model and mode, on all \
+your own devices. Its work also runs in a session that works without checks. What a session asks you, it still asks you. \
+You can take this back at any time.";
+
 pub fn branch(name: &str) -> String {
     let short = ["refs/heads/", "refs/remotes/"].iter().find_map(|kind| name.strip_prefix(kind));
     if name == "HEAD" { "This commit".into() } else { shown_path(short.unwrap_or(name)) }

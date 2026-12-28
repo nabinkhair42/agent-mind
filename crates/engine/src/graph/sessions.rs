@@ -3,7 +3,7 @@ use agentmind::accounts::{self, Login};
 use agentmind::models::{self, Choice};
 use agentmind::pictures;
 use agentmind::secrets::clean;
-use agentmind::store::{self, Store, clip, held};
+use agentmind::store::{self, Lead, Store, clip, held};
 use agentmind::team::{told_agent, writer};
 use agentmind::turns::Why;
 use agentmind::worktree;
@@ -140,6 +140,8 @@ pub struct Session {
     /// Set when the state is that of an earlier session, because it still works, waits for the person or has follow-ups, and
     /// the newest one does not.
     pub speaks: Option<Arc<Speaks>>,
+    /// Its person made it a control room, on this device or on another one of theirs.
+    pub lead: Option<Lead>,
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]

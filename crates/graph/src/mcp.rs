@@ -90,7 +90,9 @@ pub const ASK: &str = "ask_session";
 pub const TELL: &str = "tell_session";
 const REPLY: &str = "reply";
 const EXCHANGE: &str = "read_exchange";
-const ACTS: [&str; 3] = [ASK, TELL, REPLY];
+pub const CHANGE: &str = "change_session";
+pub const STOP: &str = "stop_session";
+const ACTS: [&str; 5] = [ASK, TELL, REPLY, CHANGE, STOP];
 
 /// See `docs/agents.md`. Claude Code is last, because it can have started one of the others.
 pub const ASKERS: [&str; 4] =
@@ -190,6 +192,10 @@ fn tools() -> Value {
     let project = json!({"type": "string", "description": "Part of a project name. Leave out for all projects."});
     let read_only = json!({"readOnlyHint": true});
     let writes = json!({"readOnlyHint": false, "destructiveHint": false});
+    let session = json!({"type": "string", "description": "What the person called it, or its id."});
+    let mode = json!({"type": "string", "description": "Only a control room. The mode it works in from then on, by its name, such as Auto."});
+    let model = json!({"type": "string", "description": "Only a control room. The model, by its id."});
+    let effort = json!({"type": "string", "description": "Only a control room, with a model. How hard it thinks, such as high."});
     json!({"tools": [
         {
             "name": "recent_work",
@@ -234,7 +240,21 @@ fn tools() -> Value {
             "inputSchema": {"type": "object", "properties": {
                 "session": {"type": "string", "description": "What the person called it, or its id."},
                 "work": {"type": "string", "description": "It gets these words and nothing of your conversation: what it is about, the goal, the files, the limits and what to hand back."},
-                "quiet": {"type": "boolean", "description": "True when you do not want to hear what came of it."}}, "required": ["session", "work"]},
+                "quiet": {"type": "boolean", "description": "True when you do not want to hear what came of it."},
+                "mode": mode, "model": model, "effort": effort}, "required": ["session", "work"]},
+            "annotations": writes
+        },
+        {
+            "name": CHANGE,
+            "description": "Change the mode or the model of another session while it works. Only for a control room, a role that the person gives your session in AgentMind. No agent can give it. A session that takes a change only with a message says so: then give it with tell_session.",
+            "inputSchema": {"type": "object", "properties": {
+                "session": session, "mode": mode, "model": model, "effort": effort}, "required": ["session"]},
+            "annotations": writes
+        },
+        {
+            "name": STOP,
+            "description": "Stop the turn that another session works on. Only for a control room.",
+            "inputSchema": {"type": "object", "properties": {"session": session}, "required": ["session"]},
             "annotations": writes
         },
         {
@@ -280,7 +300,7 @@ mod tests {
             String::from_utf8(out).unwrap().lines().map(|l| serde_json::from_str(l).unwrap()).collect();
         assert_eq!(replies.len(), 4);
         assert_eq!(replies[0]["result"]["protocolVersion"], "2025-06-18");
-        assert_eq!(replies[1]["result"]["tools"].as_array().unwrap().len(), 8);
+        assert_eq!(replies[1]["result"]["tools"].as_array().unwrap().len(), 10);
         assert_eq!(replies[2]["result"]["isError"], false, "{}", replies[2]);
         assert_eq!(replies[3]["error"]["code"], -32601);
     }

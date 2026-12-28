@@ -13,8 +13,8 @@ use agentmind::team::Peer;
 use agentmind_messaging::{
     Agent, Command, Homes, LiveSession, SILENCE, What, any_claude_account, commands, deliver, end_ours, enqueue,
     enqueue_command, enqueue_from, enqueue_with, events, finished_commands, listen, live_sessions, permit, queued,
-    send_now, set_any_claude_account, start_from, start_in, start_typed, stop, task_commands, tell, tend, turn_model,
-    turn_to,
+    send_now, set_any_claude_account, start_from, start_in, start_typed, stop, task_commands, tell, tell_with, tend,
+    turn_model, turn_to,
 };
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
@@ -167,6 +167,7 @@ fn claude_code_runs_on_a_line_of_ours() {
     a_command_begins_a_task_and_wakes_a_finished_session(&mut lab, &project);
     a_question_and_its_answer(&mut lab);
     a_mode_with_checks_ends_the_one_without(&mut lab);
+    a_control_room_leads_one_without_checks(&mut lab);
     a_model_reaches_the_running_turn_and_the_next_program(&mut lab);
     a_stop_is_checked(&mut lab);
     another_account_is_asked_for(&mut lab);
@@ -339,6 +340,32 @@ fn a_mode_with_checks_ends_the_one_without(lab: &mut Lab) {
     enqueue_from(&lab.store, &id, &sam, "from Sam", &Choice::default()).unwrap();
     assert_eq!(lab.deliver(), 1, "{}", lab.last(&id));
     lab.rests(&id);
+}
+
+fn a_control_room_leads_one_without_checks(lab: &mut Lab) {
+    let (leads, id) = (lab.finished(&[]), lab.finished(&[]));
+    let mode = |mode: &str| Choice { mode: Some(mode.into()), ..Choice::default() };
+    enqueue_with(&lab.store, &id, "one", &mode("bypassPermissions")).unwrap();
+    assert_eq!(lab.deliver(), 1, "{}", lab.last(&id));
+    lab.rests(&id);
+    let give = |lab: &Lab, choice: &Choice| {
+        tell_with(&lab.store, &lab.homes, (Some(&leads), "shop"), &id, "Build it", false, choice)
+            .map_err(|e| e.to_string())
+    };
+    assert!(give(lab, &Choice::default()).unwrap_err().contains("control room"));
+    lab.store.make_lead(&leads, true, false).unwrap();
+    let starts = lab.starts();
+    give(lab, &Choice::default()).unwrap();
+    assert_eq!(lab.deliver(), 1, "{}", lab.last(&id));
+    lab.rests(&id);
+    let free = lab.homes.data.join("free").join(&id);
+    assert_eq!((lab.starts(), free.exists()), (starts, true), "the same program, and it stays without checks");
+    assert!(lab.read("said").lines().last().unwrap().contains("Build it"));
+    give(lab, &mode("Plan")).unwrap();
+    assert_eq!(lab.deliver(), 1, "{}", lab.last(&id));
+    lab.rests(&id);
+    assert!(!free.exists() && lab.read("got").contains(r#""mode":"plan""#));
+    lab.store.end_lead(&leads).unwrap();
 }
 
 fn a_model_reaches_the_running_turn_and_the_next_program(lab: &mut Lab) {

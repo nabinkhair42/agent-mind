@@ -214,6 +214,7 @@ fn look_up(
                     modes: mine && live.modes,
                     choices: live.choices.filter(|_| mine),
                     system: Some(if mine { std::env::consts::OS.into() } else { String::new() }),
+                    leads: live.leads.filter(|_| mine),
                     joined: Some(joined),
                     ..live
                 },
@@ -235,6 +236,8 @@ fn look_up(
         Ask::TaskModes { agent } => serde_json::to_value(handler.task_modes(&agent)?),
         Ask::Choose { .. } if !handler.trusts(peer) => return Err(NOT_ACCEPTED.into()),
         Ask::Choose { session, pick, on, ago } => serde_json::to_value(handler.choose(&session, pick, on, ago, peer)?),
+        Ask::Lead { .. } if !handler.trusts(peer) => return Err(NOT_ACCEPTED.into()),
+        Ask::Lead { session, by, act } => serde_json::to_value(handler.lead(&session, &by, &act, peer)?),
         Ask::Stop { session, turn } => serde_json::to_value(handler.stop(&session, &turn)?),
         Ask::Permit { .. } | Ask::Answer { .. } if !handler.trusts(peer) => return Err(NOT_ACCEPTED.into()),
         Ask::Permit { session, id, yes } => {
