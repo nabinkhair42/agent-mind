@@ -241,3 +241,17 @@ fn another_agent_keeps_the_files_of_a_new_task(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert_eq!(page.read_with(cx, |page, cx| page.text.read(cx).tokens().len()), 1);
 }
+
+#[gpui_kit::test]
+fn files_stay_when_reading_them_again_fails(cx: &mut TestAppContext) {
+    let (page, cx) = page("files-stay", cx);
+    page.update_in(cx, |page, window, cx| {
+        page.chooser.update(cx, |chooser, cx| {
+            chooser.aim(Some(task(Agent::Codex, "nobody")), window, cx);
+            chooser.files = Some(Ok(Arc::new(Files::new(vec!["src/cart.rs".into()]))));
+            chooser.read(Asks::File, cx);
+        });
+    });
+    cx.run_until_parked();
+    page.read_with(cx, |page, cx| assert!(matches!(page.chooser.read(cx).files, Some(Ok(_)))));
+}

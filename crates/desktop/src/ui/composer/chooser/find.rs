@@ -115,6 +115,8 @@ impl Chooser {
                 if this.target.as_ref() != Some(&target) {
                     return;
                 }
+                let files = files.filter(|new| new.is_ok() || !matches!(this.files, Some(Ok(_))));
+                let commands = commands.filter(|new| new.is_ok() || !matches!(this.commands, Some(Ok(_))));
                 if (files.is_none() || files == this.files) && (commands.is_none() || commands == this.commands) {
                     return;
                 }
