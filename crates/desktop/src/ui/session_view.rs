@@ -265,12 +265,7 @@ impl SessionView {
         (self.session, self.failed) = (session.clone(), None);
         // A shell starts only when somebody asks for it.
         (self.open[Tab::Terminal as usize], self.terminals) = (false, None);
-        let at = match &session.computer {
-            Some(_) => Some(Root::There(self.shared.backend.clone(), session.id.clone())),
-            None => session.folder.clone().map(Root::Here),
-        };
-        self.files.update(cx, |files, cx| files.show(at.clone(), window, cx));
-        self.rich.files.update(cx, |files, cx| files.open(at, session.computer.clone(), cx));
+        self.look_in(window, cx);
         self.rich.card.update(cx, |card, cx| card.put_away(cx));
         self.agents.update(cx, |agents, cx| agents.show(&session, cx));
         self.background.update(cx, |background, cx| background.show(&session.id, cx));
@@ -374,7 +369,11 @@ impl SessionView {
         }
         if let Some(now) = known.filter(|s| **s != self.session).cloned() {
             let spoke = now.at != self.session.at || now.latest != self.session.latest;
+            let moved = now.folder != self.session.folder;
             self.session = now.clone();
+            if moved {
+                self.look_in(window, cx);
+            }
             let closed = !self.composer.read(cx).open();
             self.composer.update(cx, |c, cx| c.show(now, window, cx));
             // A session that just started takes text only a moment after its page opened.
@@ -401,6 +400,17 @@ impl SessionView {
         self.follow(cx);
         self.agents.update(cx, |agents, cx| agents.show(&self.session, cx));
         cx.notify();
+    }
+
+    /// Its files are where it works, and a session can move into a worktree.
+    fn look_in(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Session { id, computer, folder, .. } = &*self.session;
+        let at = match computer {
+            Some(_) => Some(Root::There(self.shared.backend.clone(), id.clone())),
+            None => folder.clone().map(Root::Here),
+        };
+        self.files.update(cx, |files, cx| files.show(at.clone(), window, cx));
+        self.rich.files.update(cx, |files, cx| files.open(at, computer.clone(), cx));
     }
 
     fn read(&mut self, window: &mut Window, cx: &mut Context<Self>) {

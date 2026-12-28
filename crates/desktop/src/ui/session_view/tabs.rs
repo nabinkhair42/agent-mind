@@ -375,4 +375,33 @@ mod tests {
         assert_eq!([after(session), after(more)], [false, true]);
         let _ = std::fs::remove_dir_all(data);
     }
+    #[gpui_kit::test]
+    fn the_files_move_with_the_session(cx: &mut TestAppContext) {
+        use agentmind_desktop::graph::Session;
+        use std::sync::Arc;
+        let data = std::env::temp_dir().join(format!("agentmind-moves-{}", std::process::id()));
+        let shared = crate::ui::Shared::made_up(data.clone(), cx);
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            theme::apply(cx);
+        });
+        let at = |folder: &str| {
+            Arc::new(Session { id: "session:a".into(), folder: Some(folder.into()), ..Session::default() })
+        };
+        let mut view = None;
+        let (_, cx) = cx.add_window_view(|window, cx| {
+            let page = cx.new(|cx| SessionView::new(shared, at("/none/shop"), window, cx));
+            page.update(cx, |page, cx| page.open(at("/none/shop"), None, window, cx));
+            view = Some(page.clone());
+            gpui_kit::component::Root::new(page, window, cx)
+        });
+        let view = view.unwrap();
+        let root = |cx: &mut VisualTestContext| {
+            view.read_with(cx, |view, cx| matches!(view.root(cx), Some(agentmind_desktop::files::Root::Here(at)) if at.ends_with("tree")))
+        };
+        assert!(!root(cx));
+        cx.update(|window, cx| view.update(cx, |view, cx| view.update(&[at("/none/tree")], window, cx)));
+        assert!(root(cx));
+        let _ = std::fs::remove_dir_all(data);
+    }
 }
