@@ -142,6 +142,9 @@ impl Menu {
             )
             .when(!item.off, |d| {
                 d.on_click(cx.listener(move |this, _, window, cx| {
+                    if level >= this.lit.len() {
+                        return;
+                    }
                     this.light(level, Some(ix), true, cx);
                     this.take(this.item(level).cloned(), window, cx);
                 }))

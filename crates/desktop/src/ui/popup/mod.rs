@@ -162,7 +162,7 @@ impl Menu {
         };
         self.rows = rows;
         if names(self) != before {
-            self.lit = vec![None];
+            (self.lit, self.later) = (vec![None], Task::ready(()));
         }
         cx.notify();
     }
@@ -181,6 +181,10 @@ impl Menu {
     }
 
     fn pointed(&mut self, level: usize, ix: usize, at: Point<Pixels>, cx: &mut Context<Self>) {
+        // Until the next frame the pointer moves over rows that went.
+        if level >= self.lit.len() {
+            return;
+        }
         if self.trail.back() != Some(&at) {
             self.trail.push_back(at);
         }
