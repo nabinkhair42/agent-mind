@@ -64,8 +64,7 @@ fn open_in(home: &Path) -> Vec<LiveSession> {
     let rollouts = ingest::transcripts(&[(Agent::Codex, home)]);
     open.into_iter()
         .map(|id| {
-            let rollout = rollouts.iter().find(|(_, path)| path.to_string_lossy().contains(&format!("{id}.jsonl")));
-            let meta = rollout.and_then(|(_, path)| first_row(path)).unwrap_or_default();
+            let meta = newest(&rollouts, &id).and_then(|path| first_row(path)).unwrap_or_default();
             session(id, meta["payload"]["cwd"].as_str().unwrap_or_default().into(), None)
         })
         .collect()
@@ -86,8 +85,18 @@ fn session(id: String, cwd: String, busy: Option<bool>) -> LiveSession {
 }
 
 fn transcript(home: &Path, session: &str) -> Option<PathBuf> {
-    let named = |(_, path): &(Agent, PathBuf)| path.to_string_lossy().contains(&format!("{session}.jsonl"));
-    ingest::transcripts(&[(Agent::Codex, home)]).into_iter().find(named).map(|(_, path)| path)
+    newest(&ingest::transcripts(&[(Agent::Codex, home)]), session).cloned()
+}
+
+/// After an edit in Codex a session goes on in a newer file, `…-<session>_<segment>.jsonl`. Its rights are those in there.
+fn newest<'a>(all: &'a [(Agent, PathBuf)], session: &str) -> Option<&'a PathBuf> {
+    let ends = [format!("{session}.jsonl"), format!("{session}_")];
+    let named = all.iter().map(|(_, path)| path).filter(|path| {
+        let path = path.to_string_lossy();
+        ends.iter().any(|end| path.contains(end))
+    });
+    // For a moment one can be there compressed as well, and Codex reads the plain one.
+    named.max_by_key(|path| (path.to_string_lossy().trim_end_matches(".zst").to_string(), path.ends_with(".jsonl")))
 }
 
 /// The folder of the account that has a session, for whoever does not know its transcript.

@@ -13,7 +13,8 @@ use agentmind::team::Peer;
 use agentmind::turns;
 use agentmind_messaging::{
     Agent, Homes, LiveSession, What, commands, deliver, end_ours, enqueue, enqueue_command, enqueue_from, enqueue_with,
-    events, listen, live_sessions, permit, queued, remove, send_now, session_models, start_from, start_in, stop,
+    events, listen, live_sessions, permit, queued, remove, send_now, session_models, session_modes, start_from,
+    start_in, stop,
 };
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
@@ -168,6 +169,7 @@ fn codex_runs_on_a_line_of_ours() {
     what_was_cut_off_goes_on(&mut lab);
     an_error_has_a_reason(&mut lab);
     nobody_gets_more_rights(&mut lab);
+    the_rights_from_before_an_edit_are_over(&mut lab);
     nobody_else_writes_in_it(&mut lab);
 
     end_ours();
@@ -363,6 +365,22 @@ fn nobody_gets_more_rights(lab: &mut Lab) {
     let shop = lab.shop.to_str().unwrap();
     start_from(&lab.store, &lab.homes, Agent::Codex, shop, &sam, "Begin", &Choice::default()).unwrap();
     assert_eq!(lab.got("thread/start"), json!({ "approvalPolicy": "never" }));
+}
+
+fn the_rights_from_before_an_edit_are_over(lab: &mut Lab) {
+    let id = lab.finished("danger-full-access");
+    // After an edit in Codex the session goes on in a file of its own, and the first one stays.
+    let edited = format!("{id}_99999999-0000-7000-8000-000000009999");
+    let rows = stand_in::begins(&lab.shop, "read-only").map(|row| format!("{row}\n")).concat();
+    fs::write(stand_in::transcript(&lab.homes.codex, &edited), rows).unwrap();
+    lab.look(&edited);
+    assert_eq!(session_modes(&lab.store, &lab.homes, &id).unwrap().now.unwrap().id, "read-only");
+    lab.says(&id, "one");
+    assert_ne!(
+        lab.got("thread/settings/update")["threadId"],
+        id.as_str(),
+        "it has the rights of its last turn already"
+    );
 }
 
 fn nobody_else_writes_in_it(lab: &mut Lab) {
