@@ -2,6 +2,7 @@ use super::work::{folder, shown_path};
 use super::{App, Choice, Command, Reply, hide, text};
 use crate::graph::Agent;
 use agentmind::live::Answer;
+use agentmind::store::Store;
 use agentmind::{attached, pictures, turns};
 use agentmind_changes as changes;
 use agentmind_messaging as messaging;
@@ -154,18 +155,30 @@ impl App {
     }
 
     /// The commands that a follow-up in this session can begin with. Empty when its agent reads them as plain text, when
-    /// the session is not open, and for a teammate's session: there every follow-up begins with who sent it, and nobody
-    /// may run commands on somebody else's computer.
+    /// the session takes nothing, and for a teammate's session: there every follow-up begins with who sent it, and nobody
+    /// may run commands on somebody else's computer. Can take ten seconds.
     pub fn commands(&self, session: &str) -> Reply<Vec<Command>> {
         let live = self.agents.keeper.live();
-        let Some(agent) = live.get(session).filter(|live| live.can_send).and_then(|live| Agent::named(&live.agent))
-        else {
-            return Ok(Vec::new());
+        let homes = self.folders.homes();
+        let all = match live.get(session) {
+            Some(open) => match Agent::named(&open.agent).filter(|_| open.can_send) {
+                Some(agent) => messaging::commands(&homes, agent, &open.session),
+                None => Vec::new(),
+            },
+            None => {
+                // Its own connection, because Codex is asked.
+                let store = Store::open(&self.folders.graph()).map_err(text)?;
+                messaging::finished_commands(&store, &homes, session.trim_start_matches("session:")).map_err(text)?
+            }
         };
-        Ok(messaging::commands(&self.folders.homes(), agent, &live[session].session)
-            .into_iter()
-            .filter_map(offered)
-            .collect())
+        Ok(all.into_iter().filter_map(offered).collect())
+    }
+
+    /// The commands and skills that a new task in a folder of this computer can name. Can take ten seconds.
+    pub fn task_commands(&self, agent: Agent, folder: &str) -> Reply<Vec<Command>> {
+        let store = Store::open(&self.folders.graph()).map_err(text)?;
+        let all = messaging::task_commands(&store, &self.folders.homes(), agent, None, Path::new(folder));
+        Ok(all.map_err(text)?.into_iter().filter_map(offered).collect())
     }
 
     /// The text that stands for a session a person tagged with `@`: a quote with what is known about it now, and how

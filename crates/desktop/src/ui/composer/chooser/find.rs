@@ -1,6 +1,7 @@
 //! What the list offers for the words that were typed.
 
 use super::{Add, Chooser, Line, Open, Row, Target};
+use agentmind_desktop::app::Command;
 use agentmind_desktop::graph::{Found, Session};
 use agentmind_desktop::mention::{self, Asks};
 use gpui_kit::*;
@@ -22,13 +23,17 @@ impl Chooser {
         let asks = if caret.is_empty() { mention::asks(&value, caret.start) } else { None };
         // A chosen file is finished, also when the cursor stands right behind it.
         let asks = asks.filter(|(_, range)| !text.tokens().iter().any(|token| token.range().contains(&range.start)));
-        if let Some((Asks::Session, range)) = &asks
-            && typed
-            && range.len() == 1
-        {
-            self.typed = Some(range.start);
-        }
-        let asks = asks.filter(|(what, range)| *what != Asks::Session || self.typed == Some(range.start));
+        let asks = asks.filter(|(what, range)| {
+            let begun = match what {
+                Asks::File => return true,
+                Asks::Session => &mut self.typed[0],
+                Asks::Command => &mut self.typed[1],
+            };
+            if typed && range.len() == 1 {
+                *begun = Some(range.start);
+            }
+            *begun == Some(range.start) || (*what == Asks::Command && range.start == 0)
+        });
         let Some((what, range)) = asks else {
             self.closed = None;
             if typed || self.open != Some(Open::Menu) {
@@ -100,10 +105,9 @@ impl Chooser {
             let asked = target.clone();
             let (files, commands) = cx
                 .background_spawn(async move {
-                    match (what, &asked) {
-                        (Asks::File, _) => (Some(asked.files(&backend).map(Arc::new)), None),
-                        (Asks::Command, Target::Session { id, .. }) => (None, Some(backend.commands(id))),
-                        _ => (None, Some(Ok(Vec::new()))),
+                    match what {
+                        Asks::File => (Some(asked.files(&backend).map(Arc::new)), None),
+                        _ => (None, Some(asked.commands(&backend))),
                     }
                 })
                 .await;
@@ -141,13 +145,7 @@ impl Chooser {
             }
             Some(Open::Fitting(Asks::Session, _, words)) => self.fitting(words),
             Some(Open::Fitting(Asks::Command, _, words)) => {
-                let all = self.commands.as_ref().and_then(|all| all.as_ref().ok()).into_iter().flatten();
-                let words = words.to_lowercase();
-                let (begin, hold): (Vec<_>, Vec<_>) = all
-                    .filter(|c| c.name.to_lowercase().contains(&words))
-                    .cloned()
-                    .partition(|c| c.name.to_lowercase().starts_with(&words));
-                begin.into_iter().chain(hold).map(Row::Command).collect()
+                mention::commands(words, self.offered()).into_iter().cloned().map(Row::Command).collect()
             }
         };
         self.selected = lit
@@ -157,6 +155,13 @@ impl Chooser {
         self.arrange();
         self.show_lit();
         cx.notify();
+    }
+
+    /// The commands that can stand where the `/` does. Within a text the agent's own ones are only words.
+    fn offered(&self) -> impl Iterator<Item = &Command> {
+        let (skill, codex) = (self.names_skill(), self.codex());
+        let own = move |name: &str| name == "compact" || codex && name == "review";
+        self.commands.iter().flatten().flatten().filter(move |command| !(skill && own(&command.name)))
     }
 
     pub(super) fn sessions(&self, words: &str) -> Vec<Arc<Session>> {
@@ -186,9 +191,7 @@ impl Chooser {
         for (ix, row) in self.rows.iter().enumerate() {
             let heading: Option<SharedString> = match (row, &self.open, &self.target) {
                 (Row::File(_), _, Some(target)) => Some(format!("Files in {}", target.project()).into()),
-                (Row::Command(_), _, Some(Target::Session { agent, .. })) => {
-                    Some(format!("Commands of {agent}").into())
-                }
+                (Row::Command(_), _, Some(target)) => Some(format!("Commands of {}", target.agent_name()).into()),
                 (Row::Session(_, Some(_)), ..) => Some("More sessions".into()),
                 (Row::Session(..), Some(Open::Fitting(_, _, words)), _) => {
                     Some(if words.is_empty() { "Latest sessions" } else { "Sessions" }.into())
@@ -216,9 +219,7 @@ impl Chooser {
 
     pub(super) fn waits(&self) -> bool {
         match &self.open {
-            Some(Open::Fitting(Asks::Command, ..)) => {
-                self.commands.is_none() && matches!(self.target, Some(Target::Session { .. }))
-            }
+            Some(Open::Fitting(Asks::Command, ..)) => self.commands.is_none() && self.target.is_some(),
             // With a space it is only a name when a file has it.
             Some(Open::Fitting(Asks::File, _, words)) => {
                 self.files.is_none() && self.target.is_some() && !words.contains(char::is_whitespace)
@@ -228,13 +229,15 @@ impl Chooser {
         }
     }
 
-    fn no_commands(&self) -> Option<SharedString> {
-        match (&self.commands, &self.target) {
-            (_, Some(Target::Task { .. }) | None) => Some("Only in an open session".into()),
-            (None, _) => Some("Looking for commands".into()),
-            (Some(Err(why)), _) => Some(why.clone().into()),
-            (Some(Ok(all)), Some(Target::Session { agent, .. })) => {
-                all.is_empty().then(|| format!("{agent} takes none from here").into())
+    pub(super) fn no_commands(&self) -> Option<SharedString> {
+        match (&self.target, &self.commands) {
+            (None, _) => Some("Choose a project first".into()),
+            (Some(Target::Task { .. }), _) if self.away() => Some("Only on this device".into()),
+            (_, None) => Some("Looking for commands".into()),
+            (_, Some(Err(why))) => Some(why.clone().into()),
+            (Some(target), Some(Ok(_))) => {
+                let none = self.offered().next().is_none();
+                none.then(|| format!("{} takes none from here", target.agent_name()).into())
             }
         }
     }

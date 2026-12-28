@@ -467,6 +467,9 @@ Whether a follow-up such as `/compact` is run or read as plain text:
 - An installed mod before 0.2.0 writes no list, so nothing is offered until AgentMind has updated it, which the installed app does at its start.
 - OpenCode's command request takes no message id. When its answer is lost, the follow-up says that it may have arrived, and is not sent again by itself.
 - VS Code's host waits only 300 ms for its list, so the first answer after its start can be empty. Entries that switch a permission or a mode work only in the editor and are left out. All of this is read from the source, not tried in VS Code.
+- **Inside a text a `/name` is only words.** Claude Code's model reads them and uses the skill by itself; Codex begins a skill that a text names with `$`, so there the window writes `$name`. `/compact`, and `/review` of Codex, are no skills and are offered only as the first word of a follow-up. Not tried with the real agents.
+- **Without an open session** Claude Code is not asked, because that would start the hooks and plugins of the person. Each session leaves its list in `claude/<id>.commands`, written by the mod or by AgentMind for a session that it runs, and the newest one of the folder counts, or else the newest of any folder. So the list can be old, or empty before the first session. Before a command goes, the program that runs then is asked whether it has it, and nothing is sent when it has not. Codex is asked for the folder.
+- **A new task begins with a command** only when the person typed it at this computer, and the agent has it. Another device and another agent are refused as before.
 - For a teammate's session no command is offered. A follow-up there begins with who sent it, and nobody should run commands on somebody else's computer.
 
 ### Pictures

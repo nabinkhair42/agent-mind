@@ -40,7 +40,7 @@ pub use ask::{ANSWER_TIME, ANSWERS, Asked, COPY, answer, answer_there, answered,
 use begin::known_project;
 pub use begin::{
     Again, REFUSED, again, can_start, copies, copy_to, fork, has_transcript, refuses, start, start_from, start_in,
-    start_modes, stuck, task_models, task_modes,
+    start_modes, start_typed, stuck, task_commands, task_models, task_modes,
 };
 pub use blocked::{ADD_ON_MISSING, ADD_ON_OFF, ADD_ON_RELOAD, ADD_ON_STARTING, Blocked, CLAUDE_SILENT};
 #[doc(hidden)]
@@ -65,7 +65,7 @@ pub use outgoing::{
 };
 pub use queue::{
     all_queued, claude_ended, claude_window, command, commands, enqueue, enqueue_command, enqueue_from, enqueue_with,
-    forget, go_on, hold, move_from, move_to, queued, remove, reword, send_again, send_now, tend,
+    finished_commands, forget, go_on, hold, move_from, move_to, queued, remove, reword, send_again, send_now, tend,
 };
 use queue::{check, check_session, insert, offered, signed};
 pub use resets::go_on_after_reset;

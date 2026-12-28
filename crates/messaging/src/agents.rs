@@ -10,18 +10,21 @@ use crate::acp;
 use crate::{Agent, AgentState, Blocked, Error, FollowUps, LiveSession, Res};
 pub use add_on::{add_mod, add_mod_to_new, loads_alone, move_mod, remove_mod};
 use add_on::{add_on_of, claude_mod, no_plugin};
-use agentmind::store::held;
+use agentmind::secrets::clean;
+use agentmind::store::{Store, held};
+use agentmind::worktree;
 pub use offers::models;
 pub(crate) use offers::{Cut, ask_claude, ask_codex, client, talk};
 #[cfg(unix)]
 use run::SHELL_PATH;
 pub(crate) use run::{Output, collect, end_all, run, run_set, run_with};
 pub use run::{Setup, launch, read};
-use serde_json::Value;
+use serde_json::{Value, json};
 pub use start::{RUNNING, start_opencode};
 pub(crate) use start::{SIGNED_OUT, claude, claude_choice, signed_in};
-use std::collections::BTreeMap;
-use std::path::Path;
+use std::cmp::Reverse;
+use std::collections::{BTreeMap, HashSet};
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -57,9 +60,13 @@ pub(crate) const BUILT_IN: [&str; 6] = ["compact", "code-review", "review", "sec
 
 /// What the mod in the session wrote down from Claude Code's own list. An older mod writes none, and cannot run any.
 pub fn claude_commands(data: &Path, session: &str) -> Vec<crate::Command> {
-    let listed =
-        std::fs::read(crate::signal(data, session, "commands")).ok().filter(|_| crate::plugin_alive(data, session));
-    let listed: Vec<Value> = listed.and_then(|text| serde_json::from_slice(&text).ok()).unwrap_or_default();
+    if crate::plugin_alive(data, session) { noted(&crate::signal(data, session, "commands")) } else { Vec::new() }
+}
+
+/// None of a file that is only half there.
+fn noted(file: &Path) -> Vec<crate::Command> {
+    let listed: Vec<Value> =
+        std::fs::read(file).ok().and_then(|text| serde_json::from_slice(&text).ok()).unwrap_or_default();
     let offered =
         |row: &&Value| row["source"] != "builtin" || row["name"].as_str().is_some_and(|name| BUILT_IN.contains(&name));
     let command = |row: &Value| {
@@ -69,6 +76,44 @@ pub fn claude_commands(data: &Path, session: &str) -> Vec<crate::Command> {
         })
     };
     listed.iter().filter(offered).filter_map(command).collect()
+}
+
+/// Writes down what Claude Code listed in a session that AgentMind runs, in the form of the mod.
+pub(crate) fn note_commands(data: &Path, session: &str, listed: &Value) -> Res<()> {
+    let words = |text: &Value| clean(text.as_str().unwrap_or_default()).to_string();
+    let row = |one: &Value| {
+        let source = if one["builtin"] == true { "builtin" } else { "user" };
+        json!({ "name": words(&one["name"]), "description": words(&one["description"]), "source": source })
+    };
+    let rows: Vec<Value> = listed.as_array().into_iter().flatten().map(row).collect();
+    let (file, new) = (crate::signal(data, session, "commands"), crate::signal(data, session, "commands-new"));
+    std::fs::create_dir_all(data.join("claude"))?;
+    std::fs::write(&new, json!(rows).to_string())?;
+    Ok(std::fs::rename(new, file)?)
+}
+
+/// The commands that Claude Code last had in a folder, or else in any. Only remembered, because asking it without a session
+/// would start the hooks and plugins of the person.
+pub(crate) fn last_commands(store: &Store, data: &Path, folder: &Path) -> Res<Vec<crate::Command>> {
+    // A worktree has what its project has.
+    let main = worktree::of(folder).and_then(|tree| {
+        let rest = folder.strip_prefix(&tree.root).ok()?;
+        Some(tree.main?.components().chain(rest.components()).collect::<PathBuf>())
+    });
+    let main = main.as_deref().unwrap_or(folder);
+    let mut stmt = store.conn.prepare_cached("SELECT session FROM source WHERE cwd IN (?1, ?2)")?;
+    let here = stmt
+        .query_map([folder.to_string_lossy(), main.to_string_lossy()], |r| r.get(0))?
+        .collect::<Result<HashSet<String>, _>>()?;
+    let files = std::fs::read_dir(data.join("claude")).into_iter().flatten().flatten();
+    let mut files: Vec<_> = files
+        .filter_map(|file| {
+            let elsewhere = !here.contains(file.file_name().to_str()?.strip_suffix(".commands")?);
+            Some((elsewhere, Reverse(file.metadata().ok()?.modified().ok()?), file.path()))
+        })
+        .collect();
+    files.sort();
+    Ok(files.iter().map(|(.., file)| noted(file)).find(|list| !list.is_empty()).unwrap_or_default())
 }
 
 /// Codex keeps its own queue per session and starts the message when the current turn ends. The process

@@ -1,7 +1,7 @@
 //! What a follow-up to Codex can begin with. Codex has no list of its commands for another program, and reads none in a
 //! text it is handed. But it lists its skills, begins one that a text names with `$`, and has requests for two commands.
 
-use super::{ELSEWHERE, first_row, server, transcript};
+use super::{ELSEWHERE, first_row, is_open, server, transcript};
 use crate::accounts;
 use crate::agents::{QUICK, ask_codex};
 use crate::queue::{command, offered};
@@ -9,7 +9,7 @@ use crate::{Command, Res};
 use agentmind::models::Choice;
 use serde_json::{Value, json};
 use std::borrow::Cow;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 /// Those with a request of their own, for a session in the shared server or in a program of AgentMind.
 const OWN: [(&str, &str); 2] = [
@@ -18,8 +18,12 @@ const OWN: [(&str, &str); 2] = [
 ];
 
 pub fn commands(home: &Path, session: &str) -> Vec<Command> {
-    let skills = skills(home, session).unwrap_or_default();
-    if server::has(home, session).is_ok() { with_own(skills) } else { skills }
+    let folder = || first_row(&transcript(home, session)?)?["payload"]["cwd"].as_str().map(PathBuf::from);
+    let folder = folder();
+    let skills = folder.as_ref().map(|folder| skills(home, folder)).unwrap_or_default();
+    // A finished one goes on in a program of AgentMind.
+    let takes = if is_open(home, session) { server::has(home, session).is_ok() } else { folder.is_some() };
+    if takes { with_own(skills) } else { skills }
 }
 
 /// The two and the skills, of which none hides one of the two.
@@ -28,11 +32,15 @@ pub(super) fn with_own(skills: Vec<Command>) -> Vec<Command> {
     own.chain(skills.into_iter().filter(|skill| OWN.iter().all(|(name, _)| *name != skill.name))).collect()
 }
 
-fn skills(home: &Path, session: &str) -> Res<Vec<Command>> {
-    let row = transcript(home, session).and_then(|path| first_row(&path)).ok_or("no transcript")?;
-    let folder = row["payload"]["cwd"].as_str().ok_or("no folder")?;
-    let answer = ask_codex(accounts::codex(home), "skills/list", Some(json!({ "cwds": [folder] })), QUICK)?;
-    Ok(listed(&answer["result"]))
+/// Those that Codex has in a folder. Empty when it does not answer.
+pub fn skills(home: &Path, folder: &Path) -> Vec<Command> {
+    let answer = ask_codex(accounts::codex(home), "skills/list", Some(json!({ "cwds": [folder] })), QUICK);
+    listed(&answer.unwrap_or_default()["result"])
+}
+
+/// A text that begins with a skill, as Codex reads it.
+pub fn skill(name: &str, rest: &str) -> String {
+    format!("${name} {rest}").trim_end().into()
 }
 
 pub(super) fn listed(answer: &Value) -> Vec<Command> {
@@ -64,7 +72,7 @@ pub(super) fn said<'a>(session: &str, text: &'a str, listed: impl FnOnce() -> Ve
     offered(text, listed)?;
     let Some((name, rest)) = command(text) else { return Ok(Said::Words(text.into())) };
     if OWN.iter().all(|(own, _)| *own != name) {
-        return Ok(Said::Words(format!("${name} {rest}").trim_end().to_string().into()));
+        return Ok(Said::Words(skill(name, rest).into()));
     }
     request(session, name, rest).map(|(method, params)| Said::Asks(method, params))
 }

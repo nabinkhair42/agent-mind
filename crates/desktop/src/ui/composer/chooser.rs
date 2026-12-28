@@ -5,6 +5,8 @@ mod chips;
 mod drawn;
 mod find;
 mod pictures;
+#[cfg(test)]
+mod tests;
 
 use chips::token;
 pub use chips::with_chips;
@@ -15,7 +17,7 @@ use super::looks;
 use crate::ui::Shared;
 use agentmind_desktop::app::{App as Backend, Command, HERE, Reply, hide};
 use agentmind_desktop::drafts::{Drafts, Mentioned, Named};
-use agentmind_desktop::graph::{Found, Hit, Session};
+use agentmind_desktop::graph::{Agent, Found, Hit, Session};
 use agentmind_desktop::mention::{self, Asks, File, Files};
 use agentmind_desktop::pictures::shown;
 use agentmind_desktop::task::ALONE;
@@ -31,15 +33,15 @@ use std::sync::Arc;
 /// Where the text goes, and so which files and commands there are.
 #[derive(Clone, PartialEq)]
 pub enum Target {
-    Session { id: String, agent: &'static str, project: String, folder: Option<String>, computer: Option<String> },
-    Task { computer: String, project: String, folder: String },
+    Session { id: String, agent: Option<Agent>, project: String, folder: Option<String>, computer: Option<String> },
+    Task { agent: Option<Agent>, computer: String, project: String, folder: String },
 }
 
 impl Target {
     pub fn session(session: &Session) -> Self {
         Self::Session {
             id: session.id.clone(),
-            agent: words::agent(session.agent).unwrap_or("This agent"),
+            agent: session.agent,
             project: words::project(&session.project).into(),
             folder: session.folder.as_ref().map(|folder| folder.to_string_lossy().into()),
             computer: session.computer.clone(),
@@ -49,6 +51,28 @@ impl Target {
     fn project(&self) -> &str {
         let (Self::Session { project, .. } | Self::Task { project, .. }) = self;
         project
+    }
+
+    fn agent(&self) -> Option<Agent> {
+        let (Self::Session { agent, .. } | Self::Task { agent, .. }) = self;
+        *agent
+    }
+
+    fn agent_name(&self) -> &'static str {
+        words::agent(self.agent()).unwrap_or("This agent")
+    }
+
+    /// Asks the agent.
+    fn commands(&self, backend: &Backend) -> Reply<Vec<Command>> {
+        match self {
+            Self::Session { id, .. } => backend.commands(id),
+            Self::Task { agent: Some(agent), computer, folder, .. } if computer == HERE => {
+                // The folder that the task gets does not exist yet, so only what the person has everywhere counts.
+                let home = || std::env::home_dir().unwrap_or_default().to_string_lossy().into_owned();
+                backend.task_commands(*agent, &if folder == ALONE { home() } else { folder.clone() })
+            }
+            Self::Task { .. } => Ok(Vec::new()),
+        }
     }
 
     /// Asks the disk or another computer.
@@ -167,8 +191,8 @@ pub struct Chooser {
     scroll: UniformListScrollHandle,
     /// Escape closed the list for the word that begins here.
     closed: Option<usize>,
-    /// Where the `#` stands that was typed just now. Another one, such as in a pasted text, opens nothing.
-    typed: Option<usize>,
+    /// Where the `#` and the `/` stand that were typed just now. Others, such as in a pasted text, open nothing.
+    typed: [Option<usize>; 2],
     /// The computer and the folder of a task that the files in its text are from.
     from: Option<(String, String)>,
     /// The box and its buttons, where a click does not close the list.
@@ -213,7 +237,7 @@ impl Chooser {
             selected: 0,
             scroll: UniformListScrollHandle::new(),
             closed: None,
-            typed: None,
+            typed: [None; 2],
             from: None,
             around: Bounds::default(),
             pictures: Default::default(),
@@ -447,10 +471,24 @@ impl Chooser {
         self.scroll.scroll_to_item(if self.selected == 0 { 0 } else { line }, ScrollStrategy::Nearest);
     }
 
+    /// A `/` within a text can be an ordinary letter. At the very start it always means a command.
+    fn inside(&self) -> bool {
+        matches!(&self.open, Some(Open::Fitting(Asks::Command, range, _)) if range.start > 0)
+    }
+
+    /// Whether the text only names a skill, which its agent then uses by itself. A new task has nothing yet for a command.
+    fn names_skill(&self) -> bool {
+        self.inside() || matches!(self.target, Some(Target::Task { .. }))
+    }
+
+    fn codex(&self) -> bool {
+        self.target.as_ref().and_then(Target::agent) == Some(Agent::Codex)
+    }
+
     /// Takes the lit row. True also while that is still being looked for: Enter must not send half a name.
     fn take(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
         let Some(open) = self.open.clone() else { return false };
-        let Some(row) = self.rows.get(self.selected).cloned() else { return self.waits() };
+        let Some(row) = self.rows.get(self.selected).cloned() else { return self.waits() && !self.inside() };
         // Its words can be those from a letter ago.
         if matches!(row, Row::Session(_, Some(_))) && self.searching {
             return true;
@@ -458,6 +496,8 @@ impl Chooser {
         if row.off() {
             return true;
         }
+        // Codex begins a skill that a text names with `$`.
+        let sign = if self.names_skill() && self.codex() { '$' } else { '/' };
         self.close(cx);
         if matches!(row, Row::Add(Add::Picture, _)) {
             self.browse(window, cx);
@@ -493,9 +533,11 @@ impl Chooser {
                             text.replace(" ", window, cx);
                         }
                     }
-                    (Row::Command(command), Open::Fitting(_, range, _)) => {
+                    (Row::Command(command), Open::Fitting(_, mut range, _)) => {
+                        // Not a second space.
+                        range.end += usize::from(text.value()[range.end..].starts_with(' '));
                         text.set_selected_range(range, cx);
-                        text.replace(format!("/{} ", command.name), window, cx);
+                        text.replace(format!("{sign}{} ", command.name), window, cx);
                     }
                     (Row::Add(what @ (Add::File | Add::Session), _), _) => {
                         let glued = text.value()[..text.selected_range().start].ends_with(|c: char| !c.is_whitespace());

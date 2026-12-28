@@ -49,7 +49,9 @@ impl NewTask {
 impl Render for NewTask {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let from = self.from.now.clone().map(|from| self.origin(&from, cx));
+        let agent = self.with(cx);
         let target = |computer: String, project: &str, folder: String| Target::Task {
+            agent,
             computer,
             project: words::project(project).into(),
             folder,

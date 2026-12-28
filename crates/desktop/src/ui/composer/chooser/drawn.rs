@@ -110,7 +110,7 @@ impl Chooser {
             Row::Command(command) => {
                 let (name, about) =
                     (format!("/{}", command.name), command.about.split_whitespace().collect::<Vec<_>>().join(" "));
-                let marks = mention::marks(&name, words);
+                let marks = mention::marks(&mention::alike(&name), &mention::alike(words));
                 Says {
                     icon: Icon::new(Lucide::SquareSlash),
                     name: command::name(&name, marks, cx),

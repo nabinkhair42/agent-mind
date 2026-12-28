@@ -1,6 +1,6 @@
 //! What `@`, `#` and `/` in a text ask for, and which files of a project and which sessions fit.
 
-use crate::app::QUOTED;
+use crate::app::{Command, QUOTED};
 use crate::graph::Session;
 use crate::{files, words};
 use std::collections::{BTreeMap, BTreeSet, HashSet};
@@ -21,15 +21,20 @@ pub enum Asks {
 
 /// What the text before the caret asks for, and where that stands. An `@` or a `#` counts where a word can begin, so not in
 /// a mail address or in `C#`. A name can have spaces, so it goes on to the end of the line as long as something fits, which
-/// the list decides. A `/` counts only as the very first letter, because agents read a command only there.
+/// the list decides. A `/` counts only up to the next space, and not in a path or an address.
 pub fn asks(text: &str, caret: usize) -> Option<(Asks, Range<usize>)> {
     let before = text.get(..caret)?;
-    if before.starts_with('/') && !before.contains(char::is_whitespace) {
-        return (!before[1..].contains('/')).then_some((Asks::Command, 0..caret));
-    }
     let line = before.rfind('\n').map_or(0, |ix| ix + 1);
     // Only the letters of a mail address, because some languages have no spaces between their words.
-    let begins = |at: usize| !before[..at].ends_with(|c: char| c.is_ascii_alphanumeric() || "/._-+\"#".contains(c));
+    let begins = |at: usize| match before[at..].strip_prefix('/') {
+        // What stands before the bracket or the quote tells `(/review` from `[the docs](/api` and `"$HOME"/bin`.
+        Some(typed) => {
+            let word = before[..at].trim_end_matches(['(', '[', '{', '"', '\'', '“', '‘', '„', '«']);
+            !typed.contains(|c: char| c == '/' || c.is_whitespace())
+                && (word.is_empty() || word.ends_with(char::is_whitespace))
+        }
+        None => !before[..at].ends_with(|c: char| c.is_ascii_alphanumeric() || "/._-+\"#".contains(c)),
+    };
     // The nearest one, but the first of its word: a path can have an `@` in it too.
     let (mut at, mut end) = (None, before.len());
     while at.is_none() && end > line {
@@ -37,7 +42,7 @@ pub fn asks(text: &str, caret: usize) -> Option<(Asks, Range<usize>)> {
             .char_indices()
             .rfind(|(_, c)| c.is_whitespace())
             .map_or(line, |(ix, c)| line + ix + c.len_utf8());
-        at = before[word..end].match_indices(['@', '#']).map(|(ix, _)| word + ix).find(|at| begins(*at));
+        at = before[word..end].match_indices(['@', '#', '/']).map(|(ix, _)| word + ix).find(|at| begins(*at));
         end = before[..word].trim_end_matches(|c: char| c != '\n' && c.is_whitespace()).len();
     }
     let at = at?;
@@ -46,8 +51,34 @@ pub fn asks(text: &str, caret: usize) -> Option<(Asks, Range<usize>)> {
     if typed.starts_with(char::is_whitespace) || typed.strip_prefix('"').is_some_and(|typed| typed.contains('"')) {
         return None;
     }
-    let what = if before[at..].starts_with('@') { Asks::File } else { Asks::Session };
-    (what == Asks::File || !ordinary(typed)).then_some((what, at..caret))
+    let what = match before.as_bytes()[at] {
+        b'@' => Asks::File,
+        b'#' => Asks::Session,
+        _ => Asks::Command,
+    };
+    (what != Asks::Session || !ordinary(typed)).then_some((what, at..caret))
+}
+
+/// The name of a command with one sign between its parts, because nobody remembers which one it has. As long as before.
+pub fn alike(name: &str) -> String {
+    name.replace([':', '_'], "-")
+}
+
+/// The commands with these words in their name: first where the name begins with them, then where a part of it does.
+pub fn commands<'a>(query: &str, all: impl Iterator<Item = &'a Command>) -> Vec<&'a Command> {
+    let words = alike(query).to_lowercase();
+    let part = format!("-{words}");
+    let fits = |command: &Command| {
+        let name = alike(&command.name).to_lowercase();
+        Some(match () {
+            _ if name.starts_with(&words) => 0,
+            _ if name.contains(&part) => 1,
+            _ => name.contains(&words).then_some(2)?,
+        })
+    };
+    let mut found: Vec<_> = all.filter_map(|command| Some((fits(command)?, command))).collect();
+    found.sort_by_key(|(fit, _)| *fit);
+    found.into_iter().map(|(_, command)| command).collect()
 }
 
 /// Whether a `#` before these letters is no name of a session: a heading, a number such as `#123`, a color or code.

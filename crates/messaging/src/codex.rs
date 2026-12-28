@@ -5,7 +5,7 @@ mod line;
 mod server;
 mod told;
 
-pub use commands::commands;
+pub use commands::{commands, skill, skills};
 pub use line::start;
 use server::switch;
 pub use server::{ELSEWHERE, join, listen, note_joins, permit, runs, stop};

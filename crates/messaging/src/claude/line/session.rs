@@ -3,7 +3,7 @@
 
 use super::now::{Note, Now};
 use crate::accounts;
-use crate::agents::{QUICK, SLOW, collect, read};
+use crate::agents::{QUICK, SLOW, collect, note_commands, read};
 use crate::claude::{MODE, refused, wake};
 use crate::delivery::{Sent, UNSURE};
 use crate::line::{Line, Timed};
@@ -128,6 +128,9 @@ impl Session {
             session.why(why)
         })?;
         held(&session.now).begins(&said);
+        if let Err(e) = note_commands(data, id, &said["commands"]) {
+            eprintln!("agentmind: the commands of a session were not noted: {e}");
+        }
         Ok(session)
     }
 

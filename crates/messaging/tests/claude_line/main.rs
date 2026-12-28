@@ -11,8 +11,9 @@ use agentmind::models::Choice;
 use agentmind::store::Store;
 use agentmind::team::Peer;
 use agentmind_messaging::{
-    Agent, Homes, LiveSession, SILENCE, What, any_claude_account, commands, deliver, end_ours, enqueue, enqueue_from,
-    events, listen, live_sessions, permit, queued, send_now, set_any_claude_account, start_in, stop, turn_to,
+    Agent, Command, Homes, LiveSession, SILENCE, What, any_claude_account, commands, deliver, end_ours, enqueue,
+    enqueue_command, enqueue_from, events, finished_commands, listen, live_sessions, permit, queued, send_now,
+    set_any_claude_account, start_from, start_in, start_typed, stop, task_commands, turn_to,
 };
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
@@ -162,6 +163,7 @@ fn claude_code_runs_on_a_line_of_ours() {
     );
 
     a_task_and_what_follows_it(&mut lab, &project);
+    a_command_begins_a_task_and_wakes_a_finished_session(&mut lab, &project);
     a_question_and_its_answer(&mut lab);
     a_stop_is_checked(&mut lab);
     another_account_is_asked_for(&mut lab);
@@ -219,6 +221,47 @@ fn a_task_and_what_follows_it(lab: &mut Lab, project: &Path) {
         ".claude.json",
         &json!({ "projects": { project.to_str().unwrap(): { "hasTrustDialogAccepted": true } } }).to_string(),
     );
+}
+
+fn a_command_begins_a_task_and_wakes_a_finished_session(lab: &mut Lab, project: &Path) {
+    end_ours();
+    lab.write(
+        ".claude.json",
+        &json!({ "projects": { project.to_str().unwrap(): { "hasTrustDialogAccepted": true } } }).to_string(),
+    );
+    let names = |all: Vec<Command>| all.into_iter().map(|command| command.name).collect::<Vec<_>>();
+    // An earlier session of ours left its list.
+    assert_eq!(
+        names(task_commands(&lab.store, &lab.homes, Agent::Claude, None, project).unwrap()),
+        ["compact", "ship"]
+    );
+    let choice = Choice::default();
+    let begin = |text: &str| start_typed(&lab.store, &lab.homes, Agent::Claude, project, None, text, &choice);
+    let id = begin("/ship the cart").unwrap();
+    lab.rests(&id);
+    assert!(lab.read("said").ends_with("\"/ship the cart\"\n"));
+    let before = lab.starts();
+    for text in ["/made-up", "/clear", "!ls"] {
+        assert!(begin(text).unwrap_err().to_string().contains("cannot start with"), "{text}");
+    }
+    // Nobody else begins with one.
+    lab.store.update_team(&["sam".into()], &[]).unwrap();
+    let sam = Peer { id: "sam".into(), name: "Sam".into(), synced_at: String::new() };
+    let theirs = |text: &str| {
+        start_from(&lab.store, &lab.homes, Agent::Claude, project.to_str().unwrap(), &sam, text, &choice).unwrap_err()
+    };
+    lab.store.set_mine("sam", true).unwrap();
+    assert!(theirs("/ship").to_string().contains("cannot start with"));
+    assert!(start_in(&lab.store, &lab.homes, Agent::Claude, project, None, "/ship", &choice).is_err());
+    assert_eq!(lab.starts(), before);
+    lab.store.set_mine("sam", false).unwrap();
+
+    let id = lab.finished(&[]);
+    assert_eq!(names(finished_commands(&lab.store, &lab.homes, &id).unwrap()), ["compact", "ship"]);
+    enqueue_command(&lab.store, &id, "/ship it", &choice).unwrap();
+    assert_eq!(lab.deliver(), 1, "{}", lab.last(&id));
+    lab.rests(&id);
+    assert!(lab.read("said").ends_with("\"/ship it\"\n"));
 }
 
 fn a_question_and_its_answer(lab: &mut Lab) {

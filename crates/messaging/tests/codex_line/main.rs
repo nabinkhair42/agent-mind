@@ -14,7 +14,7 @@ use agentmind::turns;
 use agentmind_messaging::{
     Agent, Homes, LiveSession, What, commands, deliver, end_ours, enqueue, enqueue_command, enqueue_from, enqueue_with,
     events, listen, live_sessions, permit, queued, remove, send_now, session_models, session_modes, start_from,
-    start_in, stop,
+    start_in, start_typed, stop,
 };
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
@@ -217,6 +217,12 @@ fn a_task_and_what_follows_it(lab: &mut Lab) {
     }
     assert_eq!(lab.got("review/start")["target"]["instructions"], "the cart");
     assert_eq!(lab.said().last().unwrap(), "$ship it");
+    // A new task begins with a skill in the same way, and with nothing that Codex does not have.
+    let begin = |text| start_typed(&lab.store, &lab.homes, Agent::Codex, &lab.shop, None, text, &Choice::default());
+    let id = begin("/ship the cart").unwrap();
+    assert_eq!(lab.said().last().unwrap(), "$ship the cart");
+    assert!(begin("/compact").is_err() && begin("/made-up").is_err());
+    lab.rests(&id);
 }
 
 fn a_question_comes_to_the_person(lab: &mut Lab) {

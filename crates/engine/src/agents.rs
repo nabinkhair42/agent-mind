@@ -367,7 +367,7 @@ impl Agents {
     ) -> Res<String> {
         // Its own connection, because the agent can take half a minute.
         let store = Store::open(&folders.graph())?;
-        let id = messaging::start_in(&store, &folders.homes(), agent, folder, account, task, choice)?;
+        let id = messaging::start_typed(&store, &folders.homes(), agent, folder, account, task, choice)?;
         self.wake();
         Ok(format!("session:{id}"))
     }

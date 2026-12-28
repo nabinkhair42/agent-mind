@@ -1,5 +1,6 @@
 use super::*;
 use crate::ui::Shared;
+use agentmind_desktop::graph::Agent;
 use agentmind_desktop::pictures::noted;
 use gpui_kit::component::input::TextareaState;
 // The kit has a `test` of its own.
@@ -18,7 +19,7 @@ fn pictures_stand_above_the_text_and_other_files_in_it(cx: &mut TestAppContext) 
     cx.update(gpui_kit::init);
     let of = |id: &str, computer: Option<&str>| Target::Session {
         id: id.into(),
-        agent: "Claude Code",
+        agent: Some(Agent::Claude),
         project: "shop".into(),
         folder: shop.to_str().map(Into::into),
         computer: computer.map(Into::into),
