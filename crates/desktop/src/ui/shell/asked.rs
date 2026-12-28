@@ -105,12 +105,17 @@ impl Shell {
             self.archived(id, gone, window, cx);
         }
         if gone {
-            self.drop_tabs(std::slice::from_ref(id), cx);
-        }
-        if gone && self.session.as_ref().is_some_and(|open| open.read(cx).session().id == *id) {
-            if self.writing { self.leave(cx) } else { self.show_board(self.project.clone(), window, cx) }
+            self.close_all(&[session], window, cx);
         }
         cx.notify();
+    }
+
+    fn close_all(&mut self, sessions: &[Arc<Session>], window: &mut Window, cx: &mut Context<Self>) {
+        let ids = with_earlier(sessions);
+        self.drop_tabs(&ids, cx);
+        if self.session.as_ref().is_some_and(|open| ids.contains(&open.read(cx).session().id)) {
+            if self.writing { self.leave(cx) } else { self.show_board(self.project.clone(), window, cx) }
+        }
     }
 
     /// Another account gets the conversation, so the person says yes first.
@@ -228,11 +233,8 @@ impl Shell {
         let ids: Vec<String> = sessions.iter().map(|s| s.id.clone()).collect();
         let pinned = self.shared.kept().pinned.clone();
         sessions.iter().for_each(|session| self.shared.kept().archive(session, now()));
-        self.drop_tabs(&ids, cx);
         self.sort(true, window, cx);
-        if self.session.as_ref().is_some_and(|open| ids.contains(&open.read(cx).session().id)) {
-            if self.writing { self.leave(cx) } else { self.show_board(self.project.clone(), window, cx) }
-        }
+        self.close_all(&sessions, window, cx);
         let title = format!("{} archived", words::count(ids.len(), "session"));
         let this = cx.weak_entity();
         let undo = move |window: &mut Window, cx: &mut App| {
@@ -253,8 +255,7 @@ impl Shell {
     }
 
     fn delete_now(&mut self, sessions: &[Arc<Session>], window: &mut Window, cx: &mut Context<Self>) {
-        let ids: Vec<String> =
-            sessions.iter().flat_map(|s| std::iter::once(&s.id).chain(&s.earlier)).cloned().collect();
+        let ids = with_earlier(sessions);
         let many = (sessions.len() > 1).then(|| words::count(sessions.len(), "session"));
         let (backend, all) = (self.shared.backend.clone(), ids.clone());
         let deleting = cx.background_spawn(async move { backend.delete(&all) });
@@ -373,4 +374,9 @@ fn report(
         let _ = cx.update(|window, cx| toast.show(window, cx));
     };
     window.spawn(cx, told).detach();
+}
+
+/// A page can show an earlier session of a chat.
+fn with_earlier(sessions: &[Arc<Session>]) -> Vec<String> {
+    sessions.iter().flat_map(|s| std::iter::once(&s.id).chain(&s.earlier)).cloned().collect()
 }
