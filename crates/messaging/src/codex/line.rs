@@ -23,15 +23,11 @@ pub fn ids() -> Vec<String> {
 
 fn signed_in(home: &Path) -> Res<()> {
     let own = accounts::codex(home);
-    if accounts::signed_in(Agent::Codex, own)? {
-        return Ok(());
+    match accounts::signed_in(Agent::Codex, own)? {
+        true => Ok(()),
+        false if own.is_some() => Err(crate::agents::SIGNED_OUT.into()),
+        false => Err("Codex is not signed in on this computer. Run codex login there.".into()),
     }
-    Err(if own.is_some() {
-        crate::agents::SIGNED_OUT
-    } else {
-        "Codex is not signed in on this computer. Run codex login there."
-    }
-    .into())
 }
 
 /// Can take a minute.

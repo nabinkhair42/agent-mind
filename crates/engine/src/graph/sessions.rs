@@ -264,7 +264,6 @@ impl Graph {
                     title: title.clone(),
                     project: project.clone(),
                     at,
-                    computer: None,
                     agent: open
                         .and_then(|o| Agent::named(&o.agent))
                         .or(source.map(|s| s.0))
@@ -276,36 +275,20 @@ impl Graph {
                     blocked: open.and_then(refusal),
                     folder: folder.cloned(),
                     worktree: worktree.clone(),
-                    removed: None,
                     latest: latest.clone(),
-                    agents_working: 0,
                     // Another device can say anything.
                     behind: open
                         .map_or(Vec::new(), |o| o.behind.iter().take(20).map(|what| clip(&clean(what), 120)).collect()),
-                    queued: 0,
-                    failed: None,
-                    followup: None,
                     model: used.model.as_deref().map(models::name),
                     effort: used.effort.clone(),
-                    was: None,
                     still: open.filter(|o| o.works()).and_then(|o| o.still.clone()),
-                    goes_on: false,
-                    needs_app: false,
-                    copies: false,
-                    others: Vec::new(),
                     joins: open.is_some_and(|o| o.joins && o.can_send),
                     stops: open.is_some_and(|o| o.stops),
                     answers: open.is_some_and(|o| o.answers),
-                    foreign: false,
-                    waits_there: false,
                     attach: open
                         .filter(|open| open.needs_you.is_some())
                         .and_then(|open| agentmind_messaging::attach(&open.session)),
-                    paused: None,
-                    resumes: false,
-                    rights: None,
-                    earlier: Vec::new(),
-                    speaks: None,
+                    ..Session::default()
                 });
             }
         }

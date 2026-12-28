@@ -223,13 +223,7 @@ impl Repo {
         if own.is_file() {
             std::fs::copy(own, &index.0)?; // It knows which files did not change.
         }
-        let aside = Repo {
-            index: Some(index.0.clone()),
-            root: self.root.clone(),
-            prefix: String::new(),
-            settings: self.settings.clone(),
-            time: self.time,
-        };
+        let aside = Repo { index: Some(index.0.clone()), prefix: String::new(), ..self.clone() };
         aside.act(&["-c", "core.safecrlf=false", "add", "--all", "--", "."])?;
         Ok(line(&aside.act(&["write-tree"])?.out))
     }

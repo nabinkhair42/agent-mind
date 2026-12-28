@@ -24,6 +24,7 @@ pub(super) fn owned(found: &str) -> Vec<Own<'_>> {
         .collect()
 }
 
+#[derive(Clone)]
 pub(super) struct Repo {
     pub(super) root: PathBuf,
     /// From the root to the session's folder: empty, or ending with a slash.

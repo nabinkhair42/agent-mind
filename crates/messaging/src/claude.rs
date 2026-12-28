@@ -56,10 +56,7 @@ pub(crate) const PLAN: &str = "plan";
 pub(crate) const MODE: &str = "--permission-mode";
 
 pub fn listen(data: &Path, session: &str, tell: &mut Tell) -> Res<bool> {
-    match () {
-        _ if account::asks(session) => account::listen(session, tell),
-        _ => live::listen(data, session, tell),
-    }
+    if account::asks(session) { account::listen(session, tell) } else { live::listen(data, session, tell) }
 }
 
 pub fn end_task(data: &Path, session: &str, task: &str) -> Res<()> {

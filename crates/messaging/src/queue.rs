@@ -176,12 +176,7 @@ pub(super) fn order(
 
 /// `was` is the text the person saw: when that is not what is stored, as with a hidden secret, nothing changes.
 pub fn reword(store: &Store, session: &str, id: i64, was: &str, text: &str, command: bool) -> Res<()> {
-    if command {
-        check_command(text)?
-    } else {
-        check(text)?
-    }
-    let text = if command { text.trim() } else { text };
+    let text = if command { check_command(text).map(|()| text.trim()) } else { check(text).map(|()| text) }?;
     store.conn.execute_batch(SCHEMA)?;
     let changed = change(store, session, |db| {
         // With its old key, OpenCode would answer new words with the old message.
