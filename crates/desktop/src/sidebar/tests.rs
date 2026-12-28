@@ -20,6 +20,9 @@ fn rows_are_held_unless_the_first_open_session_is_missing() {
     let unknown = [session("a", "shop", 9, State::Closed)];
     assert!(!hold(&mut lines(&unknown, &[], None, None, &Unfolded::default()), &unknown, &after));
     assert!(!hold(&mut lines(&unknown, &["a".into()], None, None, &Unfolded::default()), &unknown, &after));
+    let looking = [session("a", "shop", 9, State::Looking)];
+    assert!(!hold(&mut lines(&looking, &[], None, None, &Unfolded::default()), &looking, &after));
+    assert!(hold(&mut lines(&looking, &[], None, None, &Unfolded::default()), &looking, &unknown));
     let failed = [Arc::new(Session { failed: Some("no".into()), ..(*unknown[0]).clone() })];
     assert!(!hold(&mut lines(&failed, &[], None, None, &Unfolded::default()), &failed, &after));
     assert!(hold(&mut lines(&unknown, &[], None, None, &Unfolded::default()), &unknown, &unknown));

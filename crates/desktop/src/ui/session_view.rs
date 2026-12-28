@@ -57,7 +57,7 @@ pub struct SessionView {
     detail_task: Task<()>,
     /// Counts the seconds while the agent works or takes a message.
     clock: Option<Task<()>>,
-    transcript: Entity<Transcript>,
+    pub transcript: Entity<Transcript>,
     /// What the texts of both conversations share.
     rich: Rich,
     marks: Entity<Marks>,
@@ -330,12 +330,27 @@ impl SessionView {
         }
     }
 
+    /// The same after the keyboard was lost. A message that is edited keeps it while it is scrolled out of sight.
+    pub fn regain(&self, window: &mut Window, cx: &mut App) {
+        if !self.transcript.read(cx).edits(window, cx) {
+            self.focus(window, cx);
+        }
+    }
+
+    /// Moves the conversation by so many of its heights.
+    pub fn scroll(&self, pages: f32, window: &mut Window, cx: &mut App) {
+        if !self.covered(window) {
+            self.transcript.update(cx, |t, cx| t.scroll(pages, window, cx));
+        }
+    }
+
     /// Puts each message of the person where it stands now: on the tray, or below the conversation.
     fn follow(&mut self, cx: &mut Context<Self>) {
         let (asked, turn) = (self.transcript.read(cx).asked(), self.transcript.read(cx).turn());
-        let (permission, answering) = (self.transcript.read(cx).permission(), self.transcript.read(cx).answering());
+        let transcript = self.transcript.read(cx);
+        let (permission, answering, ended) = (transcript.permission(), transcript.answering(), transcript.ended());
         self.composer.update(cx, |c, cx| {
-            c.works(turn, cx);
+            c.works(turn, ended, cx);
             c.asks(permission, answering, cx);
         });
         let pending = self.composer.update(cx, |c, cx| c.arrange(asked.as_deref(), cx));
@@ -429,9 +444,14 @@ impl SessionView {
 
     /// Only while the conversation is on the screen.
     pub fn step_question(&mut self, step: isize, window: &Window, cx: &mut Context<Self>) {
-        if !self.changes_seen(window) || !(self.whole || self.narrow(window)) {
+        if !self.covered(window) {
             self.marks.update(cx, |m, cx| m.step(step, cx));
         }
+    }
+
+    /// The panel stands in the place of the conversation.
+    fn covered(&self, window: &Window) -> bool {
+        self.changes_seen(window) && (self.whole || self.narrow(window))
     }
 
     /// There is room for the conversation or for the changes, not for both.

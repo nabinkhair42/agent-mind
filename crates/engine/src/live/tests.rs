@@ -215,3 +215,29 @@ fn a_list_of_an_earlier_turn_is_not_shown() {
     let shown = [Some(90), Some(110), None].map(|since| page.to_do(since).len());
     assert_eq!(shown, [2, 0, 0], "its own turn, a later one, and none that runs");
 }
+
+#[test]
+fn a_page_does_not_take_an_agent_that_was_not_asked_for_one_that_rests() {
+    let dir = folder("not-asked");
+    let folders = Folders { data: dir.join("data"), ..Folders::default() };
+    fs::create_dir_all(&folders.data).unwrap();
+    let path = dir.join("a.jsonl");
+    let row = json!({ "type": "assistant", "timestamp": { "seconds": now() - 300 }, "message": { "stop_reason": "tool_use",
+        "content": [{ "type": "tool_use", "id": "t", "name": "Bash", "input": { "command": "make" } }] } });
+    fs::write(&path, format!("{row}\n")).unwrap();
+    let store = Store::open(&folders.graph()).unwrap();
+    store
+        .conn
+        .execute(
+            "INSERT INTO source(path, offset, session, cwd, title, custom_title) VALUES (?1, 0, 'a', '/none', '', 0)",
+            [path.to_str().unwrap()],
+        )
+        .unwrap();
+    let (agents, store) = (Agents::default(), Mutex::new(store));
+    let look = || Page::new("session:a").own(&agents, &folders, &store).0.doing;
+    assert_eq!(look(), Some(Doing::Uses(Kind::Ran, "make".into())));
+    agents.set_open("session:b", LiveSession::default());
+    assert_eq!(look(), None, "its agent says that it is closed");
+    drop(store);
+    fs::remove_dir_all(dir).unwrap();
+}

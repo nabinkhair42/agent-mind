@@ -70,9 +70,9 @@ impl Turn {
         self.runs
     }
 
-    /// How many tools run.
+    /// How many tools run. A question to the person is one too, and has no answer yet.
     pub fn tools(&self) -> usize {
-        self.parts.iter().filter(|part| matches!(part.what, What::Tool(_))).count()
+        self.parts.iter().filter(|part| matches!(part.what, What::Tool(_) | What::Question)).count()
     }
 
     /// `at` is in seconds since 1970.

@@ -343,3 +343,14 @@ fn a_list_of_agents_says_what_a_command_is_for() {
     assert_eq!(turn.task(), Some(Doing::Thinks("Build the shop".into())));
     assert_eq!(turn.doing(), Some(Doing::Uses(Kind::Ran, "S=/tmp/x; make".into())));
 }
+
+#[test]
+fn a_question_has_no_answer_yet_and_closing_copilot_ends_what_ran() {
+    let row = |kind: &str, data: Value| json!({ "type": kind, "data": data });
+    let calls =
+        |tool: &str| row("tool.execution_start", json!({ "toolCallId": "a", "toolName": tool, "arguments": {} }));
+    let mut rows = vec![row("user.message", json!({ "content": "Count the apples" })), calls("ask_user")];
+    assert_eq!(after(Agent::Copilot, &rows).tools(), 1, "the person can take an hour too");
+    rows.push(row("session.shutdown", json!({})));
+    assert!(!after(Agent::Copilot, &rows).runs());
+}

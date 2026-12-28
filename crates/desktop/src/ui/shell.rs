@@ -3,6 +3,8 @@
 mod asked;
 mod drawn;
 mod pages;
+#[cfg(test)]
+mod tests;
 mod window_buttons;
 
 use super::board::Board;
@@ -44,6 +46,9 @@ const SEARCHES: &str = "Search sessions, messages, commits and files…";
 /// How often new sessions appear while the first reading runs.
 const FILLS: Duration = Duration::from_secs(1);
 
+/// After this time a dialog that has closed has given the keyboard back.
+const GIVES_BACK: Duration = Duration::from_millis(300);
+
 /// How long the window stays where it is before its place is kept.
 const RESTS: Duration = Duration::from_millis(500);
 
@@ -69,7 +74,7 @@ pub struct Shell {
     board: Entity<Board>,
     results: Entity<Results>,
     /// The session that is open, in place of the board.
-    session: Option<Entity<SessionView>>,
+    pub session: Option<Entity<SessionView>>,
     /// The pages that have a tab, with the one that is open. Each stays as the person left it.
     tabs: Vec<Entity<SessionView>>,
     /// The one to open once the sessions are read.
@@ -149,6 +154,7 @@ impl Shell {
             }),
         ];
         watch.extend(Self::watch_window(&shared, window, cx));
+        watch.push(cx.on_focus_lost(window, Self::regain));
         // A Mac and Windows know the look by now; on Linux this and the call above are what reads it.
         theme::show(layout.look, Some(window), cx);
         board.focus_handle(cx).focus(window, cx);
@@ -353,7 +359,7 @@ impl Shell {
         ))
     }
 
-    fn show(&mut self, overview: Result<Overview, String>, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn show(&mut self, overview: Result<Overview, String>, window: &mut Window, cx: &mut Context<Self>) {
         self.trying = false;
         // What was read before is worth more than an error in its place.
         self.stale = overview.as_ref().err().filter(|_| matches!(self.overview, Some(Ok(_)))).cloned();
@@ -370,15 +376,14 @@ impl Shell {
                 self.shared.save_kept(cx);
             }
         }
-        if let (Some(Ok(before)), Ok(now)) = (&self.overview, &overview)
-            && self.shared.kept().notice(
-                &before.sessions,
-                &now.sessions,
-                self.on_screen(cx).as_deref(),
-                window.is_window_active(),
-            )
-        {
-            self.shared.save_kept(cx);
+        if let (Some(Ok(before)), Ok(now)) = (&self.overview, &overview) {
+            let (page, here) = (self.on_screen(cx), window.is_window_active());
+            let mut kept = self.shared.kept();
+            let moved = kept.moved(&before.sessions, &now.sessions);
+            if kept.notice(&before.sessions, &now.sessions, page.as_deref(), here) || moved {
+                drop(kept);
+                self.shared.save_kept(cx);
+            }
         }
         let first = self.overview.is_none();
         self.overview = Some(overview);
@@ -566,6 +571,27 @@ impl Shell {
             (None, None) => true,
         };
         self.listed.iter().filter(|s| Column::of(s) == Column::NeedsYou && !here(s)).count()
+    }
+
+    /// What had the keyboard is gone from the window, such as a button that went away with its row. Without it no key would
+    /// work, so the page gets it.
+    fn regain(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        cx.spawn_in(window, async move |this, cx| {
+            cx.background_executor().timer(GIVES_BACK).await;
+            let _ = this.update_in(cx, |this, window, cx| {
+                let there = window.focused(cx).is_some_and(|focus| focus.is_rendered(window));
+                if there || window.has_active_dialog(cx) {
+                    return;
+                }
+                match (&this.settings, &this.session) {
+                    (Some(settings), _) => settings.focus_handle(cx).focus(window, cx),
+                    _ if this.writing => this.beside.update(cx, |page, cx| page.regain(window, cx)),
+                    (None, Some(session)) => session.update(cx, |session, cx| session.regain(window, cx)),
+                    (None, None) => this.board.focus_handle(cx).focus(window, cx),
+                }
+            });
+        })
+        .detach();
     }
 
     /// The keyboard would be lost with the sidebar, so its button takes over.

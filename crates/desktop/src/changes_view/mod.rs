@@ -27,6 +27,10 @@ use gpui_kit::*;
 use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+/// An agent writes many lines a second, and each look at the changes starts git more than ten times.
+const PACE: Duration = Duration::from_secs(2);
 
 actions!(
     changes,
@@ -121,6 +125,9 @@ pub struct Changes {
     again: bool,
     reading: bool,
     read_task: Task<()>,
+    /// When git was last asked, and news that came too soon after that.
+    asked: Option<Instant>,
+    later: Task<()>,
     slow_task: Task<()>,
     /// How many files each choice of the menu has, or why it is not possible.
     counts: [Reads; 3],
@@ -188,6 +195,8 @@ impl Changes {
             again: false,
             reading: false,
             read_task: Task::ready(()),
+            asked: None,
+            later: Task::ready(()),
             slow_task: Task::ready(()),
             counts: [None, None, None],
             counts_task: Task::ready(()),
@@ -217,7 +226,7 @@ impl Changes {
     /// Shows a session or a commit. For the one that is already shown, this is a refresh.
     pub fn show(&mut self, source: Source, window: &mut Window, cx: &mut Context<Self>) {
         if self.source.as_ref() == Some(&source) {
-            return self.refresh(window, cx);
+            return self.news(window, cx);
         }
         self.compare = match (&source.of, &source.commit) {
             (Of::Folder(_), _) => Compare::Uncommitted,
@@ -276,6 +285,19 @@ impl Changes {
     pub fn refresh(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         // Starting over each time would never finish while an agent writes quickly.
         if self.reading { self.again = true } else { self.read(window, cx) }
+    }
+
+    /// The session did something. Nobody waits for this, so git is asked every `PACE` at most, and always after the last one.
+    fn news(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let since = self.asked.map_or(PACE, |asked| asked.elapsed());
+        if !self.reading && since >= PACE {
+            return self.read(window, cx);
+        }
+        let wait = PACE.checked_sub(since).filter(|wait| !wait.is_zero()).unwrap_or(PACE);
+        self.later = cx.spawn_in(window, async move |this, cx| {
+            cx.background_executor().timer(wait).await;
+            let _ = this.update_in(cx, |this, window, cx| this.news(window, cx));
+        });
     }
 
     /// None when the changes cannot be read.

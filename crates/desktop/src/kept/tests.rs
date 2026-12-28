@@ -135,3 +135,24 @@ fn what_was_kept_stays_with_the_chat() {
     kept.forget(&["c".into(), "b".into()]);
     assert_eq!(kept, Kept { pinned: ["x", "y"].map(String::from).into(), ..Kept::default() });
 }
+
+#[test]
+fn a_project_keeps_its_pin_when_it_gets_another_name() {
+    let of = |id: &str, project: &str| Arc::new(Session { project: project.into(), ..session(id, 1, State::Closed) });
+    let mut kept = Kept::default();
+    kept.pin(&project_pin("shop"));
+    kept.pin("a");
+    kept.fold("shop");
+    let before = [of("a", "shop"), of("b", "blog")];
+    assert!(!kept.moved(&before, &before));
+    assert!(!kept.moved(&before, &[of("a", "me/shop"), of("c", "shop")]), "somebody still works under the old name");
+    assert!(!kept.moved(&before, &[of("b", "blog")]), "its sessions are gone, and nobody knows a new name");
+    assert!(kept.moved(&before, &[of("a", "me/shop"), of("b", "blog")]));
+    assert_eq!(
+        (&kept.pinned[..], &kept.folded),
+        (&[project_pin("me/shop"), "a".into()][..], &["me/shop".into()].into())
+    );
+    // Into a project that is there already, and stands open.
+    assert!(kept.moved(&[of("a", "me/shop"), of("b", "blog")], &[of("a", "blog"), of("b", "blog")]));
+    assert_eq!((&kept.pinned[..], kept.folded.len()), (&[project_pin("blog"), "a".into()][..], 0));
+}

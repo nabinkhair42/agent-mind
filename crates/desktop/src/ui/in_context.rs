@@ -1,6 +1,6 @@
 //! What stands in the context window of a session, by kind, and how it grew. It opens with the ring in the prompt box.
 
-use super::{Shared, parts, settings};
+use super::{PAGE, PageDown, PageUp, Shared, parts, scroll, settings};
 use crate::changes_view::note;
 use crate::theme;
 use agentmind_desktop::app::{Bar, Breakdown, Part, Reply, Window as Size};
@@ -411,6 +411,19 @@ impl Render for InContext {
                 .child(div().text_size(theme::SMALL).text_color(cx.theme().muted_foreground).child(ABOUT)),
         );
         let fades = parts::fades(&self.scroll, cx.theme().title_bar, px(0.));
-        div().relative().size_full().child(page).child(fades).into_any_element()
+        div()
+            .relative()
+            .size_full()
+            .on_action(cx.listener(|this, _: &PageUp, _, cx| {
+                scroll(&this.scroll, -PAGE);
+                cx.notify();
+            }))
+            .on_action(cx.listener(|this, _: &PageDown, _, cx| {
+                scroll(&this.scroll, PAGE);
+                cx.notify();
+            }))
+            .child(page)
+            .child(fades)
+            .into_any_element()
     }
 }

@@ -109,7 +109,9 @@ pub(crate) fn fact(homes: &Homes, live: LiveSession) -> Fact {
         }
         // Its open sessions are files with a lock, and only one that its server has loaded can be reached.
         Agent::Codex => (if live.joins { Source::Server } else { Source::List }, live.joins),
-        Agent::OpenCode | Agent::Copilot => (Source::Server, true),
+        Agent::OpenCode => (Source::Server, true),
+        // Of an editor that does not answer now, only the list from before is there.
+        Agent::Copilot => (Source::Server, live.joins),
         Agent::Antigravity | Agent::Kiro | Agent::Cursor | Agent::Grok | Agent::Cline => (Source::List, false),
     };
     Fact { from, stops: reached, answers: reached, behind: Vec::new(), live }

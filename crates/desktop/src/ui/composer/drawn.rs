@@ -10,7 +10,7 @@ use crate::ui::parts;
 use crate::ui::picker::{self, Looks};
 use crate::ui::popup::Opens;
 use crate::ui::{SendNow, StopEditing, folder, icons, session_menu};
-use agentmind_desktop::app::Mode;
+use agentmind_desktop::app::{Blocked, Mode};
 use agentmind_desktop::drafts::Another;
 use agentmind_desktop::graph::{Agent, Paused, Session, State};
 use agentmind_desktop::keeper::{self, Able, Turn};
@@ -116,6 +116,11 @@ fn computer(session: &Session) -> Option<Div> {
 }
 
 impl Composer {
+    /// There is no folder left in which an agent could go on.
+    fn is_gone(session: &Session) -> bool {
+        session.removed.is_some() || session.blocked.as_deref().and_then(Blocked::named) == Some(Blocked::FolderGone)
+    }
+
     /// From the click on, and then for as long as the engine says so.
     fn is_stopping(&self) -> bool {
         let session = self.session.as_ref().is_some_and(|session| session.state == State::Stopping);
@@ -141,7 +146,8 @@ impl Composer {
             .or_else(|| account.as_ref().and_then(|_| words::out_of_credit(&now.session, &self.today)).map(say))
             .or_else(|| {
                 let why = now.sentence.clone().filter(|_| !now.takes && !now.editing)?;
-                Some(Notice { short: words::brief(&why), whole: why, step: None })
+                let step = (!Self::is_gone(&now.session)).then_some(Step::OpenIn);
+                Some(Notice { short: words::brief(&why), whole: why, step })
             })?;
         let step = notice.step.and_then(|step| self.step_button(step, &now.session, cx));
         Some(quiet_line(notice, step.into_iter().chain(account).collect(), cx))
@@ -283,7 +289,9 @@ impl Composer {
         };
         let stop = keeper::can(session, turn).stop;
         let there = stop == Able::There;
-        let stops = empty && !editing && other.is_none() && (stop.yes() || there || self.is_stopping());
+        // The page can see the end of a turn before the list of sessions says it.
+        let runs = !self.ended && (stop.yes() || there);
+        let stops = empty && !editing && other.is_none() && (runs || self.is_stopping());
         let label: SharedString = match other {
             _ if stops && self.is_stopping() => "Stopping".into(),
             _ if stops && there => words::stop_there(session).into(),

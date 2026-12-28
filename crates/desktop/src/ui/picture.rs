@@ -9,10 +9,14 @@ use super::popup::{At, Item, Row};
 use crate::theme;
 use agentmind_desktop::files::LONGEST;
 use agentmind_desktop::pictures::{self, Sent};
+use gpui_kit::base::ElementExt;
 use gpui_kit::component::dialog::DialogEntrance;
+use gpui_kit::component::menu::ShowContextMenu;
 use gpui_kit::component::{Icon, IconName, WindowExt as _};
 use gpui_kit::*;
+use std::cell::Cell;
 use std::path::PathBuf;
+use std::rc::Rc;
 use std::sync::Arc;
 
 /// Reads the disk or asks another device.
@@ -179,26 +183,34 @@ impl Shot {
     }
 
     /// The menu of a right click. `at` is where it is drawn, and None for the one of the window.
-    pub fn menu<E: InteractiveElement>(self, on: E, at: Option<Entity<At>>) -> E {
+    pub fn menu<E: InteractiveElement + ElementExt>(self, on: E, at: Option<Entity<At>>) -> E {
         let open = at.is_none();
         with_menu(on, "Picture", at, move || self.rows(open))
     }
 }
 
-pub fn with_menu<E: InteractiveElement>(
+/// A menu on a right click, and below it by the keys for the menu of a session.
+pub fn with_menu<E: InteractiveElement + ElementExt>(
     on: E,
     name: &'static str,
     at: Option<Entity<At>>,
     rows: impl Fn() -> Vec<Row> + 'static,
 ) -> E {
-    on.on_mouse_down(MouseButton::Right, move |event, window, cx| {
-        window.prevent_default();
-        cx.stop_propagation();
+    let show = Rc::new(move |place_of: Point<Pixels>, window: &mut Window, cx: &mut App| {
         let at = at.clone().unwrap_or_else(|| place(cx));
         let owner = cx.new(|_| ());
         let rows = rows();
-        At::show(&at, event.position, name, &owner, move |_, _| rows.clone(), window, cx);
-    })
+        At::show(&at, place_of, name, &owner, move |_, _| rows.clone(), window, cx);
+    });
+    let (stands, keyed) = (Rc::new(Cell::new(Bounds::default())), show.clone());
+    let now = stands.clone();
+    on.on_prepaint(move |bounds, _, _| now.set(bounds))
+        .on_action(move |_: &ShowContextMenu, window, cx| keyed(stands.get().bottom_left(), window, cx))
+        .on_mouse_down(MouseButton::Right, move |event, window, cx| {
+            window.prevent_default();
+            cx.stop_propagation();
+            show(event.position, window, cx);
+        })
 }
 
 struct Place(Entity<At>);

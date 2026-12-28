@@ -1,4 +1,6 @@
 use super::*;
+use crate::graph::{SubAgentState, agent_state};
+use agentmind::live::now;
 
 #[test]
 fn delivered_follow_ups_are_hidden_and_failures_say_why() {
@@ -121,7 +123,7 @@ fn another_look_finds_what_is_new_and_stores_nothing_twice() {
     let agents = Arc::new(Agents::default());
     assert!(agents.import().reading, "nothing was looked at yet");
     let (f, a) = (folders.clone(), agents.clone());
-    let (wake, thread) = keep("a test", move |woken| read(&f, &a, &|_| {}, &|| {}, woken));
+    let (wake, thread) = keep("a test", move |woken| read(&f, &a, &|_, _| {}, &|| {}, woken));
     held(&agents.parts).push(Running { part: Part::Read, wake, thread });
     let look = || {
         let begun = Instant::now();
@@ -201,13 +203,14 @@ fn a_sign_of_the_mod_has_the_agents_asked_at_once() {
     std::fs::write(sign.with_file_name("crashed.state"), "").unwrap(); // Nobody ever removes it.
     let ((wake, woken), (worked, asked)) = (channel(), channel());
     let reading = spawn(move || {
-        read(&folders, &Agents::default(), &|who| worked.send(who.to_vec()).unwrap(), &|| {}, &woken).is_ok()
+        read(&folders, &Agents::default(), &|who, signed| worked.send((who.to_vec(), signed)).unwrap(), &|| {}, &woken)
+            .is_ok()
     });
     let soon = || {
         wake.send(()).unwrap();
-        asked.recv_timeout(PAUSE).is_ok_and(|who: Vec<Agent>| who == [Agent::Claude])
+        asked.recv_timeout(PAUSE).is_ok_and(|told: (Vec<Agent>, bool)| told == (vec![Agent::Claude], true))
     };
-    assert_eq!(asked.recv_timeout(4 * PAUSE).unwrap(), messaging::ASKED); // Everything was read once.
+    assert_eq!(asked.recv_timeout(4 * PAUSE).unwrap(), (messaging::ASKED.to_vec(), true)); // Everything was read once.
     assert!(!soon(), "nothing happened, and a sign that is only left behind says nothing");
     std::fs::write(&sign, "").unwrap();
     assert!(soon(), "a session waits");
@@ -241,9 +244,16 @@ fn an_agent_that_does_not_answer_twice_leaves_its_sessions_unknown() {
     assert_eq!(agents.keeper.live(), open);
     assert!(hears(Agent::Codex, &nothing, true) && !hears(Agent::Codex, &nothing, true));
     assert_eq!((agents.keeper.live(), agents.keeper.silent()["codex"].clone()), (LiveMap::new(), Some(open)));
+    assert!(agents.may_be_open(Agent::Codex, "session:a") && !agents.may_be_open(Agent::Codex, "session:b"));
     assert!(hears(Agent::OpenCode, &nothing, true), "it never answered");
     assert_eq!(agents.keeper.silent()["opencode"], Some(LiveMap::new()));
     assert!(hears(Agent::Codex, &nothing, false) && !agents.keeper.silent().contains_key("codex"));
+    assert!(!agents.may_be_open(Agent::Codex, "session:a"), "it says that it is closed");
+    let not_asked = |agents: &Agents| agents.may_be_open(Agent::Claude, "session:a");
+    assert!(!not_asked(&agents), "nobody will ever ask it");
+    let (wake, thread) = (channel().0, spawn(|| {}));
+    held(&agents.parts).push(Running { part: Part::Queue, wake, thread });
+    assert!(not_asked(&agents), "it answers in a moment");
 }
 
 #[test]
@@ -284,4 +294,48 @@ fn what_another_process_takes_from_the_queue_shows_at_once() {
     assert!(tending.join().unwrap());
     drop(theirs);
     std::fs::remove_dir_all(&root).unwrap();
+}
+
+/// Takes in that the session `a` is open and what it does, or that none is.
+fn hears(agents: &Agents, agent: Agent, open: Option<Option<bool>>) {
+    let says = |busy| LiveSession { agent: agent.name().into(), busy, ..LiveSession::default() };
+    let fact = |busy| ("session:a".to_string(), vec![Fact { from: Source::List, age: 0, says: says(busy) }]);
+    agents.keeper.hear(agent, open.map(fact).into_iter().collect(), Instant::now(), false);
+}
+
+#[test]
+fn a_line_in_a_transcript_asks_claude_code_only_when_none_of_its_sessions_works() {
+    let agents = Agents::default();
+    let asks = |agent, signed| agents.asks(agent, signed);
+    assert!(asks(Agent::Claude, false), "nothing is known");
+    hears(&agents, Agent::Claude, Some(Some(false)));
+    assert!(asks(Agent::Claude, false), "a turn may begin");
+    hears(&agents, Agent::Claude, Some(Some(true)));
+    assert_eq!([asks(Agent::Claude, false), asks(Agent::Claude, true)], [false, true]);
+    hears(&agents, Agent::Codex, Some(Some(true)));
+    assert!(asks(Agent::Codex, false), "its transcript is what says that it is done");
+}
+
+#[test]
+fn a_codex_session_that_was_closed_was_opened_after_that() {
+    let agents = Agents::default();
+    let opened = || agents.keeper.open("session:a").unwrap().started_at;
+    hears(&agents, Agent::Codex, Some(None));
+    assert_eq!(opened(), None, "it can be open for days");
+    let before = now();
+    hears(&agents, Agent::Codex, None);
+    agents.keeper.hear(Agent::Codex, HashMap::new(), Instant::now(), true);
+    hears(&agents, Agent::Codex, Some(None));
+    let since = opened().unwrap();
+    assert!((before - 1..=now()).contains(&since));
+    hears(&agents, Agent::Codex, Some(None));
+    assert_eq!(opened(), Some(since), "it is the same run");
+    // What a crash cut off before that does not work any more.
+    let state = |at| agent_state("1", at, since + 5, agents.keeper.open("session:a").as_ref());
+    assert_eq!([state(since - 1), state(since)], [SubAgentState::Unknown, SubAgentState::Working]);
+    // The lists of the others can miss one that is open.
+    let agents = Agents::default();
+    hears(&agents, Agent::OpenCode, None);
+    hears(&agents, Agent::OpenCode, Some(None));
+    assert_eq!(agents.keeper.open("session:a").unwrap().started_at, None);
 }

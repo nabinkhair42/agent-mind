@@ -3,7 +3,7 @@
 mod address;
 
 use crate::invites::KNOCK_WAIT;
-use crate::questions::{Ask, Fate, Live, News, question, said};
+use crate::questions::{Ask, Fate, Live, MAX_ABOUT, News, question, said};
 use crate::{
     ASK, CONNECT_WAIT, DISCONNECTED, Error, GONE, HELLO_WAIT, JOIN, Link, MAX_OPEN, MESSAGE_WAIT, NOT_READY,
     OTHER_VERSION, REFUSED, Res, SILENCE, SYNC, Team, log_once,
@@ -189,9 +189,13 @@ impl Team {
             Err(e) => return Ok(why_not(e)),
         };
         let mut failed = false;
+        let mut open = Vec::new();
         loop {
-            let (handler, from) = (self.handler.clone(), id.to_string());
-            let mut about = tokio::task::spawn_blocking(move || handler.unanswered(&from)).await.unwrap_or_default();
+            if open.is_empty() {
+                let (handler, from) = (self.handler.clone(), id.to_string());
+                open = tokio::task::spawn_blocking(move || handler.unanswered(&from)).await.unwrap_or_default();
+            }
+            let mut about: Vec<String> = open.drain(..open.len().min(MAX_ABOUT)).collect();
             let ask = Ask::Live { about: about.clone() };
             let (live, last, mut fates): News = match question(&conn, &peer, &ask).await {
                 Ok(answer) => answer,
@@ -248,6 +252,9 @@ impl Team {
             });
             if new {
                 self.changed.send_replace(());
+            }
+            if !open.is_empty() {
+                continue; // The rest did not fit into this question.
             }
             tokio::select! {
                 _ = conn.closed() => return Ok(self.hung_up(&conn, &peer).await),

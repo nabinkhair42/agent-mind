@@ -97,6 +97,8 @@ pub struct Following {
     pub picture: Picture,
     /// The turn is over, and the line waits for its message since then.
     over: Option<(Instant, i64)>,
+    /// The last turn that this page saw is over. The list of sessions can take seconds to say that.
+    pub ended: bool,
     /// When the conversation got its last message.
     came: Option<Instant>,
     /// Tells the words of the picture apart, also when some before them are gone. No message has such a key, not even one
@@ -140,6 +142,7 @@ impl Following {
         Self {
             picture: Picture::default(),
             over: None,
+            ended: false,
             came: None,
             keys: Vec::new(),
             last_key: NOW,
@@ -156,6 +159,7 @@ impl Following {
         let mut following = Self {
             picture: Picture::default(),
             over: None,
+            ended: false,
             came: None,
             keys: Vec::new(),
             last_key: NOW,
@@ -170,6 +174,7 @@ impl Following {
 
     pub fn show(&mut self, mut new: Picture) {
         let was = std::mem::take(&mut self.picture);
+        self.ended = new.line.is_none() && (self.ended || was.line.is_some());
         let mut old: Vec<_> = was.words.iter().zip(std::mem::take(&mut self.keys)).collect();
         let newest = self.last_key;
         for words in &new.words {

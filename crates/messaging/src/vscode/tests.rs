@@ -313,6 +313,23 @@ fn hosts_that_hang_share_one_limit_and_hide_no_other() {
     assert_eq!(ask(&dir, began + limit, |host| host.ok()?.sessions(&[]).ok()).flatten().count(), 2);
     let took = began.elapsed();
     assert!(took >= limit && took < 2 * limit, "one limit for all of them: {took:?}");
+    let open = |id: &str| LiveSession {
+        agent: Agent::Copilot,
+        session: id.into(),
+        cwd: String::new(),
+        busy: Some(false),
+        started_at: None,
+        needs_you: None,
+        can_send: true,
+        blocked: None,
+        joins: true,
+    };
+    // One of them listed two before it fell silent, and one of these is open in the other editor now.
+    held(&LAST).insert(hanging[0].local_addr().unwrap().to_string(), vec![open("sdk-1"), open("theirs")]);
+    let mut listed: Vec<_> = sessions(&dir, &[]).unwrap().into_iter().map(|s| (s.session, s.busy)).collect();
+    listed.sort();
+    let want = [("sdk-1", Some(false)), ("sdk-2", Some(true)), ("theirs", None)];
+    assert_eq!(listed, want.map(|(id, busy)| (id.to_string(), busy)), "open, and nobody knows what it does");
     std::fs::remove_file(entries.join("4.json")).unwrap();
     assert!(sessions(&dir, &[]).is_err(), "nobody says what the sessions do");
     drop(hanging);

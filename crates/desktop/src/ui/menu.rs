@@ -5,8 +5,8 @@ use super::shortcuts::FEATURES;
 use super::sidebar::Go;
 use super::updates::Updates;
 use super::{
-    Back, NewTask, NextQuestion, NextSession, OpenSettings, PreviousQuestion, PreviousSession, Quit, Search, SendNow,
-    Shell, ToggleChanges, ToggleSidebar, ToggleTerminal, parts,
+    Back, NewTask, NextQuestion, NextSession, OpenSettings, PageDown, PageUp, PreviousQuestion, PreviousSession, Quit,
+    Search, SendNow, Shell, ToggleChanges, ToggleSidebar, ToggleTerminal, parts,
 };
 use crate::theme;
 use crate::ui::parts::{Toast, Tone};
@@ -307,10 +307,12 @@ pub fn shortcuts(window: &mut Window, cx: &mut App) {
     window.close_all_dialogs(cx);
     window.open_dialog(cx, |dialog, _, cx| {
         let main = FEATURES.into_iter().flat_map(|(_, features)| features).map(|one| (one.name, one.action));
-        let others: [(&str, &dyn Action); 6] = [
+        let others: [(&str, &dyn Action); 8] = [
             ("Back", &Back),
             ("Previous question", &PreviousQuestion),
             ("Next question", &NextQuestion),
+            ("Scroll a page up", &PageUp),
+            ("Scroll a page down", &PageDown),
             ("Let a follow-up wait, or send a waiting one now", &SendNow),
             ("Full screen", &FullScreen),
             ("These shortcuts", &Shortcuts),

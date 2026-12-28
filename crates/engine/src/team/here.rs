@@ -67,7 +67,7 @@ impl Handler for Here {
         let store = held(&self.store);
         let sources = graph::sources(&store.conn).map_err(app::text)?;
         let (agent, _) = sources.get(&own(session)).ok_or("that session is not on this computer")?;
-        if let Err(why) = self.agents.goes_on(*agent)
+        if let Some(Err(why)) = self.agents.goes_on(*agent)
             && !self.agents.keeper.live().contains_key(&own(session))
         {
             return Err(why.to_string());
@@ -145,6 +145,8 @@ impl Handler for Here {
     }
 
     fn live(&self) -> Live {
+        // First, because an agent that answers in between would be in neither.
+        let silent = self.agents.keeper.silent();
         let live = self.agents.keeper.live();
         let mut works = self.works.of(&self.store, live.keys());
         let store = held(&self.store);
@@ -184,15 +186,20 @@ impl Handler for Here {
             offer.as_ref().map(|offer| offer.what.clone()).unwrap_or_default();
         let goes_on = messaging::facts::FIRST
             .into_iter()
-            .filter(|agent| self.agents.goes_on(*agent) == Ok(true))
+            .filter(|agent| self.agents.goes_on(*agent) == Some(Ok(true)))
             .map(|agent| agent.name().into());
+        let looks = messaging::ASKED
+            .into_iter()
+            .filter(|agent| self.agents.goes_on(*agent).is_none() || silent.contains_key(agent.name()))
+            .map(|agent| agent.name().into())
+            .collect();
         let starts = self.agents.starts();
         let here = |agent: Agent, vscode: bool| {
             if vscode {
                 self.agents.vscode_runs()
             } else {
                 messaging::facts::goes_on_by_start(agent) && starts.contains(&agent)
-                    || self.agents.goes_on(agent) == Ok(true)
+                    || self.agents.goes_on(agent) == Some(Ok(true))
             }
         };
         let again = again.into_iter().filter(|one| here(one.agent, one.vscode)).map(|one| one.session).collect();
@@ -204,8 +211,7 @@ impl Handler for Here {
         // Added accounts have an id there and no agent's name. Nothing of them leaves this computer.
         let mut limits = agentmind::usage::limits(&store.conn).unwrap_or_default();
         limits.retain(|limit| Agent::named(&limit.agent).is_some());
-        let silent = self.agents.keeper.silent().into_values().flatten().flatten();
-        let unknown = silent.map(|(_, open)| open.session).collect();
+        let unknown = silent.into_values().flatten().flatten().map(|(_, open)| open.session).collect();
         Live {
             sessions,
             unknown,
@@ -217,6 +223,7 @@ impl Handler for Here {
             worktrees,
             starts,
             goes_on: goes_on.collect(),
+            looks,
             refuses: messaging::refuses(&store).unwrap_or_default(),
             chooses: true,
             switches: true,

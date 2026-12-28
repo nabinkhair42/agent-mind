@@ -108,7 +108,7 @@ impl App {
                         asked = Asked::Silent;
                         session.was = last.get(&session.id).map(was);
                     }
-                    None => self.finished_here(session, agent, &store, &rights, &mut there)?,
+                    None => asked = self.finished_here(session, agent, &store, &rights, &mut there)?,
                 }
             } else if session.state == State::Elsewhere {
                 asked = Asked::Away;
@@ -153,8 +153,8 @@ impl App {
         Ok(overview)
     }
 
-    /// Whether a finished session of this computer goes on with a follow-up, or why it does not. `there` remembers which
-    /// folders exist.
+    /// Whether a finished session of this computer goes on with a follow-up, or why it does not. Until its agent has said
+    /// that, nobody may read a "no" from it. `there` remembers which folders exist.
     fn finished_here(
         &self,
         session: &mut Session,
@@ -162,18 +162,19 @@ impl App {
         store: &Store,
         rights: &HashMap<String, Rights>,
         there: &mut HashMap<PathBuf, bool>,
-    ) -> Reply<()> {
+    ) -> Reply<Asked> {
         let id = session.id.trim_start_matches("session:");
         let itself = messaging::runs_itself(store, id).map_err(text)?;
         let needs_file = match messaging::facts::way_on(agent, itself) {
             GoesOn::Alone(in_vscode) => {
                 session.goes_on = messaging::starts_again(store, id).map_err(text)?;
                 session.needs_app = session.goes_on && in_vscode && !self.agents.vscode_runs();
-                return Ok(());
+                return Ok(Asked::Yes);
             }
             GoesOn::Together(needs_file) => needs_file,
         };
-        match self.agents.goes_on(agent) {
+        let Some(goes_on) = self.agents.goes_on(agent) else { return Ok(Asked::NotYet) };
+        match goes_on {
             Ok(true)
                 if session
                     .folder
@@ -189,7 +190,7 @@ impl App {
             Err(why) => session.blocked = Some(why.to_string()),
         }
         session.rights = rights.get(id).copied().filter(|_| session.goes_on);
-        Ok(())
+        Ok(Asked::Yes)
     }
 }
 
@@ -231,7 +232,7 @@ impl<'a> Teammates<'a> {
                 Some(near) if near.live.unknown.iter().any(|unknown| unknown == own) => {
                     (asked, session.was) = (Asked::Silent, Some(State::Ready));
                 }
-                Some(near) => finished_there(session, near),
+                Some(near) => asked = finished_there(session, near),
                 None => {
                     asked = Asked::Away;
                     session.blocked = self.out_of_reach(own, computer, name, near.map(|near| &near.link));
@@ -265,9 +266,12 @@ impl<'a> Teammates<'a> {
 }
 
 /// A session that is not open on its computer, which is online: whether it goes on with a follow-up, or why it does not.
-fn finished_there(session: &mut Session, near: &Near) {
+pub(super) fn finished_there(session: &mut Session, near: &Near) -> Asked {
     let own = own_id(&session.id);
     let agent = session.agent.or(numbered(&session.id));
+    if agent.is_some_and(|agent| near.live.looks.iter().any(|name| name == agent.name())) {
+        return Asked::NotYet;
+    }
     session.goes_on = agent.is_some_and(|agent| near.live.goes_on.iter().any(|name| name == agent.name()));
     if session.goes_on && near.live.refuses.iter().any(|refused| refused == own) {
         (session.goes_on, session.blocked) = (false, Some(messaging::REFUSED.into()));
@@ -277,6 +281,7 @@ fn finished_there(session: &mut Session, near: &Near) {
         (session.goes_on, session.blocked) = (false, Some(why.to_string()));
     }
     session.goes_on |= near.mine && near.live.again.iter().any(|again| again == own);
+    Asked::Yes
 }
 
 /// What a session did when its agent last answered.

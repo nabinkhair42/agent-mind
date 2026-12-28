@@ -9,6 +9,7 @@ use crate::ingest::Agent;
 use crate::live::{now, seconds};
 use crate::mcp::QUOTES;
 use crate::steps;
+use crate::team::told_agent;
 use crate::turns::{self, Why};
 use rusqlite::{OptionalExtension, Result, params};
 
@@ -205,8 +206,16 @@ impl Store {
 
     /// Whether nobody can say now what a session does: its device is offline, or its agent does not answer.
     fn silent(&self, states: &States, node: &str) -> Result<bool> {
-        let agent = steps::transcript(&self.conn, node)?.0.map(|path| Agent::of_source(&path));
-        Ok(states.offline(node) || agent.is_some_and(|agent| states.silent.contains(agent.name())))
+        let told = || -> Result<Option<Agent>> {
+            let sql = "SELECT body FROM node WHERE id = ?1";
+            let body: Option<String> = self.conn.prepare_cached(sql)?.query_row([node], |r| r.get(0)).optional()?;
+            Ok(body.as_deref().and_then(told_agent))
+        };
+        let agent = match steps::transcript(&self.conn, node)?.0 {
+            Some(path) => Some(Agent::of_source(&path)),
+            None => told()?,
+        };
+        Ok(states.offline(node) || states.silent_there(node, agent))
     }
 
     /// What has to happen before a session begins with it.
@@ -216,7 +225,7 @@ impl Store {
             return Ok("AgentMind does not run here, so this can wait until it does".into());
         };
         if row.away && row.status != "there" {
-            return Ok(if self.silent(states, &node)? {
+            return Ok(if states.offline(&node) {
                 "its device is offline. It goes there when that is back, for up to 7 days"
             } else {
                 "it is on its way to its device"

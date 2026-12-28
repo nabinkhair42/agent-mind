@@ -34,7 +34,8 @@ pub enum Scope {
     Branch,
     /// A full or shortened commit id.
     Commit(String),
-    /// From one commit to another, or to the files on disk. Only `session_scope` makes it, and it is never sent.
+    /// From one commit to another, or to the files on disk. Only `session_scope` and `of_session` make it, and it is never
+    /// sent.
     #[serde(skip)]
     Between { from: String, to: Option<String> },
     /// Not from git: the diffs by path, as somebody else found them. It is never sent.
@@ -132,9 +133,22 @@ const DIFF: [&str; 9] = [
 pub fn changed_files(folder: &Path, scope: &Scope) -> Res<Vec<FileChange>> {
     let repo = Repo::open(folder)?;
     let (base, target) = repo.range(scope)?;
+    changed_in(&repo, &base, target.as_deref())
+}
+
+/// The files of one session, and what was compared to find them. Whoever asks for their diffs passes that on, so that they
+/// begin at the same commit and git need not look for it again. `commits` and `edited` are as in `session_scope`.
+pub fn of_session(folder: &Path, commits: &[String], edited: &[String]) -> Res<(Scope, Vec<FileChange>)> {
+    let repo = Repo::open(folder)?;
+    let (from, to) = repo.range(&scope_in(&repo, folder, commits, edited)?)?;
+    let files = edited_in(&repo, folder, changed_in(&repo, &from, to.as_deref())?, edited);
+    Ok((Scope::Between { from, to }, files))
+}
+
+fn changed_in(repo: &Repo, base: &str, target: Option<&str>) -> Res<Vec<FileChange>> {
     let mut args = DIFF.to_vec();
-    args.extend(["--raw", "--numstat", "-z", &base]);
-    args.extend(target.as_deref());
+    args.extend(["--raw", "--numstat", "-z", base]);
+    args.extend(target);
     args.push("--");
     let listed = repo.need(&args, LIST_BYTES)?;
     let untracked = match target {
@@ -344,11 +358,14 @@ pub fn is_inside(path: &str) -> bool {
 /// Work that is not on the default branch yet is what `Branch` shows. After a push or a merge it begins before the
 /// session's first commit instead, and has what others changed since then in the same files.
 pub fn session_scope(folder: &Path, commits: &[String], edited: &[String]) -> Res<Scope> {
+    scope_in(&Repo::open(folder)?, folder, commits, edited)
+}
+
+fn scope_in(repo: &Repo, folder: &Path, commits: &[String], edited: &[String]) -> Res<Scope> {
     let ids: Vec<&str> = commits.iter().map(String::as_str).filter(|id| is_id(id)).collect();
     if ids.is_empty() {
         return Ok(Scope::Session);
     }
-    let repo = Repo::open(folder)?;
     if repo.commit("HEAD")?.is_none() {
         return Ok(Scope::Session);
     }
@@ -362,7 +379,10 @@ pub fn session_scope(folder: &Path, commits: &[String], edited: &[String]) -> Re
     let mut part = repo.part_of(&base, &own)?;
     let mut to = None;
     if part.is_empty() {
-        let edits = || session_files(folder, changed_files(folder, &Scope::Uncommitted)?, edited);
+        let edits = || {
+            let (head, _) = repo.range(&Scope::Uncommitted)?;
+            Ok::<_, Error>(edited_in(repo, folder, changed_in(repo, &head, None)?, edited))
+        };
         if !repo.part_of("HEAD", &own)?.is_empty() || !edits()?.is_empty() {
             return Ok(Scope::Session);
         }
@@ -395,7 +415,11 @@ pub fn committed_scope(folder: &Path, commits: &[String]) -> Res<Option<Scope>> 
 // shortcut: in a session folder below the root, "src/a.rs" can mean two files and both are kept; read it only as
 // relative to the root once no graph holds paths relative to the folder.
 pub fn session_files(folder: &Path, files: Vec<FileChange>, edited: &[String]) -> Res<Vec<FileChange>> {
-    let Repo { root, prefix, .. } = Repo::open(folder)?;
+    Ok(edited_in(&Repo::open(folder)?, folder, files, edited))
+}
+
+fn edited_in(repo: &Repo, folder: &Path, files: Vec<FileChange>, edited: &[String]) -> Vec<FileChange> {
+    let Repo { root, prefix, .. } = repo;
     // The session may have reached the repository through a symlink, so accept that spelling of its root as well.
     let roots = [Some(root.as_path()), folder.ancestors().nth(prefix.matches('/').count())];
     let roots: Vec<String> = roots.into_iter().flatten().filter_map(|r| tidy(&r.to_string_lossy())).collect();
@@ -416,7 +440,7 @@ pub fn session_files(folder: &Path, files: Vec<FileChange>, edited: &[String]) -
         }
     }
     let hit = |path: &str| touched.contains(path.trim_end_matches('/'));
-    Ok(files.into_iter().filter(|f| hit(&f.path) || f.old_path.as_deref().is_some_and(hit)).collect())
+    files.into_iter().filter(|f| hit(&f.path) || f.old_path.as_deref().is_some_and(hit)).collect()
 }
 
 #[cfg(test)]

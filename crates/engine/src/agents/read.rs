@@ -44,11 +44,11 @@ struct Look {
     took: Duration,
 }
 
-/// `worked` hears which agents did something.
+/// `worked` hears which agents did something, and whether more says so than a line in a transcript.
 pub(super) fn read(
     folders: &Folders,
     agents: &Agents,
-    worked: &impl Fn(&[Agent]),
+    worked: &impl Fn(&[Agent], bool),
     changed: &impl Fn(),
     woken: &Receiver<()>,
 ) -> Res<()> {
@@ -60,11 +60,12 @@ pub(super) fn read(
             changed();
         }
         let signs = messaging::signs(&folders.data);
-        if std::mem::replace(&mut reader.signs, signs) != signs {
+        let signed = std::mem::replace(&mut reader.signs, signs) != signs;
+        if signed && !updated.contains(&Agent::Claude) {
             updated.push(Agent::Claude);
         }
         if !updated.is_empty() || first {
-            worked(if first { &messaging::ASKED } else { &updated });
+            worked(if first { &messaging::ASKED } else { &updated }, signed || first);
         }
         // After all else, and a little each time, so that what happens now is still read at once.
         if !more && reader.counts_now() {

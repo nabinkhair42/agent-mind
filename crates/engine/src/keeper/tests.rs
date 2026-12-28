@@ -65,14 +65,19 @@ fn an_open_page_also_goes_by_what_the_agent_wrote() {
         let look = |busy| {
             let list_says = list.map(|busy| says(List, 0, busy));
             let facts: Vec<_> = list_says.into_iter().chain([says(Transcript, quiet, Some(busy))]).collect();
-            works(&facts, list.is_none().then_some(0))
+            works(&facts, list.is_none().then_some(0), false)
         };
         assert_eq!((look(true), look(false)), (began, ended), "{list:?} {quiet}");
     }
     let wrote = says(Transcript, 60, Some(true));
-    assert!(works(std::slice::from_ref(&wrote), None), "it is an agent without a list");
-    assert!(!works(&[Fact { age: UNLISTED, ..wrote }], None));
-    assert!(!works(&[says(Own, 0, Some(false)), says(Transcript, 1, Some(true))], None), "its program knows better");
+    assert!(works(std::slice::from_ref(&wrote), None, false), "it is an agent without a list");
+    let silent = |age, tool| works(&[Fact { age, ..wrote.clone() }], None, tool);
+    assert!(!silent(UNLISTED, false) && silent(UNLISTED, true), "a tool can take long");
+    assert!(!silent(LONGEST_TOOL, true), "a crash cut it off");
+    assert!(
+        !works(&[says(Own, 0, Some(false)), says(Transcript, 1, Some(true))], None, false),
+        "its program knows better"
+    );
 }
 
 #[test]

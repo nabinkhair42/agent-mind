@@ -2,7 +2,7 @@
 
 use super::{Tone, icon, normal, small, spinner};
 use crate::theme;
-use crate::ui::secret;
+use crate::ui::{StopEditing, secret};
 use gpui_kit::component::live_region::LiveRegion;
 use gpui_kit::component::notification::Notification;
 use gpui_kit::component::{ActiveTheme as _, Icon, IconName, Sizable as _, Theme, WindowExt as _, h_flex, v_flex};
@@ -172,6 +172,9 @@ impl Render for Toast {
         h_flex()
             .id("toast")
             .when_some(self.focus.as_ref(), |d, focus| d.track_focus(focus))
+            // Escape closes it, and the page has the keyboard again.
+            .key_context("Editing")
+            .on_action(cx.listener(|this, _: &StopEditing, window, cx| Self::close(&this.key, window, cx)))
             .on_hover(|on, _, cx| cx.default_global::<Toasts>().pointed = *on)
             .items_start()
             .w_full()
