@@ -46,6 +46,8 @@ struct Codex {
     lock: Option<File>,
     turn: Option<String>,
     turns: u32,
+    model: String,
+    mode: String,
 }
 
 impl Codex {
@@ -83,7 +85,12 @@ impl Codex {
     fn ends(&mut self, status: &str, error: Value) {
         let Some(turn) = self.turn.take() else { return };
         let end = if status == "interrupted" { "turn_aborted" } else { "task_complete" };
-        self.write("event_msg", json!({ "reason": status }), end);
+        let mut row = json!({ "reason": status });
+        if !error.is_null() {
+            let kind = if error["codexErrorInfo"] == "usageLimitExceeded" { "usage_limit_exceeded" } else { "other" };
+            row["error"] = json!({ "message": error["message"], "codex_error_info": kind });
+        }
+        self.write("event_msg", row, end);
         self.tell("turn/completed", json!({ "turn": { "id": turn, "status": status, "error": error } }));
     }
 
@@ -102,10 +109,16 @@ impl Codex {
         self.ends("completed", Value::Null);
     }
 
+    fn runs(&self, command: &str) {
+        let item = json!({ "type": "commandExecution", "id": "c", "command": command, "status": "inProgress" });
+        self.tell("item/started", json!({ "item": item }));
+    }
+
     fn takes(&mut self, params: &Value) {
         let turn = self.turn.clone();
         self.tell("turn/started", json!({ "turn": { "id": turn, "status": "inProgress" } }));
         let text = params["input"][0]["text"].as_str().unwrap_or_default();
+        note(self.root.join("with"), &json!({ "text": text, "model": self.model, "mode": self.mode }));
         // Codex writes them down only a moment later.
         match text {
             "silent" => return,
@@ -115,7 +128,29 @@ impl Codex {
         self.reads(params);
         match text {
             "waits" => {}
-            "offline" => {
+            "crash" => exit(1),
+            "runs" => self.runs("npm test"),
+            "blocked" => {
+                self.runs("git push");
+                let item =
+                    json!({ "type": "commandExecution", "id": "c", "command": "git push", "status": "declined" });
+                self.tell("item/completed", json!({ "item": item }));
+                self.answers();
+            }
+            "limit" => {
+                let error =
+                    json!({ "message": "You've hit your usage limit.", "codexErrorInfo": "usageLimitExceeded" });
+                self.ends("failed", error);
+            }
+            "form" => {
+                let options = json!([{ "label": "fast", "description": "" }, { "label": "safe", "description": "" }]);
+                let question =
+                    json!({ "id": "way", "header": "Way", "question": "How?", "options": options, "isOther": true });
+                let asks = json!({ "threadId": self.thread, "itemId": "q", "questions": [question] });
+                say(json!({ "id": 1, "method": "item/tool/requestUserInput", "params": asks }));
+            }
+            // Codex goes on so for ever.
+            "offline" | "hush" => {
                 let error = json!({ "message": "Reconnecting... waiting for network" });
                 self.tell("error", json!({ "error": error, "willRetry": true }));
             }
@@ -136,7 +171,16 @@ pub fn app_server(args: &[String], home: PathBuf) {
         eprintln!("Error loading config.toml: made up");
         exit(1);
     }
-    let mut codex = Codex { root, home, thread: String::new(), lock: None, turn: None, turns: 0 };
+    let mut codex = Codex {
+        root,
+        home,
+        thread: String::new(),
+        lock: None,
+        turn: None,
+        turns: 0,
+        model: String::new(),
+        mode: String::new(),
+    };
     println!("not JSON");
     for line in std::io::stdin().lock().lines().map_while(Result::ok) {
         let got: Value = serde_json::from_str(&line).unwrap();
@@ -150,7 +194,13 @@ pub fn app_server(args: &[String], home: PathBuf) {
             Some("initialized") => continue,
             None => {
                 codex.tell("serverRequest/resolved", json!({ "requestId": got["id"] }));
-                codex.answers();
+                let (decision, words) = (&got["result"]["decision"], &got["result"]["answers"]["way"]["answers"][0]);
+                note(codex.root.join("decided"), if decision.is_null() { words } else { decision });
+                if decision == "cancel" {
+                    codex.ends("interrupted", Value::Null);
+                } else {
+                    codex.answers();
+                }
                 continue;
             }
             Some("initialize") => Ok(json!({})),
@@ -164,6 +214,12 @@ pub fn app_server(args: &[String], home: PathBuf) {
             }
             Some("thread/resume") => codex.open(params["threadId"].as_str().unwrap()),
             Some("thread/settings/update") if params["model"] == "refused" => Err("made up".into()),
+            Some("thread/settings/update") => {
+                let set = |old: &mut String, new: &Value| new.as_str().map(|new| *old = new.into());
+                set(&mut codex.model, &params["model"]);
+                set(&mut codex.mode, &params["permissions"]);
+                Ok(json!({}))
+            }
             Some("skills/list") => Ok(json!({ "data": [{ "skills": [{ "name": "ship", "enabled": true }] }] })),
             Some("turn/start") => {
                 note(codex.root.join("codex-said"), &params["input"][0]["text"]);

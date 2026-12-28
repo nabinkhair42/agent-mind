@@ -1,3 +1,4 @@
+use super::form::declined;
 use super::log::Log;
 use super::now::{Given, Note, Now, Prompt, What};
 use super::provider::{Provider, Steers, notes};
@@ -187,19 +188,18 @@ impl Session {
             Some("session/request_permission") if now.wakes() && !now.stops => now.asked(id, params),
             // Its turn is over, or was stopped: without an answer it would never end.
             Some("session/request_permission") => self.link.answer(id, json!({"outcome": {"outcome": "cancelled"}})),
-            Some("elicitation/create") => {
-                let ours = params["sessionId"] == *now.id && now.wakes() && !now.stops;
-                if !(ours && now.elicits(id, params)) {
-                    self.link.answer(id, json!({"action": "cancel"}));
+            // Grok Build asks with Cursor's as well, after it heard that nobody knows its own.
+            Some(method @ ("elicitation/create" | "cursor/ask_question" | "_kiro/userInput")) => {
+                let named = method == "cursor/ask_question" || params["sessionId"] == *now.id;
+                if !(named && now.wakes() && !now.stops && now.elicits(id, params)) {
+                    self.link.answer(id, declined(params));
                 }
             }
             Some(method) if id.is_null() && method.starts_with("_x.ai/") && params["sessionId"] == *now.id => {
                 self.give(now.grok(method, params))
             }
             // Without this answer the turn could hang (`docs/agents.md`, "Over the Agent Client Protocol").
-            Some("cursor/ask_question" | "cursor/create_plan") => {
-                self.link.answer(id, json!({"outcome": {"outcome": "cancelled"}}))
-            }
+            Some("cursor/create_plan") => self.link.answer(id, json!({"outcome": {"outcome": "cancelled"}})),
             Some(_) if !id.is_null() => self.link.unknown(id),
             Some(_) => {}
         }

@@ -49,6 +49,8 @@ pub fn agent(name: &str, args: &[String]) {
         "grok" => ("made-grok", ["default", "plan"]),
         _ => ("made-copilot", ["https://x.test/session-modes#agent", "https://x.test/session-modes#autopilot"]),
     };
+    // Copilot has a third one.
+    let more = (name == "copilot").then_some("https://x.test/session-modes#plan");
     let session = std::cell::Cell::new(first);
     // Antigravity has the older form here.
     let switch = match name {
@@ -59,13 +61,14 @@ pub fn agent(name: &str, args: &[String]) {
     // Kiro begins with it, as the real one does.
     let all_allowed = std::cell::Cell::new(name == "kiro-cli");
     let options = |mode: &str, model: &str| {
-        let all = |values: [&str; 2]| values.map(|value| json!({ "value": value, "name": value }));
+        let all =
+            |values: &[&str]| values.iter().map(|value| json!({ "value": value, "name": value })).collect::<Vec<_>>();
         // Grok Build names its modes only in the older form.
-        let mode = json!({ "id": "mode", "category": if name == "grok" { "other" } else { "mode" }, "type": "select", "currentValue": mode, "options": all(modes) });
+        let mode = json!({ "id": "mode", "category": if name == "grok" { "other" } else { "mode" }, "type": "select", "currentValue": mode, "options": all(&modes.into_iter().chain(more).collect::<Vec<_>>()) });
         json!({ "configOptions": [
             mode,
-            { "id": "model", "category": "model", "type": "select", "currentValue": model, "options": all(["small", "big"]) },
-            { "id": switch, "type": "select", "currentValue": if all_allowed.get() { "on" } else { "off" }, "options": all(["on", "off"]) },
+            { "id": "model", "category": "model", "type": "select", "currentValue": model, "options": all(&["small", "big"]) },
+            { "id": switch, "type": "select", "currentValue": if all_allowed.get() { "on" } else { "off" }, "options": all(&["on", "off"]) },
         ] })
     };
     let older = json!({ "modes": { "currentModeId": modes[0], "availableModes": modes.map(|id| json!({ "id": id, "name": id })) },
@@ -162,13 +165,20 @@ pub fn agent(name: &str, args: &[String]) {
                 answer(options(&now.0, &now.1));
             }
             method @ ("session/set_mode" | "session/set_model") => {
-                note(name, &format!("{method} {}", params["modeId"].as_str().or(params["modelId"].as_str()).unwrap()));
+                let (part, to) = if method.ends_with("mode") {
+                    (&mut now.0, &params["modeId"])
+                } else {
+                    (&mut now.1, &params["modelId"])
+                };
+                *part = to.as_str().unwrap().into();
+                note(name, &format!("{method} {part}"));
                 answer(json!({}));
             }
             "session/prompt" => {
                 let text = params["prompt"][0]["text"].as_str().unwrap();
                 note(name, &format!("prompt {text}"));
                 note("askers", &format!("{} {}", session.get(), agentmind::mcp::asker().unwrap_or_default()));
+                note("with", &json!({ "text": text, "model": now.1, "mode": now.0 }).to_string());
                 match text {
                     "refuse" => refuse(-32602, "made up"),
                     "die" => std::process::exit(1),
@@ -181,7 +191,56 @@ pub fn agent(name: &str, args: &[String]) {
                         }
                         refuse(-32603, "The made-up model broke.");
                     }
-                    "wait" | "deaf" => {
+                    "hush" => turn = id.clone(),
+                    "runs" => {
+                        turn = id.clone();
+                        update(
+                            json!({ "sessionUpdate": "tool_call", "toolCallId": "t1", "title": "Test", "kind": "execute", "status": "in_progress", "rawInput": { "command": "npm test" } }),
+                        );
+                    }
+                    "blocked" => {
+                        update(
+                            json!({ "sessionUpdate": "tool_call", "toolCallId": "t2", "title": "Push", "kind": "execute", "status": "pending", "rawInput": { "command": "git push" } }),
+                        );
+                        update(
+                            json!({ "sessionUpdate": "tool_call_update", "toolCallId": "t2", "status": "failed", "content": [{ "type": "content", "content": { "type": "text", "text": "A rule does not allow this." } }] }),
+                        );
+                        says("Not allowed");
+                        answer(json!({ "stopReason": "end_turn" }));
+                    }
+                    // Each as `docs/agents.md` has it, "A failed turn that looks good".
+                    "fails" | "limit" => {
+                        update(
+                            json!({ "sessionUpdate": "agent_thought_chunk", "content": { "type": "text", "text": "Hm" } }),
+                        );
+                        let limit = text == "limit";
+                        let words = match name {
+                            "agy" if limit => "⚠ agent executor error: Error 429: RESOURCE_EXHAUSTED",
+                            "agy" => "⚠ agent executor error: Error 400: made up",
+                            "cursor-agent" if limit => "\n\nError: [resource_exhausted] Error",
+                            "cursor-agent" => "\n\nError: [invalid_argument] Error",
+                            "copilot" if limit => "Error: 402 made up",
+                            "copilot" => "Error: 400 made up",
+                            _ => "",
+                        };
+                        let kind = if limit { "UsageLimitReachedError" } else { "ValidationError" };
+                        let error = match name {
+                            "kiro-cli" => {
+                                json!({ "code": -32000, "message": "made up", "data": { "errorType": kind } })
+                            }
+                            "grok" if limit => json!({ "code": -32003, "message": "Rate limited" }),
+                            "grok" => {
+                                json!({ "code": -32603, "message": "Internal error", "data": "Bad request (400)" })
+                            }
+                            _ => {
+                                says(words);
+                                answer(json!({ "stopReason": "end_turn" }));
+                                continue;
+                            }
+                        };
+                        say(json!({ "jsonrpc": "2.0", "id": id, "error": error }));
+                    }
+                    "wait" | "waits" | "deaf" => {
                         deaf = text == "deaf";
                         turn = id.clone();
                         update(
@@ -213,6 +272,17 @@ pub fn agent(name: &str, args: &[String]) {
                                 json!({ "jsonrpc": "2.0", "id": 0, "method": "session/request_permission", "params": { "sessionId": session, "toolCall": { "toolCallId": "t1" }, "options": options } }),
                             );
                         });
+                    }
+                    "form" if name == "cursor-agent" || name == "grok" => {
+                        turn = id.clone();
+                        let options = json!([{ "id": "f", "label": "fast" }, { "id": "s", "label": "safe" }]);
+                        let form = json!({ "toolCallId": "t3", "title": "T", "questions": [{ "id": "way", "prompt": "How?", "options": options, "allowMultiple": false }] });
+                        say(json!({ "jsonrpc": "2.0", "id": 7, "method": "cursor/ask_question", "params": form }));
+                    }
+                    "form" if name == "kiro-cli" => {
+                        turn = id.clone();
+                        let form = json!({ "sessionId": session.get(), "toolCallId": "t3", "question": "How?", "options": [{ "title": "fast" }, { "title": "safe" }] });
+                        say(json!({ "jsonrpc": "2.0", "id": 7, "method": "_kiro/userInput", "params": form }));
                     }
                     "form" => {
                         turn = id.clone();
@@ -260,12 +330,22 @@ pub fn agent(name: &str, args: &[String]) {
             "" if id == 7 || id == 8 => {
                 note(name, &format!("form {id} {}", got["result"]));
                 if id == 7 {
+                    note("decided", &got["result"].to_string());
                     says("Safely");
                     say(json!({ "jsonrpc": "2.0", "id": turn.take(), "result": { "stopReason": "end_turn" } }));
                 }
             }
             "" => {
-                note(name, &format!("chosen {}", got["result"]["outcome"]["optionId"].as_str().unwrap_or("nothing")));
+                let chosen = got["result"]["outcome"]["optionId"].as_str().unwrap_or("nothing");
+                note(name, &format!("chosen {chosen}"));
+                note("decided", chosen);
+                if chosen == "no" {
+                    update(json!({ "sessionUpdate": "tool_call_update", "toolCallId": "t1", "status": "failed" }));
+                    // Three of them end the whole turn with that, as the real ones did.
+                    let how = if matches!(name, "agy" | "grok" | "copilot") { "cancelled" } else { "end_turn" };
+                    say(json!({ "jsonrpc": "2.0", "id": turn.take(), "result": { "stopReason": how } }));
+                    continue;
+                }
                 update(
                     json!({ "sessionUpdate": "tool_call_update", "toolCallId": "t1", "status": "completed", "content": [{ "type": "content", "content": { "type": "text", "text": "cart.rs" } }] }),
                 );

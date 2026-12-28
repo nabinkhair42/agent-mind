@@ -2,7 +2,7 @@ mod offers;
 
 pub use offers::What;
 
-use super::form::{filled, form};
+use super::form::{declined, filled, form};
 use super::log::Log;
 use super::provider::{Provider, Steers, frees};
 use super::told::{answers, output, permission, tool, why};
@@ -61,7 +61,7 @@ impl Asked {
     fn cancel(self) -> Given {
         let result = match self.what {
             Wants::Tool(_) => json!({"outcome": {"outcome": "cancelled"}}),
-            Wants::Form(..) => json!({"action": "cancel"}),
+            Wants::Form(_, params) => declined(&params),
         };
         Given { request: self.request, result }
     }

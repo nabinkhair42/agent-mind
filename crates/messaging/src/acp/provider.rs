@@ -90,6 +90,10 @@ impl Provider {
             // Then its models have plain names, and the strength is an option of its own.
             can["_meta"] = json!({"parameterizedModelPicker": true});
         }
+        if self.agent == Agent::Kiro {
+            // Else a question of its agent comes as a permission that nobody can answer.
+            can["_meta"] = json!({"kiro": {"userInput": true}});
+        }
         json!({"protocolVersion": 1, "clientCapabilities": can, "clientInfo": {"name": "agentmind", "title": "AgentMind", "version": env!("CARGO_PKG_VERSION")}})
     }
 
