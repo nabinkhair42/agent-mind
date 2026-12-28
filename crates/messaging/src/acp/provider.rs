@@ -153,11 +153,12 @@ impl Provider {
         }
     }
 
-    /// Refuses a session that is open in the provider's own window, or of which that cannot be known. Kiro refuses such a
-    /// session itself, and only AgentMind has those of Cursor.
+    /// Refuses a session that is open in the provider's own window, or of which that cannot be known. Only AgentMind has
+    /// those of Cursor.
     pub fn alone(&self, data: &Path, session: &str, transcript: &Path) -> Res<()> {
         match self.agent {
             Agent::Copilot if locks(transcript).into_iter().any(runs) => Err(Blocked::OpenElsewhere.into()),
+            Agent::Kiro if leased(transcript, session) => Err(Blocked::OpenElsewhere.into()),
             Agent::Grok if transcript.ends_with("updates.jsonl") => {
                 if opened(transcript, session).is_none_or(|open| open.into_iter().any(runs)) {
                     return Err(Blocked::OpenElsewhere.into());
@@ -202,6 +203,17 @@ fn locks(transcript: &Path) -> Vec<u32> {
     files
         .filter_map(|file| file.file_name().to_str()?.strip_prefix("inuse.")?.strip_suffix(".lock")?.parse().ok())
         .collect()
+}
+
+/// Whether another program has a session of Kiro open. Kiro itself loads it all the same, and what both write gets mixed up.
+// shortcut: the file is not documented (seen with 3.14.0), use a list of open sessions when Kiro has one.
+fn leased(transcript: &Path, session: &str) -> bool {
+    // The transcript is `sessions/<folder>/<id>/messages.jsonl`.
+    let lease = transcript.ancestors().nth(4).map(|home| home.join("session-leases").join(format!("{session}.lease")));
+    let Some(text) = lease.and_then(|lease| std::fs::read(lease).ok()) else { return false };
+    let lease: Value = serde_json::from_slice(&text).unwrap_or_default();
+    // One that cannot be read could be held.
+    lease["pid"].as_u64().and_then(|pid| pid.try_into().ok()).is_none_or(runs)
 }
 
 /// The programs in which version 1 of Grok Build has a session open, from its own list of them.
@@ -309,6 +321,16 @@ mod tests {
             copilot.alone(&folder, "a", &folder.join("events.jsonl")).is_err()
         };
         assert_eq!([open(3_999_999), open(std::process::id())], [false, true], "a crash leaves the file behind");
+        let (kiro, log) =
+            (provider(Agent::Kiro).unwrap(), folder.join("sessions").join("x").join("sess_a").join("messages.jsonl"));
+        std::fs::create_dir_all(folder.join("session-leases")).unwrap();
+        let open = |lease: &str| {
+            std::fs::write(folder.join("session-leases").join("sess_a.lease"), lease).unwrap();
+            kiro.alone(&folder, "sess_a", &log).is_err()
+        };
+        let held = |program: u32| json!({"pid": program, "clientName": "made up"}).to_string();
+        assert_eq!([open(&held(3_999_999)), open(&held(std::process::id())), open("{")], [false, true, true]);
+        assert!(kiro.alone(&folder, "sess_b", &log).is_ok(), "nobody has it");
         let (grok, log) =
             (provider(Agent::Grok).unwrap(), folder.join("sessions").join("x").join("a").join("updates.jsonl"));
         let open = |program: u32| {
