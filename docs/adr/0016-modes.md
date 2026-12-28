@@ -24,4 +24,4 @@ The prompt box offers the modes that an agent takes from outside, under the agen
 - When the person takes "My device" back, a follow-up with a mode that still waits is refused.
 - A follow-up without a mode does the same as before, and so does a task.
 - A person who chooses a mode for a Codex session with a profile of their own loses that profile in this session.
-- A mode that comes with a message never goes into a running turn. One that the person chooses while AgentMind runs the session counts at once, since 28 December 2026: the owner had turned on Bypass permissions, and Claude went on asking. AgentMind then answers for them, but never a question.
+- A mode that comes with a message never goes into a running turn. One that the person chooses while AgentMind runs the session counts at once, since 28 December 2026, for Claude Code, and since 29 December for those of the Agent Client Protocol where the mode has checks: the owner had turned on Bypass permissions, and Claude went on asking. AgentMind then answers for them, but never a question.

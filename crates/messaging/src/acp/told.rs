@@ -54,6 +54,11 @@ pub fn tool(call: &Value) -> (Kind, String) {
     }
 }
 
+/// What a command is for, in the agent's words.
+pub fn why(call: &Value) -> String {
+    field(call, &["description"]).filter(|_| call["kind"] == "execute").unwrap_or_default()
+}
+
 pub fn output(call: &Value) -> String {
     let parts = call["content"].as_array().into_iter().flatten().filter_map(|part| part["content"]["text"].as_str());
     let shown = parts.collect::<Vec<_>>().join("\n");
@@ -89,11 +94,18 @@ pub fn permission(id: String, call: &Value, options: &Value) -> Permission {
     } else if !title.is_empty() && title != about {
         text.push(title.into());
     }
-    // The command stands above, and a description says nothing about what happens.
-    let hidden =
-        |name: &str| kind == Kind::Ran && (COMMAND.contains(&name) || name == "description" || name == "commands");
-    for (name, value) in
-        call["rawInput"].as_object().into_iter().flatten().filter(|(name, value)| !hidden(name) && !value.is_null())
+    // The command stands above, and a description says nothing about what happens. The last two are Grok Build's own.
+    let hidden = |name: &str, value: &Value| {
+        kind == Kind::Ran
+            && (COMMAND.contains(&name)
+                || matches!(name, "description" | "commands" | "variant")
+                || name == "is_background" && value == false)
+    };
+    for (name, value) in call["rawInput"]
+        .as_object()
+        .into_iter()
+        .flatten()
+        .filter(|(name, value)| !hidden(name, value) && !value.is_null())
     {
         text.push(value.as_str().map_or_else(|| format!("{name}: {value}"), |words| format!("{name}: {words}")));
     }
@@ -182,6 +194,15 @@ mod tests {
         assert_eq!(permission("x".into(), &move_, &plain).about, "a.txt, b.txt");
         let run = json!({ "kind": "execute", "title": "List", "rawInput": { "command": "ls", "description": "Harmless", "cwd": "/w" } });
         assert_eq!(permission("x".into(), &run, &plain).text, "ls\ncwd: /w");
+        // As Grok Build 2.0.25 asked it.
+        let grok = |background: bool| {
+            let input = json!({ "variant": "Bash", "command": "ls", "description": "Look around", "is_background": background });
+            let content = json!([{ "type": "content", "content": { "type": "text", "text": "Look around" } }]);
+            let call = json!({ "kind": "execute", "title": "Execute `ls`", "rawInput": input, "content": content });
+            (permission("x".into(), &call, &plain).text, why(&call))
+        };
+        assert_eq!(grok(false), ("ls\nLook around".into(), "Look around".into()));
+        assert_eq!(grok(true).0, "ls\nis_background: true\nLook around");
         // Cursor's own questions come this way too. None of the choices is a permission.
         let choices = json!([option("red", "allow_once"), option("blue", "allow_once"), option("skip", "reject_once")]);
         let asked = permission("x".into(), &json!({ "title": "Which color?" }), &choices);

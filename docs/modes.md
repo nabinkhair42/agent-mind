@@ -12,7 +12,7 @@ A mode says what an agent may do without a question, or how it goes about its wo
 | Antigravity | Default, Accept edits, Auto, Plan | Always proceed | yes | the same |
 | Kiro 3 | Default, Spec, Quick spec, Bug fix, Plan | Allow all | yes | the same |
 | Cursor | Agent, Plan, Ask | not offered | yes | the same |
-| Grok Build | none: its server names none that is known | not offered | | |
+| Grok Build 2.0.25 | Agent, Plan, Ask | Always approve | yes | the same |
 
 "Tried" below means with the real program, a made-up home and a stand-in model. The rest is from the documentation or the source, and was run with stand-ins only.
 
@@ -28,11 +28,12 @@ The agent does everything without asking. The mode stands last in the menu, in r
 | Copilot in the terminal | its session option [`allow_all`](https://github.com/github/copilot-cli/blob/main/changelog.md) |
 | Antigravity | `agy acp --dangerously-skip-permissions`; its own name for the mode is "always-proceed" |
 | Kiro | [`policyPreset: ["allow-all"]`](https://kiro.dev/docs/permissions) when the session opens, never saved |
+| Grok Build | [`_meta.yoloMode`](https://github.com/xai-org/grok-build/blob/2bdd1d6a/crates/codegen/xai-grok-pager/docs/user-guide/15-agent-mode.md) when the session opens |
 
 - **Claude Code can refuse it.** Until the person accepted its warning once, it starts nothing, and AgentMind says which command shows the warning. Where `disableBypassPermissionsMode` is set, it starts in another mode without a word; the menu then says that the mode was switched off. Both tried.
 - **OpenCode** has no such mode. What its agents may do is in the person's own rules.
-- **Cursor** has `--force` for its command line, but nothing public says how to set it over the Agent Client Protocol.
-- **Grok Build** has `grok agent --always-approve` in the guide of version 1 only, and nothing says whether version 2 still takes it there.
+- **Cursor** has `--force` for its command line, but `cursor-agent acp --help` names no such option, and its server refuses a mode `yolo`.
+- **Grok Build:** the guide of version 2 has `yoloMode` for `session/new`, `session/load` and `session/resume`, that of version 1 for `session/new` only. With the real 2.0.25 it was seen for a new session, and one that went on without it asked again. Version 1 may therefore go on asking in a finished session.
 - A Codex session copied from one with Full access begins in Workspace.
 - All but Claude Code were tested with stand-ins only.
 
@@ -87,10 +88,14 @@ The app and the editor have [a menu below the prompt box](https://learn.chatgpt.
 
 ## Over the Agent Client Protocol
 
-Copilot in the terminal, Antigravity, Kiro and Cursor name their modes when a session opens. AgentMind offers those of its own list that the server names too, and sets one with [`session/set_config_option`](https://agentclientprotocol.com/protocol/session-config-options) or, where the server has the older form, [`session/set_mode`](https://agentclientprotocol.com/protocol/session-modes). A mode that the server does not have fails before anything is sent. Not tried with the real programs.
+Copilot in the terminal, Antigravity, Kiro, Cursor and version 2 of Grok Build name their modes when a session opens. AgentMind offers those, also one that it does not know, under the name that the server gives it. One whose id or name says that it asks nothing, such as "yolo" or "Run everything", is left out. It sets one with [`session/set_config_option`](https://agentclientprotocol.com/protocol/session-config-options) or, where the server has the older form, [`session/set_mode`](https://agentclientprotocol.com/protocol/session-modes). A mode that the server does not have fails before anything is sent. Setting one was tried with the real Cursor 2026.11.22 and Grok Build 2.0.25 without a login, the rest with stand-ins.
+
+- **At once:** in a session that AgentMind runs, another mode is set when the person chooses it, also while a turn runs or a question is open, as [the protocol allows](https://agentclientprotocol.com/protocol/session-modes). The open question stays. A server that refuses it gets the mode with the next message. Into and out of the mode without checks it always comes with the next message.
+- **A new task and a finished session** offer AgentMind's own list, because no server runs that could name more.
+- **Version 1 of Grok Build** names no modes. One that was chosen for a finished session fails with "Grok Build does not offer this mode here, so nothing was sent."
 
 - **Copilot** has a second option `allow_all`, which stays from an earlier run. AgentMind switches it off before it sends anything, unless the person turned it on here for this session.
-- **Kiro** shows `vibe` as Default. The person's own agents are modes there too. AgentMind shows the name of one that is on, and does not offer them.
+- **Kiro** shows `vibe` as Default. The person's own agents are modes there too, and are offered while AgentMind runs the session.
 - Of a finished session AgentMind does not know the mode. Without a choice it goes on as the server opens it.
 
 ## Another computer

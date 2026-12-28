@@ -523,8 +523,9 @@ fn goes_on_in<'a>(data: &Path, session: &str, modes: &'a [mode::Mode]) -> &'a st
 
 /// False when AgentMind runs none, and then the next message does it.
 pub(crate) fn turn_to(session: &str, mode: &str) -> Res<bool> {
+    let Some(session) = line::ours(session) else { return Ok(false) };
     modes::check(Agent::Claude, Some(mode))?;
-    line::ours(session).map_or(Ok(false), |session| session.turn_to(mode).map(|()| true))
+    session.turn_to(mode).map(|()| true)
 }
 
 pub(crate) fn is_free(session: &str) -> bool {

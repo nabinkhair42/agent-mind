@@ -148,7 +148,7 @@ impl Choices {
         if on {
             let (choices, session) = (self.clone(), session.to_string());
             std::thread::spawn(move || {
-                choices.turn(&session, pick, |mode| messaging::turn_to(Agent::Claude, &session, mode));
+                choices.turn(&session, pick, |mode| messaging::turn_to(&session, mode));
             });
         }
     }

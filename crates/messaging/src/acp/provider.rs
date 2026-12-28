@@ -106,7 +106,16 @@ impl Provider {
     /// Whether the mode without checks belongs to the program from its start, or to the session from its opening.
     /// Copilot has an option for it that can change at any time.
     pub fn opens_free(&self) -> bool {
-        matches!(self.agent, Agent::Antigravity | Agent::Kiro)
+        matches!(self.agent, Agent::Antigravity | Agent::Kiro | Agent::Grok)
+    }
+
+    /// What a session is opened with for the mode without checks, where the program has no option for it.
+    pub fn preset(&self) -> Value {
+        match self.agent {
+            Agent::Kiro => json!({"kiro": {"policyPreset": ["allow-all"]}}),
+            Agent::Grok => json!({"yoloMode": true}),
+            _ => Value::Null,
+        }
     }
 
     pub fn freeing(&self) -> &'static [&'static str] {
@@ -255,9 +264,31 @@ fn state(listed: &str, session: &str) -> Option<bool> {
     }
 }
 
-/// The modes in which nobody would stop a mistake, by the names of all five.
+/// The modes in which nobody would stop a mistake. A server can name one that AgentMind does not know, so this looks at
+/// its words, in its id as in its name.
 pub fn unchecked(mode: &str) -> bool {
-    matches!(mode, "autopilot" | "autonomous" | "yolo" | "bypass" | "bypassPermissions")
+    let plain: String = mode.chars().filter(|c| c.is_alphanumeric()).flat_map(char::to_lowercase).collect();
+    [
+        "autopilot",
+        "autonomous",
+        "yolo",
+        "bypass",
+        "allowall",
+        "alwaysallow",
+        "alwaysapprove",
+        "alwaysproceed",
+        "approveall",
+        "autoapprove",
+        "trustall",
+        "fullaccess",
+        "runeverything",
+        "skippermission",
+        "dontask",
+        "danger",
+        "unrestricted",
+    ]
+    .iter()
+    .any(|words| plain.contains(words))
 }
 
 /// The commands that change what the agent may do without a question.

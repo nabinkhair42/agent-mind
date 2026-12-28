@@ -16,7 +16,7 @@ use agentmind::{steps, usage};
 use agentmind_messaging::{
     Again, Agent, Homes, KEPT, What, again, can_start, commands, copies, deliver, end_ours, enqueue, enqueue_command,
     enqueue_from, enqueue_with, events, fork, go_on, listen, live_sessions, models, permit, queued, send_again,
-    send_now, session_modes, start, start_from, stop, task_models, task_modes, tell,
+    send_now, session_modes, start, start_from, stop, task_models, task_modes, tell, turn_to,
 };
 use serde_json::json;
 use stand_in::{agent, root};
@@ -95,11 +95,7 @@ fn sessions_run_over_the_protocol() {
     };
     source("t", "s");
     let none = Choice::default();
-    let choose = |mode: &str| Choice {
-        model: Some("big".into()),
-        mode: Some(mode).filter(|mode| !mode.is_empty()).map(Into::into),
-        ..Choice::default()
-    };
+    let choose = |mode: &str| Choice { model: Some("big".into()), mode: Some(mode.into()), ..Choice::default() };
 
     let all = [
         (
@@ -124,12 +120,12 @@ fn sessions_run_over_the_protocol() {
             "interactive",
             "/h/.copilot/session-state/made-copilot/events.jsonl",
         ),
-        // It names no modes. This is version 2, which goes on because AgentMind began it.
+        // This is version 2, which goes on because AgentMind began it.
         (
             Agent::Grok,
             "grok",
             "made-grok",
-            "",
+            "plan",
             "/h/.grok/agent-host/projects/w/agent-transcripts/made-grok/made-grok.jsonl",
         ),
     ];
@@ -167,7 +163,7 @@ fn sessions_run_over_the_protocol() {
         let modes = task_modes(&homes, agent).unwrap();
         assert!(
             can_start(&homes, agent)
-                && (mode.is_empty() || modes.iter().any(|known| known.id == mode))
+                && modes.iter().any(|known| known.id == mode)
                 && modes.iter().all(|mode| mode.id != "autopilot")
         );
         assert_eq!(task_models(&homes, agent, None).unwrap().len(), 2);
@@ -210,6 +206,22 @@ fn sessions_run_over_the_protocol() {
             page.try_iter().find_map(|did| if let Did::Wants(asked) = did { Some(asked) } else { None })
         });
         assert_eq!((asked.open, asked.text.as_str()), (true, "ls -la"));
+        // Another mode counts at once, and the question stays. Two of them have no other here.
+        let other = match agent {
+            Agent::Cursor => "agent",
+            Agent::Antigravity | Agent::Grok => "default",
+            _ => mode,
+        };
+        assert!(turn_to(session, other).unwrap());
+        let modes = session_modes(&store, &homes, session).unwrap();
+        assert_eq!(modes.now.unwrap().id, other);
+        if agent == Agent::Grok {
+            let names: Vec<_> = modes.all.iter().map(|mode| mode.name.as_str()).collect();
+            assert_eq!(names, ["Agent", "Plan", "Ask", "Night shift", "Always approve"]);
+            assert!(turn_to(session, "night-shift").unwrap() && turn_to(session, "all-of-it").is_err());
+            assert!(!turn_to(session, "always-approve").unwrap(), "only with the next message");
+            assert_eq!(has(name, "session/set_mode night-shift"), 1);
+        }
         assert!(live_sessions(&store, &homes, agent).unwrap()[0].needs_you.is_some());
         assert!(permit(&store, &homes, session, &asked.id, &Answer::AllowSession).is_err(), "nobody knows how long");
         permit(&store, &homes, session, &asked.id, &Answer::Allow).unwrap();
@@ -309,14 +321,15 @@ fn sessions_run_over_the_protocol() {
         fs::remove_dir_all(editors).unwrap();
         next();
 
-        // Without checks after a yes of the person: only their words go there, also with a new program. Cursor and Grok
-        // Build have no such mode.
+        // Without checks after a yes of the person: only their words go there, also with a new program. Cursor has no
+        // such mode.
         let free = task_modes(&homes, agent).unwrap().pop().filter(Mode::is_unchecked);
-        assert_eq!(free.is_none(), matches!(agent, Agent::Cursor | Agent::Grok));
+        assert_eq!(free.is_none(), agent == Agent::Cursor);
         if let Some(free) = free {
             let frees = || match agent {
                 Agent::Antigravity => has(name, "runs free"),
-                Agent::Kiro => has(name, r#"preset ["allow-all"]"#),
+                Agent::Kiro => has(name, r#"preset {"kiro":{"policyPreset":["allow-all"]}}"#),
+                Agent::Grok => has(name, r#"preset {"yoloMode":true}"#),
                 _ => has(name, "set allow_all on"),
             };
             enqueue_with(&store, session, "free", &Choice { mode: Some(free.id.clone()), ..none.clone() }).unwrap();

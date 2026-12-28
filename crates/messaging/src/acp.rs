@@ -132,8 +132,16 @@ pub fn send(store: &Store, data: &Path, live: &LiveSession, followup: &Claimed, 
             if again.is_none() {
                 provider.alone(data, &live.session, Path::new(&path))?;
             }
-            let session =
-                Session::open(data, provider, folder, Opens::Old(&live.session), free && provider.opens_free())?;
+            let open =
+                || Session::open(data, provider, folder, Opens::Old(&live.session), free && provider.opens_free());
+            let session = open().or_else(|why| {
+                if again.is_none() {
+                    return Err(why);
+                }
+                // Grok Build holds a session for up to a second after its program ended.
+                std::thread::sleep(Duration::from_secs(1));
+                open()
+            })?;
             begin(data, &session).inspect_err(|_| {
                 session.close();
             })?;
@@ -212,6 +220,11 @@ pub fn session_modes(data: &Path, agent: Agent, session: &str) -> Modes {
     ours(session).map_or_else(finished, |session| session.modes())
 }
 
+/// False when AgentMind runs none, and then the next message does it.
+pub fn turn_to(session: &str, mode: &str) -> Res<bool> {
+    ours(session).map_or(Ok(false), |session| session.turn_to(mode))
+}
+
 fn free_mode(agent: Agent) -> Option<String> {
     modes(agent).pop().filter(modes::Mode::is_unchecked).map(|mode| mode.id)
 }
@@ -222,7 +235,7 @@ pub fn is_free(session: &str) -> bool {
 
 /// Over the protocol Copilot's Autopilot also allows everything, which it does not in VS Code.
 pub fn modes(agent: Agent) -> Vec<modes::Mode> {
-    modes::offered(agent).into_iter().filter(|mode| !provider::unchecked(&mode.id)).collect()
+    modes::offered(agent).into_iter().filter(|mode| mode.is_unchecked() || !provider::unchecked(&mode.id)).collect()
 }
 
 /// Every session names the models again.

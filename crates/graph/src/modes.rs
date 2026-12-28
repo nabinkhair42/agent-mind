@@ -1,6 +1,6 @@
 //! `docs/modes.md` says where each of them comes from, and which agents take one from AgentMind.
 
-use crate::ingest::Agent::{self, Antigravity, Claude, Codex, Copilot, Cursor, Kiro};
+use crate::ingest::Agent::{self, Antigravity, Claude, Codex, Copilot, Cursor, Grok, Kiro};
 use crate::models::is_id;
 use serde::{Deserialize, Serialize};
 
@@ -37,7 +37,7 @@ struct Row {
 }
 
 /// Those of OpenCode are the person's own agents, so its server lists them.
-const OFFERED: [Row; 22] = [
+const OFFERED: [Row; 25] = [
     Row { agent: Claude, id: "default", name: "Manual", about: "Asks before each change" },
     Row { agent: Claude, id: "acceptEdits", name: "Accept edits", about: "Edits files without asking" },
     Row { agent: Claude, id: "plan", name: "Plan", about: "Looks around and writes a plan" },
@@ -51,6 +51,9 @@ const OFFERED: [Row; 22] = [
     Row { agent: Cursor, id: "agent", name: "Agent", about: "Asks before it runs commands" },
     Row { agent: Cursor, id: "plan", name: "Plan", about: "Looks around and writes a plan" },
     Row { agent: Cursor, id: "ask", name: "Ask", about: "Answers and changes nothing" },
+    Row { agent: Grok, id: "default", name: "Agent", about: "Asks before it runs commands" },
+    Row { agent: Grok, id: "plan", name: "Plan", about: "Looks around and writes a plan" },
+    Row { agent: Grok, id: "ask", name: "Ask", about: "Answers and changes nothing" },
     Row { agent: Antigravity, id: "default", name: "Default", about: "Asks before each change" },
     Row { agent: Antigravity, id: "accept-edits", name: "Accept edits", about: "Edits files without asking" },
     Row { agent: Antigravity, id: "auto", name: "Auto", about: "Asks only for what looks risky" },
@@ -64,12 +67,13 @@ const OFFERED: [Row; 22] = [
 
 /// Those in which nobody stops a mistake. Only the person turns one on, after a question, and only for that session or
 /// task (ADR 0016). Cursor documents none for its protocol.
-const UNCHECKED: [Row; 5] = [
+const UNCHECKED: [Row; 6] = [
     Row { agent: Claude, id: BYPASS, name: "Bypass permissions", about: ASKS_NOTHING },
     Row { agent: Codex, id: "full-access", name: "Full access", about: ASKS_NOTHING },
     Row { agent: Copilot, id: "allow-all", name: "Allow all", about: ASKS_NOTHING },
     Row { agent: Antigravity, id: "always-proceed", name: "Always proceed", about: ASKS_NOTHING },
     Row { agent: Kiro, id: "allow-all", name: "Allow all", about: ASKS_NOTHING },
+    Row { agent: Grok, id: "always-approve", name: "Always approve", about: ASKS_NOTHING },
 ];
 const ASKS_NOTHING: &str = "Does everything without asking";
 pub const BYPASS: &str = "bypassPermissions";
@@ -130,7 +134,7 @@ mod tests {
 
     #[test]
     fn a_mode_without_any_check_stands_last() {
-        for agent in [Claude, Codex, Copilot, Antigravity, Kiro] {
+        for agent in [Claude, Codex, Copilot, Antigravity, Kiro, Grok] {
             let all = offered(agent);
             let (last, others) = all.split_last().unwrap();
             assert!(

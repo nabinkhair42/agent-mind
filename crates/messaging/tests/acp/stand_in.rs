@@ -46,7 +46,7 @@ pub fn agent(name: &str, args: &[String]) {
         "cursor-agent" => ("made-cursor", ["agent", "plan"]),
         "agy" => ("made-agy", ["default", "plan"]),
         "kiro-cli" => ("sess_kiro", ["vibe", "autonomous"]),
-        "grok" => ("made-grok", ["none", "none"]),
+        "grok" => ("made-grok", ["default", "plan"]),
         _ => ("made-copilot", ["https://x.test/session-modes#agent", "https://x.test/session-modes#autopilot"]),
     };
     let session = std::cell::Cell::new(first);
@@ -60,7 +60,7 @@ pub fn agent(name: &str, args: &[String]) {
     let all_allowed = std::cell::Cell::new(name == "kiro-cli");
     let options = |mode: &str, model: &str| {
         let all = |values: [&str; 2]| values.map(|value| json!({ "value": value, "name": value }));
-        // Grok Build names no modes.
+        // Grok Build names its modes only in the older form.
         let mode = json!({ "id": "mode", "category": if name == "grok" { "other" } else { "mode" }, "type": "select", "currentValue": mode, "options": all(modes) });
         json!({ "configOptions": [
             mode,
@@ -70,7 +70,24 @@ pub fn agent(name: &str, args: &[String]) {
     };
     let older = json!({ "modes": { "currentModeId": modes[0], "availableModes": modes.map(|id| json!({ "id": id, "name": id })) },
         "models": { "currentModelId": "small", "availableModels": [{ "modelId": "small", "name": "Small" }, { "modelId": "big", "name": "Big" }] } });
-    let opened = |old: bool| if name == "agy" { older.clone() } else { options(modes[old as usize], "small") };
+    // As Grok Build 2.0.25 named the first three. The last two are made up: new ones, and nobody would stop a mistake in one.
+    let grok = [
+        ("default", "Agent"),
+        ("plan", "Plan"),
+        ("ask", "Ask"),
+        ("night-shift", "Night shift"),
+        ("all-of-it", "Run everything"),
+    ];
+    let grok = grok.map(|(id, name)| json!({ "id": id, "name": name }));
+    let opened = |old: bool| match name {
+        "agy" => older.clone(),
+        "grok" => {
+            let mut result = options("", "small");
+            result["modes"] = json!({ "currentModeId": modes[old as usize], "availableModes": grok });
+            result
+        }
+        _ => options(modes[old as usize], "small"),
+    };
     let update = |update: Value| {
         say(
             json!({ "jsonrpc": "2.0", "method": "session/update", "params": { "sessionId": session.get(), "update": update } }),
@@ -106,7 +123,7 @@ pub fn agent(name: &str, args: &[String]) {
             }
             _ if !signed_in => refuse(-32000, "Authentication required"),
             "session/new" => {
-                note(name, &format!("preset {}", params["_meta"]["kiro"]["policyPreset"]));
+                note(name, &format!("preset {}", params["_meta"]));
                 let mut result = opened(false);
                 result["sessionId"] = session.get().into();
                 answer(result);
@@ -123,7 +140,7 @@ pub fn agent(name: &str, args: &[String]) {
             }
             "session/load" => {
                 note(name, &format!("load {}", params["sessionId"].as_str().unwrap()));
-                note(name, &format!("preset {}", params["_meta"]["kiro"]["policyPreset"]));
+                note(name, &format!("preset {}", params["_meta"]));
                 now.0 = modes[1].into();
                 says("Said long ago");
                 answer(opened(true));

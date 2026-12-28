@@ -107,13 +107,14 @@ impl Session {
             // `session/load` tells the whole conversation once more, and that is no news.
             (now.id, now.replays) = (old.unwrap_or_default().into(), old.is_some());
         }
-        // Kiro forgets it with its program, and takes it only with these two.
-        let preset = held(&self.now).free && self.provider.agent == Agent::Kiro;
+        // Kiro and Grok Build forget it with their program.
+        let preset = if held(&self.now).free { self.provider.preset() } else { Value::Null };
+        let loads = !preset.is_null() && self.provider.agent == Agent::Kiro;
         let method = match opens {
             Opens::New => "session/new",
             Opens::Copy(_) if can["sessionCapabilities"]["fork"].is_object() => "session/fork",
             Opens::Copy(_) => return Err(format!("This {} cannot copy a session.", self.provider.name).into()),
-            Opens::Old(_) if !preset && can["sessionCapabilities"]["resume"].is_object() => "session/resume",
+            Opens::Old(_) if !loads && can["sessionCapabilities"]["resume"].is_object() => "session/resume",
             Opens::Old(_) if can["loadSession"] == true => "session/load",
             Opens::Old(_) => {
                 return Err(format!(
@@ -133,8 +134,8 @@ impl Session {
         if let Some(from) = from {
             params["sessionId"] = from.into();
         }
-        if preset {
-            params["_meta"] = json!({"kiro": {"policyPreset": ["allow-all"]}});
+        if !preset.is_null() {
+            params["_meta"] = preset;
         }
         let opened = self.link.call(method, params, SLOW).map_err(why)?;
         let mut now = held(&self.now);
@@ -213,6 +214,15 @@ impl Session {
         let before = self.free();
         held(&self.now).free = choice.mode.as_deref().map_or(before, modes::unchecked);
         self.change(choice).inspect_err(|_| held(&self.now).free = before)
+    }
+
+    /// Also in the middle of a turn, as the protocol allows. False when it takes a new program or a note of what the
+    /// person allowed, and then the next message does it.
+    pub fn turn_to(&self, mode: &str) -> Res<bool> {
+        if modes::unchecked(mode) || self.free() {
+            return Ok(false);
+        }
+        self.choose(&Choice { mode: Some(mode.into()), ..Choice::default() }).map(|()| true)
     }
 
     fn change(&self, choice: &Choice) -> Res<()> {
