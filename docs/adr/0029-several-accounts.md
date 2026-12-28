@@ -2,6 +2,8 @@
 
 People can have a work login and a personal login with the same provider. AgentMind gives each added account a name and a folder. It selects that folder with `CLAUDE_CONFIG_DIR` for Claude Code and `CODEX_HOME` for Codex. [Provider settings](../switching.md#accounts-and-conversation-history) can override where credentials and state come from.
 
+Changed on 29 December 2026: a Claude Code session goes on with another account as the same session, and AgentMind remembers its account ([decision 0033](0033-the-same-session-under-another-account.md)).
+
 ## How it behaves
 
 - **AgentMind knows an id, the agent, a name and the folder,** in `accounts.json` of its data folder. Never a login, a token or a password. It never opens a login file. The provider's own program signs in, in a terminal in Settings.

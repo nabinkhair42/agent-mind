@@ -5,7 +5,7 @@ use super::{Composer, Did};
 use crate::ui::parts::{Toast, Tone};
 use crate::ui::popup::{Item, Row};
 use crate::ui::{Shared, icons, model_menu, now};
-use agentmind_desktop::app::{Model, RUNNING, Reply, hide};
+use agentmind_desktop::app::{Choice, Model, RUNNING, Reply, hide};
 use agentmind_desktop::drafts::{Another, Mentioned, whole};
 use agentmind_desktop::graph::{Agent, Session};
 use agentmind_desktop::mention;
@@ -109,7 +109,7 @@ pub fn go_on(
             .background_spawn(async move {
                 let name = mention::mention(&hide(&mention::title(&session.title)));
                 if let Some(account) = &another.account {
-                    return backend.go_on_as(&old, account.as_deref(), &name, &text);
+                    return backend.go_on_as(&old, account.as_deref(), &name, &text, &Choice::default());
                 }
                 let (task, here) = (task::go_on_with(&name, &text, None), session.computer.is_none());
                 named.retain(|known| known.id != old);

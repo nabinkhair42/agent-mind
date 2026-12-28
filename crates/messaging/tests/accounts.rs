@@ -12,10 +12,10 @@ use agentmind::accounts::{add, remove};
 use agentmind::ingest::Ingester;
 use agentmind::models::Choice;
 use agentmind::store::Store;
-use agentmind_messaging::accounts::{Who, environment, signed_in, token, usage, who};
+use agentmind_messaging::accounts::{Who, environment, lacks_instructions, signed_in, token, usage, who};
 use agentmind_messaging::{
-    Agent, AgentState, FollowUps, Homes, agent as state_of, attach, copy_to, deliver, end_ours, enqueue, live_sessions,
-    models, queued, start_in, stop,
+    Agent, AgentState, Blocked, FollowUps, Homes, agent as state_of, attach, claude_next, deliver, end_ours, enqueue,
+    fork, go_on_as, live_sessions, models, queued, session_modes, start_in, stop,
 };
 use serde_json::{Value, json};
 use std::io::{Read, Write};
@@ -104,10 +104,18 @@ fn agent(name: &str, args: &[String]) {
             println!("[]");
         }
         ("claude", "auth") if folder.join("signed-out").exists() => std::process::exit(1),
-        ("claude", "auth") => println!("{}", json!({ "loggedIn": true, "email": "ana@home.test" })),
+        ("claude", "auth") => {
+            let org = fs::read_to_string(folder.join("org")).ok();
+            println!("{}", json!({ "loggedIn": true, "email": "ana@home.test", "orgId": org }));
+        }
         ("claude", "agents") => println!("{}", fs::read_to_string(folder.join("rows")).unwrap_or("[]".into())),
         ("claude", "stop") | ("codex", "login") => {}
         ("claude", "-p") => stand_in::claude(args),
+        ("claude", "--safe-mode") if args.contains(&"--fork-session".into()) => {
+            let after = |name: &str| &args[args.iter().position(|arg| arg == name).unwrap() + 1];
+            let file = |id: &str| folder.join("projects/shop").join(format!("{id}.jsonl"));
+            fs::copy(file(after("--resume")), file(after("--session-id"))).unwrap();
+        }
         ("claude", "--safe-mode") => {
             let left = json!({ "rate_limits": { "five_hour": { "utilization": 2 } } });
             println!("{}", json!({ "type": "control_response", "response": { "response": left } }));
@@ -256,17 +264,84 @@ fn two_accounts_never_mix() {
     assert_eq!(whose(lab.asked("claude")), [added, added], "it was looked for and stopped in its own account");
     fs::remove_file(work.folder.join("rows")).unwrap();
 
-    let copy = copy_to(&lab.store, &lab.homes, &first, Some(&work), "Continue").unwrap();
-    let starts = lab.asked("claude");
-    assert!(whose(starts.clone()).iter().all(|start| *start == added));
-    let args = starts.iter().find(|row| row["args"][0] == "-p").unwrap()["args"].to_string();
+    // The same session with the other account: its id, and its transcript in the usual folder.
     let path = root.join("projects/shop").join(format!("{first}.jsonl"));
-    for part in [json!("--resume"), json!(path), json!("--fork-session"), json!(copy)] {
-        assert!(args.contains(&part.to_string()), "{part} is not in {args}");
+    let open = json!([{ "pid": 1, "sessionId": first, "cwd": project, "kind": "interactive", "status": "idle" }]);
+    let go_on = |lab: &Lab, account, text: &str| {
+        go_on_as(&lab.store, &lab.homes, &first, account, text, &Choice::default()).map_err(|why| why.to_string())
+    };
+    // Starts it with what waits, and says with which account and how.
+    let goes = |lab: &mut Lab, id: &str| {
+        lab.asked("claude");
+        assert_eq!(deliver(&lab.store, &lab.homes, Agent::Claude).unwrap(), 1);
+        lab.rests(id);
+        let start = lab.asked("claude").into_iter().find(|row| row["args"][0] == "-p").unwrap();
+        (whose(vec![start.clone()])[0], start["args"].to_string())
+    };
+    fs::write(root.join("rows"), open.to_string()).unwrap();
+    assert_eq!(go_on(&lab, Some(&work), "Continue"), Err(Blocked::OpenElsewhere.to_string()));
+    fs::remove_file(root.join("rows")).unwrap();
+    let mut free = fs::File::options().append(true).open(&path).unwrap();
+    free.write_all(stand_in::row(&project, "bypassPermissions", "Without checks").as_bytes()).unwrap();
+    lab.look(&root.clone(), &first);
+    fs::write(work.folder.join("org"), "org-work").unwrap();
+    go_on(&lab, Some(&work), "Continue").unwrap();
+    assert!(go_on(&lab, Some(&work), "Continue").is_err(), "it has that account already");
+    assert_eq!(session_modes(&lab.store, &lab.homes, &first).unwrap().now.unwrap().id, "default");
+    let (account, args) = goes(&mut lab, &first);
+    assert_eq!(account, added);
+    for part in [json!(["--resume", path]), json!(["--permission-mode", "default"]), json!(["--allow-account-switch"])]
+    {
+        let part = part.to_string();
+        assert!(args.contains(part.trim_matches(['[', ']'])), "{part} is not in {args}");
     }
-    assert!(!args.contains("--allow-account-switch"));
-    lab.look(&work.folder, &copy);
-    assert!(copy_to(&lab.store, &lab.homes, &copy, Some(&work), "Continue").is_err(), "it has that account already");
+    assert!(!args.contains("--fork-session"));
+    assert!(fs::read_to_string(&path).unwrap().contains("Continue"));
+    assert!(!work.folder.join("projects/shop").join(format!("{first}.jsonl")).exists());
+
+    // Also in a program that starts later, and not while somebody has it open in the usual folder.
+    end_ours();
+    enqueue(&lab.store, &first, "More").unwrap();
+    fs::write(root.join("rows"), open.to_string()).unwrap();
+    assert_eq!(deliver(&lab.store, &lab.homes, Agent::Claude).unwrap(), 0);
+    // The add-on in there has the usual login.
+    assert_eq!(claude_next(&lab.store, &first, false).unwrap(), None);
+    assert_eq!(lab.last(&first), format!("failed: {}", Blocked::OpenElsewhere));
+    fs::remove_file(root.join("rows")).unwrap();
+    enqueue(&lab.store, &first, "And more").unwrap();
+    assert_eq!(goes(&mut lab, &first).0, added);
+
+    // A copy lies beside it and has the same account.
+    lab.look(&root.clone(), &first);
+    let copy = fork(&lab.store, &lab.homes, Agent::Claude, &first, "Another way").unwrap();
+    assert!(whose(lab.asked("claude")).contains(&usual), "no model is asked for the copy");
+    lab.look(&root.clone(), &copy);
+    let (account, args) = goes(&mut lab, &copy);
+    assert!(account == added && args.contains(&format!("projects/shop/{copy}.jsonl")), "{args}");
+
+    // The yes was for the organization that was signed in then.
+    end_ours();
+    fs::write(work.folder.join("org"), "org-other").unwrap();
+    enqueue(&lab.store, &copy, "Go on").unwrap();
+    assert_eq!(deliver(&lab.store, &lab.homes, Agent::Claude).unwrap(), 0);
+    let live = live_sessions(&lab.store, &lab.homes, Agent::Claude).unwrap();
+    assert!(live.iter().any(|live| live.session == copy && live.needs_you.is_some()), "it asks first");
+
+    go_on(&lab, None, "Back").unwrap();
+    lab.asked("claude");
+    deliver(&lab.store, &lab.homes, Agent::Claude).unwrap();
+    let back = lab.asked("claude").into_iter().filter(|row| row["args"][0] == "-p").collect::<Vec<_>>();
+    assert_eq!(whose(back.clone()), [usual]);
+    assert!(back[0]["args"].to_string().contains(json!(["--resume", first]).to_string().trim_matches(['[', ']'])));
+
+    let lacks = |of: &Path, name: &str| {
+        fs::write(of.join(name), "Write short").unwrap();
+        lacks_instructions(&root, &work.folder)
+    };
+    assert_eq!(
+        [lacks(&root, "README.md"), lacks(&root, "CLAUDE.md"), lacks(&work.folder, "CLAUDE.md")],
+        [false, true, false]
+    );
 
     // Codex, whose lists differ.
     let listed = |own: Option<&Path>| models(&lab.homes, Agent::Codex, own).unwrap()[0].id.clone();

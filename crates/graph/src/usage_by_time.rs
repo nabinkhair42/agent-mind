@@ -107,17 +107,22 @@ pub fn used(conn: &Connection, past: Past, apart: impl Fn(i64) -> bool) -> Resul
 fn at(conn: &Connection, past: Past, now: i64, apart: impl Fn(i64) -> bool) -> Result<Used> {
     let (begins, times) = times(conn, past, now)?;
     // One range of the index for each hour or day, because the local time of every single answer takes much longer.
+    let logins = accounts::by_time(conn)?;
+    let went_on = logins.iter().flat_map(|(session, all)| all.iter().skip(1).map(move |(since, _)| (session, since)));
+    let went_on = serde_json::json!(went_on.collect::<Vec<_>>()).to_string();
     let mut rows = conn.prepare_cached(&format!(
-        "WITH time AS MATERIALIZED (SELECT key AS n, value AS begins, lead(value, 1, 1 << 62) OVER (ORDER BY key) AS ends FROM json_each(?1))
-         SELECT session, n, agent, model, {} FROM time CROSS JOIN usage ON at >= begins AND at < ends GROUP BY session, n, agent, model, {APART}",
+        "WITH time AS MATERIALIZED (SELECT key AS n, value AS begins, lead(value, 1, 1 << 62) OVER (ORDER BY key) AS ends FROM json_each(?1)),
+           went_on AS MATERIALIZED (SELECT value ->> 0 AS id, value ->> 1 AS since FROM json_each(?2))
+         SELECT session, n, agent, model, (SELECT count(*) FROM went_on WHERE id = session AND since <= at) AS account, {}
+         FROM time CROSS JOIN usage ON at >= begins AND at < ends GROUP BY session, n, agent, model, account, {APART}",
         *SPENT
     ))?;
-    let (logins, mut rows) = (accounts::by_session(conn)?, rows.query([format!("{begins:?}")])?);
+    let mut rows = rows.query([format!("{begins:?}"), went_on])?;
     let (mut parts, mut seen) =
         (BTreeMap::<(i64, String, String, usize), Spent>::new(), HashSet::<(i64, String, String)>::new());
     while let Some(row) = rows.next()? {
-        let (session, mut agent): (String, String) = (row.get(0)?, row.get(2)?);
-        if let Some(login) = logins.get(&session) {
+        let (session, mut agent, account): (String, String, u32) = (row.get(0)?, row.get(2)?, row.get(4)?);
+        if let Some((_, Some(login))) = logins.get(&session).and_then(|all| all.get(account as usize)) {
             agent = format!("{agent}/{}", login.name);
         }
         let computer = crate::team::from_computer(&session).unwrap_or(HERE);
@@ -125,7 +130,7 @@ fn at(conn: &Connection, past: Past, now: i64, apart: impl Fn(i64) -> bool) -> R
             continue;
         }
         let model: String = row.get(3)?;
-        let spent = Spent::of(row, 4, &model, computer != HERE)?;
+        let spent = Spent::of(row, 5, &model, computer != HERE)?;
         *parts.entry((computer, agent.clone(), model, row.get::<_, i64>(1)? as usize)).or_default() += spent;
         seen.insert((computer, agent, session));
     }

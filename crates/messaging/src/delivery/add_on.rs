@@ -2,7 +2,7 @@
 
 use super::{UNSURE, change, claim, claim_now, set_status, source};
 use crate::queue::{chosen, command};
-use crate::{Agent, Res, SCHEMA, claude, data_folder, free};
+use crate::{Agent, Blocked, Res, SCHEMA, accounts, claude, data_folder, free};
 use agentmind::models::Choice;
 use agentmind::store::Store;
 use agentmind::turns;
@@ -48,6 +48,9 @@ pub fn claude_next(store: &Store, session: &str, busy: bool) -> Res<Option<Strin
                     break None;
                 }
                 Holds::No => set_status(store, session, c.id, &format!("failed: {CLAUDE_KEEPS}"))?,
+                Holds::OtherAccount => {
+                    set_status(store, session, c.id, &format!("failed: {}", Blocked::OpenElsewhere))?
+                }
             },
             None => break None,
         }
@@ -70,10 +73,19 @@ enum Holds {
     Yes,
     Later,
     No,
+    /// The person opened it in Claude Code, with another login than the one that they chose for it.
+    OtherAccount,
 }
 
 /// Its transcript says the mode, which can change there at any time.
 fn holds(store: &Store, session: &str, choice: &Choice) -> Res<Holds> {
+    // Claude Code gives its own folder to what it starts.
+    let program = accounts::variable(Agent::Claude).and_then(std::env::var_os).map(PathBuf::from).unwrap_or_default();
+    if let Some((data, (path, _))) = data_folder(store).zip(source(store, session)?)
+        && accounts::own(data, &program).ok() != accounts::own(data, Path::new(&path)).ok()
+    {
+        return Ok(Holds::OtherAccount);
+    }
     let able = data_folder(store).is_some_and(|data| mod_is_new(data, session));
     if let Some(mode) = &choice.mode {
         let now = source(store, session)?.and_then(|(path, _)| claude::present(Path::new(&path)));

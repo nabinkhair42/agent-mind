@@ -149,7 +149,7 @@ A branch and an edit at one message (`crates/messaging/src/cut.rs`) have the age
 
 OpenCode's server and the editor's host are not on that contract: the person's own program runs them, and one has many sessions. Each has functions for the same things in `opencode.rs` and `vscode.rs`, and `lib.rs` calls them. A contract of their own would only move that choice to another place.
 
-**Several accounts of one agent** ([decision 0029](adr/0029-several-accounts.md)). `crates/graph/src/accounts.rs` has the list, whose login each one is (`logins.json`, which never leaves the computer), and says whose a transcript is. `crates/messaging/src/accounts.rs` has `enter`, the one place that gives a program the folder of an account and takes logins out of its environment.
+**Several accounts of one agent** ([decision 0029](adr/0029-several-accounts.md)). `crates/graph/src/accounts.rs` has the list, whose login each one is (`logins.json`, which never leaves the computer), and says whose a transcript is: that of the folder it lies in, or the one that the person chose for the session (`session-accounts.json`, [decision 0033](adr/0033-the-same-session-under-another-account.md)). `crates/messaging/src/accounts.rs` has `enter`, the one place that gives a program the folder of an account and takes logins out of its environment.
 
 - Every function that starts Claude Code or Codex takes the folder of the account, or None for the usual one. Codex's functions take its home folder, and `accounts::codex` says whether that has to be named.
 - `claude agents`, the add-on, the models and the locks of Codex are asked for each account. When one does not answer twice in a row, the state of its sessions is unknown; an added account that is silent counts as it last was.

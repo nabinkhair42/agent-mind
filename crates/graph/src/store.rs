@@ -11,7 +11,7 @@ pub use delete::is_deleted;
 pub(crate) use delete::take_out;
 pub use facts::{Does, does};
 pub use find::{FILLERS, States};
-pub use goes_on::{before, began_before, named_before, own_words, same_work};
+pub use goes_on::{before, began_before, named_before, own_words};
 pub(crate) use names::put_names;
 pub use tells::{KEPT, REFUSED, TELL};
 use upgrade::{clean_again, upgrade};

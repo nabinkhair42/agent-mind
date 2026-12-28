@@ -3,14 +3,13 @@
 use super::claude::Begins;
 use super::delivery::with_pictures;
 use super::modes::NOT_YOURS;
-use super::queue::{check, check_command, command, enqueue, may_choose, named};
+use super::queue::{check, check_command, command, enqueue, enqueue_with, go_on, may_choose, named};
 use super::{
-    Account, Agent, AgentState, Blocked, Command, Homes, Res, What, accounts, acp, agents, claude, codex, free, is_id,
-    note_of, opencode, runs_itself, vscode,
+    Account, Agent, AgentState, Blocked, Command, Homes, Res, What, accounts, acp, agents, claude, codex, cut, free,
+    is_id, note_of, opencode, runs_itself, source, vscode,
 };
 use agentmind::models::{Choice, Model};
 use agentmind::modes::{self, Mode};
-use agentmind::steps;
 use agentmind::store::Store;
 use agentmind::team::Peer;
 use agentmind::turns;
@@ -270,7 +269,7 @@ fn forked(store: &Store, homes: &Homes, agent: Agent, session: &str, text: &str)
     let mut stmt = store.conn.prepare("SELECT cwd FROM source WHERE session = ?1 AND cwd <> ''")?;
     let cwd = stmt.query_row([session], |r| r.get::<_, String>(0)).optional()?;
     let cwd = &cwd.filter(|_| is_id(session)).ok_or("That session is not on this computer.")?;
-    let path = super::source(store, session)?.unwrap_or_default().0;
+    let path = source(store, session)?.unwrap_or_default().0;
     let choice = free::copied(&homes.data, agent, session, Path::new(&path), &Choice::default());
     // The task would begin without it.
     if agent == Agent::Claude && !has_transcript(store, session)? {
@@ -279,6 +278,10 @@ fn forked(store: &Store, homes: &Homes, agent: Agent, session: &str, text: &str)
     let own = accounts::own(&homes.data, Path::new(&path))?;
     let own = own.as_deref();
     match agent {
+        // In its own account the copy would lie where the app of the first one never looks.
+        Agent::Claude if accounts::home(&homes.data, Path::new(&path)).as_deref() != own => {
+            cut::whole(store, homes, session, Path::new(&path), &known_project(store, cwd)?, text, &choice)
+        }
         Agent::Claude => {
             let begins = Begins { from: Some(session), sender: None, own };
             claude::start(&homes.data, &known_project(store, cwd)?, begins, text, &choice)
@@ -313,27 +316,38 @@ fn forked(store: &Store, homes: &Homes, agent: Agent, session: &str, text: &str)
     }
 }
 
-/// None is the usual account. Only after a click: the other account gets the whole conversation.
-pub fn copy_to(store: &Store, homes: &Homes, session: &str, account: Option<&Account>, text: &str) -> Res<String> {
-    let copied = || {
+/// The same session goes on with the login of another account (ADR 0033), first with what waits for it and then with
+/// `text`. None is the usual one. Only after a click: that account gets the whole conversation. An empty field of
+/// `choice` stays as the session has it, but it goes on without checks only when the person chose that now. Can take
+/// half a minute.
+pub fn go_on_as(
+    store: &Store,
+    homes: &Homes,
+    session: &str,
+    account: Option<&Account>,
+    text: &str,
+    choice: &Choice,
+) -> Res<()> {
+    let went = || {
         check(text)?;
-        let cwd = super::source(store, session)?.ok_or("That session is not on this computer.")?.1;
-        // Not that of a helper, which can carry the id of the session.
-        let path = steps::transcript(&store.conn, &format!("session:{session}"))?.0.ok_or(Blocked::TranscriptGone)?;
-        let own = account.map(|account| &*account.folder);
-        if Agent::of_source(&path) != Agent::Claude || accounts::own(&homes.data, Path::new(&path))?.as_deref() == own {
+        choice.check()?;
+        let (path, cwd) = source(store, session)?.ok_or("That session is not on this computer.")?;
+        let own = accounts::own(&homes.data, Path::new(&path))?;
+        if Agent::of_source(&path) != Agent::Claude || own.as_ref() == account.map(|account| &account.folder) {
             return Err("This session cannot go on with that account.".into());
         }
         if !has_transcript(store, session)? {
             return Err(Blocked::TranscriptGone.into());
         }
-        let folder = known_project(store, &cwd)?;
-        let begins = Begins { from: Some(&path), sender: None, own };
-        // It goes on in the mode of the session, but without checks only after a new yes.
-        let mode = claude::present(Path::new(&path)).filter(|mode| !modes::unchecked(mode));
-        claude::start(&homes.data, &folder, begins, text, &Choice { mode, ..Choice::default() })
+        claude::switch(&homes.data, session, &known_project(store, &cwd)?, account)?;
+        // Claude Code forgets the effort at each start, but not the model.
+        let mut now = store.conn.prepare("SELECT body FROM node WHERE id = 'session:' || ?1")?;
+        let now = now.query_row([session], |r| r.get::<_, String>(0)).optional()?;
+        let effort = choice.effort.clone().or(now.and_then(|now| Choice::from_body(&now).effort));
+        enqueue_with(store, session, text, &Choice { effort, ..choice.clone() })?;
+        go_on(store, session)
     };
-    noted(store, Agent::Claude, copied())
+    went().inspect_err(|why| note_of(&store.conn, Some(Agent::Claude), session, What::NotStarted, &why.to_string()))
 }
 
 pub fn copies(store: &Store, homes: &Homes, agent: Agent, session: &str, open: bool) -> Res<bool> {

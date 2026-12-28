@@ -416,9 +416,12 @@ fn an_edit_keeps_its_own_time() {
 fn a_copy_for_another_account_has_only_what_was_said_in_it() {
     let (dir, mut store) = setup("account-copy");
     let (old, new) = ("old", "44444444-4444-4444-4444-444444444444");
-    crate::accounts::note_copy(&dir, new).unwrap();
-    std::thread::sleep(Duration::from_millis(5));
-    let words = crate::store::same_work("@\"Fix the cart\"", &format!("session:{old}"), "Continue");
+    std::fs::create_dir(dir.join("account-copies")).unwrap();
+    std::fs::write(dir.join("account-copies").join(new), "1767225600001").unwrap();
+    let words = format!(
+        "Continue the work of @\"Fix the cart\"\n\nContinue\n\n@\"Fix the cart\":\n{} It is this conversation, from before it went on here with another account.\n> session: session:{old}",
+        crate::store::QUOTED
+    );
     let before = user("2026-01-01T00:00:00.000Z", "Fix the cart");
     let rows = [before.clone(), user(&now(&store), &words)];
     for (id, rows) in [(old, &rows[..1]), (new, &rows[..])] {

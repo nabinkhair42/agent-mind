@@ -1,6 +1,6 @@
 # Changing the model, provider or account in a chat
 
-Checked on 28 December 2026 against AgentMind 0.8.3 (`eb1856ba`). The [provider table](providers.md) describes what the app offers. This page separates what happens on Send from what each provider supports.
+Checked on 28 December 2026 against AgentMind 0.8.3 (`eb1856ba`), and for accounts again on 29 December 2026. The [provider table](providers.md) describes what the app offers. This page separates what happens on Send from what each provider supports.
 
 The first investigation ran Claude Code 2.1.358, Codex 0.180.0 and OpenCode 2.6.7 on macOS with temporary homes, simulated model servers and no login. Results for the other agents come from documentation, source inspection or linked reports. The [checks below](#checks-before-sending) used stand-ins for the agents themselves.
 
@@ -10,7 +10,7 @@ The first investigation ran Claude Code 2.1.358, Codex 0.180.0 and OpenCode 2.6.
 |---|---|---|
 | Model or effort | The same session. The [prompt box](../crates/desktop/src/ui/composer/send.rs) attaches the choice to a follow-up. A turn of OpenCode, or of a Claude Code that AgentMind runs, takes it from its next step on, also without a message, and [Send now](../crates/messaging/src/queue.rs) works with a model in both. A message with a mode, or for another agent, waits. | Nothing. When the list of models fails to load, or no longer has the model or the effort, the box says so and keeps the text and the choice until the person decides. |
 | Another agent in the prompt box | A new session in the same folder on the same device. The two sessions appear as [one chat](adr/0020-one-chat.md). | The new agent gets a [filtered quote](../crates/graph/src/store/goes_on.rs) with a budget of up to 22,000 bytes including metadata. Older messages can be shortened or omitted. The original queue stays behind. |
-| Another saved account | After confirmation, [the window sends `Continue`](../crates/desktop/src/ui/shell/asked.rs). [Claude Code starts a fork and Codex starts a new task with a quote](../crates/engine/src/app/accounts.rs). Both can use credit immediately. | The [Claude copy](../crates/messaging/src/begin.rs) carries over a known mode unless it bypasses checks. AgentMind supplies no explicit model or effort. Codex gets no model, effort or mode from the source. Neither route moves a running turn. |
+| Another saved account | After confirmation, [the window sends `Continue`](../crates/desktop/src/ui/shell/asked.rs). [Claude Code goes on in the same session, and Codex starts a new task with a quote](../crates/engine/src/app/accounts.rs). Both can use credit immediately. | [Claude Code](../crates/messaging/src/begin.rs) keeps the id, the transcript, the queue, the model, the effort and the mode, unless that one bypasses checks. A session that works or is open elsewhere is not switched. Codex gets no model, effort or mode from the source. |
 
 The prompt box [looks up models and starts the other agent](../crates/engine/src/app/begin.rs) with the default account. It [hides the mode](../crates/desktop/src/ui/composer/drawn.rs), [forgets the destination on restart](../crates/desktop/src/drafts.rs) and [can start work before the old agent finishes](../crates/desktop/src/ui/composer/other.rs). A draft can therefore come back addressed to the original agent. The session menu also offers **Continue in another agent** through the separate New task page.
 
@@ -36,12 +36,12 @@ The timing below starts when the provider receives a change. A step can include 
 
 ## Accounts and conversation history
 
-AgentMind offers saved accounts for Claude Code and Codex on this device. [Decision 0029](adr/0029-several-accounts.md) identifies each account by the folder holding the transcript. A login can change in that folder. A second folder or a saved login alone does not establish that a conversation can move between logins.
+AgentMind offers saved accounts for Claude Code and Codex on this device. [Decision 0029](adr/0029-several-accounts.md) identifies each account by the folder holding the transcript, unless the person chose another one for the session ([decision 0033](adr/0033-the-same-session-under-another-account.md)). A login can change in that folder. A second folder or a saved login alone does not establish that a conversation can move between logins.
 
 | Agent | What the provider supports | Limit for AgentMind |
 |---|---|---|
-| Claude Code | [Separate `CLAUDE_CONFIG_DIR` folders](https://code.claude.com/docs/en/authentication). [`--resume`](https://code.claude.com/docs/en/cli-reference) accepts a transcript path. If a sign-in change blocks headless resume, `--allow-account-switch` acknowledges it. | The same file and ID worked across two fake homes. A real [organization mismatch can still return 403](https://platform.claude.com/docs/en/build-with-claude/preserved-thinking). Use the original organization or offer a new conversation with a reviewed summary. A fork can carry the same restricted history. |
-| Codex | [`CODEX_HOME`](https://learn.chatgpt.com/docs/config-file/environment-variables) scopes the default state. [Credential storage](https://learn.chatgpt.com/docs/auth) can use the system store. The [0.180.0 direct keyring implementation](https://github.com/openai/codex/blob/rust-v0.180.0/codex-rs/login/src/auth/storage.rs#L432-L445) derives its entry from the home path. | In fake homes, a copied conversation resumed by ID. Passing a path across homes failed, and a fork failed after its source was removed. The [account session methods](https://github.com/openai/codex/blob/rust-v0.180.0/codex-rs/app-server-protocol/src/protocol/common.rs#L1457-L1476) are experimental. No supported cross-account resume was verified. |
+| Claude Code | [Separate `CLAUDE_CONFIG_DIR` folders](https://code.claude.com/docs/en/authentication). [`--resume`](https://code.claude.com/docs/en/cli-reference) accepts a transcript path. If a sign-in change blocks headless resume, `--allow-account-switch` acknowledges it. | [The same file and ID](#one-claude-code-session-with-two-accounts) worked across two fake homes, and AgentMind does that. A real [organization mismatch can still return 403](https://platform.claude.com/docs/en/build-with-claude/preserved-thinking). Use the original organization or offer a new conversation with a reviewed summary. |
+| Codex | [`CODEX_HOME`](https://learn.chatgpt.com/docs/config-file/environment-variables) scopes the default state. [Credential storage](https://learn.chatgpt.com/docs/auth) can use the system store. The [0.180.0 direct keyring implementation](https://github.com/openai/codex/blob/rust-v0.180.0/codex-rs/login/src/auth/storage.rs#L432-L445) derives its entry from the home path. | In fake homes, a copied conversation resumed by ID. Passing a path across homes failed, and a fork failed after its source was removed. The [account session methods](https://github.com/openai/codex/blob/rust-v0.180.0/codex-rs/app-server-protocol/src/protocol/common.rs#L1457-L1476) are experimental. No supported cross-account resume was verified. [Why AgentMind does not link the session](#why-codex-starts-a-new-task). |
 | OpenCode | [Several saved logins per integration](https://opencode.ai/docs/cli/providers/). A CLI login selects the newest one. | Activation belongs to the integration on the [shared server](https://opencode.ai/docs/cli/), so other sessions may be affected. Avoid [`GET /api/credential`](https://opencode.ai/docs/build/api), which returns secret values. |
 | Copilot CLI | [`/user switch`](https://docs.github.com/en/copilot/how-tos/copilot-cli/set-up-copilot-cli/authenticate-copilot-cli) selects a saved login. The [SDK](https://github.com/microsoft/copilot-sdk/blob/82226c0df8d1eef20b38c42a00b46869c9f3e6cc/docs/auth/authenticate.md#L125-L166) lists saved accounts and accepts an eligible ID through `session.rpc.account.setActive`. | AgentMind uses ACP. There is no equivalent standard ACP account selector. [Report 4791](https://github.com/github/copilot-cli/issues/4791) describes an error after switching users. |
 | Copilot in VS Code | [Account preferences](https://code.visualstudio.com/docs/setup/copilot) apply by workspace or profile. | VS Code owns the login. A message's model field does not select a GitHub account. |
@@ -50,6 +50,31 @@ AgentMind offers saved accounts for Claude Code and Codex on this device. [Decis
 | Kiro CLI 3 | [`KIRO_HOME`](https://kiro.dev/docs/configuration/) covers sign-ins, sessions and settings. The first use can also copy existing MCP sign-ins. [Some invalid paths fall back to the default home](https://kiro.dev/docs/reference/settings/). | [Logout affects all workspaces](https://kiro.dev/docs/reference/cli-commands/). Whether it reaches another configured home needs a test. Check the [subscription scope](https://kiro.dev/faq/) before expanding use. |
 | Grok Build | [`GROK_HOME`](https://docs.grok.com/build/settings/reference) covers authentication, sessions and config. ACP can also use an environment key. | Verify which identity is active and whether the session exists in the chosen home. Neither simultaneous logins nor cross-home resume has been verified. |
 | Cline | [Separate config directories](https://docs.cline.bot/cli/samples/model-orchestration) can hold different providers, models and histories. | This does not establish continuity across accounts. Cline remains read-only here. |
+
+A session that goes on with another provider is one chat in AgentMind, but each provider's own app shows only its part, because none can write into the record of another.
+
+### One Claude Code session with two accounts
+
+Tried on 29 December 2026 with Claude Code 2.1.358 on macOS, two made-up homes with a made-up login each, and a stand-in for the server. The session began with the first account. The second one went on with `CLAUDE_CONFIG_DIR=<its folder> claude -p --resume <path of the transcript>`.
+
+| Question | What happened |
+|---|---|
+| Which file is written, and does the id stay | The original file, and the same id. The folder of the second account got no transcript. The first account then resumed by id and had every message |
+| By the id alone | "No conversation found" |
+| `--allow-account-switch` | Accepted, and it changed nothing here. The refusal "This session was started with …" never came, although the row `session-owner` named the first account. [The option is documented](https://code.claude.com/docs/en/cli-reference#cli-flags) for that refusal, so AgentMind passes it |
+| Sub-agents | Their transcripts went beside the original, in `<session>/subagents` |
+| Task lists and file history | `claude -p` offered no task tools and wrote no file history, so there was nothing to lose. In a terminal [both lie in the folder of the account](https://code.claude.com/docs/en/claude-directory) |
+| The queue | It is AgentMind's own and belongs to the id, so it stays |
+| Settings and skills | Those of the second account. The names of the first one's skills stay in the history |
+| Personal instructions | [Documentation](https://code.claude.com/docs/en/memory) only: from 2.1.347 on those of the second folder. Claude Code reads none from a scratch folder, where this was tried |
+| Signed thinking | It was sent along with the second login. [In another account the API leaves it out](https://platform.claude.com/docs/en/build-with-claude/preserved-thinking#account-bound-thinking) without an error. Not tried with the real API |
+| Model and effort | The model stayed. The effort went from low to medium, as after any start, so AgentMind names it |
+| `claude agents --json` | Lists the session only in the folder whose login runs it. A second program could write into it at the same time |
+| A linked folder or a linked file | Both wrote the original. The program also has the sentence "this session's transcript is a symbolic link, which session storage does not read through" |
+
+### Why Codex starts a new task
+
+Tried on the same day with Codex 0.180.0 and two made-up homes. `thread/resume` in the other home failed by id and by path. With the transcript or the `sessions` folder as a link, it went on in the same file under the same id. But inside one home a second program is refused with "already has an active writer", and from the other home it was let in: both wrote into one session. Encrypted reasoning is [reported to be refused](https://github.com/openai/codex/issues/53713) after a change of provider or account. So this is not as sound as for Claude Code.
 
 ### Whose login it is
 
@@ -70,10 +95,10 @@ No server over the Agent Client Protocol was found that offers [`auth/status`](h
 
 **What a separate folder controls.** [AgentMind removes three credential variables per agent](../crates/messaging/src/accounts.rs) when starting an added account. Check the remaining configuration before relying on a folder alone.
 
-- Claude Code gives [cloud provider credentials](https://code.claude.com/docs/en/authentication#authentication-precedence) priority when Bedrock, Vertex or Foundry is enabled. [`CLAUDE_CODE_EFFORT_LEVEL`](https://code.claude.com/docs/en/model-config) takes precedence over a session choice. Since [2.1.347](https://code.claude.com/docs/en/memory) the added account can also miss the usual personal instructions and rules. Sharing those files with another account needs a separate decision.
+- Claude Code gives [cloud provider credentials](https://code.claude.com/docs/en/authentication#authentication-precedence) priority when Bedrock, Vertex or Foundry is enabled. [`CLAUDE_CODE_EFFORT_LEVEL`](https://code.claude.com/docs/en/model-config) takes precedence over a session choice. Since [2.1.347](https://code.claude.com/docs/en/memory) the added account can also miss the usual personal instructions and rules, and the question before a switch says so. Sharing those files with another account needs a separate decision.
 - Codex lets [`CODEX_SQLITE_HOME` or `sqlite_home`](https://learn.chatgpt.com/docs/config-file/environment-variables) place the SQLite state outside the account's home. The config setting takes priority.
 
-Sharing a transcript with another account can send history to another organization. A transcript copy can also put the same ID in two homes. [Account lookup](../crates/messaging/src/accounts.rs), usage, queue ownership and the terminal would all need to agree on which copy is current. No test used two real logins. Neither experiment changes the account decision.
+Sharing a transcript with another account can send history to another organization. A transcript copy can also put the same ID in two homes. No test used two real logins.
 
 ## Checks before sending
 

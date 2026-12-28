@@ -114,7 +114,7 @@ fn cut(store: &Store, homes: &Homes, message: &Message, text: &str, choice: &Cho
                 return Err(Blocked::TranscriptGone.into());
             }
             let folder = known_project(store, &message.cwd)?;
-            match claude_copy(store, message, own, &folder, ends)? {
+            match claude_copy(store, homes, message, &folder, ends)? {
                 Some((copy, transcript)) => (copy, Some(transcript)),
                 // Nothing was said before it.
                 None => return start_in(store, homes, agent, &folder, account.as_ref(), text, choice),
@@ -151,12 +151,37 @@ fn cut(store: &Store, homes: &Homes, message: &Message, text: &str, choice: &Cho
         }
         _ => return Err("AgentMind cannot do this with a session of this agent.".into()),
     };
+    goes_on_in(store, agent, copy, transcript, text, choice)
+}
+
+fn goes_on_in(
+    store: &Store,
+    agent: Agent,
+    copy: String,
+    transcript: Option<PathBuf>,
+    text: &str,
+    choice: &Choice,
+) -> Res<String> {
     // So that the copy is there when somebody opens it. The reader finds it too, a moment later.
     if let (Some(transcript), Some(graph)) = (transcript, store.conn.path().filter(|path| !path.is_empty())) {
         let _ = Ingester::new().file(&mut Store::open(Path::new(graph))?, agent, &transcript);
     }
     enqueue_with(store, &copy, text, choice)?;
     Ok(copy)
+}
+
+/// Of a session of Claude Code, with all that was said.
+pub(crate) fn whole(
+    store: &Store,
+    homes: &Homes,
+    session: &str,
+    path: &Path,
+    folder: &Path,
+    text: &str,
+    choice: &Choice,
+) -> Res<String> {
+    let (copy, transcript) = claude_copied(homes, session, path, folder, None)?;
+    goes_on_in(store, Agent::Claude, copy, Some(transcript), text, choice)
 }
 
 fn row(message: &Message, path: &Path) -> Res<(u64, Value)> {
@@ -193,8 +218,8 @@ fn id(value: &Value) -> Option<String> {
 // out. So the copy is made by such a run, looked at, and then goes on like any finished session.
 fn claude_copy(
     store: &Store,
+    homes: &Homes,
     message: &Message,
-    own: Own,
     folder: &Path,
     ends: Ends,
 ) -> Res<Option<(String, PathBuf)>> {
@@ -210,9 +235,29 @@ fn claude_copy(
         let next = first(path, start, &this, |row| if row["parentUuid"] == *this { id(&row["uuid"]) } else { None })?;
         (this, next)
     };
+    let (new, copy) = claude_copied(homes, message.session, path, folder, Some(&keep))?;
+    let has = |uuid: &str| first(&copy, 0, uuid, |row| (row["uuid"] == *uuid).then_some(()));
+    if has(&keep)?.is_none() || gone.map_or(Ok(None), |gone| has(&gone))?.is_some() {
+        std::fs::remove_file(copy)?;
+        return Err("This Claude Code cannot make a copy that ends there. Update it, then try again.".into());
+    }
+    Ok(Some((new, copy)))
+}
+
+/// Up to and with the row `keep`, or all of it. The copy lies beside the first one and has its account. No model is asked,
+/// so the login of that folder sends nothing.
+fn claude_copied(
+    homes: &Homes,
+    session: &str,
+    path: &Path,
+    folder: &Path,
+    keep: Option<&str>,
+) -> Res<(String, PathBuf)> {
     let new = uuid()?;
-    let at = format!("--resume-session-at={keep}");
-    let mut args = vec!["--safe-mode", "-p", "--resume", message.session, &at, "--fork-session", "--session-id", &new];
+    let at = keep.map(|keep| format!("--resume-session-at={keep}"));
+    let mut args = vec!["--safe-mode", "-p", "--resume", session];
+    args.extend(at.as_deref());
+    args.extend(["--fork-session", "--session-id", &new]);
     // The copy goes on in the mode that its last row names.
     let mode = claude::last_mode(path)?;
     args.extend([
@@ -225,19 +270,19 @@ fn claude_copy(
         "--verbose",
     ]);
     let note = json!({ "type": "user", "parent_tool_use_id": null, "isSynthetic": true, "shouldQuery": false, "message": { "role": "user", "content": NOTE } });
-    let (_, err) = run((Agent::Claude, own), &args, folder, &format!("{note}\n"), LIMIT)?;
+    let (_, err) =
+        run((Agent::Claude, accounts::home(&homes.data, path).as_deref()), &args, folder, &format!("{note}\n"), LIMIT)?;
     let copy = path.with_file_name(format!("{new}.jsonl"));
     if !copy.exists() {
         return Err(format!("Claude Code did not make a copy that ends there. {}", clip(err.trim(), 300))
             .trim()
             .into());
     }
-    let has = |uuid: &str| first(&copy, 0, uuid, |row| (row["uuid"] == *uuid).then_some(()));
-    if has(&keep)?.is_none() || gone.map_or(Ok(None), |gone| has(&gone))?.is_some() {
-        std::fs::remove_file(copy)?;
-        return Err("This Claude Code cannot make a copy that ends there. Update it, then try again.".into());
+    if let Some(yes) = accounts::went_on(&homes.data, path) {
+        let account = accounts::of(&homes.data, path)?;
+        accounts::go_on_with(&homes.data, &new, account.as_ref().map(|account| &*account.id), yes.signed.as_deref())?;
     }
-    Ok(Some((new, copy)))
+    Ok((new, copy))
 }
 
 /// Codex cuts only between two turns.

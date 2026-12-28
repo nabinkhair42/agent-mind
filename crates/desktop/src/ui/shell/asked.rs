@@ -126,15 +126,31 @@ impl Shell {
         else {
             return;
         };
-        let this = cx.weak_entity();
-        window.open_alert_dialog(cx, move |alert, _, cx| {
-            let (this, session, login) = (this.clone(), session.clone(), login.clone());
-            let about = words::other_account(&login.full(), session.agent);
-            parts::asking(alert, words::go_on_as(&login) + "?", about, "Continue", cx).on_ok(move |_, window, cx| {
-                let _ = this.update(cx, |this, cx| this.go_on_as(&session, login.clone(), window, cx));
-                true
-            })
-        });
+        let (backend, to) = (self.shared.backend.clone(), login.id.clone());
+        let usual = session.account.as_ref().is_some_and(|account| account.id.is_none());
+        let agent = session.agent.filter(|_| usual);
+        let lacks =
+            cx.background_spawn(
+                async move { agent.is_some_and(|agent| backend.lacks_instructions(agent, to.as_deref())) },
+            );
+        cx.spawn_in(window, async move |this, cx| {
+            let lacks = lacks.await;
+            let _ = cx.update(|window, cx| {
+                window.open_alert_dialog(cx, move |alert, _, cx| {
+                    let (this, session, login) = (this.clone(), session.clone(), login.clone());
+                    let mut about = words::other_account(&login.full(), session.agent);
+                    if lacks {
+                        about = format!("{about} {}", words::NO_INSTRUCTIONS);
+                    }
+                    let asks = words::go_on_as(&login) + "?";
+                    parts::asking(alert, asks, about, "Continue", cx).on_ok(move |_, window, cx| {
+                        let _ = this.update(cx, |this, cx| this.go_on_as(&session, login.clone(), window, cx));
+                        true
+                    })
+                });
+            });
+        })
+        .detach();
     }
 
     fn go_on_as(&mut self, session: &Arc<Session>, login: Login, window: &mut Window, cx: &mut Context<Self>) {

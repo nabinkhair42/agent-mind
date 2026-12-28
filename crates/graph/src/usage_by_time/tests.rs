@@ -39,6 +39,28 @@ fn a_page_can_show_one_agent_or_one_computer_and_empty_days_are_zeros() {
     assert!(used.complete);
 }
 
+#[test]
+fn what_a_session_used_counts_for_the_account_it_had_then() {
+    use crate::accounts::{add, go_on_with};
+    let dir = std::env::temp_dir().join(format!("agentmind-account-usage-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let store = Store::open(&dir.join("graph.db")).unwrap();
+    let work = add(&dir, crate::ingest::Agent::Claude, "Work").unwrap();
+    go_on_with(&dir, "a", Some(&work.id), None).unwrap();
+    let now = live::now();
+    store.conn.execute("INSERT INTO source(path, offset, session, cwd, title, custom_title) VALUES ('/home/ana/.claude/projects/shop/a.jsonl', 0, 'a', '', '', 0)", []).unwrap();
+    for (key, at, tokens) in [("1", now - 60, 5), ("2", now + 1, 7)] {
+        let sql = "INSERT INTO usage(key, session, agent, at, model, fresh, cached, written, output, reasoning) VALUES (?1, 'session:a', 'claude', ?2, 'm', ?3, 0, 0, 0, 0)";
+        store.conn.execute(sql, params![key, at, tokens]).unwrap();
+    }
+    let used = at(&store.conn, Past::Days(2), now + 2, |_| false).unwrap().sums(None, None);
+    let agents: Vec<_> = used.agents.iter().map(|(agent, spent, _)| (&**agent, spent.tokens.total())).collect();
+    assert_eq!(agents, [("claude/Work", 7), ("claude/Default", 5)]);
+    drop(store); // Windows does not delete an open file.
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
 /// The local time belongs to the whole program, so each zone gets a run of its own.
 #[cfg(unix)]
 #[test]

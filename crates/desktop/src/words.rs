@@ -56,6 +56,9 @@ pub fn other_account(name: &str, agent: Option<Agent>) -> String {
     format!("{how}, and its organization may be able to read it.")
 }
 
+/// Behind `other_account`, when `App::lacks_instructions` says so.
+pub const NO_INSTRUCTIONS: &str = "Your personal instructions from ~/.claude do not go along.";
+
 /// What a mode without checks means, for the question before it is turned on. `here` is for this device.
 pub fn without_checks(agent: Option<Agent>, here: bool) -> String {
     format!(

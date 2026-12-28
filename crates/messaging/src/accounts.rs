@@ -3,9 +3,10 @@
 
 mod who;
 
-use crate::agents::{Output, QUICK, ask_claude, ask_codex, run_set};
-use crate::{Agent, Homes, Res, acp};
+use crate::agents::{Output, QUICK, agent as state_of, ask_claude, ask_codex, older, run_set};
+use crate::{Agent, AgentState, Homes, Res, acp};
 pub use agentmind::accounts::{Account, Removed, USUAL, Who, add, all, note_who, of, remove, rename, variable};
+pub(crate) use agentmind::accounts::{WentOn, go_on_with, home, went_on};
 use serde_json::Value;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -85,6 +86,24 @@ pub(crate) fn owns(data: &Path, agent: Agent) -> Vec<Option<PathBuf>> {
 
 pub(crate) fn own(data: &Path, transcript: &Path) -> Result<Option<PathBuf>, Removed> {
     Ok(of(data, transcript)?.map(|account| account.folder))
+}
+
+/// How Claude Code finds a session with the login of `own`: its id is only known in the folder where its transcript lies.
+/// Named by the transcript it goes on in that same file (<https://code.claude.com/docs/en/sessions#resume-a-session>).
+pub(crate) fn named<'a>(data: &Path, own: Own, transcript: &'a str, session: &'a str) -> &'a str {
+    if home(data, Path::new(transcript)).as_deref() == own { session } else { transcript }
+}
+
+/// Whether Claude Code reads instructions of the person in its `usual` folder, and has none in the one of this account.
+/// From this version on it looks only there (<https://code.claude.com/docs/en/memory>). Can take ten seconds.
+pub fn lacks_instructions(usual: &Path, own: &Path) -> bool {
+    let has = |folder: &Path, name: &str| {
+        let path = folder.join(name);
+        let file = || path.metadata().is_ok_and(|file| file.len() > 0);
+        std::fs::read_dir(&path).map_or_else(|_| file(), |mut rules| rules.next().is_some())
+    };
+    ["CLAUDE.md", "rules"].iter().any(|name| has(usual, name) && !has(own, name))
+        && !matches!(state_of(Agent::Claude, false), AgentState::Found { version, .. } if older(&version, "2.1.347"))
 }
 
 /// None is the usual one.

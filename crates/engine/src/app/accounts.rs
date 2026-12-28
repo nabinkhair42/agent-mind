@@ -2,9 +2,9 @@
 //! the person's own ones.
 
 use super::subscriptions::GOOD;
-use super::{App, HERE, Reply, hide, text};
+use super::{App, Choice, HERE, Reply, hide, text};
 use crate::graph::Agent;
-use agentmind::store::{Store, held, same_work};
+use agentmind::store::{Store, held};
 use agentmind::usage;
 use agentmind_messaging as messaging;
 use agentmind_messaging::accounts;
@@ -123,25 +123,38 @@ impl App {
         account.map(|account| accounts::environment(agent, &account.folder)).unwrap_or_default()
     }
 
-    /// Returns the new session. `name` is how a text names the old one, and `words` is what the person writes to it.
-    /// Only after their click: the other account gets the conversation. Can take a minute.
-    pub fn go_on_as(&self, session: &str, account: Option<&str>, name: &str, words: &str) -> Reply<String> {
+    /// Returns the session that goes on, which is the same one for Claude Code (ADR 0033). `name` is how a text names the old
+    /// one, and `words` is what the person writes to it. An empty field of `choice` stays as the session has it, except a
+    /// mode without checks. Only after their click: the other account gets the conversation. Can take a minute.
+    pub fn go_on_as(
+        &self,
+        session: &str,
+        account: Option<&str>,
+        name: &str,
+        words: &str,
+        choice: &Choice,
+    ) -> Reply<String> {
         let store = Store::open(&self.folders.graph()).map_err(text)?;
         let path = agentmind::steps::transcript(&store.conn, session).map_err(text)?.0;
         let agent = Agent::of_source(&path.ok_or("That session is not on this computer.")?);
         let to = self.account(agent, account)?;
         if agent == Agent::Claude {
-            let words = same_work(name, session, words);
             let bare = session.trim_start_matches("session:");
-            let id = messaging::copy_to(&store, &self.folders.homes(), bare, to.as_ref(), &words);
+            let went = messaging::go_on_as(&store, &self.folders.homes(), bare, to.as_ref(), words, choice);
             self.agents.wake();
-            return id.map(|id| format!("session:{id}")).map_err(|e| hide(&text(e)));
+            return went.map(|()| session.into()).map_err(|e| hide(&text(e)));
         }
         // No program has a way to do that between two folders, so it gets what another agent would get.
         let task = format!("{}{name}\n\n{words}\n\n{name}:\n", super::GOES_ON);
         let task = task.clone() + &self.hand_over(session, task.len())?;
         let folder = super::folder(&self.graph()?.main, session)?;
-        self.start_task(HERE, agent, account, &folder.to_string_lossy(), &task, &Default::default())
+        self.start_task(HERE, agent, account, &folder.to_string_lossy(), &task, choice)
+    }
+
+    /// Whether a session of the usual account would go on without the person's own instructions. Can take ten seconds.
+    pub fn lacks_instructions(&self, agent: Agent, account: Option<&str>) -> bool {
+        let to = self.account(agent, account).ok().flatten().filter(|_| agent == Agent::Claude);
+        to.is_some_and(|to| accounts::lacks_instructions(&self.folders.claude, &to.folder))
     }
 
     /// The usual account works with the login in this variable in place of the one in its folder.

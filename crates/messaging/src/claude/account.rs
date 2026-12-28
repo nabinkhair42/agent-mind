@@ -1,5 +1,6 @@
 //! With whose login Claude Code goes on. A session of another account asks its person first, because its whole conversation
-//! goes to the account that is signed in (ADR 0028). Nothing that names an account is stored, shown or logged.
+//! goes to the account that is signed in (ADR 0028). No organization is shown or logged, and only that of a yes to a switch
+//! is kept (ADR 0033).
 
 use super::{look_again, note_job, wake};
 use crate::modes::last;
@@ -18,8 +19,8 @@ That account gets the whole conversation, and its organization may be able to re
 const GO_ON: [[&str; 2]; 3] = [["once", "Go on"], ["always", "Go on, and do not ask again"], ["no", "Do not send it"]];
 /// It stays, so that the person can send it again or take it out.
 const NOT_SENT: &str = "Not sent, because this session belongs to another Claude account.";
-pub const REFUSED_THERE: &str = "The organization of the account you are signed in with cannot go on with this conversation. \
-Sign in with the account from before, or choose Continue in another agent and Claude Code there, to go on in a new session.";
+pub const REFUSED_THERE: &str = "The organization of this account cannot go on with this conversation. \
+Go back to the account from before, or choose Continue in another agent and Claude Code there, to go on in a new session.";
 
 struct Asking {
     question: String,

@@ -39,7 +39,7 @@ pub use agents::{
 pub use ask::{ANSWER_TIME, ANSWERS, Asked, COPY, answer, answer_there, answered, questions, told};
 use begin::known_project;
 pub use begin::{
-    Again, REFUSED, again, can_start, copies, copy_to, fork, has_transcript, refuses, start, start_from, start_in,
+    Again, REFUSED, again, can_start, copies, fork, go_on_as, has_transcript, refuses, start, start_from, start_in,
     start_modes, start_typed, stuck, task_commands, task_models, task_modes,
 };
 pub use blocked::{ADD_ON_MISSING, ADD_ON_OFF, ADD_ON_RELOAD, ADD_ON_STARTING, Blocked, CLAUDE_SILENT};
@@ -354,8 +354,8 @@ fn stop_there(store: &Store, homes: &Homes, session: &str, turn: &str) -> Res<bo
     Ok(match Agent::of_source(&path) {
         // Its mod says how a turn ended that it stopped, see `claude_ended`.
         Agent::Claude => {
-            let own = accounts::own(&homes.data, Path::new(&path))?;
-            claude::stop(&homes.data, own.as_deref(), session, turn)?
+            let place = claude::place(&homes.data, Path::new(&path), session)?;
+            claude::stop(&homes.data, place.as_deref(), session, turn)?
         }
         Agent::Codex => {
             let home = homes.codex_of(&path)?;

@@ -10,7 +10,6 @@ use std::fs;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
-use std::time::{SystemTime, UNIX_EPOCH};
 
 /// Kiro (`KIRO_HOME`) and Grok Build (`GROK_HOME`) are a line each, once two logins were tried there.
 const SEVERAL: [(Agent, &str); 2] = [(Agent::Claude, "CLAUDE_CONFIG_DIR"), (Agent::Codex, "CODEX_HOME")];
@@ -86,11 +85,21 @@ pub struct Accounts {
     data: PathBuf,
     all: Vec<Account>,
     logins: Value,
+    went_on: Value,
+}
+
+/// The person let a session go on with another account.
+#[derive(Clone, PartialEq, Debug)]
+pub struct WentOn {
+    /// In seconds since 1970.
+    pub at: i64,
+    /// Which organization was signed in then. The yes was for that one.
+    pub signed: Option<String>,
 }
 
 impl Accounts {
     pub fn read(data: &Path) -> Self {
-        Self { data: data.into(), all: all(data), logins: logins(data) }
+        Self { data: data.into(), all: all(data), logins: logins(data), went_on: read_json(&went_on_file(data)) }
     }
 
     /// The usual one first.
@@ -108,7 +117,22 @@ impl Accounts {
         std::iter::once(usual).chain(added).collect()
     }
 
+    /// The one that the person chose last for its session, and else the one in whose folder it lies.
     pub fn of(&self, transcript: &Path) -> Result<Option<&Account>, Removed> {
+        self.went_on(transcript).last().map_or_else(|| self.beside(transcript), |last| self.chosen(last))
+    }
+
+    /// In order. A helper's transcript lies in a folder with the name of its session.
+    fn went_on(&self, transcript: &Path) -> &[Value] {
+        let rows = transcript.ancestors().find_map(|part| self.went_on.get(part.file_stem()?.to_str()?)?.as_array());
+        rows.map_or(&[], |rows| rows)
+    }
+
+    fn chosen(&self, row: &Value) -> Result<Option<&Account>, Removed> {
+        row["account"].as_str().map(|id| self.account(id).ok_or(Removed)).transpose()
+    }
+
+    fn beside(&self, transcript: &Path) -> Result<Option<&Account>, Removed> {
         let known = self.all.iter().find(|account| transcript.starts_with(&account.folder));
         if known.is_none() && transcript.starts_with(folders(&self.data)) { Err(Removed) } else { Ok(known) }
     }
@@ -125,6 +149,11 @@ impl Accounts {
 }
 
 static CHANGING: Mutex<()> = Mutex::new(());
+
+/// By session, what `go_on_with` notes. It never leaves the computer.
+fn went_on_file(data: &Path) -> PathBuf {
+    data.join("session-accounts.json")
+}
 
 fn list(data: &Path) -> PathBuf {
     data.join("accounts.json")
@@ -271,7 +300,45 @@ pub fn remove(data: &Path, id: &str) -> Res<()> {
     let mut accounts = read(data)?;
     accounts.retain(|account| account.id != id);
     write(data, &accounts)?;
+    let mut went_on = read_json(&went_on_file(data));
+    if let Some(sessions) = went_on.as_object_mut() {
+        sessions.values_mut().filter_map(Value::as_array_mut).for_each(|rows| rows.retain(|row| row["account"] != id));
+        sessions.retain(|_, rows| rows.as_array().is_some_and(|rows| !rows.is_empty()));
+        replace(&went_on_file(data), &serde_json::to_vec_pretty(&went_on)?)?;
+    }
     note(data, id, |login| *login = Value::Null).map(drop)
+}
+
+/// The session stays where it is, and from now on `account` works on it (ADR 0033). None is the usual one. `signed` is as
+/// in `WentOn`. Only after a click: that account gets the whole conversation.
+pub fn go_on_with(data: &Path, session: &str, account: Option<&str>, signed: Option<&str>) -> Res<()> {
+    let _one = held(&CHANGING);
+    let mut went_on = read_json(&went_on_file(data));
+    if !went_on.is_object() {
+        went_on = json!({});
+    }
+    let row = json!({ "at": crate::live::now(), "account": account, "signed": signed });
+    match went_on[session].as_array_mut() {
+        Some(rows) => rows.push(row),
+        None => went_on[session] = json!([row]),
+    }
+    replace(&went_on_file(data), &serde_json::to_vec_pretty(&went_on)?)
+}
+
+/// None for a session that stayed with the account it began with.
+pub fn went_on(data: &Path, transcript: &Path) -> Option<WentOn> {
+    let known = Accounts::read(data);
+    let last = known.went_on(transcript).last()?;
+    Some(WentOn { at: last["at"].as_i64()?, signed: last["signed"].as_str().map(String::from) })
+}
+
+/// The folder in which the transcript lies, also that of a removed account. None is the usual one.
+pub fn home(data: &Path, transcript: &Path) -> Option<PathBuf> {
+    let known = all(data).into_iter().map(|account| account.folder).find(|folder| transcript.starts_with(folder));
+    known.or_else(|| {
+        let folders = folders(data);
+        Some(folders.join(transcript.strip_prefix(&folders).ok()?.components().next()?))
+    })
 }
 
 /// None is the account that its agent has anyway.
@@ -290,18 +357,35 @@ pub(crate) fn several(conn: &Connection, agent: Agent) -> bool {
 
 /// Only those whose agent has several.
 pub fn by_session(conn: &Connection) -> rusqlite::Result<HashMap<String, Login>> {
+    let last = |(session, mut logins): (String, Logins)| Some((session, logins.pop()?.1?));
+    Ok(by_time(conn)?.into_iter().filter_map(last).collect())
+}
+
+/// Since when each account worked on a session, in order. None is one that was removed.
+pub(crate) type Logins = Vec<(i64, Option<Login>)>;
+
+/// By session. Only those whose agent has several.
+pub(crate) fn by_time(conn: &Connection) -> rusqlite::Result<HashMap<String, Logins>> {
     let Some(known) = folder_of(conn).map(Accounts::read).filter(|known| !known.all.is_empty()) else {
         return Ok(HashMap::new());
     };
-    let login = |path: &str| {
-        let account = known.of(Path::new(path)).ok()?;
-        known.login(Agent::of_source(path), account.map(|account| &*account.id))
+    let logins = |path: &str| -> Logins {
+        let login = |account: Result<Option<&Account>, Removed>| {
+            known.login(Agent::of_source(path), account.ok()?.map(|account| &*account.id))
+        };
+        let transcript = Path::new(path);
+        let later = known.went_on(transcript).iter();
+        let later = later.map(|row| (row["at"].as_i64().unwrap_or(0), login(known.chosen(row))));
+        std::iter::once((0, login(known.beside(transcript)))).chain(later).collect()
     };
     let mut rows = conn.prepare_cached("SELECT session, path FROM source ORDER BY modified")?;
     let mut found = HashMap::new();
     for row in rows.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))? {
         let (session, path) = row?;
-        found.extend(login(&path).map(|login| (format!("session:{session}"), login)));
+        let logins = logins(&path);
+        if logins.iter().any(|(_, login)| login.is_some()) {
+            found.insert(format!("session:{session}"), logins);
+        }
     }
     Ok(found)
 }
@@ -310,21 +394,10 @@ fn folder_of(conn: &Connection) -> Option<&Path> {
     Path::new(conn.path()?).parent().filter(|path| !path.as_os_str().is_empty())
 }
 
-fn copy(data: &Path, session: &str) -> PathBuf {
-    data.join("account-copies").join(session)
-}
-
-/// Claude Code does not mark the rows that it copies, and the old session above the new one has them already.
-pub fn note_copy(data: &Path, session: &str) -> Res<()> {
-    let file = copy(data, session);
-    fs::create_dir_all(file.with_file_name(""))?;
-    let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default();
-    Ok(fs::write(file, now.as_millis().to_string())?)
-}
-
-/// In milliseconds since 1970.
+/// When it began, in milliseconds since 1970, for a copy that AgentMind made for another account before ADR 0033. Claude Code
+/// does not mark the rows that it copies, and the old session above the new one has them already.
 pub(crate) fn copied(conn: &Connection, session: &str) -> Option<i64> {
-    fs::read_to_string(copy(folder_of(conn)?, session)).ok()?.parse().ok()
+    fs::read_to_string(folder_of(conn)?.join("account-copies").join(session)).ok()?.parse().ok()
 }
 
 #[cfg(test)]
@@ -392,7 +465,23 @@ mod tests {
         note_who(&data, Agent::Codex, Some(&new.id), &Who::default()).unwrap();
         assert_eq!(empty(), [false; 3], "a login by a key has no address");
 
+        let (usual, helper) = (
+            Path::new("/home/ana/.claude/projects/shop/b.jsonl"),
+            "/home/ana/.claude/projects/shop/b/subagents/c.jsonl",
+        );
+        go_on_with(&data, "b", id, Some("org")).unwrap();
+        for path in [usual, Path::new(helper)] {
+            assert_eq!(of(&data, path).unwrap().map(|account| account.id).as_ref(), Some(&work.id));
+        }
+        assert_eq!((went_on(&data, usual).unwrap().signed.as_deref(), home(&data, usual)), (Some("org"), None));
+        go_on_with(&data, "a", None, None).unwrap();
+        assert_eq!((of(&data, &transcript), home(&data, &transcript)), (Ok(None), Some(work.folder.clone())));
+        go_on_with(&data, "a", id, None).unwrap();
+
         remove(&data, &work.id).unwrap();
+        assert_eq!((of(&data, usual), went_on(&data, usual)), (Ok(None), None), "it goes on as it began");
+        assert_eq!((of(&data, &transcript), home(&data, &transcript)), (Ok(None), Some(work.folder.clone())));
+        fs::remove_file(went_on_file(&data)).unwrap();
         assert!(!fs::read_to_string(data.join("logins.json")).unwrap().contains("shop.test"));
         assert_eq!(of(&data, &transcript), Err(Removed));
         assert!(work.folder.is_dir(), "it stays on the disk");

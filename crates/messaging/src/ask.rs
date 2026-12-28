@@ -2,7 +2,7 @@
 //! interrupted nor changed. The computer that has the session makes the copy. When none can answer, the knowledge graph does.
 //! OpenCode needs no copy: its server answers from the session without writing to it.
 
-use crate::accounts::{Own, enter, own};
+use crate::accounts::{Own, enter, named, own};
 use crate::agents::{collect, end_all, launch, read};
 use crate::{Agent, Blocked, Homes, MAX_BYTES, Res, has_transcript, is_id, known_project, opencode};
 use agentmind::store::{Store, clip, quote};
@@ -143,7 +143,7 @@ fn ask(store: &Store, homes: &Homes, session: &str, question: &str, limit: Durat
     let own = own(&homes.data, Path::new(&path))?;
     let (agent, args) = match of {
         Agent::Claude if !has_transcript(store, session)? => return Err(Blocked::TranscriptGone.into()),
-        Agent::Claude => ("Claude Code", claude(session)),
+        Agent::Claude => ("Claude Code", claude(named(&homes.data, own.as_deref(), &path, session))),
         Agent::Codex => ("Codex", codex(session)),
         Agent::OpenCode => ("OpenCode", Vec::new()),
         _ => return Err("Its agent cannot answer from a copy that changes nothing.".into()),

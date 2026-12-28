@@ -37,8 +37,8 @@ const STATES: &str = "CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS";
 #[derive(Clone, Copy)]
 pub enum Opens<'a> {
     New,
-    Old,
-    /// Of another account it is named by its transcript.
+    /// By its id or its transcript, see `accounts::named`.
+    Old(&'a str),
     Copy(&'a str),
 }
 
@@ -81,11 +81,10 @@ impl Session {
             command.args(["--include-partial-messages", "--replay-user-messages", "--permission-prompt-tool", "stdio"]);
             match opens {
                 Opens::New => command.args(["--session-id", id]),
-                Opens::Old => command.args(["--resume", id]),
+                Opens::Old(name) => command.args(["--resume", name]),
                 Opens::Copy(from) => command.args(["--resume", from, "--fork-session", "--session-id", id]),
             };
-            // A copy needs no such word.
-            if rights.switched && !matches!(opens, Opens::Copy(_)) {
+            if rights.switched {
                 command.arg("--allow-account-switch");
             }
             command.args(options).current_dir(folder).stderr(Stdio::piped()).env(OURS, "1").env(STATES, "1");

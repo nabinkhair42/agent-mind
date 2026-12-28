@@ -12,7 +12,7 @@ mod open;
 mod settings;
 mod trust;
 
-use crate::accounts::{Own, own, owns};
+use crate::accounts::{Account, Own, WentOn, go_on_with, home, named, own, owns, went_on};
 use crate::agents::{
     BUILT_IN, agent, claude_choice, claude_rows, claude_sessions as theirs, last_commands, signed_in, works,
 };
@@ -24,7 +24,6 @@ use crate::{
     Agent, AgentState, Blocked, CLAUDE_KEEPS, Command, Error, FollowUps, Homes, LiveSession, Res, Tell, caught_up,
     claim, cut_off, free, last_used, mod_is_new, next_mode, offered, plugin_alive, set_status, signal, source,
 };
-use agentmind::accounts::note_copy;
 use agentmind::models::Choice;
 use agentmind::modes;
 use agentmind::modes::BYPASS;
@@ -225,11 +224,15 @@ pub fn deliver(store: &Store, homes: &Homes, graph: &mut Option<Store>) -> Res<u
     let new = quiet(store, &homes.data)?.into_iter().filter(|q| !has(&q.session) && !account::asks(&q.session));
     let (quiet, mut jobs, mut listed) = (due(new.collect()), HashMap::new(), BTreeMap::new());
     for quiet in quiet {
-        let own = own(&homes.data, &quiet.transcript).map_err(Error::from);
-        let rows = own
-            .as_ref()
-            .map(|own| listed.entry(own.clone()).or_insert_with(|| claude_rows(own.as_deref(), &["--all"])).as_ref());
-        let rows = match rows.and_then(|rows| rows) {
+        let places = places(&homes.data, &quiet.transcript);
+        for own in places.iter().flatten() {
+            listed.entry(own.clone()).or_insert_with(|| claude_rows(own.as_deref(), &["--all"]));
+        }
+        let rows: Result<Vec<&Vec<Value>>, &Error> = match &places {
+            Ok(places) => places.iter().map(|own| listed[own].as_ref()).collect(),
+            Err(removed) => Err(removed),
+        };
+        let rows = match rows {
             Ok(rows) => rows,
             // It says so each time, so nothing would ever arrive.
             Err(e @ (Error::Blocked(_) | Error::NoCommand(_) | Error::AccountRemoved(_))) => {
@@ -241,7 +244,7 @@ pub fn deliver(store: &Store, homes: &Homes, graph: &mut Option<Store>) -> Res<u
             // It may be open, so nothing may be started.
             Err(_) => continue,
         };
-        let mut rows = rows.iter().filter(|row| row["sessionId"] == quiet.session.as_str());
+        let mut rows = rows.into_iter().flatten().filter(|row| row["sessionId"] == quiet.session.as_str());
         let free = |row: &Value| quiet.other_mode && row["kind"] == "background" && row["status"] == "idle";
         if rows.clone().any(|row| row["pid"].is_u64() && !free(row)) {
             continue;
@@ -250,6 +253,26 @@ pub fn deliver(store: &Store, homes: &Homes, graph: &mut Option<Store>) -> Res<u
         live.push(LiveSession::free(Agent::Claude, quiet.session, quiet.folder.to_string_lossy()));
     }
     deliver_ours(store, homes, graph, live, &jobs)
+}
+
+/// The folders in which Claude Code can have a session open: one that went on with another account also in those of the
+/// others.
+fn places(data: &Path, transcript: &Path) -> Res<Vec<Option<PathBuf>>> {
+    let (own, home) = (own(data, transcript)?, home(data, transcript));
+    Ok(if own == home { vec![own] } else { owns(data, Agent::Claude) })
+}
+
+/// The first of them where it is open, for a stop.
+pub(crate) fn place(data: &Path, transcript: &Path, session: &str) -> Res<Option<PathBuf>> {
+    let mut places = places(data, transcript)?;
+    if places.len() > 1 {
+        for own in &places {
+            if claude_rows(own.as_deref(), &[])?.iter().any(|row| row["sessionId"] == session) {
+                return Ok(own.clone());
+            }
+        }
+    }
+    Ok(places.swap_remove(0))
 }
 
 /// `jobs` has what Claude Code keeps of those that ran in its background before.
@@ -355,7 +378,8 @@ fn can_start(data: &Path, session: &str, transcript: &Path) -> Res<()> {
     if let Err(why) = goes_on() {
         return Err(why.into());
     }
-    let rows = claude_rows(own(data, transcript)?.as_deref(), &["--all"])?;
+    let rows = places(data, transcript)?.into_iter().map(|own| claude_rows(own.as_deref(), &["--all"]));
+    let rows = rows.collect::<Res<Vec<_>>>()?.concat();
     match rows.iter().filter(|row| row["sessionId"] == session).max_by_key(|row| row["pid"].is_u64()) {
         // The start of a session without the mod could not tell whether it is free.
         Some(row) if row["pid"].is_u64() && !(row["kind"] == "background" && plugin_alive(data, session)) => {
@@ -370,6 +394,8 @@ pub fn choices(data: &Path, session: &str, transcript: &Path) -> modes::Modes {
     let (all, last) = (modes::offered(Agent::Claude), modes(transcript).unwrap_or_default());
     let runs = line::ours(session).and_then(|session| session.mode());
     let now = runs.as_deref().or(last.last().map(|mode| mode.name.as_str()));
+    let asks = now == Some(BYPASS) && runs.is_none() && is_before(data, transcript, &last);
+    let now = if asks { Some(ASKS) } else { now };
     let known = |id: Option<&str>| id.and_then(|id| modes::known(Agent::Claude, id));
     let given = free::since(data, session);
     match can_start(data, session, transcript) {
@@ -445,11 +471,12 @@ fn go_on(store: &Store, data: &Path, live: &LiveSession, job: Option<&Value>, fo
     }
     goes_on()?;
     modes::check(Agent::Claude, choice.mode.as_deref())?;
-    let own = own(data, &transcript)?;
+    let (own, home) = (own(data, &transcript)?, home(data, &transcript));
     let signed = signed_in(own.as_deref())?;
     trusted(data, own.as_deref(), folder)?;
-    let (agreed, other) =
-        (account::agreed(data, id, signed.as_deref()), account::differs(&transcript, signed.as_deref()));
+    let chosen = went_on(data, &transcript).is_some_and(|yes| yes.signed == signed);
+    let agreed = chosen || account::agreed(data, id, signed.as_deref());
+    let other = own != home || account::differs(&transcript, signed.as_deref());
     if other && !agreed {
         account::ask(data, id, &live.cwd, signed)?;
         return Err(Error::OtherAccount);
@@ -457,7 +484,7 @@ fn go_on(store: &Store, data: &Path, live: &LiveSession, job: Option<&Value>, fo
     let modes = modes(&transcript)?;
     // What another session here wrote gives no right to read what a person sent: nothing is from "".
     let reader = sender.or(text.starts_with(NOT_TYPED).then_some(""));
-    let present = if reader.is_none() { goes_on_in(data, id, &modes) } else { mode(&modes, false) };
+    let present = if reader.is_none() { goes_on_in(data, id, &transcript, &modes) } else { mode(&modes, false) };
     let freed = present == BYPASS;
     if freed && choice.mode.is_none() {
         // From now on nobody else gets a word in.
@@ -474,6 +501,7 @@ fn go_on(store: &Store, data: &Path, live: &LiveSession, job: Option<&Value>, fo
     let fits = |session: &Session| {
         (session.rights.free || !rights.free)
             && (session.rights.switched || !rights.switched)
+            && session.rights.own == rights.own
             && (session.rights.reader == rights.reader || session.works_behind())
     };
     if let Some(other) = runs.take_if(|session| !fits(session)) {
@@ -491,7 +519,7 @@ fn go_on(store: &Store, data: &Path, live: &LiveSession, job: Option<&Value>, fo
             let choice = &Choice { effort: choice.effort.clone().or(last), ..choice.clone() };
             let kept = job.map(|job| carried(data, &transcript, job, choice)).transpose()?;
             if let Some(job) = job.filter(|job| job["pid"].is_u64())
-                && !open::put_down(rights.own.as_deref(), id, job)?
+                && !open::put_down(home.as_deref(), id, job)?
             {
                 return Err(Blocked::OpenElsewhere.into());
             }
@@ -503,7 +531,9 @@ fn go_on(store: &Store, data: &Path, live: &LiveSession, job: Option<&Value>, fo
             let options =
                 [kept.unwrap_or_default(), in_mode(mode).into(), with_mod(data, reader)?.into(), claude_choice(choice)]
                     .concat();
-            let open = |rights| Session::open(data, folder, id, Opens::Old, rights, &options);
+            let transcript = transcript.to_string_lossy();
+            let name = named(data, rights.own.as_deref(), &transcript, id);
+            let open = |rights| Session::open(data, folder, id, Opens::Old(name), rights, &options);
             // Claude Code has the last word: not every session names its account.
             let session = match open(rights.clone()) {
                 Err(Error::OtherAccount) if agreed && !other => open(Rights { switched: true, ..rights }),
@@ -522,13 +552,22 @@ fn go_on(store: &Store, data: &Path, live: &LiveSession, job: Option<&Value>, fo
     session.say(&text, &pictures, &followup.key, false)
 }
 
+/// Whether nothing was said since it went on with another account. Without checks it does so only after a new yes.
+fn is_before(data: &Path, transcript: &Path, modes: &[mode::Mode]) -> bool {
+    went_on(data, transcript).is_some_and(|WentOn { at, .. }| !modes.iter().any(|mode| mode.prompt && mode.at > at))
+}
+
 /// Without checks when they had it there, in Claude Code or here, or turned it on after the last prompt.
-fn goes_on_in<'a>(data: &Path, session: &str, modes: &'a [mode::Mode]) -> &'a str {
+fn goes_on_in<'a>(data: &Path, session: &str, transcript: &Path, modes: &'a [mode::Mode]) -> &'a str {
     let last = modes.iter().rfind(|mode| mode.prompt && mode.at > 0);
     let runs = line::ours(session).map(|session| session.free());
     let since = if runs == Some(true) { Some(i64::MAX) } else { free::since(data, session) };
     // What was chosen for a program that runs can be newer than its transcript.
-    if since.zip(last).is_some_and(|(since, last)| since > last.at) { BYPASS } else { mode(modes, runs != Some(false)) }
+    if since.zip(last).is_some_and(|(since, last)| since > last.at) {
+        BYPASS
+    } else {
+        mode(modes, runs != Some(false) && !is_before(data, transcript, modes))
+    }
 }
 
 /// False when AgentMind runs none, and then the next message does it.
@@ -550,7 +589,7 @@ pub(crate) fn is_free(session: &str) -> bool {
 
 #[derive(Clone, Copy, Default)]
 pub struct Begins<'a> {
-    /// It is a copy of this one, which is named by its transcript when it is of another account.
+    /// It is a copy of this one.
     pub from: Option<&'a str>,
     pub sender: Option<&'a str>,
     pub own: Own<'a>,
@@ -569,12 +608,7 @@ pub fn start(data: &Path, folder: &Path, begins: Begins, text: &str, choice: &Ch
     }
     let mode = choice.mode.as_deref().map(|mode| in_mode(mode).to_vec()).unwrap_or_default();
     let options = [mode, with_mod(data, sender)?.into(), claude_choice(choice)].concat();
-    // Of a copy for another account Anthropic can refuse the conversation.
-    let switched = from.is_some_and(|from| Path::new(from).is_absolute());
-    if switched {
-        note_copy(data, &id)?;
-    }
-    let rights = Rights { reader: sender.map(String::from), free, switched, own: own.map(PathBuf::from) };
+    let rights = Rights { reader: sender.map(String::from), free, switched: false, own: own.map(PathBuf::from) };
     let begun = Session::open(data, folder, &id, from.map_or(Opens::New, Opens::Copy), rights, &options);
     let begun = begun.and_then(|session| {
         keep(session.clone());
@@ -587,6 +621,26 @@ pub fn start(data: &Path, folder: &Path, begins: Begins, text: &str, choice: &Ch
         free::note(data, &id, false)?;
     }
     begun.map(|()| id)
+}
+
+/// None is the usual account. From now on it works on the session, which stays the same one. Can take half a minute.
+pub fn switch(data: &Path, session: &str, folder: &Path, account: Option<&Account>) -> Res<()> {
+    let own = account.map(|account| &*account.folder);
+    goes_on()?;
+    if line::ours(session).is_some_and(|session| session.busy() || session.works_behind()) {
+        return Err("It is still working. Stop it first, or wait until it is done.".into());
+    }
+    let pid = line::ours(session).and_then(|session| session.pid());
+    let is_open = |row: &Value| row["sessionId"] == session && row["pid"].is_u64() && row["pid"].as_u64() != pid;
+    if listed(data)?.iter().flat_map(|(_, rows)| rows).any(is_open) {
+        return Err(Blocked::OpenElsewhere.into());
+    }
+    trusted(data, own, folder)?;
+    let signed = signed_in(own)?;
+    go_on_with(data, session, account.map(|account| &*account.id), signed.as_deref())?;
+    end(session);
+    // After the program ended, which notes it again.
+    free::note(data, session, false)
 }
 
 /// What Claude Code says when it cannot go on, as far as somebody can do something about it.
