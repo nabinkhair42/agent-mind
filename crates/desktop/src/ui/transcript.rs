@@ -18,11 +18,12 @@ use rows::{goes_on, shown};
 use super::files::{PictureRead, Spot};
 use super::links::Rich;
 use super::live::{Following, Picture};
+use super::runs::Block;
 use super::session_menu::Asked;
 use super::{OpenSession, Shared, parts};
 use crate::{changes_view, theme};
 use agentmind_desktop::drafts::Pending;
-use agentmind_desktop::graph::{Permission, Place, Session};
+use agentmind_desktop::graph::{Permission, Place, Session, State};
 use agentmind_desktop::marks::Seen;
 use agentmind_desktop::pictures::{noted, split};
 use agentmind_desktop::words;
@@ -52,6 +53,9 @@ pub struct OpenFile(pub String);
 pub struct Moved;
 
 pub struct ShowBackground;
+
+/// The person wants to run what stands in a block of code.
+pub struct RunBlock(pub Block, pub String);
 
 /// It has the same height with and without a line, so nothing jumps.
 #[derive(Default)]
@@ -151,13 +155,14 @@ pub struct Transcript {
     editing: Option<Editing>,
     /// The key of the answer whose menu is open.
     menu: Option<i64>,
-    _watch: [Subscription; 3],
+    _watch: [Subscription; 4],
 }
 
 impl EventEmitter<OpenFile> for Transcript {}
 impl EventEmitter<OpenSession> for Transcript {}
 impl EventEmitter<Moved> for Transcript {}
 impl EventEmitter<ShowBackground> for Transcript {}
+impl EventEmitter<RunBlock> for Transcript {}
 impl EventEmitter<Asked> for Transcript {}
 impl EventEmitter<Edited> for Transcript {}
 
@@ -171,6 +176,7 @@ impl Transcript {
         });
         let files = cx.observe(&rich.files, |_, _, cx| cx.notify());
         let pictures = cx.subscribe(&rich.files, |this, _, read: &PictureRead, cx| this.picture_was_read(read.0, cx));
+        let runs = cx.observe(&shared.runs, |_, _, cx| cx.notify());
         Self {
             shared,
             rich,
@@ -195,7 +201,7 @@ impl Transcript {
             fixed: None,
             editing: None,
             menu: None,
-            _watch: [watch, files, pictures],
+            _watch: [watch, files, pictures, runs],
         }
     }
 
@@ -319,6 +325,23 @@ impl Transcript {
     pub fn show_end(&mut self, cx: &mut Context<Self>) {
         self.drawn.borrow_mut().jumped = None;
         self.latest(cx);
+    }
+
+    /// The system on which a block in this row can be run: the agent wrote it to its end, and the session has a terminal.
+    fn runs(&self, row: &Row, cx: &App) -> Option<String> {
+        let written = |now: &Session| {
+            !now.works()
+                || self.newer
+                || self.rows.last().is_some_and(|last| last.key != row.key)
+                || self.shared.runs.read(cx).knows(row.key)
+        };
+        let said = row.key > 0 && row.done.is_none() && !row.you;
+        let now = self.now.as_ref().filter(|now| said && words::no_terminal(now).is_none() && written(now))?;
+        match &now.computer {
+            None => Some(std::env::consts::OS.into()),
+            // While it is away nobody knows when the command would run.
+            Some(_) => now.system.clone().filter(|system| !system.is_empty() && now.state != State::Elsewhere),
+        }
     }
 
     fn spot(&self, message: i64, cx: &App) -> Spot {

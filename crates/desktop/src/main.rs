@@ -144,6 +144,7 @@ impl Main {
             kept: Arc::new(Mutex::new(Kept::load())),
             gone: Rc::default(),
             terminals: Rc::default(),
+            runs: cx.new(|_| ui::runs::Runs::default()),
             updates: updates.clone(),
         };
         let main = self.clone();

@@ -114,6 +114,7 @@ impl Seen {
                 kept: Arc::default(),
                 gone: Rc::default(),
                 terminals: Rc::default(),
+                runs: cx.new(|_| Default::default()),
             }
         });
         let mut shell = None;

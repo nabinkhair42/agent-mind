@@ -162,6 +162,7 @@ impl SessionView {
                 let tab = if this.session.agents_working > 0 { Tab::Agents } else { Tab::Background };
                 this.show_tab(tab, window, cx)
             }),
+            cx.subscribe_in(&transcript, window, Self::run_block),
             cx.subscribe(&transcript, |_, _, open: &OpenSession, cx| cx.emit(open.clone())),
             cx.subscribe(&transcript, |_, _, asked: &Asked, cx| cx.emit(asked.clone())),
             cx.subscribe_in(&transcript, window, |this, _, _: &Edited, window, cx| this.focus(window, cx)),

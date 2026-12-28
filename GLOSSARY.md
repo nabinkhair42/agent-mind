@@ -192,11 +192,19 @@ What an agent does first when it needs to know something about another session: 
 _Avoid_: Look up, inspect
 
 **Ask**:
-What an agent does to another session when it needs to know something from it. A copy of that session answers at once and is gone then, so the session itself hears nothing of it.
+What an agent does to another session when it needs to know something from it. An open session answers itself. When that takes longer, a copy of it answers and is gone then, and the session's own answer comes later.
 _Avoid_: Query, consult
 
+**Side chat**:
+What a person asks a session on the side, in a tab beside its conversation or with `/btw`. A copy answers, as with Ask, and the session hears nothing of it.
+_Avoid_: Side question, fork
+
+**Exchange**:
+What two agent sessions say to each other about one question or one piece of work. It has the number of that, such as `ask:57` or `tell:42`, and both can write in it with `agentmind reply`.
+_Avoid_: Thread, chat, conversation
+
 **Tell**:
-What an agent does to give another session work, when its person wants that. It becomes a follow-up there, which names the session it is from, and has a number such as `tell:42`. It is Waiting, Working, or Needs its person, and at the end Answered, Stopped, Failed, Refused, or Removed when a person took it out of the queue. Then it stays so. When the session asked for it, it hears once by itself what came of it.
+What an agent does to give another session work, when its person wants that. It becomes a follow-up there, which names the session it is from, and has a number such as `tell:42`. Between sessions of one person it goes into the running turn, or first in the queue. It is Waiting, Taken, Working, or Needs its person, and at the end Answered, Stopped, Failed, Refused, or Removed when a person took it out of the queue. Then it stays so. The session that gave it hears once by itself what came of it, unless it did not want to.
 _Avoid_: Delegate, hand off, job
 
 **Continue in another agent**:
@@ -222,7 +230,7 @@ The part of the session view that shows the session's changes, commits, files, t
 _Avoid_: Drawer, inspector
 
 **Terminal**:
-The person's own shell in the folder of a session, in the right panel. It belongs to the person: no agent uses it.
+The person's own shell in the folder of a session, in the right panel, on this device or on another one of theirs. It belongs to the person: no agent uses it. A session hears only what a command of the button Run printed.
 _Avoid_: Console, command line
 
 **Composer**:

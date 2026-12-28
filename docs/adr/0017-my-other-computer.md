@@ -13,6 +13,7 @@ Only the computer that receives the words can say so, after a question, and it k
 ## Consequences
 
 - Whoever controls the other computer has the same power over the agents here as the person has. The question says that in plain words.
+- So that computer can also open a terminal here: [decision 0035](0035-a-terminal-on-my-other-device.md).
 - That computer also opens the files below the folders of the sessions here, to read only: the list, the text without its secrets, and pictures. It could have had an agent here read them out anyway. This computer finds a path, never the one that asks. A link below the folder that leads out of it does not count.
 - A whole path outside of the folder opens too, on this computer and for "My device", because agents write plans and screenshots elsewhere. Never one that can hold keys: names such as `.env`, `*.pem` and `id_rsa`, and hidden folders, `~/Library` and `AppData`, from which only Markdown and pictures open. The same repository counts as inside. A teammate's computer gets less: [decision 0024](0024-files-for-teammates.md).
 - Since 29 December 2026 that computer also sees what runs in the background of the sessions here, with the command and what it printed, ends it, and hears what sub-agents do now and the names of the branches. This computer checks for each question that it still calls that one its own. A teammate's computer gets none of it.

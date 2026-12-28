@@ -4,7 +4,7 @@ use super::{App, Followup, Reply, text};
 use crate::graph::{self, Agent, Paused, Session, State, Worktree};
 use crate::keeper::{self, About, Asked};
 use crate::states::note_blocked;
-use crate::team::{last_open_on, worktrees_on};
+use crate::team::{last_open_on, system_of, worktrees_on};
 use crate::worktrees;
 use agentmind::pictures;
 use agentmind::store::{Store, held};
@@ -68,6 +68,7 @@ impl App {
             removed: &removed,
             last_open: HashMap::new(),
             worktrees: HashMap::new(),
+            systems: HashMap::new(),
         };
         // Many sessions share a few folders.
         let mut there: HashMap<PathBuf, bool> = HashMap::new();
@@ -202,6 +203,7 @@ struct Teammates<'a> {
     removed: &'a [String],
     last_open: HashMap<&'a str, Option<BTreeMap<String, Option<String>>>>,
     worktrees: HashMap<&'a str, BTreeMap<String, Option<String>>>,
+    systems: HashMap<&'a str, Option<String>>,
 }
 
 impl<'a> Teammates<'a> {
@@ -238,6 +240,18 @@ impl<'a> Teammates<'a> {
         session.shows = near.is_some_and(|near| near.mine || near.live.shows == Some(true));
         // It takes a mode from its own person's devices only. An older AgentMind lets everything wait.
         session.foreign = near.is_some_and(|near| near.live.joined.is_some() && !near.live.modes);
+        session.system = self
+            .systems
+            .entry(computer)
+            .or_insert_with(|| {
+                let online = near.filter(|near| near.link.online());
+                let told = match online {
+                    Some(near) => near.live.system.clone().filter(|system| !system.is_empty()),
+                    None => system_of(self.store, computer),
+                };
+                told.or_else(|| near.is_some_and(|near| near.mine).then(String::new))
+            })
+            .clone();
         session.computer = Some(name.clone());
         asked
     }

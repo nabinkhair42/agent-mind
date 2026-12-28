@@ -12,6 +12,7 @@ agentmind-changes = { path = "crates/changes" }
 agentmind-engine = { path = "crates/engine" }
 agentmind-messaging = { path = "crates/messaging" }
 agentmind-sync = { path = "crates/sync" }
+alacritty_terminal = { version = "0.26", default-features = false }
 data-encoding = "2"
 gpui-kit = "1.1.0"
 iroh = "1.7.0"

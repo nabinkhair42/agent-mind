@@ -1,5 +1,6 @@
 use super::NOT_ACCEPTED;
 use crate::files::Opened;
+use crate::shells::{Grid, Printed, Program};
 use agentmind::attached::Attached;
 use agentmind::background::Task;
 use agentmind::live::{Answer, Doing, Live as Picture};
@@ -13,6 +14,7 @@ use agentmind_changes::{Diff, FileChange, Scope};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::time::SystemTime;
 use tokio::sync::watch;
 
@@ -96,6 +98,10 @@ pub struct Live {
     /// The sessions whose agent does not answer there, so nobody knows what they do. An older AgentMind leaves them out.
     #[serde(default)]
     pub unknown: Vec<String>,
+    /// It runs a terminal for the computer that asks: `std::env::consts::OS` there. Empty when it does not call that one its
+    /// own, and None from an older AgentMind.
+    #[serde(default)]
+    pub system: Option<String>,
     /// The version of its AgentMind. One from before 0.2 says none.
     #[serde(default)]
     pub version: String,
@@ -239,6 +245,11 @@ pub trait Handler: Send + Sync + 'static {
     }
     /// Answers what a picture from `follow` said that the agent asks. Only asked for a computer that this one `trusts`.
     fn permit(&self, _session: &str, _id: &str, _answer: &Answer) -> Result<(), String> {
+        Err(NOT_ACCEPTED.into())
+    }
+    /// Starts the person's shell in the folder of that session, which prints into `out`. Only asked for a computer that this
+    /// one `trusts`.
+    fn shell(&self, _session: &str, _mark: &str, _grid: Grid, _out: Arc<Printed>) -> Result<Box<dyn Program>, String> {
         Err(NOT_ACCEPTED.into())
     }
     fn live(&self) -> Live {

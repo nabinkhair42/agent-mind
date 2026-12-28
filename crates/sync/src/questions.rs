@@ -7,6 +7,7 @@ pub use handler::{Behind, Changed, Choices, Fate, Handler, Live, LiveSession, Pa
 
 use crate::contact::{cut, receive, why_closed};
 use crate::kept::{dropped, leave};
+use crate::shells::Wanted;
 use crate::{ANSWER_WAIT, ASIDE_WAIT, Error, Link, MESSAGE_WAIT, Res, Team};
 use agentmind::attached::Attached;
 use agentmind::live::{Answer, Live as Picture};
@@ -24,7 +25,7 @@ const MAX_DIFF: usize = 1024 * 1024;
 const MAX_PICTURE: usize = 4 * 1024 * 1024;
 const PACE: Duration = Duration::from_millis(250);
 /// A connection that is lost ends by itself.
-const ANY_TIME: Duration = Duration::from_secs(365 * 86_400);
+pub(crate) const ANY_TIME: Duration = Duration::from_secs(365 * 86_400);
 /// The same limit as `MAX_BYTES` in agentmind-messaging.
 pub(crate) const MAX_TEXT: usize = 30_000;
 /// In characters.
@@ -195,6 +196,9 @@ pub(crate) enum Ask {
         id: String,
         answer: Answer,
     },
+    /// Opens a shell in the folder of a session, or shows one again that is open. Only for a computer whose `Live` has a
+    /// `system`. After the answer both sides go on as `shells.rs` says.
+    Shell(Wanted),
 }
 
 impl Team {
@@ -298,6 +302,7 @@ pub(crate) fn check(ask: &Ask) -> Res<()> {
         Ask::Background { session, open } => {
             open.len() <= MOST_OPEN && session.len() + open.iter().map(String::len).sum::<usize>() <= MAX_ID
         }
+        Ask::Shell(wanted) => wanted.fits(),
         Ask::Give { file } => fits(&[&file.id, &file.name]),
         Ask::Choose { session, pick, .. } => fits(&[session]) && pick.choice().check().map(|()| true)?,
         Ask::FindFile { session, from, path } => fits(&[session]) && fits(&[from, path]),

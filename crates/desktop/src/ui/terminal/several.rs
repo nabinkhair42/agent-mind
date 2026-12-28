@@ -1,11 +1,10 @@
-use super::{Ended, Environment, Terminal};
+use super::{At, Ended, Terminal};
 use crate::theme;
 use crate::ui::{parts, still};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::{ActiveTheme as _, Icon, IconName, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use std::path::PathBuf;
 
 struct One {
     /// It keeps this number while others close.
@@ -15,8 +14,7 @@ struct One {
 }
 
 pub struct Terminals {
-    pub folder: PathBuf,
-    pub more: Environment,
+    pub at: At,
     all: Vec<One>,
     open: usize,
     /// The one with the keyboard has ended, so the next one gets it.
@@ -34,16 +32,9 @@ impl Focusable for Terminals {
 }
 
 impl Terminals {
-    pub fn new(folder: PathBuf, more: Environment, cx: &mut Context<Self>) -> Self {
-        let mut this = Self {
-            folder,
-            more,
-            all: Vec::new(),
-            open: 0,
-            left: None,
-            focus: cx.focus_handle(),
-            scroll: ScrollHandle::new(),
-        };
+    pub fn new(at: At, cx: &mut Context<Self>) -> Self {
+        let mut this =
+            Self { at, all: Vec::new(), open: 0, left: None, focus: cx.focus_handle(), scroll: ScrollHandle::new() };
         this.add(cx);
         this
     }
@@ -54,11 +45,16 @@ impl Terminals {
 
     pub fn add(&mut self, cx: &mut Context<Self>) -> Entity<Terminal> {
         let number = (1..).find(|n| self.all.iter().all(|one| one.number != *n)).expect("there is always one more");
-        let terminal = cx.new(|cx| Terminal::new(self.folder.clone(), self.more.clone(), cx));
+        let terminal = cx.new(|cx| Terminal::new(self.at.clone(), cx));
         let ended = cx.subscribe(&terminal, |this, terminal, _: &Ended, cx| this.remove(&terminal, cx));
         self.all.push(One { number, terminal: terminal.clone(), _ended: ended });
         self.show(self.all.len() - 1, cx);
         terminal
+    }
+
+    /// The one in front, or a new one when something runs or stands behind the prompt there.
+    pub fn free(&mut self, cx: &mut Context<Self>) -> Entity<Terminal> {
+        self.front().filter(|front| front.read(cx).is_free()).unwrap_or_else(|| self.add(cx))
     }
 
     pub fn front(&self) -> Option<Entity<Terminal>> {
@@ -157,8 +153,10 @@ mod tests {
     fn a_closed_terminal_leaves_the_others_and_the_last_one_starts_none(cx: &mut TestAppContext) {
         let (terminals, told) = cx.update(|cx| {
             gpui_kit::init(cx);
-            let (terminals, told) =
-                (cx.new(|cx| Terminals::new(std::env::temp_dir(), Arc::new(Vec::new), cx)), Rc::new(Cell::new(0)));
+            let (terminals, told) = (
+                cx.new(|cx| Terminals::new(At::Here(std::env::temp_dir(), Arc::new(Default::default)), cx)),
+                Rc::new(Cell::new(0)),
+            );
             let hears = told.clone();
             cx.subscribe(&terminals, move |_, _: &Ended, _| hears.set(hears.get() + 1)).detach();
             (terminals, told)

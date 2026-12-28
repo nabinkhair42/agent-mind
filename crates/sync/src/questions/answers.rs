@@ -27,6 +27,9 @@ impl Team {
             let answer = match check(&ask) {
                 Err(e) => Err(e.to_string()),
                 Ok(()) if let Ask::Follow { id } = ask => return self.tell_pictures(conn, &mut tx, &peer, id).await,
+                Ok(()) if let Ask::Shell(wanted) = ask => {
+                    return self.serve_shell(conn, (&mut tx, &mut rx), peer, wanted).await;
+                }
                 Ok(()) if let Ask::Give { file } = ask => {
                     self.take_file(conn, (&mut tx, &mut rx), file, peer).await?;
                     continue;
@@ -210,6 +213,7 @@ fn look_up(
                     limits,
                     modes: mine && live.modes,
                     choices: live.choices.filter(|_| mine),
+                    system: Some(if mine { std::env::consts::OS.into() } else { String::new() }),
                     joined: Some(joined),
                     ..live
                 },

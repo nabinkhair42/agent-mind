@@ -44,7 +44,7 @@ fn what_is_typed_reaches_the_shell_and_escape_too(cx: &mut TestAppContext) {
     let mut made = None;
     let (_, cx) = cx.add_window_view(|window, cx| {
         let terminal = cx.new(|cx| {
-            let mut terminal = Terminal::new(folder.clone(), std::sync::Arc::new(Vec::new), cx);
+            let mut terminal = Terminal::new(At::Here(folder.clone(), std::sync::Arc::new(Default::default)), cx);
             let size = Size { columns: 40, lines: 10, cell: (8, 16) };
             let shell = Shell::start_in_sh(&folder, size, async_channel::unbounded().0).unwrap();
             (terminal.state, terminal.size) = (State::Runs(shell), Some(size));
@@ -54,8 +54,17 @@ fn what_is_typed_reaches_the_shell_and_escape_too(cx: &mut TestAppContext) {
         gpui_kit::component::Root::new(terminal, window, cx)
     });
     let terminal = made.unwrap();
+    // The person types while the shell still starts.
+    let shell = terminal.update(cx, |terminal, _| std::mem::replace(&mut terminal.state, State::Starts));
     cx.update(|window, cx| terminal.focus_handle(cx).focus(window, cx));
     cx.run_until_parked();
+    cx.simulate_input("echo e$((1+2))f");
+    cx.simulate_keystrokes("enter");
+    terminal.update(cx, |terminal, cx| {
+        terminal.state = shell;
+        terminal.send_first(cx);
+    });
+    wait(&terminal, "e3f", cx);
     prompt(&terminal, cx);
     cx.simulate_input("echo a$((40+2))b");
     cx.simulate_keystrokes("enter");

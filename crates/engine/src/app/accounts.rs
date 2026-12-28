@@ -111,11 +111,8 @@ impl App {
 
     /// Empty for the usual account.
     pub fn terminal_of(&self, session: &str) -> Vec<(String, String)> {
-        let path = self.graph().ok().and_then(|graph| {
-            agentmind::steps::transcript(&graph.store().conn, session).ok().and_then(|(path, _)| path)
-        });
-        let account = path.and_then(|path| accounts::of(&self.folders.data, Path::new(&path)).ok().flatten());
-        account.map(|account| accounts::environment(account.agent, &account.folder)).unwrap_or_default()
+        let graph = self.graph().ok();
+        graph.map(|graph| terminal_of(&graph.store(), &self.folders.data, session)).unwrap_or_default()
     }
 
     pub fn terminal_for(&self, agent: Agent, id: Option<&str>) -> Vec<(String, String)> {
@@ -165,6 +162,12 @@ impl App {
     pub fn sign_in(agent: Agent) -> &'static str {
         accounts::sign_in(agent)
     }
+}
+
+pub(crate) fn terminal_of(store: &Store, data: &Path, session: &str) -> Vec<(String, String)> {
+    let path = agentmind::steps::transcript(&store.conn, session).ok().and_then(|(path, _)| path);
+    let account = path.and_then(|path| accounts::of(data, Path::new(&path)).ok().flatten());
+    account.map(|account| accounts::environment(account.agent, &account.folder)).unwrap_or_default()
 }
 
 #[cfg(test)]

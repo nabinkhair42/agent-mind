@@ -2,7 +2,7 @@ use super::rows::{Rows, came_back, copied, opened, renewed, rows, under};
 use super::*;
 use crate::ui::files::ShowChanged;
 use agentmind_desktop::app::{Output, Steps};
-use agentmind_desktop::graph::{Doing, Kind, Page, Step};
+use agentmind_desktop::graph::{Doing, Kind, Page, State, Step};
 use agentmind_desktop::live::{Live, Now};
 use core::prelude::v1::test;
 use gpui_kit::test::TestWindowExt as _;
@@ -704,4 +704,51 @@ fn a_long_text_above_the_view_has_its_height_once_it_was_read(cx: &mut TestAppCo
         assert!(stays, "step {step}: from {before:?} to {after:?}");
         cx.run_until_parked();
     }
+}
+
+#[gpui_kit::test]
+fn only_what_the_agent_wrote_to_its_end_can_be_run(cx: &mut TestAppContext) {
+    let (view, cx) = window("run", Live::default(), cx);
+    let asks = Rc::new(RefCell::new(Vec::new()));
+    let heard = asks.clone();
+    cx.update(|_, cx| {
+        cx.subscribe(&view, move |_, RunBlock(_, command), _| heard.borrow_mut().push(command.clone())).detach()
+    });
+    let shell = if cfg!(windows) { "powershell" } else { "sh" };
+    let block = format!("Do this:\n\n```{shell}\nls -l\n```\n");
+    let runs = |who: &str, body: &str, session: Session, cx: &mut VisualTestContext| {
+        view.update(cx, |view, cx| {
+            view.shared.sessions.replace(vec![Arc::new(Session { id: "session:a".into(), ..session })]);
+            view.rows = Rc::default();
+            view.add(Place::Latest, Rows { rows: page(vec![message(20, who, body)]), ..Rows::default() }, cx);
+            cx.notify();
+        });
+        cx.run_until_parked();
+        cx.update(|window, cx| {
+            window.render_frame(cx);
+            window.find_all("run").len()
+        })
+    };
+    let here = || Session { folder: Some(std::env::temp_dir()), state: State::Ready, ..Session::default() };
+    assert_eq!(runs("agent", &block, here(), cx), 1);
+    assert_eq!(runs("user", &block, here(), cx), 0);
+    assert_eq!(runs("agent", block.trim_end().trim_end_matches('`'), here(), cx), 0, "it was cut");
+    assert_eq!(runs("agent", "```rust\nls\n```", here(), cx), 0);
+    assert_eq!(runs("agent", &block, Session { state: State::Working, ..here() }, cx), 0, "it still writes");
+    assert_eq!(runs("agent", &block, Session { folder: None, ..here() }, cx), 0);
+    let there = |system: Option<&str>, state| Session {
+        computer: Some("Ben".into()),
+        system: system.map(String::from),
+        state,
+        ..here()
+    };
+    assert_eq!(runs("agent", &block, there(None, State::Ready), cx), 0, "of a teammate");
+    assert_eq!(runs("agent", &block, there(Some(std::env::consts::OS), State::Ready), cx), 1);
+    assert_eq!(runs("agent", &block, there(Some(std::env::consts::OS), State::Elsewhere), cx), 0, "it is offline");
+    assert_eq!(runs("agent", &block, there(Some(""), State::Ready), cx), 0);
+
+    assert_eq!(runs("agent", &block, here(), cx), 1);
+    cx.update(|window, cx| window.click("run", cx));
+    cx.run_until_parked();
+    assert_eq!(*asks.borrow(), ["ls -l"]);
 }

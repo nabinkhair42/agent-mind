@@ -5,26 +5,33 @@ use gpui_kit::{Keystroke, Modifiers};
 
 const MAC: bool = cfg!(target_os = "macos");
 
-/// None for a key that is typed as text, or that means nothing.
-pub fn bytes(keys: &Keystroke, mode: TermMode) -> Option<Vec<u8>> {
-    encode(keys, mode, MAC).map(String::into_bytes)
+/// None for a key that is typed as text, or that means nothing. The shell can be on another device, with this `system`.
+pub fn bytes(keys: &Keystroke, mode: TermMode, system: &str) -> Option<Vec<u8>> {
+    encode(keys, mode, MAC, system).map(String::into_bytes)
 }
 
-fn encode(keys: &Keystroke, mode: TermMode, mac: bool) -> Option<String> {
+/// `mac` is about the keyboard, and `system` about the shell.
+fn encode(keys: &Keystroke, mode: TermMode, mac: bool, system: &str) -> Option<String> {
     let Modifiers { control, alt, shift, platform, .. } = keys.modifiers;
     let key = keys.key.as_str();
     if platform {
         // As in every text field of a Mac: to the start and the end of the line, and away with what is before.
+        // PowerShell has Home, End and Ctrl+Home for them.
+        let [start, end, away] =
+            if system == "windows" { ["\x1b[H", "\x1b[F", "\x1b[1;5H"] } else { ["\x01", "\x05", "\x15"] };
         return match key {
-            "left" if mac => Some("\x01".into()),
-            "right" if mac => Some("\x05".into()),
-            "backspace" if mac => Some("\x15".into()),
+            "left" if mac => Some(start.into()),
+            "right" if mac => Some(end.into()),
+            "backspace" if mac => Some(away.into()),
             _ => None,
         };
     }
-    // Shells know these two for a word back and a word on. What a Mac sends otherwise, they do not.
-    if mac && alt && !control && !shift && matches!(key, "left" | "right") {
-        return Some(if key == "left" { "\x1bb".into() } else { "\x1bf".into() });
+    // A word back and a word on. The shells of a Mac know only these two for it, and PowerShell only Ctrl with an arrow.
+    let word =
+        if mac { alt && !control } else { system == "macos" && !mode.contains(TermMode::ALT_SCREEN) && alt != control };
+    if word && !shift && matches!(key, "left" | "right") {
+        let [back, on] = if system == "windows" { ["\x1b[1;5D", "\x1b[1;5C"] } else { ["\x1bb", "\x1bf"] };
+        return Some(if key == "left" { back.into() } else { on.into() });
     }
     let held = 1 + shift as u8 + alt as u8 * 2 + control as u8 * 4;
     let letter = |end: char, app: bool| match held {
@@ -113,7 +120,7 @@ mod tests {
     use core::prelude::v1::test;
 
     fn of(keys: &'static str, mode: TermMode, mac: bool) -> Option<String> {
-        encode(&Keystroke::parse(keys).unwrap(), mode, mac)
+        encode(&Keystroke::parse(keys).unwrap(), mode, mac, if mac { "macos" } else { "linux" })
     }
 
     #[test]
@@ -149,7 +156,21 @@ mod tests {
         );
         assert_eq!(of("cmd-left", plain, true).as_deref(), Some("\x01"));
         let right_alt = Keystroke { key_char: Some("@".into()), ..Keystroke::parse("ctrl-alt-q").unwrap() };
-        assert_eq!(encode(&right_alt, plain, false), None);
+        assert_eq!(encode(&right_alt, plain, false, "windows"), None);
+    }
+
+    #[test]
+    fn a_shell_on_another_system_gets_the_keys_that_it_knows() {
+        let of = |keys: &'static str, mode, mac, system| {
+            encode(&Keystroke::parse(keys).unwrap(), mode, mac, system).unwrap()
+        };
+        let plain = TermMode::default();
+        assert_eq!(of("alt-left", plain, true, "linux"), "\x1bb");
+        assert_eq!(of("alt-right", plain, true, "windows"), "\x1b[1;5C");
+        assert_eq!(["cmd-left", "cmd-backspace"].map(|keys| of(keys, plain, true, "windows")), ["\x1b[H", "\x1b[1;5H"]);
+        assert_eq!(["ctrl-left", "alt-right"].map(|keys| of(keys, plain, false, "macos")), ["\x1bb", "\x1bf"]);
+        assert_eq!(of("ctrl-left", TermMode::ALT_SCREEN, false, "macos"), "\x1b[1;5D", "a program knows more");
+        assert_eq!(of("ctrl-left", plain, false, "linux"), "\x1b[1;5D");
     }
 
     #[test]

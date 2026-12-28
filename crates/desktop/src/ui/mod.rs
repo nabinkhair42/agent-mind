@@ -27,6 +27,7 @@ pub mod picture;
 pub mod popup;
 mod preview;
 mod results;
+pub mod runs;
 pub mod secret;
 mod session_menu;
 mod session_view;
@@ -63,7 +64,7 @@ use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
-use terminal::{Environment, Terminal, Terminals};
+use terminal::{At, Environment, Terminal, Terminals};
 
 actions!(
     agentmind,
@@ -172,6 +173,7 @@ pub struct Shared {
     /// The shells that were opened, by session or by `new_task::DRAFT`. Outside the window, so they go on when it
     /// closes.
     pub terminals: Rc<RefCell<HashMap<String, Entity<Terminals>>>>,
+    pub runs: Entity<runs::Runs>,
 }
 
 impl Shared {
@@ -228,6 +230,7 @@ impl Shared {
             kept: Default::default(),
             gone: Rc::default(),
             terminals: Rc::default(),
+            runs: cx.new(|_| runs::Runs::default()),
             updates: cx.new(|cx| updates::Updates::new(Rc::default(), cx)),
         }
     }
@@ -247,12 +250,18 @@ impl Shared {
         self.backend.others(agent, own.id.as_deref())
     }
 
-    /// One starts now if there is none.
+    /// The shells of a session on a device of this person. One starts now if there is none.
     pub fn terminals(&self, session: &Session, cx: &mut App) -> Option<Entity<Terminals>> {
-        let folder = session.folder.clone().filter(|_| session.computer.is_none())?;
+        let at = match (&session.computer, &session.folder) {
+            (None, Some(folder)) => At::Here(folder.clone(), self.environment(session)),
+            (Some(name), _) if session.system.is_some() => {
+                At::There(self.backend.clone(), session.id.clone(), name.clone().into())
+            }
+            _ => return None,
+        };
         let known = self.terminals.borrow().get(&session.id).filter(|known| !known.read(cx).ended()).cloned();
         Some(known.unwrap_or_else(|| {
-            let new = cx.new(|cx| Terminals::new(folder, self.environment(session), cx));
+            let new = cx.new(|cx| Terminals::new(at, cx));
             self.terminals.borrow_mut().insert(session.id.clone(), new.clone());
             new
         }))
@@ -262,18 +271,28 @@ impl Shared {
     fn environment(&self, session: &Session) -> Environment {
         let (backend, id) = (self.backend.clone(), session.id.clone());
         if id != new_task::DRAFT {
-            return Arc::new(move || backend.terminal_of(&id));
+            return Arc::new(move || (backend.data(), backend.terminal_of(&id)));
         }
         let (agent, account) = (session.agent, session.account.as_ref().and_then(|login| login.id.clone()));
-        Arc::new(move || agent.map(|agent| backend.terminal_for(agent, account.as_deref())).unwrap_or_default())
+        Arc::new(move || {
+            (backend.data(), agent.map(|agent| backend.terminal_for(agent, account.as_deref())).unwrap_or_default())
+        })
+    }
+
+    fn surround(&self, known: &Entity<Terminals>, session: &Session, cx: &mut App) {
+        known.update(cx, |known, _| {
+            if let At::Here(_, more) = &mut known.at {
+                *more = self.environment(session);
+            }
+        });
     }
 
     /// In another folder nobody would see the shells of the task any more, so they end.
     pub fn follow_task(&self, task: &Session, cx: &mut App) {
         let known = self.terminals.borrow().get(&task.id).cloned();
         match known {
-            Some(known) if task.folder.as_ref() == Some(&known.read(cx).folder) => {
-                known.update(cx, |known, _| known.more = self.environment(task))
+            Some(known) if matches!(&known.read(cx).at, At::Here(folder, _) if task.folder.as_ref() == Some(folder)) => {
+                self.surround(&known, task, cx)
             }
             _ => self.end_terminals(&task.id, cx),
         }
@@ -287,7 +306,7 @@ impl Shared {
         }
         let known = self.terminals.borrow_mut().remove(new_task::DRAFT);
         let Some(known) = known.filter(|known| !known.read(cx).ended()) else { return false };
-        known.update(cx, |known, _| known.more = self.environment(session));
+        self.surround(&known, session, cx);
         self.terminals.borrow_mut().insert(session.id.clone(), known);
         true
     }

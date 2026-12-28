@@ -37,6 +37,7 @@ mod limits;
 mod nearby;
 mod reconnect;
 mod removed;
+mod shells;
 mod syncing;
 mod two_teams;
 
@@ -104,6 +105,7 @@ impl Handler for App {
             starts: vec!["kiro".into()],
             shows: None,
             limits: vec![Limit { agent: "claude".into(), minutes: 300, used: 62., ..Limit::default() }],
+            system: None,
             version: "0.1.0".into(),
         }
     }

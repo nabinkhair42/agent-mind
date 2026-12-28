@@ -1,11 +1,12 @@
-use super::Transcript;
 use super::rows::Row;
+use super::{RunBlock, Transcript};
 use crate::theme;
 use crate::ui::files::{chip, in_line};
 use crate::ui::links::Rich;
 use crate::ui::preview::on_rest;
-use crate::ui::{OpenSession, icons, parts, secret};
-use agentmind_desktop::{mention, talk};
+use crate::ui::{OpenSession, icons, parts, runs, secret};
+use agentmind_desktop::{mention, ran, talk};
+use gpui_kit::base::text::CodeBlock;
 use gpui_kit::component::clipboard::Clipboard;
 use gpui_kit::component::text::markdown_ast::Node;
 use gpui_kit::component::text::{
@@ -24,7 +25,50 @@ pub(super) fn text_of(row: &Row, view: &Entity<Transcript>, cx: &App) -> TextVie
             (TextView::markdown(id, row.body.clone()), None)
         }
     };
-    prose(text, from, view, &view.read(cx).rich, Some(row.key), cx)
+    let text = prose(text, from, view, &view.read(cx).rich, Some(row.key), cx);
+    let Some(system) = view.read(cx).runs(row, cx) else { return text };
+    let (key, body, view) = (row.key, row.body.clone(), view.clone());
+    text.code_block_actions(move |block, window, cx| {
+        // One without its end was cut, and half a command can do something else.
+        let at = block.span.filter(|at| {
+            let written = body.get(at.start..at.end).map(str::trim_end);
+            written.is_some_and(|written| written.ends_with("```") || written.ends_with("~~~"))
+        });
+        let command = block.lang().and_then(|lang| ran::command(&lang, &block.code(), &system));
+        let sign = at.zip(command).map(|(at, command)| {
+            let (block, view) = ((key, at.start), view.clone());
+            let run = {
+                let view = view.clone();
+                move |cx: &mut App| view.update(cx, |_, cx| cx.emit(RunBlock(block, command.clone())))
+            };
+            runs::sign(&view.read(cx).shared, block, run, cx)
+        });
+        corner(block, sign, window, cx)
+    })
+}
+
+/// The language and Copy lie over the corner of the code under the pointer, and take no line of their own.
+fn corner(block: &CodeBlock, sign: Option<(Div, bool)>, window: &Window, cx: &App) -> Div {
+    let (sign, stays) = sign.unzip();
+    let seen = window.last_input_was_keyboard() || stays == Some(true);
+    // Out of the layout, because the kit paints a ground as large as this, also while nothing of it is seen.
+    h_flex()
+        .absolute()
+        .top_0()
+        .right_0()
+        .whitespace_nowrap()
+        .bg(cx.theme().muted)
+        .pt(px(6.))
+        .pl(theme::CLOSE)
+        .gap(theme::TIGHT)
+        .font_family(cx.theme().font_family.clone())
+        .text_size(theme::SMALL)
+        .line_height(theme::CODE_LINE)
+        .text_color(cx.theme().muted_foreground)
+        .when(!seen, |d| d.opacity(0.).group_hover("message", |d| d.opacity(1.)))
+        .children(block.lang())
+        .children(sign)
+        .child(Clipboard::new("copy").value(block.code()).accessibility_label("Copy the code"))
 }
 
 /// `from` is the state and the source of a text that is ready, and `message` the one whose text it is.
@@ -78,26 +122,7 @@ pub fn prose(
                 .font_family(theme.mono_font_family.clone())
                 .text_size(theme.mono_font_size),
         )
-        .code_block_actions(|block, window, cx| {
-            let keyboard = window.last_input_was_keyboard();
-            // Out of the layout, because the kit paints a ground as large as this, also while nothing of it is seen.
-            h_flex()
-                .absolute()
-                .top_0()
-                .right_0()
-                .whitespace_nowrap()
-                .bg(cx.theme().muted)
-                .pt(px(6.))
-                .pl(theme::CLOSE)
-                .gap(theme::TIGHT)
-                .font_family(cx.theme().font_family.clone())
-                .text_size(theme::SMALL)
-                .line_height(theme::CODE_LINE)
-                .text_color(cx.theme().muted_foreground)
-                .when(!keyboard, |d| d.opacity(0.).group_hover("message", |d| d.opacity(1.)))
-                .children(block.lang())
-                .child(Clipboard::new("copy").value(block.code()).accessibility_label("Copy the code"))
-        })
+        .code_block_actions(|block, window, cx| corner(block, None, window, cx))
         // What an agent wrote must not make this computer fetch anything.
         .image_source(|_| ImageSource::Resource(Resource::Embedded("".into())));
     rich.show(text, from, message.map(|message| view.read(cx).spot(message, cx)))

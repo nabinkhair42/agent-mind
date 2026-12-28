@@ -9,6 +9,7 @@ pub mod graph;
 pub mod import;
 pub mod keeper;
 pub mod live;
+pub mod shell;
 pub mod start;
 mod states;
 mod team;

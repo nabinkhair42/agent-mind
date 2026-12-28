@@ -5,6 +5,7 @@ use crate::ui::aside::Does;
 use crate::ui::files::ShowFile;
 use crate::ui::parts::{self, Toast, Tone};
 use crate::ui::terminal::{Ended, Terminal};
+use crate::ui::transcript::{RunBlock, Transcript};
 use crate::ui::{buttons_at_right, still};
 use agentmind_desktop::app::{Detail, Link, shown_path};
 use agentmind_desktop::files::Root;
@@ -214,6 +215,20 @@ impl SessionView {
         if let Some(terminal) = self.new_terminal(window, cx) {
             terminal.update(cx, |terminal, cx| terminal.run(line, cx));
         }
+    }
+
+    pub(super) fn run_block(
+        &mut self,
+        _: &Entity<Transcript>,
+        RunBlock(block, command): &RunBlock,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.show_tab(Tab::Terminal, window, cx);
+        let Some((terminals, _)) = &self.terminals else { return };
+        self.shared.run(&self.session, *block, command.clone(), terminals, cx);
+        // In another tab of it, when something runs in the one that was in front.
+        terminals.focus_handle(cx).focus(window, cx);
     }
 
     pub(super) fn no_terminal(&self) -> Option<&'static str> {

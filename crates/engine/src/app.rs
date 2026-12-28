@@ -17,6 +17,7 @@ mod work;
 mod wrote;
 
 use accounts::Accounts;
+pub(crate) use accounts::terminal_of;
 pub use accounts::{Login, Who};
 pub use background::{BackgroundTask, TaskState};
 pub(crate) use background::{behind, end_behind};
@@ -37,6 +38,7 @@ use crate::agents::{Agents, Folders};
 use crate::choices::Choices;
 use crate::graph::{self, Commit, Graph, LiveMap, SubAgent, SubAgentState};
 use crate::import::{self, Import};
+use crate::shell;
 use crate::team::Others;
 use agentmind::background::Tasks;
 pub use agentmind::mcp::QUOTES;
@@ -55,8 +57,8 @@ use agentmind::usage_by_time;
 pub use agentmind::usage_by_time::{Past, Sums, Used};
 /// Which changes to show. `Session` leaves only the files this session edited, also after a push or a merge.
 pub use agentmind_changes::Scope as Compare;
-pub use agentmind_changes::is_full;
 pub use agentmind_changes::{FileChange, Kind};
+pub use agentmind_changes::{is_full, visible};
 pub use agentmind_messaging::{
     ADD_ON_MISSING, ADD_ON_OFF, ADD_ON_RELOAD, ADD_ON_STARTING, ANSWERS, AgentState, Blocked, CLAUDE_NEEDED,
     CLAUDE_SILENT, COPY, Command, Event, FollowUps, Given, MAX_BYTES, REFUSED, RUNNING, VSCODE_OFF, What as Happened,
@@ -66,7 +68,7 @@ use agentmind_sync::{self as sync, Near, Network};
 pub use agentmind_sync::{
     Found, INVITE_LIFE, Invited, Link, Looking, MAX_NAME, Nearby, Over, Reach, Step, Why, only_nearby,
 };
-pub use agentmind_sync::{Opened, What};
+pub use agentmind_sync::{Opened, Shown, Typed, What};
 use std::collections::{HashMap, HashSet};
 use std::fs::{File, TryLockError};
 use std::path::PathBuf;
@@ -270,6 +272,24 @@ impl App {
         self.agents.start(&self.folders, &self.team, changed);
         let data = self.folders.data.clone();
         std::thread::spawn(move || pictures::clean_up(&data));
+    }
+
+    /// Where AgentMind keeps what is its own.
+    pub fn data(&self) -> PathBuf {
+        self.folders.data.clone()
+    }
+
+    /// A terminal in the folder of a session on another device of this person. What this returns takes what is
+    /// typed, and only `Typed::End` ends it. It says itself when that device does not call this one "My device". `mark` is as in `Start`.
+    pub fn shell_there(
+        &self,
+        session: &str,
+        mark: &str,
+        size: shell::Size,
+        tell: impl FnMut(Shown) + Send + 'static,
+    ) -> Reply<Box<dyn Fn(Typed) + Send + Sync>> {
+        let to = self.elsewhere(session)?.ok_or("That session is on this device.")?;
+        self.team.shell(to, mark, size.into(), tell)
     }
 
     /// False when something still goes on after a while.

@@ -1,7 +1,7 @@
 use super::super::Shared;
 use super::super::parts;
 use super::super::popup::{Item, Opens, Row};
-use super::super::terminal::{Ended, Terminals};
+use super::super::terminal::{At, Ended, Terminals};
 use super::{Note, finish, line, say};
 use crate::theme;
 use agentmind_desktop::app::{App as Backend, Login, Reply, shown_path};
@@ -80,8 +80,8 @@ impl Accounts {
         self.close(cx);
         let folder = std::env::home_dir().unwrap_or_default();
         let (backend, agent, of) = (self.shared.backend.clone(), self.agent, id.clone());
-        let more = Arc::new(move || backend.terminal_for(agent, of.as_deref()));
-        let terminals = cx.new(|cx| Terminals::new(folder, more, cx));
+        let more = Arc::new(move || (backend.data(), backend.terminal_for(agent, of.as_deref())));
+        let terminals = cx.new(|cx| Terminals::new(At::Here(folder, more), cx));
         if let Some(terminal) = terminals.read(cx).front() {
             terminal.update(cx, |terminal, cx| terminal.run(Backend::sign_in(agent).into(), cx));
         }

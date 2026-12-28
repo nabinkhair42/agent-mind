@@ -42,6 +42,7 @@ impl Team {
         });
         while !*closed.borrow_and_update() {
             self.let_go();
+            self.end_left_shells();
             let ready: Res<Option<Endpoint>> = async {
                 let peers = self.peers().await?;
                 let teamless = peers.is_empty();

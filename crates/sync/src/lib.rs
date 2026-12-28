@@ -12,12 +12,14 @@ mod key;
 mod name;
 mod nearby;
 mod questions;
+mod shells;
 
 pub use error::{Error, Res};
 pub use files::{NEEDS_NEW, Opened, What};
 pub use invites::{INVITE_LIFE, Invited, only_nearby};
 pub use nearby::{Found, Looking, Nearby, Over, Step, Why, shown_name};
 pub use questions::{Behind, Changed, Choices, Delivery, Fate, Handler, Live, LiveSession, ONLY_MINE, Paused, Work};
+pub use shells::{Grid, Printed, Program, Shown, Typed};
 
 use agentmind::store::{Store, held};
 use agentmind::team::{Apart, Peer};
@@ -213,6 +215,7 @@ pub struct Team {
     /// The same for the files that one computer sends, which is true, and for the pictures that it looks at. So it can fill
     /// only so much memory.
     carrying: Mutex<HashMap<(String, bool), Turn>>,
+    shells: shells::Shells,
     strangers: Arc<Semaphore>,
     joining: Semaphore,
     /// Held while a computer is let in, and while this one joins another. Never while waiting for one that wants to join.
@@ -244,6 +247,7 @@ impl Team {
             pulls: Mutex::default(),
             requests: Mutex::default(),
             carrying: Mutex::default(),
+            shells: Default::default(),
             strangers: Arc::new(Semaphore::new(MAX_STRANGERS)),
             joining: Semaphore::new(MAX_JOINING),
             admitting: tokio::sync::Mutex::default(),
@@ -333,6 +337,9 @@ impl Team {
         let id = computer.to_string();
         self.peer(computer).await?.ok_or(GONE)?;
         self.db(move |s| Ok(s.set_mine(&id, mine)?)).await?;
+        if !mine {
+            self.end_shells_of(&[computer.into()]);
+        }
         self.touch(computer, Touch::sync_now);
         Ok(())
     }
@@ -360,6 +367,7 @@ impl Team {
     }
 
     fn hang_up(&self, on: &[String], why: VarInt) {
+        self.end_shells_of(on);
         held(&self.open).retain(|(id, conn)| {
             let Some(conn) = conn.upgrade() else { return false };
             if on.contains(id) {
@@ -420,6 +428,7 @@ impl Team {
     /// After this, `open` can be called again.
     pub async fn close(&self) {
         self.closed.send_replace(true);
+        self.end_all_shells();
         if let Some((endpoint, _file)) = self.net.lock().await.take() {
             endpoint.close().await;
         }

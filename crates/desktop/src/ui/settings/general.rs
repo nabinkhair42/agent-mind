@@ -15,6 +15,7 @@ use std::rc::Rc;
 const ACCENT: &str = "Accent color";
 const AWAKE: &str = "Keep this device awake";
 const AFTER_RESET: &str = "Continue after a limit resets";
+const TELL_RUNS: &str = "Send the result of Run to the agent";
 const FINISHED: &str = "Finished turns";
 const NEEDS_YOU: &str = "Needs you";
 
@@ -81,6 +82,20 @@ fn sessions(shared: Shared, cx: &App) -> Div {
         switch,
         cx,
     );
+    let kept = shared.clone();
+    let switch = Switch::new("tell-runs").accessibility_label(TELL_RUNS).checked(now.tell_runs).on_click(
+        move |on, window, cx| {
+            kept.keep_layout(|layout| layout.tell_runs = *on, cx);
+            window.refresh();
+        },
+    );
+    let runs = row(
+        "tell-runs-note",
+        TELL_RUNS,
+        Ok("When a command that you run from an answer has ended, the agent gets its output and goes on.".into()),
+        switch,
+        cx,
+    );
     let switch = Switch::new("awake").accessibility_label(AWAKE).checked(now.awake).on_click(move |on, window, cx| {
         shared.keep_layout(|layout| layout.awake = *on, cx);
         shared.backend.stay_awake(*on);
@@ -93,7 +108,7 @@ fn sessions(shared: Shared, cx: &App) -> Div {
         switch,
         cx,
     );
-    card("Sessions", None, [after, awake].map(IntoElement::into_any_element), None, cx)
+    card("Sessions", None, [after, runs, awake].map(IntoElement::into_any_element), None, cx)
 }
 
 fn notifications(shared: Shared, page: &Entity<Settings>, cx: &App) -> Div {

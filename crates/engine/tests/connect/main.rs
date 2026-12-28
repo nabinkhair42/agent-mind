@@ -6,6 +6,8 @@
 mod files;
 mod follow_ups;
 mod own_device;
+#[cfg(unix)]
+mod terminal;
 
 use agentmind_engine::app::{App, Choice, Compare, HERE, Invited, Link, Overview, Reach, Way, only_nearby};
 use agentmind_engine::graph::Place;
@@ -58,11 +60,15 @@ fn session(n: u8) -> String {
 
 /// Adds a session as Claude Code would. The person stopped it, so its agent, which is not here, is not asked to go on.
 fn work(claude: &Path, n: u8, messages: usize) {
+    work_in(claude, n, messages, "/made/up");
+}
+
+fn work_in(claude: &Path, n: u8, messages: usize, folder: &str) {
     let project = claude.join("projects/shop");
     fs::create_dir_all(&project).unwrap();
     let row = |i| {
         format!(
-            r#"{{"type":"user","timestamp":"2026-01-02T03:04:05Z","cwd":"/made/up","message":{{"content":"made up {i} {}"}}}}"#,
+            r#"{{"type":"user","timestamp":"2026-01-02T03:04:05Z","cwd":"{folder}","message":{{"content":"made up {i} {}"}}}}"#,
             "words ".repeat(40)
         ) + "\n"
     };
@@ -201,6 +207,8 @@ fn computers_connect_and_come_back_by_themselves() {
     own_device::its_words_join_the_running_turn(&root.join("own"));
     own_device::a_choice_is_the_same_on_both(&root.join("choice"));
     own_device::what_runs_behind_is_shown_and_ended(&root.join("behind"));
+    #[cfg(unix)] // The shell of the test is `sh`.
+    terminal::a_shell_on_the_other_device(&root.join("terminal"));
     fs::remove_dir_all(root).unwrap();
 }
 

@@ -43,7 +43,7 @@ A large part is one file with a folder of the same name beside it, and tests of 
 | `crates/engine/src/keeper.rs`, what a session does and what can be done with it | `kept.rs` remembers what was said |
 | `crates/engine/src/agents.rs`, the work in the background | `read.rs` reads the transcripts, `rounds.rs` sends what waits |
 | `crates/engine/src/team.rs`, the other computers | `here.rs` answers what they ask this one |
-| `crates/sync/src/questions.rs`, what a computer can ask another | `calls.rs` asks, `answers.rs` answers, and `handler.rs` is what the engine does for an answer |
+| `crates/sync/src/questions.rs`, what a computer can ask another | `calls.rs` asks, `answers.rs` answers, and `handler.rs` is what the engine does for an answer. `shells.rs` beside it has both sides of a terminal on another device |
 | `crates/desktop/src/ui/` | one file for each page and shared part; `popup/` is every menu, `terminal/` the shell of a session and how it is drawn, `parts/` the buttons, badges and toasts, `panel.rs` the cards. What a large page draws stands in its folder, mostly in `drawn.rs` |
 
 The library in `crates/graph/` must not depend on the other parts. The command line is a separate crate for that reason: it needs both the graph and the follow-ups.

@@ -122,6 +122,8 @@ pub struct Layout {
     pub awake: bool,
     /// Since when sessions that run out of credit go on by themselves once they have some again, in seconds since 1970.
     pub after_reset: Option<i64>,
+    /// The agent hears by itself what a command of the button "Run" printed.
+    pub tell_runs: bool,
     pub tell_finished: Tell,
     pub tell_needs: bool,
     /// The page Usage shows what the tokens would cost.
@@ -146,6 +148,7 @@ impl Default for Layout {
             updates: true,
             awake: false,
             after_reset: None,
+            tell_runs: true,
             tell_finished: Tell::Behind,
             tell_needs: true,
             cost: false,

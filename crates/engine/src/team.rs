@@ -10,7 +10,7 @@ use agentmind::attached::{self};
 use agentmind::secrets::clean;
 use agentmind::store::{Store, held};
 use agentmind_messaging::{self as messaging, Outcome};
-use agentmind_sync::{self as sync, Delivery, Link, Near, Network, Reach, Team, random_id};
+use agentmind_sync::{self as sync, Delivery, Grid, Link, Near, Network, Reach, Shown, Team, Typed, random_id};
 use here::Here;
 pub(crate) use here::{permit, session_models, session_modes, stop};
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -20,6 +20,7 @@ use std::sync::mpsc::Receiver;
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::Duration;
 use tokio::runtime::Runtime;
+use tokio::sync::mpsc::unbounded_channel;
 use tokio::sync::{Notify, Semaphore, watch};
 use tokio::task::{JoinHandle, block_in_place};
 use tokio::time::{sleep, timeout};
@@ -299,6 +300,21 @@ impl Others {
         Some(Theirs { told, task })
     }
 
+    pub(crate) fn shell(
+        &self,
+        (computer, session): (String, String),
+        mark: &str,
+        grid: Grid,
+        tell: impl FnMut(Shown) + Send + 'static,
+    ) -> Reply<Box<dyn Fn(Typed) + Send + Sync>> {
+        let (runtime, team) = held(&self.running).clone().ok_or("Team sync is not running. Try again in a moment.")?;
+        let (types, typed) = unbounded_channel();
+        let mark = mark.to_string();
+        runtime.spawn(async move { team.show_shell(&computer, &session, &mark, grid, typed, tell).await });
+        // It is only gone once the shell has ended.
+        Ok(Box::new(move |typed| drop(types.send(typed))))
+    }
+
     /// For what must not happen twice.
     pub fn send(&self, to: [&str; 3], ask: impl AsyncFnOnce(&Team, &str) -> sync::Res<String>) -> Reply<String> {
         let key = to.map(String::from);
@@ -337,7 +353,8 @@ impl Drop for Theirs {
 /// By their ids there, each with why it took no follow-ups.
 type Open = BTreeMap<String, Option<String>>;
 
-/// For when it is offline, also after a restart here. `noted` saves writing the same again.
+/// Keeps what is open on a computer, its system, and which of its sessions are in a worktree, for when it is offline, also after a
+/// restart here. `noted` saves writing the same again.
 fn note_open(store: &Store, near: &Near, noted: &mut HashMap<String, String>) {
     let now = near.live.sessions.iter().map(|s| (s.session.clone(), graph::refusal(s).as_deref().map(clean)));
     let open: Option<Open> = if near.live.looks.is_empty() {
@@ -349,6 +366,7 @@ fn note_open(store: &Store, near: &Near, noted: &mut HashMap<String, String>) {
     for (what, now) in [
         ("open", open.and_then(|open| serde_json::to_string(&open).ok())),
         ("worktrees", serde_json::to_string(&near.live.worktrees).ok()),
+        ("system", Some(near.live.system.clone().unwrap_or_default())),
     ] {
         let (key, Some(now)) = (format!("{what}:{}", near.peer.id), now) else { continue };
         if noted.get(&key) != Some(&now) && store.set_meta(&key, &now).is_ok() {
@@ -366,6 +384,11 @@ pub fn last_open_on(store: &Store, computer: &str) -> Option<Open> {
 pub fn worktrees_on(store: &Store, computer: &str) -> BTreeMap<String, Option<String>> {
     let noted = store.meta(&format!("worktrees:{computer}")).ok().flatten();
     noted.and_then(|noted| serde_json::from_str(&noted).ok()).unwrap_or_default()
+}
+
+/// Its operating system, as `Live::system`, when it was last online. None when it did not call this one its own.
+pub fn system_of(store: &Store, computer: &str) -> Option<String> {
+    store.meta(&format!("system:{computer}")).ok().flatten().filter(|system| !system.is_empty())
 }
 
 /// The computers that have stopped knowing this one since the last time. Each comes once: what it takes after that shows

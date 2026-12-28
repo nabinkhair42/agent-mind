@@ -28,7 +28,14 @@ async fn requests_reach_one_computer_once() {
 
     assert_eq!(
         cat.live(&id).await.unwrap(),
-        Live { modes: false, limits: Vec::new(), choices: None, shows: Some(false), ..app.live() },
+        Live {
+            modes: false,
+            limits: Vec::new(),
+            choices: None,
+            shows: Some(false),
+            system: Some(String::new()),
+            ..app.live()
+        },
         "a teammate chooses nothing, and hears nothing about the subscription"
     );
     for _ in 0..2 {
@@ -58,6 +65,7 @@ async fn requests_reach_one_computer_once() {
     assert!(cat.move_follow_up(&id, "unknown", None).await.unwrap_err().to_string().contains("does not know"));
     let older: Live = serde_json::from_str(r#"{"sessions":[],"folders":[],"agents":[]}"#).unwrap();
     assert!(!older.lists_and_moves && !older.hands_over && older.goes_on.is_empty() && older.refuses.is_empty());
+    assert_eq!(older.system, None);
 
     stop(a, running).await;
     assert_eq!(cat.follow_up(&id, "r7", "s", "hi", &Choice::default()).await, Delivery::NotSent(Link::Offline));

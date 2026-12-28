@@ -3,6 +3,7 @@ use crate::app::{self, Reply, text};
 use crate::choices::{Choices, tidy};
 use crate::files;
 use crate::graph;
+use crate::shell::Start;
 use crate::states::Works;
 use agentmind::attached::{self, Attached};
 use agentmind::background::{State, Tasks};
@@ -17,7 +18,7 @@ use agentmind::team::Peer;
 use agentmind::usage::{self, Breakdown};
 use agentmind_changes::{self as changes, Diff, FileChange, Scope};
 use agentmind_messaging::{self as messaging, Agent};
-use agentmind_sync::{self as sync, Behind, Changed, Fate, Handler, Live, Opened, Work};
+use agentmind_sync::{self as sync, Behind, Changed, Fate, Grid, Handler, Live, Opened, Printed, Program, Work};
 use std::collections::BTreeMap;
 use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex};
@@ -143,6 +144,14 @@ impl Handler for Here {
         self.agents.keeper.answer(&own(session), id, || permit(&self.folders, session, id, answer))?;
         self.agents.wake();
         Ok(())
+    }
+
+    fn shell(&self, session: &str, mark: &str, grid: Grid, out: Arc<Printed>) -> Reply<Box<dyn Program>> {
+        let session = own(session);
+        let folder = app::folder(&self.store, &session)?;
+        let more = app::terminal_of(&held(&self.store), &self.folders.data, &session);
+        let start = Start { folder: &folder, more, size: grid.into(), data: &self.folders.data, mark };
+        Ok(Box::new(start.far(out).map_err(text)?))
     }
 
     fn live(&self) -> Live {

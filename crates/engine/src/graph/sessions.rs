@@ -121,6 +121,9 @@ pub struct Session {
     pub foreign: bool,
     /// It is on another device of the person, so its page has what a teammate does not get.
     pub shows: bool,
+    /// For one on another device of this person: the operating system there, as `std::env::consts::OS` names it, or nothing
+    /// when that is not known. None for every other one, so it has no terminal here.
+    pub system: Option<String>,
     /// Its person stopped it, and it takes nothing until they write where it is open.
     pub waits_there: bool,
     /// The command that opens it in a terminal. Only while it waits for the person in the background of this computer, where

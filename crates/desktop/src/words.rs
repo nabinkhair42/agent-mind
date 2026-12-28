@@ -164,10 +164,10 @@ pub fn facts(session: &Session) -> String {
     [agent(session.agent), computer(session)].into_iter().flatten().collect::<Vec<_>>().join(" · ")
 }
 
-/// Why a session has no terminal here. None when it has one.
+/// Why a session has no terminal here. None when it has one, which can be on another device of the person.
 pub fn no_terminal(session: &Session) -> Option<&'static str> {
     if session.computer.is_some() {
-        return Some("On another device");
+        return session.system.is_none().then_some("On another device");
     }
     session.folder.is_none().then_some("Its folder is not known")
 }

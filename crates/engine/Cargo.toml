@@ -13,6 +13,10 @@ agentmind.workspace = true
 agentmind-changes.workspace = true
 agentmind-messaging.workspace = true
 agentmind-sync.workspace = true
+# The shell behind a terminal. The window draws its screen.
+alacritty_terminal.workspace = true
+# Already here through alacritty_terminal, whose way to a shell names it.
+polling = "3"
 rusqlite.workspace = true
 tokio = { workspace = true, features = ["macros", "rt-multi-thread", "sync", "time"] }
 serde.workspace = true

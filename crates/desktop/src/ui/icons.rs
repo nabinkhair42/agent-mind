@@ -75,6 +75,7 @@ gpui_kit::assets::icon_assets!(
         Pencil,
         Pin,
         PinOff,
+        Play,
         Plug,
         ScrollText,
         ShieldCheck,

@@ -225,7 +225,7 @@ async fn give_one(conn: &Connection, file: &Attached, path: &Path) -> Res<Result
     receive(&mut rx, MAX_SHORT, MESSAGE_WAIT).await
 }
 
-async fn write(tx: &mut SendStream, bytes: &[u8]) -> Res<()> {
+pub(crate) async fn write(tx: &mut SendStream, bytes: &[u8]) -> Res<()> {
     for piece in bytes.chunks(PIECE) {
         timeout(MESSAGE_WAIT, tx.write_all(piece)).await??;
     }
@@ -233,7 +233,7 @@ async fn write(tx: &mut SendStream, bytes: &[u8]) -> Res<()> {
 }
 
 /// The memory grows with what really comes, whatever size was said.
-async fn read(rx: &mut RecvStream, size: u64) -> Res<Vec<u8>> {
+pub(crate) async fn read(rx: &mut RecvStream, size: u64) -> Res<Vec<u8>> {
     let (mut bytes, size) = (Vec::new(), size as usize);
     while bytes.len() < size {
         let from = bytes.len();
