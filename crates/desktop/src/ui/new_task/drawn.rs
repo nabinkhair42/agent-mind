@@ -69,7 +69,11 @@ impl Render for NewTask {
                 .zip(self.folder(cx))
                 .map(|(computer, folder)| target(computer, &folder.project, folder.path.clone())),
         };
-        self.chooser.update(cx, |chooser, cx| chooser.aim(target, window, cx));
+        let copies = self.forks();
+        self.chooser.update(cx, |chooser, cx| {
+            chooser.copies = copies;
+            chooser.aim(target, window, cx)
+        });
         let theme = cx.theme();
         let empty = match &self.folders {
             None => "Looking for projects",

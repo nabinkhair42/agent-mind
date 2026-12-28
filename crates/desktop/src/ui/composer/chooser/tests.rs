@@ -133,6 +133,21 @@ fn only_skills_are_offered_within_a_text_and_in_a_new_task(cx: &mut TestAppConte
 }
 
 #[gpui_kit::test]
+fn a_copy_of_a_session_begins_with_no_command(cx: &mut TestAppContext) {
+    let (page, cx) = page("copies", cx);
+    page.update(cx, |page, cx| page.chooser.update(cx, |chooser, _| chooser.copies = true));
+    assert!(typed(&page, session(Agent::Claude), "/", cx).is_empty());
+    page.read_with(cx, |page, cx| {
+        assert_eq!(page.chooser.read(cx).no_commands().unwrap(), "Only inside a text");
+    });
+    assert_eq!(typed(&page, session(Agent::Claude), "use /", cx).len(), 4);
+    // For Codex a skill at the start is no command.
+    assert_eq!(typed(&page, session(Agent::Codex), "/vercel-react", cx).len(), 3);
+    cx.simulate_keystrokes("enter");
+    assert_eq!(value(&page, cx), "$vercel:react-best-practices ");
+}
+
+#[gpui_kit::test]
 fn a_slash_within_a_text_can_be_an_ordinary_letter(cx: &mut TestAppContext) {
     let (page, cx) = page("slash", cx);
     let sent = |cx: &mut VisualTestContext| page.read_with(cx, |page, _| page.sent);

@@ -172,6 +172,8 @@ pub struct Chooser {
     /// Finds the colors of the text.
     looks: Task<()>,
     target: Option<Target>,
+    /// The text goes into a copy of a session, which cannot begin with a command. A skill can be named in it.
+    pub copies: bool,
     /// None until they have been read.
     files: Option<Reply<Arc<Files>>>,
     commands: Option<Reply<Vec<Command>>>,
@@ -223,6 +225,7 @@ impl Chooser {
             looks: looks::color(text, cx),
             text: text.clone(),
             target: None,
+            copies: false,
             files: None,
             commands: None,
             reading: [Task::ready(()), Task::ready(())],
@@ -478,7 +481,7 @@ impl Chooser {
 
     /// Whether the text only names a skill, which its agent then uses by itself. A new task has nothing yet for a command.
     fn names_skill(&self) -> bool {
-        self.inside() || matches!(self.target, Some(Target::Task { .. }))
+        self.inside() || self.copies || matches!(self.target, Some(Target::Task { .. }))
     }
 
     fn codex(&self) -> bool {

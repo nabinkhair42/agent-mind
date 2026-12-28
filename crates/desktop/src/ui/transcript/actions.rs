@@ -70,6 +70,7 @@ impl EditBox {
             (drafts.sentence(asked), drafts.text(&draft(&session.id, &at)).to_string())
         };
         let content = chooser.update(cx, |chooser, cx| {
+            chooser.copies = true;
             chooser.aim(Some(Target::session(session)), window, cx);
             chooser.show(if kept.is_empty() { &was } else { &kept }, cx)
         });

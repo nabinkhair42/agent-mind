@@ -160,8 +160,9 @@ impl Chooser {
     /// The commands that can stand where the `/` does. Within a text the agent's own ones are only words.
     fn offered(&self) -> impl Iterator<Item = &Command> {
         let (skill, codex) = (self.names_skill(), self.codex());
+        let refused = self.copies && !codex && !self.inside();
         let own = move |name: &str| name == "compact" || codex && name == "review";
-        self.commands.iter().flatten().flatten().filter(move |command| !(skill && own(&command.name)))
+        self.commands.iter().flatten().flatten().filter(move |command| !refused && !(skill && own(&command.name)))
     }
 
     pub(super) fn sessions(&self, words: &str) -> Vec<Arc<Session>> {
@@ -233,6 +234,7 @@ impl Chooser {
         match (&self.target, &self.commands) {
             (None, _) => Some("Choose a project first".into()),
             (Some(Target::Task { .. }), _) if self.away() => Some("Only on this device".into()),
+            _ if self.copies && !self.codex() => Some("Only inside a text".into()),
             (_, None) => Some("Looking for commands".into()),
             (_, Some(Err(why))) => Some(why.clone().into()),
             (Some(target), Some(Ok(_))) => {
