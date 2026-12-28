@@ -276,7 +276,7 @@ impl<'a> Reader<'a> {
             }
             Err(e) => {
                 eprintln!("agentmind: could not count the tokens of old sessions: {e}");
-                None
+                Some(Instant::now() + RETRY)
             }
         };
     }
