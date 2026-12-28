@@ -204,7 +204,7 @@ impl Team {
             Err(e) => {
                 asked.conn.close(VarInt::from_u32(0), b"");
                 Err(match e {
-                    Error::Cut { link: Link::Offline, .. } => dropped(&asked.peer),
+                    Error::Cut { link, .. } if asked.known || link == Link::Offline => dropped(&asked.peer),
                     e => e,
                 })
             }

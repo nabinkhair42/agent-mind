@@ -334,11 +334,13 @@ impl Team {
         Ok(())
     }
 
-    /// Says whether another computer belongs to the person here. It is told that it can go on with more sessions now.
+    /// The other computer hears at once what it can do here now.
     pub async fn set_mine(&self, computer: &str, mine: bool) -> Res<()> {
         let id = computer.to_string();
         self.peer(computer).await?.ok_or(GONE)?;
-        self.db(move |s| Ok(s.set_mine(&id, mine)?)).await
+        self.db(move |s| Ok(s.set_mine(&id, mine)?)).await?;
+        self.touch(computer, Touch::sync_now);
+        Ok(())
     }
 
     pub async fn reconnect(&self, computer: &str) -> Res<()> {

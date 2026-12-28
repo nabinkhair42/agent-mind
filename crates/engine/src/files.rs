@@ -9,7 +9,7 @@ use agentmind_sync::{Opened, What};
 use std::borrow::Cow;
 use std::io::Read as _;
 use std::path::{Component, Path, PathBuf};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 const LARGEST: u64 = 4 << 20;
 
@@ -243,8 +243,11 @@ pub fn text(folder: &Path, path: &str) -> Result<Diff, &'static str> {
 
 /// A file for another computer of the same person. `known` is what that one has of it.
 pub(crate) fn opened(folder: &Path, path: &str, known: Option<(SystemTime, u64)>) -> Opened {
-    // A time before 1970 has no form on the way.
-    let stamp = stamp(folder, path).filter(|(at, _)| at.duration_since(UNIX_EPOCH).is_ok());
+    // A time before 1970 has no form on the way. Windows keeps steps of 100 ns, and sends back only those as `known`.
+    let stamp = stamp(folder, path).and_then(|(at, size)| {
+        let since = at.duration_since(UNIX_EPOCH).ok()?;
+        Some((at - Duration::from_nanos(u64::from(since.subsec_nanos() % 100)), size))
+    });
     if stamp.is_some() && stamp == known {
         return Opened { stamp, what: What::Same, bytes: Vec::new() };
     }

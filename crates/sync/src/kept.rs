@@ -21,6 +21,8 @@ pub(crate) struct Asked {
     pub peer: Peer,
     /// The error is one of the connection.
     answer: Res<RecvStream>,
+    /// It was let in there before, so also when that computer hangs up and says why, it can have read this.
+    pub known: bool,
 }
 
 impl Asked {
@@ -51,18 +53,19 @@ impl Team {
             let peer = self.may_call(computer).await?;
             let way = conn.paths().iter().find(|path| path.is_selected()).map(|path| path.rtt()).unwrap_or_default();
             if let Ok(Ok(rx)) = timeout(ARRIVES + way * 3, arrive(&conn, ask)).await {
-                return Ok(Asked { conn, peer, answer: Ok(rx) });
+                return Ok(Asked { conn, peer, answer: Ok(rx), known: true });
             }
             conn.close(VarInt::from_u32(0), b"");
             silent = Some(peer);
         }
+        let known = silent.is_some();
         let (conn, peer) = self.connect(computer, ASK).await.map_err(|e| match (e, silent) {
             // The first try can lie there, and be read when that computer wakes up.
             (Error::Cut { link: Link::Offline, .. }, Some(peer)) => dropped(&peer),
             (e, _) => e,
         })?;
         let answer = leave(&conn, ask).await;
-        Ok(Asked { conn, peer, answer })
+        Ok(Asked { conn, peer, answer, known })
     }
 
     pub(crate) fn keep(&self, Asked { conn, peer, .. }: Asked) {

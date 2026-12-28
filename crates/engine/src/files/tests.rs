@@ -156,3 +156,17 @@ fn a_teammate_gets_what_git_keeps_of_the_project_and_nothing_that_holds_keys() {
     assert_eq!(shared(&home().unwrap(), None).unwrap_err(), NOT_SHARED);
     std::fs::remove_dir_all(root).unwrap();
 }
+
+#[test]
+fn a_device_that_keeps_time_less_exactly_does_not_get_a_file_again() {
+    let root = std::env::temp_dir().join(format!("agentmind-stamp-{}", std::process::id()));
+    std::fs::create_dir_all(&root).unwrap();
+    let file = std::fs::File::create(root.join("plan.md")).unwrap();
+    std::io::Write::write_all(&mut &file, b"made up").unwrap();
+    file.set_modified(UNIX_EPOCH + Duration::new(1_800_000_000, 123_456_789)).unwrap();
+    // What Windows makes of that time.
+    let known = Some((UNIX_EPOCH + Duration::new(1_800_000_000, 123_456_700), 7));
+    let again = opened(&root, "plan.md", known);
+    std::fs::remove_dir_all(&root).unwrap();
+    assert_eq!((again.stamp, again.what), (known, What::Same));
+}
