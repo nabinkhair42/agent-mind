@@ -608,7 +608,7 @@ fn fake_agents_receive_exactly_what_the_user_wrote() {
         }
         enqueue_from(&store, &id, &sam, "from Sam", &Choice::default()).unwrap();
         enqueue(&store, &id, "from here").unwrap();
-        assert_eq!(deliver(), 1);
+        assert_eq!(deliver(), 1, "{rights:?}: {:?}", queued(&store, &id));
         let first = queued(&store, &id).unwrap().remove(0);
         assert_eq!(
             (first.status == refused, codex_heard().ends_with("from Sam")),
