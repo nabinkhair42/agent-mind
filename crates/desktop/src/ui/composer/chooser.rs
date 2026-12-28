@@ -1,5 +1,4 @@
-//! The list that floats above the box: the files of the project after `@`, the sessions after `#`, the agent's commands after
-//! `/`, and what `+` offers. The cursor stays in the text all the time, so one can go on typing.
+//! The list above the box: files after `@`, sessions after `#`, commands after `/`, and what `+` offers.
 
 mod chips;
 mod drawn;
@@ -30,7 +29,6 @@ use std::ops::Range;
 use std::path::Path;
 use std::sync::Arc;
 
-/// Where the text goes, and so which files and commands there are.
 #[derive(Clone, PartialEq)]
 pub enum Target {
     Session { id: String, agent: Option<Agent>, project: String, folder: Option<String>, computer: Option<String> },
@@ -128,7 +126,6 @@ enum Line {
     Soon(usize),
 }
 
-/// The rows of `+`.
 #[derive(Clone, Copy, PartialEq)]
 enum Add {
     Picture,
@@ -149,7 +146,6 @@ impl Add {
 }
 
 impl Row {
-    /// It says why it cannot be chosen.
     fn off(&self) -> bool {
         matches!(self, Self::Add(_, Some(_)))
     }
@@ -169,7 +165,6 @@ impl Row {
 pub struct Chooser {
     shared: Shared,
     text: Entity<TextareaState>,
-    /// Finds the colors of the text.
     looks: Task<()>,
     target: Option<Target>,
     /// The text goes into a copy of a session, which cannot begin with a command. A skill can be named in it.
@@ -178,12 +173,11 @@ pub struct Chooser {
     files: Option<Reply<Arc<Files>>>,
     commands: Option<Reply<Vec<Command>>>,
     reading: [Task<()>; 2],
-    /// The sessions in which the words were said. The last answer stays until the next one is there.
+    /// The last answer stays until the next one is there.
     said: Reply<Vec<Found>>,
-    /// Looks through the messages. A new search drops the one before, so an old answer never comes after it.
+    /// A new search drops the one before, so an old answer never comes after it.
     search: Task<()>,
     searching: bool,
-    /// Counts to `SLOW`.
     patience: Task<()>,
     slow: bool,
     open: Option<Open>,
@@ -271,18 +265,16 @@ impl Chooser {
         self.from = from;
     }
 
-    /// Another project does not have the files that were chosen, so they are only words again. Those from elsewhere on this
-    /// computer stay until it is `moved` to another one, and copies of ours go along there.
+    /// Files from elsewhere on this computer stay until the text is `moved` to another. Copies of ours go along.
     fn forget_files(&mut self, moved: bool, window: &mut Window, cx: &mut Context<Self>) {
         let text = self.text.read(cx);
         let (words, caret) = (text.value().to_string(), text.selected_range());
         let names: Vec<String> = text.tokens().iter().map(|token| token.token().id().to_string()).collect();
-        let before = names.len();
         let files = {
             let mut drafts = self.shared.drafts();
             names.into_iter().filter(|name| matches!(drafts.named.get(name), Some(Named::File(path)) if shown(path).is_none() && (moved || !Path::new(path).is_absolute())) && drafts.named.remove(name).is_some()).count()
         };
-        if before == 0 || files == 0 {
+        if files == 0 {
             return;
         }
         let content = self.content(words);
@@ -309,7 +301,7 @@ impl Chooser {
         })
     }
 
-    /// A pasted text, such as a copied message, can name sessions and files. They become chips as if they had been chosen.
+    /// A pasted text, such as a copied message, can name sessions and files.
     pub fn recognize(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let words = self.text.read(cx).value().to_string();
         let names = mention::names(&words);
@@ -377,7 +369,7 @@ impl Chooser {
         found
     }
 
-    /// What is sent about a session that the text names. The one that a task goes on with has more to say than `about`.
+    /// The session that a task goes on with has more to say than `about`.
     fn told(&self, drafts: &Drafts, id: &str, about: &Option<String>) -> Option<String> {
         let handed = drafts
             .handed
@@ -386,7 +378,7 @@ impl Chooser {
         handed.map_or(about, |handed| &handed.about).clone()
     }
 
-    /// Remembers the session that the next task goes on with, and reads all that its agent needs. Returns how the text names it.
+    /// Reads all that the agent of the next task needs. Returns how the text names the session.
     pub fn hand_over(&mut self, session: &Session, cx: &mut Context<Self>) -> String {
         let (name, id) = (self.name_session(session, cx), session.id.clone());
         self.shared.drafts().handed = Some(Mentioned { name: name.clone(), id: id.clone(), about: None });
@@ -406,7 +398,7 @@ impl Chooser {
         name
     }
 
-    /// Remembers a session under its title, and reads what is sent about it, so that the person can see it before.
+    /// Returns how the text names it. What is sent about it is read now, so that the person can see it before.
     fn name_session(&mut self, session: &Session, cx: &mut Context<Self>) -> String {
         let title = hide(&mention::title(&session.title));
         let mut drafts = self.shared.drafts();
@@ -455,7 +447,7 @@ impl Chooser {
         self.open.is_some() && !self.lines.is_empty()
     }
 
-    /// One step up or down, around the ends. The keys do this only while there is something to choose.
+    /// The keys do this only while there is something to choose.
     fn move_by(&mut self, step: isize, cx: &mut Context<Self>) -> bool {
         let count = self.rows.len();
         if !self.shown() || count == 0 {
@@ -475,7 +467,6 @@ impl Chooser {
     fn show_lit(&self) {
         let place = |wanted: usize| self.lines.iter().position(|line| matches!(line, Line::Row(ix) if *ix == wanted));
         let Some(line) = place(self.selected) else { return };
-        // With the heading above the first row, and the line below a session.
         if matches!(self.lines.get(line + 1), Some(Line::Said(_))) {
             self.scroll.scroll_to_item(line + 1, ScrollStrategy::Nearest);
         }
@@ -487,7 +478,7 @@ impl Chooser {
         matches!(&self.open, Some(Open::Fitting(Asks::Command, range, _)) if range.start > 0)
     }
 
-    /// Whether the text only names a skill, which its agent then uses by itself. A new task has nothing yet for a command.
+    /// Whether the text only names a skill, which its agent then uses by itself. A new task has nothing for a command.
     fn names_skill(&self) -> bool {
         self.inside() || self.copies || matches!(self.target, Some(Target::Task { .. }))
     }
@@ -496,7 +487,7 @@ impl Chooser {
         self.target.as_ref().and_then(Target::agent) == Some(Agent::Codex)
     }
 
-    /// Takes the lit row. True also while that is still being looked for: Enter must not send half a name.
+    /// True also while the row is still being looked for: Enter must not send half a name.
     fn take(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
         let Some(open) = self.open.clone() else { return false };
         let Some(row) = self.rows.get(self.selected).cloned() else { return self.waits() && !self.inside() };

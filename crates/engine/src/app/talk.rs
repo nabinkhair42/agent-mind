@@ -19,7 +19,9 @@ impl App {
     fn add_work(&self, page: &mut Page) {
         let known = held(&self.work);
         for message in &mut page.messages {
-            let Some((work, _)) = known.get(&message.key) else { continue };
+            let Some((work, _)) = known.get(&message.key).filter(|(work, _)| work.message == message.at) else {
+                continue;
+            };
             message.worked |= work.worked;
             let thought =
                 |(title, ms, text): &(String, _, _)| graph::Thought { title: title.clone(), ms: *ms, text: *text };
@@ -71,9 +73,14 @@ impl App {
         let whole = |key: i64| Some(key) != last || !busy;
         let mut asked = false;
         for part in page.messages.chunks(graph::PAGE) {
-            let new = |key: &i64| held(&self.work).get(key).is_none_or(|(_, all)| !all && whole(*key));
-            let keys: Vec<i64> = part.iter().map(|message| message.key).skip_while(|key| !new(key)).collect();
-            if keys.is_empty() {
+            let new = |message: &&graph::Message| {
+                let known = held(&self.work);
+                known
+                    .get(&message.key)
+                    .is_none_or(|(work, all)| work.message != message.at || !all && whole(message.key))
+            };
+            let part: Vec<_> = part.iter().skip_while(|message| !new(message)).collect();
+            if part.is_empty() {
                 continue;
             }
             let ids: Vec<String> = {
@@ -83,7 +90,7 @@ impl App {
                         .and_then(|id| store.origin(&id))
                         .map(|origin| origin.unwrap_or_default().1)
                 };
-                keys.iter().map(id).collect::<Result<_, _>>().map_err(text)?
+                part.iter().map(|message| id(&message.key)).collect::<Result<_, _>>().map_err(text)?
             };
             let mut found = self.team.ask(&computer, async |team| team.work(&computer, &there, &ids[0]).await)?;
             asked = true;
@@ -91,9 +98,9 @@ impl App {
             if known.len() > MOST_WORK {
                 known.clear();
             }
-            for (key, id) in keys.into_iter().zip(&ids) {
+            for (graph::Message { key, at, .. }, id) in part.into_iter().zip(&ids) {
                 let work = found.iter_mut().find(|work| work.message == *id).map(std::mem::take).unwrap_or_default();
-                known.insert(key, (their_work(work), whole(key)));
+                known.insert(*key, (sync::Work { message: at.clone(), ..their_work(work) }, whole(*key)));
             }
         }
         self.add_work(&mut page);
@@ -259,8 +266,8 @@ pub(crate) fn no_steps(near: &Near) -> Option<String> {
     old.then(|| format!("{} has an older AgentMind that cannot show the steps here. Update it there.", near.peer.name))
 }
 
-/// A session from before the graph noted thoughts, steps and turns gets them once, when somebody opens it. Says whether
-/// it was one. The graph is free for others while its transcript is read.
+/// Only once for a session from before the graph noted thoughts, steps and turns. Says whether it was one. The graph is
+/// free for others while its transcript is read.
 pub(crate) fn note_old_work(store: &Mutex<Store>, session: &str) -> crate::error::Res<bool> {
     let Some(old) = steps::unnoted(&held(store).conn, session)? else { return Ok(false) };
     if let Some(notes) = old.read()? {
@@ -272,7 +279,6 @@ pub(crate) fn note_old_work(store: &Mutex<Store>, session: &str) -> crate::error
 /// What is told of messages comes from the other computer, so it is short and believable.
 fn their_work(mut work: sync::Work) -> sync::Work {
     let believed = |time: &i64, unit: i64| (0..=7 * 86_400 * unit).contains(time);
-    work.message.clear();
     work.seconds = work.seconds.filter(|seconds| believed(seconds, 1));
     work.thought = work.thought.map(|(title, ms, text)| {
         (shown_path(&title).chars().take(80).collect(), ms.filter(|ms| believed(ms, 1000)), text)

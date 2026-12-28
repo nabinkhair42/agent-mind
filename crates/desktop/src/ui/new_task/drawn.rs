@@ -189,7 +189,7 @@ impl Render for NewTask {
         let heading =
             div().id("heading").role(Role::Heading).text_size(theme::HEADING).text_center().child("What needs doing?");
         let mark = icons::agentmind().with_size(theme::LOGO).text_color(theme.foreground);
-        // A share of the window and not the middle of what is left, so the question stays where it is while the box grows.
+        // A share of the window and not the middle of what is left, so the question stays while the box grows.
         let above = v_flex()
             .min_h_0()
             .h(window.viewport_size().height * 0.33)

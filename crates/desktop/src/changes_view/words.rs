@@ -1,11 +1,10 @@
 use agentmind_desktop::app::{Compare, FileChange, Kind, shown_path};
 
-/// A changed file with its names as they may be drawn.
+/// The names are as they may be drawn.
 #[derive(Clone, PartialEq, Debug)]
 pub struct Row {
     pub file: FileChange,
     pub name: String,
-    /// Empty for a file at the top of the project.
     pub folder: String,
     pub from: Option<String>,
 }
@@ -43,7 +42,6 @@ impl Row {
         label
     }
 
-    /// Why this file has no lines to show, when that is known before git is asked.
     pub fn no_lines(&self) -> Option<&'static str> {
         if self.file.path.ends_with('/') {
             Some("This is another git project inside this one. Its own changes are not shown here.")
@@ -64,7 +62,6 @@ impl Row {
     }
 }
 
-/// What a diff says about the file itself, before its first lines.
 pub fn about_file(diff: &str) -> Option<String> {
     let notes: Vec<_> = diff.lines().skip(2).map_while(|line| line.strip_prefix("\\ ")).collect();
     (!notes.is_empty()).then(|| notes.join(" "))
@@ -99,7 +96,7 @@ const LARGE: u32 = 2_000;
 const MOST_LINES: u32 = 20_000;
 const MOST_FILES: usize = 1_000;
 
-/// Whether each file is closed at first, and the word that says why. Empty when there is only too much before it.
+/// The word that says why a file is closed at first. Empty when there is only too much before it.
 pub fn closed(rows: &[Row]) -> Vec<Option<&'static str>> {
     let (mut files, mut lines) = (0, 0);
     let closed = |row: &Row| {
@@ -119,7 +116,7 @@ pub fn closed(rows: &[Row]) -> Vec<Option<&'static str>> {
     rows.iter().map(closed).collect()
 }
 
-/// Written by a program, going by its name, so few people read it line by line.
+/// Going by its name.
 fn generated(path: &str) -> bool {
     const NAMES: [&str; 12] = [
         "Cargo.lock",
@@ -153,13 +150,13 @@ pub struct Group {
     pub added: usize,
 }
 
-/// Whether a line, of the old file or the new one, stands so close to a change that it is always shown.
+/// So close to a change that the line, of the old file or the new one, is always shown.
 pub fn near(group: &Group, (old, line): (bool, usize)) -> bool {
     let (start, count) = if old { (group.old, group.removed) } else { (group.new, group.added) };
     line + 3 >= start && line < start + count + 3
 }
 
-/// A line of a diff, with the number that it has or would have in the old and the new file.
+/// With the number that it has or would have in the old and the new file.
 pub struct Line<'a> {
     /// "+", "-" or " ".
     pub mark: &'a str,
@@ -189,7 +186,7 @@ pub fn lines(diff: &str) -> impl Iterator<Item = Line<'_>> {
     })
 }
 
-/// A line that was added or removed, the numbers it has or would have on both sides, and where its text is in the diff.
+/// With the numbers that it has or would have on both sides, and where its text is in the diff.
 #[derive(Clone, PartialEq, Debug)]
 pub struct Changed {
     pub added: bool,
@@ -252,7 +249,7 @@ pub fn no_files(compare: &Compare, did: Did) -> (&'static str, &'static str) {
     ("No changes", words)
 }
 
-/// The row of a file the agent edited. The graph has its path from the project, from the session's folder, or in full.
+/// The graph has the path from the project, from the session's folder, or in full.
 pub fn row_of<'a>(rows: impl Iterator<Item = &'a Row>, path: &str) -> Option<usize> {
     let path = &path.replace('\\', "/");
     let inside =
@@ -267,8 +264,7 @@ pub fn row_of<'a>(rows: impl Iterator<Item = &'a Row>, path: &str) -> Option<usi
     rows.enumerate().filter(|(_, row)| same(row)).min_by_key(near).map(|(ix, _)| ix)
 }
 
-/// The line to keep at the top after a file changed: the closest one with the same text, or else the same number.
-/// `lines` are the new lines of the new diff, with their numbers.
+/// Where to stay after a file changed: the closest line with the same text, or else the same number.
 pub fn same_line<'a>(number: usize, text: &str, lines: impl Iterator<Item = (usize, &'a str)>) -> Option<usize> {
     lines.min_by_key(|(n, t)| (*t != text, n.abs_diff(number))).map(|(n, _)| n)
 }

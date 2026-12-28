@@ -74,7 +74,6 @@ struct Stopped {
     /// Until when it may take its time for the last one of them, and whether that is over.
     again: i64,
     quiet: bool,
-    /// Something waits or failed.
     queued: bool,
 }
 
@@ -112,7 +111,6 @@ mod tests {
         let store = Store::open(&dir.join("graph.db")).unwrap();
         store.conn.execute_batch(SCHEMA).unwrap();
         let now: i64 = store.conn.query_row("SELECT unixepoch()", [], |r| r.get(0)).unwrap();
-        // It stopped two hours ago, and has credit again `until` seconds from now.
         let stops = |session: &str, why: &str, until: Option<i64>| {
             store.conn.execute("INSERT OR IGNORE INTO node(id, kind, label, body, at) VALUES ('session:' || ?1, 'session', ?1, '', '')", [session]).unwrap();
             let sql = "INSERT OR REPLACE INTO turn(session, paused, why, until) VALUES (?1, strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-2 hours'), ?2, ?3)";
@@ -184,7 +182,6 @@ mod tests {
             let sql = "SELECT count(*) FROM follow_up WHERE status LIKE ?1";
             store.conn.query_row(sql, [status], |r| r.get::<_, i64>(0)).unwrap()
         };
-        // What the person wrote before the reset goes out first, and nothing comes back.
         enqueue(&store, "a", "my own words").unwrap();
         for sent in 1..=TRIES {
             assert_eq!((look(false).len(), count("waiting")), (0, 1), "try {sent}");
@@ -197,6 +194,11 @@ mod tests {
         }
         assert_eq!((count("waiting"), count("failed: Its limit%")), (0, 1));
         assert_eq!((look(false).len(), count("%")), (0, TRIES + 1), "and that is all");
+        let answers = "INSERT INTO node(id, kind, label, body, at) VALUES ('message:1', 'message', 'assistant', 'Done', strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '+1 minute'));
+                       INSERT INTO edge(src, rel, dst, at) SELECT id, 'said_in', 'session:a', at FROM node WHERE id = 'message:1'";
+        store.conn.execute_batch(answers).unwrap();
+        crate::tell_silent(&store, true, |_| crate::Does::Rests).unwrap();
+        assert_eq!((count("failed%"), count("%")), (0, TRIES), "a late answer takes the row away");
         // An answer ends it, see `Turn::answers`.
         does("DELETE FROM follow_up WHERE status <> 'sent'");
         does("UPDATE turn SET why = NULL, until = NULL, paused = NULL");

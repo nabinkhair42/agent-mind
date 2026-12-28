@@ -105,12 +105,17 @@ impl Shell {
             self.archived(id, gone, window, cx);
         }
         if gone {
-            self.drop_tabs(std::slice::from_ref(id), cx);
-        }
-        if gone && self.session.as_ref().is_some_and(|open| open.read(cx).session().id == *id) {
-            if self.writing { self.leave(cx) } else { self.show_board(self.project.clone(), window, cx) }
+            self.close_all(&[session], window, cx);
         }
         cx.notify();
+    }
+
+    fn close_all(&mut self, sessions: &[Arc<Session>], window: &mut Window, cx: &mut Context<Self>) {
+        let ids = with_earlier(sessions);
+        self.drop_tabs(&ids, cx);
+        if self.session.as_ref().is_some_and(|open| ids.contains(&open.read(cx).session().id)) {
+            if self.writing { self.leave(cx) } else { self.show_board(self.project.clone(), window, cx) }
+        }
     }
 
     /// Another account gets the conversation, so the person says yes first.
@@ -244,11 +249,8 @@ impl Shell {
         let ids: Vec<String> = sessions.iter().map(|s| s.id.clone()).collect();
         let pinned = self.shared.kept().pinned.clone();
         sessions.iter().for_each(|session| self.shared.kept().archive(session, now()));
-        self.drop_tabs(&ids, cx);
         self.sort(true, window, cx);
-        if self.session.as_ref().is_some_and(|open| ids.contains(&open.read(cx).session().id)) {
-            if self.writing { self.leave(cx) } else { self.show_board(self.project.clone(), window, cx) }
-        }
+        self.close_all(&sessions, window, cx);
         let title = format!("{} archived", words::count(ids.len(), "session"));
         let this = cx.weak_entity();
         let undo = move |window: &mut Window, cx: &mut App| {
@@ -269,8 +271,7 @@ impl Shell {
     }
 
     fn delete_now(&mut self, sessions: &[Arc<Session>], window: &mut Window, cx: &mut Context<Self>) {
-        let ids: Vec<String> =
-            sessions.iter().flat_map(|s| std::iter::once(&s.id).chain(&s.earlier)).cloned().collect();
+        let ids = with_earlier(sessions);
         let many = (sessions.len() > 1).then(|| words::count(sessions.len(), "session"));
         let (backend, all) = (self.shared.backend.clone(), ids.clone());
         let deleting = cx.background_spawn(async move { backend.delete(&all) });
@@ -307,15 +308,10 @@ impl Shell {
         let (backend, name) = (self.shared.backend.clone(), shown_path(&main.to_string_lossy()));
         let changed = self.changed.clone();
         window.open_alert_dialog(cx, move |alert, _, cx| {
-            let backend = backend.clone();
-            let session = session.clone();
-            let name = name.clone();
-            let changed = changed.clone();
+            let (backend, session, name, changed) = (backend.clone(), session.clone(), name.clone(), changed.clone());
             let what = format!("All work of this worktree goes into {name}, where you can look at it and commit it. If you changed the same places there, nothing happens.");
             parts::asking(alert, "Bring work back?", what, "Bring back", cx).on_ok(move |_, window, cx| {
-                let backend = backend.clone();
-                let id = session.id.clone();
-                let name = name.clone();
+                let (backend, id, name) = (backend.clone(), session.id.clone(), name.clone());
                 let work = move || backend.bring_back(&id).map(|files| format!("{} changed in {name}.", words::count(files, "file")));
                 report(work, ["Bringing work back", "Work brought back", "The work was not brought back"], changed.clone(), window, cx);
                 true
@@ -389,4 +385,9 @@ fn report(
         let _ = cx.update(|window, cx| toast.show(window, cx));
     };
     window.spawn(cx, told).detach();
+}
+
+/// A page can show an earlier session of a chat.
+fn with_earlier(sessions: &[Arc<Session>]) -> Vec<String> {
+    sessions.iter().flat_map(|s| std::iter::once(&s.id).chain(&s.earlier)).cloned().collect()
 }

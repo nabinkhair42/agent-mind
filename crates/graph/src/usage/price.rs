@@ -12,7 +12,6 @@ pub struct Cost {
     pub cached: i64,
     pub written: i64,
     pub output: i64,
-    /// What the agent wrote down itself, as one sum.
     pub whole: i64,
     /// Tokens without a known price, which the others leave out.
     pub unpriced: i64,

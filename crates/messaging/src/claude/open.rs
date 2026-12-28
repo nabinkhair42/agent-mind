@@ -17,7 +17,7 @@ use std::time::{Duration, Instant};
 /// How long the mod has to take a stop or an answer. It looks five times a second.
 const STOPS: Duration = Duration::from_secs(3);
 const SILENT: &str = "Claude Code did not answer.";
-/// How long a turn has to end after its mod took the stop. Running tools are ended first.
+/// Running tools are ended first.
 const ENDS: Duration = Duration::from_secs(5);
 const UNKNOWN: &str = "Claude Code took the stop, but did not say whether the turn ended. Look there.";
 const GOES_ON: &str = "Claude Code took the stop and works on. Press Esc there.";
@@ -59,7 +59,6 @@ pub fn stop(data: &Path, own: Own, session: &str, turn: &str) -> Res<bool> {
     let began = Instant::now();
     let row = loop {
         std::thread::sleep(Duration::from_millis(300));
-        // It ended now, or before the stop came.
         if std::fs::read_to_string(&stopped).is_ok_and(|ended| ended == turn) {
             let _ = std::fs::remove_file(&stopped);
             return Ok(false);

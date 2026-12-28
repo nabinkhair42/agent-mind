@@ -57,12 +57,11 @@ impl Updates {
         }
     }
 
-    /// There is a newer version, also while it is on its way.
     pub fn is_out(&self) -> bool {
         self.waiting().is_some() || matches!(self.state, State::Found(_) | State::Loading(..))
     }
 
-    /// Looks for a newer version. By itself it also downloads it, and says nothing when it fails.
+    /// By itself it also downloads the version, and says nothing when it fails.
     pub fn look(&mut self, by_itself: bool, cx: &mut Context<Self>) {
         let Some(source) = self.source.clone() else {
             return self.turn(
@@ -125,11 +124,15 @@ impl Updates {
     }
 
     fn turn(&mut self, state: State, cx: &mut Context<Self>) {
+        // A download that ends now would take the place of the version that somebody installed.
+        if matches!(self.state, State::Replaced(_)) {
+            return;
+        }
         self.state = state;
         cx.notify();
     }
 
-    /// Puts a downloaded version in place, as the last thing this program does.
+    /// The last thing that this program does.
     pub fn install(&self) {
         if let State::Ready(ready) = &self.state
             && let Err(why) = ready.install()
@@ -156,7 +159,24 @@ impl Updates {
     }
 }
 
-/// What `--version` and the message about AgentMind say.
 pub fn name() -> String {
     format!("Version {VERSION}")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    // The kit has a `test` of its own.
+    use core::prelude::v1::test;
+
+    #[gpui_kit::test]
+    fn an_app_that_somebody_replaced_stays_replaced(cx: &mut TestAppContext) {
+        let updates = cx.new(|cx| Updates::new(Rc::default(), cx));
+        updates.update(cx, |updates, cx| {
+            updates.turn(State::Replaced("9.0.0".into()), cx);
+            // A download that was on its way ends.
+            updates.turn(State::Newest, cx);
+            assert!(matches!(updates.state, State::Replaced(_)));
+        });
+    }
 }

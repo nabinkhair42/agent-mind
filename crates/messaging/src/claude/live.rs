@@ -18,7 +18,6 @@ use std::time::{Duration, Instant};
 
 /// One line can hold a whole piece of an answer.
 const LARGEST: u64 = 1 << 20;
-/// For the first words of both sides.
 const GREETING: Duration = Duration::from_secs(1);
 
 type Stream = BufReader<Timed<TcpStream>>;
@@ -49,7 +48,6 @@ pub fn listen(data: &Path, session: &str, tell: &mut Tell) -> Res<bool> {
         if !tell(None) {
             return Ok(true);
         }
-        // An older Claude Code, where the mod has no child.
         if Instant::now() > ends {
             return Ok(false);
         }

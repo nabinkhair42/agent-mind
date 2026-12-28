@@ -75,7 +75,7 @@ pub fn line(id: &'static str, text: &str, cx: &App) -> AnyElement {
     parts.child(div().min_w_0().truncate().child(text[from..].to_string())).into_any_element()
 }
 
-/// One line of plain text in a known width, which fades out when it does not fit. Also says whether it was cut.
+/// Also says whether it was cut.
 pub fn fading(id: &'static str, text: &str, room: Pixels, window: &Window, cx: &App) -> (AnyElement, bool) {
     if !markers(text).is_empty() {
         return (line(id, text, cx), true);
@@ -147,8 +147,7 @@ pub fn markdown(body: &str) -> String {
     if definitions.is_empty() { body.into() } else { format!("{definitions}\n{body}") }
 }
 
-/// The kit takes the text between two dollar signs for a formula, which breaks `**$5**`. A backslash keeps them plain;
-/// in code it would show, so code stays as it is.
+/// The kit takes text between two dollar signs for a formula, which breaks `**$5**`. In code a backslash would show.
 fn plain_dollars(body: &str) -> String {
     let mut out = String::with_capacity(body.len());
     let mut fenced = false;
@@ -250,7 +249,6 @@ impl MarkdownPlugin for InMarkdown {
     ) -> Option<InlineElement> {
         let text = node.as_text();
         let code = matches!(self, Self::InlineCode);
-        // The grey is as high as behind other code in a sentence, which is less than the line.
         let shown = h_flex().min_w_0().child(line("secret", text, cx)).when(code, |d| {
             d.h(theme::APART)
                 .line_height(theme::APART)
@@ -360,7 +358,7 @@ fn as_drawn(text: &str) -> String {
 }
 
 impl Cover {
-    /// Gives the dots the color of the bar behind them. A clear color would leave them as they are.
+    /// A clear color would leave the dots as they are.
     pub fn spans(&self, cx: &App) -> impl Iterator<Item = DiffSpanHighlight> {
         let color = theme::secret(cx.theme());
         let span = move |at: &Range<usize>| {
@@ -371,7 +369,7 @@ impl Cover {
         self.secrets.iter().map(move |secret| span(&secret.at))
     }
 
-    /// The bars, to be drawn from the place where the line's text starts. `wrap` is the width in which the line wraps.
+    /// To be drawn from the place where the line's text starts.
     pub fn bars(&self, size: Pixels, wrap: Option<Pixels>, window: &Window, cx: &App) -> Vec<Div> {
         let run = |len| code_run(len, cx);
         let room = window.text_system().shape_line(IN_CODE.into(), size, &[run(IN_CODE.len())], None).width();

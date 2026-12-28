@@ -15,7 +15,6 @@ pub struct Files {
     found: Vec<usize>,
     selected: Option<IndexPath>,
     query: String,
-    /// The file whose lines are read now.
     marked: Option<SharedString>,
 }
 
@@ -31,7 +30,6 @@ impl Files {
         }
     }
 
-    /// The files were read again. The search stays.
     pub fn show(&mut self, shown: &Rc<Shown>) {
         if !Rc::ptr_eq(&self.shown, shown) {
             self.shown = shown.clone();
@@ -39,7 +37,7 @@ impl Files {
         }
     }
 
-    /// Marks the file that is read. Says where it is when that is new.
+    /// Says where it is when that is new.
     pub fn mark(&mut self, path: Option<SharedString>) -> Option<IndexPath> {
         if self.marked == path {
             return None;

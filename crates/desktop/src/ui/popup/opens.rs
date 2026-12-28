@@ -29,9 +29,11 @@ impl Opener {
         }
         this.update(cx, |this, cx| {
             this.open = menu.map(|menu| {
-                let closes = cx.subscribe_in(&menu, window, move |this, _, _: &DismissEvent, window, cx| {
+                let closes = cx.subscribe_in(&menu, window, move |this, menu, _: &DismissEvent, window, cx| {
                     this.open = None;
-                    this.button.focus(window, cx);
+                    if menu.read(cx).focus.is_focused(window) {
+                        this.button.focus(window, cx);
+                    }
                     if let Some(told) = &told {
                         told(false, window, cx);
                     }
@@ -167,8 +169,10 @@ impl At {
         let back = this.read(cx).0.as_ref().map_or_else(|| window.focused(cx), |open| open.back.clone());
         let menu = Menu::new(name, [theme::SESSION_MENU, theme::MENU], owner, Rc::new(rows), window, cx);
         this.update(cx, |this, cx| {
-            let closes = cx.subscribe_in(&menu, window, |this, _, _: &DismissEvent, window, cx| {
-                if let Some(back) = this.0.take().and_then(|open| open.back) {
+            let closes = cx.subscribe_in(&menu, window, |this, menu, _: &DismissEvent, window, cx| {
+                // A click that opened another menu gave it the keyboard already.
+                let had = menu.read(cx).focus.is_focused(window);
+                if let Some(back) = this.0.take().and_then(|open| open.back).filter(|_| had) {
                     back.focus(window, cx);
                 }
                 cx.notify();

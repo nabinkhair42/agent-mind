@@ -74,7 +74,6 @@ impl Meter {
         }
         match (self.agent, row["type"].as_str()) {
             (Agent::Claude, Some("assistant")) => self.claude(row, at()),
-            // The price is the one that Cline worked out itself.
             (Agent::Cline, Some("assistant")) => {
                 let (message, tokens) = (&row["message"], anthropic(&row["message"]["usage"]));
                 if !self.helper && tokens.total() > 0 {
@@ -172,7 +171,7 @@ impl Meter {
         }
     }
 
-    /// An answer stands in several rows with one id, each with the numbers so far.
+    /// Each with the numbers so far.
     fn claude(&mut self, row: &Value, at: i64) {
         let (message, u) = (&row["message"], &row["message"]["usage"]);
         // A fork begins with a copy of the other session.

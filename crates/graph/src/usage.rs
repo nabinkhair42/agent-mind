@@ -65,7 +65,7 @@ CREATE INDEX usage_time ON usage(at, session, agent, model, fresh, cached, writt
 pub struct Tokens {
     pub fresh: i64,
     pub cached: i64,
-    /// Input that was put into the cache.
+    /// Put into the cache.
     pub written: i64,
     /// With the thinking.
     pub output: i64,
@@ -245,7 +245,6 @@ pub fn fills(conn: &Connection, session: &str, used: i64, size: i64) -> Result<(
     conn.prepare_cached(sql)?.execute(params![session, live::now(), sane(used), sane(size)]).map(drop)
 }
 
-/// Most lines that a session tells a teammate: one for each model of a day, and of each hour in the last ones.
 const TOLD: usize = 200;
 
 /// In seconds: a little more than the shortest time on the page Usage.

@@ -1,5 +1,4 @@
-//! One Claude Code session that a program of AgentMind runs: how it opens, what it is asked, and how it ends. What it tells
-//! meanwhile is in `now.rs`.
+//! What the program tells is in `now.rs`.
 
 use super::now::{Note, Now};
 use crate::accounts;
@@ -22,7 +21,6 @@ use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::Duration;
 
-/// How long a program is kept after its last turn, for the next follow-up.
 const IDLE: Duration = Duration::from_secs(5 * 60);
 /// After that the program is ended.
 const STOPS: Duration = Duration::from_secs(10);
@@ -31,7 +29,6 @@ const REASON: Duration = Duration::from_secs(3);
 const ENDED: &str = "Claude Code ended a moment ago, so nothing was sent. Send this again.";
 /// Tells the add-on that AgentMind itself runs this session, so that it takes no follow-ups there.
 const OURS: &str = "AGENTMIND_LINE";
-/// With this, Claude Code says when a turn begins and ends.
 const STATES: &str = "CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS";
 
 #[derive(Clone, Copy)]
@@ -44,7 +41,7 @@ pub enum Opens<'a> {
 
 #[derive(Clone, PartialEq, Default)]
 pub struct Rights {
-    /// Whose pictures and files it reads without a question, see `claude::settings`.
+    /// See `claude::settings`.
     pub reader: Option<String>,
     /// Without checks, because the person chose that.
     pub free: bool,

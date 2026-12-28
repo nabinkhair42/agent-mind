@@ -1,5 +1,4 @@
-//! What sessions say to each other: the commands with which an agent asks, tells or looks for another session, and the
-//! message that comes from one.
+//! What sessions say to each other.
 
 use crate::app::{ANSWERS, COPY, FILLERS, QUOTES};
 use crate::graph::{Kind, Session};
@@ -14,18 +13,15 @@ pub enum Verb {
     Read,
 }
 
-/// One such command, or the tool of our MCP server that does the same.
 #[derive(Clone, PartialEq, Debug)]
 pub struct Talk {
     pub verb: Verb,
-    /// The session as the command names it: by its id, by a name, or by the number of the work it got. For `Find` the words
-    /// that it looks for.
+    /// An id, a name, or the number of the work it got. For `Find` the words that it looks for.
     pub to: String,
     pub says: String,
 }
 
-/// The whole of a short command that runs `agentmind`, as agents write it. None for every other shape, so that nothing else
-/// that a command does is hidden. One that was cut ends with "…".
+/// None for every other shape, so that nothing else that a command does is hidden. One that was cut ends with "…".
 pub fn talk(kind: Kind, command: &str) -> Option<Talk> {
     if !matches!(kind, Kind::Ran | Kind::Used) {
         return None;
@@ -63,8 +59,7 @@ pub fn talk(kind: Kind, command: &str) -> Option<Talk> {
     }
 }
 
-/// The words of a command without their quotes. What is no word begins with a zero byte. None when the shell would run or
-/// put in something else, or when a quote does not end.
+/// What is no word begins with a zero byte. None when the shell would put in something else, or a quote does not end.
 fn words(command: &str) -> Option<Vec<String>> {
     let cut = command.ends_with('…');
     let mut words = Vec::new();
@@ -125,8 +120,7 @@ fn words(command: &str) -> Option<Vec<String>> {
     Some(words)
 }
 
-/// `$(cat <<'EOF' … EOF )"`, by which agents write a long text: the text and what follows it. Without quotes around its mark
-/// the shell would put other things into it.
+/// `$(cat <<'EOF' … EOF )"`: the text and what follows it. Without quotes around its mark the shell would change it.
 fn document(rest: &str, cut: bool) -> Option<(&str, &str)> {
     let rest = rest.strip_prefix("$(cat <<")?.trim_start_matches('-').trim_start();
     let quote = rest.chars().next().filter(|c| "'\"".contains(*c))?;
@@ -138,8 +132,7 @@ fn document(rest: &str, cut: bool) -> Option<(&str, &str)> {
     end.or(cut.then_some((text.trim(), "")))
 }
 
-/// What such a command printed, for a person: the id of the session that it is about, when it is one, and the words without
-/// the signs and sentences that only tell an agent what they are and what to do next.
+/// The id of the session that it is about, when it is one, and the words without what is only meant for an agent.
 pub fn printed(text: &str) -> (Option<String>, String) {
     fn quoted(line: &str) -> Option<&str> {
         line.strip_prefix("> ").or(line.strip_prefix('>'))
@@ -184,7 +177,7 @@ pub fn printed(text: &str) -> (Option<String>, String) {
     (if let [id] = ids[..] { Some(id.into()) } else { None }, bare(&shown))
 }
 
-/// Whether a session has this id on its own computer. Here, one of a teammate has the number of its computer before it.
+/// Here, the id of a teammate's session has the number of its computer before it.
 fn is(session: &str, id: &str) -> bool {
     fn own(id: &str) -> &str {
         let id = id.strip_prefix("session:").unwrap_or(id);
@@ -198,8 +191,7 @@ pub fn find(sessions: &[Arc<Session>], id: &str) -> Option<Arc<Session>> {
     sessions.iter().find(|session| std::iter::once(&session.id).chain(&session.earlier).any(|one| is(one, id))).cloned()
 }
 
-/// A session by a name that an agent used, as the command knows it too: by all of its title, or by the beginning of a part of
-/// it, when only one fits. Runs while the window draws, so it makes nothing new for each title.
+/// By all of its title, or by the beginning of a part of it, when only one fits. Runs while the window draws.
 /// shortcut: earlier names of a session are not known here, so such a line leads there only once it is open.
 pub fn named(sessions: &[Arc<Session>], name: &str) -> Option<Arc<Session>> {
     fn words(text: &str) -> impl Iterator<Item = &str> {
@@ -231,8 +223,7 @@ pub fn called(to: &str) -> Option<&str> {
     (!id).then_some(to)
 }
 
-/// The session that a command is about, and what a person reads for it: the name that was used, or else its title. `exact` is
-/// the id that the command printed.
+/// With the name that was used, or else its title. `exact` is the id that the command printed.
 pub fn other(sessions: &[Arc<Session>], to: &str, exact: Option<&str>) -> (Option<Arc<Session>>, String) {
     let by_id = find(sessions, to);
     let name = called(to).filter(|_| by_id.is_none());

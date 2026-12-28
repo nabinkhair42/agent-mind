@@ -13,7 +13,6 @@ use tokio::sync::mpsc;
 use tokio::task::JoinSet;
 use tokio::time::{Instant, sleep_until};
 
-/// Connections that have not said their name yet.
 pub(crate) const MAX_CALLS: usize = 8;
 
 struct Row {

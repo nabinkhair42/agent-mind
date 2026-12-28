@@ -3,7 +3,7 @@ use super::{Shared, folder};
 use agentmind_desktop::app::{Other, hide, shown_path};
 use agentmind_desktop::graph::{Session, State};
 use agentmind_desktop::kept::{project_pin, stays};
-use agentmind_desktop::task::{can_fork, forks};
+use agentmind_desktop::task::forks;
 use agentmind_desktop::words;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{ElementExt as _, Icon};
@@ -140,7 +140,7 @@ pub fn rows<T: EventEmitter<Asked>>(from: &Entity<T>, session: &Session, shared:
         // They stay in the menu, so nobody looks for them on the other computer.
         None => {
             let why = if session.computer.is_some() { "On another device" } else { "No folder" };
-            if can_fork(session) {
+            if session.copies {
                 rows.extend([Row::Rule, item(What::Fork, None, Some(why))]);
             }
             rows.extend([

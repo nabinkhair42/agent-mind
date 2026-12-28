@@ -48,7 +48,6 @@ const CONNECT_WAIT: Duration = Duration::from_secs(10);
 const SILENCE: Duration = Duration::from_secs(15);
 /// Fewer signs of life wake a laptop less often.
 const ALIVE: Duration = Duration::from_secs(7);
-/// For someone we do not know yet.
 const HELLO_WAIT: Duration = Duration::from_secs(10);
 const MESSAGE_WAIT: Duration = Duration::from_secs(60);
 /// For the answer of a session. The other computer gives up after 100 seconds, see `ANSWER_TIME` in agentmind-messaging.
@@ -61,8 +60,7 @@ const OTHER_VERSION: &str = "has another version of AgentMind. Update AgentMind 
 /// Connections that have not shown yet that they belong to the team.
 const MAX_STRANGERS: usize = 32;
 const MAX_JOINING: usize = 8;
-/// Computers that were only heard of and are being called now. A member can make up computers and give them the
-/// address of somebody else, so this and `MAX_HINTS` keep what is sent there small.
+/// With `MAX_HINTS`, keeps small what goes to an address that a member gave to computers that it made up.
 const MAX_MEETING: usize = 8;
 const MAX_HINTS: usize = 4;
 /// Of a computer itself: each network it is in, and the relay.
@@ -75,7 +73,7 @@ const RAN_OUT: VarInt = VarInt::from_u32(4);
 /// The secret filter has not cleaned the graph yet.
 const NOT_READY: VarInt = VarInt::from_u32(5);
 const TWO_TEAMS: VarInt = VarInt::from_u32(6);
-/// The person here broke the connection, and can connect again. An older AgentMind shows this computer as offline.
+/// The person here broke the connection. An older AgentMind shows this computer as offline.
 const DISCONNECTED: VarInt = VarInt::from_u32(7);
 
 const GONE: &str = "That device is not in the team.";
@@ -148,9 +146,8 @@ struct Touch {
     stuck: Option<String>,
     /// It called this computer, so it can be reached.
     called: Arc<Notify>,
-    /// A sync could be worth it.
     news: Arc<Notify>,
-    /// It is worth it, whatever `told` says.
+    /// A sync is worth it, whatever `told` says.
     due: bool,
     /// Kept in memory only, so each start begins with a sync.
     told: Option<Told>,
@@ -163,8 +160,8 @@ impl Touch {
     }
 }
 
-/// Makes the way to the other computers, if possible at the port that they know from last time. 0 is any port. The relays
-/// are named apart, because iroh does not say later whether it has any.
+/// Gets the port that the others know from last time, where 0 is any port. The relays are named apart, because iroh
+/// does not say later whether it has any.
 pub type Network = Arc<dyn Fn(u16) -> (Builder, RelayMode) + Send + Sync>;
 
 /// Straight to the other computer where that works, otherwise through iroh's public relays.
@@ -221,7 +218,6 @@ pub struct Team {
     /// The names of computers that dropped out because another computer had removed them, since the last nearby attempt.
     dropped: Mutex<Vec<String>>,
     meeting: Semaphore,
-    /// Everyone should be called now.
     wake: watch::Sender<()>,
     /// This computer has another address or just woke up, so also those are worth a call that were never met.
     moved: watch::Sender<()>,
@@ -310,10 +306,8 @@ impl Team {
         self.db(|s| Ok(s.peers()?)).await
     }
 
-    /// Removes a computer from the whole team for good, for example a stolen one. Computers that are offline
-    /// follow when they next sync. It can only come back with a new invite, as a new computer. When it removed this one
-    /// too, this one also gets a new key, with the next invite made here.
-    /// The copy of the graph it already has cannot be taken back or erased.
+    /// For good, and in the whole team: it can only come back with a new invite, as a new computer. Those that are
+    /// offline follow when they next sync. The copy of the graph that it has cannot be taken back.
     pub async fn remove(&self, computer: &str) -> Res<()> {
         self.peer(computer).await?.ok_or(GONE)?;
         let id = [computer.to_string()];

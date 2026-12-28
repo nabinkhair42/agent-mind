@@ -15,7 +15,6 @@ use tokio::time::sleep;
 
 /// News makes it sooner.
 const INTERVAL: Duration = Duration::from_secs(5 * 60);
-/// News that comes within this time travels together.
 const TOGETHER: Duration = Duration::from_millis(200);
 /// Room for a full batch of changes even if every character has to be escaped.
 pub(crate) const MAX_BATCH: usize = 8 * 1024 * 1024;
@@ -72,7 +71,6 @@ impl Team {
             if calls && self.touch(id, |t| t.link.online()) {
                 match self.sync_with(id).await {
                     Ok(()) => last_error.clear(),
-                    // It was removed meanwhile, so there is nothing to resume.
                     Err(_) if matches!(self.peer(id).await, Ok(None)) => return,
                     Err(e) => log_once(&mut last_error, e.to_string()),
                 }

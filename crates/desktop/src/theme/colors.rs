@@ -3,7 +3,7 @@ use gpui_kit::component::highlighter::HighlightTheme;
 use gpui_kit::component::{Theme, ThemeConfig, ThemeMode};
 use gpui_kit::{Hsla, SharedString, black, white};
 
-/// In the light and the dark look, like the amber of a context window that fills up and of a subscription that runs out.
+/// In the light and the dark look.
 const AMBER: [u32; 2] = [0xb26a00, 0xe0a030];
 const MERGED: [u32; 2] = [0x7a3fd1, 0xb795f5];
 /// From these percentages on, a context window that fills up stands out, and one that is almost full.
@@ -19,12 +19,10 @@ const PARTS: [[u32; 9]; 2] = [
 /// The strength of a tint, and how far its word is mixed with the color of the text.
 const TINT: f32 = 0.12;
 const CLOSER: f32 = 0.2;
-/// The light behind a red row of a menu.
 pub const RED_LIGHT: f32 = 0.1;
 
 /// Soft greys, with blue as the only accent. What red and green mean stands in docs/design.md.
 pub(super) struct Colors {
-    /// Pages, the side panel and the changes.
     canvas: &'static str,
     side: &'static str,
     /// Cards, code and chips.
@@ -55,7 +53,6 @@ pub(super) struct Colors {
     normal: &'static str,
     normal_hover: &'static str,
     danger: &'static str,
-    /// A button that takes something away for good.
     danger_fill: &'static str,
     danger_hover: &'static str,
     added: &'static str,
@@ -64,12 +61,11 @@ pub(super) struct Colors {
     removed_tint: &'static str,
     added_tint: &'static str,
     secret: &'static str,
-    /// What the person said.
     bubble: &'static str,
 }
 
 impl Colors {
-    /// With another accent: `accent`, `filled`, `filled_top`, `filled_hover`, `filled_hover_top` and `bubble`.
+    /// `accent`, `filled`, `filled_top`, `filled_hover`, `filled_hover_top` and `bubble`.
     pub(super) fn with(self, shades: [&'static str; 6]) -> Self {
         let [accent, filled, filled_top, filled_hover, filled_hover_top, bubble] = shades;
         Self { accent, filled, filled_top, filled_hover, filled_hover_top, bubble, ..self }
@@ -149,7 +145,6 @@ pub fn danger(theme: &Theme) -> Hsla {
     theme.chart_1
 }
 
-/// Added lines, as text.
 pub fn added(theme: &Theme) -> Hsla {
     theme.chart_2
 }
@@ -159,17 +154,14 @@ pub fn merged(theme: &Theme) -> Hsla {
     gpui_kit::rgb(if theme.is_dark() { MERGED[1] } else { MERGED[0] }).into()
 }
 
-/// A context window that is so many percent full.
 pub fn fullness(full: i64, theme: &Theme) -> Hsla {
     fills(full, FILLS_UP, theme)
 }
 
-/// The bar for how much of a subscription is used, in percent.
 pub fn filling(used: i64, theme: &Theme) -> Hsla {
     fills(used, 75, theme)
 }
 
-/// Amber once there is not much room left, and red at the end.
 fn fills(full: i64, from: i64, theme: &Theme) -> Hsla {
     match full {
         _ if full >= ALMOST_FULL => danger(theme),
@@ -191,17 +183,14 @@ pub fn composer(theme: &Theme) -> Hsla {
     theme.chart_3
 }
 
-/// The tray behind the composer, one step closer to the page than the composer itself.
 pub fn tray(theme: &Theme) -> Hsla {
     if theme.is_dark() { theme.muted } else { theme.background.blend(theme.muted.opacity(0.6)) }
 }
 
-/// A round button that has nothing to do yet. It still has to look like a button.
 pub fn idle(theme: &Theme) -> Hsla {
     theme.foreground.opacity(0.12)
 }
 
-/// The tint behind the word for a state, and the word itself, which is a little closer to the color of the text.
 pub fn tint(color: Hsla) -> Hsla {
     color.opacity(TINT)
 }
@@ -229,7 +218,7 @@ pub fn mark(theme: &Theme, mark: Mark) -> Hsla {
     })
 }
 
-/// Over the whole window behind a large picture, the same in both looks, and words on it.
+/// The same in both looks.
 pub fn behind_picture() -> Hsla {
     black().opacity(0.88)
 }

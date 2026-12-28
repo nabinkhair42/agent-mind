@@ -322,7 +322,7 @@ impl Render for Board {
             .on_action(cx.listener(|this, _: &Left, _, cx| this.across(-1, cx)))
             .on_action(cx.listener(|this, _: &Right, _, cx| this.across(1, cx)))
             .on_action(cx.listener(|this, _: &Open, _, cx| {
-                if let Some(id) = this.selected.clone() {
+                if let Some(id) = this.selected.clone().filter(|_| this.place().is_some()) {
                     cx.emit(OpenSession { id, hit: None });
                 }
             }))
@@ -406,6 +406,33 @@ mod tests {
     use super::*;
     // The kit has a `test` of its own.
     use core::prelude::v1::test;
+
+    #[gpui_kit::test]
+    fn enter_opens_no_session_that_is_not_on_the_board(cx: &mut TestAppContext) {
+        let data = std::env::temp_dir().join(format!("agentmind-board-{}", std::process::id()));
+        let shared = Shared::made_up(data.clone(), cx);
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            theme::apply(cx);
+        });
+        let (board, cx) = cx.add_window_view(|_, cx| Board::new(shared, cx));
+        let opened = std::rc::Rc::new(std::cell::Cell::new(0));
+        let count = opened.clone();
+        cx.update(|_, cx| cx.subscribe(&board, move |_, _: &OpenSession, _| count.set(count.get() + 1)).detach());
+        let mut enter = |project: &str| {
+            board.update_in(cx, |board, window, cx| {
+                let one = Session { id: "session:a".into(), project: "shop".into(), at: now(), ..Session::default() };
+                board.show(vec![Arc::new(one)], Some(project.into()), String::new(), cx);
+                board.selected = Some("session:a".into());
+                board.focus.focus(window, cx);
+            });
+            cx.run_until_parked();
+            cx.dispatch_action(Open);
+            opened.replace(0)
+        };
+        assert_eq!([enter("shop"), enter("blog")], [1, 0]);
+        let _ = std::fs::remove_dir_all(data);
+    }
 
     #[test]
     fn the_board_shows_that_it_goes_on() {

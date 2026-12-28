@@ -2,9 +2,8 @@
 //!
 //! `cargo run --release -p agentmind-desktop --example window_speed`
 //!
-//! The window is a large one that nobody sees, with the fonts of this computer. Each time holds the change, laying out and
-//! painting what is on screen, and handing it to the graphics card. It leaves out what the card does then, the start of the
-//! program and the window of the system. The engine is open but not started, so no agent is asked. What the app does in the
+//! Each time holds the change, laying out and painting what is on screen, and handing it to the graphics card, but not
+//! what the card does then. The engine is open but not started, so no agent is asked. What the app does in the
 //! background runs on the same thread here, one after the other. Only the first screen and opening a session count it.
 //! Pictures of what was drawn are in the folder that is printed first.
 
@@ -49,7 +48,7 @@ const MESSAGES: i64 = 2_000;
 /// As large as the screen of a 16 inch laptop.
 const WINDOW: Size<Pixels> = Size { width: px(1728.), height: px(1117.) };
 
-/// Says how long it takes to hand a frame to the graphics card.
+/// Measures how long it takes to hand a frame to the graphics card.
 struct Card(Box<dyn PlatformHeadlessRenderer>, Rc<Cell<Duration>>);
 
 impl PlatformHeadlessRenderer for Card {
@@ -143,7 +142,6 @@ impl Seen {
         begun.elapsed() + self.hand()
     }
 
-    /// Everything drawn again, and nothing from its last picture.
     fn whole(&mut self) -> Duration {
         self.frame(|_, window, _| window.refresh())
     }
@@ -167,7 +165,7 @@ impl Seen {
         [longest + handed, all + handed]
     }
 
-    /// The longest piece of all that follows. Then what moves comes to rest, which does not count.
+    /// The longest piece of all that follows. What moves then comes to rest, which does not count.
     fn rest(&mut self) -> Duration {
         let [longest, _] = self.run(|_| false);
         while self.cx.update_window(self.window, |_, window, cx| window.simulate_next_frame(cx)).unwrap() > 0 {
@@ -222,7 +220,7 @@ fn id(n: i64) -> String {
     format!("session:made-up-{n}")
 }
 
-/// A long answer of an agent, with a list, code and a table. The newest one is in the language that takes longest to prepare.
+/// The newest one is in the language that takes longest to prepare.
 fn answer(n: i64) -> String {
     let words = "The cart counts in cents now, so `total()` never **rounds** twice, and [the test](https://example.test/cart) says so. ";
     let code =

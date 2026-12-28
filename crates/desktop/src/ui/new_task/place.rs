@@ -117,9 +117,14 @@ impl NewTask {
         let backend = self.shared.backend.clone();
         self.looking = cx.spawn(async move |this, cx| {
             let asked = folder.clone();
-            let found = cx.background_spawn(async move { backend.starts(&asked) }).await.unwrap_or_default();
+            let found = cx.background_spawn(async move { backend.starts(&asked) }).await;
             let _ = this.update(cx, |this, cx| {
                 let again = this.branches.as_ref().is_some_and(|read| read.folder == folder);
+                let found = match found {
+                    // Without its branches the task would begin in the project's folder.
+                    Err(_) if again => return,
+                    found => found.unwrap_or_default(),
+                };
                 let kept = this.start.read(cx).chosen(cx).filter(|name| again && found.contains(name)).cloned();
                 let row = |(ix, name): (usize, &String)| Choice {
                     note: (ix == 0).then(|| "checked out".into()),

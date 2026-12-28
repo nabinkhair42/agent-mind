@@ -1,5 +1,3 @@
-//! The model and the mode that a person chose for a session, until the agent uses them.
-
 use super::{Drafts, SHOWS};
 use crate::app::{Mode, Model, Modes, Pick, Reply, is_surely};
 use crate::graph::Session;
@@ -7,7 +5,7 @@ use crate::task::Picked;
 use crate::words::{Notice, Step};
 use serde::{Deserialize, Serialize};
 
-/// The model that the person chose for a session. It holds for each text until the session's own record shows it.
+/// It holds for each text until the session's own record shows it.
 #[derive(Clone, Default, Debug, PartialEq, Serialize, Deserialize)]
 pub(super) struct Chosen {
     picked: Picked,
@@ -23,7 +21,7 @@ pub(super) struct ChosenMode {
 }
 
 impl Drafts {
-    /// The person chose a model. What the session works with already needs no choice, unless something before it changes that.
+    /// What the session works with already needs no choice, unless something before it changes that.
     pub fn choose(&mut self, session: &Session, picked: Picked) {
         let same = surely(&picked, session) && picked.effort == session.effort;
         if same && self.sent.get(&session.id).is_none_or(Vec::is_empty) {
@@ -55,7 +53,7 @@ impl Drafts {
         })
     }
 
-    /// The person chose a mode. `now` is the one that the session is in.
+    /// `now` is the mode that the session is in.
     pub fn choose_mode(&mut self, key: &str, mode: Mode, now: Option<&Mode>) {
         if now.is_some_and(|now| now.id == mode.id) && self.sent.get(key).is_none_or(Vec::is_empty) {
             self.drop_mode(key);
@@ -80,8 +78,8 @@ impl Drafts {
         self.picks.extend(pick.map(|pick| (key.into(), pick, false)));
     }
 
-    /// What the engine says is chosen for a session, on whichever device. What a text left with stays until the record shows
-    /// it. True when something is another one now.
+    /// On whichever device it was chosen. What a text left with stays until the record shows it. True when something
+    /// changed.
     pub fn follow(&mut self, key: &str, picks: Vec<Pick>) -> bool {
         let before = (self.chosen.get(key).cloned(), self.modes.get(key).cloned());
         let (mut picked, mut mode) = (None, None);
@@ -106,7 +104,6 @@ impl Drafts {
         before != (self.chosen.get(key).cloned(), self.modes.get(key).cloned())
     }
 
-    /// The session says that it is in this mode now.
     pub fn is_in(&mut self, key: &str, now: Option<&Mode>) {
         if self.modes.get(key).is_some_and(|chosen| now.is_some_and(|now| now.id == chosen.mode.id)) {
             self.drop_mode(key);

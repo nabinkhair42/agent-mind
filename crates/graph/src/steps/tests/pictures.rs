@@ -10,7 +10,6 @@ fn found(store: &Store, step: &str) -> Vec<Option<Vec<u8>>> {
     record.pictures(step).unwrap().into_iter().map(bytes).collect()
 }
 
-/// The steps before the answer: their words, how many pictures each has, and whether it opens.
 fn steps(store: &Store) -> Vec<(String, usize, bool)> {
     let steps = before(store, "Done.").unwrap();
     words(&steps).into_iter().zip(steps).map(|(words, step)| (words, step.pictures, step.opens())).collect()

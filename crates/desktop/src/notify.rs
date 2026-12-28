@@ -8,8 +8,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-/// How long a session has to stay as it is before that is told. An agent often stops for a moment between two turns, and a
-/// permission can be given at once.
+/// An agent often stops for a moment between two turns, and a permission can be given at once.
 pub const STILL: Duration = Duration::from_secs(2);
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -23,8 +22,7 @@ pub enum Does {
     Stopped,
 }
 
-/// None while nobody knows, because its agent or its computer does not answer. Not the column of the board: that is Needs you
-/// also for a follow-up that failed, which says nothing about the agent.
+/// None while nobody knows. Not the column of the board: that is Needs you also for a follow-up that failed.
 pub fn does(session: &Session) -> Option<Does> {
     Some(match session.state {
         State::NeedsYou => Does::Waits,

@@ -40,7 +40,7 @@ struct Look {
     took: Duration,
 }
 
-/// `worked` hears which agents did something, and whether more says so than a line in a transcript.
+/// `worked` also hears whether more says so than a line in a transcript.
 pub(super) fn read(
     folders: &Folders,
     agents: &Agents,
@@ -276,7 +276,7 @@ impl<'a> Reader<'a> {
             }
             Err(e) => {
                 eprintln!("agentmind: could not count the tokens of old sessions: {e}");
-                None
+                Some(Instant::now() + RETRY)
             }
         };
     }

@@ -1,5 +1,3 @@
-//! A follow-up that waits can be changed, moved, removed and held back.
-
 use super::*;
 
 #[test]
@@ -66,7 +64,6 @@ fn a_paused_queue_keeps_its_order_until_the_person_lets_it_go_on() {
     assert_eq!(take(&store), Some(ids[2]));
     set_status(&store, "a", ids[2], "sent").unwrap();
 
-    // The reader finds that the credit is used up, and time passes: nobody writes to the queue meanwhile.
     let until = |until: &str| {
         let sql = format!(
             "INSERT OR REPLACE INTO turn(session, paused, why, until) VALUES ('a', strftime('%Y-%m-%dT%H:%M:%fZ'), 'credit', unixepoch() + {until})"
@@ -78,7 +75,7 @@ fn a_paused_queue_keeps_its_order_until_the_person_lets_it_go_on() {
     assert!(take(&store).is_none() && !file());
     enqueue(&store, "a", "new words bring no credit").unwrap();
     assert!(take(&store).is_none());
-    // The person signed in to another account of the agent, so nothing has to wait for the time that it named.
+    // The person signed in to another account of the agent.
     go_on(&store, "a").unwrap();
     let next = take(&store);
     assert!(next.is_some());
@@ -107,7 +104,6 @@ fn a_follow_up_that_somebody_edits_stays_with_those_behind_it() {
     hold(&store, "a", ids[1], false).unwrap();
     assert!(file());
     hold(&store, "a", ids[1], true).unwrap();
-    // The window is gone, and nobody ends it.
     set(&store, "held = held - 31");
     tend(&store).unwrap();
     assert!(file() && claim(&store, "a").unwrap().unwrap().id == ids[1]);
@@ -144,7 +140,6 @@ fn one_that_is_sent_now_joins_the_running_turn_or_goes_first_as_a_normal_one() {
     assert_eq!((deliver(&store, true, true), deliver(&store, true, true)), (Some((ids[2], true)), None));
     assert_eq!(given(&store), [Given::NotStarted, Given::Now]);
 
-    // The turn ends before the last one is delivered. What the agent has it reads meanwhile.
     send_now(&store, "a", ids[3]).unwrap();
     ["one", "three"].iter().for_each(|text| arrive(&store, "a", text));
     confirm(&store).unwrap();
@@ -196,7 +191,6 @@ fn a_follow_up_moves_among_those_that_wait_and_is_sent_in_that_order() {
             && move_to(&store, "s", ids[0], Some(other)).is_err()
             && move_to(&store, "s", 99, None).is_err()
     );
-    // An agent takes the first one. Nothing goes before that, also when it is asked for.
     let taken = claim(&store, "s").unwrap().unwrap();
     assert_eq!(taken.text, "b");
     assert!(move_to(&store, "s", taken.id, None).unwrap_err().to_string().contains("being sent"));
@@ -212,7 +206,6 @@ fn a_follow_up_moves_among_those_that_wait_and_is_sent_in_that_order() {
     }
     assert_eq!(sent, ["a", "d", "c", "new"]);
 
-    // A teammate's change places only among themselves.
     store.update_team(&["sam".into(), "kim".into()], &[]).unwrap();
     let from = |sender: &str, text: &str| {
         enqueue_from(&store, "t", &Peer { id: sender.into(), ..sam(sender) }, text, &Choice::default()).unwrap()
@@ -248,7 +241,6 @@ fn what_waits_for_another_computer_moves_until_it_leaves_and_then_there() {
     let two = next();
     assert_eq!(two.text, "two");
     tried(&store, &two, &Outcome::There).unwrap();
-    // Two of them wait there now. The other computer knows them by their requests.
     let asked = |id, before| move_there(&store, "@1/s", id, before).unwrap().unwrap();
     assert_eq!(asked(two.id, Some(three.id)), (two.request.clone(), Some(three.request.clone())));
     assert_eq!(
@@ -270,7 +262,6 @@ fn moving_while_an_agent_takes_one_loses_and_repeats_nothing() {
     let mut got = std::thread::scope(|scope| {
         let moving = scope.spawn(|| {
             let store = open();
-            // One that is taken meanwhile is refused, and the others keep their order.
             ids.iter().rev().filter(|id| move_to(&store, "a", **id, Some(ids[0])).is_ok()).count()
         });
         let (store, mut got) = (open(), Vec::new());

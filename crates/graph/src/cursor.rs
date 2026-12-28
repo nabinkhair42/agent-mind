@@ -12,7 +12,6 @@ use std::time::Duration;
 
 /// In `~/.cursor/projects/<project>`, with `<id>/<id>.jsonl` for each session.
 pub(crate) const LOGS: &str = "agent-transcripts";
-/// Beside that file, a transcript for each sub-agent.
 const HELPERS: &str = "subagents";
 
 /// The other folders beside them would only cost time.
@@ -79,7 +78,7 @@ fn in_terminal(path: &Path, id: &str) -> Option<Value> {
     )
 }
 
-/// The database of the editor can have many GB, so only the one row of the session is looked up, by its key.
+/// It can have many GB, so only the one row of the session is looked up, by its key.
 fn in_editor(db: &Path, id: &str) -> Option<Value> {
     let row = "SELECT json_extract(CAST(value AS TEXT), '$.name', '$.workspaceIdentifier.uri.fsPath', '$.trackedGitRepos[0].repoPath',
                  '$.createdAt', '$.lastUpdatedAt', '$.modelConfig.modelName') FROM cursorDiskKV WHERE key = 'composerData:' || ?1";

@@ -52,7 +52,6 @@ const PICTURE: i64 = 1500 * LETTERS;
 
 #[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
 pub struct Bar {
-    /// The number of its last answer, from 1 on.
     pub answer: usize,
     pub part: Part,
     pub added: i64,
@@ -66,7 +65,6 @@ pub struct Breakdown {
     pub size: Option<i64>,
     /// Only those that take something, as in `Part::ALL`.
     pub parts: Vec<(Part, i64)>,
-    /// Since the session began or was last made shorter.
     pub bars: Vec<Bar>,
 }
 
@@ -154,7 +152,7 @@ struct Grew {
 struct Tally {
     size: Option<i64>,
     now: Each,
-    /// The letters since the last answer that the next one reads, and those that the present one wrote.
+    /// In letters.
     read: Each,
     wrote: Each,
     /// The present answer thought, and does not always say how much.
@@ -167,7 +165,6 @@ struct Tally {
 }
 
 impl Tally {
-    /// An answer can stand in several rows, each with the numbers so far.
     fn answers(&mut self, id: &str, tokens: Tokens) {
         if tokens.total() == 0 {
             return;

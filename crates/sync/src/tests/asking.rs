@@ -47,7 +47,6 @@ async fn requests_reach_one_computer_once() {
     assert!(matches!(cat.follow_up("someone", "r6", "s", "hi", &Choice::default()).await, Delivery::NotSent(_)));
     assert_eq!(app.0.lock().unwrap().len(), 2);
 
-    // It lists only folders it named itself, and moves only what came from here.
     assert_eq!(cat.files(&id, "/work/shop").await.unwrap(), ["/work/shop/a.rs"]);
     for folder in ["/work", "/work/shop/", "/work/shop/../blog", ""] {
         assert!(cat.files(&id, folder).await.unwrap_err().to_string().contains("not available"), "{folder}");
@@ -198,7 +197,6 @@ async fn a_mode_goes_only_to_a_computer_that_calls_this_one_its_own() {
     let older: Live = serde_json::from_str(r#"{"sessions":[],"folders":[],"agents":[]}"#).unwrap();
     assert_eq!(older.shows, None);
 
-    // A teammate is told of none, and nothing leaves with one. Nor may one allow what an agent asks.
     for answer in [Answer::Allow, Answer::AllowSession, says("Red")] {
         assert!(dan.permit(&ana.id(), "s", "p1", &answer).await.is_err());
     }
@@ -379,7 +377,6 @@ async fn a_task_for_a_teammate_takes_a_model_unless_that_agentmind_is_older() {
     assert!(!live.chooses && !live.switches);
 }
 
-/// Starts tasks as slowly as Claude Code can, and fails to say what its sessions do when told to.
 struct Busy(Arc<AtomicBool>);
 
 impl Handler for Busy {
@@ -488,7 +485,6 @@ async fn what_may_have_arrived_is_never_done_twice() {
     let b = net.open("ben", ()).await;
     b.join(&invite(&a)).await.unwrap();
     let id = a.id();
-    // Ana's computer stops while the follow-up is being queued.
     let stopping = async {
         eventually("the follow-up to arrive", async || app.0.lock().unwrap().len() == 1).await;
         stop(a, running).await;
@@ -579,7 +575,6 @@ async fn the_end_of_every_request_is_asked_for_a_hundred_at_a_time() {
         while let Ok((mut tx, mut rx)) = conn.accept_bi().await {
             let Ask::Live { about } = receive(&mut rx, MAX_ASK, MESSAGE_WAIT).await.unwrap() else { panic!() };
             seen.lock().unwrap().push(about.len());
-            // The first hundred still wait there.
             let fate = |request: String| {
                 let waits = request.parse::<usize>().unwrap() < 100;
                 (request, if waits { Fate::Waits } else { Fate::Sent })
@@ -662,7 +657,6 @@ async fn a_teammate_follows_an_agent_and_hears_only_what_is_new() {
     let c = net.open("cat", ()).await;
     c.join(&invite(&a)).await.unwrap();
 
-    // What goes over the network.
     let (conn, _) = c.connect(&a.id(), ASK).await.unwrap();
     let (mut tx, mut rx) = conn.open_bi().await.unwrap();
     send(&mut tx, &Ask::Follow { id: "session:s".into() }).await.unwrap();

@@ -162,7 +162,7 @@ struct Listed {
     changed: Changed,
 }
 
-/// Answers what only reads. Nothing here needs to be remembered for a retry. `listed` lives as long as the connection.
+/// Only reads, so nothing needs to be remembered for a retry. `listed` lives as long as the connection.
 fn look_up(
     handler: &dyn Handler,
     store: &Mutex<Store>,
@@ -175,7 +175,6 @@ fn look_up(
             let last = last_change(&held(store));
             let mut joined = Vec::new();
             let fates = about.into_iter().take(MAX_ABOUT).map(|request| {
-                // Only this teammate's own requests are found.
                 let queued = held(store).reply(&peer.id, &request);
                 let mut fate = match queued {
                     Ok(Some(queued)) => handler.fate(&queued, peer),

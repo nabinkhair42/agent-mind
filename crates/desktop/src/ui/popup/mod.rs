@@ -162,7 +162,7 @@ impl Menu {
         };
         self.rows = rows;
         if names(self) != before {
-            self.lit = vec![None];
+            (self.lit, self.later) = (vec![None], Task::ready(()));
         }
         cx.notify();
     }
@@ -181,6 +181,10 @@ impl Menu {
     }
 
     fn pointed(&mut self, level: usize, ix: usize, at: Point<Pixels>, cx: &mut Context<Self>) {
+        // Until the next frame the pointer moves over rows that went.
+        if level >= self.lit.len() {
+            return;
+        }
         if self.trail.back() != Some(&at) {
             self.trail.push_back(at);
         }
@@ -213,12 +217,12 @@ impl Menu {
             self.level(level).iter().enumerate().filter(|(_, row)| row.can()).map(|(ix, _)| ix).collect();
         let at = self.lit[level].and_then(|lit| items.iter().position(|ix| *ix == lit));
         let next = match at {
-            None if back => items.len().checked_sub(1),
-            None => Some(0),
-            Some(at) if back => Some(at.checked_sub(1).unwrap_or(items.len() - 1)),
-            Some(at) => Some((at + 1) % items.len()),
+            None | Some(0) if back => items.len().wrapping_sub(1),
+            None => 0,
+            Some(at) if back => at - 1,
+            Some(at) => (at + 1) % items.len(),
         };
-        if let Some(ix) = next.and_then(|next| items.get(next)) {
+        if let Some(ix) = items.get(next) {
             self.light(level, Some(*ix), false, cx);
             if let Some(scroll) = self.scrolls.get(level) {
                 scroll.scroll_to_item(ix + 1);
@@ -249,7 +253,7 @@ impl Menu {
         match item.take {
             Some(take) if item.stays => window.defer(cx, move |window, cx| take(window, cx)),
             Some(take) => {
-                // Closing gives the keyboard back first, so what this opens can have it. And whoever is told reads this menu.
+                // Closing gives the keyboard back first, so what this opens can have it. Who is told reads this menu.
                 cx.emit(DismissEvent);
                 window.defer(cx, move |window, cx| take(window, cx));
             }

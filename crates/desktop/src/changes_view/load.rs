@@ -117,7 +117,6 @@ impl Changes {
         }
     }
 
-    /// Gives new lines their colors before they are seen.
     fn prepare(&mut self, new: Shown, last: bool, window: &mut Window, cx: &mut Context<Self>) {
         if last {
             self.reading = false;
@@ -226,7 +225,7 @@ impl Changes {
         Some(Ok(DiffLinePosition::new(top.path().clone(), at.side(), line)))
     }
 
-    /// Asks for the names of the branches and, with `all`, for the numbers in the menu.
+    /// The names of the branches and, with `all`, the numbers in the menu.
     pub(super) fn read_counts(&mut self, all: bool, cx: &mut Context<Self>) {
         let Some(Of::Session(session)) = self.of().filter(|_| !matches!(self.compare, Compare::Commit(_))) else {
             return;

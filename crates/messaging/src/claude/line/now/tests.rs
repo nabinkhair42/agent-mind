@@ -145,7 +145,7 @@ fn without_checks_only_a_question_still_waits_for_the_person() {
     assert_eq!(now.mode.as_deref(), Some(BYPASS));
 }
 
-/// What the real Claude Code said, see `examples/real_claude.rs`: all that a page hears, whether it asked, and how it ended.
+/// What the real Claude Code said, see `examples/real_claude.rs`.
 fn real(name: &str) -> (Vec<Did>, Vec<Option<bool>>, Now) {
     let file = format!("{}/tests/real/claude-2.1.358/{name}.jsonl", env!("CARGO_MANIFEST_DIR"));
     let (mut now, mut asked) = (heard(&[]), Vec::new());
@@ -180,7 +180,6 @@ fn the_real_program_is_understood() {
     let (_, asked, notes) = ended("stop-in-command");
     assert!(asked.contains(&Some(false)) && !notes.contains(&Note::Failed));
     assert!(!ended("stop").2.contains(&Note::Failed));
-    // It tries for three minutes, says so each time, and gives up.
     let (told, _, notes) = ended("offline");
     assert!(told.contains(&Did::Word("No answer from Claude, try 9 of 10".into())), "{told:?}");
     assert!(notes.contains(&Note::Unreached) && !notes.contains(&Note::Failed), "{notes:?}");

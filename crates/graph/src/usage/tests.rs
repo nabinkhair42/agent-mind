@@ -122,7 +122,6 @@ fn a_message_has_its_price_once() {
     let mut batch = made.1.changes(0).unwrap();
     theirs.apply("a", &batch).unwrap();
     assert_eq!(sums(&theirs).total, ours.total);
-    // An older AgentMind says no costs.
     let row = batch.rows.iter_mut().find(|(id, ..)| id == "session:s1").unwrap();
     let body = &mut row.1.as_mut().unwrap()[1];
     *body =

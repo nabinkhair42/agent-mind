@@ -32,7 +32,6 @@ pub fn what_the_agents_left_is_shown(here: &Here) {
     assert_eq!(files.iter().map(|f| f.path.as_str()).collect::<Vec<_>>(), ["cart.rs"]);
     assert!(app.diffs(asks, &Compare::Session, &files).unwrap()[0].as_ref().unwrap().text.contains("+let cents = 0;"));
     assert_eq!(app.size(asks).unwrap().added, 1);
-    // The same folder for a page that has no session yet.
     let files = App::uncommitted(&here.shop).unwrap();
     assert_eq!(files.iter().map(|f| f.path.as_str()).collect::<Vec<_>>(), ["cart.rs"]);
     let diffs = App::uncommitted_diffs(&here.shop, &files).unwrap();
@@ -129,7 +128,6 @@ pub fn nobody_knows_about_a_silent_agent(here: &Here) {
     assert!(app.files(HERE, "/made/up").is_err());
 }
 
-/// A stop holds up what waits. The person lets it go on, but not where the agent would take nothing.
 pub fn a_stop_holds_up_the_queue(here: &Here) {
     let Here { app, graph, open, .. } = here;
     let paused = |app: &App, id: &str| {
@@ -183,7 +181,7 @@ pub fn a_task_without_a_project_has_a_folder_of_its_own(here: &Here) {
     assert_eq!(Path::new(ran.trim()).canonicalize().unwrap(), made[1].canonicalize().unwrap());
 }
 
-/// A task in a worktree of its own, which the team never hears of. Returns the transcript of that task.
+/// The team never hears of it. Returns the transcript of the task.
 pub fn a_task_has_a_worktree_of_its_own(here: &Here) -> PathBuf {
     let Here { root, folders, shop, day, app, asks, .. } = here;
     let cwd = shop.to_str().unwrap();
@@ -194,6 +192,9 @@ pub fn a_task_has_a_worktree_of_its_own(here: &Here) -> PathBuf {
     fs::write(root.join("refuse"), "").unwrap();
     assert!(task("Will not start").is_err());
     fs::remove_file(root.join("refuse")).unwrap();
+    here.git("branch agentmind"); // In the way of `agentmind/…`.
+    assert!(task("Git refuses it").is_err());
+    here.git("branch -D agentmind");
     assert_eq!(
         (fs::read_dir(folders.data.join("worktrees")).unwrap().count(), here.git("branch --list agentmind/*")),
         (0, String::new()),
@@ -224,7 +225,6 @@ pub fn a_task_has_a_worktree_of_its_own(here: &Here) -> PathBuf {
     assert_eq!(app.branches(&worker).unwrap().unwrap().1, starts[0].trim_start_matches("refs/heads/"));
     assert_eq!((app.bring_back(&worker).unwrap(), fs::read_to_string(&theirs).unwrap().as_str()), (1, "page\n"));
     assert!(app.bring_back(asks).is_err() && app.left(asks).is_err(), "not in a worktree");
-    // With a commit of its own the branch stays, and brings the worktree back.
     let in_made = |args: &str| {
         let who = ["-c", "user.name=a", "-c", "user.email=a", "-c", "commit.gpgsign=false"];
         let git = Command::new("git").args(who).args(args.split(' ')).current_dir(&made).output().unwrap();
@@ -259,7 +259,7 @@ pub fn a_task_has_a_worktree_of_its_own(here: &Here) -> PathBuf {
     written
 }
 
-/// An agent's own worktree is not removed from here. `written` is the transcript of the task that worked in it.
+/// `written` is the transcript of the task that worked in it.
 pub fn an_agents_own_worktree_stays(here: &Here, written: &Path) {
     let Here { root, shop, app, graph, .. } = here;
     let cwd = shop.to_str().unwrap();
@@ -270,7 +270,6 @@ pub fn an_agents_own_worktree_stays(here: &Here, written: &Path) {
         .execute("UPDATE source SET cwd = ?1 WHERE session = ?2", [root.join("own").to_str().unwrap(), TASK])
         .unwrap();
     assert!(app.remove_worktree(&worker, &app.left(&worker).unwrap()).unwrap_err().contains("did not make"));
-    // Its commits outlast the worktree. What lies in the project now is not its own.
     fs::write(root.join("own/page.rs"), "page\n").unwrap();
     let in_own = |args: &str| {
         String::from_utf8(
@@ -348,7 +347,6 @@ pub fn a_finished_session_says_whether_it_goes_on(here: &Here) {
     fs::rename(shop, &away).unwrap();
     let gone = |s: &Session| !s.goes_on && s.blocked.as_deref().and_then(Blocked::named) == Some(Blocked::FolderGone);
     assert!(app.overview().unwrap().sessions.iter().any(|s| s.id == *open && gone(s)));
-    // What an agent gets to read about it, a second later at most.
     let look = || {
         let read = || Store::open(&folders.graph()).unwrap().read(open, None, "", "agentmind").unwrap();
         let begun = Instant::now();

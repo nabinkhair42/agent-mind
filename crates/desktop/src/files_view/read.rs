@@ -11,7 +11,6 @@ use std::time::Duration;
 const COLORING: Duration = Duration::from_millis(80);
 /// A longer Markdown text is shown as its source, because the window lays out each paragraph.
 const PROSE: usize = 256 << 10;
-/// So many lines stand above the one that was asked for.
 const ABOVE: usize = 5;
 
 pub(super) struct Shown {
@@ -27,8 +26,7 @@ pub(super) enum Body {
 }
 
 pub(super) struct Lines {
-    /// The kit's view of a diff, in which nothing changed: it has line numbers, colors, a selection, and room for the bars
-    /// over the secrets.
+    /// The kit's view of a diff, in which nothing changed. It has numbers, colors, a selection, and room for the bars.
     pub(super) diff: Entity<DiffState>,
     pub(super) covers: Vec<Cover>,
     pub(super) digits: usize,
@@ -46,7 +44,7 @@ pub(super) enum Ready {
 }
 
 impl FilesView {
-    /// Reads the chosen file, when it is another one or changed since. An answer about an earlier one is never shown.
+    /// Only when it is another file or changed since. An answer about an earlier one is never shown.
     pub(super) fn read(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let (Some(at), Some((path, _))) = (self.at.clone(), self.wanted.clone()) else { return };
         if let Some((reading, again)) = &mut self.reading
@@ -78,7 +76,6 @@ impl FilesView {
         });
     }
 
-    /// Gives new lines their colors before they are seen.
     fn prepare(&mut self, path: String, stamp: Stamp, ready: Ready, window: &mut Window, cx: &mut Context<Self>) {
         let before = self.shown.as_ref().filter(|shown| shown.path == path);
         let place = before.and_then(|shown| {

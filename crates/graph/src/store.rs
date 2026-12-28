@@ -86,8 +86,8 @@ fn triggers() -> String {
     )
 }
 
-/// From here on, new nodes wait for `index_now`, which must follow in the same transaction. SQLite writes the search
-/// index to the file for every node that a trigger adds to it, which takes longer than all the rest.
+/// `index_now` must follow in the same transaction. SQLite writes the search index to the file for every node that a
+/// trigger adds to it, which takes longer than all the rest.
 pub(crate) fn index_later(tx: &Transaction) -> Result<()> {
     tx.execute("INSERT INTO meta SELECT 'indexed_to', coalesce(max(rowid), 0) FROM node", []).map(drop)
 }
@@ -393,7 +393,7 @@ pub fn save_source(tx: &Transaction, path: &str, s: &Source) -> Result<()> {
     Ok(())
 }
 
-/// A lasting id for a folder that only this computer knows. It is random, so it gives nothing away.
+/// It is random, so it gives nothing away.
 pub fn local_id(tx: &Transaction, folder: &str) -> Result<String> {
     let key = format!("folder:{folder}");
     tx.execute("INSERT OR IGNORE INTO meta VALUES (?1, 'local/' || lower(hex(randomblob(8))))", [&key])?;

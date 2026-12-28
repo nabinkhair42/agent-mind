@@ -1,5 +1,4 @@
-//! A chat that went on with another agent. Each part stays a session of its own agent, and the newest one stands for all of them
-//! in every list. This is the only place that decides it.
+//! A chat that went on with another agent. Only here is decided which session stands for all of them in every list.
 
 use super::{Graph, Session, Speaks, State};
 use agentmind::store::{began_before, held};
@@ -18,8 +17,8 @@ fn urgent(session: &Session) -> u8 {
 }
 
 impl Graph {
-    /// Leaves only the newest session of each chat, with the title of the first one. An earlier session stands on its own
-    /// again once the person wrote in it after another one went on. Of two that go on with the same one, the later one has it.
+    /// An earlier session stands on its own again once the person wrote in it after another one went on.
+    /// Of two that go on with the same one, the later one has it.
     pub(crate) fn chats(&self, conn: &Connection, mut sessions: Vec<Session>) -> Result<Vec<Session>> {
         let known = held(&self.latest);
         let before = |id: &str| known.get(id).and_then(|known| known.before.as_ref());

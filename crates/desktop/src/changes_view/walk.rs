@@ -47,7 +47,6 @@ impl Changes {
         }
     }
 
-    /// Goes to the next change in the files that are open.
     pub(super) fn step_change(&mut self, forward: bool, window: &mut Window, cx: &mut Context<Self>) {
         let state = self.diff.read(cx);
         let open = self.files().iter().enumerate().filter(|(_, f)| !state.is_file_collapsed(f.diff.path()));
@@ -203,7 +202,6 @@ impl Changes {
         )
     }
 
-    /// The file that is read changed: the list shows where it is.
     pub(super) fn mark(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let (Some((list, _)), current) = (&self.list, self.current(cx)) else { return };
         let in_use = list.focus_handle(cx).contains_focused(window, cx);

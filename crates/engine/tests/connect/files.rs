@@ -1,5 +1,3 @@
-//! Pictures and files that go to another computer, and those that are opened there.
-
 use super::{direct, open, session, until, work};
 use agentmind_engine::app::{Choice, Link, Pictured, Way, What};
 use agentmind_engine::graph::Place;
@@ -33,7 +31,6 @@ pub fn files_cross(root: &Path) {
         ana.link() == Some(Link::Online) && ana.app.takes_files(&there).is_ok() && ana.sees(2, 0)
     });
 
-    // The picture of a message there is read here, also once more without that computer.
     let key = || {
         ana.app
             .messages(&there, Place::Latest)
@@ -54,7 +51,6 @@ pub fn files_cross(root: &Path) {
     assert_eq!(ana.app.pictured_before(message).unwrap(), [step]);
     assert_eq!(ana.app.step_pictures(&there, "look").unwrap().len(), 1);
 
-    // What is sent while it is away waits, also over a restart, and goes once.
     let folders = ben.folders.clone();
     drop(ben);
     until("ben is offline", 5, || ana.link() == Some(Link::Offline));
@@ -81,7 +77,6 @@ pub fn files_cross(root: &Path) {
     assert!([named, &copies[0]].into_iter().all(|path| Path::new(path).starts_with(&folders.data)), "{got:?}");
     assert_eq!((fs::read(named).unwrap(), fs::read(&copies[0]).unwrap()), (b"made up lines".to_vec(), png.to_vec()));
 
-    // From a computer that ben calls his own they arrive the same way, although the words count as typed there.
     ben.app.set_mine(&ben.app.computers()[1].id.clone(), true).unwrap();
     let copy = ana.app.keep_picture(png).unwrap().unwrap();
     ana.app.send(&there, &pictures::with("From my own", &[copy]), &Choice::default()).unwrap();
@@ -142,7 +137,6 @@ pub fn files_open(root: &Path) {
     assert_eq!(list().unwrap(), [".env", "cart.rs", "docs/guide.md", "shop.png"]);
     assert_eq!(find("", &shop.join("cart.rs").to_string_lossy()).as_deref(), Some("cart.rs"));
     assert_eq!(find("docs/guide.md", "../shop.png").as_deref(), Some("shop.png"));
-    // What the conversation names outside of the project opens too, unless it can hold keys.
     fs::write(root.join("key.pem"), "made up").unwrap();
     let outside = find("", &root.join("outside.rs").to_string_lossy()).unwrap();
     assert!(outside.ends_with("/outside.rs") && find("", "../outside.rs").as_ref() == Some(&outside));

@@ -11,8 +11,7 @@ use std::rc::Rc;
 /// The question being read is the last one that starts in this first part of the view.
 pub(super) const READ_AT: f32 = 0.25;
 
-/// The text of a row near the view, which the kit has read already when it comes on screen. A long one is read in the
-/// background and has no height until then, which would throw the page to another place.
+/// The kit reads a long text in the background. Without a height until then it would throw the page to another place.
 pub(super) struct Ready {
     pub(super) body: SharedString,
     pub(super) text: Entity<TextViewState>,
@@ -237,7 +236,6 @@ impl Transcript {
         self.measure(id, cx);
     }
 
-    /// The same for the pictures in the texts and those of a message.
     pub(super) fn picture_was_read(&mut self, message: Option<i64>, cx: &mut Context<Self>) {
         if let Some(key) = message {
             return self.measure((key, 0), cx);

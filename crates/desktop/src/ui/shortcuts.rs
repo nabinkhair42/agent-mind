@@ -12,7 +12,7 @@ pub struct Feature {
     pub name: &'static str,
     /// Its name is what the file of the person's choices knows a feature by.
     pub action: &'static dyn Action,
-    /// What it has until the person chooses something else. "secondary" is Cmd on a Mac and Ctrl elsewhere.
+    /// "secondary" is Cmd on a Mac and Ctrl elsewhere.
     keys: &'static str,
     context: Option<&'static str>,
 }
@@ -156,11 +156,10 @@ pub fn reset_all(cx: &mut App) {
 }
 
 pub fn save(cx: &App) {
-    let changed = cx.global::<Kept>().changed.clone();
-    cx.background_spawn(async move { changed.save() }).detach();
+    let save = cx.global::<Kept>().changed.save();
+    cx.background_spawn(async move { save() }).detach();
 }
 
-/// Why no feature can have these keys: without them nobody could type, or the system has them for itself.
 fn reserved(keys: &Keystroke) -> Option<String> {
     let Modifiers { control, alt, shift, platform, function } = keys.modifiers;
     let key = keys.key.as_str();

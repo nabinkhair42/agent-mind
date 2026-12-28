@@ -264,7 +264,6 @@ async fn a_removed_computer_without_a_team_comes_back_although_it_had_not_heard(
     assert!(!held(&ana.store).refused_by(&ben.id()).unwrap() && size(&ana).await == 2, "ben counts at once");
 }
 
-/// A computer that wants to join, and has not said so yet.
 async fn at_the_door(from: &Team, to: &Team) -> Connection {
     from.endpoint().await.unwrap().connect(addr(to), JOIN).await.unwrap()
 }
@@ -299,13 +298,11 @@ async fn who_may_join_is_decided_after_the_knock_and_for_one_at_a_time() {
     ben.join(&invite(&ana)).await.unwrap();
     assert!(begun.elapsed() < Duration::from_secs(2), "a silent one holds up nobody");
     assert_eq!(knocks(door, &eve, &open, 1).await, Some(TWO_TEAMS));
-    // The same with a removal, which ends the invite.
     let door = at_the_door(&eve, &ana).await;
     sleep(Duration::from_millis(300)).await;
     ana.remove(&ben.id()).await.unwrap();
     assert_eq!(knocks(door, &eve, &open, 0).await, Some(REFUSED));
 
-    // Several with a team at the very same moment: only one team comes in.
     for round in 0..5 {
         let (host, _) = net.start(&format!("host{round}")).await;
         let mut doors = Vec::new();
@@ -413,7 +410,6 @@ async fn one_team_moves_into_another_one_computer_after_the_other() {
     ana.remove(&cy_id).await.unwrap();
     ana.join(&invite(&ben)).await.unwrap();
     met(&ana, &ben).await;
-    // The next one removes only who has not joined yet.
     amy.remove(&cy_id).await.unwrap();
     eventually("amy to hear that ana left", async || size(&amy).await == 1).await;
     amy.join(&invite(&ben)).await.unwrap();

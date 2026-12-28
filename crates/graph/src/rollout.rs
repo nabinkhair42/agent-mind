@@ -26,7 +26,6 @@ fn name(path: &Path) -> Option<String> {
     Some(plain(path).file_stem()?.to_str()?.strip_prefix("rollout-")?.into())
 }
 
-/// The session of a file that Codex began for an edit in that same session.
 pub(crate) fn edited(path: &Path) -> Option<String> {
     let name = name(path)?;
     let (before, _) = name.split_once('_')?;
@@ -41,7 +40,7 @@ pub(crate) fn replaced(path: &Path, others: impl Iterator<Item = String>) -> boo
 pub(crate) struct Helper {
     pub id: String,
     pub lead: String,
-    /// The sub-agent that started it. None when the session did.
+    /// None when the session did.
     pub parent: Option<String>,
     pub task: String,
     pub role: String,
@@ -82,7 +81,6 @@ pub(crate) fn first_row(path: &Path) -> io::Result<Vec<u8>> {
     Ok(first)
 }
 
-/// What the first row says, if it is that of a sub-agent, and the thread that started it.
 fn started(first: &[u8]) -> Option<(Value, String)> {
     if !first.windows(10).any(|part| part == b"\"subagent\"") {
         return None;
@@ -139,7 +137,7 @@ pub(crate) fn helper(path: &Path) -> io::Result<Option<Helper>> {
     }))
 }
 
-/// Where the rows of a sub-agent itself begin. None while only the copy of the other thread is there.
+/// None while only the copy of the other thread is there.
 fn own(path: &Path, first: &[u8], about: &Value) -> io::Result<Option<u64>> {
     static KNOWN: LazyLock<Mutex<HashMap<PathBuf, u64>>> = LazyLock::new(Mutex::default);
     if let Some(at) = held(&KNOWN).get(&plain(path)) {
@@ -231,7 +229,6 @@ fn parts(path: &Path, depth: usize) -> io::Result<Vec<Part>> {
     let (Some(id), Some(end)) = (base["thread_id"].as_str(), base["end_byte_offset"].as_u64()) else {
         return Ok(whole());
     };
-    // Without it the rest is still a conversation.
     let Some(other) = find(path, id) else { return Ok(whole()) };
     let mut parts = parts(&other, depth + 1)?;
     // The end counts only the bytes of that file itself.

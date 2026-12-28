@@ -119,7 +119,6 @@ pub struct Standing {
     pub ids: i64,
 }
 
-/// Changes with everything that happens to a follow-up.
 pub fn standing(store: &Store) -> Res<Vec<Standing>> {
     store.conn.execute_batch(SCHEMA)?;
     let mut stmt = store.conn.prepare_cached("SELECT status, count(*), sum(id) FROM follow_up GROUP BY status")?;
@@ -132,7 +131,6 @@ pub struct FromTeammates {
     pub last: i64,
     pub count: i64,
     pub ended: i64,
-    /// In a running turn, and not read yet.
     pub joined: i64,
 }
 

@@ -1,8 +1,5 @@
-//! Tries on a real network what "Look for computers" does, without a window and with nobody in it: one of two computers
-//! runs `near ana`, the other one `near ben call`. The first one prints a code, and the other one
-//! asks for it. They print how long each step took.
-//!
-//! Everything it keeps is made up, in a temporary folder.
+//! Tries on a real network what "Look for devices" does: `near ana` on one computer, `near ben call` on the other one.
+//! The first one prints a code, and the other one asks for it. Everything it keeps is in a temporary folder.
 
 use agentmind::store::Store;
 use agentmind_sync::{Network, Res, Step, Team, set_name};

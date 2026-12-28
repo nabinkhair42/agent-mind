@@ -110,7 +110,6 @@ fn the_last_project_comes_back_and_no_other_is_guessed() {
     assert_eq!(recall(&all, "other name", "/a/api").as_deref(), Some("/a/api"));
     assert_eq!(super::recall(&all, None), None);
     assert_eq!(super::recall(&all[..1], None), Some(&all[0]));
-    // With the choice of no project before them.
     let chosen = |folders: &[Folder], last: Option<(&str, &str)>| {
         let last = last.map(|(project, path)| (project.into(), path.into()));
         super::recall(&or_none(folders.into()), last.as_ref()).map(|f| f.path.clone())

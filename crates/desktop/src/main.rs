@@ -85,8 +85,8 @@ fn main() {
     });
 }
 
-/// Reads the sessions while the window is still being made, so that its first picture has them. Before the engine begins its
-/// work, because everybody else who opens the graph then waits for who writes into it.
+/// While the window is made, so that its first picture has the sessions. Before the engine begins its work, because
+/// whoever opens the graph then waits for who writes into it.
 fn read_first(engine: Backend) -> Arc<Backend> {
     let engine = Arc::new(engine);
     let backend = engine.clone();
@@ -103,7 +103,6 @@ const ALONE: Duration = Duration::from_secs(1);
 const WAITING: &str = "Another AgentMind is still running on this device. This one opens as soon as that has closed.";
 
 struct Main {
-    /// Or why there is nothing to show.
     shared: RefCell<Result<ui::Shared, String>>,
     changes: Changes,
     /// The window, also while it is closed.
@@ -112,7 +111,7 @@ struct Main {
 }
 
 impl Main {
-    /// Starts the work. Reads what the person left only now, because the AgentMind before this one may just have saved it.
+    /// Reads what the person left only now, because the AgentMind before this one may just have saved it.
     fn begin(self: &Rc<Self>, engine: Arc<Backend>, cx: &mut App) {
         let changed = self.changes.0.clone();
         engine.start(move || {
@@ -185,11 +184,25 @@ impl Main {
     fn read_alone(self: &Rc<Self>, cx: &mut App) {
         let Ok(shared) = self.shared.borrow().as_ref().cloned() else { return };
         let changes = self.changes.1.clone();
+        let mut before = shared.backend.seen();
         *self.alone.borrow_mut() = cx.spawn(async move |cx| {
             loop {
                 let backend = shared.backend.clone();
                 if let Ok(overview) = cx.background_spawn(async move { backend.overview() }).await {
-                    cx.update(|cx| ui::notify::see(&overview, &shared.layout, &shared.kept, cx));
+                    cx.update(|cx| {
+                        ui::notify::see(&overview, &shared.layout, &shared.kept, cx);
+                        let mut kept = shared.kept();
+                        let moved = before.as_ref().is_some_and(|before| {
+                            // Both, because the window compares only with what it saw itself.
+                            kept.moved(&before.sessions, &overview.sessions)
+                                | kept.notice(&before.sessions, &overview.sessions, None, false)
+                        });
+                        drop(kept);
+                        if moved {
+                            shared.save_kept(cx);
+                        }
+                    });
+                    before = Some(overview);
                 }
                 cx.background_executor().timer(ALONE).await;
                 if changes.recv().await.is_err() {
@@ -199,7 +212,6 @@ impl Main {
         });
     }
 
-    /// Until the AgentMind that runs has closed.
     fn wait(self: &Rc<Self>, folders: Folders, cx: &mut App) {
         cx.set_quit_mode(QuitMode::LastWindowClosed);
         let main = self.clone();
@@ -229,8 +241,7 @@ impl Main {
         .detach();
     }
 
-    /// Brings the window to the front, or opens it, and then does what was asked. Later, because the window is taken while
-    /// an action from it runs.
+    /// Later, because the window is taken while an action from it runs.
     fn show(self: &Rc<Self>, ask: Option<Ask>, cx: &mut App) {
         let main = self.clone();
         cx.defer(move |cx| {
@@ -264,7 +275,7 @@ impl Main {
     }
 }
 
-/// Where it was. When its screen is gone, it comes to the middle of the first one, as large as it was.
+/// When its screen is gone, it comes to the middle of the first one, as large as it was.
 fn bounds(was: Option<Place>, cx: &App) -> (Option<DisplayId>, WindowBounds) {
     let Some(was) = was else { return (None, WindowBounds::centered(None, theme::WINDOW, cx)) };
     let place = |place: Place| Bounds::new(point(px(place.x), px(place.y)), size(px(place.width), px(place.height)));
@@ -311,7 +322,6 @@ fn open<V: Render>(was: Option<Place>, cx: &mut App, build: impl FnOnce(&mut Win
     cx.activate(true);
 }
 
-/// Why there is nothing to show, such as another AgentMind that is still running.
 struct Refused(Rc<Main>);
 
 impl Render for Refused {

@@ -131,7 +131,6 @@ fn a_secret_over_several_lines_keeps_every_other_line_in_place() {
     assert_eq!((clean[0].as_str(), clean[5].as_str()), (key[0], key[5]));
     assert!(clean[1..5].iter().all(|l| l == "[secret removed]"), "{clean:?}");
     assert_eq!(hide_lines(&["password = abcdefgh", "x"]), ["password = [secret removed: password]", "x"]);
-    // The hunk begins or ends inside the key.
     let covered = |lines: &[&str]| hide_lines(lines).iter().map(|l| l == "[secret removed]").collect::<Vec<_>>();
     assert_eq!(covered(&key[2..]), [true, true, true, false]);
     assert_eq!(covered(&key[..4]), [false, true, true, true]);
@@ -170,7 +169,6 @@ fn a_finished_session_is_looked_for_until_its_agent_said_whether_it_goes_on() {
     assert_eq!(now(), (graph::State::Closed, true));
     app.agents.set_goes_on(graph::Agent::Claude, Ok(false));
     assert_eq!(now(), (graph::State::Closed, false));
-    // The same for one on another computer, where AgentMind has just started.
     let there = |looks: &[&str], goes_on: &[&str]| {
         let names = |names: &[&str]| names.iter().map(|name| name.to_string()).collect();
         let live = sync::Live { looks: names(looks), goes_on: names(goes_on), ..Default::default() };
@@ -218,5 +216,35 @@ fn the_names_of_skills_are_known_after_a_restart_too() {
     });
     assert_eq!(app.skills().len(), 11, "several agents can answer at once");
     drop(app); // Windows does not delete an open file.
+    std::fs::remove_dir_all(data).unwrap();
+}
+
+/// The database gives the number of a deleted last message to the next one.
+#[test]
+fn what_a_teammate_told_about_a_deleted_message_shows_on_no_other() {
+    let data = std::env::temp_dir().join(format!("agentmind-reused-{}", std::process::id()));
+    std::fs::create_dir_all(&data).unwrap();
+    let app = App::open(Folders { data: data.clone(), ..Folders::default() }).unwrap();
+    app.graph()
+        .unwrap()
+        .store()
+        .conn
+        .execute_batch(
+            "INSERT INTO node(id, kind, label, body, at) VALUES ('session:a', 'session', 'Cart', '', ''), ('message:a', 'message', 'assistant', 'Hi', '2026-01-02T00:00:00.000Z');
+             INSERT INTO edge VALUES ('message:a', 'said_in', 'session:a', '2026-01-02T00:00:00.000Z')",
+        )
+        .unwrap();
+    let shown = || app.messages("session:a", graph::Place::Latest).unwrap().messages.remove(0);
+    let now = shown();
+    let tells = |at: &str| {
+        let work =
+            sync::Work { message: at.into(), thought: Some(("Plans".into(), None, false)), ..Default::default() };
+        app.work.lock().unwrap().insert(now.key, (work, true));
+    };
+    tells("2026-01-01 14:05");
+    assert!(shown().thought.is_none());
+    tells(&now.at);
+    assert!(shown().thought.is_some());
+    drop(app);
     std::fs::remove_dir_all(data).unwrap();
 }

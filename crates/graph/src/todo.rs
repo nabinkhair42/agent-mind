@@ -39,7 +39,6 @@ pub(crate) fn todos(agent: Agent, path: &str) -> Vec<Todo> {
     List::until(agent, path, None).all
 }
 
-/// The name of a tool without the program that brings it, when that is the app of Claude Code.
 pub fn short(name: &str) -> String {
     let name = name.trim_start_matches("mcp__").trim_start_matches("ccd_turn").trim_start_matches("__");
     name.trim().to_ascii_lowercase().replace(['_', '-'], "")
@@ -53,14 +52,13 @@ pub fn changed(step: &Step) -> bool {
         )
 }
 
-/// Whether a step is one with which the app of Claude Code ends a turn. It says nothing to a person.
 pub fn ends(step: &Step) -> bool {
     step.kind == Kind::Used && step.text.starts_with("ccd_turn ") && short(&step.text) == "wrapup"
 }
 
 const MOST: usize = 100;
 
-/// The list as it may be shown: without secrets, and never long.
+/// Without secrets, and never long.
 pub fn checked(all: &[Todo]) -> Vec<Todo> {
     let line = |text: &str| steps::checked(Step::new(Kind::Used, text)).text;
     all.iter().take(MOST).map(|todo| Todo { id: String::new(), text: line(&todo.text), state: todo.state }).collect()
@@ -137,7 +135,6 @@ pub struct List {
     pub all: Vec<Todo>,
     /// In seconds since 1970.
     pub changed: Option<i64>,
-    /// The calls that make a new one and have not come back with its number.
     made: Vec<String>,
 }
 

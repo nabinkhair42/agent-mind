@@ -21,7 +21,6 @@ pub fn read(path: &Path, longest: u32) -> Option<Arc<RenderImage>> {
     decode(&file(path)?, longest)
 }
 
-/// Like `decode`, but not larger than `most` in width and height.
 fn within(bytes: &[u8], most: [u32; 2]) -> Option<Arc<RenderImage>> {
     let mut picture = open(bytes)?;
     if picture.width() > most[0] || picture.height() > most[1] {
@@ -81,8 +80,7 @@ pub fn decode(bytes: &[u8], longest: u32) -> Option<Arc<RenderImage>> {
     within(bytes, [longest; 2])
 }
 
-/// What a photo is replaced with before an agent gets it: JPEG in place of HEIC, and upright, because few programs look at
-/// how a photo was held. None for a picture that stays as it is, and also for what is none.
+/// JPEG in place of HEIC, and upright, as few programs look at how a photo was held. None for one that stays as it is.
 pub fn for_agents(mut from: impl Read) -> Result<Option<Vec<u8>>, String> {
     let mut bytes = Vec::new();
     let mut read = |most, bytes: &mut Vec<u8>| {
@@ -106,7 +104,6 @@ pub fn for_agents(mut from: impl Read) -> Result<Option<Vec<u8>>, String> {
     Ok(Some(upright))
 }
 
-/// As the photo was held.
 fn open(bytes: &[u8]) -> Option<DynamicImage> {
     let bytes = if heic::is(bytes) { Cow::Owned(heic::jpeg(bytes).ok()?) } else { Cow::Borrowed(bytes) };
     let (decoder, turned) = decoder(&bytes)?;

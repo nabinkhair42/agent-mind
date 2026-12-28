@@ -1,5 +1,4 @@
-//! Everything the engine can be asked for. All calls but `open` and `start` touch the disk or wait for a program,
-//! so never make them on the window's thread.
+//! All calls but `open` and `start` touch the disk or wait for a program, so never make them on the window's thread.
 
 mod accounts;
 mod background;
@@ -78,11 +77,12 @@ pub struct App {
     graph: OnceLock<Graph>,
     pub(crate) agents: Arc<Agents>,
     pub(crate) team: Arc<Others>,
-    /// What teammates' computers told about their messages, by the key here, and whether that is all there will be.
+    /// What teammates' computers told about their messages, by the key here, and whether that is all there will be. Its
+    /// `message` is the time of the message, because the key of a deleted one can go to another one.
     work: Mutex<HashMap<i64, (sync::Work, bool)>>,
     /// The last pictures of teammates' messages, by their ids.
     shown: Mutex<Vec<(String, Vec<Picture>)>>,
-    /// The session whose changes were last listed, where they are and what was compared. Its diffs need the same.
+    /// The session whose changes were last listed, where they are and what was compared.
     known: Mutex<Option<(String, PathBuf, Compare)>>,
     seen: Mutex<Option<Overview>>,
     /// Taken while the first one is read.
@@ -91,7 +91,7 @@ pub struct App {
     /// By the computer and the agent. Only for agents that have to be asked for them.
     task_modes: Mutex<HashMap<(String, &'static str), Vec<Mode>>>,
     choices: Arc<Choices>,
-    /// The names of all skills and commands that an agent ever listed here, also before the last start.
+    /// Also those from before the last start.
     skills: Mutex<Arc<HashSet<String>>>,
     numbers: Mutex<HashMap<i64, String>>,
     /// Only this engine changes them.
@@ -105,17 +105,17 @@ pub struct App {
 #[derive(Clone, PartialEq, Debug, Default)]
 pub struct Followup {
     pub id: i64,
-    /// As it may be shown. The agent gets it as it was written.
+    /// The agent gets it as it was written.
     pub text: String,
-    /// The teammate or the other agent session that sent it.
+    /// The teammate or the other agent session.
     pub from: Option<String>,
     /// Why it was not delivered; none while it waits.
     pub failed: Option<String>,
     /// It may have arrived all the same, so the person looks into the session before sending it again.
     pub unsure: bool,
-    /// An agent is taking it, so it is too late to change or remove it.
+    /// It is too late to change or remove it.
     pub sending: bool,
-    /// Its agent has it, but its own record does not show it yet. `sending` is true as well.
+    /// Its own record does not show it yet. `sending` is true as well.
     pub given: Option<Given>,
     /// `text` leaves out a secret, so it cannot be edited here.
     pub hidden: bool,
@@ -131,7 +131,7 @@ pub struct Followup {
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Way {
-    /// It waits here until that computer can be reached, for 7 days at most. It can be reworded and removed.
+    /// Until that computer can be reached, for 7 days at most. It can be reworded and removed.
     Here,
     /// It is being sent, or was sent and the answer was lost. It may have arrived, so it is too late to change it.
     Leaving,
@@ -151,23 +151,21 @@ pub struct Detail {
     pub queue: Vec<Followup>,
     /// None when its agent writes down no tokens, or not yet.
     pub usage: Option<Usage>,
-    /// What is left of the subscriptions on its computer. Empty for a teammate's.
+    /// Empty for a teammate's.
     pub left: Vec<Allowance>,
     /// None for this one.
     pub computer: Option<String>,
 }
 
-/// What an agent did between a message and the one before it.
 #[derive(Clone, PartialEq, Debug, Default)]
 pub struct Steps {
     pub steps: Vec<graph::Step>,
-    /// Why there may be more than that, as a sentence.
+    /// As a sentence.
     pub note: Option<String>,
 }
 
 #[derive(Clone, PartialEq, Debug, Default)]
 pub struct SubAgents {
-    /// Working ones first, then the latest.
     pub agents: Vec<SubAgent>,
     /// In local time.
     pub today: String,
@@ -186,7 +184,7 @@ pub struct Size {
 pub struct Computer {
     pub id: String,
     pub name: String,
-    /// When everything it had was last received, as `2026-01-31T14:05:00.000Z`. Empty if never, and for this one.
+    /// As `2026-01-31T14:05:00.000Z`. Empty if never, and for this computer.
     pub synced_at: String,
     /// It answered just now, so a task can start there.
     pub online: bool,
@@ -350,8 +348,7 @@ impl App {
         self.agents.go_on_after_reset(since);
     }
 
-    /// Whether sessions of Claude Code here go on with the account that is signed in without a question. The person says so in
-    /// answer to that question.
+    /// Whether they skip the question whose account is signed in. An answer of the person to it sets that.
     pub fn any_claude_account(&self) -> bool {
         agentmind_messaging::any_claude_account(&self.folders.data)
     }
@@ -409,8 +406,7 @@ impl App {
         graph.search(query, &apart).map_err(text)
     }
 
-    /// A teammate's device with an older AgentMind gives only what a session changed. The words say what a person can do when
-    /// it is their own.
+    /// Adds what the person can do when that device is their own.
     fn only_mine(&self, computer: &str, why: String) -> String {
         if !why.contains(sync::ONLY_MINE) {
             return why;
@@ -426,7 +422,7 @@ impl App {
         self.team.one(computer).as_ref().and_then(not_shown).map_or(Ok(()), Err)
     }
 
-    /// Refuses at once what an older AgentMind on a teammate's computer does not know, and would only hang up on.
+    /// An older AgentMind on that computer would only hang up.
     fn newer(&self, computer: &str) -> Reply<()> {
         self.team.one(computer).as_ref().and_then(too_old).map_or(Ok(()), Err)
     }

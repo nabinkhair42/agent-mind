@@ -4,7 +4,7 @@ use crate::usage::{APART, SPENT, Spent, waits};
 use rusqlite::{Connection, Result, params};
 use std::collections::{BTreeMap, HashSet};
 
-/// This hour, or today, and the ones before it, in the local time of this computer.
+/// In the local time of this computer.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Past {
     Hours(u32),
@@ -17,7 +17,6 @@ pub struct Used {
     pub times: Vec<String>,
     pub parts: Vec<Part>,
     pub sessions: Vec<Sessions>,
-    /// False while old transcripts are still being counted.
     pub complete: bool,
 }
 
@@ -50,7 +49,6 @@ pub struct Sums {
     pub sessions: usize,
     pub agents: Vec<(String, Spent, usize)>,
     pub models: Vec<((String, String), Spent)>,
-    /// One for each of `Used::times`.
     pub times: Vec<Spent>,
 }
 

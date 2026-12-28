@@ -16,7 +16,6 @@ fn the_question_in_view_is_known_from_where_the_rows_are() {
         Drawn { start: px(100.), rows: vec![at(1, -50.), at(2, 200.), at(3, 300.), at(4, 380.)], ..Drawn::default() };
     let seen = |now, next, passed, end| Seen { now, next, passed, end };
     assert_eq!(drawn.look(&rows, px(500.), false), seen(Some(0), Some(3), true, false));
-    // At its end the last question counts, wherever it is.
     assert_eq!(drawn.look(&rows, px(500.), true), seen(Some(3), None, false, true));
 
     assert_eq!([1, 2, 3, 4].map(|ix| drawn.fits(ix, px(20.))), [false, true, true, false]);
@@ -524,7 +523,6 @@ fn earlier_messages_are_read_when_somebody_scrolls_near_them(cx: &mut TestAppCon
 #[gpui_kit::test]
 fn an_answer_of_any_length_comes_back_into_view_without_a_jump(cx: &mut TestAppContext) {
     let (view, cx) = window("long", Live::default(), cx);
-    // The kit reads a text of more than 4 KB in the background, and until then it has no height.
     let long = "The cart counts in cents now.\n\n".repeat(200);
     let said =
         |key: i64| if key % 2 == 0 { message(key, "agent", &long) } else { message(key, "user", "And the coupon?") };
@@ -574,7 +572,6 @@ fn a_covered_conversation_is_not_followed(cx: &mut TestAppContext) {
     });
 }
 
-/// The conversation with the place of the menus over it, as the window has them.
 struct Whole(Entity<Transcript>);
 
 impl Render for Whole {
@@ -634,7 +631,6 @@ fn what_a_text_names_can_be_reached_opened_and_has_its_menu_by_keyboard(cx: &mut
             assert_eq!(cx.update(|window, cx| window.focused(cx)), on, "it gives the keyboard back");
         }
     }
-    // The file of a step, two in a sentence, and a session.
     assert_eq!(*told.borrow(), ["src/shop.rs:None", "src/cart.rs:Some(42)", "src/coupon.rs:None", "session:b"]);
 }
 

@@ -29,7 +29,6 @@ pub struct Limit {
 }
 
 impl Limit {
-    /// It began anew since, so nobody knows how much of it is used.
     pub fn is_over(&self, now: i64) -> bool {
         self.until
             .or((self.minutes > 0).then(|| self.at.saturating_add(self.minutes * 60)))
@@ -70,7 +69,7 @@ pub fn forget_limits(conn: &Connection, account: &str) -> Result<()> {
     conn.execute("DELETE FROM allowance WHERE agent = ?1", [account]).map(drop)
 }
 
-/// By agent, the shortest window first and a limit of money last.
+/// The shortest window first and a limit of money last.
 pub fn limits(conn: &Connection) -> Result<Vec<Limit>> {
     conn.prepare_cached("SELECT agent, minutes, used, until, at FROM allowance ORDER BY agent, minutes = 0, minutes")?
         .query_map([], |r| {

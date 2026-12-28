@@ -21,7 +21,7 @@ impl Languages {
         self.0.lock().unwrap_or_else(PoisonError::into_inner).insert(name, language);
     }
 
-    /// No colors while its language is not ready. The first block of one asks for it.
+    /// None while its language is not ready. The first block of one asks for it.
     fn colors(
         &self,
         block: &CodeBlock,
@@ -44,7 +44,7 @@ impl Languages {
     }
 }
 
-/// Takes the place of what the kit does. Call it after each change of the look, because the kit then puts its own back.
+/// Call it after each change of the look, because the kit then puts its own back.
 pub(super) fn color(cx: &mut App) {
     let languages = cx.default_global::<Languages>().clone();
     let (ask, asked) = async_channel::unbounded::<SharedString>();

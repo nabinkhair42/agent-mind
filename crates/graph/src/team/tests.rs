@@ -286,7 +286,6 @@ fn a_teammate_can_only_write_its_own_rows() {
         row("session:long", Some(["", &long, ""]), &[]),
         row("session:link", Some(["", "", AT]), &[["owns", "project:host/shop", AT]]),
         row("session:link", Some(["", "", AT]), &[["from", "teammate:@1", AT]]),
-        // Allowed, but kept as its own.
         row(
             "session:s",
             Some(["forged", "", AT]),

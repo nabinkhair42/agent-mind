@@ -258,7 +258,6 @@ fn a_sub_agent_belongs_to_its_session() {
         ]
     );
     assert_eq!(column(&store, "SELECT body FROM node WHERE kind = 'submessage' ORDER BY id")[1], "The docs are fine.");
-    // The second one was never seen empty, so its times are those of its messages.
     let last = "SELECT substr(at, 12, 8) FROM node WHERE id LIKE 'subagent:%reviewer__x1'";
     assert_eq!(column(&store, last), ["03:04:04"]);
     assert_eq!(column(&store, "SELECT DISTINCT session FROM usage"), [format!("session:{ID}")]);

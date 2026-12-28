@@ -124,7 +124,6 @@ pub fn a_follow_up_goes_there(here: &Here, ben: &Ben) {
     here.until(10, &|find| find(theirs).is_some_and(|s| s.queued == 0 && s.failed.is_none()));
 }
 
-/// A command here asks that session. A copy of it answers there, and the session gets nothing.
 pub fn a_session_there_answers(here: &Here) {
     let Here { root, folders, app, .. } = here;
     let team = app.computers();
@@ -293,7 +292,6 @@ pub fn it_goes_away(here: &Here, ben: &Ben, other: Arc<App>) {
     assert!(here.got().ends_with(&format!("--thread|{OPEN}|--message=Go on alone|")));
 }
 
-/// It comes back and gets what waits. The second time its session is closed, and the follow-up starts it again.
 pub fn it_comes_back(here: &Here, ben: &Ben) -> (Arc<App>, Receiver<()>) {
     let Here { app, .. } = here;
     let Ben { lock, theirs, there, .. } = ben;
@@ -301,7 +299,6 @@ pub fn it_comes_back(here: &Here, ben: &Ben) -> (Arc<App>, Receiver<()>) {
     here.until(40, &|find| find(theirs).is_some_and(|s| is_open(&s)));
     here.until(20, &|find| find(theirs).is_some_and(|s| s.queued == 0 && s.failed.is_none()));
     assert!(here.got().ends_with("Are you there?|"), "it went out by itself: {}", here.got());
-    // Its session is closed before it comes back the next time. The follow-up starts it again.
     drop((other, their_changes));
     here.until(40, &|find| find(theirs).is_some_and(|s| s.state == State::Elsewhere));
     app.send(there, "Too late?", &Choice::default()).unwrap();
@@ -364,7 +361,6 @@ pub fn an_older_session_gets_what_it_lacks(here: &Here) {
     let keys = |page: &Page| page.messages.iter().map(|m| m.key).collect::<Vec<_>>();
     assert!(!keys(&page).is_empty() && keys(&whole) == keys(&page));
     assert!(app.late_work(&own, page).unwrap().is_none());
-    // Nor did what the session there thought come into this graph.
     let kept: i64 = graph
         .conn
         .query_row(
@@ -378,7 +374,6 @@ pub fn an_older_session_gets_what_it_lacks(here: &Here) {
 
 pub fn a_session_there_says_who_can_go_on(here: &Here, ben: &Ben) {
     let Ben { blog, day, lock, theirs, .. } = ben;
-    // With full access only ben goes on with it, and ana hears that before she writes.
     let theirs_file = day.join(format!("rollout-2026-01-02T03-04-05-{THEIRS}.jsonl"));
     let note = |rights: &str| {
         fs::write(
@@ -394,7 +389,6 @@ pub fn a_session_there_says_who_can_go_on(here: &Here, ben: &Ben) {
     });
     note("workspace-write");
     here.until(40, &|find| find(theirs).is_some_and(|s| s.goes_on && s.blocked.is_none()));
-    // Nor does ana write in vain where the folder is gone.
     let speaks = |at: &str| {
         let row = format!(
             r#"{{"type":"response_item","timestamp":"2026-01-02T{at}Z","payload":{{"type":"message","role":"assistant","content":[{{"type":"output_text","text":"Three apples."}}]}}}}"#
@@ -477,7 +471,6 @@ pub fn it_follows_the_agents_of_a_session_here(here: &Here, other: &Arc<App>, th
     assert!(until_true(40, &|| matches!(doing(), Some(Doing::Uses(_, what)) if what.contains("[secret removed"))));
     app.set_mine(&ben, false).unwrap();
     assert!(live.note.is_empty() && !format!("{live:?}").contains("zebrafish1"), "{live:?}");
-    // What came back is read there when somebody opens the step, and is the same on both computers.
     let back = r#"{"type":"tool_result","tool_use_id":"r","content":"Built. password=zebrafish1"}"#;
     let back = format!(r#"{{"type":"user","timestamp":"2026-01-02T03:04:08Z","message":{{"content":[{back}]}}}}"#);
     fs::write(&written, fs::read_to_string(&written).unwrap() + &back + "\n").unwrap();
@@ -501,7 +494,7 @@ pub fn it_follows_the_agents_of_a_session_here(here: &Here, other: &Arc<App>, th
     assert!(app.sub_agents(asks).unwrap().complete, "everything was read once");
 }
 
-/// The other device has Codex go on here with a session of Claude Code. Both persons have to call the other device theirs.
+/// Both persons have to call the other device theirs.
 pub fn another_agent_goes_on_for_an_own_device(here: &Here, other: &Arc<App>, their_changes: &Receiver<()>) {
     let Here { root, shop, project, day, app, .. } = here;
     let [first, next] = ["5", "6"].map(|n| format!("{0}-{1}-{1}-{1}-{2}", n.repeat(8), n.repeat(4), n.repeat(12)));

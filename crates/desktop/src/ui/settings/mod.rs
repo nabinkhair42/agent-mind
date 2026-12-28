@@ -237,12 +237,11 @@ fn wide(width: Pixels, content: impl IntoElement) -> Div {
     h_flex().w_full().justify_center().px(theme::PAGE).child(div().w_full().max_w(width).child(content))
 }
 
-/// A few choices of which one holds, on a ground of their own, so that those which are not chosen are buttons too.
 pub(super) fn choice(choices: ToggleGroup, cx: &App) -> Div {
     div().flex_none().p(px(2.)).rounded(theme::RADIUS).bg(cx.theme().muted).child(choices.single().gap(px(2.)))
 }
 
-/// What a row says below its name, and whether that is a problem.
+/// Err for a problem.
 type Note = Result<SharedString, SharedString>;
 
 fn heading(page: Page, cx: &App) -> Div {
@@ -257,7 +256,6 @@ fn heading(page: Page, cx: &App) -> Div {
     v_flex().pt(theme::NEAR).pb(theme::WIDE).gap(theme::TIGHT).child(name).children(about)
 }
 
-/// Rows that belong together, on one surface. The tray around it names them, and says below what to know about them.
 fn card(
     name: impl IntoElement,
     state: Option<AnyElement>,
@@ -291,7 +289,7 @@ fn row(id: impl Into<ElementId>, name: impl IntoElement, note: Note, control: im
     line(name, say(id, note, cx), control)
 }
 
-/// Two lines and a control. In a narrow window the control goes below.
+/// In a narrow window the control goes below.
 fn line(name: impl IntoElement, below: impl IntoElement, control: impl IntoElement) -> Div {
     let text = v_flex()
         .flex_1()

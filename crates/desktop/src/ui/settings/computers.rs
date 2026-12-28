@@ -138,7 +138,6 @@ impl Computers {
         this
     }
 
-    /// Takes over who is in the team. It is in memory, so this costs nothing.
     fn look(&mut self, cx: &mut Context<Self>) {
         self.team = self.shared.backend.computers().into_iter().filter(|c| c.id != HERE).collect();
         cx.notify();

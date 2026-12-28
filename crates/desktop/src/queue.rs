@@ -1,11 +1,11 @@
 use crate::app::{Followup, Way};
 
-/// Whether it can still change its place. What failed, is being sent or may have left stays where it is.
+/// What failed, is being sent or may have left stays where it is.
 pub fn movable(followup: &Followup) -> bool {
     followup.failed.is_none() && !followup.sending && followup.to.as_ref().is_none_or(|(_, way)| *way == Way::Here)
 }
 
-/// Whether it can go into the running turn. A teammate's always waits, and a command is a turn of its own.
+/// Into the running turn. A teammate's always waits, and a command is a turn of its own.
 pub fn joins(followup: &Followup) -> bool {
     movable(followup)
         && followup.from.is_none()
@@ -13,8 +13,7 @@ pub fn joins(followup: &Followup) -> bool {
         && !followup.text.trim_start().starts_with('/')
 }
 
-/// The waiting follow-up that this one stands before, once it moves to another row. None inside when that is the end.
-/// None when nothing would change for the agent.
+/// The one that it stands before once it moves. None inside at the end, None when nothing changes for the agent.
 pub fn before(queue: &[Followup], from: usize, to: usize) -> Option<Option<i64>> {
     let id = queue.get(from).filter(|f| movable(f))?.id;
     let next = |others: Vec<&Followup>, at: usize| others.into_iter().skip(at).find(|f| movable(f)).map(|f| f.id);

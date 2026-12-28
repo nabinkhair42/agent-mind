@@ -164,7 +164,7 @@ pub fn agent(agent: Option<Agent>) -> Icon {
     }
 }
 
-/// How an agent works, by the id of its mode. One that a person made has the sign of an agent.
+/// By the id of the mode. One that a person made has the sign of an agent.
 pub fn mode(id: Option<&str>) -> Icon {
     use assets::IconName::*;
     Icon::new(match id {

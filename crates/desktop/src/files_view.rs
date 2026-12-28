@@ -38,7 +38,6 @@ pub struct FilesView {
     listing: bool,
     /// There are more files than the list can have.
     full: bool,
-    /// A refresh was asked for while the one before still ran.
     list_again: bool,
     wanted: Option<(String, Option<u32>)>,
     shown: Option<Shown>,
@@ -51,10 +50,8 @@ pub struct FilesView {
     colored: Option<Subscription>,
     /// The tree stands in place of the file, where there is no room beside it.
     browsing: bool,
-    /// Markdown is shown as it is written.
     source: bool,
     talk: Entity<Transcript>,
-    /// What a Markdown text here names.
     pub rich: Rich,
     width: Pixels,
     /// Has the focus while there are no lines.
@@ -150,7 +147,6 @@ impl FilesView {
         cx.notify();
     }
 
-    /// Reads the list and the file again. The place in both stays.
     pub fn refresh(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(at) = self.at.clone() else { return };
         self.read(window, cx);
@@ -206,7 +202,6 @@ impl FilesView {
         });
     }
 
-    /// Marks the chosen file in the tree, in open folders.
     fn reveal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some((path, _)) = &self.wanted else { return };
         self.list.0.update(cx, |list, cx| {
@@ -217,7 +212,6 @@ impl FilesView {
         });
     }
 
-    /// The tree stands beside the file. Why there is none, the file says itself.
     fn beside(&self) -> bool {
         !matches!(self.listed, Some(Err(_)))
             && self.width >= theme::WITH_FILE_LIST
@@ -382,7 +376,6 @@ impl FilesView {
             .render_gutter_marker(move |marker, window, cx| {
                 let cover = covers.iter().find(|cover| cover.at == *marker.position());
                 let bars = cover.map(|cover| cover.bars(size, wrap.then_some(room), window, cx)).unwrap_or_default();
-                // The text starts a little after this lane.
                 div()
                     .relative()
                     .size_full()
@@ -462,7 +455,7 @@ mod tests {
             FilesView::new(shared, talk, window, cx)
         });
         view.update_in(cx, |view, window, cx| {
-            view.full = true; // As with the folder before.
+            view.full = true;
             view.show(Some(Root::Here(empty)), window, cx);
             view.refresh(window, cx);
         });

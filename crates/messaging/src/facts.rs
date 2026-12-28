@@ -11,7 +11,6 @@ pub enum Source {
     List,
     /// The provider's own server, or the add-on in the session.
     Server,
-    /// The program that AgentMind runs for the session.
     Own,
 }
 
@@ -73,9 +72,7 @@ pub fn own_facts() -> Vec<Fact> {
     line::lives().into_iter().map(own_fact).chain(asks).collect()
 }
 
-pub fn ours(session: &str) -> bool {
-    line::has(session)
-}
+pub use line::has as ours;
 
 pub(crate) fn own_fact(live: LiveSession) -> Fact {
     let behind = line::behind(&live.session);
@@ -110,9 +107,7 @@ pub(crate) fn fact(homes: &Homes, live: LiveSession) -> Fact {
 }
 
 /// For a stop, when nobody else gave the turn a name: what a session in the background does.
-pub fn turn_of(session: &str) -> Option<String> {
-    claude::job_turn(session)
-}
+pub use claude::job_turn as turn_of;
 
 /// After its person stopped an open session there, it can take nothing until they write in it.
 pub fn waits_there(agent: Agent, session: &str, opened: Option<i64>, stopped: i64) -> bool {
@@ -167,7 +162,6 @@ pub enum GoesOn {
     Alone(bool),
 }
 
-/// `itself` is what `runs_itself` says.
 pub fn way_on(agent: Agent, itself: bool) -> GoesOn {
     match agent {
         Agent::Claude => GoesOn::Together(true),

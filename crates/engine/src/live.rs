@@ -38,7 +38,6 @@ const LOST: Duration = Duration::from_secs(5);
 const NONE: Duration = Duration::from_secs(30);
 /// How far before the end of a transcript the reading begins. Only the last turn matters.
 const BACK: u64 = 1 << 20;
-/// The most that is read at once. The rest follows with the next look.
 const MOST: u64 = 16 << 20;
 /// How long the state of a session can be older than its transcript, in seconds.
 const BEHIND: i64 = 10;
@@ -123,7 +122,6 @@ struct Page {
     file: Turn,
     /// What an agent's own stream tells, and a sign for its thread that somebody still wants it.
     stream: Option<Stream>,
-    /// What the stream told, once it told something.
     streamed: Option<Turn>,
     ask_again: Instant,
     asks: bool,
@@ -305,7 +303,6 @@ impl Page {
         }
     }
 
-    /// Whether the other computer can be asked, and what is known without it.
     fn look_there(&mut self, app: &App) -> Option<Live> {
         let (computer, there) = app.graph().ok()?.store().origin(&self.id).ok()??;
         let near = app.team.one(&computer);
@@ -443,8 +440,7 @@ impl Source {
     }
 }
 
-/// What a session that needs a permission wants to do, from the end of its transcript: a tool that was called and has no
-/// answer yet. None when several run, because nothing says which of them waits.
+/// The one tool that was called and has no answer yet. None when several run, because nothing says which of them waits.
 pub(crate) fn wants(conn: &Connection, session: &str) -> Option<String> {
     let Source { agent, tail, cwd, .. } = Source::find(conn, session)?;
     let mut turn = Turn::default();

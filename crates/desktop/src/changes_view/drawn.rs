@@ -24,7 +24,6 @@ pub(super) fn number(at: &DiffLinePosition) -> (bool, usize) {
     (at.side() == DiffSide::Original, at.line())
 }
 
-/// What can be compared. Each says what it holds and how many files that is, or why it is not possible.
 pub(super) fn compares(this: &Entity<Changes>, cx: &mut App) -> Vec<popup::Row> {
     let changes = this.read(cx);
     let row = |(ix, Scope { compare, title, about })| {
@@ -55,7 +54,7 @@ pub(super) fn compares(this: &Entity<Changes>, cx: &mut App) -> Vec<popup::Row> 
     words::scopes().into_iter().enumerate().map(row).collect()
 }
 
-/// The header of a file. The kit draws the arrow before it and the lines around it.
+/// The kit draws the arrow before it and the lines around it.
 pub(super) fn head(
     file: &File,
     below_closed: bool,
@@ -77,7 +76,7 @@ pub(super) fn head(
         .left(side)
         .right(rems(-0.75))
         .group_hover("head", |d| d.bg(theme.list_hover));
-    // Hides the line below a closed file, which would lie next to the one above this. This header is drawn later.
+    // Hides the line below a closed file, next to the one above this. This header is drawn later.
     let cover = below_closed.then(|| {
         div().absolute().top(rems(-0.25)).mt(px(-2.)).left(side).right(rems(-0.75)).h(px(1.)).bg(theme.title_bar)
     });
@@ -108,7 +107,7 @@ pub(super) fn head(
     div().w_full().min_w_0().child(content)
 }
 
-/// Below the header of a file that has no lines. The row is as wide as the longest line, so the text gets a width of its own.
+/// The row is as wide as the longest line, so the text gets a width of its own.
 pub(super) fn notice(file: &File, width: Pixels, reading: bool, view: &Entity<Changes>, cx: &App) -> AnyElement {
     let quiet = h_flex()
         .w(width)
@@ -148,7 +147,6 @@ pub fn note(title: Option<&'static str>, text: impl Into<SharedString>, cx: &App
         .child(text.max_w(theme::MENU_WIDTH))
 }
 
-/// One quiet line above the content it is about.
 pub fn strip(icon: IconName, text: SharedString, cx: &App) -> impl IntoElement + use<> {
     h_flex()
         .id("strip")
@@ -190,7 +188,7 @@ pub(super) fn loading(cx: &App) -> impl IntoElement + use<> {
         .child(file(0.3, &[0.55, 0.45, 0.65, 0.4]))
 }
 
-/// The state and the name of a file. A name that is too long loses its middle.
+/// A name that is too long loses its middle.
 pub(super) fn about(row: &Row, cx: &App) -> Div {
     let theme = cx.theme();
     let (icon, color) = match row.file.kind {

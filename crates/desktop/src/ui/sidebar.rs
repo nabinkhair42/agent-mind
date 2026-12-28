@@ -19,9 +19,9 @@ use std::sync::Arc;
 use std::time::Duration;
 
 const PAD: Pixels = px(7.);
-/// What stands beside the content of a row: the line of the sidebar, twice CLOSE around the row, its own ring and twice PAD.
+/// Beside the content of a row: the line of the sidebar, twice CLOSE around the row, its own ring and twice PAD.
 const BESIDE: Pixels = px(33.);
-/// How long the pointer rests on a session before its card comes, and how long the card stays on the way to another row.
+/// How long the pointer rests before the card comes, and how long the card stays on the way to another row.
 const REST: Duration = Duration::from_millis(400);
 const LINGER: Duration = Duration::from_millis(120);
 const BUTTON: Pixels = px(22.);

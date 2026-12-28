@@ -36,8 +36,7 @@ pub(super) struct Here {
     pub(super) background: Mutex<Tasks>,
 }
 
-/// Where a new task could start and with which agents, as it was after the last change of this computer's own rows.
-/// Finding that out reads every session, and every teammate asks.
+/// Kept until this computer's own rows change, because it takes reading every session, and every teammate asks.
 pub(super) struct Offer {
     at: Instant,
     change: i64,
@@ -456,7 +455,7 @@ pub(super) fn own(session: &str) -> String {
     format!("session:{session}")
 }
 
-/// The row of something that a teammate named. What this computer got from others is never found.
+/// What this computer got from others is never found.
 fn row(store: &Store, id: &str, kinds: [&str; 2]) -> Reply<i64> {
     let found = store.conn.query_row(
         "SELECT rowid FROM node WHERE id = ?1 AND kind IN (?2, ?3)",

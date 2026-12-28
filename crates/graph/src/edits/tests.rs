@@ -93,3 +93,21 @@ fn edits_of_each_agent_come_from_its_transcript_without_what_failed() {
     );
     assert_eq!(found, [parts("/work/shop/a.rs", &[("1", "2")])]);
 }
+
+#[test]
+fn what_a_copy_has_from_before_counts_once() {
+    let dir = std::env::temp_dir().join(format!("agentmind-edits-copy-{}", std::process::id()));
+    let folder = dir.join(".claude").join("projects").join("shop");
+    std::fs::create_dir_all(&folder).unwrap();
+    let used = |id: &str, old: &str, new: &str| {
+        let input = json!({"file_path":"/work/cart.rs","old_string":old,"new_string":new});
+        json!({"type":"assistant","message":{"content":[{"type":"tool_use","id":id,"name":"Edit","input":input}]}})
+    };
+    let first = format!("{}\n", used("a", "one", "one\ntwo"));
+    let paths = ["old", "copy"].map(|name| folder.join(format!("{name}.jsonl")));
+    std::fs::write(&paths[0], &first).unwrap();
+    std::fs::write(&paths[1], format!("{first}{}\n", used("b", "x", "y"))).unwrap();
+    let found = Wrote(paths.map(|path| path.to_str().unwrap().into()).into()).read(str::to_string).unwrap();
+    std::fs::remove_dir_all(dir).unwrap();
+    assert_eq!(found, [parts("/work/cart.rs", &[("one", "one\ntwo"), ("x", "y")])]);
+}

@@ -25,7 +25,6 @@ pub fn recall<'a>(folders: &'a [Folder], last: Option<&(String, String)>) -> Opt
     same.or_else(|| only(folders.iter().filter(|f| f.path != ALONE))).or_else(|| only(folders.iter()))
 }
 
-/// The projects, and the folders that the person opened for a task, until an agent has worked in them.
 pub fn with_opened(mut folders: Vec<Folder>, opened: &[Folder]) -> Vec<Folder> {
     for new in opened {
         if folders.iter().all(|known| known.path != new.path) {
@@ -39,18 +38,12 @@ fn only<T>(mut all: impl Iterator<Item = T>) -> Option<T> {
     all.next().filter(|_| all.next().is_none())
 }
 
-/// Whether a new session can go on from this one: where that is certain to work, and on this computer.
+/// Only where that is certain to work, and on this computer.
 pub fn forks(session: &Session) -> bool {
-    session.computer.is_none() && can_fork(session)
+    session.computer.is_none() && session.copies
 }
 
-/// The same on the session's own computer.
-pub fn can_fork(session: &Session) -> bool {
-    session.copies
-}
-
-/// The agents that AgentMind can start a task with, in the order of the menu. Which of them can on one computer, `App::can_start`
-/// says.
+/// In the order of the menu. Which of them can on one computer, `App::can_start` says.
 pub const STARTS: [Agent; 8] = [
     Agent::Claude,
     Agent::Codex,
@@ -62,7 +55,7 @@ pub const STARTS: [Agent; 8] = [
     Agent::Copilot,
 ];
 
-/// The other agents that can go on with the work of a session, on its own computer. `installed` are those of this one.
+/// Those that can go on with its work, on its own computer. `installed` are those of this one.
 pub fn next_agents(session: &Session, installed: &[Agent]) -> Vec<Agent> {
     let there = match (&session.computer, &session.folder) {
         (Some(_), _) => &session.others,
@@ -72,14 +65,14 @@ pub fn next_agents(session: &Session, installed: &[Agent]) -> Vec<Agent> {
     STARTS.into_iter().filter(|agent| there.contains(agent) && Some(*agent) != session.agent).collect()
 }
 
-/// One of them for a session of this computer: the one that the person chose last comes first.
+/// For a session of this computer: the one that the person chose last comes first.
 pub fn next_agent(session: &Session, installed: &[Agent], last: &str) -> Option<Agent> {
     let others = if session.computer.is_none() { next_agents(session, installed) } else { Vec::new() };
     others.iter().find(|agent| agent.name() == last).or(others.first()).copied()
 }
 
-/// The words with which a task goes on with the session of this `name`, and what the box held below them. `before` is the
-/// name of the one that stood there: when nothing was written to it, the new one takes its place.
+/// `held` is what the box had. `before` is the name of the one that stood there: when nothing was written to it, the
+/// new one takes its place.
 pub fn go_on_with(name: &str, held: &str, before: Option<&str>) -> String {
     let words = |name: &str| format!("{GOES_ON}{name}");
     let held = held.trim();
@@ -128,7 +121,7 @@ pub fn too_long(task: &str) -> Option<String> {
     (task.len() > MAX_BYTES).then(|| "This is too long. Keep it under 30,000 characters.".into())
 }
 
-/// Why a task cannot start now, in words. None also for an empty box, which speaks for itself.
+/// None also for an empty box, which speaks for itself.
 pub fn obstacle(computer: &Computer, folders: &Reply<Vec<Folder>>, chosen: bool, task: &str) -> Option<String> {
     let here = computer.id == HERE;
     Some(match folders {
@@ -143,7 +136,7 @@ pub fn obstacle(computer: &Computer, folders: &Reply<Vec<Folder>>, chosen: bool,
     })
 }
 
-/// The model and the effort that the person chose for an agent. None leaves it to the agent.
+/// None leaves it to the agent.
 #[derive(Clone, PartialEq, Debug, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Picked {
@@ -152,7 +145,7 @@ pub struct Picked {
 }
 
 impl Picked {
-    /// What is left of it with the models that there are now. Until they are read, it stands as it is.
+    /// Until the models are read, it stands as it is.
     pub fn among(&self, list: Option<&Reply<Vec<Model>>>) -> Self {
         let models = match list {
             None => return self.clone(),
@@ -205,7 +198,7 @@ pub fn works_with(session: &Session, models: &[Model]) -> Picked {
     Picked { model: model.cloned(), effort: session.effort.clone() }
 }
 
-/// The strengths of a model, weakest first. An agent can list them in any order.
+/// Weakest first. An agent can list them in any order.
 pub fn strengths(model: &Model) -> Vec<String> {
     const KNOWN: [&str; 8] = ["none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra"];
     let rank = |effort: &String| KNOWN.iter().position(|known| known == effort);
@@ -216,7 +209,7 @@ pub fn strengths(model: &Model) -> Vec<String> {
     all
 }
 
-/// The models that a menu shows at once, and the rest: those of which there is a newer one, and what is beyond six.
+/// What a menu shows at once, and the rest: those of which there is a newer one, and what is beyond six.
 pub fn main_models(all: &[Model]) -> (Vec<&Model>, Vec<&Model>) {
     const MAIN: usize = 6;
     if all.len() <= MAIN {

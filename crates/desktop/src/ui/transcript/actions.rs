@@ -10,7 +10,7 @@ use crate::ui::{OpenSession, Shared, StopEditing};
 use agentmind_desktop::app::Choice;
 use agentmind_desktop::drafts::whole;
 use agentmind_desktop::graph::{Place, Session};
-use agentmind_desktop::task::{can_fork, too_long};
+use agentmind_desktop::task::too_long;
 use agentmind_desktop::words;
 use gpui_kit::assets::IconName as Lucide;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
@@ -20,7 +20,7 @@ use gpui_kit::*;
 use std::time::{Duration, Instant};
 
 const WARNING: &str = "The chat goes on from here in a new session. This one keeps its later messages.";
-/// How long to wait until a session that just began has been read, and how often to look.
+/// For a session that just began to be read.
 const PATIENCE: Duration = Duration::from_secs(30);
 const LOOK: Duration = Duration::from_millis(200);
 
@@ -274,7 +274,6 @@ impl Transcript {
         }
     }
 
-    /// The row has another height now. What stands above it does not move.
     fn hold(&mut self, key: i64, cx: &mut Context<Self>) {
         if let Some(ix) = self.rows.iter().position(|row| row.key == key && row.done.is_none()) {
             self.resize(ix..ix + 1, 1, true, cx);
@@ -282,7 +281,6 @@ impl Transcript {
         cx.notify();
     }
 
-    /// `now` is the session in which the chat goes on, when the edit was sent.
     fn edited(&mut self, now: Option<String>, window: &mut Window, cx: &mut Context<Self>) {
         self.put_away(cx);
         let Some(now) = now else { return cx.emit(Edited) };
@@ -330,7 +328,7 @@ pub fn pencil(row: &Row, view: &Entity<Transcript>, cx: &App) -> Option<Button> 
 
 pub fn more(row: &Row, view: &Entity<Transcript>, cx: &App) -> Option<(AnyElement, bool)> {
     let this = view.read(cx);
-    let (at, session) = row.at.clone().zip(this.now.clone().filter(|session| can_fork(session)))?;
+    let (at, session) = row.at.clone().zip(this.now.clone().filter(|session| session.copies))?;
     let icon = session_menu::face(What::Fork, &session.id, &this.shared).1;
     let why = if session.computer.is_some() {
         Some("On another device")
@@ -366,7 +364,6 @@ mod tests {
     use super::*;
     use crate::ui::results::tests::session;
     use agentmind_desktop::BODY;
-    // The kit has a `test` of its own.
     use core::prelude::v1::test;
 
     #[gpui_kit::test]

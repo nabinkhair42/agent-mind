@@ -34,7 +34,6 @@ fn subagents_add_edits_to_the_session_that_started_them() {
     std::fs::remove_dir_all(dir).unwrap();
 }
 
-/// Every sub-agent: its task, its state and what it was started as, when it started, and which one started it.
 fn agents(store: &Store) -> Vec<String> {
     column(
         store,
@@ -178,7 +177,6 @@ fn a_graph_from_before_subagents_reads_only_them_again() {
         found.into_iter().map(|(agent, path)| ingester.file(store, agent, &path).unwrap()).collect::<Vec<_>>()
     };
     scan(&mut store);
-    // As that version left it.
     store
         .conn
         .execute_batch(

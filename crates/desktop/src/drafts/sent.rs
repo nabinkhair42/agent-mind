@@ -1,6 +1,3 @@
-//! A text that left the box, until the agent's own record shows it: on its way to the queue, in the queue, and in the
-//! conversation before the record has it.
-
 use super::{Drafts, Mentioned, joined, plain, whole};
 use crate::app::{Choice, Followup};
 use crate::graph::{Agent, Session, State};
@@ -9,7 +6,7 @@ use crate::task::Picked;
 use crate::words;
 use std::sync::Arc;
 
-/// For so many seconds a text stands in the conversation although nobody has taken it. Then it waits on the tray.
+/// In seconds. So long a text stands in the conversation although nobody has taken it. Then it waits on the tray.
 const SOON: i64 = 10;
 
 #[derive(Clone, Default)]
@@ -19,29 +16,25 @@ pub(super) struct Sent {
     id: Option<i64>,
     pub(super) text: String,
     named: Vec<Mentioned>,
-    /// All of it as it may be shown, and its `plain` words.
+    /// As it may be shown.
     shown: String,
     plain: Arc<str>,
-    /// It goes into the running turn.
     now: bool,
-    /// The model that was in the box.
     pub(super) choice: Choice,
     at: i64,
     /// The person's last message in the conversation before this one. `i64::MIN` before the first.
     after: Option<i64>,
-    /// It stood in the conversation already, and does not go back to the tray for a moment.
+    /// It stood in the conversation already, so it does not go back to the tray for a moment.
     near: bool,
     /// The agent rested when it went out, so the next turn is about it.
     begins: bool,
-    /// The agent's own record shows it.
     seen: bool,
     /// Since when the queue no longer has it.
     gone: Option<i64>,
-    /// It begins the session of somebody else, who goes on with the work. So it is for no queue.
+    /// It begins the session of somebody else, so it is for no queue.
     start: Option<(Another, Start)>,
 }
 
-/// Who goes on with the work of a session, in a session of its own.
 #[derive(Clone, PartialEq, Debug)]
 pub struct Another {
     pub agent: Agent,
@@ -59,12 +52,11 @@ enum Start {
 }
 
 impl Sent {
-    /// It is for the queue, and not there yet.
     fn unqueued(&self) -> bool {
         self.id.is_none() && self.start.is_none()
     }
 
-    /// The session that it begins is not known yet. What is written after it is for that one.
+    /// What is written after it is for the session that it begins.
     fn starts(&self) -> bool {
         self.id.is_none() && matches!(self.start, Some((_, Start::Asked | Start::Runs)))
     }
@@ -77,7 +69,6 @@ impl Sent {
 pub struct Next {
     pub text: String,
     pub named: Vec<Mentioned>,
-    /// It goes into the running turn.
     pub now: bool,
     pub choice: Choice,
 }
@@ -93,15 +84,13 @@ pub struct Look<'a> {
     pub now: i64,
 }
 
-/// A message that stands in the conversation before the agent's own record has it.
 #[derive(Clone, PartialEq, Debug)]
 pub struct Pending {
     /// Below zero, so that it is no message of the record.
     pub key: i64,
     pub text: String,
-    /// Its state. Empty when the agent has it.
+    /// Empty when the agent has it.
     pub says: String,
-    /// As in `Sent`, and when it was written.
     pub begins: bool,
     pub at: i64,
     /// The agent that goes on with the conversation from this message on.
@@ -109,29 +98,25 @@ pub struct Pending {
 }
 
 impl Pending {
-    /// Whether what the agent does now is about it, in a turn that runs since `since`. The agent often starts on it before
-    /// it says that it has it.
+    /// `since` is when the turn began. The agent often starts on a message before it says that it has it.
     pub fn is_of(&self, since: Option<i64>) -> bool {
         self.says.is_empty() || self.begins || since.is_some_and(|since| since >= self.at)
     }
 }
 
 impl Drafts {
-    /// The texts that left the box and that neither the queue nor an agent has.
     pub(super) fn unsaved(&self, key: &str) -> impl Iterator<Item = &Sent> {
         let list = self.sent.get(key).into_iter().flatten();
         list.filter(|s| s.id.is_none() && !matches!(s.start, Some((_, Start::Runs))))
     }
 
-    /// The text leaves the box, with the model that stood there.
     pub fn leave(&mut self, key: &str, text: String, named: Vec<Mentioned>, now: bool, choice: Choice, at: i64) {
         self.texts.remove(key);
         self.problems.remove(key);
         self.push(key, text, named, now, choice, at);
     }
 
-    /// The text begins the session of somebody else, who goes on with the work of this one. Returns the id for `runs` and
-    /// `did_not_start`.
+    /// The text begins the session of somebody else. Returns the id for `runs` and `did_not_start`.
     pub fn leave_to(&mut self, key: &str, another: Another, text: String, named: Vec<Mentioned>, at: i64) -> i64 {
         self.problems.remove(key);
         let sent = self.push(key, text, named, false, Choice::default(), at);
@@ -139,7 +124,7 @@ impl Drafts {
         -sent.nr
     }
 
-    /// The first text of a session that has just started. Its agent has it, and the record can show it a moment later.
+    /// Its agent has the text already, and the record can show it a moment later.
     pub fn began(&mut self, key: &str, text: String, named: Vec<Mentioned>, at: i64) {
         let sent = self.push(key, text, named, false, Choice::default(), at);
         (sent.id, sent.gone, sent.begins) = (Some(-sent.nr), Some(at), true);
@@ -180,13 +165,11 @@ impl Drafts {
         sent.start.as_mut().map(|(_, start)| start)
     }
 
-    /// The agent has the text that begins its session.
     pub fn runs(&mut self, key: &str, id: i64) {
         self.begun(key, id).into_iter().for_each(|start| *start = Start::Runs);
     }
 
-    /// The session of the other one did not come. The text stands on the tray with the reason, unless the agent has it. Those
-    /// behind it come back into the box.
+    /// The text stands on the tray with the reason, unless the agent has it. Those behind it come back into the box.
     pub fn did_not_start(&mut self, key: &str, id: i64, why: String) {
         // Without it the session is there already, and says itself what went wrong.
         let Some(start) = self.begun(key, id) else { return };
@@ -198,14 +181,13 @@ impl Drafts {
         self.back(key, |s| s.nr > -id);
     }
 
-    /// Takes a text that did not start its session off the tray, to send it again or not at all.
     pub fn take_failed(&mut self, key: &str, id: i64) -> Option<(Another, String, Vec<Mentioned>)> {
         let sent = self.sent.get_mut(key)?.extract_if(.., |s| s.nr == -id && s.failed()).next()?;
         sent.start.map(|(another, _)| (another, sent.text, sent.named))
     }
 
-    /// Another session goes on with the work of this one. It gets what waits in the box, the text that began it and those
-    /// behind that.
+    /// Another session goes on with the work. It gets what waits in the box, the text that began it and those behind
+    /// that.
     pub fn move_to(&mut self, from: &str, to: &str) {
         self.others.remove(from);
         if let Some(text) = self.texts.remove(from) {
@@ -243,7 +225,7 @@ impl Drafts {
         next
     }
 
-    /// The text that was `next` is in the queue, with all that the agent gets.
+    /// `whole` is all that the agent gets.
     pub fn queued(&mut self, key: &str, id: i64, whole: &str) {
         let Some(list) = self.sent.get_mut(key) else { return };
         // The queue can have been looked at in between.
@@ -254,7 +236,7 @@ impl Drafts {
         }
     }
 
-    /// `next` was refused, so it and those behind it come back into the box.
+    /// `next` was refused, so those behind it come back too.
     pub fn came_back(&mut self, key: &str, why: String) {
         let starts = self.sent.get(key).into_iter().flatten().find(|s| s.starts()).map(|s| s.nr);
         self.back(key, |s| starts.is_none_or(|starts| s.nr < starts));
@@ -262,7 +244,6 @@ impl Drafts {
         self.trouble(key, why);
     }
 
-    /// Those that nobody has yet come back into the box.
     fn back(&mut self, key: &str, these: impl Fn(&Sent) -> bool) {
         let Some(list) = self.sent.get_mut(key) else { return };
         let texts: Vec<_> = list.extract_if(.., |s| s.unqueued() && these(s)).map(|s| s.text).collect();
@@ -279,7 +260,6 @@ impl Drafts {
         }
     }
 
-    /// The person removed a follow-up, so it did not go out.
     pub fn forget(&mut self, key: &str, id: i64) {
         self.stays(key);
         if let Some(list) = self.sent.get_mut(key) {
@@ -287,13 +267,13 @@ impl Drafts {
         }
     }
 
-    /// The latest follow-up that is followed here. Zero when there is none.
+    /// Zero when there is none.
     pub fn newest(&self, key: &str) -> i64 {
         self.sent.get(key).into_iter().flatten().filter_map(|s| s.id).max().unwrap_or(0)
     }
 
-    /// Where each follow-up of a session stands: on the tray while it waits for something or needs the person, and in the
-    /// conversation from the moment on that the agent takes it. Never in both, and never nowhere.
+    /// On the tray while it waits for something or needs the person, and in the conversation from the moment on that
+    /// the agent takes it. Never in both, and never nowhere.
     pub fn look(&mut self, look: &Look) -> (Vec<Followup>, Vec<Pending>) {
         let Look { session, queue, now, .. } = *look;
         let edited = self.edits.get(&session.id).map(|edit| edit.followup);

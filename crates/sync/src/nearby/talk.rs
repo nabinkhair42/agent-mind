@@ -53,7 +53,6 @@ fn why(conn: &Connection, e: Error) -> Why {
     }
 }
 
-/// What the computer that shows the code says, until the code was right.
 #[derive(Serialize, Deserialize)]
 pub(crate) enum Turn {
     /// Its half of the key exchange. A second one means that the code was wrong.
@@ -62,7 +61,6 @@ pub(crate) enum Turn {
     Right([u8; 32]),
 }
 
-/// Waits for a computer that calls to say how many its team has.
 pub(super) async fn greet(incoming: Incoming) -> Option<(Line, usize)> {
     let greeting = async {
         let conn = incoming.await?;

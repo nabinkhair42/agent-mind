@@ -40,10 +40,9 @@ impl Composer {
         }
     }
 
-    fn permit(&mut self, answer: Answer, cx: &mut Context<Self>) {
-        let Some((session, asked)) = self.id().zip(self.permission.as_ref().map(|asked| asked.id.clone())) else {
-            return;
-        };
+    /// `asked` is the question that the person saw. Another one can have come since, and must not get this answer.
+    fn permit(&mut self, asked: String, answer: Answer, cx: &mut Context<Self>) {
+        let Some(session) = self.id() else { return };
         self.answering = Some(asked.clone());
         let shared = self.shared.clone();
         shared.drafts().forgive(&session);
@@ -59,22 +58,18 @@ impl Composer {
                 let _ = this.update(cx, |this, _| this.answering.take_if(|answering| *answering == asked));
                 return;
             };
-            {
-                let _ = this.update(cx, |this, cx| {
-                    this.answering.take_if(|answering| *answering == asked);
-                    this.answered = false;
-                    // When somebody else was first, the question is gone and there is nothing to say.
-                    if this.permission.as_ref().is_some_and(|still| still.id == asked) {
-                        shared
-                            .drafts()
-                            .trouble(&session, format!("Your answer did not arrive. {}", words::plainly(&why)));
-                    }
-                    if let Some(asking) = this.asking_words.as_ref().filter(|asking| asking.read(cx).id == asked) {
-                        asking.update(cx, |asking, _| asking.sent = false);
-                    }
-                    cx.notify();
-                });
-            }
+            let _ = this.update(cx, |this, cx| {
+                this.answering.take_if(|answering| *answering == asked);
+                this.answered = false;
+                // When somebody else was first, the question is gone and there is nothing to say.
+                if this.permission.as_ref().is_some_and(|still| still.id == asked) {
+                    shared.drafts().trouble(&session, format!("Your answer did not arrive. {}", words::plainly(&why)));
+                }
+                if let Some(asking) = this.asking_words.as_ref().filter(|asking| asking.read(cx).id == asked) {
+                    asking.update(cx, |asking, _| asking.sent = false);
+                }
+                cx.notify();
+            });
         })
         .detach();
     }
@@ -99,8 +94,9 @@ impl Composer {
                 let (id, all, before) = (asked.id.clone(), all.clone(), self.shared.said.clone());
                 let session = self.id().unwrap_or_default();
                 let asking = cx.new(|cx| Asking::new(id, all, open, window, cx).keeps(session, before, window, cx));
-                cx.subscribe(&asking, |this, _, Answered(all): &Answered, cx| {
-                    this.permit(Answer::Says(all.clone()), cx)
+                let seen = asked.id.clone();
+                cx.subscribe(&asking, move |this, _, Answered(all): &Answered, cx| {
+                    this.permit(seen.clone(), Answer::Says(all.clone()), cx)
                 })
                 .detach();
                 asking
@@ -158,27 +154,22 @@ impl Composer {
                 .child(div().flex_none().child("For this session:"))
                 .child(div().flex_1().min_w_0().child(secret::whole("lasting-rule", rule, cx)))
         });
+        let press = |answer: Answer| {
+            let id = asked.id.clone();
+            cx.listener(move |this, _, _, cx| this.permit(id.clone(), answer.clone(), cx))
+        };
         let answers = asked.open.then(|| {
             h_flex()
                 .justify_end()
                 .flex_wrap()
                 .gap(theme::CLOSE)
-                .child(
-                    small_button("deny", "Deny", cx)
-                        .disabled(done)
-                        .on_click(cx.listener(|this, _, _, cx| this.permit(Answer::Deny, cx))),
-                )
+                .child(small_button("deny", "Deny", cx).disabled(done).on_click(press(Answer::Deny)))
                 .children(asked.lasting.is_some().then(|| {
                     small_button("allow-session", "Allow for this session", cx)
                         .disabled(done)
-                        .on_click(cx.listener(|this, _, _, cx| this.permit(Answer::AllowSession, cx)))
+                        .on_click(press(Answer::AllowSession))
                 }))
-                .child(
-                    small_button("allow", "Allow", cx)
-                        .primary()
-                        .disabled(done)
-                        .on_click(cx.listener(|this, _, _, cx| this.permit(Answer::Allow, cx))),
-                )
+                .child(small_button("allow", "Allow", cx).primary().disabled(done).on_click(press(Answer::Allow)))
         });
         let card = v_flex()
             .id("permission")

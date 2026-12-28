@@ -81,7 +81,9 @@ fn hears(store: &Store, homes: &Homes, teller: &str, number: i64, back: bool) ->
 
 pub(crate) fn report(store: &Store) -> Res<()> {
     for one in store.reports(&in_shell())? {
-        let text = signed("Follow-up", &one.from, secrets::clean(&one.says).as_ref())? + BY_AGENT;
+        // `check` refuses it, and then nobody hears anything any more.
+        let says = secrets::clean(&one.says).replace('\0', "");
+        let text = signed("Follow-up", &one.from, &says)? + BY_AGENT;
         change(store, &one.to, |db| {
             if db.execute("UPDATE follow_up SET back = NULL WHERE id = ?1 AND back = 1", [one.number])? > 0 {
                 let sql = "INSERT INTO follow_up(session, text, told, at) VALUES (?1, ?2, ?3, unixepoch())";

@@ -1,5 +1,5 @@
-//! One AgentMind at a time, and a newer one takes the place of an older one. A second start asks the first through a file
-//! in the data folder, which only this person can open: it holds the version that wants to start.
+//! A second start asks the first for its place through a file in the data folder, which only this person can open. It
+//! holds the version that wants to start.
 
 use crate::agents::Folders;
 use crate::app::{App, Reply, text};
@@ -11,7 +11,6 @@ use std::time::{Duration, Instant};
 
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
-/// Between two looks of the one that runs, and of the one that waits.
 const LOOK: Duration = Duration::from_millis(500);
 const WAIT: Duration = Duration::from_millis(50);
 

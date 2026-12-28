@@ -85,7 +85,6 @@ fn every_agents_transcript_tells_what_runs_and_when_it_is_over() {
     for (agent, rows) in sessions {
         let live = |count: usize| after(agent, &rows[..count]).live(9);
         assert_eq!((live(1).doing, live(1).since), (Some(Doing::Works), Some(1)), "{agent:?}");
-        // It is over when it stands there, and stays as a step.
         assert_eq!((live(2).doing, live(2).steps[0].step.more.as_str()), (Some(Doing::Works), "I look."), "{agent:?}");
         assert_eq!((live(3).doing, live(3).steps[1].runs), (ran("ls"), true), "{agent:?}");
         assert_eq!(
@@ -311,7 +310,6 @@ fn a_question_stands_there_until_somebody_answers_it() {
     turn.take(Did::Wants(permission("p2", "Write", &write)), 2);
     let live = turn.live(3);
     let first = live.permission.clone().unwrap();
-    // Everything that would happen, and not only the first line of it.
     assert_eq!(
         (live.doing, first.open, first.kind, first.text.as_str()),
         (Some(Doing::Asks), true, Kind::Ran, "rm -r target\nls\nrun_in_background: true")

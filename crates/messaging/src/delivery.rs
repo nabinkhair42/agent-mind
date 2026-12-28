@@ -176,7 +176,6 @@ pub(super) struct Words<'a> {
     /// The same one never arrives twice.
     pub key: &'a str,
     pub text: &'a str,
-    /// The turn that runs reads it, and it does not wait for the next one.
     pub now: bool,
     pub pictures: &'a [Sent],
     pub choice: &'a Choice,

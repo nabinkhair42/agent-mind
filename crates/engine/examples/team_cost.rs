@@ -316,7 +316,7 @@ impl Runs {
         writeln!(self.engines.get_mut(&me).unwrap().ask, "{what}").unwrap();
     }
 
-    /// The next line that fits. Fails after ten minutes.
+    /// Fails after ten minutes.
     fn next(&mut self, fits: impl Fn(usize, &[String]) -> bool) -> (usize, Vec<String>) {
         if let Some(ix) = self.early.iter().position(|(me, words)| fits(*me, words)) {
             return self.early.remove(ix);
@@ -593,7 +593,6 @@ fn usage() -> [f64; 5] {
     [0.0; 5]
 }
 
-/// One computer, with a window that reads what a real one would.
 fn engine(how: &str, port: u16, home: &Path) {
     let (handle, told) = (Handle::default(), Arc::new(AtomicU64::new(0)));
     let app = Arc::new(App::open_on(folders(home), direct(port, &handle)).unwrap());

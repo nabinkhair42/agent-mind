@@ -403,7 +403,6 @@ fn version_1_is_read_from_its_own_tables() {
     assert_eq!(column(&store, "SELECT label FROM node WHERE kind = 'commit'"), ["1a2b3c4 Add coupons"]);
     let used = "SELECT body FROM node WHERE kind = 'session'";
     assert_eq!(column(&store, used), ["openai/gpt-6-sol\nhigh"]);
-    // A graph from before it knew models looks for them once.
     store
         .conn
         .execute_batch("UPDATE node SET body = '' WHERE kind = 'session'; UPDATE source SET used = NULL")
@@ -529,7 +528,6 @@ fn sessions_and_subagents_are_read_from_the_database_as_they_grow() {
     assert_eq!(column(&store, "SELECT body FROM node WHERE kind = 'submessage'"), ["sub says"]);
     message("msg_s2", "ses_two", "idle", 2, 1798091450000, json!({"outcome":"succeeded"}));
     session("ses_two", Some("ses_one"), "", 1798091450000);
-    // A graph from before sub-agents.
     store.conn.execute_batch("DELETE FROM edge WHERE src = 'subagent:ses_one/ses_four'; DELETE FROM node WHERE id = 'subagent:ses_one/ses_four'").unwrap();
     assert!(read(&mut ingester, &mut store, &db).unwrap() && !read(&mut ingester, &mut store, &db).unwrap());
     assert_eq!(column(&store, agents), [&format!("{lead}ended|explore|part_of session:ses_one"), below]);

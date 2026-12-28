@@ -13,7 +13,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
-/// Between two looks at the import, while it reads and otherwise. It can also be started elsewhere.
+/// It can also be started elsewhere.
 const FAST: Duration = Duration::from_millis(300);
 const SLOW: Duration = Duration::from_secs(1);
 
@@ -46,7 +46,7 @@ impl Imports {
         Self { shared, folder: None, import: None, seen: false, _measuring: measuring, _importing: importing }
     }
 
-    /// Keeps the import up to date while the page is open. `again` first asks for another look.
+    /// `again` first asks for another look.
     fn follow(backend: Arc<Backend>, mut again: bool, cx: &mut Context<Self>) -> Task<()> {
         cx.spawn(async move |this, cx| {
             loop {

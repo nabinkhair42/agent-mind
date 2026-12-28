@@ -1,5 +1,3 @@
-//! How the rows look that stand before a message: what the agent did, thought and said on the way to it.
-
 use super::prose::text_of;
 use super::rows::{Done, Row, Shown, What, joined};
 use super::{OpenFile, Transcript, todos};
@@ -74,7 +72,6 @@ pub(super) fn done(rows: &[Row], ix: usize, done: &Done, view: &Entity<Transcrip
                 .child(secret::line("worked", label, cx))
                 .children(done.open.map(parts::chevron));
             let place = place.when(done.depth > 0, |d| d.pl(theme::SMALL_ICON + theme::CLOSE));
-            // As high as the button, because the one can become the other.
             if done.open.is_some() {
                 place.flex().child(unfolds(row, done, view, label.to_string()).child(words))
             } else {
@@ -133,7 +130,7 @@ fn step(place: Div, step: &Shown, rows: &[Row], ix: usize, done: &Done, view: &E
     let row = &rows[ix];
     let next = rows.get(ix + 1);
     let quiet = cx.theme().muted_foreground;
-    // They stay until the whole is there.
+    // The last lines stay until the whole is there.
     let came = next
         .filter(|_| done.open == Some(true))
         .and_then(|next| next.done.as_ref())

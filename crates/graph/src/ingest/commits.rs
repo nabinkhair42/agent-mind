@@ -117,14 +117,15 @@ impl Ingester {
         Ok(())
     }
 
-    /// Every commit git still knows of, including amended ones and those of removed branches.
+    /// Also amended ones and those of removed branches.
     fn log(&mut self, root: &str, from: i64, to: i64) -> Res<&[Commit]> {
         let repository = main_folder(root);
         let known = self.logs.get(&repository);
         if known.is_none_or(|log| from < log.since || to > log.asked) {
             let since = known.map_or(from, |log| log.since.min(from)) - 30 * 86400;
             let asked = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64);
-            let since_arg = format!("--since=@{since}");
+            // Git takes a smaller number for another kind of date, and then shows no commits.
+            let since_arg = format!("--since=@{}", since.max(100_000_000));
             let out =
                 self.git(root, &["log", "--all", "--reflog", "--no-show-signature", "--format=%ct %H %s", &since_arg])?;
             let commit = |line: &str| {

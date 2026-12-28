@@ -96,8 +96,7 @@ fn what_nobody_can_answer_is_refused_and_an_answer_counts_once() {
     assert_eq!(now.hear(&ask(6, "t", run, json!({ "itemId": "c", "command": "ls" }))), decline, "no page shows it");
 }
 
-/// What the real Codex said: all that a page hears, whether it asked, and how it ended. Each recording can have several
-/// programs, and each says hello first.
+/// What the real Codex said. Each recording can have several programs, and each says hello first.
 fn real(name: &str) -> (Vec<Did>, bool, Vec<Note>, Now) {
     let file = format!("{}/tests/real/codex-0.180.0/{name}.jsonl", env!("CARGO_MANIFEST_DIR"));
     let (mut now, mut notes, mut told, mut asked, mut opens) = (Now::new(), Vec::new(), Vec::new(), false, Value::Null);
@@ -160,7 +159,6 @@ fn the_real_program_is_understood() {
     assert!(says(&told, "ready") && notes == [read(), read()], "{notes:?}");
     let (told, asked, notes) = ended("permission");
     assert!(asked && says(&told, "Created") && notes == [read()], "{notes:?}");
-    // Twice stopped, once in the middle of a command, and then it goes on.
     let (told, _, notes) = ended("stop");
     assert_eq!((told.iter().filter(|did| **did == Did::Over).count(), notes.len()), (3, 3));
     assert!(says(&told, "after") && !notes.iter().any(|note| matches!(note, Note::Failed(..))));
@@ -168,7 +166,6 @@ fn the_real_program_is_understood() {
     let word = |text: &str| Did::Word(text.into());
     assert!(says(&told, "back") && told.contains(&word("Reconnecting… 1/5")) && notes == [read(), read()]);
 
-    // Without a connection it works on, and says why nothing comes.
     let (told, _, _, now) = real("offline");
     assert!(now.busy() && told.contains(&word("Reconnecting… 5/5")), "{told:?}");
     let mut turn = Turn::default();

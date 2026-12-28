@@ -116,7 +116,6 @@ fn cut(store: &Store, homes: &Homes, message: &Message, text: &str, choice: &Cho
             let folder = known_project(store, &message.cwd)?;
             match claude_copy(store, homes, message, &folder, ends)? {
                 Some((copy, transcript)) => (copy, Some(transcript)),
-                // Nothing was said before it.
                 None => return start_in(store, homes, agent, &folder, account.as_ref(), text, choice),
             }
         }

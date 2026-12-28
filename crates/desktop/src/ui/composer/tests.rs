@@ -259,3 +259,34 @@ fn another_account_is_offered_only_until_somebody_goes_on(cx: &mut TestAppContex
     assert_eq!(offers(cx), 0);
     let _ = std::fs::remove_dir_all(data);
 }
+
+#[gpui_kit::test]
+fn an_answer_goes_to_the_question_that_was_seen(cx: &mut TestAppContext) {
+    let data = std::env::temp_dir().join(format!("agentmind-seen-{}", std::process::id()));
+    let (composer, cx) = resting(&data, Session::default(), cx);
+    let question = |id: &str| Permission {
+        id: id.into(),
+        open: true,
+        lasting: None,
+        question: true,
+        kind: Kind::Used,
+        about: String::new(),
+        text: String::new(),
+        asks: vec![AskedQuestion { text: "Which one?".into(), own: true, ..AskedQuestion::default() }],
+        reads: Vec::new(),
+    };
+    composer.update(cx, |composer, cx| composer.asks(Some(question("a")), true, cx));
+    cx.run_until_parked();
+    let answering = composer.update(cx, |composer, cx| {
+        composer.asks(Some(question("b")), true, cx);
+        composer
+            .asking_words
+            .clone()
+            .unwrap()
+            .update(cx, |_, cx| cx.emit(crate::ui::composer::asking::Answered(Vec::new())));
+        composer.answering.clone()
+    });
+    assert_eq!(answering, None, "nothing is sent before the event arrived");
+    assert_eq!(composer.read_with(cx, |composer, _| composer.answering.clone()).as_deref(), Some("a"));
+    let _ = std::fs::remove_dir_all(data);
+}

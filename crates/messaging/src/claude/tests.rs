@@ -45,7 +45,6 @@ fn an_answer_reaches_only_the_question_it_is_for() {
     open::permit(&data, "s", "q3", &Answer::AllowSession).unwrap();
     assert!(waits.join().unwrap().contains(r#""destination":"session""#));
 
-    // Only one in the background can be stopped as a whole.
     note_job("s", Some((7, None)));
     assert_eq!(job_turn("s").as_deref(), Some("job-7"));
     note_job("s", None);
@@ -58,7 +57,6 @@ fn it_goes_on_in_the_last_mode_and_never_without_any_check() {
     let mode = |modes: &[Mode]| super::mode(modes, false).to_string();
     assert_eq!(mode(&[]), "default");
     assert_eq!(mode(&read(&[prompt("auto"), prompt("acceptEdits")])), "acceptEdits");
-    // Chosen after the last prompt. What a person writes about modes is not one.
     let chosen = json!({ "type": "permission-mode", "permissionMode": "plan" });
     let said = json!({ "type": "assistant", "message": { "content": r#"{"permissionMode":"auto"}"# } });
     let mut helper = prompt("auto");

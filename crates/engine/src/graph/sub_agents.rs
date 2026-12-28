@@ -10,7 +10,7 @@ use std::collections::HashMap;
 pub struct SubAgent {
     pub id: String,
     pub task: String,
-    /// What it was started as, such as `Explore`. Can be empty.
+    /// Such as `Explore`. Can be empty.
     pub role: String,
     pub state: SubAgentState,
     /// In seconds since 1970, or 0 when not known.

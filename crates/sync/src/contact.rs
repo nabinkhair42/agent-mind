@@ -126,7 +126,6 @@ impl Team {
         }
     }
 
-    /// Ends, returning the id, when the computer is no longer in the team.
     async fn keep_up(self: Arc<Self>, id: String) -> Option<String> {
         tokio::join!(self.keep_in_touch(&id), self.keep_synced(&id));
         held(&self.near).remove(&id);
@@ -168,13 +167,22 @@ impl Team {
 
     pub(crate) async fn follow(&self, id: &str, called: &Notify) -> Result<Link, Unclear> {
         let new = matches!(self.peer(id).await, Ok(Some(peer)) if peer.synced_at.is_empty());
-        let conn = tokio::select! {
-            conn = async {
-                let _place = if new { self.meeting.acquire().await.ok() } else { None };
-                self.connect(id, ASK).await
-            } => conn,
-            // It is back, maybe at another address than the one being tried.
-            _ = called.notified() => self.connect(id, ASK).await,
+        let first = async {
+            let _place = if new { self.meeting.acquire().await.ok() } else { None };
+            self.connect(id, ASK).await
+        };
+        tokio::pin!(first);
+        let conn = loop {
+            tokio::select! {
+                conn = &mut first => break conn,
+                // It is back, maybe at another address than the one being tried. What a member says about others also wakes
+                // this, and gets nobody past the places who did not call here.
+                _ = called.notified() => {
+                    if !new || held(&self.open).iter().any(|(other, _)| other == id) {
+                        break self.connect(id, ASK).await;
+                    }
+                }
+            }
         };
         let (conn, peer) = match conn {
             Ok(conn) => conn,

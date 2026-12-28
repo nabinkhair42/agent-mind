@@ -148,7 +148,7 @@ fn noted(store: &Store, agent: Agent, started: Res<String>) -> Res<String> {
     started
 }
 
-/// The caller has looked at the text, see `check`.
+/// See `check` for the text.
 fn starts(homes: &Homes, agent: Agent, folder: &Path, begins: Begins, text: &str, choice: &Choice) -> Res<String> {
     let sender = begins.sender;
     choice.check()?;
@@ -220,7 +220,6 @@ pub fn start_modes(agent: Agent) -> Vec<Mode> {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Again {
     pub agent: Agent,
-    /// VS Code has to run for it.
     pub vscode: bool,
     pub session: String,
 }
@@ -271,7 +270,6 @@ fn forked(store: &Store, homes: &Homes, agent: Agent, session: &str, text: &str)
     let cwd = &cwd.filter(|_| is_id(session)).ok_or("That session is not on this computer.")?;
     let path = source(store, session)?.unwrap_or_default().0;
     let choice = free::copied(&homes.data, agent, session, Path::new(&path), &Choice::default());
-    // The task would begin without it.
     if agent == Agent::Claude && !has_transcript(store, session)? {
         return Err(Blocked::TranscriptGone.into());
     }

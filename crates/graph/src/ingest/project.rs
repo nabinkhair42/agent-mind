@@ -115,7 +115,6 @@ impl Ingester {
             }
             return Ok((Some(root), main));
         }
-        // A worktree that was removed still belongs to its repository.
         let main = main_of_removed(tx, folder)?;
         Ok((main.as_ref().and_then(|main| self.root(main)), main.unwrap_or(folder.into())))
     }
@@ -165,7 +164,6 @@ impl Ingester {
 
     /// The nearest folder with a `.git`, starting at `folder`, which may itself be gone.
     pub(super) fn root(&mut self, folder: &str) -> Option<String> {
-        // A worktree goes when its work is done.
         if let Some(root) = self.roots.get(folder).filter(|root| Path::new(root).join(".git").exists()) {
             return Some(root.clone());
         }

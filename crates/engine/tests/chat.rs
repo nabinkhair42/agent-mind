@@ -69,7 +69,6 @@ fn an_earlier_session_of_a_chat_shows_its_pictures_and_changes_until_it_is_delet
     let asked = above.messages[0].key;
     assert!(matches!(&app.pictures(asked).unwrap().unwrap()[..], [Picture::Bytes(bytes)] if *bytes == [1, 2, 3]));
 
-    // All of them in their order, also those of the page that is not loaded.
     let step = |owner: &str, n: u8| Pictured::Step { owner: owner.into(), step: format!("look {n}"), count: 1 };
     let words = |message: i64| Pictured::Words { message, words: "Done\n\n![Cart](cart.png)".into() };
     let sent = Pictured::Sent { message: asked, count: 1 };

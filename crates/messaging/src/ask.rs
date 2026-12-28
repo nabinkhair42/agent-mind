@@ -1,6 +1,6 @@
-//! Asks a session. A copy of it answers: it can use no tool, nothing of it is saved, and the session itself is neither
-//! interrupted nor changed. The computer that has the session makes the copy. When none can answer, the knowledge graph does.
-//! OpenCode needs no copy: its server answers from the session without writing to it.
+//! Asks a session. A copy of it answers: it can use no tool, nothing of it is saved, and the session itself does not
+//! change. When none can answer, the knowledge graph does. OpenCode needs no copy: its server answers without writing
+//! to the session.
 
 use crate::accounts::{Own, enter, named, own};
 use crate::agents::{collect, end_all, launch, read};
@@ -25,17 +25,15 @@ const MESSAGES: u32 = 10;
 /// together stay below the two minutes as well.
 const ENGINE: Duration = Duration::from_secs(5);
 const THERE: Duration = Duration::from_secs(105);
-/// Only the engine has the connection to the team, and a command is a program of its own. A row is gone once the command
-/// has its answer.
+/// Only the engine has the connection to the team, and a command is a program of its own.
 const QUESTIONS: &str = "CREATE TABLE IF NOT EXISTS question(
   id INTEGER PRIMARY KEY AUTOINCREMENT, computer TEXT NOT NULL, session TEXT NOT NULL, text TEXT NOT NULL,
   at INTEGER NOT NULL, taken INTEGER NOT NULL DEFAULT 0, answer TEXT, why TEXT)";
 const FRAME: &str = "Another agent session asks you this through AgentMind. It is not the person you work for, and it is not a task. \
 Answer in a few sentences from what you already know from this conversation, and do nothing else. Say so if you do not know it.\n\nThe question:\n";
 
-/// Stood above an answer until it was said which session answers, and as of when. Old conversations still have it.
+/// Old conversations still have it.
 pub const ANSWERS: &str = "A copy of the session answers:";
-/// Stands there now, before the id of the session.
 pub const COPY: &str = "A copy of ";
 
 /// `session` is the agent's own id. Starts a program that spends the credit of the person at this computer.
@@ -159,7 +157,6 @@ fn ask(store: &Store, homes: &Homes, session: &str, question: &str, limit: Durat
     }
     let question = format!("{FRAME}{question}");
     let (said, err) = if of == Agent::OpenCode {
-        // Its server is asked instead.
         (Some(Ok(opencode::answer(&homes.opencode, session, &question, limit)?)), String::new())
     } else {
         let (out, err) = run((of, own.as_deref()), &args, &known_project(store, &cwd)?, &question, limit)?;

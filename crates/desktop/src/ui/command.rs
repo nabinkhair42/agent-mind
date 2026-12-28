@@ -23,7 +23,7 @@ pub fn heading(words: impl Into<SharedString>, cx: &App) -> Div {
 pub struct Says {
     pub icon: Icon,
     pub name: AnyElement,
-    /// Quiet details, and after them how long ago it was.
+    /// The details, and how long ago it was.
     pub beside: Option<(AnyElement, String)>,
     pub label: String,
 }
@@ -41,7 +41,6 @@ pub fn icon_of(path: &str) -> Icon {
     })
 }
 
-/// What the row of a file says. What fits in the name is marked there, and else in the folder.
 pub fn file(file: &File, words: &str, cx: &App) -> Says {
     let ((name_of, folder), words) = (file.parts(), words.trim_end_matches('/'));
     let marks = mention::marks(name_of, words.rsplit('/').next().unwrap_or_default());

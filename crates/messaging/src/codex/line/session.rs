@@ -1,5 +1,4 @@
-//! One Codex session that a program of AgentMind runs: how it opens, what it is asked, and how it ends. What it tells
-//! meanwhile is in `now.rs`.
+//! What the program tells is in `now.rs`.
 
 use super::now::{Note, Now, named};
 use crate::accounts;

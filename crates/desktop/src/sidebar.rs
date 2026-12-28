@@ -18,7 +18,7 @@ pub enum Line {
         project: String,
         open: bool,
     },
-    /// So many projects are not shown. While they are, this is the last row.
+    /// The last row, while so many projects are not shown.
     More {
         count: usize,
         open: bool,
@@ -29,19 +29,16 @@ pub enum Line {
 #[derive(Default)]
 pub struct Unfolded {
     pub projects: bool,
-    /// The projects that show all their sessions.
     pub sessions: HashSet<String>,
 }
 
-/// So many projects are listed also without an open session, and so many sessions of a project also when they are finished.
+/// So many projects are listed without an open session, and so many sessions of a project when they are finished.
 const SOME: usize = 5;
 /// So many projects need no row to stand behind.
 const FEW: usize = 2;
 
-/// Pinned sessions stand first, in the order of `pinned`, and not again below their project. Pinned projects are the first
-/// of the projects. Those with an open session, a pin or the page on screen (`current` is its session, `project` its
-/// project) are always listed, and the others stand behind the last row. Below a project its open sessions and the one on
-/// screen always have a row, and the latest finished ones fill it up.
+/// Those with an open session, a pin or the page on screen (`current` is its session, `project` its project) are always
+/// listed. Below a project its open sessions and the one on screen always have a row.
 pub fn lines(
     sessions: &[Arc<Session>],
     pinned: &[String],
@@ -107,7 +104,6 @@ pub fn lines(
     lines
 }
 
-/// Takes away what stands below a folded project, except the session on screen.
 pub fn fold(lines: &mut Vec<Line>, folded: &BTreeSet<String>, current: Option<&str>) {
     let mut below = false;
     lines.retain(|line| match line {
@@ -121,9 +117,8 @@ pub fn fold(lines: &mut Vec<Line>, folded: &BTreeSet<String>, current: Option<&s
     });
 }
 
-/// Brings the sessions up to date where they stand, without moving a row. `before` are those that the rows were made of.
-/// Says no while there is no row to keep, and when the first open session is known: at launch each one is looked for or
-/// counts as finished until its agent was asked.
+/// Brings the rows up to date without moving one. False when there is none to keep, and when the first open session is
+/// known: at launch each one counts as finished until its agent was asked.
 pub fn hold(lines: &mut [Line], before: &[Arc<Session>], sessions: &[Arc<Session>]) -> bool {
     let open = |s: &Session| !s.is_closed() && !matches!(s.state, State::Elsewhere | State::Looking);
     let known = before.iter().any(|s| open(s));

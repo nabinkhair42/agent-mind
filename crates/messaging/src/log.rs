@@ -7,10 +7,9 @@ use agentmind::store::{Store, clip};
 use rusqlite::{Connection, OptionalExtension, params};
 use std::path::Path;
 
-/// How long an event is kept, in seconds, and how many of them.
+/// In seconds.
 const KEPT: i64 = 14 * 86400;
 const MOST: i64 = 20_000;
-/// The most that one reading gives.
 const PAGE: i64 = 500;
 const LONGEST: usize = 300;
 pub(crate) const NO_ANSWER: &str = "It took this and never answered.";
@@ -112,7 +111,6 @@ impl Event {
     pub fn line(&self, title: Option<&str>) -> String {
         let says = self.says();
         let Some(title) = title else { return says };
-        // The name of an agent keeps its first letter.
         let named = self.what.row().1.starts_with("{}") && self.agent.is_some();
         let mut rest = says.chars();
         let first = rest.next().map(|first| if named { first } else { first.to_ascii_lowercase() });
@@ -229,7 +227,6 @@ pub(crate) fn follow(db: &Connection, session: Option<&str>) -> rusqlite::Result
         db.prepare_cached("UPDATE follow_up SET noted = ?2 WHERE id = ?1")?.execute(params![id, stage])?;
         if let Some(what) = what {
             let why = status.strip_prefix("failed: ").unwrap_or_default();
-            // What happened says that already.
             let why = why.strip_suffix(NO_ANSWER).unwrap_or(why);
             write(db, None, &session, what, why, Some(id), arrived.filter(|_| what == What::Arrived))?;
         }

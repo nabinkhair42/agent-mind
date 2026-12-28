@@ -14,7 +14,6 @@ async fn one_shows_a_code_and_the_other_takes_it() {
     assert!(connected(&ana.ends().await) && connected(&ben.ends().await));
     assert!(knows(&ana.team, &ben.team.id()).await && knows(&ben.team, &ana.team.id()).await);
     assert!(ana.team.reach().await != Reach::Off && ben.look.now().over.is_none());
-    // Whoever just joined is not offered again, also not when it is announced again. Others are.
     let cy = loopback().await;
     for (one, other) in [(&ana, &ben), (&ben, &ana)] {
         eventually("the row to be gone", async || one.look.now().found.is_empty()).await;
@@ -156,7 +155,6 @@ async fn three_guesses_end_the_looking() {
     let ben = pc(&net, "ben").await;
     let (a, b) = both(&ben, &ana).await;
     assert!(connected(&a) && connected(&b));
-    // Each time another code, and another stranger.
     let mut codes = std::collections::HashSet::new();
     for guess in 1..=3 {
         assert_eq!(ana.look.now().over, None, "before guess {guess}");

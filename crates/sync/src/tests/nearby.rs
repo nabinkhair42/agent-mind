@@ -115,7 +115,6 @@ fn connected(step: &Step) -> bool {
     matches!(step, Step::Connected { .. })
 }
 
-/// Somebody who does not use AgentMind. It speaks the messages itself.
 struct Stranger {
     endpoint: Endpoint,
     conn: Connection,
@@ -243,7 +242,6 @@ async fn calls_and_rows_have_limits() {
     eve.conn.close(VarInt::from_u32(0), b"");
     assert_eq!(ana.ends().await, Step::Failed(Why::Stopped));
 
-    // The row of one that calls stays, also when it is not found any more.
     let endpoint = loopback().await;
     ana.sees(&endpoint, "ben").await;
     let conn = endpoint.connect(at(&ana.endpoint), NEARBY).await.unwrap();
@@ -272,7 +270,6 @@ fn every_name_on_the_network_counts_also_one_that_is_no_key() {
     assert!(
         matches!(noticed.try_recv().unwrap(), Seen::There(addr, name) if addr.id == key && name == "ben" && addr.ip_addrs().count() == 1)
     );
-    // One that says the same again and again takes no more room, and neither does one that is gone.
     for i in 0..3 * MAX_SEEN {
         assert!(names.hear(&key.to_string(), &at, "ben") && names.hear("no key", &at, ""));
         assert!(names.hear(&format!("gone {i}"), &at, "") && names.hear(&format!("gone {i}"), &[], ""));
@@ -325,7 +322,6 @@ async fn both_press_connect_at_once() {
     assert!(connected(&small.ends().await) && connected(&large.ends().await));
 }
 
-/// Plays the side that joins, up to the invite.
 async fn invited_by(ben: &Pc) -> (Stranger, String) {
     let mut eve = Stranger::calls(ben).await;
     let _: usize = eve.hear().await;
@@ -445,7 +441,6 @@ async fn those_that_drop_out_are_named() {
     let (ana, ben, cy) = (pc(&net, "ana").await, pc(&net, "ben").await, pc(&net, "cy").await);
     let (a, b) = both(&cy, &ben).await;
     assert!(connected(&a) && connected(&b));
-    // Ana removed it long ago.
     let gone = cy.team.id();
     ana.team.db(move |s| Ok(s.update_team(&[], &[gone])?)).await.unwrap();
     let (a, b) = both(&ana, &ben).await;

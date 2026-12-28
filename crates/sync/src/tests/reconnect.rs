@@ -47,7 +47,6 @@ async fn two_that_removed_each_other_connect_again_when_both_want_it() {
     let open = new_invite(&net, &ana).await;
     let key = ana.id();
     assert_ne!(key, old[0]);
-    // Another invite keeps the key, so that the first one goes on working.
     new_invite(&net, &ana).await;
     assert_eq!((ana.id(), ana.invited(&open).await.unwrap()), (key, Invited::Waiting));
     ben.join(&open).await.unwrap();
@@ -88,7 +87,6 @@ async fn one_that_came_back_and_is_removed_before_the_two_talked_hears_of_it() {
     ana.join(&invite(&ben)).await.unwrap();
     ana.sync_with(&ben.id()).await.unwrap();
     let old = ana.id();
-    // The second time, she has only just joined him again.
     for _ in 0..2 {
         ben.remove(&ana.id()).await.unwrap();
         assert!(matches!(ana.follow(&ben.id(), &tokio::sync::Notify::new()).await, Ok(Link::Removed)));
@@ -166,7 +164,6 @@ async fn a_stolen_key_that_was_removed_stays_out() {
     }
     met(&eve, &cy).await;
     let (stolen, seen) = (eve.id(), invite(&ana));
-    // Everybody removes it, and then whoever has it removes everybody.
     ana.remove(&stolen).await.unwrap();
     eventually("cy to hear of it", async || removed(&cy).await.contains(&stolen)).await;
     for one in [&ana, &cy] {

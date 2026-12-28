@@ -40,7 +40,6 @@ fn before(store: &Store, text: &str) -> Option<Vec<Step>> {
     stretch(&store.conn, row).unwrap().unwrap().steps().unwrap()
 }
 
-/// Each as "Ran cargo test, 3000, failed: its last lines".
 fn words(steps: &[Step]) -> Vec<String> {
     let word = |step: &Step| {
         let ms = step.ms.map(|ms| format!(", {ms}")).unwrap_or_default();
@@ -175,7 +174,6 @@ fn a_tool_is_known_by_the_names_of_every_agent() {
         "Asked Check the rest"
     );
     assert_eq!(known("send_message", json!({"target":"a","message":"b"})), "Used send_message");
-    // Its input is not written yet.
     assert_eq!((known("Bash", Value::Null), known("Read", json!({}))), ("Ran ".into(), "Read ".into()));
     assert_eq!(
         (known("WebFetch", json!({})), known("TaskStop", json!({"task_id":"b"}))),

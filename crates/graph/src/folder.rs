@@ -88,7 +88,6 @@ pub(crate) fn of_antigravity(transcript: &Path, id: &str) -> Option<String> {
     folder.to_str().map(String::from)
 }
 
-/// The path in an address, in which other signs are written as `%20`.
 pub fn decoded(text: &str) -> String {
     let (mut bytes, mut rest) = (Vec::with_capacity(text.len()), text.as_bytes());
     while let Some((first, more)) = rest.split_first() {

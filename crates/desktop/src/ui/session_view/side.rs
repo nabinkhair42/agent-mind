@@ -35,12 +35,7 @@ impl SessionView {
     pub fn read_file(&mut self, ShowFile { path, line }: &ShowFile, window: &mut Window, cx: &mut Context<Self>) {
         self.front(Tab::Files, cx);
         self.files.update(cx, |files, cx| files.open(path.clone(), *line, window, cx));
-        if self.changes_seen(window) {
-            self.show_changes(window, cx)
-        } else {
-            self.toggle_changes(window, cx)
-        }
-        cx.notify();
+        self.see(window, cx);
     }
 
     /// The keyboard goes there, because the list that had it is gone.
@@ -77,6 +72,10 @@ impl SessionView {
 
     pub(super) fn show_context(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.front(Tab::Context, cx);
+        self.see(window, cx);
+    }
+
+    fn see(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.changes_seen(window) {
             self.show_changes(window, cx)
         } else {
@@ -279,7 +278,7 @@ impl SessionView {
     pub(super) fn side(&self, window: &Window, cx: &mut Context<Self>) -> Div {
         let canvas = cx.theme().title_bar;
         let bar = (!self.in_one_row(window)).then(|| {
-            // The kit's title bar grows with its content. Taken out of its sizes, the tabs are cut and the buttons always stay.
+            // The kit's title bar grows with its content. Out of its sizes, the tabs are cut and the buttons stay.
             let row =
                 div().relative().flex_1().h_full().child(self.tabs(window, cx).absolute().inset_0().pr(theme::NEAR));
             TitleBar::new().window_controls(false).h(theme::HEADER).pl(px(10.)).bg(canvas).border_b_0().child(row)

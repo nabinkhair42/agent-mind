@@ -186,12 +186,10 @@ fn an_open_page_shows_what_a_session_and_its_sub_agent_do() {
     drop(again);
     add(&helper, 0, "assistant", runs("b", "wc -l basket"));
     until(&helps, &|live| live.doing == ran("wc -l basket"));
-    // The list of agents gets the same from the reader, without another look at any file.
     assert_eq!(read(&mut store).get(&sub_agent), ran("wc -l basket").as_ref());
     add(&helper, 0, "assistant", says("Three."));
     assert_eq!(until(&helps, &|live| live.doing.is_none()), Live { words: vec!["Three.".into()], ..Live::default() });
     assert!(read(&mut store).is_empty());
-    // Nothing of it is in the graph.
     let found: i64 = store
         .conn
         .query_row("SELECT count(*) FROM node WHERE body LIKE '%basket%' OR label LIKE '%ls basket%'", [], |r| r.get(0))

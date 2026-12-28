@@ -1,6 +1,6 @@
-//! The secret filter. Every text passes through [`clean`] before it is stored or shared.
-//! It knows secrets by their shape or by the name beside them, so a password in an ordinary
-//! sentence, or a random string without a name, gets through.
+//! The secret filter. Every text passes through [`clean`] before it is stored or shared. It knows secrets by their
+//! shape or by the name beside them, so a password in an ordinary sentence, or a random string without a name, gets
+//! through.
 
 use regex::{Captures, Regex};
 use std::ops::Range;
@@ -40,16 +40,16 @@ const SHAPES: &[(&str, &str)] = &[
     ),
 ];
 
-/// One character of a value, or a marker left by an earlier rule. Values end at a space or a quote.
+/// Or a marker left by an earlier rule. Values end at a space or a quote.
 const CHAR: &str = r#"(?:\[secret\x20removed:\x20[^\]]*\]|[^\s"'`])"#;
 const MARKER: &str = "[secret removed: ";
 
-/// Replaces each secret with a marker that names its kind. Cleaning clean text changes nothing.
+/// Cleaning clean text changes nothing.
 pub fn clean(text: &str) -> String {
     clean_secrets(&crate::pictures::unnamed(text))
 }
 
-/// The same, but it leaves the paths of our own copies.
+/// Leaves the paths of our own copies.
 pub(crate) fn clean_secrets(text: &str) -> String {
     let mut text = text.to_string();
     // A marker can bring a second secret into view, so go on until nothing changes.
@@ -62,7 +62,7 @@ pub(crate) fn clean_secrets(text: &str) -> String {
     }
 }
 
-/// Where a secret stands and its kind, or the position to go on from when the match is no secret.
+/// Or the position to go on from when the match is no secret.
 type Verdict = Result<(Range<usize>, &'static str), usize>;
 
 fn replace(re: &Regex, text: &str, judge: impl Fn(&Captures) -> Verdict) -> String {
@@ -177,7 +177,6 @@ pub fn unfinished(text: &str) -> String {
     clean(&text[..word.min(value)])
 }
 
-/// Values beside a telling name, such as `API_KEY=…`, `"password": "…"` and `Authorization: Bearer …`.
 fn named(text: &str) -> String {
     static RE: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(&format!(

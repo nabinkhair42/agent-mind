@@ -22,7 +22,7 @@ pub struct Marks {
     /// The question in view, and whether only its answer is.
     here: Option<usize>,
     passed: bool,
-    /// How far the column is scrolled, in marks.
+    /// In marks.
     scroll: f32,
     /// The height of the pointer in the window, while it is on the column.
     pointer: Option<Pixels>,
@@ -123,7 +123,6 @@ impl Marks {
         (room / theme::MARK_STEP).floor().min(self.questions.len() as f32)
     }
 
-    /// There is room beside the text for the longest mark, and more than one place to go.
     fn shown(&self) -> bool {
         let beside = (self.page.get().size.width - theme::MEASURE) / 2.;
         self.questions.len() > 1 && beside >= theme::MARKS_WIDTH && self.fit() > 0.
@@ -239,7 +238,6 @@ impl Render for Marks {
         let drawn = marks::drawn(self.scroll, fit, count);
         let rows = div().absolute().left(theme::APART).right_0().top(from_top(drawn.start, self.scroll));
         let rows = rows.children(drawn.map(|ix| self.mark(ix, active, window, cx)).collect::<Vec<_>>());
-        // The page itself comes back over the marks where there are more of them.
         let page = cx.theme().background;
         let fade = |angle: f32| {
             div().absolute().left_0().right_0().h(theme::MARKS_FADE).bg(linear_gradient(

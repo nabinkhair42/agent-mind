@@ -96,7 +96,6 @@ mod tests {
         assert!(!trusts("plain/deep", "plain") && !trusts("shop/src", "shop") && !trusts("plain", "shop"));
         assert!(!trusts("plain", "plain/other"), "another repository inside is asked for on its own");
         assert!(!super::trusts(&Value::Null, &dir));
-        // One that AgentMind made counts by the same rules, and no other.
         note_made(&dir, &dir.join("plain")).unwrap();
         let ours = |folder: &str| super::trusts(&made(&dir), &dir.join(folder));
         assert!(ours("plain") && ours("plain/deep") && !ours("plain/other") && !ours("shop"));

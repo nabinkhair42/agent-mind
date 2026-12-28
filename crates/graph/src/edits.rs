@@ -16,7 +16,6 @@ const MOST: usize = 32 << 20;
 
 #[derive(Clone, PartialEq, Debug)]
 pub struct Edited {
-    /// As `Wrote::read` was told to name it.
     pub path: String,
     pub what: What,
 }
@@ -24,7 +23,7 @@ pub struct Edited {
 #[derive(Clone, PartialEq, Debug)]
 pub enum What {
     Whole(String),
-    /// The places that it changed: what stood there, and what stands there now.
+    /// What stood there, and what stands there now.
     Parts(Vec<(String, String)>),
     Deleted,
 }
@@ -80,6 +79,8 @@ impl Wrote {
     pub fn read(&self, name: impl Fn(&str) -> String) -> Res<Vec<Edited>> {
         let mut files: Vec<Edited> = Vec::new();
         let mut room = MOST;
+        // Another account goes on in a copy, and so does Codex after an edit: it begins with all that was before.
+        let mut before = HashSet::new();
         for path in &self.0 {
             let (mut acts, mut failed) = (Vec::new(), HashSet::new());
             let agent = Agent::of_source(path);
@@ -110,8 +111,14 @@ impl Wrote {
                 }
                 line.clear();
             }
-            for Use { path, act, .. } in acts.into_iter().filter(|one| !failed.contains(&one.id)) {
-                let path = name(&path);
+            let mut now = Vec::new();
+            for Use { id, path, act } in acts.into_iter().filter(|one| !failed.contains(&one.id)) {
+                let call = (id, path);
+                if before.contains(&call) {
+                    continue;
+                }
+                let path = name(&call.1);
+                now.extend(Some(call).filter(|(id, _)| !id.is_empty()));
                 match files.iter_mut().find(|known| known.path == path) {
                     Some(known) => known.what.take(act),
                     None => {
@@ -121,6 +128,7 @@ impl Wrote {
                     }
                 }
             }
+            before.extend(now);
         }
         files.retain(|file| !matches!(&file.what, What::Parts(parts) if parts.is_empty()));
         Ok(files)
@@ -136,7 +144,6 @@ impl What {
                 *text = if all { text.replace(&old, &new) } else { text.replacen(&old, &new, 1) }
             }
             (Act::Change { old, new, .. }, Self::Parts(parts)) => {
-                // It changed again what it wrote before.
                 match parts.iter_mut().find(|(_, text)| !old.is_empty() && text.contains(&old)) {
                     Some((_, text)) => *text = text.replacen(&old, &new, 1),
                     None => parts.push((old, new)),

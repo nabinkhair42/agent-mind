@@ -328,7 +328,6 @@ fn a_codex_session_that_was_closed_was_opened_after_that() {
     assert!((before - 1..=now()).contains(&since));
     hears(&agents, Agent::Codex, Some(None));
     assert_eq!(opened(), Some(since), "it is the same run");
-    // What a crash cut off before that does not work any more.
     let state = |at| agent_state("1", at, since + 5, agents.keeper.open("session:a").as_ref());
     assert_eq!([state(since - 1), state(since)], [SubAgentState::Unknown, SubAgentState::Working]);
     // The lists of the others can miss one that is open.

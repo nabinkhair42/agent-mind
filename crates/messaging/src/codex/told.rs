@@ -1,4 +1,4 @@
-//! What a session of Codex does at this moment, from what an app server tells: the shared one, or a program of AgentMind.
+//! For the shared app server and for a program of AgentMind.
 
 use agentmind::live::{self, Answer, AskedQuestion, Choice, Did, Permission, Said, now, permission, uses};
 use agentmind::steps::Kind;

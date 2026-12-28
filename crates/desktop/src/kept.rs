@@ -1,5 +1,4 @@
-//! The sessions that the person pinned, named, archived or left unread, and the projects they pinned or folded. Kept on
-//! this computer only, never in the files of an agent.
+//! What the person pinned, named, archived, left unread or folded. Only on this computer, never in an agent's files.
 
 use crate::app::hide;
 use crate::board::Column;
@@ -7,6 +6,7 @@ use crate::graph::{Session, State};
 use agentmind_engine::{Folders, NO_PROJECT};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io::{ErrorKind, Write as _};
@@ -38,7 +38,7 @@ pub fn project_pin(name: &str) -> String {
     format!("project:{name}")
 }
 
-/// Why this session can be neither archived nor marked as unread now: it already says that it wants or will want the person.
+/// Why this session can be neither archived nor marked as unread now.
 pub fn stays(session: &Session) -> Option<&'static str> {
     match Column::of(session) {
         Column::NeedsYou => Some("It needs you"),
@@ -47,7 +47,7 @@ pub fn stays(session: &Session) -> Option<&'static str> {
     }
 }
 
-/// Reads a file of this computer's own. A damaged one is put aside, not written over.
+/// A damaged file is put aside, not written over.
 pub(crate) fn read<T: Default + DeserializeOwned>(path: &Path) -> T {
     let read = match fs::read(path) {
         Err(e) if e.kind() == ErrorKind::NotFound => return T::default(),
@@ -71,6 +71,19 @@ pub(crate) fn write(path: &Path, what: &impl Serialize) -> std::io::Result<()> {
     fs::rename(next, path)
 }
 
+/// For the background. Two of these can run in any order, so each one writes the newest that anybody gave for its file.
+pub(crate) fn later<T: Serialize>(file: &'static str, what: &T) -> impl FnOnce() + Send + use<T> {
+    let newest = newest(file, what);
+    move || save(file, newest)
+}
+
+fn newest<T: Serialize>(file: &'static str, what: &T) -> impl FnOnce() -> Option<Value> + Send + use<T> {
+    static NEWEST: Mutex<BTreeMap<&str, Value>> = Mutex::new(BTreeMap::new());
+    let all = || NEWEST.lock().unwrap_or_else(PoisonError::into_inner);
+    all().extend(serde_json::to_value(what).ok().map(|what| (file, what)));
+    move || all().get(file).cloned()
+}
+
 /// Writes what `what` gives at that moment, so of two savings the last one is always the newest.
 pub(crate) fn save<T: Serialize>(file: &str, what: impl FnOnce() -> T) {
     static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
@@ -91,7 +104,7 @@ impl Kept {
         save(FILE, || kept.lock().unwrap_or_else(PoisonError::into_inner).clone());
     }
 
-    /// What was kept for an earlier session of a chat goes over to the one that stands for it now. Says whether there was any.
+    /// What was kept for an earlier session of a chat goes to the one that stands for it now. Says whether some was.
     pub fn follow(&mut self, sessions: &[Arc<Session>]) -> bool {
         let mut some = false;
         for session in sessions {
@@ -120,8 +133,7 @@ impl Kept {
         some
     }
 
-    /// A folder that gets a git remote is a project with another name from then on. Its pin goes along, and it stays folded.
-    /// Says whether there was any.
+    /// A folder that gets a git remote is a project with another name from then on. Says whether there was any.
     pub fn moved(&mut self, before: &[Arc<Session>], now: &[Arc<Session>]) -> bool {
         fn names(sessions: &[Arc<Session>]) -> BTreeSet<&str> {
             sessions.iter().map(|s| s.project.as_str()).collect()
@@ -187,11 +199,11 @@ impl Kept {
         }
     }
 
-    /// Marks the sessions of this computer that finished their work since `before`, and takes the mark from those that work or
-    /// need the person again. The one on the page gets no mark while the person is `here` and sees it. Says whether there
-    /// were any.
+    /// Marks what finished since `before`, but not the session on the page while the person is `here`. Those that work
+    /// or need the person lose their mark. Says whether anything changed.
     pub fn notice(&mut self, before: &[Arc<Session>], now: &[Arc<Session>], page: Option<&str>, here: bool) -> bool {
-        let worked = |s: &&Arc<Session>| s.computer.is_none() && Column::of(s) == Column::Working;
+        let works = |s: &Session| Column::of(s) == Column::Working || s.was == Some(State::Working);
+        let worked = |s: &&Arc<Session>| s.computer.is_none() && works(s);
         let worked: BTreeSet<&str> = before.iter().filter(worked).map(|s| s.id.as_str()).collect();
         let was = self.unread.clone();
         for session in now {
@@ -210,13 +222,12 @@ impl Kept {
         self.unread != was
     }
 
-    /// The person is back in the window, with this session on the page. Says whether that took a mark away. One that they
-    /// set themselves stays.
+    /// The person is back in the window. A mark that they set themselves stays. Says whether one went away.
     pub fn back(&mut self, page: Option<&str>) -> bool {
         self.missed.take().is_some_and(|id| page == Some(&id) && self.unread.remove(&id))
     }
 
-    /// `session` has the title that its agent gave it. That one comes back with an empty name.
+    /// `session` has the title of its agent, which comes back with an empty name.
     pub fn rename(&mut self, session: &Session, name: &str) {
         let name = hide(&name.split_whitespace().collect::<Vec<_>>().join(" "));
         if name.is_empty() || name == session.title {
@@ -226,7 +237,7 @@ impl Kept {
         }
     }
 
-    /// Takes sessions out of the archive that did something since, or need the person. Says whether there were any.
+    /// For sessions that did something since, or need the person. Says whether there were any.
     pub fn wake(&mut self, sessions: &[Arc<Session>]) -> bool {
         let before = self.archived.len();
         for session in sessions {

@@ -29,6 +29,33 @@ fn quiet_commits_are_found_and_those_of_others_are_not() {
 }
 
 #[test]
+fn a_command_without_a_time_hides_no_commits() {
+    let (dir, mut store) = setup("no-time");
+    let repo = dir.join("repo");
+    run_git(&repo, &["init", "-q"]);
+    let ago = |seconds: i64| -> String {
+        let sql = "SELECT strftime('%Y-%m-%dT%H:%M:%SZ', 'now', ?1)";
+        store.conn.query_row(sql, [format!("-{seconds} seconds")], |r| r.get(0)).unwrap()
+    };
+    let (committed, asked) = (ago(60), ago(120));
+    let commit =
+        ["-c", "user.name=t", "-c", "user.email=t", "commit", "-q", "--allow-empty", "-m", "Add the first coupon"];
+    let made = Command::new("git").current_dir(&repo).env("GIT_COMMITTER_DATE", committed).args(commit).status();
+    assert!(made.unwrap().success());
+    let (path, at) = (dir.join(format!("{A}.jsonl")), now(&store));
+    let call = bash("", "c1", &repo, "git commit -qm 'Another thing'");
+    write(&path, &[call, result(&at, "c1", "")]);
+    let mut ingester = Ingester::new();
+    ingester.file(&mut store, Agent::Claude, &path).unwrap();
+    let call = bash(&asked, "c2", &repo, "git commit -qm 'Add the first coupon'");
+    append(&path, format!("{call}\n{}\n", result(&at, "c2", "")).as_bytes());
+    ingester.file(&mut store, Agent::Claude, &path).unwrap();
+    assert_eq!(column(&store, "SELECT label FROM node WHERE kind = 'commit'").len(), 1);
+    drop(store);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 fn a_folder_in_quotes_can_have_a_space() {
     let named = |command| folders(command).collect::<Vec<_>>();
     assert_eq!(
@@ -220,7 +247,6 @@ fn sessions_move_with_the_name_of_their_project_and_with_nothing_else() {
         column(&store, "SELECT label FROM node WHERE kind = 'project' ORDER BY label"),
         ["github.com/me/shop", "local/other"]
     );
-    // A teammate hears of it as of any other change.
     let sent = store.changes(before).unwrap().rows;
     assert_eq!(
         sent.iter()

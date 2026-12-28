@@ -10,23 +10,23 @@ use rusqlite::{Connection, OptionalExtension, Result, params};
 
 pub(crate) const PAGE: usize = 60;
 
-#[derive(Clone, PartialEq, Debug)]
+#[derive(Clone, PartialEq, Debug, Default)]
 pub struct Message {
     pub key: i64,
     pub who: String,
     pub body: String,
-    /// Local time as `2026-01-31 14:05`, or empty.
+    /// In local time as `2026-01-31 14:05`, or empty.
     pub at: String,
     /// The seconds since the message before it.
     pub after: Option<i64>,
-    /// What the session edited and committed since the message before it.
+    /// Since the message before it.
     // shortcut: the graph keeps only the latest edit of a file, so a file shows once, store every edit if that misleads.
     pub files: Vec<String>,
     pub commits: Vec<Commit>,
-    /// The agent did more since the message before it, which `App::steps` can read.
+    /// Since the message before it, and `App::steps` can read what.
     pub worked: bool,
     pub thought: Option<Thought>,
-    /// Set for the last thing an agent said in a turn.
+    /// Only on the last thing an agent said in a turn.
     pub ended: Option<Ended>,
     /// For `App::fork` and `App::edit`. None when the agent has no id for it, and for a teammate's session.
     pub id: Option<String>,
@@ -49,7 +49,7 @@ pub struct Thought {
 
 #[derive(Clone, PartialEq, Debug)]
 pub struct Ended {
-    /// Local time as `2026-01-31 14:05`.
+    /// In local time as `2026-01-31 14:05`.
     pub at: String,
     pub seconds: Option<i64>,
 }
@@ -401,26 +401,10 @@ fn read(conn: &Connection, session: &str, from: &str, key: Option<i64>) -> Resul
     ))?;
     let mut messages = stmt
         .query_map(params![session, key], |r| {
-            let (files, commits, worked, thought, ended) = (Vec::new(), Vec::new(), false, None, None);
             // `message:<session>:<its own id>`
             let id = r.get::<_, String>(7)?.rsplit(':').next().map(String::from);
             let (key, who, body, at, after) = (r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?);
-            let message = Message {
-                key,
-                who,
-                body,
-                at,
-                after,
-                files,
-                commits,
-                worked,
-                thought,
-                ended,
-                id,
-                agent: None,
-                goes_on: false,
-                model: None,
-            };
+            let message = Message { key, who, body, at, after, id, ..Message::default() };
             Ok(Timed { message, said: r.get(5)?, before: r.get(6)? })
         })?
         .collect::<Result<Vec<_>>>()?;

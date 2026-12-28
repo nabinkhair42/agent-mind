@@ -26,11 +26,9 @@ enum Named {
 
 /// `named` is how wide each one is with its name, and `bare` how wide without it.
 fn named(room: Pixels, named: &[Pixels], bare: Pixels, open: usize) -> Named {
-    let all = |named: Pixels, bare_ones: usize| named + bare * bare_ones as f32;
-    let more = named.len().saturating_sub(1);
     match named.get(open) {
         _ if named.iter().copied().fold(px(0.), |sum, one| sum + one) <= room => Named::All,
-        Some(one) if all(*one, more) <= room => Named::Open,
+        Some(one) if *one + bare * named.len().saturating_sub(1) as f32 <= room => Named::Open,
         _ => Named::None,
     }
 }
@@ -222,7 +220,7 @@ impl SessionView {
         let view = cx.entity();
         let scroll = self.tab_scroll.clone();
         // The space around the tabs is for the focus ring.
-        // Around the whole row, so that the wheel still reaches it. It is as wide as the tabs: beside them the bar moves the window.
+        // Around the whole row, so the wheel reaches it. As wide as the tabs: beside them the bar moves the window.
         let row = in_bar(row).flex().flex_shrink_1().min_w_0();
         let row = h_flex().relative().flex_shrink_1().min_w_0().child(row).children(parts::fade_sides(
             gone,
@@ -402,6 +400,35 @@ mod tests {
         };
         let more = Session { behind: vec!["Run all tests".into()], ..session.clone() };
         assert_eq!([after(session), after(more)], [false, true]);
+        let _ = std::fs::remove_dir_all(data);
+    }
+    #[gpui_kit::test]
+    fn the_files_move_with_the_session(cx: &mut TestAppContext) {
+        use agentmind_desktop::graph::Session;
+        use std::sync::Arc;
+        let data = std::env::temp_dir().join(format!("agentmind-moves-{}", std::process::id()));
+        let shared = crate::ui::Shared::made_up(data.clone(), cx);
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            theme::apply(cx);
+        });
+        let at = |folder: &str| {
+            Arc::new(Session { id: "session:a".into(), folder: Some(folder.into()), ..Session::default() })
+        };
+        let mut view = None;
+        let (_, cx) = cx.add_window_view(|window, cx| {
+            let page = cx.new(|cx| SessionView::new(shared, at("/none/shop"), window, cx));
+            page.update(cx, |page, cx| page.open(at("/none/shop"), None, window, cx));
+            view = Some(page.clone());
+            gpui_kit::component::Root::new(page, window, cx)
+        });
+        let view = view.unwrap();
+        let root = |cx: &mut VisualTestContext| {
+            view.read_with(cx, |view, cx| matches!(view.root(cx), Some(agentmind_desktop::files::Root::Here(at)) if at.ends_with("tree")))
+        };
+        assert!(!root(cx));
+        cx.update(|window, cx| view.update(cx, |view, cx| view.update(&[at("/none/tree")], window, cx)));
+        assert!(root(cx));
         let _ = std::fs::remove_dir_all(data);
     }
 }

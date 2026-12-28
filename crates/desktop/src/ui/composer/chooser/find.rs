@@ -1,5 +1,3 @@
-//! What the list offers for the words that were typed.
-
 use super::{Add, Chooser, Line, Open, Row, Target};
 use agentmind_desktop::app::Command;
 use agentmind_desktop::graph::{Found, Session};
@@ -16,7 +14,7 @@ pub(super) const SLOW: Duration = Duration::from_millis(150);
 const SEARCHED: usize = 3;
 
 impl Chooser {
-    /// Looks at the words before the cursor. Only typing opens the list; moving the cursor can close it.
+    /// Only typing opens the list; moving the cursor can close it.
     pub(super) fn follow(&mut self, typed: bool, cx: &mut Context<Self>) {
         let text = self.text.read(cx);
         let (caret, value) = (text.selected_range(), text.value());
@@ -74,7 +72,7 @@ impl Chooser {
         });
     }
 
-    /// Looks for the words in what was said. The names of the sessions are found at once, in `fill`.
+    /// The names of the sessions are found at once, in `fill`.
     fn look(&mut self, cx: &mut Context<Self>) {
         let Some(Open::Fitting(_, _, words)) = self.open.clone() else { return };
         // The search passes over single letters.
@@ -96,7 +94,7 @@ impl Chooser {
         });
     }
 
-    /// Reads the files or the commands again, each time the list opens. What was read before is there at once.
+    /// What was read before is there at once.
     pub(super) fn read(&mut self, what: Asks, cx: &mut Context<Self>) {
         let Some(target) = self.target.clone() else { return };
         self.wait(Duration::ZERO, cx);
@@ -115,6 +113,8 @@ impl Chooser {
                 if this.target.as_ref() != Some(&target) {
                     return;
                 }
+                let files = files.filter(|new| new.is_ok() || !matches!(this.files, Some(Ok(_))));
+                let commands = commands.filter(|new| new.is_ok() || !matches!(this.commands, Some(Ok(_))));
                 if (files.is_none() || files == this.files) && (commands.is_none() || commands == this.commands) {
                     return;
                 }
@@ -125,7 +125,7 @@ impl Chooser {
         });
     }
 
-    /// The rows and lines as they are now. The lit row stays lit, or Enter would take another one than a moment before.
+    /// The lit row stays lit, or Enter would take another one than a moment before.
     pub(super) fn fill(&mut self, cx: &mut Context<Self>) {
         let lit = self.rows.get(self.selected).cloned();
         self.rows = match &self.open {
@@ -157,7 +157,7 @@ impl Chooser {
         cx.notify();
     }
 
-    /// The commands that can stand where the `/` does. Within a text the agent's own ones are only words.
+    /// Within a text the agent's own commands are only words.
     fn offered(&self) -> impl Iterator<Item = &Command> {
         let (skill, codex) = (self.names_skill(), self.codex());
         let refused = self.copies && !codex && !self.inside();
@@ -244,8 +244,7 @@ impl Chooser {
         }
     }
 
-    /// What stands in the list in place of rows, and whether that is an error. A `#` that fits nothing is only a letter, and
-    /// so is a `/`, so then there is no list.
+    /// Also says whether it is an error. A `#` or `/` that fits nothing is only a letter, so then there is no list.
     fn nothing(&self) -> Option<(SharedString, bool)> {
         match (&self.open, &self.files) {
             (Some(Open::Fitting(Asks::Session, ..)), _) => {

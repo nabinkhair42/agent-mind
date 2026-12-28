@@ -329,8 +329,8 @@ impl Shell {
         self.widening = cx.spawn(async move |this, cx| {
             cx.background_executor().timer(RESTS).await;
             let _ = this.update(cx, |this, cx| {
-                let layout = this.shared.layout.get();
-                cx.background_spawn(async move { layout.save() }).detach();
+                let save = this.shared.layout.get().save();
+                cx.background_spawn(async move { save() }).detach();
             });
         });
     }
@@ -458,10 +458,6 @@ impl Shell {
                 .about("Its files are searched")
                 .show(window, cx),
         }
-    }
-
-    fn search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.palette(None, window, cx)
     }
 
     fn palette(&mut self, among: Option<Root>, window: &mut Window, cx: &mut Context<Self>) {

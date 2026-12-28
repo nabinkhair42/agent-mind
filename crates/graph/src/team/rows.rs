@@ -237,7 +237,6 @@ fn size((id, text, links): &Row) -> usize {
     200 + id.len() + bytes(text) + links.iter().map(|link| 100 + 2 * bytes(link)).sum::<usize>()
 }
 
-/// The kind an id claims to be: ids look like `session:<uuid>`.
 pub(super) fn kind_of(id: &str) -> &str {
     id.split_once(':').map_or("", |(kind, _)| kind)
 }

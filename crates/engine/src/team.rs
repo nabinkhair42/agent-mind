@@ -275,8 +275,7 @@ impl Others {
         }
     }
 
-    /// Why nobody can ask a computer now: it is known to be offline, and finding that out again takes long, or a person
-    /// ended the connection.
+    /// Finding out again that it is offline takes long, or a person ended the connection.
     fn apart(&self, computer: &str) -> Option<String> {
         let near = self.one(computer).filter(|near| near.link == Link::Offline || near.link.apart())?;
         Some(near.link.problem(&near.peer.name).unwrap_or_default())
@@ -336,8 +335,7 @@ impl Drop for Theirs {
 /// By their ids there, each with why it took no follow-ups.
 type Open = BTreeMap<String, Option<String>>;
 
-/// Keeps what is open on a computer, and which of its sessions are in a worktree, for when it is offline, also after a
-/// restart here. `noted` saves writing the same again.
+/// For when it is offline, also after a restart here. `noted` saves writing the same again.
 fn note_open(store: &Store, near: &Near, noted: &mut HashMap<String, String>) {
     let now = near.live.sessions.iter().map(|s| (s.session.clone(), graph::refusal(s).as_deref().map(clean)));
     let open: Option<Open> = if near.live.looks.is_empty() {

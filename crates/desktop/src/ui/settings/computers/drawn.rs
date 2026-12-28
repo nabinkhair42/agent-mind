@@ -248,7 +248,6 @@ impl Computers {
     }
 }
 
-/// A row with a computer's icon before it, clearer while it is online: a laptop for this one, a monitor for another.
 pub(super) fn computer(row: Div, icon: assets::IconName, online: bool, cx: &App) -> Div {
     let theme = cx.theme();
     let icon = Icon::new(icon).with_size(theme::ICON).flex_none();
@@ -288,7 +287,6 @@ impl Render for Computers {
         let alone = self.team.is_empty();
         let connect = (alone || self.connecting).then(|| self.connect(cx));
         let cards = v_flex().gap(theme::NEAR);
-        // Connecting is what this page is for while there is no team.
         let cards = if alone {
             cards.children(connect).child(self.list(cx))
         } else {

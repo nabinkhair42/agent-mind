@@ -189,7 +189,6 @@ impl Ingester {
             };
             let below = format!("{}{}", below.to_string_lossy(), std::path::MAIN_SEPARATOR);
             tx.execute("DELETE FROM source WHERE substr(path, 1, length(?1)) = ?1", [below])?;
-            // Theirs lie beside all others.
             if matches!(file.agent, Agent::Codex | Agent::Grok | Agent::Cline) {
                 let all = "DELETE FROM source WHERE session IN (SELECT substr(src, instr(src, '/') + 1) FROM edge WHERE dst = ?1 AND rel = 'part_of')";
                 tx.execute(all, [&pass.session])?;
@@ -243,7 +242,6 @@ impl Ingester {
         if pass.src.cwd.is_empty() {
             let found = match agent {
                 Agent::Cursor | Agent::Grok => folder::of_project(file.plain).or_else(|| {
-                    // From a graph that did not know this. New rows are looked at one by one.
                     let old = pass.src.size == u64::MAX;
                     read().take_while(|_| old).find_map(|row| folder::of_row(file.plain, &row))
                 }),
@@ -396,7 +394,6 @@ impl Ingester {
             Event::Said(who, text) => {
                 let key = pass.key.clone().unwrap_or_else(|| format!("{}.{nr}", row.start));
                 pass.worked = false;
-                // Of an old message only its pictures are looked for.
                 let text = if self.only_notes && who == "user" {
                     pictures::signed(pictures::split(&text).0, "")
                 } else {

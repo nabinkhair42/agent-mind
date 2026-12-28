@@ -12,7 +12,6 @@ use agentmind::turns::{self, Why};
 use rusqlite::OptionalExtension;
 use std::path::{Path, PathBuf};
 
-/// So often in a row, without an answer in between.
 const TRIES: u32 = 3;
 const CUT: &str = "This was cut off when AgentMind ended.";
 const ENOUGH: &str = "This was cut off three times and got no answer. Open the session to go on.";
@@ -65,7 +64,10 @@ pub fn go_on(
             continue;
         }
         // Nobody took its last notes when AgentMind ended, so its transcript says how far it came.
-        read(store, own, &session)?;
+        if let Err(e) = read(store, own, &session) {
+            eprintln!("agentmind: a cut-off turn waits, because its session could not be read: {e}");
+            continue;
+        }
         confirm(store)?;
         if done(store, &session)? || !store.stands(&format!("session:{session}"))? {
             over(data, agent, &session);
@@ -112,4 +114,29 @@ pub fn says(store: &Store, session: &str, words: &str, why: Option<&str>) -> Res
         db.execute(sql, [session, words, &status])?;
         if why.is_some() { turns::stops(db, session, Why::Error) } else { Ok(()) }
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_session_that_cannot_be_read_holds_up_no_other() {
+        let dir = std::env::temp_dir().join(format!("agentmind-cut-off-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let store = Store::open(&dir.join("graph.db")).unwrap();
+        let session = "00000000-0000-4000-8000-000000000002";
+        let transcript = dir.join(format!("rollout-2026-01-02T03-04-05-{session}.jsonl.zst"));
+        std::fs::write(&transcript, "not packed").unwrap();
+        let sql = "INSERT INTO source(path, offset, session, cwd, title, custom_title) VALUES (?1, 0, ?2, '/w', '', 0)";
+        store.conn.execute(sql, [transcript.to_str().unwrap(), session]).unwrap();
+        store.conn.execute_batch(SCHEMA).unwrap();
+        runs(&dir, Agent::Codex, session, false);
+        assert!(read(&store, &mut None, session).is_err());
+        go_on(&store, &mut None, &dir, Agent::Codex, |_| false).unwrap();
+        assert!(folder(&dir, Agent::Codex).join(session).exists(), "it is asked again");
+        drop(store);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
 }

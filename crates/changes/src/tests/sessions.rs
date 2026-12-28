@@ -15,7 +15,6 @@ fn branch_starts_where_it_left_the_default_branch() {
     t.put("c", "1\n");
     assert_eq!(t.short(&Scope::Branch), ["Added b +1 -0", "Added c +1 -0"]);
 
-    // The remote's default branch has another name, and the local copy of it has moved on.
     t.git(&["branch", "-m", "main", "trunk"]);
     assert!(changed_files(&t.0, &Scope::Branch).is_err());
     t.git(&["update-ref", "refs/remotes/origin/trunk", &first]);
@@ -24,7 +23,6 @@ fn branch_starts_where_it_left_the_default_branch() {
     t.git(&["merge", "-q", "--no-edit", "trunk"]);
     assert_eq!(t.short(&Scope::Branch), ["Added b +1 -0", "Added c +1 -0"], "merged work is not this branch's");
 
-    // On the default branch itself: everything not on the remote yet.
     t.git(&["checkout", "-q", "trunk"]);
     assert_eq!(t.short(&Scope::Branch), ["Added c +1 -0", "Added main-only +1 -0"]);
 }

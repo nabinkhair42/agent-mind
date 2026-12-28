@@ -1,4 +1,4 @@
-//! Opens a folder outside AgentMind. Its path comes from a transcript, so it is only ever shown, never run.
+//! The paths come from a transcript, so they are only ever shown, never run.
 
 use super::parts::{Toast, Tone};
 use gpui_kit::*;
@@ -22,7 +22,7 @@ pub fn is_there(folder: &Path) -> bool {
     folder.is_absolute() && folder.is_dir()
 }
 
-/// Marks a folder in the file manager. On a Mac a folder can be a program, which opening it would start.
+/// Marks it and does not open it: on a Mac a folder can be a program, which would start.
 pub fn show(folder: PathBuf, window: &Window, cx: &App) {
     window
         .spawn(cx, async move |cx| {
@@ -48,7 +48,7 @@ fn failed(title: &'static str, why: String, cx: &mut AsyncWindowContext) {
     let _ = cx.update(|window, cx| Toast::new("folder", Tone::Bad, title).about(why).show(window, cx));
 }
 
-/// Looks for VS Code. Reads the disk, so not on the window's thread.
+/// Reads the disk, so not on the window's thread.
 pub fn find_code() {
     CODE.get_or_init(|| {
         let from = |name| std::env::var_os(name).map(PathBuf::from);

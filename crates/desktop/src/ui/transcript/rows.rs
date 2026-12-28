@@ -28,7 +28,7 @@ pub struct Row {
     pub(super) agent: Option<&'static str>,
     /// The teammate or the agent session that wrote it, when that was not the person here.
     pub(super) from: Option<SharedString>,
-    /// Another agent session wrote it, so it is one quiet line.
+    /// Another agent session wrote it.
     pub(super) told: Option<Told>,
     pub(super) time: String,
     pub body: SharedString,
@@ -41,7 +41,6 @@ pub struct Row {
     /// All that the person sent, with the quotes below it. None when the graph has only the beginning.
     pub(super) asked: Option<SharedString>,
     pub(super) plain: Option<Arc<str>>,
-    /// The time and length of the turn that ended with this message.
     pub(super) ended: Option<SharedString>,
     /// None for the message itself.
     pub done: Option<Done>,
@@ -72,9 +71,9 @@ pub struct Done {
     /// How many rows it stands under, which close with it.
     pub depth: usize,
     pub what: What,
-    /// Whether it is open, when there is something to open.
+    /// None when there is nothing to open.
     pub open: Option<bool>,
-    /// What opens below it. For the line this is read when somebody opens it.
+    /// For the line this is read when somebody opens it.
     pub inner: Vec<Row>,
 }
 
@@ -89,15 +88,13 @@ pub enum What {
     Step(Shown),
     /// What a thought says, which is the body of its row.
     Text,
-    /// What came back from a step: the whole command, a quiet line such as "… 120 earlier lines", and the last lines.
-    /// `said` means that both are words of agents and nothing of a program. `about` is the session that they are about.
+    /// `said`: `asked` and `text` are words of agents and nothing of a program. `about` is the session they are about.
     Printed {
         about: Option<String>,
         asked: SharedString,
         quiet: SharedString,
         text: SharedString,
         said: bool,
-        /// Whose pictures came back too, and how many.
         pictures: Option<(Whose, usize)>,
     },
     Note(SharedString),
@@ -116,11 +113,10 @@ pub struct Shown {
     pub(super) rest: SharedString,
     pub(super) took: SharedString,
     pub(super) last: SharedString,
-    /// The path of the file, as the graph has it.
+    /// Its path, as the graph has it.
     pub(super) file: Option<String>,
-    /// It only changed the list of things to do.
     pub(super) list: bool,
-    /// By which what came back is read when somebody opens the step.
+    /// The id by which what came back is read.
     pub opens: Option<String>,
 }
 
@@ -283,8 +279,7 @@ pub(super) fn renewed(old: &[Row], mut new: Vec<Row>) -> Vec<Row> {
     new
 }
 
-/// The rows below an opened line. `thought` says that the line is itself a thought, so that one opens at once.
-/// Runs in the background.
+/// `thought` says that the line is itself a thought, so that one opens at once. Runs in the background.
 pub(super) fn opened(key: i64, thought: bool, read: Steps) -> Vec<Row> {
     if thought
         && read.note.is_none()
@@ -300,7 +295,7 @@ pub(super) fn opened(key: i64, thought: bool, read: Steps) -> Vec<Row> {
     rows
 }
 
-/// Reads what came back from a step, for the row below it. The number after the one of a step is free.
+/// The number after the one of a step is free.
 pub(super) fn printed(
     key: i64,
     n: usize,
@@ -460,7 +455,7 @@ fn in_words(step: &Step, runs: bool) -> Shown {
     }
 }
 
-/// The name of a file, and "in" its folder. An address of a page stays whole.
+/// An address of a page stays whole.
 fn name_of(path: &str) -> (String, String) {
     let path = shown_path(path);
     let split = path
@@ -469,8 +464,7 @@ fn name_of(path: &str) -> (String, String) {
     split.map_or((path.clone(), String::new()), |(folder, name)| (name.into(), format!("in {folder}")))
 }
 
-/// Where a thin line joins the icons of the steps: above and below the icon of this row. A row without one has a line
-/// beside it as long as steps follow.
+/// Whether a line goes to the icon above and to the one below. A row without an icon has it as long as steps follow.
 pub(super) fn joined(rows: &[Row], ix: usize) -> (bool, bool) {
     let depth = |row: &Row| row.done.as_ref().map_or(0, |done| done.depth);
     let step = |row: &Row| depth(row) == 1 && !matches!(row.done, Some(Done { what: What::Note(_), .. }));

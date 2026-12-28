@@ -12,7 +12,6 @@ use std::time::{Duration, Instant};
 
 /// The longest row that is read. A picture in an old conversation comes as one.
 const ROW: u64 = 64 << 20;
-/// How long a program that is told to end may take.
 const ENDS: Duration = Duration::from_secs(2);
 
 pub struct Pipe {
@@ -44,7 +43,6 @@ impl Pipe {
         let (program, ended) = (child.id(), Arc::new(OnceLock::new()));
         let over = ended.clone();
         std::thread::spawn(move || {
-            // Collects the process when it ends.
             let _ = over.set(child.wait().ok().and_then(|how| how.code()));
         });
         Ok((Self { program, input: Mutex::new(Some(input)), ended }, stdout))

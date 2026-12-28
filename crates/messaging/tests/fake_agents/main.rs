@@ -85,7 +85,6 @@ fn fake_agents_receive_exactly_what_the_user_wrote() {
     assert_eq!(state_of(&alone, Agent::Claude, true), found("2.1.352", FollowUps::RestartNeeded));
     assert_eq!(read("asked"), "x", "asking again at once starts no program");
 
-    // The folder can have spaces, and is one argument all the same.
     let place = Some((Path::new("/my apps/claude-mod"), Path::new("/my apps/agentmind")));
     add_mod(&alone, place).unwrap();
     assert!(!root.join("changed").exists(), "it is there already");
@@ -327,7 +326,6 @@ fn fake_agents_receive_exactly_what_the_user_wrote() {
     enqueue(&store, id, text).unwrap();
     enqueue(&store, id, &long).unwrap();
     enqueue(&store, "7c5dcf5d-full", "for the plugin to collect").unwrap();
-    // OpenCode and VS Code are not running: their folders are empty.
     let blocked = || {
         ASKED
             .iter()
@@ -624,7 +622,7 @@ fn fake_agents_receive_exactly_what_the_user_wrote() {
         std::thread::sleep(Duration::from_millis(50));
     }
 
-    // What a finished one wrote down since the last reading counts: a stop, and the rights of its last turn.
+    // What a finished one wrote down since the last reading counts.
     let rights = |kind: &str| json!({ "type": "turn_context", "payload": { "sandbox_policy": { "type": kind } } });
     let stopped = json!({ "type": "event_msg", "timestamp": "2099-01-01T00:00:00.000Z", "payload": { "type": "turn_aborted", "reason": "interrupted" } });
     let (write, full) = (rights("workspace-write"), rights("danger-full-access"));

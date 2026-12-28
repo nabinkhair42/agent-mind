@@ -1,11 +1,8 @@
-//! The editor, as far as these tests need it.
-
 use super::*;
 use std::io::{BufRead, Read, Write};
 use std::net::TcpStream;
 
-/// A stand-in agent host: it checks the token, lists made-up sessions and records every action. Copilot's ids start
-/// with `name`. Without one, the host refuses its list.
+/// Copilot's ids start with `name`. Without one, the host refuses its list.
 pub fn host(name: &'static str, calls: Arc<Mutex<Vec<Value>>>) -> u16 {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let port = listener.local_addr().unwrap().port();
@@ -131,7 +128,6 @@ pub fn host(name: &'static str, calls: Arc<Mutex<Vec<Value>>>) -> u16 {
                             );
                             continue;
                         }
-                        // A new session. This editor lets nobody go on by itself.
                         if chat.starts_with("ahp-session:/") {
                             let asked = calls
                                 .lock()

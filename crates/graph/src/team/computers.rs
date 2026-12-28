@@ -19,7 +19,7 @@ pub struct Peer {
     pub synced_at: String,
 }
 
-/// Who broke the connection to a computer that is still in the team. It comes back without an invite.
+/// It comes back without an invite.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Apart {
     /// Only the person here can connect it again.
@@ -160,7 +160,6 @@ impl Store {
             .map(drop)
     }
 
-    /// Breaks the connection to a computer until `reconnect`. What it sent stays.
     pub fn disconnect(&self, peer: &str) -> Result<()> {
         self.set_meta(&format!("apart:{peer}"), "here").map(drop)
     }
@@ -283,7 +282,6 @@ impl Store {
     }
 }
 
-/// The number of the computer a session came from, for `Store::computers`. None for a session of this computer.
 pub fn from_computer(session: &str) -> Option<i64> {
     session.strip_prefix("session:@")?.split_once('/')?.0.parse().ok()
 }

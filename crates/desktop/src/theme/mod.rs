@@ -1,4 +1,4 @@
-//! Every size, space and color the window uses. Change the look here and nowhere else.
+//! Change the look here and nowhere else.
 
 mod accents;
 mod code;
@@ -19,7 +19,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 pub use terminal::terminal;
 
-/// Gives both looks to the kit, with this accent color. Call `show` next.
+/// Call `show` next.
 pub fn paint(accent: Accent, cx: &mut App) {
     Theme::update(cx, |theme| {
         theme.light_theme = Rc::new(config(&accents::colors(accent, false), ThemeMode::Light));
@@ -27,7 +27,7 @@ pub fn paint(accent: Accent, cx: &mut App) {
     });
 }
 
-/// Gives the fonts and what else never changes to the kit. Call `show` next.
+/// Call `show` next.
 pub fn apply(cx: &mut App) {
     let fonts = [
         include_bytes!("../../fonts/Geist-Regular.ttf").as_slice(),

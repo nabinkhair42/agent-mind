@@ -96,7 +96,6 @@ impl Toast {
         window.push_notification(note.content(move |_, _, _| toast.clone().into_any_element()), cx);
     }
 
-    /// Takes away the one with this key, when what it says is no longer true.
     pub fn close(key: &SharedString, window: &mut Window, cx: &mut App) {
         let toasts = cx.default_global::<Toasts>();
         toasts.pointed.take_if(|pointed| pointed == key);
@@ -136,12 +135,11 @@ impl Render for Toast {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let (theme, key) = (cx.theme(), self.key.clone());
         let color = self.tone.color(theme);
+        let mark = |name| Icon::new(name).with_size(theme::ICON).text_color(color).into_any_element();
         let face = match self.tone {
-            Tone::Bad => Icon::new(IconName::CircleX).with_size(theme::ICON).text_color(color).into_any_element(),
-            Tone::Good => Icon::new(IconName::CircleCheck).with_size(theme::ICON).text_color(color).into_any_element(),
-            Tone::You | Tone::Calm => {
-                Icon::new(IconName::Info).with_size(theme::ICON).text_color(color).into_any_element()
-            }
+            Tone::Bad => mark(IconName::CircleX),
+            Tone::Good => mark(IconName::CircleCheck),
+            Tone::You | Tone::Calm => mark(IconName::Info),
             Tone::Busy => spinner(theme::ICON, color).into_any_element(),
         };
         let line = px(18.);
@@ -175,7 +173,6 @@ impl Render for Toast {
         h_flex()
             .id("toast")
             .when_some(self.focus.as_ref(), |d, focus| d.track_focus(focus))
-            // Escape closes it, and the page has the keyboard again.
             .key_context("Editing")
             .on_action(cx.listener(|this, _: &StopEditing, window, cx| Self::close(&this.key, window, cx)))
             .on_hover(cx.listener(|this, on: &bool, _, cx| {
@@ -202,7 +199,7 @@ impl Render for Toast {
     }
 }
 
-/// Keeps the toasts above a prompt box that they would cover. None while the page has none.
+/// `of` is the prompt box, which the toasts would cover. None while the page has none.
 pub fn keep_clear(of: Option<Bounds<Pixels>>, window: &Window, cx: &mut App) {
     let page = window.viewport_size();
     let below = of.filter(|prompt| prompt.right() > page.width - theme::TOAST - theme::TOAST_EDGE * 2.);

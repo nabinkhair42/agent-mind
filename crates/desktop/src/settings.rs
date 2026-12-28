@@ -13,10 +13,10 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
-/// Whether AgentMind has an icon in the tray, behind which it goes on without a window. `ui/tray.rs` keeps it.
+/// `ui/tray.rs` keeps it.
 pub static IN_TRAY: AtomicBool = AtomicBool::new(false);
 
-/// What the window's close button does. Not on a Mac, where AgentMind goes on.
+/// Not on a Mac, where AgentMind goes on.
 pub fn closing() -> &'static str {
     match IN_TRAY.load(Ordering::Relaxed) {
         true if cfg!(windows) => "AgentMind goes on beside the clock. Quit it there.",
@@ -27,7 +27,7 @@ pub fn closing() -> &'static str {
     }
 }
 
-/// How many bytes the files in a folder have. It reads the disk.
+/// It reads the disk.
 pub fn folder_size(folder: &Path) -> std::io::Result<u64> {
     let sizes = fs::read_dir(folder)?.map(|entry| {
         let entry = entry?;
@@ -55,7 +55,7 @@ pub fn name_problem(name: &str) -> Option<String> {
     }
 }
 
-/// Whether a teammate's computer can be reached, in a word, and how old its sessions here are or what is wrong.
+/// In a word, and how old its sessions here are or what is wrong.
 pub fn status(computer: &Computer, link: &Link, now: i64) -> (&'static str, String) {
     let synced = seconds(&computer.synced_at).map_or("Never synced".into(), |at| since("Synced", at, now));
     let wrong = || link.problem(&computer.name).unwrap_or_default();
@@ -80,7 +80,7 @@ pub fn since(what: &str, at: i64, now: i64) -> String {
     }
 }
 
-/// How far the reading is, or what it found. `seen` says that this page saw it run.
+/// `seen` says that this page saw it run.
 pub fn look(import: &Import, seen: bool) -> Option<String> {
     match (import.progress, import.found) {
         (Some((checked, all)), _) if import.reading && all > 0 => {
@@ -99,7 +99,7 @@ pub fn imported(agent: &Imported, now: i64) -> String {
     agent.at.map(|at| format!("{sessions} · {}", since("Imported", at, now))).unwrap_or(sessions)
 }
 
-/// How many files could not be read, then a line for each of the first folders and one for the rest.
+/// How many files, then a line for each of the first folders and one for the rest.
 pub fn unread(all: &[Unread]) -> Option<(String, Vec<String>)> {
     const SHOWN: usize = 3;
     let files: usize = all.iter().map(|u| u.files).sum();
@@ -118,12 +118,11 @@ pub struct Wanted<'a> {
     pub computer: Option<&'a str>,
 }
 
-/// The computer of a session, as `Wanted` names it.
 pub fn place(session: &Session) -> &str {
     words::computer(session).unwrap_or(HERE)
 }
 
-/// The archived sessions that match, the latest archived first. `when` says by the id of each when it was archived.
+/// The latest archived first. `when` says by the id of each when it was archived.
 pub fn archived(sessions: &[Arc<Session>], when: &BTreeMap<String, i64>, wanted: &Wanted) -> Vec<(Arc<Session>, i64)> {
     let matches = words::matches(wanted.words);
     let fits = |s: &Session| {
@@ -158,7 +157,7 @@ pub fn time_left(age: Duration) -> Option<String> {
     })
 }
 
-/// The start of an invite, to recognize it by. The secret is at its end and never drawn.
+/// To recognize it by. The secret is at its end and never drawn.
 pub fn beginning(invite: &str) -> String {
     format!("{}…", invite.get(..24).unwrap_or_default())
 }
@@ -182,8 +181,7 @@ pub fn searching(Search { found, waited, blocked }: Search) -> &'static str {
     }
 }
 
-/// What will be shared once the code is right. `here` and `there` are the sizes of the two teams, where 1 is no team, and
-/// `removed` is how many computers this one ever removed.
+/// `here` and `there` are the sizes of the two teams, where 1 is no team, and `removed` how many this one ever removed.
 pub fn sharing(here: usize, there: usize, removed: usize) -> String {
     let joins = match (here > 1, there > 1) {
         (false, false) => "The two devices will see each other's sessions.".into(),
@@ -203,13 +201,13 @@ pub fn sharing(here: usize, there: usize, removed: usize) -> String {
     }
 }
 
-/// The digits of a code: as they are drawn, and as a screen reader says them, one by one.
+/// As they are drawn, and as a screen reader says them, one by one.
 pub fn digits(all: &str) -> (String, String) {
     let all: Vec<String> = all.chars().filter(char::is_ascii_digit).map(String::from).collect();
     (all.chunks(3).map(|part| part.concat()).collect::<Vec<_>>().join(" "), all.join(", "))
 }
 
-/// What happens after the right code was typed, and how connecting ended. None before that.
+/// Also how connecting ended. None before the right code was typed.
 pub fn outcome(step: &Step) -> Option<Result<String, String>> {
     Some(match step {
         Step::Looking | Step::Calling(_) | Step::Typing { .. } | Step::Showing { .. } => return None,
@@ -235,7 +233,7 @@ pub fn outcome(step: &Step) -> Option<Result<String, String>> {
     })
 }
 
-/// Why this computer looks no longer, and whether something is wrong.
+/// Err when something is wrong.
 pub fn over(over: &Over) -> Result<String, String> {
     match over {
         Over::Time => Ok("AgentMind stopped looking after ten minutes.".into()),
@@ -249,7 +247,6 @@ pub struct Standing {
     /// What needs the person, in a word or two. None while all is well.
     pub needs: Option<&'static str>,
     pub line: String,
-    /// What to do about it, and the command for that.
     pub step: Option<String>,
     pub command: Option<String>,
     pub add_on: Option<AddOn>,
@@ -259,7 +256,6 @@ fn sessions_here(agent: Agent, sessions: &[Arc<Session>]) -> impl Iterator<Item 
     sessions.iter().filter(move |s| s.agent == Some(agent) && s.computer.is_none())
 }
 
-/// Neither installed nor ever used on this computer.
 pub fn absent(agent: Agent, state: &AgentState, sessions: &[Arc<Session>]) -> bool {
     *state == AgentState::NotFound && sessions_here(agent, sessions).next().is_none()
 }
@@ -270,7 +266,6 @@ fn install(name: &str) -> String {
     format!("Install {name}{again}. It is ready when this command works in a terminal.")
 }
 
-/// Which sessions run without the add-on, by the name of the first one, and when that ends.
 fn not_started(first: &str, all: usize) -> String {
     let first = crate::mention::title(first);
     match all {
@@ -282,7 +277,7 @@ fn not_started(first: &str, all: usize) -> String {
     }
 }
 
-/// The account before this one that has the same address. They mostly share one limit.
+/// They mostly share one limit.
 pub fn same_login(logins: &[Login], ix: usize) -> Option<&str> {
     let email = Some(&logins[ix].who.email).filter(|email| !email.is_empty())?;
     logins[..ix].iter().find(|other| other.who.email.eq_ignore_ascii_case(email)).map(Login::title)
@@ -385,8 +380,7 @@ pub fn standing(agent: Agent, state: &AgentState, sessions: &[Arc<Session>]) -> 
     }
 }
 
-/// The add-on that came with the running app, and the program it calls. None when the app is not installed: Claude Code
-/// keeps these paths, so they must last.
+/// None when the app is not installed: Claude Code keeps these paths, so they must last.
 fn add_on(app: &Path) -> Option<(PathBuf, PathBuf)> {
     let folder = app.parent()?;
     let (installed, add_on) = if cfg!(target_os = "macos") {
@@ -405,7 +399,7 @@ pub fn add_on_here() -> Option<(PathBuf, PathBuf)> {
     add_on(&std::env::current_exe().ok()?)
 }
 
-/// After an install in another place, or an update: Claude Code goes on with the add-on of this app, if it had one.
+/// After an install in another place, or an update.
 pub fn move_add_on(backend: &App) {
     if let Some((add_on, program)) = add_on_here() {
         backend.move_claude_mod(&add_on, &program);

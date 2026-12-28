@@ -1,5 +1,3 @@
-//! How the list above the box looks.
-
 use super::{Add, Chooser, Line, Open, Row};
 use crate::theme;
 use crate::ui::command::Says;
@@ -61,7 +59,6 @@ impl Chooser {
         }
     }
 
-    /// There is one lit row for the pointer and the arrow keys together.
     fn choosable(&self, row: Stateful<Div>, ix: usize, cx: &mut Context<Self>) -> Stateful<Div> {
         row.on_mouse_move(cx.listener(move |this, _, _, cx| {
             if this.selected != ix {
@@ -154,7 +151,6 @@ impl Render for Chooser {
             (None, Some(Line::Note(words, _))) => words.to_string(),
             (None, _) => String::new(),
         };
-        // As many whole lines as there is room for between the box and the edge, and the keys only when some are left.
         let around = theme::TIGHT * 4. + px(4.);
         let above = self.around.top() - theme::HEADER - theme::CLOSE * 2. - around;
         // A message that is edited can stand at the top of the page. Then the list opens below it.
@@ -208,7 +204,7 @@ impl Render for Chooser {
     }
 }
 
-/// Puts the list above a box and gives it the keys first while it is open.
+/// The list has the keys first while it is open.
 pub fn with_list(chooser: &Entity<Chooser>, field: Div) -> Div {
     fn on<A: Action>(
         body: Div,

@@ -57,7 +57,6 @@ fn only_a_hello_is_read() {
     );
 }
 
-/// One asks the other, and the answer is enough for both. The name and the key of nobody else are told.
 #[tokio::test]
 async fn one_question_makes_both_known_and_a_call_opens_the_way() {
     let here = async |_| vec![net("127.0.0.1/32")];

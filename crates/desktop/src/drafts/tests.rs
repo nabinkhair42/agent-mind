@@ -304,7 +304,6 @@ fn a_message_to_a_free_session_stands_in_the_conversation_until_the_record_has_i
     let new = [&old[..], &[(9, "go on")]].concat();
     assert_eq!(at(&mut drafts, State::Working, &[given], &new, 61), texts(&[], &[]), "never twice");
     assert_eq!((at(&mut drafts, State::Working, &[], &new, 62), drafts.newest("s")), (texts(&[], &[]), 0));
-    // The first one of a new session stands there before anything was read.
     drafts.began("new", "go on".into(), Vec::new(), 63);
     let unread = |drafts: &mut Drafts, now| {
         let session = session("new", 0, State::Working);
@@ -456,4 +455,14 @@ fn the_text_for_another_agent_stands_in_the_conversation_from_the_first_moment_u
     );
     assert_eq!(failed.take_failed("s", id), Some((another(), "go on".into(), Vec::new())));
     assert_eq!(says(&mut failed, "s", State::Ready, &old, 4), (vec![], vec![]));
+}
+
+#[test]
+fn nothing_stays_of_a_deleted_session_and_everything_of_the_others() {
+    let mut drafts = Drafts::default();
+    for key in ["a", "a edit m1", "ab", "b edit m1"] {
+        drafts.write(key, "Hi".into());
+    }
+    drafts.drop_all(&["a".into()]);
+    assert_eq!(["a", "a edit m1", "ab", "b edit m1"].map(|key| drafts.text(key)), ["", "", "Hi", "Hi"]);
 }

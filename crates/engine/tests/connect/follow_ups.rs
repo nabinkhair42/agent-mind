@@ -22,7 +22,6 @@ pub fn follow_ups_wait(root: &Path) {
     assert!(queue.iter().all(|f| f.editable && f.to == Some(("Ben".into(), Way::Here)) && f.at.is_some()), "{queue:?}");
     ana.app.reword(&there, queue[1].id, "two", "2").unwrap();
     ana.app.remove_followup(&there, queue[2].id).unwrap();
-    // Until they leave, they can change places.
     ana.app.move_followup(&there, queue[3].id, Some(queue[1].id)).unwrap();
     assert_eq!(ana.queue(2, true), ["one", "four", "2"].map(|text| row(text, Some(Way::Here))));
     ana.app.move_followup(&there, queue[3].id, None).unwrap();

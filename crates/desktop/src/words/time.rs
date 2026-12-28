@@ -27,7 +27,6 @@ pub fn ago(at: i64, now: i64) -> String {
     }
 }
 
-/// "40 s", "4 min" or "1 h 5 min".
 pub fn lasts(seconds: i64) -> String {
     match (seconds / 3600, seconds % 3600 / 60) {
         (0, 0) => format!("{seconds} s"),
@@ -46,7 +45,6 @@ pub fn thinking(running: bool, ms: Option<i64>) -> String {
     }
 }
 
-/// The end of a turn: "14:05 · 4 min".
 pub fn ended(ended: &Ended, today: &str) -> String {
     let took = ended.seconds.filter(|s| *s > 0).map(lasts);
     [Some(clock(&ended.at, today)).filter(|at| !at.is_empty()), took]
@@ -56,7 +54,7 @@ pub fn ended(ended: &Ended, today: &str) -> String {
         .join(" · ")
 }
 
-/// How long a step took: "1 min 20 s". Empty when nobody knows, and for less than a second.
+/// Empty when nobody knows, and for less than a second.
 pub fn took(ms: Option<i64>) -> String {
     match ms.unwrap_or_default() / 1000 {
         0 => String::new(),
@@ -65,8 +63,7 @@ pub fn took(ms: Option<i64>) -> String {
     }
 }
 
-/// What the agent did before a message: "Worked for 4 min · 3 files · 1 commit", without the time when nobody knows it.
-/// `steps` says that it did more than change files. None when that is nothing worth a line.
+/// "Worked for 4 min · 3 files · 1 commit". `steps`: it did more than change files. None when not worth a line.
 // shortcut: this is the time between two messages, so waiting for a permission counts, subtract it once agents report it.
 pub fn worked(seconds: Option<i64>, files: usize, commits: usize, steps: bool) -> Option<String> {
     let changed = files + commits > 0;
@@ -112,12 +109,11 @@ pub fn clock(at: &str, today: &str) -> String {
     }
 }
 
-/// The same for the beginning of an hour, and `31 Jan` for a whole day.
+/// The beginning of an hour or, without a time, of a whole day.
 pub fn time(begins: &str, today: &str) -> String {
     if begins.contains(' ') { clock(begins, today) } else { date(begins).unwrap_or_default() }
 }
 
-/// Without the day of an hour, for the axis of a chart.
 pub fn time_short(begins: &str) -> String {
     begins.split_once(' ').map_or_else(|| time(begins, ""), |(_, hour)| hour.into())
 }

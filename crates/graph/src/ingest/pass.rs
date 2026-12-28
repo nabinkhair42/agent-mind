@@ -25,26 +25,21 @@ pub(crate) struct Pass {
     pub(super) imported: Option<bool>,
     /// When the current Codex turn started, in seconds. Imported rows carry the import date instead.
     pub(super) turn: Option<i64>,
-    /// How the session's last turn went. Not kept for a sub-agent.
+    /// Not kept for a sub-agent.
     pub last: Turn,
     pub(crate) names: Vec<String>,
-    /// What a rewritten transcript said before and has not repeated yet.
     pub(super) stale: HashSet<[String; 3]>,
     /// The agent's own key for the row being read, when it has one, so a row written twice is one message.
     pub(crate) key: Option<String>,
-    /// It is noted that the agent used a tool since the last message.
     pub(super) worked: bool,
-    /// Where Claude Code was at the last row that says it.
     pub(super) now_in: Option<String>,
     /// Whose row it is now, in a transcript of Copilot: the id of a sub-agent, or empty for the session.
     pub(super) whose: String,
     pub(super) aside: HashMap<String, copilot::Aside>,
-    /// The call that starts the sub-agent of this row, and the first words of each, which Copilot can write twice.
+    /// The first is the call that starts the sub-agent of this row. Copilot can write the first words of each twice.
     pub(super) asked: Value,
     pub(super) prompts: HashMap<String, String>,
-    /// Set for Kiro, Cursor and version 2 of Grok Build, whose rows do not say everything.
     pub(super) beside: Option<kiro::Beside>,
-    /// The message that the last rows of version 1 of Grok Build are parts of.
     pub(crate) run: Option<grok::Run>,
 }
 
@@ -158,7 +153,6 @@ pub(crate) fn iso(tx: &Transaction, at: &Value) -> rusqlite::Result<String> {
         (Some(text), _) => Ok(text.to_string()),
         (_, Some(n)) => {
             let seconds = if n > 1e11 { n / 1000. } else { n }; // Milliseconds after the year 5138.
-            // Out of range gives nothing, like no time at all.
             tx.query_row("SELECT coalesce(strftime('%Y-%m-%dT%H:%M:%fZ', ?1, 'unixepoch'), '')", [seconds], |r| {
                 r.get(0)
             })

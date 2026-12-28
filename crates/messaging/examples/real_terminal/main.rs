@@ -361,7 +361,6 @@ fn answers_there(lab: &mut Lab) {
     lab.begins("ASKS made up");
     let asked = lab.asked();
     lab.until("the list says that it asks", |lab| lab.live().is_some_and(|live| live.needs_you.is_some()));
-    // The first answer there is a yes.
     lab.terminal.stdin.as_mut().unwrap().write_all(b"\r").unwrap();
     lab.hears("that it was answered there", |did| (*did == Did::Ends(asked.id.clone())).then_some(()));
     let late = permit(&lab.store, &lab.homes, &lab.id, &asked.id, &Answer::Deny);
@@ -394,7 +393,6 @@ fn runs_out(lab: &mut Lab, open: bool) {
         lab.look();
     }
     let took = began.elapsed().as_secs();
-    // Claude Code does it in a terminal, and AgentMind where that was closed. Never both.
     let by_us = events(&lab.store, Some(&lab.id), 0).unwrap().iter().any(|event| event.what == What::Reset);
     lab.says(by_us != open && out(lab).is_none(), &format!("it went on by itself and answered ({took} s)"));
     messaging::end_ours();

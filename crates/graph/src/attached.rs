@@ -21,7 +21,7 @@ pub const LARGEST_ALL: u64 = 100_000_000;
 const FROM_ONE: u64 = 1_000_000_000;
 /// The most letters of a file's own name that are kept. With four bytes each, it still is a name on every system.
 const LONGEST: usize = 50;
-/// A file as we name it, with its own name at the end as the group.
+/// With the file's own name at the end as the group.
 const FILE: &str = r"agentmind-[0-9a-f]{32}-([\w.-]*\w)";
 pub(crate) const THEIRS: &str = "from-[0-9a-f]{32}";
 const MARK: &str = "attached:";
@@ -40,7 +40,7 @@ pub fn folder(data: &Path) -> PathBuf {
     data.join("files")
 }
 
-/// The folder in ours for what one computer sent, so that a session which it starts can read that and nothing else.
+/// A session that this computer starts can read this and nothing else.
 pub fn theirs(folder: &Path, sender: &str) -> PathBuf {
     folder.join(format!("from-{}", sender.chars().take(32).collect::<String>()))
 }
@@ -50,14 +50,13 @@ pub(crate) fn is_theirs(name: &str) -> bool {
     NAME.is_match(name)
 }
 
-/// The file's own name, when a path is one of our copies of a file that is no picture.
+/// None for all but our copies of files that are no pictures.
 pub fn shown(path: &str) -> Option<&str> {
     static NAME: LazyLock<Regex> = LazyLock::new(|| Regex::new(&format!("^{FILE}$")).expect("a valid pattern"));
     let name = path.rsplit(['/', '\\']).next()?;
     NAME.captures(name).map(|found| found.get(1).expect("a match has the name").as_str())
 }
 
-/// A text in which our copies of files have only their own names.
 pub(crate) fn told(text: &str) -> Cow<'_, str> {
     static PATH: LazyLock<Regex> =
         LazyLock::new(|| Regex::new(&format!(r#"@"[^"\n]*?{FILE}"|[^\s"'`(<=]*{FILE}"#)).expect("a valid pattern"));
@@ -102,7 +101,6 @@ pub fn keep(data: &Path, path: &Path) -> Res<String> {
 
 const TOO_LARGE: &str = "Files can have 50 MB at most";
 
-/// A text as another computer gets it, and the copies that it names, which have to be there first.
 pub fn pack(data: &Path, text: &str) -> Res<(String, Vec<(Attached, PathBuf)>)> {
     static NAMED: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(&format!(r#"(?m)^{LINE}[^\n]*?{OURS}|@"[^"\n]*?{FILE}"|@[^\s"]*?{FILE}"#)).expect("a valid pattern")
@@ -137,7 +135,7 @@ pub fn pack(data: &Path, text: &str) -> Res<(String, Vec<(Attached, PathBuf)>)> 
     Ok((out + &text[from..], files))
 }
 
-/// Where a file from another computer is here, once it arrived. None for one that says no proper id.
+/// None also for one that says no proper id.
 fn arrived(data: &Path, sender: &str, id: &str, name: &str) -> Option<PathBuf> {
     static ID: LazyLock<Regex> = LazyLock::new(|| Regex::new("^[0-9a-f]{32}$").expect("a valid pattern"));
     if !ID.is_match(id) {
@@ -153,7 +151,7 @@ fn arrived(data: &Path, sender: &str, id: &str, name: &str) -> Option<PathBuf> {
     names.pop()
 }
 
-/// Whether a file that another computer offers still has to come, or why it is not taken.
+/// An error says why it is not taken.
 pub fn wants(data: &Path, sender: &str, file: &Attached) -> Res<bool> {
     let picture = file.name.is_empty();
     if file.size > if picture { LARGEST } else { LARGEST_FILE } {
@@ -217,7 +215,7 @@ pub fn unpack(data: &Path, sender: &str, text: &str) -> Res<String> {
     Ok(out + &text[from..])
 }
 
-/// As a person's own mention of a file: with quotes a space does not end it, and with `/` also on Windows.
+/// With quotes a space does not end it, and with `/` also on Windows.
 fn mention(path: &str) -> String {
     let path = if cfg!(windows) { path.replace('\\', "/") } else { path.into() };
     if path.contains(char::is_whitespace) { format!("@\"{path}\"") } else { format!("@{path}") }

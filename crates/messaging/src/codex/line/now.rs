@@ -1,5 +1,4 @@
-//! What a Codex session that AgentMind runs is and does at this moment, from the rows of its app server. What a row says to a
-//! page is in `told.rs`, the same as for Codex's shared server.
+//! What a row says to a page is in `told.rs`, the same as for Codex's shared server.
 
 use crate::What;
 use crate::codex::told::{Told, given};

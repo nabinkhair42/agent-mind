@@ -33,7 +33,6 @@ pub trait Line: Any + Send + Sync {
 
     fn commands(&self) -> Vec<Command>;
 
-    /// Takes what the program said into the graph: what the agent started on, and how its turn ended.
     fn settle(&self, store: &Store) -> Res<()>;
 
     /// Whether nobody needs its program any more.

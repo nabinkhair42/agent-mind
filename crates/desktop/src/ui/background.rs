@@ -16,7 +16,6 @@ use std::time::Duration;
 const LOOK: Duration = Duration::from_secs(1);
 /// The same for a session on another device, which has to be asked.
 const LOOK_THERE: Duration = Duration::from_secs(3);
-/// So many of those that are over stand there at first, and come with each click on "Show more".
 const MORE: usize = 10;
 
 pub struct Tasks {
@@ -33,7 +32,6 @@ pub struct Tasks {
     open: HashMap<String, Option<Reply<Output>>>,
     ending: HashSet<String>,
     failed: Option<String>,
-    /// Whether those that are over are folded away, and how many of them stand there.
     folded: bool,
     most: usize,
     scroll: ScrollHandle,

@@ -150,7 +150,6 @@ fn a_finished_session_goes_on_once_as_itself() {
     let said: String = serde_json::from_str(fs::read_to_string(root.join("said")).unwrap().trim()).unwrap();
     assert_eq!((said.as_str(), last(&store, IDS[0]).status.as_str()), (text, "sent"));
 
-    // One that is open somewhere else keeps what waits, for the add-on there.
     again();
     for (id, kind) in [(IDS[0], "background"), (IDS[1], "interactive")] {
         write(
@@ -298,7 +297,6 @@ fn a_finished_session_goes_on_once_as_itself() {
     enqueue_command(&store, IDS[3], "/made-up", &Choice::default()).unwrap();
     assert_eq!((deliver(&store, &homes, Agent::Claude).unwrap(), started()), (0, None));
 
-    // One in which nothing was asked goes on in the mode that asks, for a teammate too.
     fs::write(transcript(IDS[4]), row("bypassPermissions", "Fix the cart")).unwrap();
     store.update_team(&["sam".into()], &[]).unwrap();
     let sam = Peer { id: "sam".into(), name: "Sam".into(), synced_at: String::new() };
@@ -361,7 +359,7 @@ fn a_finished_session_goes_on_once_as_itself() {
     assert_eq!(goes(&mut store).as_deref(), Some("acceptEdits"));
     enqueue_from(&store, free, &sam, "from Sam", &Choice::default()).unwrap();
     assert_eq!(goes(&mut store).as_deref(), Some("default"));
-    // One that the person had in it only in Claude Code stays in it for them, and from then on for nobody else.
+    // The person had it in that mode only in Claude Code.
     fs::write(transcript(free), row("bypassPermissions", "Fix the cart")).unwrap();
     assert_eq!(session_modes(&store, &homes, free).unwrap().now.unwrap().name, "Bypass permissions");
     enqueue(&store, free, "seven").unwrap();
@@ -391,7 +389,6 @@ fn a_finished_session_goes_on_once_as_itself() {
         finish(&mut store, id);
         fs::write(root.join("started"), "{}").unwrap();
     }
-    // Where it asked less, it asks a teammate again. The stricter ones stay.
     for (n, (had, gets)) in [("acceptEdits", "default"), ("auto", "default"), ("plan", "plan"), ("dontAsk", "dontAsk")]
         .into_iter()
         .enumerate()
@@ -433,7 +430,6 @@ fn a_finished_session_goes_on_once_as_itself() {
             .is_some_and(|all| all.iter().any(|id| id == IDS[3]))
     };
     assert!(stuck(&store, Blocked::TranscriptGone));
-    // It is where the reader finds it.
     fs::rename(&old, transcript(IDS[3])).unwrap();
     reader.file(&mut store, Agent::Claude, &transcript(IDS[3])).unwrap();
     assert!(!stuck(&store, Blocked::TranscriptGone));

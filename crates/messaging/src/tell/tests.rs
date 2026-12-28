@@ -54,7 +54,6 @@ fn a_session_gives_another_one_work_as_itself() {
     assert!(queued(&store, "b").unwrap().iter().any(|q| q.id == again && q.theirs));
     remove(&store, "b", again).unwrap();
 
-    // For another computer it goes the way of all follow-ups. A name does where only one session has it.
     assert_eq!(tell("theirs", "Look at this").unwrap().1, "session:@1/t");
     assert_eq!(awaited(&store).unwrap(), ["ben"]);
     assert!(queued(&store, "@1/t").unwrap()[0].theirs);
@@ -136,7 +135,6 @@ fn a_piece_of_work_says_how_far_it_is_and_what_came_of_it() {
         );
         look
     };
-    // Its agent takes it as it stands in the queue.
     let goes = |session: &str, number: i64, ago: i64| {
         let text = queued(&store.borrow(), session).unwrap().into_iter().find(|q| q.id == number).unwrap().text;
         store.borrow().conn.execute("UPDATE follow_up SET status = 'sent' WHERE id = ?1", [number]).unwrap();
@@ -162,7 +160,6 @@ fn a_piece_of_work_says_how_far_it_is_and_what_came_of_it() {
     is(one, "Waiting: its person stopped it");
     store.borrow().conn.execute("DELETE FROM turn", []).unwrap();
 
-    // The turn with it: what it said last is the result, and later words change nothing.
     goes("b", one, 400);
     open(&[("b", "Working")], &[]);
     assert!(is(one, "Working\n").contains("> began: 6 minutes ago"));
@@ -189,7 +186,6 @@ fn a_piece_of_work_says_how_far_it_is_and_what_came_of_it() {
             .contains(&format!("You told it tell:{}. Waiting.", one + 1))
     );
 
-    // A stop stays one, also when the session goes on.
     let stopped = tell("c");
     goes("c", stopped, 5);
     turns::stops(&store.borrow().conn, "c", Why::Stopped).unwrap();
@@ -199,7 +195,6 @@ fn a_piece_of_work_says_how_far_it_is_and_what_came_of_it() {
     says("c", "assistant", "All is well", -4);
     assert!(!is(stopped, "Stopped: its person stopped it\n").contains("All is well"));
 
-    // One that failed goes on under its number when its person sends it again.
     let failed = tell("d");
     set_status(&store.borrow(), "d", failed, "given").unwrap();
     store.borrow().conn.execute("UPDATE follow_up SET status = 'failed: no answer' WHERE id = ?1", [failed]).unwrap();
@@ -226,7 +221,6 @@ fn a_piece_of_work_says_how_far_it_is_and_what_came_of_it() {
     store.borrow().conn.execute("INSERT INTO turn_time VALUES ('session:d', ?1, 100000, 1)", [now(199)]).unwrap();
     assert!(is(exact, "Answered\n").contains(">   Both work\n"));
 
-    // On another device.
     let away = tell("theirs");
     is(away, "Waiting: it is on its way");
     open(&[], &["@1"]);
@@ -237,7 +231,6 @@ fn a_piece_of_work_says_how_far_it_is_and_what_came_of_it() {
     open(&[], &[]);
     assert!(is(away, "Answered\n").contains(">   Looks good\n"));
 
-    // A finished session that can never go on takes none.
     store.borrow().note_blocked(&[("Its folder is gone.".to_string(), vec!["session:d"])].into()).unwrap();
     let refused =
         super::tell(&store.borrow(), &Homes::default(), Some("a"), "shop", "d", "x", false).unwrap_err().to_string();
@@ -296,13 +289,11 @@ fn a_session_hears_once_what_came_of_its_work() {
     assert!(!store.awaits("a").unwrap());
     store.conn.execute("DELETE FROM follow_up WHERE session = 'a'", []).unwrap();
 
-    // Work on another device comes back the same way.
     let away = tell(Some("a"), "session:@1/t", true);
     ends(away, "That computer was removed from the team, so this was not sent.");
     assert!(heard()[0].contains("Work @1/t (session:@1/t)"));
     store.conn.execute("DELETE FROM follow_up WHERE session = 'a'", []).unwrap();
 
-    // Nobody asked for these, nobody knows who did, or it looked already.
     let (silent, unknown, looked) = (tell(Some("a"), "c", false), tell(None, "c", true), tell(Some("a"), "c", true));
     assert!(store.tell_begins(silent, "agentmind").unwrap().contains("Nothing comes back by itself."));
     assert!(store.tell_begins(unknown, "agentmind").unwrap().contains("Nothing comes back by itself."));
@@ -312,7 +303,6 @@ fn a_session_hears_once_what_came_of_its_work() {
     store.read(&format!("tell:{looked}"), None, "a", "agentmind").unwrap();
     assert!(heard().is_empty());
 
-    // After twelve hours it hears how far the work is, and where to look when there is no credit for an answer.
     store.conn.execute("DELETE FROM turn", []).unwrap();
     let long = tell(Some("a"), "b", true);
     let credit = "INSERT INTO turn(session, paused, why, until) VALUES ('b', strftime('%Y-%m-%dT%H:%M:%fZ'), 'credit', unixepoch() + 3600)";
@@ -328,4 +318,22 @@ fn a_session_hears_once_what_came_of_its_work() {
             && text.contains("read session:b`"),
         "{text}"
     );
+}
+
+#[test]
+fn an_answer_with_a_character_that_no_agent_takes_comes_back_without_it() {
+    let mut store = Store::open(Path::new(":memory:")).unwrap();
+    let tx = store.conn.transaction().unwrap();
+    for id in ["a", "b"] {
+        put_node(&tx, &format!("session:{id}"), "session", id, "", "2026-01-01T00:00:00Z").unwrap();
+        let sql = "INSERT INTO source(path, offset, session, cwd, title, custom_title) VALUES (?1, 0, ?2, '/w', '', 0)";
+        tx.execute(sql, [&format!("/x/{id}.jsonl"), id]).unwrap();
+    }
+    tx.commit().unwrap();
+    let (number, _) = tell(&store, &Homes::default(), Some("a"), "shop", "b", "Round once", true).unwrap();
+    store.conn.execute("UPDATE follow_up SET status = ?2 WHERE id = ?1", (number, "failed: do\0ne")).unwrap();
+    let open = [("session:a".to_string(), "Ready".to_string())].into();
+    store.note_states(&States { open, ..States::default() }).unwrap();
+    report(&store).unwrap();
+    assert!(queued(&store, "a").unwrap()[0].text.contains("Failed: done"));
 }

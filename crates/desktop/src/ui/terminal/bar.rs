@@ -1,4 +1,4 @@
-//! What the scrollbar of the app has to know about a terminal, which counts in lines from its end.
+//! A terminal counts in lines from its end, and the scrollbar of the app in pixels from the top.
 
 use super::shell::Ear;
 use alacritty_terminal::Term;

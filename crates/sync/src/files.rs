@@ -29,7 +29,6 @@ pub struct Opened {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum What {
-    /// As it was when it was asked for before.
     Same,
     /// As a diff in which nothing changed, already through the filter for secrets.
     Text {

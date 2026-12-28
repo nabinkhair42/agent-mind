@@ -14,7 +14,6 @@ use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 
-/// The transcript of version 1, in `sessions/<folder>/<id>`.
 const LOG: &str = "updates.jsonl";
 
 pub(crate) fn sessions(home: &Path) -> PathBuf {
@@ -66,7 +65,7 @@ pub(crate) fn parent(path: &Path) -> Option<String> {
     lead
 }
 
-/// What version 2 keeps about a session: `agent-host/sessions/<id>`.
+/// `agent-host/sessions/<id>`
 fn folder(path: &Path, id: &str) -> PathBuf {
     let projects = path.ancestors().find(|folder| folder.ends_with("projects")).unwrap_or(path);
     projects.with_file_name("sessions").join(id)
@@ -147,9 +146,7 @@ pub(crate) fn complete(tx: &Transaction, row: &mut Value) -> Result<()> {
     Ok(())
 }
 
-/// The message or the thought that the last rows of version 1 made up together.
 pub(crate) struct Run {
-    /// Where its first row stands.
     start: u64,
     text: String,
     last: Value,
@@ -223,7 +220,7 @@ fn typed(row: &Value) -> bool {
     meta["hideFromScrollback"] != true && meta["hostTurn"] != true && !OWN.iter().any(|own| prompt.starts_with(own))
 }
 
-/// Without what a copy or a sub-agent begins with: the conversation that it goes on from.
+/// A copy or a sub-agent begins with the conversation that it goes on from.
 fn words(text: &str) -> String {
     let mut text = text.to_string();
     for tag in ["fork-context", "resume-context"] {

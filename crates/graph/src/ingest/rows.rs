@@ -90,7 +90,6 @@ pub(crate) fn claude_events(row: &Value, pass: &mut Pass) -> Vec<Event> {
         Some("plugin") => row["origin"]["asUser"] == true || row["origin"]["name"] == "agentmind",
         _ => false,
     };
-    // Beside each prompt, and in a row of its own when the person chose another one.
     if let Some(mode) = row["permissionMode"].as_str().filter(|_| !pass.subagent && row["isSidechain"] != true) {
         pass.last.rights = Some(Rights::of_claude(mode));
     }
@@ -447,12 +446,10 @@ pub(crate) fn last_used(agent: Agent, row: &Value, used: &mut Choice) {
         (Agent::Codex, Some("turn_context")) => (&row["payload"]["model"], &row["payload"]["effort"]),
         (Agent::Copilot, Some("session.start" | "session.resume")) => (&d["selectedModel"], &d["reasoningEffort"]),
         (Agent::Copilot, Some("session.model_change")) => (&d["newModel"], &d["reasoningEffort"]),
-        // It names the model that answered, also when Copilot chose it, but no effort.
         (Agent::Copilot, Some("assistant.message")) if copilot_helper(row).is_none() => (&d["model"], &Value::Null),
         _ => return,
     };
     let now = Choice::new(model.as_str(), effort.as_str());
-    // What Claude Code itself says has the model `<synthetic>`.
     if now.model.is_some() {
         let effort = if row["type"] == "assistant.message" { used.effort.take() } else { now.effort };
         *used = Choice { effort, ..now };

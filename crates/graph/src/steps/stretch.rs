@@ -25,7 +25,6 @@ pub struct Stretch {
     /// Empty before the first message.
     from: String,
     to: String,
-    /// The sub-agent whose part it is, by its own id.
     helper: Option<String>,
 }
 
@@ -68,7 +67,6 @@ impl Stretch {
         Ok(there.then_some(steps))
     }
 
-    /// One line for the list of things to do, which opens to what it said in the end.
     fn with_todos(&self, steps: &mut Vec<Step>) {
         steps.retain(|step| !todo::ends(step));
         let Some(last) = steps.iter().rposition(todo::changed) else { return };
@@ -137,7 +135,6 @@ impl Stretch {
 #[derive(Default)]
 pub(super) struct Found {
     steps: Vec<Step>,
-    /// Where the steps of a tool call or a thought stand, and when it began, by its id.
     known: HashMap<String, (Range<usize>, String)>,
     /// The transcript is that of a sub-agent of Claude Code, whose rows are all marked as such.
     helper: bool,
@@ -221,12 +218,10 @@ impl Found {
                 }
             }
             Agent::Grok => {
-                // Compared below as numbers.
                 let at = grok::at(row).unwrap_or_default().to_string();
                 for cursor::Tool { id, name, input } in grok::tools(row) {
                     let known = self.known.get(id).map(|(range, _)| range.clone());
                     match known.map(|range| &mut self.steps[range]) {
-                        // A later row says more about the same call.
                         Some([step]) => (step.kind, step.text) = tool(name, input),
                         Some(_) => {}
                         None => {
@@ -353,7 +348,6 @@ impl Found {
         }
     }
 
-    /// Only those that gave pictures back: the id of each, and how many.
     pub(super) fn shots(self) -> Vec<(String, usize)> {
         let all = self.steps.iter().filter(|step| !self.is_script(step) && step.pictures > 0 && step.opens());
         all.map(|step| (step.id.clone(), step.pictures)).collect()

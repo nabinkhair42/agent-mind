@@ -94,7 +94,6 @@ fn find(folder: &Path, id: &str) -> Option<PathBuf> {
 struct Lab {
     root: PathBuf,
     shop: PathBuf,
-    /// Where the person's Codex keeps its sessions.
     real: PathBuf,
     homes: Homes,
     store: Store,
@@ -283,7 +282,6 @@ fn quits(lab: &mut Lab) {
     end_ours();
     lab.look(&id);
     lab.says(lab.live(&id).is_none(), "after quitting nothing runs");
-    // What the engine does after its next start.
     let went = deliver(&lab.store, &lab.homes, Agent::Codex).unwrap() > 0;
     lab.says(went, "the turn goes on by itself");
     if went {

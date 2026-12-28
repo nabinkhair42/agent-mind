@@ -12,7 +12,7 @@ fn event(kind: &str, mut data: Value) -> Value {
     json!({ "type": kind, "created": now() * 1000, "data": data })
 }
 
-/// A stand-in server. A turn runs there already: a thought and words whose beginnings nobody heard.
+/// A stand-in server. A turn runs there already, whose beginning nobody heard.
 fn serve(name: &str, events: Vec<Value>) -> std::path::PathBuf {
     let dir = std::env::temp_dir().join(format!("agentmind-opencode-live-{name}-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
@@ -42,7 +42,6 @@ fn serve(name: &str, events: Vec<Value>) -> std::path::PathBuf {
                     for piece in all.as_bytes().chunks(100) {
                         write!(stream, "{:x}\r\n{}\r\n", piece.len(), String::from_utf8_lossy(piece)).unwrap();
                     }
-                    // It stays open and silent.
                     return std::mem::forget(stream.try_clone().unwrap());
                 }
                 let words = ["I", "I looked"][(asked.load(Ordering::Relaxed) as usize).min(1)];
@@ -77,7 +76,6 @@ fn a_page_joins_in_the_middle_of_a_turn_and_misses_nothing() {
     let dir = serve(
         "joins",
         vec![
-            // The rest of a thought and of words: neither can be shown without its beginning.
             event("session.reasoning.delta", part(0, "delta", "a1B2a1B2 is the key")),
             event("session.text.delta", part(0, "delta", "ked")),
             event(

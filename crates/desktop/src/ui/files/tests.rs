@@ -50,9 +50,7 @@ fn what_the_file_before_named_is_not_shown_in_the_next_one(cx: &mut TestAppConte
 #[gpui_kit::test]
 fn pictures_on_another_computer_are_asked_for_again_later(cx: &mut TestAppContext) {
     let data = std::env::temp_dir().join(format!("agentmind-asked-{}", std::process::id()));
-    std::fs::create_dir_all(&data).unwrap();
-    let backend =
-        Arc::new(Backend::open(agentmind_engine::Folders { data: data.clone(), ..Default::default() }).unwrap());
+    let backend = crate::ui::Shared::made_up(data.clone(), cx).backend;
     let files = cx.update(|cx| cx.new(|_| Files::default()));
     let mut ask = |computer: Option<&str>| {
         files.update(cx, |files, cx| {
@@ -117,9 +115,7 @@ fn a_picture_opens_also_beside_another_message_with_one(cx: &mut TestAppContext)
         }
     }
     let data = std::env::temp_dir().join(format!("agentmind-beside-{}", std::process::id()));
-    std::fs::create_dir_all(&data).unwrap();
-    let backend =
-        Arc::new(Backend::open(agentmind_engine::Folders { data: data.clone(), ..Default::default() }).unwrap());
+    let backend = crate::ui::Shared::made_up(data.clone(), cx).backend;
     let mut png = std::io::Cursor::new(Vec::new());
     image::RgbaImage::new(4, 4).write_to(&mut png, image::ImageFormat::Png).unwrap();
     let png = png.into_inner();
@@ -195,9 +191,7 @@ fn small_pictures_far_from_the_screen_leave_and_come_back(cx: &mut TestAppContex
 fn the_pictures_of_a_conversation_come_in_its_order(cx: &mut TestAppContext) {
     use agentmind_desktop::app::Pictured;
     let data = std::env::temp_dir().join(format!("agentmind-order-{}", std::process::id()));
-    std::fs::create_dir_all(&data).unwrap();
-    let backend =
-        Arc::new(Backend::open(agentmind_engine::Folders { data: data.clone(), ..Default::default() }).unwrap());
+    let backend = crate::ui::Shared::made_up(data.clone(), cx).backend;
     let files = cx.update(|cx| cx.new(|_| Files::default()));
     files.update(cx, |files, cx| files.open(Some(Root::Here(data.clone())), None, cx));
     let spot = files.read_with(cx, |files, _| files.spot(&backend, "session:a".into(), 7));

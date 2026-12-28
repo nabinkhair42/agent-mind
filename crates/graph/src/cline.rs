@@ -44,7 +44,6 @@ pub(crate) fn beside(tx: &Transaction, path: &Path, pass: &mut Pass) -> Result<(
     let title = &about["metadata"]["title"];
     Beside::of(tx, &json!({"title": title, "cwd": about["cwd"]}), 0, pass)?;
     match &mut pass.agent {
-        // `<agent>__<task>`
         Some(agent) => agent.role = session_id(path).split_once("__").map_or("", |(role, _)| role).into(),
         // It can change without a message.
         None if title.is_string() => pass.names.push(pass.src.title.clone()),
@@ -62,7 +61,6 @@ pub(crate) fn open(path: &Path, offset: u64) -> io::Result<Option<Box<dyn BufRea
     // Half a document is damaged until the rest is there.
     let document: Value =
         serde_json::from_slice(&std::fs::read(path)?).map_err(|e| io::Error::new(ErrorKind::InvalidData, e))?;
-    // Cline can import sessions of agents that AgentMind reads itself. Only what was said since is Cline's.
     let since = if document["origin"]["mode"] == "import" {
         let at = &read_json(&manifest(path))["metadata"]["importedFrom"]["importedAt"];
         at.as_str().and_then(live::seconds).map_or(i64::MAX, |at| at * 1000)

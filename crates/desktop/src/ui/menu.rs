@@ -250,7 +250,7 @@ pub fn handle_asks(updates: Entity<Updates>, ask: impl Fn(Ask, &mut App) + Clone
     cx.on_action(|_: &RestartToUpdate, cx| cx.restart());
 }
 
-/// The key is beside others, and the agents that AgentMind runs end with it. So it has to be pressed twice, as in Chrome.
+/// The key is beside others, and the agents that AgentMind runs end with it. So it is pressed twice, as in Chrome.
 fn ask_to_quit(cx: &mut App) {
     if cx.default_global::<Leaving>().0.replace(Instant::now()).is_some_and(|at| at.elapsed() < AGAIN) {
         return cx.quit();

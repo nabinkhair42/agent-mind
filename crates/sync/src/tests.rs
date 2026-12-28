@@ -40,7 +40,6 @@ mod removed;
 mod syncing;
 mod two_teams;
 
-/// Counts what reached the app. The first call is slow enough for the caller to hang up meanwhile.
 #[derive(Default, Clone)]
 struct App(Arc<Mutex<Vec<String>>>);
 

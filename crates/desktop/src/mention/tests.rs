@@ -271,3 +271,9 @@ fn a_skill_stands_out_where_it_is_known_and_nothing_else_does() {
     let begun = std::time::Instant::now();
     assert!(skills(&"a/".repeat(100_000), &known).is_empty() && begun.elapsed().as_millis() < 1000);
 }
+
+#[test]
+fn a_quote_without_a_name_before_it_names_nobody() {
+    let text = format!("Look @ this\n\n\n{QUOTED}\n> session: x");
+    assert_eq!(quoted(&text), []);
+}

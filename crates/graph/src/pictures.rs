@@ -21,7 +21,6 @@ use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 use std::time::Duration;
 
-/// Stands before the words of a message, on a line of its own for each picture.
 const SIGN: &str = "[Picture]";
 /// Longest row that is read, in bytes. An agent takes a few MB at most.
 const ROW: u64 = 200_000_000;
@@ -92,7 +91,7 @@ pub(crate) fn random() -> String {
     format!("{:016x}{:016x}", half(), half())
 }
 
-/// Writes a copy that only this person can read and nobody can run, and never leaves half of one under its name.
+/// Only this person can read it and nobody can run it. Never leaves half of one under its name.
 pub(crate) fn save(folder: &Path, name: &str, bytes: &[u8]) -> Res<String> {
     let (mut dir, mut file) = (std::fs::DirBuilder::new(), std::fs::OpenOptions::new());
     #[cfg(unix)]
@@ -119,7 +118,7 @@ fn given(name: &str) -> bool {
     NAME.is_match(name)
 }
 
-/// Our copy that a text names. Only the names that we give count, so that no text can lead to another file.
+/// Only the names that we give count, so that no text can lead to another file.
 pub fn copy(data: &Path, path: &str) -> Option<PathBuf> {
     // In a row of JSON a backslash is written twice.
     let mut parts = path.rsplit(['/', '\\']).filter(|part| !part.is_empty());
@@ -188,7 +187,6 @@ pub fn with(words: &str, copies: &[String]) -> String {
     format!("{words}{gap}{}", lines.join("\n"))
 }
 
-/// The words of such a text and its copies, also when more was written below them.
 pub fn taken(text: &str) -> (String, Vec<String>) {
     let (mut words, mut copies, mut before) = (Vec::new(), Vec::new(), false);
     for line in text.split('\n') {
@@ -246,9 +244,7 @@ enum Named<'a> {
     /// Base64, also with `data:image/png;base64,` before it.
     Here(&'a str),
     File(&'a str),
-    /// In an earlier row of a Copilot transcript.
     Asset(&'a str),
-    /// On the network, or nowhere.
     Away,
 }
 
@@ -364,7 +360,7 @@ pub fn place(conn: &Connection, message: i64) -> rusqlite::Result<Option<Place>>
 }
 
 impl Place {
-    /// Reads them, which can take a while. One row can hold many MB, and nothing of it is kept.
+    /// Can take a while. One row can hold many MB, and nothing of it is kept.
     pub fn read(&self) -> Res<Vec<Picture>> {
         let mut best = Ok(Vec::new());
         for path in &self.paths {
@@ -401,7 +397,7 @@ impl Place {
         Ok(named(self.agent, &row).into_iter().map(|one| self.picture(one, &path, start)).chain(copies).collect())
     }
 
-    /// Our copies that a row names. Copilot has the text of a message twice in its row.
+    /// Copilot has the text of a message twice in its row.
     fn copies(&self, row: &[u8]) -> Vec<Picture> {
         static LINES: LazyLock<Regex> = LazyLock::new(|| {
             Regex::new(&format!(r#"{LINE}[^"]*?((?:{THEIRS}[/\\]{{1,2}})?{OURS})"#)).expect("a valid pattern")
@@ -451,7 +447,7 @@ fn local(path: &str) -> Option<PathBuf> {
     here(path).filter(|path| path.is_file())
 }
 
-/// A whole path of this computer. The name of another one would have Windows log in there.
+/// The name of another computer would have Windows log in there.
 pub(crate) fn here(path: &str) -> Option<PathBuf> {
     // `file:///C:/a.png` begins with the drive after one more slash.
     let path = path.strip_prefix('/').filter(|path| path.as_bytes().get(1) == Some(&b':')).unwrap_or(path);

@@ -27,7 +27,6 @@ use std::{env, fs};
 type Check = (&'static str, fn(&mut Lab));
 
 const LONGEST: Duration = Duration::from_secs(90);
-/// With `PATIENT` set it waits until Claude Code itself gives up.
 fn patience() -> Duration {
     if env::var_os("PATIENT").is_some() { LONGEST * 8 } else { LONGEST }
 }
@@ -282,7 +281,6 @@ fn asks(lab: &mut Lab) {
     lab.log(&id);
 }
 
-/// A command goes on after the answer, and Claude begins another turn when it ends.
 fn behind(lab: &mut Lab) {
     let id = lab.begins(
         "Run the command `sleep 12` with your Bash tool, with run_in_background set to true and the description Sleep a while. Do not wait for it: reply with the one word started.",
@@ -304,7 +302,6 @@ fn quits(lab: &mut Lab) {
     end_ours();
     lab.look(&id);
     lab.says(lab.live(&id).is_none(), "after quitting nothing runs");
-    // What the engine does after its next start.
     let mut went = false;
     for _ in 0..60 {
         went |= deliver(&lab.store, &lab.homes, Agent::Claude).unwrap() > 0;

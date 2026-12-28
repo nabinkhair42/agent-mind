@@ -152,7 +152,6 @@ fn a_message_without_an_answer_comes_back_with_a_reason() {
         assert!(silent(id).is_empty(), "{id}");
     }
     assert_eq!(whats(&store, "a"), [What::NoAnswer]);
-    // Closed by its person, or without one.
     said(&store, "closed", "user", "hello", quiet);
     said(&store, "ours", "user", "hello", quiet);
     note(&store.conn, "ours", What::Started, "");
@@ -160,14 +159,12 @@ fn a_message_without_an_answer_comes_back_with_a_reason() {
     look(Does::Closed);
     assert_eq!([silent("closed").len(), silent("ours").len()], [0, 1]);
 
-    // Taken out, it stays out. Sent again, the first one is over.
     let id = queued(&store, "secret").unwrap()[0].id;
     remove(&store, "secret", id).unwrap();
     look(Does::Rests);
     assert!(silent("secret").is_empty());
     send_again(&store, "a", queued(&store, "a").unwrap()[0].id).unwrap();
     assert_eq!(claim(&store, "a").unwrap().unwrap().text, "hello");
-    // The agent answered after all.
     said(&store, "ours", "assistant", "late", 1);
     look(Does::Rests);
     assert!(silent("ours").is_empty());
@@ -188,7 +185,6 @@ fn an_error_after_words_of_agentmind_is_told_with_its_reason() {
     let all = |id: &str| queued(&store, id).unwrap().into_iter().map(|f| (f.text, f.status)).collect::<Vec<_>>();
     let told = ("Continue".to_string(), "failed: It stopped with an error. The model broke.".to_string());
     assert_eq!([all("ours"), all("theirs"), all("went_on")], [vec![told.clone()], vec![], vec![]]);
-    // The same again after "Send again".
     send_again(&store, "ours", queued(&store, "ours").unwrap()[0].id).unwrap();
     store.conn.execute("UPDATE follow_up SET at = at - 60", []).unwrap();
     let id = claim(&store, "ours").unwrap().unwrap().id;

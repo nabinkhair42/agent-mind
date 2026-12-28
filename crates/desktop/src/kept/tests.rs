@@ -60,6 +60,8 @@ fn a_session_that_finished_out_of_sight_is_unread_until_it_works_again() {
         "a teammate's work is not this person's"
     );
     assert!(!kept.notice(&busy, &at(State::Unknown), None, true), "its agent is silent, so nobody knows");
+    let silent = at(State::Unknown).map(|one| Arc::new(Session { was: Some(State::Working), ..(*one).clone() }));
+    assert!(kept.clone().notice(&silent, &free, None, true), "it finished while its agent was silent");
     assert!(kept.notice(&busy, &free, Some("seen"), true));
     assert_eq!(kept.unread.iter().collect::<Vec<_>>(), ["a", "b"]);
 
@@ -152,7 +154,12 @@ fn a_project_keeps_its_pin_when_it_gets_another_name() {
         (&kept.pinned[..], &kept.folded),
         (&[project_pin("me/shop"), "a".into()][..], &["me/shop".into()].into())
     );
-    // Into a project that is there already, and stands open.
     assert!(kept.moved(&[of("a", "me/shop"), of("b", "blog")], &[of("a", "blog"), of("b", "blog")]));
     assert_eq!((&kept.pinned[..], kept.folded.len()), (&[project_pin("blog"), "a".into()][..], 0));
+}
+
+#[test]
+fn of_two_savings_the_last_one_is_the_newest_in_any_order() {
+    let (old, new) = (newest("made-up.json", &1), newest("made-up.json", &2));
+    assert_eq!([new(), old()], [Some(2.into()), Some(2.into())]);
 }

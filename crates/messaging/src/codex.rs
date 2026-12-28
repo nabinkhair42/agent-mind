@@ -1,5 +1,3 @@
-//! Codex's sessions: which are open, which can go on, and the way in for a follow-up to each.
-
 mod commands;
 mod line;
 mod server;
@@ -142,7 +140,6 @@ pub fn goes_on() -> Result<bool, Blocked> {
 fn keeps(state: AgentState) -> Result<bool, Blocked> {
     match state {
         AgentState::Found { version, .. } if older(&version, NEEDED) => Err(Blocked::UpdateCodex),
-        // Not one whose version cannot be read.
         AgentState::Found { version, .. } => Ok(version == NEEDED || older(NEEDED, &version)),
         _ => Ok(false),
     }

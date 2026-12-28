@@ -41,14 +41,13 @@ struct Prompt {
 }
 
 pub struct Now {
-    /// What the names of its turns begin with, so that none of an earlier program has the same one.
+    /// So that no turn of an earlier program has the same name.
     name: String,
     pub turn: Option<String>,
     turns: u64,
     prompts: Vec<Prompt>,
     /// For the case that nobody may answer them.
     words: String,
-    /// It says itself when a turn begins and ends.
     tells: bool,
     asks: BTreeMap<String, Value>,
     /// The tools that run, also those of sub-agents.
@@ -62,8 +61,7 @@ pub struct Now {
     pub stops: bool,
     pub answered: bool,
     pub mode: Option<String>,
-    /// The person turned off all checks while it worked. Claude Code takes that mode only at a start, so until then AgentMind
-    /// says yes for them.
+    /// Claude Code takes the mode without checks only at a start, so until then AgentMind says yes for the person.
     pub free: bool,
     /// They turned the checks on again in a program that began without.
     pub checked: bool,
@@ -276,7 +274,6 @@ impl Now {
         }
     }
 
-    /// The key of words that it works on and has not written down. It is asked for once.
     pub fn unread(&mut self) -> Option<String> {
         let ix = self.prompts.iter().position(|prompt| prompt.begun)?;
         Some(self.prompts.remove(ix).key)

@@ -32,7 +32,7 @@ fn button(id: impl Into<ElementId>, label: impl Into<SharedString>) -> Button {
     button.active(|pressed| pressed.top(px(1.)))
 }
 
-/// The one thing that a page is for, in blue. At most one of them can be seen at a time.
+/// At most one of them can be seen at a time.
 pub fn main(id: impl Into<ElementId>, label: impl Into<SharedString>) -> Button {
     button(id, label).primary().shadow_xs()
 }
@@ -41,12 +41,11 @@ pub fn normal(id: impl Into<ElementId>, label: impl Into<SharedString>) -> Butto
     button(id, label).secondary()
 }
 
-/// Only words until the pointer is on it: a way to another page, not an action.
+/// For a way to another page, not for an action.
 pub fn quiet(id: impl Into<ElementId>, label: impl Into<SharedString>) -> Button {
     button(id, label).ghost().font_weight(FontWeight::NORMAL)
 }
 
-/// The same at the left and the right of a row, over what stands so far beyond its ends.
 pub fn fade_sides(left: Pixels, right: Pixels, ground: Hsla) -> impl Iterator<Item = Div> {
     let fade = |angle: f32| {
         div().absolute().top_0().h_full().w(theme::TAB_FADE).bg(linear_gradient(
@@ -59,8 +58,7 @@ pub fn fade_sides(left: Pixels, right: Pixels, ground: Hsla) -> impl Iterator<It
     left.into_iter().chain((right > px(0.5)).then(|| fade(270.).right_0()))
 }
 
-/// What is scrolled away fades, as with Tallwatch's `scroll-fade`. `ground` is the color behind the list. Stands after
-/// it in the same place, because the list knows how far it is scrolled only once it was painted.
+/// Stands after the list in the same place, because that knows how far it is scrolled only once it was painted.
 pub fn fades<S: ScrollbarHandle + Clone>(scroll: &S, ground: Hsla, round: Pixels) -> impl IntoElement + use<S> {
     let scroll = scroll.clone();
     let paint = move |area: Bounds<Pixels>, (), window: &mut Window, _: &mut App| {
@@ -95,13 +93,12 @@ pub fn paint_fades(area: Bounds<Pixels>, hidden: (Pixels, Pixels), ground: Hsla,
     edge(hidden.1, false);
 }
 
-/// Only an icon. Its name is the tooltip, and what a screen reader says.
 pub fn icon(id: impl Into<ElementId>, icon: impl Into<Icon>, name: impl Into<SharedString>) -> Button {
     let name = name.into();
     untold(id, icon, name.clone()).tooltip(name)
 }
 
-/// The same without the tooltip, for `keyed`.
+/// Without a tooltip, for `keyed`.
 pub fn untold(id: impl Into<ElementId>, icon: impl Into<Icon>, name: impl Into<SharedString>) -> Button {
     Button::new(id)
         .ghost()
@@ -152,7 +149,7 @@ pub fn caps(keys: &Keystroke, cx: &App) -> Div {
     h_flex().flex_none().gap(px(2.)).children(faces(keys).into_iter().map(face))
 }
 
-/// The keys that do this. Of several the last one counts.
+/// Of several the last one counts.
 pub fn keys(action: &dyn Action, cx: &App) -> Option<Keystroke> {
     let bindings = cx.key_bindings();
     let bindings = bindings.borrow();
@@ -160,7 +157,7 @@ pub fn keys(action: &dyn Action, cx: &App) -> Option<Keystroke> {
     Some(Keystroke { modifiers: *key.modifiers(), key: key.key().into(), key_char: None })
 }
 
-/// A button without a tooltip of its own, and one that also shows the keys that do the same.
+/// `button` has no tooltip of its own, because this one also shows the keys.
 pub fn keyed(button: impl IntoElement, words: impl Into<SharedString>, action: &dyn Action, cx: &App) -> Stateful<Div> {
     let (words, keys) = (words.into(), keys(action, cx));
     above(div().id(words.clone()).flex_none().child(button), move || {
@@ -205,7 +202,6 @@ impl Render for Outside {
     }
 }
 
-/// Around a box or a part of a text that has the keyboard, and around a box that files are held over.
 pub fn outline(cx: &App) -> BoxShadow {
     BoxShadow {
         color: cx.theme().ring,
@@ -225,7 +221,6 @@ pub fn reached<E: StatefulInteractiveElement>(part: E, cx: &App) -> E {
         .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
 }
 
-/// The ring around a page that has the keyboard itself, to scroll it.
 pub fn ringed(focus: &FocusHandle, window: &Window, cx: &App) -> Option<Div> {
     let ringed = focus.is_focused(window) && window.last_input_was_keyboard();
     ringed.then(|| div().absolute().inset_0().border_1().border_color(cx.theme().ring))
@@ -316,7 +311,6 @@ pub fn asking(
         .bg(cx.theme().popover)
 }
 
-/// Asks for another name than `now`. `hint` stands there without one.
 pub fn ask_for_name(
     title: &'static str,
     about: &'static str,
@@ -345,7 +339,7 @@ pub fn ask_for_name(
     });
 }
 
-/// The same before something is gone for good. Its button is red.
+/// Before something is gone for good.
 pub fn asking_to_lose(
     alert: AlertDialog,
     title: impl Into<SharedString>,
@@ -372,14 +366,13 @@ fn turning(icon: Icon) -> Spinner {
     Spinner::new().icon(icon).ease(linear)
 }
 
-/// Something runs. It stands still when the system asks for less motion.
+/// It stands still when the system asks for less motion.
 pub fn spinner(size: Pixels, color: Hsla) -> Spinner {
     turning(IconName::LoaderCircle.into()).with_size(size).color(color)
 }
 
 #[derive(Clone, Copy, PartialEq)]
 pub enum Lit {
-    /// Like the others, while nobody is in the list.
     No,
     Pointed,
     Ringed,
@@ -397,7 +390,7 @@ impl Lit {
     }
 }
 
-/// A line of a conversation that can be pressed. Its words stand where those of the other lines do.
+/// Its words stand where those of the lines without a button do.
 pub fn line_button(id: impl Into<ElementId>) -> Button {
     Button::new(id).ghost().small().max_w_full().ml(-theme::CLOSE).px(theme::CLOSE)
 }
@@ -406,7 +399,7 @@ pub fn chevron(open: bool) -> Icon {
     Icon::new(if open { IconName::ChevronDown } else { IconName::ChevronRight }).with_size(theme::BODY).flex_none()
 }
 
-/// Tells the view how wide this is, when that is no longer `width`. The view is drawn again with the next frame.
+/// Only when that is no longer `width`. The view is drawn again with the next frame.
 pub fn measured<E: ElementExt, V: 'static>(
     page: E,
     width: Pixels,
@@ -426,18 +419,15 @@ pub fn measured<E: ElementExt, V: 'static>(
     })
 }
 
-/// What a state means for the person. Each has one color, and that color means nothing else.
+/// Each has one color, and that color means nothing else.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Tone {
-    /// It waits for this person, or there is something new for them. Blue.
+    /// It waits for this person, or there is something new for them.
     You,
-    /// It goes on by itself. Grey, and a light moves in it.
     Busy,
-    /// It worked, or it can be reached. Green.
+    /// It worked, or it can be reached.
     Good,
-    /// It failed. Red.
     Bad,
-    /// Nothing happens, and nothing has to be done. Grey.
     Calm,
 }
 
@@ -464,7 +454,7 @@ impl Tone {
     }
 }
 
-/// The sign of a state: a dot, or the mark of an agent that works. Its word stands beside it or in a tooltip.
+/// Its word has to stand beside it or in a tooltip.
 pub fn sign(tone: Tone, cx: &App) -> AnyElement {
     let color = tone.color(cx.theme());
     match tone {
@@ -487,7 +477,6 @@ fn amount(name: &'static str, n: i64, cx: &App) -> Div {
     h_flex().justify_between().gap(theme::APART).child(words).child(short(name, n))
 }
 
-/// A short number of tokens. The whole one is for a screen reader.
 pub fn short(id: impl Into<ElementId>, n: i64) -> Stateful<Div> {
     div()
         .id(id)
@@ -523,7 +512,7 @@ pub fn badge(tone: Tone, word: impl Into<SharedString>, cx: &App) -> Div {
 /// A wait shorter than this shows nothing, because a shape that only flashes by is worse than none.
 const MOMENT: Duration = Duration::from_millis(150);
 
-/// The shape of what loads, once that takes longer than a moment. `id` stays the same for as long as it is one wait.
+/// `id` stays the same for as long as it is one wait.
 pub fn shape(
     id: impl Into<ElementId>,
     window: &mut Window,

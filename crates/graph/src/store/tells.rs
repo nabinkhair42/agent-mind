@@ -42,7 +42,6 @@ struct Stand {
     state: &'static str,
     /// As the rest of a sentence. Can be empty.
     why: String,
-    /// When its session began with it, and when that turn was over.
     began: Option<String>,
     ended: Option<String>,
 }
@@ -66,10 +65,8 @@ struct Row {
     /// As the graph here knows it, without `session:`.
     session: String,
     status: String,
-    /// It is for another device.
     away: bool,
     at: i64,
-    /// What `note_ends` wrote.
     ended: Option<String>,
     ahead: i64,
 }
@@ -266,7 +263,6 @@ impl Store {
         // It says the same without the note, for an agent whose sandbox lets it only read.
         let _ = self.note_end(&row, &stand);
         if stand.over() {
-            // Nobody has to tell it what it reads here.
             let known = "UPDATE follow_up SET back = NULL WHERE id = ?1 AND told = 'session:' || ?2";
             let _ = self.conn.execute(known, params![number, me]);
         }
@@ -308,7 +304,6 @@ impl Store {
         Ok(format!("## {TELL}{number}\n{}\n{next}{}", quote(&out), self.without_credit(row, program)?))
     }
 
-    /// Where to look while a session has no credit for an answer. Empty when it has.
     fn without_credit(&self, row: &Row, program: &str) -> Result<String> {
         let paused = turns::paused(&self.conn)?.remove(&row.session);
         Ok(match paused.filter(|pause| pause.why == Why::Credit && !pause.over) {
@@ -384,7 +379,7 @@ impl Store {
         Ok(format!("This is {TELL}{number}. {says}.\n{next}{}", self.without_credit(&row, program)?))
     }
 
-    /// Notes how each piece of work ended, while that can still be known: a stop is forgotten when its session goes on.
+    /// While that can still be known: a stop is forgotten when its session goes on.
     pub fn note_ends(&self) -> Result<()> {
         // The first try gave it its number.
         let sql = "WITH RECURSIVE up(id, first) AS (

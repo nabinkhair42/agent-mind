@@ -22,8 +22,8 @@ fn answers_are_read_plain_and_chunked() {
     assert_eq!(parse(endless).unwrap(), (200, Vec::new()));
 }
 
-/// A stand-in server and its service file. `answer` gets the first line and the body of every request, and gives a
-/// status and a body, or None to break the connection.
+/// A stand-in server and its service file. `answer` gets the first line and the body, and gives None to break the
+/// connection.
 fn serve(name: &str, answer: impl Fn(&str, &str) -> Option<(u16, Value)> + Send + 'static) -> std::path::PathBuf {
     let dir = std::env::temp_dir().join(format!("agentmind-opencode-{name}-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
@@ -110,7 +110,6 @@ fn sessions_come_from_the_server_and_follow_ups_are_queued_there() {
         got.sort();
         got
     };
-    // One that is older than a day, and one that is older than the fifty in the list.
     let finished: Vec<_> =
         listed(&["ses_old", "ses_older"]).into_iter().filter(|s| s.0.starts_with("ses_old")).collect();
     assert_eq!(
@@ -358,7 +357,6 @@ fn a_stop_ends_only_the_turn_it_was_meant_for_and_the_queue_waits() {
             }
             _ if *ended.lock().unwrap() == "i8" && !line.contains("/message?") => return None,
             _ if line.starts_with("POST /api/session/ses_a/interrupt ") => (200, json!({ "interrupted": true })),
-            // It ends its tools first.
             _ if line.starts_with("GET /api/session/active ") => {
                 let looked = log.lock().unwrap().iter().filter(|line| line.contains("/active ")).count();
                 if looked == 3 {
@@ -374,7 +372,6 @@ fn a_stop_ends_only_the_turn_it_was_meant_for_and_the_queue_waits() {
     let homes = crate::Homes { opencode: dir.clone(), ..Default::default() };
     let stop = |session: &str, turn: &str| crate::stop(&store, &homes, session, turn).map_err(|e| e.to_string());
     let stopped = || agentmind::turns::stopped(&store.conn, "ses_a").unwrap();
-    // The turn is over, and the next one runs.
     stop("ses_a", "i0").unwrap();
     assert!(!stopped() && requests.lock().unwrap().iter().all(|line| line.starts_with("GET ")));
     assert!(stop("ses_b", "i1").unwrap_err().contains("not on this computer") && stop("ses_a", "a\nb").is_err());
@@ -554,7 +551,6 @@ fn a_session_answers_another_agent_and_hears_nothing_of_it() {
             _ if line.starts_with("POST /api/session/ses_a/generate ") => {
                 (200, json!({ "data": { "text": " The coupon. token=quokka77 ", "cost": 0 } }))
             }
-            // It only wanted a tool.
             _ if line.starts_with("POST /api/session/ses_b/generate ") => {
                 (200, json!({ "data": { "text": "", "cost": 0 } }))
             }

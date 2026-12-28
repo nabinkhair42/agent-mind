@@ -25,7 +25,6 @@ pub struct Output {
     pub asked: String,
     /// The last lines of what came back. None when the record does not have it.
     pub text: Option<String>,
-    /// How many lines stood before those.
     pub cut: usize,
     pub pictures: usize,
 }
@@ -56,7 +55,6 @@ pub fn record(conn: &Connection, owner: &str) -> Result<Option<Record>> {
 struct Found {
     asked: Option<(Kind, String)>,
     back: Option<String>,
-    /// What came back with its pictures, in the agent's own form.
     given: Value,
 }
 
@@ -134,7 +132,6 @@ impl Record {
                             *back = Some(without_head(&texts(&p["output"])).into());
                             *given = p["output"].clone();
                         }
-                        // It says better what the step was.
                         Some("item_completed") if item["id"] == id => {
                             let Some(Item { kind, about, output: printed }) = codex_item(item) else { continue };
                             let command = item["type"] == "CommandExecution";

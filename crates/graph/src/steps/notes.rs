@@ -109,7 +109,6 @@ pub(crate) fn forget(tx: &Transaction, owner: &str) -> Result<()> {
     Ok(())
 }
 
-/// A transcript that was read before the graph noted thoughts, steps, turns and the pictures of a person.
 pub struct Unnoted {
     path: String,
     owner: String,
@@ -150,7 +149,7 @@ impl Unnoted {
 }
 
 impl Notes {
-    /// Puts them into the graph. False when the transcript was read there in the meantime: then the next try does it.
+    /// False when the transcript was read there in the meantime: then the next try does it.
     pub fn save(self, store: &mut Store) -> Result<bool> {
         let Notes(Unnoted { path, owner }, notes) = self;
         let read: i64 = notes.conn.query_row("SELECT offset FROM source", [], |r| r.get(0))?;

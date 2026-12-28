@@ -104,3 +104,65 @@ fn a_menu_stays_open_after_the_agent_and_goes_on_with_its_models(cx: &mut TestAp
     assert_eq!(owner.read_with(cx, |all, _| all.clone()), ["Codex", "GPT"]);
     assert!(at.read_with(cx, |at, _| at.0.is_none()), "the model closes it");
 }
+
+#[gpui_kit::test]
+fn a_second_menu_keeps_the_keyboard_when_the_first_one_closes(cx: &mut TestAppContext) {
+    cx.update(|cx| {
+        gpui_kit::init(cx);
+        crate::theme::apply(cx);
+    });
+    struct Page([Entity<At>; 2], FocusHandle);
+    impl Render for Page {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            div().size_full().track_focus(&self.1).children(self.0.clone())
+        }
+    }
+    let (page, cx) = cx.add_window_view(|window, cx| {
+        let focus = cx.focus_handle();
+        focus.focus(window, cx);
+        Page([cx.new(|_| At::default()), cx.new(|_| At::default())], focus)
+    });
+    let [first, second] = page.read_with(cx, |page, _| page.0.clone());
+    let show = |at: &Entity<At>, cx: &mut VisualTestContext| {
+        cx.update(|window, cx| {
+            let rows = |_: &Entity<()>, _: &mut App| vec![Row::Item(Item::new("Pin", IconName::Check, |_, _| {}))];
+            let owner = cx.new(|_| ());
+            At::show(at, point(px(20.), px(20.)), "Session", &owner, rows, window, cx);
+        });
+    };
+    show(&first, cx);
+    cx.run_until_parked();
+    // As a right press outside of the first one does, all before the first one hears that it is closed.
+    cx.update(|window, cx| {
+        let menu = first.read(cx).0.as_ref().unwrap().menu.clone();
+        menu.update(cx, |_, cx| cx.emit(DismissEvent));
+        let rows = |_: &Entity<()>, _: &mut App| vec![Row::Item(Item::new("Pin", IconName::Check, |_, _| {}))];
+        let owner = cx.new(|_| ());
+        At::show(&second, point(px(20.), px(20.)), "Session", &owner, rows, window, cx);
+    });
+    cx.run_until_parked();
+    let open = |cx: &mut VisualTestContext| [&first, &second].map(|at| at.read_with(cx, |at, _| at.is_open()));
+    assert_eq!(open(cx), [false, true]);
+    cx.simulate_keystrokes("escape");
+    assert_eq!(open(cx), [false, false]);
+}
+
+/// A list of models can come while the pointer is on its way.
+#[gpui_kit::test]
+fn a_move_over_a_menu_whose_rows_are_gone_does_nothing(cx: &mut TestAppContext) {
+    cx.update(|cx| {
+        gpui_kit::init(cx);
+        crate::theme::apply(cx);
+    });
+    let (at, cx) = cx.add_window_view(|_, _| At::default());
+    cx.update(|window, cx| {
+        let owner = cx.new(|_| ());
+        let rows = |_: &Entity<()>, _: &mut App| vec![Row::Item(Item::new("Pin", IconName::Check, |_, _| {}))];
+        At::show(&at, point(px(20.), px(20.)), "Models", &owner, rows, window, cx);
+        let menu = at.read(cx).0.as_ref().unwrap().menu.clone();
+        menu.update(cx, |menu, cx| {
+            menu.pointed(2, 0, point(px(1.), px(1.)), cx);
+            assert_eq!(menu.lit, [None]);
+        });
+    });
+}

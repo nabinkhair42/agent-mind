@@ -82,7 +82,6 @@ app-server)
 esac
 "#;
 
-/// Puts the stand-ins where the agents are looked for.
 pub fn install(root: &Path, bin: &Path) {
     // The stand-in shell keeps a missing program from leading to a real agent.
     let shell = format!("#!/bin/sh\nprintf '\\n%s' '{}:/usr/bin:/bin'\n", bin.display());

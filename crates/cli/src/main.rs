@@ -240,7 +240,7 @@ fn log(store: &Store, session: &str) -> Res<()> {
     for event in messaging::events(store, bare, 0)?.iter().rev() {
         let title = store
             .about(&format!("session:{}", event.session))?
-            // In one line, and without what a terminal takes for more than text.
+            // In one line, and nothing that steers a terminal.
             .map(|(_, title, _)| title.replace(|c: char| c.is_control(), " "));
         let why = if event.why.is_empty() { String::new() } else { format!(" ({})", event.why) };
         println!("{}  {}{why}", event.at, event.line(title.as_deref()));

@@ -107,7 +107,6 @@ pub fn launch(program: &str, setup: Setup) -> Res<Child> {
 /// With everything it started: what npm installs is a script, and the agent behind it would go on. Windows knows only
 /// one way to do that, whatever `how` says.
 pub(crate) fn end_all(program: u32, how: &str) {
-    // `find` gave it a group of its own.
     #[cfg(unix)]
     let mut all = Command::new("/bin/kill");
     #[cfg(unix)]
@@ -143,7 +142,6 @@ pub(super) fn find(program: &str, setup: Setup) -> std::io::Result<Child> {
         path
     } else {
         let shell = std::env::var("SHELL").unwrap_or_else(|_| "/bin/sh".into());
-        // A shell that hangs is asked again next time; any other answer is kept.
         match agentmind::ingest::output(Command::new(shell).args(["-ilc", "printf '\\n%s' \"$PATH\""]), QUICK) {
             Err(e) if e.kind() == ErrorKind::TimedOut => return Err(e),
             out => {
@@ -191,7 +189,6 @@ pub(super) fn find(program: &str, setup: Setup) -> std::io::Result<Child> {
     spawn(node)
 }
 
-/// The last program that a script made by npm or pnpm names beside itself is the one it starts.
 #[cfg(any(windows, test))]
 pub(super) fn shim_target(script: &str) -> Option<&str> {
     let mut beside = script.split('"').filter_map(|part| part.strip_prefix(r"%dp0%\").or(part.strip_prefix(r"%~dp0\")));

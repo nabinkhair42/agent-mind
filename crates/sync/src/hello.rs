@@ -1,6 +1,5 @@
-//! Finds computers with small messages of our own, for networks and firewalls that mDNS does not get through. They go to
-//! everyone at once, to each address near this one, and again to each computer that was heard. A firewall lets in the
-//! answers to what its own computer sent, so it is enough when one of the two is open. They say what mDNS says as well.
+//! Finds computers with small messages of our own, for networks and firewalls that mDNS does not get through. A
+//! firewall lets in the answers to what its own computer sent, so it is enough when one of the two is open.
 
 use crate::contact::possible;
 use crate::nearby::{MAX_CALLS, MAX_SEEN, Seen};
@@ -44,7 +43,6 @@ struct Hello {
     name: String,
     /// It wants to hear the same from the other one.
     asks: bool,
-    /// The computer that it calls now.
     calls: Option<EndpointId>,
 }
 
@@ -55,22 +53,20 @@ fn read(message: &[u8]) -> Option<Hello> {
 /// What the last looking tried and heard, for a person to send when it finds nothing. It has no names of computers, no keys
 /// and no whole addresses. Each line stands in it once, so nobody on the network can make it grow.
 #[derive(Clone, Default)]
-pub(crate) struct Log(Option<Arc<Mutex<Written>>>, Option<Instant>);
+pub(crate) struct Log(Option<(Arc<Mutex<Written>>, Instant)>);
 
 type Written = (File, HashSet<String>);
 
 impl Log {
     pub(crate) fn new(path: &Path) -> Self {
-        let log = Self(
-            File::create(path).ok().map(|file| Arc::new(Mutex::new((file, HashSet::new())))),
-            Some(Instant::now()),
-        );
+        let file = File::create(path).ok();
+        let log = Self(file.map(|file| (Arc::new(Mutex::new((file, HashSet::new()))), Instant::now())));
         log.say(format!("AgentMind {} on {} looks for computers", env!("CARGO_PKG_VERSION"), std::env::consts::OS));
         log
     }
 
     pub(crate) fn say(&self, line: String) {
-        let (Some(log), Some(begun)) = (&self.0, self.1) else { return };
+        let Some((log, begun)) = &self.0 else { return };
         let (file, said) = &mut *held(log);
         if said.len() < 300 && !said.contains(&line) {
             let _ = writeln!(file, "{:6.1} s  {line}", begun.elapsed().as_secs_f32());
@@ -113,8 +109,7 @@ pub(crate) async fn networks(log: Log) -> Vec<Net> {
     spawn_blocking(ask).await.unwrap_or_default()
 }
 
-/// The addresses to ask one by one: the 256 around this computer, or its whole network when that is smaller. Only at home
-/// or at work: a network with public addresses belongs to strangers.
+/// At most the 256 around this computer, and none in a network with public addresses: that belongs to strangers.
 fn around(nets: &[Net]) -> VecDeque<Ipv4Addr> {
     let own = nets.iter().map(|net| net.at).filter(|net| net.addr().is_private() || net.addr().is_link_local());
     let near = own.filter_map(|net| Some(Ipv4Net::new(net.addr(), net.prefix_len().max(24)).ok()?.hosts()));

@@ -273,10 +273,10 @@ impl NewTask {
                 last.folders.insert(computer.clone(), (folder.project.clone(), folder.path.clone()));
             }
         }
-        let keep = last.clone();
+        let save = last.save();
         drop(last);
         self.read_branches(cx);
-        cx.background_spawn(async move { keep.save() }).detach();
+        cx.background_spawn(async move { save() }).detach();
         cx.notify();
     }
 
@@ -375,6 +375,13 @@ mod tests {
         };
         let main = vec!["refs/heads/main".to_string()];
         assert_eq!([ready(None), ready(Some(Vec::new())), ready(Some(main))], [false, true, true]);
+        // Git fails here, because the folder is not there.
+        task.update(cx, |task, cx| {
+            task.branches.as_mut().unwrap().read -= SAME;
+            task.read_branches(cx);
+        });
+        cx.run_until_parked();
+        assert!(task.read_with(cx, |task, _| task.has_branches()), "what git said before still counts");
         let _ = std::fs::remove_dir_all(data);
     }
 }

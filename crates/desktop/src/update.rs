@@ -1,5 +1,4 @@
-//! New versions of AgentMind: finds them in a signed list, downloads them and puts them in place of this one. Nothing here
-//! runs on the window's thread.
+//! Nothing here runs on the window's thread.
 
 use agentmind_engine::start::{VERSION, newer};
 use ed25519_dalek::{Signature, Signer as _, SigningKey, VerifyingKey};
@@ -14,8 +13,8 @@ use std::time::{Duration, Instant, SystemTime};
 pub const RELEASES: &str = "https://github.com/nabinkhair42/agent-mind/releases/latest";
 /// A file of the newest release.
 const LIST: &str = "https://github.com/nabinkhair42/agent-mind/releases/latest/download/versions";
-/// The public half of the key that signs the list and the packages, as 64 hex digits. packaging/README.md says how to
-/// make one. While it is empty nothing goes to the network, and a newer version comes as a package.
+/// The public half of the key that signs the list and the packages, as 64 hex digits: packaging/README.md. While it is
+/// empty nothing goes to the network, and a newer version comes as a package.
 const KEY: &str = "";
 
 const LIST_BYTES: u64 = 1 << 20;
@@ -60,7 +59,7 @@ pub struct Source {
     key: VerifyingKey,
 }
 
-/// A checked package that lies beside the app, ready to take its place.
+/// Checked, and beside the app.
 #[derive(Debug)]
 pub struct Ready {
     pub version: String,
@@ -148,7 +147,7 @@ impl Source {
         Ok(ready)
     }
 
-    /// Reads an address with the system's own `curl`, which knows its certificates and proxies.
+    /// With the system's own `curl`, which knows its certificates and proxies.
     fn fetch(&self, url: &str, limit: u64, time: Duration, to: Option<&Path>, got: impl Fn(u64)) -> Res<Vec<u8>> {
         // Only a test has a list without https, on this computer.
         let safe = if self.list.starts_with("https:") { "=https" } else { "=http" };
@@ -182,8 +181,7 @@ const NOT_HERE: &str = if cfg!(target_os = "macos") {
     "AgentMind cannot be replaced where it is now. Its folder must be yours to change."
 };
 
-/// The folder that a new version replaces: the app on a Mac, and on Windows the folder with the programs. None on Linux,
-/// where the system's own package manager does it.
+/// The app on a Mac, and on Windows the folder with the programs. None on Linux, where the package manager does it.
 fn root(program: &Path) -> Option<PathBuf> {
     match std::env::consts::OS {
         "macos" => {
@@ -228,8 +226,7 @@ impl Ready {
         found.next().filter(|_| found.next().is_none())
     }
 
-    /// Puts the new version in place of the old one, all of it or nothing. Only names change, so this is quick and works
-    /// while the old one still runs, also on Windows.
+    /// All of it or nothing. Only names change, so this works while the old one still runs, also on Windows.
     pub fn install(&self) -> Res<()> {
         let new = self.inside().ok_or("The new version is gone.")?;
         // Named by its version: on Windows, an agent that still runs the `agentmind` before it keeps that folder there.
@@ -270,8 +267,7 @@ impl Program {
         Some(Self(path, at))
     }
 
-    /// The version of a newer AgentMind that somebody put in its place meanwhile. On a Mac a click on that one only
-    /// brings this one to the front.
+    /// On a Mac a click on a newer AgentMind that was put in its place only brings this one to the front.
     pub fn replaced(&self) -> Option<String> {
         fs::metadata(&self.0).and_then(|file| file.modified()).ok().filter(|at| *at != self.1)?;
         let said = finish(Command::new(&self.0).arg("--version"), TRY_TIME, || {}).ok()?;
@@ -280,7 +276,6 @@ impl Program {
     }
 }
 
-/// A program that comes with the system, by its full path where that is known.
 fn tool(name: &str) -> PathBuf {
     match std::env::consts::OS {
         "windows" => PathBuf::from(std::env::var_os("SystemRoot").unwrap_or(r"C:\Windows".into()))
@@ -291,7 +286,7 @@ fn tool(name: &str) -> PathBuf {
     }
 }
 
-/// Runs a program to its end, and calls `meanwhile` again and again. What it prints must be short.
+/// Calls `meanwhile` again and again. What the program prints must be short.
 fn finish(command: &mut Command, limit: Duration, meanwhile: impl Fn()) -> Res<Output> {
     #[cfg(windows)]
     std::os::windows::process::CommandExt::creation_flags(command, 0x0800_0000); // No console window.
@@ -320,14 +315,12 @@ fn finish(command: &mut Command, limit: Duration, meanwhile: impl Fn()) -> Res<O
 }
 
 pub struct Built {
-    /// Its name in the list.
     pub name: String,
     pub url: String,
     pub bytes: Vec<u8>,
 }
 
-/// Makes the list for a release: a line with its signature, then the version and the packages. `examples/release.rs`
-/// calls it.
+/// A line with the signature, then the version and the packages. `examples/release.rs` calls it.
 pub fn list(key: &[u8; 32], version: &str, packages: &[Built]) -> String {
     let key = SigningKey::from_bytes(key);
     let sign = |what: &[u8]| hex(&key.sign(what).to_bytes());
@@ -339,7 +332,6 @@ pub fn list(key: &[u8; 32], version: &str, packages: &[Built]) -> String {
     format!("{}\n{list}", sign(list.as_bytes()))
 }
 
-/// The public half of a key, as `KEY` holds it.
 pub fn public(key: &[u8; 32]) -> String {
     hex(SigningKey::from_bytes(key).verifying_key().as_bytes())
 }
@@ -353,7 +345,6 @@ fn bytes(hex: &str) -> Option<Vec<u8>> {
     digits.map(|two| u8::from_str_radix(two?, 16).ok()).collect()
 }
 
-// The stand-in programs are shell scripts.
 #[cfg(test)]
 #[cfg(unix)]
 mod tests;

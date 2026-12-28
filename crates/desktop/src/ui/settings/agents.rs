@@ -18,7 +18,7 @@ const ANY_ACCOUNT: &str = "Go on with another account";
 
 type Found = [Option<AgentState>; 9];
 
-/// What the programs answered the last time, so that the page has it at once when it opens again.
+/// What the programs answered the last time, for when the page opens again.
 #[derive(Default)]
 struct Last(Found);
 
@@ -35,7 +35,7 @@ pub struct Agents {
     /// The add-on is being added or removed, and why that did not work the last time.
     changing: bool,
     failed: Option<String>,
-    /// Sessions of Claude Code go on with whoever is signed in, because the person said so once.
+    /// The person said so once: sessions of Claude Code go on with whoever is signed in.
     any_account: bool,
     accounts: Vec<(Agent, Entity<Accounts>)>,
     _watch: Subscription,
@@ -73,7 +73,7 @@ impl Agents {
         cx.notify();
     }
 
-    /// Asks all programs again. What they said before stays until they have answered.
+    /// What the programs said before stays until they have answered.
     fn check(&mut self, cx: &mut Context<Self>) {
         if self.checking {
             self.again = true;
@@ -87,7 +87,7 @@ impl Agents {
             let backend = self.shared.backend.clone();
             cx.background_spawn(async move { backend.agent(agent) })
         });
-        // Each is taken as soon as it is there, because one program can take ten seconds.
+        // One program can take ten seconds.
         let ask = ask.into_iter().enumerate();
         let shown: Vec<_> = ask
             .map(|(ix, answer)| {

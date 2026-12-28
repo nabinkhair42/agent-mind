@@ -269,3 +269,37 @@ impl Render for Commits {
             .into_any_element()
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    // The kit has a `test` of its own.
+    use core::prelude::v1::test;
+
+    #[gpui_kit::test]
+    fn an_open_commit_is_read_when_its_device_is_back(cx: &mut TestAppContext) {
+        let data = std::env::temp_dir().join(format!("agentmind-commit-{}", std::process::id()));
+        let shared = super::super::Shared::made_up(data.clone(), cx);
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            theme::apply(cx);
+        });
+        let (commits, cx) = cx.add_window_view(|window, cx| {
+            let changes = cx.new(|cx| Changes::new(shared.backend.clone(), shared.layout.get(), window, cx));
+            Commits::new(changes, cx)
+        });
+        let away = Place::Elsewhere { why: "Studio is offline".into(), reconnect: None };
+        let mut look = |place: Place, open: bool| {
+            commits.update_in(cx, |commits, window, cx| {
+                let one = Commit { hash: "1a2b3c4".into(), message: "Add".into(), at: String::new() };
+                commits.show("session:a".into(), place, (vec![one], false), String::new(), window, cx);
+                if open {
+                    commits.open(0, window, cx);
+                }
+                commits.changes.read(cx).of().is_some()
+            })
+        };
+        assert_eq!([look(away, true), look(Place::Here, false)], [false, true]);
+        let _ = std::fs::remove_dir_all(data);
+    }
+}

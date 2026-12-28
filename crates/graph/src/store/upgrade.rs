@@ -83,7 +83,6 @@ pub(super) fn upgrade(conn: &mut Connection) -> Result<()> {
         reread_moved(&tx)?;
     }
     if tx.execute("INSERT OR IGNORE INTO meta VALUES ('letters', '1')", [])? > 0 {
-        // What another session of Claude Code wrote to one was left out.
         tx.execute_batch("UPDATE source SET size = -1, hash = 0 WHERE path LIKE '%.jsonl' AND path NOT LIKE '%rollout-%' AND path NOT LIKE '%subagents%'")?;
     }
     if tx.execute("INSERT OR IGNORE INTO meta VALUES ('session_folders', '1')", [])? > 0 {
@@ -130,7 +129,6 @@ fn upgrade_follow_ups(tx: &Transaction) -> Result<()> {
         )?;
     }
     if lacks("again")? {
-        // Which one was sent again was known by its words.
         tx.execute_batch(
             "ALTER TABLE follow_up ADD COLUMN held INTEGER; ALTER TABLE follow_up ADD COLUMN now INTEGER; ALTER TABLE follow_up ADD COLUMN again INTEGER;
              UPDATE follow_up AS f SET again = (SELECT max(id) FROM follow_up e WHERE e.session = f.session AND e.text = f.text AND e.id < f.id AND e.status LIKE 'failed%');",
@@ -150,7 +148,7 @@ fn lacks(tx: &Transaction, table: &str, column: &str) -> Result<bool> {
     tx.query_row("SELECT count(*) = 0 FROM pragma_table_info(?1) WHERE name = ?2", [table, column], |r| r.get(0))
 }
 
-/// Cleans a graph that an older set of rules cleaned, and wipes the old text from the file.
+/// Also wipes the old text from the file.
 pub(super) fn clean_again(conn: &mut Connection) -> Result<()> {
     let rules: Option<String> =
         conn.query_row("SELECT value FROM meta WHERE key = 'secret_rules'", [], |r| r.get(0)).optional()?;

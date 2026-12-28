@@ -15,9 +15,8 @@ pub(super) const QUIET: i64 = 300;
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Does {
-    /// It is at it, or waits for its person.
+    /// Also while it waits for its person.
     Works,
-    /// It is open and has nothing to do.
     Rests,
     Closed,
     Unknown,
@@ -31,8 +30,9 @@ pub fn tell_silent(store: &Store, resets: bool, does: impl Fn(&str) -> Does) -> 
     tell_errors(store)?;
     // The agent answered after all, or its person went on.
     db.execute(
-        "DELETE FROM follow_up WHERE status = 'failed: ' || ?1 AND EXISTS (
-           SELECT 1 FROM edge e WHERE e.dst = 'session:' || session AND e.rel = 'said_in' AND e.at > arrived)",
+        "DELETE FROM follow_up WHERE status LIKE 'failed: %' || ?1 AND EXISTS (
+           SELECT 1 FROM edge e WHERE e.dst = 'session:' || session AND e.rel = 'said_in'
+             AND e.at > coalesce(arrived, strftime('%Y-%m-%dT%H:%M:%fZ', follow_up.at, 'unixepoch')))",
         [NO_ANSWER],
     )?;
     let sql = "WITH s AS (SELECT id, substr(id, 9) AS session, at, (SELECT e.src FROM edge e WHERE e.dst = node.id AND e.rel = 'said_in' ORDER BY e.at DESC LIMIT 1) AS last

@@ -41,13 +41,11 @@ pub(crate) const MAX_ABOUT: usize = 100;
 /// Follow-ups and tasks from one teammate in a week.
 pub(crate) const MAX_REQUESTS: i64 = 1000;
 
-/// A computer's answer to `Ask::Live`: its sessions, the number of its last change, so that the teammate knows when to
-/// sync, and what it knows about the requests that were asked about.
+/// What it does, the number of its last change, which tells whether to sync, and what became of the requests.
 pub(crate) type News = (Live, i64, Vec<(String, Fate)>);
 
 #[derive(Serialize, Deserialize)]
 pub(crate) enum Ask {
-    /// Also asks what became of these requests.
     Live {
         about: Vec<String>,
     },
@@ -95,7 +93,6 @@ pub(crate) enum Ask {
     SessionModes {
         session: String,
     },
-    /// The same for a new task.
     TaskModes {
         agent: String,
     },
@@ -161,7 +158,6 @@ pub(crate) enum Ask {
         from: String,
         path: String,
     },
-    /// The bytes follow the answer.
     OpenFile {
         session: String,
         path: String,
@@ -172,8 +168,7 @@ pub(crate) enum Ask {
         session: String,
         text: String,
     },
-    /// Chooses the model or the mode for the next message of a session, or takes it back while it still stands. Only for a
-    /// computer whose `Live` has `choices`. `ago` is in milliseconds.
+    /// `on` is false to take it back, and `ago` is in milliseconds. Only for a computer whose `Live` has `choices`.
     Choose {
         session: String,
         pick: Pick,
@@ -273,88 +268,61 @@ pub(crate) fn clean(message: &impl Serialize) -> Res<Value> {
 }
 
 pub(crate) fn check(ask: &Ask) -> Res<()> {
-    let (request, text, names) = match ask {
+    let fits = |parts: &[&str]| parts.iter().map(|part| part.len()).sum::<usize>() <= MAX_ID;
+    let valid = match ask {
         Ask::Live { .. }
         | Ask::Files { .. }
         | Ask::Move { .. }
         | Ask::Models { .. }
         | Ask::SessionModels { .. }
         | Ask::SessionModes { .. }
-        | Ask::TaskModes { .. } => return Ok(()),
+        | Ask::TaskModes { .. } => true,
         Ask::Follow { id }
         | Ask::Steps { message: id }
         | Ask::Pictures { message: id }
         | Ask::Context { session: id }
         | Ask::SessionFiles { session: id }
-        | Ask::Branches { session: id }
-            if id.len() <= MAX_ID =>
-        {
-            return Ok(());
-        }
+        | Ask::Branches { session: id } => fits(&[id]),
         Ask::Work { id, from: other }
         | Ask::Output { id, step: other }
         | Ask::StepPictures { id, step: other }
         | Ask::Stop { session: id, turn: other }
         | Ask::EndBackground { session: id, task: other }
-        | Ask::Permit { session: id, id: other, .. }
-            if id.len() + other.len() <= MAX_ID =>
-        {
-            return Ok(());
+        | Ask::Permit { session: id, id: other, .. } => fits(&[id, other]),
+        Ask::Answer { session, id, answer } => {
+            fits(&[session, id]) && serde_json::to_string(answer).is_ok_and(|answer| answer.len() <= MAX_TEXT)
         }
-        Ask::Answer { session, id, answer }
-            if session.len() + id.len() <= MAX_ID
-                && serde_json::to_string(answer).is_ok_and(|answer| answer.len() <= MAX_TEXT) =>
-        {
-            return Ok(());
+        Ask::Background { session, open } => {
+            open.len() <= MOST_OPEN && session.len() + open.iter().map(String::len).sum::<usize>() <= MAX_ID
         }
-        Ask::Background { session, open }
-            if open.len() <= MOST_OPEN && session.len() + open.iter().map(String::len).sum::<usize>() <= MAX_ID =>
-        {
-            return Ok(());
-        }
-        Ask::Give { file } if file.id.len() + file.name.len() <= MAX_ID => return Ok(()),
-        Ask::Choose { session, pick, .. } if session.len() <= MAX_ID => return Ok(pick.choice().check()?),
-        Ask::FindFile { session, from, path } if session.len() <= MAX_ID && from.len() + path.len() <= MAX_ID => {
-            return Ok(());
-        }
-        Ask::OpenFile { session, path, .. } if session.len() <= MAX_ID && path.len() <= MAX_ID => return Ok(()),
-        Ask::Question { session, text }
-            if session.len() <= MAX_ID && !text.trim().is_empty() && text.len() <= MAX_TEXT =>
-        {
-            return Ok(());
-        }
-        Ask::ChangedFiles { scope, .. } | Ask::Diff { scope, .. } => {
+        Ask::Give { file } => fits(&[&file.id, &file.name]),
+        Ask::Choose { session, pick, .. } => fits(&[session]) && pick.choice().check().map(|()| true)?,
+        Ask::FindFile { session, from, path } => fits(&[session]) && fits(&[from, path]),
+        Ask::OpenFile { session, path, .. } => fits(&[session]) && fits(&[path]),
+        Ask::Question { session, text } => fits(&[session]) && !text.trim().is_empty() && text.len() <= MAX_TEXT,
+        Ask::ChangedFiles { scope, .. } | Ask::Diff { scope, .. } => match scope {
             // The hash ends up on a git command line.
-            return match scope {
-                Scope::Commit(hash) if !is_id(hash) => Err("That is not a commit.".into()),
-                _ => Ok(()),
-            };
-        }
-        Ask::FollowUp { request, session, text, choice } => {
+            Scope::Commit(hash) if !is_id(hash) => return Err("That is not a commit.".into()),
+            _ => true,
+        },
+        Ask::FollowUp { request, session: at, text, choice }
+        | Ask::NewTask { request, folder: at, text, choice, .. }
+        | Ask::GoOn { request, session: at, text, choice, .. } => {
             choice.check()?;
-            (request, text, session.len())
+            if text.trim().is_empty() {
+                return Err("The message is empty.".into());
+            }
+            if text.len() > MAX_TEXT {
+                return Err(format!("The message is too long. The limit is {MAX_TEXT} bytes.").into());
+            }
+            let agent = if let Ask::NewTask { agent, .. } | Ask::GoOn { agent, .. } = ask { agent } else { "" };
+            !request.is_empty() && request.len() <= 100 && fits(&[agent, at])
         }
-        Ask::NewTask { request, agent, folder: at, text, choice }
-        | Ask::GoOn { request, agent, session: at, text, choice } => {
-            choice.check()?;
-            (request, text, agent.len() + at.len())
-        }
-        _ => return Err("The request is not valid.".into()),
     };
-    if text.trim().is_empty() {
-        return Err("The message is empty.".into());
-    }
-    if text.len() > MAX_TEXT {
-        return Err(format!("The message is too long. The limit is {MAX_TEXT} bytes.").into());
-    }
-    if request.is_empty() || request.len() > 100 || names > MAX_ID {
-        return Err("The request is not valid.".into());
-    }
-    Ok(())
+    if valid { Ok(()) } else { Err("The request is not valid.".into()) }
 }
 
-/// Why another computer says that something did not work. A person or an agent there may have written it, so it must not
-/// pass for a sentence of this AgentMind.
+/// A person or an agent there may have written `why`, so it must not pass for a sentence of this AgentMind.
 pub(crate) fn said(name: &str, why: &str) -> String {
     // Shortened once more after the filter, so that no half of a secret is left that the filter does not know.
     let why = agentmind::secrets::clean(&why.chars().take(MAX_WHY * 30).collect::<String>());

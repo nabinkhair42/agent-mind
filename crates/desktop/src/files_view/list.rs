@@ -100,7 +100,6 @@ pub(super) struct Rows {
 }
 
 impl Rows {
-    /// The files are looked through in the background, and an answer to something typed earlier is dropped.
     pub(super) fn fill(&mut self, cx: &mut Context<ListState<Self>>) -> Task<()> {
         if self.query.is_empty() {
             self.rows = self.tree.rows(&self.open);
@@ -122,7 +121,7 @@ impl Rows {
         })
     }
 
-    /// Opens or closes a folder. Says which file is meant otherwise.
+    /// Opens or closes a folder. For a file it gives the path.
     fn choose(&mut self, at: IndexPath) -> Option<String> {
         let node = self.tree.nodes.get(*self.rows.get(at.row)?)?;
         if !node.folder() {
@@ -135,7 +134,6 @@ impl Rows {
         None
     }
 
-    /// Marks a file and opens the folders around it. Says where it is.
     pub(super) fn mark(&mut self, path: &str, cx: &mut Context<ListState<Self>>) -> Option<IndexPath> {
         self.marked = Some(path.into());
         self.open.extend(above(path).map(String::from));

@@ -1,6 +1,5 @@
-//! The direct line to Claude Code: AgentMind runs `claude -p` itself for each task that it starts and each finished session
-//! that it goes on with (ADR 0028). Each session has a program of its own. It lives as long as the session works and a
-//! little longer. After that, or after AgentMind ended, it is a finished session that goes on with the next follow-up.
+//! AgentMind runs `claude -p` itself for each task that it starts and each finished session that it goes on with (ADR
+//! 0028). The program lives a little longer than the session works.
 
 mod now;
 mod session;

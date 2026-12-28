@@ -111,7 +111,6 @@ fn statuses(store: &Store, session: &str) -> Vec<String> {
     queued(store, session).unwrap().into_iter().map(|q| q.status).collect()
 }
 
-/// A store with two teammates and a follow-up for a session of the first.
 fn with_team(texts: &[&str]) -> Store {
     let mut store = memory();
     store.update_team(&["ben".into(), "cy".into()], &[]).unwrap();
@@ -198,7 +197,6 @@ fn the_next_one_goes_when_the_agent_wrote_the_last_one_down_and_is_free() {
             && remove(&store, "a", first.id).is_err()
             && reword(&store, "a", first.id, secret, "x", false).is_err()
     );
-    // Its turn has begun, so the next one waits for the end. The graph keeps the words without the secret.
     let turn = |started: &str, ended: &str| {
         store
             .conn
@@ -212,7 +210,6 @@ fn the_next_one_goes_when_the_agent_wrote_the_last_one_down_and_is_free() {
     assert_eq!((round(), statuses(&store, "a")), (0, vec!["sent".into(), "waiting".into(), "waiting".into()]));
     turn(&now, &now);
     assert_eq!([round(), round()], [1, 0]);
-    // The same words again are not found in the message that was the last one.
     arrive(&store, "a", "go on");
     assert_eq!([round(), round()], [1, 0]);
     assert_eq!(given(), [false, false, true]);
@@ -227,7 +224,6 @@ fn an_agent_that_takes_pictures_gets_them_beside_the_words() {
     let given = |words: &str| with_pictures(&dir, &pictures::with(words, &copy), None).unwrap();
     assert_eq!([given("Why?"), given("")], [("Why?".into(), sent()), ("[Image #1]".into(), sent())]);
     assert_eq!(given("/review it"), (pictures::with("/review it", &copy), vec![]));
-    // A teammate's own go the same way, and nobody else's.
     let (ana, file) = (
         "00112233445566778899aabbccddeeff",
         attached::Attached { id: "7".repeat(32), name: String::new(), size: png.len() as u64 },
@@ -248,7 +244,6 @@ fn an_agent_that_takes_pictures_gets_them_beside_the_words() {
         (claimed.sender.as_deref(), with_pictures(&dir, &claimed.text, None).unwrap()),
         (None, ("Look".into(), sent()))
     );
-    // It is found again by the words, whatever the agent wrote down of the picture.
     let store = memory();
     let id = enqueue(&store, "a", &pictures::with("Why?", &copy)).unwrap();
     assert_eq!(deliver_to(&store, &[live("a", None)], |_, _| Ok(())).unwrap(), 1);
@@ -276,7 +271,6 @@ fn what_an_agent_does_not_start_on_is_given_up_and_put_right_when_it_does() {
     assert!(unsure(NOT_STARTED) && unsure(UNSURE));
     assert_eq!(deliver_to(&store, &free, |_, _| Ok(())).unwrap(), 0, "never again by itself");
 
-    // Sent again, it is the first try that arrives.
     let again = send_again(&store, "a", id).unwrap();
     assert_eq!((send_again(&store, "a", id).unwrap(), texts(&store, "a").len()), (again, 2), "pressed twice");
     assert_eq!(deliver_to(&store, &free, |_, _| Ok(())).unwrap(), 1);
@@ -288,7 +282,6 @@ fn what_an_agent_does_not_start_on_is_given_up_and_put_right_when_it_does() {
     assert_eq!(statuses(&store, "a")[1], "sent");
     remove(&store, "a", again).unwrap_err();
 
-    // One whose answer was lost can be found later too. One that was refused cannot.
     for (text, why) in [("two", UNSURE), ("three", "no")] {
         enqueue(&store, "b", text).unwrap();
         assert_eq!(deliver_to(&store, &[live("b", None)], |_, _| Err(why.into())).unwrap(), 0);
@@ -328,7 +321,6 @@ fn the_words_go_when_a_follow_up_was_delivered_and_not_before() {
         [(first, None), (first + 1, None), (second, Some(first)), (third, Some(second))]
     );
     assert!(send_again(&store, "a", first).is_err(), "nothing is left to send");
-    // And from now on at once.
     let last = enqueue(&store, "a", "use zebrafish").unwrap();
     assert_eq!(claim(&store, "a").unwrap().unwrap().id, last);
     set_status(&store, "a", last, "sent").unwrap();

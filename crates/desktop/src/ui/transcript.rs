@@ -59,7 +59,6 @@ struct Tail {
     /// The messages that the agent's own record does not show yet, and what is said about each. Above one that another
     /// agent begins with stands the line that says so.
     sent: Vec<(Vec<Row>, String)>,
-    /// "Working · 12 s".
     working: Option<String>,
     /// What goes on in the background while the session rests.
     behind: Option<String>,
@@ -71,7 +70,6 @@ struct Drawn {
     start: Pixels,
     end: Pixels,
     rows: Vec<(usize, Pixels)>,
-    /// The words in the live part of the last row.
     words: Option<Pixels>,
     /// The question someone jumped to, and where it came to stand. It counts as the one in view until it moves,
     /// because the last ones cannot be scrolled to the top.
@@ -83,7 +81,6 @@ impl Drawn {
     /// Where the list must be for a row to stand at `y`. The space above the conversation is a part of its first row.
     fn at(&self, item_ix: usize, y: Pixels) -> ListOffset {
         let above = self.start - y;
-        // Nothing stands above the first one.
         ListOffset { item_ix, offset_in_item: if item_ix == 0 { (above + ENDS).max(px(0.)) } else { above } }
     }
 
@@ -138,7 +135,6 @@ pub struct Transcript {
     scroller: Entity<MessageScrollerState>,
     drawn: Rc<RefCell<Drawn>>,
     task: Option<Task<()>>,
-    /// What the agent does now, for as long as the page is open.
     live: Option<Following>,
     /// `live` has something to show in the last row.
     lives: bool,
@@ -239,13 +235,11 @@ impl Transcript {
         cx.notify();
     }
 
-    /// The conversation of an agent that `lead` started.
     pub fn open_agent(&mut self, id: String, agent: &'static str, lead: &'static str, cx: &mut Context<Self>) {
         self.open(id, agent, None, cx);
         self.lead = Some(lead);
     }
 
-    /// Follows what the agent does only while somebody sees this conversation.
     pub fn watch(&mut self, seen: bool, cx: &mut Context<Self>) {
         match &self.session {
             Some(session) if seen && self.live.is_none() => {
@@ -401,7 +395,6 @@ impl Transcript {
         self.live.as_ref()?.picture.permission.clone()
     }
 
-    /// Whether the agent has not taken the answer to that yet.
     pub fn answering(&self) -> bool {
         self.live.as_ref().is_some_and(|live| live.picture.answering)
     }
