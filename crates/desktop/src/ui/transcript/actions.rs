@@ -35,12 +35,10 @@ pub struct Edited;
 /// How the box was left: with the session in which the chat goes on, or without a change.
 pub struct Left(Option<String>);
 
-/// The box in place of a message of the person.
 pub struct EditBox {
     shared: Shared,
     session: String,
     at: String,
-    /// The words that were sent.
     was: String,
     text: Entity<TextareaState>,
     chooser: Entity<Chooser>,
@@ -184,7 +182,6 @@ fn sent() -> Toast {
     Toast::new("edited", Tone::Good, "Your edit was sent").about("The chat goes on in a new session.")
 }
 
-/// The key of an unsent edit among the drafts.
 fn draft(session: &str, at: &str) -> String {
     format!("{session} edit {at}")
 }
@@ -231,7 +228,6 @@ impl Render for EditBox {
     }
 }
 
-/// A message that is edited in its place.
 pub(super) struct Editing {
     key: i64,
     edit: Entity<EditBox>,
@@ -239,12 +235,10 @@ pub(super) struct Editing {
 }
 
 impl Transcript {
-    /// The box that stands in place of this row.
     pub(super) fn edit_of(&self, row: &Row) -> Option<Entity<EditBox>> {
         self.editing.as_ref().filter(|editing| editing.key == row.key).map(|editing| editing.edit.clone())
     }
 
-    /// The keyboard is in that box.
     pub fn edits(&self, window: &Window, cx: &App) -> bool {
         self.editing.as_ref().is_some_and(|editing| editing.edit.read(cx).text.focus_handle(cx).is_focused(window))
     }

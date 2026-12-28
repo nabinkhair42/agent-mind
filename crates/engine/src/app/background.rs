@@ -1,5 +1,3 @@
-//! The commands that an agent has in the background, for a session of this computer.
-
 use super::{App, Reply, text};
 use crate::graph::Agent;
 use agentmind::steps::{self, file};

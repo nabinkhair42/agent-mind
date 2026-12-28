@@ -18,7 +18,6 @@ use session::Opens;
 pub use session::Session;
 use std::path::Path;
 
-/// The sessions that AgentMind runs.
 pub fn ids() -> Vec<String> {
     line::all::<Session>().iter().map(|session| session.id()).collect()
 }
@@ -93,7 +92,6 @@ pub fn go_on(store: &Store, data: &Path, home: &Path, live: &LiveSession, follow
     }
 }
 
-/// Takes what the program of a session said into the graph.
 fn settle(store: &Store, session: &Session) -> Res<()> {
     let (id, notes) = (&session.id(), session.notes());
     if !notes.is_empty() {

@@ -18,7 +18,6 @@ use gpui_kit::*;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-/// The tray behind the top edge of the box.
 pub fn shelf(cx: &App) -> Div {
     let theme = cx.theme();
     v_flex()
@@ -33,7 +32,6 @@ pub fn shelf(cx: &App) -> Div {
         .bg(theme::tray(theme))
 }
 
-/// The box that a follow-up or a task is written in.
 pub fn field(ringed: bool, cx: &App) -> Div {
     let theme = cx.theme();
     v_flex()
@@ -130,12 +128,10 @@ pub fn known(words: impl Into<SharedString>, whole: impl Into<SharedString>) -> 
     line.when(more, |d| outside(d, whole))
 }
 
-/// Whole sentences on hover, on more than one line when they are long.
 pub(super) fn hint(words: SharedString) -> impl Fn(&mut Window, &mut App) -> AnyView {
     move |window, cx| Tooltip::new(words.clone()).max_w(theme::DIALOG_WIDTH).build(window, cx)
 }
 
-/// The same for a part of the box, right above it.
 pub(super) fn outside(part: Stateful<Div>, words: SharedString) -> Stateful<Div> {
     parts::above(part, move || Tooltip::new(words.clone()).max_w(theme::DIALOG_WIDTH))
 }
@@ -221,12 +217,10 @@ pub(super) fn ring<F: Fn(&ClickEvent, &mut Window, &mut App) + 'static>(
     .test_support()
 }
 
-/// The last line of the card: how much of the subscription is used.
 fn subscription(left: String, cx: &App) -> Div {
     div().text_size(theme::SMALL).text_color(cx.theme().muted_foreground).child(left)
 }
 
-/// A button of the box that is only an icon, with its words above it.
 pub fn tipped(words: impl Into<SharedString>, button: impl IntoElement) -> impl IntoElement {
     let words = words.into();
     outside(div().id(words.clone()).flex_none().child(button), words)

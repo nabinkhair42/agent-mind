@@ -12,7 +12,6 @@ use std::sync::Arc;
 /// For so many seconds a text stands in the conversation although nobody has taken it. Then it waits on the tray.
 const SOON: i64 = 10;
 
-/// A text that left the box.
 #[derive(Clone)]
 pub(super) struct Sent {
     nr: i64,
@@ -75,7 +74,6 @@ impl Sent {
     }
 }
 
-/// The next text for the queue.
 pub struct Next {
     pub text: String,
     pub named: Vec<Mentioned>,
@@ -84,7 +82,6 @@ pub struct Next {
     pub choice: Choice,
 }
 
-/// What `Drafts::look` goes by.
 pub struct Look<'a> {
     pub session: &'a Session,
     pub queue: &'a [Followup],
@@ -179,7 +176,6 @@ impl Drafts {
         self.sent.entry(key.into()).or_default().push_mut(sent)
     }
 
-    /// Who is about to go on with the work of this session.
     pub fn starting(&self, key: &str) -> Option<&Another> {
         self.sent.get(key)?.iter().find(|s| s.starts())?.start.as_ref().map(|(another, _)| another)
     }
@@ -457,7 +453,6 @@ fn on_tray(sent: &Sent) -> Followup {
     }
 }
 
-/// Whether a follow-up goes to the agent at once.
 fn free(session: &Session) -> bool {
     let rests = session.state == State::Ready || session.is_closed() && session.goes_on && !session.needs_app;
     rests && session.agents_working == 0 && session.blocked.is_none() && session.paused.is_none()

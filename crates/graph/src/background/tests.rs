@@ -42,7 +42,6 @@ fn a_command_in_the_background_is_followed_to_its_end() {
     assert_eq!(look(None).0[0], runs("make two", State::Unknown), "nobody has the session open");
     assert_eq!(look(Some(start + 3)).0[1].1, State::Unknown, "it was opened again after that one began");
 
-    // The same end is told twice, and only the first one counts.
     let failed = ends("one", "failed", r#"Background command "Run the tests" failed with exit code 101"#);
     add(21, json!({ "type": "queue-operation", "operation": "enqueue", "content": failed }));
     add(40, json!({ "type": "user", "origin": { "kind": "task-notification" }, "message": { "content": failed } }));

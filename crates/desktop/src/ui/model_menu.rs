@@ -120,7 +120,6 @@ pub fn label(model: impl Into<SharedString>, effort: Option<String>, cx: &App) -
         .child(Icon::new(IconName::ChevronDown).with_size(px(12.)).text_color(quiet).flex_none().ml(theme::TIGHT))
 }
 
-/// What the button of a mode shows.
 pub struct Shown<'a> {
     /// None for the agent's own.
     pub id: Option<&'a str>,
@@ -130,7 +129,6 @@ pub struct Shown<'a> {
     pub disabled: bool,
 }
 
-/// The button of a mode, which stands before the send button.
 pub fn mode_button<T: 'static>(
     opener: &Entity<Opener>,
     owner: &Entity<T>,

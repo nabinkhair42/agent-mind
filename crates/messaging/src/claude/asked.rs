@@ -4,7 +4,6 @@
 use agentmind::live::{Answer, AskedQuestion, Choice, Permission, permission};
 use serde_json::{Value, json};
 
-/// The mode in which Claude Code changes files without asking.
 const EDITS: &str = "acceptEdits";
 /// Its words for that are "allow all edits during this session", but these commands are part of it.
 const ALL_EDITS: &str =

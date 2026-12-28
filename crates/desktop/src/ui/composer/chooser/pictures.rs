@@ -73,7 +73,6 @@ impl Chooser {
         (self.content(words.clone()), words.len())
     }
 
-    /// All that is in the box, as it is sent.
     pub fn whole(&self, cx: &App) -> String {
         with(&self.text.read(cx).value(), &self.paths())
     }
@@ -92,7 +91,6 @@ impl Chooser {
         self.pictures.adding.contains(&self.session())
     }
 
-    /// Why something was not added a moment ago.
     pub fn note(&self) -> Option<SharedString> {
         self.pictures.note.clone()
     }
@@ -149,7 +147,6 @@ impl Chooser {
         .detach();
     }
 
-    /// Whether the text goes to another computer.
     pub fn away(&self) -> bool {
         match &self.target {
             Some(Target::Session { computer, .. }) => computer.is_some(),
@@ -163,7 +160,6 @@ impl Chooser {
         if let Some(Target::Session { id, .. }) = &self.target { Some(id.clone()) } else { None }
     }
 
-    /// The system's own dialog.
     pub(super) fn browse(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let chosen = cx.prompt_for_paths(PathPromptOptions {
             files: true,
@@ -358,12 +354,10 @@ pub fn pasted(item: &ClipboardItem) -> Vec<Source> {
 /// What holds files over the page and what holds them over the box, which hides the page from the pointer.
 const PAGE: &str = "takes-files";
 
-/// The page around a box, where files can be dropped too.
 pub fn page(chooser: &Entity<Chooser>, open: bool, page: Div) -> Div {
     if open { dropped(chooser, page.group(PAGE)) } else { page }
 }
 
-/// The box shows that it takes the files that are held over it or over its page.
 pub fn boxed(chooser: &Entity<Chooser>, open: bool, field: Div, cx: &App) -> Div {
     if !open {
         return field;
@@ -386,7 +380,6 @@ fn dropped(chooser: &Entity<Chooser>, place: Div) -> Div {
     })
 }
 
-/// The pictures in the box, above the text.
 pub fn row(chooser: &Entity<Chooser>, open: bool, window: &Window, cx: &App) -> Option<Div> {
     let held = &chooser.read(cx).pictures.held;
     let theme = cx.theme();

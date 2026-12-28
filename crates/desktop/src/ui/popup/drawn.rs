@@ -13,7 +13,6 @@ use gpui_kit::component::{ActiveTheme as _, ElementExt as _, Icon, IconName, Siz
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
-/// What the rows of one open list have in common.
 #[derive(Clone, Copy)]
 struct List {
     level: usize,
@@ -258,7 +257,6 @@ pub fn floating(inside: impl IntoElement, cx: &App) -> Div {
     tray.child(panel::card(cx).child(inside))
 }
 
-/// A row in one of them.
 pub fn menu_row<T: Styled>(row: T) -> T {
     row.h(theme::NAV_ROW).my(px(1.)).px(theme::CLOSE).py_0().rounded(ROW_RADIUS)
 }

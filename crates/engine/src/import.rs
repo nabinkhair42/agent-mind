@@ -45,7 +45,6 @@ pub struct Imported {
     pub at: Option<i64>,
 }
 
-/// Files that could not be read.
 #[derive(Clone, PartialEq, Debug)]
 pub struct Unread {
     /// As it may be drawn, and without their names.
@@ -54,12 +53,10 @@ pub struct Unread {
     pub files: usize,
 }
 
-/// What the reader shares with everyone else.
 #[derive(Default)]
 pub struct Reading {
     /// The person asked for another look, which has not begun.
     pub asked: bool,
-    /// How many sessions there were when it began.
     pub before: Option<usize>,
     pub progress: Option<(usize, usize)>,
     pub found: Option<usize>,
@@ -107,7 +104,6 @@ pub fn why(error: &Error) -> Option<&'static str> {
     })
 }
 
-/// By folder and reason.
 pub fn unread(failed: &BTreeMap<PathBuf, Failed>) -> Vec<Unread> {
     let mut all: BTreeMap<(String, &'static str), usize> = BTreeMap::new();
     let home = std::env::home_dir().filter(|home| !home.as_os_str().is_empty());
@@ -142,7 +138,6 @@ pub fn sessions(conn: &Connection) -> rusqlite::Result<usize> {
     Ok(agents(conn)?.iter().map(|agent| agent.sessions).sum())
 }
 
-/// Notes that these agents had something new just now.
 pub fn note(conn: &Connection, new: &mut HashSet<&'static str>) -> Res<()> {
     for agent in new.drain() {
         conn.execute("INSERT INTO meta VALUES ('imported:' || ?1, unixepoch()) ON CONFLICT(key) DO UPDATE SET value = excluded.value", [agent])?;

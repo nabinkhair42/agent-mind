@@ -95,7 +95,6 @@ pub struct SessionView {
 impl EventEmitter<Asked> for SessionView {}
 impl EventEmitter<OpenSession> for SessionView {}
 
-/// The person closed the tab of this page.
 pub struct CloseTab;
 
 impl EventEmitter<CloseTab> for SessionView {}
@@ -449,12 +448,10 @@ impl SessionView {
         }
     }
 
-    /// The panel stands in the place of the conversation.
     fn covered(&self, window: &Window) -> bool {
         self.changes_seen(window) && (self.whole || self.narrow(window))
     }
 
-    /// There is room for the conversation or for the changes, not for both.
     fn narrow(&self, window: &Window) -> bool {
         self.page_width(window) < theme::NARROW
     }

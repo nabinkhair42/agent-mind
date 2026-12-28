@@ -15,7 +15,6 @@ pub struct Seen {
     pub next: Option<i64>,
     /// The question itself is no longer on the screen, only its answer.
     pub passed: bool,
-    /// The view is at the end of the conversation.
     pub end: bool,
 }
 
@@ -28,7 +27,6 @@ pub fn grow(known: &mut Vec<Question>, new: Vec<Question>) {
     }
 }
 
-/// The question in view.
 pub fn here(questions: &[Question], seen: Seen) -> Option<usize> {
     let place = |key| questions.iter().rposition(|q| q.key == key);
     match (seen.now, seen.next) {
@@ -45,7 +43,6 @@ pub fn step(count: usize, here: Option<usize>, passed: bool, by: isize) -> Optio
     if passed && by < 0 { Some(here) } else { here.checked_add_signed(by).filter(|ix| *ix < count) }
 }
 
-/// How far the column is scrolled, kept within its ends.
 pub fn within(scroll: f32, fit: f32, count: usize) -> f32 {
     scroll.min(count as f32 - fit).max(0.)
 }
@@ -56,7 +53,6 @@ pub fn show(ix: usize, scroll: f32, fit: f32, count: usize) -> f32 {
     within(scroll.max(ix + 1. + AHEAD - fit).min(ix - AHEAD), fit, count)
 }
 
-/// The marks to draw.
 pub fn drawn(scroll: f32, fit: f32, count: usize) -> Range<usize> {
     scroll as usize..((scroll + fit).ceil() as usize).min(count)
 }

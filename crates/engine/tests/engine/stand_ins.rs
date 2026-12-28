@@ -1,5 +1,3 @@
-//! What stands in for the agents and for the internet.
-
 use agentmind_engine::Network;
 use iroh::address_lookup::{
     AddressLookup, AddressLookupBuilder, AddressLookupBuilderError, EndpointData, EndpointInfo, MemoryLookup,

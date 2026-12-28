@@ -119,7 +119,6 @@ pub fn unnoted(conn: &Connection, owner: &str) -> Result<Option<Unnoted>> {
     Ok(old.then(|| Unnoted { path, owner: owner.into() }))
 }
 
-/// The notes of one transcript, in a graph of their own in memory.
 pub struct Notes(Unnoted, Store);
 
 impl Unnoted {

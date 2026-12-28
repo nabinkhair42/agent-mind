@@ -16,7 +16,6 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use std::sync::Arc;
 
-/// The button that closes the tab in front.
 const CROSS: Pixels = px(18.);
 
 impl SessionView {
@@ -55,7 +54,6 @@ impl SessionView {
         parts::keyed(button, words, &ToggleChanges, cx)
     }
 
-    /// Gives the panel the whole width, and back.
     pub(super) fn widen(&self, cx: &mut Context<Self>) -> Stateful<Div> {
         let (icon, words) = if self.whole {
             let task = self.task.is_some();
@@ -73,7 +71,6 @@ impl SessionView {
         self.whole && self.changes_seen(window) && !self.narrow(window)
     }
 
-    /// The title, which opens the menu of the session.
     fn title(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let view = cx.entity();
         let session = self.session.clone();

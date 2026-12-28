@@ -116,7 +116,6 @@ impl NewTask {
         self.stage != Stage::Writing
     }
 
-    /// The session of the task that just started.
     pub fn session(&self) -> Option<&str> {
         if let Stage::Started(id) = &self.stage { Some(id) } else { None }
     }
@@ -140,7 +139,6 @@ impl NewTask {
         cx.notify();
     }
 
-    /// What the person should know now, below the box.
     pub(super) fn known(&self, cx: &App) -> Option<String> {
         let agent = words::agent(self.with(cx)).unwrap_or_default();
         let next = self.next().unwrap_or_default();

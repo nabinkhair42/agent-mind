@@ -31,7 +31,6 @@ fn a_session_stands_once_with_what_was_found_below_it() {
         };
         arranged(query, titled, &sessions, found).into_iter().map(name).collect()
     };
-    // One of a session that the window does not know is left out.
     let all = vec![found("c", None), found("gone", None), found("a", Some(12))];
     assert_eq!(
         shown("dark", &sessions[..1], all),

@@ -59,7 +59,6 @@ pub struct Step {
     /// The agent's own id of it, by which `Record::output` finds the rest. Empty when there is none.
     #[serde(default)]
     pub id: String,
-    /// How many pictures came back from it.
     #[serde(default)]
     pub pictures: usize,
 }
@@ -120,7 +119,6 @@ pub fn file(path: &str) -> Option<PathBuf> {
     [path.into(), format!("{path}.zst")].into_iter().map(PathBuf::from).find(|path| path.exists())
 }
 
-/// A step as it may be shown.
 pub(crate) fn shown(mut step: Step) -> Step {
     if step.kind == Kind::Thought {
         // As a whole, because half a secret is not recognized.
@@ -143,12 +141,10 @@ pub fn checked(step: Step) -> Step {
     Step { text, more: clean_body(&step.more), ms, id, pictures: step.pictures.min(MOST_SHOWN), ..step }
 }
 
-/// A thought of which nothing is known.
 pub(crate) fn nothing(step: &Step) -> bool {
     step.kind == Kind::Thought && step.ms.is_none() && step.text.is_empty() && step.more.is_empty()
 }
 
-/// The path of a file as somebody in the folder of the session names it.
 pub fn inside<'a>(path: &'a str, folder: &str) -> &'a str {
     path.strip_prefix(folder)
         .and_then(|name| name.strip_prefix(['/', '\\']))

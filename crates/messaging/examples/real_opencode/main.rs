@@ -23,7 +23,6 @@ use std::process::Command;
 use std::time::{Duration, Instant};
 use std::{env, fs};
 
-/// Its name and what it does.
 type Check = (&'static str, fn(&mut Lab));
 
 const LONGEST: Duration = Duration::from_secs(30);
@@ -117,7 +116,6 @@ impl Lab {
         serde_json::from_slice(&fs::read(self.homes.opencode.join("service.json")).unwrap()).unwrap()
     }
 
-    /// Starts the server and writes down all that it tells.
     fn serves(&self) {
         assert!(Command::new("opencode").args(["service", "start"]).status().unwrap().success());
         let (server, rows) = (self.server(), self.root.join("rows"));
@@ -136,7 +134,6 @@ impl Lab {
         });
     }
 
-    /// Reads what OpenCode wrote down, and does what the engine does then.
     fn look(&mut self, id: &str) -> String {
         opencode::read(&mut Ingester::new(), &mut self.store, &self.root.join("share/opencode/opencode.db")).unwrap();
         deliver(&self.store, &self.homes, Agent::OpenCode).unwrap();
@@ -159,7 +156,6 @@ impl Lab {
         all.into_iter().find(|live| live.session == id)
     }
 
-    /// Waits until the session is as `wanted` says, and prints how long that took.
     fn until(&self, id: &str, what: &str, wanted: impl Fn(Option<&LiveSession>) -> bool) {
         let began = Instant::now();
         while began.elapsed() < LONGEST {
@@ -205,7 +201,6 @@ impl Lab {
         all
     }
 
-    /// Stops the turn that runs, and prints how long that took.
     fn stops(&mut self, id: &str) {
         let heard = self.hears(id, |did| matches!(did, Did::Turn(_)));
         let turn = heard.into_iter().find_map(|did| if let Did::Turn(turn) = did { Some(turn) } else { None });
@@ -215,7 +210,6 @@ impl Lab {
         self.says(self.live(id).unwrap().busy == Some(false), "it does nothing any more");
     }
 
-    /// What the queue and the log of AgentMind have about a session.
     fn log(&mut self, id: &str) {
         self.look(id);
         let why: Option<String> = self
@@ -278,7 +272,6 @@ fn asks(lab: &mut Lab) {
     let done = permit(&lab.store, &lab.homes, &id, &asked.id, &says);
     lab.says(done.is_ok(), &format!("it took the words {:?}", done.err()));
     lab.rests(&id);
-    // A stop while it asks.
     lab.sends(&id, "Ask me another question");
     lab.hears(&id, |did| matches!(did, Did::Wants(_)));
     lab.stops(&id);

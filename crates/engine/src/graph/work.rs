@@ -1,5 +1,3 @@
-//! The files that a session edited, and its commits.
-
 use super::{Kind, Step, chain};
 use rusqlite::{Connection, Result};
 use std::collections::HashSet;
@@ -55,7 +53,6 @@ fn own_files(conn: &Connection, session: &str) -> Result<Vec<String>> {
     .collect()
 }
 
-/// The files and commits that the graph has between a message and the one before it.
 pub fn changed(conn: &Connection, message: i64) -> Result<Vec<Step>> {
     conn.prepare_cached(
         "WITH here AS (SELECT e.dst AS owner, e.at AS at FROM edge e JOIN node n ON n.id = e.src WHERE n.rowid = ?1 AND e.rel = 'said_in'),

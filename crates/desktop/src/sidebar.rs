@@ -9,7 +9,6 @@ use std::sync::Arc;
 
 #[derive(Clone, PartialEq, Debug)]
 pub enum Line {
-    /// The heading of the pinned sessions.
     Pinned,
     Project {
         name: String,

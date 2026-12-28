@@ -1,5 +1,3 @@
-//! The card of one session.
-
 use super::{Board, quiet};
 use crate::theme;
 use crate::ui::icons::{self, mark};
@@ -16,7 +14,6 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use std::sync::Arc;
 
-/// The computer of a session, and whether it is this one.
 pub(super) struct Device {
     here: bool,
     name: SharedString,
@@ -29,7 +26,6 @@ pub(super) struct Marks {
     pub(super) selected: bool,
 }
 
-/// Whether a row is at an end of its column.
 pub(super) struct Ends {
     pub(super) first: bool,
     pub(super) last: bool,
@@ -186,7 +182,6 @@ impl Board {
     }
 }
 
-/// What both kinds of card share: the name for screen readers, and that it can be clicked.
 fn pressable(session: &Session, more: &[&str]) -> Stateful<Div> {
     let ago = words::ago(session.at, now());
     let mut label = vec![session.title.as_str(), words::project(&session.project), &ago];
@@ -294,7 +289,6 @@ pub(super) fn finished(
         )
 }
 
-/// A row of small words above and below what a card says.
 fn small(cx: &App) -> Div {
     h_flex()
         .px(theme::NEAR)
@@ -317,7 +311,6 @@ fn behind_line(what: &str, icon: assets::IconName, waits: bool, cx: &App) -> Div
         .child(div().min_w_0().truncate().child(what.to_string()))
 }
 
-/// What the session does now: the file it edited, or its words.
 fn now_line(doing: Option<&str>, said: &str, cx: &App) -> Div {
     let quiet = cx.theme().muted_foreground;
     let what = match doing {

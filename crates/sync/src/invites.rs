@@ -28,7 +28,6 @@ pub(crate) const KNOCK_WAIT: Duration = Duration::from_secs(3);
 /// For reaching the other computer through the relay alone.
 const RELAY_FIRST: Duration = Duration::from_secs(3);
 
-/// What a computer that wants to join says.
 #[derive(Serialize, Deserialize)]
 pub(crate) struct Knock {
     pub(crate) secret: String,
@@ -70,7 +69,6 @@ async fn say(conn: &Connection, knock: &Knock) -> Res<(String, bool)> {
     receive(&mut rx, MAX_SHORT, MESSAGE_WAIT).await
 }
 
-/// What became of an invite.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Invited {
     Waiting,
@@ -88,7 +86,6 @@ pub(crate) struct Made {
     /// How many computers had been removed by then. A removed one may have seen the invite.
     pub(crate) removed: usize,
     pub(crate) used: bool,
-    /// A computer that was in the team already came with it.
     pub(crate) member: bool,
 }
 
@@ -97,7 +94,6 @@ impl Made {
         self.begun.elapsed().max(self.at.elapsed().unwrap_or_default())
     }
 
-    /// The reason to turn a computer away that brings this invite.
     fn check(&self, removed: usize) -> Result<(), VarInt> {
         match self {
             Self { used: true, .. } => Err(USED),
@@ -168,9 +164,6 @@ impl Team {
         })
     }
 
-    /// Joins the computer that made the invite, and with it its team. Returns its name.
-    /// `invite` is what a person pasted, so other words can stand around it. The same computer can try again with it, and
-    /// two that already are in one team but lost each other find each other again.
     pub async fn join(&self, invite: &str) -> Res<String> {
         self.join_as(invite, false).await
     }
@@ -288,7 +281,6 @@ impl Team {
         self.renew_key().await
     }
 
-    /// Asks a computer that this one removed whether it removed this one too.
     async fn is_refused_at(&self, addr: &EndpointAddr) -> Res<bool> {
         let conn = reach(&self.endpoint().await?, addr, ASK).await??;
         let peer = Peer { id: addr.id.to_string(), name: String::new(), synced_at: String::new() };
@@ -309,7 +301,6 @@ impl Team {
         Ok(())
     }
 
-    /// Lets a computer join that has an invite. The error is the reason to close with.
     pub(crate) async fn admit(&self, conn: &Connection) -> Result<(), VarInt> {
         // Old ones are kept for a day, only to say why they do not work.
         held(&self.invites).retain(|_, made| made.age() < 24 * 6 * INVITE_LIFE);

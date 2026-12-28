@@ -47,7 +47,6 @@ impl Why {
 /// What a session may do without asking, and goes on with when a follow-up starts it again.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
 pub enum Rights {
-    /// It only reads files.
     Read,
     /// It may change files in its folder.
     Write,
@@ -150,7 +149,6 @@ impl Turn {
         Ok(())
     }
 
-    /// The turn stopped at `at`, before it was done.
     pub fn stops(&mut self, at: &str, why: Why, until: Option<i64>) {
         // The mod of Claude Code can have said it before the transcript was read, and then the reason here is the better one.
         let since = self.paused.take().filter(|since| since.as_str() > at);
@@ -164,7 +162,6 @@ impl Turn {
         self.said = words.as_str().filter(|_| why == Why::Error).map(|words| clip(&clean(words.trim()), 300));
     }
 
-    /// The agent answered at `at`, so nothing holds it back any more.
     pub fn answers(&mut self, at: &str) {
         if self.paused.as_deref().is_some_and(|since| since < at) {
             (self.paused, self.why, self.until, self.said) = (None, None, None, None);
@@ -203,7 +200,6 @@ pub fn rights(conn: &Connection) -> Result<HashMap<String, Rights>> {
     rows.filter_map(|row| row.map(|(session, name)| Some((session, Rights::named(&name)?))).transpose()).collect()
 }
 
-/// Why the follow-ups of a session wait.
 #[derive(Clone, PartialEq, Debug)]
 pub struct Pause {
     pub why: Why,
@@ -270,7 +266,6 @@ pub fn take_errors(conn: &Connection) -> Result<Vec<(String, String)>> {
     Ok(all.into_iter().filter(|(_, new)| *new).map(|(error, _)| error).collect())
 }
 
-/// The person lets the follow-ups of a session go on.
 pub fn go_on(conn: &Connection, session: &str) -> Result<()> {
     lift(conn, session, true)
 }

@@ -7,7 +7,6 @@ fn row(method: &str, params: Value) -> Value {
     json!({ "method": method, "params": params, "emittedAtMs": 20_000 })
 }
 
-/// A session with a turn that runs, and one follow-up that Codex has.
 fn working() -> Now {
     let mut now = Now::new();
     now.notes.clear();

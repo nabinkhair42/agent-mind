@@ -64,7 +64,6 @@ fn address(text: Option<&str>) -> String {
     text.map(str::trim).filter(|email| email.contains('@') && email.len() < 255).unwrap_or_default().into()
 }
 
-/// A name that a person or a program gave, on one line.
 fn plain(name: &str) -> String {
     clip(&clean(&name.split_whitespace().collect::<Vec<_>>().join(" ")), 120)
 }

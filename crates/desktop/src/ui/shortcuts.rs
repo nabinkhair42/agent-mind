@@ -126,7 +126,6 @@ pub fn any_changed(cx: &App) -> bool {
     !cx.global::<Kept>().changed.0.is_empty()
 }
 
-/// Gives the feature other keys, or none. An error says why these cannot be.
 pub fn choose(feature: &Feature, keys: Option<&Keystroke>, cx: &mut App) -> Result<(), String> {
     if let Some(why) = keys.and_then(|keys| refused(feature, keys, cx)) {
         return Err(why);
@@ -224,7 +223,6 @@ fn refused(feature: &Feature, keys: &Keystroke, cx: &App) -> Option<String> {
     })
 }
 
-/// "PreviousQuestion" as "Previous question".
 fn spelled(action: &str) -> String {
     let letter = |(ix, letter): (usize, char)| match letter {
         letter if ix > 0 && letter.is_uppercase() => format!(" {}", letter.to_lowercase()),
@@ -250,7 +248,6 @@ mod tests {
         Keystroke { modifiers: held, ..key }
     }
 
-    /// The features that these keys reach.
     fn reach(keys: &Keystroke, cx: &App) -> Vec<&'static str> {
         let bound = cx.key_bindings().borrow().all_bindings_for_input(std::slice::from_ref(keys));
         all().filter(|f| bound.iter().any(|b| b.action().partial_eq(f.action))).map(|f| f.name).collect()

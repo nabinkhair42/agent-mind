@@ -87,7 +87,6 @@ impl Rng {
     }
 }
 
-/// `2026-01-31T14:05:00.000Z` for seconds since 1970.
 fn iso(secs: i64) -> String {
     let (days, rem) = (secs.div_euclid(86400), secs.rem_euclid(86400));
     let z = days + 719468;
@@ -105,7 +104,6 @@ fn now() -> i64 {
     SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs() as i64
 }
 
-/// How many messages each session gets, so that they add up to `total`. Every fortieth is a long one.
 fn sizes(rng: &mut Rng, sessions: u64, total: u64) -> Vec<u64> {
     let weights: Vec<u64> = (0..sessions).map(|i| if i % 40 == 39 { 40 } else { 1 + rng.below(4) }).collect();
     let sum: u64 = weights.iter().sum();
@@ -204,7 +202,6 @@ impl History {
         );
     }
 
-    /// Four teammates, each with a fifth as much, sent through the real sharing code.
     fn add_teammates(&self, main: &mut Store) {
         let begun = Instant::now();
         let mut rng = Rng(0x1234_5678_9abc_def1);
@@ -266,7 +263,6 @@ impl History {
         );
     }
 
-    /// Reads every transcript once, as the engine and `agentmind scan` do. Returns how many changed.
     fn scan(&self, ingester: &mut Ingester, store: &mut Store) -> usize {
         let folders = self.folders();
         let mut changed = 0;
@@ -341,7 +337,6 @@ fn offline() -> Network {
     })
 }
 
-/// Runs `work` a few times and gives the first and the best time.
 fn timed<T>(name: &str, times: usize, mut work: impl FnMut() -> T) -> T {
     let mut best = Duration::MAX;
     let mut first = Duration::ZERO;
@@ -359,13 +354,11 @@ fn timed<T>(name: &str, times: usize, mut work: impl FnMut() -> T) -> T {
     result.unwrap()
 }
 
-/// Kilobytes of memory this process holds, as the system reports it.
 fn memory_kb() -> String {
     let out = Command::new("ps").args(["-o", "rss=", "-p", &std::process::id().to_string()]).output();
     out.map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string()).unwrap_or_else(|_| "unknown".into())
 }
 
-/// Processor time this process has used, in seconds.
 fn cpu_seconds() -> f64 {
     let out = Command::new("ps").args(["-o", "time=", "-p", &std::process::id().to_string()]).output().unwrap();
     String::from_utf8_lossy(&out.stdout)
@@ -423,7 +416,6 @@ fn main() {
     println!("search \"kalo\" typed while \"ka\" still runs: {wait:.1?}, {first} sessions");
     println!("memory: {} kB", memory_kb());
 
-    // Reads while another thread searches, then while it reads a changed transcript.
     let worst = AtomicU64::new(0);
     let done = AtomicBool::new(false);
     let read = || {

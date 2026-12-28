@@ -12,7 +12,6 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::Duration;
 
-/// How often a page looks whether the question was answered.
 const LOOK: Duration = Duration::from_millis(500);
 const QUESTION: &str = "This session was started with another Claude account. Go on with the one you are signed in with? \
 That account gets the whole conversation, and its organization may be able to read it.";
@@ -23,7 +22,6 @@ const NOT_SENT: &str = "Not sent, because this session belongs to another Claude
 pub const REFUSED_THERE: &str = "The organization of the account you are signed in with cannot go on with this conversation. \
 Sign in with the account from before, or choose Continue in another agent and Claude Code there, to go on in a new session.";
 
-/// A session that waits for the yes of its person.
 struct Asking {
     question: String,
     cwd: String,
@@ -47,7 +45,6 @@ pub fn differs(transcript: &Path, signed: Option<&str>) -> bool {
         .is_some_and(|owner| !owner.eq_ignore_ascii_case(signed))
 }
 
-/// Whether the person said that this session may go on with who is signed in.
 pub fn agreed(data: &Path, session: &str, signed: Option<&str>) -> bool {
     any(data) || held(&AGREED).get(session).is_some_and(|with| with.as_deref() == signed)
 }
@@ -56,7 +53,6 @@ fn mark(data: &Path) -> PathBuf {
     data.join("claude-any-account")
 }
 
-/// Whether every session of this device goes on with the account that is signed in, without a question.
 pub fn any(data: &Path) -> bool {
     mark(data).exists()
 }
@@ -83,7 +79,6 @@ pub fn asks(session: &str) -> bool {
     held(&ASKING).contains_key(session)
 }
 
-/// Takes back the questions of sessions for which nothing waits any more.
 pub fn tidy(waiting: &[String]) {
     held(&ASKING).retain(|session, _| waiting.contains(session));
 }
@@ -119,7 +114,6 @@ fn question(id: &str) -> Permission {
     }
 }
 
-/// As `messaging::listen`, for as long as the session asks.
 pub fn listen(session: &str, tell: &mut Tell) -> Res<bool> {
     let id = || held(&ASKING).get(session).map(|asking| asking.question.clone());
     let Some(asked) = id() else { return Ok(false) };

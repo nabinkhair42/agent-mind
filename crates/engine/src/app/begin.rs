@@ -214,7 +214,6 @@ impl App {
     }
 }
 
-/// Those that a task from here can start with on another computer.
 pub(super) fn starts_there(near: &Near) -> Vec<Agent> {
     let first = near.live.agents.iter().filter(|name| FIRST.iter().any(|agent| agent.name() == *name));
     first.chain(near.live.starts.iter().filter(|_| near.mine)).filter_map(|name| Agent::named(name)).collect()

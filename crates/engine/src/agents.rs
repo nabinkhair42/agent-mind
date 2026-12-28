@@ -51,20 +51,15 @@ const LONGEST_STOP: Duration = Duration::from_secs(35);
 
 #[derive(Default)]
 pub struct Agents {
-    /// What every session does.
     pub keeper: Arc<Keeper>,
-    /// By the agent's name, what `messaging::goes_on` said last.
     goes_on: Mutex<HashMap<&'static str, Result<bool, messaging::Blocked>>>,
-    /// By the agent's name, whether a new task can start with it here.
     starts: Mutex<HashMap<&'static str, bool>>,
     /// VS Code ran when its sessions were last asked for.
     vscode: AtomicBool,
-    /// Every transcript was read once since the start.
     caught_up: AtomicBool,
     reading: Mutex<Reading>,
     /// A message wakes a part. Dropping the sender ends it.
     parts: Mutex<Vec<Running>>,
-    /// What the sub-agents on this computer do, as the reader saw it.
     doing: Mutex<HashMap<String, Doing>>,
     /// This computer does not go to sleep by itself while an agent works.
     awake: AtomicBool,
@@ -147,7 +142,6 @@ impl Agents {
         threads.iter().all(JoinHandle::is_finished)
     }
 
-    /// Reads what is new in the transcripts at once.
     pub fn read_now(&self) {
         self.wake_parts(&[Part::Read]);
     }
@@ -179,7 +173,6 @@ impl Agents {
         agent != Agent::Claude || signed || !self.works(agent)
     }
 
-    /// Whether a session of this agent works, as far as that is known.
     fn works(&self, agent: Agent) -> bool {
         self.keeper.live().values().any(|open| open.agent == agent.name() && open.busy == Some(true))
     }
@@ -188,7 +181,6 @@ impl Agents {
         self.caught_up.load(Ordering::Relaxed)
     }
 
-    /// Looks at every file once more, also those that look as before.
     pub fn import_again(&self) {
         {
             let mut reading = held(&self.reading);
@@ -223,7 +215,6 @@ impl Agents {
         *held(&self.resumes) = resumes;
     }
 
-    /// What a session here does, by the agent's own id.
     fn does(&self, store: &Store, session: &str) -> messaging::Does {
         let id = format!("session:{session}");
         match self.keeper.open(&id) {
@@ -309,7 +300,6 @@ impl Agents {
         Ok(shown(messaging::queued(store, bare(session))?, &store.computers()?))
     }
 
-    /// The same for every session at once, by the graph's id of the session.
     pub fn queues(&self, store: &Store) -> Res<HashMap<String, Vec<Followup>>> {
         let mut by_session: HashMap<String, Vec<messaging::Queued>> = HashMap::new();
         for queued in messaging::all_queued(store)? {
@@ -326,7 +316,6 @@ impl Agents {
         Ok(id)
     }
 
-    /// Lets a paused queue go on.
     pub fn go_on(&self, store: &Store, session: &str) -> Res<()> {
         messaging::go_on(store, bare(session))?;
         self.wake();
@@ -383,7 +372,6 @@ impl Agents {
         Ok(format!("session:{id}"))
     }
 
-    /// Goes on from a session of this computer, or from one message of it, in a new one, and returns its id.
     pub fn fork(
         &self,
         folders: &Folders,
@@ -401,7 +389,6 @@ impl Agents {
         Ok(format!("session:{id}"))
     }
 
-    /// Goes on with other words in place of a message, and returns the id of the session that does.
     pub fn edit(
         &self,
         folders: &Folders,
@@ -417,8 +404,6 @@ impl Agents {
     }
 }
 
-/// Leaves out what was delivered, and a failure that was sent again since.
-/// `names` is what `Store::computers` returns.
 fn shown(mut all: Vec<messaging::Queued>, names: &HashMap<i64, (String, String)>) -> Vec<Followup> {
     let again: HashSet<i64> = all.iter().filter_map(|q| q.again).collect();
     all.retain(|q| !(q.status.starts_with("failed") && again.contains(&q.id)));

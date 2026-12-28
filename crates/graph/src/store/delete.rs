@@ -25,7 +25,6 @@ pub(crate) fn take_out(tx: &Transaction, id: &str) -> Result<()> {
         let named = list("SELECT dst FROM edge WHERE src = ?1 AND rel IN ('in', 'edited', 'committed')", owner)?;
         tx.execute("DELETE FROM edge WHERE src = ?1 OR dst = ?1", [owner])?;
         tx.execute("DELETE FROM node WHERE id = ?1", [owner])?;
-        // Projects, files and commits that no session names any more.
         for named in named {
             tx.prepare_cached("DELETE FROM node WHERE id = ?1 AND NOT EXISTS (SELECT 1 FROM edge WHERE dst = ?1)")?
                 .execute([named])?;

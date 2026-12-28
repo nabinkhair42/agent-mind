@@ -17,10 +17,8 @@ const OURS: &str = "agentmind-";
 /// How much of what the program wrote as errors is kept, in bytes.
 const ERRORS: usize = 4000;
 
-/// What the graph of this computer has to know about a session, see `line::settle`.
 #[derive(Debug, PartialEq)]
 pub enum Note {
-    /// Codex wrote down the follow-up with this key.
     Read(String),
     /// Its turn ended before that, so the conversation does not have it.
     Unread(String),
@@ -35,7 +33,6 @@ type Begun = Option<(u64, Option<Result<(), Failed>>)>;
 
 pub struct Now {
     pub thread: String,
-    /// Codex's name for the turn that runs.
     pub turn: Option<String>,
     pub begun: Begun,
     /// The keys of the follow-ups that Codex has and did not write down yet.
@@ -44,14 +41,10 @@ pub struct Now {
     asks: BTreeMap<String, (Value, Permission)>,
     pub told: Told,
     pub heard: Heard,
-    /// Somebody ends the turn.
     pub stops: bool,
-    /// Something came of this turn.
     pub answered: bool,
-    /// The error that Codex named last in this turn.
     error: Value,
     pub notes: Vec<Note>,
-    /// When the last row came.
     pub last: Instant,
     pub gone: bool,
     /// The end of what the program wrote as errors.
@@ -78,7 +71,6 @@ impl Now {
         }
     }
 
-    /// It works, or has words that it said nothing to.
     pub fn busy(&self) -> bool {
         self.turn.is_some() || matches!(self.begun, Some((_, None)))
     }
@@ -152,7 +144,6 @@ impl Now {
         self.tell(Did::Turn(turn.into()), now());
     }
 
-    /// Codex wrote words down.
     fn read(&mut self, id: &str) {
         let key = id.strip_prefix(OURS).unwrap_or_default();
         if let Some(ix) = self.unread.iter().position(|unread| unread == key) {
@@ -231,7 +222,6 @@ impl Now {
         Some((request, result))
     }
 
-    /// The program wrote this as an error.
     pub fn complains(&mut self, words: &str) {
         self.errors.push_str(words);
         let from = self.errors.len().saturating_sub(ERRORS);
@@ -239,12 +229,10 @@ impl Now {
     }
 }
 
-/// The id under which Codex gets the follow-up with this key.
 pub fn named(key: &str) -> String {
     format!("{OURS}{key}")
 }
 
-/// Whether the account has nothing left, in the words of `CodexErrorInfo`.
 fn limit(error: &Value) -> bool {
     error["codexErrorInfo"]
         .as_str()

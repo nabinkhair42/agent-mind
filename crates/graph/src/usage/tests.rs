@@ -4,7 +4,6 @@ use crate::usage_by_time::{Past, used};
 use serde_json::json;
 use std::path::PathBuf;
 
-/// A folder of its own, the graph in it, and a reader.
 struct Made(PathBuf, Store, Ingester);
 
 impl Made {
@@ -96,7 +95,6 @@ fn a_message_has_its_price_once() {
     fast["message"]["usage"]["speed"] = json!("fast");
     let mut unknown = said("m3", [7, 0, 0, 1]);
     unknown["message"]["model"] = json!("claude-opus-9");
-    // The same message again, in this transcript and in a copy of it.
     for name in ["s1.jsonl", "s2.jsonl"] {
         made.read(Agent::Claude, name, &[long.clone(), long.clone(), fast.clone(), unknown.clone()]);
     }

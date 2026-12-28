@@ -24,7 +24,6 @@ use std::path::Path;
 pub struct Stretch {
     agent: Agent,
     path: String,
-    /// The folder of the session.
     cwd: String,
     /// Empty before the first message.
     from: String,
@@ -137,7 +136,6 @@ impl Stretch {
     }
 }
 
-/// The steps while they are read.
 #[derive(Default)]
 pub(super) struct Found {
     steps: Vec<Step>,
@@ -150,7 +148,6 @@ pub(super) struct Found {
 }
 
 impl Found {
-    /// `helper` says that it is the transcript of a sub-agent.
     pub(super) fn of(helper: bool) -> Self {
         Self { helper, ..Self::default() }
     }
@@ -352,7 +349,6 @@ impl Found {
         }
     }
 
-    /// The pictures among what came back.
     fn gave(&mut self, id: &Value, content: &Value) {
         let count = pictures::returned(content).count();
         if let Some((range, _)) = id.as_str().and_then(|id| self.known.get(id)).filter(|_| count > 0) {

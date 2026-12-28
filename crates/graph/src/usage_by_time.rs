@@ -32,15 +32,12 @@ pub struct Part {
     pub agent: String,
     /// Empty for an unknown one.
     pub model: String,
-    /// Its place in `times`.
     pub time: usize,
     pub spent: Spent,
 }
 
-/// How many sessions an agent has on a computer.
 #[derive(Clone, PartialEq, Debug)]
 pub struct Sessions {
-    /// As in `Part`.
     pub computer: i64,
     pub agent: String,
     pub count: usize,
@@ -55,7 +52,6 @@ pub struct Sums {
     pub total: Spent,
     pub sessions: usize,
     pub agents: Vec<(String, Spent, usize)>,
-    /// The agent and the model.
     pub models: Vec<((String, String), Spent)>,
     /// One for each of `Used::times`.
     pub times: Vec<Spent>,
@@ -109,7 +105,6 @@ fn times(conn: &Connection, past: Past, now: i64) -> Result<(Vec<i64>, Vec<Strin
     Ok(rows.into_iter().unzip())
 }
 
-/// Without the computers in `apart`.
 pub fn used(conn: &Connection, past: Past, apart: impl Fn(i64) -> bool) -> Result<Used> {
     at(conn, past, live::now(), apart)
 }

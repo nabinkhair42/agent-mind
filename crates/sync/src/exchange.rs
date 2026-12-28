@@ -33,10 +33,8 @@ pub(crate) struct Member {
     pub(crate) addr: Option<EndpointAddr>,
 }
 
-/// What each side says first on a sync connection.
 #[derive(PartialEq, Serialize, Deserialize)]
 pub(crate) struct Hello {
-    /// How far it has read the other side's changes.
     pub(crate) cursor: i64,
     /// Where it is, for when no server can be asked.
     pub(crate) addr: EndpointAddr,
@@ -47,7 +45,6 @@ pub(crate) struct Hello {
 /// All that a sync brings to a teammate. While it is the same as last time, another sync brings it nothing.
 #[derive(PartialEq)]
 pub(crate) struct Told {
-    /// This computer's last change.
     last: i64,
     name: String,
     /// Without the cursor, and without what it says about the teammate itself.
@@ -55,7 +52,6 @@ pub(crate) struct Told {
 }
 
 impl Team {
-    /// Syncs with a computer whenever it can be reached and one of the two has something new.
     pub(crate) async fn keep_synced(&self, id: &str) {
         let (mut wake, news, mut last_error) =
             (self.wake.subscribe(), self.touch(id, |t| t.news.clone()), String::new());
@@ -86,7 +82,6 @@ impl Team {
         }
     }
 
-    /// Whether a sync would bring a teammate nothing new.
     async fn knows_all(&self, id: &str) -> bool {
         self.to_tell(id).await.is_ok_and(|now| self.touch(id, |t| t.told.as_ref() == Some(&now)))
     }
@@ -107,7 +102,6 @@ impl Team {
         done.map_err(|e| format!("sync with {} stopped and will resume: {e}", peer.name).into())
     }
 
-    /// Both sides send what the other is missing at the same time.
     pub(crate) async fn exchange(&self, conn: &Connection, id: &str) -> Res<()> {
         // Looked up first, so what changes meanwhile counts as not told.
         let told = self.to_tell(id).await?;
@@ -152,7 +146,6 @@ impl Team {
         Ok(())
     }
 
-    /// Takes over what a teammate knows about who is in the team.
     pub(crate) async fn learn(&self, id: &str, hello: Hello) -> Res<()> {
         let me = self.endpoint().await?.id().to_string();
         let relays = self.relays().await?;
@@ -192,7 +185,6 @@ impl Team {
         Ok(())
     }
 
-    /// Its cursor is still missing.
     async fn hello(&self) -> Res<Hello> {
         let (addr, relays) = (address(&self.endpoint().await?), self.relays().await?);
         self.db(move |s| {
@@ -254,7 +246,6 @@ pub(crate) fn fitting(mut hello: Hello) -> Res<Hello> {
     Ok(hello)
 }
 
-/// Keeps what a teammate says about others. Returns those with a new address.
 fn take_hints(store: &Store, members: Vec<Member>, relays: &HashSet<RelayUrl>) -> Res<Vec<String>> {
     let mut found = Vec::new();
     for Member { id, name, addr } in members {

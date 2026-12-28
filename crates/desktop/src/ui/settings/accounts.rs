@@ -33,9 +33,7 @@ pub struct Accounts {
     agent: Agent,
     /// What the agent's program said about each. One that is missing was not asked, or has not answered.
     signed: BTreeMap<Id, Reply<bool>>,
-    /// The terminal in which the person signs in, and to which account.
     signing: Option<(Id, Entity<Terminals>, Subscription)>,
-    /// An account is being added.
     adding: bool,
     failed: Option<String>,
 }
@@ -104,7 +102,6 @@ impl Accounts {
         cx.notify();
     }
 
-    /// Ends the terminal.
     fn close(&mut self, cx: &mut Context<Self>) {
         if let Some((_, terminals, _)) = self.signing.take() {
             terminals.update(cx, |terminals, cx| terminals.end(cx));

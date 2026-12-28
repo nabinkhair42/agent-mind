@@ -24,7 +24,6 @@ pub(crate) const MAX_ASK: usize = 512 * 1024;
 pub(crate) const MAX_ANSWER: usize = 16 * 1024 * 1024;
 const MAX_DIFF: usize = 1024 * 1024;
 const MAX_PICTURE: usize = 4 * 1024 * 1024;
-/// The least time between two pictures of what an agent does.
 const PACE: Duration = Duration::from_millis(250);
 /// Until the next picture. A connection that is lost ends by itself.
 const ANY_TIME: Duration = Duration::from_secs(365 * 86_400);

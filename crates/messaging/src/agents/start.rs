@@ -11,7 +11,6 @@ use std::time::Duration;
 /// In the reason for a missing session id when the task runs all the same, so nobody starts it twice.
 pub const RUNNING: &str = "The task is running, so do not start it again.";
 
-/// The options with which Claude Code starts a session, new or not, with a chosen model.
 pub(crate) fn claude_choice(choice: &Choice) -> Vec<String> {
     [("model", &choice.model), ("effort", &choice.effort)]
         .iter()
@@ -24,12 +23,10 @@ pub fn start_opencode() -> Res<()> {
     if run("opencode", &["service", "start"], None, QUICK)?.ok { Ok(()) } else { Err(OPENCODE_OFF.into()) }
 }
 
-/// Runs a command of Claude Code that is over soon.
 pub(crate) fn claude(own: Own, args: &[&str], limit: Duration) -> Res<Output> {
     run_as(Agent::Claude, own, args, limit)
 }
 
-/// What a person gets when nobody is signed in to one of the accounts that they added.
 pub(crate) const SIGNED_OUT: &str = "This account is not signed in. Sign in to it in Settings > Providers.";
 
 /// An error when nobody is signed in to Claude Code. Else the organization of the account, when it has one.

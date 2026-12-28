@@ -52,7 +52,6 @@ impl Lab {
         fs::read_to_string(self.root.join(name)).unwrap_or_default()
     }
 
-    /// The params of the last request of this kind.
     fn got(&self, method: &str) -> Value {
         let rows = self.read("codex-got");
         let mut rows = rows.lines().rev().map(|line| serde_json::from_str::<Value>(line).unwrap());
@@ -63,7 +62,6 @@ impl Lab {
         self.read("codex-said").lines().map(|line| serde_json::from_str(line).unwrap()).collect()
     }
 
-    /// A finished session whose last turn had this sandbox.
     fn finished(&mut self, sandbox: &str) -> String {
         self.count += 1;
         let id = format!("99999999-0000-7000-8000-{:012}", self.count);
@@ -86,7 +84,6 @@ impl Lab {
         live_sessions(&self.store, &self.homes, Agent::Codex).unwrap().into_iter().find(|live| live.session == id)
     }
 
-    /// Waits until the session is as `wanted` says.
     fn until(&self, id: &str, wanted: impl Fn(Option<&LiveSession>) -> bool) {
         let began = Instant::now();
         loop {
@@ -103,7 +100,6 @@ impl Lab {
         self.until(id, |live| live.is_none_or(|live| live.busy == Some(false)));
     }
 
-    /// Sends words, and waits until Codex is through with them.
     fn says(&self, id: &str, text: &str) {
         enqueue(&self.store, id, text).unwrap();
         assert_eq!(self.deliver(), 1, "{text}: {}", self.last(id));
@@ -118,7 +114,6 @@ impl Lab {
         self.read("codex-starts").lines().count()
     }
 
-    /// What a page of the session hears until `enough` says so.
     fn hears(&self, id: &str, enough: impl Fn(&Did) -> bool) -> Vec<Did> {
         let (mut all, began) = (Vec::new(), Instant::now());
         let mut tell = |did: Option<(Did, i64)>| {

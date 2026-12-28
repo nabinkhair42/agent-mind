@@ -1,5 +1,3 @@
-//! The six digits, and the proof that both computers have the same ones.
-
 use iroh::{EndpointId, SecretKey};
 use sha2::{Digest, Sha256};
 use spake2::{Ed25519Group, Identity, Password, Spake2};
@@ -31,7 +29,6 @@ impl Half {
     }
 }
 
-/// Six random digits.
 pub(super) fn new_code() -> String {
     let random = SecretKey::generate().to_bytes();
     let start = random.first_chunk().map_or(0, |start| u64::from_be_bytes(*start));

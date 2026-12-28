@@ -13,7 +13,6 @@ use std::collections::BTreeMap;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
-/// How much of the subscription of an agent is used, as it said it last.
 #[derive(Clone, PartialEq, Debug)]
 pub struct Allowance {
     pub agent: Agent,
@@ -33,7 +32,6 @@ impl Allowance {
     }
 }
 
-/// One window of a subscription.
 #[derive(Clone, PartialEq, Debug)]
 pub struct Span {
     /// How long it is. 0 for a limit of money.
@@ -46,7 +44,6 @@ pub struct Span {
 
 /// How long an answer is good for. Asking often can end a login.
 pub(super) const GOOD: Duration = Duration::from_secs(5 * 60);
-/// When each account was asked, by its id or the name of its agent.
 pub(super) static ASKED: Mutex<BTreeMap<String, Instant>> = Mutex::new(BTreeMap::new());
 
 impl App {

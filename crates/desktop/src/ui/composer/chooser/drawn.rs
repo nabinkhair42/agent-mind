@@ -237,7 +237,6 @@ pub fn with_list(chooser: &Entity<Chooser>, field: Div) -> Div {
 
 const ADDS: &str = "Add pictures, files and more";
 
-/// The button at the start of the line below the text.
 pub fn add_button(chooser: &Entity<Chooser>, enabled: bool, cx: &App) -> AnyElement {
     let (open, chooser) = (chooser.read(cx).open == Some(Open::Menu), chooser.clone());
     let quiet = cx.theme().muted_foreground;

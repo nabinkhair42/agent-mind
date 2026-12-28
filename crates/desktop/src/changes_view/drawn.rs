@@ -165,7 +165,6 @@ pub fn strip(icon: IconName, text: SharedString, cx: &App) -> impl IntoElement +
         .child(div().flex_1().min_w_0().child(text))
 }
 
-/// Grey bars where the files and their lines are going to be.
 pub(super) fn loading(cx: &App) -> impl IntoElement + use<> {
     let bar = |width: f32| parts::bar(relative(width), cx);
     let file = |head: f32, lines: &[f32]| {

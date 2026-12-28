@@ -10,7 +10,6 @@ fn memory() -> Store {
     store
 }
 
-/// A session of Codex here.
 fn session(store: &Store, id: &str) {
     let source = "INSERT INTO source(path, offset, session, cwd, title, custom_title) VALUES ('/x/rollout-' || ?1 || '.jsonl', 0, ?1, '/x', '', 0)";
     store.conn.execute(source, [id]).unwrap();
@@ -20,7 +19,6 @@ fn session(store: &Store, id: &str) {
         .unwrap();
 }
 
-/// What the reader finds: somebody said this so many seconds ago.
 fn said(store: &Store, session: &str, who: &str, text: &str, ago: i64) {
     let at: String = store
         .conn

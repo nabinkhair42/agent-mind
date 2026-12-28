@@ -13,7 +13,6 @@ pub(super) const CONTINUE: &str = "Continue";
 /// An agent that is free and has not answered for so long will not, although it took the words. In seconds.
 pub(super) const QUIET: i64 = 300;
 
-/// What a session does, as far as its agent said it.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Does {
     /// It is at it, or waits for its person.

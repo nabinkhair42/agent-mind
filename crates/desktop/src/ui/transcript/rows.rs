@@ -34,9 +34,7 @@ pub struct Row {
     pub(super) told: Option<Told>,
     pub(super) time: String,
     pub body: SharedString,
-    /// How many pictures the person sent with it.
     pub(super) pictures: usize,
-    /// The time below it in full, for the pointer.
     pub(super) moment: SharedString,
     /// The message as it was read, so after the secret filter. This is what Copy gives.
     pub(super) copy: Option<SharedString>,
@@ -52,13 +50,11 @@ pub struct Row {
     pub done: Option<Done>,
 }
 
-/// The line for a message of another agent session.
 #[derive(Clone, PartialEq)]
 pub struct Told {
     pub(super) title: SharedString,
     /// The id of that session, when its agent told it. Empty when only the name is known.
     pub(super) by: Option<String>,
-    /// How the message begins.
     pub(super) words: SharedString,
 }
 
@@ -110,7 +106,6 @@ pub enum What {
         pictures: Option<(Whose, usize)>,
     },
     Note(SharedString),
-    /// What the agent had to do, and how far it came.
     Todos(Vec<Todo>),
 }
 
@@ -264,12 +259,10 @@ pub(super) fn rows(page: Page) -> Rows {
     Rows { rows, older: page.older, newer: page.newer }
 }
 
-/// The line above the message with this key, from which on another agent or model has the conversation.
 pub(super) fn goes_on(key: i64, agent: Option<Agent>, who: &str) -> Row {
     row(key, usize::MAX, 0, What::GoesOn(agent, who.to_string().into()), Vec::new())
 }
 
-/// What a person wrote.
 pub(super) fn shown(text: &str) -> SharedString {
     secret::markdown(&mention::told(text)).into()
 }
@@ -432,7 +425,6 @@ pub fn steps(key: i64, steps: &[Now]) -> Vec<Row> {
     rows
 }
 
-/// A step in words.
 fn in_words(step: &Step, runs: bool) -> Shown {
     let talk = talk(step.kind, &step.text);
     // "Failed" stands before "running a command".

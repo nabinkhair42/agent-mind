@@ -31,7 +31,6 @@ const LINGER: Duration = Duration::from_millis(120);
 const BUTTON: Pixels = px(22.);
 const OF_PROJECT: [What; 2] = [What::Pin, What::NewTask];
 
-/// Where a row leads.
 #[derive(Clone, PartialEq)]
 pub enum Go {
     NewTask,
@@ -56,19 +55,14 @@ pub struct Sidebar {
     sessions: Vec<Arc<Session>>,
     lines: Vec<Line>,
     list: ListState,
-    /// The page on screen: the board, the board of one project, a session, or a page of Settings.
     page: Go,
-    /// The row the arrow keys are on.
     cursor: Go,
-    /// Which of the buttons in that row they are on.
     button: Option<What>,
     menus: Menus,
     /// The session below the pointer, or the project as `project_pin` names it. Its row is lit and has the buttons, and no
     /// other one, so between two rows none is without them for a moment.
     hovered: Option<String>,
-    /// The session whose card is open.
     card: Option<String>,
-    /// Opens or closes the card in a moment.
     resting: Task<()>,
     /// Rows keep their places while the pointer is over them.
     pointed: bool,
@@ -189,7 +183,6 @@ impl Sidebar {
         cx.notify();
     }
 
-    /// The session before or after the one on screen, in the order of the rows.
     pub fn beside(&self, step: isize) -> Option<String> {
         let ids: Vec<&String> =
             self.lines.iter().filter_map(|line| if let Line::Session(s) = line { Some(&s.id) } else { None }).collect();
@@ -250,7 +243,6 @@ impl Sidebar {
         self.reveal();
     }
 
-    /// The session that the arrow keys are on.
     fn chosen(&self) -> Option<&Arc<Session>> {
         self.lines.iter().find_map(|line| {
             if let Line::Session(s) = line { Some(s) } else { None }

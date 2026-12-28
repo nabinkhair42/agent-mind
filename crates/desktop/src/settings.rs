@@ -49,7 +49,6 @@ pub fn room(bytes: u64) -> String {
     }
 }
 
-/// Why this cannot be the name of a computer.
 pub fn name_problem(name: &str) -> Option<String> {
     match name.trim().chars().count() {
         0 => Some("Write a name, so that your team can tell the devices apart.".into()),
@@ -113,7 +112,6 @@ pub fn unread(all: &[Unread]) -> Option<(String, Vec<String>)> {
     (files > 0).then(|| (format!("{} could not be read", count(files, "file")), lines))
 }
 
-/// Which archived sessions the person wants to see.
 #[derive(Default)]
 pub struct Wanted<'a> {
     pub words: &'a str,
@@ -177,7 +175,6 @@ pub struct Search {
     pub blocked: bool,
 }
 
-/// What to do while this computer looks for others on the network.
 pub fn searching(Search { found, waited, blocked }: Search) -> &'static str {
     match blocked {
         _ if found => "Press Connect. The other device then shows a code to type here.",
@@ -252,7 +249,6 @@ pub fn over(over: &Over) -> Result<String, String> {
     }
 }
 
-/// What a page says about one agent.
 #[derive(PartialEq, Debug, Default)]
 pub struct Standing {
     /// What needs the person, in a word or two. None while all is well.
@@ -411,7 +407,6 @@ fn add_on(app: &Path) -> Option<(PathBuf, PathBuf)> {
     (installed && add_on.is_dir() && program.is_file()).then_some((add_on, program))
 }
 
-/// The one of this app.
 pub fn add_on_here() -> Option<(PathBuf, PathBuf)> {
     add_on(&std::env::current_exe().ok()?)
 }

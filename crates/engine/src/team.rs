@@ -62,7 +62,6 @@ impl Others {
         }
     }
 
-    /// Keeps up the connections to the team until the engine stops.
     pub fn run(
         self: &Arc<Self>,
         folders: &Folders,
@@ -225,7 +224,6 @@ impl Others {
         }
     }
 
-    /// Tells that a follow-up for another computer was written.
     pub fn post(&self) {
         self.post.notify_one();
     }

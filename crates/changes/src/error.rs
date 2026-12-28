@@ -1,5 +1,3 @@
-//! What can go wrong while git is asked.
-
 /// Each case reads as the sentence that a person sees.
 #[derive(Debug, thiserror::Error)]
 pub enum Error {

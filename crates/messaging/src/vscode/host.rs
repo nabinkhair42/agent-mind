@@ -10,11 +10,8 @@ use std::path::Path;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Instant;
 
-/// One open Copilot session.
 pub struct Listed {
-    /// What the host says about it.
     pub item: Value,
-    /// Copilot's own id for it.
     pub id: String,
     pub chat: String,
 }
@@ -76,21 +73,18 @@ impl Host {
         Ok(host)
     }
 
-    /// The chat of a session that `sessions` found, or that is open.
     pub(super) fn chat(&mut self, session: &str) -> Option<String> {
         let known =
             held(&IDS).iter().find(|(key, id)| key[0] == self.name && *id == session).map(|(key, _)| key[1].clone());
         known.or_else(|| self.sessions(&[]).ok()?.into_iter().find(|open| open.id == session).map(|open| open.chat))
     }
 
-    /// The session that has a chat.
     pub(super) fn owner(&mut self, chat: &str) -> Option<String> {
         let listed = self.call("listSessions", json!({ "channel": "ahp-root://", "limit": 500 })).ok()?;
         let has = |item: &&Value| fork::chats(item).iter().any(|(known, _)| known == chat);
         listed["items"].as_array()?.iter().find(has)?["resource"].as_str().map(String::from)
     }
 
-    /// Changes the settings of a chat, as `setting` gives them.
     pub(super) fn set(&mut self, chat: &str, setting: &Value) -> Res<()> {
         let action = json!({ "type": "chat/configChanged", "config": setting });
         let _ = self.ask("dispatchAction", json!({ "channel": chat, "clientSeq": 1, "action": action }));
@@ -112,7 +106,6 @@ impl Host {
         Ok(copilot.and_then(|agent| agent["models"].as_array()).cloned().unwrap_or_default())
     }
 
-    /// What it offers for Copilot, in its own order.
     pub(super) fn models(&mut self) -> Res<Vec<Model>> {
         let model = |row: &Value| {
             let id = row["id"].as_str().filter(|id| is_id(id) && row["policyState"] != "disabled")?;

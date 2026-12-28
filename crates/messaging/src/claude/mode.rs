@@ -1,5 +1,3 @@
-//! In which mode a session goes on.
-
 use super::ASKS;
 use crate::Res;
 use agentmind::ingest;
@@ -8,7 +6,6 @@ use serde_json::Value;
 use std::io::BufRead;
 use std::path::Path;
 
-/// The mode of a session at one moment.
 pub(super) struct Mode {
     pub(super) name: String,
     /// The row is a prompt, so the mode was used.
@@ -48,7 +45,6 @@ pub(super) fn modes(transcript: &Path) -> Res<Vec<Mode>> {
     Ok(modes)
 }
 
-/// The mode that a session is in, as its transcript says it.
 pub(crate) fn present(transcript: &Path) -> Option<String> {
     modes(transcript).ok()?.pop().map(|mode| mode.name)
 }

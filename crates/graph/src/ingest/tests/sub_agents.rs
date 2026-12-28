@@ -1,5 +1,3 @@
-//! Sub-agents with their task, state and words.
-
 use super::*;
 
 #[test]
@@ -111,7 +109,6 @@ fn subagents_are_kept_with_their_task_state_and_words() {
     assert_eq!(edits(&store).iter().filter(|e| e.starts_with("session:S ")).count(), 2, "both count for the session");
     assert_eq!(edits(&store).iter().filter(|e| e.starts_with("subagent:S/agent-a11 ")).count(), 1);
 
-    // Nothing about sessions changes.
     assert_eq!((messages(&store).len(), column(&store, "SELECT id FROM node WHERE kind = 'session'").len()), (1, 1));
     assert!(["cart", "Explore"].iter().all(|word| !store.search(word, "").unwrap().contains("Look at")));
     let recent = store.recent("", 1_000_000).unwrap();
@@ -124,7 +121,6 @@ fn subagents_are_kept_with_their_task_state_and_words() {
     about(&lead, json!({"description": "Find the cart", "agentType": "Explore", "finished": true}));
     assert_eq!(scan(&mut store), 1);
     assert_eq!(agents(&store)[1], "Find the cart|ended|Explore|10:01|");
-    // Then its lead asks for more.
     about(&lead, json!({"description": "Find the cart", "agentType": "Explore", "revivedAt": 1}));
     append(&lead, format!("{}\n", user(&at(20), "And the tests")).as_bytes());
     assert_eq!(scan(&mut store), 1);

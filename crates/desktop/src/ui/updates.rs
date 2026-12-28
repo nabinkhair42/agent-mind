@@ -142,7 +142,6 @@ impl Updates {
         }
     }
 
-    /// What Settings says about it.
     pub fn words(&self) -> Result<String, String> {
         Ok(match &self.state {
             State::Replaced(version) | State::Ready(Ready { version, .. }) => {

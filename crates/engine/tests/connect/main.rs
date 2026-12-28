@@ -101,13 +101,11 @@ fn open(root: &Path, name: &str, network: &Network) -> Computer {
 }
 
 impl Computer {
-    /// How it stands with the only other computer.
     fn link(&self) -> Option<Link> {
         let other = self.app.computers().into_iter().find(|c| c.id != HERE)?;
         Some(self.app.link(&other.id))
     }
 
-    /// Whether the board, the sidebar and the search have this session of another computer.
     fn lists(&self, n: u8) -> [bool; 2] {
         let there = |id: &str| id.contains('@') && id.ends_with(&session(n));
         [
@@ -321,7 +319,6 @@ fn through_a_relay(root: &Path) {
     drop(at_ana);
 }
 
-/// Why this session takes nothing.
 fn why_not(computer: &Computer, session: &str) -> String {
     let Overview { sessions, apart, .. } = computer.app.overview().unwrap();
     sessions.iter().chain(&apart).find(|s| s.id == session).unwrap().blocked.clone().unwrap_or_default()

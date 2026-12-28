@@ -34,7 +34,6 @@ const OURS: &str = "AGENTMIND_LINE";
 /// With this, Claude Code says when a turn begins and ends.
 const STATES: &str = "CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS";
 
-/// What a program begins with.
 #[derive(Clone, Copy)]
 pub enum Opens<'a> {
     New,
@@ -64,9 +63,7 @@ pub struct Session {
     cwd: String,
     started_at: i64,
     now: Mutex<Now>,
-    /// Wakes those who wait for something in `now`.
     news: Condvar,
-    /// The questions that Claude Code has not answered.
     waiting: Mutex<HashMap<String, Sender<Result<Value, String>>>>,
 }
 
@@ -189,7 +186,6 @@ impl Session {
         self.pipe.write(&json!({ "type": "control_request", "request_id": id, "request": request })).then_some(id)
     }
 
-    /// Why Claude Code did not begin.
     fn why(&self, why: String) -> Error {
         let now = self.wait(if why.is_empty() { REASON } else { Duration::ZERO }, |now| now.gone);
         let words = if why.is_empty() { now.errors.trim() } else { &why };
@@ -209,12 +205,10 @@ impl Session {
         format!("Claude Code did not take this: {}", clip(&clean(&words), 300)).into()
     }
 
-    /// Waits until `done` says so, or the time is over.
     fn wait(&self, limit: Duration, mut done: impl FnMut(&mut Now) -> bool) -> MutexGuard<'_, Now> {
         self.news.wait_timeout_while(held(&self.now), limit, |now| !done(now)).unwrap_or_else(|e| e.into_inner()).0
     }
 
-    /// Takes over a model, a strength and a mode.
     pub fn choose(&self, choice: &Choice) -> Res<()> {
         let model = choice.model.as_ref().map(|model| json!({ "subtype": "set_model", "model": model }));
         let effort = choice
@@ -288,7 +282,6 @@ impl Session {
         held(&self.now).mode.clone()
     }
 
-    /// Ends a command that goes on in the background.
     pub fn end_task(&self, task: &str) -> Res<()> {
         let end = json!({ "subtype": "stop_task", "task_id": task });
         self.ask(end, QUICK)
@@ -432,7 +425,6 @@ impl Line for Session {
     }
 }
 
-/// The options that begin a session in a mode.
 pub fn in_mode(mode: &str) -> [String; 2] {
     [MODE.into(), mode.into()]
 }

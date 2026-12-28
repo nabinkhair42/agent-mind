@@ -73,7 +73,6 @@ impl Target {
     }
 }
 
-/// What the list shows.
 #[derive(Clone, PartialEq)]
 enum Open {
     /// What `+` offers.
@@ -260,7 +259,6 @@ impl Chooser {
         });
     }
 
-    /// A text with its files and sessions as they were chosen.
     fn content(&self, text: String) -> InputContent {
         let plain = InputContent::new(text.clone());
         let drafts = self.shared.drafts();
@@ -306,7 +304,6 @@ impl Chooser {
         .detach();
     }
 
-    /// Makes a chip of every known name that still stands there as words.
     fn put_chips(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let text = self.text.read(cx);
         let (words, caret) = (text.value().to_string(), text.selected_range());
@@ -330,7 +327,6 @@ impl Chooser {
         });
     }
 
-    /// The sessions that the text names now, each once.
     pub fn named(&self, cx: &App) -> Vec<Mentioned> {
         let (mut found, drafts) = (Vec::<Mentioned>::new(), self.shared.drafts());
         for token in self.text.read(cx).tokens() {
@@ -418,7 +414,6 @@ impl Chooser {
         was
     }
 
-    /// Whether the list is on the screen.
     fn shown(&self) -> bool {
         self.open.is_some() && !self.lines.is_empty()
     }

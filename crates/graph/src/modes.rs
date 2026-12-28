@@ -5,14 +5,11 @@ use crate::ingest::Agent::{self, Antigravity, Claude, Codex, Copilot, Cursor, Ki
 use crate::models::is_id;
 use serde::{Deserialize, Serialize};
 
-/// A mode as a menu shows it.
 #[derive(Clone, PartialEq, Debug, Default, Serialize, Deserialize)]
 pub struct Mode {
-    /// What the agent calls it, for `Choice::mode`.
     pub id: String,
     /// What the agent's own window calls it.
     pub name: String,
-    /// What it allows, in one short line.
     pub about: String,
 }
 
@@ -23,11 +20,9 @@ impl Mode {
     }
 }
 
-/// The modes of one session.
 #[derive(Clone, PartialEq, Debug, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Modes {
-    /// None when it is not known.
     pub now: Option<Mode>,
     /// Those that a follow-up can choose. Empty when it can choose none.
     pub all: Vec<Mode>,
@@ -35,7 +30,6 @@ pub struct Modes {
     pub note: String,
 }
 
-/// A mode of one agent, with the words of `Mode`.
 struct Row {
     agent: Agent,
     id: &'static str,
@@ -98,7 +92,6 @@ pub fn offered(agent: Agent) -> Vec<Mode> {
     all().filter(|row| row.agent == agent).map(mode).collect()
 }
 
-/// Whether nothing is asked in the mode with this id.
 pub fn unchecked(id: &str) -> bool {
     UNCHECKED.iter().any(|row| row.id == id)
 }

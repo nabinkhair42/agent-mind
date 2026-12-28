@@ -13,19 +13,16 @@ async fn refused(team: &Team, invite: &str, why: &str) {
     assert!(error.starts_with(why), "{error}");
 }
 
-/// The size of its team, with itself.
 pub(super) async fn size(team: &Team) -> usize {
     team.db(|s| Ok(s.teammates("")? + 1)).await.unwrap()
 }
 
-/// Both have everything of the other one.
 pub(super) async fn met(a: &Team, b: &Team) {
     let has =
         async |team: &Team, id: String| team.peer(&id).await.unwrap().is_some_and(|peer| !peer.synced_at.is_empty());
     eventually("two devices to meet", async || has(a, b.id()).await && has(b, a.id()).await).await;
 }
 
-/// It was removed, and these told it so.
 pub(super) async fn hears_of_it(gone: &Team, from: &[&Team]) {
     eventually("a removed device to hear of it", async || {
         from.iter().all(|one| held(&gone.store).refused_by(&one.id()).unwrap())
@@ -274,7 +271,6 @@ async fn at_the_door(from: &Team, to: &Team) -> Connection {
     from.endpoint().await.unwrap().connect(addr(to), JOIN).await.unwrap()
 }
 
-/// The code that a computer is turned away with, or None when it is let in.
 pub(super) async fn knock(from: &Team, to: &Team, invite: &str, team: usize) -> Option<VarInt> {
     knocks(at_the_door(from, to).await, from, invite, team).await
 }

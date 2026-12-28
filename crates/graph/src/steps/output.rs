@@ -29,7 +29,6 @@ pub struct Output {
     pub text: Option<String>,
     /// How many lines stood before those.
     pub cut: usize,
-    /// How many pictures came back, which `Record::pictures` reads.
     pub pictures: usize,
 }
 
@@ -46,7 +45,6 @@ impl Output {
     }
 }
 
-/// The transcript of a session or a sub-agent, to look up one step in it.
 pub struct Record {
     agent: Agent,
     path: String,
@@ -57,7 +55,6 @@ pub fn record(conn: &Connection, owner: &str) -> Result<Option<Record>> {
     Ok(transcript(conn, owner)?.0.map(|path| Record { agent: Agent::of_source(&path), path }))
 }
 
-/// One step as the transcript has it.
 #[derive(Default)]
 struct Found {
     asked: Option<(Kind, String)>,
@@ -78,7 +75,6 @@ impl Record {
         Ok(shows(asked, back)?.map(|output| Output { pictures, ..output }))
     }
 
-    /// The pictures that came back from it.
     pub fn pictures(&self, id: &str) -> Res<Vec<Picture>> {
         let Found { asked, given, .. } = self.find(id)?;
         let opens = asked.is_some_and(|(kind, _)| kind == Kind::Read || returns(kind));
@@ -266,7 +262,6 @@ fn without_head(output: &str) -> &str {
 /// miss a secret that begins before it.
 pub(crate) const LONGEST_OUTPUT: usize = 1 << 20;
 
-/// What a step printed, cleaned, without the codes that color it in a terminal.
 fn printed(output: &str) -> String {
     static CODES: LazyLock<Regex> =
         LazyLock::new(|| Regex::new(r"\x1b\[[0-9;?]*[ -/]*[@-~]|</?tool_use_error>").expect("a valid pattern"));
@@ -294,7 +289,6 @@ pub(crate) fn end_of(output: &str) -> (String, usize) {
     (kept.join("\n"), lines.len() - kept.len())
 }
 
-/// The end of what a failed step printed.
 pub(super) fn last_lines(output: &str) -> String {
     if output.is_empty() || output.len() > LONGEST_OUTPUT {
         return String::new();

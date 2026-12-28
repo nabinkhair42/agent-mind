@@ -1,5 +1,3 @@
-//! Reads what is new in the transcripts, again and again.
-
 use super::folders::Folders;
 use super::{Agents, LONG, LOOK, PAUSE, SOON, safely, wait};
 use crate::error::Res;
@@ -35,9 +33,7 @@ impl Source<'_> {
     }
 }
 
-/// What one look at all transcripts brought.
 struct Look {
-    /// The agents that did something.
     updated: Vec<Agent>,
     /// It ended before its end, so that what open sessions say does not wait.
     more: bool,
@@ -90,7 +86,6 @@ struct Reader<'a> {
     signs: (usize, Option<SystemTime>),
     /// When to count more tokens of old sessions. None when all are counted.
     count_at: Option<Instant>,
-    /// Old sessions whose tokens could not be counted.
     unread: HashSet<String>,
 }
 
@@ -174,7 +169,6 @@ impl<'a> Reader<'a> {
         Ok(())
     }
 
-    /// OpenCode's sessions, when it is time to ask for them.
     fn open_opencode(&mut self, db: &Path, now: Instant) -> Option<Database> {
         if self.ask_opencode > now {
             return None;
@@ -199,7 +193,6 @@ impl<'a> Reader<'a> {
         opencode
     }
 
-    /// Forgets the failures of files that were deleted, and tells how many files there are to check.
     fn note_files(&self, files: &[(PathBuf, Source)], helpers: &[(PathBuf, Source)]) {
         let all = files.len() + helpers.len();
         let mut reading = held(&self.agents.reading);
@@ -222,7 +215,6 @@ impl<'a> Reader<'a> {
         reading.failed.get(path).is_some_and(|failed| failed.waits(path))
     }
 
-    /// Reads what is new in one transcript, and says whether there was anything.
     fn read_one(&mut self, path: &Path, source: &Source) -> bool {
         let done = safely(|| {
             Ok(match source {
@@ -277,7 +269,6 @@ impl<'a> Reader<'a> {
         self.count_at.is_some_and(|at| at <= Instant::now())
     }
 
-    /// Counts the tokens of old sessions for about a second.
     fn count_tokens(&mut self) {
         self.count_at = match safely(|| Ok(usage::fill(&mut self.store, Duration::from_secs(1), &mut self.unread)?)) {
             Ok(true) => self.count_at,
@@ -293,7 +284,6 @@ impl<'a> Reader<'a> {
         };
     }
 
-    /// Until the next look, when the last one took so long.
     fn rest(&self, took: Duration) -> Res<Duration> {
         let works = self.agents.keeper.live().values().any(|open| open.busy == Some(true));
         // One that just took a follow-up may not say yet that it works.

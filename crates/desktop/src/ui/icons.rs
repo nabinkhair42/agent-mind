@@ -113,7 +113,6 @@ impl AssetSource for Icons {
     }
 }
 
-/// The mark of AgentMind itself, in the color of the text around it.
 pub fn agentmind() -> Icon {
     Icon::empty().path("agentmind.svg")
 }
@@ -130,7 +129,6 @@ fn fades(from: f32, to: f32) -> TimedTransformation {
         .with_max_fps(20.)
 }
 
-/// The sign of one step that runs: a dot that fades and comes back.
 pub fn runs(cx: &App) -> impl IntoElement + use<> {
     svg()
         .path("works/step.svg")
@@ -140,7 +138,6 @@ pub fn runs(cx: &App) -> impl IntoElement + use<> {
         .with_timed_transformation(fades(1., DIM))
 }
 
-/// The sign of an agent that works: the mark of AgentMind, in which a light goes from one tile to the other and back.
 pub fn works(size: Pixels, color: Hsla) -> impl IntoElement + use<> {
     let part = |name: &'static str| svg().path(name).absolute().inset_0().size(size).text_color(color);
     let tiles = [
@@ -150,7 +147,6 @@ pub fn works(size: Pixels, color: Hsla) -> impl IntoElement + use<> {
     div().relative().flex_none().size(size).children(tiles).child(part("works/dot.svg"))
 }
 
-/// This computer, or another one.
 pub fn computer(here: bool) -> Icon {
     Icon::new(if here { assets::IconName::Laptop } else { assets::IconName::Monitor })
 }
@@ -186,12 +182,10 @@ pub fn mode(id: Option<&str>) -> Icon {
     })
 }
 
-/// An agent's mark in quiet grey, with its name.
 pub fn mark(of: Option<Agent>, cx: &App) -> impl IntoElement + use<> {
     named(of, agent(of).with_size(theme::MARK).text_color(cx.theme().muted_foreground))
 }
 
-/// The small mark of a session that works in a worktree, which names the branch when the pointer rests on it.
 pub fn worktree(session: &Session, cx: &App) -> Option<impl IntoElement + use<>> {
     let words = SharedString::from(words::worktree(session)?);
     let icon = Icon::new(assets::IconName::FolderGit2).with_size(theme::MARK).text_color(cx.theme().muted_foreground);
@@ -202,7 +196,6 @@ pub fn worktree(session: &Session, cx: &App) -> Option<impl IntoElement + use<>>
     )
 }
 
-/// The icon of an agent, which says the agent's name when the pointer rests on it.
 pub fn named(of: Option<Agent>, icon: Icon) -> impl IntoElement + use<> {
     let name = SharedString::from(words::agent(of).unwrap_or("Unknown agent"));
     div()

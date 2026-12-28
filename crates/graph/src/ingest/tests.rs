@@ -449,7 +449,6 @@ fn another_model_is_noted_when_the_session_itself_changes_it() {
     let changes = "SELECT at || ' ' || model FROM model_change";
     Ingester::new().file(&mut store, Agent::Claude, &path).unwrap();
     assert!(column(&store, changes).is_empty(), "neither the first one, nor that of a helper");
-    // Also when it comes with a later reading.
     append(&path, format!("{}\n", says("2026-01-01T10:04:00.000Z", "claude-opus-5-5")).as_bytes());
     Ingester::new().file(&mut store, Agent::Claude, &path).unwrap();
     assert_eq!(column(&store, changes), ["2026-01-01T10:04:00.000Z claude-opus-5-5"]);

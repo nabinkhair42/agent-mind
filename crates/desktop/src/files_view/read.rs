@@ -25,7 +25,6 @@ pub(super) struct Shown {
 pub(super) enum Body {
     Lines(Lines),
     Picture(Arc<RenderImage>),
-    /// Why there is nothing to see.
     Nothing(SharedString),
 }
 
@@ -42,7 +41,6 @@ pub(super) struct Lines {
     _drawn: Subscription,
 }
 
-/// What was read in the background.
 pub(super) enum Ready {
     Lines { file: DiffFile, covers: Vec<Cover>, digits: usize, cut: bool, prose: Option<String> },
     Picture(Arc<RenderImage>),
@@ -150,7 +148,6 @@ impl FilesView {
     }
 }
 
-/// Scrolls to a line and marks it.
 pub(super) fn go_to(diff: &mut DiffState, line: usize, cx: &mut Context<DiffState>) {
     let path = diff.files()[0].path().clone();
     diff.scroll_to_line(DiffLinePosition::new(path.clone(), DiffSide::Modified, line.saturating_sub(ABOVE).max(1)), cx);

@@ -64,7 +64,6 @@ pub struct Now {
 /// So long a second press of the key still quits.
 const AGAIN: Duration = Duration::from_secs(3);
 
-/// When the key to quit was pressed.
 #[derive(Default)]
 struct Leaving(Option<Instant>);
 
@@ -111,7 +110,6 @@ pub fn again(cx: &mut App) {
     }
 }
 
-/// The window has closed.
 pub fn without_window(cx: &mut App) {
     let update = cx.try_global::<Shown>().is_some_and(|shown| shown.0.update);
     show(Now { update, ..Now::default() }, cx);
@@ -302,7 +300,6 @@ fn about(cx: &mut App) {
     });
 }
 
-/// The keys that work, as they are bound here.
 pub fn shortcuts(window: &mut Window, cx: &mut App) {
     window.close_all_dialogs(cx);
     window.open_dialog(cx, |dialog, _, cx| {

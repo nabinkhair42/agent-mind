@@ -126,18 +126,15 @@ pub fn tool(name: &str, input: &Value) -> (Kind, String) {
     }
 }
 
-/// The name and the input of one call of Antigravity's.
 pub(crate) fn antigravity_call(call: &Value) -> (&str, &Value) {
     let input = ["args", "parameters", "input"].iter().map(|name| &call[*name]).find(|input| input.is_object());
     (call["name"].as_str().unwrap_or("a tool"), input.unwrap_or(&Value::Null))
 }
 
-/// One finished step of Codex.
 pub(crate) struct Item<'a> {
     pub kind: Kind,
     /// The command, the files or the words that it was about.
     pub about: String,
-    /// What it printed.
     pub output: &'a str,
 }
 
@@ -182,7 +179,6 @@ pub(crate) fn exits_badly(output: &str) -> bool {
     CODE.captures(output).is_some_and(|code| &code[1] != "0")
 }
 
-/// Whether a tool of Copilot failed, and what it printed.
 pub(crate) fn copilot_end(d: &Value) -> (bool, &str) {
     let failed = d["success"] == false || d["shellExecution"]["exitCode"].as_i64().is_some_and(|code| code != 0);
     (failed, d["result"]["content"].as_str().or(d["error"]["message"].as_str()).unwrap_or_default())

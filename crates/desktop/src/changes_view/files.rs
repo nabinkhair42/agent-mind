@@ -10,7 +10,6 @@ use gpui_kit::*;
 use std::rc::Rc;
 
 pub struct Files {
-    /// How high a row is.
     height: Pixels,
     shown: Rc<Shown>,
     found: Vec<usize>,
@@ -58,7 +57,6 @@ impl Files {
         self.found = (0..self.shown.files.len()).filter(fits).collect();
     }
 
-    /// The name a diff has for the file in this row.
     pub fn path(&self, at: IndexPath) -> Option<SharedString> {
         Some(self.shown.files.get(*self.found.get(at.row)?)?.diff.path().clone())
     }

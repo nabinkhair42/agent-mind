@@ -17,7 +17,6 @@ pub struct Spot {
     pub message: i64,
 }
 
-/// Which picture of a conversation it is.
 #[derive(Clone, PartialEq, Debug)]
 pub enum Which {
     Of(Whose, usize),
@@ -35,7 +34,6 @@ impl Which {
     }
 }
 
-/// One place in the order of a conversation.
 pub enum Place {
     Shot(Which, Shot),
     /// Only the other device knows what came back before this message, see `Spot::ask`.

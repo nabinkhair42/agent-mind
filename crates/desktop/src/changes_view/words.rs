@@ -9,7 +9,6 @@ pub struct Row {
     pub name: String,
     /// Empty for a file at the top of the project.
     pub folder: String,
-    /// The path before a rename.
     pub from: Option<String>,
 }
 
@@ -58,7 +57,6 @@ impl Row {
         }
     }
 
-    /// Why git gave no lines for this file.
     pub fn no_changed_lines(&self) -> &'static str {
         match self.file.kind {
             Kind::Added => "This new file is empty.",
@@ -84,11 +82,9 @@ pub fn kind(kind: Kind) -> &'static str {
     }
 }
 
-/// A choice of the menu.
 pub struct Scope {
     pub compare: Compare,
     pub title: &'static str,
-    /// What it holds.
     pub about: &'static str,
 }
 
@@ -234,14 +230,12 @@ pub fn groups(diff: &str) -> Vec<Group> {
     groups
 }
 
-/// What is known of the session itself.
 #[derive(Clone, Copy)]
 pub struct Did {
     pub edited: bool,
     pub committed: bool,
 }
 
-/// What to say when git lists no files.
 pub fn no_files(compare: &Compare, did: Did) -> (&'static str, &'static str) {
     let words = match compare {
         Compare::Session if did.committed => {

@@ -27,7 +27,6 @@ use std::time::{Duration, Instant};
 /// The first Codex that goes on with the sandbox and the approval rule that a session was saved with.
 const NEEDED: &str = "0.174.0";
 
-/// The open sessions: those that AgentMind runs, and those of all accounts that are open in another program.
 pub fn sessions(store: &Store, homes: &Homes) -> Res<Vec<LiveSession>> {
     // Asked first, because one that ends now is not open elsewhere.
     let known = line::ids();
@@ -111,7 +110,6 @@ pub fn is_open_by(transcript: &Path, session: &str) -> bool {
     sessions.and_then(Path::parent).is_some_and(|home| is_open(home, session))
 }
 
-/// Whether the person has a session open in a program that is none of ours.
 pub fn is_elsewhere(homes: &Homes, session: &str) -> bool {
     !has(session) && is_open(&home_of(homes, session), session)
 }
@@ -142,7 +140,6 @@ pub fn goes_on() -> Result<bool, Blocked> {
     now
 }
 
-/// Whether this Codex keeps what a session may do.
 fn keeps(state: AgentState) -> Result<bool, Blocked> {
     match state {
         AgentState::Found { version, .. } if older(&version, NEEDED) => Err(Blocked::UpdateCodex),
@@ -152,7 +149,6 @@ fn keeps(state: AgentState) -> Result<bool, Blocked> {
     }
 }
 
-/// The finished sessions that have a follow-up waiting and can go on. `live` are the open ones.
 pub fn finished(store: &Store, live: &[LiveSession]) -> Res<Vec<LiveSession>> {
     let mut stmt = store.conn.prepare_cached(
         "SELECT s.session, s.cwd, s.path FROM source s
@@ -223,7 +219,6 @@ pub(crate) fn present(transcript: &Path) -> Option<&'static str> {
     }
 }
 
-/// When the last turn in a transcript began.
 pub(crate) fn last_turn(transcript: &Path) -> Option<String> {
     Some(crate::modes::last(transcript, "turn_context")?["timestamp"].as_str()?.into())
 }

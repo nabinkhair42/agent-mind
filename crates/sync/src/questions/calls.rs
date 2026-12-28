@@ -18,7 +18,6 @@ impl Team {
         self.peer(computer).await.ok().flatten().map_or("That computer".into(), |peer| peer.name)
     }
 
-    /// Asks one computer which sessions are running and where a new task could start.
     pub async fn live(&self, computer: &str) -> Res<Live> {
         self.ask(computer, &Ask::Live { about: Vec::new() }).await.map(|(live, ..): News| live)
     }
@@ -69,7 +68,6 @@ impl Team {
         }
     }
 
-    /// Starts a task on one computer and returns the new session id. `request` works as in `follow_up`.
     pub async fn new_task(
         &self,
         computer: &str,
@@ -176,7 +174,6 @@ impl Team {
         self.ask(computer, &ask).await
     }
 
-    /// The files a session changed, read on the computer that owns the session.
     pub async fn changed_files(&self, computer: &str, session: &str, scope: Scope) -> Res<Vec<FileChange>> {
         self.ask(computer, &Ask::ChangedFiles { session: session.into(), scope }).await
     }
@@ -202,7 +199,6 @@ impl Team {
         self.ask(computer, &Ask::Files { folder: folder.into() }).await
     }
 
-    /// The files below the folder of a session there.
     pub async fn session_files(&self, computer: &str, session: &str) -> Res<Vec<String>> {
         self.ask(computer, &Ask::SessionFiles { session: session.into() }).await
     }
@@ -237,18 +233,15 @@ impl Team {
         }
     }
 
-    /// What the agent did before a message on another computer, whose id there this is.
     pub async fn steps(&self, computer: &str, message: &str) -> Res<Option<Vec<Step>>> {
         self.ask(computer, &Ask::Steps { message: message.into() }).await
     }
 
-    /// What came back from one step of a session or a sub-agent there.
     pub async fn output(&self, computer: &str, id: &str, step: &str) -> Res<Option<Output>> {
         let output: Option<Output> = self.ask(computer, &Ask::Output { id: id.into(), step: step.into() }).await?;
         Ok(tokio::task::spawn_blocking(|| output.map(Output::checked)).await?)
     }
 
-    /// What stands in the context window of a session there.
     pub async fn context(&self, computer: &str, session: &str) -> Res<Option<Breakdown>> {
         if !self.live(computer).await?.tells_context {
             let name = self.name_of(computer).await;
@@ -267,20 +260,16 @@ impl Team {
         self.ask(computer, &Ask::Question { session: session.into(), text: question.into() }).await
     }
 
-    /// About a page of the messages of a session or a sub-agent there, from one on.
     pub async fn work(&self, computer: &str, id: &str, from: &str) -> Res<Vec<Work>> {
         self.ask(computer, &Ask::Work { id: id.into(), from: from.into() }).await
     }
 }
 
-/// What became of a follow-up for another computer.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Delivery {
-    /// It is in the queue there.
     Done,
     /// That computer does not take it. A sentence says why.
     Refused(String),
-    /// It never left.
     NotSent(Link),
     /// It may have arrived. Trying again with the same request is safe for a week.
     Unsure,

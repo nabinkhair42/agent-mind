@@ -64,7 +64,6 @@ impl App {
         changes::changed_files(there(&folder.to_string_lossy())?, &Compare::Uncommitted).map_err(text)
     }
 
-    /// Like `diffs`, for files that `uncommitted` found.
     pub fn uncommitted_diffs(folder: &Path, files: &[FileChange]) -> Reply<Vec<Reply<Diff>>> {
         changes::diffs(folder, &Compare::Uncommitted, files).map(|diffs| as_texts(files, diffs)).map_err(text)
     }
@@ -77,13 +76,11 @@ fn as_texts(files: &[FileChange], diffs: Vec<Reply<changes::Diff>>) -> Vec<Reply
     files.iter().zip(diffs).map(shown).collect()
 }
 
-/// The folder of a session on this computer.
 pub(crate) fn folder(store: &Mutex<Store>, session: &str) -> Reply<PathBuf> {
     let folder = graph::folder(store, session).map_err(text)?;
     folder.ok_or("The folder of this session is not known on this computer.".into())
 }
 
-/// Why nothing can be compared for a session whose folder is not there any more.
 pub const GONE: &str = "This session's folder is gone.";
 
 /// The folder of a session on this computer, and what is compared there. The list and its diffs must begin at the same
@@ -101,7 +98,6 @@ fn compared(store: &Mutex<Store>, session: &str, compare: &Compare) -> Reply<(Pa
     Ok((folder, scope))
 }
 
-/// The commits that a session made, and the files that it edited.
 fn own(store: &Mutex<Store>, session: &str) -> Reply<(Vec<String>, Vec<String>)> {
     let store = held(store);
     let commits = graph::commits(&store.conn, session).map_err(text)?;
@@ -165,7 +161,6 @@ pub(super) fn in_git(store: &Mutex<Store>, session: &str, compare: &Compare) -> 
     Ok(Changed { folder, scope, files })
 }
 
-/// A file's name as it may be drawn.
 pub fn shown_path(path: &str) -> String {
     hide(&changes::visible(path))
 }

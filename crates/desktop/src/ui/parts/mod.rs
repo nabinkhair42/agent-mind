@@ -36,7 +36,6 @@ pub fn main(id: impl Into<ElementId>, label: impl Into<SharedString>) -> Button 
     button(id, label).primary().shadow_xs()
 }
 
-/// Every other button with words.
 pub fn normal(id: impl Into<ElementId>, label: impl Into<SharedString>) -> Button {
     button(id, label).secondary()
 }
@@ -111,7 +110,6 @@ pub fn untold(id: impl Into<ElementId>, icon: impl Into<Icon>, name: impl Into<S
         .accessibility_label(name)
 }
 
-/// One key of a shortcut, after Tallwatch's `kbd`.
 pub fn cap(face: impl IntoElement, cx: &App) -> Div {
     let theme = cx.theme();
     let cap = h_flex()
@@ -142,7 +140,6 @@ fn faces(keys: &Keystroke) -> Vec<String> {
     .collect()
 }
 
-/// A shortcut, with a cap for each key.
 pub fn caps(keys: &Keystroke, cx: &App) -> Div {
     let face = |face: String| match face.as_str() {
         "⏎" => cap(Icon::new(assets::IconName::CornerDownLeft).with_size(theme::MARK), cx),
@@ -289,7 +286,6 @@ pub fn opened(
         .child(div().flex_none().pl(theme::CLOSE).child(end))
 }
 
-/// The arrow of `opened`.
 pub fn back(
     words: &'static str,
     back: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
@@ -350,13 +346,11 @@ pub fn spinner(size: Pixels, color: Hsla) -> Spinner {
     turning(IconName::LoaderCircle.into()).with_size(size).color(color)
 }
 
-/// How the chosen row of a list looks.
 #[derive(Clone, Copy, PartialEq)]
 pub enum Lit {
     /// Like the others, while nobody is in the list.
     No,
     Pointed,
-    /// With a ring, for the keyboard.
     Ringed,
 }
 
@@ -407,7 +401,6 @@ pub fn sign(tone: Tone, cx: &App) -> AnyElement {
     }
 }
 
-/// All tokens under one name, and then every kind of them. For a card beside the pointer.
 pub fn tokens(name: &'static str, tokens: &Tokens, cx: &App) -> Div {
     let kinds = words::token_kinds(tokens).into_iter().map(|(kind, n)| amount(kind, n, cx));
     v_flex()
@@ -438,7 +431,6 @@ pub fn money(id: impl Into<ElementId>, n: i64) -> Stateful<Div> {
     div().id(id).flex_none().font_features(theme::numbers()).child(words::money(n))
 }
 
-/// The sign and its word on a soft tint, as wide as they are.
 pub fn badge(tone: Tone, word: impl Into<SharedString>, cx: &App) -> Div {
     let (theme, color) = (cx.theme(), tone.color(cx.theme()));
     h_flex()
@@ -486,7 +478,6 @@ pub fn bar(width: impl Into<DefiniteLength>, cx: &App) -> Skeleton {
     Skeleton::new().w(width.into()).h(theme::CLOSE).rounded(theme::SMALL_RADIUS).bg(cx.theme().sidebar_accent)
 }
 
-/// The same for a whole thing, such as a card.
 pub fn block(height: Pixels, corners: Pixels, cx: &App) -> Skeleton {
     Skeleton::new().h(height).rounded(corners).bg(cx.theme().muted)
 }

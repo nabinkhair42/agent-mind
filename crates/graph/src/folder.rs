@@ -14,7 +14,6 @@ fn short(path: &str) -> String {
     parts.collect::<Vec<_>>().join("-")
 }
 
-/// The name of the project that a transcript of Cursor's lies in.
 fn project(transcript: &Path) -> Option<String> {
     let logs = transcript.ancestors().find(|folder| folder.ends_with(LOGS))?;
     Some(short(&name(logs, 1))).filter(|name| !name.is_empty())

@@ -14,7 +14,6 @@ pub struct Shortcuts {
     focus: FocusHandle,
     /// The feature whose keys come next. No key does anything else meanwhile.
     records: Option<(&'static str, Subscription)>,
-    /// Why a feature could not have the keys.
     refused: Option<(&'static str, String)>,
 }
 

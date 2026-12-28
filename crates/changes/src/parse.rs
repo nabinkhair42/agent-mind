@@ -1,5 +1,3 @@
-//! Reads what git and the files say.
-
 use super::run::Out;
 use super::{Diff, FileChange, Hunk, Kind, Line, LineKind};
 use std::collections::HashMap;

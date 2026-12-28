@@ -56,7 +56,6 @@ pub struct Gallery {
     at: usize,
     /// The order was read.
     whole: bool,
-    /// Finds out about the others.
     asking: Task<()>,
     menu: Entity<At>,
     /// A press closes only the menu when it is open.
@@ -121,7 +120,6 @@ impl Gallery {
         });
     }
 
-    /// Puts the one in front in its place among all.
     fn arrange(&mut self, places: Vec<Place>, window: &mut Window, cx: &mut Context<Self>) {
         let mut slots: Vec<Slot> = places.into_iter().map(Slot::from).collect();
         let Slot::One { which, .. } = &self.slots[self.at] else { return };
@@ -341,7 +339,6 @@ impl Render for Gallery {
                 h_flex().size_full().justify_center().child(mark).into_any_element()
             }),
         };
-        // A little of the picture before and after.
         let peeks = [-1, 1].into_iter().filter_map(|by| {
             let Slot::One { seen: Seen::Yes(image), .. } = &self.slots[self.beside(self.at, by)?] else { return None };
             let size = fits(image);

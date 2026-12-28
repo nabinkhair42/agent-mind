@@ -113,7 +113,6 @@ pub fn switch(home: &Path, session: &str, choice: &Choice) -> Res<()> {
     with(home, session)?.ok_or(ELSEWHERE)?.call("thread/settings/update", settings).map(drop)
 }
 
-/// The settings of a thread that a choice names.
 pub fn chosen(choice: &Choice) -> Res<Value> {
     let mut settings = json!({});
     for (name, id) in [("model", &choice.model), ("effort", &choice.effort)] {
@@ -206,7 +205,6 @@ fn last_runs(host: &mut Host, session: &str, turn: &str) -> Res<bool> {
     Ok(last["id"] == turn && last["status"] == "inProgress")
 }
 
-/// Joins the session on this connection, and gives what is known of it with its last turn.
 fn joins(host: &mut Host, session: &str) -> Res<(Told, Value)> {
     let turns = json!({ "limit": 1, "sortDirection": "desc", "itemsView": "full" });
     let mut got =

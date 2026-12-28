@@ -25,17 +25,14 @@ pub struct Agents {
     shared: Shared,
     session: String,
     speaker: &'static str,
-    /// Why nobody knows how an agent ended.
     no_end: &'static str,
     /// Nothing until it was read.
     found: SubAgents,
     lines: Vec<Line>,
-    /// What the person opened or closed.
     folds: HashMap<SubAgentState, bool>,
     selected: usize,
     /// The pointer is over the list, so the selected row is lit.
     pointed: bool,
-    /// The one whose conversation is shown.
     open: Option<String>,
     transcript: Entity<Transcript>,
     width: Pixels,
@@ -71,7 +68,6 @@ impl Agents {
         }
     }
 
-    /// Reads the agents of a session. Nothing of the session before stays.
     pub fn show(&mut self, session: &Session, cx: &mut Context<Self>) {
         if self.session != session.id {
             (self.session, self.speaker) = (session.id.clone(), words::speaker(session.agent));
@@ -147,7 +143,6 @@ impl Agents {
         }
     }
 
-    /// Opens an agent, or folds and unfolds a group.
     fn press(&mut self, ix: usize, window: &mut Window, cx: &mut Context<Self>) {
         self.selected = ix;
         match self.lines.get(ix) {
@@ -168,7 +163,6 @@ impl Agents {
         }
     }
 
-    /// Whether somebody sees the conversation of the open agent.
     pub fn watch(&mut self, seen: bool, cx: &mut Context<Self>) {
         let seen = seen && self.open.is_some();
         self.transcript.update(cx, |transcript, cx| transcript.watch(seen, cx));
@@ -357,7 +351,6 @@ impl Agents {
     }
 }
 
-/// Tells the page how wide it is, once that changes.
 fn measured<E: ElementExt>(page: E, width: Pixels, cx: &mut Context<Agents>) -> E {
     let view = cx.entity();
     page.on_prepaint(move |bounds, window, _| {
@@ -377,7 +370,6 @@ fn unread() -> SubAgents {
     SubAgents { complete: true, ..SubAgents::default() }
 }
 
-/// The mark while it works, and a quiet mark after that.
 fn state(state: SubAgentState, cx: &App) -> AnyElement {
     let theme = cx.theme();
     let mark = |icon: Icon| {

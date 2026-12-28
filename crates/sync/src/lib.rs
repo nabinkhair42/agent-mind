@@ -87,7 +87,6 @@ const GONE: &str = "That device is not in the team.";
 /// How this computer stands with another one of the team.
 #[derive(Debug, Default, Clone, PartialEq)]
 pub enum Link {
-    /// It was not reached yet since AgentMind started here.
     #[default]
     Connecting,
     /// Everything it has is on its way here for the first time, and this many percent have arrived.
@@ -115,7 +114,6 @@ impl Link {
         matches!(self, Self::Disconnected | Self::DisconnectedThere | Self::Removed)
     }
 
-    /// Why the computer with this name cannot be used, as a sentence.
     pub fn problem(&self, name: &str) -> Option<String> {
         match self {
             Self::Offline => Some(format!("{name} is offline. Try again when AgentMind is open there.")),
@@ -128,7 +126,6 @@ impl Link {
     }
 }
 
-/// Whether other computers can find this one.
 #[derive(Debug, Default, Clone, Copy, PartialEq)]
 pub enum Reach {
     /// It is not connected, because it has no team and made no invite.
@@ -150,12 +147,10 @@ pub struct Near {
     pub live: Live,
 }
 
-/// Contact with one computer.
 #[derive(Default)]
 struct Touch {
     link: Link,
     live: Live,
-    /// How much of its first sync has arrived.
     percent: u8,
     /// Why its changes cannot be stored here.
     stuck: Option<String>,
@@ -205,7 +200,6 @@ fn limits() -> Res<QuicTransportConfig> {
 /// Whoever holds it goes first.
 type Turn = Arc<tokio::sync::Mutex<()>>;
 
-/// This computer's place in the team.
 pub struct Team {
     data: PathBuf,
     network: Network,
@@ -241,7 +235,6 @@ pub struct Team {
     wake: watch::Sender<()>,
     /// This computer has another address or just woke up, so also those are worth a call that were never met.
     moved: watch::Sender<()>,
-    /// `computers` has something new to say.
     changed: watch::Sender<()>,
     /// Something new of a teammate is in the graph.
     stored: watch::Sender<()>,
@@ -359,7 +352,6 @@ impl Team {
         self.db(move |s| Ok(s.set_mine(&id, mine)?)).await
     }
 
-    /// Connects again to a computer that `disconnect` was called for.
     pub async fn reconnect(&self, computer: &str) -> Res<()> {
         let id = computer.to_string();
         self.peer(computer).await?.ok_or(GONE)?;
@@ -393,7 +385,6 @@ impl Team {
         });
     }
 
-    /// Tells when `computers` has something new to say.
     pub fn changes(&self) -> watch::Receiver<()> {
         self.changed.subscribe()
     }
@@ -403,7 +394,6 @@ impl Team {
         self.stored.subscribe()
     }
 
-    /// The other computers of the team, as this one knows them now.
     pub async fn computers(&self) -> Res<Vec<Near>> {
         let peers: Vec<_> = self
             .db(|s| s.peers()?.into_iter().map(|peer| Ok((s.apart(&peer.id)?, s.is_mine(&peer.id)?, peer))).collect())

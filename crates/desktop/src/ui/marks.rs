@@ -28,11 +28,9 @@ pub struct Marks {
     scroll: f32,
     /// The height of the pointer in the window, while it is on the column.
     pointer: Option<Pixels>,
-    /// Where the arrow keys are.
     cursor: Option<usize>,
     /// What the card says, also while it fades away.
     card: usize,
-    /// The page they lie on, as it was drawn last.
     page: Rc<Cell<Bounds<Pixels>>>,
     focus: FocusHandle,
     task: Task<()>,
@@ -91,7 +89,6 @@ impl Marks {
         });
     }
 
-    /// Moves to the question before or after the one in view.
     pub fn step(&mut self, by: isize, cx: &mut Context<Self>) {
         if let Some(ix) = marks::step(self.questions.len(), self.here, self.passed, by) {
             self.jump(ix, cx);
@@ -135,7 +132,6 @@ impl Marks {
         self.questions.len() > 1 && beside >= theme::MARKS_WIDTH && self.fit() > 0.
     }
 
-    /// Where the column starts on the page.
     fn top(&self) -> Pixels {
         ((self.page.get().size.height - theme::MARK_STEP * self.fit()) / 2.).round()
     }
@@ -146,7 +142,6 @@ impl Marks {
         Some(ix.min(self.questions.len().checked_sub(1)?))
     }
 
-    /// The mark with the card: under the pointer, or where the keyboard is.
     fn active(&self, window: &Window) -> Option<usize> {
         let keyboard = self.focus.is_focused(window) && window.last_input_was_keyboard();
         self.pointed().or_else(|| keyboard.then(|| self.cursor.or(self.here).unwrap_or(0)))

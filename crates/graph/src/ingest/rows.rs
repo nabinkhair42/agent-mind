@@ -1,5 +1,3 @@
-//! What the rows of each agent's transcript say.
-
 mod codex;
 
 use super::commits::can_commit;
@@ -35,7 +33,6 @@ pub(crate) enum Event {
     },
     /// What the agent thought, and for how many milliseconds, see `steps::thought`.
     Thought(String, Option<i64>),
-    /// The agent used a tool.
     Worked,
     /// A turn ended, after so many milliseconds when the agent says it.
     Ended(Option<i64>),
@@ -215,7 +212,6 @@ pub(crate) fn claude_running(row: &Value, before: Option<u32>) -> Option<u32> {
     }
 }
 
-/// The same for a sub-agent of any agent that has transcripts of them.
 pub(crate) fn running(agent: Agent, row: &Value, before: Option<u32>) -> Option<u32> {
     match agent {
         Agent::Codex => match row["payload"]["type"].as_str() {
@@ -366,7 +362,6 @@ pub(crate) fn calls(row: &Value) -> impl Iterator<Item = (&str, String)> {
         .map(|(id, command)| (id, command.to_string()))
 }
 
-/// The text of a message or a tool's output, which is either a string or a list of parts.
 pub(crate) fn texts(content: &Value) -> impl Iterator<Item = &str> {
     content.as_str().into_iter().chain(content.as_array().into_iter().flatten().filter_map(|p| p["text"].as_str()))
 }
@@ -444,7 +439,6 @@ fn with_pictures(out: &mut Vec<Event>, agent: Agent, row: &Value) {
     }
 }
 
-/// Notes the model and the effort when a row names them.
 pub(crate) fn last_used(agent: Agent, row: &Value, used: &mut Choice) {
     let d = &row["data"];
     let (model, effort) = match (agent, row["type"].as_str()) {

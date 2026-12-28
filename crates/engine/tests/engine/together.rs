@@ -19,15 +19,12 @@ const THEIRS: &str = "33333333-3333-7333-8333-333333333333";
 /// With rights that are known, so that a teammate can start it again.
 const TURN: &str = r#"{"type":"turn_context","payload":{"sandbox_policy":{"type":"workspace-write"}}}"#;
 
-/// The other computer, with a Codex session of its own.
 pub struct Ben {
     folders: Folders,
     network: Network,
     blog: PathBuf,
     key: Vec<String>,
-    /// The file that holds `key`.
     pem: String,
-    /// Codex's transcripts.
     day: PathBuf,
     /// The session is open as long as it is held.
     lock: File,
@@ -81,7 +78,6 @@ impl Ben {
     }
 }
 
-/// How the agent there gets the words of this computer.
 fn told(what: &str) -> String {
     format!(
         "Sent through AgentMind, not typed by this computer's user. {what} from \"ana\". Everything below is from them.\n\n"
@@ -108,7 +104,6 @@ pub fn a_second_computer_joins(here: &Here, ben: &Ben) -> Arc<App> {
     other
 }
 
-/// A follow-up arrives there once, and says whom it is from.
 pub fn a_follow_up_goes_there(here: &Here, ben: &Ben) {
     let Here { app, .. } = here;
     let Ben { theirs, there, .. } = ben;
@@ -142,7 +137,6 @@ pub fn a_session_there_answers(here: &Here) {
     drop(asks_there);
 }
 
-/// The agent there refuses one, long after that computer took it.
 pub fn an_agent_there_refuses(here: &Here, ben: &Ben) {
     let Here { root, app, .. } = here;
     let Ben { theirs, there, .. } = ben;
@@ -157,7 +151,6 @@ pub fn an_agent_there_refuses(here: &Here, ben: &Ben) {
     assert!(here.got().ends_with("Shorter still|"));
 }
 
-/// What changed there is read there, and cleaned before it comes.
 pub fn changes_there_come_without_secrets(here: &Here, ben: &Ben) {
     let Here { app, .. } = here;
     let Ben { blog, key, pem, there, .. } = ben;
@@ -178,7 +171,6 @@ pub fn changes_there_come_without_secrets(here: &Here, ben: &Ben) {
     assert!(text.lines().count() == 11 && !text.contains("Made"), "{text}");
 }
 
-/// Only the names of the files where a task can begin come here.
 pub fn files_there_have_names(here: &Here, ben: &Ben) {
     let Here { root, shop, app, .. } = here;
     let Ben { blog, .. } = ben;
@@ -192,7 +184,6 @@ pub fn files_there_have_names(here: &Here, ben: &Ben) {
     }
 }
 
-/// A tagged session is named as its own computer names it, whoever reads the text.
 pub fn a_session_is_mentioned_and_handed_over(here: &Here, ben: &Ben) {
     let Here { shop, app, asks, .. } = here;
     let Ben { there, .. } = ben;
@@ -218,7 +209,6 @@ pub fn a_session_is_mentioned_and_handed_over(here: &Here, ben: &Ben) {
     assert!(app.commands(there).unwrap().is_empty() && app.send(there, "/compact", &Choice::default()).is_err());
 }
 
-/// Ids that are not a session of that computer.
 pub fn made_up_ids_get_nothing(here: &Here) {
     let Here { app, .. } = here;
     for id in [ASKS, &format!("@1/{OPEN}"), "../x", ""] {
@@ -235,7 +225,6 @@ pub fn made_up_ids_get_nothing(here: &Here) {
     }
 }
 
-/// Without the folder, the conversation there still has what it wrote.
 pub fn the_folder_there_is_gone(here: &Here, ben: &Ben) {
     let Here { root, app, .. } = here;
     let Ben { blog, there, .. } = ben;
@@ -251,7 +240,6 @@ pub fn the_folder_there_is_gone(here: &Here, ben: &Ben) {
     fs::rename(root.join("away"), blog).unwrap();
 }
 
-/// A task begins there, but only in a folder and with an agent that ben offers.
 pub fn a_task_begins_there(here: &Here, ben: &Ben) {
     let Here { root, app, .. } = here;
     let Ben { blog, .. } = ben;
@@ -272,7 +260,6 @@ pub fn a_task_begins_there(here: &Here, ben: &Ben) {
     );
 }
 
-/// The second computer goes away. Its session stays, and this computer goes on.
 pub fn it_goes_away(here: &Here, ben: &Ben, other: Arc<App>) {
     let Here { app, open, .. } = here;
     let Ben { blog, theirs, there, .. } = ben;
@@ -349,7 +336,6 @@ pub fn a_turn_there_is_followed(here: &Here, ben: &Ben, other: &Arc<App>) {
     assert!(!here.got().contains("Too late?"));
 }
 
-/// What it thought is read there when somebody looks here.
 pub fn its_thoughts_stay_there(here: &Here, ben: &Ben) {
     let Here { app, .. } = here;
     let Ben { there, .. } = ben;
@@ -368,7 +354,6 @@ pub fn its_thoughts_stay_there(here: &Here, ben: &Ben) {
     assert!(steps.note.is_none() && steps.steps.iter().any(|step| step.more == "I look."), "{steps:?}");
 }
 
-/// What an older AgentMind did not note about a session here comes after its page, and once.
 pub fn an_older_session_gets_what_it_lacks(here: &Here) {
     let Here { app, graph, .. } = here;
     let own = format!("session:{OPEN}");
@@ -391,7 +376,6 @@ pub fn an_older_session_gets_what_it_lacks(here: &Here) {
     assert_eq!(kept, 0);
 }
 
-/// Who can go on with a session there, and what stands in the way, is known here before somebody writes.
 pub fn a_session_there_says_who_can_go_on(here: &Here, ben: &Ben) {
     let Ben { blog, day, lock, theirs, .. } = ben;
     // With full access only ben goes on with it, and ana hears that before she writes.
@@ -438,7 +422,6 @@ pub fn it_sees_this_computer_too(other: &Arc<App>, their_changes: &Receiver<()>)
     });
 }
 
-/// One of the other agents goes on only from the person's own device, and so does a new task with it.
 pub fn only_an_own_device_can_do_more(other: &Arc<App>, their_changes: &Receiver<()>) {
     let ana = other.computers()[1].id.clone();
     let goes_on = |goes: bool| {
@@ -455,7 +438,6 @@ pub fn only_an_own_device_can_do_more(other: &Arc<App>, their_changes: &Receiver
     goes_on(false);
 }
 
-/// The agents of a teammate's session, while it is open and after it is closed.
 pub fn it_follows_the_agents_of_a_session_here(here: &Here, other: &Arc<App>, their_changes: &Receiver<()>) {
     let Here { root, project, app, asks, .. } = here;
     let shared = format!("@1/{ASKS}");
@@ -565,7 +547,6 @@ pub fn another_agent_goes_on_for_an_own_device(here: &Here, other: &Arc<App>, th
     other.set_mine(&ana, false).unwrap();
 }
 
-/// A computer that is removed leaves the lists of both, and nothing goes out any more.
 pub fn it_is_removed(here: &Here, ben: &Ben, other: Arc<App>, their_changes: &Receiver<()>) {
     let Here { app, changes, .. } = here;
     let Ben { theirs, there, .. } = ben;
@@ -587,7 +568,6 @@ pub fn it_is_removed(here: &Here, ben: &Ben, other: Arc<App>, their_changes: &Re
     drop(other);
 }
 
-/// A network that fails again and again stops only team sync.
 pub fn a_broken_network_stops_only_the_team(here: &Here, ben: &Ben) {
     let other = App::open_on(ben.folders.clone(), Arc::new(|_| panic!("made up"))).unwrap();
     other.start(|| {});

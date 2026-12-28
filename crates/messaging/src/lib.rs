@@ -86,16 +86,13 @@ pub use agentmind::ingest::Agent;
 /// A command that an agent runs when a follow-up begins with it.
 #[derive(Clone, PartialEq, Debug)]
 pub struct Command {
-    /// Without the `/`.
     pub name: String,
     /// What it does, in one line. Empty when nobody wrote it down.
     pub about: String,
 }
 
-/// The folders the agents on this computer are found through.
 #[derive(Debug, Clone, Default)]
 pub struct Homes {
-    /// AgentMind's own folder.
     pub data: PathBuf,
     /// Where Codex keeps its sessions.
     pub codex: PathBuf,
@@ -129,12 +126,14 @@ pub struct LiveSession {
 /// What this computer has of an agent.
 #[derive(Debug, Clone, PartialEq)]
 pub enum AgentState {
-    /// Its command is not on this computer.
     NotFound,
     /// Its command is there but gave no usable answer. A sentence for the user.
     Failed(String),
     /// `version` is only the number, and empty when the agent does not say it.
-    Found { version: String, follow_ups: FollowUps },
+    Found {
+        version: String,
+        follow_ups: FollowUps,
+    },
 }
 
 /// Whether follow-ups can reach an agent's sessions.
@@ -185,7 +184,6 @@ pub enum Given {
     Now,
 }
 
-/// A follow-up on its way to another computer.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Outgoing {
     pub id: i64,
@@ -360,10 +358,8 @@ fn stop_there(store: &Store, homes: &Homes, session: &str, turn: &str) -> Res<bo
     })
 }
 
-/// How long a turn may take to end after its agent took the stop.
 const ENDS: Duration = Duration::from_secs(5);
 
-/// Waits until a turn that was stopped is over, as its agent says it.
 fn ends(store: &Store, session: &str, runs: impl Fn() -> Res<bool>) -> Res<bool> {
     note(&store.conn, session, What::StopTaken, "");
     let began = Instant::now();
@@ -529,7 +525,6 @@ fn is_id(session: &str) -> bool {
         && session.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
 }
 
-/// The folder the graph is in. None for a graph in memory.
 fn data_folder(store: &Store) -> Option<&Path> {
     data_folder_of(&store.conn)
 }

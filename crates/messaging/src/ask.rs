@@ -48,7 +48,6 @@ fn one_line(why: &str) -> String {
     clip(&secrets::clean(why).split_whitespace().collect::<Vec<_>>().join(" "), 300)
 }
 
-/// A question for a session on another computer.
 #[derive(Debug, PartialEq)]
 pub struct Asked {
     pub id: i64,
@@ -58,7 +57,6 @@ pub struct Asked {
     pub text: String,
 }
 
-/// The same as `answer` for a session on another computer of the team, whose engine gives it to the one here.
 pub fn answer_there(store: &Store, computer: &str, session: &str, question: &str) -> Result<String, String> {
     ask_there(store, computer, session, question, ENGINE, THERE)
         .unwrap_or_else(|e| Err(e.to_string()))
@@ -115,7 +113,6 @@ pub fn questions(store: &Store) -> Res<Vec<Asked>> {
     Ok(asked.collect::<Result<_, _>>()?)
 }
 
-/// Gives the command that waits the answer of the other computer, or why there is none.
 pub fn told(store: &Store, id: i64, answer: Result<String, String>) -> Res<()> {
     let (answer, why) = match answer {
         Ok(answer) => (Some(clip(&secrets::clean(&answer), ANSWER)), None),
@@ -201,7 +198,6 @@ fn codex(session: &str) -> Vec<&str> {
     args
 }
 
-/// The answer among the rows that either agent prints, or the error that ended its turn.
 fn said(printed: &str) -> Option<Result<String, String>> {
     let text = |value: &Value| value.as_str().unwrap_or_default().to_string();
     let rows = printed.lines().filter_map(|line| serde_json::from_str::<Value>(line).ok());

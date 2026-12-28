@@ -43,7 +43,6 @@ pub struct Board {
     /// Sessions that wait for Git, the last one first.
     unmeasured: Vec<Arc<Session>>,
     measuring: Option<Task<()>>,
-    /// How far the board is scrolled to the side, where its columns do not all fit.
     sideways: ScrollHandle,
 }
 
@@ -134,7 +133,6 @@ impl Board {
         });
     }
 
-    /// The column and row of the selected session.
     fn place(&self) -> Option<(usize, usize)> {
         let id = self.selected.as_ref()?;
         self.columns
@@ -173,7 +171,6 @@ impl Board {
         }
     }
 
-    /// To the card beside this one, in the next column that has any.
     fn across(&mut self, step: isize, cx: &mut Context<Self>) {
         let Some((from, row)) = self.place() else { return self.select_first(cx) };
         let top = |column: usize, row| self.lists[column].bounds_for_item(row).map(|b| b.top());
@@ -377,7 +374,6 @@ fn column_width(page: Pixels) -> Pixels {
     }
 }
 
-/// The board's own shape while the first reading takes place.
 pub fn loading(shared: &Shared, window: &mut Window, cx: &mut App) -> AnyElement {
     let width = column_width(page_width(shared, window));
     let shape = parts::shape("board", window, cx, |cx| shape(width, cx).into_any_element());

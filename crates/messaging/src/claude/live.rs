@@ -80,11 +80,9 @@ fn line(stream: &mut Stream) -> Res<String> {
     Ok(line)
 }
 
-/// Where a page listens, for as long as it does.
 struct Door {
     file: PathBuf,
     listener: TcpListener,
-    /// Its line in the file.
     line: String,
     ours: String,
     theirs: String,
@@ -157,9 +155,7 @@ pub struct Page {
 
 #[derive(Default)]
 struct Now {
-    /// What the file said when it was last looked at.
     said: String,
-    /// Each with its line in the file.
     streams: Vec<(String, Stream)>,
     /// The mod tells what the session does.
     live: bool,

@@ -31,7 +31,6 @@ impl App {
         self.agents.wake();
     }
 
-    /// Whether the person can add accounts to an agent.
     pub fn takes_accounts(agent: Agent) -> bool {
         accounts::variable(agent).is_some()
     }
@@ -69,7 +68,6 @@ impl App {
         Ok(())
     }
 
-    /// Where an account keeps its login, its settings and its sessions.
     pub fn account_folder(&self, agent: Agent, id: &str) -> Reply<PathBuf> {
         Ok(self.account(agent, Some(id))?.ok_or("There is no such account.")?.folder)
     }
@@ -112,7 +110,6 @@ impl App {
         account.map(|account| accounts::environment(account.agent, &account.folder)).unwrap_or_default()
     }
 
-    /// The same for an account.
     pub fn terminal_for(&self, agent: Agent, id: Option<&str>) -> Vec<(String, String)> {
         let account = self.account(agent, id).ok().flatten();
         account.map(|account| accounts::environment(agent, &account.folder)).unwrap_or_default()
@@ -146,7 +143,6 @@ impl App {
         accounts::token(agent)
     }
 
-    /// The command that signs in to an account.
     pub fn sign_in(agent: Agent) -> &'static str {
         accounts::sign_in(agent)
     }

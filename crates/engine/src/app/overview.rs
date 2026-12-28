@@ -36,7 +36,6 @@ pub struct Overview {
 }
 
 impl Overview {
-    /// Whether a session runs on a computer of this person, and not on a teammate's.
     pub fn is_mine(&self, session: &Session) -> bool {
         from_computer(&session.id).is_none_or(|n| self.own.contains(&n))
     }
@@ -201,19 +200,16 @@ fn show_queue(session: &mut Session, queue: &[Followup]) {
     session.followup = shown.map(|q| pictures::words(&pictures::noted(&q.text)).into());
 }
 
-/// What this computer knows of the others, to say how their sessions stand.
 struct Teammates<'a> {
     store: &'a Store,
     computers: &'a HashMap<i64, (String, String)>,
     near: &'a [Near],
     removed: &'a [String],
-    /// By computer, what `last_open_on` and `worktrees_on` said.
     last_open: HashMap<&'a str, Option<BTreeMap<String, Option<String>>>>,
     worktrees: HashMap<&'a str, BTreeMap<String, Option<String>>>,
 }
 
 impl<'a> Teammates<'a> {
-    /// Fills in where a session of another computer runs, and whether it takes a follow-up.
     fn describe(&mut self, session: &mut Session, open: Option<&LiveSession>) -> Asked {
         let found = from_computer(&session.id).and_then(|n| self.computers.get(&n));
         let Some((computer, name)) = found else { return Asked::Away };
@@ -250,7 +246,6 @@ impl<'a> Teammates<'a> {
         asked
     }
 
-    /// Why nothing can be sent to a session on a computer that is not online.
     fn out_of_reach(&mut self, own: &str, computer: &'a str, name: &str, link: Option<&Link>) -> Option<String> {
         match link {
             _ if self.removed.iter().any(|removed| removed == computer) => Some(format!("{name} is no longer in the team.")),
@@ -265,7 +260,6 @@ impl<'a> Teammates<'a> {
     }
 }
 
-/// A session that is not open on its computer, which is online: whether it goes on with a follow-up, or why it does not.
 pub(super) fn finished_there(session: &mut Session, near: &Near) -> Asked {
     let own = own_id(&session.id);
     let agent = session.agent.or(numbered(&session.id));
@@ -284,12 +278,10 @@ pub(super) fn finished_there(session: &mut Session, near: &Near) -> Asked {
     Asked::Yes
 }
 
-/// What a session did when its agent last answered.
 fn was(last: &LiveSession) -> State {
     keeper::state(&About { open: Some(last), asked: Asked::Yes, starts: false, paused: None, helpers: 0 })
 }
 
-/// The id that a teammate's session has on its own computer.
 fn own_id(session: &str) -> &str {
     session.split_once('/').map_or("", |(_, there)| there)
 }

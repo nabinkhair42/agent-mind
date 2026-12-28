@@ -57,7 +57,6 @@ pub fn session_modes(store: &Store, homes: &Homes, session: &str) -> Res<Modes> 
     }
 }
 
-/// The last row of this type in a transcript.
 pub(crate) fn last(transcript: &Path, kind: &str) -> Option<Value> {
     let mut found = None;
     for line in ingest::open(transcript, 0).ok()?.split(b'\n') {

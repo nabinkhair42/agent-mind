@@ -42,12 +42,10 @@ pub(crate) fn owns(path: &str) -> bool {
     path.rsplit(['/', '\\']).skip(1).take(4).any(|folder| folder == LOGS)
 }
 
-/// The session that started a sub-agent, for the sub-agent's transcript.
 pub(crate) fn parent(path: &Path) -> Option<String> {
     (1..3).find(|n| name(path, *n) == HELPERS).map(|n| name(path, n + 1))
 }
 
-/// Where the sub-agents of a session are.
 pub(crate) fn helpers(path: &Path) -> PathBuf {
     path.with_file_name(HELPERS)
 }
@@ -188,7 +186,6 @@ pub(crate) fn events(row: &Value, waiting: &[(String, u64)]) -> Vec<Event> {
     out
 }
 
-/// One use of a tool.
 pub(crate) struct Tool<'a> {
     /// Empty when the row has none.
     pub id: &'a str,
@@ -196,7 +193,6 @@ pub(crate) struct Tool<'a> {
     pub input: &'a Value,
 }
 
-/// The tools that one row says were used.
 pub(crate) fn tools(row: &Value) -> impl Iterator<Item = Tool<'_>> {
     let parts = row["message"]["content"].as_array().into_iter().flatten().filter(|part| part["type"] == "tool_use");
     parts.filter_map(|part| {
@@ -209,7 +205,6 @@ pub(crate) fn ended(row: &Value) -> Option<(bool, &str)> {
     (row["type"] == "tool_ended").then(|| (row["failed"] == true, row["output"].as_str().unwrap_or_default()))
 }
 
-/// The folder that one command ran in, when it names one.
 pub(crate) fn folder<'a>(row: &'a Value, id: &str) -> Option<&'a str> {
     tools(row).find(|tool| tool.id == id)?.input["working_directory"].as_str()
 }

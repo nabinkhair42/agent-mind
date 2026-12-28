@@ -40,11 +40,8 @@ pub enum Row {
 pub struct Item {
     pub name: SharedString,
     pub icon: Option<Box<Icon>>,
-    /// Quiet words at its end.
     pub note: Option<SharedString>,
-    /// The shortcut that does the same, at its end.
     pub keys: Option<Keystroke>,
-    /// What it means, in one quiet line below its name.
     pub about: Option<SharedString>,
     /// The key that takes it while the menu is open. It stands at the end when there is nothing else.
     pub letter: Option<&'static str>,
@@ -57,7 +54,6 @@ pub struct Item {
     /// The menu goes on after it, because it changes the rows below.
     pub stays: bool,
     pub take: Option<Take>,
-    /// The menu beside it.
     pub beside: Vec<Row>,
 }
 
@@ -70,7 +66,6 @@ impl Item {
         Self { name: name.into(), icon: Some(Box::new(icon.into())), take: Some(Rc::new(take)), ..Self::default() }
     }
 
-    /// Does what this action does, and shows its keys.
     pub fn of(name: &'static str, icon: impl Into<Icon>, action: impl Action + Clone, cx: &App) -> Self {
         Self {
             keys: parts::keys(&action, cx),
@@ -87,7 +82,6 @@ impl Row {
         }
     }
 
-    /// Whether the light can stand on it.
     fn can(&self) -> bool {
         self.item().is_some_and(|item| !item.off)
     }
@@ -100,13 +94,11 @@ pub struct Menu {
     wide: [Pixels; 2],
     /// One for each menu that is open, from the first one on: the row that is lit in it.
     lit: Vec<Option<usize>>,
-    /// Where each of them stands, and how far it is scrolled.
     panels: Vec<Bounds<Pixels>>,
     scrolls: Vec<ScrollHandle>,
     /// The least height of the first one. While something is looked for it does not shrink, so no row moves away from the pointer.
     high: Pixels,
     focus: FocusHandle,
-    /// The last places of the pointer.
     trail: VecDeque<Point<Pixels>>,
     later: Task<()>,
     _watch: Subscription,
@@ -150,7 +142,6 @@ impl Menu {
         menu
     }
 
-    /// The rows of one of the open menus.
     fn level(&self, level: usize) -> &[Row] {
         self.lit[..level]
             .iter()
@@ -219,7 +210,6 @@ impl Menu {
         }
     }
 
-    /// The menu that the keyboard is in.
     fn keyed(&self) -> usize {
         self.lit.iter().rposition(Option::is_some).unwrap_or(0)
     }

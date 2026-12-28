@@ -12,7 +12,6 @@ use std::io::BufRead;
 use std::path::Path;
 use std::sync::LazyLock;
 
-/// The transcript of a session or a sub-agent, to look for them.
 pub struct Shots {
     agent: Agent,
     path: String,

@@ -14,7 +14,6 @@ use std::time::Duration;
 const HOLD: Duration = Duration::from_secs(10);
 
 impl Composer {
-    /// The follow-up whose text is in the box.
     pub(super) fn edited(&self) -> Option<i64> {
         self.shared.drafts().edits.get(&self.session.as_ref()?.id).map(|edit| edit.followup)
     }

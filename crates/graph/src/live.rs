@@ -52,13 +52,9 @@ pub enum Did {
         /// What the agent says that its command is for.
         why: String,
     },
-    /// It waits for the person.
     Asks(String),
-    /// The same, and this is what it wants to do.
     Wants(Permission),
-    /// The thought, the words, the tool or the question with this id is over.
     Ends(String),
-    /// The same for a tool that failed, with what it printed.
     Fails {
         id: String,
         output: String,
@@ -77,7 +73,6 @@ pub enum Doing {
     Uses(Kind, String),
     /// It waits for this many agents.
     Agents(usize),
-    /// It waits for the person.
     Asks,
 }
 
@@ -153,7 +148,6 @@ fn line(text: &str) -> String {
     steps::checked(Step::new(Kind::Used, text)).text
 }
 
-/// A step of the turn that runs.
 #[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
 pub struct Now {
     pub step: Step,

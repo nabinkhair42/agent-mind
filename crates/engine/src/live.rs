@@ -147,7 +147,6 @@ struct Page {
     look_at_list: Instant,
 }
 
-/// The session that a session or a sub-agent belongs to.
 pub(crate) fn lead(id: &str) -> String {
     id.strip_prefix("subagent:")
         .and_then(|id| id.split_once('/'))
@@ -184,7 +183,6 @@ impl Page {
         self.id != self.lead
     }
 
-    /// The agent's own id of the session.
     fn bare(&self) -> &str {
         self.lead.rsplit(':').next().unwrap_or_default()
     }
@@ -201,7 +199,6 @@ impl Page {
         )
     }
 
-    /// The same for one of this computer.
     fn own(&mut self, agents: &Agents, folders: &Folders, store: &Mutex<Store>) -> (Live, Duration) {
         let open = agents.keeper.open(&self.lead);
         self.read(store);
@@ -485,7 +482,6 @@ fn asked(conn: &Connection, id: &str) -> Option<i64> {
     .ok()?
 }
 
-/// Whether a sub-agent works, as far as the graph knows.
 fn helper_works(conn: &Connection, id: &str, open: Option<&LiveSession>) -> bool {
     let known = conn.query_row("SELECT body, coalesce(unixepoch(at), 0) FROM node WHERE id = ?1", [id], |row| {
         Ok((row.get::<_, String>(0)?, row.get(1)?))

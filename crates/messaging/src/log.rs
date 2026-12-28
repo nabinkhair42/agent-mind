@@ -12,12 +12,10 @@ const KEPT: i64 = 14 * 86400;
 const MOST: i64 = 20_000;
 /// The most that one reading gives.
 const PAGE: i64 = 500;
-/// How much of an error is kept, in characters.
 const LONGEST: usize = 300;
 /// What a follow-up says when its agent has it and gave no answer.
 pub(crate) const NO_ANSWER: &str = "It took this and never answered.";
 
-/// What happened to a session.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum What {
     Queued,
@@ -54,7 +52,6 @@ pub enum What {
     Differs,
 }
 
-/// Its name in the table and what a person reads. `{}` is the agent.
 const ALL: [(What, &str, &str); 26] = [
     (What::Queued, "queued", "Message queued"),
     (What::Handed, "handed", "Message handed to {}"),

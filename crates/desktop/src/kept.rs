@@ -147,7 +147,6 @@ impl Kept {
         some
     }
 
-    /// Nothing is kept of what the person deleted.
     pub fn forget(&mut self, ids: &[String]) {
         self.pinned.retain(|id| !ids.contains(id));
         self.names.retain(|id, _| !ids.contains(id));
@@ -155,7 +154,6 @@ impl Kept {
         self.unread.retain(|id| !ids.contains(id));
     }
 
-    /// Pins a session or a project, or takes the pin away.
     pub fn pin(&mut self, id: &str) {
         if self.pinned.iter().any(|pinned| pinned == id) {
             self.pinned.retain(|pinned| pinned != id);
@@ -164,14 +162,12 @@ impl Kept {
         }
     }
 
-    /// Folds a project in the sidebar, or opens it again.
     pub fn fold(&mut self, project: &str) {
         if !self.folded.remove(project) {
             self.folded.insert(project.into());
         }
     }
 
-    /// Archives a session if that is possible now, or brings it back.
     pub fn archive(&mut self, session: &Session, now: i64) {
         if self.archived.remove(&session.id).is_none() && stays(session).is_none() {
             // The clock of a teammate's computer can be ahead of this one.
@@ -181,7 +177,6 @@ impl Kept {
         }
     }
 
-    /// Marks a session as unread if that is possible now, or as read.
     pub fn mark(&mut self, session: &Session) {
         if !self.unread.remove(&session.id) && stays(session).is_none() {
             self.unread.insert(session.id.clone());
@@ -247,7 +242,6 @@ impl Kept {
         sessions.iter().map(name).collect()
     }
 
-    /// Those that the sidebar and the board list: all but the archived ones.
     pub fn listed(&self, sessions: &[Arc<Session>]) -> Vec<Arc<Session>> {
         sessions.iter().filter(|s| !self.archived.contains_key(&s.id)).cloned().collect()
     }

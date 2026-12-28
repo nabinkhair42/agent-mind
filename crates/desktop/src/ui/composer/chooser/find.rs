@@ -56,7 +56,6 @@ impl Chooser {
         self.scroll.scroll_to_item(0, ScrollStrategy::Top);
     }
 
-    /// Keeps the place of an answer that does not come soon.
     fn wait(&mut self, pause: Duration, cx: &mut Context<Self>) {
         self.slow = false;
         self.patience = cx.spawn(async move |this, cx| {
@@ -160,7 +159,6 @@ impl Chooser {
         cx.notify();
     }
 
-    /// Everything that can be named except the session on the page.
     pub(super) fn sessions(&self, words: &str) -> Vec<Arc<Session>> {
         let here = if let Some(Target::Session { id, .. }) = &self.target { id.as_str() } else { "" };
         let mut found = mention::sessions(words, &self.shared.sessions.borrow());
@@ -168,7 +166,6 @@ impl Chooser {
         found
     }
 
-    /// The sessions with the words in their name, and below them those in which the words were said.
     fn fitting(&self, words: &str) -> Vec<Row> {
         let mut rows: Vec<Row> =
             self.sessions(words).into_iter().take(mention::MOST).map(|session| Row::Session(session, None)).collect();
@@ -217,7 +214,6 @@ impl Chooser {
         self.lines = lines;
     }
 
-    /// What was asked for is still being looked for.
     pub(super) fn waits(&self) -> bool {
         match &self.open {
             Some(Open::Fitting(Asks::Command, ..)) => {
@@ -232,7 +228,6 @@ impl Chooser {
         }
     }
 
-    /// Why there is no command to choose.
     fn no_commands(&self) -> Option<SharedString> {
         match (&self.commands, &self.target) {
             (_, Some(Target::Task { .. }) | None) => Some("Only in an open session".into()),

@@ -81,7 +81,6 @@ impl Usage {
         this
     }
 
-    /// Reads the chosen time now, and then again and again.
     fn look(&mut self, cx: &mut Context<Self>) {
         let (backend, ix) = (self.shared.backend.clone(), self.chosen);
         self.turning = true;
@@ -172,7 +171,6 @@ impl Usage {
         cx.notify();
     }
 
-    /// Whether the person chose a provider or a device.
     fn filtered(&self, cx: &App) -> bool {
         [&self.agent, &self.computer].into_iter().any(|menu| menu.read(cx).chosen(cx).is_some_and(|id| !id.is_empty()))
     }

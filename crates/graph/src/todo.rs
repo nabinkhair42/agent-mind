@@ -46,7 +46,6 @@ pub fn short(name: &str) -> String {
     name.trim().to_ascii_lowercase().replace(['_', '-'], "")
 }
 
-/// Whether a step only changed the list.
 pub fn changed(step: &Step) -> bool {
     step.kind == Kind::Used
         && matches!(
@@ -102,7 +101,6 @@ impl List {
         open_alone(&file, from).map_or_else(|_| Self::default(), |rows| Self::read(agent, rows, from, end))
     }
 
-    /// The same for `rows` that begin at `at`.
     pub(crate) fn read(agent: Agent, mut rows: impl BufRead, mut at: u64, end: Option<u64>) -> Self {
         let (mut list, mut line) = (Self::default(), Vec::new());
         while end.is_none_or(|end| at < end) && rows.read_until(b'\n', &mut line).is_ok_and(|read| read > 0) {
@@ -119,7 +117,6 @@ impl List {
 static NAMES: LazyLock<bytes::Regex> =
     LazyLock::new(|| bytes::Regex::new("(?i)todo|TaskCreate|TaskUpdate|Task #|update_plan").expect("a valid pattern"));
 
-/// The list of a session of OpenCode, which its database keeps.
 pub fn of_opencode(db: &Path, session: &str) -> rusqlite::Result<Vec<Todo>> {
     let theirs = Connection::open_with_flags(db, OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX)?;
     let mut stmt = theirs.prepare("SELECT content, status FROM todo WHERE session_id = ?1 ORDER BY position")?;
@@ -137,7 +134,6 @@ fn state(name: &str) -> State {
     }
 }
 
-/// The list while the rows of a transcript come in.
 #[derive(Default)]
 pub struct List {
     pub all: Vec<Todo>,
@@ -148,7 +144,6 @@ pub struct List {
 }
 
 impl List {
-    /// Whether the row changed the list.
     pub fn row(&mut self, agent: Agent, row: &Value) -> bool {
         let before = self.all.clone();
         self.take(agent, row);

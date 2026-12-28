@@ -69,7 +69,6 @@ fn uses(id: &str, name: &str, input: Value) -> Value {
     json!({"type": "tool_use", "id": id, "name": name, "input": input})
 }
 
-/// A turn with every kind of step.
 fn turn() -> Vec<Value> {
     vec![
         person(1, "Add coupons, password=zebrafish1"),

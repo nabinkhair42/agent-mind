@@ -40,7 +40,6 @@ pub type Row = (String, Option<[String; 3]>, Vec<[String; 3]>);
 #[derive(Debug, Default)]
 pub struct Batch {
     pub rows: Vec<Row>,
-    /// Where the next batch starts.
     pub cursor: i64,
     pub more: bool,
 }
@@ -67,7 +66,6 @@ impl Store {
         self.cursor(peer)
     }
 
-    /// The next batch of our own rows.
     pub fn changes(&mut self, after: i64) -> Result<Batch> {
         let tx = self.conn.transaction()?;
         let last: i64 = tx.query_row("SELECT coalesce(max(seq), 0) FROM change", [], |r| r.get(0))?;
@@ -134,7 +132,6 @@ impl Store {
     }
 }
 
-/// A row with the ids it has here.
 fn read_row(tx: &Transaction, id: &str) -> Result<Row> {
     let text = tx
         .prepare_cached("SELECT label, body, at FROM node WHERE id = ?1")?
@@ -212,7 +209,6 @@ fn store_row(tx: &Transaction, n: i64, row: &Row) -> Result<i64> {
         }
         put_edge(tx, &id, rel, &stored, at)?;
     }
-    // Projects and files that no session names any more.
     for [_, target, _] in old.2.iter().filter(|[_, target, _]| label_of(target).is_some()) {
         tx.prepare_cached("DELETE FROM node WHERE id = ?1 AND NOT EXISTS (SELECT 1 FROM edge WHERE dst = ?1)")?
             .execute([target])?;
@@ -248,7 +244,6 @@ pub(super) fn kind_of(id: &str) -> &str {
     id.split_once(':').map_or("", |(kind, _)| kind)
 }
 
-/// Whether this id means the same thing on every computer.
 fn is_shared(id: &str) -> bool {
     ["project:", "file:"]
         .iter()

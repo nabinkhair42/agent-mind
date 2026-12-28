@@ -1,5 +1,3 @@
-//! Follow-ups, and what goes along with them.
-
 use super::work::{folder, shown_path};
 use super::{App, Choice, Command, Reply, hide, text};
 use crate::graph::Agent;
@@ -24,7 +22,6 @@ impl App {
         if self.team.near().iter().any(old) { Err(sync::NEEDS_NEW.into()) } else { Ok(()) }
     }
 
-    /// Whether the pictures and files that a text names can go to another computer.
     pub(super) fn can_go(&self, computer: &str, message: &str) -> Reply<()> {
         let (_, files) = attached::pack(&self.folders.data, message).map_err(text)?;
         if files.is_empty() { Ok(()) } else { self.takes_files(computer) }
@@ -35,7 +32,6 @@ impl App {
         attached::keep(&self.folders.data, path).map_err(text)
     }
 
-    /// Copies a picture for the agents of this computer and gives the path of the copy, see `pictures::keep`.
     pub fn keep_picture(&self, from: impl std::io::Read) -> Reply<Option<String>> {
         pictures::keep(&self.folders.data, from).map_err(text)
     }
@@ -94,7 +90,6 @@ impl App {
         self.agents.reword(&self.graph()?.store(), session, id, was, message, command).map_err(text)
     }
 
-    /// Removes a follow-up that waits or failed.
     pub fn remove_followup(&self, session: &str, id: i64) -> Reply<()> {
         self.agents.remove_followup(&self.graph()?.store(), session, id).map_err(text)?;
         self.choices.stays(session.trim_start_matches("session:"));
@@ -244,7 +239,6 @@ impl App {
     }
 }
 
-/// The longest description of a command that is shown.
 pub(super) const MAX_ABOUT: usize = 200;
 
 /// A project can hold any text as a command, so its description is only shown, in one line. A name that cannot be shown

@@ -1,5 +1,3 @@
-//! The whole engine, with stand-in agents and made-up transcripts.
-
 #![cfg(unix)]
 #![expect(clippy::unwrap_used, reason = "a test ends where something fails")]
 
@@ -75,11 +73,8 @@ fn sessions_here_and_on_another_computer_take_follow_ups() {
 struct Here {
     root: PathBuf,
     folders: Folders,
-    /// The project of all sessions.
     shop: PathBuf,
-    /// Claude Code's transcripts of that project.
     project: PathBuf,
-    /// Codex's transcripts, and the one of the open session.
     day: PathBuf,
     rollout: PathBuf,
     /// The session of Codex is open as long as it is held.
@@ -196,7 +191,6 @@ impl Here {
         String::from_utf8(out.stdout).unwrap().trim().to_string()
     }
 
-    /// What the stand-in for Codex got.
     fn got(&self) -> String {
         fs::read_to_string(self.root.join("codex-got")).unwrap()
     }

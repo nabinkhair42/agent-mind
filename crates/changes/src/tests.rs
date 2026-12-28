@@ -10,7 +10,6 @@ use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::{fs, io};
 
-/// A throwaway repository, deleted when the test ends.
 struct Temp(PathBuf);
 
 impl Drop for Temp {
@@ -102,7 +101,6 @@ fn lines(diff: &Diff) -> Vec<String> {
     diff.hunks.iter().flat_map(|h| &h.lines).map(|l| format!("{}{}", sign(l), l.text)).collect()
 }
 
-/// Reading all files at once gives the same changes as reading each alone.
 #[cfg(unix)]
 fn same_together(t: &Temp, scope: &Scope) {
     let files = t.list(scope);

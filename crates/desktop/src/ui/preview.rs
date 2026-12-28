@@ -13,7 +13,6 @@ use std::cell::Cell;
 use std::rc::Rc;
 use std::sync::Arc;
 
-/// The name of this computer.
 pub fn here(shared: &Shared) -> String {
     shared.name.borrow().clone().unwrap_or_else(|| app::THIS_COMPUTER.into())
 }
@@ -114,7 +113,6 @@ impl Render for Preview {
     }
 }
 
-/// Shows the card while the pointer rests on the name of a session in a text.
 pub fn on_rest(name: Stateful<Div>, session: Arc<Session>, shared: Shared, above: bool) -> Stateful<Div> {
     let place = Rc::new(Cell::new(Bounds::default()));
     let now = place.clone();

@@ -79,7 +79,6 @@ fn name(state: State) -> &'static str {
     }
 }
 
-/// Why finished sessions cannot go on, as the board shows it.
 pub(crate) fn note_blocked(store: &Store, sessions: &[Session]) -> rusqlite::Result<()> {
     let mut all: BTreeMap<String, Vec<&str>> = BTreeMap::new();
     for (session, why) in sessions.iter().filter_map(|session| Some((session, session.blocked.as_deref()?))) {
@@ -91,7 +90,6 @@ pub(crate) fn note_blocked(store: &Store, sessions: &[Session]) -> rusqlite::Res
 /// How long what a session does is told to the team before its transcript is looked at again: every device asks each second.
 const AGAIN: Duration = Duration::from_secs(10);
 
-/// What a transcript said when it was looked at.
 struct Look {
     at: Instant,
     size: Option<u64>,

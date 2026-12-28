@@ -84,17 +84,13 @@ pub struct App {
     shown: Mutex<Vec<(String, Vec<Picture>)>>,
     /// The session whose changes were last listed, where they are and what was compared. Its diffs need the same.
     known: Mutex<Option<(String, PathBuf, Compare)>>,
-    /// What `overview` read last.
     seen: Mutex<Option<Overview>>,
     /// Taken while the first one is read.
     opening: Mutex<()>,
-    /// The commands in the background of the session that was looked at last.
     background: Mutex<Tasks>,
     /// By the computer and the agent, the modes for a new task of an agent that has to be asked for them.
     task_modes: Mutex<HashMap<(String, &'static str), Vec<Mode>>>,
-    /// What is chosen for the next messages.
     choices: Arc<Choices>,
-    /// The ids of the other computers by their numbers, as they were last read.
     numbers: Mutex<HashMap<i64, String>>,
     /// Those that the person added. Only this engine changes them.
     accounts: Mutex<Accounts>,
@@ -129,7 +125,6 @@ pub struct Followup {
     pub until: Option<String>,
 }
 
-/// How far a follow-up for another computer got.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Way {
     /// It waits here until that computer can be reached, for 7 days at most. It can be reworded and removed.
@@ -164,7 +159,6 @@ pub struct Steps {
     pub note: Option<String>,
 }
 
-/// The agents a session started.
 #[derive(Clone, PartialEq, Debug, Default)]
 pub struct SubAgents {
     /// Working ones first, then the latest.
@@ -182,7 +176,6 @@ pub struct Size {
     pub removed: usize,
 }
 
-/// A computer of the team, or this one.
 #[derive(Clone, PartialEq, Debug)]
 pub struct Computer {
     pub id: String,
@@ -200,7 +193,6 @@ fn lock_file(folders: &Folders) -> Reply<File> {
     File::options().write(true).create(true).truncate(false).open(folders.data.join("engine.lock")).map_err(text)
 }
 
-/// The id of this computer among `computers`.
 pub const HERE: &str = "here";
 
 pub const THIS_COMPUTER: &str = if cfg!(target_os = "macos") {
@@ -211,7 +203,6 @@ pub const THIS_COMPUTER: &str = if cfg!(target_os = "macos") {
     "This device"
 };
 
-/// One file's changes as text the diff view can read.
 #[derive(Clone, PartialEq, Debug)]
 pub struct Diff {
     pub text: String,
@@ -327,7 +318,6 @@ impl App {
         Ok(SubAgents { today: graph::today(&store.conn).map_err(text)?, complete, agents })
     }
 
-    /// What was imported from the agents on this computer, how far the reading is, and what could not be read.
     pub fn import(&self) -> Reply<Import> {
         let graph = self.graph()?;
         // Asked before the counts, which would else miss what was read between the two.
@@ -341,7 +331,6 @@ impl App {
         self.agents.import_again();
     }
 
-    /// Whether this computer goes to sleep by itself while an agent works on it.
     pub fn stay_awake(&self, on: bool) {
         self.agents.stay_awake(on);
     }

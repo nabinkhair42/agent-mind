@@ -2,7 +2,6 @@
 
 use super::*;
 
-/// The steps before one message with whether each opens, and what the opened ones say.
 fn opened(store: &Store, owner: &str, text: &str) -> Vec<String> {
     let record = record(&store.conn, owner).unwrap().unwrap();
     let one = |step: &Step| {

@@ -31,12 +31,10 @@ const STOPS: Duration = Duration::from_secs(10);
 const REASON: Duration = Duration::from_secs(3);
 const ENDED: &str = "Codex ended a moment ago, so nothing was sent. Send this again.";
 
-/// What a program begins with.
 #[derive(Clone, Copy)]
 pub enum Opens<'a> {
     New,
     Old(&'a str),
-    /// A new session that knows what this one does.
     Copy(&'a str),
 }
 
@@ -48,7 +46,6 @@ pub struct Session {
     cwd: String,
     started_at: i64,
     now: Mutex<Now>,
-    /// Wakes those who wait for something in `now`.
     news: Condvar,
 }
 
@@ -151,7 +148,6 @@ impl Session {
         self.news.notify_all();
     }
 
-    /// Why Codex did not do something.
     fn why(&self, failed: Failed, what: &str) -> String {
         let words = match failed {
             Failed::Refused(_, words) => words,
@@ -164,12 +160,10 @@ impl Session {
         format!("Codex could not {what}: {}", clip(&clean(words), 300))
     }
 
-    /// Waits until `done` says so, or the time is over.
     fn wait(&self, limit: Duration, mut done: impl FnMut(&mut Now) -> bool) -> MutexGuard<'_, Now> {
         self.news.wait_timeout_while(held(&self.now), limit, |now| !done(now)).unwrap_or_else(|e| e.into_inner()).0
     }
 
-    /// Takes over a model, an effort and a mode.
     pub fn choose(&self, choice: &Choice) -> Res<()> {
         if *choice == Choice::default() { Ok(()) } else { self.set(server::chosen(choice)?) }
     }

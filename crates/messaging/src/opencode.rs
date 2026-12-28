@@ -149,7 +149,6 @@ pub fn commands(state: &Path, session: &str) -> Res<Vec<crate::Command>> {
     Ok(listed["data"].as_array().into_iter().flatten().filter_map(command).collect())
 }
 
-/// A session, and what the server offers in its folder.
 fn offers(state: &Path, session: &str, what: &str) -> Res<(Value, Value)> {
     let server = server(state).ok_or(OFF)?;
     let found = server.get(&format!("/api/session/{session}")).map_err(plain)?;
@@ -159,7 +158,6 @@ fn offers(state: &Path, session: &str, what: &str) -> Res<(Value, Value)> {
     Ok((found, listed))
 }
 
-/// Where the server lists what it offers in a folder.
 fn of_folder(what: &str, folder: &str) -> String {
     format!("/api/{what}?location%5Bdirectory%5D={}", coded(folder, ""))
 }
@@ -236,7 +234,6 @@ fn listed_modes(listed: &Value) -> Vec<Mode> {
 
 const NO_MODE: &str = "OpenCode does not offer this mode here now, so nothing was sent.";
 
-/// Changes the mode and the model of a session from its next turn on, and waits until the server says so.
 fn switch(state: &Path, session: &str, choice: &Choice) -> Res<()> {
     let change = |what: &str, body: Value| -> Res<()> {
         let (status, answer) =
@@ -264,7 +261,6 @@ fn switch(state: &Path, session: &str, choice: &Choice) -> Res<()> {
     change("model", json!({ "model": model(choice)? }))
 }
 
-/// A chosen model as OpenCode names it.
 fn model(choice: &Choice) -> Res<Value> {
     let (provider, id) =
         choice.model.as_deref().and_then(|model| model.split_once('/')).ok_or("That is not the name of a model.")?;

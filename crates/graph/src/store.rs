@@ -329,7 +329,6 @@ fn own(id: &str) -> String {
 const ANSWER: usize = 40_000;
 const NOTHING: &str = "Nothing found.";
 
-/// Joins results until the answer is full, and then says so.
 fn answer(records: impl Iterator<Item = Result<String>>, rest: &str) -> Result<String> {
     let mut out = String::new();
     for record in records {
@@ -352,7 +351,6 @@ fn when(at: &str) -> String {
     if at.is_empty() { "unknown time".into() } else { line(at, 40) }
 }
 
-/// Stored text on one line of at most `max` characters.
 fn line(text: &str, max: usize) -> String {
     clip(text, max).replace(is_line_end, " ")
 }
@@ -449,7 +447,6 @@ pub fn clean_body(body: &str) -> String {
     named.map_or_else(|| kept.clone(), |id| format!("{kept}\n\n@…\n{QUOTED}{NAMES}{id}"))
 }
 
-/// How the quote of a session names it.
 const NAMES: &str = "\n> session: session:";
 
 /// `at` is when this happened between these two nodes, which can be long before either was last active.

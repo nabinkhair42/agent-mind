@@ -59,14 +59,12 @@ impl Pc {
         eventually("a row", async || self.look.now().found.iter().any(|row| row.id == other.id().to_string())).await;
     }
 
-    /// The code that it shows to one that called.
     async fn shows(&self) -> String {
         eventually("a code", async || matches!(self.step(), Step::Showing { .. })).await;
         let Step::Showing { code, .. } = self.step() else { panic!("it is gone again") };
         code
     }
 
-    /// Until it asks for a code, after so many wrong ones.
     async fn asks(&self, after: usize) {
         eventually("a field", async || matches!(self.step(), Step::Typing { wrong, .. } if wrong == after)).await;
     }
@@ -96,7 +94,6 @@ impl Pc {
     }
 }
 
-/// `a` presses Connect. Returns the code that `b` shows.
 async fn call(a: &Pc, b: &Pc) -> String {
     a.sees(&b.endpoint, "b").await;
     a.look.connect(&b.id());
@@ -110,7 +107,6 @@ async fn both(a: &Pc, b: &Pc) -> (Step, Step) {
     (a.ends().await, b.ends().await)
 }
 
-/// Six digits that are not these.
 fn other(code: &str) -> String {
     format!("{:06}", (code.parse::<usize>().unwrap() + 1) % 1_000_000)
 }
@@ -139,7 +135,6 @@ impl Stranger {
         new
     }
 
-    /// Waits for a call of this computer, which finds it under this name.
     async fn is_called(pc: &Pc, name: &str) -> Self {
         Self::is_called_at(loopback().await, pc, name).await
     }
@@ -154,7 +149,6 @@ impl Stranger {
         new
     }
 
-    /// After it called: tries a code, and hears whether it was right.
     async fn types(&mut self, pc: &Pc, code: &str) -> bool {
         let Turn::Type(theirs) = self.hear().await else { panic!("nothing to type") };
         let (half, mine) = Half::typed(code, &pc.endpoint.id(), &self.endpoint.id());
@@ -163,7 +157,6 @@ impl Stranger {
         matches!(receive(&mut self.rx, MAX_SHORT, Duration::from_millis(300)).await, Ok(Turn::Right(proof)) if proof == expected)
     }
 
-    /// After it was called: tries a code, and learns whether the typed one is the same.
     async fn guesses(&mut self, pc: &Pc, code: &str, typed: &str) -> bool {
         let (half, mine) = Half::shown(code, &self.endpoint.id(), &pc.endpoint.id());
         self.say(&1).await;

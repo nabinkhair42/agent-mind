@@ -15,7 +15,6 @@ use agentmind::usage;
 use agentmind::{models, turns};
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
 
-/// Saves a follow-up typed on this computer. It is delivered once the session is free, never as an interrupt.
 pub fn enqueue(store: &Store, session: &str, text: &str) -> Res<i64> {
     enqueue_with(store, session, text, &Choice::default())
 }
@@ -104,7 +103,6 @@ pub(super) fn offered(text: &str, listed: impl FnOnce() -> Vec<Command>) -> Res<
     }
 }
 
-/// The command a follow-up begins with, and what stands behind it.
 pub fn command(text: &str) -> Option<(&str, &str)> {
     let (name, rest) =
         text.trim().strip_prefix('/').map(|text| text.split_once(char::is_whitespace).unwrap_or((text, "")))?;
@@ -294,7 +292,6 @@ pub(super) fn insert(
 /// Where the number of a piece of work goes that `tell` gives, and what the name above its words ends with.
 pub(super) const NUMBER: &str = "tell:?";
 
-/// The text with the number that its row gets, inside the step that saves it.
 pub(super) fn numbered(db: &Connection, text: &str) -> rusqlite::Result<String> {
     let next: i64 =
         db.query_row("SELECT coalesce((SELECT seq FROM sqlite_sequence WHERE name = 'follow_up'), 0) + 1", [], |r| {

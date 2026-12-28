@@ -135,14 +135,12 @@ struct Lab {
 }
 
 impl Lab {
-    /// How often this agent was started since the last time, and with which account each time.
     fn asked(&self, agent: &str) -> Vec<Value> {
         let rows = fs::read_to_string(self.root.join(agent)).unwrap_or_default();
         let _ = fs::remove_file(self.root.join(agent));
         rows.lines().map(|row| serde_json::from_str(row).unwrap()).collect()
     }
 
-    /// Reads the transcript of a session once it is there.
     fn look(&mut self, folder: &Path, id: &str) {
         let (file, began) = (folder.join("projects/shop").join(format!("{id}.jsonl")), Instant::now());
         while !file.exists() {

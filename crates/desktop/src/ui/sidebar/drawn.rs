@@ -283,7 +283,6 @@ impl Sidebar {
             .into_any_element()
     }
 
-    /// The name of this computer.
     fn computer(&self) -> String {
         here(&self.shared)
     }
@@ -386,7 +385,6 @@ pub(super) fn buttons(session: &Session) -> &'static [What] {
     if stays(session).is_some() { &[What::Pin] } else { &[What::Pin, What::Archive] }
 }
 
-/// A dot when it needs the person or is unread, the mark while it works.
 fn state(session: &Session, unread: bool, cx: &App) -> Option<AnyElement> {
     match Column::of(session) {
         Column::NeedsYou | Column::Working => Some(sign(Tone::of(session), cx)),

@@ -41,7 +41,6 @@ pub struct Message {
     pub model: Option<String>,
 }
 
-/// All that an agent thought before one message.
 #[derive(Clone, PartialEq, Debug)]
 pub struct Thought {
     /// The latest one, or empty.
@@ -52,7 +51,6 @@ pub struct Thought {
     pub text: bool,
 }
 
-/// The end of a turn.
 #[derive(Clone, PartialEq, Debug)]
 pub struct Ended {
     /// Local time as `2026-01-31 14:05`.
@@ -84,7 +82,6 @@ pub enum Place {
 /// Something the person asked, and how the answer begins. Both are plain text.
 #[derive(Clone, PartialEq, Debug, Default)]
 pub struct Question {
-    /// The key of its message.
     pub key: i64,
     pub ask: String,
     /// Empty until something is said.
@@ -95,7 +92,6 @@ pub fn today(conn: &Connection) -> Result<String> {
     conn.query_row("SELECT date('now', 'localtime')", [], |r| r.get(0))
 }
 
-/// The session of the same computer whose work this one goes on with.
 pub fn before(conn: &Connection, session: &str) -> Result<Option<String>> {
     Ok(store::before(conn, session)?.map(|(id, _)| id))
 }
@@ -158,7 +154,6 @@ fn first(conn: &Connection, session: &str) -> Result<Option<i64>> {
     conn.prepare_cached(sql)?.query_row([session], |r| r.get(0)).optional()
 }
 
-/// The first page of a session.
 fn begin(conn: &Connection, session: &str) -> Result<Page> {
     let Some(first) = first(conn, session)? else { return page(conn, session, Place::Latest) };
     page(conn, session, Place::From(first))
@@ -205,7 +200,6 @@ fn page(conn: &Connection, session: &str, place: Place) -> Result<Page> {
     Ok(Page { today, messages, older, newer })
 }
 
-/// The agent of a session or a sub-agent, as far as that is known.
 fn agent(conn: &Connection, session: &str) -> Result<Option<Agent>> {
     if let Some(path) = steps::transcript(conn, session)?.0 {
         return Ok(Some(Agent::of_source(&path)));
@@ -217,7 +211,6 @@ fn agent(conn: &Connection, session: &str) -> Result<Option<Agent>> {
     Ok(body.as_deref().and_then(told_agent))
 }
 
-/// A message with its exact time and that of the message before it.
 struct Timed {
     message: Message,
     said: String,
@@ -231,7 +224,6 @@ fn after<'a>(read: &'a mut [Timed], at: &str) -> Option<&'a mut Message> {
     read[next..].iter_mut().find(|one| one.message.who != "user" || one.said != at).map(|one| &mut one.message)
 }
 
-/// A file that was edited or a commit, with its exact and its local time.
 struct Work {
     rel: String,
     label: String,
@@ -239,7 +231,6 @@ struct Work {
     local: String,
 }
 
-/// Gives every message the files, commits and thoughts since the one before it, and the end of the turn after it.
 fn with_work(conn: &Connection, session: &str, mut read: Vec<Timed>) -> Result<Vec<Message>> {
     let (Some(first), Some(last)) = (read.first(), read.last()) else { return Ok(Vec::new()) };
     let (first, from, to) = (first.said.clone(), first.before.clone(), last.said.clone());
@@ -328,7 +319,6 @@ pub fn owner(conn: &Connection, message: i64) -> Result<String> {
     Ok(conn.prepare_cached(sql)?.query_row([message], |r| r.get(0)).optional()?.unwrap_or_default())
 }
 
-/// The id of the node in a row.
 pub fn node_id(conn: &Connection, row: i64) -> Result<String> {
     conn.prepare_cached("SELECT id FROM node WHERE rowid = ?1")?.query_row([row], |r| r.get(0))
 }
@@ -361,7 +351,6 @@ fn asked_in(conn: &Connection, session: &str, from: Option<i64>) -> Result<Vec<Q
     let mut body = conn.prepare_cached("SELECT substr(body, 1, 1500) FROM node WHERE rowid = ?1")?;
     let mut body = |key: i64| body.query_row([key], |r| r.get::<_, String>(0));
     let mut all: Vec<Question> = Vec::new();
-    // Whether the next words of the agent are the answer to the last question.
     let mut open = false;
     for (key, you) in said {
         if !you {

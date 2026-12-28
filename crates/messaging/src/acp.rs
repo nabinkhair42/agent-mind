@@ -35,27 +35,22 @@ pub fn speaks(agent: Agent) -> bool {
     provider(agent).is_some()
 }
 
-/// What the program of an agent is called. None for the others.
 pub fn program(agent: Agent) -> Option<&'static str> {
     provider(agent).map(|provider| provider.program)
 }
 
-/// Its name for a person.
 pub fn name(agent: Agent) -> Option<&'static str> {
     provider(agent).map(|provider| provider.name)
 }
 
-/// What to start for it, see `Provider::place`.
 pub fn place(agent: Agent) -> Option<String> {
     provider(agent).map(provider::Provider::place)
 }
 
-/// What the person types in a terminal to sign in.
 pub fn sign_in(agent: Agent) -> Option<&'static str> {
     provider(agent).map(|provider| provider.sign_in)
 }
 
-/// Asks the program of an agent for its version. None for the others.
 pub fn version(agent: Agent) -> Option<Res<String>> {
     Some(agents::run(&provider(agent)?.place(), &["--version"], None, QUICK).and_then(agents::Output::checked))
 }
@@ -164,7 +159,6 @@ pub fn send(store: &Store, data: &Path, live: &LiveSession, followup: &Claimed, 
     done
 }
 
-/// Takes what the program of a session said into the graph: what the agent started on, and that its turn broke off.
 fn settle(store: &Store, session: &Session) -> Res<()> {
     let id = &session.id();
     let notes = session.notes();
@@ -234,7 +228,6 @@ fn free_mode(agent: Agent) -> Option<String> {
     modes(agent).pop().filter(modes::Mode::is_unchecked).map(|mode| mode.id)
 }
 
-/// Whether a program of ours runs this session without checks.
 pub fn is_free(session: &str) -> bool {
     ours(session).is_some_and(|session| session.free())
 }
@@ -282,7 +275,6 @@ fn remember(data: &Path, agent: Agent, models: &[Model]) {
     }
 }
 
-/// Ends the program of a session that the person deleted, and removes what AgentMind wrote down about it.
 pub fn delete(data: &Path, session: &str) {
     line::end(session);
     log::remove(data, session);

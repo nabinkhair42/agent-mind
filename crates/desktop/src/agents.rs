@@ -6,17 +6,9 @@ use std::collections::HashMap;
 /// `ix` is a place in the list of agents.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Line {
-    /// How many work.
     Working(usize),
-    Agent {
-        ix: usize,
-        depth: usize,
-    },
-    Fold {
-        state: SubAgentState,
-        count: usize,
-        open: bool,
-    },
+    Agent { ix: usize, depth: usize },
+    Fold { state: SubAgentState, count: usize, open: bool },
 }
 
 /// `folds` says what the person opened or closed. Until then the finished ones are open only when no agent works.

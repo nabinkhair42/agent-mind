@@ -116,7 +116,6 @@ fn chevron(done: &Done) -> Option<Icon> {
     })
 }
 
-/// The button of a row, which shows what is below it when there is something.
 fn unfolds(row: &Row, done: &Done, view: &Entity<Transcript>, label: String) -> Button {
     let (key, n) = (row.key, done.n);
     let button = Button::new(ElementId::from(format!("done-{key}-{n}")))
@@ -145,7 +144,6 @@ fn block(cx: &App) -> Div {
         .line_height(theme::CODE_LINE)
 }
 
-/// One thing the agent did.
 fn step(place: Div, step: &Shown, rows: &[Row], ix: usize, done: &Done, view: &Entity<Transcript>, cx: &App) -> Div {
     let row = &rows[ix];
     let next = rows.get(ix + 1);

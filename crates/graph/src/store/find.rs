@@ -38,7 +38,6 @@ pub struct States {
 /// Words that say nothing in the name of a session: people say "the cart session".
 pub const FILLERS: [&str; 6] = ["the", "a", "an", "session", "sessions", "chat"];
 
-/// The words of a name in small letters. Dashes, dots and the like only separate them.
 fn words(text: &str) -> Vec<String> {
     text.to_lowercase()
         .split(|c: char| !c.is_alphanumeric())
@@ -100,7 +99,6 @@ fn fit(title: &str, about: &str, wanted: &[String]) -> Option<usize> {
     }
 }
 
-/// A session that words can mean.
 #[derive(Clone)]
 struct One {
     fits: Option<usize>,
@@ -125,7 +123,6 @@ enum Found {
 }
 
 impl Store {
-    /// Notes what the engine knows now.
     pub fn note_states(&self, states: &States) -> Result<()> {
         let text = serde_json::to_string(states).unwrap_or_default();
         self.conn.execute("INSERT OR REPLACE INTO meta VALUES ('states', unixepoch() || ' ' || ?1)", [text]).map(drop)
@@ -231,7 +228,6 @@ impl Store {
         })
     }
 
-    /// The one session that these words mean, if that is clear.
     pub(super) fn clear(&self, text: &str, me: &str) -> Result<Option<String>> {
         Ok(match self.look(text, me)? {
             Found::One(one) => Some(one.id),
@@ -361,7 +357,6 @@ impl Store {
     }
 }
 
-/// As people call it.
 pub(super) fn provider(agent: Agent) -> &'static str {
     match agent {
         Agent::Claude => "Claude Code",

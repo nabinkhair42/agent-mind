@@ -2,7 +2,6 @@
 
 use super::*;
 
-/// How `team` stands with `other`.
 async fn stands(team: &Team, other: &str) -> Link {
     team.computers().await.unwrap().into_iter().find(|near| near.peer.id == other).unwrap().link
 }

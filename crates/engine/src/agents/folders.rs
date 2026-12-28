@@ -1,5 +1,3 @@
-//! Where the agents and AgentMind keep their files.
-
 use super::create_private;
 use crate::error::Res;
 use crate::graph::Agent;
@@ -8,7 +6,6 @@ use agentmind::ingest::{Ingester, transcripts};
 use agentmind_messaging as messaging;
 use std::path::{Path, PathBuf};
 
-/// Where AgentMind keeps its data, and where the agents keep theirs.
 #[derive(Clone, Default)]
 pub struct Folders {
     pub data: PathBuf,
@@ -24,7 +21,6 @@ pub struct Folders {
     pub kiro: PathBuf,
     pub cursor: PathBuf,
     pub grok: PathBuf,
-    /// Where Cline has its sessions.
     pub cline: PathBuf,
     /// The database of Cursor's editor.
     pub cursor_editor: PathBuf,
@@ -92,7 +88,6 @@ impl Folders {
         Ok(found)
     }
 
-    /// Every transcript file the agents keep here.
     pub fn transcripts(&self) -> Vec<(Agent, PathBuf)> {
         let added = accounts::all(&self.data);
         let mut folders = vec![

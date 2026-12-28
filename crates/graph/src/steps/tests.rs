@@ -32,7 +32,6 @@ fn column(store: &Store, sql: &str) -> Vec<String> {
     store.conn.prepare(sql).unwrap().query_map([], |r| r.get(0)).unwrap().map(|r| r.unwrap()).collect()
 }
 
-/// The steps before the message that says `text`.
 fn before(store: &Store, text: &str) -> Option<Vec<Step>> {
     let row = store
         .conn

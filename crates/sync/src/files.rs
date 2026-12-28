@@ -22,7 +22,6 @@ const TURN: Duration = Duration::from_secs(10 * 60);
 /// A file below a session's folder, for another computer.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Opened {
-    /// When it was changed last, and its size.
     pub stamp: Option<(SystemTime, u64)>,
     pub what: What,
     #[serde(skip)]
@@ -73,7 +72,6 @@ impl Team {
         Ok(())
     }
 
-    /// The other side of `give_files`, for one file.
     pub(crate) async fn take_file(
         &self,
         conn: &Connection,
@@ -100,12 +98,10 @@ impl Team {
         send(tx, &clean(&taken)?).await
     }
 
-    /// The pictures of a message on another computer, whose id there this is. None for one that is gone.
     pub async fn pictures(&self, computer: &str, message: &str) -> Res<Vec<Option<Vec<u8>>>> {
         self.shown(computer, Ask::Pictures { message: message.into() }).await
     }
 
-    /// Those that came back from a step there.
     pub async fn step_pictures(&self, computer: &str, id: &str, step: &str) -> Res<Vec<Option<Vec<u8>>>> {
         self.shown(computer, Ask::StepPictures { id: id.into(), step: step.into() }).await
     }
@@ -177,7 +173,6 @@ impl Team {
         self.shut(asked, got)
     }
 
-    /// The other side of `open_file`.
     pub(crate) async fn show_file(
         &self,
         tx: &mut SendStream,
@@ -196,7 +191,6 @@ impl Team {
         }
     }
 
-    /// The other side of `pictures` and `step_pictures`.
     pub(crate) async fn show(
         &self,
         tx: &mut SendStream,

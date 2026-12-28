@@ -13,11 +13,8 @@ use std::time::Duration;
 /// Why a request came to nothing.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Failed {
-    /// The program said no, so nothing happened.
     Refused(i64, String),
-    /// It did not answer in time.
     Silent,
-    /// It ended.
     Gone,
 }
 
@@ -76,7 +73,6 @@ impl Link {
         let _ = self.write(json!({"method": method, "params": params}));
     }
 
-    /// Answers a request of the program.
     pub fn answer(&self, id: &Value, result: Value) {
         let _ = self.write(json!({"id": id, "result": result}));
     }

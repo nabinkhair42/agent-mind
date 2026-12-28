@@ -1,12 +1,9 @@
-//! What the rows of each agent's transcript tell.
-
 use super::{Did, Permission};
 use crate::ingest::{Agent, Event, claude_running, copilot_helper, letter, said, texts};
 use crate::pictures;
 use crate::steps::{self, Kind, thought, thought_id, tool};
 use serde_json::Value;
 
-/// The use of a tool, or a question when that is what the tool is for.
 pub fn uses(id: &str, name: &str, input: &Value) -> Did {
     match name.to_lowercase().as_str() {
         "askuserquestion" | "exitplanmode" | "ask_user" | "question" | "request_user_input" => Did::Asks(id.into()),
@@ -18,7 +15,6 @@ pub fn uses(id: &str, name: &str, input: &Value) -> Did {
     }
 }
 
-/// What an agent asks before it uses a tool.
 pub fn permission(id: &str, name: &str, input: &Value) -> Permission {
     let question = matches!(uses(id, name, input), Did::Asks(_));
     let (kind, about) = tool(name, input);

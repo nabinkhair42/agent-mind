@@ -76,7 +76,6 @@ impl Transcript {
         .detach();
     }
 
-    /// Puts messages that are there already as they are known now.
     fn renew(&mut self, new: Vec<Row>, cx: &mut Context<Self>) {
         for new in new.chunk_by(|a, b| a.key == b.key) {
             let Some(from) = self.rows.iter().position(|row| row.key == new[0].key) else { continue };

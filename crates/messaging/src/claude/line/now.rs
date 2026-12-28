@@ -13,16 +13,13 @@ use serde_json::{Value, json};
 use std::collections::{BTreeMap, HashSet};
 use std::time::{Duration, Instant};
 
-/// What the graph of this computer has to know about a session, see `line::settle`.
 #[derive(Debug, PartialEq)]
 pub enum Note {
-    /// Claude Code wrote down the follow-up with this key.
     Read(String),
     /// A stop took this one back before Claude Code read it. It knows the key, and would not take it again.
     Back(String),
     /// A stop came before Claude Code wrote this one down, so the conversation does not have it.
     Unread(String),
-    /// The turn ended with an error.
     Failed,
     /// Claude Code gave up to reach its server. The conversation has the words, and no answer to them.
     Unreached,
@@ -34,7 +31,6 @@ pub enum Note {
     Silent(Option<String>),
 }
 
-/// Words that Claude Code got.
 struct Prompt {
     id: String,
     key: String,
@@ -47,7 +43,6 @@ struct Prompt {
 pub struct Now {
     /// What the names of its turns begin with, so that none of an earlier program has the same one.
     name: String,
-    /// The name of the turn that runs.
     pub turn: Option<String>,
     turns: u64,
     prompts: Vec<Prompt>,
@@ -65,29 +60,23 @@ pub struct Now {
     pub behind: Vec<String>,
     /// It waits until a used-up limit is over.
     limit: bool,
-    /// It tries again to reach its server.
     retries: bool,
     /// The session goes on with another account than the one it began with.
     pub switched: bool,
-    /// Somebody ends the turn.
     pub stops: bool,
-    /// An answer came in this turn.
     pub answered: bool,
     pub mode: Option<String>,
     /// The person turned off all checks while it worked. Claude Code takes that mode only at a start, so until then AgentMind
     /// says yes for them.
     pub free: bool,
     pub commands: Vec<Command>,
-    /// The process, as it says itself.
     pub pid: Option<u64>,
     told: Told,
     step: u64,
     pub heard: Heard,
     pub notes: Vec<Note>,
-    /// When the last row came.
     pub last: Instant,
     pub gone: bool,
-    /// What it wrote as an error.
     pub errors: String,
 }
 
@@ -123,7 +112,6 @@ impl Now {
         }
     }
 
-    /// It works, or has words that it did not begin on.
     pub fn busy(&self) -> bool {
         self.turn.is_some() || self.prompts.iter().any(|prompt| !prompt.begun)
     }
@@ -132,7 +120,6 @@ impl Now {
         self.prompts.push(Prompt { id: id.into(), key: key.into(), words: words.into(), begun: false });
     }
 
-    /// Whether Claude Code has not begun on these words.
     pub fn waits(&self, id: &str) -> bool {
         self.prompts.iter().any(|prompt| prompt.id == id && !prompt.begun)
     }
@@ -153,7 +140,6 @@ impl Now {
             && self.last.elapsed() > limit
     }
 
-    /// What it said about itself when it began.
     pub fn begins(&mut self, said: &Value) {
         let command = |one: &Value| {
             let name = one["name"].as_str()?;
@@ -285,7 +271,6 @@ impl Now {
         }
     }
 
-    /// Claude Code wrote words down.
     fn read(&mut self, id: &str) {
         if let Some(ix) = self.prompts.iter().position(|prompt| prompt.id == id) {
             let Prompt { key, words, .. } = self.prompts.remove(ix);
@@ -300,7 +285,6 @@ impl Now {
         Some(self.prompts.remove(ix).key)
     }
 
-    /// A stop took back these words.
     pub fn back(&mut self, id: &str) {
         if let Some(ix) = self.prompts.iter().position(|prompt| prompt.id == id) {
             self.notes.push(Note::Back(self.prompts.remove(ix).key));
@@ -341,7 +325,6 @@ impl Now {
         self.told.row(&row).into_iter().for_each(|did| self.tell(did));
     }
 
-    /// Claude Code asks before it uses a tool, or asks the person something.
     fn asked(&mut self, id: &Value, request: &Value) -> Option<Value> {
         let name = id.as_str().filter(|id| is_id(id));
         let (Some(name), "can_use_tool") = (name, request["subtype"].as_str().unwrap_or_default()) else {

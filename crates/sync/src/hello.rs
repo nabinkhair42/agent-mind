@@ -61,7 +61,6 @@ pub(crate) struct Log(Option<Arc<Mutex<Written>>>, Option<Instant>);
 type Written = (File, HashSet<String>);
 
 impl Log {
-    /// The one before is replaced. Without a file, looking still works.
     pub(crate) fn new(path: &Path) -> Self {
         let log = Self(
             File::create(path).ok().map(|file| Arc::new(Mutex::new((file, HashSet::new())))),
@@ -84,7 +83,6 @@ impl Log {
 /// A network that this computer is in.
 #[derive(Clone)]
 pub(crate) struct Net {
-    /// What the system calls the way to it, such as "Wi-Fi" or "en0".
     on: String,
     pub(crate) at: Ipv4Net,
 }
@@ -152,7 +150,6 @@ pub(crate) struct Greeter {
     pub(crate) endpoint: Endpoint,
     pub(crate) name: String,
     pub(crate) socket: UdpSocket,
-    /// Where the others listen.
     pub(crate) port: u16,
     pub(crate) calling: watch::Receiver<Option<EndpointId>>,
     pub(crate) tell: mpsc::Sender<Seen>,

@@ -1,5 +1,3 @@
-//! Brings a graph of an older version up to date.
-
 use super::names::clean_names;
 use super::{clean_body, triggers};
 use crate::ingest::{Agent, parent_session};

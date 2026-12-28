@@ -19,7 +19,6 @@ fn about(open: Option<&LiveSession>, asked: Asked) -> About<'_> {
     About { open, asked, starts: false, paused: None, helpers: 0 }
 }
 
-/// What a session does by these facts, when its agent answers.
 fn does(facts: &[Fact]) -> State {
     state(&about(best(facts), Asked::Yes))
 }
@@ -137,7 +136,6 @@ fn a_button_is_there_only_where_it_works() {
     assert!(!can(&Session { state: State::Closed, ..paused }, Turn::Open).go_on.yes(), "nothing starts it again");
 }
 
-/// Asks the keeper as the engine does, with what the list says now.
 fn hears(keeper: &Keeper, busy: Option<bool>) -> LiveMap {
     keeper.hear(Agent::Claude, HashMap::from([(ID.into(), vec![says(Source::List, 0, busy)])]), Instant::now(), false);
     keeper.live()

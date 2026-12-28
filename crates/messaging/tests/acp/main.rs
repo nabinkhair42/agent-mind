@@ -35,7 +35,6 @@ fn main() {
     }
 }
 
-/// What a page of the session hears.
 fn hear(homes: &Homes, agent: Agent, session: &str) -> Receiver<Did> {
     let ((tell, told), homes, session) = (channel(), homes.clone(), session.to_string());
     std::thread::spawn(move || {

@@ -75,7 +75,6 @@ impl Changes {
         } else {
             counts(shown.added, shown.removed, cx)
         };
-        // What is compared with what, by the names that git has for it.
         let named =
             self.branches.as_ref().filter(|_| self.compare == Compare::Branch && self.width >= theme::WITH_BRANCHES);
         let named = named.map(|(current, base)| {
@@ -317,7 +316,6 @@ impl Changes {
             .when(focused, |d| d.child(div().absolute().inset_0().border_1().border_color(ring)))
     }
 
-    /// What to show when there are no lines.
     pub(super) fn instead(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         match &self.shown {
             _ if self.reading && self.late() => Some(loading(cx).into_any_element()),

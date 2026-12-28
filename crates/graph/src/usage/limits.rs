@@ -28,7 +28,6 @@ pub struct Limit {
     pub used: f64,
     /// When it begins anew, in seconds since 1970, if the agent said it.
     pub until: Option<i64>,
-    /// When the agent told this.
     pub at: i64,
 }
 
@@ -70,7 +69,6 @@ pub(super) fn keep(tx: &Transaction, mut limits: Vec<Limit>, account: Option<Acc
     limits.iter().try_for_each(|l| put.execute(params![l.agent, l.minutes, l.used, l.until, l.at]).map(drop))
 }
 
-/// Those of an account that the person removed.
 pub fn forget_limits(conn: &Connection, account: &str) -> Result<()> {
     conn.execute("DELETE FROM allowance WHERE agent = ?1", [account]).map(drop)
 }

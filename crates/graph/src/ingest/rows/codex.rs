@@ -1,5 +1,3 @@
-//! The rows of Codex.
-
 use super::{Event, calls, returned, said, texts, with_pictures};
 use crate::ingest::files::{Agent, open};
 use crate::ingest::{Pass, Res};
@@ -126,7 +124,6 @@ pub(in crate::ingest) fn imported(path: &Path, thread: &str) -> Option<bool> {
     Some(record["source_path"].as_str().is_some_and(|p| Path::new(p).exists()))
 }
 
-/// The files a patch in Codex's format changes.
 pub(crate) fn patched(patch: &str) -> impl Iterator<Item = String> + '_ {
     static PATCH: LazyLock<Regex> =
         LazyLock::new(|| Regex::new(r#"\*\*\* (?:Add|Update|Delete) File: ([^\n"]+)"#).expect("a valid pattern"));

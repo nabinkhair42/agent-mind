@@ -43,7 +43,6 @@ struct Package {
     signature: String,
 }
 
-/// A version that is newer than this one.
 #[derive(Clone, PartialEq, Debug)]
 pub struct New {
     pub version: String,
@@ -92,7 +91,6 @@ impl Source {
         Some(Self { list: list.into(), key })
     }
 
-    /// The newest version, when that is newer than this one.
     pub fn look(&self) -> Res<Option<New>> {
         self.look_as(VERSION)
     }
@@ -325,7 +323,6 @@ fn finish(command: &mut Command, limit: Duration, meanwhile: impl Fn()) -> Res<O
     if status.success() { Ok(Output { status, stdout, stderr: Vec::new() }) } else { Err(status.to_string()) }
 }
 
-/// A package for a release.
 pub struct Built {
     /// Its name in the list.
     pub name: String,

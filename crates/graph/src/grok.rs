@@ -17,12 +17,10 @@ use std::sync::LazyLock;
 /// The transcript of version 1, in `sessions/<folder>/<id>`.
 const LOG: &str = "updates.jsonl";
 
-/// Where version 1 has its sessions.
 pub(crate) fn sessions(home: &Path) -> PathBuf {
     home.join("sessions")
 }
 
-/// The folders with transcripts of version 2.
 pub(crate) fn logs(home: &Path) -> Vec<PathBuf> {
     cursor::logs(&home.join("agent-host")).collect()
 }
@@ -135,7 +133,6 @@ pub(crate) fn update(row: &Value) -> &Value {
     &inner(row)["update"]
 }
 
-/// How many tokens stood in the window at this row.
 pub(crate) fn window(row: &Value) -> Option<i64> {
     inner(row)["_meta"]["totalTokens"].as_i64()
 }
@@ -145,7 +142,6 @@ pub(crate) fn at(row: &Value) -> Option<i64> {
     inner(row)["_meta"]["agentTimestampMs"].as_i64().or(row["timestamp"].as_i64().map(|at| at.saturating_mul(1000)))
 }
 
-/// Gives a row its time as the graph writes it.
 pub(crate) fn complete(tx: &Transaction, row: &mut Value) -> Result<()> {
     if row["role"].is_string() {
         return cursor::complete(tx, row);
@@ -161,12 +157,10 @@ pub(crate) fn complete(tx: &Transaction, row: &mut Value) -> Result<()> {
 pub(crate) struct Run {
     /// Where its first row stands.
     start: u64,
-    /// The text so far.
     text: String,
     last: Value,
 }
 
-/// Whether two rows are parts of one message.
 fn same(one: &Value, next: &Value) -> bool {
     let kind = |row| update(row)["sessionUpdate"].as_str().filter(|kind| kind.ends_with("_chunk"));
     let meta = |row| &update(row)["_meta"];
@@ -292,7 +286,6 @@ fn used(row: &Value) -> Option<Tool<'_>> {
     Some(Tool { id: u["toolCallId"].as_str().unwrap_or_default(), name, input })
 }
 
-/// The command in one row of version 1, with its id.
 pub(crate) fn command(row: &Value) -> Option<(&str, &str)> {
     used(row).and_then(|tool| Some((tool.id, tool.input["command"].as_str()?)))
 }
@@ -302,7 +295,6 @@ pub(crate) fn tools(row: &Value) -> impl Iterator<Item = Tool<'_>> {
     cursor::tools(row).map(|tool| Tool { id: "", ..tool }).chain(used(row))
 }
 
-/// How a tool ended.
 pub(crate) struct End<'a> {
     pub id: &'a str,
     pub failed: bool,

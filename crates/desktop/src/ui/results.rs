@@ -162,7 +162,6 @@ impl Results {
         }
     }
 
-    /// Searches the files of a folder from now on, or everything again.
     pub fn look_among(&mut self, files: Option<Root>, cx: &mut Context<Self>) {
         self.among = files.clone().map(|root| (root, None));
         let Some(root) = files else { return };
@@ -405,7 +404,6 @@ impl Render for Results {
     }
 }
 
-/// The field, what was found, and the keys that work here.
 pub fn palette(search: &Entity<InputState>, results: &Entity<Results>, window: &Window, cx: &App) -> Div {
     let theme = cx.theme();
     let field = panel::card(cx).flex_none().h(theme::PALETTE_FIELD).child(

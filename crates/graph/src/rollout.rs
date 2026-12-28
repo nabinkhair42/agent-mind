@@ -16,7 +16,6 @@ use std::sync::{LazyLock, Mutex};
 /// Most files that one session goes back through. Nothing rules out a circle.
 const DEEPEST: usize = 64;
 
-/// The rows of one file from one byte to another.
 struct Part {
     path: PathBuf,
     from: u64,
@@ -40,11 +39,8 @@ pub(crate) fn replaced(path: &Path, others: impl Iterator<Item = String>) -> boo
     others.map(PathBuf::from).any(|other| edited(&other).is_some() && name(&other) > name(path))
 }
 
-/// A thread that another thread of Codex started, as the first row of its transcript tells it.
 pub(crate) struct Helper {
-    /// Its own id.
     pub id: String,
-    /// The session that all of it belongs to.
     pub lead: String,
     /// The sub-agent that started it. None when the session did.
     pub parent: Option<String>,

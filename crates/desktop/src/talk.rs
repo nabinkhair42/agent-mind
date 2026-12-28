@@ -21,7 +21,6 @@ pub struct Talk {
     /// The session as the command names it: by its id, by a name, or by the number of the work it got. For `Find` the words
     /// that it looks for.
     pub to: String,
-    /// The question or the work.
     pub says: String,
 }
 

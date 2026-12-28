@@ -83,7 +83,6 @@ impl Tree {
     }
 }
 
-/// The folders that a path lies in.
 pub fn above(path: &str) -> impl Iterator<Item = &str> {
     path.match_indices('/').map(|(ix, _)| &path[..ix])
 }

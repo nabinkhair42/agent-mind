@@ -14,7 +14,6 @@ pub(super) struct Chosen {
     pub(super) left: Option<(Option<String>, Option<String>, i64)>,
 }
 
-/// The same for a mode.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub(super) struct ChosenMode {
     pub(super) mode: Mode,

@@ -43,7 +43,6 @@ use std::sync::Arc;
 
 /// Older messages are read when this many are left above the view, and as many texts are kept ready on both sides of it.
 const AHEAD: usize = 12;
-/// The space above the first message and below the last.
 const ENDS: Pixels = px(28.);
 /// The key of the steps that the agent does now. No message has it.
 pub const NOW: i64 = i64::MIN;
@@ -54,7 +53,6 @@ pub struct OpenFile(pub String);
 /// Another question came into view.
 pub struct Moved;
 
-/// The person wants to see what runs in the background.
 pub struct ShowBackground;
 
 /// What stands below the last message. It has the same height with and without a line, so nothing jumps.
@@ -69,7 +67,6 @@ struct Tail {
     behind: Option<String>,
 }
 
-/// Where the conversation starts and ends on the screen, and where each row on it does.
 #[derive(Default)]
 struct Drawn {
     left: Pixels,
@@ -93,7 +90,6 @@ impl Drawn {
         ListOffset { item_ix, offset_in_item: if item_ix == 0 { (above + ENDS).max(px(0.)) } else { above } }
     }
 
-    /// Whether all of a row is on the screen, with this much free space below it.
     fn fits(&self, ix: usize, room: Pixels) -> bool {
         let y = |ix: usize| self.rows.iter().find(|(row, _)| *row == ix).map(|(_, y)| *y);
         y(ix).is_some_and(|y| y >= self.start) && y(ix + 1).is_some_and(|y| y + room <= self.end)
@@ -160,7 +156,6 @@ pub struct Transcript {
     now: Option<Arc<Session>>,
     /// Why the person's messages cannot be edited now.
     fixed: Option<&'static str>,
-    /// The message with the box in its place.
     editing: Option<Editing>,
     /// The key of the answer whose menu is open.
     menu: Option<i64>,
@@ -290,7 +285,6 @@ impl Transcript {
         self.pending.iter().take_while(of).count()
     }
 
-    /// What stands below the last message now.
     pub fn follow(
         &mut self,
         pending: Vec<Pending>,
@@ -324,7 +318,6 @@ impl Transcript {
         cx.notify();
     }
 
-    /// Goes to the last message, as after Enter.
     pub fn show_end(&mut self, cx: &mut Context<Self>) {
         self.drawn.borrow_mut().jumped = None;
         if self.newer {
@@ -334,7 +327,6 @@ impl Transcript {
         }
     }
 
-    /// Where a message of this conversation stands, for its pictures.
     fn spot(&self, message: i64, cx: &App) -> Spot {
         let session = self.session.clone().unwrap_or_default();
         self.rich.files.read(cx).spot(&self.shared.backend, session, message)
@@ -405,7 +397,6 @@ impl Transcript {
         self.live.as_ref().is_some_and(|live| live.ended)
     }
 
-    /// What the agent asks at this moment.
     pub fn permission(&self) -> Option<Permission> {
         self.live.as_ref()?.picture.permission.clone()
     }
@@ -415,14 +406,12 @@ impl Transcript {
         self.live.as_ref().is_some_and(|live| live.picture.answering)
     }
 
-    /// Another picture of what the agent does.
     pub fn live(&mut self, picture: Picture, cx: &mut Context<Self>) {
         self.live.iter_mut().for_each(|live| live.show(picture.clone()));
         self.settle(cx);
         cx.notify();
     }
 
-    /// Another second is over.
     pub fn second(&mut self, cx: &mut Context<Self>) {
         if self.live.as_mut().is_some_and(Following::second) {
             self.settle(cx);

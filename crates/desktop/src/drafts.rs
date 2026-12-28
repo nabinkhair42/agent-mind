@@ -44,7 +44,6 @@ pub struct Handed {
     pub about: Option<String>,
 }
 
-/// A session that a text names.
 #[derive(Clone, PartialEq, Debug)]
 pub struct Mentioned {
     /// The words in the sentence.
@@ -63,12 +62,10 @@ pub fn whole(text: &str, named: &[Mentioned], ask: impl Fn(&str) -> Reply<String
     })
 }
 
-/// How a session that the sentence names is told below it.
 fn below(name: &str, about: &str) -> String {
     format!("\n\n{name}\n{about}")
 }
 
-/// Texts in one box, with a blank line between them.
 fn joined<'a>(texts: impl IntoIterator<Item = &'a str>) -> String {
     texts.into_iter().filter(|text| !text.trim().is_empty()).collect::<Vec<_>>().join("\n\n")
 }
@@ -127,7 +124,6 @@ pub struct Drafts {
     /// The files and sessions that were chosen, by their words in a sentence. A draft that comes back shows them as before.
     pub named: BTreeMap<String, Named>,
     pub handed: Option<Handed>,
-    /// By session.
     chosen: BTreeMap<String, Chosen>,
     modes: BTreeMap<String, ChosenMode>,
     /// What was chosen here, or taken back, and the engine does not know yet, by session.
@@ -144,7 +140,6 @@ pub struct Drafts {
     /// The sessions whose texts are being brought to the queue.
     #[serde(skip)]
     brings: BTreeSet<String>,
-    /// Why something was not done, by session.
     #[serde(skip)]
     problems: BTreeMap<String, String>,
     #[serde(skip)]

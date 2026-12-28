@@ -10,10 +10,8 @@ use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-/// What happened, and when.
 pub type Timed = (Did, i64);
 
-/// A session with a program of its own.
 pub trait Line: Any + Send + Sync {
     fn id(&self) -> String;
 
@@ -105,7 +103,6 @@ pub fn behind(session: &str) -> Vec<String> {
     ours(session).map_or(Vec::new(), |line| line.behind())
 }
 
-/// Whether AgentMind runs this session itself.
 pub fn has(session: &str) -> bool {
     ours(session).is_some()
 }
@@ -126,7 +123,6 @@ pub fn lives() -> Vec<LiveSession> {
     every.iter().filter(|line| !line.gone()).map(|line| line.live()).collect()
 }
 
-/// Ends the program of a session.
 pub fn end(session: &str) {
     let open = held(&OURS).remove(session);
     if let Some(open) = open {
@@ -167,7 +163,6 @@ pub fn sessions(store: &Store, agent: Agent) -> Res<Vec<LiveSession>> {
     Ok(live)
 }
 
-/// As `messaging::listen`.
 pub fn listen(session: &str, tell: &mut Tell) -> Res<bool> {
     let Some(line) = ours(session) else { return Ok(false) };
     let (so_far, news) = line.join();

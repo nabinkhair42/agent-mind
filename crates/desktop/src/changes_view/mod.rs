@@ -82,7 +82,6 @@ pub struct Arranged {
 /// A file that was asked for has no changes, so it can only be read. With the line that was named.
 pub struct Unchanged(pub String, pub Option<u32>);
 
-/// The person wants the commits of the session instead.
 pub struct ShowCommits;
 
 /// Where the last key press went. While nothing else moves the lines, the next one goes on from there: near the end of
@@ -137,7 +136,6 @@ pub struct Changes {
     jump: Option<Jump>,
     /// Where the headers were drawn. The first one belongs to the file that is read.
     heads: Rc<RefCell<Vec<(Pixels, SharedString)>>>,
-    /// The search for a file, while it is open.
     finder: Option<(Entity<ListState<Files>>, Subscription)>,
     /// The list beside the lines.
     list: Option<(Entity<ListState<Files>>, Subscription)>,
@@ -276,7 +274,6 @@ impl Changes {
         }
     }
 
-    /// How many files changed.
     pub fn count(&self) -> usize {
         self.files().len()
     }
@@ -332,7 +329,6 @@ impl Changes {
         self.jump.as_ref().filter(|jump| jump.seen.as_ref().is_none_or(|seen| *seen == self.seen(cx)))
     }
 
-    /// The file that is read now.
     fn current(&self, cx: &App) -> Option<SharedString> {
         self.jumped(cx)
             .map(|jump| jump.file.clone())
@@ -340,7 +336,6 @@ impl Changes {
             .or_else(|| Some(self.files().first()?.diff.path().clone()))
     }
 
-    /// Wide enough for a diff side by side.
     fn roomy(&self) -> bool {
         self.room() >= theme::SIDE_BY_SIDE
     }
@@ -365,17 +360,14 @@ impl Changes {
         cx.notify();
     }
 
-    /// The list of files stands beside the lines.
     fn listed(&self) -> bool {
         self.file_list && self.width >= theme::WITH_FILE_LIST
     }
 
-    /// What is left for the lines.
     fn room(&self) -> Pixels {
         if self.listed() { self.width - theme::FILE_LIST } else { self.width }
     }
 
-    /// The old content has been wrong for too long to stay.
     fn late(&self) -> bool {
         self.outdated && self.slow
     }

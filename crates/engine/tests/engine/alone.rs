@@ -12,7 +12,6 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::{Duration, Instant};
 
-/// What the agents wrote down before AgentMind began.
 pub fn what_the_agents_left_is_shown(here: &Here) {
     let Here { app, asks, open, .. } = here;
     here.until(10, &|find| {
@@ -55,7 +54,6 @@ pub fn what_the_agents_left_is_shown(here: &Here) {
     assert!(app.changed_files("session:unknown", &Compare::Session).is_err());
 }
 
-/// It is committed and pushed, so the default branch has all of it.
 pub fn pushed_work_is_no_change_of_the_branch(here: &Here) {
     let Here { folders, app, asks, .. } = here;
     here.git("add cart.rs");
@@ -81,7 +79,6 @@ pub fn pushed_work_is_no_change_of_the_branch(here: &Here) {
     assert!(app.diffs(asks, &Compare::Session, &files).unwrap()[0].as_ref().unwrap().text.contains("+let cents = 0;"));
 }
 
-/// An agent that does not answer holds up neither the other one nor the reader.
 pub fn a_silent_agent_holds_up_no_other(here: &Here) {
     let Here { root, rollout, app, open, .. } = here;
     fs::write(root.join("hang"), "").unwrap();
@@ -156,7 +153,6 @@ pub fn a_stop_holds_up_the_queue(here: &Here) {
     assert_eq!(paused(app, OPEN), None);
 }
 
-/// The person can start one in any folder, also where no agent has worked.
 pub fn a_task_begins_in_any_folder(here: &Here) {
     let Here { root, app, .. } = here;
     let new = root.join("new");
@@ -170,7 +166,6 @@ pub fn a_task_begins_in_any_folder(here: &Here) {
     );
 }
 
-/// A task without a project gets a new folder when it starts, and leaves none behind when it does not.
 pub fn a_task_without_a_project_has_a_folder_of_its_own(here: &Here) {
     let Here { root, folders, app, .. } = here;
     let home = folders.documents.join("AgentMind");
@@ -317,7 +312,6 @@ pub fn an_agents_own_worktree_stays(here: &Here, written: &Path) {
     fs::remove_file(root.join("codex-task")).unwrap();
 }
 
-/// Commands go only to an agent that says it runs them.
 pub fn commands_go_only_where_they_run(here: &Here) {
     let Here { folders, app, asks, open, .. } = here;
     assert_eq!(app.commands(open).unwrap(), [], "this Codex lists none");
@@ -387,7 +381,6 @@ pub fn a_finished_session_says_whether_it_goes_on(here: &Here) {
     assert_eq!(asks(), (false, Some(Blocked::TranscriptGone.to_string())));
 }
 
-/// Nothing goes out after the end, and the next AgentMind can begin.
 pub fn the_engine_ends(here: Here) {
     let Here { root, folders, app, open, .. } = here;
     fs::write(root.join("hang"), "").unwrap();

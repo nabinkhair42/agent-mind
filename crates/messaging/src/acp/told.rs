@@ -17,7 +17,6 @@ fn field(call: &Value, names: &[&str]) -> Option<String> {
     })
 }
 
-/// The files that a call says it is about, each once.
 fn files(call: &Value) -> Vec<String> {
     let list = |name: &str| {
         call[name]
@@ -40,7 +39,6 @@ fn files(call: &Value) -> Vec<String> {
     files
 }
 
-/// What the agent does with a tool, and with what, like `agentmind::steps::tool`.
 pub fn tool(call: &Value) -> (Kind, String) {
     let title = || call["title"].as_str().unwrap_or_default().trim_matches('`').to_string();
     let files = files(call).join(", ");
@@ -57,7 +55,6 @@ pub fn tool(call: &Value) -> (Kind, String) {
     }
 }
 
-/// What a tool call printed.
 pub fn output(call: &Value) -> String {
     let parts = call["content"].as_array().into_iter().flatten().filter_map(|part| part["content"]["text"].as_str());
     let shown = parts.collect::<Vec<_>>().join("\n");

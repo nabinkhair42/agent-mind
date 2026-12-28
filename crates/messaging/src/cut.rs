@@ -33,28 +33,23 @@ const ROW: u64 = 200_000_000;
 /// and the reader leaves it out.
 const NOTE: &str = "This is a copy of the conversation up to here. The person goes on in it.";
 
-/// One message of a session here.
 struct Message<'a> {
     session: &'a str,
     /// What the agent or the place of its row names it.
     key: &'a str,
-    /// Its row in the graph.
     node: i64,
     who: String,
     at: String,
-    /// Its transcript, and the folder of the session.
     path: String,
     cwd: String,
 }
 
-/// Where the copy ends: with the message, or right before it.
 #[derive(Clone, Copy, PartialEq)]
 enum Ends {
     With,
     Before,
 }
 
-/// Starts a copy that ends with the message `at`, goes on in it with `text`, and returns its id.
 pub fn fork_at(store: &Store, homes: &Homes, session: &str, at: &str, text: &str) -> Res<String> {
     cut(store, homes, &message(store, session, at)?, text, &Choice::default(), Ends::With)
 }
@@ -164,7 +159,6 @@ fn cut(store: &Store, homes: &Homes, message: &Message, text: &str, choice: &Cho
     Ok(copy)
 }
 
-/// Where the row of a message begins in its transcript, and the row.
 fn row(message: &Message, path: &Path) -> Res<(u64, Value)> {
     let start: u64 = message.key.split_once('.').and_then(|(start, _)| start.parse().ok()).ok_or(GONE)?;
     let mut line = Vec::new();

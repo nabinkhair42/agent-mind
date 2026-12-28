@@ -60,7 +60,6 @@ fn ordinary(typed: &str) -> bool {
         || (color && (word.contains(|c: char| c.is_ascii_digit()) || !word.to_ascii_lowercase().contains(['a', 'e'])))
 }
 
-/// The words of a query, in small letters.
 fn wanted(query: &str) -> Vec<String> {
     query.to_lowercase().split_whitespace().map(String::from).collect()
 }
@@ -98,7 +97,6 @@ pub fn sessions(query: &str, all: &[Arc<Session>]) -> Vec<Arc<Session>> {
 /// Which letters of a name the query found: each word where it stands, at best where a word begins, or else its letters in
 /// their order.
 pub fn marks(name: &str, query: &str) -> Vec<Range<usize>> {
-    /// Where a letter stands in the name, and what it is in lower case.
     struct Letter {
         from: usize,
         to: usize,
@@ -303,7 +301,6 @@ impl File {
         self.path.ends_with('/')
     }
 
-    /// Its name, and the folder it is in.
     pub fn parts(&self) -> (&str, &str) {
         let path = self.path.trim_end_matches('/');
         path.rsplit_once('/').map_or((path, ""), |(folder, name)| (name, folder))
@@ -327,13 +324,11 @@ impl File {
     }
 }
 
-/// Whether all letters come in this order, with others between them.
 fn in_order(query: &str, text: &str) -> bool {
     let mut left = text.bytes();
     query.bytes().all(|wanted| left.any(|b| b == wanted))
 }
 
-/// The files of a project and the folders they are in.
 #[derive(PartialEq, Debug, Default)]
 pub struct Files(Vec<File>);
 

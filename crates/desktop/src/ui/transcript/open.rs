@@ -16,7 +16,6 @@ impl Transcript {
         cx.notify();
     }
 
-    /// Shows the live part in the last row, or takes it away.
     pub(super) fn settle(&mut self, cx: &mut Context<Self>) {
         let wants = !self.newer
             && matches!(self.answer, Some(Ok(())))
@@ -27,7 +26,6 @@ impl Transcript {
         }
     }
 
-    /// Opens or closes one of the rows before a message.
     pub(super) fn unfold(&mut self, key: i64, n: usize, cx: &mut Context<Self>) {
         if key == NOW {
             if let Some((step, depth)) = self.live.as_mut().and_then(|live| live.unfold_step(n)) {
@@ -76,7 +74,6 @@ impl Transcript {
         self.replace(ix, ix + 1..end, inner, cx);
     }
 
-    /// Opens or closes a message of another agent.
     pub(super) fn unfold_message(&mut self, key: i64, cx: &mut Context<Self>) {
         if !self.unfolded.remove(&key) {
             self.unfolded.insert(key);

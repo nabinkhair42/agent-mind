@@ -75,7 +75,6 @@ impl NewTask {
         self.read_branches(cx);
     }
 
-    /// Lets the person choose any folder of this computer, with the dialog of the system.
     pub(super) fn open_folder(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         // The row is no project, so the one before stays chosen meanwhile.
         if let Some(folders) = self.folders.clone() {
@@ -177,7 +176,6 @@ impl NewTask {
         Some(Arc::new(Session { folder, account: self.agent.read(cx).login(), ..blank }))
     }
 
-    /// Whether it works in a new worktree, and not in the project's folder.
     pub fn apart(&self, cx: &App) -> bool {
         !self.forks() && self.starts_at(cx).is_some()
     }

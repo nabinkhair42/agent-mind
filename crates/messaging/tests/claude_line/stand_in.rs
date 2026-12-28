@@ -28,7 +28,6 @@ fn time() -> String {
     rusqlite::Connection::open_in_memory().unwrap().query_row(now, [], |r| r.get(0)).unwrap()
 }
 
-/// One row of a person in a transcript.
 pub fn row(folder: &Path, mode: &str, text: &str) -> String {
     let row = json!({ "type": "user", "timestamp": time(), "permissionMode": mode, "origin": { "kind": "human" }, "cwd": folder, "message": { "content": text } });
     format!("{row}\n")

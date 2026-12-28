@@ -1,5 +1,3 @@
-//! The add-on in Claude Code: whether it is there, and adding, moving and removing it.
-
 use super::{KEPT, QUICK, STATES, ask_agent, claude, older};
 use crate::accounts::{Own, owns};
 use crate::delivery;
@@ -18,19 +16,15 @@ const ADD_ON: &str = "agentmind@agentmind";
 const LOADS_ALONE: &str = "2.1.339";
 /// By the folder of its account, or None.
 type ByAccount<T> = Mutex<BTreeMap<Option<PathBuf>, (Instant, T)>>;
-/// Why Claude Code's sessions without a mod have none.
 static NO_MOD: ByAccount<Blocked> = Mutex::new(BTreeMap::new());
-/// Whether the added accounts have the mod.
 static MODS: ByAccount<FollowUps> = Mutex::new(BTreeMap::new());
 /// Held while the mod is added or moved, so that two changes never mix.
 static CHANGING: Mutex<()> = Mutex::new(());
 
-/// Whether Claude Code has the AgentMind mod, which its follow-ups need.
 pub(super) fn claude_mod(own: Own) -> Res<FollowUps> {
     mod_in(&claude(own, &["plugin", "list", "--json"], QUICK)?.checked()?)
 }
 
-/// The same, kept for a moment like what `agent` says.
 pub(super) fn add_on_of(own: Own) -> Res<FollowUps> {
     let own = own.map(PathBuf::from);
     if let Some((at, known)) = held(&MODS).get(&own)
@@ -155,7 +149,6 @@ fn change(own: Own, args: &[&str]) -> Res<()> {
     claude(own, &[&["plugin"], args].concat(), CHANGE)?.checked().map(drop)
 }
 
-/// What Claude Code said about the mod before is no longer true.
 fn forget() {
     STATES.lock().unwrap_or_else(|e| e.into_inner()).remove(Agent::Claude.name());
     held(&NO_MOD).clear();

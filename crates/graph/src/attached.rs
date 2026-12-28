@@ -23,12 +23,9 @@ const FROM_ONE: u64 = 1_000_000_000;
 const LONGEST: usize = 50;
 /// A file as we name it, with its own name at the end as the group.
 const FILE: &str = r"agentmind-[0-9a-f]{32}-([\w.-]*\w)";
-/// The folder of one sender, as a pattern.
 pub(crate) const THEIRS: &str = "from-[0-9a-f]{32}";
-/// Stands before the id of a file in a text on its way.
 const MARK: &str = "attached:";
 
-/// What one computer says about a file before it sends it.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Attached {
     /// Random, and the same for each try, so that a file which arrived is not sent again.
@@ -39,7 +36,6 @@ pub struct Attached {
     pub size: u64,
 }
 
-/// The folder of our copies of files that are no pictures.
 pub fn folder(data: &Path) -> PathBuf {
     data.join("files")
 }
@@ -179,7 +175,6 @@ pub fn wants(data: &Path, sender: &str, file: &Attached) -> Res<bool> {
     Ok(true)
 }
 
-/// Writes a file from another computer into the folder for that sender.
 pub fn take(data: &Path, sender: &str, file: &Attached, bytes: &[u8]) -> Res<()> {
     let id = &file.id;
     if id.len() != 32
@@ -199,7 +194,6 @@ pub fn take(data: &Path, sender: &str, file: &Attached, bytes: &[u8]) -> Res<()>
     save(&theirs(&place, sender), &name, bytes).map(drop)
 }
 
-/// A text from another computer with the paths that its files have here.
 pub fn unpack(data: &Path, sender: &str, text: &str) -> Res<String> {
     static MARKS: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(&format!(r"(?m)^{LINE}{MARK}([0-9a-f]{{32}})$|@{MARK}([0-9a-f]{{32}})-([\w.-]*\w)"))
@@ -253,7 +247,6 @@ pub fn sendable(pictures: Vec<Picture>) -> Vec<Option<Vec<u8>>> {
     pictures.into_iter().take(MOST_SHOWN).map(&mut bytes).collect()
 }
 
-/// Such pictures as they came, without what is none.
 pub fn received(pictures: Vec<Option<Vec<u8>>>) -> Vec<Picture> {
     pictures
         .into_iter()

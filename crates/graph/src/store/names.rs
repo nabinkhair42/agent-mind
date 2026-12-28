@@ -63,7 +63,6 @@ impl Store {
         file.and_then(|file| serde_json::from_slice(&std::fs::read(file).ok()?).ok()).unwrap_or_default()
     }
 
-    /// Whether a session is one that the person still has before them: not archived, and not gone on in another one.
     pub fn stands(&self, session: &str) -> Result<bool> {
         Ok(!self.kept().archived.contains_key(session) && self.newest(session)? == session)
     }
@@ -85,7 +84,6 @@ impl Store {
     }
 }
 
-/// What the person did with their sessions, by the id of each.
 #[derive(serde::Deserialize, Default)]
 #[serde(default)]
 struct Kept {

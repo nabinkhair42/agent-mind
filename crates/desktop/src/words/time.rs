@@ -1,5 +1,3 @@
-//! Times and lengths in words.
-
 use super::count;
 use crate::graph::Ended;
 

@@ -34,12 +34,10 @@ pub(crate) fn session_id(path: &Path) -> String {
     name(path, 0).trim_end_matches(END).into()
 }
 
-/// The session that started a sub-agent, for the sub-agent's transcript.
 pub(crate) fn parent(path: &Path) -> Option<String> {
     Some(name(path, 1)).filter(|session| *session != session_id(path))
 }
 
-/// The file with the title, the folder and the state of a session.
 pub fn manifest(path: &Path) -> PathBuf {
     path.with_file_name(format!("{}.json", name(path, 1)))
 }
@@ -182,7 +180,6 @@ fn words(text: &str) -> String {
     if own { String::new() } else { text.into() }
 }
 
-/// The id of one of the steps that a call became.
 fn numbered(id: &str, n: usize) -> String {
     if n == 0 { id.into() } else { format!("{id}.{n}") }
 }
@@ -267,7 +264,6 @@ fn results(part: &Value, parts: &HashMap<String, usize>) -> Vec<Value> {
     .collect()
 }
 
-/// The rows of `open`.
 pub(crate) fn events(row: &Value, pass: &mut Pass) -> Vec<Event> {
     let mut out = claude_events(row, pass);
     // Claude Code has no such tool.

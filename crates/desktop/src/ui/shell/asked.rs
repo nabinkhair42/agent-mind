@@ -19,7 +19,6 @@ use gpui_kit::*;
 use std::cell::Cell;
 use std::sync::Arc;
 
-/// The toast about a worktree.
 const WORKTREE: &str = "worktree";
 
 impl Shell {

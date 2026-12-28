@@ -41,7 +41,6 @@ impl AddAssign for Cost {
 pub(crate) enum Mode {
     #[default]
     Plain,
-    /// Claude's fast mode.
     Fast,
     /// The sum of several answers, so nobody knows how long each prompt was.
     Sum,
@@ -81,7 +80,6 @@ struct Price {
     output: f64,
     cached: f64,
     long: Option<Long>,
-    /// Whether there is a fast mode.
     fast: bool,
 }
 

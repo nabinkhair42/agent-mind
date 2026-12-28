@@ -10,14 +10,11 @@ use std::fs::File;
 use std::io::Read;
 use std::path::Path;
 
-/// The name of one whose task is not known.
 const UNTITLED: &str = "Untitled sub-agent";
 
-/// A sub-agent while its transcript is read.
 pub(crate) struct Subagent {
     /// `subagent:<session>/<its own id>`
     pub id: String,
-    /// The node of the session it belongs to.
     pub session: String,
     pub task: String,
     /// What it was started as, such as `Explore`. Can be empty.
@@ -102,7 +99,6 @@ impl Subagent {
         Ok(true)
     }
 
-    /// It did something at this time.
     pub fn seen(&mut self, at: &str) {
         if self.started.is_empty() {
             self.started = at.into();

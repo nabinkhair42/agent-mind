@@ -345,7 +345,6 @@ fn inside(file: &FileChange) -> Res<()> {
     Ok(())
 }
 
-/// Whether a path stays inside the folder it is relative to.
 pub fn is_inside(path: &str) -> bool {
     !path.is_empty()
         && !path.contains('\0')

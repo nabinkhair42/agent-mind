@@ -55,7 +55,6 @@ const V1: Tables = Tables {
     parts: "SELECT iif(json_valid(data), json_extract(data, '$.type'), ''), data FROM part WHERE message_id = ?1 ORDER BY id",
 };
 
-/// One row of the session table.
 pub struct Session {
     pub id: String,
     parent: Option<String>,
@@ -78,7 +77,6 @@ pub fn read(ingester: &mut Ingester, store: &mut Store, db: &Path) -> Res<bool> 
     Ok(changed)
 }
 
-/// OpenCode's database, open for reading.
 pub struct Database {
     theirs: Connection,
     tables: Tables,
@@ -236,7 +234,6 @@ pub(crate) fn each(db: &Path, session: &str, mut take: impl FnMut(&str, &str, &V
     Ok(())
 }
 
-/// The tool call with this id.
 pub(crate) fn call(db: &Path, session: &str, id: &str) -> Res<Option<Value>> {
     let mut found = None;
     each(db, session, |_, _, _, parts| {
@@ -251,7 +248,6 @@ pub(crate) fn call_id(part: &Value) -> &Value {
     if part["callID"].is_string() { &part["callID"] } else { &part["id"] }
 }
 
-/// What a tool call gave back, or why it failed.
 pub(crate) fn output(state: &Value) -> String {
     let output = [&state["error"]["message"], &state["error"], &state["output"]].into_iter().find_map(Value::as_str);
     output.map_or_else(|| texts(&state["content"]), String::from)

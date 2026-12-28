@@ -15,7 +15,6 @@ pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 const LOOK: Duration = Duration::from_millis(500);
 const WAIT: Duration = Duration::from_millis(50);
 
-/// What became of a start.
 pub enum Start {
     Mine(Box<App>),
     /// The one that runs is as new, and shows itself.

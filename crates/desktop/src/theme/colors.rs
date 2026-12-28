@@ -186,7 +186,6 @@ pub fn kinds(theme: &Theme) -> [Hsla; 4] {
     [1, 0, 2, 3].map(|ix| gpui_kit::rgb(PARTS[theme.is_dark() as usize][ix]).into())
 }
 
-/// A part of the context window.
 pub fn part(part: Part, theme: &Theme) -> Hsla {
     gpui_kit::rgb(PARTS[theme.is_dark() as usize][part as usize]).into()
 }
@@ -219,9 +218,7 @@ pub fn bubble(theme: &Theme) -> Hsla {
     theme.chart_4
 }
 
-/// A mark beside the conversation.
 pub enum Mark {
-    /// Under the pointer.
     Pointed,
     /// For the question in view.
     Here,

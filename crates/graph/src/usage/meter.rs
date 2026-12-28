@@ -19,7 +19,6 @@ enum Found {
     Window { at: i64, used: Option<i64>, size: Option<i64> },
 }
 
-/// What the price of an answer depends on beside its tokens, see `PRICED`.
 #[derive(Clone, Copy, Default)]
 struct Priced {
     hour: i64,
@@ -27,7 +26,6 @@ struct Priced {
     cost: i64,
 }
 
-/// Reads the numbers in the rows of one transcript.
 pub(crate) struct Meter {
     agent: Agent,
     path: PathBuf,
@@ -242,7 +240,6 @@ impl Meter {
         }
     }
 
-    /// One message of OpenCode, whose rows are in a database.
     pub fn opencode(&mut self, kind: &str, data: &Value, created: i64) {
         let (t, time) = (&data["tokens"], &data["time"]);
         // This provider runs Claude Code, whose own transcript says the same.
@@ -368,7 +365,6 @@ pub(super) fn anthropic(u: &Value) -> Tokens {
     }
 }
 
-/// The same in what an answer or an adviser of Claude used.
 fn priced(u: &Value) -> Priced {
     let mode = if u["speed"] == "fast" { Mode::Fast } else { Mode::Plain };
     Priced { hour: count(&u["cache_creation"]["ephemeral_1h_input_tokens"]), mode, cost: 0 }

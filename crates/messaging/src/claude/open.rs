@@ -100,7 +100,6 @@ pub fn end_task(data: &Path, session: &str, task: &str) -> Res<()> {
     Err("Claude Code did not say that it ended this. Look there.".into())
 }
 
-/// What Claude Code says about a session that is open.
 fn open(own: Own, session: &str) -> Res<Option<Value>> {
     Ok(claude_rows(own, &[])?.into_iter().find(|row| row["sessionId"] == session && row["pid"].is_u64()))
 }
@@ -120,7 +119,6 @@ pub fn job_turn(session: &str) -> Option<String> {
 
 /// The program of a session in the background, and the folder of its account when the person added that one.
 type Job = (u64, Option<PathBuf>);
-/// These sessions, as Claude Code listed them last.
 static JOBS: Mutex<BTreeMap<String, Job>> = Mutex::new(BTreeMap::new());
 
 pub(crate) fn note_job(session: &str, job: Option<Job>) {

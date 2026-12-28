@@ -51,7 +51,6 @@ fn with(name: &str, opened: Place, cx: &mut TestAppContext, act: impl FnOnce(Ent
     std::fs::remove_dir_all(data).unwrap();
 }
 
-/// The count, and for each picture whether it is in memory, or why not.
 fn now(view: &Entity<Gallery>, cx: &VisualTestContext) -> (String, String) {
     view.read_with(cx, |this, _| {
         let sign = |slot: &Slot| match slot {

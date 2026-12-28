@@ -255,13 +255,11 @@ impl App {
         Ok(found)
     }
 
-    /// What the person asked in a session, or only from one question on.
     pub fn questions(&self, session: &str, from: Option<i64>) -> Reply<Vec<Question>> {
         graph::questions(&self.graph()?.store().conn, session, from).map_err(text)
     }
 }
 
-/// Why a computer that is online cannot tell what its agents do and did.
 pub(crate) fn no_steps(near: &Near) -> Option<String> {
     let old = near.link.online() && !near.live.tells_steps;
     old.then(|| format!("{} has an older AgentMind that cannot show the steps here. Update it there.", near.peer.name))
@@ -289,5 +287,4 @@ fn their_work(mut work: sync::Work) -> sync::Work {
     work
 }
 
-/// The most messages of teammates that `App::work` remembers.
 const MOST_WORK: usize = 20_000;

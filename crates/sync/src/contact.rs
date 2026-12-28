@@ -24,14 +24,12 @@ use tokio::time::{sleep, timeout};
 /// Between two questions to a teammate about what its sessions do. It calls by itself when that changes, so this only
 /// finds what was missed.
 pub(crate) const LIVE: Duration = Duration::from_secs(30);
-/// Between two looks at whether this computer slept or moved to another network.
 const LOOK: Duration = Duration::from_secs(5);
 /// Until a computer that is offline is tried again. It calls by itself when it is back.
 const AGAIN: Duration = Duration::from_secs(10);
 /// The longest pause for one that nobody here ever met. It may not exist.
 const SELDOM: Duration = Duration::from_secs(10 * 60);
 
-/// The connection ended without a reason.
 pub(crate) struct Unclear;
 
 impl Team {
@@ -139,7 +137,6 @@ impl Team {
         Some(id)
     }
 
-    /// Knows at any time whether a computer can be reached and what its sessions do.
     async fn keep_in_touch(&self, id: &str) {
         let (mut wake, mut moved, called) =
             (self.wake.subscribe(), self.moved.subscribe(), self.touch(id, |t| t.called.clone()));
@@ -173,7 +170,6 @@ impl Team {
         }
     }
 
-    /// Asks a computer again and again what its sessions do, until the connection ends. Returns why it did.
     pub(crate) async fn follow(&self, id: &str, called: &Notify) -> Result<Link, Unclear> {
         let new = matches!(self.peer(id).await, Ok(Some(peer)) if peer.synced_at.is_empty());
         let conn = tokio::select! {
@@ -451,7 +447,6 @@ pub(crate) fn why_not(e: Error) -> Link {
     }
 }
 
-/// Why a connection to a teammate ended.
 pub(crate) fn why_closed(conn: &Connection, Peer { name, synced_at, .. }: &Peer) -> Link {
     match () {
         // This computer heard of it from another member, who had no chance yet to tell it.

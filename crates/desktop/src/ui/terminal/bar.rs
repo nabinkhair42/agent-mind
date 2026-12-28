@@ -17,7 +17,6 @@ pub struct Lines<T = Ear> {
     pub place: Rc<Cell<Place>>,
 }
 
-/// Where the terminal was drawn last, and how high a line is.
 #[derive(Clone, Copy, Default)]
 pub struct Place {
     pub page: Bounds<Pixels>,

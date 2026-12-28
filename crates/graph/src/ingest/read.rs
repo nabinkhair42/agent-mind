@@ -31,27 +31,21 @@ use std::hash::{DefaultHasher, Hasher};
 use std::io::{BufRead, Read};
 use std::path::Path;
 
-/// One transcript, as it was found on disk.
 pub(super) struct Transcript<'a> {
     pub agent: Agent,
     pub path: &'a Path,
     /// The name that the graph knows it by, see `files::plain`.
     pub plain: &'a Path,
-    /// Its size and time as the graph notes them.
     pub state: (u64, i64),
     /// The same as `Ingester::seen` notes them.
     pub found: (u64, i64),
 }
 
-/// Whom a transcript is about.
 struct Whose {
-    /// What a sub-agent of Codex says about itself.
     helper: Option<rollout::Helper>,
-    /// The session that started a sub-agent.
     parent: Option<String>,
 }
 
-/// Where a pass begins.
 struct Start {
     reader: Box<dyn BufRead>,
     pass: Pass,
@@ -61,18 +55,15 @@ struct Start {
     wrong: Option<String>,
 }
 
-/// A pass while it goes through the rows.
 struct Reading {
     pass: Pass,
     used: Choice,
     meter: Option<Meter>,
-    /// When the session last did something, by the rows of this pass.
     last_at: String,
     /// The commands of `calls` that this pass read itself, by their place.
     commands: HashMap<u64, Vec<u8>>,
 }
 
-/// One row, and its place in the transcript.
 struct Row<'a> {
     start: u64,
     line: &'a [u8],
@@ -526,7 +517,6 @@ fn events(agent: Agent, row: &Value, pass: &mut Pass) -> Vec<Event> {
     }
 }
 
-/// When a row was written.
 fn time(tx: &Transaction, agent: Agent, pass: &mut Pass, row: &Value) -> Res<String> {
     let mut at = row["timestamp"].as_str().unwrap_or_default().to_string();
     let copied = row["type"] == "response_item" && row["payload"]["id"].is_null();
@@ -570,7 +560,6 @@ fn save_agents(tx: &Transaction, pass: &mut Pass) -> Res<()> {
     Ok(())
 }
 
-/// Forgets where the transcript `now` lay before the session moved to another folder.
 fn forget_moved(tx: &Transaction, session: &str, now: &str) -> Res<()> {
     let others = tx
         .prepare_cached("SELECT path FROM source WHERE session = ?1 AND path <> ?2")?

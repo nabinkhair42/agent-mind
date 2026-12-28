@@ -56,7 +56,6 @@ pub fn bytes(picture: Sent) -> Option<Vec<u8>> {
     }
 }
 
-/// The end of a file name for what the bytes are.
 pub fn ending(bytes: &[u8]) -> Option<&'static str> {
     if heic::is(bytes) {
         return Some("heic");
@@ -68,7 +67,6 @@ pub fn is_ending(end: &str) -> bool {
     end.eq_ignore_ascii_case("heic") || ImageFormat::from_extension(end).is_some()
 }
 
-/// The whole picture as PNG.
 pub fn png(bytes: &[u8]) -> Option<Vec<u8>> {
     if image::guess_format(bytes).is_ok_and(|format| format == ImageFormat::Png) {
         return Some(bytes.to_vec());

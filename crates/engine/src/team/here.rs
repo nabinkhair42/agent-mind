@@ -46,7 +46,6 @@ pub(super) struct Offer {
 #[derive(Clone, Default)]
 struct Offered {
     folders: Vec<String>,
-    /// The project of each folder.
     projects: Vec<String>,
     agents: Vec<String>,
     /// See `messaging::again`.
@@ -411,7 +410,6 @@ pub(crate) fn session_models(folders: &Folders, session: &str) -> Reply<Vec<Mode
     messaging::session_models(&store, &folders.homes(), session).map_err(|e| clean(&app::text(e)))
 }
 
-/// The same for its modes.
 pub(crate) fn session_modes(folders: &Folders, session: &str) -> Reply<Modes> {
     let store = Store::open(&folders.graph()).map_err(app::text)?;
     messaging::session_modes(&store, &folders.homes(), session).map_err(|e| clean(&app::text(e)))
@@ -423,7 +421,6 @@ pub(crate) fn stop(folders: &Folders, session: &str, turn: &str) -> Reply<()> {
     messaging::stop(&store, &folders.homes(), session, turn).map_err(|e| clean(&app::text(e)))
 }
 
-/// The same for an answer to what an agent asks.
 pub(crate) fn permit(folders: &Folders, session: &str, id: &str, answer: &Answer) -> Reply<()> {
     let store = Store::open(&folders.graph()).map_err(app::text)?;
     messaging::permit(&store, &folders.homes(), session, id, answer).map_err(|e| clean(&app::text(e)))

@@ -1,5 +1,3 @@
-//! The end of a transcript, read as it grows.
-
 use super::{BACK, MOST};
 use agentmind::{cline, ingest};
 use serde_json::Value;
@@ -8,7 +6,6 @@ use std::io::{Read, Seek, SeekFrom};
 use std::path::PathBuf;
 use std::time::SystemTime;
 
-/// The end of a transcript that an agent writes. It only ever reads what is new.
 pub(super) struct Tail {
     pub(super) path: PathBuf,
     pub(super) helper: bool,
@@ -32,7 +29,6 @@ impl Tail {
         self.read().unwrap_or_default() // It may be gone, or compressed because it is old.
     }
 
-    /// Where the last whole row ended.
     pub(super) fn whole(&self) -> u64 {
         self.at.unwrap_or_default() - self.rest.len() as u64
     }

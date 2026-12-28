@@ -1,18 +1,14 @@
-//! Why a session takes no follow-up, and the sentence for it.
-
 use crate::CLAUDE_NEEDED;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Blocked {
     InstallPlugin,
-    /// The mod is there but switched off.
     ModOff,
     UpdateClaude,
     /// The mod is on, but this session has not loaded it: with an older Claude Code the person has to say so.
     RestartSession,
     /// The same with one that loads it by itself.
     Starting,
-    /// Claude Code did not say whether it has the mod.
     NoAnswer,
     UpdateCodex,
     /// The others are about a finished session that cannot go on: its folder does not exist any more.

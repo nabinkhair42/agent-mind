@@ -1,5 +1,3 @@
-//! The short messages in the corner of the window.
-
 use super::{Tone, icon, normal, small, spinner};
 use crate::theme;
 use crate::ui::{StopEditing, secret};
@@ -32,7 +30,6 @@ pub struct Toast {
     leaving: Task<()>,
 }
 
-/// Those on the screen, and whether the pointer is on one of them.
 #[derive(Default)]
 pub(super) struct Toasts {
     all: HashMap<SharedString, WeakEntity<Toast>>,

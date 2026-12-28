@@ -62,14 +62,12 @@ pub struct Shell {
     stale: Option<String>,
     /// Every session, by the name that the person gave it.
     sessions: Vec<Arc<Session>>,
-    /// Those that are not archived.
     listed: Vec<Arc<Session>>,
     /// The project whose board is shown; none for all of them.
     project: Option<String>,
     sidebar: Entity<Sidebar>,
     /// The sidebar lies over the page, because the window is too narrow for both.
     over: bool,
-    /// The focus of the button that shows and hides the sidebar.
     toggle: FocusHandle,
     board: Entity<Board>,
     results: Entity<Results>,
@@ -197,7 +195,6 @@ impl Shell {
         this
     }
 
-    /// Reads the sessions each time something changed, as long as the window is there.
     fn read_on(changes: async_channel::Receiver<()>, window: &Window, cx: &mut Context<Self>) -> Task<()> {
         cx.spawn_in(window, async move |this, cx| {
             let mut first = true;
@@ -230,7 +227,6 @@ impl Shell {
         })
     }
 
-    /// What the window itself does: it moves, comes to the front, or gets another look or version.
     fn watch_window(shared: &Shared, window: &mut Window, cx: &mut Context<Self>) -> [Subscription; 5] {
         [
             cx.observe_window_bounds(window, |this, window, cx| {
@@ -402,7 +398,6 @@ impl Shell {
         cx.notify();
     }
 
-    /// The page on screen that can have the right panel: a session or a new task.
     fn with_panel(&self) -> Option<&Entity<SessionView>> {
         match &self.settings {
             Some(_) => None,
@@ -411,7 +406,6 @@ impl Shell {
         }
     }
 
-    /// The session on the page.
     fn on_screen(&self, cx: &App) -> Option<String> {
         self.session
             .as_ref()
@@ -463,7 +457,6 @@ impl Shell {
         self.results.update(cx, |results, cx| results.search(query, &self.sessions, cx));
     }
 
-    /// Any file of the session or the project on the page, by its name.
     fn find_file(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         match self.with_panel().map(|page| page.read(cx).root(cx)) {
             Some(Some(root)) => self.palette(Some(root), window, cx),
@@ -538,7 +531,6 @@ impl Shell {
         cx.notify();
     }
 
-    /// What the menu says and offers now.
     fn menu(&self, window: &Window, cx: &App) -> menu::Now {
         let (page, sidebar) = (self.with_panel(), self.sidebar.read(cx));
         menu::Now {
@@ -563,7 +555,6 @@ impl Shell {
         }
     }
 
-    /// How many sessions need the person that the page on screen does not show.
     fn waiting_elsewhere(&self, cx: &App) -> usize {
         let here = |s: &Session| match (&self.session, &self.project) {
             (Some(open), _) => open.read(cx).session().id == s.id,

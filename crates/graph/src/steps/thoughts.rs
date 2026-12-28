@@ -1,5 +1,3 @@
-//! What an agent thought, as each one writes it.
-
 use super::texts;
 use crate::grok;
 use crate::ingest::Agent;

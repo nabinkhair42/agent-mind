@@ -69,7 +69,6 @@ impl Tasks {
         self.all.iter().flatten().flatten().any(|task| task.state == State::Runs)
     }
 
-    /// Reads them after `wait`, with what the open ones printed.
     fn read(&mut self, wait: Duration, cx: &mut Context<Self>) {
         let (backend, session) = (self.shared.backend.clone(), self.session.clone());
         self.stale = false;
@@ -185,7 +184,6 @@ impl Tasks {
             .into_any_element()
     }
 
-    /// Its command, and below that the end of what it printed.
     fn printed(&self, task: &Task, output: Option<&Output>, cx: &App) -> Div {
         let theme = cx.theme();
         let place = v_flex()

@@ -9,7 +9,6 @@ use agentmind_desktop::words;
 use gpui_kit::component::{ActiveTheme as _, h_flex, v_flex};
 use gpui_kit::*;
 
-/// One panel for each agent that says it.
 pub fn cards(all: Vec<&Allowance>, now: i64, cx: &App) -> Vec<AnyElement> {
     // Always a grid of three, so one alone is as wide as each of three. In a narrow window fewer fit.
     let empty = if all.is_empty() { 0 } else { 2 };

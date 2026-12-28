@@ -111,15 +111,12 @@ pub struct Layout {
     pub wrap: bool,
     /// The list of changed files beside their lines, where there is room for it.
     pub file_list: bool,
-    /// AgentMind looks for new versions by itself.
     pub updates: bool,
     /// This device does not go to sleep by itself while an agent works.
     pub awake: bool,
     /// Since when sessions that run out of credit go on by themselves once they have some again, in seconds since 1970.
     pub after_reset: Option<i64>,
-    /// When a notification of the system comes for a session that finished.
     pub tell_finished: Tell,
-    /// One also comes for a session that needs the person.
     pub tell_needs: bool,
     /// The page Usage shows what the tokens would cost.
     pub cost: bool,

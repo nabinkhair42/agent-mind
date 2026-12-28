@@ -51,7 +51,6 @@ fn the_parts_add_up_to_what_claude_code_wrote_down() {
     let found = read(Agent::Claude, &rows);
     assert_eq!((part(&found, Part::Thinking), found.used(), found.bars.last().unwrap().added), (0, 6000, 0));
 
-    // A shorter session begins again.
     rows.extend([
         json!({"type":"system","subtype":"compact_boundary"}),
         json!({"type":"user","message":{"content":"x".repeat(400)}}),

@@ -214,7 +214,6 @@ pub fn main_of_removed(conn: &Connection, folder: &str) -> Res<Option<String>> {
     Ok(above.next())
 }
 
-/// The main checkout of the repository that `root` is a worktree of, or else `root`.
 pub(super) fn main_folder(root: &str) -> String {
     worktree::home(Path::new(root)).map_or(root.into(), |main| tidy(&main.to_string_lossy()))
 }
@@ -245,7 +244,6 @@ pub(super) fn from_git_bash(path: &str) -> Option<String> {
     (drive.as_bytes()[0].is_ascii_alphabetic() && rest.starts_with('/')).then(|| format!("{drive}:{rest}"))
 }
 
-/// `path` as seen from `folder`.
 pub(super) fn join(folder: &str, path: &str) -> String {
     if let Some(path) = from_git_bash(path).filter(|_| cfg!(windows)) {
         return tidy(&path);

@@ -7,7 +7,6 @@ use agentmind::steps;
 use agentmind::store::held;
 use agentmind::team::writer;
 
-/// A place in a conversation that has pictures.
 #[derive(Clone, PartialEq, Debug)]
 pub enum Pictured {
     /// So many came back from this step of this session, see `App::step_pictures`.
@@ -65,7 +64,6 @@ impl App {
         Ok(all)
     }
 
-    /// What came back from steps before a message on another computer.
     pub fn pictured_before(&self, message: i64) -> Reply<Vec<Pictured>> {
         let (owner, page) = {
             let store = self.graph()?.store();

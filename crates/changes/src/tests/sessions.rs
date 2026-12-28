@@ -1,5 +1,3 @@
-//! The changes of one session, and of one branch.
-
 use super::*;
 
 #[test]

@@ -38,7 +38,6 @@ const USED: &str = "SELECT session || ' ' || model || ' ' || fresh || ' ' || cac
 /// 2026-01-02T03:04:00Z, in milliseconds.
 const START: i64 = 1_767_323_040_000;
 
-/// A row of version 1, so many seconds after the start.
 fn row(second: i64, update: Value) -> Value {
     json!({"timestamp": START / 1000 + second, "method": "session/update", "params": {"sessionId": "a", "update": update,
         "_meta": {"agentTimestampMs": START + second * 1000, "totalTokens": 1000 + second}}})

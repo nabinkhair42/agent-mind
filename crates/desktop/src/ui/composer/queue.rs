@@ -32,7 +32,6 @@ struct Row<'a> {
     open: bool,
     can_move: bool,
     lifted: bool,
-    /// What it waits for.
     waits: String,
     /// That, or that it failed.
     says: String,
@@ -214,7 +213,6 @@ impl Composer {
             }))
     }
 
-    /// What the person can do with it, and before that what keeps it.
     fn actions(&self, row: &Row, held: Option<Notice>, cx: &mut Context<Self>) -> Div {
         // While it is edited the place of its buttons stays free, so its text does not move.
         let actions = h_flex().flex_none().justify_end().gap(theme::TIGHT).min_w(theme::WIDE * 2. + theme::TIGHT);
@@ -312,7 +310,6 @@ impl Composer {
         })
     }
 
-    /// One line of the queue: a mark that says what happens to it, its text, and what the person can do.
     fn followup(
         &self,
         ix: usize,

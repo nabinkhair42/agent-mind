@@ -28,11 +28,9 @@ pub struct Keeper {
     tell: Mutex<Option<Box<dyn Fn() + Send>>>,
 }
 
-/// What an agent said about its open sessions when it last answered.
 #[derive(Clone)]
 struct Said {
     facts: HashMap<String, Vec<Fact>>,
-    /// When it was asked for that.
     asked: Instant,
     /// It answered since AgentMind started.
     ever: bool,
@@ -45,7 +43,6 @@ impl Said {
         self.ever && self.silent < 2 && self.asked.elapsed().as_secs() < ASKED as u64
     }
 
-    /// As it was when it answered.
     fn last(&self) -> LiveMap {
         self.facts.iter().filter_map(|(id, facts)| Some((id.clone(), best(facts)?.clone()))).collect()
     }
@@ -96,7 +93,6 @@ impl Keeper {
         new
     }
 
-    /// The open sessions here, each as its best source has it.
     pub fn live(&self) -> LiveMap {
         let mut own: HashMap<String, Fact> = messaging::facts::own_facts().into_iter().map(fact).collect();
         let mut live = LiveMap::new();
@@ -126,7 +122,6 @@ impl Keeper {
         live
     }
 
-    /// The session here with this id, when it is open.
     pub fn open(&self, session: &str) -> Option<LiveSession> {
         self.live().remove(session)
     }
@@ -222,7 +217,6 @@ impl Keeper {
         });
     }
 
-    /// Gives the answer to a question with `work`.
     pub fn answer<T>(
         &self,
         session: &str,

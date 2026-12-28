@@ -72,7 +72,6 @@ impl Rich {
     }
 }
 
-/// The line of the link at the pointer, from where the link starts.
 fn place(state: &TextViewState, source: &str, pointer: Point<Pixels>) -> Option<Bounds<Pixels>> {
     let at = state.source_offset_for_point(pointer)?.offset();
     let line = state.bounds_for_source_offset(at, CaretAffinity::Downstream)?;
@@ -82,14 +81,12 @@ fn place(state: &TextViewState, source: &str, pointer: Point<Pixels>) -> Option<
     Some(Bounds::new(point(left, line.top()), line.size))
 }
 
-/// Where the words of the Markdown link start that are at `at`.
 fn start(source: &str, at: usize) -> Option<usize> {
     let before = source.get(..at)?;
     let named = before.rfind('[').filter(|open| !before[*open..].contains(']'));
     Some(named.or_else(|| before.rfind(|c: char| c.is_whitespace() || "(<|".contains(c))).map_or(0, |open| open + 1))
 }
 
-/// What is known about one address.
 struct Known {
     at: Instant,
     asked: bool,
@@ -123,7 +120,6 @@ impl Default for LinkCard {
 }
 
 impl LinkCard {
-    /// The pointer came to a link, or left one.
     fn rest(&mut self, on: Option<(SharedString, Bounds<Pixels>)>, cx: &mut Context<Self>) {
         self.put_away(cx);
         let Some((url, place)) = on else { return };

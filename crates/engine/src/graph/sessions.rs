@@ -91,13 +91,10 @@ pub struct Session {
     /// Set when AgentMind removed the worktree that `folder` was in.
     pub removed: Option<Removed>,
     pub latest: Latest,
-    /// How many of its sub-agents work now.
     pub agents_working: usize,
     /// The commands that go on in the background, each in a few words.
     pub behind: Vec<String>,
-    /// Follow-ups that wait for delivery.
     pub queued: usize,
-    /// Why its latest follow-up was not delivered, when it was not.
     pub failed: Option<String>,
     /// The follow-up that failed, or else the next one to be delivered.
     pub followup: Option<String>,
@@ -149,7 +146,6 @@ pub enum Removed {
     Nothing,
 }
 
-/// The two sessions behind a chat whose state is that of an earlier one.
 #[derive(Clone, PartialEq, Debug)]
 pub struct Speaks {
     pub newest: Session,
@@ -177,7 +173,6 @@ impl Session {
         matches!(self.state, State::Ready | State::Limit | State::Failed) && !self.is_closed()
     }
 
-    /// Whether this id is one of the chat.
     pub fn is(&self, id: &str) -> bool {
         self.id == id || self.earlier.iter().any(|earlier| earlier == id)
     }
@@ -203,7 +198,6 @@ impl Session {
     }
 }
 
-/// What a session did last, as far as the graph knows.
 #[derive(Clone, PartialEq, Debug, Default)]
 pub struct Latest {
     /// The first line of its latest message.
@@ -216,7 +210,6 @@ pub struct Latest {
     pub commits: usize,
 }
 
-/// A project's folder, where a new task can run.
 #[derive(Clone, PartialEq, Debug)]
 pub struct Folder {
     pub project: String,
@@ -361,7 +354,6 @@ pub fn refusal(open: &LiveSession) -> Option<String> {
     (!open.can_send).then(|| open.blocked.clone().unwrap_or_else(why))
 }
 
-/// Every project, latest activity first.
 pub fn projects(conn: &Connection) -> Result<Vec<String>> {
     conn.prepare_cached("SELECT label FROM node WHERE kind = 'project' ORDER BY at DESC, label")?
         .query_map([], |r| r.get(0))?
@@ -379,7 +371,6 @@ pub fn worktrees(sources: &HashMap<String, (Agent, PathBuf)>) -> BTreeMap<String
         .collect()
 }
 
-/// The worktree of a folder, with its branch as it may be shown.
 fn in_worktree(folder: &Path) -> Option<Worktree> {
     let found = worktree::of(folder)?;
     Some(Worktree { branch: found.branch.as_deref().map(crate::app::shown_path), ..found })
@@ -401,7 +392,6 @@ pub fn sources(conn: &Connection) -> Result<HashMap<String, (Agent, PathBuf)>> {
         .collect()
 }
 
-/// The latest message of a session.
 #[derive(Default)]
 struct Said {
     who: String,

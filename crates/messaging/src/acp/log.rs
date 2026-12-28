@@ -41,7 +41,6 @@ impl Log {
         Ok(log)
     }
 
-    /// Adds to what is known about the session.
     pub fn note(&self, news: Value) {
         let _one = held(&self.lock);
         let mut about: Value = read(&self.about)
@@ -65,7 +64,6 @@ impl Log {
         self.row(json!({"role": "assistant", "message": {"content": [{"type": "text", "text": words}]}}));
     }
 
-    /// A tool that has ended.
     pub fn tool(&self, id: &str, name: &str, input: Value, failed: bool, output: &str) {
         self.row(json!({"role": "assistant", "message": {"content": [{"type": "tool_use", "id": id, "name": name, "input": input}]}}));
         self.row(json!({"type": "tool_ended", "id": id, "failed": failed, "output": clip(output, PRINTED)}));
@@ -117,7 +115,6 @@ fn now() -> i64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |time| time.as_millis() as i64)
 }
 
-/// As `2026-01-02T03:04:05.000Z`.
 fn time() -> String {
     let now = |clock: Connection| clock.query_row("SELECT strftime('%Y-%m-%dT%H:%M:%fZ')", [], |row| row.get(0));
     Connection::open_in_memory().and_then(now).unwrap_or_default()

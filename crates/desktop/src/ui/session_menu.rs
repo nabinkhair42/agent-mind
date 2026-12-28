@@ -18,18 +18,14 @@ use std::sync::Arc;
 
 #[derive(Clone, Copy, PartialEq)]
 pub enum What {
-    /// Pins it, or takes the pin away.
     Pin,
     Rename,
-    /// Marks it as unread, or as read.
     Mark,
-    /// Goes on from it in a new session.
     Fork,
     /// Goes on with its work in a new task of another agent.
     HandOver,
     /// Goes on with it as another account of the same agent. `Asked::at` has the id, or nothing for the usual one.
     OtherAccount,
-    /// Archives it, or brings it back.
     Archive,
     /// Brings the work of its worktree into the main checkout.
     BringBack,
@@ -45,7 +41,6 @@ pub enum What {
     Delete,
     /// Begins a new task in it. On a project only, as all that follow.
     NewTask,
-    /// Shows the sessions of every project in the sidebar, or hides them.
     ExpandAll,
     CollapseAll,
     ArchiveAll,
@@ -249,7 +244,6 @@ fn of_project<T: EventEmitter<Asked>>(from: &Entity<T>, key: &str, shared: &Shar
     vec![new, pin, Row::Rule, expand, collapse, Row::Rule, archive, Row::Rule, delete]
 }
 
-/// Where a folder can be opened.
 pub fn places(path: &Path) -> Vec<Row> {
     let (files, code) = (path.to_path_buf(), path.to_path_buf());
     let files =
@@ -269,7 +263,6 @@ pub struct Menus {
 
 type Chosen = (Of, Point<Pixels>);
 
-/// Whose menu it is.
 #[derive(Clone)]
 pub enum Of {
     Session(Arc<Session>),
@@ -287,7 +280,6 @@ impl Menus {
         self.chosen.take();
     }
 
-    /// Gives a row or a card its menu.
     pub fn of<T: EventEmitter<Asked>>(
         &self,
         row: Stateful<Div>,

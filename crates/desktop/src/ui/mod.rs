@@ -143,7 +143,6 @@ fn bind_others(cx: &mut App) {
     cx.bind_keys(keys);
 }
 
-/// What every view needs.
 #[derive(Clone)]
 pub struct Shared {
     pub backend: Arc<Backend>,
@@ -153,14 +152,12 @@ pub struct Shared {
     pub said: Rc<RefCell<Vec<composer::Unsent>>>,
     /// They are written to the disk in a moment.
     pub saving: Rc<Cell<bool>>,
-    /// Since when each session works.
     pub busy: Rc<RefCell<Working>>,
     pub layout: Rc<Cell<Layout>>,
     /// While Settings are open: whether their list stands beside the page. It does in every window, until the person hides it.
     pub listed: Rc<Cell<Option<bool>>>,
     /// The name of this computer. None until it was read.
     pub name: Rc<RefCell<Option<String>>>,
-    /// The last choices on the New task page.
     pub last: Rc<RefCell<LastTask>>,
     /// The agents on this computer that can start a task. Empty until they have answered.
     pub starters: Rc<RefCell<Vec<Agent>>>,
@@ -172,7 +169,6 @@ pub struct Shared {
     pub tab_row: ScrollHandle,
     /// Pins, own names and the archive.
     pub kept: Arc<Mutex<Kept>>,
-    /// Folders of sessions that are not there any more.
     pub gone: Rc<RefCell<HashSet<PathBuf>>>,
     pub updates: Entity<updates::Updates>,
     /// The shells that were opened, by session or by `new_task::DRAFT`. Outside the window, so they go on when it closes.
@@ -209,7 +205,6 @@ impl Shared {
         .detach();
     }
 
-    /// The other agent that can go on with the work of a session.
     pub fn next_agent(&self, session: &Session) -> Option<Agent> {
         next_agent(session, &self.starters.borrow(), &self.last.borrow().agent)
     }
@@ -277,7 +272,6 @@ impl Shared {
         if known { Some(all.update(cx, |all, cx| all.add(cx))) } else { all.read(cx).front() }
     }
 
-    /// The session or its folder goes away.
     pub fn end_terminals(&self, session: &str, cx: &mut App) {
         let known = self.terminals.borrow_mut().remove(session);
         if let Some(terminals) = known {
@@ -337,7 +331,6 @@ fn toggle_at(window: &Window, cx: &App) -> Pixels {
     }
 }
 
-/// Where the content of a page's header starts.
 fn header_side(shared: &Shared, window: &Window, cx: &App) -> Pixels {
     if folded(shared, window) { toggle_at(window, cx) + theme::TOGGLE + theme::CLOSE } else { theme::PAGE }
 }

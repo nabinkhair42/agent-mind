@@ -9,8 +9,6 @@ use serde_json::{Map, Value, json};
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
 
-/// The folder in which Claude Code keeps its sessions, its settings and its login, where the person set another one than the
-/// usual.
 fn config() -> Option<PathBuf> {
     std::env::var_os("CLAUDE_CONFIG_DIR").filter(|folder| !folder.is_empty()).map(PathBuf::from)
 }
@@ -42,7 +40,6 @@ pub fn note_made(data: &Path, folder: &Path) -> Res<()> {
     Ok(list.write_all(line.as_bytes())?)
 }
 
-/// The same folders in the form of Claude Code's own list.
 fn made(data: &Path) -> Value {
     let list = std::fs::read_to_string(list(data)).unwrap_or_default();
     let yes = |folder: &str| (folder.to_string(), json!({ "hasTrustDialogAccepted": true }));

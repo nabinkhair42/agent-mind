@@ -8,7 +8,6 @@ use gpui_kit::component::diff::{DiffFile, DiffParseOptions};
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 
-/// Whose changes they are.
 #[derive(Clone, PartialEq)]
 pub enum Of {
     Session(String),
@@ -36,7 +35,6 @@ pub struct File {
 }
 
 impl File {
-    /// The changed line with this number.
     pub fn changed(&self, added: bool, number: usize) -> Option<&Changed> {
         let of = |c: &Changed| if added { c.new } else { c.old };
         let rest = &self.changed[self.changed.partition_point(|c| of(c) < number)..];
@@ -57,7 +55,6 @@ pub enum Body {
     Failed(SharedString),
 }
 
-/// Everything the panel draws.
 #[derive(Clone, Default)]
 pub struct Shown {
     pub files: Vec<File>,
@@ -65,7 +62,6 @@ pub struct Shown {
     pub places: HashMap<SharedString, usize>,
     pub added: usize,
     pub removed: usize,
-    /// How many digits the longest line number has.
     pub digits: usize,
 }
 
@@ -103,7 +99,6 @@ pub fn list(backend: &App, of: &Of, compare: &Compare, open: &HashSet<String>) -
     Ok((Shown::new(files), wanted))
 }
 
-/// Reads the lines of some of the files.
 pub fn fill(shown: &mut Shown, wanted: &[usize], backend: &App, of: &Of, compare: &Compare) -> Result<(), String> {
     if wanted.is_empty() {
         return Ok(());

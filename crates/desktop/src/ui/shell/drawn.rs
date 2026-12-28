@@ -31,7 +31,6 @@ impl Render for Edge {
 }
 
 impl Shell {
-    /// Does something in the session or the new task on screen.
     pub(super) fn in_page(
         &self,
         cx: &mut Context<Self>,
@@ -42,7 +41,6 @@ impl Shell {
         }
     }
 
-    /// The board's name and how many sessions are open.
     pub(super) fn title(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let of = |project: &Option<String>| project.as_deref().map_or("Board", words::project).to_string();
         let open = self.overview.as_ref().and_then(|o| o.as_ref().ok()).map(|_| {
@@ -116,7 +114,6 @@ impl Shell {
         }
     }
 
-    /// What stands beside the sidebar.
     fn page(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         match (&self.settings, &self.session) {
             (Some(settings), _) => settings.clone().into_any_element(),
@@ -132,7 +129,6 @@ impl Shell {
         }
     }
 
-    /// Why the window shows an older state.
     fn stale(&self, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
         self.stale.as_ref().map(|why| {
             h_flex()
@@ -151,7 +147,6 @@ impl Shell {
         })
     }
 
-    /// The button that shows and hides the sidebar, with a dot when a session needs the person meanwhile.
     fn toggle(&self, shown: bool, cx: &mut Context<Self>) -> Div {
         let words = if shown { "Hide the sidebar" } else { "Show the sidebar" };
         let waiting = if shown { 0 } else { self.waiting_elsewhere(cx) };

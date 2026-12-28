@@ -12,11 +12,8 @@ pub struct Told {
     writes: Option<String>,
     /// What each change of files would do, by its id. The question about one only names it.
     changes: HashMap<String, Value>,
-    /// The questions that are open, by the id of the request.
     asks: HashMap<String, String>,
-    /// The folder of the session.
     cwd: String,
-    /// It tries again to reach its server.
     tries: bool,
 }
 
@@ -339,7 +336,6 @@ fn named(turn: &Value) -> Vec<Did> {
     turn["id"].as_str().map(|id| Did::Turn(id.into())).into_iter().collect()
 }
 
-/// The last part of a summary, with an id of its own.
 fn thought(item: &Value) -> Option<(String, Did)> {
     let parts = item["summary"].as_array()?;
     let id = format!("{}/{}", item["id"].as_str()?, parts.len().checked_sub(1)?);

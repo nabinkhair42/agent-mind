@@ -36,13 +36,11 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Instant;
 
-/// What the page of the session has to know.
 pub enum Did {
     /// A text left the box, so the conversation goes to its end.
     Left,
     /// The queue changed, or this window knows too little about it.
     Sent,
-    /// The queue was read again.
     Read,
     /// The work goes on in this session, with another agent.
     Moved(String),
@@ -72,7 +70,6 @@ pub struct Composer {
     pub left: Option<Allowance>,
     /// The local date, to leave it out of today's times.
     today: String,
-    /// The follow-ups in the queue that show all of their text.
     unfolded: Vec<i64>,
     scroll: ScrollHandle,
     /// By the id of the follow-up, to know which one the keyboard is in, also after a move.
@@ -87,16 +84,13 @@ pub struct Composer {
     models: Option<Reply<Vec<Model>>>,
     asking: Task<()>,
     opener: Entity<Opener>,
-    /// The models of the other agents, as far as they said them.
     others: Vec<(Agent, Reply<Vec<Model>>)>,
     asking_other: Task<()>,
-    /// Somebody sees its page.
     pub seen: bool,
     /// The mode of this session, and those that it can go on with. None until its agent has said it.
     modes: Option<Modes>,
     asking_modes: Task<()>,
     mode_opener: Entity<Opener>,
-    /// The follow-up that is being dragged to another place.
     lift: Option<Lift>,
     /// The sessions with a follow-up that is being changed, moved or removed.
     busy: Vec<String>,
@@ -359,7 +353,6 @@ impl Composer {
         pending
     }
 
-    /// Puts the text of this session into the box: the follow-up that is being changed, or else the draft.
     fn fill(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(id) = self.id() else { return };
         let text = {
@@ -404,7 +397,6 @@ impl Composer {
         self.input.update(cx, |input, cx| input.focus(window, cx));
     }
 
-    /// Adds the add-on to Claude Code, or switches it on.
     fn add(&mut self, change: AddOn, cx: &mut Context<Self>) {
         let Some(id) = self.session.as_ref().map(|session| add_on(session.as_ref())) else { return };
         self.adding = true;

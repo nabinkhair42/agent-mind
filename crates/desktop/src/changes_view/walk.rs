@@ -134,7 +134,6 @@ impl Changes {
         cx.notify();
     }
 
-    /// Opens or closes the search for a file.
     pub(super) fn find(&mut self, open: bool, window: &mut Window, cx: &mut Context<Self>) {
         if !open {
             self.finder = None;
@@ -180,7 +179,6 @@ impl Changes {
         Some((list, chosen))
     }
 
-    /// The list beside the lines, with what was read last.
     pub(super) fn file_list(&mut self, shown: &Rc<Shown>, window: &mut Window, cx: &mut Context<Self>) -> Option<Div> {
         if !self.listed() {
             return None;

@@ -32,12 +32,10 @@ const SILENT: Duration = Duration::from_millis(1500);
 /// How long the commands may take to come after a session began.
 const LISTS: Duration = Duration::from_secs(2);
 
-/// What a program begins with.
 #[derive(Clone, Copy)]
 pub enum Opens<'a> {
     New,
     Old(&'a str),
-    /// A new session that knows what this one does.
     Copy(&'a str),
 }
 
@@ -49,7 +47,6 @@ pub struct Session {
     asker: PathBuf,
     started_at: i64,
     now: Mutex<Now>,
-    /// Wakes those who wait for something in `now`.
     news: Condvar,
 }
 
@@ -210,7 +207,6 @@ impl Session {
         self.news.notify_all();
     }
 
-    /// Waits until `done` says so, or the time is over.
     fn wait(&self, limit: Duration, mut done: impl FnMut(&mut Now) -> bool) -> MutexGuard<'_, Now> {
         self.news.wait_timeout_while(held(&self.now), limit, |now| !done(now)).unwrap_or_else(|e| e.into_inner()).0
     }
@@ -308,7 +304,6 @@ impl Session {
                         held(&self.now).notes.push(Note::Read(key.into()));
                         Ok(true)
                     }
-                    // The turn has just ended.
                     Some("promptRequired") => Ok(false),
                     _ => Err(UNSURE.into()),
                 }
@@ -343,7 +338,6 @@ impl Session {
         }
     }
 
-    /// Why words for the running turn did not arrive, or that nobody knows.
     fn not_taken(&self, failed: Failed) -> String {
         match failed {
             Failed::Gone | Failed::Silent => UNSURE.into(),
@@ -351,7 +345,6 @@ impl Session {
         }
     }
 
-    /// Whether it works without checks, because the person chose that.
     pub fn free(&self) -> bool {
         held(&self.now).free
     }
@@ -360,7 +353,6 @@ impl Session {
         held(&self.now).images
     }
 
-    /// Whether its server makes copies of a session.
     pub fn copies(&self) -> bool {
         held(&self.now).copies
     }
@@ -490,7 +482,6 @@ pub fn hand_over(session: &Session, text: &str, pictures: &[Sent], followup: &Cl
     session.say(text, pictures, &followup.key)
 }
 
-/// What a request takes to give the agent words of a person.
 fn words(now: &Now, text: &str, pictures: &[Sent]) -> Value {
     let mut prompt = vec![json!({"type": "text", "text": text})];
     prompt.extend(pictures.iter().map(|(kind, data)| json!({"type": "image", "mimeType": kind, "data": data})));

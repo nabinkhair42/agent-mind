@@ -3,7 +3,6 @@ use crate::pictures::{clean_up, cleaned, noted, with};
 
 const ANA: &str = "00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff";
 
-/// The data folders of two computers.
 fn two(name: &str) -> (PathBuf, PathBuf, PathBuf) {
     let root = std::env::temp_dir().join(format!("agentmind-attached-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
@@ -48,7 +47,6 @@ fn a_message_takes_its_files_along_and_names_them_where_they_are() {
         0o600
     );
 
-    // Both show the same, without a path, and the person who wrote it keeps the paths.
     assert_eq!(noted(&text), "[Picture]\nLook at @the_plan__new_.pdf and mail ana@made.up.\n\nEnd");
     assert_eq!([noted(&got), crate::secrets::clean(&noted(&text)).into()], [noted(&text), noted(&text)]);
     assert_eq!(cleaned(&text), text);

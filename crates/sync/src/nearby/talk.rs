@@ -18,7 +18,6 @@ use std::time::Duration;
 use tokio::sync::mpsc;
 use tokio::time::{sleep, timeout};
 
-/// A connection to another computer that looks. It ends with this.
 pub(super) struct Line {
     pub(super) conn: Connection,
     tx: SendStream,
@@ -76,13 +75,11 @@ pub(super) async fn greet(incoming: Incoming) -> Option<(Line, usize)> {
     timeout(HELLO_WAIT, greeting).await.ok()?.ok()
 }
 
-/// One attempt to connect with one computer.
 pub(super) struct Talk {
     pub(super) team: Arc<Team>,
     pub(super) endpoint: Endpoint,
     pub(super) shown: Arc<Shown>,
     pub(super) times: Times,
-    /// The codes that the person typed.
     pub(super) typed: mpsc::UnboundedReceiver<String>,
 }
 
@@ -212,7 +209,6 @@ impl Talk {
         Ok(())
     }
 
-    /// Waits until the code was typed on the other computer.
     async fn show_code(&self, line: &mut Line, code: &str) -> Result<(), Why> {
         let (shows, types) = (self.endpoint.id(), line.conn.remote_id());
         loop {

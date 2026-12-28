@@ -38,7 +38,6 @@ impl Store {
         Ok(())
     }
 
-    /// How many requests of a peer were carried out in the last week.
     pub fn requests(&self, peer: &str) -> Result<i64> {
         self.conn.query_row(
             "SELECT count(*) FROM request WHERE peer = ?1 AND at >= unixepoch() - 7 * 86400",

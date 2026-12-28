@@ -23,7 +23,6 @@ const CONNECTED: Duration = Duration::from_secs(20);
 enum Act {
     Disconnect,
     Reconnect,
-    /// Whether it is the person's own.
     Mine(bool),
     Remove,
 }
@@ -39,7 +38,6 @@ enum Invite {
     },
 }
 
-/// What is being done with which computer, or why that failed.
 struct Doing {
     id: String,
     act: Act,
@@ -52,7 +50,6 @@ pub struct Computers {
     name: Option<Result<String, String>>,
     name_field: Entity<InputState>,
     renaming: bool,
-    /// Why the name in the field was not taken.
     name_problem: Option<String>,
     /// The button to rename, which gets the focus back.
     rename: FocusHandle,
@@ -62,7 +59,6 @@ pub struct Computers {
     doing: Option<Doing>,
     /// The two ways to connect are shown. Always so without a team.
     connecting: bool,
-    /// Connecting to one on the same network.
     finder: Entity<Finder>,
     invite: Invite,
     invite_note: Option<Note>,
@@ -151,7 +147,6 @@ impl Computers {
         cx.notify();
     }
 
-    /// What became of the invite on the page.
     fn follow(&mut self, state: Invited, cx: &mut Context<Self>) {
         let Invite::Waiting { made, .. } = &self.invite else { return };
         let ran_out = time_left(made.elapsed().unwrap_or_default()).is_none();

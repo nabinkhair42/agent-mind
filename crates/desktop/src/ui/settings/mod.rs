@@ -232,7 +232,6 @@ impl Render for Settings {
     }
 }
 
-/// The middle of the page, where everything stands.
 fn column(content: impl IntoElement) -> Div {
     wide(theme::MEASURE, content)
 }
@@ -249,7 +248,6 @@ pub(super) fn choice(choices: ToggleGroup, cx: &App) -> Div {
 /// What a row says below its name, and whether that is a problem.
 type Note = Result<SharedString, SharedString>;
 
-/// The name of a page, and what it is for where that needs a word.
 fn heading(page: Page, cx: &App) -> Div {
     let name = div()
         .id("title")
@@ -284,7 +282,6 @@ fn on_tray(cx: &App) -> Div {
     h_flex().px(theme::NEAR).gap(theme::NEAR).text_size(theme::SMALL).text_color(cx.theme().muted_foreground)
 }
 
-/// The top of a tray: the name of its group, and at the right its state or a control.
 fn named(name: impl IntoElement, state: Option<AnyElement>, cx: &App) -> Div {
     on_tray(cx)
         .min_h(theme::NAV_ROW)
@@ -293,7 +290,6 @@ fn named(name: impl IntoElement, state: Option<AnyElement>, cx: &App) -> Div {
         .children(state)
 }
 
-/// What it is and its present state, and one control.
 fn row(id: impl Into<ElementId>, name: impl IntoElement, note: Note, control: impl IntoElement, cx: &App) -> Div {
     line(name, say(id, note, cx), control)
 }

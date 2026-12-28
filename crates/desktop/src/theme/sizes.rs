@@ -3,7 +3,6 @@
 use gpui_kit::{Pixels, Point, Size, px};
 use std::time::Duration;
 
-/// Text sizes.
 pub const SMALL: Pixels = px(12.);
 pub const BODY: Pixels = px(13.);
 pub const READING: Pixels = px(14.);
@@ -87,7 +86,6 @@ pub const NOTE_WIDTH: Pixels = px(280.);
 pub const DIALOG_WIDTH: Pixels = px(520.);
 /// A question before something happens.
 pub const QUESTION: Pixels = px(400.);
-/// The list of keyboard shortcuts.
 pub const SHORTCUTS: Pixels = px(380.);
 /// The search, with the sizes of Tallwatch's command palette: a field and a list on one tray, and the keys below.
 pub const PALETTE: Pixels = px(576.);

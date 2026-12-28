@@ -103,7 +103,6 @@ pub struct Many {
     pub rest: String,
 }
 
-/// Many files read and searches in one line.
 pub fn looked(files: usize, searches: usize, running: bool) -> Many {
     let times = match searches {
         1 => "once".into(),

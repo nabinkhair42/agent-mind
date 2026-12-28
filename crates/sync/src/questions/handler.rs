@@ -20,7 +20,6 @@ use tokio::sync::watch;
 /// The bytes of pictures, and None for one that is gone.
 pub type Pictures = Result<Vec<Option<Vec<u8>>>, String>;
 
-/// What one computer can do right now.
 #[derive(Debug, Default, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Live {
     /// Running sessions only.
@@ -30,7 +29,6 @@ pub struct Live {
     /// The name of the project in each of the folders. A computer with an older AgentMind names none.
     #[serde(default)]
     pub projects: Vec<String>,
-    /// Agents installed on the computer.
     pub agents: Vec<String>,
     /// It can list the files of a project and move follow-ups in its queue. An older AgentMind cannot, and would only hang
     /// up when it is asked.
@@ -170,7 +168,6 @@ pub struct Paused {
     pub until: Option<i64>,
 }
 
-/// The files that a session changed, and what was compared to find them.
 pub struct Changed {
     pub folder: PathBuf,
     pub scope: Scope,
@@ -181,7 +178,6 @@ pub struct Changed {
 #[derive(Debug, Default, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Work {
-    /// The graph's id of the message there.
     pub message: String,
     pub worked: bool,
     /// The title of what it thought, for how many milliseconds, and whether there is more to read.
@@ -202,7 +198,6 @@ pub trait Handler: Send + Sync + 'static {
     fn follow_up(&self, _session: &str, _text: &str, _choice: &Choice, _sender: &Peer) -> Result<String, String> {
         Err(NOT_ACCEPTED.into())
     }
-    /// Starts a task and returns the new session id. `folder` and `agent` are ones `live` listed.
     fn new_task(
         &self,
         _agent: &str,
@@ -336,7 +331,6 @@ pub trait Handler: Send + Sync + 'static {
     fn move_follow_up(&self, _queued: &str, _before: Option<&str>, _sender: &Peer) -> Result<(), String> {
         Err(NOT_ACCEPTED.into())
     }
-    /// The requests that a teammate took and whose end the app wants to know.
     fn unanswered(&self, _computer: &str) -> Vec<String> {
         Vec::new()
     }
@@ -345,7 +339,6 @@ pub trait Handler: Send + Sync + 'static {
 
 impl Handler for () {}
 
-/// What became of a follow-up on the computer that has the session.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum Fate {
     Waits,
@@ -353,10 +346,8 @@ pub enum Fate {
     /// older AgentMind would understand nothing of an answer with it.
     #[serde(skip)]
     Joined,
-    /// The agent has it.
     Sent,
     /// A sentence says why the agent does not.
     Failed(String),
-    /// It is not in the queue there any more.
     Gone,
 }

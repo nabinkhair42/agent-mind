@@ -78,9 +78,7 @@ pub struct Terminal {
     folder: PathBuf,
     more: Environment,
     state: State,
-    /// Starts the shell and then hears from it.
     work: Task<()>,
-    /// The person has typed in this shell.
     typed: bool,
     /// What `run` types when the shell is there.
     first: Option<String>,
@@ -131,7 +129,6 @@ impl Terminal {
         }
     }
 
-    /// Ends the shell and what runs in it.
     pub fn end(&mut self, cx: &mut Context<Self>) {
         (self.state, self.work) = (State::Ended, Task::ready(()));
         cx.emit(Ended);
@@ -161,7 +158,6 @@ impl Terminal {
         self.shell().map_or(TermMode::NONE, |shell| *shell.screen.lock().mode())
     }
 
-    /// It was drawn with so much room.
     fn fit(&mut self, size: Size, dark: bool, cx: &mut Context<Self>) {
         let changed = self.size.replace(size) != Some(size);
         match &self.state {

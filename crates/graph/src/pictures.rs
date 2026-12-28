@@ -26,17 +26,12 @@ use std::time::Duration;
 const SIGN: &str = "[Picture]";
 /// Longest row that is read for its pictures. An agent takes a few MB at most.
 const ROW: u64 = 200_000_000;
-/// Stands before the path of a copy in the text for the agent.
 pub(crate) const LINE: &str = "Picture: ";
-/// The names that we give, as a pattern.
 pub(crate) const OURS: &str = r"agentmind-[0-9a-f]{32}\.(?:png|jpg|gif|webp)";
-/// How large a picture can be, and how many one message can have.
 pub const LARGEST: u64 = 20_000_000;
 pub const MOST: usize = 10;
-/// How long a copy is kept.
 pub(crate) const KEPT: Duration = Duration::from_secs(30 * 24 * 60 * 60);
 
-/// How many pictures a message has, and its words.
 pub fn split(body: &str) -> (usize, &str) {
     let (mut count, mut words) = (0, body);
     while let Some(rest) = words.strip_prefix(SIGN).filter(|rest| rest.is_empty() || rest.starts_with('\n')) {
@@ -45,7 +40,6 @@ pub fn split(body: &str) -> (usize, &str) {
     (count, words)
 }
 
-/// What a list or a title says for a message.
 pub fn words(body: &str) -> &str {
     match split(body) {
         (count, "") if count > 0 => "Picture",
@@ -78,7 +72,6 @@ pub(crate) fn end(bytes: &[u8]) -> Option<&'static str> {
     }
 }
 
-/// The folder of our copies.
 pub fn folder(data: &Path) -> PathBuf {
     data.join("pictures")
 }
@@ -121,7 +114,6 @@ pub(crate) fn save(folder: &Path, name: &str, bytes: &[u8]) -> Res<String> {
     Ok(path.to_str().ok_or("the data folder has a name that is no text")?.into())
 }
 
-/// Whether we gave a picture this name.
 fn given(name: &str) -> bool {
     static NAME: LazyLock<regex::Regex> =
         LazyLock::new(|| regex::Regex::new(&format!("^{OURS}$")).expect("a valid pattern"));
@@ -172,7 +164,6 @@ pub fn clean_up(data: &Path) {
     }
 }
 
-/// The copies of the pictures that a person sent in a session of this computer, read from its transcript.
 pub fn copies_of(conn: &Connection, session: &str) -> Res<Vec<PathBuf>> {
     let sql = "SELECT n.rowid FROM edge e JOIN node n ON n.id = e.src WHERE e.dst = ?1 AND e.rel = 'said_in' AND n.label = 'user' AND n.body LIKE ?2";
     let sent = conn
@@ -182,7 +173,6 @@ pub fn copies_of(conn: &Connection, session: &str) -> Res<Vec<PathBuf>> {
     let mut all = Vec::new();
     for message in sent {
         let Some(place) = place(conn, message)? else { continue };
-        // A transcript that is gone names none.
         let read = place.read().unwrap_or_default().into_iter();
         // Never a file of the person's own.
         all.extend(
@@ -253,7 +243,6 @@ pub(crate) fn unnamed(text: &str) -> Cow<'_, str> {
     }
 }
 
-/// One picture as a row names it.
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Named<'a> {
     /// Base64, also with `data:image/png;base64,` before it.
@@ -356,15 +345,12 @@ pub enum Picture {
     Gone,
 }
 
-/// Where the pictures of one message are.
 pub struct Place {
     agent: Agent,
     /// The newest first. Which of them has the message is only known by a look.
     paths: Vec<String>,
     key: String,
-    /// How many pictures the message has.
     count: usize,
-    /// The data folder, for our own copies.
     data: PathBuf,
 }
 

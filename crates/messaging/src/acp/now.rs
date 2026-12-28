@@ -30,14 +30,11 @@ const AT_WORK: Duration = Duration::from_secs(10 * 60);
 /// Copilot tells of a command in the background only that it began, so its program is kept so long for it.
 const SERVES: Duration = Duration::from_secs(12 * 3600);
 
-/// What the graph of this computer has to know about a session, see `acp::settle`.
 #[derive(Debug, PartialEq)]
 pub enum Note {
-    /// The agent started on the follow-up with this key.
     Read(String),
     /// It did not take the one with this key after all, or nobody knows it, for this reason.
     Unread(String, String),
-    /// Its turn ended with an error, for this reason.
     Failed(String),
     /// Only for the log: its program, and that a stop had to end it.
     Log(Happened, String),
@@ -46,7 +43,6 @@ pub enum Note {
 }
 
 struct Asked {
-    /// The number that the agent gave its request.
     request: Value,
     what: Wants,
 }
@@ -54,18 +50,15 @@ struct Asked {
 enum Wants {
     /// To use a tool, with the answers for yes and no when there are just these.
     Tool(Option<[String; 2]>),
-    /// Words, as a form with these params.
     Form(Permission, Value),
 }
 
-/// What a request of the agent gets.
 pub struct Given {
     pub request: Value,
     pub result: Value,
 }
 
 impl Asked {
-    /// Nobody answers it any more.
     fn cancel(self) -> Given {
         let result = match self.what {
             Wants::Tool(_) => json!({"outcome": {"outcome": "cancelled"}}),
@@ -89,17 +82,14 @@ impl Asked {
 pub struct Prompt {
     /// Its key and its words, until the agent starts on it.
     pub waits: Option<(String, String)>,
-    /// It went into a turn that ran.
     pub steers: bool,
     /// Whoever gave it waits for its first sign, and hears then that it was refused.
     pub watched: bool,
 }
 
-/// The words or the thought that the agent tells just now.
 struct Piece {
     id: String,
     thought: bool,
-    /// So far.
     text: String,
 }
 
@@ -107,32 +97,25 @@ pub struct Now {
     provider: &'static Provider,
     pub id: String,
     pub images: bool,
-    /// Whether its server makes copies of a session.
     pub copies: bool,
     pub steers: Steers,
     pub replays: bool,
     /// The person turned the checks off.
     pub free: bool,
-    /// The options that the server names: the model, how hard it thinks, the mode and others.
     options: Vec<Value>,
-    /// Older forms of the same.
     older: Value,
     pub commands: Vec<Command>,
-    /// The name of the turn that runs.
     pub turn: Option<String>,
     turns: u64,
     /// The agent began the turn by itself, for example because a command in the background ended.
     pub own: bool,
-    /// When it told something last.
     pub sign: Instant,
-    /// Somebody ends the turn.
     pub stops: bool,
     /// AgentMind itself ends the program.
     pub closes: bool,
     /// AgentMind's own folder, where it stands that a turn runs. None for a session that is only there to be asked.
     pub data: Option<PathBuf>,
     pub prompts: HashMap<u64, Prompt>,
-    /// The last prompt that failed.
     pub failed: Option<(u64, Failed)>,
     /// The follow-ups that Kiro or Grok Build has for the running turn, by its own ids. None: it read one that nobody named yet.
     steered: HashMap<String, Option<String>>,
@@ -190,7 +173,6 @@ impl Now {
         }
     }
 
-    /// Whether the agent has not started on a prompt.
     pub fn waits(&self, number: u64) -> bool {
         self.prompts.get(&number).is_some_and(|prompt| prompt.waits.is_some())
     }
@@ -240,7 +222,6 @@ impl Now {
         self.tell(Did::Turn(name));
     }
 
-    /// Only a turn is told.
     fn tell(&mut self, did: Did) {
         if self.turn.is_some() {
             self.heard.tell(did, now());
@@ -254,7 +235,6 @@ impl Now {
         }
     }
 
-    /// The agent has what was sent to it.
     fn starts(&mut self, number: u64) {
         if let Some((key, words)) = self.prompts.get_mut(&number).and_then(|prompt| prompt.waits.take()) {
             if let Some(log) = &self.log {
@@ -363,7 +343,6 @@ impl Now {
         Vec::new()
     }
 
-    /// Whether something that its agent started needs the program.
     pub fn serves(&self) -> bool {
         !self.behind.is_empty() || self.began_behind.is_some_and(|at| at.elapsed() < SERVES)
     }
@@ -411,7 +390,6 @@ impl Now {
         });
     }
 
-    /// The words or the thought are whole.
     fn whole(&mut self) {
         let Some(Piece { id, thought, text }) = self.piece.take() else { return };
         if let Some(log) = self.log.as_ref().filter(|_| !thought) {
@@ -420,7 +398,6 @@ impl Now {
         self.tell(Did::Ends(id));
     }
 
-    /// Takes in what is new about a tool call, and returns all that is known.
     fn call(&mut self, news: &Value) -> (String, Value, bool) {
         let id = tool_id(&news["toolCallId"]);
         let known = self.tools.entry(id.clone()).or_insert_with(|| json!({}));
@@ -498,7 +475,6 @@ impl Now {
         Some(Given { request, result })
     }
 
-    /// All that the agent asks counts no more.
     pub fn withdraw(&mut self) -> Vec<Given> {
         let asks = std::mem::take(&mut self.asks);
         asks.keys().for_each(|id| self.tell(Did::Ends(id.clone())));
@@ -589,7 +565,6 @@ impl Now {
     }
 }
 
-/// A random name for a question.
 fn name() -> String {
     format!("ask-{:016x}", RandomState::new().build_hasher().finish())
 }

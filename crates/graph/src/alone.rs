@@ -3,7 +3,6 @@
 
 use std::path::Path;
 
-/// The folder that holds theirs.
 pub const HOME: &str = "AgentMind";
 
 /// The name of that project, as the graph has it. It is `local/`, because it means nothing to other computers.

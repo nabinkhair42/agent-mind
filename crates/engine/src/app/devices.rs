@@ -52,7 +52,6 @@ impl App {
         self.team.change(async |team| team.invite().await)
     }
 
-    /// What became of an invite made here.
     pub fn invited(&self, invite: &str) -> Reply<Invited> {
         self.team.change(async |team| team.invited(invite).await)
     }
@@ -139,7 +138,6 @@ impl App {
         done
     }
 
-    /// The name teammates see for this computer.
     pub fn name(&self) -> Reply<String> {
         let first = sync::first_name();
         sync::name(&self.graph()?.store(), first).map_err(text)

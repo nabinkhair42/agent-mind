@@ -59,7 +59,6 @@ impl Lab {
         fs::write(self.root.join(name), text).unwrap();
     }
 
-    /// A finished session, whose transcript ends with these rows.
     fn finished(&mut self, more: &[Value]) -> String {
         self.count += 1;
         let id = format!("99999999-0000-4000-8000-{:012}", self.count);
@@ -83,7 +82,6 @@ impl Lab {
         live_sessions(&self.store, &self.homes, Agent::Claude).unwrap().into_iter().find(|live| live.session == id)
     }
 
-    /// Waits until the session is as `wanted` says.
     fn until(&self, id: &str, wanted: impl Fn(Option<&LiveSession>) -> bool) -> Option<LiveSession> {
         let began = Instant::now();
         loop {
@@ -100,7 +98,6 @@ impl Lab {
         self.until(id, |live| live.is_none_or(|live| live.busy == Some(false)));
     }
 
-    /// Sends words, and waits until Claude Code is through with them.
     fn says(&self, id: &str, text: &str) {
         enqueue(&self.store, id, text).unwrap();
         assert_eq!(self.deliver(), 1, "{text}: {:?}", self.last(id));
@@ -115,7 +112,6 @@ impl Lab {
         self.read("starts").lines().count()
     }
 
-    /// What a page of the session hears until `enough` says so.
     fn hears(&self, id: &str, enough: impl Fn(&Did) -> bool) -> Vec<Did> {
         let (mut all, began) = (Vec::new(), Instant::now());
         let mut tell = |did: Option<(Did, i64)>| {

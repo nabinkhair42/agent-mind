@@ -49,7 +49,6 @@ const TIMES: Times =
 #[derive(Debug, Default, Clone, PartialEq)]
 pub struct Nearby {
     pub step: Step,
-    /// In the order in which they were found.
     pub found: Vec<Found>,
     /// There are more computers than `found` shows.
     pub full: bool,
@@ -62,18 +61,15 @@ pub struct Nearby {
 /// A computer that looks too.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Found {
-    /// Names it for `connect`. It changes each time that computer looks.
     pub id: String,
     /// What it calls itself, with its digits hidden. Nothing has proved that the name is true.
     pub name: String,
-    /// The team already has a computer with this name.
     pub same_name: bool,
 }
 
 /// How far connecting to one of them is. Only one is connected at a time.
 #[derive(Debug, Default, Clone, PartialEq)]
 pub enum Step {
-    /// Nobody is being connected.
     #[default]
     Looking,
     /// Waits for the computer with this id to show a code.
@@ -85,7 +81,6 @@ pub enum Step {
         there: usize,
         /// How many computers this one ever removed. They will be out of the other team too.
         removed: usize,
-        /// How many wrong codes were typed in this attempt.
         wrong: usize,
     },
     /// Another computer called, and the person there types the code that this one shows. The name of that computer is not
@@ -93,7 +88,6 @@ pub enum Step {
     Showing { code: String, here: usize, there: usize, removed: usize },
     /// The code was right. From here on it finishes by itself, also when the page is closed.
     Connecting,
-    /// Both are in one team now.
     Connected {
         /// The names of computers that dropped out of the team, because the other side had removed them.
         dropped: Vec<String>,
@@ -104,7 +98,6 @@ pub enum Step {
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Why {
-    /// The code was wrong too often.
     WrongCode,
     NoAnswer,
     /// It is connecting with somebody already.
@@ -122,9 +115,7 @@ pub enum Why {
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Over {
-    /// Ten minutes have passed.
     Time,
-    /// Three codes were wrong.
     Attempts,
     /// This computer cannot look for others. The reason, as a sentence.
     Broken(String),
@@ -164,7 +155,6 @@ impl Looking {
         now
     }
 
-    /// Calls a computer from the list.
     pub fn connect(&self, id: &str) {
         self.press(Press::Connect(id.into()));
     }
@@ -210,7 +200,6 @@ impl Shown {
         held(&self.now).step == Step::Connecting
     }
 
-    /// No further guess is allowed.
     fn used_up(&self) -> bool {
         self.guesses.load(Ordering::SeqCst) >= MAX_TRIES
     }

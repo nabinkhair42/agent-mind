@@ -5,7 +5,6 @@ use agentmind::store::Store;
 use iroh::{Endpoint, EndpointAddr, RelayUrl, TransportAddr};
 use std::collections::HashSet;
 
-/// Where this computer can be reached now.
 pub(crate) fn address(endpoint: &Endpoint) -> EndpointAddr {
     let addr = endpoint.addr();
     EndpointAddr::from_parts(addr.id, best_first(addr).take(MAX_ADDRESSES))

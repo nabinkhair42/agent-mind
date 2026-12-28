@@ -22,7 +22,6 @@ pub struct Commits {
     selected: usize,
     /// The pointer is over the list, so the selected row is lit.
     pointed: bool,
-    /// The one whose changes are shown.
     open: Option<Commit>,
     changes: Entity<Changes>,
     focus: FocusHandle,
@@ -52,7 +51,6 @@ impl Commits {
         }
     }
 
-    /// Another session: nothing of the one before stays.
     pub fn clear(&mut self, cx: &mut Context<Self>) {
         self.list = None;
         self.open = None;

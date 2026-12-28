@@ -82,7 +82,6 @@ fn press(keys: &str, cx: &mut VisualTestContext) {
     }
 }
 
-/// Goes on with Tab until this has the keyboard.
 fn tab_to(what: &str, cx: &mut VisualTestContext) {
     let mut seen = Vec::new();
     for _ in 0..60 {

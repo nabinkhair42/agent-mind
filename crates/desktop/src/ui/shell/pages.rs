@@ -124,7 +124,6 @@ impl Shell {
         self.tabs.iter().filter(|tab| Some(&tab.read(cx).session().project) == project.as_ref()).cloned().collect()
     }
 
-    /// Tells the pages which tabs there are, and what their sessions do now.
     pub(super) fn list_tabs(&self, cx: &App) {
         let known = self.shared.sessions.borrow();
         let now = |tab: &Entity<SessionView>| {

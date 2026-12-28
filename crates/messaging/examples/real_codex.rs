@@ -22,7 +22,6 @@ use std::process::{Command, Stdio, exit};
 use std::time::{Duration, Instant};
 use std::{env, fs};
 
-/// Its name and what it does.
 type Check = (&'static str, fn(&mut Lab));
 
 const LONGEST: Duration = Duration::from_secs(90);
@@ -44,7 +43,6 @@ fn main() {
     end_ours();
 }
 
-/// Starts the real program, and writes down what goes in and out.
 fn stands_in(args: &[String]) -> i32 {
     let root = PathBuf::from(env::var("REAL_ROOT").unwrap());
     let mut real = Command::new(env::var("REAL_CODEX").unwrap());
@@ -85,7 +83,6 @@ fn stands_in(args: &[String]) -> i32 {
     child.wait().unwrap().code().unwrap_or(1)
 }
 
-/// The transcript whose name holds this id.
 fn find(folder: &Path, id: &str) -> Option<PathBuf> {
     fs::read_dir(folder).into_iter().flatten().flatten().find_map(|entry| {
         let path = entry.path();
@@ -160,7 +157,6 @@ impl Lab {
         all.into_iter().find(|live| live.session == id)
     }
 
-    /// Waits until the session is as `wanted` says, and prints how long that took.
     fn until(&self, id: &str, what: &str, wanted: impl Fn(Option<&LiveSession>) -> bool) {
         let began = Instant::now();
         while began.elapsed() < LONGEST {
@@ -207,7 +203,6 @@ impl Lab {
         all
     }
 
-    /// Stops the turn that runs, and prints how long that took.
     fn stops(&self, id: &str) {
         let heard = self.hears(id, |did| matches!(did, Did::Turn(_)));
         let turn = heard.into_iter().find_map(|did| if let Did::Turn(turn) = did { Some(turn) } else { None });
@@ -217,7 +212,6 @@ impl Lab {
         self.until(id, "it does nothing any more", |live| live.is_none_or(|live| live.busy == Some(false)));
     }
 
-    /// What the log of AgentMind has about a session.
     fn log(&self, id: &str) {
         let all = events(&self.store, Some(id), 0).unwrap();
         let lines: Vec<_> = all.iter().rev().map(|event| format!("{:?}", event.what)).collect();
@@ -245,7 +239,6 @@ fn stops(lab: &mut Lab) {
     let id = lab.begins(COUNT);
     std::thread::sleep(Duration::from_secs(4));
     lab.stops(&id);
-    // A stop in the middle of a command.
     lab.sends(&id, "Run exactly this command and nothing else: sleep 50");
     let ran = |did: &Did| matches!(did, Did::Uses { .. } | Did::Wants(_) | Did::Over);
     let heard = lab.hears(&id, ran);

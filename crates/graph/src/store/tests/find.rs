@@ -1,5 +1,3 @@
-//! A session is found, looked at, mentioned and handed over.
-
 use super::*;
 use crate::ingest::Agent;
 
@@ -13,7 +11,6 @@ fn stored_text_cannot_pass_for_a_result() {
         assert!(answer.split(is_line_end).all(ours), "{answer}");
         assert!(answer.contains("> title: coupon") && answer.contains("> computer: this computer"), "{answer}");
     }
-    // A teammate's session shows whose it is, also when another one has the same name.
     let mut store = graph(&[("@1/s", "", &now())], "");
     store.update_team(&["ben".into(), "eve".into()], &[]).unwrap();
     store.name_peer("ben", forged).unwrap();
@@ -488,7 +485,6 @@ fn a_look_at_a_session_says_what_it_does_and_what_was_said_last() {
     );
     assert_eq!(store.read("gone", None, "me", "agentmind").unwrap(), NOTHING);
 
-    // What waits for it, and why.
     store.conn.execute_batch("CREATE TABLE follow_up(id INTEGER PRIMARY KEY, session, text, status, place, told, sender, again); INSERT INTO follow_up(id, session, text, status, place) VALUES (1, 'a', '', 'sent', NULL), (2, 'a', 'Then the docs', 'waiting', NULL), (3, 'a', 'x', 'waiting', 1)").unwrap();
     turns::stops(&store.conn, "a", turns::Why::Stopped).unwrap();
     let look = store.read("a", None, "me", "agentmind").unwrap();

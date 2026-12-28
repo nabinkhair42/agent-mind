@@ -22,7 +22,6 @@ const SEVERAL: [(Agent, &str); 2] = [(Agent::Claude, "CLAUDE_CONFIG_DIR"), (Agen
 pub const MAX_NAME: usize = 30;
 /// What the account is called that an agent has anyway, until it is known whose it is.
 pub const USUAL: &str = "Default";
-/// The same for one that was added.
 const NEW: &str = "New account";
 
 pub fn variable(agent: Agent) -> Option<&'static str> {
@@ -52,7 +51,6 @@ pub struct Who {
 #[error("The account of this session was removed from AgentMind.")]
 pub struct Removed;
 
-/// One of the accounts of an agent, as the window names it.
 #[derive(Clone, PartialEq, Debug)]
 pub struct Login {
     /// None is the one that the agent has anyway.
@@ -72,7 +70,6 @@ impl Login {
         Self { id, name, given: !given.is_empty(), who, empty: false }
     }
 
-    /// Whether anything tells whose it is.
     pub fn known(&self) -> bool {
         self.given || self.who != Who::default()
     }
@@ -82,7 +79,6 @@ impl Login {
         if self.given || self.who.name.is_empty() { &self.name } else { &self.who.name }
     }
 
-    /// The address, unless it is the title already.
     pub fn email(&self) -> Option<&str> {
         Some(&*self.who.email).filter(|email| !email.is_empty() && *email != self.title())
     }
@@ -137,7 +133,6 @@ impl Accounts {
     }
 }
 
-/// Held while the list changes.
 static CHANGING: Mutex<()> = Mutex::new(());
 
 fn list(data: &Path) -> PathBuf {
@@ -154,7 +149,6 @@ fn logins(data: &Path) -> Value {
     fs::read(data.join("logins.json")).ok().and_then(|text| serde_json::from_slice(&text).ok()).unwrap_or_default()
 }
 
-/// The name that the person gave the usual account.
 fn given(logins: &Value, agent: Agent) -> &str {
     logins[agent.name()]["given"].as_str().unwrap_or_default()
 }
@@ -319,7 +313,6 @@ pub fn by_session(conn: &Connection) -> rusqlite::Result<HashMap<String, Login>>
     Ok(found)
 }
 
-/// AgentMind's folder, from its graph.
 fn folder_of(conn: &Connection) -> Option<&Path> {
     Path::new(conn.path()?).parent().filter(|path| !path.as_os_str().is_empty())
 }
@@ -377,7 +370,6 @@ mod tests {
         assert_eq!(of(&data, &transcript).unwrap().unwrap().name, "client");
         assert_eq!(of(&data, Path::new("/home/ana/.claude/projects/shop/a.jsonl")), Ok(None));
 
-        // Whose login it is stands beside a given name, and in place of one that nobody gave.
         let shown = || {
             let logins = Accounts::read(&data).logins(Agent::Claude);
             logins.iter().map(|login| (login.name.clone(), login.full())).collect::<Vec<_>>()

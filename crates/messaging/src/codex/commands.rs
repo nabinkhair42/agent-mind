@@ -60,14 +60,11 @@ pub(super) fn listed(answer: &Value) -> Vec<Command> {
     found
 }
 
-/// What Codex gets for a follow-up.
 pub(super) enum Said<'a> {
     Words(Cow<'a, str>),
-    /// A command with a request of its own.
     Asks(&'static str, Value),
 }
 
-/// Reads a follow-up that can begin with a command. `listed` are those that the session has.
 pub(super) fn said<'a>(session: &str, text: &'a str, listed: impl FnOnce() -> Vec<Command>) -> Res<Said<'a>> {
     offered(text, listed)?;
     let Some((name, rest)) = command(text) else { return Ok(Said::Words(text.into())) };

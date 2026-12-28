@@ -1,5 +1,3 @@
-//! What the transcripts of each agent look like.
-
 use super::*;
 
 #[test]
@@ -41,7 +39,6 @@ fn a_transcript_says_why_the_next_follow_up_has_to_wait() {
     let (dir, mut store) = setup("turns");
     let mut ingester = Ingester::new();
     let clock = std::cell::Cell::new(0);
-    // Each row a second later than the one before.
     let mut read = |agent: Agent, id: &str, path: &Path, row: Value| {
         clock.set(clock.get() + 1);
         let mut row = row;

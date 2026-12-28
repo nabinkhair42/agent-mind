@@ -14,7 +14,6 @@ use gpui_kit::*;
 pub struct Choice {
     pub id: String,
     pub name: SharedString,
-    /// Quiet words after the name.
     pub note: Option<SharedString>,
     pub icon: Icon,
     pub disabled: bool,
@@ -123,7 +122,6 @@ impl ListDelegate for Choices {
     }
 }
 
-/// The person chose something.
 pub struct Chosen;
 
 pub struct Picker {
@@ -199,7 +197,6 @@ impl Picker {
         cx.notify();
     }
 
-    /// Other rows, and which one is chosen now.
     pub fn offer(&mut self, all: Vec<Choice>, chosen: Option<String>, cx: &mut Context<Self>) {
         self.list.update(cx, |list, cx| {
             let choices = list.delegate_mut();
@@ -314,7 +311,6 @@ fn rows(this: &Entity<Picker>, cx: &mut App) -> Vec<Row> {
     choices.all.iter().map(row).collect()
 }
 
-/// How the button of a menu looks.
 #[derive(Clone, Copy, Default)]
 pub struct Looks {
     pub bright: bool,
@@ -323,7 +319,6 @@ pub struct Looks {
     pub disabled: bool,
 }
 
-/// The quiet button that a menu opens from.
 pub fn button(
     name: &'static str,
     icon: Icon,

@@ -25,7 +25,6 @@ use std::sync::Arc;
 use std::time::Duration;
 
 impl Composer {
-    /// The button for the one thing that can be done about what the line says.
     pub(super) fn step_button(&self, step: Step, session: &Session, cx: &mut Context<Self>) -> Option<AnyElement> {
         let path = session.folder.clone().filter(|_| session.computer.is_none());
         Some(match step {
@@ -86,7 +85,6 @@ struct Now {
     /// A waiting follow-up is in the box.
     editing: bool,
     open: bool,
-    /// There is no text.
     empty: bool,
     /// Good to know before sending, or why the session takes nothing.
     sentence: Option<String>,
@@ -116,7 +114,6 @@ fn computer(session: &Session) -> Option<Div> {
 }
 
 impl Composer {
-    /// There is no folder left in which an agent could go on.
     fn is_gone(session: &Session) -> bool {
         session.removed.is_some() || session.blocked.as_deref().and_then(Blocked::named) == Some(Blocked::FolderGone)
     }
@@ -153,7 +150,6 @@ impl Composer {
         Some(quiet_line(notice, step.into_iter().chain(account).collect(), cx))
     }
 
-    /// Who receives the text: a menu, or only words where nothing can be chosen.
     fn doer(&self, now: &Now, cx: &Context<Self>) -> Option<AnyElement> {
         let some =
             matches!(&self.models, Some(Ok(models)) if now.open && !models.is_empty()) || !self.others().is_empty();
@@ -195,7 +191,6 @@ impl Composer {
         )
     }
 
-    /// The menu of the models and of the other agents.
     fn model(&self, now: &Now, cx: &Context<Self>) -> AnyElement {
         let session = &now.session;
         let agent = now.other.as_ref().map(|(agent, _)| *agent);
@@ -225,7 +220,6 @@ impl Composer {
             .into_any_element()
     }
 
-    /// What the agent may do: a menu, or only words where nothing can be chosen.
     fn rights(&self, now: &Now, cx: &Context<Self>) -> Option<AnyElement> {
         if now.other.is_some() || now.starting.is_some() {
             return None;
@@ -318,7 +312,6 @@ impl Composer {
         tipped(tip, send)
     }
 
-    /// Finds out whether the box has room for all its words.
     fn measure(this: &Entity<Self>, bounds: Bounds<Pixels>, cx: &mut App) {
         let narrow = bounds.size.width < theme::NARROW_BOX;
         // Later, because a page is drawn at this moment.

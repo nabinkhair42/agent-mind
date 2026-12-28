@@ -1,5 +1,3 @@
-//! Runs the programs of the agents: finds them, waits for what they print, and ends them.
-
 #[cfg(unix)]
 use super::QUICK;
 use super::SLOW;
@@ -45,7 +43,6 @@ pub(crate) fn run_with(
     run_set(program, args, &set, limit)
 }
 
-/// `set` changes the command before it starts.
 pub(crate) fn run_set(program: &str, args: &[&str], set: &dyn Fn(&mut Command), limit: Duration) -> Res<Output> {
     let mut child = launch(program, &|command| {
         command.args(args).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
@@ -127,7 +124,6 @@ pub(crate) fn end_all(program: u32, how: &str) {
     let _ = all.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).status();
 }
 
-/// The PATH of the user's shell, and when it was asked.
 #[cfg(unix)]
 pub(super) static SHELL_PATH: Mutex<Option<(Instant, String)>> = Mutex::new(None);
 

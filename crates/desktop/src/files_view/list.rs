@@ -91,11 +91,9 @@ impl FilesView {
 #[derive(Default)]
 pub(super) struct Rows {
     pub(super) tree: Arc<Tree>,
-    /// The folders that are open.
     open: HashSet<String>,
     rows: Vec<usize>,
     query: String,
-    /// The file that is shown.
     marked: Option<String>,
     selected: Option<IndexPath>,
 }

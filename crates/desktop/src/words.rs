@@ -45,7 +45,6 @@ pub fn with_account(name: &str, account: Option<&Login>) -> String {
     account.map_or(name.into(), |account| format!("{name} · {}", account.full()))
 }
 
-/// The button for that.
 pub fn go_on_as(login: &Login) -> String {
     format!("Continue with {}", login.name)
 }
@@ -69,7 +68,6 @@ pub fn without_checks(agent: Option<Agent>, here: bool) -> String {
     )
 }
 
-/// How hard a model thinks, from the agent's own word for it.
 pub fn effort(name: &str) -> String {
     let mut letters = name.chars();
     match name {
@@ -96,7 +94,6 @@ pub fn computer(session: &Session) -> Option<&str> {
     session.computer.as_deref()
 }
 
-/// That a session works in a worktree, and on which branch.
 pub fn worktree(session: &Session) -> Option<String> {
     Some(match &session.worktree.as_ref()?.branch {
         Some(branch) => format!("Worktree on {branch}"),
@@ -104,13 +101,11 @@ pub fn worktree(session: &Session) -> Option<String> {
     })
 }
 
-/// The name of a branch, from its full name in git.
 pub fn branch(name: &str) -> String {
     let short = ["refs/heads/", "refs/remotes/"].iter().find_map(|kind| name.strip_prefix(kind));
     if name == "HEAD" { "This commit".into() } else { shown_path(short.unwrap_or(name)) }
 }
 
-/// What the person should know before a worktree goes.
 pub fn removing(left: &Left) -> String {
     let files = (left.files > 0).then(|| {
         let (are, they) = if left.files == 1 { ("is", "it") } else { ("are", "they") };
@@ -190,7 +185,6 @@ pub fn project(name: &str) -> &str {
     }
 }
 
-/// Whether every word of a query is in the title or the project of a session.
 pub fn matches(query: &str) -> impl Fn(&Session) -> bool + use<> {
     let words: Vec<String> = query.to_lowercase().split_whitespace().map(String::from).collect();
     move |s| {
@@ -224,7 +218,6 @@ fn folder(session: &Session) -> Option<String> {
     session.folder.as_ref()?.file_name().map(|name| shown_path(&name.to_string_lossy()))
 }
 
-/// Why the session needs you, when it does.
 pub fn needs(session: &Session) -> Option<&str> {
     match &session.needs_you {
         Some(what) if !what.trim().is_empty() => Some(what),
@@ -304,7 +297,6 @@ pub fn gist(session: &Session) -> Option<(&str, bool)> {
     asks(session).map(|asks| (asks, true)).or((!line.is_empty()).then_some((line, false)))
 }
 
-/// The file with the folder it is in.
 pub fn short_path(path: &str) -> String {
     let parts: Vec<&str> = path.split(['/', '\\']).filter(|p| !p.is_empty()).collect();
     parts[parts.len().saturating_sub(2)..].join("/")
@@ -366,7 +358,6 @@ pub fn token_kinds(tokens: &Tokens) -> Vec<(&'static str, i64)> {
     kinds.into_iter().filter(|(_, n)| *n > 0).collect()
 }
 
-/// The name of a part of the context window.
 pub fn part(part: Part) -> &'static str {
     match part {
         Part::Files => "Files",
@@ -422,7 +413,6 @@ pub fn behind(session: &Session) -> Option<String> {
     }
 }
 
-/// How a sub-agent is doing.
 pub fn agent_state(state: SubAgentState) -> &'static str {
     match state {
         SubAgentState::Working => "Working",

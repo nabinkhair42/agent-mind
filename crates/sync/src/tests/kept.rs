@@ -3,7 +3,6 @@
 use super::*;
 use agentmind::live::Answer;
 
-/// Which connection waits for the next question to a computer.
 fn waits(team: &Team, id: &str) -> Option<usize> {
     let conn = held(&team.kept).get(id).map(|(conn, _)| conn.clone())?;
     conn.close_reason().is_none().then(|| conn.stable_id())

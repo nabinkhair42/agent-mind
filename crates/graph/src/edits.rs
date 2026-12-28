@@ -14,7 +14,6 @@ use std::sync::LazyLock;
 /// The most text that is kept of all files together.
 const MOST: usize = 32 << 20;
 
-/// One file, with what became of it in the end.
 #[derive(Clone, PartialEq, Debug)]
 pub struct Edited {
     /// As the agent named it.
@@ -24,7 +23,6 @@ pub struct Edited {
 
 #[derive(Clone, PartialEq, Debug)]
 pub enum What {
-    /// The agent wrote all of it.
     Whole(String),
     /// The places that it changed: what stood there, and what stands there now.
     Parts(Vec<(String, String)>),
@@ -61,14 +59,12 @@ pub fn wrote(conn: &Connection, sessions: &[String]) -> Result<Wrote> {
     Ok(Wrote(paths))
 }
 
-/// What one use of a tool does to a file.
 enum Act {
     Write(String),
     Change { old: String, new: String, all: bool },
     Delete,
 }
 
-/// One change of a file, by one use of a tool.
 struct Use {
     /// Of the use, which can turn out to have failed.
     id: String,
@@ -151,7 +147,6 @@ impl What {
     }
 }
 
-/// The ids of the uses of a tool that did not work.
 fn failures(agent: Agent, row: &Value, failed: &mut HashSet<String>) {
     match agent {
         Agent::Claude | Agent::Cline => {

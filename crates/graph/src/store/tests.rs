@@ -84,7 +84,6 @@ fn nodes_that_are_indexed_later_are_found_like_all_others() {
     );
     // Fails when the index is not what the nodes say.
     tx.execute("INSERT INTO node_fts(node_fts, rank) VALUES ('integrity-check', 1)", []).unwrap();
-    // What sub-agents said is left out, now and later, and removing it does no harm.
     index_later(&tx).unwrap();
     for text in ["iris", "jasmine"] {
         put_node(&tx, "g", "submessage", "user", text, "").unwrap();

@@ -60,7 +60,6 @@ impl Task {
     }
 }
 
-/// The tasks of one session, and how far its transcript was read.
 #[derive(Default)]
 pub struct Tasks {
     path: PathBuf,

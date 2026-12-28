@@ -196,7 +196,6 @@ const MODE: &str = "mode";
 const APPROVES: &str = "autoApprove";
 const ALL: &str = "autoApprove";
 
-/// A mode in the words of the editor, for a chat with these `values`.
 fn setting(mode: &str, values: &Value) -> Value {
     match mode {
         _ if modes::unchecked(mode) => json!({ APPROVES: ALL }),
@@ -473,12 +472,10 @@ fn copilot_id(chat: &Value) -> Option<String> {
     turns.rev().find_map(|turn| used_by(&turn["usage"]))
 }
 
-/// The same id in what one answer used.
 fn used_by(usage: &Value) -> Option<String> {
     usage["_meta"]["vscode.modelCall"]["sdkSessionId"].as_str().filter(|id| crate::is_id(id)).map(String::from)
 }
 
-/// A `file:` URI as a path.
 fn file_path(uri: &str) -> String {
     let path = uri.strip_prefix("file://").unwrap_or(uri);
     let (mut out, mut i) = (Vec::with_capacity(path.len()), 0);

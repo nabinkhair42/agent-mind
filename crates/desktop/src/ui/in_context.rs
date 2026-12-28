@@ -24,7 +24,6 @@ const NAMED: usize = 3;
 
 const ABOUT: &str = "The total is what the agent wrote down. The parts are worked out from the length of each text.";
 
-/// What the bars show.
 #[derive(Clone, Copy, PartialEq)]
 enum Shows {
     Added,
@@ -93,7 +92,6 @@ impl InContext {
         }));
     }
 
-    /// How full it is, and the whole window as one line.
     fn top(&self, found: &Breakdown, cx: &App) -> Div {
         let (theme, used) = (cx.theme(), found.used());
         let full = words::full(&Size { used, size: found.size });
@@ -140,7 +138,6 @@ impl InContext {
         Some(card.child(line(found, cx)).child(v_flex().children(rows)))
     }
 
-    /// Each kind as large as its share.
     fn map(&self, found: &Breakdown, cx: &App) -> Div {
         let theme = cx.theme();
         let used = found.used().max(1);
@@ -322,7 +319,6 @@ impl InContext {
     }
 }
 
-/// The whole window, with a piece for each part.
 fn line(found: &Breakdown, cx: &App) -> Div {
     let whole = found.size.unwrap_or_default().max(found.used()).max(1);
     let pieces = found.parts.iter().map(|(part, n)| {
@@ -345,7 +341,6 @@ fn title(name: &'static str, cx: &App) -> impl IntoElement + use<> {
         .child(name)
 }
 
-/// "Files: 69k tokens, 54.0%".
 fn said(part: Part, n: i64, used: i64) -> SharedString {
     format!("{}: {} tokens, {}", words::part(part), words::tokens(n), words::share(n, used)).into()
 }

@@ -14,7 +14,6 @@ use rusqlite::Transaction;
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
 
-/// The reader's place in one transcript.
 pub(crate) struct Pass {
     pub src: Source,
     /// The session everything is stored under. For a subagent, the one that started it.
@@ -30,7 +29,6 @@ pub(crate) struct Pass {
     pub(super) turn: Option<i64>,
     /// How the session's last turn went. Not kept for a sub-agent.
     pub last: Turn,
-    /// Every name that its rows gave the session.
     pub(crate) names: Vec<String>,
     /// What a rewritten transcript said before and has not repeated yet.
     pub(super) stale: HashSet<[String; 3]>,
@@ -42,7 +40,6 @@ pub(crate) struct Pass {
     pub(super) now_in: Option<String>,
     /// Whose row it is now, in a transcript of Copilot: the id of a sub-agent, or empty for the session.
     pub(super) whose: String,
-    /// The others of the same transcript.
     pub(super) aside: HashMap<String, copilot::Aside>,
     /// The call that starts the sub-agent of this row, and the first words of each, which Copilot can write twice.
     pub(super) asked: Value,

@@ -1,5 +1,3 @@
-//! What an agent asks the person before it goes on, and what they can answer.
-
 use super::line;
 use crate::models::is_id;
 use crate::steps::Kind;
@@ -10,7 +8,6 @@ use serde::{Deserialize, Serialize};
 #[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
 pub struct Permission {
     pub id: String,
-    /// It can be allowed or denied from here.
     pub open: bool,
     /// What a yes for the rest of the session allows, in the words of the agent, because it can be more than this one time.
     /// None where a yes counts only once, or would outlive the session.
@@ -40,11 +37,9 @@ pub struct AskedQuestion {
     /// Empty for a plan, which is the text of the `Permission`.
     pub text: String,
     pub choices: Vec<Choice>,
-    /// More than one choice can be taken.
     pub many: bool,
     /// It takes own words, in place of a choice or beside several.
     pub own: bool,
-    /// It can be left out.
     pub optional: bool,
 }
 
@@ -64,16 +59,13 @@ pub struct Said {
     pub words: String,
 }
 
-/// An answer as the agent gets it, see `Permission::told`.
 pub struct Told<'a> {
     pub question: &'a AskedQuestion,
-    /// The values of the choices.
     pub picked: Vec<&'a str>,
     pub words: &'a str,
 }
 
 impl AskedQuestion {
-    /// Whether this answers it.
     pub fn takes(&self, said: &Said) -> bool {
         let Said { picks, words } = said;
         let known = picks.iter().enumerate().all(|(n, ix)| *ix < self.choices.len() && !picks[..n].contains(ix));
@@ -84,10 +76,8 @@ impl AskedQuestion {
     }
 }
 
-/// What the person says to a [`Permission`].
 #[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
 pub enum Answer {
-    /// Yes, this once.
     Allow,
     /// Yes, and also to all that `Permission::lasting` says, for as long as the session lasts.
     AllowSession,
@@ -110,7 +100,6 @@ impl Permission {
         self.reads.extend(self.asks.drain(..).filter(|one| !one.text.is_empty()));
     }
 
-    /// Whether this answer was offered.
     pub fn takes(&self, answer: &Answer) -> bool {
         match answer {
             Answer::Allow | Answer::Deny => self.open,
@@ -119,12 +108,10 @@ impl Permission {
         }
     }
 
-    /// Whether it can be answered from here at all.
     pub fn answerable(&self) -> bool {
         self.open || !self.asks.is_empty()
     }
 
-    /// Whether the person looks at a plan.
     pub fn plan(&self) -> bool {
         self.asks.first().is_some_and(|one| one.text.is_empty())
     }

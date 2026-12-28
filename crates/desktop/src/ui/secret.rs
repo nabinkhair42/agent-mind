@@ -11,7 +11,6 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use std::ops::Range;
 
-/// Where the markers are in a text, each with the words that describe it.
 fn markers(text: &str) -> Vec<(Range<usize>, &str)> {
     let mut found = Vec::new();
     let mut from = 0;
@@ -29,7 +28,6 @@ fn markers(text: &str) -> Vec<(Range<usize>, &str)> {
     found
 }
 
-/// Whether something was taken out of this text.
 pub fn any(text: &str) -> bool {
     !markers(text).is_empty()
 }
@@ -62,7 +60,6 @@ fn bar(id: (&'static str, usize), name: &str, cx: &App) -> Stateful<Div> {
         )
 }
 
-/// One line of plain text, cut at the end when it does not fit.
 pub fn line(id: &'static str, text: &str, cx: &App) -> AnyElement {
     let markers = markers(text);
     if markers.is_empty() {
@@ -105,7 +102,6 @@ pub fn fading(id: &'static str, text: &str, room: Pixels, window: &Window, cx: &
     (div().min_w_0().overflow_hidden().whitespace_nowrap().child(shown).into_any_element(), true)
 }
 
-/// How much each letter near the end of the room has faded, from where each letter ends.
 fn fades(ends: impl Iterator<Item = (Range<usize>, Pixels)>, room: Pixels) -> Vec<(Range<usize>, f32)> {
     let fade = |x: Pixels| ((x - (room - theme::FADE)) / theme::FADE).min(1.);
     ends.map(|(at, x)| (at, fade(x))).filter(|(_, fade)| *fade > 0.).collect()
@@ -121,7 +117,6 @@ pub fn lines(id: &'static str, text: &str, most: usize, cx: &App) -> AnyElement 
     }
 }
 
-/// All of it, over as many lines as it takes.
 pub fn whole(id: &'static str, text: &str, cx: &App) -> AnyElement {
     let found = markers(text);
     if found.is_empty() {
@@ -198,7 +193,6 @@ fn plain_dollars(body: &str) -> String {
     out
 }
 
-/// Draws the markers in a message: in its sentences, in `inline code`, and in blocks of code.
 #[derive(Clone, Copy)]
 pub enum InMarkdown {
     Sentence,
@@ -276,18 +270,15 @@ impl MarkdownPlugin for InMarkdown {
 /// What a diff has in place of a marker. As wide as the bar behind it, and lower, so that nothing of it is seen.
 const IN_CODE: &str = "••••••••";
 
-/// Where a secret is in a line of a diff.
 #[derive(Clone, PartialEq, Debug)]
 struct Secret {
     /// In the file's line.
     at: Range<usize>,
     /// Where it begins in the drawn one.
     drawn: usize,
-    /// What it was.
     name: SharedString,
 }
 
-/// The secrets in one line of a diff.
 #[derive(Clone, PartialEq, Debug)]
 pub struct Cover {
     pub at: DiffLinePosition,
@@ -296,7 +287,6 @@ pub struct Cover {
     secrets: Vec<Secret>,
 }
 
-/// Makes the markers in a diff as short as their bars, and says where they are.
 pub fn in_diff(path: &str, diff: &str) -> (String, Vec<Cover>) {
     if !diff.contains("[secret removed") {
         return (diff.into(), Vec::new());
@@ -351,7 +341,6 @@ fn code_run(len: usize, cx: &App) -> TextRun {
     TextRun { len, font, color: black(), background_color: None, underline: None, strikethrough: None }
 }
 
-/// How many lines a line of code takes in this width.
 pub fn wrapped(line: &str, size: Pixels, wrap: Pixels, window: &Window, cx: &App) -> usize {
     let line = as_drawn(line);
     let run = code_run(line.len(), cx);

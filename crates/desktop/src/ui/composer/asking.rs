@@ -15,7 +15,6 @@ use gpui_kit::*;
 use std::cell::RefCell;
 use std::rc::Rc;
 
-/// What the person said to all of them.
 pub struct Answered(pub Vec<Said>);
 
 pub struct Asking {
@@ -25,13 +24,11 @@ pub struct Asking {
     said: Vec<Said>,
     /// They can be answered here, not only read.
     open: bool,
-    /// The one that is shown.
     at: usize,
     /// The choice that the keyboard is on.
     lit: Option<usize>,
     words: Entity<InputState>,
     focus: FocusHandle,
-    /// The answers are on their way.
     pub sent: bool,
     _watch: Subscription,
 }
@@ -102,12 +99,10 @@ impl Asking {
         self
     }
 
-    /// Whether it is about this question.
     pub fn asks(&self, id: &str, asks: &[AskedQuestion], open: bool) -> bool {
         self.id == id && self.open == open && self.asks == asks
     }
 
-    /// The keyboard goes to the choices, or to the words where there are none.
     pub fn focus(&self, window: &mut Window, cx: &mut Context<Self>) {
         if self.asks[self.at].choices.is_empty() {
             self.words.update(cx, |words, cx| words.focus(window, cx));
@@ -120,7 +115,6 @@ impl Asking {
         self.focus.contains_focused(window, cx) || self.words.focus_handle(cx).contains_focused(window, cx)
     }
 
-    /// Shows one of them, with what was said to it before.
     fn turn(&mut self, at: usize, window: &mut Window, cx: &mut Context<Self>) {
         (self.at, self.lit) = (at, self.said[at].picks.first().copied());
         let hint = match (self.is_plan(), self.asks[at].choices.is_empty()) {
@@ -171,7 +165,6 @@ impl Asking {
         cx.notify();
     }
 
-    /// Goes on to the next one, or answers after the last.
     fn next(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let said = self.now(cx);
         let last = self.at + 1 == self.asks.len();
@@ -196,7 +189,6 @@ impl Asking {
         }
     }
 
-    /// With the arrows, and from the last choice into the words.
     fn step(&mut self, back: bool, window: &mut Window, cx: &mut Context<Self>) {
         let (last, own) = (self.asks[self.at].choices.len() - 1, self.asks[self.at].own);
         self.lit = Some(match self.lit {
@@ -284,7 +276,6 @@ impl Asking {
             .test_support()
     }
 
-    /// Which of several this is, between the ways to the others.
     fn place(&self, said: &Said, cx: &Context<Self>) -> Option<impl IntoElement + use<>> {
         let (at, count) = (self.at, self.asks.len());
         let on = at + 1 < count && (!self.open || self.asks[at].takes(said));
@@ -335,7 +326,6 @@ fn card<T: Styled>(row: T, picked: bool, lit: bool, cx: &App) -> T {
     })
 }
 
-/// The round sign of one choice, or the square one of several.
 fn mark(many: bool, picked: bool, cx: &App) -> impl IntoElement {
     let theme = cx.theme();
     let inside = match (picked, many) {

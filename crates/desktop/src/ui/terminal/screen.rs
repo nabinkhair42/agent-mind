@@ -12,9 +12,7 @@ use alacritty_terminal::vte::ansi::{Color, CursorShape, NamedColor, Rgb};
 use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::*;
 
-/// How strong the faint text of a program is.
 const FAINT: f32 = 0.66;
-/// The space around the text.
 pub const AROUND: Pixels = px(10.);
 
 /// Letters of one kind beside each other, from this column on.
@@ -34,7 +32,6 @@ struct Look {
     struck: bool,
 }
 
-/// A background from one column to another.
 #[derive(Clone, PartialEq, Debug)]
 pub struct Fill {
     from: usize,
@@ -63,7 +60,6 @@ pub struct Screen {
     pub cursor: Option<Cursor>,
 }
 
-/// The colors of the page that a screen needs.
 #[derive(Clone, Copy)]
 pub struct Paint {
     pub dark: bool,
@@ -179,11 +175,9 @@ impl Look {
     }
 }
 
-/// The cell under the pointer.
 pub struct Under {
     pub line: usize,
     pub column: usize,
-    /// Which half of it.
     pub side: Direction,
 }
 
@@ -216,7 +210,6 @@ impl Letters {
         }
     }
 
-    /// The cell at a place in the window.
     pub fn at(&self, corner: Point<Pixels>, at: Point<Pixels>, size: Size) -> Under {
         let (x, y) = ((at.x - corner.x) / self.cell.width, (at.y - corner.y) / self.cell.height);
         let column = (x.max(0.) as usize).min(usize::from(size.columns) - 1);
@@ -373,7 +366,6 @@ pub fn clear<T>(term: &mut Term<T>) {
     grid.clear_history();
 }
 
-/// The first and the last cell of what is seen.
 pub fn seen<T>(term: &Term<T>, line: usize, column: usize) -> Place {
     alacritty_terminal::term::viewport_to_point(term.grid().display_offset(), Place::new(line, Column(column)))
 }

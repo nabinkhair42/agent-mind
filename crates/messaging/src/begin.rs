@@ -103,7 +103,6 @@ pub fn start_in(
     noted(store, agent, starts(homes, agent, folder, begins, text, choice))
 }
 
-/// The same, once the log has whether the session started.
 fn noted(store: &Store, agent: Agent, started: Res<String>) -> Res<String> {
     match &started {
         Ok(session) => note_of(&store.conn, Some(agent), session, What::Started, ""),
@@ -182,7 +181,6 @@ pub fn start_modes(agent: Agent) -> Vec<Mode> {
     if acp::speaks(agent) { acp::modes(agent) } else { modes::offered(agent) }
 }
 
-/// A finished session that can go on with a follow-up.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Again {
     pub agent: Agent,
@@ -303,7 +301,6 @@ pub fn copy_to(store: &Store, homes: &Homes, session: &str, account: Option<&Acc
     noted(store, Agent::Claude, copied())
 }
 
-/// Whether `fork` can go on from a session of this computer. `open` says that it is open now.
 pub fn copies(store: &Store, homes: &Homes, agent: Agent, session: &str, open: bool) -> Res<bool> {
     if let Some(copies) = crate::facts::copies_there(agent, open) {
         return Ok(copies);

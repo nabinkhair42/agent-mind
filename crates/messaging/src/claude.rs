@@ -55,7 +55,6 @@ const ASKS: &str = "default";
 pub(crate) const PLAN: &str = "plan";
 pub(crate) const MODE: &str = "--permission-mode";
 
-/// As `messaging::listen`.
 pub fn listen(data: &Path, session: &str, tell: &mut Tell) -> Res<bool> {
     match () {
         _ if account::asks(session) => account::listen(session, tell),
@@ -68,7 +67,6 @@ pub fn stop(data: &Path, own: Own, session: &str, turn: &str) -> Res<bool> {
     open::stop(data, own, session, turn)
 }
 
-/// Ends a command that an open session has in its background.
 pub fn end_task(data: &Path, session: &str, task: &str) -> Res<()> {
     crate::check_session(session)?;
     if !agentmind::models::is_id(task) {
@@ -87,7 +85,6 @@ pub fn permit(store: &Store, data: &Path, session: &str, id: &str, answer: &agen
     }
 }
 
-/// What each added account listed last, by its folder.
 static LISTED: Mutex<BTreeMap<PathBuf, Vec<Value>>> = Mutex::new(BTreeMap::new());
 
 /// What an added account listed. One that does not answer counts as it was, so it hides nothing of the others.
@@ -102,7 +99,6 @@ fn remembered(own: &Path, rows: Res<Vec<Value>>) -> Vec<Value> {
     }
 }
 
-/// What Claude Code lists for each account, by its folder.
 fn listed(data: &Path) -> Res<Vec<(Option<PathBuf>, Vec<Value>)>> {
     let ask = |own: Option<PathBuf>| match (claude_rows(own.as_deref(), &[]), &own) {
         // It does not say what else is open, and never will.
@@ -116,7 +112,6 @@ fn listed(data: &Path) -> Res<Vec<(Option<PathBuf>, Vec<Value>)>> {
     })
 }
 
-/// The open sessions: those that AgentMind runs, those that wait for a word about the account, and what Claude Code lists.
 pub fn sessions(store: &Store, data: &Path) -> Res<Vec<LiveSession>> {
     let Heard { facts, error } = facts(store, data);
     if let Some(error) = error {
@@ -386,7 +381,6 @@ fn can_start(data: &Path, session: &str, transcript: &Path) -> Res<()> {
     }
 }
 
-/// The mode of a session, and those that a follow-up can choose.
 pub fn choices(data: &Path, session: &str, transcript: &Path) -> modes::Modes {
     let (all, last) = (modes::offered(Agent::Claude), modes(transcript).unwrap_or_default());
     let runs = line::ours(session).and_then(|session| session.mode());
@@ -425,7 +419,6 @@ pub(crate) fn in_background(data: &Path, session: &str) -> bool {
     jobs(data).iter().any(|job| job == session)
 }
 
-/// All of these.
 pub(crate) fn jobs(data: &Path) -> Vec<String> {
     let rows = listed(data).unwrap_or_default();
     rows.iter()
@@ -540,17 +533,14 @@ pub(crate) fn turn_to(session: &str, mode: &str) -> Res<bool> {
     line::ours(session).map_or(Ok(false), |session| session.turn_to(mode).map(|()| true))
 }
 
-/// Whether a program of ours runs this session without checks.
 pub(crate) fn is_free(session: &str) -> bool {
     line::ours(session).is_some_and(|session| session.free())
 }
 
-/// What a new session begins from.
 #[derive(Clone, Copy, Default)]
 pub struct Begins<'a> {
     /// It is a copy of this one, which is named by its transcript when it is of another account.
     pub from: Option<&'a str>,
-    /// The teammate who starts it.
     pub sender: Option<&'a str>,
     /// The folder of its account, when the person added that one.
     pub own: Own<'a>,

@@ -13,7 +13,6 @@ use crate::team::told_agent;
 use crate::turns::{self, Why};
 use rusqlite::{OptionalExtension, Result, params};
 
-/// Before the number of such a piece of work.
 pub const TELL: &str = "tell:";
 
 /// Why nobody but its person can give a session work. A piece of work that ended so was refused, and did not fail.
@@ -32,7 +31,6 @@ const PATIENCE: i64 = 12;
 
 /// What a session here hears by itself of the work that it gave another one.
 pub struct Report {
-    /// The number of that work.
     pub number: i64,
     /// The agent's own id of the session that hears it.
     pub to: String,
@@ -41,7 +39,6 @@ pub struct Report {
     pub says: String,
 }
 
-/// How far a piece of work is.
 struct Stand {
     /// One of "Waiting", "Working", "Needs its person", "Answered", "Stopped", "Failed", "Refused" and "Removed".
     state: &'static str,
@@ -218,7 +215,6 @@ impl Store {
         Ok(states.offline(node) || states.silent_there(node, agent))
     }
 
-    /// What has to happen before a session begins with it.
     fn waits_for(&self, row: &Row, states: Option<&States>) -> Result<String> {
         let node = format!("session:{}", row.session);
         let Some(states) = states else {
@@ -255,7 +251,6 @@ impl Store {
         })
     }
 
-    /// How far a piece of work is, and what came of it.
     pub(super) fn tell(&self, number: i64, me: &str, program: &str) -> Result<String> {
         let Some(row) = self.told_row(number)? else {
             let known = "SELECT 1 FROM sqlite_sequence WHERE name = 'follow_up' AND seq >= ?1 AND NOT EXISTS (SELECT 1 FROM follow_up WHERE id = ?1)";
@@ -364,7 +359,6 @@ impl Store {
         Ok(reports)
     }
 
-    /// What a session that looks at another one gave it last, as a sentence.
     pub(super) fn told_last(&self, session: &str, me: &str, program: &str) -> Result<String> {
         let last = "SELECT id FROM follow_up WHERE session = ?1 AND told = 'session:' || ?2 AND sender IS NULL AND again IS NULL ORDER BY id DESC LIMIT 1";
         if me.is_empty() || !self.conn.table_exists(None, "follow_up")? {
@@ -380,7 +374,6 @@ impl Store {
         Ok(format!("You told it {TELL}{number}. {}. More: `{program} read {TELL}{number}`.\n", stand.state))
     }
 
-    /// What happens next with a piece of work that was just given, for the agent that gave it.
     pub fn tell_begins(&self, number: i64, program: &str) -> Result<String> {
         let Some(row) = self.told_row(number)? else { return Ok(String::new()) };
         let says = self.stand(number, &row, self.states()?.as_ref())?.says();
@@ -433,7 +426,6 @@ impl Store {
     }
 }
 
-/// The number of a piece of work, when that is what an agent names.
 pub(super) fn number(text: &str) -> Option<i64> {
     text.trim().strip_prefix(TELL)?.parse().ok()
 }

@@ -1,5 +1,3 @@
-//! Which project and folder a session belongs to, and which commits.
-
 use super::*;
 
 #[test]
@@ -161,7 +159,6 @@ fn tasks_without_a_project_stand_under_one() {
     assert_eq!(filed(&store), [none(1), none(2), none(3), "4 local/shop".into(), "5 local/notes".into()]);
     assert_eq!(column(&store, "SELECT id FROM node WHERE kind = 'project'").len(), 3);
     assert_eq!(column(&store, "SELECT id FROM node WHERE kind = 'file' AND label = 'index.html'").len(), 5);
-    // One of them becomes a project of its own, and the others stay.
     run_git(&files[1].0, &["remote", "add", "origin", "https://github.com/me/game.git"]);
     append(&files[1].1, format!("{}\n", edit(&files[1].0, "more.html")).as_bytes());
     read(&mut store);
@@ -179,7 +176,6 @@ fn sessions_move_with_the_name_of_their_project_and_with_nothing_else() {
     let said =
         |cwd: &Path, text: &str| json!({"type":"user","timestamp":now(&store),"cwd":cwd,"message":{"content":text}});
     let file = |name: &str, n: u8| dir.join(name).join(format!("{n}{}.jsonl", &A[1..]));
-    // The third worked in two folders, and has a transcript for each.
     write(&file("shop", 1), &[said(&shop, "one")]);
     write(&file("shop", 2), &[said(&shop.join("api"), "two")]);
     write(&file("shop", 3), &[said(&shop, "three")]);
@@ -372,7 +368,6 @@ fn a_session_in_a_worktree_belongs_to_the_repository() {
     ingester.file(&mut store, Agent::Claude, &moves).unwrap();
     assert_eq!(tidy(&places(&store)[0].1), text(&inner));
 
-    // Removed, and the session is read once more.
     run_git(&shop, &["worktree", "remove", "../far/shop"]);
     for mut ingester in [ingester, Ingester::new()] {
         write(&starts, &[said(&own), said(&own), said(&own)]);

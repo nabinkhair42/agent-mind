@@ -72,7 +72,6 @@ fn all_queues_at_once_are_the_same_as_one_by_one() {
     for (session, text) in [("a", "one"), ("b", "two"), ("a", "three"), ("a", "one"), ("c", "four")] {
         messaging::enqueue(&store, session, text).unwrap();
     }
-    // The first was sent again since, and the last was delivered.
     store.conn.execute_batch("UPDATE follow_up SET status = 'failed: no' WHERE id IN (1, 2); UPDATE follow_up SET again = 1 WHERE id = 4; UPDATE follow_up SET status = 'sent' WHERE id = 5").unwrap();
     let mut all = agents.queues(&store).unwrap();
     assert_eq!(all["session:a"].iter().map(|f| f.id).collect::<Vec<_>>(), [3, 4]);

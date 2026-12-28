@@ -268,7 +268,6 @@ impl Agents {
     }
 }
 
-/// Until the program has answered.
 fn waiting() -> Standing {
     Standing { line: "Looking".into(), ..Standing::default() }
 }

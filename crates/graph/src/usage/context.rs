@@ -24,7 +24,6 @@ pub enum Part {
     Tools,
     Thinking,
     Skills,
-    /// Commands and what they printed.
     Shell,
     Messages,
     /// What the agent's program adds by itself.
@@ -47,7 +46,6 @@ impl Part {
     ];
 }
 
-/// A number for each of `Part::ALL`.
 type Each = [i64; Part::ALL.len()];
 
 /// So many bars at most tell how it grew. In a long session each stands for several answers.
@@ -60,7 +58,6 @@ const PICTURE: i64 = 1500 * LETTERS;
 pub struct Bar {
     /// The number of its last answer, from 1 on.
     pub answer: usize,
-    /// What most of it was.
     pub part: Part,
     pub added: i64,
     /// All that stood in the window then.
@@ -71,7 +68,6 @@ pub struct Bar {
 
 #[derive(Clone, PartialEq, Debug, Default, Serialize, Deserialize)]
 pub struct Breakdown {
-    /// Only when it is known.
     pub size: Option<i64>,
     /// Those that take something, as in `Part::ALL`.
     pub parts: Vec<(Part, i64)>,
@@ -97,7 +93,6 @@ impl Breakdown {
     }
 }
 
-/// The transcript of a session on this computer.
 pub struct Written {
     agent: Agent,
     path: String,
@@ -148,14 +143,12 @@ impl Written {
     }
 }
 
-/// One answer, with the letters that it read.
 struct Answer {
     id: String,
     tokens: Tokens,
     read: Each,
 }
 
-/// What one answer changed.
 struct Grew {
     by: Each,
     /// All that stood in the window then.
@@ -174,11 +167,8 @@ struct Tally {
     wrote: Each,
     /// The present answer thought, and does not always say how much.
     thought: bool,
-    /// The present answer.
     answer: Option<Answer>,
-    /// One for each answer before it.
     grew: Vec<Grew>,
-    /// What each tool call is, by its id.
     calls: HashMap<String, Part>,
     /// Copilot's last record, until its message says that it is not that of a sub-agent.
     record: (String, Tokens),
@@ -200,7 +190,6 @@ impl Tally {
         self.answer = Some(Answer { id: id.into(), tokens, read: std::mem::take(&mut self.read) });
     }
 
-    /// Puts the present answer into the window.
     fn settle(&mut self) {
         let Some(Answer { tokens, read, .. }) = self.answer.take() else { return };
         let (before, held) = (self.now, self.now.iter().sum::<i64>());
@@ -406,7 +395,6 @@ impl Tally {
         }
     }
 
-    /// One message of OpenCode with its parts.
     fn message(&mut self, kind: &str, data: &Value, parts: &[Value]) {
         match kind {
             "compaction" => self.shorter(),

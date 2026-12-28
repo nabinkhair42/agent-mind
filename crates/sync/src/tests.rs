@@ -174,7 +174,6 @@ impl Net {
         dir
     }
 
-    /// Not on the network yet.
     fn quiet(&self, name: &str, handler: impl Handler) -> Arc<Team> {
         self.quiet_at("127.0.0.1", name, handler)
     }
@@ -202,7 +201,6 @@ impl Net {
         team
     }
 
-    /// The servers hear where a computer is now.
     fn moved(&self, team: &Team) {
         self.lookup.as_ref().map(|lookup| lookup.set_endpoint_info(addr(team)));
     }
@@ -235,7 +233,6 @@ impl Team {
     }
 }
 
-/// Which secret rules the graph was cleaned with.
 async fn set_rules(team: &Team, rules: u32) {
     let sql = format!(
         "CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -276,7 +273,6 @@ async fn stop(team: Arc<Team>, running: JoinHandle<()>) {
     running.await.unwrap();
 }
 
-/// Adds a session with `messages` messages, as reading a transcript would.
 async fn write(team: &Team, session: &str, messages: usize) {
     let session = session.to_string();
     team.db(move |s| {
@@ -296,7 +292,6 @@ async fn write(team: &Team, session: &str, messages: usize) {
     .unwrap();
 }
 
-/// Counts the messages of a session, whoever it belongs to.
 async fn messages(team: &Team, session: &str) -> i64 {
     let id = session.to_string();
     let sql = "SELECT count(*) FROM edge e JOIN node n ON n.id = e.src
@@ -304,7 +299,6 @@ async fn messages(team: &Team, session: &str) -> i64 {
     team.db(move |s| Ok(s.conn.query_row(sql, [id], |r| r.get(0))?)).await.unwrap()
 }
 
-/// The names of the other computers that have a session with this id.
 async fn owners(team: &Team, session: &str) -> Vec<String> {
     let ids = all(team, format!("SELECT id FROM node WHERE id GLOB 'session:@*/{session}' ORDER BY id")).await;
     team.db(move |s| Ok(ids.iter().map(|id| s.owner(id).unwrap().unwrap().1).collect())).await.unwrap()
@@ -332,7 +326,6 @@ async fn several(net: &Net, count: usize) -> Vec<Arc<Team>> {
     teams
 }
 
-/// Everyone has everyone's session, with its name.
 async fn all_have_all(teams: &[Arc<Team>]) {
     let missing = async || {
         let mut missing = Vec::new();
@@ -369,7 +362,6 @@ async fn eventually_in(secs: u64, what: &str, check: impl AsyncFn() -> bool) {
     panic!("timed out waiting for: {what}");
 }
 
-/// When each of them last synced with each of the others, which changes with every sync.
 async fn synced(teams: &[Arc<Team>]) -> Vec<Vec<String>> {
     let mut times = Vec::new();
     for team in teams {

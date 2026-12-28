@@ -1,5 +1,3 @@
-//! The messages of a session with the work between them, and the search.
-
 use super::*;
 
 #[test]
@@ -103,7 +101,6 @@ fn a_message_has_the_work_since_the_one_before_it() {
     );
     assert_eq!(owner(&store.conn, all[1].key).unwrap(), "session:b");
 
-    // What the reader notes about thoughts, steps and turns.
     store
         .conn
         .execute_batch(

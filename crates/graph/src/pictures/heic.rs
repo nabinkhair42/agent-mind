@@ -3,11 +3,9 @@
 
 use crate::error::Res;
 
-/// Why one is not shown, as a sentence.
 pub const CANNOT: &str =
     if cfg!(target_os = "macos") { "This photo cannot be read." } else { "HEIC photos open only on a Mac." };
 
-/// By its first bytes.
 pub fn is(bytes: &[u8]) -> bool {
     let kinds: [&[u8]; 8] = [b"heic", b"heix", b"heim", b"heis", b"hevc", b"hevx", b"mif1", b"msf1"];
     bytes.get(4..8) == Some(b"ftyp") && bytes.get(8..12).is_some_and(|kind| kinds.contains(&kind))

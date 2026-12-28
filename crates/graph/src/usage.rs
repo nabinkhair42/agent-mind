@@ -69,7 +69,6 @@ CREATE INDEX usage_time ON usage(at, session, agent, model, fresh, cached, writt
 pub struct Tokens {
     /// Input that the model read for the first time.
     pub fresh: i64,
-    /// Input that came from the provider's cache.
     pub cached: i64,
     /// Input that was put into the cache.
     pub written: i64,
@@ -84,7 +83,6 @@ impl Tokens {
         self.fresh + self.cached + self.written + self.output
     }
 
-    /// From five columns that begin at `from`.
     pub(crate) fn of(row: &Row, from: usize) -> Result<Self> {
         Ok(Self {
             fresh: row.get(from)?,
@@ -111,7 +109,6 @@ impl AddAssign for Tokens {
     }
 }
 
-/// Tokens, and what they would cost.
 #[derive(Clone, Copy, PartialEq, Debug, Default)]
 pub struct Spent {
     pub tokens: Tokens,

@@ -138,7 +138,6 @@ pub(crate) fn ask(
     talk(who, args, questions, limit, Cut::Lines, answer)
 }
 
-/// What tells one message of a program from the next.
 #[derive(Clone, Copy, PartialEq)]
 pub(crate) enum Cut {
     Lines,
@@ -152,7 +151,6 @@ impl Cut {
         if self == Self::Lines { message + "\n" } else { format!("Content-Length: {}\r\n\r\n{message}", message.len()) }
     }
 
-    /// Takes the messages that are whole out of what was printed.
     fn take(self, bytes: &mut Vec<u8>) -> Vec<Value> {
         if self == Self::Lines {
             let whole = bytes.iter().rposition(|b| *b == b'\n').map_or(0, |end| end + 1);
@@ -175,7 +173,6 @@ impl Cut {
     }
 }
 
-/// The same as `ask`, for a program that cuts its messages in another way.
 pub(crate) fn talk(
     (agent, own): (Agent, Own),
     args: &[&str],

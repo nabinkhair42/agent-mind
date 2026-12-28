@@ -25,7 +25,6 @@ fn tokens(agent: Agent) -> &'static [&'static str] {
     }
 }
 
-/// Has a program run with an account.
 pub(crate) fn enter(command: &mut Command, agent: Agent, own: Own) {
     if let Some((folder, variable)) = own.zip(variable(agent)) {
         command.env(variable, folder);
@@ -89,7 +88,6 @@ pub(crate) fn owns(data: &Path, agent: Agent) -> Vec<Option<PathBuf>> {
     std::iter::once(None).chain(added).collect()
 }
 
-/// The folder of the account whose session wrote this transcript.
 pub(crate) fn own(data: &Path, transcript: &Path) -> Result<Option<PathBuf>, Removed> {
     Ok(of(data, transcript)?.map(|account| account.folder))
 }
@@ -108,7 +106,6 @@ pub(crate) fn codex(home: &Path) -> Own<'_> {
 }
 
 impl Homes {
-    /// Codex's folder for the session with this transcript.
     pub(crate) fn codex_of(&self, transcript: &str) -> Res<PathBuf> {
         Ok(own(&self.data, Path::new(transcript))?.unwrap_or_else(|| self.codex.clone()))
     }

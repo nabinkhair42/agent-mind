@@ -10,7 +10,6 @@ use serde_json::Value;
 use std::path::Path;
 use std::time::UNIX_EPOCH;
 
-/// Why it takes nothing, and where the person can go on.
 pub const ELSEWHERE: &str = "Go on with this session in Cline.";
 
 /// Only those that work. An idle one can have no window any more: Cline's background program keeps it, and its files do not

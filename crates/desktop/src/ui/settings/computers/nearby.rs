@@ -37,10 +37,8 @@ pub struct Finder {
     /// The name of this computer as everyone on the network will see it. None until it was read.
     name: Option<Result<String, String>>,
     look: Look,
-    /// Why looking did not begin.
     failed: Option<String>,
     now: Nearby,
-    /// Where the code of the other computer is typed.
     code: Entity<OtpState>,
     /// Around everything here.
     focus: FocusHandle,
@@ -272,7 +270,6 @@ impl Finder {
             .id(SharedString::from(one.id.clone()))
     }
 
-    /// The code to type on the other computer, the field for the one that it shows, or that it connects.
     fn attempt(&self, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme();
         let title = match &self.now.step {

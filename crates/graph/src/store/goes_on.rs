@@ -62,7 +62,6 @@ pub fn own_words(body: &str) -> &str {
     if own.is_empty() { body } else { own }
 }
 
-/// Cut to so many bytes.
 fn fit(text: String, most: usize) -> String {
     if text.len() <= most {
         return text;

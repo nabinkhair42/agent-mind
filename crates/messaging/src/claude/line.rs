@@ -27,7 +27,6 @@ pub fn ours(session: &str) -> Option<Arc<Session>> {
     line::own(session)
 }
 
-/// The sessions that AgentMind runs, with the processes of their programs.
 pub fn programs() -> Vec<(String, u64)> {
     line::all::<Session>().iter().filter_map(|session| Some((session.id.clone(), session.pid()?))).collect()
 }
@@ -45,7 +44,6 @@ pub fn sessions(store: &Store, elsewhere: &[(String, u64)]) -> Res<Vec<LiveSessi
     line::sessions(store, Agent::Claude)
 }
 
-/// Takes what the program of a session said into the graph.
 fn settle(store: &Store, session: &Session) -> Res<()> {
     let notes = session.notes();
     if !notes.is_empty() {

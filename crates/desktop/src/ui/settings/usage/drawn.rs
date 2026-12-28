@@ -21,7 +21,6 @@ pub(super) const THIS: i64 = 0;
 const CLEAR: &str = "Clear filters";
 
 impl Usage {
-    /// The tokens or what they would cost, whichever the page shows.
     fn n(&self, spent: &Spent) -> i64 {
         if self.cost() { spent.cost.total() } else { spent.tokens.total() }
     }
@@ -36,7 +35,6 @@ impl Usage {
         number.test_support()
     }
 
-    /// The name of the page, whose tokens it shows, of which time, and the button that reads them again.
     fn top(&self, window: &Window, cx: &Context<Self>) -> Div {
         let chosen = self.chosen;
         let times = ToggleGroup::new("time")
@@ -110,7 +108,6 @@ impl Usage {
             .child(h_flex().gap(theme::CLOSE).child(times).child(again))
     }
 
-    /// The total with the part of each agent, and beside it the chart.
     fn total(&self, used: &Used, cx: &App) -> Div {
         let (sums, quiet) = (&self.sums, cx.theme().muted_foreground);
         let counting =

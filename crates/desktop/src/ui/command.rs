@@ -13,7 +13,6 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use std::ops::Range;
 
-/// The words above a group of rows.
 pub fn heading(words: impl Into<SharedString>, cx: &App) -> Div {
     let heading = h_flex().w_full().h(theme::PALETTE_HEADING).px(theme::CLOSE).pt(theme::CLOSE).pb(theme::TIGHT);
     heading
@@ -22,7 +21,6 @@ pub fn heading(words: impl Into<SharedString>, cx: &App) -> Div {
         .child(div().min_w_0().truncate().child(words.into()))
 }
 
-/// What a row says.
 pub struct Says {
     pub icon: Icon,
     pub name: AnyElement,
@@ -32,7 +30,6 @@ pub struct Says {
     pub label: String,
 }
 
-/// The icon of a file or a folder by its name.
 pub fn icon_of(path: &str) -> Icon {
     let code = path.rsplit_once('.').is_some_and(|(_, end)| {
         !matches!(end, "md" | "txt" | "pdf" | "csv" | "png" | "jpg" | "svg") && !end.contains('/')
@@ -91,19 +88,16 @@ pub fn row(
         })
 }
 
-/// An icon as the rows have it.
 pub fn icon(icon: Icon, cx: &App) -> Icon {
     icon.with_size(theme::ICON).flex_none().text_color(cx.theme().muted_foreground)
 }
 
-/// Where a session is and when it last did something, for the right end of its row.
 pub fn about(session: &Session, kept: &Kept) -> (String, String) {
     let archived = kept.archived.contains_key(&session.id).then_some("Archived");
     let place = [archived, Some(words::project(&session.project)), words::computer(session)];
     (place.into_iter().flatten().collect::<Vec<_>>().join(" · "), words::ago(session.at, now()))
 }
 
-/// Who wrote what a search found, or what it is.
 pub fn from<'a>(hit: &Hit, session: &'a Session) -> &'a str {
     match hit.kind.as_str() {
         "user" => words::computer(session).unwrap_or("You"),
@@ -113,12 +107,10 @@ pub fn from<'a>(hit: &Hit, session: &'a Session) -> &'a str {
     }
 }
 
-/// The agent's icon of a session.
 pub fn agent(session: &Session, cx: &App) -> Icon {
     icon(icons::agent(session.agent), cx)
 }
 
-/// A name with the letters that were typed in it.
 pub fn name(name: &str, marks: Vec<Range<usize>>, cx: &App) -> AnyElement {
     if marks.is_empty() || name.contains("[secret") {
         return secret::line("name", name, cx);
@@ -150,7 +142,6 @@ pub fn found(text: &str, cx: &App) -> AnyElement {
     name(&plain, marks, cx)
 }
 
-/// The line with the keys that work here, and between them what goes on now.
 pub fn keys(goes_on: Option<&'static str>, cx: &App) -> Div {
     let key = |name: &str| parts::caps(&Keystroke { key: name.into(), ..Keystroke::default() }, cx);
     let hint = |keys: Vec<Div>, does: &'static str| h_flex().flex_none().gap(theme::TIGHT).children(keys).child(does);

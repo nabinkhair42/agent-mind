@@ -65,15 +65,12 @@ pub fn go_on_after_reset(store: &Store, since: i64, works: impl Fn(&str) -> bool
     Ok(later)
 }
 
-/// A session that ran out of credit and has not answered since.
 struct Stopped {
     session: String,
     until: i64,
     /// It has credit again.
     over: bool,
-    /// It got its words, or the person let it go on.
     let_go: bool,
-    /// How many follow-ups it took since.
     tries: i64,
     /// Until when it may take its time for the last one of them, and whether that is over.
     again: i64,

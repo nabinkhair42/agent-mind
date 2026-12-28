@@ -13,7 +13,6 @@ pub(super) const UNNAMED: &str = "Unnamed computer";
 /// How AgentMind calls the computer it runs on, so nobody else can.
 const HERE: [&str; 3] = ["This computer", "This Mac", "This PC"];
 
-/// Another computer in the team.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Peer {
     pub id: String,
@@ -27,7 +26,6 @@ pub struct Peer {
 pub enum Apart {
     /// The person here, so only they can connect it again.
     Here,
-    /// The person there.
     There,
 }
 
@@ -86,7 +84,6 @@ impl Store {
         Ok(all.into_iter().map(|computer| (computer.n, (computer.id, computer.name))).collect())
     }
 
-    /// The other way round: the id a teammate's session has here.
     pub fn theirs(&self, computer: &str, session: &str) -> Result<String> {
         Ok(format!("session:@{}/{session}", number(&self.conn, computer)?))
     }
@@ -100,7 +97,6 @@ impl Store {
         self.set_meta("name", name).map(drop)
     }
 
-    /// Everyone in the team except this computer.
     pub fn peers(&self) -> Result<Vec<Peer>> {
         let mut names = self.computers()?;
         self.conn
@@ -262,7 +258,6 @@ impl Store {
         Ok(team)
     }
 
-    /// How many computers are in this one's `team`, without itself and `except`.
     pub fn teammates(&self, except: &str) -> Result<usize> {
         Ok(self.team()?.iter().filter(|peer| peer.id != except).count())
     }
@@ -288,7 +283,6 @@ impl Store {
         Ok(self.teammates("")? == 0 && self.conn.query_row(sql, [], |r| r.get(0))?)
     }
 
-    /// Whether a computer removed this one from the team, as far as this one knows.
     pub fn refused_by(&self, peer: &str) -> Result<bool> {
         Ok(matches!(self.meta(&format!("refused:{peer}"))?.as_deref(), Some("1" | "old key")))
     }
@@ -299,12 +293,10 @@ pub fn from_computer(session: &str) -> Option<i64> {
     session.strip_prefix("session:@")?.split_once('/')?.0.parse().ok()
 }
 
-/// The number of a computer that is in the team.
 pub(super) fn number(tx: &Connection, peer: &str) -> Result<i64> {
     tx.query_row("SELECT n FROM computer WHERE id = ?1 AND NOT removed", [peer], |r| r.get(0))
 }
 
-/// What makes two names look the same.
 fn alike(name: &str) -> String {
     let letters: String = name.chars().filter(|c| c.is_alphanumeric()).flat_map(char::to_lowercase).collect();
     if letters.is_empty() { name.into() } else { letters }

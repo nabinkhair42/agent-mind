@@ -1,5 +1,3 @@
-//! The commits that an agent's command made, as git knows them.
-
 use super::project::{join, main_folder, tidy};
 use super::rows::calls;
 use super::{Ingester, Pass, Res};
@@ -23,7 +21,6 @@ struct Commit {
     subject: String,
 }
 
-/// A commit that a command made, in the repository `root`.
 struct Made {
     root: String,
     hash: String,
@@ -208,7 +205,6 @@ fn squeeze(text: &str) -> String {
     text.chars().filter(|c| !c.is_whitespace() && !"\"'`\\".contains(*c)).collect()
 }
 
-/// Whether a command can make a commit.
 pub(crate) fn can_commit(command: &str) -> bool {
     static COMMITS: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(r"\bgit\b[^\n;&|]*\b(?:commit|cherry-pick|revert|merge|am)\b").expect("a valid pattern")

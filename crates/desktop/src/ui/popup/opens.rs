@@ -47,7 +47,6 @@ impl Opener {
     }
 }
 
-/// A button with a menu.
 #[derive(IntoElement)]
 pub struct Opens<T: 'static> {
     id: ElementId,
@@ -152,7 +151,6 @@ pub struct At(pub(super) Option<Placed>);
 pub(super) struct Placed {
     pub(super) menu: Entity<Menu>,
     at: Point<Pixels>,
-    /// What had the keyboard before.
     back: Option<FocusHandle>,
     _closes: Subscription,
 }

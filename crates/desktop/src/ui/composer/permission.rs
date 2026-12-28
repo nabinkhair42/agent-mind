@@ -81,7 +81,6 @@ impl Composer {
         .detach();
     }
 
-    /// What the person says to the present question, when it asks in words.
     fn in_words(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<Entity<Asking>> {
         let asked = self.permission.as_ref().filter(|asked| !asked.asks.is_empty() || !asked.reads.is_empty());
         // Codex counts its questions, so another session can have one with the same name.

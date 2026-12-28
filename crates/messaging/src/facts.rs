@@ -5,12 +5,9 @@ use crate::{Agent, Error, Homes, LiveSession, Res, claude, line, live_sessions, 
 use agentmind::store::Store;
 use std::path::Path;
 
-/// Who says it. The later one knows it better.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
 pub enum Source {
-    /// What the agent wrote down.
     Transcript,
-    /// The provider's list of its open sessions.
     List,
     /// The provider's own server, or the add-on in the session.
     Server,
@@ -19,7 +16,6 @@ pub enum Source {
 }
 
 impl Source {
-    /// For the activity log.
     pub fn name(self) -> &'static str {
         match self {
             Self::Transcript => "the transcript",
@@ -30,7 +26,6 @@ impl Source {
     }
 }
 
-/// What one of them says about one session.
 #[derive(Clone, PartialEq, Debug)]
 pub struct Fact {
     pub from: Source,
@@ -42,7 +37,6 @@ pub struct Fact {
     pub behind: Vec<String>,
 }
 
-/// What was said about the sessions of one agent.
 #[derive(Default)]
 pub struct Heard {
     pub facts: Vec<Fact>,
@@ -80,7 +74,6 @@ pub fn own_facts() -> Vec<Fact> {
     line::lives().into_iter().map(own_fact).chain(asks).collect()
 }
 
-/// Whether a program of AgentMind runs this session.
 pub fn ours(session: &str) -> bool {
     line::has(session)
 }

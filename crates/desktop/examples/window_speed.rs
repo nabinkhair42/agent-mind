@@ -132,13 +132,11 @@ impl Seen {
         (seen, took)
     }
 
-    /// Hands the last frame to the graphics card.
     fn hand(&mut self) -> Duration {
         self.cx.capture_screenshot(self.window).unwrap();
         self.handed.get()
     }
 
-    /// A change, and the frame that shows it.
     fn frame(&mut self, change: impl FnOnce(&Entity<Shell>, &mut Window, &mut App)) -> Duration {
         let (shell, begun) = (self.shell.clone(), Instant::now());
         self.cx.update_window(self.window, |_, window, cx| change(&shell, window, cx)).unwrap();
@@ -241,7 +239,6 @@ fn answer(n: i64) -> String {
 }
 
 fn lines(version: i64) -> String {
-    // Every third line differs between two versions.
     let line = |n: i64| {
         let value = if n % 3 == 0 { n * version } else { n };
         format!(

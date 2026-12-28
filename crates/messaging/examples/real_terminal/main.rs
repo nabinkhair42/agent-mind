@@ -27,7 +27,6 @@ use std::{env, fs};
 
 const LONGEST: Duration = Duration::from_secs(40);
 
-/// Its name and what it does.
 type Check = (&'static str, fn(&mut Lab));
 const ALL: [Check; 9] = [
     ("send", sends),
@@ -112,13 +111,11 @@ fn plays_agentmind(args: &[String]) {
     }
 }
 
-/// One session in a terminal of its own, and AgentMind beside it.
 struct Lab {
     terminal: Child,
     homes: Homes,
     store: Store,
     id: String,
-    /// What a page hears of it.
     hears: Receiver<Did>,
 }
 
@@ -176,7 +173,6 @@ impl Lab {
         lab
     }
 
-    /// Reads the transcript, as the engine does all the time.
     fn look(&mut self) {
         let projects = PathBuf::from(env::var_os("CLAUDE_CONFIG_DIR").unwrap()).join("projects");
         for folder in fs::read_dir(projects).into_iter().flatten().flatten() {
@@ -205,7 +201,6 @@ impl Lab {
         println!("   {} {what}", if ok { "ok   " } else { "FAILS" });
     }
 
-    /// Waits until something is so, and says how long that took.
     fn until(&mut self, what: &str, so: impl Fn(&mut Self) -> bool) -> bool {
         let began = Instant::now();
         while began.elapsed() < LONGEST {
@@ -226,7 +221,6 @@ impl Lab {
         self.until(what, |lab| lab.live().and_then(|live| live.busy) == Some(busy))
     }
 
-    /// Waits until the page hears it.
     fn hears<T>(&mut self, what: &str, wanted: impl Fn(&Did) -> Option<T>) -> Option<T> {
         let began = Instant::now();
         while let Ok(did) = self.hears.recv_timeout(LONGEST.saturating_sub(began.elapsed())) {
@@ -240,7 +234,6 @@ impl Lab {
         None
     }
 
-    /// Sends something, and gives the name of the turn that it begins.
     fn begins(&mut self, text: &str) -> String {
         while self.hears.try_recv().is_ok() {}
         self.sends(text);
@@ -318,13 +311,11 @@ fn stops_a_command(lab: &mut Lab) {
     ends_one(lab);
 }
 
-/// The latest command in the background, as the transcript tells it.
 fn latest(lab: &Lab) -> Option<Task> {
     let (path, _) = agentmind::steps::transcript(&lab.store.conn, &format!("session:{}", lab.id)).unwrap();
     Tasks::default().read(Agent::Claude, Path::new(&path?), Some(0)).unwrap().into_iter().next()
 }
 
-/// The same for a session that AgentMind itself runs.
 fn ends_our_own(lab: &mut Lab) {
     lab.begins("made up");
     lab.busy(false);

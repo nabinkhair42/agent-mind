@@ -2,7 +2,6 @@
 
 use crate::Blocked;
 
-/// Each case reads as the sentence that a person sees.
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
     /// In our own words, or in those of an agent.

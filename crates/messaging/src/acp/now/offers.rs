@@ -7,7 +7,6 @@ use agentmind::models::{self, Model, is_id};
 use agentmind::modes::{self, Mode, Modes};
 use serde_json::{Value, json};
 
-/// What can be chosen.
 #[derive(Clone, Copy)]
 pub enum What {
     Model,
@@ -29,7 +28,6 @@ impl What {
 type Change = (&'static str, Value);
 
 impl Now {
-    /// Takes in what an opened session can choose.
     pub fn named(&mut self, opened: &Value) {
         if let Some(options) = opened["configOptions"].as_array() {
             self.options = options.clone();
@@ -63,7 +61,6 @@ impl Now {
         }
     }
 
-    /// Our name for a value of the server.
     fn plain<'a>(&self, what: What, value: &'a str) -> &'a str {
         if let What::Mode = what { self.provider.mode(value) } else { value }
     }
@@ -123,7 +120,6 @@ impl Now {
         Ok(changes)
     }
 
-    /// Takes in what the server accepted.
     pub fn changed(&mut self, asked: &Value, done: &Value) {
         if done["configOptions"].is_array() {
             return self.named(done);

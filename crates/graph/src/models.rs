@@ -3,12 +3,9 @@
 use crate::modes::Mode;
 use serde::{Deserialize, Serialize};
 
-/// A model that an agent offers for a new task.
 #[derive(Clone, PartialEq, Debug, Default, Serialize, Deserialize)]
 pub struct Model {
-    /// What the agent calls it, for `Choice::model`.
     pub id: String,
-    /// What a person reads.
     pub name: String,
     /// Weakest first. Empty when the model has no efforts to choose from.
     pub efforts: Vec<String>,
@@ -28,7 +25,6 @@ pub struct Choice {
 }
 
 impl Choice {
-    /// Leaves out what cannot be the name of a model or an effort.
     pub fn new(model: Option<&str>, effort: Option<&str>) -> Self {
         let known = |id: Option<&str>| id.filter(|id| is_id(id)).map(String::from);
         Self { model: known(model), effort: known(effort), mode: None }
@@ -57,10 +53,8 @@ impl Choice {
     }
 }
 
-/// One thing that a person chose for the next message of a session.
 #[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
 pub enum Pick {
-    /// With its effort.
     Model(Model, Option<String>),
     Mode(Mode),
 }
@@ -75,7 +69,6 @@ impl Pick {
         }
     }
 
-    /// Whether both are a model, or both a mode.
     pub fn is_like(&self, other: &Self) -> bool {
         std::mem::discriminant(self) == std::mem::discriminant(other)
     }
@@ -85,7 +78,6 @@ impl Pick {
         self.choice() == other.choice()
     }
 
-    /// Whether a message with this choice brings it.
     pub fn is_in(&self, choice: &Choice) -> bool {
         match self {
             Self::Model(..) => Choice { mode: None, ..choice.clone() } == self.choice(),

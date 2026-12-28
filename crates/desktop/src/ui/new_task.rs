@@ -23,7 +23,6 @@ pub const DRAFT: &str = "new-task";
 /// The first row of the menu of projects. No folder has this name.
 const OPEN: &str = "";
 
-/// The choices of where to work.
 const FOLDER: &str = "folder";
 const WORKTREE: &str = "worktree";
 
@@ -64,7 +63,6 @@ pub struct NewTask {
     opened: Vec<Folder>,
     opening: Task<()>,
     reading: Task<()>,
-    /// Whether the task runs in the project's folder or in a new worktree.
     place: Entity<Picker>,
     /// The branch that a new worktree begins on.
     start: Entity<Picker>,
@@ -273,7 +271,6 @@ impl NewTask {
         }
     }
 
-    /// Whether the text goes to a fork.
     fn forks(&self) -> bool {
         self.from.now.is_some()
     }
@@ -305,7 +302,6 @@ impl NewTask {
         cx.defer_in(window, |this, window, cx| this.focus(window, cx));
     }
 
-    /// Looks again at which computers and projects there are.
     pub fn refresh(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let computers = self.shared.backend.computers();
         let chosen =

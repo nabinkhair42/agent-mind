@@ -59,7 +59,6 @@ impl Rng {
     }
 }
 
-/// `2026-01-31T14:05:00.000Z` for seconds since 1970.
 fn iso(secs: i64) -> String {
     let (days, rem) = (secs.div_euclid(86400), secs.rem_euclid(86400));
     let z = days + 719468;
@@ -106,7 +105,6 @@ fn folders(root: &Path) -> Folders {
     }
 }
 
-/// Adds messages to a session, as Claude Code would.
 fn write(root: &Path, session: u64, cwd: &Path, messages: impl Iterator<Item = String>) {
     let folder = folders(root).claude.join("projects").join(cwd.file_name().unwrap());
     fs::create_dir_all(&folder).unwrap();
@@ -273,14 +271,12 @@ struct Running {
     ask: ChildStdin,
 }
 
-/// What the engines say: which one, and the words of the line.
 type Said = Receiver<(usize, Vec<String>)>;
 
 struct Runs {
     engines: HashMap<usize, Running>,
     said: Said,
     say: std::sync::mpsc::Sender<(usize, Vec<String>)>,
-    /// Lines that came while waiting for another one.
     early: Vec<(usize, Vec<String>)>,
 }
 
@@ -337,7 +333,6 @@ impl Runs {
         }
     }
 
-    /// Waits until this engine is connected to that many others.
     fn online(&mut self, me: usize, others: usize) {
         loop {
             let (_, words) = self.next(|from, words| from == me && words[0] == "online");
@@ -363,7 +358,6 @@ impl Drop for Runs {
     }
 }
 
-/// Seconds from `begun` to the time in a line.
 fn since(begun: u64, words: &[String]) -> f64 {
     (words.last().unwrap().parse::<u64>().unwrap() as f64 - begun as f64) / 1e6
 }
@@ -411,7 +405,6 @@ fn join(runs: &mut Runs, team: &[Member]) {
     );
 }
 
-/// Everyone runs and is connected.
 fn start_all(runs: &mut Runs, team: &[Member]) {
     for (me, member) in team.iter().enumerate() {
         runs.start(me, member, "calm");

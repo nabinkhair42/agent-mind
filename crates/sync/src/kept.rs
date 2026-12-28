@@ -11,13 +11,11 @@ use serde::de::DeserializeOwned;
 use std::time::{Duration, Instant};
 use tokio::time::timeout;
 
-/// How long it waits for the next question.
 const KEPT: Duration = Duration::from_secs(60);
 /// Until a computer that is there has said that a question arrived, beside the time that the way takes. After a sleep or in
 /// another network it says nothing.
 const ARRIVES: Duration = Duration::from_millis(500);
 
-/// A question that left, and where its answer comes. Dropping it hangs up.
 pub(crate) struct Asked {
     pub conn: Connection,
     pub peer: Peer,
@@ -26,7 +24,6 @@ pub(crate) struct Asked {
 }
 
 impl Asked {
-    /// The next message of the answer. Outside is what is wrong with the connection, inside what the other computer says.
     pub async fn hear<T: DeserializeOwned>(&mut self, most: usize, wait: Duration) -> Res<Result<T, String>> {
         let heard = match &mut self.answer {
             Ok(rx) => receive(rx, most, wait).await,
@@ -35,19 +32,16 @@ impl Asked {
         heard.map_err(|_| self.lost())
     }
 
-    /// The bytes after that message.
     pub fn bytes(&mut self) -> Res<&mut RecvStream> {
         self.answer.as_mut().map_err(|_| "it did not leave".into())
     }
 
-    /// Why no answer comes.
     pub fn lost(&self) -> Error {
         cut(why_closed(&self.conn, &self.peer), &self.peer.name)
     }
 }
 
 impl Team {
-    /// Puts a question on the kept connection, or else on a new one. An error says that the computer was not reached.
     pub(crate) async fn put(&self, computer: &str, ask: &Ask) -> Res<Asked> {
         // Asked twice, a session would answer twice, and that costs credit.
         let once = matches!(ask, Ask::Question { .. });
@@ -71,7 +65,6 @@ impl Team {
         Ok(Asked { conn, peer, answer })
     }
 
-    /// Keeps a connection whose answer was read to its end.
     pub(crate) fn keep(&self, Asked { conn, peer, .. }: Asked) {
         let mut kept = held(&self.kept);
         if kept.get(&peer.id).is_some_and(|(other, _)| other.close_reason().is_none()) {
@@ -80,7 +73,6 @@ impl Team {
         kept.insert(peer.id, (conn, Instant::now()));
     }
 
-    /// Closes those that nobody used for a while.
     pub(crate) fn let_go(&self) {
         held(&self.kept).retain(|_, (conn, since)| {
             let stays = since.elapsed() < KEPT && conn.close_reason().is_none();
@@ -102,7 +94,6 @@ pub(crate) async fn leave(conn: &Connection, ask: &Ask) -> Res<RecvStream> {
     Ok(rx)
 }
 
-/// Returns once the other computer has the question.
 async fn arrive(conn: &Connection, ask: &Ask) -> Res<RecvStream> {
     let (mut tx, rx) = conn.open_bi().await?;
     send(&mut tx, &clean(ask)?).await?;

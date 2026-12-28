@@ -28,7 +28,6 @@ impl Composer {
         Some((agent, picked.among(self.others.iter().find(|(other, _)| *other == agent).map(|(_, models)| models))))
     }
 
-    /// Those that could go on with the work of this session.
     pub(super) fn others(&self) -> Vec<Agent> {
         let mut others = self.session.as_ref().map(|session| self.shared.next_agents(session)).unwrap_or_default();
         // One that was chosen can be taken back, also when its device has gone offline since.

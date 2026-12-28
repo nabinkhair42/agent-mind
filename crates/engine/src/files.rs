@@ -70,7 +70,6 @@ fn plain(real: PathBuf) -> PathBuf {
     }
 }
 
-/// Whether a file is one for keys, by its name.
 pub(crate) fn has_keys(path: &str) -> bool {
     let name = path.rsplit(['/', '\\']).next().unwrap_or_default().to_lowercase();
     let (stem, end) = name.rsplit_once('.').unwrap_or((&name, ""));
@@ -127,7 +126,6 @@ fn of_programs(real: &Path, home: Option<&Path>) -> bool {
         || real.components().any(|part| part.as_os_str().to_string_lossy().starts_with('.'))
 }
 
-/// The top of the repository that a folder is in.
 pub(crate) fn top(folder: &Path) -> Option<PathBuf> {
     let real = plain(folder.canonicalize().ok()?);
     real.ancestors().find(|at| at.join(".git").exists()).map(Path::to_path_buf)

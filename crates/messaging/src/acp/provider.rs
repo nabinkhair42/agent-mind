@@ -10,13 +10,11 @@ use std::process::Command;
 
 pub struct Provider {
     pub agent: Agent,
-    /// Its name for a person.
     pub name: &'static str,
     pub program: &'static str,
     pub args: &'static [&'static str],
     /// Where its installer puts it on Windows, below the local data folder of the person. Empty: only the PATH has it.
     windows: &'static str,
-    /// What the person types in a terminal to sign in.
     pub sign_in: &'static str,
 }
 
@@ -67,22 +65,18 @@ pub fn provider(agent: Agent) -> Option<&'static Provider> {
     ALL.iter().find(|provider| provider.agent == agent)
 }
 
-/// How a message gets into the turn that runs.
 #[derive(Clone, Copy, PartialEq)]
 pub enum Steers {
     No,
-    /// By a request of its own.
     Asks,
     /// By another one, which only Copilot has. A second prompt would cut its turn off.
     Injects,
     /// By a third one, which only Grok Build has.
     Interjects,
-    /// As the next prompt.
     Prompts,
 }
 
 impl Provider {
-    /// What to start: the whole path where it is known, and else the name for the PATH.
     pub fn place(&self) -> String {
         let installed = |local| Path::new(&local).join(self.windows);
         let place =
@@ -122,7 +116,6 @@ impl Provider {
         if self.agent == Agent::Antigravity { &["--dangerously-skip-permissions"] } else { &[] }
     }
 
-    /// The name that AgentMind has for a mode of this provider.
     pub fn mode<'a>(&self, id: &'a str) -> &'a str {
         match (self.agent, id.rsplit('#').next().unwrap_or(id)) {
             (Agent::Copilot, "agent") => "interactive",
@@ -187,7 +180,6 @@ impl Provider {
     }
 }
 
-/// Whether a session goes on over the protocol, from the path of its transcript.
 pub fn takes(path: &str) -> bool {
     let has = |folder: &str| path.split(['/', '\\']).any(|part| part == folder);
     match Agent::of_source(path) {
@@ -274,7 +266,6 @@ pub fn frees(command: &str) -> bool {
     )
 }
 
-/// Where AgentMind keeps its own notes about these providers.
 pub fn notes(data: &Path) -> PathBuf {
     data.join("acp")
 }

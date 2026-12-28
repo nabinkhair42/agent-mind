@@ -16,7 +16,6 @@ use gpui_kit::*;
 /// The space at the sides of a tab, and between what is in it.
 const SIDE: Pixels = px(10.);
 const GAP: Pixels = px(6.);
-/// The button that closes the tab in front.
 const CROSS: Pixels = px(18.);
 /// The most of a page that the tabs keep for themselves beside its title.
 const SHARE: f32 = 0.5;
@@ -169,7 +168,6 @@ impl SessionView {
         v_flex().id("to-open").size_full().items_center().justify_center().p(theme::NEAR).child(rows)
     }
 
-    /// The tabs of the panel, the plus that opens another one, and at the end the buttons that widen and close it.
     pub(super) fn tabs(&self, window: &Window, cx: &mut Context<Self>) -> Div {
         let list = self.tab_list(cx);
         let front = self.shown(cx);

@@ -281,7 +281,6 @@ fn unfinished(message: &Value) -> Option<Vec<(String, &Value)>> {
     Some(parts.collect())
 }
 
-/// Server-sent events over HTTP, mostly in chunks.
 struct Events {
     stream: BufReader<Timed<TcpStream>>,
     chunked: bool,
@@ -312,7 +311,6 @@ impl Events {
         Ok(self.rest.contains(&b'\n') || wait(&mut self.stream, SILENCE, go_on)?)
     }
 
-    /// The next event, or None for a line that holds none.
     fn next(&mut self) -> Res<Option<Value>> {
         while !self.rest.contains(&b'\n') {
             self.more()?;

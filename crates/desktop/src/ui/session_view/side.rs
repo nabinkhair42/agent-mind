@@ -199,7 +199,6 @@ impl SessionView {
         }
     }
 
-    /// Why there is no terminal here.
     pub(super) fn no_terminal(&self) -> Option<&'static str> {
         let why = words::no_terminal(&self.session)?;
         let unchosen = self.task.is_some() && self.session.computer.is_none();
@@ -221,7 +220,6 @@ impl SessionView {
         self.show_tab(Tab::Terminal, window, cx);
     }
 
-    /// Opens the panel with this tab in front.
     pub(super) fn show_tab(&mut self, tab: Tab, window: &mut Window, cx: &mut Context<Self>) {
         if !self.changes_seen(window) {
             self.toggle_changes(window, cx);
@@ -240,7 +238,6 @@ impl SessionView {
         }
     }
 
-    /// Whether the person works in the right panel, and not in the conversation.
     pub fn in_side(&self, window: &Window, cx: &App) -> bool {
         self.changes_seen(window) && self.side.contains_focused(window, cx)
     }
@@ -312,7 +309,6 @@ impl SessionView {
             .child(div().flex_1().min_h_0().border_t_1().border_color(cx.theme().border).child(body))
     }
 
-    /// The page of the new task comes on screen, with the cursor in the text.
     pub fn write(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.watch(true, cx);
         (self.on_changes, self.whole, self.unread) = (false, false, true);
@@ -321,7 +317,6 @@ impl SessionView {
         cx.notify();
     }
 
-    /// The panel shows the project that is chosen now.
     pub(super) fn follow_task(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(now) = self.task.as_ref().and_then(|task| task.read(cx).becomes(cx)) else { return };
         let before = std::mem::replace(&mut self.session, now);
@@ -359,7 +354,6 @@ impl SessionView {
         }
     }
 
-    /// The panel stands as it did beside the task that became this session.
     pub fn stand(&mut self, Stood { front, shells, within }: Stood, window: &mut Window, cx: &mut Context<Self>) {
         if shells {
             self.keep_tab(Tab::Terminal, true, cx);

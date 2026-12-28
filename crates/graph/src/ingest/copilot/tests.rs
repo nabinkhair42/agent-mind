@@ -9,7 +9,6 @@ fn rows(store: &Store, sql: &str) -> Vec<String> {
     store.conn.prepare(sql).unwrap().query_map([], |r| r.get(0)).unwrap().map(Result::unwrap).collect()
 }
 
-/// A row of the session, or of the sub-agent `who`.
 fn row(who: &str, at: u32, kind: &str, data: Value) -> Value {
     let mut row = json!({ "type": kind, "timestamp": format!("2026-01-01T00:00:{at:02}.000Z"), "data": data });
     if !who.is_empty() {
@@ -32,7 +31,6 @@ fn a_transcript_holds_the_session_and_its_sub_agents() {
         row("", 1, "user.message", json!({ "content": "Build it" })),
         row("", 2, "tool.execution_start", task("t1", "Look at the cart")),
         row("a|1", 3, "subagent.started", starts("t1")),
-        // Both work at once.
         row("", 3, "tool.execution_start", task("t2", "Check prices")),
         row("b2", 4, "subagent.started", starts("t2")),
         row("a|1", 5, "user.message", json!({ "content": "Look at the cart, please", "agentAuthored": true })),
@@ -49,7 +47,6 @@ fn a_transcript_holds_the_session_and_its_sub_agents() {
             "tool.execution_complete",
             json!({ "toolCallId": "w", "success": true, "result": { "content": "Created" }, "fileEdits": [{ "path": "/none/shop/cart.rs" }] }),
         ),
-        // One that a sub-agent starts.
         row("a|1", 7, "tool.execution_start", task("t3", "Below")),
         row("c3", 8, "subagent.started", starts("t3")),
         row(
@@ -109,7 +106,6 @@ fn a_transcript_holds_the_session_and_its_sub_agents() {
             "the error was not the session's"
         );
 
-        // Each page has the steps of its own.
         let steps = |answer: &str| {
             let message =
                 store.conn.query_row("SELECT rowid FROM node WHERE body = ?1", [answer], |r| r.get(0)).unwrap();
@@ -131,7 +127,6 @@ fn a_transcript_holds_the_session_and_its_sub_agents() {
         assert_eq!(edits::wrote(&store.conn, &["session:c1".into()]).unwrap().read().unwrap().len(), 1);
         assert!(usage::of(&store.conn, "session:c1").unwrap().is_none());
 
-        // Written anew, and then deleted.
         write(&all[..6]);
         assert!(ingester.file(&mut store, Agent::Copilot, &path).unwrap());
         assert_eq!(rows(&store, words).len(), 3);

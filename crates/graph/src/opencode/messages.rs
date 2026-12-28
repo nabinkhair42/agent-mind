@@ -1,5 +1,3 @@
-//! What was said and done in one session of OpenCode, from its messages and their parts.
-
 use super::{Database, Res, all_parts, parts};
 use crate::ingest::{Agent, Ingester, Pass, Run, can_commit, iso, patched, said_in};
 use crate::live::{self, uses};
@@ -11,7 +9,6 @@ use crate::usage::Meter;
 use rusqlite::{Row, Transaction};
 use serde_json::Value;
 
-/// OpenCode's names for the errors that say that no credit is left.
 const NO_CREDIT: [&str; 7] = [
     "provider.quota",
     "provider.go-limit",
@@ -22,14 +19,11 @@ const NO_CREDIT: [&str; 7] = [
     "provider.chatgpt-workspace-limit",
 ];
 
-/// One session while its messages are read.
 pub(super) struct Reading {
     pub pass: Pass,
     pub used: Choice,
     pub meter: Meter,
-    /// When the session last did something, by the messages of this pass.
     pub last_at: String,
-    /// What a sub-agent does now.
     pub turn: live::Turn,
 }
 
@@ -131,7 +125,6 @@ impl Database {
         Ok(())
     }
 
-    /// What a person said.
     fn prompt(&self, tx: &Transaction, pass: &mut Pass, message: &Message, at: &str) -> Res<()> {
         let mut text = message.data["text"].as_str().unwrap_or_default().to_string();
         let mut files = message.data["files"].clone();
@@ -149,7 +142,6 @@ impl Database {
         Ok(())
     }
 
-    /// What the agent said, thought and did.
     fn answer(
         &self,
         ingester: &mut Ingester,
@@ -205,7 +197,6 @@ impl Database {
     }
 }
 
-/// A turn ended.
 fn idle(tx: &Transaction, pass: &mut Pass, message: &Message, at: &str) -> Res<()> {
     if let Some(owner) = pass.owner() {
         end_turn(tx, &owner, at, None)?;
@@ -224,7 +215,6 @@ fn idle(tx: &Transaction, pass: &mut Pass, message: &Message, at: &str) -> Res<(
     Ok(())
 }
 
-/// A tool call that edited a file, applied a patch or ran a command.
 fn tool(ingester: &mut Ingester, tx: &Transaction, pass: &mut Pass, part: &Value, at: &str) -> Res<()> {
     let (input, state) = (&part["state"]["input"], &part["state"]);
     match part["name"].as_str().or(part["tool"].as_str()) {

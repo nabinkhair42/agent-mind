@@ -1,5 +1,3 @@
-//! The search through commits, files and messages.
-
 use super::Graph;
 use agentmind::store::held;
 use agentmind::team::from_computer;
@@ -17,7 +15,6 @@ pub struct Hit {
     pub text: String,
 }
 
-/// What a search found in one session.
 #[derive(Clone, PartialEq, Debug)]
 pub struct Found {
     pub session: String,
@@ -106,7 +103,6 @@ fn search(conn: &Connection, query: &str, apart: &HashSet<i64>) -> Result<Vec<Fo
     Ok(search.gather(best, texts))
 }
 
-/// What matches in one session.
 #[derive(Default)]
 struct Matches {
     names: Vec<Hit>,
@@ -125,7 +121,6 @@ struct Match {
 struct Search<'a> {
     conn: &'a Connection,
     apart: &'a HashSet<i64>,
-    /// The sessions as they are shown.
     order: Vec<String>,
     found: HashMap<String, Matches>,
     /// There were too many matches to count them.

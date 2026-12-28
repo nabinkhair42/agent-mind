@@ -30,7 +30,6 @@ pub(super) fn insert_to(store: &Store, session: &str, text: &str, choice: &Choic
     saved.ok_or_else(|| format!("{name} is no longer in the team.").into())
 }
 
-/// The computers that follow-ups wait for.
 pub fn awaited(store: &Store) -> Res<Vec<String>> {
     store.conn.execute_batch(SCHEMA)?;
     let mut stmt = store.conn.prepare_cached(
@@ -116,7 +115,6 @@ pub fn status_for(store: &Store, id: i64, sender: &str) -> Res<Option<String>> {
     Ok(store.conn.query_row(sql, params![id, sender], |r| r.get(0)).optional()?)
 }
 
-/// The follow-ups in one state.
 #[derive(Debug, PartialEq)]
 pub struct Standing {
     pub status: String,
@@ -136,7 +134,6 @@ pub fn standing(store: &Store) -> Res<Vec<Standing>> {
 /// The follow-ups from teammates and other agent sessions.
 #[derive(Debug, Default, Clone, Copy, PartialEq)]
 pub struct FromTeammates {
-    /// The id of the newest one.
     pub last: i64,
     pub count: i64,
     pub ended: i64,

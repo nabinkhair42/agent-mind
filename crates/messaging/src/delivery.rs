@@ -116,7 +116,6 @@ fn refuse<'a>(
     Ok(())
 }
 
-/// Gives a follow-up to its agent, in the way that this one has.
 fn hand_over(store: &Store, homes: &Homes, session: &LiveSession, followup: &Claimed) -> Res<()> {
     let Claimed { key, text, now, choice, .. } = followup;
     match session.agent {
@@ -160,7 +159,6 @@ fn hand_over(store: &Store, homes: &Homes, session: &LiveSession, followup: &Cla
     }
 }
 
-/// The sessions whose programs AgentMind runs, and the finished ones of `start` that it can run again.
 fn over_acp(store: &Store, agent: Agent, start: &[(String, String)]) -> Res<Vec<LiveSession>> {
     Ok([crate::line::sessions(store, agent)?, acp::finished(store, agent, start)?].concat())
 }
@@ -168,7 +166,6 @@ fn over_acp(store: &Store, agent: Agent, start: &[(String, String)]) -> Res<Vec<
 /// A picture for an agent that takes it itself: its kind and its bytes in base64.
 pub(super) type Sent = (&'static str, String);
 
-/// What a session of OpenCode or VS Code gets.
 pub(super) struct Words<'a> {
     /// The same one never arrives twice.
     pub key: &'a str,
@@ -199,7 +196,6 @@ pub(super) fn with_pictures(data: &Path, text: &str, sender: Option<&str>) -> Re
     Ok((if words.trim().is_empty() && !sent.is_empty() { "[Image #1]".into() } else { words }, sent))
 }
 
-/// The sessions here that have something waiting.
 pub(super) fn waiting(store: &Store) -> Res<Vec<String>> {
     let mut stmt = store
         .conn
@@ -220,7 +216,6 @@ pub(super) fn catch_up(store: &Store, own: &mut Option<Store>, session: &str) ->
     if goes(&store.conn, session)? { read(store, own, session) } else { Ok(()) }
 }
 
-/// Reads what a session wrote down until now.
 pub(crate) fn read(store: &Store, own: &mut Option<Store>, session: &str) -> Res<()> {
     let Some(graph) = store.conn.path().filter(|path| !path.is_empty()) else { return Ok(()) };
     let mut stmt = store.conn.prepare_cached("SELECT path FROM source WHERE session = ?1")?;
@@ -345,7 +340,6 @@ pub(super) fn next() -> String {
     )
 }
 
-/// The mode that the one which goes next was sent with.
 pub(super) fn next_mode(store: &Store, session: &str) -> Res<Option<String>> {
     let sql = format!("SELECT choice FROM follow_up WHERE id = ({})", next());
     Ok(chosen(store.conn.query_row(&sql, [session], |r| r.get(0)).optional()?.flatten()).mode)
@@ -399,7 +393,6 @@ pub(super) fn change<T>(
     Ok(result)
 }
 
-/// A follow-up that is being sent.
 pub(super) struct Claimed {
     pub(super) id: i64,
     pub(super) text: String,

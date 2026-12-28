@@ -10,7 +10,6 @@ use core::prelude::v1::test;
 
 #[test]
 fn the_question_in_view_is_known_from_where_the_rows_are() {
-    // Two questions with two answers each.
     let row = |key: i64| Row { key, you: key % 3 == 0, ..Row::default() };
     let rows: Vec<Row> = (0..6).map(row).collect();
     let at = |ix: usize, y: f32| (ix, px(100. + y));

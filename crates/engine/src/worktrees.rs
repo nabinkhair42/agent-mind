@@ -76,7 +76,6 @@ impl App {
         Ok((tree, main))
     }
 
-    /// What the person should know before `remove_worktree`.
     pub fn left(&self, session: &str) -> Reply<Left> {
         let left = git::left(&self.worktree(session)?.0.root).map_err(text)?;
         Ok(Left { branch: left.branch.as_deref().map(shown_path), ..left })
@@ -134,7 +133,6 @@ impl App {
     }
 }
 
-/// Where the graph has the branch of a worktree that was removed.
 fn note(root: &Path) -> String {
     format!("{NOTE}{}", root.to_string_lossy())
 }

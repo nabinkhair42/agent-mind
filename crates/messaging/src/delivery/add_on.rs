@@ -69,7 +69,6 @@ pub const CLAUDE_KEEPS: &str = "Change its model in Claude Code with /model, and
 
 enum Holds {
     Yes,
-    /// After `claude::deliver` started it again in the other mode.
     Later,
     No,
 }
@@ -198,7 +197,6 @@ pub(crate) fn mod_is_new(data: &Path, session: &str) -> bool {
 /// nobody: 4 seconds were enough when tried.
 const LETS_GO: Duration = Duration::from_secs(8);
 
-/// Waits until each open session has let go of the mod that was taken out.
 pub(crate) fn let_go(data: &Path) {
     if with_mod(data).iter().any(|session| plugin_alive(data, session)) {
         std::thread::sleep(LETS_GO);

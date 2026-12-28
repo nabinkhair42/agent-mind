@@ -56,7 +56,6 @@ impl Terminals {
         self.all.is_empty()
     }
 
-    /// One more, which is the open one then.
     pub fn add(&mut self, cx: &mut Context<Self>) -> Entity<Terminal> {
         let number = (1..).find(|n| self.all.iter().all(|one| one.number != *n)).expect("there is always one more");
         let terminal = cx.new(|cx| Terminal::new(self.folder.clone(), self.more.clone(), cx));
@@ -66,7 +65,6 @@ impl Terminals {
         terminal
     }
 
-    /// The open one.
     pub fn front(&self) -> Option<Entity<Terminal>> {
         self.all.get(self.open).map(|one| one.terminal.clone())
     }
@@ -90,7 +88,6 @@ impl Terminals {
         self.show(open, cx);
     }
 
-    /// Ends all of them and what runs in them.
     pub fn end(&mut self, cx: &mut Context<Self>) {
         for one in std::mem::take(&mut self.all) {
             one.terminal.update(cx, |terminal, cx| terminal.end(cx));

@@ -1,5 +1,3 @@
-//! The key that this computer proves itself with.
-
 use super::Res;
 use data_encoding::HEXLOWER;
 use iroh::SecretKey;
@@ -28,7 +26,6 @@ pub fn lock(file: &File) -> Result<(), TryLockError> {
     }
 }
 
-/// Reads this computer's key, or makes one the first time.
 pub(super) fn machine_key(path: &Path) -> Res<(SecretKey, File)> {
     let mut options = OpenOptions::new();
     options.read(true).write(true).create(true).truncate(false);

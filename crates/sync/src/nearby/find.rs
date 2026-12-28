@@ -1,5 +1,3 @@
-//! Announces this computer on the network, and hears of others that look too.
-
 use super::NEARBY;
 use crate::hello::{self, Greeter, Log};
 use crate::{Error, Res, limits};
@@ -19,7 +17,6 @@ use tokio::time::sleep;
 
 /// What this computer is found under. Every program that uses iroh would find the usual name.
 const SERVICE: &str = "agentmind";
-/// The key of the text in an announcement that holds the name for people.
 const NAME: &str = "name";
 
 /// A stranger can make up computers. With more names than this on the network, looking starts again. One message can carry
@@ -36,7 +33,6 @@ pub(crate) fn way() -> Res<Builder> {
     Ok(builder.alpns(vec![NEARBY.to_vec()]).transport_config(limits()?))
 }
 
-/// What a finder tells about the computers on this network.
 pub(crate) enum Seen {
     There(EndpointAddr, String),
     Gone(EndpointId),

@@ -66,7 +66,6 @@ impl Diagnostics {
         self.arrange(cx);
     }
 
-    /// Shows one session, or all.
     pub fn of_session(&mut self, id: Option<String>, cx: &mut Context<Self>) {
         (self.wanted, self.open) = (id, None);
         self.read(cx);
@@ -110,7 +109,6 @@ impl Diagnostics {
         });
     }
 
-    /// Offers the sessions that have events.
     fn arrange(&mut self, cx: &mut Context<Self>) {
         let all = self.events.as_ref().and_then(|events| events.as_ref().ok()).map(|[all, _]| all.as_slice());
         let main = |id: &str| self.sessions.iter().find(|session| session.is(id)).map(|session| session.id.as_str());
@@ -144,7 +142,6 @@ impl Diagnostics {
         .detach();
     }
 
-    /// One event in one line. A click opens what is known besides.
     fn row(&self, group: &'static str, event: &Event, cx: &mut Context<Self>) -> AnyElement {
         let (id, open, theme) = (event.id, self.open == Some(event.id), cx.theme());
         let quiet = theme.muted_foreground;

@@ -1,5 +1,3 @@
-//! What can go wrong while the graph reads transcripts and stores them.
-
 /// Each case reads as the sentence that a person sees. Every crate has such a type, with the cases of its own.
 #[derive(Debug, thiserror::Error)]
 pub enum Error {

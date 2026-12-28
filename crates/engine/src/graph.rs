@@ -32,7 +32,6 @@ pub(crate) use sub_agents::agent_state;
 pub use sub_agents::{SubAgent, SubAgentState, agents_working, sub_agents};
 pub use work::{Commit, changed, commits, files};
 
-/// What was read of a session, and the time of its last activity then.
 struct Known {
     at: String,
     latest: Latest,
@@ -40,7 +39,6 @@ struct Known {
     before: Option<(String, String)>,
     /// Read since the start. The first list after it shows what the last one noted, see `shown`.
     fresh: bool,
-    /// The graph has a note of it.
     noted: bool,
 }
 

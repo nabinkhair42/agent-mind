@@ -24,7 +24,6 @@ pub enum Kind {
     Picture,
 }
 
-/// A file as a text names it.
 #[derive(Clone, PartialEq, Debug)]
 pub struct Named {
     pub path: String,
@@ -108,15 +107,12 @@ pub fn kind(name: &str) -> Option<Kind> {
     (!stem.is_empty()).then_some(kind)
 }
 
-/// What the side panel shows of a file.
 pub enum Shown {
     Text(Diff),
     Picture(Arc<RenderImage>),
-    /// Why there is nothing to see.
     Nothing(String),
 }
 
-/// Where the files of a session are.
 #[derive(Clone)]
 pub enum Root {
     Here(PathBuf),
@@ -181,7 +177,6 @@ impl Root {
         Some((file.stamp, shown))
     }
 
-    /// A picture that a text in the file `from` names.
     pub fn picture(&self, from: &str, path: &str) -> Result<Sent, String> {
         const NONE: &str = "It is not there.";
         let path = self.find(from, path)?.ok_or(NONE)?;

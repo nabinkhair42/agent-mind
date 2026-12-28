@@ -5,7 +5,6 @@ use serde_json::json;
 
 const ID: &str = "00000000-0000-4000-8000-000000000001";
 
-/// The text of a message in the graph, and its pictures.
 type Sent = (String, Vec<Option<Vec<u8>>>);
 
 /// Reads made-up rows and gives the messages with their pictures, in the order of their times.
@@ -98,7 +97,6 @@ fn the_text_for_an_agent_names_copies_and_the_graph_does_not() {
         assert_eq!(taken(&with(words, &[a.clone(), b.clone()])), (words.into(), vec![a.clone(), b.clone()]));
         assert_eq!((with(words, &[]), taken(words)), (words.into(), (words.into(), vec![])));
     }
-    // Two drafts that were joined, and words that came below.
     let joined =
         format!("{}\n\n{}\n\nEnd", with("One", std::slice::from_ref(&a)), with("Two", std::slice::from_ref(&b)));
     assert_eq!(taken(&joined), ("One\n\nTwo\n\nEnd".into(), vec![a.clone(), b.clone()]));

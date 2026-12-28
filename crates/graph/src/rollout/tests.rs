@@ -51,7 +51,6 @@ fn a_fork_has_what_was_said_before_it_and_an_edit_takes_messages_away() {
     std::fs::write(&fork, first(B, Some((A, kept.len()))) + &turn(20, "Other", "Third.")).unwrap();
     assert!(read(&mut store, &fork) && !read(&mut store, &fork));
     assert_eq!(said(&store, B), ["One", "First.", "Other", "Third."]);
-    // What the agent did there is found too, on both sides of the seam.
     for answer in ["First.", "Third."] {
         let sql =
             "SELECT n.rowid FROM node n JOIN edge e ON e.src = n.id WHERE e.dst = 'session:' || ?1 AND n.body = ?2";
@@ -59,7 +58,6 @@ fn a_fork_has_what_was_said_before_it_and_an_edit_takes_messages_away() {
         assert_eq!(steps::stretch(&store.conn, message).unwrap().unwrap().steps().unwrap().unwrap().len(), 1);
         assert!(pictures::place(&store.conn, message).unwrap().unwrap().read().unwrap().is_empty());
     }
-    // It grows as any other transcript.
     std::fs::write(
         &fork,
         first(B, Some((A, kept.len()))) + &turn(20, "Other", "Third.") + &turn(30, "More", "Fourth."),
@@ -107,7 +105,6 @@ const FORKED: &str = "0c0c0c0c-0000-7000-8000-00000000000c";
 const BELOW: &str = "0d0d0d0d-0000-7000-8000-00000000000d";
 const REVIEW: &str = "0e0e0e0e-0000-7000-8000-00000000000e";
 
-/// A session, a sub-agent of it, one that begins with a copy of it, one that the first one started, and a review.
 fn family(folder: &Path) -> Vec<PathBuf> {
     std::fs::create_dir_all(folder).unwrap();
     let used = |at: u32, thread: &str, n: u32| {
@@ -233,7 +230,6 @@ fn a_sub_agent_belongs_to_the_session_that_started_it() {
     };
     assert_eq!((read(&mut store), read(&mut store)), (5, 0));
     all(&store);
-    // The steps before its answer, without those of the copy.
     let answer: i64 =
         store.conn.query_row("SELECT rowid FROM node WHERE body = 'Three pears'", [], |r| r.get(0)).unwrap();
     assert!(steps::stretch(&store.conn, answer).unwrap().unwrap().steps().unwrap().unwrap().is_empty());
@@ -254,7 +250,6 @@ fn a_sub_agent_belongs_to_the_session_that_started_it() {
     assert_eq!((read(&mut store), read(&mut store)), (4, 0), "the session itself is not read again");
     all(&store);
 
-    // Codex put this one away.
     before(&store);
     let archive = home.join("archived_sessions");
     std::fs::create_dir_all(&archive).unwrap();

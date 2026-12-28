@@ -20,12 +20,10 @@ const HISTORY: usize = 10_000;
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Told {
-    /// There is something new to draw.
     Changed,
     Ended,
 }
 
-/// How many letters fit, and how large one is.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Size {
     pub columns: u16,

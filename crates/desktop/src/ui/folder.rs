@@ -7,7 +7,6 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::OnceLock;
 
-/// What this system calls its file manager.
 pub const FILES: &str = if cfg!(target_os = "macos") {
     "Finder"
 } else if cfg!(windows) {

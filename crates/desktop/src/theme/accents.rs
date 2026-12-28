@@ -42,7 +42,6 @@ pub(super) fn colors(accent: Accent, dark: bool) -> Colors {
     look.with(shades[dark as usize])
 }
 
-/// The color itself, to choose it by.
 pub fn swatch(accent: Accent, theme: &Theme) -> Hsla {
     let hex = colors(accent, theme.is_dark()).accent();
     gpui_kit::rgb(u32::from_str_radix(&hex[1..], 16).unwrap_or_default()).into()

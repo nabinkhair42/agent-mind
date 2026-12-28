@@ -10,7 +10,6 @@ use std::sync::atomic::Ordering;
 enum Told {
     Open,
     Quit,
-    /// Whether a tray shows the icon.
     Shows(bool),
 }
 
@@ -76,7 +75,6 @@ pub fn show(open: impl Fn(&mut App) + 'static, cx: &mut App) {
     .detach();
 }
 
-/// Whether AgentMind goes on when its window is closed.
 fn goes_on(shows: bool, cx: &mut App) {
     IN_TRAY.store(shows, Ordering::Relaxed);
     cx.set_quit_mode(if shows { QuitMode::Explicit } else { QuitMode::Default });

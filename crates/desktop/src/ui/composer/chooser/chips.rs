@@ -20,9 +20,7 @@ use std::sync::Arc;
 /// So many letters of what is sent about a session stand beside the pointer. More would not fit into the window.
 const SHOWN: usize = 1200;
 
-/// What the pointer shows beside a chip.
 enum Beside {
-    /// Its card.
     Session(Arc<Session>),
     Words(SharedString),
 }
@@ -68,7 +66,6 @@ pub fn with_chips(text: Textarea, chooser: &Entity<Chooser>) -> Textarea {
     })
 }
 
-/// A chip for these words of the sentence.
 pub(super) fn token(name: &str, what: Option<&Named>) -> InlineToken {
     let label = match what {
         Some(Named::File(path)) => shown(path).or(path.trim_end_matches('/').rsplit('/').next()).unwrap_or(path),

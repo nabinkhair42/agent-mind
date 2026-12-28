@@ -34,6 +34,7 @@ A native app, in Rust, that shows every coding agent session on a team's compute
 - Tests use made-up data and stand-in agents. Never read or send to a real session, and never write to `~/.agentmind`, `~/.claude` or `~/.codex`. Start AgentMind for a test only with a made-up `HOME` (`USERPROFILE` and `APPDATA` on Windows): some agents are found through it alone. Set every folder variable that `Folders::find` reads as well.
 - Read a person's repository only. The one exception is `crates/changes/src/worktrees.rs`, after a click of that person (ADR 0008). Switch off hooks and external helpers when you run git in it.
 - Write the least code that fully works. New logic gets a small test.
+- Write a comment only for what the code cannot say: a reason, a unit or limit, how another program behaves, or what breaks when somebody changes it. Never repeat a name or a type in other words.
 - In commits and pull requests, never credit an AI: no co-author line and no "generated with" footer.
 
 ## Before you finish

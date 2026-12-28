@@ -4,10 +4,8 @@ use super::super::{Composer, Did};
 use agentmind_desktop::queue;
 use gpui_kit::*;
 
-/// A follow-up on its way to another place, by the pointer.
 pub struct Lift {
     pub(super) id: i64,
-    /// Its row in the queue, and the row it would have now.
     pub(super) from: usize,
     to: usize,
     /// Where in the row the pointer holds it, and how far it is from its row.

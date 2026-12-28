@@ -22,7 +22,6 @@ pub struct Address {
 }
 
 impl Address {
-    /// None for everything else, also for a page below a pull request.
     pub fn parse(url: &str) -> Option<Self> {
         let parts: Vec<&str> = url.strip_prefix("https://github.com/")?.split('/').collect();
         let [owner, repo, kind @ ("pull" | "issues"), number] = parts[..] else { return None };
@@ -42,7 +41,6 @@ impl fmt::Display for Address {
     }
 }
 
-/// Whether GitHub allows this name for an account.
 fn is_login(name: &str) -> bool {
     (1..=39).contains(&name.len())
         && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')

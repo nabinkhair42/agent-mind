@@ -14,7 +14,6 @@ use std::path::Path;
 use std::time::SystemTime;
 
 impl App {
-    /// Where a new task can run on a computer.
     pub fn folders(&self, computer: &str) -> Reply<Vec<Folder>> {
         if computer == HERE {
             let mut folders = graph::folders(&self.graph()?.list().conn).map_err(text)?;

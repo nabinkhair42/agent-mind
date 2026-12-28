@@ -1,5 +1,3 @@
-//! The agents that a session started, and which of them work.
-
 use super::{Doing, LiveMap};
 use agentmind::live::LONGEST_TOOL;
 use agentmind::subagents;
@@ -90,7 +88,6 @@ pub fn sub_agents(conn: &Connection, session: &str, open: Option<&LiveSession>) 
     Ok(agents)
 }
 
-/// How many sub-agents work in each open session that has any. One query for all.
 pub fn agents_working(conn: &Connection, live: &LiveMap) -> Result<HashMap<String, usize>> {
     let mut working = HashMap::new();
     let mut stmt = conn.prepare_cached(&format!(

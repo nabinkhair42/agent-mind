@@ -1,5 +1,3 @@
-//! The `agentmind` command.
-
 use agentmind::ingest::Agent;
 use agentmind::store::{self, Store};
 use agentmind::{accounts, mcp};

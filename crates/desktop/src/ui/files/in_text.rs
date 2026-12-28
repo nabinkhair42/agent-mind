@@ -139,7 +139,6 @@ impl PictureNode {
         if name.is_empty() { "Picture".into() } else { shown_path(name) }
     }
 
-    /// In place of a picture that is not shown.
     fn chip(&self, cx: &App) -> Stateful<Div> {
         let (url, web) = (self.url.clone(), crate::ui::links::is_web(&self.url));
         let chip = chip("picture", Icon::new(assets::IconName::Image), cx)

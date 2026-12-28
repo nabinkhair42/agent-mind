@@ -49,7 +49,6 @@ fn until(what: &str, right: impl Fn() -> bool) {
     println!("{:>8.2} s  {what}", begun.elapsed().as_secs_f32());
 }
 
-/// The id of the row with this name.
 fn row(look: &Looking, name: &str) -> Option<String> {
     look.now().found.into_iter().find(|row| row.name == name).map(|row| row.id)
 }

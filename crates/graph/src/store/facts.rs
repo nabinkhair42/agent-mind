@@ -118,7 +118,6 @@ impl Store {
         ))
     }
 
-    /// When something last happened in a session.
     pub fn as_of(&self, id: &str) -> Result<String> {
         let at: Option<String> = self
             .conn
@@ -127,7 +126,6 @@ impl Store {
         Ok(ago(at.as_deref().unwrap_or_default()))
     }
 
-    /// The facts about a session, and its last messages.
     pub fn all_known(&self, id: &str, name: Option<&str>, messages: Option<u32>) -> Result<String> {
         let said = messages
             .map(|limit| self.messages(id, limit))
@@ -284,7 +282,6 @@ impl Store {
         Ok((None, other))
     }
 
-    /// The last words of a session.
     fn answer(&self, id: &str) -> Result<Option<(String, String)>> {
         let sql = "SELECT n.body, e.at FROM edge e JOIN node n ON n.id = e.src WHERE e.dst = ?1 AND e.rel = 'said_in' AND n.label = 'assistant' AND n.body <> ''
                    ORDER BY e.at DESC, n.rowid DESC LIMIT 1";
@@ -326,7 +323,6 @@ pub(super) fn short(text: &str, (chars, lines): (usize, usize)) -> String {
     format!("  {}{cut}", first.replace('\n', "\n  "))
 }
 
-/// How long ago something was, and when.
 pub(super) fn ago(at: &str) -> String {
     let Some(then) = seconds(at) else { return "at an unknown time".into() };
     let many = |n: i64, what: &str| format!("{n} {what}{} ago", if n == 1 { "" } else { "s" });
@@ -339,7 +335,6 @@ pub(super) fn ago(at: &str) -> String {
     format!("{ago} ({})", line(at, 40))
 }
 
-/// What the turn that runs does, from the end of the transcript.
 fn doing(agent: Agent, path: &str) -> Option<String> {
     let file = steps::file(path).filter(|file| !packed(file))?;
     let from = file.metadata().ok()?.len().saturating_sub(BACK);
@@ -389,12 +384,10 @@ fn waits(conn: &Connection, session: &str) -> Result<Option<(i64, String)>> {
 }
 
 impl States {
-    /// Whether the device of a session is offline.
     pub(super) fn offline(&self, session: &str) -> bool {
         crate::team::from_computer(session).is_some_and(|n| self.silent.contains(&format!("@{n}")))
     }
 
-    /// Whether the agent of a session does not answer on the device where the session is.
     pub(super) fn silent_there(&self, session: &str, agent: Option<Agent>) -> bool {
         let there = crate::team::from_computer(session).map_or(String::new(), |n| format!("@{n} "));
         agent.is_some_and(|agent| self.silent.contains(&format!("{there}{}", agent.name())))

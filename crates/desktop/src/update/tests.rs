@@ -7,7 +7,6 @@ use std::sync::{Arc, Mutex};
 const SECRET: [u8; 32] = [7; 32];
 const INSIDE: &str = if cfg!(target_os = "macos") { "Contents/MacOS" } else { "" };
 
-/// Serves what `pages` holds, by its path.
 fn serve(pages: Arc<Mutex<BTreeMap<String, Vec<u8>>>>) -> String {
     let server = TcpListener::bind("127.0.0.1:0").unwrap();
     let address = format!("http://{}", server.local_addr().unwrap());
@@ -26,7 +25,6 @@ fn serve(pages: Arc<Mutex<BTreeMap<String, Vec<u8>>>>) -> String {
     address
 }
 
-/// An app whose program says its version.
 fn app(at: &Path, version: &str) {
     fs::create_dir_all(at.join(INSIDE)).unwrap();
     let program = at.join(INSIDE).join(PROGRAM);

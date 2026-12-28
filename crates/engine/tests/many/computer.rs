@@ -124,7 +124,6 @@ fn seed(n: u64, sessions: u64, messages: u64) -> Res<()> {
 /// Stands for the sub-agents in the texts of their messages, where sessions have their number.
 const HELPER: u64 = 90;
 
-/// The transcript of a sub-agent of the first session.
 fn helper(home: &Path, n: u64, agent: &str) -> PathBuf {
     home.join("claude/projects/made-up").join(claude_id(n, 0)).join("subagents").join(format!("agent-{agent}.jsonl"))
 }
@@ -150,7 +149,6 @@ fn newest(home: &Path, n: u64, session: u64, agent: u64) -> Res<()> {
     Ok(fs::write(home.join("newest"), format!("made up {n}.0.{session} \nmade up {n}.{HELPER}.{agent} "))?)
 }
 
-/// The first session goes on, and so does its sub-agent.
 fn more(n: u64, messages: u64) -> Res<()> {
     let home = home(&format!("c{n}"));
     let path = home.join("claude/projects/made-up").join(format!("{}.jsonl", claude_id(n, 0)));
@@ -162,8 +160,6 @@ fn more(n: u64, messages: u64) -> Res<()> {
     OpenOptions::new().append(true).open(path)?.write_all(said(n, HELPER, next, &home.join("work/shop")).as_bytes())?;
     newest(&home, n, begun + messages - 1, next)
 }
-
-// Stand-in agents.
 
 /// Holds both sessions open. Does for the Claude Code one what crates/messaging/claude-mod does inside Claude Code.
 fn agents(n: u64) -> Res<()> {
@@ -328,7 +324,6 @@ fn obey(app: &Arc<App>, words: &[&str]) -> Res<String> {
             let others = app.computers().into_iter().filter(|c| c.id != HERE);
             others.map(|c| format!("{} {:?}", c.name, app.link(&c.id))).collect::<Vec<_>>().join(", ")
         }
-        // What the window would show of the follow-ups of a session.
         ["queue", session] => {
             let id = graph_id(app, session)?;
             format!("{:?}", app.detail(&id)?.queue.into_iter().map(|q| (q.text, q.failed)).collect::<Vec<_>>())
@@ -569,7 +564,6 @@ fn compare(since: &str, limit: u64, names: &[&str]) -> Res<()> {
     }
 }
 
-/// How many rows of `owner` the computer `reader` has.
 fn held(reader: &str, owner: &str) -> Res<u64> {
     let owner = look(owner)?.id;
     Ok(look(reader)?.rows.get(&owner).map_or(0, |rows| rows.0))
@@ -608,7 +602,6 @@ fn until_received(count: u64, limit: u64, names: &[&str]) -> Res<()> {
     }
 }
 
-/// How many follow-ups of one computer the agents of the others were given.
 fn arrived(from: &str, names: &[&str]) -> Res<()> {
     let all: String =
         names.iter().map(|name| fs::read_to_string(home(name).join("received")).unwrap_or_default()).collect();

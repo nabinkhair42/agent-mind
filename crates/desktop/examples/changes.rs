@@ -165,7 +165,6 @@ fn make(case: &str, root: &Path, data: &Path) -> Source {
     source
 }
 
-/// What the engine knows of the session.
 fn remember(data: &Path, folder: &Path, edited: &[String]) {
     let mut store = Store::open(&data.join("graph.db")).unwrap();
     let tx = store.conn.transaction().unwrap();
@@ -207,7 +206,6 @@ fn put(root: &Path, path: &str, text: impl AsRef<[u8]>) {
 const LONG: &str =
     "packages/storefront/src/components/checkout/payment/methods/card/validation/expiry-date-and-security-code.test.ts";
 
-/// Every third line differs between two versions.
 fn many_lines(count: u32, version: u32) -> String {
     let line = |n: u32| {
         let value = if n.is_multiple_of(3) { n * version } else { n };

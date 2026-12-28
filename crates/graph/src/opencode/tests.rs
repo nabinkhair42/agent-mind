@@ -213,7 +213,6 @@ fn a_failed_session_leaves_no_made_up_project_id_behind() {
     assert!(!read(&mut ingester, &mut store, &db).unwrap());
     store.conn.execute_batch("DROP TRIGGER no").unwrap();
     assert!(read(&mut ingester, &mut store, &db).unwrap());
-    // AgentMind starts again and finds a second session in the same folder.
     theirs
         .execute("INSERT INTO session_v2 VALUES ('ses_2', 'p', NULL, ?1, 'Login', 2, 1798091000000)", [&folder])
         .unwrap();
@@ -486,7 +485,6 @@ fn sessions_and_subagents_are_read_from_the_database_as_they_grow() {
         1798091300000,
         json!({"content":[{"type":"text","text":"sub says"}, edit(&format!("{folder}/helper.rs"))], "agent": "explore"}),
     );
-    // One that the sub-agent started, and that still waits for a tool.
     session("ses_four", Some("ses_two"), "Read the helper", 1798091310000);
     message(
         "msg_s4",

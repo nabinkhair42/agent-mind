@@ -78,7 +78,6 @@ pub enum Asked {
     Away,
 }
 
-/// All that is known about what one session does.
 #[derive(Clone, Copy)]
 pub struct About<'a> {
     /// What `best` gave, or the other device said.
@@ -112,7 +111,6 @@ pub fn state(about: &About) -> State {
     }
 }
 
-/// Whether something can be done from here.
 #[derive(Clone, PartialEq, Debug)]
 pub enum Able {
     Yes,

@@ -22,7 +22,6 @@ struct Part {
     id: String,
     what: What,
     text: String,
-    /// What the agent says that its command is for.
     why: String,
     began: i64,
     done: Option<i64>,
@@ -37,7 +36,6 @@ struct Taken {
     shown: OnceCell<Step>,
 }
 
-/// One turn of an agent while it runs.
 #[derive(Default)]
 pub struct Turn {
     runs: bool,
@@ -205,7 +203,6 @@ impl Turn {
         }
     }
 
-    /// Where the step with this id stands, or the place for a new one.
     fn place(&mut self, id: &str) -> (usize, bool) {
         if let Some(ix) = self.steps.iter().position(|taken| taken.id == id && !id.is_empty()) {
             return (ix, true);
@@ -282,7 +279,6 @@ impl Turn {
         self.told || self.parts.iter().any(|part| part.what == What::Words && part.done.is_none())
     }
 
-    /// What it does at this moment. None while it does not work.
     pub fn doing(&self) -> Option<Doing> {
         if !self.runs {
             return None;

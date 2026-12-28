@@ -183,7 +183,6 @@ fn a_computer_that_does_not_know_this_one_is_no_teammate() {
         (s.other_team("met").unwrap(), s.other_team("refused").unwrap(), s.other_team("new").unwrap()),
         (0, 2, 2)
     );
-    // They met after all.
     s.conn.execute("UPDATE computer SET synced_at = 'now' WHERE id = 'unheard'", []).unwrap();
     assert_eq!(s.teammates("").unwrap(), 3);
     s.conn.execute("UPDATE computer SET synced_at = '' WHERE id = 'unheard'", []).unwrap();
@@ -279,7 +278,6 @@ fn a_teammate_can_only_write_its_own_rows() {
     let before = all(&b, EVERYTHING);
     let long = "x".repeat(MAX_ROW_BYTES);
     let rows = vec![
-        // Not allowed at all.
         row("project:host/shop", Some(["renamed", "", AT]), &[]),
         row("project:host/shop", None, &[]),
         row("file:host/shop:src/a.rs", None, &[]),

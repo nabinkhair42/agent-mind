@@ -31,7 +31,6 @@ const KEPT: Duration = Duration::from_secs(5);
 /// The first Claude Code that tells the mod whether its session is idle. The mod's plugin.json and README name it too.
 pub const CLAUDE_NEEDED: &str = "2.1.333";
 
-/// The open sessions among what `claude_rows` gave for the account in the folder `own`.
 pub fn claude_sessions(rows: &[Value], data: &Path, own: Own) -> Vec<LiveSession> {
     let mut found = rows.iter().filter_map(|row| claude_session(row, own)).collect::<Vec<_>>();
     for session in &mut found {
@@ -199,7 +198,6 @@ fn claude_session(row: &Value, own: Own) -> Option<LiveSession> {
     })
 }
 
-/// Whether a session works, as the list says it.
 pub(crate) fn works(row: &Value) -> Option<bool> {
     match (row["state"].as_str(), row["status"].as_str()) {
         (Some("working"), _) | (_, Some("busy" | "waiting")) => Some(true),

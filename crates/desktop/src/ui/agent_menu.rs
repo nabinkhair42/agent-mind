@@ -152,12 +152,10 @@ impl AgentMenu {
         self.shared.last.borrow().picked.get(self.agent.name()).cloned().unwrap_or_default().among(self.list())
     }
 
-    /// What the task starts with.
     pub fn choice(&self) -> Choice {
         Choice { mode: self.mode().map(|mode| mode.id), ..self.picked().choice() }
     }
 
-    /// Those that a task can begin in there.
     fn modes(&self) -> Vec<Mode> {
         self.shared.backend.modes(&self.computer, self.agent)
     }

@@ -52,7 +52,6 @@ pub struct Picture {
     pub turn: Option<String>,
     pub permission: Option<Permission>,
     pub answering: bool,
-    /// What it has to do in this turn.
     todos: Vec<Todo>,
 }
 
@@ -99,7 +98,6 @@ pub struct Following {
     over: Option<(Instant, i64)>,
     /// The last turn that this page saw is over. The list of sessions can take seconds to say that.
     pub ended: bool,
-    /// When the conversation got its last message.
     came: Option<Instant>,
     /// Tells the words of the picture apart, also when some before them are gone. No message has such a key, not even one
     /// that is on its way.
@@ -107,9 +105,7 @@ pub struct Following {
     last_key: i64,
     /// Only the line is there.
     folded: bool,
-    /// The rows that are open, by their numbers.
     open: HashSet<usize>,
-    /// What came back from the steps that are open, by the number of their row.
     printed: HashMap<usize, Vec<Row>>,
     _tasks: [Task<()>; 2],
 }
@@ -236,7 +232,6 @@ impl Following {
         self.picture.line.is_some() || self.new_words(said).next().is_some()
     }
 
-    /// The words that the conversation does not have yet, each with its key.
     pub fn new_words(&self, said: &[&str]) -> impl Iterator<Item = (i64, &SharedString)> {
         self.keys
             .iter()
@@ -323,7 +318,6 @@ impl Following {
         })
     }
 
-    /// The list of what it has to do, above that line.
     pub fn todos(&self, cx: &App) -> Option<Stateful<Div>> {
         (self.picture.line.is_some() && !self.picture.todos.is_empty())
             .then(|| todos::card("to-do", &self.picture.todos, cx))
@@ -351,7 +345,6 @@ impl Following {
         }
     }
 
-    /// What came back from a step, if it is still open.
     pub fn printed(&mut self, n: usize, rows: Vec<Row>) {
         if self.open.contains(&n) {
             self.printed.insert(n, rows);

@@ -292,7 +292,6 @@ pub(super) fn answering(part: &Value, turn: &Value, answer: &Answer) -> Option<V
     Some(action)
 }
 
-/// The answers to it, by the names of the questions.
 fn answers(asked: &Permission, said: &[Said]) -> Option<Value> {
     let one = |one: Told| {
         let words: Vec<&str> = Some(one.words).filter(|words| !words.is_empty()).into_iter().collect();

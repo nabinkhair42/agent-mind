@@ -20,12 +20,10 @@ const LOG: &str = "messages.jsonl";
 const HELPERS: &str = "sub-executions";
 /// The key of a sub-agent's first message, which is not in its own transcript.
 pub(crate) const PROMPT: &str = "prompt";
-/// The tool with which a sub-agent gives its answer.
 pub(crate) const ANSWER: &str = "subagent_response";
 /// The folder of version 2, the older engine of the command line, with `<id>.jsonl` and `<id>.json` for each session.
 const CLI: &str = "cli";
 
-/// The name of a file, or of the folder `n` above it.
 pub(crate) fn name(path: &Path, n: usize) -> String {
     path.ancestors().nth(n).and_then(Path::file_name).unwrap_or_default().to_string_lossy().into_owned()
 }
@@ -50,7 +48,6 @@ pub(crate) fn owns(path: &str) -> bool {
     (file == LOG && folder.starts_with("sess_")) || folder == HELPERS || (folder == CLI && above == "sessions")
 }
 
-/// The session that started a sub-agent, for the sub-agent's transcript.
 pub(crate) fn parent(path: &Path) -> Option<String> {
     (name(path, 1) == HELPERS).then(|| name(path, 2))
 }
@@ -63,7 +60,6 @@ pub(crate) fn session_id(path: &Path) -> String {
     }
 }
 
-/// Where the sub-agents of a session are.
 pub(crate) fn helpers(path: &Path) -> PathBuf {
     path.with_file_name(HELPERS)
 }
@@ -80,14 +76,11 @@ pub(crate) fn header(path: &Path) -> PathBuf {
 /// What the file beside a transcript says, and the times it stands in for: version 2 only notes when a prompt was sent.
 /// Cursor's transcripts lack the same, see `crate::cursor`.
 pub(crate) struct Beside {
-    /// When the last message was said.
     pub said: String,
     created: String,
     /// When version 2 last wrote the file, after a turn.
     updated: String,
-    /// When each turn of version 2 ended.
     ends: Vec<String>,
-    /// When the transcript last changed.
     pub changed: String,
     /// Up to when a command can have made its commits, where that is not the time of the row that shows its end.
     pub until: Option<String>,
@@ -137,7 +130,6 @@ impl Beside {
         })
     }
 
-    /// When a row was written.
     pub fn time(&mut self, tx: &Transaction, row: &Value) -> Result<String> {
         let mut at = iso(tx, &row["timestamp"])?;
         if at.is_empty() {
@@ -245,7 +237,6 @@ pub(crate) fn events(row: &Value) -> Vec<Event> {
     out
 }
 
-/// The parts of one kind in a row of version 2.
 fn parts<'a>(row: &'a Value, kind: &'static str) -> impl Iterator<Item = &'a Value> {
     row["data"]["content"]
         .as_array()
@@ -255,7 +246,6 @@ fn parts<'a>(row: &'a Value, kind: &'static str) -> impl Iterator<Item = &'a Val
         .map(|part| &part["data"])
 }
 
-/// The tools that one row says were used.
 pub(crate) fn tools(row: &Value) -> impl Iterator<Item = Tool<'_>> {
     fn used<'a>(id: &'a Value, name: &'a str, input: &'a Value) -> Tool<'a> {
         Tool { id: id.as_str().unwrap_or_default(), name, input }
@@ -271,7 +261,6 @@ pub(crate) fn tools(row: &Value) -> impl Iterator<Item = Tool<'_>> {
         .chain(older.filter_map(|tool| Some(used(&tool["toolUseId"], tool["name"].as_str()?, &tool["input"]))))
 }
 
-/// The tools that one row says are over, and what came back.
 pub(crate) fn ended(row: &Value) -> impl Iterator<Item = End<'_>> {
     let p = &row["payload"];
     let printed = |output: &Value| texts(output).collect::<Vec<_>>().join("\n");
@@ -292,7 +281,6 @@ pub(crate) fn ended(row: &Value) -> impl Iterator<Item = End<'_>> {
     }))
 }
 
-/// The commands in one row, with their ids.
 pub(crate) fn commands(row: &Value) -> impl Iterator<Item = (&str, &str)> {
     let p = &row["payload"];
     let one = p["toolCallId"].as_str().zip(p["args"]["command"].as_str());

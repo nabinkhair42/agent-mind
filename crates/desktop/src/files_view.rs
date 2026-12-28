@@ -33,7 +33,6 @@ pub struct FilesView {
     shared: Shared,
     /// None while no session is open, and for one whose folder is not known.
     pub at: Option<Root>,
-    /// When the list was asked for last.
     asked: Option<Instant>,
     list: (Entity<ListState<Rows>>, Subscription),
     /// None until the first answer, and then why there is no list.
@@ -44,7 +43,6 @@ pub struct FilesView {
     full: bool,
     /// A refresh was asked for while the one before still ran.
     list_again: bool,
-    /// The file that was chosen, and its line.
     wanted: Option<(String, Option<u32>)>,
     shown: Option<Shown>,
     /// Waits for its colors, out of sight.
