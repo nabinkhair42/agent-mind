@@ -126,6 +126,8 @@ pub struct Now {
     pub behind: BTreeMap<String, String>,
     /// When one began of which nobody hears the end.
     began_behind: Option<Instant>,
+    /// The line under the turn says that the model does not answer.
+    retries: bool,
     piece: Option<Piece>,
     pieces: u64,
     pub heard: Heard,
@@ -163,6 +165,7 @@ impl Now {
             tools: HashMap::new(),
             behind: BTreeMap::new(),
             began_behind: None,
+            retries: false,
             piece: None,
             pieces: 0,
             heard: Heard::default(),
@@ -214,7 +217,7 @@ impl Now {
 
     fn turns(&mut self) {
         self.turns += 1;
-        (self.failed, self.stops, self.sign) = (None, false, Instant::now());
+        (self.failed, self.stops, self.retries, self.sign) = (None, false, false, Instant::now());
         let name = format!("acp-{}", self.turns);
         self.turn = Some(name.clone());
         self.heard.clear();
@@ -249,6 +252,9 @@ impl Now {
         self.sign = Instant::now();
         if matches!(kind, "agent_message_chunk" | "agent_thought_chunk" | "tool_call") {
             self.wakes();
+            if std::mem::take(&mut self.retries) {
+                self.tell(Did::Word(String::new()));
+            }
         }
         match kind {
             "available_commands_update" => {
@@ -336,6 +342,11 @@ impl Now {
             }
             Some("task_completed") => {
                 self.behind.remove(update["task_snapshot"]["task_id"].as_str().unwrap_or_default());
+            }
+            Some("retry_state") if update["type"] == "retrying" => {
+                self.retries = true;
+                let (attempt, most) = (&update["attempt"], &update["max_retries"]);
+                self.tell(Did::Word(format!("No answer from {}, try {attempt} of {most}", self.provider.name)));
             }
             Some("turn_completed") if self.own => return self.end(),
             _ => {}
@@ -628,6 +639,16 @@ mod tests {
         now.wakes();
         told(&mut now, json!({"sessionUpdate": "turn_completed", "prompt_id": "task-completed-t"}));
         assert!(now.turn.is_none());
+
+        now.begin();
+        told(&mut now, json!({"sessionUpdate": "retry_state", "type": "retrying", "attempt": 2, "max_retries": 3}));
+        now.update(&json!({"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "Back"}}));
+        let words = now
+            .heard
+            .so_far
+            .iter()
+            .filter_map(|(did, _)| if let Did::Word(word) = did { Some(word.as_str()) } else { None });
+        assert_eq!(words.collect::<Vec<_>>(), ["No answer from Grok Build, try 2 of 3", ""]);
 
         // The tool of a daemon has no end when the turn of Antigravity ends, and a stop ends it.
         let uses = |status: &str| json!({"sessionUpdate": "tool_call_update", "toolCallId": "t", "kind": "execute", "status": status, "rawInput": {"CommandLine": "npm run dev"}});

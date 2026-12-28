@@ -98,8 +98,10 @@ pub fn answer(message: &Value) -> Result<Value, Failed> {
     if error.is_null() {
         return Ok(message["result"].clone());
     }
-    // Cursor says it better in the details.
-    let words = error["data"]["message"].as_str().or(error["message"].as_str()).unwrap_or("it gave no reason");
+    // Cursor and Grok Build say it better in the details, where Grok Build puts a table of its settings below the reason.
+    let details = error["data"]["message"].as_str().or(error["data"].as_str());
+    let words = details.or(error["message"].as_str()).unwrap_or("it gave no reason");
+    let words = words.split("\n\n").next().unwrap_or_default().trim();
     // Kiro has the code of a missing login for much more, such as a used-up limit, and names beside it what it is.
     let other = error["data"]["errorType"].as_str().is_some_and(|kind| kind != "SignInRequiredError");
     let code = if other { 0 } else { error["code"].as_i64().unwrap_or_default() };
@@ -109,6 +111,19 @@ pub fn answer(message: &Value) -> Result<Value, Failed> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_reason_stands_in_the_details() {
+        // As Grok Build 2.0.25 answered.
+        let words = |data: Value| {
+            let error = json!({ "code": -32603, "message": "Internal error", "data": data });
+            answer(&json!({ "id": 1, "error": error })).unwrap_err()
+        };
+        let table = "Unauthorized (401): wrong key\n\n  Model:     made-up\n  Auth:      ApiKey";
+        assert!(words(json!({ "message": table })) == Failed::Refused(-32603, "Unauthorized (401): wrong key".into()));
+        assert!(words(json!("Rate limited (429)")) == Failed::Refused(-32603, "Rate limited (429)".into()));
+        assert!(words(Value::Null) == Failed::Refused(-32603, "Internal error".into()));
+    }
 
     #[test]
     fn a_used_up_limit_is_no_missing_login() {
