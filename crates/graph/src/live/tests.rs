@@ -115,11 +115,16 @@ fn steps_stay_until_the_words_that_they_led_to_and_failed_ones_say_why() {
     let mut turn = Turn::default();
     turn.take(Did::Began, 10);
     turn.take(uses("a", Kind::Ran, "make"), 10);
-    turn.take(uses("b", Kind::Changed, "cart.rs, till.rs"), 11);
+    turn.take(uses("b", Kind::Changed, "/w, x/cart, old.rs\n/w, x/till.rs"), 11);
+    assert_eq!(turn.doing(), Some(Doing::Uses(Kind::Changed, "cart, old.rs, till.rs".into())));
     turn.take(Did::Fails { id: "a".into(), output: "No rule. ghp_a1B2a1B2a1B2a1B2a1B2a1B2a1B2a1B2a1B2".into() }, 13);
     assert_eq!(
         shown(turn.live(13).steps),
-        ["make false true No rule. [secret removed: GitHub token]", "cart.rs true false ", "till.rs true false "]
+        [
+            "make false true No rule. [secret removed: GitHub token]",
+            "/w, x/cart, old.rs true false ",
+            "/w, x/till.rs true false "
+        ]
     );
     assert_eq!(turn.live(13).steps[0].step.ms, Some(3000));
     turn.take(says("w", "It does not build.", false), 14);
@@ -128,7 +133,14 @@ fn steps_stay_until_the_words_that_they_led_to_and_failed_ones_say_why() {
     turn.take(uses("c", Kind::Read, "Makefile"), 15);
     assert_eq!(
         (shown(turn.live(15).steps), turn.live(15).told),
-        (vec!["cart.rs true false ".into(), "till.rs true false ".into(), "Makefile true false ".into()], false)
+        (
+            vec![
+                "/w, x/cart, old.rs true false ".into(),
+                "/w, x/till.rs true false ".into(),
+                "Makefile true false ".into()
+            ],
+            false
+        )
     );
 
     // A page opened at 12, so its stream does not know what was over by then, nor how a tool ended.

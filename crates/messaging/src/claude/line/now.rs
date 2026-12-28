@@ -65,6 +65,8 @@ pub struct Now {
     /// The person turned off all checks while it worked. Claude Code takes that mode only at a start, so until then AgentMind
     /// says yes for them.
     pub free: bool,
+    /// They turned the checks on again in a program that began without.
+    pub checked: bool,
     pub commands: Vec<Command>,
     pub pid: Option<u64>,
     told: Told,
@@ -96,6 +98,7 @@ impl Now {
             answered: false,
             mode: None,
             free: false,
+            checked: false,
             commands: Vec::new(),
             pid: None,
             told: Told::default(),

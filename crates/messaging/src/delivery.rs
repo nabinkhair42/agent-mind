@@ -51,7 +51,7 @@ pub fn deliver(store: &Store, homes: &Homes, agent: Agent) -> Res<usize> {
             "SELECT DISTINCT session FROM follow_up WHERE status = 'waiting' AND computer IS NULL AND {THEIRS}"
         ))?;
         let theirs = stmt.query_map([], |r| r.get(0))?.collect::<Result<Vec<String>, _>>()?;
-        let refused: Vec<_> = wanted
+        let mut refused: Vec<_> = wanted
             .iter()
             .filter(|(session, _)| theirs.contains(session) && !may_start(store, agent, session).unwrap_or(false))
             .cloned()
@@ -59,8 +59,16 @@ pub fn deliver(store: &Store, homes: &Homes, agent: Agent) -> Res<usize> {
         let start: Vec<_> = wanted.iter().filter(|one| !refused.contains(one)).cloned().collect();
         let listed = match agent {
             Agent::OpenCode => opencode::sessions(&homes.opencode, &start),
-            Agent::Copilot => vscode::sessions(&homes.vscode, &start)
-                .and_then(|open| Ok([open, over_acp(store, agent, &start)?].concat())),
+            Agent::Copilot => {
+                let editor = vscode::sessions(&homes.vscode, &start);
+                if editor.is_err() {
+                    // Nobody knows anything of its sessions then. Those of the terminal go on without it.
+                    let itself = |session: &str| runs_itself(store, session).unwrap_or(false);
+                    refused.retain(|(session, _)| itself(session));
+                    late.retain(|(_, session)| itself(session));
+                }
+                over_acp(store, agent, &start).map(|own| [editor.unwrap_or_default(), own].concat())
+            }
             Agent::Antigravity | Agent::Kiro | Agent::Cursor | Agent::Grok => over_acp(store, agent, &start),
             _ => live_sessions(store, homes, agent),
         };

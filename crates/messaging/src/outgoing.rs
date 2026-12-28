@@ -150,10 +150,11 @@ pub fn from_teammates(store: &Store) -> Res<FromTeammates> {
 pub fn fail_old(store: &Store) -> Res<usize> {
     let failed = store.conn.execute(
         &format!(
-            "UPDATE follow_up SET status = CASE status WHEN 'sending' THEN '{UNSURE}'
-               WHEN 'there' THEN 'failed: It has waited on that computer for 6 days, and can still arrive.'
+            "UPDATE follow_up SET status = CASE WHEN status IN ('sending', '{UNSURE}') THEN 'failed: {UNSURE}'
+               WHEN status = 'there' THEN 'failed: It has waited on that computer for 6 days, and can still arrive.'
                ELSE iif(computer IS NULL, 'failed: This session could not take it for 7 days.', 'failed: That computer could not be reached for 7 days.') END
-             WHERE status = 'waiting' AND at < unixepoch() - {LONGEST}
+             WHERE status = '{UNSURE}' -- as an older AgentMind left it, and nobody could remove it
+               OR status = 'waiting' AND at < unixepoch() - {LONGEST}
                OR computer IS NOT NULL AND status IN ('sending', 'there') AND claimed_at < unixepoch() - 6 * 86400"
         ),
         [],

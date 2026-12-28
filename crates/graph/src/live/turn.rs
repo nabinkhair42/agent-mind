@@ -216,7 +216,7 @@ impl Turn {
         let (ix, known) = self.place(id);
         let began = if known { self.steps[ix].began } else { at };
         self.steps.retain(|taken| !known || taken.id != id);
-        let texts = about.split(if kind == Kind::Changed { ", " } else { "\0" });
+        let texts = about.split(if matches!(kind, Kind::Read | Kind::Changed) { "\n" } else { "\0" });
         let taken = texts.map(|text| Taken {
             id: id.into(),
             began,
@@ -354,8 +354,9 @@ impl Taken {
 
 /// What a tool is about on one line, and of files only the names.
 fn about(kind: Kind, text: &str) -> String {
-    let line = clean(text).split_whitespace().collect::<Vec<_>>().join(" ");
-    let name = |path: &str| path.rsplit(['/', '\\']).next().unwrap_or(path).to_string();
+    let text = clean(text);
+    let line = |text: &str| text.split_whitespace().collect::<Vec<_>>().join(" ");
+    let name = |path: &str| line(path.rsplit(['/', '\\']).next().unwrap_or(path));
     let files = matches!(kind, Kind::Read | Kind::Changed);
-    clip(&if files { line.split(", ").map(name).collect::<Vec<_>>().join(", ") } else { line }, 80)
+    clip(&if files { text.lines().map(name).collect::<Vec<_>>().join(", ") } else { line(&text) }, 80)
 }

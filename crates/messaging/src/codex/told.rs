@@ -219,7 +219,9 @@ impl Told {
             }
             "fileChange" => {
                 self.helper(item);
-                Some(("edit_file".into(), json!({ "path": item["changes"][0]["path"] })))
+                let changes = item["changes"].as_array().into_iter().flatten();
+                let paths: Vec<&str> = changes.filter_map(|change| change["path"].as_str()).collect();
+                Some(("edit_file".into(), json!({ "path": paths.join("\n") })))
             }
             "mcpToolCall" => Some((format!("mcp__{}__{}", text("server"), text("tool")), item["arguments"].clone())),
             "dynamicToolCall" => Some((text("tool").into(), item["arguments"].clone())),

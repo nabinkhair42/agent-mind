@@ -223,7 +223,9 @@ impl Session {
                 format!("Claude Code did not take this choice, so nothing was sent. {}", clip(&clean(&why), 300))
             })?;
             if mode.is_some() {
-                held(&self.now).mode = mode;
+                let mut now = held(&self.now);
+                (now.free, now.checked) = (false, mode.as_deref() != Some(BYPASS));
+                now.mode = mode;
             }
         }
         Ok(())
@@ -270,12 +272,12 @@ impl Session {
             return if given.iter().all(|given| self.pipe.write(given)) { Ok(()) } else { Err(ENDED.into()) };
         }
         self.choose(&Choice { mode: Some(mode.into()), ..Choice::default() })?;
-        held(&self.now).free = false;
         free::note(&self.data, &self.id, mode == BYPASS)
     }
 
     pub fn free(&self) -> bool {
-        self.rights.free || held(&self.now).free
+        let now = held(&self.now);
+        now.free || self.rights.free && !now.checked
     }
 
     pub fn mode(&self) -> Option<String> {

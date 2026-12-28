@@ -528,8 +528,10 @@ fn go_on(store: &Store, data: &Path, live: &LiveSession, job: Option<&Value>, fo
 /// Without checks when they had it there, in Claude Code or here, or turned it on after the last prompt.
 fn goes_on_in<'a>(data: &Path, session: &str, modes: &'a [mode::Mode]) -> &'a str {
     let last = modes.iter().rfind(|mode| mode.prompt && mode.at > 0);
-    let since = line::ours(session).filter(|session| session.free()).map(|_| i64::MAX).or(free::since(data, session));
-    if since.zip(last).is_some_and(|(since, last)| since > last.at) { BYPASS } else { mode(modes, true) }
+    let runs = line::ours(session).map(|session| session.free());
+    let since = if runs == Some(true) { Some(i64::MAX) } else { free::since(data, session) };
+    // What was chosen for a program that runs can be newer than its transcript.
+    if since.zip(last).is_some_and(|(since, last)| since > last.at) { BYPASS } else { mode(modes, runs != Some(false)) }
 }
 
 /// False when AgentMind runs none, and then the next message does it.

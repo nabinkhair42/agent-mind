@@ -1,5 +1,5 @@
 use super::log::Log;
-use super::now::{Note, Now, Prompt, What};
+use super::now::{Given, Note, Now, Prompt, What};
 use super::provider::{Provider, Steers, notes};
 use crate::agents::{QUICK, SLOW};
 use crate::claude::few_words;
@@ -177,30 +177,30 @@ impl Session {
         let (id, params) = (&message["id"], &message["params"]);
         let mut now = held(&self.now);
         match message["method"].as_str() {
-            None => now
-                .answered(id.as_u64().unwrap_or_default(), answer(message))
-                .into_iter()
-                .for_each(|given| self.link.answer(&given.request, given.result)),
+            None => self.give(now.answered(id.as_u64().unwrap_or_default(), answer(message))),
             Some("session/update") if now.id.is_empty() || params["sessionId"] == *now.id => {
                 now.update(&params["update"])
             }
-            Some("session/request_permission") if now.wakes() => now.asked(id, params),
-            // Its turn is over.
+            Some("session/request_permission") if now.wakes() && !now.stops => now.asked(id, params),
+            // Its turn is over, or was stopped: without an answer it would never end.
             Some("session/request_permission") => self.link.answer(id, json!({"outcome": {"outcome": "cancelled"}})),
             Some("elicitation/create") => {
-                let ours = params["sessionId"] == *now.id && now.wakes();
+                let ours = params["sessionId"] == *now.id && now.wakes() && !now.stops;
                 if !(ours && now.elicits(id, params)) {
                     self.link.answer(id, json!({"action": "cancel"}));
                 }
             }
             Some(method) if id.is_null() && method.starts_with("_x.ai/") && params["sessionId"] == *now.id => {
-                let given = now.grok(method, params);
-                given.into_iter().for_each(|given| self.link.answer(&given.request, given.result));
+                self.give(now.grok(method, params))
             }
             Some(_) if !id.is_null() => self.link.unknown(id),
             Some(_) => {}
         }
         self.news.notify_all();
+    }
+
+    fn give(&self, all: Vec<Given>) {
+        all.into_iter().for_each(|given| self.link.answer(&given.request, given.result));
     }
 
     fn wait(&self, limit: Duration, mut done: impl FnMut(&mut Now) -> bool) -> MutexGuard<'_, Now> {
@@ -246,7 +246,7 @@ impl Session {
         let number = {
             let mut now = held(&self.now);
             if now.own {
-                now.end().into_iter().for_each(|given| self.link.answer(&given.request, given.result));
+                self.give(now.end());
             }
             now.begin();
             self.prompt(&mut now, text, pictures, key, false)?
@@ -410,12 +410,16 @@ impl Line for Session {
             now.stops = true;
             now.settled();
             self.link.tell("session/cancel", json!({"sessionId": now.id}));
-            now.withdraw().into_iter().for_each(|given| self.link.answer(&given.request, given.result));
+            self.give(now.withdraw());
         }
         // Nothing answers the end of a turn that the agent began by itself, so it only falls silent.
         let begun = Instant::now();
-        while held(&self.now).own && begun.elapsed() < STOPS {
+        loop {
             let mut now = held(&self.now);
+            // One that it began after that goes on.
+            if !now.own || !runs(&now) || begun.elapsed() > STOPS {
+                break;
+            }
             if now.sign.max(begun).elapsed() > SILENT {
                 now.end();
             }

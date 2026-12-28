@@ -317,10 +317,10 @@ impl Found {
         self.push(id, at, kind, &text)
     }
 
-    /// Every file of a patch is a step of its own.
+    /// Every file is a step of its own.
     fn push(&mut self, id: &Value, at: &str, kind: Kind, text: &str) -> Range<usize> {
         let start = self.steps.len();
-        let texts = text.split(if kind == Kind::Changed { ", " } else { "\0" });
+        let texts = text.split(if matches!(kind, Kind::Read | Kind::Changed) { "\n" } else { "\0" });
         self.steps.extend(texts.map(|text| Step::new(kind, text)));
         let range = start..self.steps.len();
         if let Some(id) = id.as_str() {

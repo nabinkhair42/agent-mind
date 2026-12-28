@@ -56,6 +56,11 @@ pub(super) fn named(store: &Store, what: &str, sender: &Peer, text: &str) -> Res
 pub fn send_again(store: &Store, session: &str, id: i64) -> Res<i64> {
     store.conn.execute_batch(SCHEMA)?;
     let saved = change(store, session, |db| {
+        // Pressed twice before the window showed it.
+        let sql = "SELECT id FROM follow_up WHERE again = ?1 AND session = ?2 AND status <> 'sent' AND status NOT LIKE 'failed%'";
+        if let Some(sent) = db.query_row(sql, params![id, session], |r| r.get(0)).optional()? {
+            return Ok(Some(sent));
+        }
         let sql = "INSERT INTO follow_up(session, text, sender, key, computer, choice, told, request, at, again)
                    SELECT session, text, sender, key, computer, choice, told, iif(computer IS NULL, NULL, lower(hex(randomblob(32)))), unixepoch(), id FROM follow_up f
                    WHERE id = ?1 AND session = ?2 AND status LIKE 'failed%' AND text <> ''

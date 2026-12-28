@@ -406,26 +406,25 @@ impl Now {
         self.tell(Did::Ends(id));
     }
 
-    fn call(&mut self, news: &Value) -> (String, Value, bool) {
+    fn call(&mut self, news: &Value) -> (String, Value) {
         let id = tool_id(&news["toolCallId"]);
         let known = self.tools.entry(id.clone()).or_insert_with(|| json!({}));
-        let before = tool(known);
         for (name, value) in news.as_object().into_iter().flatten().filter(|(_, value)| !value.is_null()) {
             known[name] = value.clone();
         }
-        let new = known["shown"].is_null() || before != tool(known);
-        known["shown"] = true.into();
-        (id, known.clone(), new)
+        (id, known.clone())
     }
 
     fn uses(&mut self, news: &Value) {
-        let (id, call, new) = self.call(news);
+        let (id, call) = self.call(news);
         if call["over"] == true {
             return;
         }
         self.whole();
         let (kind, about) = tool(&call);
-        if new {
+        let shown = format!("{kind:?} {about}");
+        if call["shown"] != shown {
+            self.tools.entry(id.clone()).and_modify(|call| call["shown"] = shown.into());
             self.tell(Did::Uses { id: id.clone(), kind, about, why: String::new() });
         }
         let failed = call["status"] == "failed";
@@ -457,7 +456,7 @@ impl Now {
 
     /// The name of the question is random, and only a page of this session hears it.
     pub fn asked(&mut self, request: &Value, params: &Value) {
-        let (_, call, _) = self.call(&params["toolCall"]);
+        let (_, call) = self.call(&params["toolCall"]);
         self.whole();
         let id = name();
         let what = Wants::Tool(answers(&params["options"]));
@@ -613,6 +612,21 @@ mod tests {
         now.withdraw();
         now.quiets();
         assert_eq!((now.turn.is_none(), now.own), (true, false));
+    }
+
+    #[test]
+    fn a_tool_that_needs_a_yes_before_its_call_is_told_is_a_step_too() {
+        let mut now = Now::new(provider(Agent::Grok).unwrap(), false);
+        now.begin();
+        let call = json!({"toolCallId": "t", "kind": "execute", "rawInput": {"command": "ls"}});
+        now.asked(&json!(1), &json!({"toolCall": call, "options": []}));
+        for status in ["in_progress", "completed"] {
+            let mut update = call.clone();
+            (update["sessionUpdate"], update["status"]) = ("tool_call_update".into(), status.into());
+            now.update(&update);
+        }
+        let steps = now.heard.so_far.iter().filter(|(did, _)| matches!(did, Did::Uses { about, .. } if about == "ls"));
+        assert_eq!(steps.count(), 1);
     }
 
     #[test]

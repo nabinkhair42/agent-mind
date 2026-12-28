@@ -55,6 +55,17 @@ fn the_running_turn_and_all_that_follows() {
 }
 
 #[test]
+fn every_file_of_a_change_is_a_step() {
+    let (mut told, mut turn) = (Told::default(), Turn::default());
+    let change =
+        json!({ "type": "fileChange", "id": "f", "changes": [{ "path": "/w/a, b.rs" }, { "path": "/w/c.rs" }] });
+    let running = json!({ "status": "inProgress", "startedAt": 1, "items": [change] });
+    told.joined(&running).into_iter().for_each(|(did, at)| turn.take(did, at));
+    let steps: Vec<_> = turn.live(20).steps.into_iter().map(|now| now.step.text).collect();
+    assert_eq!(steps, ["/w/a, b.rs", "/w/c.rs"]);
+}
+
+#[test]
 fn a_question_waits_until_the_terminal_answered_it() {
     let (mut told, mut turn) = (Told::default(), Turn::default());
     let ask = |params: Value| json!({ "id": 0, "method": "item/commandExecution/requestApproval", "params": params, "emittedAtMs": 20_000 });

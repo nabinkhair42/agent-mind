@@ -75,7 +75,10 @@ fn follow_ups_for_another_computer_end_after_a_week_or_with_its_removal() {
     assert!(next_for(&store_2, "ben").unwrap().unwrap().again);
     set(&store_2, &format!("claimed_at = unixepoch() - 6 * {day} - 60"));
     assert_eq!(next_for(&store_2, "ben").unwrap(), None);
-    assert!(statuses(&store_2, "@1/s")[0].contains("may have arrived"));
+    assert_eq!(statuses(&store_2, "@1/s"), [format!("failed: {UNSURE}")]);
+    store_2.conn.execute("UPDATE follow_up SET status = ?1", [UNSURE]).unwrap();
+    assert_eq!([fail_old(&store_2).unwrap(), fail_old(&store_2).unwrap()], [1, 0]);
+    assert_eq!(statuses(&store_2, "@1/s"), [format!("failed: {UNSURE}")]);
 
     enqueue_to(&store, "@1/s", "two", &Choice::default()).unwrap();
     next_for(&store, "ben").unwrap().unwrap();

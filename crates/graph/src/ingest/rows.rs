@@ -358,9 +358,7 @@ pub(crate) fn calls(row: &Value) -> impl Iterator<Item = (&str, String)> {
 /// Only a patch names several.
 pub(crate) fn edited(name: &str, input: &Value) -> Vec<Event> {
     let (Kind::Changed, files) = tool(name, input) else { return Vec::new() };
-    let files =
-        if name.to_ascii_lowercase().contains("patch") { files.split(", ").collect() } else { vec![files.as_str()] };
-    files.into_iter().filter(|file| !file.is_empty()).map(|file| Event::Edited(file.into())).collect()
+    files.split('\n').filter(|file| !file.is_empty()).map(|file| Event::Edited(file.into())).collect()
 }
 
 pub(crate) fn texts(content: &Value) -> impl Iterator<Item = &str> {

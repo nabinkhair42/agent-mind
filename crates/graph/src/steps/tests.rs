@@ -155,7 +155,7 @@ fn a_tool_is_known_by_the_names_of_every_agent() {
     assert_eq!(known("Read", json!({"file_path":"/none/a.rs"})), "Read /none/a.rs");
     assert_eq!(known("Grep", json!({"pattern":"cents","path":"src"})), "Searched cents");
     let patch = "*** Begin Patch\n*** Update File: a.rs\n@@\n-x\n+y\n*** Add File: b.rs\n+z\n*** End Patch\n";
-    assert_eq!(known("apply_patch", json!(patch)), "Changed a.rs, b.rs");
+    assert_eq!(known("apply_patch", json!(patch)), "Changed a.rs\nb.rs");
     assert_eq!(known("Task", json!({"description":"Check the invoices","prompt":"long"})), "Asked Check the invoices");
     assert_eq!(known("mcp__shop__find_order", json!({"id":7})), "Used shop find_order");
     assert_eq!(
@@ -355,7 +355,7 @@ fn codex_steps_come_from_its_own_rows_or_from_the_calls() {
         item(
             7,
             10,
-            json!({"type":"FileChange","id":"x3","changes":{"/none/shop/a.rs":{},"/none/shop/b.rs":{}},"status":"completed"}),
+            json!({"type":"FileChange","id":"x3","changes":{"/none/shop/a.rs":{},"/none/shop/b, c.rs":{}},"status":"completed"}),
         ),
         row(8, "response_item", json!({"type":"custom_tool_call_output","call_id":"c1","output":"done"})),
         said(9, "assistant", "It counts in cents."),
@@ -369,7 +369,7 @@ fn codex_steps_come_from_its_own_rows_or_from_the_calls() {
             "Read src/a.rs, 20",
             "Ran cargo test, 5000, failed: left: 1049",
             "Changed /none/shop/a.rs, 10",
-            "Changed /none/shop/b.rs, 10",
+            "Changed /none/shop/b, c.rs, 10",
         ]
     );
     assert_eq!(column(&store, "SELECT title || ms || text FROM thought"), ["Counting money14001"]);

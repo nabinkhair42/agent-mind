@@ -182,7 +182,7 @@ pub fn is_here(agent: Agent) -> bool {
     {
         return *here;
     }
-    let here = matches!(self::agent(agent, false), AgentState::Found { .. });
+    let here = self::agent(agent, false) != AgentState::NotFound;
     held(&LAST).insert(agent.name(), (Instant::now(), here));
     here
 }

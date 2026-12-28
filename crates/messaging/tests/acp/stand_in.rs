@@ -28,6 +28,8 @@ fn say(message: Value) {
 pub fn agent(name: &str, args: &[String]) {
     let args = args.join(" ");
     match (name, args.as_str()) {
+        // It hangs or fails once, as on a computer that has just started.
+        ("grok", "--version") if fs::File::create_new(root().join("asked-once")).is_ok() => std::process::exit(1),
         ("copilot", "--version") => return println!("GitHub Copilot CLI 1.0.130."),
         (_, "--version") => return println!("{name} 3.1.0"),
         ("agy", "conversations list --limit 0") => {
@@ -210,7 +212,12 @@ pub fn agent(name: &str, args: &[String]) {
                 }
             }
             "session/cancel" if deaf => {}
-            "session/cancel" => {
+            // It asked before it got the stop, and ends the turn only when it has its answer.
+            "session/cancel" => say(
+                json!({ "jsonrpc": "2.0", "id": 9, "method": "session/request_permission", "params": { "sessionId": session.get(), "toolCall": { "toolCallId": "t9" }, "options": [] } }),
+            ),
+            "" if id == 9 => {
+                assert_eq!(got["result"]["outcome"]["outcome"], "cancelled");
                 say(json!({ "jsonrpc": "2.0", "id": turn.take(), "result": { "stopReason": "cancelled" } }))
             }
             "_session/steering" => {

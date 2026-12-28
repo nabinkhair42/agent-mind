@@ -18,7 +18,9 @@ use agentmind_messaging::{
     enqueue_from, enqueue_with, events, fork, go_on, listen, live_sessions, models, permit, queued, send_again,
     send_now, session_modes, start, start_from, stop, task_models, task_modes, tell,
 };
+use serde_json::json;
 use stand_in::{agent, root};
+use std::net::TcpListener;
 use std::path::Path;
 use std::sync::mpsc::{Receiver, channel};
 use std::time::{Duration, Instant};
@@ -262,8 +264,10 @@ fn sessions_run_over_the_protocol() {
         {
             assert!(log.contains(&what), "{what:?} in {log:?}");
         }
-        let stops: Vec<_> =
-            log.into_iter().filter(|what| matches!(what, What::StopAsked | What::StopLate | What::Stopped)).collect();
+        let stops: Vec<_> = log
+            .into_iter()
+            .filter(|what| matches!(what, What::StopAsked | What::StopLate | What::Stopped | What::Forced))
+            .collect();
         assert_eq!(stops, [What::StopAsked, What::StopLate, What::StopAsked, What::Stopped]);
 
         end_ours();
@@ -291,9 +295,18 @@ fn sessions_run_over_the_protocol() {
         }
         next();
         assert!(!session_modes(&store, &homes, session).unwrap().all.iter().any(|mode| mode.id == "autopilot"));
+        // An editor that does not answer holds up nothing in the terminal.
+        let editors = root.join("vscode/agent-host/local-endpoint");
+        fs::create_dir_all(editors.join("entries")).unwrap();
+        let editor = TcpListener::bind("127.0.0.1:0").unwrap();
+        let endpoint = json!({ "type": "tcp", "host": "127.0.0.1", "port": editor.local_addr().unwrap().port() });
+        fs::write(editors.join("entries/a.json"), json!({ "schemaVersion": 2, "endpoint": endpoint }).to_string())
+            .unwrap();
+        std::thread::spawn(move || editor.incoming().for_each(drop));
         enqueue_with(&store, session, "more", &Choice { model: None, ..choose(mode) }).unwrap();
         deliver(&store, &homes, agent).unwrap();
         assert_eq!(status(session), "sent");
+        fs::remove_dir_all(editors).unwrap();
         next();
 
         // Without checks after a yes of the person: only their words go there, also with a new program. Cursor and Grok

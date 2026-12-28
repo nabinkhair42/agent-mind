@@ -8,7 +8,7 @@ use std::sync::LazyLock;
 pub(super) const TELLS: &str = "agentmind tell ";
 
 /// With a command, a file as the agent names it, the words it looks for, or the task of an agent it starts. The files
-/// of a patch are joined with ", ". Clean it first and put it on one line after that: the filter finds the middle of a
+/// of a patch stand on a line each. Clean it first and put it on one line after that: the filter finds the middle of a
 /// key only on lines of its own. Codex writes the input as a text with JSON in it. The text is empty while the input is
 /// not known, and only a tool that has no kind of its own is told by its name.
 pub fn tool(name: &str, input: &Value) -> (Kind, String) {
@@ -45,7 +45,7 @@ pub fn tool(name: &str, input: &Value) -> (Kind, String) {
                 .find_map(|name| fields[*name].as_str())
                 .or(input.as_str())
                 .unwrap_or_default();
-            (Kind::Changed, patched(&unescape_patch(patch)).collect::<Vec<_>>().join(", "))
+            (Kind::Changed, patched(&unescape_patch(patch)).collect::<Vec<_>>().join("\n"))
         }
         "edit"
         | "multiedit"
@@ -162,7 +162,7 @@ pub(crate) fn codex_item(item: &Value) -> Option<Item<'_>> {
         Some("FileChange") => {
             let files =
                 item["changes"].as_object().into_iter().flat_map(|files| files.keys().cloned()).collect::<Vec<_>>();
-            Item { kind: Kind::Changed, about: files.join(", "), output: item["stderr"].as_str().unwrap_or_default() }
+            Item { kind: Kind::Changed, about: files.join("\n"), output: item["stderr"].as_str().unwrap_or_default() }
         }
         _ => return None,
     })

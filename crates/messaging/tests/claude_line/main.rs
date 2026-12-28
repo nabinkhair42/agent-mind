@@ -12,8 +12,8 @@ use agentmind::store::Store;
 use agentmind::team::Peer;
 use agentmind_messaging::{
     Agent, Command, Homes, LiveSession, SILENCE, What, any_claude_account, commands, deliver, end_ours, enqueue,
-    enqueue_command, enqueue_from, events, finished_commands, listen, live_sessions, permit, queued, send_now,
-    set_any_claude_account, start_from, start_in, start_typed, stop, task_commands, turn_to,
+    enqueue_command, enqueue_from, enqueue_with, events, finished_commands, listen, live_sessions, permit, queued,
+    send_now, set_any_claude_account, start_from, start_in, start_typed, stop, task_commands, turn_to,
 };
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
@@ -165,6 +165,7 @@ fn claude_code_runs_on_a_line_of_ours() {
     a_task_and_what_follows_it(&mut lab, &project);
     a_command_begins_a_task_and_wakes_a_finished_session(&mut lab, &project);
     a_question_and_its_answer(&mut lab);
+    a_mode_with_checks_ends_the_one_without(&mut lab);
     a_stop_is_checked(&mut lab);
     another_account_is_asked_for(&mut lab);
     what_was_cut_off_goes_on(&mut lab);
@@ -302,6 +303,35 @@ fn a_question_and_its_answer(lab: &mut Lab) {
     assert!(lab.read("started").contains(r#""--permission-mode","bypassPermissions""#), "{}", lab.read("started"));
     lab.rests(&id);
     assert!(!turn_to(Agent::Claude, "99999999-0000-4000-8000-00000000abcd", "plan").unwrap(), "it does not run");
+}
+
+fn a_mode_with_checks_ends_the_one_without(lab: &mut Lab) {
+    let mode = |mode: &str| Choice { mode: Some(mode.into()), ..Choice::default() };
+    let asks = |lab: &Lab, id: &str| lab.until(id, |live| live.is_some_and(|live| live.needs_you.is_some()));
+    let id = lab.finished(&[]);
+    enqueue(&lab.store, &id, "ask").unwrap();
+    assert_eq!(lab.deliver(), 1);
+    asks(lab, &id);
+    assert!(turn_to(Agent::Claude, &id, "bypassPermissions").unwrap());
+    lab.rests(&id);
+    enqueue_with(&lab.store, &id, "ask", &mode("default")).unwrap();
+    assert_eq!(lab.deliver(), 1);
+    asks(lab, &id);
+    stop(&lab.store, &lab.homes, &id, &lab.turn(&id)).unwrap();
+
+    let id = lab.finished(&[]);
+    enqueue_with(&lab.store, &id, "one", &mode("bypassPermissions")).unwrap();
+    assert_eq!(lab.deliver(), 1, "{}", lab.last(&id));
+    lab.rests(&id);
+    assert!(turn_to(Agent::Claude, &id, "default").unwrap());
+    lab.says(&id, "two");
+    assert!(!lab.homes.data.join("free").join(&id).exists(), "nothing turned it on again");
+    lab.look(&id);
+    lab.store.update_team(&["sam".into()], &[]).unwrap();
+    let sam = Peer { id: "sam".into(), name: "Sam".into(), synced_at: String::new() };
+    enqueue_from(&lab.store, &id, &sam, "from Sam", &Choice::default()).unwrap();
+    assert_eq!(lab.deliver(), 1, "{}", lab.last(&id));
+    lab.rests(&id);
 }
 
 fn a_stop_is_checked(lab: &mut Lab) {

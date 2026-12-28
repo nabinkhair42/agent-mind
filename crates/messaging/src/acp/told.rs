@@ -37,9 +37,10 @@ fn files(call: &Value) -> Vec<String> {
     files
 }
 
+/// Several files stand on a line each.
 pub fn tool(call: &Value) -> (Kind, String) {
     let title = || call["title"].as_str().unwrap_or_default().trim_matches('`').to_string();
-    let files = files(call).join(", ");
+    let files = files(call).join("\n");
     match call["kind"].as_str() {
         Some("execute") => (Kind::Ran, field(call, &COMMAND).unwrap_or_else(title)),
         Some("read" | "fetch") if !files.is_empty() => (Kind::Read, files),
@@ -126,7 +127,7 @@ pub fn permission(id: String, call: &Value, options: &Value) -> Permission {
         lasting: None,
         question: !open,
         kind,
-        about,
+        about: if matches!(kind, Kind::Read | Kind::Changed) { about.replace('\n', ", ") } else { about },
         text: text.join("\n"),
         asks: Vec::new(),
         reads: Vec::new(),
@@ -156,6 +157,10 @@ mod tests {
                 json!({ "kind": "edit", "title": "Edit", "locations": [{ "path": "/w/a.rs", "line": 1 }], "content": [{ "type": "diff", "path": "/w/a.rs" }] }),
                 (Kind::Changed, "/w/a.rs"),
             ),
+            (
+                json!({ "kind": "edit", "locations": [{ "path": "/w/a, b.rs" }, { "path": "/w/c.rs" }] }),
+                (Kind::Changed, "/w/a, b.rs\n/w/c.rs"),
+            ),
         ] {
             assert_eq!(tool(&call), (wanted.0, wanted.1.into()));
         }
@@ -173,6 +178,8 @@ mod tests {
             (true, false, Kind::Changed, "a.txt")
         );
         assert_eq!(asked.text, "Run edit_file?\nAllowMultiple: false\na.txt\n- one\n+ two");
+        let move_ = json!({ "kind": "move", "locations": [{ "path": "a.txt" }, { "path": "b.txt" }] });
+        assert_eq!(permission("x".into(), &move_, &plain).about, "a.txt, b.txt");
         let run = json!({ "kind": "execute", "title": "List", "rawInput": { "command": "ls", "description": "Harmless", "cwd": "/w" } });
         assert_eq!(permission("x".into(), &run, &plain).text, "ls\ncwd: /w");
         // Cursor's own questions come this way too. None of the choices is a permission.

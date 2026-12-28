@@ -281,6 +281,7 @@ fn what_an_agent_does_not_start_on_is_given_up_and_put_right_when_it_does() {
 
     // Sent again, it is the first try that arrives.
     let again = send_again(&store, "a", id).unwrap();
+    assert_eq!((send_again(&store, "a", id).unwrap(), texts(&store, "a").len()), (again, 2), "pressed twice");
     assert_eq!(deliver_to(&store, &free, |_, _| Ok(())).unwrap(), 1);
     let now: i64 = store.conn.query_row("SELECT unixepoch()", [], |r| r.get(0)).unwrap();
     let sql = "UPDATE node SET at = strftime('%Y-%m-%dT%H:%M:%fZ', ?1, 'unixepoch'); UPDATE edge SET at = (SELECT at FROM node)";
