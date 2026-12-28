@@ -5,11 +5,12 @@ These scripts turn the finished programs into something a person can install and
 | System | Make it | Result |
 |---|---|---|
 | macOS | `packaging/macos/build.sh` | disk image with `AgentMind.app`, and the package for updates |
-| Linux | `packaging/linux/build.sh` | `.deb` for Debian and Ubuntu |
+| Linux | `packaging/linux/build.sh` | `.deb` for Debian and Ubuntu, `.rpm` for Fedora and openSUSE, `.tar.gz` for all others |
+| Linux, on any computer with Docker | `packaging/linux/in-container.sh <folder> [amd64 \| arm64]` | the same three |
 | Windows | `packaging/windows/build.ps1` | installer |
 | Windows, made on a Mac | `packaging/windows/on-mac.sh <folder of llvm-mingw>` | installer, and the package for updates |
 
-Results go to the folder `macos`, `linux` or `windows` inside `target`, or inside `CARGO_TARGET_DIR` when that is set. The first three must run on their own system. The Linux script needs `dpkg-dev`, for `dpkg-shlibdeps`; the Windows script needs PowerShell 7.4. Both ways to the Windows installer need [NSIS](https://nsis.sourceforge.io) 3, on a Mac from `brew install makensis`.
+Results go to the folder `macos`, `linux` or `windows` inside `target`, or inside `CARGO_TARGET_DIR` when that is set. Those for macOS, for Linux without Docker and for Windows without a Mac must run on their own system. The Linux script needs `dpkg-dev`, for `dpkg-shlibdeps`, and `rpm`; the Windows script needs PowerShell 7.4. Both ways to the Windows installer need [NSIS](https://nsis.sourceforge.io) 3, on a Mac from `brew install makensis`.
 
 Each script first runs `packaging/licenses.sh`, which collects the licenses of everything inside the package. It needs one tool: `cargo install cargo-about --locked --features cli`. On Windows it also needs the `sh` of Git. It stops when a dependency brings a license that is not in `about.toml`.
 
@@ -52,7 +53,8 @@ The Claude Code mod and MCP settings store the full path of `agentmind`, so it m
 | System | Command | Mod |
 |---|---|---|
 | macOS | `/Applications/AgentMind.app/Contents/MacOS/agentmind` | `/Applications/AgentMind.app/Contents/Resources/claude-mod` |
-| Linux | `/usr/bin/agentmind` | `/usr/share/agentmind/claude-mod` |
+| Linux, `.deb` and `.rpm` | `/usr/bin/agentmind` | `/usr/share/agentmind/claude-mod` |
+| Linux, `.tar.gz` | `~/.local/bin/agentmind` | `~/.local/share/agentmind/claude-mod` |
 | Windows | `%LOCALAPPDATA%\Programs\AgentMind\agentmind.exe` | `%LOCALAPPDATA%\Programs\AgentMind\claude-mod` |
 
 On macOS the path is right only after the app is moved to Applications, and on Windows only for an app that the installer put there, with `uninstall.exe` beside it. AgentMind offers the add-on in no other place.
@@ -61,7 +63,7 @@ When Claude Code has the add-on of an AgentMind in another folder, or of an olde
 
 ## Why these formats
 
-- **Linux: `.deb`.** An [AppImage](https://docs.appimage.org/reference/architecture.html) runs from a temporary folder, so the path of `agentmind` would not last. The `.deb` needs only tools that Debian already has, and it names the system libraries it needs. Other systems, such as Fedora, are not covered yet.
+- **Linux: `.deb`, `.rpm` and `.tar.gz`.** An [AppImage](https://docs.appimage.org/reference/architecture.html) runs from a temporary folder, so the path of `agentmind` would not last. The `.deb` and the `.rpm` name the system libraries they need. The `.tar.gz` is for all other systems: its `install.sh` copies AgentMind into `~/.local` without root, says which libraries are missing, and takes it away again with `--remove`. A program runs only with the glibc it was built with or a newer one, so `in-container.sh` builds on Ubuntu 22.04, with glibc 2.35. That covers Ubuntu from 22.04, Debian from 12, current Fedora and openSUSE, and Arch. It leaves out RHEL 9 and its relatives, and systems with musl, such as Alpine.
 - **Windows: [NSIS](https://nsis.sourceforge.io).** One short script makes the installer on Windows and on a Mac, it installs without an administrator, and may be used free of charge. Inno Setup runs only on Windows. [MSIX](https://learn.microsoft.com/en-us/windows/msix/desktop/desktop-to-uwp-behind-the-scenes) installs into a folder named after the full package name, which includes the version, and must be signed. [WiX 7](https://docs.firegiant.com/wix/osmf/) asks for a fee from projects that earn money.
 
 ## The Windows installer
@@ -91,7 +93,7 @@ Two things only a person can check, because they need the window's close button 
 
 ## Status
 
-On 25 December 2026, on macOS 27.3 (Apple silicon), `build.sh` made the disk image from commit ab3d552 and `check.sh` passed on it: the window showed 0.3 seconds after launch, and Quit ended the app. Nobody has closed and reopened the window of the packaged app yet. In Wine, the app that `on-mac.sh` builds starts, compiles its shaders and creates its window, but Wine on a Mac cannot show it. `packaging/linux/build.sh` and `build.ps1` were read, but have not run on their systems. There is no real signature.
+On 25 December 2026, on macOS 27.3 (Apple silicon), `build.sh` made the disk image from commit ab3d552 and `check.sh` passed on it: the window showed 0.3 seconds after launch, and Quit ended the app. Nobody has closed and reopened the window of the packaged app yet. In Wine, the app that `on-mac.sh` builds starts, compiles its shaders and creates its window, but Wine on a Mac cannot show it. `build.ps1` was read, but has not run on its system, and neither have the `.rpm` and the `.tar.gz` of Linux. There is no real signature.
 
 On 26 December 2026 the Windows installer was tried in Wine 11.23: a first install, an install over programs that run, removing while the window's program runs (refused) and after it ended, and removing while only `agentmind` runs. Files that it did not install stayed. Nobody has run it on a real Windows PC yet.
 

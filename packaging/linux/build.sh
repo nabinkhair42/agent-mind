@@ -1,5 +1,6 @@
 #!/bin/sh
-# Makes a .deb in <target folder>/linux. Run it on the oldest Debian or Ubuntu that must be supported.
+# Makes a .deb, an .rpm and a .tar.gz in <target folder>/linux. They run on systems with the same glibc or a newer one, so run
+# it on an old Debian or Ubuntu; in-container.sh does. Needs dpkg-dev and rpm.
 set -eu
 cd "$(dirname "$0")/../.."
 target=${CARGO_TARGET_DIR:-target}
@@ -43,4 +44,38 @@ CONTROL
 
 deb=$out/agentmind_${version}_$arch.deb
 dpkg-deb --root-owner-group --build "$root" "$deb" > /dev/null
-echo "$deb"
+rm -r "$root/DEBIAN"
+
+# rpm names libraries and not packages in what it needs, so one file fits Fedora and openSUSE. It leaves the programs as they are.
+machine=$(uname -m)
+cat > "$out/agentmind.spec" <<SPEC
+%global debug_package %{nil}
+%global __os_install_post %{nil}
+Name: agentmind
+Version: $version
+Release: 1
+Summary: Every coding agent session on one screen
+License: MIT
+Requires: libvulkan.so.1()(64bit)
+Recommends: git
+%description
+Every coding agent session on one screen.
+%install
+cp -a "$(cd "$root" && pwd)/usr" %{buildroot}/
+%files
+/usr/bin/*
+/usr/share/agentmind
+/usr/share/applications/agentmind.desktop
+/usr/share/doc/agentmind
+/usr/share/icons/hicolor/*/apps/agentmind.*
+SPEC
+rpmbuild -bb --quiet --define "_topdir $(cd "$out" && pwd)/rpm" --define "_build_id_links none" "$out/agentmind.spec"
+rpm=$out/agentmind-$version-1.$machine.rpm
+mv "$out/rpm/RPMS/$machine/agentmind-$version-1.$machine.rpm" "$rpm"
+
+# For all other systems. Not named like a package for updates, because AgentMind does not update itself on Linux.
+folder=agentmind-$version-linux-$machine
+mv "$root/usr" "$out/$folder"
+install -m755 packaging/linux/install.sh "$out/$folder/"
+tar -czf "$out/$folder.tar.gz" --owner=0 --group=0 -C "$out" "$folder"
+printf '%s\n' "$deb" "$rpm" "$out/$folder.tar.gz"
