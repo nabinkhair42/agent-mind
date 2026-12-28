@@ -125,6 +125,10 @@ impl Updates {
     }
 
     fn turn(&mut self, state: State, cx: &mut Context<Self>) {
+        // A download that ends now would take the place of the version that somebody installed.
+        if matches!(self.state, State::Replaced(_)) {
+            return;
+        }
         self.state = state;
         cx.notify();
     }
@@ -159,4 +163,22 @@ impl Updates {
 /// What `--version` and the message about AgentMind say.
 pub fn name() -> String {
     format!("Version {VERSION}")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    // The kit has a `test` of its own.
+    use core::prelude::v1::test;
+
+    #[gpui_kit::test]
+    fn an_app_that_somebody_replaced_stays_replaced(cx: &mut TestAppContext) {
+        let updates = cx.new(|cx| Updates::new(Rc::default(), cx));
+        updates.update(cx, |updates, cx| {
+            updates.turn(State::Replaced("9.0.0".into()), cx);
+            // A download that was on its way ends.
+            updates.turn(State::Newest, cx);
+            assert!(matches!(updates.state, State::Replaced(_)));
+        });
+    }
 }
