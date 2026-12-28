@@ -156,8 +156,8 @@ pub fn reset_all(cx: &mut App) {
 }
 
 pub fn save(cx: &App) {
-    let changed = cx.global::<Kept>().changed.clone();
-    cx.background_spawn(async move { changed.save() }).detach();
+    let save = cx.global::<Kept>().changed.save();
+    cx.background_spawn(async move { save() }).detach();
 }
 
 /// Why no feature can have these keys: without them nobody could type, or the system has them for itself.

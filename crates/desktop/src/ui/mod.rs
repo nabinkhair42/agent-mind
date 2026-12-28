@@ -321,7 +321,8 @@ impl Shared {
         let mut layout = self.layout.get();
         change(&mut layout);
         if self.layout.replace(layout) != layout {
-            cx.background_spawn(async move { layout.save() }).detach();
+            let save = layout.save();
+            cx.background_spawn(async move { save() }).detach();
         }
     }
 

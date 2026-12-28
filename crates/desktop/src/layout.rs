@@ -150,8 +150,8 @@ impl Layout {
         load("desktop.json")
     }
 
-    pub fn save(&self) {
-        kept::save("desktop.json", || self)
+    pub fn save(&self) -> impl FnOnce() + Send + use<> {
+        kept::later("desktop.json", self)
     }
 }
 
@@ -175,8 +175,8 @@ impl LastTask {
         load("new-task.json")
     }
 
-    pub fn save(&self) {
-        kept::save("new-task.json", || self)
+    pub fn save(&self) -> impl FnOnce() + Send + use<> {
+        kept::later("new-task.json", self)
     }
 }
 
@@ -190,8 +190,8 @@ impl Shortcuts {
         load("shortcuts.json")
     }
 
-    pub fn save(&self) {
-        kept::save("shortcuts.json", || self)
+    pub fn save(&self) -> impl FnOnce() + Send + use<> {
+        kept::later("shortcuts.json", self)
     }
 }
 

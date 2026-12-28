@@ -273,10 +273,10 @@ impl NewTask {
                 last.folders.insert(computer.clone(), (folder.project.clone(), folder.path.clone()));
             }
         }
-        let keep = last.clone();
+        let save = last.save();
         drop(last);
         self.read_branches(cx);
-        cx.background_spawn(async move { keep.save() }).detach();
+        cx.background_spawn(async move { save() }).detach();
         cx.notify();
     }
 

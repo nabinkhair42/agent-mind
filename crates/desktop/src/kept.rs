@@ -7,6 +7,7 @@ use crate::graph::{Session, State};
 use agentmind_engine::{Folders, NO_PROJECT};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io::{ErrorKind, Write as _};
@@ -69,6 +70,19 @@ pub(crate) fn write(path: &Path, what: &impl Serialize) -> std::io::Result<()> {
     file.write_all(&serde_json::to_vec(what)?)?;
     file.sync_all()?;
     fs::rename(next, path)
+}
+
+/// For the background. Two of these can run in any order, so each one writes the newest that anybody gave for its file.
+pub(crate) fn later<T: Serialize>(file: &'static str, what: &T) -> impl FnOnce() + Send + use<T> {
+    let newest = newest(file, what);
+    move || save(file, newest)
+}
+
+fn newest<T: Serialize>(file: &'static str, what: &T) -> impl FnOnce() -> Option<Value> + Send + use<T> {
+    static NEWEST: Mutex<BTreeMap<&str, Value>> = Mutex::new(BTreeMap::new());
+    let all = || NEWEST.lock().unwrap_or_else(PoisonError::into_inner);
+    all().extend(serde_json::to_value(what).ok().map(|what| (file, what)));
+    move || all().get(file).cloned()
 }
 
 /// Writes what `what` gives at that moment, so of two savings the last one is always the newest.

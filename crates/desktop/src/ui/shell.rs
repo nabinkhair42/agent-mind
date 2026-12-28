@@ -329,8 +329,8 @@ impl Shell {
         self.widening = cx.spawn(async move |this, cx| {
             cx.background_executor().timer(RESTS).await;
             let _ = this.update(cx, |this, cx| {
-                let layout = this.shared.layout.get();
-                cx.background_spawn(async move { layout.save() }).detach();
+                let save = this.shared.layout.get().save();
+                cx.background_spawn(async move { save() }).detach();
             });
         });
     }

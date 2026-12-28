@@ -158,3 +158,9 @@ fn a_project_keeps_its_pin_when_it_gets_another_name() {
     assert!(kept.moved(&[of("a", "me/shop"), of("b", "blog")], &[of("a", "blog"), of("b", "blog")]));
     assert_eq!((&kept.pinned[..], kept.folded.len()), (&[project_pin("blog"), "a".into()][..], 0));
 }
+
+#[test]
+fn of_two_savings_the_last_one_is_the_newest_in_any_order() {
+    let (old, new) = (newest("made-up.json", &1), newest("made-up.json", &2));
+    assert_eq!([new(), old()], [Some(2.into()), Some(2.into())]);
+}
