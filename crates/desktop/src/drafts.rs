@@ -192,7 +192,11 @@ impl Drafts {
     /// Nothing is kept for sessions that the person deleted.
     pub fn drop_all(&mut self, ids: &[String]) {
         for id in ids {
-            self.texts.remove(id);
+            // Also what an edit of one of its messages said.
+            let of = |key: &str| {
+                key.strip_prefix(id.as_str()).is_some_and(|rest| rest.is_empty() || rest.starts_with(" edit "))
+            };
+            self.texts.retain(|key, _| !of(key));
             self.chosen.remove(id);
             self.modes.remove(id);
             self.others.remove(id);

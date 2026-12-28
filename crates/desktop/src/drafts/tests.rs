@@ -421,3 +421,13 @@ fn the_text_for_another_agent_stands_in_the_conversation_from_the_first_moment_u
     assert_eq!(failed.take_failed("s", id), Some((another(), "go on".into(), Vec::new())));
     assert_eq!(says(&mut failed, "s", State::Ready, &old, 4), (vec![], vec![]));
 }
+
+#[test]
+fn nothing_stays_of_a_deleted_session_and_everything_of_the_others() {
+    let mut drafts = Drafts::default();
+    for key in ["a", "a edit m1", "ab", "b edit m1"] {
+        drafts.write(key, "Hi".into());
+    }
+    drafts.drop_all(&["a".into()]);
+    assert_eq!(["a", "a edit m1", "ab", "b edit m1"].map(|key| drafts.text(key)), ["", "", "Hi", "Hi"]);
+}
