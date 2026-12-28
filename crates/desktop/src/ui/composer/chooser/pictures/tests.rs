@@ -1,9 +1,8 @@
 use super::*;
-use crate::ui::{Shared, updates::Updates};
+use crate::ui::Shared;
+use agentmind_desktop::graph::Agent;
 use agentmind_desktop::pictures::noted;
 use gpui_kit::component::input::TextareaState;
-use std::cell::Cell;
-use std::rc::Rc;
 // The kit has a `test` of its own.
 use core::prelude::v1::test;
 
@@ -11,39 +10,16 @@ use core::prelude::v1::test;
 fn pictures_stand_above_the_text_and_other_files_in_it(cx: &mut TestAppContext) {
     let root = std::env::temp_dir().join(format!("agentmind-held-{}", std::process::id()));
     let shop = root.join("shop");
-    for folder in [&shop, &root.join("data")] {
-        std::fs::create_dir_all(folder).unwrap();
-    }
+    std::fs::create_dir_all(&shop).unwrap();
     std::fs::write(shop.join("plan.pdf"), "made up").unwrap();
     let mut png = std::io::Cursor::new(Vec::new());
     image::RgbaImage::new(4, 4).write_to(&mut png, image::ImageFormat::Png).unwrap();
     let png = png.into_inner();
-    let backend =
-        Arc::new(Backend::open(agentmind_engine::Folders { data: root.join("data"), ..Default::default() }).unwrap());
-    // `saving` keeps the drafts of this test out of the person's own folder.
-    let shared = Shared {
-        backend,
-        drafts: Default::default(),
-        said: Rc::default(),
-        saving: Rc::new(Cell::new(true)),
-        busy: Rc::default(),
-        layout: Rc::default(),
-        listed: Rc::default(),
-        name: Rc::default(),
-        last: Rc::default(),
-        starters: Rc::default(),
-        sessions: Rc::default(),
-        tabs: Rc::default(),
-        tab_row: Default::default(),
-        kept: Default::default(),
-        gone: Rc::default(),
-        terminals: Rc::default(),
-        updates: cx.new(|cx| Updates::new(Rc::default(), cx)),
-    };
+    let shared = Shared::made_up(root.join("data"), cx);
     cx.update(gpui_kit::init);
     let of = |id: &str, computer: Option<&str>| Target::Session {
         id: id.into(),
-        agent: "Claude Code",
+        agent: Some(Agent::Claude),
         project: "shop".into(),
         folder: shop.to_str().map(Into::into),
         computer: computer.map(Into::into),

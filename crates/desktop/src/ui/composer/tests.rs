@@ -1,40 +1,15 @@
 use super::*;
 use crate::ui::icons;
-use crate::ui::updates::Updates;
-use agentmind_desktop::app::{App as Backend, Blocked};
+use agentmind_desktop::app::Blocked;
 use agentmind_desktop::graph::{Kind, State};
 use gpui_kit::test::TestWindowExt as _;
-use std::cell::Cell;
-use std::rc::Rc;
 // The kit has a `test` of its own.
 use core::prelude::v1::test;
 
 #[gpui_kit::test]
 fn an_empty_box_stops_the_turn_that_runs_and_one_with_text_sends(cx: &mut TestAppContext) {
     let data = std::env::temp_dir().join(format!("agentmind-stop-{}", std::process::id()));
-    std::fs::create_dir_all(&data).unwrap();
-    let backend =
-        Arc::new(Backend::open(agentmind_engine::Folders { data: data.clone(), ..Default::default() }).unwrap());
-    // `saving` keeps the drafts of this test out of the person's own folder.
-    let shared = Shared {
-        backend,
-        drafts: Default::default(),
-        said: Rc::default(),
-        saving: Rc::new(Cell::new(true)),
-        busy: Rc::default(),
-        layout: Rc::default(),
-        listed: Rc::default(),
-        starters: Rc::default(),
-        name: Rc::default(),
-        last: Rc::default(),
-        sessions: Rc::default(),
-        tabs: Rc::default(),
-        tab_row: Default::default(),
-        kept: Default::default(),
-        gone: Rc::default(),
-        terminals: Rc::default(),
-        updates: cx.new(|cx| Updates::new(Rc::default(), cx)),
-    };
+    let shared = Shared::made_up(data.clone(), cx);
     cx.update(gpui_kit::init);
     let session = Session {
         id: "session:a".into(),
@@ -79,6 +54,20 @@ fn an_empty_box_stops_the_turn_that_runs_and_one_with_text_sends(cx: &mut TestAp
     cx.run_until_parked();
     cx.update(|window, _| {
         assert_eq!(window.find_all("send")[0].label().unwrap().to_string(), "Stopping");
+    });
+    // The page turns to a session that cannot choose, while the one before is still asked for its models and modes.
+    composer.update_in(cx, |composer, window, cx| {
+        let (one, other) =
+            (Session { id: "session:b".into(), state: State::Ready, ..session.clone() }, session.clone());
+        composer.show(Arc::new(one), window, cx);
+        assert!(composer.chooses().is_some());
+        composer.show(Arc::new(Session { id: "session:c".into(), state: State::Looking, ..other }), window, cx);
+        assert!(composer.chooses().is_none());
+    });
+    cx.run_until_parked();
+    composer.update_in(cx, |composer, window, cx| {
+        assert!(composer.models.is_none() && composer.modes.is_none(), "that was the other session");
+        composer.show(Arc::new(session.clone()), window, cx);
     });
     assert!(icons::Icons.load("stop.svg").unwrap().is_some());
     // What it asks stands above the box, and only who may answer has the buttons.

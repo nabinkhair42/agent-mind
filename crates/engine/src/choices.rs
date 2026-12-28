@@ -238,7 +238,9 @@ impl Choices {
 
     /// Nothing went out with it, so it waits for another message.
     pub fn stays(&self, session: &str) {
-        held(&self.all).here.iter_mut().filter(|one| one.session == session).for_each(|one| one.left = None);
+        let mut all = held(&self.all);
+        all.here.iter_mut().filter(|one| one.session == session).for_each(|one| one.left = None);
+        all.unsaved = true;
     }
 
     /// Takes a choice away once the session's record shows it, or nothing after all that was sent with it.
@@ -265,7 +267,9 @@ impl Choices {
     }
 
     pub fn forget(&self, sessions: &[String]) {
-        held(&self.all).here.retain(|one| !sessions.contains(&one.session));
+        let mut all = held(&self.all);
+        all.here.retain(|one| !sessions.contains(&one.session));
+        all.changed();
     }
 }
 
@@ -290,4 +294,31 @@ pub(crate) fn tidy(pick: Pick, agent: Option<Agent>) -> Option<Pick> {
 
 fn now() -> i64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |since| since.as_millis() as i64)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn what_was_taken_back_stays_so_after_a_restart() {
+        let store = Store::open(std::path::Path::new(":memory:")).unwrap();
+        let choices = Choices::default();
+        choices.load(&store);
+        let choice = Choice::new(Some("gpt-made-up"), None);
+        for session in ["a", "b"] {
+            let model = agentmind::models::Model { id: "gpt-made-up".into(), ..Default::default() };
+            choices.choose(session, Pick::Model(model, None), true, 0, None);
+            choices.leaves(session, &choice);
+        }
+        assert!(choices.save(&store));
+        choices.stays("a");
+        assert!(choices.save(&store));
+        choices.forget(&["b".into()]);
+        assert!(choices.save(&store));
+        let again = Choices::default();
+        again.load(&store);
+        let here = &held(&again.all).here;
+        assert_eq!(here.iter().map(|one| (one.session.as_str(), one.left)).collect::<Vec<_>>(), [("a", None)]);
+    }
 }

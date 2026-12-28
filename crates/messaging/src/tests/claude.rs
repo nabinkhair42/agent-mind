@@ -97,3 +97,37 @@ fn claude_commands_are_those_the_running_mod_wrote_down() {
     assert!(commands(&homes, Agent::Codex, "a").is_empty());
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn a_folder_has_the_commands_that_its_last_session_listed_or_else_the_last_of_any() {
+    let data = std::env::temp_dir().join(format!("agentmind-listed-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&data);
+    let (shop, tree) = (data.join("shop"), data.join("tree"));
+    std::fs::create_dir_all(data.join("claude")).unwrap();
+    std::fs::create_dir_all(shop.join(".git/worktrees/tree")).unwrap();
+    std::fs::create_dir_all(&tree).unwrap();
+    std::fs::write(tree.join(".git"), format!("gitdir: {}", shop.join(".git/worktrees/tree").display())).unwrap();
+    let store = Store::open(&data.join("graph.db")).unwrap();
+    let ask = |folder: &Path| {
+        let found = agents::last_commands(&store, &data, folder).unwrap();
+        found.into_iter().map(|command| command.name).collect::<Vec<_>>()
+    };
+    assert!(ask(&shop).is_empty());
+    let now = std::time::SystemTime::now();
+    let lists = [("a", "old", 40), ("b", "new", 30), ("c", "any", 20)];
+    for ((session, name, ago), folder) in lists.into_iter().zip([&shop, &shop, &data]) {
+        let sql = "INSERT INTO source(path, offset, session, cwd, title, custom_title) VALUES (?1, 0, ?1, ?2, '', 0)";
+        store.conn.execute(sql, [session, folder.to_str().unwrap()]).unwrap();
+        let row =
+            |name: &str, builtin: bool| serde_json::json!({ "name": name, "description": "", "builtin": builtin });
+        let listed = serde_json::json!([row(name, false), row("login", true)]);
+        agents::note_commands(&data, session, &listed).unwrap();
+        let file = std::fs::File::options().write(true).open(data.join(format!("claude/{session}.commands"))).unwrap();
+        file.set_modified(now - Duration::from_secs(ago)).unwrap();
+    }
+    // Half a file says nothing, however new it is.
+    std::fs::write(data.join("claude/d.commands"), "[{").unwrap();
+    assert_eq!([ask(&shop), ask(&tree), ask(&data.join("other"))], [["new"], ["new"], ["any"]]);
+    drop(store); // Windows does not delete an open file.
+    std::fs::remove_dir_all(data).unwrap();
+}

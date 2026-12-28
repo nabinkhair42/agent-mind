@@ -52,8 +52,8 @@ pub fn loads_alone(version: &str) -> bool {
     !older(version, LOADS_ALONE)
 }
 
-/// Adds the mod to every account of Claude Code, or switches it on. Changes the person's settings, so only after their click. `place` is the
-/// folder of the mod and the `agentmind` program, which Claude Code remembers. Doing it twice changes nothing.
+/// Adds the mod to every account of Claude Code, or switches it on. Only after a click of the person, whose settings
+/// change. `place` is the folder of the mod and the `agentmind` program, which Claude Code keeps. Twice is harmless.
 pub fn add_mod(data: &Path, place: Option<(&Path, &Path)>) -> Res<()> {
     let _one = CHANGING.lock().unwrap_or_else(|e| e.into_inner());
     let done = owns(data, Agent::Claude).iter().try_for_each(|own| add_to(own.as_deref(), place));

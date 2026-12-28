@@ -3,10 +3,9 @@
 //! tried with a real Grok Build: it knows what `docs/agents.md` lists, and leaves out everything else.
 
 use crate::cursor::{self, Tool};
-use crate::ingest::{Event, Pass, can_commit, iso, said};
+use crate::ingest::{Event, Pass, can_commit, edited, iso, read_json, said};
 use crate::kiro::{Beside, name};
 use crate::models::Choice;
-use crate::steps::{Kind, tool};
 use crate::turns::Why;
 use regex::bytes::Regex;
 use rusqlite::{Result, Transaction};
@@ -48,17 +47,12 @@ pub(crate) fn session_id(path: &Path) -> String {
     }
 }
 
-/// What a file of JSON says. It is written anew each time, so it can be caught half written. Then what is known stays.
-fn read(path: &Path) -> Value {
-    std::fs::read(path).ok().and_then(|text| serde_json::from_slice(&text).ok()).unwrap_or_default()
-}
-
 /// The session that started a sub-agent, for the sub-agent's transcript. In version 1 it lies beside all others.
 pub(crate) fn parent(path: &Path) -> Option<String> {
     if !first_version(path) {
         return cursor::parent(path);
     }
-    let (mut about, mut lead) = (read(&path.with_file_name("summary.json")), None);
+    let (mut about, mut lead) = (read_json(&path.with_file_name("summary.json")), None);
     // One can start others.
     for _ in 0..5 {
         let helper = about["session_kind"].as_str().is_some_and(|kind| kind.starts_with("subagent"));
@@ -66,7 +60,7 @@ pub(crate) fn parent(path: &Path) -> Option<String> {
             break;
         };
         lead = Some(id.to_string());
-        about = read(&path.parent()?.with_file_name(id).join("summary.json"));
+        about = read_json(&path.parent()?.with_file_name(id).join("summary.json"));
     }
     lead
 }
@@ -89,13 +83,13 @@ pub(crate) fn besides(path: &Path) -> Vec<PathBuf> {
 /// What no row says: the title, the folder and the model of a session. The rows of version 2 have no times either.
 pub(crate) fn beside(tx: &Transaction, path: &Path, modified: i64, pass: &mut Pass) -> Result<(Beside, Choice)> {
     if first_version(path) {
-        let about = read(&path.with_file_name("summary.json"));
+        let about = read_json(&path.with_file_name("summary.json"));
         let title = about["generated_title"].as_str().or(about["session_summary"].as_str());
         let beside = Beside::of(tx, &json!({"title": title, "cwd": about["info"]["cwd"]}), modified, pass)?;
         return Ok((beside, Choice::new(about["current_model_id"].as_str(), about["reasoning_effort"].as_str())));
     }
     let id = parent(path).unwrap_or_else(|| pass.src.session.clone());
-    let about = read(&folder(path, &id).join("meta.json"));
+    let about = read_json(&folder(path, &id).join("meta.json"));
     let known = json!({"title": about["title"], "workspacePaths": about["workspacePaths"], "createdAt": about["createdAtMs"], "updated_at": about["updatedAtMs"]});
     let mut beside = Beside::of(tx, &known, modified, pass)?;
     beside.until = Some(beside.changed.clone());
@@ -110,7 +104,7 @@ pub(crate) fn turns(path: &Path) -> Vec<Value> {
     if first_version(path) {
         return Vec::new();
     }
-    match read(&folder(path, &session_id(path)).join("usage.json"))["turns"].take() {
+    match read_json(&folder(path, &session_id(path)).join("usage.json"))["turns"].take() {
         Value::Array(turns) => turns,
         _ => Vec::new(),
     }
@@ -260,9 +254,7 @@ pub(crate) fn events(row: &Value, pass: &mut Pass) -> Vec<Event> {
     out.extend(thought(row).map(|text| Event::Thought(text.into(), None)));
     if let Some(Tool { id, name, input }) = used(row) {
         out.push(Event::Worked);
-        if let (Kind::Changed, files) = tool(name, input) {
-            out.extend(files.split(", ").filter(|file| !file.is_empty()).map(|file| Event::Edited(file.into())));
-        }
+        out.extend(edited(name, input));
         // Its row comes again with more about the same call.
         let known = pass.src.calls.iter().any(|(call, _)| call == id);
         let commits = input["command"].as_str().is_some_and(can_commit);

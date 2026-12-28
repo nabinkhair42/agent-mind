@@ -18,7 +18,8 @@ agents) cat "$FAKE/claude-agents" ;;
 esac
 "#;
 
-/// It answers each message at once, and writes that down. A task runs in its app server, which ends after one turn. The size of what it got keeps the times apart.
+/// It answers each message at once, and writes that down. A task runs in its app server, which ends after one turn. The
+/// size of what it got keeps the times apart.
 const CODEX: &str = r#"#!/bin/sh
 write_down() {
   text=$(printf %s "$2" | sed 's/["\\]/\\&/g' | awk '{ printf "%s%s", (NR > 1 ? "\\n" : ""), $0 }')

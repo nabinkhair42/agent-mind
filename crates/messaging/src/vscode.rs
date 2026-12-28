@@ -19,13 +19,14 @@ use crate::{Agent, Error, LiveSession, Res, Sent, Words};
 use agentmind::live::{Answer, now, seconds};
 use agentmind::models::{Choice, Model};
 use agentmind::modes::{self, Modes};
+use agentmind::store::held;
 pub use host::{Host, Listed};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::channel;
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
 /// The largest message that is read. A chat comes in one piece and can be long.
@@ -225,10 +226,7 @@ pub fn modes(user_data: &Path, session: &str) -> Res<Modes> {
     let state = ask(user_data, Instant::now() + LIMIT, move |host| {
         let mut host = host.ok()?;
         let chat = host.chat(&wanted)?;
-        Some(
-            host.call("subscribe", json!({ "channel": chat, "view": { "turns": 1 } })).ok()?["snapshot"]["state"]
-                .take(),
-        )
+        host.state(&chat).ok()
     });
     let state = state.take(1).next().ok_or("Open this session in VS Code to choose another mode.")?;
     let (values, levels) =
@@ -293,8 +291,8 @@ pub fn send(user_data: &Path, session: &str, words: &Words, go_on: bool) -> Res<
         let mut host = host.ok()?;
         let chat = host.chat(&wanted)?;
         // This also proves that the chat exists: an action to an unknown channel is quietly dropped.
-        let state = match host.call("subscribe", json!({ "channel": chat, "view": { "turns": 1 } })) {
-            Ok(mut answer) => answer["snapshot"]["state"].take(),
+        let state = match host.state(&chat) {
+            Ok(state) => state,
             Err(e) => return Some(Err(e.to_string())),
         };
         let last = state["turns"].as_array().and_then(|turns| turns.last()).unwrap_or(&Value::Null);
@@ -360,8 +358,8 @@ pub fn stop(user_data: &Path, session: &str, turn: &str) -> Res<bool> {
         let mut host = host.ok()?;
         let chat = host.chat(&wanted)?;
         let mut stop = || -> Res<bool> {
-            let got = host.call("subscribe", json!({ "channel": chat, "view": { "turns": 1 } }))?;
-            let runs = &got["snapshot"]["state"]["activeTurn"];
+            let state = host.state(&chat)?;
+            let runs = &state["activeTurn"];
             if runs["id"] != *turn {
                 return Ok(false);
             }
@@ -392,8 +390,7 @@ pub fn runs_turn(user_data: &Path, session: &str, turn: &str) -> Res<bool> {
             host => host.ok()?,
         };
         let chat = host.chat(&session)?;
-        let got = host.call("subscribe", json!({ "channel": chat, "view": { "turns": 1 } })).ok()?;
-        Some(Some(got["snapshot"]["state"]["activeTurn"]["id"] == *turn))
+        Some(Some(host.state(&chat).ok()?["activeTurn"]["id"] == *turn))
     };
     let answers: Vec<Option<bool>> = ask(user_data, Instant::now() + LIMIT, runs).collect();
     match answers.iter().flatten().max() {
@@ -402,26 +399,24 @@ pub fn runs_turn(user_data: &Path, session: &str, turn: &str) -> Res<bool> {
     }
 }
 
-/// Answers what the session asks before it uses a tool.
 pub fn permit(user_data: &Path, session: &str, id: &str, answer: &Answer) -> Res<()> {
     let (wanted, id, said) = (session.to_string(), id.to_string(), answer.clone());
     let answer = move |host: Res<Host>| {
         let mut host = host.ok()?;
         let chat = host.chat(&wanted)?;
         let mut answer = || -> Res<()> {
-            let view = json!({ "channel": chat, "view": { "turns": 1 } });
             let waits = |state: &Value| {
                 let parts = state["activeTurn"]["responseParts"].as_array().into_iter().flatten();
                 let asks =
                     |part: &Value| live::asks(part).filter(|asked| asked.id == id && asked.takes(&said)).is_some();
                 parts.into_iter().find(|part| asks(part)).cloned()
             };
-            let state = host.call("subscribe", view.clone())?["snapshot"]["state"].take();
+            let state = host.state(&chat)?;
             let part = waits(&state).ok_or(crate::ANSWERED)?;
             let action = live::answering(&part, &state["activeTurn"]["id"], &said).ok_or(crate::ANSWERED)?;
             host.call("dispatchAction", json!({ "channel": chat, "clientSeq": 1, "action": action }))?;
             // It answers also when it refused, so the chat itself has to show it.
-            let state = host.call("subscribe", view)?["snapshot"]["state"].take();
+            let state = host.state(&chat)?;
             if waits(&state).is_some() { Err("VS Code did not take it. Answer there.".into()) } else { Ok(()) }
         };
         Some(answer().map_err(|e| e.to_string()))
@@ -443,9 +438,7 @@ fn has(user_data: &Path, session: &str, key: &str, text: &str) -> bool {
     let look = move |host: Res<Host>| {
         let mut host = host.ok()?;
         let chat = host.chat(&wanted)?;
-        let state =
-            host.call("subscribe", json!({ "channel": chat, "view": { "turns": 1 } })).ok()?["snapshot"]["state"]
-                .take();
+        let state = host.state(&chat).ok()?;
         let waits =
             state["queuedMessages"].as_array().is_some_and(|all| all.iter().any(|message| message["id"] == *id));
         (waits || state["activeTurn"]["message"]["text"] == *words).then_some(())
@@ -491,7 +484,3 @@ fn file_path(uri: &str) -> String {
 
 /// Copilot's id for each chat of each host. Reading a chat to find it is slow and the id stays, so it is done once.
 static IDS: Mutex<BTreeMap<[String; 2], String>> = Mutex::new(BTreeMap::new());
-
-fn held<T>(lock: &Mutex<T>) -> MutexGuard<'_, T> {
-    lock.lock().unwrap_or_else(|e| e.into_inner())
-}

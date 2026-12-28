@@ -16,7 +16,7 @@ const MOST: usize = 32 << 20;
 
 #[derive(Clone, PartialEq, Debug)]
 pub struct Edited {
-    /// As the agent named it.
+    /// As `Wrote::read` was told to name it.
     pub path: String,
     pub what: What,
 }
@@ -77,7 +77,8 @@ impl Wrote {
     /// Codex and Copilot say it; the others name only the file.
     // shortcut: an agent that ran beside its session comes after it, order both by their times if edits to the same file
     // are seen to come out wrong.
-    pub fn read(&self) -> Res<Vec<Edited>> {
+    /// `name` gives a file one name, because an agent can call the same one by its whole path and by a part of it.
+    pub fn read(&self, name: impl Fn(&str) -> String) -> Res<Vec<Edited>> {
         let mut files: Vec<Edited> = Vec::new();
         let mut room = MOST;
         for path in &self.0 {
@@ -111,6 +112,7 @@ impl Wrote {
                 line.clear();
             }
             for Use { path, act, .. } in acts.into_iter().filter(|one| !failed.contains(&one.id)) {
+                let path = name(&path);
                 match files.iter_mut().find(|known| known.path == path) {
                     Some(known) => known.what.take(act),
                     None => {
@@ -234,7 +236,8 @@ fn named(tool: Option<&str>, id: Option<&str>, input: &Value, out: &mut Vec<Use>
 /// A patch in Codex's format.
 fn patch(text: &str, id: &str, out: &mut Vec<Use>) {
     let Some((_, text)) = text.split_once("*** Begin Patch") else { return };
-    let text = text.split("*** End Patch").next().unwrap_or_default();
+    // A file that also gets a new name is known by the old one, as in `patched`.
+    let text = text.split("*** End Patch").next().unwrap_or_default().replace("\n*** Move to: ", "\n@@ ");
     for part in text.split("\n*** ").skip(1) {
         let (head, body) = part.split_once('\n').unwrap_or((part, ""));
         let Some((kind, path)) = head.split_once(" File: ") else { continue };

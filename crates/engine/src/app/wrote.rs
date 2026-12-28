@@ -28,9 +28,12 @@ pub(super) fn wrote(store: &Mutex<Store>, session: &str) -> Reply<(Vec<FileChang
     let tops = [files::top(&folder), Some(folder)]
         .map(|top| top.map(|top| slashed(&top.to_string_lossy())).unwrap_or_default());
     let (mut found, mut diffs) = (Vec::new(), HashMap::new());
-    for edited in wrote.read().map_err(text)? {
-        let path = slashed(&edited.path);
-        let path = tops.iter().fold(path.as_str(), |path, top| inside(path, top)).trim_start_matches("./").to_string();
+    let name = |path: &str| {
+        let path = slashed(path);
+        tops.iter().fold(path.as_str(), |path, top| inside(path, top)).trim_start_matches("./").to_string()
+    };
+    for edited in wrote.read(name).map_err(text)? {
+        let path = edited.path;
         // Teammates see them too, and git would not list these either.
         if !is_inside(&path) || path.contains(':') || path.starts_with('~') || files::has_keys(&path) {
             continue;
@@ -54,8 +57,6 @@ pub(super) fn wrote(store: &Mutex<Store>, session: &str) -> Reply<(Vec<FileChang
         diffs.insert(path, diff);
     }
     found.sort_by(|a: &FileChange, b| a.path.cmp(&b.path));
-    // The same file can be named in two ways.
-    found.dedup_by(|a, b| a.path == b.path);
     for (n, file) in found.iter().enumerate() {
         // Once is enough. A file without lines says nothing else.
         if let Some(diff) = diffs.get_mut(&file.path).filter(|diff| n == 0 || diff.hunks.is_empty()) {
@@ -115,6 +116,33 @@ fn diff(what: &What) -> Diff {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use agentmind::ingest::{Agent, Ingester};
+    use serde_json::json;
+
+    #[test]
+    fn a_file_with_two_names_shows_all_its_changes() {
+        let dir = std::env::temp_dir().join(format!("agentmind-two-names-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("sessions")).unwrap();
+        let id = "00000000-0000-7000-8000-000000000001";
+        let path = dir.join("sessions").join(format!("rollout-2026-01-31T01-02-03-{id}.jsonl"));
+        let patch = |id: &str, file: &str, line: &str| {
+            let patch = format!("*** Begin Patch\n*** Update File: {file}\n@@\n+{line}\n*** End Patch");
+            json!({"type":"response_item","timestamp":"2026-01-31T10:00:00Z","payload":{"type":"custom_tool_call","call_id":id,"name":"apply_patch","input":patch}})
+        };
+        let meta =
+            json!({"type":"session_meta","timestamp":"2026-01-31T10:00:00Z","payload":{"id":id,"cwd":"/none/shop"}});
+        let rows = [meta, patch("a", "src/a.rs", "one"), patch("b", "/none/shop/src/a.rs", "two")];
+        std::fs::write(&path, rows.map(|row| format!("{row}\n")).concat()).unwrap();
+        let mut store = Store::open(&dir.join("graph.db")).unwrap();
+        Ingester::new().file(&mut store, Agent::Codex, &path).unwrap();
+        let store = Mutex::new(store);
+        let (files, diffs) = wrote(&store, &format!("session:{id}")).unwrap();
+        assert_eq!(files.iter().map(|file| (file.path.as_str(), file.added)).collect::<Vec<_>>(), [("src/a.rs", 2)]);
+        let lines = diffs["src/a.rs"].hunks.iter().flat_map(|hunk| &hunk.lines).map(|line| line.text.as_str());
+        assert_eq!(lines.collect::<Vec<_>>(), ["one", "two"]);
+        drop(store); // Windows does not delete an open file.
+        std::fs::remove_dir_all(dir).unwrap();
+    }
 
     #[test]
     fn edits_become_a_diff_with_what_stayed_around_them() {

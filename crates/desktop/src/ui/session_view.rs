@@ -16,7 +16,7 @@ use super::new_task::NewTask;
 use super::session_menu::{Asked, What};
 use super::terminal::Terminals;
 use super::transcript::{Edited, OpenFile, ShowBackground, Transcript};
-use super::{OpenSession, Shared, buttons_at_right, folded, now, still};
+use super::{OpenSession, Shared, buttons_at_right, now, still};
 use crate::changes_view::{Arranged, Changes, Unchanged};
 use crate::files_view::FilesView;
 use crate::theme;
@@ -229,7 +229,6 @@ impl SessionView {
         }
     }
 
-    /// The page of a new task, which has no session yet.
     pub fn for_task(shared: Shared, task: Entity<NewTask>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let mut this = Self::new(shared, Arc::default(), window, cx);
         this._watch.push(cx.observe_in(&task, window, |this, _, window, cx| this.follow_task(window, cx)));
@@ -358,6 +357,9 @@ impl SessionView {
         let taken = pending.iter().any(|p| p.says.is_empty() || p.goes_on.is_some());
         let lively = !pending.is_empty() || working.is_some();
         let behind = words::meanwhile(&self.session);
+        // Another device tells what runs there, and has no tab for it, so there it is a line and no button.
+        let opens = self.session.agents_working > 0 || self.session.computer.is_none();
+        let (working, behind) = if opens { (working, behind) } else { (working.or(behind), None) };
         self.transcript.update(cx, |t, cx| t.follow(pending, (working, behind), cx));
         if !lively {
             self.clock = None;
@@ -441,7 +443,6 @@ impl SessionView {
         });
     }
 
-    /// Only while the conversation is on the screen.
     pub fn step_question(&mut self, step: isize, window: &Window, cx: &mut Context<Self>) {
         if !self.covered(window) {
             self.marks.update(cx, |m, cx| m.step(step, cx));
@@ -453,11 +454,7 @@ impl SessionView {
     }
 
     fn narrow(&self, window: &Window) -> bool {
-        self.page_width(window) < theme::NARROW
-    }
-
-    fn page_width(&self, window: &Window) -> Pixels {
-        window.viewport_size().width - if folded(&self.shared, window) { px(0.) } else { self.shared.sidebar() }
+        self.shared.page_width(window) < theme::NARROW
     }
 
     fn conversation(&self, window: &Window, cx: &App) -> Div {

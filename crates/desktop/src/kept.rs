@@ -1,5 +1,5 @@
-//! What the person did with single sessions: pinned, named, archived, and left unread, and the projects they pinned or folded. Kept on this computer only, never in the
-//! files of an agent.
+//! The sessions that the person pinned, named, archived or left unread, and the projects they pinned or folded. Kept on
+//! this computer only, never in the files of an agent.
 
 use crate::app::hide;
 use crate::board::Column;
@@ -71,20 +71,24 @@ pub(crate) fn write(path: &Path, what: &impl Serialize) -> std::io::Result<()> {
     fs::rename(next, path)
 }
 
+/// Writes what `what` gives at that moment, so of two savings the last one is always the newest.
+pub(crate) fn save<T: Serialize>(file: &str, what: impl FnOnce() -> T) {
+    static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
+    let _one = ONE_AT_A_TIME.lock().unwrap_or_else(PoisonError::into_inner);
+    let now = what();
+    let write = || Ok::<_, Box<dyn std::error::Error>>(write(&Folders::find()?.data.join(file), &now)?);
+    if let Err(e) = write() {
+        eprintln!("agentmind: could not save {file}: {e}");
+    }
+}
+
 impl Kept {
     pub fn load() -> Self {
         Folders::find().map(|folders| read(&folders.data.join(FILE))).unwrap_or_default()
     }
 
-    /// Writes what is kept at that moment, so of two savings the last one is always the newest.
     pub fn save(kept: &Mutex<Self>) {
-        static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
-        let _one = ONE_AT_A_TIME.lock().unwrap_or_else(PoisonError::into_inner);
-        let now = kept.lock().unwrap_or_else(PoisonError::into_inner).clone();
-        let write = || Ok::<_, Box<dyn std::error::Error>>(write(&Folders::find()?.data.join(FILE), &now)?);
-        if let Err(e) = write() {
-            eprintln!("agentmind: could not save {FILE}: {e}");
-        }
+        save(FILE, || kept.lock().unwrap_or_else(PoisonError::into_inner).clone());
     }
 
     /// What was kept for an earlier session of a chat goes over to the one that stands for it now. Says whether there was any.
@@ -233,7 +237,6 @@ impl Kept {
         self.archived.len() < before
     }
 
-    /// The sessions with the names that the person gave them.
     pub fn named(&self, sessions: &[Arc<Session>]) -> Vec<Arc<Session>> {
         let name = |s: &Arc<Session>| match self.names.get(&s.id) {
             Some(name) => Arc::new(Session { title: name.clone(), ..Session::clone(s) }),

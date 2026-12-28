@@ -20,7 +20,7 @@ use agents::Agents;
 use archived::Archived;
 use computers::Computers;
 use diagnostics::Diagnostics;
-use gpui_kit::component::button::{Button, ToggleGroup};
+use gpui_kit::component::button::ToggleGroup;
 use gpui_kit::component::scroll::Scrollbar;
 use gpui_kit::component::{ActiveTheme as _, Icon, IconName, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
@@ -319,10 +319,6 @@ fn say(about: impl Into<ElementId>, note: Note, cx: &App) -> Stateful<Div> {
         if note.is_ok() { (Role::Status, theme.muted_foreground) } else { (Role::Alert, theme::danger(theme)) };
     let words = Some(note.unwrap_or_else(|why| why)).filter(|words| !words.is_empty()); // An empty line would be as high as one with words.
     div().id(about).role(role).text_color(color).children(words)
-}
-
-fn quiet_button(id: impl Into<ElementId>, label: impl Into<SharedString>, _: &App) -> Button {
-    parts::normal(id, label)
 }
 
 /// The rows of a panel that are still being read, and for a screen reader what is.

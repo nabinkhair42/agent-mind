@@ -14,7 +14,7 @@ use agentmind::attached::Attached;
 use agentmind::live::{Answer, Live as Picture};
 use agentmind::models::{Choice, Pick};
 use agentmind::team::Peer;
-use agentmind_changes::{Diff, Scope};
+use agentmind_changes::{Diff, Scope, is_id};
 use iroh::endpoint::{Connection, VarInt};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::Value;
@@ -323,11 +323,7 @@ pub(crate) fn check(ask: &Ask) -> Res<()> {
         Ask::ChangedFiles { scope, .. } | Ask::Diff { scope, .. } => {
             // The hash ends up on a git command line.
             return match scope {
-                Scope::Commit(hash)
-                    if !(4..=64).contains(&hash.len()) || !hash.bytes().all(|b| b.is_ascii_hexdigit()) =>
-                {
-                    Err("That is not a commit.".into())
-                }
+                Scope::Commit(hash) if !is_id(hash) => Err("That is not a commit.".into()),
                 _ => Ok(()),
             };
         }

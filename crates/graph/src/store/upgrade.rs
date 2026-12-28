@@ -109,23 +109,25 @@ fn upgrade_follow_ups(tx: &Transaction) -> Result<()> {
         return Ok(());
     }
     let lacks = |column| lacks(tx, "follow_up", column);
-    if lacks("sender")? {
-        tx.execute_batch("ALTER TABLE follow_up ADD COLUMN sender TEXT")?;
-    }
-    if lacks("key")? {
-        tx.execute_batch("ALTER TABLE follow_up ADD COLUMN key TEXT")?;
+    for (column, kind) in [
+        ("sender", "TEXT"),
+        ("key", "TEXT"),
+        ("place", "INTEGER"),
+        ("arrived", "TEXT"),
+        ("choice", "TEXT"),
+        ("told", "TEXT"),
+        ("ended", "TEXT"),
+        ("back", "INTEGER"),
+    ] {
+        if lacks(column)? {
+            tx.execute_batch(&format!("ALTER TABLE follow_up ADD COLUMN {column} {kind}"))?;
+        }
     }
     if lacks("request")? {
         tx.execute_batch(
             "ALTER TABLE follow_up ADD COLUMN computer TEXT; ALTER TABLE follow_up ADD COLUMN request TEXT;
              ALTER TABLE follow_up ADD COLUMN at INTEGER;",
         )?;
-    }
-    if lacks("place")? {
-        tx.execute_batch("ALTER TABLE follow_up ADD COLUMN place INTEGER")?;
-    }
-    if lacks("arrived")? {
-        tx.execute_batch("ALTER TABLE follow_up ADD COLUMN arrived TEXT")?;
     }
     if lacks("again")? {
         // Which one was sent again was known by its words.
@@ -134,24 +136,12 @@ fn upgrade_follow_ups(tx: &Transaction) -> Result<()> {
              UPDATE follow_up AS f SET again = (SELECT max(id) FROM follow_up e WHERE e.session = f.session AND e.text = f.text AND e.id < f.id AND e.status LIKE 'failed%');",
         )?;
     }
-    if lacks("choice")? {
-        tx.execute_batch("ALTER TABLE follow_up ADD COLUMN choice TEXT")?;
-    }
-    if lacks("told")? {
-        tx.execute_batch("ALTER TABLE follow_up ADD COLUMN told TEXT")?;
-    }
-    if lacks("ended")? {
-        tx.execute_batch("ALTER TABLE follow_up ADD COLUMN ended TEXT")?;
-    }
     if lacks("noted")? {
         // What happened before there was a log is no news for it.
         tx.execute_batch(
             "ALTER TABLE follow_up ADD COLUMN noted TEXT;
              UPDATE follow_up SET noted = CASE WHEN status LIKE 'failed%' THEN 'failed' WHEN status = 'given' THEN 'sending' ELSE status END;",
         )?;
-    }
-    if lacks("back")? {
-        tx.execute_batch("ALTER TABLE follow_up ADD COLUMN back INTEGER")?;
     }
     Ok(())
 }

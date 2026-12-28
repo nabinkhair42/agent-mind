@@ -233,7 +233,7 @@ fn a_sub_agent_belongs_to_the_session_that_started_it() {
     let answer: i64 =
         store.conn.query_row("SELECT rowid FROM node WHERE body = 'Three pears'", [], |r| r.get(0)).unwrap();
     assert!(steps::stretch(&store.conn, answer).unwrap().unwrap().steps().unwrap().unwrap().is_empty());
-    assert_eq!(edits::wrote(&store.conn, &[format!("session:{LEAD}")]).unwrap().read().unwrap().len(), 1);
+    assert_eq!(edits::wrote(&store.conn, &[format!("session:{LEAD}")]).unwrap().read(str::to_string).unwrap().len(), 1);
 
     // As an older AgentMind left them: each a session of its own.
     let before = |store: &Store| {

@@ -2,7 +2,6 @@ use super::toast::Toasts;
 use super::*;
 // The kit has a `test` of its own.
 use core::prelude::v1::test;
-use gpui_kit::component::WindowExt as _;
 
 struct Page;
 
@@ -53,10 +52,14 @@ fn a_toast_changes_in_place_and_leaves_only_when_it_worked(cx: &mut TestAppConte
     assert_eq!(count(cx), 2, "what runs and what failed stays");
     cx.update(|window, cx| Toast::new("task", Tone::Good, "Started").show(window, cx));
     assert_eq!(count(cx), 2, "it is the same one");
-    cx.update(|_, cx| cx.default_global::<Toasts>().pointed = true);
+    cx.update(|window, cx| {
+        cx.default_global::<Toasts>().pointed = Some("task".into());
+        Toast::new("quit", Tone::Busy, "Quitting").show(window, cx);
+        Toast::close(&"quit".into(), window, cx);
+    });
     pass(cx, 20);
-    assert_eq!(count(cx), 2, "the pointer holds it");
-    cx.update(|_, cx| cx.default_global::<Toasts>().pointed = false);
+    assert_eq!(count(cx), 2, "the pointer holds it, also when another one closes");
+    cx.update(|_, cx| cx.default_global::<Toasts>().pointed = Some("of a window that is gone".into()));
     pass(cx, 7);
     assert_eq!(count(cx), 1);
     cx.update(|window, cx| Toast::close(&"open".into(), window, cx));

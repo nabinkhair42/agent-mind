@@ -158,12 +158,7 @@ pub fn note_joins(home: &Path, live: &mut [LiveSession]) {
 pub fn join(home: &Path, session: &str, key: &str, text: &str) -> Res<bool> {
     // Until the words leave, every fault means that they go the normal way.
     let Ok(Some(mut host)) = with(home, session) else { return Ok(false) };
-    let last = host.call(
-        "thread/turns/list",
-        json!({ "threadId": session, "limit": 1, "sortDirection": "desc", "itemsView": "notLoaded" }),
-    );
-    let last = last.unwrap_or_default();
-    let turn = &last["data"][0];
+    let turn = last_turn(&mut host, session).unwrap_or_default();
     if turn["status"] != "inProgress" {
         return Ok(false);
     }
@@ -196,21 +191,23 @@ pub fn runs(home: &Path, session: &str, turn: &str) -> Res<bool> {
     with(home, session)?.map_or(Ok(false), |mut host| last_runs(&mut host, session, turn))
 }
 
+fn last_turn(host: &mut Host, session: &str) -> Res<Value> {
+    let asks = json!({ "threadId": session, "limit": 1, "sortDirection": "desc", "itemsView": "notLoaded" });
+    Ok(host.call("thread/turns/list", asks)?["data"][0].clone())
+}
+
 fn last_runs(host: &mut Host, session: &str, turn: &str) -> Res<bool> {
-    let last = host.call(
-        "thread/turns/list",
-        json!({ "threadId": session, "limit": 1, "sortDirection": "desc", "itemsView": "notLoaded" }),
-    )?;
-    let last = &last["data"][0];
+    let last = last_turn(host, session)?;
     Ok(last["id"] == turn && last["status"] == "inProgress")
 }
 
 fn joins(host: &mut Host, session: &str) -> Res<(Told, Value)> {
     let turns = json!({ "limit": 1, "sortDirection": "desc", "itemsView": "full" });
-    let mut got =
+    let got =
         host.call("thread/resume", json!({ "threadId": session, "excludeTurns": true, "initialTurnsPage": turns }))?;
     let told = Told::new(got["cwd"].as_str().unwrap_or_default());
-    Ok((told, got["initialTurnsPage"]["data"][0].take()))
+    // A session without a turn has none there, and `take` would panic.
+    Ok((told, got["initialTurnsPage"]["data"][0].clone()))
 }
 
 /// Answers what the session asks. Codex sends an open question to every client that joins the session, and

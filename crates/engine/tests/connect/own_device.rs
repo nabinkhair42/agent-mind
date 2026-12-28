@@ -128,6 +128,8 @@ pub fn a_choice_is_the_same_on_both(root: &Path) {
         [&ana, &ben].iter().for_each(|one| drop(one.app.overview().unwrap())); // As the window does after each change.
         is(&ben, &here, &["acceptEdits"]) && is(&ana, &there, &["acceptEdits"])
     });
+    let context = ana.app.context(&there).unwrap().expect("ben's record has numbers");
+    assert_eq!(Some(context.used()), ben.app.context(&here).unwrap().map(|own| own.used()));
     mine(&ben, false);
     assert!(is(&ben, &here, &[]), "what a device chose ends with \"My device\"");
     let kept = Store::open(&folders.graph()).unwrap().meta("choices").unwrap().unwrap();

@@ -134,7 +134,7 @@ pub fn claude_done(store: &Store, id: i64, outcome: &str, reason: &str) -> Res<b
     Ok(later)
 }
 
-/// Is another one whenever the plugin starts in a Claude Code session, or says that it does something else now or has ended. What it
+/// Changes when the plugin starts in a Claude Code session, ends, or says that the session does something else. What it
 /// does, `live_sessions` knows.
 pub fn signs(data: &Path) -> (usize, Option<SystemTime>) {
     let files = std::fs::read_dir(data.join("claude")).into_iter().flatten().flatten();

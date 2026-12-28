@@ -2,6 +2,7 @@
 
 use crate::{cline, cursor, grok, kiro, rollout};
 use ruzstd::decoding::{FrameDecoder, StreamingDecoder};
+use serde_json::Value;
 use std::ffi::OsStr;
 use std::fs::File;
 use std::io::{self, BufRead, BufReader, Read, Seek, SeekFrom};
@@ -22,6 +23,18 @@ pub enum Agent {
 }
 
 impl Agent {
+    pub const ALL: [Self; 9] = [
+        Self::Claude,
+        Self::Codex,
+        Self::OpenCode,
+        Self::Copilot,
+        Self::Antigravity,
+        Self::Kiro,
+        Self::Cursor,
+        Self::Grok,
+        Self::Cline,
+    ];
+
     /// As other computers know it.
     pub fn name(self) -> &'static str {
         match self {
@@ -37,20 +50,23 @@ impl Agent {
         }
     }
 
+    /// As its maker calls it.
+    pub fn title(self) -> &'static str {
+        match self {
+            Self::Claude => "Claude Code",
+            Self::Codex => "Codex",
+            Self::OpenCode => "OpenCode",
+            Self::Copilot => "GitHub Copilot",
+            Self::Antigravity => "Antigravity",
+            Self::Kiro => "Kiro",
+            Self::Cursor => "Cursor",
+            Self::Grok => "Grok Build",
+            Self::Cline => "Cline",
+        }
+    }
+
     pub fn named(name: &str) -> Option<Self> {
-        [
-            Self::Claude,
-            Self::Codex,
-            Self::OpenCode,
-            Self::Copilot,
-            Self::Antigravity,
-            Self::Kiro,
-            Self::Cursor,
-            Self::Grok,
-            Self::Cline,
-        ]
-        .into_iter()
-        .find(|agent| agent.name() == name)
+        Self::ALL.into_iter().find(|agent| agent.name() == name)
     }
 
     /// The agent whose transcript a `source` row names. Only Codex names its files `rollout-…`, Kiro, Grok Build and Cursor are
@@ -74,8 +90,8 @@ impl Agent {
 /// The folders Antigravity's programs have in Google's.
 pub const ANTIGRAVITY: [&str; 3] = ["antigravity", "antigravity-cli", "antigravity-ide"];
 
-/// Transcript files in the agents' home folders, for Cline in its folder of sessions. A session comes before its subagents, which sit in a folder
-/// named after it. A missing folder just means that agent is not installed.
+/// In the agents' home folders, for Cline in its folder of sessions. A session comes before its subagents, which sit in
+/// a folder named after it. A missing folder just means that agent is not installed.
 pub fn transcripts(homes: &[(Agent, &Path)]) -> Vec<(Agent, PathBuf)> {
     let mut found = Vec::new();
     for &(agent, home) in homes {
@@ -155,6 +171,11 @@ fn wanted_file(agent: Agent, path: &Path, depth: u8) -> bool {
         Agent::Cline => cline::wanted_file(path, depth),
         Agent::OpenCode => false,
     }
+}
+
+/// A file beside a transcript is written anew each time, so it can be caught half written. Then what is known stays.
+pub(crate) fn read_json(path: &Path) -> Value {
+    std::fs::read(path).ok().and_then(|text| serde_json::from_slice(&text).ok()).unwrap_or_default()
 }
 
 /// Codex compresses a transcript after a week without use, and unpacks it again when its session goes on.

@@ -1,7 +1,7 @@
 use super::{Did, Permission};
 use crate::ingest::{Agent, Event, claude_running, copilot_helper, letter, said, texts};
 use crate::pictures;
-use crate::steps::{self, Kind, thought, thought_id, tool};
+use crate::steps::{self, Kind, antigravity_call, thought, thought_id, tool};
 use serde_json::Value;
 
 pub fn uses(id: &str, name: &str, input: &Value) -> Did {
@@ -176,12 +176,7 @@ fn antigravity(row: &Value) -> Vec<Did> {
         let says = out.len() > before;
         let calls = row["tool_calls"].as_array().map(Vec::as_slice).unwrap_or_default();
         for call in calls {
-            let input = ["args", "parameters", "input"]
-                .iter()
-                .map(|name| &call[*name])
-                .find(|input| input.is_object())
-                .unwrap_or(&Value::Null);
-            out.push(uses("", &text(&call["name"]), input));
+            out.push(uses("", &text(&call["name"]), antigravity_call(call).1));
         }
         out.extend((says && calls.is_empty()).then_some(Did::Over));
     }

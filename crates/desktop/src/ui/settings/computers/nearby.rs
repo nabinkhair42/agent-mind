@@ -2,7 +2,7 @@
 
 use super::super::super::Shared;
 use super::super::super::parts::{self, Tone};
-use super::super::{Note, line, quiet_button, row, say};
+use super::super::{Note, line, row, say};
 use super::{computer, drawing};
 use crate::theme;
 use agentmind_desktop::app::{Found, HERE, Looking, Nearby, Over, Step};
@@ -159,7 +159,7 @@ impl Finder {
     }
 
     fn cancel(&self, id: impl Into<ElementId>, cx: &mut Context<Self>) -> Button {
-        quiet_button(id, "Cancel", cx).accessibility_label("Cancel connecting").on_click(cx.listener(
+        parts::normal(id, "Cancel").accessibility_label("Cancel connecting").on_click(cx.listener(
             |this, event: &ClickEvent, window, cx| {
                 // It stands where Connect was, so a double click there would end at once what it began.
                 if event.click_count() < 2 {
@@ -211,7 +211,7 @@ impl Finder {
             }
             None => {
                 let looking = parts::badge(Tone::Busy, "Looking", cx);
-                let stop = quiet_button("look", "Stop", cx)
+                let stop = parts::normal("look", "Stop")
                     .track_focus(&self.button)
                     .accessibility_label("Stop looking for devices")
                     .on_click(cx.listener(|this, _, window, cx| {
@@ -254,7 +254,7 @@ impl Finder {
         let button = if called {
             self.cancel("act", cx)
         } else {
-            let button = quiet_button("act", "Connect", cx).accessibility_label(format!("Connect {}", one.name));
+            let button = parts::normal("act", "Connect").accessibility_label(format!("Connect {}", one.name));
             button
                 .on_click(cx.listener(move |this, _, window, cx| this.act(|looking| looking.connect(&id), window, cx)))
         };

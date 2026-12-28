@@ -1,6 +1,6 @@
 //! The follow-ups of a person and what can be done with them while they wait.
 
-use super::delivery::{change, confirm, fail_abandoned, goes, joins, signal, waiting};
+use super::delivery::{change, confirm, fail_abandoned, goes, joins, signal, source, waiting};
 use super::outgoing::fail_old;
 use super::{
     Agent, Command, Given, Homes, MAX_BYTES, Queued, Res, SCHEMA, agents, codex, data_folder, is_id, log, modes,
@@ -14,6 +14,7 @@ use agentmind::turns::Why;
 use agentmind::usage;
 use agentmind::{models, turns};
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
+use std::path::Path;
 
 pub fn enqueue(store: &Store, session: &str, text: &str) -> Res<i64> {
     enqueue_with(store, session, text, &Choice::default())
@@ -89,6 +90,16 @@ pub fn commands(homes: &Homes, agent: Agent, session: &str) -> Vec<Command> {
         Agent::Copilot => vscode::commands(&homes.vscode, session),
         Agent::Codex => codex::commands(&codex::home_of(homes, session), session),
         Agent::Antigravity | Agent::Kiro | Agent::Cursor | Agent::Grok | Agent::Cline => Vec::new(),
+    }
+}
+
+/// The same for a finished session, which goes on in a program of AgentMind. The other agents list none without a session.
+pub fn finished_commands(store: &Store, homes: &Homes, session: &str) -> Res<Vec<Command>> {
+    let Some((path, folder)) = source(store, session)? else { return Ok(Vec::new()) };
+    match Agent::of_source(&path) {
+        Agent::Claude => agents::last_commands(store, &homes.data, Path::new(&folder)),
+        Agent::Codex => Ok(commands(homes, Agent::Codex, session)),
+        _ => Ok(Vec::new()),
     }
 }
 
@@ -269,7 +280,7 @@ pub(super) fn insert(
 ) -> Res<i64> {
     check_session(session)?;
     // It would wait for nothing.
-    if crate::source(store, session)?.is_some_and(|(path, _)| Agent::of_source(&path) == Agent::Cline) {
+    if source(store, session)?.is_some_and(|(path, _)| Agent::of_source(&path) == Agent::Cline) {
         return Err(crate::cline::ELSEWHERE.into());
     }
     let choice = kept(choice)?;
@@ -443,7 +454,7 @@ pub(super) fn check(text: &str) -> Res<()> {
     Ok(())
 }
 
-fn check_command(text: &str) -> Res<()> {
+pub(super) fn check_command(text: &str) -> Res<()> {
     let (name, rest) = command(text).ok_or("This is not a command.")?;
     // The rest is not looked at, and the name makes sure that there is something.
     check(&format!("{name} {rest}"))

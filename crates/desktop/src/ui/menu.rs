@@ -255,7 +255,6 @@ pub fn handle_asks(updates: Entity<Updates>, ask: impl Fn(Ask, &mut App) + Clone
     cx.on_action(|_: &RestartToUpdate, cx| cx.restart());
 }
 
-/// Later, because the window is taken while an action from it runs. There is only one.
 /// The key is beside others, and the agents that AgentMind runs end with it. So it has to be pressed twice, as in Chrome.
 fn ask_to_quit(cx: &mut App) {
     if cx.default_global::<Leaving>().0.replace(Instant::now()).is_some_and(|at| at.elapsed() < AGAIN) {
@@ -273,6 +272,7 @@ fn ask_to_quit(cx: &mut App) {
     });
 }
 
+/// Later, because the window is taken while an action from it runs. There is only one.
 fn in_window(cx: &mut App, act: impl FnOnce(&mut Window, &mut App) + 'static) {
     cx.defer(move |cx| {
         if let Some(window) = cx.windows().first() {

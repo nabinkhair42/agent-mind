@@ -1,6 +1,4 @@
 use super::*;
-use alacritty_terminal::index::{Column, Point};
-use std::time::{Duration, Instant};
 
 const SIZE: Size = Size { columns: 60, lines: 10, cell: (8, 16) };
 
@@ -20,6 +18,8 @@ fn a_folder_that_is_gone_is_said() {
 #[cfg(unix)]
 #[test]
 fn a_program_runs_in_the_folder_and_ends_with_the_terminal() {
+    use alacritty_terminal::index::{Column, Point};
+    use std::time::{Duration, Instant};
     let folder = std::env::temp_dir().join(format!("agentmind-shell-{}", std::process::id()));
     std::fs::create_dir_all(&folder).unwrap();
     let (tell, told) = async_channel::unbounded();

@@ -9,7 +9,7 @@ use crate::ui::preview::on_rest;
 use crate::ui::{OpenSession, icons, parts, secret};
 use agentmind_desktop::graph::Kind;
 use agentmind_desktop::talk;
-use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::button::Button;
 use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::{ActiveTheme as _, Icon, IconName, Sizable as _, h_flex};
 use gpui_kit::prelude::FluentBuilder as _;
@@ -74,7 +74,7 @@ pub(super) fn done(rows: &[Row], ix: usize, done: &Done, view: &Entity<Transcrip
                 .text_size(theme::BODY)
                 .text_color(quiet)
                 .child(secret::line("worked", label, cx))
-                .children(chevron(done));
+                .children(done.open.map(parts::chevron));
             let place = place.when(done.depth > 0, |d| d.pl(theme::SMALL_ICON + theme::CLOSE));
             // As high as the button, because the one can become the other.
             if done.open.is_some() {
@@ -110,20 +110,9 @@ pub(super) fn done(rows: &[Row], ix: usize, done: &Done, view: &Entity<Transcrip
     div().w_full().flex().justify_center().child(place).into_any_element()
 }
 
-fn chevron(done: &Done) -> Option<Icon> {
-    done.open.map(|open| {
-        Icon::new(if open { IconName::ChevronDown } else { IconName::ChevronRight }).with_size(theme::BODY).flex_none()
-    })
-}
-
 fn unfolds(row: &Row, done: &Done, view: &Entity<Transcript>, label: String) -> Button {
     let (key, n) = (row.key, done.n);
-    let button = Button::new(ElementId::from(format!("done-{key}-{n}")))
-        .ghost()
-        .small()
-        .max_w_full()
-        .ml(-theme::CLOSE)
-        .px(theme::CLOSE);
+    let button = parts::line_button(ElementId::from(format!("done-{key}-{n}")));
     let view = view.clone();
     button.accessibility_label(label).when_some(done.open, |b, open| {
         b.aria_expanded(open).on_click(move |_, _, cx| view.update(cx, |this, cx| this.unfold(key, n, cx)))
@@ -190,7 +179,7 @@ fn step(place: Div, step: &Shown, rows: &[Row], ix: usize, done: &Done, view: &E
                     .child(step.rest.clone()),
             )
         })
-        .children(chevron(done));
+        .children(done.open.map(parts::chevron));
     let label = [&step.verb, &step.text, &to_title.unwrap_or_default(), &step.rest]
         .map(|part| part.as_str())
         .into_iter()

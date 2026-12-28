@@ -120,7 +120,7 @@ fn a_commit_is_not_lost_when_git_does_not_answer() {
 fn a_program_that_does_not_answer_is_stopped() {
     let begun = Instant::now();
     let cut = output(Command::new("sleep").arg("20"), Duration::from_millis(100)).unwrap_err();
-    assert!(cut.kind() == io::ErrorKind::TimedOut && begun.elapsed() < Duration::from_secs(5));
+    assert!(cut.kind() == std::io::ErrorKind::TimedOut && begun.elapsed() < Duration::from_secs(5));
     assert_eq!(output(Command::new("echo").arg("hi"), Duration::from_secs(5)).unwrap().stdout, b"hi\n");
 }
 

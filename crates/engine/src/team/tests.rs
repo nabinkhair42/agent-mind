@@ -64,6 +64,11 @@ fn only_a_request_that_may_have_arrived_goes_again_under_its_name() {
     };
     let (first, why) = send(Some(sync::Error::Unsure("It dropped.".into())));
     assert_eq!(why.unwrap_err(), "It dropped. It is safe to try again.");
+    // Nobody was asked, or not reached, so what may have arrived is still the first request.
+    held(&others.near).0 = vec![Near { link: Link::Offline, ..ben(Live::default()) }];
+    assert_eq!(send(None).0, "");
+    held(&others.near).0.clear();
+    assert_eq!(send(Some(sync::Error::Cut { link: Link::Offline, why: "Ben is offline.".into() })).0, first);
     let (again, _) = send(Some("Ben said no.".into()));
     assert_eq!(again, first);
     assert_ne!(send(None).0, first);

@@ -73,8 +73,7 @@ struct Drawn {
     start: Pixels,
     end: Pixels,
     rows: Vec<(usize, Pixels)>,
-    /// The live part of the last row, and the words in it.
-    live: Option<Pixels>,
+    /// The words in the live part of the last row.
     words: Option<Pixels>,
     /// The question someone jumped to, and where it came to stand. It counts as the one in view until it moves,
     /// because the last ones cannot be scrolled to the top.
@@ -320,11 +319,7 @@ impl Transcript {
 
     pub fn show_end(&mut self, cx: &mut Context<Self>) {
         self.drawn.borrow_mut().jumped = None;
-        if self.newer {
-            self.latest(cx);
-        } else {
-            self.scroller.update(cx, |scroller, cx| scroller.scroll_to_end(cx));
-        }
+        self.latest(cx);
     }
 
     fn spot(&self, message: i64, cx: &App) -> Spot {
@@ -532,7 +527,7 @@ impl Render for Transcript {
         let over = if lead.is_some() { px(0.) } else { theme::OVERLAP };
         let mut now = self.drawn.borrow_mut();
         now.rows.clear();
-        (now.live, now.words) = (None, None);
+        now.words = None;
         drop(now);
         let drawn = self.drawn.clone();
         let place = self.drawn.clone();

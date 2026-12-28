@@ -79,7 +79,7 @@ pub(super) fn head(
         .left(side)
         .right(rems(-0.75))
         .group_hover("head", |d| d.bg(theme.list_hover));
-    // The line below a closed file and the one above this would lie next to each other. This header is drawn later, so it can hide the first.
+    // Hides the line below a closed file, which would lie next to the one above this. This header is drawn later.
     let cover = below_closed.then(|| {
         div().absolute().top(rems(-0.25)).mt(px(-2.)).left(side).right(rems(-0.75)).h(px(1.)).bg(theme.title_bar)
     });

@@ -3,7 +3,7 @@
 
 use crate::cursor::Tool;
 use crate::grok::End;
-use crate::ingest::{Agent, Event, Pass, calls, iso, said, said_in, texts};
+use crate::ingest::{Agent, Event, Pass, calls, edited, iso, read_json, said, said_in, texts};
 use crate::secrets::clean;
 use crate::steps::thought;
 use crate::store::clip;
@@ -89,10 +89,7 @@ pub(crate) struct Beside {
 impl Beside {
     /// Also gives the session its title and folder. `modified` is in nanoseconds since 1970.
     pub fn read(tx: &Transaction, path: &Path, modified: i64, pass: &mut Pass) -> Result<Self> {
-        // It is written anew each time, so it can be caught half written. Then what is known stays.
-        let about: Value =
-            std::fs::read(header(path)).ok().and_then(|text| serde_json::from_slice(&text).ok()).unwrap_or_default();
-        Self::of(tx, &about, modified, pass)
+        Self::of(tx, &read_json(&header(path)), modified, pass)
     }
 
     pub fn of(tx: &Transaction, about: &Value, modified: i64, pass: &mut Pass) -> Result<Self> {
@@ -205,32 +202,24 @@ pub(crate) fn starts(tx: &Transaction, pass: &mut Pass, row: &Value) -> Result<(
 pub(crate) fn events(row: &Value) -> Vec<Event> {
     let (mut out, p) = (Vec::new(), &row["payload"]);
     out.extend(thought(Agent::Kiro, row).map(|(text, ms)| Event::Thought(text, ms)));
-    let edited = |file: &Value| file.as_str().map(|file| Event::Edited(file.into()));
     match p["type"].as_str() {
         Some("user") => out.extend(texts(&p["content"]).filter_map(|text| said("user", text, true))),
         // Others are its thinking, see `thought`, and the summary that stands in for a long conversation.
         Some("assistant") if matches!(p["operationType"].as_str(), None | Some("Say" | "Print")) => {
             out.extend(texts(&p["content"]).filter_map(|text| said("assistant", text, false)));
         }
-        Some("tool_call") => match p["toolName"].as_str() {
-            Some("fs_write" | "fs_append" | "str_replace") => out.extend(edited(&p["args"]["path"])),
-            Some("delete_file") => out.extend(edited(&p["args"]["targetFile"])),
-            Some(ANSWER) => out.extend(p["args"]["response"].as_str().and_then(|text| said("assistant", text, false))),
-            _ => {}
-        },
+        Some("tool_call") if p["toolName"] == ANSWER => {
+            out.extend(p["args"]["response"].as_str().and_then(|text| said("assistant", text, false)));
+        }
         _ => {}
     }
     let written = || parts(row, "text").filter_map(Value::as_str).collect::<Vec<_>>().join("\n\n");
     match row["kind"].as_str() {
         Some("Prompt") => out.extend(said("user", &written(), true)),
-        Some("AssistantMessage") => {
-            out.extend(said("assistant", &written(), false));
-            let writes =
-                parts(row, "toolUse").filter(|tool| matches!(tool["name"].as_str(), Some("write" | "fs_write")));
-            out.extend(writes.filter_map(|tool| edited(&tool["input"]["path"])));
-        }
+        Some("AssistantMessage") => out.extend(said("assistant", &written(), false)),
         _ => {}
     }
+    out.extend(tools(row).flat_map(|tool| edited(tool.name, tool.input)));
     out.extend(ended(row).map(|end| Event::Returned { id: end.id.into(), output: end.output }));
     out.extend(tools(row).next().map(|_| Event::Worked));
     out.extend(calls(row).map(|(id, _)| Event::Called(id.into())));

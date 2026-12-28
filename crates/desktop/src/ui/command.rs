@@ -1,7 +1,7 @@
 //! What Search and the list above the box have in common, after Tallwatch's command list: rows of one height on a raised card,
 //! one of them lit, their details at the right end, and below the card the keys that work.
 
-use super::{icons, now, parts, secret};
+use super::{now, parts, secret};
 use crate::theme;
 use agentmind_desktop::graph::{Hit, Session};
 use agentmind_desktop::kept::Kept;
@@ -105,10 +105,6 @@ pub fn from<'a>(hit: &Hit, session: &'a Session) -> &'a str {
         "commit" => "Commit",
         _ => "File",
     }
-}
-
-pub fn agent(session: &Session, cx: &App) -> Icon {
-    icon(icons::agent(session.agent), cx)
 }
 
 pub fn name(name: &str, marks: Vec<Range<usize>>, cx: &App) -> AnyElement {

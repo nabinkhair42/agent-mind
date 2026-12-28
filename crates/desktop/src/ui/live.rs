@@ -3,14 +3,13 @@
 
 use super::transcript::todos;
 use super::transcript::{self, Done, NOW, Row, Shown, Transcript, What};
-use super::{Shared, icons, now, secret};
+use super::{Shared, icons, now, parts, secret};
 use crate::theme;
 use agentmind_desktop::app::shown_path;
 use agentmind_desktop::graph::{Doing, Kind, Permission, Step};
 use agentmind_desktop::live::{Live, Now, Todo, todo};
 use agentmind_desktop::words;
-use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::{ActiveTheme as _, Icon, IconName, Sizable as _, h_flex};
+use gpui_kit::component::{ActiveTheme as _, Sizable as _, h_flex};
 use gpui_kit::*;
 use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
@@ -135,6 +134,10 @@ impl Following {
                 }
             }
         });
+        Self::with([pictures, clock])
+    }
+
+    fn with(tasks: [Task<()>; 2]) -> Self {
         Self {
             picture: Picture::default(),
             over: None,
@@ -145,25 +148,14 @@ impl Following {
             folded: false,
             open: HashSet::new(),
             printed: HashMap::new(),
-            _tasks: [pictures, clock],
+            _tasks: tasks,
         }
     }
 
     /// One that nothing feeds.
     #[cfg(test)]
     pub fn fixed(live: Live) -> Self {
-        let mut following = Self {
-            picture: Picture::default(),
-            over: None,
-            ended: false,
-            came: None,
-            keys: Vec::new(),
-            last_key: NOW,
-            folded: false,
-            open: HashSet::new(),
-            printed: HashMap::new(),
-            _tasks: [Task::ready(()), Task::ready(())],
-        };
+        let mut following = Self::with([Task::ready(()), Task::ready(())]);
         following.show(Picture::of(live));
         following
     }
@@ -279,7 +271,7 @@ impl Following {
         Some(end - self.picture.since? - self.picture.waited).filter(|seconds| *seconds > 0 && !self.picture.still)
     }
 
-    /// What it does, or only that it works where the steps below say it or nobody knows. `listed` says that there are steps below.
+    /// What it does, or only that it works where the steps below say it or nobody knows. `listed`: steps stand below.
     pub fn line(&self, listed: bool, view: &Entity<Transcript>, cx: &App) -> Option<Div> {
         let (line, seconds) = (self.picture.line.clone()?, self.seconds());
         let calm = self.picture.calm || self.picture.step && listed;
@@ -288,11 +280,7 @@ impl Following {
             div().flex_none().font_features(theme::numbers()).child(format!("· {}", words::took(Some(seconds * 1000))))
         });
         let opens = listed || self.folded && !self.picture.rows.is_empty();
-        let chevron = opens.then(|| {
-            Icon::new(if self.folded { IconName::ChevronRight } else { IconName::ChevronDown })
-                .with_size(theme::BODY)
-                .flex_none()
-        });
+        let chevron = opens.then(|| parts::chevron(!self.folded));
         let mark = div().flex_none().pr(theme::TIGHT).child(if self.over.is_none() && !self.picture.still {
             icons::works(theme::SMALL_ICON, cx.theme().link).into_any_element()
         } else {
@@ -304,14 +292,7 @@ impl Following {
         // Screen readers get what it does, without the time, which would be read again each second.
         Some(if opens {
             let view = view.clone();
-            let button = Button::new("doing")
-                .ghost()
-                .small()
-                .max_w_full()
-                .ml(-theme::CLOSE)
-                .px(theme::CLOSE)
-                .accessibility_label(line)
-                .aria_expanded(!self.folded);
+            let button = parts::line_button("doing").accessibility_label(line).aria_expanded(!self.folded);
             row.child(button.child(words).on_click(move |_, _, cx| view.update(cx, |this, cx| this.fold_live(cx))))
         } else {
             row.child(div().id("doing").role(Role::Status).aria_label(line).min_w_0().child(words.h_6()))

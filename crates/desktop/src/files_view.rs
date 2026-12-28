@@ -14,7 +14,6 @@ use agentmind_desktop::app::{GONE, is_full, shown_path};
 use agentmind_desktop::files::{Root, find};
 use agentmind_desktop::tree::Tree;
 use gpui_kit::assets::IconName as Lucide;
-use gpui_kit::base::ElementExt as _;
 use gpui_kit::component::diff::{Diff, DiffChangeIndicator, DiffGutterMarker};
 use gpui_kit::component::list::ListState;
 use gpui_kit::component::text::TextView;
@@ -122,6 +121,7 @@ impl FilesView {
         self.listed = None;
         self.list_task = Task::ready(());
         self.listing = false;
+        self.full = false;
         self.list_again = false;
         self.wanted = None;
         self.browsing = false;
@@ -397,18 +397,9 @@ impl FilesView {
 
 impl Render for FilesView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let (view, width) = (cx.entity(), self.width);
-        let page = v_flex().size_full().text_color(cx.theme().foreground).on_prepaint(move |bounds, window, _| {
-            if bounds.size.width != width {
-                window.on_next_frame(move |_, cx| {
-                    view.update(cx, |this, cx| {
-                        this.width = bounds.size.width;
-                        cx.notify();
-                    })
-                });
-            }
-        });
-        if width == px(0.) {
+        let page = v_flex().size_full().text_color(cx.theme().foreground);
+        let page = parts::measured(page, self.width, cx, |this, width, _| this.width = width);
+        if self.width == px(0.) {
             return page;
         }
         if self.in_place() {
@@ -447,5 +438,34 @@ impl Render for FilesView {
         };
         let file = file.children(parts::ringed(&self.focus, window, cx));
         page.child(self.rich.card.clone()).child(h_flex().items_start().flex_1().min_h_0().child(file).children(side))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    // The kit has a `test` of its own.
+    use core::prelude::v1::test;
+
+    #[gpui_kit::test]
+    fn another_folder_does_not_say_that_files_are_missing(cx: &mut TestAppContext) {
+        let root = std::env::temp_dir().join(format!("agentmind-full-{}", std::process::id()));
+        let shared = Shared::made_up(root.join("data"), cx);
+        let empty = root.join("empty");
+        std::fs::create_dir_all(&empty).unwrap();
+        cx.update(gpui_kit::init);
+        let (view, cx) = cx.add_window_view(|window, cx| {
+            let rich = Rich::new(cx);
+            let talk = cx.new(|cx| Transcript::new(shared.clone(), rich, ListAlignment::Top, cx));
+            FilesView::new(shared, talk, window, cx)
+        });
+        view.update_in(cx, |view, window, cx| {
+            view.full = true; // As with the folder before.
+            view.show(Some(Root::Here(empty)), window, cx);
+            view.refresh(window, cx);
+        });
+        cx.run_until_parked();
+        view.read_with(cx, |view, _| assert!(view.listed == Some(Ok(())) && !view.full));
+        let _ = std::fs::remove_dir_all(root); // Windows does not delete an open file.
     }
 }

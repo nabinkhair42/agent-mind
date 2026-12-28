@@ -251,6 +251,10 @@ impl Others {
         held(&self.near).0.clone()
     }
 
+    pub fn one(&self, computer: &str) -> Option<Near> {
+        held(&self.near).0.iter().find(|near| near.peer.id == computer).cloned()
+    }
+
     pub fn reach(&self) -> Reach {
         held(&self.near).1
     }
@@ -281,10 +285,7 @@ impl Others {
     /// Why nobody can ask a computer now: it is known to be offline, and finding that out again takes long, or a person
     /// ended the connection.
     fn apart(&self, computer: &str) -> Option<String> {
-        let near = self
-            .near()
-            .into_iter()
-            .find(|near| near.peer.id == computer && (near.link == Link::Offline || near.link.apart()))?;
+        let near = self.one(computer).filter(|near| near.link == Link::Offline || near.link.apart())?;
         Some(near.link.problem(&near.peer.name).unwrap_or_default())
     }
 
@@ -308,15 +309,17 @@ impl Others {
     /// Asks for something that must not happen twice.
     pub fn send(&self, to: [&str; 3], ask: impl AsyncFnOnce(&Team, &str) -> sync::Res<String>) -> Reply<String> {
         let key = to.map(String::from);
-        let id = held(&self.unsure).remove(&key).unwrap_or_else(random_id);
-        let mut unsure = false;
-        let done = self.ask(to[0], async |team| {
-            ask(team, &id).await.inspect_err(|e| unsure = matches!(e, sync::Error::Unsure(_)))
-        });
-        if unsure {
-            held(&self.unsure).insert(key, id);
-        }
-        done
+        let id = held(&self.unsure).get(&key).cloned().unwrap_or_else(random_id);
+        self.ask(to[0], async |team| {
+            let done = ask(team, &id).await;
+            match &done {
+                Err(sync::Error::Unsure(_)) => drop(held(&self.unsure).insert(key, id)),
+                // It was not reached, so an earlier try may still have arrived.
+                Err(sync::Error::Cut { .. }) => {}
+                _ => drop(held(&self.unsure).remove(&key)),
+            }
+            done
+        })
     }
 }
 

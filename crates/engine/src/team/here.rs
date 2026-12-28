@@ -79,7 +79,7 @@ impl Handler for Here {
     }
 
     fn new_task(&self, agent: &str, folder: &str, text: &str, choice: &Choice, sender: &Peer) -> Reply<String> {
-        let agent = Agent::named(agent).ok_or("that agent is not known on this computer")?;
+        let agent = known(agent)?;
         let text = attached::unpack(&self.folders.data, &sender.id, text).map_err(app::text)?;
         // Its own connection, because the agent can take half a minute.
         let store = Store::open(&self.folders.graph()).map_err(app::text)?;
@@ -286,9 +286,10 @@ impl Handler for Here {
 
     fn context(&self, session: &str) -> Reply<Option<Breakdown>> {
         let written = {
-            let store = held(&self.store);
-            row(&store, session, ["session", "session"])?;
-            usage::written(&store.conn, session).map_err(text)?
+            // An AgentMind up to 0.8.6 leaves out the first part.
+            let (store, session) = (held(&self.store), own(session.trim_start_matches("session:")));
+            row(&store, &session, ["session", "session"])?;
+            usage::written(&store.conn, &session).map_err(text)?
         };
         written.map_or(Ok(None), |written| written.read().map_err(text))
     }

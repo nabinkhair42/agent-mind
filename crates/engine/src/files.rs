@@ -189,7 +189,6 @@ pub(crate) fn find_shared(folder: &Path, from: &str, path: &str) -> Option<Strin
     places(folder, from, path).find_map(|place| share(folder, &place))
 }
 
-/// The same as `opened` for a teammate.
 pub(crate) fn opened_shared(folder: &Path, path: &str, known: Option<(SystemTime, u64)>) -> Opened {
     match share(folder, path) {
         Some(path) => opened(folder, &path, known),

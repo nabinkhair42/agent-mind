@@ -3,10 +3,10 @@
 use super::claude::Begins;
 use super::delivery::with_pictures;
 use super::modes::NOT_YOURS;
-use super::queue::{check, enqueue, may_choose, named};
+use super::queue::{check, check_command, command, enqueue, may_choose, named};
 use super::{
-    Account, Agent, AgentState, Blocked, Homes, Res, What, accounts, acp, agents, claude, codex, free, is_id, note_of,
-    opencode, runs_itself, vscode,
+    Account, Agent, AgentState, Blocked, Command, Homes, Res, What, accounts, acp, agents, claude, codex, free, is_id,
+    note_of, opencode, runs_itself, vscode,
 };
 use agentmind::models::{Choice, Model};
 use agentmind::modes::{self, Mode};
@@ -100,7 +100,49 @@ pub fn start_in(
     choice: &Choice,
 ) -> Res<String> {
     let begins = Begins { own: account.map(|account| &*account.folder), ..Begins::default() };
-    noted(store, agent, starts(homes, agent, folder, begins, text, choice))
+    noted(store, agent, check(text).and_then(|()| starts(homes, agent, folder, begins, text, choice)))
+}
+
+/// The same with what the person typed at this computer. Only that can begin with a command, one of `task_commands`.
+pub fn start_typed(
+    store: &Store,
+    homes: &Homes,
+    agent: Agent,
+    folder: &Path,
+    account: Option<&Account>,
+    text: &str,
+    choice: &Choice,
+) -> Res<String> {
+    let known = |name: &str| {
+        let listed = task_commands(store, homes, agent, account, folder).unwrap_or_default();
+        listed.iter().any(|command| command.name == name)
+    };
+    match command(text).filter(|(name, _)| known(name)) {
+        Some((name, rest)) if agent == Agent::Codex => {
+            start_in(store, homes, agent, folder, account, &codex::skill(name, rest), choice)
+        }
+        Some(_) => {
+            let begins = Begins { own: account.map(|account| &*account.folder), ..Begins::default() };
+            let started = check_command(text).and_then(|()| starts(homes, agent, folder, begins, text.trim(), choice));
+            noted(store, agent, started)
+        }
+        None => start_in(store, homes, agent, folder, account, text, choice),
+    }
+}
+
+/// The commands and skills that the text of a new task can name. Can take ten seconds for Codex.
+pub fn task_commands(
+    store: &Store,
+    homes: &Homes,
+    agent: Agent,
+    account: Option<&Account>,
+    folder: &Path,
+) -> Res<Vec<Command>> {
+    match agent {
+        Agent::Claude => agents::last_commands(store, &homes.data, folder),
+        Agent::Codex => Ok(codex::skills(account.map_or(&homes.codex, |account| &account.folder), folder)),
+        _ => Ok(Vec::new()),
+    }
 }
 
 fn noted(store: &Store, agent: Agent, started: Res<String>) -> Res<String> {
@@ -111,9 +153,9 @@ fn noted(store: &Store, agent: Agent, started: Res<String>) -> Res<String> {
     started
 }
 
+/// The caller has looked at the text, see `check`.
 fn starts(homes: &Homes, agent: Agent, folder: &Path, begins: Begins, text: &str, choice: &Choice) -> Res<String> {
     let sender = begins.sender;
-    check(text)?;
     choice.check()?;
     // The modes of OpenCode are the person's own, so its server knows them.
     if agent != Agent::OpenCode {
@@ -221,7 +263,8 @@ pub fn start_from(
     let sender = if store.is_mine(&sender.id)? && !told { None } else { Some(&*sender.id) };
     // A teammate gets the usual account, and never hears of another one.
     let begins = Begins { sender, ..Begins::default() };
-    noted(store, agent, starts(homes, agent, &known_project(store, cwd)?, begins, &text, choice))
+    let folder = known_project(store, cwd)?;
+    noted(store, agent, check(&text).and_then(|()| starts(homes, agent, &folder, begins, &text, choice)))
 }
 
 /// Goes on from a session of this computer in a new one, which begins with `text`, and returns its id. The old one stays.

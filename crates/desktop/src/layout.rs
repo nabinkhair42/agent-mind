@@ -1,5 +1,6 @@
 //! The look and the sizes the user chose, and what the last task was for, kept between launches.
 
+use crate::kept;
 use crate::task::Picked;
 use agentmind_engine::Folders;
 use serde::de::DeserializeOwned;
@@ -154,7 +155,7 @@ impl Layout {
     }
 
     pub fn save(&self) {
-        save("desktop.json", self)
+        kept::save("desktop.json", || self)
     }
 }
 
@@ -180,7 +181,7 @@ impl LastTask {
     }
 
     pub fn save(&self) {
-        save("new-task.json", self)
+        kept::save("new-task.json", || self)
     }
 }
 
@@ -195,7 +196,7 @@ impl Shortcuts {
     }
 
     pub fn save(&self) {
-        save("shortcuts.json", self)
+        kept::save("shortcuts.json", || self)
     }
 }
 
@@ -203,18 +204,6 @@ impl Shortcuts {
 fn load<T: DeserializeOwned + Default>(file: &str) -> T {
     let read = || serde_json::from_slice(&std::fs::read(Folders::find().ok()?.data.join(file)).ok()?).ok();
     read().unwrap_or_default()
-}
-
-fn save(file: &str, what: &impl Serialize) {
-    let write = || {
-        Ok::<_, Box<dyn std::error::Error>>(std::fs::write(
-            Folders::find()?.data.join(file),
-            serde_json::to_vec(what)?,
-        )?)
-    };
-    if let Err(e) = write() {
-        eprintln!("agentmind: could not save {file}: {e}");
-    }
 }
 
 #[cfg(test)]

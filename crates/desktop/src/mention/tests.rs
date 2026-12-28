@@ -2,14 +2,41 @@ use super::*;
 use crate::graph::Agent;
 
 #[test]
-fn a_file_or_a_session_is_asked_for_where_a_word_begins_and_a_command_only_at_the_start() {
+fn a_file_or_a_session_is_asked_for_where_a_word_begins_and_so_is_a_command() {
     let at = |text: &str| asks(text, text.len()).map(|(what, range)| (what, text[range].to_string()));
     let file = |typed: &str| Some((Asks::File, typed.to_string()));
     assert_eq!([at("The total in @car"), at("@"), at("Größe (@src/ca")], [file("@car"), file("@"), file("@src/ca")]);
     assert_eq!(at("@node_modules/@types/no"), file("@node_modules/@types/no"));
     assert_eq!([at("ana@example.com"), at("@car\nis wrong"), at("no"), at("@ car")], [None, None, None, None]);
     assert_eq!(at("/comp"), Some((Asks::Command, "/comp".into())));
-    assert_eq!([at("Then /comp"), at("/etc/hosts"), at("/review now")], [None, None, None]);
+    let command = |typed: &str| Some((Asks::Command, typed.to_string()));
+    for text in ["learn from /ver", "Look\n/ver", "(/ver", "See (\"/ver", "as in “/ver", "@src/a.rs /ver", "#cart /ver"]
+    {
+        assert_eq!(at(text), command("/ver"), "{text}");
+    }
+    assert_eq!([at("use /"), at("/vercel:rea")], [command("/"), command("/vercel:rea")]);
+    for text in [
+        "and/or",
+        "src/a",
+        "https://x",
+        "/etc/hosts",
+        "in /etc/hosts",
+        "~/x",
+        "./x",
+        "../x",
+        "//",
+        "</div",
+        "/review now",
+        "use /review now",
+        "\"$HOME\"/bin",
+        "[the docs](/api",
+        "fetch(\"/api",
+    ] {
+        assert_eq!(at(text), None, "{text}");
+    }
+    assert_eq!([at("In @src/ca"), at("/review @src/ca")], [file("@src/ca"), file("@src/ca")]);
+    // A title can have a `/` of its own.
+    assert_eq!(at("As in #Cart / pay"), Some((Asks::Session, "#Cart / pay".into())));
     // A name can have spaces, with and without quotes, and some languages have none between their words.
     assert_eq!(at("See @src/a and @my no"), file("@my no"));
     assert_eq!(at("As in @\"fix the lo"), file("@\"fix the lo"));
@@ -17,6 +44,16 @@ fn a_file_or_a_session_is_asked_for_where_a_word_begins_and_a_command_only_at_th
     assert_eq!([at("これは@ca"), at("यह@ca")], [file("@ca"), file("@ca")]);
     // Only what stands before the caret counts.
     assert_eq!(asks("@cart and more", 4), Some((Asks::File, 0..4)));
+}
+
+#[test]
+fn a_command_is_found_whatever_sign_joins_its_parts() {
+    let all = ["my-vercel-react", "xvercel-react", "vercel:react-best-practices", "compact", "vercel_React"]
+        .map(|name| Command { name: name.into(), about: String::new() });
+    let found = |query: &str| commands(query, all.iter()).into_iter().map(|c| c.name.as_str()).collect::<Vec<_>>();
+    let fitting = ["vercel:react-best-practices", "vercel_React", "my-vercel-react", "xvercel-react"];
+    assert_eq!([found("vercel-react"), found("Vercel:rea")], [fitting, fitting]);
+    assert_eq!((found("best"), found("nothing"), found("").len()), (vec![fitting[0]], vec![], 5));
 }
 
 #[test]

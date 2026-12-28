@@ -224,7 +224,7 @@ pub(super) fn in_words(words: &str) -> Vec<PictureNode> {
     all
 }
 
-/// As large as the picture, and in its shape where the text is narrower. In one box alone, the height would be that of the full width.
+/// In the shape of the picture where the text is narrower. In one box alone, it would be as high as at full width.
 pub(super) fn frame(fits: Size<Pixels>, place: impl Styled + IntoElement) -> AnyElement {
     div().w_full().max_w(fits.width).child(place.w_full().aspect_ratio(fits.width / fits.height)).into_any_element()
 }

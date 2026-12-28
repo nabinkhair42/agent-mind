@@ -1,7 +1,7 @@
 //! The agents a session started. Each is a node of its own kind, and so are its messages, which keeps them out of
 //! everything that is about sessions.
 
-use crate::rollout::Helper;
+use crate::rollout::{Helper, is_id};
 use crate::secrets::clean;
 use crate::store::{clip, put_edge, put_node};
 use rusqlite::{Connection, OptionalExtension, Result, Transaction};
@@ -65,10 +65,7 @@ impl Subagent {
         if about["isObserver"] == true {
             return None; // Claude Code hides these too: they only watch another agent.
         }
-        let valid = |id: &&str| {
-            (1..=128).contains(&id.len()) && id.bytes().all(|b| b.is_ascii_alphanumeric() || b"-_".contains(&b))
-        };
-        let parent = about["parentAgentId"].as_str().filter(valid).map(|id| format!("agent-{id}"));
+        let parent = about["parentAgentId"].as_str().filter(|id| is_id(id)).map(|id| format!("agent-{id}"));
         let mut agent = Self::new(session, stem, parent.as_deref());
         agent.task = about["description"].as_str().unwrap_or_default().into();
         agent.role = about["agentType"].as_str().unwrap_or_default().into();

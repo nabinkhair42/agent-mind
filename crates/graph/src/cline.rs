@@ -5,10 +5,9 @@
 //! Code's transcripts, one for each message. A document that only grew begins with the same rows, so the reader goes on
 //! where it stopped, as with any other transcript.
 
-use crate::ingest::{Event, Pass, claude_events, iso};
+use crate::ingest::{Event, Pass, claude_events, edited, iso, read_json};
 use crate::kiro::{Beside, name};
 use crate::live;
-use crate::steps::{Kind, tool};
 use regex::{Captures, Regex};
 use rusqlite::{Result, Transaction};
 use serde_json::{Value, json};
@@ -42,14 +41,9 @@ pub fn manifest(path: &Path) -> PathBuf {
     path.with_file_name(format!("{}.json", name(path, 1)))
 }
 
-/// It is written anew each time too, so it can be caught half written. Then what is known stays.
-fn about(path: &Path) -> Value {
-    std::fs::read(manifest(path)).ok().and_then(|text| serde_json::from_slice(&text).ok()).unwrap_or_default()
-}
-
 /// What no message says: the title and the folder of a session, and what a member of a team is.
 pub(crate) fn beside(tx: &Transaction, path: &Path, pass: &mut Pass) -> Result<()> {
-    let about = about(path);
+    let about = read_json(&manifest(path));
     let title = &about["metadata"]["title"];
     Beside::of(tx, &json!({"title": title, "cwd": about["cwd"]}), 0, pass)?;
     match &mut pass.agent {
@@ -73,7 +67,7 @@ pub(crate) fn open(path: &Path, offset: u64) -> io::Result<Option<Box<dyn BufRea
         serde_json::from_slice(&std::fs::read(path)?).map_err(|e| io::Error::new(ErrorKind::InvalidData, e))?;
     // Cline can import sessions of agents that AgentMind reads itself. Only what was said since is Cline's.
     let since = if document["origin"]["mode"] == "import" {
-        let at = &about(path)["metadata"]["importedFrom"]["importedAt"];
+        let at = &read_json(&manifest(path))["metadata"]["importedFrom"]["importedAt"];
         at.as_str().and_then(live::seconds).map_or(i64::MAX, |at| at * 1000)
     } else {
         0
@@ -270,9 +264,7 @@ pub(crate) fn events(row: &Value, pass: &mut Pass) -> Vec<Event> {
     let patches =
         row["message"]["content"].as_array().into_iter().flatten().filter(|part| part["name"] == "apply_patch");
     for patch in patches {
-        if let (Kind::Changed, files) = tool("apply_patch", &patch["input"]) {
-            out.extend(files.split(", ").filter(|file| !file.is_empty()).map(|file| Event::Edited(file.into())));
-        }
+        out.extend(edited("apply_patch", &patch["input"]));
     }
     out
 }

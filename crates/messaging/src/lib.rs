@@ -40,10 +40,11 @@ pub use ask::{ANSWER_TIME, ANSWERS, Asked, COPY, answer, answer_there, answered,
 use begin::known_project;
 pub use begin::{
     Again, REFUSED, again, can_start, copies, copy_to, fork, has_transcript, refuses, start, start_from, start_in,
-    start_modes, stuck, task_models, task_modes,
+    start_modes, start_typed, stuck, task_commands, task_models, task_modes,
 };
 pub use blocked::{ADD_ON_MISSING, ADD_ON_OFF, ADD_ON_RELOAD, ADD_ON_STARTING, Blocked, CLAUDE_SILENT};
 #[doc(hidden)]
+pub use claude::account::{any as any_claude_account, set_any as set_any_claude_account};
 pub use claude::line::SILENCE;
 pub use claude::note_made;
 pub use claude::{attach, end_task, follow as claude_follow, in_shell, job_turn as claude_turn, wait_for_answer};
@@ -54,6 +55,7 @@ use delivery::{
 };
 pub use error::{Error, Res};
 pub use free::KEPT;
+pub use line::end_all as end_ours;
 pub use log::{Event, What, events, note, note_answers, note_of, report, speaker};
 pub use modes::session_modes;
 use outgoing::insert_to;
@@ -63,7 +65,7 @@ pub use outgoing::{
 };
 pub use queue::{
     all_queued, claude_ended, claude_window, command, commands, enqueue, enqueue_command, enqueue_from, enqueue_with,
-    forget, go_on, hold, move_from, move_to, queued, remove, reword, send_again, send_now, tend,
+    finished_commands, forget, go_on, hold, move_from, move_to, queued, remove, reword, send_again, send_now, tend,
 };
 use queue::{check, check_session, insert, offered, signed};
 pub use resets::go_on_after_reset;
@@ -102,7 +104,6 @@ pub struct Homes {
     pub vscode: PathBuf,
 }
 
-/// An agent session that is running on this machine right now.
 #[derive(Debug, Clone, PartialEq)]
 pub struct LiveSession {
     pub agent: Agent,
@@ -123,7 +124,6 @@ pub struct LiveSession {
     pub joins: bool,
 }
 
-/// What this computer has of an agent.
 #[derive(Debug, Clone, PartialEq)]
 pub enum AgentState {
     NotFound,
@@ -440,17 +440,7 @@ pub fn goes_on(agent: Agent) -> Result<bool, Blocked> {
 
 /// The agents that can say what their sessions do. Ask each one in a thread of its own, so that one that is slow or
 /// silent holds up no other.
-pub const ASKED: [Agent; 9] = [
-    Agent::Claude,
-    Agent::Codex,
-    Agent::OpenCode,
-    Agent::Copilot,
-    Agent::Antigravity,
-    Agent::Kiro,
-    Agent::Cursor,
-    Agent::Grok,
-    Agent::Cline,
-];
+pub const ASKED: [Agent; 9] = Agent::ALL;
 
 /// The open sessions of one agent, and none when it is not installed or does not run. An error says that it did not
 /// answer, so nobody knows what its sessions do. Takes about a quarter of a second, and at most ten, or thirty for Claude
@@ -476,11 +466,6 @@ pub fn starts_again(store: &Store, session: &str) -> Res<bool> {
     }))
 }
 
-/// Whether a transcript is of a Copilot session in VS Code, and not of one in a terminal.
-pub fn of_vscode(transcript: &str) -> bool {
-    Agent::of_source(transcript) == Agent::Copilot && vscode::wrote(Path::new(transcript))
-}
-
 /// Whether AgentMind runs a program for a session itself when it goes on, so no other app has to be open.
 pub fn runs_itself(store: &Store, session: &str) -> Res<bool> {
     Ok(source(store, session)?.is_some_and(|(path, _)| acp::takes(&path)))
@@ -497,20 +482,6 @@ pub fn delete_ours(data: &Path, session: &str) {
     acp::delete(data, session);
     line::end(session);
     ASKED.iter().for_each(|agent| cut_off::over(data, *agent, session));
-}
-
-/// Ends the programs that AgentMind runs for sessions, when it ends itself. Can take four seconds.
-pub fn end_ours() {
-    line::end_all();
-}
-
-/// Whether sessions of Claude Code go on with the account that is signed in without a question, see `claude::account`.
-pub fn any_claude_account(data: &Path) -> bool {
-    claude::account::any(data)
-}
-
-pub fn set_any_claude_account(data: &Path, on: bool) -> Res<()> {
-    claude::account::set_any(data, on)
 }
 
 /// Whether VS Code runs. Without it a finished session of Copilot cannot go on. Can take ten seconds.

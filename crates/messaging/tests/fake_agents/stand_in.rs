@@ -127,6 +127,7 @@ fn shared_server(file: &dyn Fn(&str) -> PathBuf) {
         }
         let params = &got["params"];
         let turn = json!({ "id": "turn-1", "status": if file("turn").exists() { "inProgress" } else { "completed" }, "startedAt": 7, "items": [] });
+        let turns = if file("new").exists() { json!([]) } else { json!([turn]) };
         let answer = match got["method"].as_str().unwrap() {
             "initialized" => continue,
             "initialize" => json!({}),
@@ -139,8 +140,8 @@ fn shared_server(file: &dyn Fn(&str) -> PathBuf) {
                 say(json!({ "id": got["id"], "error": { "code": -32601, "message": "made up" } }));
                 continue;
             }
-            "thread/turns/list" => json!({ "data": [turn] }),
-            "thread/resume" => json!({ "initialTurnsPage": { "data": [turn] } }),
+            "thread/turns/list" => json!({ "data": turns }),
+            "thread/resume" => json!({ "initialTurnsPage": { "data": turns } }),
             "thread/settings/update" if params["model"] == "refused" => {
                 say(json!({ "id": got["id"], "error": { "code": -32600, "message": "made up" } }));
                 continue;

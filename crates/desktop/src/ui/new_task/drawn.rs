@@ -49,7 +49,9 @@ impl NewTask {
 impl Render for NewTask {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let from = self.from.now.clone().map(|from| self.origin(&from, cx));
+        let agent = self.with(cx);
         let target = |computer: String, project: &str, folder: String| Target::Task {
+            agent,
             computer,
             project: words::project(project).into(),
             folder,
@@ -67,7 +69,11 @@ impl Render for NewTask {
                 .zip(self.folder(cx))
                 .map(|(computer, folder)| target(computer, &folder.project, folder.path.clone())),
         };
-        self.chooser.update(cx, |chooser, cx| chooser.aim(target, window, cx));
+        let copies = self.forks();
+        self.chooser.update(cx, |chooser, cx| {
+            chooser.copies = copies;
+            chooser.aim(target, window, cx)
+        });
         let theme = cx.theme();
         let empty = match &self.folders {
             None => "Looking for projects",

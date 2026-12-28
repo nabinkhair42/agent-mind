@@ -108,16 +108,11 @@ pub(crate) fn prepare(conn: &mut Connection) -> Result<()> {
             ))?;
         }
     }
-    // Before it knew sub-agents, this computer skipped those of its teammates. So it asks for everything once more.
-    if tx.execute("INSERT OR IGNORE INTO meta VALUES ('knows_subagents', '1')", [])? == 1 {
-        tx.execute("UPDATE computer SET cursor = 0", [])?;
-    }
-    if tx.execute("INSERT OR IGNORE INTO meta VALUES ('knows_usage', '1')", [])? == 1 {
-        tx.execute("UPDATE computer SET cursor = 0", [])?;
-    }
-    // The same for the costs, which came with the tokens later.
-    if tx.execute("INSERT OR IGNORE INTO meta VALUES ('knows_costs', '1')", [])? == 1 {
-        tx.execute("UPDATE computer SET cursor = 0", [])?;
+    // Before it knew these, this computer skipped those of its teammates. So it asks for everything once more.
+    for known in ["knows_subagents", "knows_usage", "knows_costs"] {
+        if tx.execute("INSERT OR IGNORE INTO meta VALUES (?1, '1')", [known])? == 1 {
+            tx.execute("UPDATE computer SET cursor = 0", [])?;
+        }
     }
     let first: bool = tx.query_row("SELECT NOT EXISTS (SELECT 1 FROM change)", [], |r| r.get(0))?;
     // Numbers go on from the time in microseconds. A graph that was lost, or restored from a backup, would

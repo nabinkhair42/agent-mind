@@ -447,6 +447,11 @@ fn fake_agents_receive_exactly_what_the_user_wrote() {
     assert!(read("codex-queue").ends_with(&format!("queue|--thread|{id}|--message=not this way|")));
     // A stop ends the turn that was meant, and no other.
     fs::remove_file(root.join("no-turns")).unwrap();
+    // Nobody has written in it yet.
+    fs::write(root.join("new"), "").unwrap();
+    assert!(matches!(&listened(id), (true, heard) if matches!(heard[..], [Did::Rested, Did::Wants(_)])));
+    assert_eq!((now("the first words"), read("steered")), (1, "only the first one".into()));
+    fs::remove_file(root.join("new")).unwrap();
     let source =
         "INSERT OR IGNORE INTO source(path, offset, session, cwd, title, custom_title) VALUES (?1, 0, ?2, '/w', '', 0)";
     store.conn.execute(source, [&format!("rollout-2026-01-02T03-04-05-{id}.jsonl"), id]).unwrap();

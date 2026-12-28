@@ -24,7 +24,6 @@ pub enum Error {
     /// The person removed its account from AgentMind. With another one nothing may be sent.
     #[error(transparent)]
     AccountRemoved(#[from] agentmind::accounts::Removed),
-    /// From the knowledge graph.
     #[error(transparent)]
     Graph(#[from] agentmind::Error),
     #[error(transparent)]

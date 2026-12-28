@@ -8,10 +8,9 @@ use crate::theme;
 use crate::ui::files::{Whose, small_pictures};
 use crate::ui::{parts, secret};
 use agentmind_desktop::talk;
-use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::clipboard::Clipboard;
 use gpui_kit::component::tooltip::Tooltip;
-use gpui_kit::component::{ActiveTheme as _, Icon, IconName, Sizable as _, h_flex, v_flex};
+use gpui_kit::component::{ActiveTheme as _, Icon, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
@@ -38,13 +37,9 @@ fn letter(rows: &[Row], ix: usize, told: &Told, view: &Entity<Transcript>, cx: &
         .child(div().flex_none().child("Message from"))
         .child(h_flex().min_w_0().child(name).when(!open, |d| d.max_w(relative(0.5)).flex_none().child(":")))
         .when(!open, |d| d.child(secret::line("told-words", &told.words, cx)))
-        .child(
-            Icon::new(if open { IconName::ChevronDown } else { IconName::ChevronRight })
-                .with_size(theme::BODY)
-                .flex_none(),
-        );
+        .child(parts::chevron(open));
     let (key, page) = (row.key, view.clone());
-    let button = Button::new(("told", key as u64)).ghost().small().max_w_full().ml(-theme::CLOSE).px(theme::CLOSE);
+    let button = parts::line_button(("told", key as u64));
     let button =
         button.accessibility_label(format!("Message from {title}: {}", told.words)).aria_expanded(open).child(words);
     let button = button.on_click(move |_, _, cx| page.update(cx, |this, cx| this.unfold_message(key, cx)));
@@ -148,12 +143,7 @@ pub(super) fn tail(
                 .text_size(theme::SMALL)
                 .child(Icon::new(assets::IconName::Layers).with_size(theme::MARK).flex_none())
                 .child(div().min_w_0().truncate().child(what.clone()));
-            let button = Button::new("behind")
-                .ghost()
-                .small()
-                .max_w_full()
-                .ml(-theme::CLOSE)
-                .px(theme::CLOSE)
+            let button = parts::line_button("behind")
                 .text_color(cx.theme().link)
                 .accessibility_label(what)
                 .child(words)

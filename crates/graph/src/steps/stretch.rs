@@ -166,10 +166,9 @@ impl Found {
             }
             self.think(thought_id(row).filter(|_| agent == Agent::Codex), more, ms);
         }
-        let list = |value: &Value| value.as_array().cloned().unwrap_or_default();
         match agent {
             Agent::Claude | Agent::Cline => {
-                for part in list(&row["message"]["content"]) {
+                for part in row["message"]["content"].as_array().into_iter().flatten() {
                     match part["type"].as_str() {
                         Some("tool_use") => drop(self.begin(&part["id"], at, part["name"].as_str(), &part["input"])),
                         Some("tool_result") => {
@@ -196,8 +195,8 @@ impl Found {
             }
             // Its rows do not say whether a tool failed.
             Agent::Antigravity => {
-                for call in list(&row["tool_calls"]) {
-                    let (name, input) = antigravity_call(&call);
+                for call in row["tool_calls"].as_array().into_iter().flatten() {
+                    let (name, input) = antigravity_call(call);
                     self.begin(&call["id"], at, Some(name), input);
                 }
             }

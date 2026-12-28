@@ -487,4 +487,5 @@ impl Render for Terminal {
 }
 
 #[cfg(test)]
+#[cfg(unix)]
 mod tests;

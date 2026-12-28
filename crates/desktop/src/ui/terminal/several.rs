@@ -1,4 +1,4 @@
-//! The terminals of one session, or of a new task. Each has a tab once there is more than one, and what holds for one holds for each.
+//! The terminals of one session, or of a new task. Each has a tab once there is more than one.
 
 use super::{Ended, Environment, Terminal};
 use crate::theme;

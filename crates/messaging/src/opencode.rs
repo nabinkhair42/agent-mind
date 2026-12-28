@@ -241,11 +241,7 @@ fn switch(state: &Path, session: &str, choice: &Choice) -> Res<()> {
                 .map_err(|e| format!("OpenCode did not say whether it changed the {what}, so nothing was sent: {e}"))?;
         match status {
             200..=299 => Ok(()),
-            _ => Err(format!(
-                "OpenCode did not change the {what}, so nothing was sent ({status}): {}",
-                answer["message"].as_str().unwrap_or_default()
-            )
-            .into()),
+            _ => Err(refused(&format!("OpenCode did not change the {what}, so nothing was sent"), status, &answer)),
         }
     };
     if let Some(mode) = &choice.mode {
@@ -302,10 +298,7 @@ fn run(state: &Path, session: &str, name: &str, args: &str) -> Res<()> {
     })?;
     match status {
         200..=299 => Ok(()),
-        _ => {
-            Err(format!("OpenCode refused the command ({status}): {}", answer["message"].as_str().unwrap_or_default())
-                .into())
-        }
+        _ => Err(refused("OpenCode refused the command", status, &answer)),
     }
 }
 
@@ -339,11 +332,7 @@ pub fn send(state: &Path, session: &str, words: &Words) -> Res<()> {
         200 => Ok(()),
         409 => Err(Error::IdTaken),
         404 => Err("OpenCode does not know this session on this computer. Open it in OpenCode first.".into()),
-        _ => Err(format!(
-            "OpenCode refused the follow-up ({status}): {}",
-            answer["message"].as_str().unwrap_or_default()
-        )
-        .into()),
+        _ => Err(refused("OpenCode refused the follow-up", status, &answer)),
     }
 }
 
@@ -361,9 +350,7 @@ pub fn stop(state: &Path, session: &str, turn: &str) -> Res<bool> {
     match status {
         // It also says no when somebody else stops the turn just now.
         200..=299 => Ok(answer["interrupted"] == true || runs(state, session, turn)?),
-        _ => {
-            Err(format!("OpenCode did not stop ({status}): {}", answer["message"].as_str().unwrap_or_default()).into())
-        }
+        _ => Err(refused("OpenCode did not stop", status, &answer)),
     }
 }
 
@@ -410,11 +397,12 @@ pub fn permit(state: &Path, session: &str, id: &str, answer: &Answer) -> Res<()>
     match status {
         200..=299 => Ok(()),
         404 | 409 => Err(crate::ANSWERED.into()),
-        _ => {
-            Err(format!("OpenCode did not take it ({status}): {}", answer["message"].as_str().unwrap_or_default())
-                .into())
-        }
+        _ => Err(refused("OpenCode did not take it", status, &answer)),
     }
+}
+
+fn refused(what: &str, status: u16, answer: &Value) -> Error {
+    format!("{what} ({status}): {}", answer["message"].as_str().unwrap_or_default()).into()
 }
 
 /// Copies a session with all it holds, or with all that stands before one message, and returns the copy's id. No model is
@@ -436,11 +424,7 @@ pub fn fork(state: &Path, session: &str, before: Option<&str>) -> Res<String> {
         }
         404 if before.is_some() => Err("OpenCode does not know this message any more.".into()),
         404 => Err("OpenCode does not know this session on this computer. Open it in OpenCode first.".into()),
-        _ => Err(format!(
-            "OpenCode could not fork the session ({status}): {}",
-            answer["message"].as_str().unwrap_or_default()
-        )
-        .into()),
+        _ => Err(refused("OpenCode could not fork the session", status, &answer)),
     }
 }
 

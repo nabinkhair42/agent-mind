@@ -42,7 +42,7 @@ impl Sidebar {
         ))
     }
 
-    /// What every row shares, and `over` for one that has buttons: that it can be clicked, reached with the arrow keys, and be the page on screen.
+    /// What every row shares, and `over` for one that has buttons.
     pub(super) fn button(
         &self,
         id: impl Into<ElementId>,
@@ -283,13 +283,9 @@ impl Sidebar {
             .into_any_element()
     }
 
-    fn computer(&self) -> String {
-        here(&self.shared)
-    }
-
     /// This computer, by its name, because AgentMind has no accounts. Beside its menu stand Settings and new versions.
     pub(super) fn user(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let (name, quiet) = (self.computer(), theme::label(cx.theme()));
+        let (name, quiet) = (here(&self.shared), theme::label(cx.theme()));
         let laptop = move || Icon::new(assets::IconName::Laptop).with_size(theme::ICON).flex_none().text_color(quiet);
         let words = h_flex()
             .w_full()
@@ -380,7 +376,7 @@ pub(super) fn target(line: &Line) -> Option<Go> {
     }
 }
 
-/// The buttons of a session's row. One that works or needs the person cannot be archived.
+/// One that works or needs the person cannot be archived.
 pub(super) fn buttons(session: &Session) -> &'static [What] {
     if stays(session).is_some() { &[What::Pin] } else { &[What::Pin, What::Archive] }
 }

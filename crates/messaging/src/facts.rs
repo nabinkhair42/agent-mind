@@ -164,7 +164,6 @@ pub const NUMBERS: Agent = Agent::Codex;
 /// The agent whose sessions can live in VS Code, which is looked for with them.
 pub const IN_VSCODE: Agent = Agent::Copilot;
 
-/// How a finished session goes on.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum GoesOn {
     /// As `goes_on` says for all sessions of the agent. True when its transcript has to be there.

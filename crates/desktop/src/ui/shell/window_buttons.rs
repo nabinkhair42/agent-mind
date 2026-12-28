@@ -7,7 +7,7 @@ use gpui_kit::*;
 /// The width that the kit gives a window button at the right.
 pub const WINDOW_BUTTON: Pixels = px(34.);
 
-/// The window's buttons at the left and at the right that are in the page itself on Linux, where people choose the side. Both are empty when the desktop draws them, and on other systems.
+/// At the left and at the right: people choose the side. Empty when the desktop draws them, and on other systems.
 pub fn window_buttons(window: &Window, cx: &App) -> [Vec<WindowButton>; 2] {
     let ours = cfg!(target_os = "linux") && matches!(window.window_decorations(), Decorations::Client { .. });
     cx.button_layout().filter(|_| ours).map(|layout| possible(layout, window.window_controls())).unwrap_or_default()

@@ -167,6 +167,22 @@ fn only_what_the_person_was_told_of_is_removed() {
     assert!(remove(&main, &root, &left(&root).unwrap()).is_err() && root.join("new.rs").exists());
 }
 
+#[cfg(unix)]
+#[test]
+fn a_worktree_that_could_not_be_filled_leaves_nothing_behind() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let (_t, main, root) = shop();
+    let shop = at(&main);
+    shop.put(".worktreeinclude", "*.secret\n");
+    shop.commit();
+    shop.put("key.secret", "mine");
+    fs::set_permissions(main.join("key.secret"), fs::Permissions::from_mode(0o000)).unwrap();
+    shop.put("dev.rs", "not committed\n");
+    make(&main, "refs/heads/dev", &root, "agentmind/cart").unwrap_err();
+    assert!(!root.exists());
+    assert_eq!(shop.git(&["branch", "--list", "agentmind/*"]), "");
+}
+
 #[test]
 fn a_long_path_is_no_obstacle() {
     let (_t, main, root) = shop();

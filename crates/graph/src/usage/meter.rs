@@ -273,7 +273,7 @@ impl Meter {
 
     fn answer(&mut self, key: String, session: &str, at: i64, model: Option<&str>, tokens: Tokens, priced: Priced) {
         if tokens.total() > 0 {
-            let model = model.filter(|id| is_id(id)).map(clean).unwrap_or_default().to_string();
+            let model = model.filter(|id| is_id(id)).map(clean).unwrap_or_default();
             self.found.push(Found::Answer { key, session: format!("session:{session}"), at, model, tokens, priced });
         }
     }

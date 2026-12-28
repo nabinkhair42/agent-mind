@@ -100,7 +100,7 @@ pub struct App {
     _lock: File,
 }
 
-#[derive(Clone, PartialEq, Debug)]
+#[derive(Clone, PartialEq, Debug, Default)]
 pub struct Followup {
     pub id: i64,
     /// As it may be shown. The agent gets it as it was written.
@@ -408,12 +408,7 @@ impl App {
         if !why.contains(sync::ONLY_MINE) {
             return why;
         }
-        let name = self
-            .team
-            .near()
-            .into_iter()
-            .find(|near| near.peer.id == computer)
-            .map_or("this".into(), |near| near.peer.name);
+        let name = self.team.one(computer).map_or("this".into(), |near| near.peer.name);
         format!(
             "{CHANGED_ONLY} If {name} is your own device, choose “My device” for this one there, in Settings under Devices."
         )
@@ -421,7 +416,7 @@ impl App {
 
     /// Refuses at once what an older AgentMind on a teammate's computer does not know, and would only hang up on.
     fn newer(&self, computer: &str) -> Reply<()> {
-        self.team.near().iter().find(|near| near.peer.id == computer).and_then(too_old).map_or(Ok(()), Err)
+        self.team.one(computer).as_ref().and_then(too_old).map_or(Ok(()), Err)
     }
 }
 

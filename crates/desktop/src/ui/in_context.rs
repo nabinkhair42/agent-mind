@@ -6,7 +6,6 @@ use crate::theme;
 use agentmind_desktop::app::{Bar, Breakdown, Part, Reply, Window as Size};
 use agentmind_desktop::graph::Session;
 use agentmind_desktop::{chart, words};
-use gpui_kit::base::ElementExt as _;
 use gpui_kit::component::button::{Toggle, ToggleGroup};
 use gpui_kit::component::progress::ProgressCircle;
 use gpui_kit::component::tooltip::Tooltip;
@@ -379,17 +378,8 @@ impl Render for InContext {
             }
             Some(Ok(Some(found))) => found.clone(),
         };
-        let (view, width) = (cx.entity(), self.width);
-        let map = div().w_full().child(self.map(&found, cx)).on_prepaint(move |bounds, window, _| {
-            if bounds.size.width != width {
-                window.on_next_frame(move |_, cx| {
-                    view.update(cx, |this, cx| {
-                        this.width = bounds.size.width;
-                        cx.notify();
-                    })
-                });
-            }
-        });
+        let map = div().w_full().child(self.map(&found, cx));
+        let map = parts::measured(map, self.width, cx, |this, width, _| this.width = width);
         let bars = self.bars(&found.bars, cx);
         let setup = [Part::System, Part::Skills, Part::Rules];
         let session: Vec<_> = Part::ALL.into_iter().filter(|part| !setup.contains(part)).collect();

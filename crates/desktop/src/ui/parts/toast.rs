@@ -33,10 +33,18 @@ pub struct Toast {
 #[derive(Default)]
 pub(super) struct Toasts {
     all: HashMap<SharedString, WeakEntity<Toast>>,
-    pub(super) pointed: bool,
+    /// The key of the one under the pointer. It holds all of them.
+    pub(super) pointed: Option<SharedString>,
 }
 
 impl Global for Toasts {}
+
+impl Toasts {
+    /// One that went away with its window no longer has the pointer.
+    fn held(&self) -> bool {
+        self.pointed.as_ref().and_then(|key| self.all.get(key)).is_some_and(|toast| toast.upgrade().is_some())
+    }
+}
 
 impl Toast {
     pub fn new(key: impl Into<SharedString>, tone: Tone, title: impl Into<SharedString>) -> Self {
@@ -93,7 +101,7 @@ impl Toast {
     /// Takes away the one with this key, when what it says is no longer true.
     pub fn close(key: &SharedString, window: &mut Window, cx: &mut App) {
         let toasts = cx.default_global::<Toasts>();
-        toasts.pointed = false;
+        toasts.pointed.take_if(|pointed| pointed == key);
         if toasts.all.remove(key).is_some() {
             window.remove_notification1::<Self>(ElementId::Name(key.clone()), cx);
         }
@@ -110,7 +118,7 @@ impl Toast {
                 let held = this.update_in(cx, |this, window, cx| {
                     let focused = this.focus.as_ref().is_some_and(|focus| focus.contains_focused(window, cx));
                     // Behind another app nobody has read it.
-                    focused || cx.default_global::<Toasts>().pointed || !window.is_window_active()
+                    focused || cx.default_global::<Toasts>().held() || !window.is_window_active()
                 });
                 match held {
                     Ok(true) => {}
@@ -172,7 +180,15 @@ impl Render for Toast {
             // Escape closes it, and the page has the keyboard again.
             .key_context("Editing")
             .on_action(cx.listener(|this, _: &StopEditing, window, cx| Self::close(&this.key, window, cx)))
-            .on_hover(|on, _, cx| cx.default_global::<Toasts>().pointed = *on)
+            .on_hover(cx.listener(|this, on: &bool, _, cx| {
+                let key = Some(this.key.clone());
+                let toasts = cx.default_global::<Toasts>();
+                if *on {
+                    toasts.pointed = key;
+                } else if toasts.pointed == key {
+                    toasts.pointed = None;
+                }
+            }))
             .items_start()
             .w_full()
             .px(theme::APART)

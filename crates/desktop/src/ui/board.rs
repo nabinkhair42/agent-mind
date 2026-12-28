@@ -4,7 +4,7 @@ mod card;
 
 use super::parts::{self};
 use super::session_menu::{Asked, Menus};
-use super::{Down, Left, Open, OpenSession, Right, Shared, Up, folded, now, panel};
+use super::{Down, Left, Open, OpenSession, Right, Shared, Up, now, panel};
 use crate::theme;
 use agentmind_desktop::app::Size as Changed;
 use agentmind_desktop::board::{COLUMNS, Column, columns, difference, keep_place, older};
@@ -314,7 +314,7 @@ fn quiet(text: String, cx: &App) -> Div {
 
 impl Render for Board {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let width = column_width(page_width(&self.shared, window));
+        let width = column_width(self.shared.page_width(window));
         self.menus.forget();
         div()
             .id("board")
@@ -355,10 +355,6 @@ impl Render for Board {
     }
 }
 
-fn page_width(shared: &Shared, window: &Window) -> Pixels {
-    window.viewport_size().width - if folded(shared, window) { px(0.) } else { shared.sidebar() }
-}
-
 /// The least width of a column on a page this wide. Where they do not all fit, a piece of the next one always shows.
 fn column_width(page: Pixels) -> Pixels {
     let (step, room) = (theme::COLUMN_WIDTH + theme::COLUMN_GAP, page - theme::PAGE);
@@ -375,7 +371,7 @@ fn column_width(page: Pixels) -> Pixels {
 }
 
 pub fn loading(shared: &Shared, window: &mut Window, cx: &mut App) -> AnyElement {
-    let width = column_width(page_width(shared, window));
+    let width = column_width(shared.page_width(window));
     let shape = parts::shape("board", window, cx, |cx| shape(width, cx).into_any_element());
     div()
         .id("loading")

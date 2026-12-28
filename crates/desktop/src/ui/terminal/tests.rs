@@ -29,12 +29,10 @@ fn wait_until(terminal: &Entity<Terminal>, what: &str, is: impl Fn(&str) -> bool
 }
 
 /// Waits until the shell asks for a command. Keys that come one by one while it changes over can get lost.
-#[cfg(unix)]
 fn prompt(terminal: &Entity<Terminal>, cx: &mut VisualTestContext) {
     wait_until(terminal, "the prompt", |shown| shown.trim_end().ends_with(['$', '#']), cx);
 }
 
-#[cfg(unix)]
 #[gpui_kit::test]
 fn what_is_typed_reaches_the_shell_and_escape_too(cx: &mut TestAppContext) {
     cx.executor().allow_parking();

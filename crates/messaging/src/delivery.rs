@@ -205,8 +205,20 @@ pub(super) fn waiting(store: &Store) -> Res<Vec<String>> {
 
 /// The transcript of a session here, which names its agent, and its folder.
 pub(super) fn source(store: &Store, session: &str) -> Res<Option<(String, String)>> {
-    let mut stmt = store.conn.prepare_cached("SELECT path, cwd FROM source WHERE session = ?1 LIMIT 1")?;
-    Ok(stmt.query_row([session], |r| Ok((r.get(0)?, r.get(1)?))).optional()?)
+    let find = |sql| {
+        let mut stmt = store.conn.prepare_cached(sql)?;
+        stmt.query_row([session], |r| Ok((r.get(0)?, r.get(1)?))).optional()
+    };
+    // The helpers of Claude Code can have the id of their session, and come after it.
+    let first: Option<(String, String)> =
+        find("SELECT path, cwd FROM source WHERE session = ?1 ORDER BY path LIMIT 1")?;
+    Ok(match first {
+        // After an edit in Codex a session goes on in a newer one.
+        Some((path, _)) if Agent::of_source(&path) == Agent::Codex => {
+            find("SELECT path, cwd FROM source WHERE session = ?1 ORDER BY path DESC LIMIT 1")?
+        }
+        first => first,
+    })
 }
 
 /// Reads what a session wrote down until now, if it has a follow-up that would go. The reader can be behind, most of all

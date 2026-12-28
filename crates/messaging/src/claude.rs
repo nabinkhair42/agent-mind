@@ -13,7 +13,9 @@ mod settings;
 mod trust;
 
 use crate::accounts::{Own, own, owns};
-use crate::agents::{BUILT_IN, agent, claude_choice, claude_rows, claude_sessions as theirs, signed_in, works};
+use crate::agents::{
+    BUILT_IN, agent, claude_choice, claude_rows, claude_sessions as theirs, last_commands, signed_in, works,
+};
 use crate::delivery::{Claimed, deliver_to, waiting, with_pictures};
 use crate::facts::{Fact, Heard, Source, account_fact, fact, own_fact};
 use crate::line::{Line as _, end, has, keep};
@@ -434,8 +436,12 @@ fn go_on(store: &Store, data: &Path, live: &LiveSession, job: Option<&Value>, fo
     let Claimed { text, sender, choice, .. } = followup;
     let (id, sender, folder) = (live.session.as_str(), sender.as_deref(), Path::new(&live.cwd));
     let mut runs = line::ours(id);
-    let built_in = || BUILT_IN.map(|name| Command { name: name.into(), about: String::new() }).into();
-    offered(text, || runs.as_ref().map_or_else(built_in, |session| session.commands()))?;
+    // What the program lists counts, once it runs. A name that nobody ever saw starts none.
+    let known = || {
+        let built_in = BUILT_IN.map(|name| Command { name: name.into(), about: String::new() });
+        [last_commands(store, data, folder).unwrap_or_default(), built_in.into()].concat()
+    };
+    offered(text, || runs.as_ref().map_or_else(known, |session| session.commands()))?;
     let (text, pictures) = with_pictures(data, text, sender)?;
     if let Some(session) = runs.as_ref().filter(|session| followup.now && session.busy()) {
         return session.say(&text, &pictures, &followup.key, true);
@@ -516,6 +522,8 @@ fn go_on(store: &Store, data: &Path, live: &LiveSession, job: Option<&Value>, fo
             session
         }
     };
+    // Not `text`: without its pictures it can begin with a name that is none.
+    offered(&followup.text, || session.commands())?;
     session.say(&text, &pictures, &followup.key, false)
 }
 
@@ -552,7 +560,7 @@ pub fn start(data: &Path, folder: &Path, begins: Begins, text: &str, choice: &Ch
     signed_in(own)?;
     trusted(data, own, folder)?;
     let (id, key) = (crate::local::uuid()?, crate::local::uuid()?.replace('-', ""));
-    let (text, pictures) = with_pictures(data, text, sender)?;
+    let (words, pictures) = with_pictures(data, text, sender)?;
     let free = free::frees(choice);
     if free {
         free::note(data, &id, true)?;
@@ -568,7 +576,8 @@ pub fn start(data: &Path, folder: &Path, begins: Begins, text: &str, choice: &Ch
     let begun = Session::open(data, folder, &id, from.map_or(Opens::New, Opens::Copy), rights, &options);
     let begun = begun.and_then(|session| {
         keep(session.clone());
-        session.say(&text, &pictures, &key, false)
+        offered(text, || session.commands())?;
+        session.say(&words, &pictures, &key, false)
     });
     if begun.is_err() {
         end(&id);

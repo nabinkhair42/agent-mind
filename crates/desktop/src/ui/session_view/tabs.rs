@@ -1,4 +1,4 @@
-//! The tabs of the side panel, which the person opens and closes. Each has its name while there is room for all of them, then only the open one, and then none.
+//! The tabs of the side panel. Each has its name while there is room for all, then only the open one, and then none.
 //! What still does not fit is scrolled into view.
 
 use super::{SessionView, Tab};
@@ -85,7 +85,7 @@ impl SessionView {
         self.every_tab(cx).into_iter().filter(|head| self.open[head.tab as usize]).collect()
     }
 
-    /// The tab whose page is shown. None when all are closed.
+    /// None when all are closed.
     pub(super) fn shown(&self, cx: &App) -> Option<Tab> {
         let open = self.tab_list(cx);
         open.iter().find(|head| head.tab == self.tab).or(open.first()).map(|head| head.tab)
@@ -233,7 +233,7 @@ impl SessionView {
                 });
             }
         });
-        let (buttons, most) = (theme::BUTTON * 3. + theme::APART + CROSS, self.page_width(window) * SHARE);
+        let (buttons, most) = (theme::BUTTON * 3. + theme::APART + CROSS, self.shared.page_width(window) * SHARE);
         let whole = wide.iter().fold(buttons, |sum, one| sum + *one);
         // Without room for all names, what the open one does not need is for the title.
         let first = wide.get(open).map_or(px(0.), |one| *one + bare * (wide.len() - 1) as f32);

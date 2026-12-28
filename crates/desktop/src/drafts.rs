@@ -4,9 +4,10 @@
 mod choices;
 mod sent;
 
-use crate::app::{Followup, Pick, QUOTED, Reply, hide, sent_by};
+use crate::app::{Followup, Pick, Reply, hide, sent_by};
 use crate::graph::Agent;
 use crate::kept;
+use crate::mention;
 use crate::pictures::{cleaned, noted, split};
 use crate::task::Picked;
 use agentmind_engine::Folders;
@@ -33,23 +34,13 @@ pub enum Named {
     },
 }
 
-/// The session that the next task goes on with, by its words in the text. The agent gets more about it than about one that
-/// is only named, because it never saw that session.
 #[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
-pub struct Handed {
-    pub name: String,
-    pub id: String,
-    /// As in `Named::Session`.
-    #[serde(skip)]
-    pub about: Option<String>,
-}
-
-#[derive(Clone, PartialEq, Debug)]
 pub struct Mentioned {
     /// The words in the sentence.
     pub name: String,
     pub id: String,
     /// What is sent about it, when that is known.
+    #[serde(skip)]
     pub about: Option<String>,
 }
 
@@ -123,7 +114,9 @@ pub struct Drafts {
     texts: BTreeMap<String, String>,
     /// The files and sessions that were chosen, by their words in a sentence. A draft that comes back shows them as before.
     pub named: BTreeMap<String, Named>,
-    pub handed: Option<Handed>,
+    /// The session that the next task goes on with. The agent gets more about it than about one that is only named, because
+    /// it never saw that session.
+    pub handed: Option<Mentioned>,
     chosen: BTreeMap<String, Chosen>,
     modes: BTreeMap<String, ChosenMode>,
     /// What was chosen here, or taken back, and the engine does not know yet, by session.
@@ -151,17 +144,12 @@ impl Drafts {
         Folders::find().map(|folders| kept::read(&folders.data.join(FILE))).unwrap_or_default()
     }
 
-    /// Writes what there is at that moment, so of two savings the last one is always the newest.
     pub fn save(drafts: &Mutex<Self>) {
-        static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
-        let _one = ONE_AT_A_TIME.lock().unwrap_or_else(PoisonError::into_inner);
-        // The filter is slow for the window, which waits for this lock.
-        let now = drafts.lock().unwrap_or_else(PoisonError::into_inner).clone();
-        let write =
-            || Ok::<_, Box<dyn std::error::Error>>(kept::write(&Folders::find()?.data.join(FILE), &now.kept())?);
-        if let Err(e) = write() {
-            eprintln!("agentmind: could not save {FILE}: {e}");
-        }
+        kept::save(FILE, || {
+            // The filter is slow for the window, which waits for this lock.
+            let now = drafts.lock().unwrap_or_else(PoisonError::into_inner).clone();
+            now.kept()
+        });
     }
 
     /// What goes to the disk: also a text that left the box, until it is safe in the queue.
@@ -244,18 +232,10 @@ impl Drafts {
     /// A text that was sent, without the quotes below it about its sessions, so that changing it shows the sentence and its
     /// chips. The quotes say which sessions these are, also after a restart.
     pub fn sentence(&mut self, text: &str) -> String {
-        let (mut end, mut from) = (text.len(), 0);
-        while let Some(at) = text[from..].find(&format!("\n{QUOTED}")).map(|ix| from + ix) {
-            let start = text[..at].rfind("\n\n").unwrap_or(at);
-            end = end.min(start);
-            from = at + 1;
-            let id =
-                text[from..].lines().find_map(|line| line.trim_start_matches(['>', ' ']).strip_prefix("session: "));
-            if let (Some(id), Some(name)) = (id, text.get(start + 2..at)) {
-                self.named.entry(name.into()).or_insert_with(|| Named::Session { id: id.trim().into(), about: None });
-            }
+        for (id, name) in mention::quoted(text) {
+            self.named.entry(name.into()).or_insert_with(|| Named::Session { id: id.into(), about: None });
         }
-        text[..end].into()
+        mention::sentence(text).into()
     }
 
     /// The change cannot be saved any more, because its follow-up left. The box holds a text again.

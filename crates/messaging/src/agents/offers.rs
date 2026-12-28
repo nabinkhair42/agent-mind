@@ -82,12 +82,21 @@ fn claude_models(own: Own) -> Res<Vec<Model>> {
     Ok(found)
 }
 
+/// Asks Codex's app server one thing, and returns the whole answer. No model is asked.
+pub(crate) fn ask_codex(own: Own, method: &str, params: Option<Value>, limit: Duration) -> Res<Value> {
+    let [begin, begun] = client();
+    let mut question = json!({ "id": 1, "method": method });
+    if let Some(params) = params {
+        question["params"] = params;
+    }
+    ask((Agent::Codex, own), &["app-server"], &[begin, begun, question], limit, |row| {
+        row["id"] == 1 && row["method"].is_null()
+    })
+}
+
 /// `model/list` of the app server: the models of Codex's own picker.
 fn codex_models(own: Own) -> Res<Vec<Model>> {
-    let [begin, begun] = client();
-    let questions = [begin, begun, json!({"id": 1, "method": "model/list", "params": {}})];
-    let answer =
-        ask((Agent::Codex, own), &["app-server"], &questions, QUICK, |row| row["id"] == 1 && row["method"].is_null())?;
+    let answer = ask_codex(own, "model/list", Some(json!({})), QUICK)?;
     if let Some(why) = answer["error"]["message"].as_str() {
         return Err(format!("Codex did not list its models: {why}").into());
     }

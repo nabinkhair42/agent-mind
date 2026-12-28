@@ -12,18 +12,6 @@ use std::time::{Duration, Instant, SystemTime};
 /// Until a transcript that could not be read is tried again.
 pub const RETRY: Duration = Duration::from_secs(60);
 
-pub const AGENTS: [Agent; 9] = [
-    Agent::Claude,
-    Agent::Codex,
-    Agent::OpenCode,
-    Agent::Copilot,
-    Agent::Antigravity,
-    Agent::Kiro,
-    Agent::Cursor,
-    Agent::Grok,
-    Agent::Cline,
-];
-
 #[derive(Clone, PartialEq, Debug, Default)]
 pub struct Import {
     pub agents: Vec<Imported>,
@@ -125,7 +113,7 @@ pub fn agents(conn: &Connection) -> rusqlite::Result<Vec<Imported>> {
         .query_map([], |r| Ok((Agent::of_source(&r.get::<_, String>(0)?).name(), r.get(1)?)))?
         .collect::<rusqlite::Result<HashSet<(&str, String)>>>()?;
     let mut at = conn.prepare("SELECT max(CAST(value AS INTEGER)) FROM meta WHERE key = 'imported:' || ?1")?;
-    AGENTS
+    Agent::ALL
         .into_iter()
         .map(|agent| {
             let sessions = sessions.iter().filter(|(name, _)| *name == agent.name()).count();

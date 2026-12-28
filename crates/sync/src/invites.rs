@@ -18,7 +18,6 @@ use tokio::time::error::Elapsed;
 use tokio::time::{sleep, timeout};
 
 pub(crate) const INVITE_PREFIX: &str = "agentmind-";
-/// How long an invite works.
 pub const INVITE_LIFE: Duration = Duration::from_secs(10 * 60);
 /// For the first contact with a relay, without which an invite works on the same network only. iroh alone looks for one for
 /// 3 seconds, and connects after that.

@@ -82,9 +82,8 @@ impl Asked {
 }
 
 impl Store {
-    /// All of it for an agent that looks at a session by its id or by what its person calls it, with the last `messages` if
-    /// it wants them, or at a piece of work that it gave one. When the name is not clear, the sessions that it can mean. `me` is the agent's own id of the session
-    /// that looks.
+    /// For an agent that names a session by its id or as its person calls it, or a piece of work that it gave one.
+    /// When the name is not clear, the sessions that it can mean. `me` is the agent's own id of the session that looks.
     pub fn read(&self, session: &str, messages: Option<u32>, me: &str, program: &str) -> Result<String> {
         if let Some(number) = tells::number(session) {
             return self.tell(number, me, program);
@@ -176,7 +175,7 @@ impl Store {
             None => self.my_name()?.filter(|_| !size.here).unwrap_or_else(|| "this computer".into()),
         };
         out += &format!("project: {}\ncomputer: {}\n", line(&project, 120), line(&computer, 100));
-        out += &format!("provider: {}\nstate: {state}\n", agent.map_or("unknown", super::find::provider));
+        out += &format!("provider: {}\nstate: {state}\n", agent.map_or("unknown", Agent::title));
         let does = match here.and(agent).zip(path.as_deref()) {
             Some((agent, path)) => does(agent, path),
             None => states.as_ref().and_then(|states| states.does.get(&id)).cloned().unwrap_or_default(),

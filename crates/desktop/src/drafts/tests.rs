@@ -1,5 +1,5 @@
 use super::*;
-use crate::app::{Choice, Given, Mode, Model, Modes, Pick};
+use crate::app::{Choice, Given, Mode, Model, Modes, Pick, QUOTED};
 use crate::graph::{Session, State};
 use crate::kept::tests::session;
 
@@ -25,20 +25,7 @@ fn a_draft_keeps_its_pictures_over_a_restart_and_the_conversation_finds_it_by_it
 }
 
 fn row(id: i64, text: &str) -> Followup {
-    Followup {
-        id,
-        text: text.into(),
-        from: None,
-        failed: None,
-        unsure: false,
-        sending: false,
-        given: None,
-        hidden: false,
-        editable: true,
-        to: None,
-        at: Some(0),
-        until: None,
-    }
+    Followup { id, text: text.into(), editable: true, at: Some(0), ..Followup::default() }
 }
 
 fn asked(all: &[(i64, &str)]) -> Vec<(i64, Arc<str>)> {
@@ -346,7 +333,7 @@ fn a_restart_keeps_the_texts_and_their_chips_but_no_secret() {
     drafts.named.insert("@src/cart.rs".into(), Named::File("src/cart.rs".into()));
     drafts.named.insert("@Fix".into(), Named::Session { id: "x".into(), about: Some("made up".into()) });
     drafts.leave("s", "in @src/cart.rs".into(), Vec::new(), false, Choice::default(), 0);
-    let handed = |name: &str| Some(Handed { name: name.into(), id: "session:x".into(), about: None });
+    let handed = |name: &str| Some(Mentioned { name: name.into(), id: "session:x".into(), about: None });
     drafts.handed = handed("@Fix");
     assert_eq!(drafts.kept().handed, None, "no text names it any more");
     drafts.handed = handed("@src/cart.rs");

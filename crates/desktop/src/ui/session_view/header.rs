@@ -41,7 +41,7 @@ impl SessionView {
         )
     }
 
-    /// Shows or hides the changes. It is in the row of tabs, and in the header while there are no tabs.
+    /// In the row of tabs, and in the header while there are none.
     pub(super) fn toggle(&self, window: &Window, cx: &mut Context<Self>) -> Stateful<Div> {
         let words = match (self.narrow(window), self.changes_seen(window)) {
             (true, true) if self.task.is_some() => "Show the task",

@@ -45,7 +45,7 @@ pub struct Batch {
 }
 
 impl Store {
-    /// Where to resume reading a peer. Fails for a computer that is not in the team.
+    /// Fails for a computer that is not in the team.
     pub fn cursor(&self, peer: &str) -> Result<i64> {
         self.conn.query_row("SELECT cursor FROM computer WHERE id = ?1 AND NOT removed", [peer], |r| r.get(0))
     }

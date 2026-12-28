@@ -217,8 +217,7 @@ pub struct Folder {
 }
 
 impl Graph {
-    /// Every session, latest activity first. Follow-ups are left for the caller to count.
-    /// `App::overview` fills in what they do.
+    /// Every session, latest activity first. `App::overview` fills in what they do, and their follow-ups.
     pub fn sessions(&self, live: &LiveMap) -> Result<Vec<Session>> {
         let store = self.list();
         let (sources, logins) = (sources(&store.conn)?, accounts::by_session(&store.conn)?);

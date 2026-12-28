@@ -124,7 +124,7 @@ fn a_transcript_holds_the_session_and_its_sub_agents() {
         assert_eq!(steps("I look."), []);
         assert!(record(&store.conn, "subagent:c1/b2").unwrap().unwrap().output("s").unwrap().is_some());
         assert_eq!(transcripts(&store.conn, "subagent:c1/a-1").unwrap().0.len(), 1);
-        assert_eq!(edits::wrote(&store.conn, &["session:c1".into()]).unwrap().read().unwrap().len(), 1);
+        assert_eq!(edits::wrote(&store.conn, &["session:c1".into()]).unwrap().read(str::to_string).unwrap().len(), 1);
         assert!(usage::of(&store.conn, "session:c1").unwrap().is_none());
 
         write(&all[..6]);
