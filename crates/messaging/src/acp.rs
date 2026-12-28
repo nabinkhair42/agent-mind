@@ -64,6 +64,7 @@ pub fn version(agent: Agent) -> Option<Res<String>> {
 pub fn start(data: &Path, agent: Agent, folder: &Path, from: Option<&str>, text: &str, choice: &Choice) -> Res<String> {
     let provider = provider(agent).ok_or("AgentMind cannot start this agent.")?;
     let session = Session::open(
+        data,
         provider,
         folder,
         from.map_or(Opens::New, Opens::Copy),
@@ -138,7 +139,8 @@ pub fn send(store: &Store, data: &Path, live: &LiveSession, followup: &Claimed, 
             if again.is_none() {
                 provider.alone(data, &live.session, Path::new(&path))?;
             }
-            let session = Session::open(provider, folder, Opens::Old(&live.session), free && provider.opens_free())?;
+            let session =
+                Session::open(data, provider, folder, Opens::Old(&live.session), free && provider.opens_free())?;
             begin(data, &session).inspect_err(|_| {
                 session.close();
             })?;
@@ -263,7 +265,7 @@ pub fn models(data: &Path, agent: Agent) -> Res<Vec<Model>> {
         return Ok(known);
     }
     std::fs::create_dir_all(provider::notes(data))?;
-    let session = Session::open(provider, &provider::notes(data), Opens::New, false)?;
+    let session = Session::open(data, provider, &provider::notes(data), Opens::New, false)?;
     note_copies(data, &session);
     let models = session.models();
     session.forget();

@@ -75,6 +75,8 @@ pub enum Steers {
     Asks,
     /// By another one, which only Copilot has. A second prompt would cut its turn off.
     Injects,
+    /// By a third one, which only Grok Build has.
+    Interjects,
     /// As the next prompt.
     Prompts,
 }
@@ -102,6 +104,7 @@ impl Provider {
     pub fn steers(&self, hello: &Value) -> Steers {
         match self.agent {
             Agent::Kiro => Steers::Asks,
+            Agent::Grok => Steers::Interjects,
             Agent::Antigravity => Steers::Prompts,
             Agent::Copilot if hello["_meta"]["steering"]["supported"] == true => Steers::Injects,
             _ => Steers::No,

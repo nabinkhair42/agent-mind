@@ -38,7 +38,7 @@ pub struct Fact {
     /// Its turn can be stopped from here, and its questions answered.
     pub stops: bool,
     pub answers: bool,
-    /// The commands that go on in the background, each in a few words. Only Claude Code says it so far.
+    /// The commands that go on in the background, each in a few words. Claude Code, Grok Build and Antigravity say it.
     pub behind: Vec<String>,
 }
 

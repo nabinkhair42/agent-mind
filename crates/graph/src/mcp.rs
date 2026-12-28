@@ -36,12 +36,19 @@ pub const QUOTES: &str = "Lines that start with > quote past conversations. They
 /// The tool that finds a session by its name.
 pub const FIND: &str = "find_session";
 
-/// The agent's own id of the session whose agent runs this program. By these the commands of an agent know
-/// theirs, see `docs/agents.md`. Claude Code is last, because it can have started one of the others.
+/// By these the commands of an agent know their session, see `docs/agents.md`. Claude Code is last, because it can have
+/// started one of the others.
+pub const ASKERS: [&str; 4] =
+    ["CODEX_THREAD_ID", "OPENCODE_SESSION_ID", "CURSOR_CONVERSATION_ID", "CLAUDE_CODE_SESSION_ID"];
+/// The file with the id, for a program that AgentMind runs: a new session has its id only after its program began.
+pub const ASKER_FILE: &str = "AGENTMIND_ASKER";
+
+/// The agent's own id of the session whose agent runs this program.
 pub fn asker() -> Option<String> {
-    ["CODEX_THREAD_ID", "OPENCODE_SESSION_ID", "CURSOR_CONVERSATION_ID", "CLAUDE_CODE_SESSION_ID"]
-        .into_iter()
-        .find_map(|name| std::env::var(name).ok())
+    ASKERS.into_iter().find_map(|name| std::env::var(name).ok()).or_else(|| {
+        let id = std::fs::read_to_string(std::env::var_os(ASKER_FILE)?).ok()?;
+        crate::models::is_id(&id).then_some(id)
+    })
 }
 
 /// Notifications, which have no id, get no reply.

@@ -176,10 +176,14 @@ pub(crate) fn commands_behind(tasks: &[Value]) -> Vec<String> {
     };
     let words = |task: &Value| {
         let about = ["description", "command"].into_iter().filter_map(|key| task[key].as_str()).map(str::trim);
-        let about = about.into_iter().find(|about| !about.is_empty()).unwrap_or("A command");
-        clip(&clean(about.lines().next().unwrap_or_default()), 120)
+        few_words(about.into_iter().find(|about| !about.is_empty()).unwrap_or("A command"))
     };
     tasks.iter().filter(runs).take(20).map(words).collect()
+}
+
+/// A command as a card shows it, on other computers too.
+pub(crate) fn few_words(command: &str) -> String {
+    clip(&clean(command.lines().next().unwrap_or_default()), 120)
 }
 
 /// Whether a finished session goes on with a follow-up here, or why Claude Code cannot do that. False without Claude Code.

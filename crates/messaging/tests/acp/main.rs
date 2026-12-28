@@ -249,7 +249,7 @@ fn sessions_run_over_the_protocol() {
             page.try_iter().find_map(|did| if let Did::Turn(turn) = did { Some(turn) } else { None })
         });
         let later = enqueue(&store, session, "later").unwrap();
-        if matches!(agent, Agent::Kiro | Agent::Copilot) {
+        if matches!(agent, Agent::Kiro | Agent::Copilot | Agent::Grok) {
             assert!(live_sessions(&store, &homes, agent).unwrap()[0].joins);
             send_now(&store, session, later).unwrap();
             deliver(&store, &homes, agent).unwrap();
@@ -406,6 +406,33 @@ fn sessions_run_over_the_protocol() {
             assert_eq!((has(name, "prompt Continue"), status(session).as_str()), (before + 1, "sent"));
             next();
         }
+        // What it does without anybody is a turn too: it can ask, and be stopped.
+        if agent == Agent::Antigravity {
+            let chosen = has(name, "chosen yes");
+            enqueue(&store, session, "later").unwrap();
+            deliver(&store, &homes, agent).unwrap();
+            wait_for("it asks", || {
+                live_sessions(&store, &homes, agent).unwrap().into_iter().find(|live| live.needs_you.is_some())
+            });
+            let (mut turn, mut asked) = (None, None);
+            for did in hear(&homes, agent, session).iter() {
+                match did {
+                    Did::Turn(name) => turn = Some(name),
+                    Did::Wants(wants) => asked = Some(wants.id),
+                    _ => {}
+                }
+                if asked.is_some() {
+                    break;
+                }
+            }
+            permit(&store, &homes, session, &asked.unwrap(), &Answer::Allow).unwrap();
+            wait_for("it hears the yes", || (has(name, "chosen yes") > chosen).then_some(()));
+            let busy = || live_sessions(&store, &homes, agent).unwrap().first().and_then(|live| live.busy);
+            assert_eq!(busy(), Some(true), "it says nothing about an end");
+            stop(&store, &homes, session, &turn.unwrap()).unwrap();
+            assert_eq!(busy(), Some(false));
+            next();
+        }
         // One that does not listen is stopped with its program, and that is no error.
         if agent == Agent::Kiro {
             enqueue(&store, session, "deaf").unwrap();
@@ -463,7 +490,16 @@ fn sessions_run_over_the_protocol() {
         steps::record(&read.conn, "session:made-cursor").unwrap().unwrap().output(&steps[0].id).unwrap().unwrap();
     assert_eq!(output.text.as_deref(), Some("cart.rs"));
 
+    // The commands of each agent know which session is theirs.
+    let askers = got("askers");
+    for (_, _, session, ..) in &all {
+        assert!(askers.contains(&format!("{session} {session}")), "{session}: {askers:?}");
+    }
+    assert!(askers.iter().all(|line| line.split_once(' ').is_some_and(|(own, asker)| own == asker)), "{askers:?}");
+
     end_ours();
+    let left = || fs::read_dir(root.join("acp/askers")).unwrap().count();
+    wait_for("the notes to go with their programs", || (left() == 0).then_some(()));
     drop(store);
     // Windows does not remove a program that has only just ended.
     let _ = fs::remove_dir_all(root);

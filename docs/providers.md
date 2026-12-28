@@ -11,7 +11,7 @@ The goal is one row of "yes" for every feature. "no" means not built yet, "impos
 | Choose between saved accounts in AgentMind | yes¹⁹ | yes¹⁹ | no¹⁹ | no¹⁹ | no¹⁹ | no¹⁹ | no¹⁹ | no¹⁹ | no¹⁹ | no¹⁹ |
 | Send a follow-up | yes | yes | yes | yes | yes | yes | yes | yes | yes | no¹⁸ |
 | Go on with a finished session from "My device" | yes | yes | yes | yes | yes | yes | yes | yes | yes | no¹⁸ |
-| Send now, into the running turn | yes | yes | yes | yes | yes | impossible¹ | yes | yes | no¹ | no¹⁸ |
+| Send now, into the running turn | yes | yes | yes | yes | yes | impossible¹ | yes | yes | yes¹ | no¹⁸ |
 | Stop | yes | yes | yes | yes | yes | yes | yes | yes | yes | no¹⁸ |
 | Choose model and strength where offered²⁰ | yes | yes | yes | yes | yes | yes | yes | yes | yes | no¹⁸ |
 | Choose the mode | yes | yes | yes | yes | yes | yes | yes | yes | no¹³ | no¹⁸ |
@@ -41,7 +41,7 @@ Copilot in a terminal, Cursor, Antigravity, Kiro and Grok Build each have a serv
 
 The notes in the table:
 
-- ¹ In Cursor a second message ends the running turn, so it waits instead. For Grok Build only the guide of version 1 says what a second prompt does.
+- ¹ In Cursor a second message ends the running turn, so it waits instead. Grok Build takes words by `_x.ai/interject`, but no pictures. That and its answers were recorded with the real 2.0.25; AgentMind's part was tried with a stand-in.
 - ² Of Antigravity and Kiro when the turn is over, as [other programs that read their files](agents.md#transcripts) say, never tried with a real one. The files of version 2 of Grok Build do not say what came back from a tool, and AgentMind does not open a session just to show a step.
 - ³ Cursor and Antigravity do not write tokens down, and Kiro counts credits. Antigravity's server tells those of a turn, but not of the turns before, so a sum would be wrong.
 - ⁴ A new task for Copilot goes to its program `copilot`, which needs no open window. Where that is not installed, VS Code takes it, and has to run.

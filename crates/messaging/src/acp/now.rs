@@ -11,15 +11,24 @@ use super::told::{answers, output, permission, tool};
 use crate::delivery::UNSURE;
 use crate::line::Heard;
 use crate::link::Failed;
-use crate::{Command, What as Happened, cut_off};
+use crate::{Agent, Command, What as Happened, cut_off};
 use agentmind::live::{Answer, Did, Permission, now};
 use agentmind::models::is_id;
 use agentmind::steps::Kind;
 use serde_json::{Value, json};
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::hash::{BuildHasher, Hasher, RandomState};
 use std::path::PathBuf;
-use std::time::Instant;
+use std::time::{Duration, Instant};
+
+/// What still comes this soon after a turn belongs to it.
+const AFTERMATH: Duration = Duration::from_secs(1);
+/// A turn that the agent began by itself has no sure end. It counts as over after so long without a word, and while a tool
+/// runs after the longer time, because a server that it started never ends.
+const QUIET: Duration = Duration::from_secs(12);
+const AT_WORK: Duration = Duration::from_secs(10 * 60);
+/// Copilot tells of a command in the background only that it began, so its program is kept so long for it.
+const SERVES: Duration = Duration::from_secs(12 * 3600);
 
 /// What the graph of this computer has to know about a session, see `acp::settle`.
 #[derive(Debug, PartialEq)]
@@ -112,6 +121,10 @@ pub struct Now {
     /// The name of the turn that runs.
     pub turn: Option<String>,
     turns: u64,
+    /// The agent began the turn by itself, for example because a command in the background ended.
+    pub own: bool,
+    /// When it told something last.
+    pub sign: Instant,
     /// Somebody ends the turn.
     pub stops: bool,
     /// AgentMind itself ends the program.
@@ -121,11 +134,15 @@ pub struct Now {
     pub prompts: HashMap<u64, Prompt>,
     /// The last prompt that failed.
     pub failed: Option<(u64, Failed)>,
-    /// The follow-ups that Kiro has for the running turn, by its own ids. None: it read one that nobody named yet.
+    /// The follow-ups that Kiro or Grok Build has for the running turn, by its own ids. None: it read one that nobody named yet.
     steered: HashMap<String, Option<String>>,
     /// What waits for the person, by our ids.
     asks: HashMap<String, Asked>,
     tools: HashMap<String, Value>,
+    /// The commands that go on in the background, by their ids, each in a few words.
+    pub behind: BTreeMap<String, String>,
+    /// When one began of which nobody hears the end.
+    began_behind: Option<Instant>,
     piece: Option<Piece>,
     pieces: u64,
     pub heard: Heard,
@@ -151,6 +168,8 @@ impl Now {
             commands: Vec::new(),
             turn: None,
             turns: 0,
+            own: false,
+            sign: Instant::now(),
             stops: false,
             closes: false,
             data: None,
@@ -159,6 +178,8 @@ impl Now {
             steered: HashMap::new(),
             asks: HashMap::new(),
             tools: HashMap::new(),
+            behind: BTreeMap::new(),
+            began_behind: None,
             piece: None,
             pieces: 0,
             heard: Heard::default(),
@@ -180,11 +201,38 @@ impl Now {
     }
 
     pub fn begin(&mut self) {
-        self.turns += 1;
-        (self.failed, self.stops) = (None, false);
         if let Some(data) = &self.data {
             cut_off::runs(data, self.provider.agent, &self.id, false);
         }
+        self.turns();
+    }
+
+    /// The agent works without a prompt of anybody. False when this is only the rest of a turn.
+    pub fn wakes(&mut self) -> bool {
+        if self.last.elapsed() > AFTERMATH {
+            self.begins_own();
+        }
+        self.turn.is_some()
+    }
+
+    fn begins_own(&mut self) {
+        if self.turn.is_none() && !self.replays && !self.id.is_empty() {
+            self.turns();
+            self.own = true;
+        }
+    }
+
+    /// Ends a turn of its own that has gone quiet. A question to the person keeps it.
+    pub fn quiets(&mut self) {
+        let works = self.tools.values().any(|call| call["over"] != true);
+        if self.own && self.asks.is_empty() && self.sign.elapsed() > if works { AT_WORK } else { QUIET } {
+            self.end();
+        }
+    }
+
+    fn turns(&mut self) {
+        self.turns += 1;
+        (self.failed, self.stops, self.sign) = (None, false, Instant::now());
         let name = format!("acp-{}", self.turns);
         self.turn = Some(name.clone());
         self.heard.clear();
@@ -192,7 +240,7 @@ impl Now {
         self.tell(Did::Turn(name));
     }
 
-    /// Only a turn is told. What an agent does by itself in between has no end that anybody would hear of.
+    /// Only a turn is told.
     fn tell(&mut self, did: Did) {
         if self.turn.is_some() {
             self.heard.tell(did, now());
@@ -218,6 +266,10 @@ impl Now {
 
     pub fn update(&mut self, update: &Value) {
         let kind = update["sessionUpdate"].as_str().unwrap_or_default();
+        self.sign = Instant::now();
+        if matches!(kind, "agent_message_chunk" | "agent_thought_chunk" | "tool_call") {
+            self.wakes();
+        }
         match kind {
             "available_commands_update" => {
                 let command = |one: &Value| {
@@ -255,10 +307,7 @@ impl Now {
                 }
                 let about = &update["_meta"]["kiro"];
                 if about["kind"] == "steering_injected" {
-                    match self.steered.remove(about["messageId"].as_str().unwrap_or_default()) {
-                        Some(key) => self.notes.extend(key.map(Note::Read)),
-                        None => drop(self.steered.insert(about["messageId"].as_str().unwrap_or_default().into(), None)),
-                    }
+                    self.injected(about["messageId"].as_str().unwrap_or_default());
                 }
             }
             "user_message_chunk"
@@ -291,7 +340,43 @@ impl Now {
         }
     }
 
-    /// Kiro has a follow-up for the running turn. It may have read it already.
+    /// What only Grok Build tells. Returns what the requests get that nobody answers any more.
+    pub fn grok(&mut self, method: &str, params: &Value) -> Vec<Given> {
+        let text = |value: &Value| value.as_str().filter(|text| !text.is_empty()).map(String::from);
+        let update = &params["update"];
+        match update["sessionUpdate"].as_str() {
+            // Too late for the turn that ran, it becomes one of its own, so the agent has it either way.
+            None if method == "_x.ai/session/steer_settled" => {
+                self.injected(params["interjectionId"].as_str().unwrap_or_default());
+            }
+            None if method == "_x.ai/queue/changed" && params["runningPromptId"].is_string() => self.begins_own(),
+            Some("task_backgrounded") => {
+                let about = text(&update["description"]).or_else(|| text(&update["command"]));
+                self.behind.extend(text(&update["task_id"]).zip(about));
+            }
+            Some("task_completed") => {
+                self.behind.remove(update["task_snapshot"]["task_id"].as_str().unwrap_or_default());
+            }
+            Some("turn_completed") if self.own => return self.end(),
+            _ => {}
+        }
+        Vec::new()
+    }
+
+    /// Whether something that its agent started needs the program.
+    pub fn serves(&self) -> bool {
+        !self.behind.is_empty() || self.began_behind.is_some_and(|at| at.elapsed() < SERVES)
+    }
+
+    /// The agent has read the follow-up with this id of its own. That can come before it names the id.
+    fn injected(&mut self, id: &str) {
+        match self.steered.remove(id) {
+            Some(key) => self.notes.extend(key.map(Note::Read)),
+            None => drop(self.steered.insert(id.into(), None)),
+        }
+    }
+
+    /// The agent has a follow-up for the running turn. It may have read it already.
     pub fn steered(&mut self, id: &str, key: &str) {
         match self.steered.remove(id) {
             Some(None) => self.notes.push(Note::Read(key.into())),
@@ -360,6 +445,10 @@ impl Now {
         }
         let failed = call["status"] == "failed";
         if failed || call["status"] == "completed" {
+            self.behind.remove(&id);
+            if !failed && self.provider.agent == Agent::Copilot && call["rawInput"]["mode"] == "async" {
+                self.began_behind = Some(Instant::now());
+            }
             self.tools.entry(id.clone()).and_modify(|call| call["over"] = true.into());
             self.write_down(&id, &call, failed);
             self.tell(if failed { Did::Fails { id, output: output(&call) } } else { Did::Ends(id) });
@@ -448,7 +537,7 @@ impl Now {
     /// The program is gone, and the turn with it. `code` is how it ended, when it said so.
     pub fn lost(&mut self, code: Option<i32>) {
         if !self.stops {
-            let begun = self.prompts.values().any(|prompt| prompt.waits.is_none());
+            let begun = self.own || self.prompts.values().any(|prompt| prompt.waits.is_none());
             let why = format!("{} ended in the middle of this.", self.provider.name);
             self.notes.extend(begun.then_some(Note::Failed(why)));
             let unread =
@@ -462,6 +551,7 @@ impl Now {
         let code = code.map_or(String::new(), |code| format!("code {code}"));
         self.notes.push(Note::Log(Happened::ProgramEnded, code));
         self.end();
+        self.behind.clear();
         self.gone = true;
         self.heard.leave();
     }
@@ -472,12 +562,22 @@ impl Now {
         self.whole();
         let open: Vec<_> = self.tools.drain().filter(|(_, call)| call["over"] != true).collect();
         open.iter().for_each(|(id, call)| self.write_down(id, call, false));
+        // Only for Antigravity such a command goes on, and there a stop ends all of them.
+        if self.provider.agent == Agent::Antigravity {
+            if self.stops {
+                self.behind.clear();
+            } else {
+                let goes_on = open.iter().map(|(id, call)| (id.clone(), tool(call)));
+                self.behind
+                    .extend(goes_on.filter_map(|(id, (kind, about))| (kind == Kind::Ran).then_some((id, about))));
+            }
+        }
         let asks = self.withdraw();
         self.tell(Did::Over);
         if let Some(log) = self.log.as_ref().filter(|_| ran) {
             log.ends();
         }
-        (self.turn, self.last) = (None, Instant::now());
+        (self.turn, self.own, self.last) = (None, false, Instant::now());
         self.heard.clear();
         asks
     }
@@ -501,4 +601,75 @@ fn tool_id(id: &Value) -> String {
         .chars()
         .map(|c| if c.is_ascii_graphic() && c != '"' && c != '\\' { c } else { '_' })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::acp::provider::provider;
+
+    #[test]
+    fn what_the_agent_does_by_itself_is_a_turn_until_it_falls_silent() {
+        let ago = |time: Duration| Instant::now().checked_sub(time).unwrap();
+        let says = json!({"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "Built"}});
+        let uses = json!({"sessionUpdate": "tool_call", "toolCallId": "t", "status": "in_progress"});
+        let mut now = Now::new(provider(Agent::Grok).unwrap(), false);
+        now.id = "a".into();
+        now.update(&says);
+        assert_eq!((now.turn.is_none(), now.own), (true, false), "the rest of the turn before");
+        now.last = ago(AFTERMATH * 2);
+        now.update(&says);
+        assert_eq!((now.turn.is_some(), now.own), (true, true));
+        now.update(&uses);
+        now.sign = ago(QUIET * 2);
+        now.quiets();
+        assert!(now.turn.is_some(), "its tool still runs");
+        now.asked(&json!(1), &json!({"toolCall": {"toolCallId": "t"}, "options": []}));
+        now.sign = ago(AT_WORK * 2);
+        now.quiets();
+        assert!(now.turn.is_some(), "it waits for the person");
+        now.withdraw();
+        now.quiets();
+        assert_eq!((now.turn.is_none(), now.own), (true, false));
+    }
+
+    #[test]
+    fn a_command_in_the_background_keeps_the_program() {
+        // As Grok Build 2.0.25 told it.
+        let mut now = Now::new(provider(Agent::Grok).unwrap(), false);
+        now.id = "a".into();
+        let told = |now: &mut Now, update: Value| now.grok("_x.ai/session_notification", &json!({"update": update}));
+        told(
+            &mut now,
+            json!({"sessionUpdate": "task_backgrounded", "task_id": "t", "command": "npm run dev", "description": "Dev server"}),
+        );
+        assert_eq!((now.serves(), now.behind.values().next().map(String::as_str)), (true, Some("Dev server")));
+        told(
+            &mut now,
+            json!({"sessionUpdate": "task_completed", "task_snapshot": {"task_id": "t", "exit_code": 4}, "will_wake": true}),
+        );
+        assert!(!now.serves());
+        now.last = Instant::now().checked_sub(AFTERMATH * 2).unwrap();
+        now.wakes();
+        told(&mut now, json!({"sessionUpdate": "turn_completed", "prompt_id": "task-completed-t"}));
+        assert!(now.turn.is_none());
+
+        // The tool of a daemon has no end when the turn of Antigravity ends, and a stop ends it.
+        let uses = |status: &str| json!({"sessionUpdate": "tool_call_update", "toolCallId": "t", "kind": "execute", "status": status, "rawInput": {"CommandLine": "npm run dev"}});
+        for stops in [false, true] {
+            let mut now = Now::new(provider(Agent::Antigravity).unwrap(), false);
+            now.begin();
+            now.update(&uses("in_progress"));
+            now.stops = stops;
+            now.end();
+            assert_eq!(now.behind.values().collect::<Vec<_>>(), if stops { vec![] } else { vec!["npm run dev"] });
+            now.update(&uses("completed"));
+            assert!(!now.serves());
+        }
+        let mut now = Now::new(provider(Agent::Copilot).unwrap(), false);
+        now.begin();
+        now.update(&json!({"sessionUpdate": "tool_call", "toolCallId": "t", "kind": "execute", "status": "completed", "rawInput": {"command": "npm run dev", "mode": "async"}}));
+        now.end();
+        assert!(now.serves() && now.behind.is_empty(), "nobody knows when it ends, so nothing is said about it");
+    }
 }

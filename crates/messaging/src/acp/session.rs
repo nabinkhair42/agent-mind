@@ -3,20 +3,22 @@
 
 use super::log::Log;
 use super::now::{Note, Now, Prompt, What};
-use super::provider::{Provider, Steers};
+use super::provider::{Provider, Steers, notes};
 use crate::agents::{QUICK, SLOW};
+use crate::claude::few_words;
 use crate::delivery::{Claimed, Sent, UNSURE};
 use crate::line::{Line, Timed};
 use crate::link::{Failed, Link, answer};
 use crate::pipe::Pipe;
 use crate::queue::offered;
-use crate::{Agent, Command, LiveSession, Res, is_id};
+use crate::{Agent, Command, LiveSession, Res, is_id, local};
 use agentmind::live::{Answer, now};
+use agentmind::mcp::{ASKER_FILE, ASKERS};
 use agentmind::models::{Choice, Model};
 use agentmind::modes::{self, Modes};
 use agentmind::store::{Store, held};
 use serde_json::{Value, json};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::mpsc::Receiver;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
@@ -25,6 +27,8 @@ use std::time::{Duration, Instant};
 const IDLE: Duration = Duration::from_secs(5 * 60);
 /// How long a stop waits for the end of the turn. After that the program is ended.
 const STOPS: Duration = Duration::from_secs(6);
+/// How long an agent says nothing more after a stop, before that is believed.
+const SILENT: Duration = Duration::from_millis(1500);
 /// How long the commands may take to come after a session began.
 const LISTS: Duration = Duration::from_secs(2);
 
@@ -41,6 +45,8 @@ pub struct Session {
     pub provider: &'static Provider,
     link: Link,
     cwd: String,
+    /// Holds the id of the session for the commands of its agent, as long as the program runs.
+    asker: PathBuf,
     started_at: i64,
     now: Mutex<Now>,
     /// Wakes those who wait for something in `now`.
@@ -48,22 +54,37 @@ pub struct Session {
 }
 
 impl Session {
-    /// Starts the program, and in it a session in `folder`. `free` is for the mode without checks. Can take a minute.
-    pub fn open(provider: &'static Provider, folder: &Path, what: Opens, free: bool) -> Res<Arc<Self>> {
+    /// Starts the program, and in it a session in `folder`. `data` is AgentMind's own folder, and `free` is for the mode
+    /// without checks. Can take a minute.
+    pub fn open(data: &Path, provider: &'static Provider, folder: &Path, what: Opens, free: bool) -> Res<Arc<Self>> {
+        let asker = notes(data).join("askers").join(local::uuid()?);
         let setup = |command: &mut std::process::Command| {
             command.args(provider.args).args(if free { provider.freeing() } else { &[] }).current_dir(folder);
+            // Those of another agent, in whose terminal AgentMind may have been started, would name the wrong session.
+            for name in ASKERS {
+                command.env_remove(name);
+            }
+            command.env(ASKER_FILE, &asker);
             Ok(())
         };
         let (pipe, output) = Pipe::open(&provider.place(), &setup, |_| {})?;
         let link = Link::new(pipe, true);
         let (cwd, news) = (folder.to_string_lossy().into_owned(), Condvar::new());
-        let session =
-            Arc::new(Self { provider, link, cwd, started_at: now(), now: Mutex::new(Now::new(provider, free)), news });
+        let session = Arc::new(Self {
+            provider,
+            link,
+            cwd,
+            asker,
+            started_at: now(),
+            now: Mutex::new(Now::new(provider, free)),
+            news,
+        });
         let reader = session.clone();
         std::thread::spawn(move || {
             reader.link.read(output, |message| reader.hear(message));
             let mut now = held(&reader.now);
             now.lost(reader.link.code());
+            let _ = std::fs::remove_file(&reader.asker);
             reader.news.notify_all();
         });
         session.begin(what).inspect_err(|_| {
@@ -111,8 +132,9 @@ impl Session {
         };
         // So it finds other sessions as all agents do, and nothing in the person's settings changes.
         let home = std::env::var("AGENTMIND_HOME").ok().map(|home| json!({"name": "AGENTMIND_HOME", "value": home}));
+        let home = home.into_iter().chain([json!({"name": ASKER_FILE, "value": self.asker})]);
         let ours = crate::claude::server().map(
-            |program| json!({"name": "agentmind", "command": program, "args": ["mcp"], "env": Vec::from_iter(home)}),
+            |program| json!({"name": "agentmind", "command": program, "args": ["mcp"], "env": home.collect::<Vec<_>>()}),
         );
         let mut params = json!({"cwd": self.cwd, "mcpServers": Vec::from_iter(ours)});
         if let Some(from) = from {
@@ -133,6 +155,15 @@ impl Session {
         }
         now.named(&opened);
         now.last = Instant::now();
+        // Only a notice needs it, so the session goes on without.
+        let noted = self
+            .asker
+            .parent()
+            .map_or(Ok(()), std::fs::create_dir_all)
+            .and_then(|()| std::fs::write(&self.asker, &now.id));
+        if let Err(e) = noted {
+            eprintln!("agentmind: the id of a session was not noted: {e}");
+        }
         Ok(())
     }
 
@@ -160,14 +191,18 @@ impl Session {
             Some("session/update") if now.id.is_empty() || params["sessionId"] == *now.id => {
                 now.update(&params["update"])
             }
-            Some("session/request_permission") if now.turn.is_some() => now.asked(id, params),
-            // Nobody is asked, because no page shows a session that rests.
+            Some("session/request_permission") if now.wakes() => now.asked(id, params),
+            // Its turn is over.
             Some("session/request_permission") => self.link.answer(id, json!({"outcome": {"outcome": "cancelled"}})),
             Some("elicitation/create") => {
-                let ours = now.turn.is_some() && params["sessionId"] == *now.id;
+                let ours = params["sessionId"] == *now.id && now.wakes();
                 if !(ours && now.elicits(id, params)) {
                     self.link.answer(id, json!({"action": "cancel"}));
                 }
+            }
+            Some(method) if id.is_null() && method.starts_with("_x.ai/") && params["sessionId"] == *now.id => {
+                let given = now.grok(method, params);
+                given.into_iter().for_each(|given| self.link.answer(&given.request, given.result));
             }
             Some(_) if !id.is_null() => self.link.unknown(id),
             Some(_) => {}
@@ -218,6 +253,9 @@ impl Session {
         offered(text, || self.wait(LISTS, |now| !now.commands.is_empty()).commands.clone())?;
         let number = {
             let mut now = held(&self.now);
+            if now.own {
+                now.end().into_iter().for_each(|given| self.link.answer(&given.request, given.result));
+            }
             now.begin();
             self.prompt(&mut now, text, pictures, key, false)?
         };
@@ -245,6 +283,8 @@ impl Session {
             now.end();
             return Err(format!("Nothing was sent: {}", self.provider.why(failed, "take this")).into());
         }
+        // The answer to the prompt is its end now.
+        now.own = false;
         Ok(number)
     }
 
@@ -273,8 +313,21 @@ impl Session {
                     _ => Err(UNSURE.into()),
                 }
             }
-            Steers::Asks if !pictures.is_empty() => {
-                Err("Kiro takes no pictures into a running turn. Send this without them, or after the turn.".into())
+            Steers::Asks | Steers::Interjects if !pictures.is_empty() => Err(format!(
+                "{} takes no pictures into a running turn. Send this without them, or after the turn.",
+                self.provider.name
+            )
+            .into()),
+            Steers::Interjects => {
+                let params = json!({"sessionId": now.id, "text": text, "interjectionId": key});
+                drop(now);
+                let taken =
+                    self.link.call("_x.ai/interject", params, QUICK).map_err(|failed| self.not_taken(failed))?;
+                if taken["result"]["status"] != "queued" {
+                    return Err(UNSURE.into());
+                }
+                held(&self.now).steered(key, key);
+                Ok(true)
             }
             Steers::Asks => {
                 let params = json!({"sessionId": now.id, "message": text});
@@ -337,7 +390,8 @@ impl Line for Session {
     }
 
     fn live(&self) -> LiveSession {
-        let now = held(&self.now);
+        let mut now = held(&self.now);
+        now.quiets();
         let (busy, joins, asks) = (now.turn.is_some(), now.steers != Steers::No, now.asks());
         LiveSession {
             agent: self.provider.agent,
@@ -370,7 +424,17 @@ impl Line for Session {
             self.link.tell("session/cancel", json!({"sessionId": now.id}));
             now.withdraw().into_iter().for_each(|given| self.link.answer(&given.request, given.result));
         }
-        if runs(&self.wait(STOPS, |now| !runs(now))) {
+        // Nothing answers the end of a turn that the agent began by itself, so it only falls silent.
+        let begun = Instant::now();
+        while held(&self.now).own && begun.elapsed() < STOPS {
+            let mut now = held(&self.now);
+            if now.sign.max(begun).elapsed() > SILENT {
+                now.end();
+            }
+            drop(now);
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        if runs(&self.wait(STOPS.saturating_sub(begun.elapsed()), |now| !runs(now))) {
             held(&self.now).notes.push(Note::Log(crate::What::Forced, String::new()));
             // The session goes on from what the agent wrote down.
             if !self.link.close() {
@@ -401,7 +465,11 @@ impl Line for Session {
 
     fn rests(&self) -> bool {
         let now = held(&self.now);
-        now.turn.is_none() && now.last.elapsed() > IDLE
+        now.turn.is_none() && !now.serves() && now.last.elapsed() > IDLE
+    }
+
+    fn behind(&self) -> Vec<String> {
+        held(&self.now).behind.values().take(20).map(|command| few_words(command)).collect()
     }
 
     fn gone(&self) -> bool {

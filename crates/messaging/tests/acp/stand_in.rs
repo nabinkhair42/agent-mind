@@ -147,6 +147,7 @@ pub fn agent(name: &str, args: &[String]) {
             "session/prompt" => {
                 let text = params["prompt"][0]["text"].as_str().unwrap();
                 note(name, &format!("prompt {text}"));
+                note("askers", &format!("{} {}", session.get(), agentmind::mcp::asker().unwrap_or_default()));
                 match text {
                     "refuse" => refuse(-32602, "made up"),
                     "die" => std::process::exit(1),
@@ -176,6 +177,22 @@ pub fn agent(name: &str, args: &[String]) {
                             json!({ "jsonrpc": "2.0", "id": 0, "method": "session/request_permission", "params": { "sessionId": session.get(), "toolCall": { "toolCallId": "t1" }, "options": options } }),
                         );
                     }
+                    // Its command in the background ends a moment after the turn, and it goes on without anybody.
+                    "later" => {
+                        answer(json!({ "stopReason": "end_turn" }));
+                        let session = session.get();
+                        std::thread::spawn(move || {
+                            std::thread::sleep(std::time::Duration::from_millis(1300));
+                            let call = json!({ "sessionUpdate": "tool_call", "toolCallId": "t1", "title": "List", "kind": "execute", "status": "pending", "rawInput": { "command": "ls -la" } });
+                            say(
+                                json!({ "jsonrpc": "2.0", "method": "session/update", "params": { "sessionId": session, "update": call } }),
+                            );
+                            let options = json!([{ "optionId": "yes", "name": "Yes", "kind": "allow_once" }, { "optionId": "no", "name": "No", "kind": "reject_once" }]);
+                            say(
+                                json!({ "jsonrpc": "2.0", "id": 0, "method": "session/request_permission", "params": { "sessionId": session, "toolCall": { "toolCallId": "t1" }, "options": options } }),
+                            );
+                        });
+                    }
                     "form" => {
                         turn = id.clone();
                         let fields = json!({ "way": { "type": "string", "enum": ["fast", "safe"] } });
@@ -199,6 +216,13 @@ pub fn agent(name: &str, args: &[String]) {
             "_session/steering" => {
                 note(name, &format!("steer {}", params["prompt"][0]["text"].as_str().unwrap()));
                 answer(json!({ "outcome": "injected" }));
+            }
+            // As Grok Build 2.0.25 did it.
+            "_x.ai/interject" => {
+                note(name, &format!("steer {}", params["text"].as_str().unwrap()));
+                answer(json!({ "result": { "status": "queued" } }));
+                let settled = json!({ "sessionId": session.get(), "interjectionId": params["interjectionId"], "state": "delivered" });
+                say(json!({ "jsonrpc": "2.0", "method": "_x.ai/session/steer_settled", "params": settled }));
             }
             "_session/steer" => {
                 note(name, &format!("steer {}", params["message"].as_str().unwrap()));
