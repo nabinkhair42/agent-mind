@@ -329,3 +329,21 @@ fn a_session_hears_once_what_came_of_its_work() {
         "{text}"
     );
 }
+
+#[test]
+fn an_answer_with_a_character_that_no_agent_takes_comes_back_without_it() {
+    let mut store = Store::open(Path::new(":memory:")).unwrap();
+    let tx = store.conn.transaction().unwrap();
+    for id in ["a", "b"] {
+        put_node(&tx, &format!("session:{id}"), "session", id, "", "2026-01-01T00:00:00Z").unwrap();
+        let sql = "INSERT INTO source(path, offset, session, cwd, title, custom_title) VALUES (?1, 0, ?2, '/w', '', 0)";
+        tx.execute(sql, [&format!("/x/{id}.jsonl"), id]).unwrap();
+    }
+    tx.commit().unwrap();
+    let (number, _) = tell(&store, &Homes::default(), Some("a"), "shop", "b", "Round once", true).unwrap();
+    store.conn.execute("UPDATE follow_up SET status = ?2 WHERE id = ?1", (number, "failed: do\0ne")).unwrap();
+    let open = [("session:a".to_string(), "Ready".to_string())].into();
+    store.note_states(&States { open, ..States::default() }).unwrap();
+    report(&store).unwrap();
+    assert!(queued(&store, "a").unwrap()[0].text.contains("Failed: done"));
+}
