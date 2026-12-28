@@ -210,7 +210,7 @@ impl Agents {
         self.keeper.hear(Agent::Claude, [(session.into(), vec![fact])].into(), Instant::now(), false);
     }
 
-    #[cfg(test)]
+    #[cfg(all(test, target_os = "macos"))]
     pub fn set_resumes(&self, resumes: BTreeMap<String, i64>) {
         *held(&self.resumes) = resumes;
     }

@@ -4,7 +4,6 @@ mod sessions;
 
 use super::parse::{DIFF_LINES, LINE_CHARS};
 use super::repo::COMMAND_IDS;
-use super::run::run;
 use super::*;
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicU32, Ordering};
