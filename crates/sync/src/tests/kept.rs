@@ -1,5 +1,3 @@
-//! The connection that is kept for the next question.
-
 use super::*;
 use agentmind::live::Answer;
 
@@ -8,7 +6,6 @@ fn waits(team: &Team, id: &str) -> Option<usize> {
     conn.close_reason().is_none().then(|| conn.stable_id())
 }
 
-/// Takes its time with one folder, and trusts whom it is told to.
 #[derive(Clone, Default)]
 struct Slow(Arc<AtomicBool>);
 
@@ -53,7 +50,6 @@ async fn the_next_question_takes_the_same_connection_and_is_checked_anew() {
     assert!(slow.is_ok() && quick < Duration::from_secs(1), "{quick:?}");
     assert!(waits(&ben, &a).is_some_and(|now| now != first), "one of the two is left");
 
-    // Whoever ends it, it is gone at once, and the next question says why.
     let gone = async || waits(&ben, &a).is_none();
     ben.disconnect(&a).await.unwrap();
     assert!(gone().await && ben.files(&a, "/quick").await.unwrap_err().to_string().contains("is not connected"));

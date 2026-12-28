@@ -28,7 +28,7 @@ pub enum Scope {
     /// The same as `Branch` in this crate. Whoever knows the session's commits and edits asks `session_scope` first, and
     /// passes the list on to `session_files`.
     Session,
-    /// Everything not committed yet, including new files.
+    /// Including new files.
     Uncommitted,
     /// Everything on this branch since it left the default branch, committed or not.
     Branch,
@@ -95,7 +95,6 @@ pub struct Hunk {
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 pub struct Diff {
     pub hunks: Vec<Hunk>,
-    /// True when the file was too large to show completely.
     pub cut: bool,
 }
 
@@ -111,7 +110,6 @@ const NAME_BYTES: usize = 4 << 20;
 /// How long `files` looks around without git.
 const WALK: Duration = Duration::from_secs(3);
 const DIFF_BYTES: usize = 4 << 20;
-/// How much one git may say about many files at once.
 const TOGETHER_BYTES: usize = 32 << 20;
 /// More lines around a change than any file has, so that the unchanged ones can be shown too.
 const WHOLE_FILE: &str = "--unified=10000000";

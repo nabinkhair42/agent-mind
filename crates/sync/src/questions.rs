@@ -1,5 +1,3 @@
-//! Questions and requests to one other computer: what its sessions do, their changes, follow-ups and new tasks.
-
 mod answers;
 mod calls;
 mod handler;
@@ -25,11 +23,11 @@ pub(crate) const MAX_ANSWER: usize = 16 * 1024 * 1024;
 const MAX_DIFF: usize = 1024 * 1024;
 const MAX_PICTURE: usize = 4 * 1024 * 1024;
 const PACE: Duration = Duration::from_millis(250);
-/// Until the next picture. A connection that is lost ends by itself.
+/// A connection that is lost ends by itself.
 const ANY_TIME: Duration = Duration::from_secs(365 * 86_400);
 /// The same limit as `MAX_BYTES` in agentmind-messaging.
 pub(crate) const MAX_TEXT: usize = 30_000;
-/// The most characters that are kept of a reason from another computer.
+/// In characters.
 pub(crate) const MAX_WHY: usize = 300;
 const MAX_ID: usize = 8 * 1024;
 /// What an older AgentMind answers a teammate that asks for a file. Nothing here says it any more.
@@ -217,7 +215,7 @@ impl Team {
 /// How many steps are the same as in the picture before, and a picture that has only those after them.
 type Next = (usize, Picture);
 
-/// Cuts a diff to a size that can be sent, and hides private keys: they span lines, but lines are cleaned one by one.
+/// Also hides private keys: they span lines, but lines are cleaned one by one.
 pub(crate) fn shorten(mut diff: Diff) -> Diff {
     let mut room = MAX_DIFF;
     for hunk in &mut diff.hunks {
@@ -361,7 +359,6 @@ fn patience(ask: &Ask) -> Duration {
     if matches!(ask, Ask::Question { .. }) { ANSWER_WAIT } else { MESSAGE_WAIT }
 }
 
-/// The same on a connection that is there.
 pub(crate) async fn question<T: DeserializeOwned>(conn: &Connection, peer: &Peer, ask: &Ask) -> Res<T> {
     let reply: Res<Result<T, String>> =
         async { receive(&mut leave(conn, ask).await?, MAX_ANSWER, patience(ask)).await }.await;

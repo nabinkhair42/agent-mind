@@ -1,5 +1,3 @@
-//! Invites, and how a computer joins the team with one.
-
 use crate::contact::{address, closed_with, keep_address, other_version, possible, receive, send};
 use crate::key::write_key;
 use crate::questions::{Ask, News, question};
@@ -24,7 +22,6 @@ pub const INVITE_LIFE: Duration = Duration::from_secs(10 * 60);
 const RELAY_WAIT: Duration = Duration::from_secs(10);
 /// For the first words of a computer that wants to join. It sends them at once, and tries again when they are lost.
 pub(crate) const KNOCK_WAIT: Duration = Duration::from_secs(3);
-/// For reaching the other computer through the relay alone.
 const RELAY_FIRST: Duration = Duration::from_secs(3);
 
 #[derive(Serialize, Deserialize)]
@@ -49,7 +46,6 @@ fn two_teams() -> Error {
     way_out("Both devices already have a team, and two teams cannot be connected.")
 }
 
-/// Why the computer that made an invite let nobody in, if it said so.
 fn turned_away(conn: &Connection, they: &str) -> Option<Error> {
     Some(match () {
         _ if closed_with(conn, TWO_TEAMS) => two_teams(),
@@ -61,7 +57,7 @@ fn turned_away(conn: &Connection, they: &str) -> Option<Error> {
     })
 }
 
-/// Asks to be let in. The answer is the name of the other computer, and whether it knew this one.
+/// The answer is the name of the other computer, and whether it knew this one.
 async fn say(conn: &Connection, knock: &Knock) -> Res<(String, bool)> {
     let (mut tx, mut rx) = conn.open_bi().await?;
     send(&mut tx, knock).await?;
@@ -104,7 +100,7 @@ impl Made {
 }
 
 impl Team {
-    /// A secret that lets one computer join within ten minutes, while `run` is running here.
+    /// It lets one computer join, while `run` is running here.
     pub async fn invite(&self) -> Res<String> {
         let mut endpoint = self.endpoint().await?;
         // Two that removed each other shut out each other's key for good, and stay with that. So both come with a new one:
@@ -137,7 +133,7 @@ impl Team {
         Ok(invite)
     }
 
-    /// What became of an invite made here. A removal ends every invite, because the removed computer may have seen it.
+    /// A removal ends every invite, because the removed computer may have seen it.
     pub async fn invited(&self, invite: &str) -> Res<Invited> {
         let (_, secret) = read_invite(invite)?;
         let removed = self.db(|s| Ok(s.removed()?.len())).await?;
@@ -149,7 +145,7 @@ impl Team {
         })
     }
 
-    /// Ends an invite made here, and tells what became of it: a computer can have joined with it a moment ago.
+    /// Tells what became of it, because a computer can have joined with it a moment ago.
     pub async fn cancel(&self, invite: &str) -> Res<Invited> {
         let (_, secret) = read_invite(invite)?;
         let mut invites = held(&self.invites);
@@ -356,7 +352,6 @@ impl Team {
             send(&mut tx, &(self.name().await?, known)).await?;
             Ok::<_, Error>(Ok(()))
         };
-        // Too slow, or cut off.
         timeout(HELLO_WAIT, join).await.map_err(|_| unclear)?.map_err(|_| unclear)?
     }
 
@@ -396,14 +391,13 @@ pub(crate) fn write_invite(addr: &EndpointAddr, secret: &str) -> Res<String> {
     Ok(format!("{INVITE_PREFIX}{}", BASE64URL_NOPAD.encode(&invite)))
 }
 
-/// A sentence for the user when an invite does not work from everywhere.
 pub fn only_nearby(invite: &str) -> Option<&'static str> {
     let (addr, _) = read_invite(invite).ok()?;
     let limit = "Without internet, this invite only works on this network.";
     addr.relay_urls().next().is_none().then_some(limit)
 }
 
-/// Finds an invite in pasted text. Mail and chat programs break it into lines, and put words and marks around it.
+/// Mail and chat programs break it into lines, and put words and marks around it.
 pub(crate) fn read_invite(text: &str) -> Res<(EndpointAddr, String)> {
     if !text.contains(INVITE_PREFIX) {
         return Err(format!(

@@ -1,5 +1,3 @@
-//! Contact with the other computers: who is online, where they are, who may talk to this one, and how messages travel.
-
 mod address;
 
 use crate::invites::KNOCK_WAIT;
@@ -21,11 +19,10 @@ use tokio::sync::{Notify, OwnedSemaphorePermit};
 use tokio::task::JoinSet;
 use tokio::time::{sleep, timeout};
 
-/// Between two questions to a teammate about what its sessions do. It calls by itself when that changes, so this only
-/// finds what was missed.
+/// A teammate calls by itself when something changes, so this only finds what was missed.
 pub(crate) const LIVE: Duration = Duration::from_secs(30);
 const LOOK: Duration = Duration::from_secs(5);
-/// Until a computer that is offline is tried again. It calls by itself when it is back.
+/// A computer that was offline calls by itself when it is back.
 const AGAIN: Duration = Duration::from_secs(10);
 /// The longest pause for one that nobody here ever met. It may not exist.
 const SELDOM: Duration = Duration::from_secs(10 * 60);
@@ -33,8 +30,7 @@ const SELDOM: Duration = Duration::from_secs(10 * 60);
 pub(crate) struct Unclear;
 
 impl Team {
-    /// Accepts teammates and keeps every known peer in sync until `close` is called.
-    /// Without a team it only waits. Problems are logged and tried again.
+    /// Until `close` is called. Without a team it only waits.
     pub async fn run(self: Arc<Self>) {
         let (mut tasks, mut known) = (JoinSet::new(), HashSet::new());
         let (mut wake, mut closed) = (self.wake.subscribe(), self.closed.subscribe());
@@ -260,7 +256,6 @@ impl Team {
         }
     }
 
-    /// Why a teammate ended the connection. Notes it when that computer does not know this one, or a person broke the connection.
     async fn hung_up(&self, conn: &Connection, peer: &Peer) -> Link {
         if closed_with(conn, DISCONNECTED) || closed_with(conn, REFUSED) {
             let (id, apart) = (peer.id.clone(), closed_with(conn, DISCONNECTED));
@@ -283,7 +278,6 @@ impl Team {
         why_closed(conn, peer)
     }
 
-    /// The computer with this id, if this one may talk to it now.
     pub(crate) async fn may_call(&self, id: &str) -> Res<Peer> {
         let peer = self.peer(id).await?.ok_or(GONE)?;
         if self.is_disconnected(id).await? {
@@ -325,8 +319,7 @@ impl Team {
         Ok(relays)
     }
 
-    /// Where a computer said it was, and where others saw it. The servers that iroh asks know better, but cannot
-    /// always be reached.
+    /// The servers that iroh asks know better, but cannot always be reached.
     pub(crate) async fn address_of(&self, id: &str) -> Res<EndpointAddr> {
         let (key, id, relays) = (id.parse::<EndpointId>()?, id.to_string(), self.relays().await?);
         self.db(move |s| {
@@ -345,7 +338,7 @@ impl Team {
         Ok(self.db(move |s| Ok(s.apart(&id)?)).await? == Some(Apart::Here))
     }
 
-    /// Who is on the other end, or None if it is not in the team. Everything but joining starts here.
+    /// None if it is not in the team. Everything but joining starts here.
     pub(crate) async fn admitted(&self, conn: &Connection) -> Res<Option<Peer>> {
         let id = conn.remote_id().to_string();
         {
@@ -422,7 +415,7 @@ impl Team {
     }
 }
 
-/// Whether the graph was cleaned with the current secret rules. Until then nothing is shared.
+/// With the current secret rules. Until then nothing is shared.
 fn is_clean(store: &Store) -> bool {
     let cleaned: Result<String, _> =
         store.conn.query_row("SELECT value FROM meta WHERE key = 'secret_rules'", [], |r| r.get(0));
@@ -439,7 +432,6 @@ pub(crate) fn cut(link: Link, name: &str) -> Error {
     Error::Cut { link, why }
 }
 
-/// Why a teammate was not reached.
 pub(crate) fn why_not(e: Error) -> Link {
     match e {
         Error::Cut { link, .. } => link,

@@ -1,5 +1,3 @@
-//! One repository, asked through git without its hooks and helpers.
-
 use super::parse::{is_id, os_path, parse_diff, visible};
 use super::run::{Out, TIMEOUT, explain, line, run};
 use super::{DIFF, DIFF_BYTES, Diff, FileChange, Kind, LIST_BYTES, NEAR_CHANGES, Res, Scope, TOGETHER_BYTES};
@@ -19,7 +17,6 @@ const _: () = assert!(COMMAND_IDS * 65 + 200 < COMMAND_CHARS);
 /// A commit and its first parent.
 type Own<'a> = (&'a str, Option<&'a str>);
 
-/// Reads what `Repo::known` found.
 pub(super) fn owned(found: &str) -> Vec<Own<'_>> {
     found
         .lines()
@@ -34,7 +31,6 @@ pub(super) struct Repo {
     pub(super) settings: Vec<(String, &'static str)>,
     /// In place of git's own index.
     pub(super) index: Option<PathBuf>,
-    /// How long one git may take.
     pub(super) time: Duration,
 }
 
@@ -250,7 +246,6 @@ impl Repo {
         Ok(start)
     }
 
-    /// What a commit without a parent is compared with.
     fn before_first(&self) -> Res<String> {
         if line(&self.need(&["rev-parse", "--is-shallow-repository"], LIST_BYTES)?.out) == "true" {
             return Err("This copy of the repository is not complete. It has nothing from before the commit where these changes begin.".into());
@@ -264,7 +259,7 @@ impl Repo {
         Ok(line(&self.need(&["hash-object", "-t", "tree", "--stdin"], LIST_BYTES)?.out))
     }
 
-    /// What to compare: from the first to the second, or to the files on disk.
+    /// From the first to the second, or to the files on disk.
     pub(super) fn range(&self, scope: &Scope) -> Res<(String, Option<String>)> {
         match scope {
             Scope::Uncommitted => Ok((self.commit("HEAD")?.map_or_else(|| self.empty(), Ok)?, None)),

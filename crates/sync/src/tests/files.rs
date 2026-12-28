@@ -2,7 +2,6 @@ use super::*;
 use crate::files::NEEDS_NEW;
 use agentmind::attached::{Attached, LARGEST_FILE, take, wants};
 
-/// Keeps what comes like the app, and has one message with pictures.
 #[derive(Clone)]
 struct Folder {
     data: PathBuf,
@@ -65,7 +64,6 @@ async fn files_and_pictures_cross_and_only_inside_the_team() {
     assert_eq!(there("pictures", &format!("agentmind-{:032x}.png", 1)).unwrap(), picture);
     assert_eq!(there("files", &format!("agentmind-{:032x}-run.log", 2)).unwrap(), log);
 
-    // A refusal and a lost copy end it, and they say why.
     let large = (Attached { size: LARGEST_FILE + 1, ..file(3, "a.zip", b"") }, here.join("none"));
     let gone = (file(4, "a.zip", b"hi"), here.join("none"));
     let words = given(file(5, "", b"words"), b"words");
@@ -78,7 +76,6 @@ async fn files_and_pictures_cross_and_only_inside_the_team() {
     assert_eq!(b.step_pictures(&id, "session:s", "t").await.unwrap(), ana.pictures);
     assert!(b.pictures(&id, "message:s:2").await.unwrap_err().to_string().contains("not here"));
 
-    // Out of the team it gives and gets nothing.
     let before = ana.taken.load(Ordering::SeqCst);
     a.remove(&b.id()).await.unwrap();
     assert!(b.give_files(&id, &[given(file(6, "late.txt", b"hi"), b"hi")]).await.is_err());

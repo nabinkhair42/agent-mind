@@ -1,5 +1,3 @@
-//! What one computer asks another, and what it hears.
-
 use super::*;
 use agentmind::live::{Answer, AskedQuestion, Said};
 
@@ -295,7 +293,6 @@ async fn a_task_for_a_teammate_takes_a_model_unless_that_agentmind_is_older() {
     start(&ben, "r3", &Choice::default()).await.unwrap();
     assert_eq!(*old.0.lock().unwrap(), ["cat started claude in /work/shop: hi"]);
 
-    // The same with a follow-up.
     assert_eq!(cat.session_models(&ana.id(), "s").await.unwrap()[0].name, "Opus for s");
     assert!(cat.session_models(&ben.id(), "s").await.unwrap_err().to_string().contains("older AgentMind"));
     assert_eq!(cat.follow_up(&ana.id(), "f1", "s", "hi", &opus).await, Delivery::Done);
@@ -465,7 +462,6 @@ async fn what_may_have_arrived_is_never_done_twice() {
     assert_eq!(app.0.lock().unwrap().len(), 1);
 }
 
-/// Notes what a teammate says became of two follow-ups.
 #[derive(Default, Clone)]
 struct Sender(Arc<Mutex<Vec<(String, Fate)>>>);
 
@@ -516,7 +512,6 @@ async fn a_reason_from_a_teammate_is_short_and_has_its_name_and_only_what_was_as
     );
 }
 
-/// Wants to know the end of these, and notes it.
 #[derive(Clone)]
 struct Many(Arc<Mutex<Vec<String>>>);
 
@@ -580,7 +575,6 @@ async fn a_request_that_cannot_be_looked_up_now_is_not_gone() {
     assert_eq!(fate().await, Fate::Waits);
 }
 
-/// Tells what one agent does, as often as the test says.
 struct Tells(watch::Sender<Picture>);
 
 impl Handler for Tells {
@@ -663,7 +657,6 @@ async fn a_teammate_follows_an_agent_and_hears_only_what_is_new() {
     conn.close(0u32.into(), b"");
     eventually("nobody reads for one who left", async || agent.receiver_count() == 0).await;
 
-    // The caller puts it together again.
     let (tell, mut told) = tokio::sync::mpsc::unbounded_channel();
     let (caller, ana) = (c.clone(), a.id());
     let page = tokio::spawn(async move {

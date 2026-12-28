@@ -69,7 +69,6 @@ impl Temp {
         changed_files(&self.0, scope).unwrap()
     }
 
-    /// Every change in short form: kind, path, added, removed.
     fn short(&self, scope: &Scope) -> Vec<String> {
         self.list(scope).iter().map(short).collect()
     }
@@ -389,6 +388,5 @@ fn a_file_that_git_only_stopped_to_track_is_not_deleted() {
     let second = t.commit();
     let since = Scope::Between { from: first, to: None };
     assert_eq!(t.short(&since), ["Added .gitignore +1 -0", "Deleted gone +0 -1"]);
-    // The commit itself did take both out.
     assert!(t.short(&Scope::Commit(second)).contains(&"Deleted notes +0 -1".to_string()));
 }

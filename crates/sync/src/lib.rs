@@ -1,8 +1,5 @@
-//! Encrypted peer-to-peer sync of the knowledge graph between teammates.
-//!
-//! Computers connect directly with iroh and prove who they are with their key. Everything except joining is
-//! refused unless the other computer is in the team. Each one sends only its own rows, so the connection
-//! also proves whose rows they are.
+//! Everything except joining is refused unless the other computer is in the team. Each one sends only its own rows, so
+//! the connection also proves whose rows they are.
 
 mod contact;
 mod error;
@@ -47,9 +44,9 @@ const SYNC: &[u8] = b"agentmind/sync/5";
 const ASK: &[u8] = b"agentmind/ask/5";
 
 const CONNECT_WAIT: Duration = Duration::from_secs(10);
-/// How long a computer can be silent before it counts as offline. A change of network usually takes less.
+/// A change of network usually takes less.
 const SILENCE: Duration = Duration::from_secs(15);
-/// Between two signs of life on a connection that is not used. Fewer wake a laptop less often.
+/// Fewer signs of life wake a laptop less often.
 const ALIVE: Duration = Duration::from_secs(7);
 /// For someone we do not know yet.
 const HELLO_WAIT: Duration = Duration::from_secs(10);
@@ -58,18 +55,17 @@ const MESSAGE_WAIT: Duration = Duration::from_secs(60);
 const ANSWER_WAIT: Duration = Duration::from_secs(105);
 
 const MAX_SHORT: usize = 4 * 1024;
-/// The most characters a computer's name keeps.
+/// In characters.
 pub const MAX_NAME: usize = 60;
 const OTHER_VERSION: &str = "has another version of AgentMind. Update AgentMind on both devices.";
-/// Connections that have not shown yet that they belong to the team, those of them that want to join, and connections
-/// of one teammate.
+/// Connections that have not shown yet that they belong to the team.
 const MAX_STRANGERS: usize = 32;
 const MAX_JOINING: usize = 8;
 /// Computers that were only heard of and are being called now. A member can make up computers and give them the
 /// address of somebody else, so this and `MAX_HINTS` keep what is sent there small.
 const MAX_MEETING: usize = 8;
 const MAX_HINTS: usize = 4;
-/// Addresses that a computer gives for itself: each network it is in, and the relay.
+/// Of a computer itself: each network it is in, and the relay.
 const MAX_ADDRESSES: usize = 16;
 const MAX_OPEN: usize = 16;
 const REFUSED: VarInt = VarInt::from_u32(1);
@@ -84,23 +80,20 @@ const DISCONNECTED: VarInt = VarInt::from_u32(7);
 
 const GONE: &str = "That device is not in the team.";
 
-/// How this computer stands with another one of the team.
 #[derive(Debug, Default, Clone, PartialEq)]
 pub enum Link {
     #[default]
     Connecting,
-    /// Everything it has is on its way here for the first time, and this many percent have arrived.
+    /// In percent.
     FirstSync(u8),
     Online,
-    /// AgentMind is closed there, or one of the two computers has no network.
     Offline,
-    /// The person here broke the connection. `Team::reconnect` ends that.
+    /// By the person here. `Team::reconnect` ends that.
     Disconnected,
-    /// The person there did.
     DisconnectedThere,
-    /// It no longer knows this computer, because somebody removed it from the team.
+    /// It no longer knows this computer.
     Removed,
-    /// It can be reached, but the two cannot work together. A sentence for the user.
+    /// It can be reached. A sentence for the user.
     Stopped(String),
 }
 
@@ -128,15 +121,14 @@ impl Link {
 
 #[derive(Debug, Default, Clone, Copy, PartialEq)]
 pub enum Reach {
-    /// It is not connected, because it has no team and made no invite.
+    /// It has no team and made no invite.
     #[default]
     Off,
-    /// Only computers on the same network, because the internet cannot be reached.
+    /// The internet cannot be reached.
     Nearby,
     Everywhere,
 }
 
-/// Another computer of the team, and what is known about it now.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Near {
     pub peer: Peer,
@@ -160,7 +152,7 @@ struct Touch {
     news: Arc<Notify>,
     /// It is worth it, whatever `told` says.
     due: bool,
-    /// What it had after the last complete sync. Kept in memory only, so each start begins with a sync.
+    /// Kept in memory only, so each start begins with a sync.
     told: Option<Told>,
 }
 
@@ -197,7 +189,6 @@ fn limits() -> Res<QuicTransportConfig> {
         .build())
 }
 
-/// Whoever holds it goes first.
 type Turn = Arc<tokio::sync::Mutex<()>>;
 
 pub struct Team {
@@ -213,7 +204,7 @@ pub struct Team {
     near: Mutex<HashMap<String, Touch>>,
     /// Connections to peers, so that they can be counted, and closed when a peer is removed.
     open: Mutex<Vec<(String, WeakConnectionHandle)>>,
-    /// For the next question to a computer, and since when. See `kept.rs`.
+    /// With the time since when it is kept. See `kept.rs`.
     kept: Mutex<HashMap<String, (Connection, Instant)>>,
     /// Reading a peer twice at once would fetch the same data twice.
     pulls: Mutex<HashMap<String, Turn>>,
@@ -223,7 +214,6 @@ pub struct Team {
     /// The same for the files that one computer sends, which is true, and for the pictures that it looks at. So it can fill
     /// only so much memory.
     carrying: Mutex<HashMap<(String, bool), Turn>>,
-    /// One for each connection that has not shown yet that it belongs to the team.
     strangers: Arc<Semaphore>,
     joining: Semaphore,
     /// Held while a computer is let in, and while this one joins another. Never while waiting for one that wants to join.
@@ -236,13 +226,12 @@ pub struct Team {
     /// This computer has another address or just woke up, so also those are worth a call that were never met.
     moved: watch::Sender<()>,
     changed: watch::Sender<()>,
-    /// Something new of a teammate is in the graph.
     stored: watch::Sender<()>,
     closed: watch::Sender<bool>,
 }
 
 impl Team {
-    /// Uses the computer's key in an existing data folder, and makes one when it is first needed.
+    /// `data` has to exist.
     pub fn open(data: &Path, store: Arc<Mutex<Store>>, handler: impl Handler, network: Network) -> Arc<Self> {
         Arc::new(Self {
             data: data.into(),
@@ -306,8 +295,8 @@ impl Team {
         Ok(endpoint)
     }
 
-    /// Syncs now with everyone who can be reached, because this computer has something new: a message, a name, or
-    /// another state of a session. They ask for the state themselves once they were called.
+    /// This computer has something new: a message, a name, or another state of a session. The others ask for the state
+    /// themselves once they were called.
     pub fn tell(&self) {
         held(&self.near).values_mut().for_each(Touch::sync_now);
     }
@@ -334,7 +323,7 @@ impl Team {
         Ok(())
     }
 
-    /// Breaks the connection to a computer. Nothing is sent to it or taken from it until `reconnect`, also after a restart.
+    /// Nothing is sent to it or taken from it until `reconnect`, also after a restart.
     pub async fn disconnect(&self, computer: &str) -> Res<()> {
         let id = computer.to_string();
         self.peer(computer).await?.ok_or(GONE)?;
@@ -370,7 +359,6 @@ impl Team {
         }
         // Open invites end by themselves, because `Made` counts the removals: the removed computer may have seen them.
         self.hang_up(removed, REFUSED);
-        // Tell the others now instead of at the next interval.
         self.wake.send_replace(());
         self.changed.send_replace(());
     }
@@ -433,7 +421,7 @@ impl Team {
         change(held(&self.near).entry(id.into()).or_default())
     }
 
-    /// Ends `run` and all connections politely. After this, `open` can be called again.
+    /// After this, `open` can be called again.
     pub async fn close(&self) {
         self.closed.send_replace(true);
         if let Some((endpoint, _file)) = self.net.lock().await.take() {

@@ -1,11 +1,9 @@
-//! The name of this computer, and how names of others are shown.
-
 use super::{MAX_NAME, Res};
 use agentmind::store::Store;
 use std::sync::OnceLock;
 use std::time::Duration;
 
-/// The name teammates see for this computer. `first` is `first_name()`, asked before the graph is held.
+/// `first` is `first_name()`, asked before the graph is held.
 pub fn name(store: &Store, first: &str) -> Res<String> {
     Ok(clean_name(&store.my_name()?.unwrap_or_else(|| first.into())))
 }
@@ -18,7 +16,7 @@ pub fn set_name(store: &Store, name: &str) -> Res<()> {
     Ok(store.set_my_name(&name)?)
 }
 
-/// The name until the person picks one. The first call asks a program, for two seconds at most.
+/// The first call asks a program, for two seconds at most.
 pub fn first_name() -> &'static str {
     static FIRST: OnceLock<String> = OnceLock::new();
     FIRST.get_or_init(find_name)
@@ -49,7 +47,7 @@ pub(super) fn clean_name(name: &str) -> String {
     Some(visible(name)).filter(|name| !name.is_empty()).unwrap_or("Unnamed computer".into())
 }
 
-/// A name without what nobody can see, and nothing when that is all there is.
+/// Empty when there is nothing that can be seen.
 pub(super) fn visible(name: &str) -> String {
     let hidden = |c: char| {
         matches!(c, '\u{ad}' | '\u{34f}' | '\u{61c}' | '\u{115f}' | '\u{1160}' | '\u{17b4}' | '\u{17b5}' | '\u{180b}'..='\u{180f}' | '\u{200b}'

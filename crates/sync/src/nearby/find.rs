@@ -83,7 +83,7 @@ pub(super) fn find(endpoint: Endpoint, name: String, log: Log) -> Finder {
     Finder { seen, calling, log, _task }
 }
 
-/// With small messages to everyone on the network (mDNS).
+/// With mDNS.
 async fn announce(endpoint: Endpoint, name: String, tell: mpsc::Sender<Seen>, log: Log) {
     let mut addrs = endpoint.watch_addr();
     loop {

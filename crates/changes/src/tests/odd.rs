@@ -1,5 +1,3 @@
-//! Repositories that are strange, large, slow or hostile.
-
 use super::*;
 
 #[test]

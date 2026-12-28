@@ -1,5 +1,3 @@
-//! Two computers that removed each other: how they come back, and that nothing else does.
-
 use super::two_teams::{hears_of_it, knock, met, size};
 use super::*;
 use crate::invites::Knock;
@@ -44,7 +42,6 @@ async fn two_that_removed_each_other_connect_again_when_both_want_it() {
     let [ana, ben] = apart(&net).await;
     let old = [ana.id(), ben.id()];
     write(&ana, "before", 1).await;
-    // The first try says where to make the invite.
     is_told(&ana, &new_invite(&net, &ben).await, REMOVED_HERE).await;
     assert_eq!([ana.id(), ben.id()], old, "nothing has a new key for that");
     let open = new_invite(&net, &ana).await;
@@ -117,7 +114,6 @@ async fn no_new_key_is_made_when_only_one_removed_the_other() {
     met(&ana, &ben).await;
     ana.remove(&ben.id()).await.unwrap();
     let keys = (ana.id(), ben.id());
-    // The wrong way round, and then the right one.
     is_told(&ana, &new_invite(&net, &ben).await, REMOVED_HERE).await;
     let open = new_invite(&net, &ana).await;
     assert_eq!((ana.id(), ben.id()), keys);
@@ -209,7 +205,6 @@ async fn a_former_team_does_not_come_along_when_two_connect_again() {
         met(one, &cy).await;
     }
     met(&ana, &ben).await;
-    // Cy removes both, and they remove each other.
     let old = ana.id();
     cy.remove(&old).await.unwrap();
     hears_of_it(&ana, &[&cy, &ben]).await;

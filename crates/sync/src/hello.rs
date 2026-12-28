@@ -27,7 +27,7 @@ const LONGEST: usize = 1024;
 /// So many addresses are asked with each beat. The system forgets some when it still looks for too many of them.
 const AT_ONCE: usize = 16;
 const BEAT: Duration = Duration::from_millis(200);
-/// How many beats until all are asked again, those that were heard, and the one that is called.
+/// In beats: until all are asked again, those that were heard, and the one that is called.
 const SWEEP: usize = 75;
 const AGAIN: usize = 10;
 const CALL: usize = 5;
@@ -57,7 +57,6 @@ fn read(message: &[u8]) -> Option<Hello> {
 #[derive(Clone, Default)]
 pub(crate) struct Log(Option<Arc<Mutex<Written>>>, Option<Instant>);
 
-/// The file, and the lines that stand in it.
 type Written = (File, HashSet<String>);
 
 impl Log {
@@ -86,7 +85,7 @@ pub(crate) struct Net {
     pub(crate) at: Ipv4Net,
 }
 
-/// The IPv4 networks that this computer is in, without tunnels. Asks the system, which can take a moment.
+/// Without tunnels. Asking the system can take a moment.
 // shortcut: IPv4 only, as mDNS here. Send to ff02::1 as well when a network without IPv4 needs it.
 pub(crate) async fn networks(log: Log) -> Vec<Net> {
     let ask = move || {
@@ -156,7 +155,6 @@ pub(crate) struct Greeter {
 }
 
 impl Greeter {
-    /// Until nobody wants to know any more.
     pub(crate) async fn run<N: Future<Output = Vec<Net>>>(self, networks: impl Fn(Log) -> N) -> Option<()> {
         let (me, port) = (self.endpoint.id(), self.endpoint.bound_sockets().iter().find(|at| at.is_ipv4())?.port());
         let (mut nets, mut to_ask) = (Vec::<Net>::new(), VecDeque::new());
@@ -257,14 +255,12 @@ impl Greeter {
     }
 }
 
-/// Lets a computer that calls this one through the firewall of this one.
 pub(crate) async fn open(endpoint: Endpoint, addr: EndpointAddr) -> EndpointId {
     let id = addr.id;
     let _ = timeout(Duration::from_secs(3), endpoint.connect(addr, OPEN)).await;
     id
 }
 
-/// Whether the system is known to keep messages from this program, before any was sent.
 async fn system_blocks() -> bool {
     #[cfg(windows)]
     return spawn_blocking(|| firewall_blocks().unwrap_or(false)).await.unwrap_or(false);

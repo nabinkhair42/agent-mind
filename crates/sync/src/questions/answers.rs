@@ -1,5 +1,3 @@
-//! What this computer answers when another one of the team asks.
-
 use super::{
     Ask, Changed, Fate, Handler, Live, MAX_ABOUT, MAX_ANSWER, MAX_ASK, MAX_PICTURE, MAX_REQUESTS, NOT_ACCEPTED, News,
     Next, PACE, check, clean, shorten,
@@ -17,7 +15,6 @@ use std::sync::Mutex;
 use tokio::time::sleep;
 
 impl Team {
-    /// Answers one question after the other, until the teammate hangs up.
     pub(crate) async fn reply(&self, conn: &Connection, peer: Peer) -> Res<()> {
         let mut listed = None;
         while let Ok((mut tx, mut rx)) = conn.accept_bi().await {
@@ -66,7 +63,7 @@ impl Team {
         Ok(())
     }
 
-    /// Sends each new picture of what an agent does, and nothing while nothing changes. A removal closes the connection.
+    /// A removal closes the connection.
     async fn tell_pictures(&self, conn: &Connection, tx: &mut SendStream, peer: &Peer, id: String) -> Res<()> {
         let handler = self.handler.clone();
         let mut news = match tokio::task::spawn_blocking(move || handler.follow(&id)).await? {
@@ -159,7 +156,6 @@ fn starts(live: &Live, agent: &String, trusted: bool) -> bool {
     live.agents.contains(agent) || trusted && live.starts.contains(agent)
 }
 
-/// Of which session and scope the diffs were asked last, and what was found.
 struct Listed {
     session: String,
     scope: Scope,
@@ -257,7 +253,6 @@ fn look_up(
         Ask::SessionFiles { session } => serde_json::to_value(handler.session_files(&session, peer)?),
         Ask::FindFile { session, from, path } => serde_json::to_value(handler.find_file(&session, &from, &path, peer)?),
         Ask::Move { request, before } => {
-            // Only this teammate's own requests are found.
             let queued =
                 |request: &str| held(store).reply(&peer.id, request).ok().flatten().filter(|queued| !queued.is_empty());
             let moved = queued(&request).ok_or("it does not know this follow-up")?;

@@ -1,5 +1,3 @@
-//! The ten minutes in which a person looks for computers: the list, the presses, and the one attempt that can run.
-
 use super::find::{Finder, Seen, find, way};
 use super::talk::{Line, Talk, greet};
 use super::{BUSY, Found, Looking, MAX_ROWS, Over, Press, Shown, Step, TIMES, Times, Why, shown_name};
@@ -33,7 +31,6 @@ struct Attempt {
 }
 
 impl Team {
-    /// Shows this computer to everyone on the same network, and finds those that look too.
     pub async fn look_nearby(self: &Arc<Self>) -> Res<Looking> {
         let endpoint = way()?.bind().await?;
         let name = shown_name(&self.name().await?);

@@ -1,4 +1,4 @@
-//! Finds computers on the same network, and connects two of them: one shows a code, and a person types it on the other.
+//! One computer shows a code, and a person types it on the other.
 
 mod code;
 mod find;
@@ -32,7 +32,7 @@ pub(crate) const BUSY: VarInt = VarInt::from_u32(2);
 pub(crate) const TOO_LONG: VarInt = VarInt::from_u32(3);
 pub(crate) const NOT_JOINED: VarInt = VarInt::from_u32(4);
 
-/// How long things may take. Tests take shorter ones.
+/// Tests take shorter ones.
 #[derive(Clone, Copy)]
 pub(crate) struct Times {
     pub(crate) visible: Duration,
@@ -45,7 +45,6 @@ pub(crate) struct Times {
 const TIMES: Times =
     Times { visible: Duration::from_secs(10 * 60), person: Duration::from_secs(2 * 60), join: Duration::from_secs(90) };
 
-/// What a person sees while looking for computers on the same network.
 #[derive(Debug, Default, Clone, PartialEq)]
 pub struct Nearby {
     pub step: Step,
@@ -58,7 +57,6 @@ pub struct Nearby {
     pub over: Option<Over>,
 }
 
-/// A computer that looks too.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Found {
     pub id: String,
@@ -67,7 +65,7 @@ pub struct Found {
     pub same_name: bool,
 }
 
-/// How far connecting to one of them is. Only one is connected at a time.
+/// Only one is connected at a time.
 #[derive(Debug, Default, Clone, PartialEq)]
 pub enum Step {
     #[default]
@@ -100,11 +98,9 @@ pub enum Step {
 pub enum Why {
     WrongCode,
     NoAnswer,
-    /// It is connecting with somebody already.
     Busy,
     /// The other computer cancelled or left before the code was right.
     Stopped,
-    /// Nobody typed the code for two minutes.
     TooLong,
     OtherVersion,
     /// The other computer was to join this team and did not. Its screen says why.
@@ -183,7 +179,6 @@ pub fn shown_name(name: &str) -> String {
     if name.chars().filter(|c| c.is_numeric()).count() < 4 { name } else { name.replace(char::is_numeric, "#") }
 }
 
-/// What the person sees, and what the attempts have already given away.
 #[derive(Default)]
 struct Shown {
     now: Mutex<Nearby>,

@@ -1,5 +1,3 @@
-//! A computer gets into the team with an invite, and nobody without one.
-
 use super::*;
 
 #[tokio::test(flavor = "multi_thread")]

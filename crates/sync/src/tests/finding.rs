@@ -1,5 +1,3 @@
-//! The computers of a team find each other, also after they moved, and without servers.
-
 use super::*;
 
 #[tokio::test(flavor = "multi_thread")]
@@ -47,7 +45,6 @@ async fn a_chain_finds_each_other_without_servers() {
 #[tokio::test(flavor = "multi_thread")]
 async fn many_join_at_once_through_different_members_without_servers() {
     let teams = several(&Net::without_servers(), 9).await;
-    // Each one is new, and joins somebody who is in the team already.
     for new in [1..3, 3..7, 7..9] {
         let mut joining = JoinSet::new();
         for n in new {
@@ -205,7 +202,6 @@ async fn what_a_member_says_about_others_is_only_a_hint() {
         Hello { members, ..hello(&[], &[]) }
     };
     let shown = async |team: &Team, id: &str| team.peer(id).await.unwrap().unwrap().name;
-    // Of a computer that nobody met, a name without what cannot be seen, and a few addresses at most.
     let id = made_up.to_string();
     a.learn(&b.id(), says(&id, "Studio\u{202e} ghp_abcdefghijklmnopqrstuvwxyz", 40..60)).await.unwrap();
     assert!(shown(&a, &id).await.starts_with("Studio [secret removed: GitHub token]"));
@@ -216,12 +212,10 @@ async fn what_a_member_says_about_others_is_only_a_hint() {
         shown(&a, &id).await.starts_with("Ben (") && shown(&a, &b.id()).await.starts_with("ben ("),
         "a taken name shows whose it is"
     );
-    // Ben gave his own name and address.
     let mine = a.address_of(&b.id()).await.unwrap();
     a.learn(&b.id(), says(&b.id(), "Eve", 7000..7001)).await.unwrap();
     assert!(shown(&a, &b.id()).await.starts_with("ben ("));
     assert!(mine.addrs.is_subset(&a.address_of(&b.id()).await.unwrap().addrs));
-    // And what was only heard is not passed on.
     let heard = a.db(move |s| Ok((s.given_name(&id)?, address_at(s, ADDRESS, &id, &HashSet::new())))).await.unwrap();
     assert_eq!(heard, (None, None));
 }

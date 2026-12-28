@@ -6,14 +6,14 @@ use std::io::{Read, Seek, Write};
 use std::path::Path;
 use std::time::{Duration, Instant};
 
-/// 256 random bits, for invites and request ids.
+/// 256 random bits.
 pub fn random_id() -> String {
     // iroh already brings the system's secure random source.
     HEXLOWER.encode(&SecretKey::generate().to_bytes())
 }
 
-/// Locks a file that only one AgentMind can have. A program that is just being started holds a copy of every open file
-/// for a moment, so the lock can outlast the AgentMind that had it.
+/// A program that is just being started holds a copy of every open file for a moment, so the lock can outlast the
+/// AgentMind that had it.
 pub fn lock(file: &File) -> Result<(), TryLockError> {
     let begun = Instant::now();
     loop {

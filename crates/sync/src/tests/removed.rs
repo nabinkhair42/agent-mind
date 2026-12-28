@@ -1,5 +1,3 @@
-//! A computer that somebody took out of the team stays out.
-
 use super::*;
 
 #[tokio::test(flavor = "multi_thread")]

@@ -1,5 +1,3 @@
-//! A person breaks the connection to a computer of the team, and connects it again.
-
 use super::*;
 
 async fn stands(team: &Team, other: &str) -> Link {
@@ -39,7 +37,6 @@ async fn a_disconnected_computer_gets_and_gives_nothing_until_the_person_connect
     );
     write(&ana, "of ana", 3).await;
     write(&ben, "of ben", 3).await;
-    // Neither side gets through, whoever begins.
     for (team, other) in [(&ana, &b), (&ben, &a)] {
         assert!(team.sync_with(other).await.unwrap_err().to_string().contains("is not connected"));
         assert!(
@@ -59,7 +56,6 @@ async fn a_disconnected_computer_gets_and_gives_nothing_until_the_person_connect
     assert!(app.0.lock().unwrap().is_empty());
     assert_eq!((stands(&ana, &b).await, stands(&ben, &a).await), (Link::Disconnected, Link::DisconnectedThere));
 
-    // It outlasts a restart.
     stop(ana, running).await;
     let ana = net.open("ana", app.clone()).await;
     tokio::spawn(ana.clone().run());
@@ -89,7 +85,6 @@ async fn a_new_invite_and_a_removal_also_end_a_broken_connection() {
     both_online(&ana, &ben).await;
     ana.disconnect(&ben.id()).await.unwrap();
     ben.disconnect(&ana.id()).await.unwrap();
-    // Both persons want it again.
     ben.join(&invite(&ana)).await.unwrap();
     both_online(&ana, &ben).await;
 

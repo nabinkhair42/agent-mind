@@ -1,5 +1,3 @@
-//! One attempt to connect: what the two computers say to each other, from the call to the invite.
-
 use super::code::{Half, new_code};
 use super::{BUSY, NEARBY, NOT_JOINED, Shown, Step, TOO_LONG, Times, WRONG, Why};
 use crate::contact::{address, closed_with, other_version, possible, receive, send};
@@ -150,7 +148,7 @@ impl Talk {
         std::future::pending().await
     }
 
-    /// Waits until the invite is used, or the other computer gave up. When only the line broke, it may still join.
+    /// When only the line broke, it may still join.
     async fn used(&self, conn: &Connection, invite: &str) {
         let (mut changes, mut broken) = (self.team.changes(), false);
         while matches!(self.team.invited(invite).await, Ok(Invited::Waiting)) {
@@ -170,7 +168,6 @@ impl Talk {
         sizes.await.map_err(not_joined)
     }
 
-    /// Lets the person type the code that the other computer shows, until it is right.
     async fn type_code(&mut self, line: &mut Line, here: usize, there: usize, removed: usize) -> Result<(), Why> {
         let (shows, types) = (line.conn.remote_id(), self.endpoint.id());
         // The other computer makes the code by itself, and checks one at once.

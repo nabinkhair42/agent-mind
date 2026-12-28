@@ -1,5 +1,3 @@
-//! The sync itself: when it is worth a call, and what two computers of a team tell each other then.
-
 use crate::contact::{
     ADDRESS, HINT, address, address_at, closed_with, cut, keep_address, possible, receive, send, why_closed,
 };
@@ -15,7 +13,7 @@ use std::collections::HashSet;
 use std::time::Duration;
 use tokio::time::sleep;
 
-/// Between two syncs with a teammate that nothing was heard from. News makes it sooner.
+/// News makes it sooner.
 const INTERVAL: Duration = Duration::from_secs(5 * 60);
 /// News that comes within this time travels together.
 const TOGETHER: Duration = Duration::from_millis(200);

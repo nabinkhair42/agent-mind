@@ -1,5 +1,3 @@
-//! Where another computer was reached last, and which of its addresses are tried first.
-
 use crate::MAX_ADDRESSES;
 use agentmind::store::Store;
 use iroh::{Endpoint, EndpointAddr, RelayUrl, TransportAddr};

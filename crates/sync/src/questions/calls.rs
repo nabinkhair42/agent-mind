@@ -1,5 +1,3 @@
-//! The questions that this computer can put to another.
-
 use super::handler::{Live, Work};
 use super::{ANY_TIME, Ask, MAX_PICTURE, News, Next, PACE, check, question, said};
 use crate::contact::why_not;
@@ -22,7 +20,7 @@ impl Team {
         self.ask(computer, &Ask::Live { about: Vec::new() }).await.map(|(live, ..): News| live)
     }
 
-    /// Queues a follow-up on the computer that owns the session. With the same `request` it is queued only once.
+    /// With the same `request` it is queued only once.
     pub async fn follow_up(
         &self,
         computer: &str,
@@ -90,7 +88,6 @@ impl Team {
         self.ask(computer, &Ask::NewTask { request, agent, folder, text, choice }).await
     }
 
-    /// Whether another agent can go on with a session on one computer when this one asks. The error says why not.
     pub async fn hands_over(&self, computer: &str) -> Res<()> {
         let live = self.live(computer).await?;
         if live.hands_over && live.modes {
@@ -104,8 +101,7 @@ impl Team {
         .into())
     }
 
-    /// Has another agent go on with the work of a session there, and returns the new session id. `request` works as in
-    /// `follow_up`.
+    /// Returns the new session id. `request` works as in `follow_up`.
     pub async fn go_on(
         &self,
         computer: &str,
@@ -121,7 +117,7 @@ impl Team {
         self.ask(computer, &Ask::GoOn { request, session, agent, text, choice }).await
     }
 
-    /// The models that an agent on one computer offers for a new task. None from an older AgentMind.
+    /// Empty from an older AgentMind.
     pub async fn models(&self, computer: &str, agent: &str) -> Res<Vec<Model>> {
         if !self.live(computer).await?.chooses {
             return Ok(Vec::new());
@@ -129,7 +125,7 @@ impl Team {
         self.ask(computer, &Ask::Models { agent: agent.into() }).await
     }
 
-    /// The modes of a session on one computer. None from one that takes no mode from here.
+    /// Empty from one that takes no mode from here.
     pub async fn session_modes(&self, computer: &str, session: &str) -> Res<Modes> {
         if !self.live(computer).await?.modes {
             return Ok(Modes::default());
@@ -137,13 +133,11 @@ impl Team {
         self.ask(computer, &Ask::SessionModes { session: session.into() }).await
     }
 
-    /// The modes that a new task can begin in there, for an agent whose modes are not the same everywhere. An older
-    /// AgentMind hangs up.
+    /// For an agent whose modes are not the same everywhere. An older AgentMind hangs up.
     pub async fn task_modes(&self, computer: &str, agent: &str) -> Res<Modes> {
         self.ask(computer, &Ask::TaskModes { agent: agent.into() }).await
     }
 
-    /// The models that a session on one computer can go on with. An error also says why there are none.
     pub async fn session_models(&self, computer: &str, session: &str) -> Res<Vec<Model>> {
         if !self.live(computer).await?.switches {
             let name = self.name_of(computer).await;
@@ -152,18 +146,16 @@ impl Team {
         self.ask(computer, &Ask::SessionModels { session: session.into() }).await
     }
 
-    /// Tells the computer with a session what was chosen for its next message, or that it was taken back. Returns
-    /// `Choices::at` there. It counts once, also when it is told again.
+    /// Returns `Choices::at` there. It counts once, also when it is told again.
     pub async fn choose(&self, computer: &str, session: &str, pick: &Pick, on: bool, ago: u64) -> Res<i64> {
         self.ask(computer, &Ask::Choose { session: session.into(), pick: pick.clone(), on, ago }).await
     }
 
-    /// Ends a turn on another computer. It counts only now, so nothing is kept for one that cannot be reached.
+    /// It counts only now, so nothing is kept for one that cannot be reached.
     pub async fn stop(&self, computer: &str, session: &str, turn: &str) -> Res<()> {
         self.ask(computer, &Ask::Stop { session: session.into(), turn: turn.into() }).await
     }
 
-    /// Answers what an agent asks on the person's own other computer.
     pub async fn permit(&self, computer: &str, session: &str, id: &str, answer: &Answer) -> Res<()> {
         let (session, id) = (session.into(), id.into());
         let ask = match answer {
@@ -178,9 +170,8 @@ impl Team {
         self.ask(computer, &Ask::ChangedFiles { session: session.into(), scope }).await
     }
 
-    /// The changes in some of the files `changed_files` listed, by their `path`. They are asked for over one connection,
-    /// so that the other computer finds out only once what to compare. It remembers that as long as the connection, so this one
-    /// is always new.
+    /// `paths` as `changed_files` listed them. Over one connection, so that the other computer finds out only once
+    /// what to compare. It remembers that as long as the connection, so this one is always new.
     pub async fn diffs(&self, computer: &str, session: &str, scope: &Scope, paths: &[&str]) -> Res<Vec<Res<Diff>>> {
         let ask = |path: &&str| Ask::Diff { session: session.into(), scope: scope.clone(), path: path.to_string() };
         let asks: Vec<Ask> = paths.iter().map(ask).collect();
@@ -203,18 +194,16 @@ impl Team {
         self.ask(computer, &Ask::SessionFiles { session: session.into() }).await
     }
 
-    /// See `Handler::find_file`.
     pub async fn find_file(&self, computer: &str, session: &str, from: &str, path: &str) -> Res<Option<String>> {
         self.ask(computer, &Ask::FindFile { session: session.into(), from: from.into(), path: path.into() }).await
     }
 
-    /// Moves a follow-up that waits on the other computer: before another one from here, or behind them all. Both are named
-    /// by their requests. Doing it twice changes nothing.
+    /// Without `before` it goes last. Both are named by their requests. Doing it twice changes nothing.
     pub async fn move_follow_up(&self, computer: &str, request: &str, before: Option<&str>) -> Res<()> {
         self.ask(computer, &Ask::Move { request: request.into(), before: before.map(String::from) }).await
     }
 
-    /// Tells what an agent on another computer does, each time that changes, until the connection ends or this is dropped.
+    /// Goes on until the connection ends or this is dropped.
     pub async fn follow_page(&self, computer: &str, id: &str, tell: impl Fn(Picture)) -> Res<()> {
         let ask = Ask::Follow { id: id.into() };
         check(&ask)?;
@@ -251,7 +240,7 @@ impl Team {
         Ok(found.map(Breakdown::checked))
     }
 
-    /// What a session there says to a question of a session here. Can take two minutes.
+    /// Can take two minutes.
     pub async fn ask_session(&self, computer: &str, session: &str, question: &str) -> Res<String> {
         if !self.live(computer).await?.answers {
             let name = self.name_of(computer).await;
@@ -268,7 +257,6 @@ impl Team {
 #[derive(Debug, Clone, PartialEq)]
 pub enum Delivery {
     Done,
-    /// That computer does not take it. A sentence says why.
     Refused(String),
     NotSent(Link),
     /// It may have arrived. Trying again with the same request is safe for a week.

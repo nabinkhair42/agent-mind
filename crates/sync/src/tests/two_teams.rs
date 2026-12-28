@@ -1,5 +1,3 @@
-//! Who may join whom: one team never becomes part of another one.
-
 use super::*;
 use crate::invites::Knock;
 use iroh::endpoint::Connection;
@@ -411,7 +409,6 @@ async fn one_team_moves_into_another_one_computer_after_the_other() {
     let cy_id = cy.id();
     stop(cy, running).await;
 
-    // The first one removes all others.
     ana.remove(&amy.id()).await.unwrap();
     ana.remove(&cy_id).await.unwrap();
     ana.join(&invite(&ben)).await.unwrap();

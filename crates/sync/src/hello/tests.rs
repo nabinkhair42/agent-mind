@@ -31,7 +31,6 @@ fn only_addresses_near_this_computer_are_asked() {
     assert!(large.len() == 254 && large.iter().all(|ip| ip.octets()[..3] == [10, 4, 7]));
     assert_eq!(all(&["192.168.1.9/29"]).len(), 6);
     assert!(all(&["8.8.8.8/24", "100.64.0.3/10"]).is_empty());
-    // Two networks take turns.
     assert_eq!(all(&["192.168.1.7/24", "10.0.0.2/30"])[1].to_string(), "10.0.0.1");
 }
 

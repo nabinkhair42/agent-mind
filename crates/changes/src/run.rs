@@ -1,5 +1,3 @@
-//! Runs git with a limit for its time and for what it says.
-
 use super::parse::visible;
 use super::{Error, Res};
 use std::io::Read;
@@ -15,7 +13,6 @@ pub(super) struct Out {
     pub(super) code: Option<i32>,
     pub(super) out: Vec<u8>,
     pub(super) err: Vec<u8>,
-    /// There was more output than allowed, so git was stopped.
     pub(super) cut: bool,
 }
 

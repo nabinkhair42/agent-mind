@@ -1,5 +1,3 @@
-//! Computers of a team bring their graphs together, and rest when there is nothing new.
-
 use super::*;
 
 #[tokio::test(flavor = "multi_thread")]

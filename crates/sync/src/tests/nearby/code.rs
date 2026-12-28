@@ -1,5 +1,3 @@
-//! The code that connects two computers, and those who guess it.
-
 use super::*;
 
 #[tokio::test(flavor = "multi_thread")]
@@ -12,7 +10,6 @@ async fn one_shows_a_code_and_the_other_takes_it() {
         assert_eq!(one.team.reach().await, Reach::Off, "no server was asked yet");
         assert!(held(&one.team.invites).is_empty() && one.team.peers().await.unwrap().is_empty());
     }
-    // As a person may write it.
     ana.look.code(&format!(" {} {}", &code[..3], &code[3..]));
     assert!(connected(&ana.ends().await) && connected(&ben.ends().await));
     assert!(knows(&ana.team, &ben.team.id()).await && knows(&ben.team, &ana.team.id()).await);
@@ -128,7 +125,6 @@ async fn a_code_counts_only_once_there_is_a_field() {
 async fn a_call_that_crosses_gives_no_second_guess() {
     let net = Net::without_servers();
     let ana = pc(&net, "ana").await;
-    // Of two calls that cross, that of the smaller key counts.
     let mut endpoint = loopback().await;
     while endpoint.id() > ana.endpoint.id() {
         endpoint = loopback().await;
@@ -157,7 +153,6 @@ async fn three_guesses_end_the_looking() {
         eve.conn.close(VarInt::from_u32(0), b"");
         assert_eq!(ana.ends().await, Step::Failed(Why::Stopped));
     }
-    // A right code does not count either.
     let ben = pc(&net, "ben").await;
     let (a, b) = both(&ben, &ana).await;
     assert!(connected(&a) && connected(&b));
@@ -220,7 +215,6 @@ async fn a_person_has_time_but_not_for_ever() {
     let times = Times { person: Duration::from_millis(1500), ..TIMES };
     let (ana, ben) = (net.quiet("ana", ()), net.quiet("ben", ()));
     let (ana, ben) = (look_as(&ana, times).await, look_as(&ben, times).await);
-    // Nobody types anything.
     call(&ana, &ben).await;
     assert_eq!((ana.ends().await, ben.ends().await), (Step::Failed(Why::TooLong), Step::Failed(Why::TooLong)));
     // Late, and still in time. A wrong code gives as much time again.

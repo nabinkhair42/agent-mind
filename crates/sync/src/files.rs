@@ -1,5 +1,5 @@
-//! Pictures and other files on their way between two computers. Each time over a connection that nobody else uses meanwhile, so
-//! that a large one holds up nothing else. The bytes come after a message on the same stream, in pieces.
+//! Each time over a connection that nobody else uses meanwhile, so that a large file holds up nothing else. The bytes
+//! come after a message on the same stream, in pieces.
 
 use crate::contact::{receive, send, why_closed, why_not};
 use crate::kept::Asked;
@@ -19,7 +19,6 @@ use tokio::time::timeout;
 const PIECE: usize = 128 * 1024;
 /// Until the other computer takes a file. It can still be busy with another one from here.
 const TURN: Duration = Duration::from_secs(10 * 60);
-/// A file below a session's folder, for another computer.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Opened {
     pub stamp: Option<(SystemTime, u64)>,
@@ -41,12 +40,11 @@ pub enum What {
     Nothing(String),
 }
 
-/// What stands beside a file that an older AgentMind cannot take or show.
 pub const NEEDS_NEW: &str = "Needs the new AgentMind there";
 
 impl Team {
-    /// Brings the files of a message to a computer, before the message itself. What arrived is not sent again, so this can be
-    /// called for each try. Without an error all of them are there, and otherwise nothing of the message left.
+    /// Goes before the message itself. What arrived is not sent again, so this can be called for each try. After an
+    /// error nothing of the message left.
     // shortcut: a file that was cut off begins anew, go on where it stopped if large files over bad connections matter.
     pub async fn give_files(&self, computer: &str, files: &[(Attached, PathBuf)]) -> Result<(), Delivery> {
         if files.is_empty() {
@@ -147,7 +145,7 @@ impl Team {
         Err(failed)
     }
 
-    /// A file below the folder of a session on another computer. `known` is the stamp of what is here already.
+    /// `known` is the stamp of what is here already.
     pub async fn open_file(
         &self,
         computer: &str,

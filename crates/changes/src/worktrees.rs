@@ -18,10 +18,8 @@ const WRITING: Duration = Duration::from_secs(10 * 60);
 const PATCH_BYTES: usize = 256 << 20;
 const BRANCHES: &str = "--count=1000";
 
-/// What would be lost with a worktree, or stay behind.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Left {
-    /// Files that are changed or new, and not committed.
     pub files: usize,
     /// Commits that no other branch has.
     pub commits: usize,
@@ -91,7 +89,6 @@ pub fn make(folder: &Path, start: &str, root: &Path, branch: &str) -> Res<PathBu
     Ok(if same.is_dir() { same } else { root.to_path_buf() })
 }
 
-/// What a person should know before the worktree at `root` is removed.
 pub fn left(root: &Path) -> Res<Left> {
     let repo = Repo::open(root)?;
     let branch = repo.current()?.and_then(|name| name.strip_prefix("refs/heads/").map(String::from));
@@ -210,7 +207,6 @@ impl Repo {
         Ok(if start.is_empty() || self.commit(&start)?.is_none() { None } else { Some(start) })
     }
 
-    /// Runs a git that writes.
     fn act(&self, args: &[&str]) -> Res<Out> {
         let out = self.git(args, LIST_BYTES)?;
         if out.code == Some(0) { Ok(out) } else { Err(refusal(&out.err)) }
@@ -278,7 +274,6 @@ impl Repo {
     }
 }
 
-/// A file that is gone when this is.
 struct Passing(PathBuf);
 
 impl Drop for Passing {
@@ -294,7 +289,6 @@ fn refusal(err: &[u8]) -> Error {
     format!("Git refused: {}", visible(reason.unwrap_or("it gave no reason."))).into()
 }
 
-/// Names the files that kept a patch out.
 fn in_the_way(err: &[u8]) -> Error {
     let text = String::from_utf8_lossy(err);
     let ends = [

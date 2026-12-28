@@ -1,5 +1,3 @@
-//! The worktrees that AgentMind makes for tasks.
-
 use super::super::worktrees::*;
 use super::*;
 
@@ -67,7 +65,6 @@ fn a_worktree_has_a_branch_of_its_own_and_what_was_not_committed() {
     let log = shop.git(&["log", "--all", "--reflog", "--format=%s"]);
     assert!(!log.is_empty(), "git still reads the whole history");
 
-    // From another branch, only what is committed there.
     let other = root.parent().unwrap().join("other");
     make(&main, "refs/heads/old", &other, "agentmind/other-1").unwrap();
     assert!(!other.join("new.rs").exists() && !other.join("dev.rs").exists());

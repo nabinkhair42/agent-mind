@@ -1,5 +1,3 @@
-//! What a computer answers to its team. The engine does the work.
-
 use super::NOT_ACCEPTED;
 use crate::files::Opened;
 use agentmind::attached::Attached;
@@ -17,7 +15,7 @@ use std::path::PathBuf;
 use std::time::SystemTime;
 use tokio::sync::watch;
 
-/// The bytes of pictures, and None for one that is gone.
+/// None for one that is gone.
 pub type Pictures = Result<Vec<Option<Vec<u8>>>, String>;
 
 #[derive(Debug, Default, Clone, PartialEq, Serialize, Deserialize)]
@@ -104,7 +102,6 @@ pub struct Live {
     pub version: String,
 }
 
-/// See `Live::choices`.
 #[derive(Debug, Default, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Choices {
     /// Grows with each change, so that whoever changed something knows whether this has it already.
@@ -122,7 +119,6 @@ pub struct LiveSession {
     pub busy: Option<bool>,
     /// When this run of the session began, in seconds since 1970. None when the agent or an older AgentMind does not say.
     pub started_at: Option<i64>,
-    /// What the session waits for the user to do.
     pub needs_you: Option<String>,
     pub can_send: bool,
     /// Why `can_send` is false, as a sentence for the user.
@@ -154,7 +150,6 @@ pub struct LiveSession {
 }
 
 impl LiveSession {
-    /// Whether it is at it, or waits for its person in the middle of it.
     pub fn works(&self) -> bool {
         self.busy == Some(true) || self.needs_you.is_some()
     }
@@ -208,8 +203,7 @@ pub trait Handler: Send + Sync + 'static {
     ) -> Result<String, String> {
         Err(NOT_ACCEPTED.into())
     }
-    /// Has another agent go on with the work of a session, in the folder of that one, and returns the new session id. Only
-    /// asked for a computer that this one `trusts`.
+    /// In the folder of that session. Returns the new session id. Only asked for a computer that this one `trusts`.
     fn go_on(
         &self,
         _session: &str,
@@ -220,19 +214,17 @@ pub trait Handler: Send + Sync + 'static {
     ) -> Result<String, String> {
         Err(NOT_ACCEPTED.into())
     }
-    /// The models that one of the agents `live` listed offers for a new task.
     fn models(&self, _agent: &str) -> Result<Vec<Model>, String> {
         Err(NOT_ACCEPTED.into())
     }
-    /// The models that a follow-up can choose from for one session, or why it can choose none.
     fn session_models(&self, _session: &str) -> Result<Vec<Model>, String> {
         Err(NOT_ACCEPTED.into())
     }
-    /// The mode of one session, and those that a follow-up can choose. Only asked for a computer that this one `trusts`.
+    /// Only asked for a computer that this one `trusts`.
     fn session_modes(&self, _session: &str) -> Result<Modes, String> {
         Err(NOT_ACCEPTED.into())
     }
-    /// The modes that a new task of an agent can begin in, for an agent whose modes are not the same everywhere.
+    /// For an agent whose modes are not the same everywhere.
     fn task_modes(&self, _agent: &str) -> Result<Modes, String> {
         Err(NOT_ACCEPTED.into())
     }
@@ -268,15 +260,15 @@ pub trait Handler: Send + Sync + 'static {
     fn steps(&self, _message: &str) -> Result<Option<Vec<Step>>, String> {
         Err(NOT_ACCEPTED.into())
     }
-    /// What came back from one step of a session or a sub-agent, by the agent's own id of it.
+    /// `step` is the agent's own id of it.
     fn output(&self, _id: &str, _step: &str) -> Result<Option<Output>, String> {
         Err(NOT_ACCEPTED.into())
     }
-    /// What stands in the context window of a session. None when its transcript is gone or has no numbers.
+    /// None when its transcript is gone or has no numbers.
     fn context(&self, _session: &str) -> Result<Option<Breakdown>, String> {
         Err(NOT_ACCEPTED.into())
     }
-    /// What a session of this computer says to a question of another session, or why it does not. Can take two minutes.
+    /// Can take two minutes.
     fn answer(&self, _session: &str, _question: &str) -> Result<String, String> {
         Err(NOT_ACCEPTED.into())
     }
@@ -288,15 +280,13 @@ pub trait Handler: Send + Sync + 'static {
     fn wants(&self, _file: &Attached, _sender: &Peer) -> Result<bool, String> {
         Err(NOT_ACCEPTED.into())
     }
-    /// Keeps such a file, for a message that comes after it.
     fn take(&self, _file: &Attached, _bytes: &[u8], _sender: &Peer) -> Result<(), String> {
         Err(NOT_ACCEPTED.into())
     }
-    /// The pictures that a person sent with a message, and None for one that is gone.
     fn pictures(&self, _message: &str) -> Pictures {
         Err(NOT_ACCEPTED.into())
     }
-    /// The same for what came back from one step, by the ids of `output`.
+    /// By the ids of `output`.
     fn step_pictures(&self, _id: &str, _step: &str) -> Pictures {
         Err(NOT_ACCEPTED.into())
     }
@@ -347,7 +337,6 @@ pub enum Fate {
     #[serde(skip)]
     Joined,
     Sent,
-    /// A sentence says why the agent does not.
     Failed(String),
     Gone,
 }

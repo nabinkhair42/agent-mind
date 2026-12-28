@@ -123,7 +123,6 @@ fn run() -> Res<()> {
     Ok(())
 }
 
-/// Does the work of the app until somebody stops it.
 fn work(folders: Folders, command: &str, words: &str) -> Res<()> {
     let (stop, stopped) = std::sync::mpsc::channel();
     let give_way = stop.clone();

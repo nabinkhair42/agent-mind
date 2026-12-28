@@ -1,5 +1,3 @@
-//! A stranger or a bad member can do no harm.
-
 use super::*;
 
 #[tokio::test(flavor = "multi_thread")]

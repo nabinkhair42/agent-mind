@@ -1,4 +1,4 @@
-//! Two people connect computers on one network. What finds them is played by the test, except in the last one.
+//! What finds the computers is played by the test, except in the last one.
 
 mod code;
 
@@ -236,7 +236,6 @@ async fn calls_and_rows_have_limits() {
     let eve = Stranger::calls(&ana).await;
     let code = ana.shows().await;
     assert_eq!(Stranger::calls(&ana).await.code().await, BUSY);
-    // One that found this computer and calls it hears the same.
     let ben = pc(&net, "ben").await;
     ben.sees(&ana.endpoint, "ana").await;
     ben.look.connect(&ana.id());
@@ -397,7 +396,6 @@ async fn the_sizes_of_the_teams_are_read_when_it_calls() {
     dan.look.code(&code);
     assert!(connected(&dan.ends().await) && connected(&ben.ends().await));
 
-    // Two teams, on either side.
     let (eve, fay) = (pc(&net, "eve").await, pc(&net, "fay").await);
     let (a, b) = both(&eve, &fay).await;
     assert!(connected(&a) && connected(&b));
