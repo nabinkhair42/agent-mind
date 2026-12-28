@@ -1,5 +1,3 @@
-//! What a new task needs before it can start.
-
 use crate::app::{Choice, Computer, GOES_ON, HERE, MAX_BYTES, Model, Reply, is_used, same};
 use crate::graph::{Agent, Folder, Session};
 pub use agentmind_engine::NO_PROJECT;
@@ -9,7 +7,6 @@ use std::sync::Arc;
 /// Stands for a folder that is made when the task starts. No folder has this path.
 pub const ALONE: &str = "no project";
 
-/// The projects of this computer, and before them the choice of none.
 pub fn or_none(mut folders: Vec<Folder>) -> Vec<Folder> {
     folders.insert(0, Folder { project: NO_PROJECT.into(), path: ALONE.into() });
     folders
@@ -167,13 +164,11 @@ impl Picked {
         Choice { model: self.model.as_ref().map(|model| model.id.clone()), effort: self.effort.clone(), mode: None }
     }
 
-    /// See `is_used`.
     pub fn is_in(&self, model: Option<&str>, effort: Option<&str>) -> bool {
         self.model.as_ref().is_some_and(|own| is_used(own, self.effort.as_deref(), model, effort))
     }
 }
 
-/// What a session works with, among the models that it can go on with.
 pub fn works_with(session: &Session, models: &[Model]) -> Picked {
     let name = session.model.as_deref().unwrap_or_default();
     let model =

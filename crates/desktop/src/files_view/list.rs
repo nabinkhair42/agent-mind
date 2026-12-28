@@ -1,5 +1,3 @@
-//! The tree of a session's files, with the field that filters it.
-
 use super::FilesView;
 use crate::changes_view::{folder, leave_files, note};
 use crate::theme;

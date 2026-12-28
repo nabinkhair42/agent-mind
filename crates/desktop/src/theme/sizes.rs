@@ -1,5 +1,3 @@
-//! Every size and space the window uses, and how long its parts take to move.
-
 use gpui_kit::{Pixels, Point, Size, px};
 use std::time::Duration;
 
@@ -18,7 +16,6 @@ pub const NEAR: Pixels = px(12.);
 pub const APART: Pixels = px(16.);
 pub const WIDE: Pixels = px(24.);
 
-/// One line of code in a message.
 pub const CODE_LINE: Pixels = px(20.);
 /// The most height of what a step printed, which scrolls in itself.
 pub const PRINTED: Pixels = px(300.);
@@ -38,7 +35,6 @@ pub const SURFACE_RADIUS: Pixels = px(9.);
 pub const BUTTON: Pixels = px(32.);
 pub const SMALL_BUTTON: Pixels = px(28.);
 pub const BUTTON_SIDE: Pixels = px(10.);
-/// The word for a state on its tint.
 pub const BADGE: Pixels = px(20.);
 /// Toasts lie at the bottom right, this wide and this far from the edges.
 pub const TOAST: Pixels = px(356.);
@@ -71,7 +67,6 @@ pub const INDENT: Pixels = px(31.);
 pub const FADE: Pixels = px(24.);
 pub const FOOTER: Pixels = px(52.);
 pub const ICON: Pixels = px(16.);
-/// The mark of AgentMind on the New task page.
 pub const LOGO: Pixels = px(36.);
 /// Centers the Mac's window buttons in the top row.
 pub const TRAFFIC_LIGHTS: Point<Pixels> = Point { x: px(16.), y: px(19.) };
@@ -100,7 +95,6 @@ pub const PALETTE_KEYS: Pixels = px(32.);
 pub const PALETTE_ICON_GAP: Pixels = px(10.);
 pub const KEY: Pixels = px(20.);
 
-/// The board. The column headings stay, the cards below them scroll.
 pub const COLUMN_WIDTH: Pixels = px(232.);
 pub const COLUMN_GAP: Pixels = px(14.);
 /// The least that shows of a column which does not fit on the page, so that nobody misses it.
@@ -135,7 +129,6 @@ pub const ADD_MENU: Pixels = px(330.);
 pub const FILE_CHIP: Pixels = px(20.);
 /// What marks the selected row of a list.
 pub const MARKER: Pixels = px(2.);
-/// Rows in the list of changed files.
 pub const FILE_ROW: Pixels = px(28.);
 /// The space and the round corners of a row that lies free in a list.
 pub const ROW_SIDE: Pixels = px(6.);
@@ -163,7 +156,6 @@ pub const CARD_RADIUS: Pixels = px(14.);
 pub const LINK_CARD_WIDTH: Pixels = px(360.);
 pub const LINK_CARD: Pixels = px(124.);
 pub const LINK_STATE: Pixels = px(24.);
-/// The icon of a site on the card of a link.
 pub const SITE_ICON: Pixels = px(16.);
 /// The most height of a picture in a conversation.
 pub const PICTURE: Pixels = px(360.);
@@ -198,9 +190,7 @@ pub const OVERLAP: Pixels = COMPOSER_RADIUS;
 /// In Settings: the least a row's text takes before its control goes below it, and a field.
 pub const SETTING: Pixels = px(120.);
 pub const SETTING_ROW: Pixels = px(60.);
-/// A shortcut, with room for why it cannot have some keys.
 pub const SHORTCUT_ROW: Pixels = px(44.);
-/// The terminal in which a person signs in to an account.
 pub const SIGN_IN: Pixels = px(240.);
 pub const SETTING_TITLE: Pixels = px(30.);
 pub const FIELD: Pixels = px(240.);
@@ -221,7 +211,6 @@ pub const KINDS: Pixels = px(8.);
 pub const LEAST_KIND: Pixels = px(4.);
 pub const PLACE: Pixels = px(24.);
 pub const NUMBER: Pixels = px(56.);
-/// The same for money.
 pub const MONEY: Pixels = px(88.);
 /// The least width of the card about one subscription.
 pub const LEFT_CARD: Pixels = px(260.);
@@ -233,7 +222,6 @@ pub const DRAWING: Pixels = px(28.);
 /// The tabs above the changes, and how wide the soft edge is where more of them are.
 pub const TAB: Pixels = px(30.);
 pub const TAB_FADE: Pixels = px(24.);
-/// How far what is scrolled away fades at the edge of a list.
 pub const SCROLL_FADE: Pixels = px(24.);
 /// The list of what can be opened in an empty side panel.
 pub const TO_OPEN: Pixels = px(260.);
@@ -250,7 +238,6 @@ pub const STRENGTHS_MENU: Pixels = px(150.);
 pub const MODELS_MENU: Pixels = px(420.);
 /// How much of the window a menu can be high.
 pub const MENU_SHARE: f32 = 0.6;
-/// The menu below the title of a session.
 pub const SESSION_MENU: Pixels = px(220.);
 /// What the text in the composer needs besides the space the kit gives it, to start where the line below it starts.
 pub const TEXT_SIDE: Pixels = px(2.);
@@ -263,11 +250,9 @@ pub const SMALLEST_CONVERSATION: Pixels = px(340.);
 pub const WITH_AGENT_STATE: Pixels = px(440.);
 /// The ring in the prompt box that shows how full the context window is.
 pub const RING: Pixels = px(18.);
-/// The page about what stands in it: the map of its parts, the least width of one with its name, and the bars.
 pub const PARTS_MAP: Pixels = px(96.);
 pub const NAMED_TILE: Pixels = px(72.);
 pub const GREW: Pixels = px(48.);
-/// The card with the tokens of a session.
 pub const TOKENS_CARD: Pixels = px(260.);
 /// Where the content of the side panel starts, and the menus that open in it.
 pub const PANEL_SIDE: Pixels = px(10.);
@@ -279,7 +264,6 @@ pub const FILE_LIST: Pixels = px(250.);
 pub const WITH_FILE_LIST: Pixels = px(680.);
 /// The header of a file is this high, and what the kit leaves free around its content.
 pub const FILE_HEADER: Pixels = px(32.);
-/// The colored edge of a changed line.
 pub const CHANGED_EDGE: Pixels = px(3.);
 /// From this width up the names of the compared branches stand beside the menu.
 pub const WITH_BRANCHES: Pixels = px(460.);

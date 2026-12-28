@@ -1,5 +1,3 @@
-//! The small parts of the panel.
-
 use super::read::{Body, File};
 use super::words::{Row, Scope};
 use super::{Changes, LeaveFiles, words};

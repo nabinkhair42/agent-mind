@@ -235,7 +235,6 @@ pub fn names(text: &str) -> Vec<&str> {
 
 /// The address of a session in the Markdown of a message.
 pub const SESSION: &str = "session:";
-/// The same for a skill.
 pub const SKILL: &str = "skill:";
 
 /// The skill or command that begins at `at`, with its sign: `/ship`, or `$ship` for Codex.

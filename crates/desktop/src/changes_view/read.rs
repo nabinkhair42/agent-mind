@@ -1,4 +1,4 @@
-//! Reads the changed files and makes them ready to draw. Everything here runs in the background.
+//! Everything here runs in the background.
 
 use super::words::{self, Changed, Group, Row};
 use crate::ui::secret::{self, Cover};

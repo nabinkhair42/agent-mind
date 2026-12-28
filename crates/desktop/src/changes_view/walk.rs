@@ -1,5 +1,3 @@
-//! Moves between files and changes, and folds them.
-
 use super::drawn::number;
 use super::files::Files;
 use super::read::{Body, Shown};

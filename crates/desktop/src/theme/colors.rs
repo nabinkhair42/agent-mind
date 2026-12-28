@@ -1,5 +1,3 @@
-//! Every color of the light and the dark look, and what each one means.
-
 use agentmind_desktop::app::Part;
 use gpui_kit::component::highlighter::HighlightTheme;
 use gpui_kit::component::{Theme, ThemeConfig, ThemeMode};
@@ -65,7 +63,6 @@ pub(super) struct Colors {
     /// fills are soft, and strong enough for the signs.
     removed_tint: &'static str,
     added_tint: &'static str,
-    /// The bar that stands in for a secret.
     secret: &'static str,
     /// What the person said.
     bubble: &'static str,
@@ -213,7 +210,6 @@ pub fn on_tint(color: Hsla, theme: &Theme) -> Hsla {
     color.blend(theme.foreground.opacity(CLOSER))
 }
 
-/// The box around what the person said.
 pub fn bubble(theme: &Theme) -> Hsla {
     theme.chart_4
 }
@@ -242,7 +238,6 @@ pub fn on_picture() -> Hsla {
     white().opacity(0.85)
 }
 
-/// Labels and icons in the sidebar.
 pub fn label(theme: &Theme) -> Hsla {
     theme.chart_5
 }

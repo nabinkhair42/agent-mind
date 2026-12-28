@@ -1,5 +1,3 @@
-//! The files of a session's folder: a tree with a field to filter it, and the file that was chosen, to read.
-
 mod list;
 mod read;
 
@@ -112,7 +110,6 @@ impl FilesView {
         }
     }
 
-    /// Another session: nothing of the one before stays.
     pub fn show(&mut self, at: Option<Root>, window: &mut Window, cx: &mut Context<Self>) {
         self.put(None, cx);
         self.at = at;
@@ -224,7 +221,6 @@ impl FilesView {
         !self.beside() && (self.browsing || self.wanted.is_none())
     }
 
-    /// The cursor goes to the field above the tree.
     pub fn browse(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.browsing = true;
         self.list.0.update(cx, |list, cx| list.focus(window, cx));
@@ -282,7 +278,6 @@ impl FilesView {
             }))
         });
         let wide = self.width >= theme::WITH_FILE_LIST;
-        // Beside the lines, or in their place.
         let list = wide.then(|| {
             let says = if layout.file_list { "Hide the list of files" } else { "Show the list of files" };
             parts::icon("file-list", Lucide::ListTree, says)

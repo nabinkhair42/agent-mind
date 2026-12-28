@@ -11,15 +11,13 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 use std::time::{Duration, Instant, SystemTime};
 
-/// Where people get AgentMind by hand.
 pub const RELEASES: &str = "https://github.com/nabinkhair42/agent-mind/releases/latest";
-/// Where the signed list of versions is: a file of the newest release.
+/// A file of the newest release.
 const LIST: &str = "https://github.com/nabinkhair42/agent-mind/releases/latest/download/versions";
 /// The public half of the key that signs the list and the packages, as 64 hex digits. packaging/README.md says how to
 /// make one. While it is empty nothing goes to the network, and a newer version comes as a package.
 const KEY: &str = "";
 
-/// The largest list that is read, in bytes.
 const LIST_BYTES: u64 = 1 << 20;
 const LIST_TIME: Duration = Duration::from_secs(30);
 const PACKAGE_TIME: Duration = Duration::from_secs(60 * 60);
@@ -56,7 +54,6 @@ impl New {
     }
 }
 
-/// Where new versions come from, and who may sign them.
 #[derive(Clone)]
 pub struct Source {
     list: String,
@@ -111,7 +108,6 @@ impl Source {
         self.key.verify_strict(what, &signature).map_err(drop)
     }
 
-    /// Downloads and checks a new version, and tells how many percent there are.
     pub fn download(&self, new: &New, percent: impl Fn(u8)) -> Res<Ready> {
         let program = std::env::current_exe().map_err(|e| e.to_string())?;
         self.download_for(new, &root(&program).ok_or(NOT_HERE)?, percent)

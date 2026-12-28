@@ -116,7 +116,6 @@ mod tests {
             shown(&all, &[(Finished, true), (Unknown, true)])[4..],
             ["2 Finished true", "c", ">d", "1 Unknown true", "lost"]
         );
-        // When none works, there is nothing to hide the others behind.
         assert_eq!(shown(&all[2..5], &[]), ["3 Finished true", "a", "c", ">d"]);
         assert_eq!(shown(&all[2..5], &[(Finished, false)]), ["3 Finished false"]);
         assert!(shown(&[], &[]).is_empty());

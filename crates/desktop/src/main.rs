@@ -108,7 +108,6 @@ struct Main {
     changes: Changes,
     /// The window, also while it is closed.
     front: RefCell<Option<(AnyWindowHandle, WeakEntity<ui::Shell>)>>,
-    /// Reads the sessions while there is no window.
     alone: RefCell<Task<()>>,
 }
 

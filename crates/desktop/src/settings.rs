@@ -1,5 +1,3 @@
-//! What Settings says about the team and the agents, and what it accepts.
-
 use crate::app::{
     AgentState, App, CLAUDE_NEEDED, Computer, FollowUps, HERE, INVITE_LIFE, Link, Login, MAX_NAME, Over, Reply, Step,
     Why, loads_alone, program,
@@ -151,7 +149,6 @@ fn seconds(at: &str) -> Option<i64> {
     Some(((days * 24 + part(11, 13)?) * 60 + part(14, 16)?) * 60 + part(17, 19)?)
 }
 
-/// How long an invite still works. None when its time ran out.
 pub fn time_left(age: Duration) -> Option<String> {
     let left = INVITE_LIFE.checked_sub(age)?.as_secs();
     Some(match left {
@@ -166,9 +163,7 @@ pub fn beginning(invite: &str) -> String {
     format!("{}…", invite.get(..24).unwrap_or_default())
 }
 
-/// How far looking for other computers on the network has come.
 pub struct Search {
-    /// There is at least one.
     pub found: bool,
     pub waited: Duration,
     /// The system itself is in the way.
@@ -293,7 +288,6 @@ pub fn same_login(logins: &[Login], ix: usize) -> Option<&str> {
     logins[..ix].iter().find(|other| other.who.email.eq_ignore_ascii_case(email)).map(Login::title)
 }
 
-/// Whether an agent is on this computer and follow-ups reach it.
 pub fn standing(agent: Agent, state: &AgentState, sessions: &[Arc<Session>]) -> Standing {
     let (name, program) = (words::agent(Some(agent)).unwrap_or_default(), program(agent));
     let open = || sessions_here(agent, sessions).filter(|s| s.is_open());
@@ -418,7 +412,7 @@ pub fn move_add_on(backend: &App) {
     }
 }
 
-/// Does what the person clicked. Takes up to a minute.
+/// Takes up to a minute.
 pub fn change_add_on(backend: &App, change: AddOn) -> Reply<()> {
     if change == AddOn::Remove {
         return backend.remove_claude_mod();

@@ -1,5 +1,3 @@
-//! Reads the chosen file in the background and gets it ready to show.
-
 use super::FilesView;
 use crate::ui::secret::{self, Cover};
 use agentmind_desktop::files::{Root, Stamp};

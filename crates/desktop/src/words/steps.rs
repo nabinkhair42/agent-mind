@@ -1,5 +1,3 @@
-//! The words for what an agent does now or did in a step.
-
 use super::{count, number, thinking};
 use crate::graph::{Doing, Kind};
 use crate::live::todo;

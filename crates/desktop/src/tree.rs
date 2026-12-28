@@ -1,5 +1,3 @@
-//! The files of a project as a tree, from their paths alone.
-
 use std::cmp::Ordering;
 use std::collections::HashSet;
 
@@ -31,7 +29,6 @@ impl Node {
 
 #[derive(Default)]
 pub struct Tree {
-    /// What it was made from.
     pub paths: Vec<String>,
     pub nodes: Vec<Node>,
 }
@@ -73,7 +70,6 @@ impl Tree {
         rows
     }
 
-    /// The files with every word of the query in their path.
     pub fn find(&self, query: &str) -> Vec<usize> {
         let query = query.to_lowercase();
         let words: Vec<&str> = query.split_whitespace().collect();
@@ -126,7 +122,6 @@ mod tests {
         };
         assert_eq!(rows(&[]), [(0, "docs"), (0, "Src"), (0, "src"), (0, "a"), (0, "b.rs"), (0, "README.md")]);
         assert_eq!(rows(&["src"])[2..6], [(0, "src"), (1, "src/ui"), (1, "src/ui-old.rs"), (1, "src/z.rs")]);
-        // One that is open in a closed folder shows nothing.
         assert_eq!(rows(&["src/ui"]).len(), 6);
         assert_eq!(rows(&["src", "src/ui"])[3..5], [(1, "src/ui"), (2, "src/ui/a.rs")]);
         let found =

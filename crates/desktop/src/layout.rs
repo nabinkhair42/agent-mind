@@ -1,4 +1,4 @@
-//! The look and the sizes the user chose, and what the last task was for, kept between launches.
+//! What is kept between launches.
 
 use crate::kept;
 use crate::task::Picked;
@@ -22,7 +22,6 @@ impl Look {
     pub const ALL: [(&str, Self); 3] = [("System", Self::System), ("Light", Self::Light), ("Dark", Self::Dark)];
 }
 
-/// The one color beside the greys.
 #[derive(Clone, Copy, PartialEq, Debug, Default, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Accent {
@@ -48,7 +47,6 @@ impl Accent {
     ];
 }
 
-/// When the system tells that a session finished.
 #[derive(Clone, Copy, PartialEq, Debug, Default, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Tell {
@@ -108,9 +106,7 @@ pub struct Layout {
     pub tabs: [bool; 7],
     pub changes_width: f32,
     pub side_by_side: bool,
-    /// Long lines of a diff go on below instead of to the right.
     pub wrap: bool,
-    /// The list of changed files beside their lines, where there is room for it.
     pub file_list: bool,
     pub updates: bool,
     /// This device does not go to sleep by itself while an agent works.
@@ -159,7 +155,6 @@ impl Layout {
     }
 }
 
-/// What the menus of the New task page start with.
 #[derive(Clone, PartialEq, Debug, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct LastTask {

@@ -136,7 +136,6 @@ impl Root {
         if let Self::Here(folder) = self { Some(folder) } else { None }
     }
 
-    /// See `App::files`.
     pub fn list(&self, app: &App) -> Result<Vec<String>, String> {
         match self {
             Self::Here(folder) if !folder.is_dir() => Err(app::GONE.into()),

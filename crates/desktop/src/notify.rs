@@ -1,5 +1,3 @@
-//! When the system tells the person about a session, and in which words.
-
 use crate::app::{Overview, hide};
 use crate::board::Column;
 use crate::graph::{Paused, Session, State};
@@ -38,8 +36,7 @@ pub fn does(session: &Session) -> Option<Does> {
     })
 }
 
-/// Whether the system tells that a session went from `before` to `now`. `front` says that the person is in the window, where
-/// the board shows it.
+/// `front` says that the person is in the window, where the board shows it.
 pub fn tells(before: Does, now: Does, wants: &Layout, front: bool) -> bool {
     match (before, now) {
         (Does::Waits, Does::Waits) => false,
@@ -82,7 +79,7 @@ struct Seen {
     session: Arc<Session>,
 }
 
-/// What the sessions of this person did last. One that is seen for the first time is never told.
+/// One that is seen for the first time is never told.
 #[derive(Default)]
 pub struct Notices {
     seen: HashMap<String, Seen>,
@@ -116,7 +113,6 @@ impl Notices {
         new
     }
 
-    /// What to tell of the sessions that stayed as they are for `STILL`.
     pub fn settle(&mut self, at: Instant, wants: &Layout, front: bool, kept: &Kept) -> Vec<Notice> {
         let still = |seen: &&mut Seen| seen.now != seen.settled && at.saturating_duration_since(seen.since) >= STILL;
         let mut told = Vec::new();

@@ -43,7 +43,6 @@ fn what_is_told_goes_by_the_change_the_setting_and_the_window() {
     use Does::*;
     let wants = |tell_finished, tell_needs| Layout { tell_finished, tell_needs, ..Layout::default() };
     let (usual, never, always) = (Layout::default(), wants(Tell::Never, false), wants(Tell::Always, true));
-    // Behind another app with the usual setting, with never and with always, and then the same in front.
     for (before, now, behind, front) in [
         (Works, Finished, [true, false, true], [false, false, true]),
         (Works, Waits, [true, false, true], [false; 3]),

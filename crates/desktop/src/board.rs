@@ -1,5 +1,3 @@
-//! Which column a session belongs in, and what a column shows.
-
 use crate::graph::{Session, State};
 use std::cmp::Reverse;
 use std::ops::Range;

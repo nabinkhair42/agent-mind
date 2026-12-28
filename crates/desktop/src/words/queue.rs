@@ -1,5 +1,3 @@
-//! What the box and its tray say about follow-ups.
-
 use super::time::clock;
 use super::{asks, computer, folder, place, program, shown_path, speaker, there, who};
 use crate::app::{
@@ -157,11 +155,9 @@ pub enum Step {
     AddOn(AddOn),
     /// Shows the folder of the session.
     OpenIn,
-    /// Starts VS Code.
     OpenCode,
     /// Opens the session in the terminal of the app.
     Attach,
-    /// Brings the worktree of the session back.
     Restore,
 }
 

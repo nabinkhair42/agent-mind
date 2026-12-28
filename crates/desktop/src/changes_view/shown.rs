@@ -1,5 +1,3 @@
-//! The bar above the changes, the changes, and what stands there when there are none.
-
 use super::drawn::{compares, counts, head, leave_files, loading, note, notice, number};
 use super::read::{Of, Shown};
 use super::words::Changed;
@@ -25,7 +23,6 @@ use std::collections::HashSet;
 use std::rc::Rc;
 
 impl Changes {
-    /// Chooses what is compared.
     fn scope(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let now = words::scopes()
             .into_iter()

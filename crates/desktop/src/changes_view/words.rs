@@ -1,5 +1,3 @@
-//! What the changes panel says, which files it opens at first, and which line it stays at. No window code.
-
 use agentmind_desktop::app::{Compare, FileChange, Kind, shown_path};
 
 /// A changed file with its names as they may be drawn.
@@ -32,7 +30,6 @@ impl Row {
         dots.into_iter().find(|ix| self.name.len() - ix <= LONGEST).unwrap_or(self.name.len())
     }
 
-    /// The whole row as a sentence, for screen readers and the tooltip.
     pub fn label(&self) -> String {
         let mut label = format!("{}, {}", self.path(), kind(self.file.kind));
         if let Some(from) = &self.from {

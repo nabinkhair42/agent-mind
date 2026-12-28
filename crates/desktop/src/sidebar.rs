@@ -1,5 +1,3 @@
-//! The rows of the sidebar: the pinned sessions, and each project with its latest ones.
-
 use crate::board::Column;
 use crate::graph::{Session, State};
 use crate::kept::project_pin;
@@ -27,7 +25,7 @@ pub enum Line {
     },
 }
 
-/// What the person opened. Not at a start, and nothing remembers it.
+/// Nothing remembers it over a start.
 #[derive(Default)]
 pub struct Unfolded {
     pub projects: bool,

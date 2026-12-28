@@ -388,7 +388,7 @@ pub fn count(n: usize, thing: &str) -> String {
     format!("{} {thing}{}", number(n), if n == 1 { "" } else { "s" })
 }
 
-/// "2 agents working". None when none does.
+/// "2 agents working".
 pub fn agents_working(session: &Session) -> Option<String> {
     (session.agents_working > 0).then(|| format!("{} working", count(session.agents_working, "agent")))
 }

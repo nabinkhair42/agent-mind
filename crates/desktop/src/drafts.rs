@@ -39,7 +39,6 @@ pub struct Mentioned {
     /// The words in the sentence.
     pub name: String,
     pub id: String,
-    /// What is sent about it, when that is known.
     #[serde(skip)]
     pub about: Option<String>,
 }

@@ -32,7 +32,6 @@ fn asked(all: &[(i64, &str)]) -> Vec<(i64, Arc<str>)> {
     all.iter().map(|(key, text)| (*key, plain(text))).collect()
 }
 
-/// The texts on the tray and those in the conversation.
 fn at(
     drafts: &mut Drafts,
     state: State,
@@ -116,7 +115,6 @@ fn a_chosen_model_holds_until_the_record_shows_it() {
     look(&mut drafts, &with("new", State::Working), &[older], 312);
     assert_eq!(drafts.chosen("s", None), None);
 
-    // It failed, so the choice waits for another text.
     drafts.choose(&old, picked("new"));
     drafts.leave("s", "one".into(), Vec::new(), false, picked("new").choice(), 0);
     drafts.queued("s", 8, "one");
@@ -172,7 +170,6 @@ fn a_chosen_mode_holds_until_the_session_is_in_it() {
     drafts.is_in("s", Some(&plan));
     assert_eq!(look(&mut drafts, &[], 3), None);
     assert_eq!(look(&mut late, &[], 500), None, "nothing says which it is in");
-    // It failed, so the choice waits for another text.
     drafts.choose_mode("s", plan.clone(), None);
     leaves(&mut drafts);
     look(&mut drafts, &[Followup { failed: Some("no".into()), ..row(7, "next") }], 2);
@@ -296,7 +293,6 @@ fn it_waits_on_the_tray_while_the_agent_is_busy_or_nobody_takes_it() {
         texts(&[], &[]),
         "a removed one did not go out"
     );
-    // What failed stands on the tray.
     let failed = Followup { failed: Some("no".into()), ..row(3, "three") };
     assert_eq!(at(&mut drafts, State::Ready, &[failed], &[], 34), texts(&["three"], &[]));
 }

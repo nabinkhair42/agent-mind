@@ -422,7 +422,6 @@ impl Drafts {
     }
 }
 
-/// The row of a text that the queue does not have.
 fn on_tray(sent: &Sent) -> Followup {
     Followup { id: -sent.nr, text: sent.shown.clone(), sending: true, ..Followup::default() }
 }

@@ -1,5 +1,3 @@
-//! The colors that people have to tell apart.
-
 use super::super::accents::colors;
 use super::*;
 use agentmind_desktop::layout::Accent;

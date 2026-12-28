@@ -1,5 +1,3 @@
-//! Money, and what is left of a subscription.
-
 use super::{ago, count, number, time, tokens};
 use crate::app::{Allowance, Span};
 

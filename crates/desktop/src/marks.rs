@@ -102,12 +102,10 @@ mod tests {
 
     #[test]
     fn the_column_follows_and_draws_only_what_fits() {
-        // Everything fits.
         assert_eq!((show(4, 0., 5., 5), drawn(0., 5., 5)), (0., 0..5));
         assert_eq!(show(1999, 0., 64., 2000), 1936.);
         assert_eq!(drawn(1936., 64., 2000), 1936..2000);
         assert_eq!((show(1000, 1936., 64., 2000), show(1000, 0., 64., 2000)), (996., 941.));
-        // It is in view already.
         assert_eq!(show(1000, 960.5, 64., 2000), 960.5);
         assert_eq!(drawn(960.5, 64., 2000), 960..1025);
         assert_eq!([within(-3., 64., 2000), within(5000., 64., 2000), within(3., 64., 10)], [0., 1936., 0.]);

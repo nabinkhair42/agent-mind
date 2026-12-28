@@ -1,5 +1,3 @@
-//! Since when a session works, as far as this window saw it begin.
-
 use crate::graph::{Session, State};
 use crate::words;
 use std::collections::HashMap;

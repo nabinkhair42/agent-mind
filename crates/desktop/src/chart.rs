@@ -1,5 +1,3 @@
-//! What a chart needs to know of its numbers before it is drawn.
-
 /// How many tokens lie between two lines of the grid, so that `lines` of them hold `most` and each has a short name.
 pub fn step(most: i64, lines: i64) -> i64 {
     let mut ten = 1;

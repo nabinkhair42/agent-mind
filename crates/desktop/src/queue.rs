@@ -1,5 +1,3 @@
-//! The order of the follow-ups that wait for a session.
-
 use crate::app::{Followup, Way};
 
 /// Whether it can still change its place. What failed, is being sent or may have left stays where it is.
@@ -25,7 +23,6 @@ pub fn before(queue: &[Followup], from: usize, to: usize) -> Option<Option<i64>>
     (wanted != next(others(), from)).then_some(wanted)
 }
 
-/// The row that a waiting follow-up goes to with one step up or down from the keyboard.
 pub fn step(queue: &[Followup], from: usize, down: bool) -> Option<usize> {
     let free = |ix: &usize| movable(&queue[*ix]);
     queue.get(from).filter(|f| movable(f))?;

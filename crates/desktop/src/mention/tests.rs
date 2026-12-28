@@ -42,7 +42,6 @@ fn a_file_or_a_session_is_asked_for_where_a_word_begins_and_so_is_a_command() {
     assert_eq!(at("As in @\"fix the lo"), file("@\"fix the lo"));
     assert_eq!([at("As in @\"fix the login\" now"), at("a\"@\"b c")], [None, None]);
     assert_eq!([at("これは@ca"), at("यह@ca")], [file("@ca"), file("@ca")]);
-    // Only what stands before the caret counts.
     assert_eq!(asks("@cart and more", 4), Some((Asks::File, 0..4)));
 }
 
@@ -135,7 +134,6 @@ fn a_number_sign_asks_for_a_session_but_not_in_ordinary_writing() {
     ] {
         assert_eq!(at(plain), None, "{plain}");
     }
-    // The nearest one counts.
     assert_eq!(
         [at("#cart and @src"), at("@src and #cart")],
         [Some((Asks::File, "@src")), Some((Asks::Session, "#cart"))]
