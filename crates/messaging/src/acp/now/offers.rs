@@ -3,6 +3,8 @@ use crate::Res;
 use crate::acp::provider::unchecked;
 use agentmind::models::{self, Model, is_id};
 use agentmind::modes::{self, Mode, Modes};
+use agentmind::secrets::clean;
+use agentmind::store::clip;
 use serde_json::{Value, json};
 
 #[derive(Clone, Copy)]
@@ -63,13 +65,18 @@ impl Now {
         if let What::Mode = what { self.provider.mode(value) } else { value }
     }
 
+    /// Whether nobody would stop a mistake in a mode of the server, by its id or its name.
+    fn risky(&self, (value, name): (&str, &str)) -> bool {
+        unchecked(self.provider.mode(value)) || unchecked(name)
+    }
+
     /// None when it is chosen already.
     pub fn change(&self, what: What, wanted: &str) -> Res<Option<Change>> {
         let (all, present) = self.offers(what);
         let found = all
             .iter()
             .find(|(value, _)| self.plain(what, value) == wanted)
-            .filter(|_| !matches!(what, What::Mode) || !unchecked(wanted));
+            .filter(|one| !matches!(what, What::Mode) || !self.risky(**one));
         let (value, _) = found.ok_or_else(|| {
             format!("{} does not offer this {} here, so nothing was sent.", self.provider.name, what.names()[1])
         })?;
@@ -106,11 +113,15 @@ impl Now {
             })
             .collect();
         let (all, present) = self.offers(What::Mode);
-        if present.is_some_and(|mode| unchecked(self.provider.mode(mode))) {
+        let named = |mode| all.iter().find(|(id, _)| *id == mode).copied().unwrap_or((mode, ""));
+        // Antigravity can name the mode that the person turned on.
+        let chosen = |mode| self.free && modes::unchecked(self.provider.mode(mode));
+        if present.is_some_and(|mode| self.risky(named(mode)) && !chosen(mode)) {
             let asks = all
                 .iter()
+                .filter(|one| !self.risky(**one))
                 .map(|(mode, _)| self.provider.mode(mode))
-                .find(|mode| modes::known(self.provider.agent, mode).is_some() && !unchecked(mode));
+                .find(|mode| modes::known(self.provider.agent, mode).is_some());
             let asks = asks.ok_or_else(|| {
                 format!("{} would let this session do everything unasked, so nothing was sent.", self.provider.name)
             })?;
@@ -152,19 +163,26 @@ impl Now {
     }
 
     pub fn modes(&self) -> Modes {
-        let (agent, (all, present)) = (self.provider.agent, self.offers(What::Mode));
-        let listed: Vec<&str> = all.iter().map(|(id, _)| self.provider.mode(id)).collect();
-        let present = present.map(|value| {
-            (self.provider.mode(value), all.iter().find(|(id, _)| *id == value).map_or("", |(_, name)| name))
-        });
-        // One that the person made has only the name that they gave it.
-        let now = present.map(|(id, name)| {
-            modes::known(agent, id).unwrap_or_else(|| Mode { id: id.into(), name: name.into(), about: String::new() })
-        });
+        let (agent, (listed, present)) = (self.provider.agent, self.offers(What::Mode));
+        // One that the person made, or that is new, has only the name that the server gives it.
+        let mode = |(value, name): (&str, &str)| {
+            let id = self.provider.mode(value);
+            let name = clip(&clean(if name.trim().is_empty() { id } else { name.trim() }), 40);
+            modes::known(agent, id).unwrap_or_else(|| Mode { id: id.into(), name, about: String::new() })
+        };
+        let now = present.map(|value| mode(*listed.iter().find(|(id, _)| *id == value).unwrap_or(&(value, ""))));
+        let named: Vec<Mode> = listed.into_iter().filter(|one| !self.risky(*one)).map(mode).collect();
         let (wanted, frees) = (crate::acp::modes(agent), self.switch().is_some() || self.provider.opens_free());
-        let there = |mode: &Mode| if mode.is_unchecked() { frees } else { listed.contains(&mode.id.as_str()) };
-        let (all, missing): (Vec<_>, Vec<_>) = wanted.into_iter().partition(there);
+        let there = |mode: &Mode| if mode.is_unchecked() { frees } else { named.contains(mode) };
+        let (mut all, missing): (Vec<_>, Vec<_>) = wanted.into_iter().partition(there);
+        let free = all.pop_if(|mode| mode.is_unchecked());
+        let others = named.into_iter().filter(|mode| is_id(&mode.id) && modes::known(agent, &mode.id).is_none());
+        all.extend(others.chain(free));
         let now = all.last().filter(|mode| self.free && mode.is_unchecked()).cloned().or(now);
+        // A mode that stands there alone still opens the menu, which says why.
+        if all.is_empty() {
+            all.extend(now.clone());
+        }
         let note = if missing.is_empty() || all.is_empty() {
             String::new()
         } else {

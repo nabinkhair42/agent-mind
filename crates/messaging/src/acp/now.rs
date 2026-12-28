@@ -5,7 +5,7 @@ pub use offers::What;
 use super::form::{filled, form};
 use super::log::Log;
 use super::provider::{Provider, Steers, frees};
-use super::told::{answers, output, permission, tool};
+use super::told::{answers, output, permission, tool, why};
 use crate::delivery::UNSURE;
 use crate::line::Heard;
 use crate::link::Failed;
@@ -425,7 +425,7 @@ impl Now {
         let shown = format!("{kind:?} {about}");
         if call["shown"] != shown {
             self.tools.entry(id.clone()).and_modify(|call| call["shown"] = shown.into());
-            self.tell(Did::Uses { id: id.clone(), kind, about, why: String::new() });
+            self.tell(Did::Uses { id: id.clone(), kind, about, why: why(&call) });
         }
         let failed = call["status"] == "failed";
         if failed || call["status"] == "completed" {
@@ -612,6 +612,26 @@ mod tests {
         now.withdraw();
         now.quiets();
         assert_eq!((now.turn.is_none(), now.own), (true, false));
+    }
+
+    #[test]
+    fn a_mode_that_stands_alone_says_why() {
+        let mut now = Now::new(provider(Agent::Cursor).unwrap(), false);
+        now.named(&json!({"modes": {"currentModeId": "debug", "availableModes": []}}));
+        let modes = now.modes();
+        assert_eq!(modes.now.as_ref().map(|mode| mode.name.as_str()), Some("debug"));
+        assert_eq!((modes.all, modes.note.as_str()), (Vec::from_iter(modes.now), "Cursor offers no other modes here."));
+    }
+
+    #[test]
+    fn only_a_mode_without_checks_that_the_person_chose_is_kept() {
+        let changes = |free| {
+            let mut now = Now::new(provider(Agent::Antigravity).unwrap(), free);
+            let all = json!([{"id": "default", "name": "Default"}, {"id": "always-proceed", "name": "Always proceed"}]);
+            now.named(&json!({"modes": {"currentModeId": "always-proceed", "availableModes": all}}));
+            now.safer().unwrap().len()
+        };
+        assert_eq!([changes(true), changes(false)], [0, 1]);
     }
 
     #[test]

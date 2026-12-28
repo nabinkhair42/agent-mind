@@ -14,8 +14,8 @@ The goal is one row of "yes" for every feature. "no" means not built yet, "impos
 | Send now, into the running turn | yes | yes | yes | yes | yes | impossible¹ | yes | yes | yes¹ | no¹⁸ |
 | Stop | yes | yes | yes | yes | yes | yes | yes | yes | yes | no¹⁸ |
 | Choose model and strength where offered²⁰ | yes | yes | yes | yes | yes | yes | yes | yes | yes | no¹⁸ |
-| Choose the mode | yes | yes | yes | yes | yes | yes | yes | yes | no¹³ | no¹⁸ |
-| [The mode without checks](modes.md#without-checks) | yes | yes | impossible⁹ | yes | yes | impossible⁹ | yes | yes | no⁹ | no¹⁸ |
+| Choose the mode | yes | yes | yes | yes | yes | yes | yes | yes | yes¹³ | no¹⁸ |
+| [The mode without checks](modes.md#without-checks) | yes | yes | impossible⁹ | yes | yes | impossible⁹ | yes | yes | yes¹³ | no¹⁸ |
 | Allow or deny what it asks | yes | [in its shared server](agents.md#answering-a-question) | yes | yes | yes | yes | yes | yes | yes | no¹⁸ |
 | Allow it for the rest of the session | yes | in its shared server | impossible¹⁴ | yes | impossible¹⁴ | impossible¹⁴ | impossible¹⁴ | impossible¹⁴ | impossible¹⁴ | no¹⁸ |
 | Answer its question in words | yes | in its shared server | yes | yes | yes¹⁵ | yes¹⁵ | yes¹⁵ | yes¹⁵ | yes¹⁵ | no¹⁸ |
@@ -49,11 +49,11 @@ The notes in the table:
 - ⁶ Such a copy must use no tool and leave nothing behind. These save every chat, and none can be told over a public way to use no tools. The knowledge graph answers instead. [More](agents.md#one-session-asks-another)
 - ⁷ Its skills, and `/compact` and `/review` for a session in its shared server or run by AgentMind. The rest is impossible: only the terminal reads the other commands, and Codex lists neither them nor the old prompts to another program. [More](agents.md#commands)
 - ⁸ VS Code makes the copy while the session is open there, and Antigravity's server only of a whole session. The others have no public way: Copilot's `/fork` works only inside its terminal, Grok Build's `--fork-session` too, and the servers of Cursor, Kiro and Cline name none. [More](agents.md#forking-a-session)
-- ⁹ OpenCode has no such mode: the person's own rules say what its agents may do. For Cursor nothing public says how to set it for its server. For Grok Build's server only the guide of version 1 does.
+- ⁹ OpenCode has no such mode: the person's own rules say what its agents may do. For Cursor nothing public says how to set it for its server.
 - ¹⁰ From what other programs say about the files of Cursor, Kiro and Grok Build, never tried with a real one. Cursor names no type of a sub-agent, and its files do not say what came back from a tool. Sub-agents of version 2 of Kiro are not known to be written down, and nothing is known about those of Antigravity.
 - ¹¹ AgentMind passes its MCP server along with the sessions that it runs itself, and changes no setting. A session in the provider's own window has it when its person set it up. In every other one the text behind a `#` says how. [More](agents.md#one-session-asks-another)
 - ¹² The command line, versions 1 and 2. New chats of Grok Build's app are in another format and are not read; its older ones are those of [Cursor](agents.md#transcripts).
-- ¹³ The server of version 1 names no modes when a session opens, and nobody has published what that of version 2 names. A new session begins in the one that the person set in Grok Build.
+- ¹³ Version 2. The server of version 1 names no modes, and its guide has the one without checks for a new session only. [More](modes.md#over-the-agent-client-protocol)
 - ¹⁴ OpenCode and Kiro save an "always", also for later sessions, and the others do not say how long theirs lasts. AgentMind never sends one of these. [More](agents.md#answering-a-question)
 - ¹⁵ Where the provider asks in a form of the protocol. Antigravity documents that it does. Of the others it is not known, and they ask in their text.
 - ¹⁶ In the Claude desktop app the plan is approved in the app, and only words go from here. Codex and OpenCode have no request for a plan: the next message goes on after it. The Agent Client Protocol names none either; what one of its five providers adds of its own was not looked into.

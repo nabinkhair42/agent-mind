@@ -397,9 +397,9 @@ fn ends(store: &Store, session: &str, runs: impl Fn() -> Res<bool>) -> Res<bool>
 
 /// Gives a session of this computer another mode while it works. False when that is not possible, and then the next message
 /// does it. Only for the person of this computer. Can take ten seconds.
-pub fn turn_to(agent: Agent, session: &str, mode: &str) -> Res<bool> {
+pub fn turn_to(session: &str, mode: &str) -> Res<bool> {
     check_session(session)?;
-    if agent == Agent::Claude { claude::turn_to(session, mode) } else { Ok(false) }
+    Ok(claude::turn_to(session, mode)? || acp::turn_to(session, mode)?)
 }
 
 /// Answers what an agent in a session of this computer asks, see `agentmind::live::Permission`. Only for the person of this

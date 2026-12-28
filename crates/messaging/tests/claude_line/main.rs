@@ -296,13 +296,13 @@ fn a_question_and_its_answer(lab: &mut Lab) {
     enqueue(&lab.store, &id, "ask").unwrap();
     assert_eq!(lab.deliver(), 1);
     lab.until(&id, |live| live.is_some_and(|live| live.needs_you.is_some())).unwrap();
-    assert!(turn_to(Agent::Claude, &id, "bypassPermissions").unwrap());
+    assert!(turn_to(&id, "bypassPermissions").unwrap());
     lab.rests(&id);
     enqueue(&lab.store, &id, "the next one").unwrap();
     assert_eq!(lab.deliver(), 1);
     assert!(lab.read("started").contains(r#""--permission-mode","bypassPermissions""#), "{}", lab.read("started"));
     lab.rests(&id);
-    assert!(!turn_to(Agent::Claude, "99999999-0000-4000-8000-00000000abcd", "plan").unwrap(), "it does not run");
+    assert!(!turn_to("99999999-0000-4000-8000-00000000abcd", "plan").unwrap(), "it does not run");
 }
 
 fn a_mode_with_checks_ends_the_one_without(lab: &mut Lab) {
@@ -312,7 +312,7 @@ fn a_mode_with_checks_ends_the_one_without(lab: &mut Lab) {
     enqueue(&lab.store, &id, "ask").unwrap();
     assert_eq!(lab.deliver(), 1);
     asks(lab, &id);
-    assert!(turn_to(Agent::Claude, &id, "bypassPermissions").unwrap());
+    assert!(turn_to(&id, "bypassPermissions").unwrap());
     lab.rests(&id);
     enqueue_with(&lab.store, &id, "ask", &mode("default")).unwrap();
     assert_eq!(lab.deliver(), 1);
@@ -323,7 +323,7 @@ fn a_mode_with_checks_ends_the_one_without(lab: &mut Lab) {
     enqueue_with(&lab.store, &id, "one", &mode("bypassPermissions")).unwrap();
     assert_eq!(lab.deliver(), 1, "{}", lab.last(&id));
     lab.rests(&id);
-    assert!(turn_to(Agent::Claude, &id, "default").unwrap());
+    assert!(turn_to(&id, "default").unwrap());
     lab.says(&id, "two");
     assert!(!lab.homes.data.join("free").join(&id).exists(), "nothing turned it on again");
     lab.look(&id);
