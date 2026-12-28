@@ -189,17 +189,7 @@ pub fn finished(store: &Store, agent: Agent, wanted: &[(String, String)]) -> Res
     let mut found = Vec::new();
     for (session, cwd) in wanted.iter().filter(|(session, _)| !line::has(session)) {
         if crate::source(store, session)?.is_some_and(|(path, _)| takes(&path)) {
-            found.push(LiveSession {
-                agent,
-                session: session.clone(),
-                cwd: cwd.clone(),
-                busy: Some(false),
-                started_at: None,
-                needs_you: None,
-                can_send: true,
-                blocked: None,
-                joins: false,
-            });
+            found.push(LiveSession::free(agent, session, cwd));
         }
     }
     // Asked last, because it can start a program.

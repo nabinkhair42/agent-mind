@@ -1,8 +1,6 @@
 //! A session that ran in Claude Code's own background before: what it was started with, and its end there.
 
 use super::MODE;
-use crate::accounts::Own;
-use crate::agents::{QUICK, claude};
 use crate::{Blocked, Res};
 use agentmind::models::Choice;
 use serde_json::Value;
@@ -36,13 +34,6 @@ pub(super) fn carried(data: &Path, transcript: &Path, row: &Value, choice: &Choi
         }
     }
     Ok(kept)
-}
-
-/// Its conversation stays, and it goes on in a program of ours.
-pub(super) fn put_down(own: Own, session: &str, row: &Value) -> Res<()> {
-    let short =
-        row["id"].as_str().filter(|id| session.starts_with(id) && !id.is_empty()).ok_or(Blocked::OpenElsewhere)?;
-    claude(own, &["stop", short], QUICK)?.checked().map(drop)
 }
 
 /// Tried with 2.1.352.

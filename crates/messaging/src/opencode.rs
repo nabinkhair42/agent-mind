@@ -66,15 +66,10 @@ fn server(state: &Path) -> Option<Server> {
 /// nothing, and `send` starts one.
 pub fn sessions(state: &Path, finished: &[(String, String)]) -> Res<Vec<LiveSession>> {
     let session = |id: &str, cwd: &str, busy, needs_you| LiveSession {
-        agent: Agent::OpenCode,
-        session: id.into(),
-        cwd: cwd.into(),
         busy,
-        started_at: None,
         needs_you,
-        can_send: true,
-        blocked: None,
         joins: true,
+        ..LiveSession::free(Agent::OpenCode, id, cwd)
     };
     let idle = || Ok(finished.iter().map(|(id, cwd)| session(id, cwd, Some(false), None)).collect());
     let Some(server) = server(state) else { return idle() };

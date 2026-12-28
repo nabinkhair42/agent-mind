@@ -83,15 +83,9 @@ pub fn tidy(waiting: &[String]) {
 
 pub fn sessions() -> Vec<LiveSession> {
     let session = |(id, asking): (&String, &Asking)| LiveSession {
-        agent: Agent::Claude,
-        session: id.clone(),
-        cwd: asking.cwd.clone(),
-        busy: Some(false),
         started_at: Some(asking.since),
         needs_you: Some("It asks which account it goes on with.".into()),
-        can_send: true,
-        blocked: None,
-        joins: false,
+        ..LiveSession::free(Agent::Claude, id, &asking.cwd)
     };
     held(&ASKING).iter().map(session).collect()
 }

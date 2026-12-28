@@ -128,16 +128,12 @@ pub fn sessions(user_data: &Path, finished: &[(String, String)]) -> Res<Vec<Live
 
 fn live(Listed { item, id: session, .. }: Listed) -> LiveSession {
     let status = item["status"].as_u64().unwrap_or(0);
+    let cwd = item["workingDirectories"][0].as_str().map(file_path).unwrap_or_default();
     LiveSession {
-        agent: Agent::Copilot,
-        session,
-        cwd: item["workingDirectories"][0].as_str().map(file_path).unwrap_or_default(),
         busy: Some(status & IN_PROGRESS != 0),
-        started_at: None,
         needs_you: (status & INPUT_NEEDED == INPUT_NEEDED).then(|| "It needs you before it can continue.".into()),
-        can_send: true,
-        blocked: None,
         joins: true,
+        ..LiveSession::free(Agent::Copilot, session, cwd)
     }
 }
 

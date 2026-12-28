@@ -55,17 +55,7 @@ fn sam(name: &str) -> Peer {
 }
 
 fn live(session: &str, busy: Option<bool>) -> LiveSession {
-    LiveSession {
-        agent: Agent::Codex,
-        session: session.into(),
-        cwd: String::new(),
-        busy,
-        started_at: None,
-        needs_you: None,
-        can_send: true,
-        blocked: None,
-        joins: false,
-    }
+    LiveSession { busy, ..LiveSession::free(Agent::Codex, session, "") }
 }
 
 #[test]

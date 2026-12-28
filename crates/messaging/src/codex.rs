@@ -71,17 +71,7 @@ fn open_in(home: &Path) -> Vec<LiveSession> {
 }
 
 fn session(id: String, cwd: String, busy: Option<bool>) -> LiveSession {
-    LiveSession {
-        agent: Agent::Codex,
-        session: id,
-        cwd,
-        busy,
-        started_at: None,
-        needs_you: None,
-        can_send: true,
-        blocked: None,
-        joins: false,
-    }
+    LiveSession { busy, ..LiveSession::free(Agent::Codex, id, cwd) }
 }
 
 fn transcript(home: &Path, session: &str) -> Option<PathBuf> {

@@ -124,6 +124,23 @@ pub struct LiveSession {
     pub joins: bool,
 }
 
+impl LiveSession {
+    /// Free, and it takes follow-ups.
+    fn free(agent: Agent, session: impl Into<String>, cwd: impl Into<String>) -> Self {
+        Self {
+            agent,
+            session: session.into(),
+            cwd: cwd.into(),
+            busy: Some(false),
+            started_at: None,
+            needs_you: None,
+            can_send: true,
+            blocked: None,
+            joins: false,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub enum AgentState {
     NotFound,

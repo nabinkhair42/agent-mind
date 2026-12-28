@@ -30,15 +30,9 @@ pub fn sessions(store: &Store) -> Res<Vec<LiveSession>> {
         // Beside a sub-agent it is about its session.
         if file.file_stem().is_some_and(|name| *name == *session) && works(&file, ended, asked) {
             live.push(LiveSession {
-                agent: Agent::Cline,
-                session,
-                cwd,
                 busy: Some(true),
-                started_at: None,
-                needs_you: None,
                 can_send: false,
-                blocked: None,
-                joins: false,
+                ..LiveSession::free(Agent::Cline, session, cwd)
             });
         }
     }

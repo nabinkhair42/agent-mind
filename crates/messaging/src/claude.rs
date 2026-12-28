@@ -32,12 +32,12 @@ use agentmind::secrets::clean;
 use agentmind::store::{Store, clip, held};
 use agentmind::team::NOT_TYPED;
 use agentmind::turns::PAUSED;
-use background::{carried, put_down};
+use background::carried;
 use line::{Opens, Rights, Session, in_mode};
 pub(crate) use mode::{last_mode, present};
 use mode::{mode, modes};
 pub(crate) use open::note_job;
-pub use open::{attach, follow, job_turn, wait_for_answer};
+pub use open::{attach, follow, job_turn, stop, wait_for_answer};
 use serde_json::Value;
 pub use settings::in_shell;
 pub(crate) use settings::{renew_copy, server, with_mod};
@@ -62,11 +62,6 @@ pub fn listen(data: &Path, session: &str, tell: &mut Tell) -> Res<bool> {
         _ if account::asks(session) => account::listen(session, tell),
         _ => live::listen(data, session, tell),
     }
-}
-
-/// As `messaging::stop`. True when nobody else says how the turn ended.
-pub fn stop(data: &Path, own: Own, session: &str, turn: &str) -> Res<bool> {
-    open::stop(data, own, session, turn)
 }
 
 pub fn end_task(data: &Path, session: &str, task: &str) -> Res<()> {
@@ -252,17 +247,7 @@ pub fn deliver(store: &Store, homes: &Homes, graph: &mut Option<Store>) -> Res<u
             continue;
         }
         jobs.extend(rows.next().map(|row| (quiet.session.clone(), row.clone())));
-        live.push(LiveSession {
-            agent: Agent::Claude,
-            session: quiet.session,
-            cwd: quiet.folder.to_string_lossy().into_owned(),
-            busy: Some(false),
-            started_at: None,
-            needs_you: None,
-            can_send: true,
-            blocked: None,
-            joins: false,
-        });
+        live.push(LiveSession::free(Agent::Claude, quiet.session, quiet.folder.to_string_lossy()));
     }
     deliver_ours(store, homes, graph, live, &jobs)
 }
@@ -495,8 +480,10 @@ fn go_on(store: &Store, data: &Path, live: &LiveSession, job: Option<&Value>, fo
         }
         None => {
             let kept = job.map(|job| carried(data, &transcript, job, choice)).transpose()?;
-            if let Some(job) = job.filter(|job| job["pid"].is_u64()) {
-                put_down(rights.own.as_deref(), id, job)?;
+            if let Some(job) = job.filter(|job| job["pid"].is_u64())
+                && !open::put_down(rights.own.as_deref(), id, job)?
+            {
+                return Err(Blocked::OpenElsewhere.into());
             }
             let mode = match choice.mode.as_deref().unwrap_or(present) {
                 // Limits such as `--disallowedTools` are lost with this start, and the person does not see a teammate's words.

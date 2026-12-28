@@ -102,7 +102,8 @@ fn open(own: Own, session: &str) -> Res<Option<Value>> {
     Ok(claude_rows(own, &[])?.into_iter().find(|row| row["sessionId"] == session && row["pid"].is_u64()))
 }
 
-fn put_down(own: Own, session: &str, row: &Value) -> Res<bool> {
+/// The conversation stays. False for one that does not run there.
+pub(super) fn put_down(own: Own, session: &str, row: &Value) -> Res<bool> {
     let short =
         row["id"].as_str().filter(|id| row["kind"] == "background" && session.starts_with(id) && !id.is_empty());
     let Some(short) = short else { return Ok(false) };
