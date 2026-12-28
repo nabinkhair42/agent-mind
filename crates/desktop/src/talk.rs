@@ -7,16 +7,21 @@ use std::sync::Arc;
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Verb {
     Ask,
+    /// Work or news, in an exchange with a number.
     Tell,
+    /// The same with a tool of the agent itself, so without a number.
+    Say,
+    /// Writes in an exchange.
+    Reply,
     Find,
-    /// Looks at a session, or at what became of its work for one, for free.
+    /// Looks at a session or at an exchange, for free.
     Read,
 }
 
 #[derive(Clone, PartialEq, Debug)]
 pub struct Talk {
     pub verb: Verb,
-    /// An id, a name, or the number of the work it got. For `Find` the words that it looks for.
+    /// An id, a name, or the number of an exchange. For `Find` the words that it looks for.
     pub to: String,
     pub says: String,
 }
@@ -50,13 +55,21 @@ pub fn talk(kind: Kind, command: &str) -> Option<Talk> {
     // Two words may be two commands, because a step has no line breaks.
     match words {
         ["ask", to, says] if named(to) => talk(Verb::Ask, to, says),
+        // Our own tool says whether it hears of the end.
+        ["tell", to, says] if named(to) && kind == Kind::Used => talk(Verb::Say, to, says),
         ["tell", to, says] | ["tell", "--notify" | "--quiet", to, says] if named(to) => talk(Verb::Tell, to, says),
+        ["reply", to, says] if is_number(to) => talk(Verb::Reply, to, says),
         ["sessions"] => talk(Verb::Find, "", ""),
         ["sessions", words] => talk(Verb::Find, words, ""),
         ["read", to] if named(to) => talk(Verb::Read, to, ""),
         ["read", to, messages] if named(to) && messages.parse::<u32>().is_ok() => talk(Verb::Read, to, ""),
         _ => None,
     }
+}
+
+/// Of an exchange, as in `ask:57`.
+pub fn is_number(to: &str) -> bool {
+    to.starts_with("ask:") || to.starts_with("tell:")
 }
 
 /// What is no word begins with a zero byte. None when the shell would put in something else, or a quote does not end.
@@ -218,7 +231,7 @@ pub fn named(sessions: &[Arc<Session>], name: &str) -> Option<Arc<Session>> {
 /// What an agent called a session. None for an id or a number, which say nothing to a person.
 pub fn called(to: &str) -> Option<&str> {
     let id = to.starts_with("session:")
-        || to.starts_with("tell:")
+        || is_number(to)
         || to.len() >= 20 && !to.contains(' ') && to.contains(|c: char| c.is_ascii_digit());
     (!id).then_some(to)
 }

@@ -4,7 +4,7 @@ use super::{OpenFile, Transcript, todos};
 use crate::theme;
 use crate::ui::files::{leads, small_pictures};
 use crate::ui::preview::on_rest;
-use crate::ui::{OpenSession, icons, parts, secret};
+use crate::ui::{OpenSession, icons, parts, secret, talks};
 use agentmind_desktop::graph::Kind;
 use agentmind_desktop::talk;
 use gpui_kit::component::button::Button;
@@ -135,10 +135,12 @@ fn step(place: Div, step: &Shown, rows: &[Row], ix: usize, done: &Done, view: &E
         .filter(|_| done.open == Some(true))
         .and_then(|next| next.done.as_ref())
         .and_then(|done| if let What::Printed { about, .. } = &done.what { Some(about) } else { None });
+    let exchange = step.talk.as_ref().and_then(|talk| talks::of_step(view, talk, cx));
     let to = step.to.as_ref().map(|to| {
-        let (session, title) =
-            talk::other(&view.read(cx).shared.sessions.borrow(), to, came.and_then(|about| about.as_deref()));
-        let title = SharedString::from(title);
+        let by = came.and_then(|about| about.as_deref()).or(exchange.as_ref().map(|(_, other)| &*other.session));
+        let (session, title) = talk::other(&view.read(cx).shared.sessions.borrow(), to, by);
+        let theirs = exchange.as_ref().filter(|_| session.is_none() && talk::is_number(to));
+        let title = theirs.map_or(title.into(), |(_, other)| SharedString::from(other.title.clone()));
         (to_session(session, title.clone(), view, cx), title)
     });
     let (to, to_title) = to.unzip();
@@ -205,6 +207,7 @@ fn step(place: Div, step: &Shown, rows: &[Row], ix: usize, done: &Done, view: &E
         .h(theme::STEP)
         .gap(theme::APART)
         .child(div().flex().flex_1().min_w_0().child(words))
+        .children(exchange.map(|(key, _)| talks::button(view, key, format!("talk-{}-{}", row.key, done.n), cx)))
         .child(took);
     let lines = (!step.last.is_empty() && came.is_none())
         .then(|| block(cx).ml(theme::SMALL_ICON + theme::CLOSE).child(secret::whole("last", &step.last, cx)));

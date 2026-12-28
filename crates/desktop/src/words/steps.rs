@@ -1,7 +1,7 @@
 use super::{count, number, thinking};
 use crate::graph::{Doing, Kind};
 use crate::live::todo;
-use crate::talk::{Talk, Verb, called, talk};
+use crate::talk::{Talk, Verb, called, is_number, talk};
 
 pub fn doing(doing: &Doing) -> String {
     match doing {
@@ -11,7 +11,7 @@ pub fn doing(doing: &Doing) -> String {
         Doing::Agents(n) => format!("Waiting for {}", count(*n, "agent")),
         Doing::Asks => "Needs you".into(),
         Doing::Uses(kind, about) if let Some(talk) = talk(*kind, about) => match (talk.verb, called(&talk.to)) {
-            (Verb::Tell, name) => format!("Telling {} something", name.unwrap_or("another session")),
+            (Verb::Say, name) => format!("Telling {} something", name.unwrap_or("another session")),
             (_, name) => [said(&talk, true), name.unwrap_or("another session")].join(" ").trim().into(),
         },
         Doing::Uses(kind, about) if let Some(words) = bare(*kind, about, true) => words.into(),
@@ -50,14 +50,18 @@ pub fn said(talk: &Talk, running: bool) -> &'static str {
     match (talk.verb, running) {
         (Verb::Ask, true) => "Asking",
         (Verb::Ask, false) => "Asked",
-        (Verb::Tell, true) => "Telling",
-        (Verb::Tell, false) => "Told",
+        (Verb::Tell, true) => "Giving work to",
+        (Verb::Tell, false) => "Gave work to",
+        (Verb::Say, true) => "Telling",
+        (Verb::Say, false) => "Told",
+        (Verb::Reply, true) => "Answering",
+        (Verb::Reply, false) => "Answered",
         (Verb::Find, true) if talk.to.is_empty() => "Looking for a session",
         (Verb::Find, false) if talk.to.is_empty() => "Looked for a session",
         (Verb::Find, true) => "Looking for a session:",
         (Verb::Find, false) => "Looked for a session:",
-        (Verb::Read, true) if talk.to.starts_with("tell:") => "Looking at what it told",
-        (Verb::Read, false) if talk.to.starts_with("tell:") => "Looked at what it told",
+        (Verb::Read, true) if is_number(&talk.to) => "Looking at its talk with",
+        (Verb::Read, false) if is_number(&talk.to) => "Looked at its talk with",
         (Verb::Read, true) => "Looking at",
         (Verb::Read, false) => "Looked at",
     }

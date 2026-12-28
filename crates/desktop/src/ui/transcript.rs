@@ -20,6 +20,7 @@ use super::links::Rich;
 use super::live::{Following, Picture};
 use super::runs::Block;
 use super::session_menu::Asked;
+use super::talks::{ShowTalk, Talks};
 use super::{OpenSession, Shared, parts};
 use crate::{changes_view, theme};
 use agentmind_desktop::drafts::Pending;
@@ -155,6 +156,8 @@ pub struct Transcript {
     editing: Option<Editing>,
     /// The key of the answer whose menu is open.
     menu: Option<i64>,
+    /// The exchanges of this session. None for a sub-agent.
+    pub talks: Option<Entity<Talks>>,
     _watch: [Subscription; 4],
 }
 
@@ -165,6 +168,7 @@ impl EventEmitter<ShowBackground> for Transcript {}
 impl EventEmitter<RunBlock> for Transcript {}
 impl EventEmitter<Asked> for Transcript {}
 impl EventEmitter<Edited> for Transcript {}
+impl EventEmitter<ShowTalk> for Transcript {}
 
 impl Transcript {
     /// `side` is where a short conversation stands: at the bottom beside the composer, or at the top.
@@ -201,6 +205,7 @@ impl Transcript {
             fixed: None,
             editing: None,
             menu: None,
+            talks: None,
             _watch: [watch, files, pictures, runs],
         }
     }

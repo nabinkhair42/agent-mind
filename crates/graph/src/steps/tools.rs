@@ -5,6 +5,8 @@ use serde_json::Value;
 use std::sync::LazyLock;
 
 pub(super) const TELLS: &str = "agentmind tell ";
+pub(super) const ASKS: &str = "agentmind ask ";
+pub(super) const REPLIES: &str = "agentmind reply ";
 
 /// With a command, a file as the agent names it, the words it looks for, or the task of an agent it starts. The files
 /// of a patch stand on a line each. Clean it first and put it on one line after that: the filter finds the middle of a
@@ -100,6 +102,22 @@ pub fn tool(name: &str, input: &Value) -> (Kind, String) {
             } else {
                 (Kind::Used, format!("{TELLS}'{}' '{}'", to.replace('\'', "’"), says.replace('\'', "’")))
             }
+        }
+        name if name.contains("agentmind")
+            && ["asksession", "tellsession", "reply"].iter().any(|tool| name.ends_with(tool)) =>
+        {
+            let word = |names: &[&str]| field(names).replace('\'', "’");
+            let does = match name {
+                name if name.ends_with("asksession") => ASKS,
+                name if name.ends_with("reply") => REPLIES,
+                _ if fields["quiet"] == true => "agentmind tell --quiet ",
+                _ => "agentmind tell --notify ",
+            };
+            let (to, says) = (word(&["session", "exchange"]), word(&["question", "work", "words"]));
+            (Kind::Used, format!("{does}'{to}' '{says}'"))
+        }
+        name if name.contains("agentmind") && name.ends_with("readexchange") => {
+            (Kind::Used, format!("agentmind read \"{}\"", field(&["exchange"]).replace('"', "'")))
         }
         name if name.contains("agentmind") && name.ends_with("findsession") => {
             (Kind::Used, format!("agentmind sessions \"{}\"", field(&["words"]).replace('"', "'")))

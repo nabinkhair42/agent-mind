@@ -11,13 +11,13 @@ mod upgrade;
 
 pub use delete::is_deleted;
 pub(crate) use delete::take_out;
-pub use exchanges::{ASK, Exchange, MOST_SAID, Party, Said};
+pub use exchanges::{ASK, Exchange, MOST_SAID, Party, Said, Waiting};
 pub use facts::{Does, does};
 pub use find::{FILLERS, States};
 pub use goes_on::{before, began_before, named_before, own_words};
 pub use leads::{Act, Lead};
 pub(crate) use names::put_names;
-pub use tells::{KEPT, REFUSED, TELL};
+pub use tells::{Done, KEPT, REFUSED, TELL};
 use upgrade::{clean_again, upgrade};
 
 use crate::models::Choice;

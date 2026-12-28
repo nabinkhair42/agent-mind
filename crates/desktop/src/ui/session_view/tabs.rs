@@ -58,7 +58,7 @@ impl SessionView {
                 Tab::Changes => parts::keys(&ShowChanges, cx),
                 Tab::Files => parts::keys(&ShowFiles, cx),
                 Tab::Terminal => parts::keys(&ToggleTerminal, cx),
-                Tab::Commits | Tab::Agents | Tab::Context | Tab::Background | Tab::Aside => None,
+                Tab::Commits | Tab::Agents | Tab::Context | Tab::Background | Tab::Aside | Tab::Talks => None,
             };
             Head { tab, name, icon, count, more: false, keys }
         };
@@ -74,6 +74,7 @@ impl SessionView {
         tabs.extend(words::no_terminal(session).is_none().then(|| head(Tab::Terminal, "Terminal", SquareTerminal, 0)));
         // Only for a session that has any, or may have some while older ones are still read.
         tabs.extend(agents.map(|count| head(Tab::Agents, "Agents", Bot, count)));
+        tabs.extend(self.talks.read(cx).count().map(|count| head(Tab::Talks, "Talks", ArrowLeftRight, count)));
         // Only Claude Code writes down what it runs there.
         let writes = session.agent == Some(Agent::Claude) && (session.computer.is_none() || session.shows);
         let behind = session.behind.len();
@@ -324,6 +325,7 @@ impl SessionView {
                 Tab::Commits => self.commits.update(cx, |commits, cx| commits.close(window, cx)),
                 Tab::Files => self.files.update(cx, |files, cx| files.browse(window, cx)),
                 Tab::Agents => self.agents.update(cx, |agents, cx| agents.close(window, cx)),
+                Tab::Talks => self.talks.update(cx, |talks, cx| talks.close(window, cx)),
                 Tab::Changes | Tab::Terminal | Tab::Context | Tab::Background | Tab::Aside => {}
             }
         }
@@ -339,6 +341,7 @@ impl SessionView {
             Tab::Files => self.files.focus_handle(cx).focus(window, cx),
             Tab::Agents => self.agents.focus_handle(cx).focus(window, cx),
             Tab::Aside => self.aside.focus_handle(cx).focus(window, cx),
+            Tab::Talks => self.talks.focus_handle(cx).focus(window, cx),
             Tab::Terminal => {
                 self.terminals.iter().for_each(|(terminals, _)| terminals.focus_handle(cx).focus(window, cx))
             }

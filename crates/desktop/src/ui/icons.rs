@@ -22,6 +22,7 @@ gpui_kit::assets::icon_assets!(
         Activity,
         Archive,
         ArchiveRestore,
+        ArrowLeftRight,
         ArrowUpRight,
         BookOpen,
         Bot,

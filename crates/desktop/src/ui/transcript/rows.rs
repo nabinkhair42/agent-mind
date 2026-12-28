@@ -4,12 +4,12 @@ use crate::theme;
 use crate::ui::files::Whose;
 use crate::ui::live::Following;
 use crate::ui::{Backend, secret};
-use agentmind_desktop::app::{Output, QUOTES, Steps, clip, hide, own_words, sender, shown_path, teller, writer};
+use agentmind_desktop::app::{Mark, Output, QUOTES, Steps, clip, hide, own_words, sender, shown_path, teller, writer};
 use agentmind_desktop::drafts::plain;
 use agentmind_desktop::graph::{Agent, Kind, Page, Step};
 use agentmind_desktop::live::{Now, Todo, todo};
 use agentmind_desktop::pictures::split;
-use agentmind_desktop::talk::{Verb, printed as unquoted, talk};
+use agentmind_desktop::talk::{Talk, Verb, printed as unquoted, talk};
 use agentmind_desktop::words::Many;
 use agentmind_desktop::{BODY, mention, words};
 use gpui_kit::base::ElementExt as _;
@@ -51,6 +51,8 @@ pub struct Told {
     pub(super) title: SharedString,
     /// The id of that session, when its agent told it. Empty when only the name is known.
     pub(super) by: Option<String>,
+    /// The number of the exchange, as in `ask:57`.
+    pub(super) number: Option<String>,
     pub(super) words: SharedString,
 }
 
@@ -110,6 +112,7 @@ pub struct Shown {
     pub(super) text: SharedString,
     /// The id of the session that it asks or tells something. Its title stands behind the text.
     pub(super) to: Option<String>,
+    pub(super) talk: Option<Arc<Talk>>,
     pub(super) rest: SharedString,
     pub(super) took: SharedString,
     pub(super) last: SharedString,
@@ -189,6 +192,7 @@ pub(super) fn rows(page: Page, skills: &HashSet<String>) -> Rows {
             Some(Told {
                 title: shown_path(&hide(title)).into(),
                 by: by.map(String::from),
+                number: Mark::of(name).map(|(_, mark)| mark.id),
                 words: shown_path(&words).into(),
             })
         });
@@ -324,7 +328,9 @@ pub(super) fn came_back(read: Result<Option<Output>, String>, step: (String, Str
     let talk = talk(Kind::Ran, &output.asked);
     let quiet = match &output.text {
         None => "The agent's transcript does not say what came back.".into(),
-        Some(text) if text.is_empty() && matches!(&talk, Some(talk) if talk.verb == Verb::Tell) => String::new(),
+        Some(text) if text.is_empty() && matches!(&talk, Some(talk) if matches!(talk.verb, Verb::Tell | Verb::Say)) => {
+            String::new()
+        }
         Some(text) if text.is_empty() && output.pictures > 0 => String::new(),
         Some(text) if text.is_empty() => "Nothing came back.".into(),
         Some(_) if output.cut > 0 => format!("… {}", words::count(output.cut, "earlier line")),
@@ -433,11 +439,12 @@ fn in_words(step: &Step, runs: bool) -> Shown {
     let kind = talk.as_ref().map_or(step.kind, |talk| match talk.verb {
         Verb::Find => Kind::Searched,
         Verb::Read => Kind::Looked,
-        Verb::Ask | Verb::Tell => Kind::Asked,
+        Verb::Ask | Verb::Tell | Verb::Say | Verb::Reply => Kind::Asked,
     });
     Shown {
         kind,
-        to: talk.map(|talk| talk.to).filter(|to| !to.is_empty()),
+        to: talk.as_ref().map(|talk| talk.to.clone()).filter(|to| !to.is_empty()),
+        talk: talk.map(Arc::new),
         runs,
         list: todo::changed(step),
         failed: step.failed,

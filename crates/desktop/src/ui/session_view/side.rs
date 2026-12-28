@@ -137,7 +137,7 @@ impl SessionView {
             Tab::Changes => self.changes.read(cx).holds(),
             Tab::Commits => self.commits.read(cx).holds(cx),
             Tab::Files => self.files.read(cx).holds(),
-            Tab::Agents => true,
+            Tab::Agents | Tab::Talks => true,
             Tab::Context => self.in_context.read(cx).holds(),
             Tab::Background => self.background.read(cx).holds(),
             Tab::Terminal | Tab::Aside => false,
@@ -343,6 +343,7 @@ impl SessionView {
             (Some(Tab::Context), _) => self.in_context.clone().into_any_element(),
             (Some(Tab::Background), _) => self.background.clone().into_any_element(),
             (Some(Tab::Aside), _) => still(&self.aside, window),
+            (Some(Tab::Talks), _) => self.talks.clone().into_any_element(),
         };
         // The page header ends with a line here too, where it goes over the panel.
         let below = bar.is_some() && (self.narrow(window) || buttons_at_right(window, cx));

@@ -35,6 +35,7 @@ mod settings;
 mod shell;
 mod shortcuts;
 pub mod sidebar;
+pub mod talks;
 pub mod terminal;
 pub mod transcript;
 #[cfg(any(windows, target_os = "linux"))]

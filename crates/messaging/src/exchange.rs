@@ -217,7 +217,9 @@ fn writes(one: &Exchange) -> Res<()> {
     if one.open {
         return Ok(());
     }
-    let why = if one.said.iter().filter(|said| !said.end).count() >= MOST_SAID {
+    let why = if one.closed {
+        "a person ended it".into()
+    } else if one.said.iter().filter(|said| !said.end).count() >= MOST_SAID {
         format!("it has {MOST_SAID} messages, and that is the most")
     } else {
         "it is over".into()

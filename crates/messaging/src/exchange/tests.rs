@@ -290,3 +290,5 @@ fn an_answer_waits_for_a_closed_session_and_a_question_that_was_removed_takes_no
     drop(store);
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+mod window;

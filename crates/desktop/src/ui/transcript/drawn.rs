@@ -4,7 +4,7 @@ use super::rows::{Row, Told, copied, live};
 use super::{ENDS, ShowBackground, Tail, Transcript, actions};
 use crate::theme;
 use crate::ui::files::{Whose, small_pictures};
-use crate::ui::{parts, secret};
+use crate::ui::{parts, secret, talks};
 use agentmind_desktop::talk;
 use gpui_kit::component::clipboard::Clipboard;
 use gpui_kit::component::tooltip::Tooltip;
@@ -32,7 +32,7 @@ fn letter(rows: &[Row], ix: usize, told: &Told, view: &Entity<Transcript>, cx: &
         .text_color(quiet)
         .child(Icon::new(assets::IconName::MessageSquare).with_size(theme::SMALL_ICON).flex_none())
         .child(div().flex_none().child("Message from"))
-        .child(h_flex().min_w_0().child(name).when(!open, |d| d.max_w(relative(0.5)).flex_none().child(":")))
+        .child(h_flex().min_w_0().child(name).when(!open, |d| d.max_w(relative(0.5)).flex_none()))
         .when(!open, |d| d.child(secret::line("told-words", &told.words, cx)))
         .child(parts::chevron(open));
     let (key, page) = (row.key, view.clone());
@@ -50,6 +50,7 @@ fn letter(rows: &[Row], ix: usize, told: &Told, view: &Entity<Transcript>, cx: &
         .h(theme::STEP)
         .gap(theme::APART)
         .child(div().flex().flex_1().min_w_0().child(button))
+        .children(talks::of_message(view, told.number.as_deref(), told.by.as_deref(), row.key, cx))
         .child(time);
     let whole = open.then(|| {
         let text = div().pl(theme::SMALL_ICON + theme::CLOSE).text_size(theme::BODY).opacity(0.65);

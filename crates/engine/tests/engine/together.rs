@@ -3,7 +3,7 @@
 use super::{ASKS, Find, Here, OPEN, TASK, agents, credit, is_open, listed, said, until_true, wait_for, words};
 use agentmind::store::Store;
 use agentmind_engine::app::{App, Blocked, Choice, Compare, FileChange, GONE, HERE, Link, Way};
-use agentmind_engine::graph::{Agent, Page, Place, State, SubAgentState};
+use agentmind_engine::graph::{Agent, Page, Place, State, SubAgentState, Waits};
 use agentmind_engine::live::Doing;
 use agentmind_engine::{Folders, Network};
 use serde_json::{Value, json};
@@ -580,9 +580,16 @@ pub fn two_sessions_talk(here: &Here, ben: &Ben, other: &Arc<App>) {
     agentmind_messaging::reply(&its, &ben.folders.homes(), Some(THEIRS), &id, "Which branch?").unwrap();
     assert!(has(app, &format!("session:{OPEN}"), 2));
     let one = app.all_exchanges().unwrap().remove(0);
-    assert_eq!((one.began.session, one.other.session), (format!("session:{OPEN}"), ben.there.clone()));
+    assert_eq!((one.began.session.clone(), one.other.session), (format!("session:{OPEN}"), ben.there.clone()));
     assert_eq!((one.began.computer, one.other.computer.as_deref(), one.open), (None, Some("ben"), true));
     assert!(one.said[1].words == "Which branch?" && !one.said[1].first, "{:?}", one.said);
+    let waits = app.overview().unwrap().sessions.iter().find(|s| s.id == one.began.session).unwrap().waits.clone();
+    assert_eq!(waits, Some(Waits::For(ben.there.clone())));
+    let talk = app.talk(&one.key).unwrap().unwrap();
+    assert!(talk.older.is_none() && talk.times.len() == 2 && talk.times[0].starts_with(&talk.today), "{talk:?}");
+    app.end_exchange(&one.key).unwrap();
+    assert!(app.talk(&one.key).unwrap().unwrap().one.closed);
+    assert!(agentmind_messaging::reply(&mine, &folders.homes(), Some(OPEN), &id, "main").is_err());
 
     // Its person makes it the control room. The device with the other session hears that, looks at it, and forgets it.
     let (ana, bens) = (other.computers()[1].id.clone(), app.computers()[1].id.clone());

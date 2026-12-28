@@ -8,7 +8,7 @@ use crate::ui::{now, panel, secret};
 use agentmind_desktop::app::{Other, Size as Changed, no_answer};
 use agentmind_desktop::board::Column;
 use agentmind_desktop::graph::Session;
-use agentmind_desktop::words;
+use agentmind_desktop::{exchanges, words};
 use gpui_kit::component::{ActiveTheme as _, Icon, Sizable as _, h_flex, tooltip::Tooltip, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -87,6 +87,8 @@ impl Board {
         let line = agents.as_deref().map(|agents| behind_line(agents, assets::IconName::Bot, waits, cx));
         let behind = words::behind(session);
         let behind_it = behind.as_deref().map(|what| behind_line(what, assets::IconName::SquareTerminal, false, cx));
+        let talks = exchanges::waits(session, &self.sessions);
+        let talks_line = talks.as_deref().map(|what| behind_line(what, assets::IconName::ArrowLeftRight, false, cx));
         let body = if column == Column::Working && !waits {
             now_line(doing.as_deref(), said, cx)
         } else {
@@ -105,6 +107,7 @@ impl Board {
                 doing.as_deref().unwrap_or(said),
                 &agents.unwrap_or_default(),
                 &behind.unwrap_or_default(),
+                &talks.unwrap_or_default(),
                 asks,
                 credit.as_deref().or(broke).unwrap_or_default(),
                 if unread { "Unread" } else { "" },
@@ -147,7 +150,8 @@ impl Board {
                         )
                         .child(body)
                         .children(line)
-                        .children(behind_it),
+                        .children(behind_it)
+                        .children(talks_line),
                 )
                 .children(footer.map(|f| f.pt(px(7.)).pb(theme::TIGHT)))
                 .children(ways)

@@ -1,13 +1,13 @@
 use super::begin::starts_there;
 use super::work::shown_path;
 use super::{App, Followup, Reply, text};
-use crate::graph::{self, Agent, Paused, Session, State, Worktree};
+use crate::graph::{self, Agent, Paused, Session, State, Waits, Worktree};
 use crate::keeper::{self, About, Asked};
 use crate::states::note_blocked;
 use crate::team::{last_open_on, system_of, worktrees_on};
 use crate::worktrees;
 use agentmind::pictures;
-use agentmind::store::{Store, held};
+use agentmind::store::{Store, Waiting, held};
 use agentmind::team::from_computer;
 use agentmind::turns::{self, Rights};
 use agentmind_messaging::{self as messaging, Blocked, facts::GoesOn};
@@ -137,7 +137,8 @@ impl App {
         if let Err(e) = graph.note_shown(&store, || note_blocked(&store, &sessions)) {
             eprintln!("agentmind: the list of sessions was not noted: {e}");
         }
-        let sessions = graph.chats(&store.conn, sessions).map_err(text)?;
+        let mut sessions = graph.chats(&store.conn, sessions).map_err(text)?;
+        show_waits(&mut sessions, store.waiting().map_err(text)?);
         let projects = graph::projects(&store.conn).map_err(text)?;
         let today = graph::today(&store.conn).map_err(text)?;
         let apart = apart(&computers, &removed, &near);
@@ -188,6 +189,16 @@ impl App {
         }
         session.rights = rights.get(id).copied().filter(|_| session.goes_on);
         Ok(Asked::Yes)
+    }
+}
+
+/// What a session waits for says more than who waits for it.
+pub(super) fn show_waits(sessions: &mut [Session], mut waiting: Vec<Waiting>) {
+    waiting.retain(|one| !one.read || sessions.iter().any(|session| session.is(&one.whom) && session.works()));
+    for session in sessions {
+        let waits = waiting.iter().find(|one| session.is(&one.who)).map(|one| Waits::For(one.whom.clone()));
+        let by = || waiting.iter().find(|one| session.is(&one.whom)).map(|one| Waits::By(one.who.clone()));
+        session.waits = waits.or_else(by);
     }
 }
 

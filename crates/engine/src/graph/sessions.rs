@@ -91,6 +91,8 @@ pub struct Session {
     pub agents_working: usize,
     /// The commands that go on in the background, each in a few words.
     pub behind: Vec<String>,
+    /// For another session, or that one for it.
+    pub waits: Option<Waits>,
     pub queued: usize,
     pub failed: Option<String>,
     /// The follow-up that failed, or else the next one to be delivered.
@@ -142,6 +144,13 @@ pub struct Session {
     pub speaks: Option<Arc<Speaks>>,
     /// Its person made it a control room, on this device or on another one of theirs.
     pub lead: Option<Lead>,
+}
+
+/// The id of the other session.
+#[derive(Clone, PartialEq, Debug)]
+pub enum Waits {
+    For(String),
+    By(String),
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]

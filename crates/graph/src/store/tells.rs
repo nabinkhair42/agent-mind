@@ -7,6 +7,7 @@ use super::{Store, line, quote};
 use crate::ingest::Agent;
 use crate::live::{now, seconds};
 use crate::mcp::QUOTES;
+use crate::secrets::clean;
 use crate::steps;
 use crate::team::{Mark, NOT_TYPED, Way, told_agent};
 use crate::turns::{self, Why};
@@ -40,6 +41,22 @@ pub struct Report {
     pub says: String,
 }
 
+/// What a session did in the time of the work that it got.
+#[derive(Clone, PartialEq, Debug, Default)]
+pub struct Done {
+    /// In seconds since 1970.
+    pub at: i64,
+    /// Its last words, without secrets. Can be empty.
+    pub said: String,
+    /// The latest first.
+    pub commits: Vec<String>,
+    pub files: Vec<String>,
+}
+
+pub(super) fn goes_on(state: &str) -> bool {
+    matches!(state, "Waiting" | "Taken" | "Working" | "Needs its person")
+}
+
 pub(super) fn refuses(why: &str) -> bool {
     why.ends_with(KEPT) || why.ends_with(REFUSED)
 }
@@ -59,7 +76,7 @@ impl Stand {
     }
 
     fn over(&self) -> bool {
-        !matches!(self.state, "Waiting" | "Taken" | "Working" | "Needs its person")
+        !goes_on(self.state)
     }
 
     fn says(&self) -> String {
@@ -122,20 +139,45 @@ impl Store {
         self.conn.prepare_cached(&sql)?.query_row([of], row).optional()
     }
 
-    /// What `stand` says, and when it was over in seconds since 1970.
-    pub(super) fn work_state(&self, key: &str) -> Result<(&'static str, String, Option<i64>)> {
-        let row = match number(key) {
-            Some(number) => self.told_row(number)?,
+    fn work_row(&self, key: &str) -> Result<Option<Row>> {
+        match number(key) {
+            Some(number) => self.told_row(number),
             // It began on another device.
             None => self.row(
                 "SELECT max(id) FROM follow_up WHERE thread = ?1 AND mark NOT LIKE 'answers %' AND mark NOT LIKE 'end of %'",
                 &key,
-            )?,
-        };
-        let Some(row) = row else { return Ok(("Removed", String::new(), None)) };
+            ),
+        }
+    }
+
+    /// What `stand` says, and when it was over in seconds since 1970.
+    pub(super) fn work_state(&self, key: &str) -> Result<(&'static str, String, Option<i64>)> {
+        let Some(row) = self.work_row(key)? else { return Ok(("Removed", String::new(), None)) };
         let stand = self.stand(&row, self.states()?.as_ref())?;
         let ended = stand.ended.as_deref().and_then(seconds).filter(|_| stand.over());
         Ok((stand.state, stand.why, ended))
+    }
+
+    /// None while it goes on.
+    pub(super) fn work_done(&self, key: &str) -> Result<Option<Done>> {
+        let Some(row) = self.work_row(key)? else { return Ok(None) };
+        let stand = self.stand(&row, self.states()?.as_ref())?;
+        let Some((began, ended)) = stand.began.as_deref().zip(stand.ended.as_deref()).filter(|_| stand.over()) else {
+            return Ok(None);
+        };
+        let node = format!("session:{}", row.session);
+        let since = |rel| self.names_since(&node, rel, (began, ended));
+        Ok(Some(Done {
+            at: seconds(ended).unwrap_or_default(),
+            said: clean(self.said_last(&node, (began, ended))?.unwrap_or_default().trim()),
+            commits: since("committed")?,
+            files: since("edited")?,
+        }))
+    }
+
+    fn said_last(&self, node: &str, (began, ended): (&str, &str)) -> Result<Option<String>> {
+        let sql = "SELECT n.body FROM edge e JOIN node n ON n.id = e.src WHERE e.dst = ?1 AND e.rel = 'said_in' AND n.label = 'assistant' AND n.body <> '' AND e.at BETWEEN ?2 AND ?3 ORDER BY e.at DESC, n.rowid DESC LIMIT 1";
+        self.conn.prepare_cached(sql)?.query_row([node, began, ended], |r| r.get(0)).optional()
     }
 
     fn stand(&self, row: &Row, states: Option<&States>) -> Result<Stand> {
@@ -327,10 +369,7 @@ impl Store {
         }
         if let (Some(began), Some(ended)) = (&stand.began, &stand.ended) {
             out += &format!("ended: {}\n", ago(ended));
-            let said = "SELECT n.body FROM edge e JOIN node n ON n.id = e.src WHERE e.dst = ?1 AND e.rel = 'said_in' AND n.label = 'assistant' AND n.body <> '' AND e.at BETWEEN ?2 AND ?3 ORDER BY e.at DESC, n.rowid DESC LIMIT 1";
-            let said: Option<String> =
-                self.conn.prepare_cached(said)?.query_row([&node, began, ended], |r| r.get(0)).optional()?;
-            out += &match said {
+            out += &match self.said_last(&node, (began, ended))? {
                 Some(said) => format!("it said last:\n{}\n", short(&said, if whole { RESULT } else { HEARD })),
                 None => "it said nothing\n".into(),
             };
@@ -373,7 +412,7 @@ impl Store {
     /// Whether a session here still hears by itself what comes of work that it gave, or the answer to its question.
     pub fn awaits(&self, session: &str) -> Result<bool> {
         let sql = "SELECT 1 FROM follow_up f WHERE told = 'session:' || ?1 AND at > unixepoch() - ?2 * 3600 AND (back = 1
-                     OR mark LIKE 'ask:%' AND status NOT LIKE 'failed%' AND NOT EXISTS (SELECT 1 FROM follow_up a WHERE a.thread = f.thread AND a.mark LIKE 'answers %'))";
+                     OR NOT EXISTS (SELECT 1 FROM meta WHERE key = 'ended ' || f.thread) AND mark LIKE 'ask:%' AND status NOT LIKE 'failed%' AND NOT EXISTS (SELECT 1 FROM follow_up a WHERE a.thread = f.thread AND a.mark LIKE 'answers %'))";
         Ok(self.conn.table_exists(None, "follow_up")?
             && self.conn.prepare_cached(sql)?.exists(params![session, PATIENCE])?)
     }

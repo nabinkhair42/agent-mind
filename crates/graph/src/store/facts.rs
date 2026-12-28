@@ -292,13 +292,14 @@ impl Store {
     }
 
     /// The newest first.
-    pub(super) fn since(&self, id: &str, rel: &str, (from, to): (&str, &str), most: usize) -> Result<Option<String>> {
+    /// The latest first.
+    pub(super) fn names_since(&self, id: &str, rel: &str, (from, to): (&str, &str)) -> Result<Vec<String>> {
         let sql = "SELECT n.label FROM edge e JOIN node n ON n.id = e.dst WHERE e.src = ?1 AND e.rel = ?2 AND e.at BETWEEN ?3 AND ?4 ORDER BY e.at DESC, n.label";
-        let all = self
-            .conn
-            .prepare_cached(sql)?
-            .query_map(params![id, rel, from, to], |r| r.get(0))?
-            .collect::<Result<Vec<String>>>()?;
+        self.conn.prepare_cached(sql)?.query_map(params![id, rel, from, to], |r| r.get(0))?.collect()
+    }
+
+    pub(super) fn since(&self, id: &str, rel: &str, (from, to): (&str, &str), most: usize) -> Result<Option<String>> {
+        let all = self.names_since(id, rel, (from, to))?;
         let more = all.len().saturating_sub(most);
         let named: Vec<String> = all.iter().take(most).map(|name| line(name, 100)).collect();
         let more = if more > 0 { format!(" and {more} more") } else { String::new() };

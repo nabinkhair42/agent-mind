@@ -216,6 +216,7 @@ fn what_sessions_say_to_each_other_reads_as_that() {
         now(true, false, "agentmind ask session:b 'Why cents?'"),
         now(false, false, "agentmind read 'the cart' 10"),
         now(false, false, "agentmind read tell:42"),
+        now(false, false, "agentmind reply ask:57 'In cents.'"),
     ];
     let rows = steps(NOW, &list);
     let to: Vec<_> = rows
@@ -230,11 +231,12 @@ fn what_sessions_say_to_each_other_reads_as_that() {
         [
             "  Looked for a session: >",
             "  Asked >",
-            "  Failed telling >",
+            "  Failed giving work to >",
             "  Ran agentmind ask session:b x | tee y >",
             "  Asking",
             "  Looked at >",
-            "  Looked at what it told >"
+            "  Looked at its talk with >",
+            "  Answered >"
         ]
     );
     assert_eq!(
@@ -246,7 +248,8 @@ fn what_sessions_say_to_each_other_reads_as_that() {
             None,
             Some("session:b"),
             Some("the cart"),
-            Some("tell:42")
+            Some("tell:42"),
+            Some("ask:57")
         ]
     );
     let output = |asked: &str, text: String| {

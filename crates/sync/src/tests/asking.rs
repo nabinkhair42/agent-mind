@@ -739,7 +739,7 @@ async fn a_teammate_follows_an_agent_and_hears_only_what_is_new() {
     );
     assert!(c.steps(&a.id(), &"x".repeat(MAX_ANSWER / 1000)).await.unwrap_err().to_string().contains("not valid"));
     let older = serde_json::from_str::<Live>(r#"{"sessions":[],"folders":[],"agents":[]}"#).unwrap();
-    assert!(!older.tells_steps && !older.answers);
+    assert!(!older.tells_steps && !older.answers && !older.replies);
     assert_eq!(c.ask_session(&a.id(), "s", "Why?", false).await.unwrap(), "password=[secret removed: password] Why?");
     assert!(c.ask_session(&a.id(), "s", "Why?", true).await.unwrap().ends_with("Why? Aside."));
     assert_eq!(c.ask_session(&a.id(), "t", "Why?", false).await.unwrap_err().to_string(), "ana: It is out of credit.");

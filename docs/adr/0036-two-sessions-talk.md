@@ -9,7 +9,7 @@ So a question and a piece of work each begin an **exchange** with a number that 
 - **`tell` reports the end by itself.** `--quiet` turns that off, and `--notify` is still accepted. When the one that gave the work writes again, the end of the turn with that is reported, and not two.
 - **An answer or a notice opens no closed session.** It waits there. Work does, as before.
 - **It cannot go on for ever:** twenty messages in an exchange, counted on each device in the step that saves, and ten new exchanges in an hour from one session. The words below each message say that no thanks are needed.
-- **It ends 24 hours after its last message, or after the end of the work.** Work that a person removed or a session refused ends at once.
+- **It ends 24 hours after its last message, or after the end of the work.** Work that a person removed or a session refused ends at once. A person can end an exchange in the window: what waits is removed, both sessions are refused, and work that runs goes on.
 
 ## Rights
 

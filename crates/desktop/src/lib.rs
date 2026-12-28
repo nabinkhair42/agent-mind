@@ -6,6 +6,7 @@ pub mod aside;
 pub mod board;
 pub mod chart;
 pub mod drafts;
+pub mod exchanges;
 pub mod files;
 pub mod kept;
 pub mod layout;

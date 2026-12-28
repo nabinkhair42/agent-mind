@@ -206,6 +206,7 @@ fn look_up(
                     tells_steps: true,
                     tells_context: true,
                     answers: true,
+                    replies: true,
                     hands_over: true,
                     shows: Some(mine),
                     sessions,

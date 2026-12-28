@@ -85,6 +85,9 @@ pub struct Live {
     pub takes_files: bool,
     #[serde(default)]
     pub answers: bool,
+    /// Its sessions can write in an exchange with one of another device.
+    #[serde(default)]
+    pub replies: bool,
     /// Another agent can go on with a session of it, for a computer of the same person.
     #[serde(default)]
     pub hands_over: bool,

@@ -93,7 +93,7 @@ impl Place {
     }
 }
 
-pub const TABS: usize = 8;
+pub const TABS: usize = 9;
 
 /// Another version of AgentMind can have more or fewer of them.
 fn tabs<'de, D: Deserializer<'de>>(from: D) -> Result<[bool; TABS], D::Error> {
@@ -140,7 +140,7 @@ impl Default for Layout {
             sidebar_open: true,
             sidebar_width: 257.,
             panel_open: false,
-            tabs: [true, false, false, false, false, false, false, false],
+            tabs: std::array::from_fn(|ix| ix == 0),
             changes_width: 480.,
             side_by_side: false,
             wrap: false,
@@ -251,6 +251,7 @@ mod tests {
             (r#"{"changes_width":300}"#, 300.),
             (r#"{"look":"sepia","changes_width":310}"#, 310.),
             (r#"{"tabs":[true],"changes_width":320}"#, 320.),
+            (r#"{"tabs":[true,true,true,true,true,true,true,true],"changes_width":330}"#, 330.),
         ] {
             let layout: Layout = serde_json::from_str(file).unwrap();
             assert_eq!((layout.look, layout.changes_width), (Look::System, width));

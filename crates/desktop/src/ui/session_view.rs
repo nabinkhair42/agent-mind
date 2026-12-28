@@ -13,6 +13,7 @@ use super::links::Rich;
 use super::marks::Marks;
 use super::new_task::NewTask;
 use super::session_menu::{Asked, What};
+use super::talks::{ShowTalk, Talks};
 use super::terminal::Terminals;
 use super::transcript::{Edited, OpenFile, ShowBackground, Transcript};
 use super::{OpenSession, Shared, buttons_at_right, now, still};
@@ -41,6 +42,7 @@ enum Tab {
     Context,
     Background,
     Aside,
+    Talks,
 }
 
 pub struct SessionView {
@@ -67,6 +69,7 @@ pub struct SessionView {
     in_context: Entity<InContext>,
     background: Entity<Tasks>,
     aside: Entity<Aside>,
+    talks: Entity<Talks>,
     /// While its tab was opened for this session.
     terminals: Option<(Entity<Terminals>, Subscription)>,
     /// By the number of `Tab`.
@@ -112,6 +115,8 @@ impl SessionView {
         let in_context = cx.new(|_| InContext::new(shared.clone()));
         let background = cx.new(|_| Tasks::new(shared.clone()));
         let aside = cx.new(|cx| Aside::new(shared.clone(), transcript.clone(), rich.clone(), window, cx));
+        let talks = cx.new(|cx| Talks::new(shared.clone(), transcript.clone(), rich.clone(), cx));
+        transcript.update(cx, |transcript, _| transcript.talks = Some(talks.clone()));
         composer.update(cx, |composer, _| composer.inside = Some(in_context.clone()));
         let of_file = files.read(cx).rich.files.clone();
         let keep = |this: &mut Self, _: Entity<Changes>, arranged: &Arranged, cx: &mut Context<Self>| {
@@ -164,6 +169,12 @@ impl SessionView {
             }),
             cx.subscribe_in(&transcript, window, Self::run_block),
             cx.subscribe(&transcript, |_, _, open: &OpenSession, cx| cx.emit(open.clone())),
+            cx.subscribe(&talks, |_, _, open: &OpenSession, cx| cx.emit(open.clone())),
+            cx.observe(&talks, |_, _, cx| cx.notify()),
+            cx.subscribe_in(&transcript, window, |this, _, ShowTalk(key): &ShowTalk, window, cx| {
+                this.show_tab(Tab::Talks, window, cx);
+                this.talks.update(cx, |talks, cx| talks.open(key.clone(), cx));
+            }),
             cx.subscribe(&transcript, |_, _, asked: &Asked, cx| cx.emit(asked.clone())),
             cx.subscribe_in(&transcript, window, |this, _, _: &Edited, window, cx| this.focus(window, cx)),
             cx.subscribe_in(&of_agent, window, |this, _, OpenFile(path), window, cx| {
@@ -216,6 +227,7 @@ impl SessionView {
             in_context,
             background,
             aside,
+            talks,
             terminals: None,
             panes: cx.new(|_| ResizableState::default()),
             on_changes: false,
@@ -280,6 +292,7 @@ impl SessionView {
         self.agents.update(cx, |agents, cx| agents.show(&session, cx));
         self.background.update(cx, |background, cx| background.show(&session, cx));
         self.aside.update(cx, |aside, cx| aside.show(&session, window, cx));
+        self.talks.update(cx, |talks, cx| talks.show(&session, cx));
         self.marks.update(cx, |m, cx| m.open(session.id.clone(), cx));
         self.composer.update(cx, |c, cx| c.show(session, window, cx));
         self.follow(cx);
@@ -411,6 +424,7 @@ impl SessionView {
         }
         self.follow(cx);
         self.agents.update(cx, |agents, cx| agents.show(&self.session, cx));
+        self.talks.update(cx, |talks, cx| talks.show(&self.session, cx));
         cx.notify();
     }
 
@@ -506,6 +520,7 @@ impl Render for SessionView {
                 self.files.focus_handle(cx),
                 self.agents.focus_handle(cx),
                 self.aside.focus_handle(cx),
+                self.talks.focus_handle(cx),
             ]
             .into_iter()
             .chain(self.terminals.as_ref().map(|(terminals, _)| terminals.focus_handle(cx)))

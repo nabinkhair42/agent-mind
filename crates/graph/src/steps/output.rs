@@ -1,4 +1,4 @@
-use super::tools::TELLS;
+use super::tools::{ASKS, REPLIES, TELLS};
 use super::{Item, Kind, Res, antigravity_call, codex_item, copilot_end, file, returns, texts, tool, transcript};
 use crate::attached::MOST_SHOWN;
 use crate::cursor;
@@ -230,7 +230,7 @@ fn without_times(output: &str) -> &str {
 
 fn shows(asked: Option<(Kind, String)>, back: Option<String>) -> Res<Option<Output>> {
     let Some((kind, asked)) = asked.filter(|(kind, _)| returns(*kind)) else { return Ok(None) };
-    let tells = kind == Kind::Used && asked.starts_with(TELLS);
+    let tells = kind == Kind::Used && [ASKS, TELLS, REPLIES].iter().any(|does| asked.starts_with(does));
     let asked = if kind == Kind::Used && !tells { String::new() } else { clean_body(&asked) };
     let Some(back) = back else { return Ok(Some(Output { asked, ..Output::default() })) };
     // Claude Code only tells its agent that the message is on its way.

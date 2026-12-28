@@ -166,6 +166,18 @@ fn a_tool_is_known_by_the_names_of_every_agent() {
         r#"Used agentmind read "sign in""#
     );
     assert_eq!(
+        known("mcp__agentmind__ask_session", json!({"session":"sign in","question":"it's cents?"})),
+        "Used agentmind ask 'sign in' 'it’s cents?'"
+    );
+    let tells = |input: Value| known("agentmind tell_session", input);
+    assert_eq!(tells(json!({"session":"a","work":"Push"})), "Used agentmind tell --notify 'a' 'Push'");
+    assert_eq!(tells(json!({"session":"a","work":"Push","quiet":true})), "Used agentmind tell --quiet 'a' 'Push'");
+    assert_eq!(
+        known("agentmind_reply", json!({"exchange":"ask:5","words":"Yes"})),
+        "Used agentmind reply 'ask:5' 'Yes'"
+    );
+    assert_eq!(known("mcp__agentmind__read_exchange", json!({"exchange":"ask:5"})), r#"Used agentmind read "ask:5""#);
+    assert_eq!(
         known("SendMessage", json!({"to":"Fix the cart [k3]","message":"it's `cents`\nnow","summary":"Cents"})),
         "Used agentmind tell 'Fix the cart' 'it’s `cents`\nnow'"
     );

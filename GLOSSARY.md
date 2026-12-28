@@ -200,7 +200,7 @@ What a person asks a session on the side, in a tab beside its conversation or wi
 _Avoid_: Side question, fork
 
 **Exchange**:
-What two agent sessions say to each other about one question or one piece of work. It has the number of that, such as `ask:57` or `tell:42`, and both can write in it with `agentmind reply`.
+What two agent sessions say to each other about one question or one piece of work. It has the number of that, such as `ask:57` or `tell:42`, and both can write in it with `agentmind reply`. The window lists them in the tab Talks.
 _Avoid_: Thread, chat, conversation
 
 **Control room**:

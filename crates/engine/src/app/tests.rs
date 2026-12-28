@@ -1,7 +1,7 @@
 use super::begin::their_models;
 use super::devices::{not_shown, older};
 use super::files::{showable, their_folders};
-use super::overview::finished_there;
+use super::overview::{finished_there, show_waits};
 use super::queue::{MAX_ABOUT, offered};
 use super::work::{as_text, hide_lines};
 use super::*;
@@ -247,4 +247,22 @@ fn what_a_teammate_told_about_a_deleted_message_shows_on_no_other() {
     assert!(shown().thought.is_some());
     drop(app);
     std::fs::remove_dir_all(data).unwrap();
+}
+
+#[test]
+fn a_question_that_was_read_waits_only_while_that_session_works() {
+    use crate::graph::{Session, State, Waits};
+    let one = |who: &str, whom: &str, read| agentmind::store::Waiting { who: who.into(), whom: whom.into(), read };
+    let waits = |state, waiting| {
+        let session = |id: &str, state| Session { id: id.into(), state, ..Session::default() };
+        let mut all = [session("a", State::Ready), session("b", state)];
+        show_waits(&mut all, waiting);
+        all.map(|session| session.waits)
+    };
+    let both = [Some(Waits::For("b".into())), Some(Waits::By("a".into()))];
+    assert_eq!(waits(State::Working, vec![one("a", "b", true)]), both);
+    assert_eq!(waits(State::Ready, vec![one("a", "b", true)]), [None, None]);
+    assert_eq!(waits(State::Ready, vec![one("a", "b", false)]), both);
+    let mutual = waits(State::Working, vec![one("a", "b", false), one("b", "a", false)]);
+    assert_eq!(mutual, [Some(Waits::For("b".into())), Some(Waits::For("a".into()))], "one line on each card");
 }

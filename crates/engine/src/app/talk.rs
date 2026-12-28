@@ -4,12 +4,25 @@ use crate::agents::bare;
 use crate::graph::{self, Page, Place, Question};
 use agentmind::live::MOST_STEPS;
 use agentmind::pictures::Picture;
-use agentmind::store::{Exchange, Store, held};
+use agentmind::store::{Exchange, Party, Store, held};
 use agentmind::team::from_computer;
 use agentmind::usage::{self, Breakdown};
 use agentmind::{attached, pictures, steps};
+use agentmind_messaging as messaging;
 use agentmind_sync::{self as sync, Near};
 use std::sync::{Arc, Mutex};
+
+/// One exchange with all that its page shows.
+#[derive(Clone, PartialEq, Debug)]
+pub struct Talk {
+    pub one: Exchange,
+    /// When each message was written and then when the work was over, in local time as `2026-01-31 14:05`.
+    pub times: Vec<String>,
+    /// The local date.
+    pub today: String,
+    /// The other device, when its AgentMind is too old for its session to reply.
+    pub older: Option<String>,
+}
 
 impl App {
     pub fn messages(&self, session: &str, place: Place) -> Reply<Page> {
@@ -285,6 +298,39 @@ impl App {
     pub fn end_lead(&self, session: &str) -> Reply<()> {
         self.graph()?.store().end_lead(bare(session)).map_err(text)?;
         self.team.tell();
+        Ok(())
+    }
+
+    /// By `Exchange::key`. None for one that is gone.
+    pub fn talk(&self, key: &str) -> Reply<Option<Talk>> {
+        let (one, times, today, computers) = {
+            let store = self.graph()?.store();
+            let Some(one) = store.exchange(key).map_err(text)? else { return Ok(None) };
+            let sql = "SELECT strftime('%Y-%m-%d %H:%M', ?1, 'unixepoch', 'localtime')";
+            let local = |at: i64| store.conn.query_row(sql, [at], |r| r.get::<_, String>(0)).map_err(text);
+            let all = one.said.iter().map(|said| said.at).chain(one.done.as_ref().map(|done| done.at));
+            let times = all.map(local).collect::<Reply<Vec<_>>>()?;
+            let owner = |party: &Party| store.owner(&party.session).map_err(text);
+            let computers = [owner(&one.began)?, owner(&one.other)?];
+            let today = graph::today(&store.conn).map_err(text)?;
+            (one, times, today, computers)
+        };
+        let old = |id: &str| self.team.one(id).filter(|near| near.link.online() && !near.live.replies);
+        let older = computers.into_iter().flatten().find_map(|(id, ..)| old(&id)).map(|near| near.peer.name);
+        Ok(Some(Talk { one, times, today, older }))
+    }
+
+    /// What still waits in it goes too. Work that runs goes on.
+    pub fn end_exchange(&self, key: &str) -> Reply<()> {
+        let store = self.graph()?.store();
+        let Some(one) = store.exchange(key).map_err(text)? else { return Ok(()) };
+        store.end_exchange(key).map_err(text)?;
+        for said in one.said.iter().filter(|said| said.queued) {
+            // One that left a moment ago is only read there.
+            let _ = messaging::remove(&store, bare(&one.to(said).session), said.id);
+        }
+        drop(store);
+        self.agents.wake();
         Ok(())
     }
 

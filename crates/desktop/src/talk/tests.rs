@@ -28,6 +28,11 @@ fn a_command_to_another_session_is_known_however_it_is_written() {
     for tell in ["agentmind tell 1b 'Do it'", "agentmind tell --notify 1b 'Do it'"] {
         assert_eq!(says(tell), Some((Verb::Tell, "1b".into(), "Do it".into())));
     }
+    let used = |command: &str| talk(Kind::Used, command).map(|talk| talk.verb);
+    assert_eq!(used("agentmind tell 1b 'Do it'"), Some(Verb::Say), "a tool of the agent itself");
+    assert_eq!(used("agentmind tell --quiet 1b 'Do it'"), Some(Verb::Tell));
+    assert_eq!(says("agentmind reply ask:57 'In cents.'"), Some((Verb::Reply, "ask:57".into(), "In cents.".into())));
+    assert_eq!([says("agentmind reply soon 'x'"), says("agentmind reply ask:5")], [None, None]);
     assert_eq!(says("agentmind sessions 'sign in'"), Some((Verb::Find, "sign in".into(), String::new())));
     assert_eq!(says("agentmind sessions"), Some((Verb::Find, String::new(), String::new())));
     for command in
