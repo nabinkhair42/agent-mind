@@ -47,7 +47,7 @@ impl App {
     /// The modes that a new task can begin in. None on a computer that takes no mode from here. Only looks at what is in
     /// memory, so the window's thread can call it.
     pub fn modes(&self, computer: &str, agent: Agent) -> Vec<Mode> {
-        let takes = computer == HERE || self.team.near().iter().any(|near| near.peer.id == computer && near.live.modes);
+        let takes = computer == HERE || self.team.one(computer).is_some_and(|near| near.live.modes);
         if !takes {
             return Vec::new();
         }
@@ -68,7 +68,7 @@ impl App {
     pub fn can_start(&self, computer: &str, agent: Agent) -> bool {
         let starts: Vec<Agent> = match computer {
             HERE => self.agents.starts(),
-            _ => self.team.near().iter().find(|near| near.peer.id == computer).map(starts_there).unwrap_or_default(),
+            _ => self.team.one(computer).as_ref().map(starts_there).unwrap_or_default(),
         };
         starts.contains(&agent) || starts.is_empty() && FIRST.contains(&agent)
     }
@@ -113,7 +113,7 @@ impl App {
             self.choices.choose(session, pick.clone(), on, 0, None);
             self.choices.at_once(session, pick, on);
         } else if let Some((computer, there)) = self.on(session)
-            && self.team.near().iter().any(|near| near.mine && near.peer.id == computer)
+            && self.team.one(&computer).is_some_and(|near| near.mine)
         {
             self.choices.choose_there(&computer, &there, pick, on);
         }

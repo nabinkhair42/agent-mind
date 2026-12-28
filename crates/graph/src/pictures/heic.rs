@@ -57,31 +57,16 @@ pub fn jpeg(bytes: &[u8]) -> Res<Vec<u8>> {
     Ok(std::fs::read(to).map_err(|_| CANNOT)?)
 }
 
-/// The program for pictures that every Mac has. What it says goes to a file, so it never waits for a reader.
+/// The program for pictures that every Mac has.
 #[cfg(target_os = "macos")]
 fn sips(how: &[&str], from: &std::path::Path, to: Option<&std::path::Path>) -> Res<String> {
-    use std::process::{Command, Stdio};
-    use std::time::{Duration, Instant};
-    let says = from.with_extension("txt");
-    let mut work = Command::new("/usr/bin/sips");
+    let mut work = std::process::Command::new("/usr/bin/sips");
     work.args(how).arg(from);
     if let Some(to) = to {
         work.arg("--out").arg(to);
     }
-    let mut work = work.stdin(Stdio::null()).stdout(std::fs::File::create(&says)?).stderr(Stdio::null()).spawn()?;
-    let until = Instant::now() + Duration::from_secs(20);
-    let done = loop {
-        match work.try_wait()? {
-            Some(done) => break done.success(),
-            None if Instant::now() > until => {
-                let _ = work.kill();
-                let _ = work.wait();
-                break false;
-            }
-            None => std::thread::sleep(Duration::from_millis(10)),
-        }
-    };
-    if done { Ok(std::fs::read_to_string(says)?) } else { Err(CANNOT.into()) }
+    let done = crate::ingest::output(&mut work, std::time::Duration::from_secs(20)).map_err(|_| CANNOT)?;
+    if done.status.success() { Ok(String::from_utf8_lossy(&done.stdout).into_owned()) } else { Err(CANNOT.into()) }
 }
 
 #[cfg(test)]

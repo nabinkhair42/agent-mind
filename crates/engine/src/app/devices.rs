@@ -33,12 +33,12 @@ impl App {
         if computer == HERE {
             return Link::Online;
         }
-        self.team.near().into_iter().find(|near| near.peer.id == computer).map_or(Link::Connecting, |near| near.link)
+        self.team.one(computer).map_or(Link::Connecting, |near| near.link)
     }
 
     /// What is older on another computer than here, as a sentence. Only looks at what is in memory, like `computers`.
     pub fn older(&self, computer: &str) -> Option<String> {
-        self.team.near().iter().find(|near| near.peer.id == computer).and_then(older)
+        self.team.one(computer).as_ref().and_then(older)
     }
 
     /// Whether other computers can find this one. Only looks at what is in memory, like `computers`.

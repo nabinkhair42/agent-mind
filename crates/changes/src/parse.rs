@@ -42,7 +42,7 @@ pub fn visible(text: &str) -> String {
 }
 
 /// Git reads much more than ids, such as searches through every commit message.
-pub(super) fn is_id(name: &str) -> bool {
+pub fn is_id(name: &str) -> bool {
     (4..=64).contains(&name.len()) && name.bytes().all(|b| b.is_ascii_hexdigit())
 }
 

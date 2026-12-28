@@ -260,7 +260,7 @@ pub(crate) fn given(state: &Value) -> Value {
 
 /// The message that comes after another one. None after the last one, and an error when that one is gone.
 pub fn next(db: &Path, session: &str, message: &str) -> Res<Option<String>> {
-    let Database { theirs, tables, .. } = Database::open(db)?.ok_or("OpenCode's database is gone.")?;
+    let (theirs, tables) = connect(db)?.ok_or("OpenCode's database is gone.")?;
     let mut rows = theirs.prepare(tables.messages)?;
     let rows = rows
         .query_map((session, 0), |r| Ok((r.get(0).unwrap_or_default(), r.get(1).unwrap_or_default())))?

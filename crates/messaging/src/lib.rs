@@ -438,17 +438,7 @@ pub fn goes_on(agent: Agent) -> Result<bool, Blocked> {
 
 /// The agents that can say what their sessions do. Ask each one in a thread of its own, so that one that is slow or
 /// silent holds up no other.
-pub const ASKED: [Agent; 9] = [
-    Agent::Claude,
-    Agent::Codex,
-    Agent::OpenCode,
-    Agent::Copilot,
-    Agent::Antigravity,
-    Agent::Kiro,
-    Agent::Cursor,
-    Agent::Grok,
-    Agent::Cline,
-];
+pub const ASKED: [Agent; 9] = Agent::ALL;
 
 /// The open sessions of one agent, and none when it is not installed or does not run. An error says that it did not
 /// answer, so nobody knows what its sessions do. Takes about a quarter of a second, and at most ten, or thirty for Claude
@@ -472,11 +462,6 @@ pub fn starts_again(store: &Store, session: &str) -> Res<bool> {
         Agent::Copilot if vscode::wrote(Path::new(&path)) => true,
         _ => acp::takes(&path),
     }))
-}
-
-/// Whether a transcript is of a Copilot session in VS Code, and not of one in a terminal.
-pub fn of_vscode(transcript: &str) -> bool {
-    Agent::of_source(transcript) == Agent::Copilot && vscode::wrote(Path::new(transcript))
 }
 
 /// Whether AgentMind runs a program for a session itself when it goes on, so no other app has to be open.

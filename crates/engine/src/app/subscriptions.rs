@@ -101,8 +101,7 @@ impl App {
         let limits = match computer {
             None => usage::limits(conn).map_err(text)?,
             Some(id) => {
-                let near =
-                    self.team.near().into_iter().find(|near| near.peer.id == id && near.mine && near.link.online());
+                let near = self.team.one(id).filter(|near| near.mine && near.link.online());
                 near.map(|near| near.live.limits.into_iter().take(20).map(Limit::checked).collect()).unwrap_or_default()
             }
         };

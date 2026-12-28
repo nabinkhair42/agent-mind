@@ -60,12 +60,8 @@ impl App {
     pub fn late_work(&self, session: &str, mut page: Page) -> Reply<Option<Page>> {
         let origin = self.graph()?.store().origin(session).map_err(text)?;
         let Some((computer, there)) = origin else { return self.old_work(session, &page) };
-        let Some(near) = self
-            .team
-            .near()
-            .into_iter()
-            .find(|near| near.peer.id == computer && near.link.online() && no_steps(near).is_none())
-        else {
+        let near = self.team.one(&computer).filter(|near| near.link.online() && no_steps(near).is_none());
+        let Some(near) = near else {
             return Ok(None);
         };
         let lead = crate::live::lead(&there);
@@ -108,7 +104,7 @@ impl App {
     }
 
     fn tells_steps(&self, computer: &str) -> Reply<()> {
-        self.team.near().iter().find(|near| near.peer.id == computer).and_then(no_steps).map_or(Ok(()), Err)
+        self.team.one(computer).as_ref().and_then(no_steps).map_or(Ok(()), Err)
     }
 
     /// What came back from one step of a session or a sub-agent, by `Step::id`. It is read from the agent's transcript now,

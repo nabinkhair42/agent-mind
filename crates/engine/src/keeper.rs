@@ -45,16 +45,19 @@ impl Fact {
 /// The open session as the best source has it that still counts. None when none says that it is open. A transcript never
 /// does: it only says what was done.
 pub fn best(facts: &[Fact]) -> Option<&LiveSession> {
-    facts.iter().filter(|fact| fact.counts()).max_by_key(|fact| (fact.from, -fact.age)).map(|fact| &fact.says)
+    top(facts).map(|fact| &fact.says)
+}
+
+fn top(facts: &[Fact]) -> Option<&Fact> {
+    facts.iter().filter(|fact| fact.counts()).max_by_key(|fact| (fact.from, -fact.age))
 }
 
 /// Whether a session works, also by its transcript. `gone` is how many seconds ago a list no longer had it, and `tool` says
 /// that by its transcript a tool runs, which has no row until it ends. One that a crash cut off never has.
 pub fn works(facts: &[Fact], gone: Option<i64>, tool: bool) -> bool {
-    let top = facts.iter().filter(|fact| fact.counts()).max_by_key(|fact| (fact.from, -fact.age));
     let wrote = facts.iter().find(|fact| fact.from == Source::Transcript);
     let busy = |fact: &Fact| fact.says.busy == Some(true);
-    match (top, wrote) {
+    match (top(facts), wrote) {
         (Some(top), _) if top.from == Source::Own => busy(top),
         (Some(top), Some(wrote)) if wrote.age < top.age + BEHIND => busy(wrote),
         (Some(top), Some(wrote)) if top.says.busy.is_none() => busy(wrote) && wrote.age < SILENT,

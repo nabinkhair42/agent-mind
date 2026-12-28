@@ -79,7 +79,7 @@ impl Handler for Here {
     }
 
     fn new_task(&self, agent: &str, folder: &str, text: &str, choice: &Choice, sender: &Peer) -> Reply<String> {
-        let agent = Agent::named(agent).ok_or("that agent is not known on this computer")?;
+        let agent = known(agent)?;
         let text = attached::unpack(&self.folders.data, &sender.id, text).map_err(app::text)?;
         // Its own connection, because the agent can take half a minute.
         let store = Store::open(&self.folders.graph()).map_err(app::text)?;

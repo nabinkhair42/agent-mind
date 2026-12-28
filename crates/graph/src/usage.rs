@@ -319,7 +319,7 @@ pub(crate) fn hear<'a>(
                 else {
                     continue;
                 };
-                let model = words.next().filter(|id| is_id(id)).map(clean).unwrap_or_default().to_string();
+                let model = words.next().filter(|id| is_id(id)).map(clean).unwrap_or_default();
                 let agent = agent.map_or("", Agent::name);
                 let costs: Vec<i64> = words.map_while(|n| n.parse().ok()).map(sane).collect();
                 // An older AgentMind tells no costs, and what cannot be known from sums is not made up here.

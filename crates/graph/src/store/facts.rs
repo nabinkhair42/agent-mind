@@ -175,7 +175,7 @@ impl Store {
             None => self.my_name()?.filter(|_| !size.here).unwrap_or_else(|| "this computer".into()),
         };
         out += &format!("project: {}\ncomputer: {}\n", line(&project, 120), line(&computer, 100));
-        out += &format!("provider: {}\nstate: {state}\n", agent.map_or("unknown", super::find::provider));
+        out += &format!("provider: {}\nstate: {state}\n", agent.map_or("unknown", Agent::title));
         let does = match here.and(agent).zip(path.as_deref()) {
             Some((agent, path)) => does(agent, path),
             None => states.as_ref().and_then(|states| states.does.get(&id)).cloned().unwrap_or_default(),

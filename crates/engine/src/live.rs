@@ -314,7 +314,7 @@ impl Page {
     /// Whether the other computer can be asked, and what is known without it.
     fn look_there(&mut self, app: &App) -> Option<Live> {
         let (computer, there) = app.graph().ok()?.store().origin(&self.id).ok()??;
-        let near = app.team.near().into_iter().find(|near| near.peer.id == computer);
+        let near = app.team.one(&computer);
         let Some(near) = near.filter(|near| near.link.online() || near.link.problem("").is_some()) else {
             self.theirs = None;
             return None; // It is still connecting, or no longer in the team.

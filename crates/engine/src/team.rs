@@ -251,6 +251,10 @@ impl Others {
         held(&self.near).0.clone()
     }
 
+    pub fn one(&self, computer: &str) -> Option<Near> {
+        held(&self.near).0.iter().find(|near| near.peer.id == computer).cloned()
+    }
+
     pub fn reach(&self) -> Reach {
         held(&self.near).1
     }
@@ -281,10 +285,7 @@ impl Others {
     /// Why nobody can ask a computer now: it is known to be offline, and finding that out again takes long, or a person
     /// ended the connection.
     fn apart(&self, computer: &str) -> Option<String> {
-        let near = self
-            .near()
-            .into_iter()
-            .find(|near| near.peer.id == computer && (near.link == Link::Offline || near.link.apart()))?;
+        let near = self.one(computer).filter(|near| near.link == Link::Offline || near.link.apart())?;
         Some(near.link.problem(&near.peer.name).unwrap_or_default())
     }
 

@@ -16,18 +16,6 @@ use gpui_kit::component::{ActiveTheme as _, IconName, Sizable as _, WindowExt as
 use gpui_kit::*;
 use std::sync::Arc;
 
-const AGENTS: [Agent; 9] = [
-    Agent::Claude,
-    Agent::Codex,
-    Agent::OpenCode,
-    Agent::Copilot,
-    Agent::Antigravity,
-    Agent::Kiro,
-    Agent::Cursor,
-    Agent::Grok,
-    Agent::Cline,
-];
-
 const ANY_ACCOUNT: &str = "Go on with another account";
 
 type Found = [Option<AgentState>; 9];
@@ -65,7 +53,7 @@ impl Agents {
                 this.accounts.iter().for_each(|(_, accounts)| accounts.update(cx, |accounts, cx| accounts.back(cx)));
             }
         });
-        let say = AGENTS.into_iter().filter(|agent| *agent != Agent::Cline);
+        let say = Agent::ALL.into_iter().filter(|agent| *agent != Agent::Cline);
         let accounts = say.map(|agent| (agent, cx.new(|_| Accounts::new(shared.clone(), agent)))).collect();
         let mut this = Self {
             shared,
@@ -98,7 +86,7 @@ impl Agents {
         cx.notify();
         let backend = self.shared.backend.clone();
         let any = cx.background_spawn(async move { backend.any_claude_account() });
-        let ask = AGENTS.map(|agent| {
+        let ask = Agent::ALL.map(|agent| {
             let backend = self.shared.backend.clone();
             cx.background_spawn(async move { backend.agent(agent) })
         });
@@ -111,7 +99,7 @@ impl Agents {
                     // Also when the page has closed in between.
                     cx.update(|cx| cx.default_global::<Last>().0[ix] = Some(answer.clone()));
                     let _ = this.update(cx, |this: &mut Self, cx| {
-                        let accounts = this.accounts.iter().find(|(of, _)| *of == AGENTS[ix]);
+                        let accounts = this.accounts.iter().find(|(of, _)| *of == Agent::ALL[ix]);
                         if let (AgentState::Found { .. }, Some((_, accounts))) = (&answer, accounts) {
                             accounts.update(cx, |accounts, cx| accounts.look(cx));
                         }
@@ -191,7 +179,7 @@ impl Agents {
     }
 
     fn agent(&self, ix: usize, cx: &mut Context<Self>) -> Div {
-        let agent = AGENTS[ix];
+        let agent = Agent::ALL[ix];
         let version = match &self.found[ix] {
             Some(AgentState::Found { version, .. }) => version.clone(),
             _ => String::new(),
@@ -282,11 +270,11 @@ impl Render for Agents {
         // One with sessions here has a panel whatever its program answers. The first that may have none keeps those below it
         // waiting, so none jumps from one place to another.
         let sure = |(ix, state): &(usize, &Option<AgentState>)| {
-            state.is_some() || !absent(AGENTS[*ix], &AgentState::NotFound, &self.sessions)
+            state.is_some() || !absent(Agent::ALL[*ix], &AgentState::NotFound, &self.sessions)
         };
         for (ix, state) in self.found.iter().enumerate().take_while(sure) {
-            if state.as_ref().is_some_and(|state| absent(AGENTS[ix], state, &self.sessions)) {
-                others.push(named(AGENTS[ix], cx).py(theme::CLOSE).into_any_element());
+            if state.as_ref().is_some_and(|state| absent(Agent::ALL[ix], state, &self.sessions)) {
+                others.push(named(Agent::ALL[ix], cx).py(theme::CLOSE).into_any_element());
             } else {
                 here.push(self.agent(ix, cx));
             }
@@ -304,7 +292,7 @@ impl Render for Agents {
             (!others.is_empty()).then(|| {
                 card(
                     "Not found on this device",
-                    Some(self.again(AGENTS.len(), cx).into_any_element()),
+                    Some(self.again(Agent::ALL.len(), cx).into_any_element()),
                     others,
                     Some(foot),
                     cx,

@@ -22,17 +22,7 @@ use crate::worktrees::Left;
 
 /// None when nobody told this computer which agent it was.
 pub fn agent(agent: Option<Agent>) -> Option<&'static str> {
-    agent.map(|agent| match agent {
-        Agent::Claude => "Claude Code",
-        Agent::Codex => "Codex",
-        Agent::OpenCode => "OpenCode",
-        Agent::Copilot => "GitHub Copilot",
-        Agent::Antigravity => "Antigravity",
-        Agent::Kiro => "Kiro",
-        Agent::Cursor => "Cursor",
-        Agent::Grok => "Grok Build",
-        Agent::Cline => "Cline",
-    })
+    agent.map(Agent::title)
 }
 
 /// The name beside what it says in the conversation.

@@ -48,8 +48,7 @@ impl App {
     pub fn send(&self, session: &str, message: &str, choice: &Choice) -> Reply<i64> {
         if let Some((computer, _)) = self.elsewhere(session)? {
             self.can_go(&computer, message)?;
-            if let Some(near) = self.team.near().into_iter().find(|near| near.peer.id == computer && near.link.apart())
-            {
+            if let Some(near) = self.team.one(&computer).filter(|near| near.link.apart()) {
                 return Err(near.link.problem(&near.peer.name).unwrap_or_default());
             }
             let id =

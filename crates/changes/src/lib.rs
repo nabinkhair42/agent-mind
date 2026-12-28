@@ -8,8 +8,8 @@ mod repo;
 mod run;
 
 pub use error::{Error, Res};
-use parse::{is_id, measure, os_path, parse_list, tidy};
-pub use parse::{visible, whole};
+pub use parse::{is_id, visible, whole};
+use parse::{measure, os_path, parse_list, tidy};
 use repo::{COMMAND_CHARS, Repo, owned};
 use run::{Out, line};
 

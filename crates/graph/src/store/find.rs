@@ -190,7 +190,7 @@ impl Store {
             let mut about = one.name.map_or(String::new(), |name| format!("also called: {}\n", line(&name, 120)));
             about += &format!(
                 "provider: {}\nstate: {state}\nlast active: {}\n",
-                one.agent.map_or("unknown", provider),
+                one.agent.map_or("unknown", Agent::title),
                 when(&one.at)
             );
             if let Some(says) = one.says {
@@ -273,7 +273,7 @@ impl Store {
             let (mut fits, mut name) = (None, None);
             if !wanted.is_empty() {
                 let computer = there.and_then(|n| computers.get(&n)).map_or("", |(_, name)| name);
-                let about = format!("{project} {} {computer}", agent.map_or("", provider));
+                let about = format!("{project} {} {computer}", agent.map_or("", Agent::title));
                 fits = fit(&title, &about, &wanted);
                 for other in names.remove(&id).into_iter().flatten() {
                     if let Some(better) =
@@ -354,19 +354,5 @@ impl Store {
             found.push((id, says.unwrap_or_default()));
         }
         Ok(found)
-    }
-}
-
-pub(super) fn provider(agent: Agent) -> &'static str {
-    match agent {
-        Agent::Claude => "Claude Code",
-        Agent::Codex => "Codex",
-        Agent::OpenCode => "OpenCode",
-        Agent::Copilot => "GitHub Copilot",
-        Agent::Antigravity => "Antigravity",
-        Agent::Kiro => "Kiro",
-        Agent::Cursor => "Cursor",
-        Agent::Grok => "Grok Build",
-        Agent::Cline => "Cline",
     }
 }

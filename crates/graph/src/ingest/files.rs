@@ -23,6 +23,18 @@ pub enum Agent {
 }
 
 impl Agent {
+    pub const ALL: [Self; 9] = [
+        Self::Claude,
+        Self::Codex,
+        Self::OpenCode,
+        Self::Copilot,
+        Self::Antigravity,
+        Self::Kiro,
+        Self::Cursor,
+        Self::Grok,
+        Self::Cline,
+    ];
+
     /// As other computers know it.
     pub fn name(self) -> &'static str {
         match self {
@@ -38,20 +50,23 @@ impl Agent {
         }
     }
 
+    /// As its maker calls it.
+    pub fn title(self) -> &'static str {
+        match self {
+            Self::Claude => "Claude Code",
+            Self::Codex => "Codex",
+            Self::OpenCode => "OpenCode",
+            Self::Copilot => "GitHub Copilot",
+            Self::Antigravity => "Antigravity",
+            Self::Kiro => "Kiro",
+            Self::Cursor => "Cursor",
+            Self::Grok => "Grok Build",
+            Self::Cline => "Cline",
+        }
+    }
+
     pub fn named(name: &str) -> Option<Self> {
-        [
-            Self::Claude,
-            Self::Codex,
-            Self::OpenCode,
-            Self::Copilot,
-            Self::Antigravity,
-            Self::Kiro,
-            Self::Cursor,
-            Self::Grok,
-            Self::Cline,
-        ]
-        .into_iter()
-        .find(|agent| agent.name() == name)
+        Self::ALL.into_iter().find(|agent| agent.name() == name)
     }
 
     /// The agent whose transcript a `source` row names. Only Codex names its files `rollout-…`, Kiro, Grok Build and Cursor are

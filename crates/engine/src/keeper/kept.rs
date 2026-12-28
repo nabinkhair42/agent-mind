@@ -84,7 +84,7 @@ impl Keeper {
                 let mut known = last.facts.clone();
                 known.retain(|_, facts| facts.iter().all(|fact| fact.from != Source::Own));
                 known.extend(facts);
-                Said { facts: known, silent: last.silent.saturating_add(1), ..last.clone() }
+                Said { facts: known, asked: last.asked, ever: last.ever, silent: last.silent.saturating_add(1) }
             }
             None => Said { facts, asked, ever: false, silent: 1 },
         };
