@@ -154,7 +154,8 @@ async fn a_newcomer_is_seen_at_once_beside_many_that_cannot_be_reached() {
     let hinter = SecretKey::generate().public();
     a.add_peer(hinter.to_string(), "eve".into(), hinter.into()).await.unwrap();
     a.learn(&hinter.to_string(), Hello { members: made_up, ..hello(&[], &[]) }).await.unwrap();
-    sleep(Duration::from_secs(2)).await; // All places to meet somebody are taken.
+    sleep(Duration::from_secs(2)).await;
+    assert_eq!(a.meeting.available_permits(), 0, "news of them starts no call past the places");
     b.join(&invite(&a)).await.unwrap();
     let begun = Instant::now();
     let id = b.id();
