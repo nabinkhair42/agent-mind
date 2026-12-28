@@ -218,14 +218,14 @@ impl Shell {
                 .child(choose("leads-all", "In all projects, not only in its own", &all))
                 .child(choose("leads-free", "It may turn on modes without checks", &frees));
             let (this, session, all, frees) = (this.clone(), session.clone(), all.clone(), frees.clone());
-            parts::asking(alert, "Make this the control room?", words::ABOUT_LEADS, "Make control room", cx).child(choices).on_ok(
-                move |_, window, cx| {
+            parts::asking(alert, "Make this the control room?", words::ABOUT_LEADS, "Make control room", cx)
+                .child(choices)
+                .on_ok(move |_, window, cx| {
                     let (id, all, frees) = (session.id.clone(), all.get(), frees.get());
                     let work = move |backend: &Backend| backend.make_lead(&id, all, frees);
                     let _ = this.update(cx, |this, cx| this.set_lead(work, "It is the control room now", window, cx));
                     true
-                },
-            )
+                })
         });
     }
 
