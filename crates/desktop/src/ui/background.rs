@@ -69,21 +69,17 @@ impl Tasks {
         self.reading = Some(cx.spawn(async move |this, cx| {
             cx.background_executor().timer(wait).await;
             let Ok(open) = this.update(cx, |this, _| this.open.keys().cloned().collect::<Vec<_>>()) else { return };
-            let asked = session.clone();
             let read = cx.background_spawn(async move {
-                let all = backend.background(&asked);
+                let all = backend.background(&session);
                 let of = |id: &String| all.as_ref().ok()?.iter().find(|task| task.id == *id).map(Task::output);
                 let printed: Vec<_> = open.iter().map(|id| (id.clone(), of(id))).collect();
                 (all, printed)
             });
             let (all, printed) = read.await;
             let _ = this.update(cx, |this, cx| {
-                this.reading = None;
-                if this.session == session {
-                    this.all = Some(all);
-                    for (id, output) in printed {
-                        this.open.entry(id).and_modify(|now| *now = output);
-                    }
+                (this.reading, this.all) = (None, Some(all));
+                for (id, output) in printed {
+                    this.open.entry(id).and_modify(|now| *now = output);
                 }
                 cx.notify();
             });

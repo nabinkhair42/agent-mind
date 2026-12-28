@@ -240,11 +240,14 @@ pub const SKILL: &str = "skill:";
 
 /// The skill or command that begins at `at`, with its sign: `/ship`, or `$ship` for Codex.
 fn skill<'a>(text: &'a str, at: usize, known: &HashSet<String>) -> Option<&'a str> {
-    let begins = text[..at].trim_end_matches(OPENS).chars().next_back().is_none_or(char::is_whitespace);
+    // Asked first: the word of each sign in pasted data can be as long as all of it.
+    if text[..at].trim_end_matches(OPENS).chars().next_back().is_some_and(|c| !c.is_whitespace()) {
+        return None;
+    }
     let word = text[at..].split(char::is_whitespace).next()?;
     let whole = word.trim_end_matches(|c: char| ".,;:!?)]}\"'”’»".contains(c));
     let name = whole.strip_prefix(['/', '$'])?;
-    (begins && known.contains(name)).then_some(whole)
+    known.contains(name).then_some(whole)
 }
 
 pub fn skills<'a>(text: &'a str, known: &HashSet<String>) -> Vec<(Range<usize>, &'a str)> {

@@ -379,7 +379,8 @@ impl Transcript {
     }
 
     fn measure(&mut self, id: (i64, usize), cx: &mut Context<Self>) {
-        let Some(ix) = self.rows.iter().position(|row| row.id() == id) else { return };
+        // The line of work above a message has the same id.
+        let Some(ix) = self.rows.iter().rposition(|row| row.id() == id) else { return };
         if !self.drawn.borrow().rows.iter().any(|(drawn, _)| *drawn == ix) {
             self.scroller.update(cx, |scroller, cx| scroller.remeasure_items(ix..ix + 1, cx));
         }

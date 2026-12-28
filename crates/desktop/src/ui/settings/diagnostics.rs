@@ -79,10 +79,11 @@ impl Diagnostics {
     }
 
     fn read(&mut self, cx: &mut Context<Self>) {
-        let (backend, ids) = (self.shared.backend.clone(), self.ids());
+        let backend = self.shared.backend.clone();
         self._reading = cx.spawn(async move |this, cx| {
-            loop {
-                let (backend, ids) = (backend.clone(), ids.clone());
+            // Anew each time, because a chat can go on in another session.
+            while let Ok(ids) = this.update(cx, |this, _| this.ids()) {
+                let backend = backend.clone();
                 let read = cx.background_spawn(async move {
                     let all = backend.log(&[])?;
                     let these = if ids.is_empty() { all.events.clone() } else { backend.log(&ids)?.events };
@@ -92,15 +93,12 @@ impl Diagnostics {
                     Ok((today, events)) => (today, Ok(events)),
                     Err(why) => (String::new(), Err(why)),
                 };
-                let shown = this.update(cx, |this, cx| {
+                let _ = this.update(cx, |this, cx| {
                     if this.events.as_ref() != Some(&events) || this.today != today {
                         (this.events, this.today) = (Some(events), today);
                         this.arrange(cx);
                     }
                 });
-                if shown.is_err() {
-                    return;
-                }
                 cx.background_executor().timer(AGAIN).await;
             }
         });
@@ -247,5 +245,50 @@ impl Render for Diagnostics {
             .w_full()
             .child(heading(Page::Diagnostics, cx))
             .child(v_flex().gap(theme::NEAR).child(above).children(failed).children(cards))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use core::prelude::v1::test;
+    use gpui_kit::component::Root;
+
+    #[gpui_kit::test]
+    fn the_events_of_a_chat_go_on_with_its_next_session(cx: &mut TestAppContext) {
+        let data = std::env::temp_dir().join(format!("agentmind-chat-{}", std::process::id()));
+        let shared = Shared::made_up(data.clone(), cx);
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            theme::apply(cx);
+        });
+        let backend = shared.backend.clone();
+        let first = Session { id: "session:a".into(), ..Session::default() };
+        let next = Session { id: "session:b".into(), earlier: vec![first.id.clone()], ..Session::default() };
+        let mut page = None;
+        let (_, cx) = cx.add_window_view(|window, cx| {
+            let view = cx.new(|cx| Diagnostics::new(shared, vec![first.into()], window, cx));
+            page = Some(view.clone());
+            Root::new(view, window, cx)
+        });
+        let page = page.unwrap();
+        page.update(cx, |page, cx| page.of_session(Some("session:a".into()), cx));
+        cx.run_until_parked();
+        // The first look at the log makes its table.
+        backend.log(&[]).unwrap();
+        let folders = agentmind_engine::Folders { data: data.clone(), ..Default::default() };
+        let store = agentmind::store::Store::open(&folders.graph()).unwrap();
+        let sql = "INSERT INTO event(at, session, way, what, why) VALUES (unixepoch(), 'b', '', 'started', '')";
+        store.conn.execute(sql, []).unwrap();
+        page.update(cx, |page, cx| page.show(vec![next.into()], cx));
+        cx.executor().advance_clock(AGAIN);
+        cx.run_until_parked();
+        let found = page.read_with(cx, |page, _| match &page.events {
+            Some(Ok(events)) => events.each_ref().map(Vec::len),
+            _ => panic!("nothing was read"),
+        });
+        assert_eq!(found, [1, 1]);
+        drop((store, backend));
+        let _ = std::fs::remove_dir_all(data);
     }
 }

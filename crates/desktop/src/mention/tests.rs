@@ -229,6 +229,14 @@ fn fifty_thousand_files_are_searched_at_once() {
 }
 
 #[test]
+fn a_long_word_full_of_signs_is_read_at_once() {
+    let (known, begun) = (["ship".into()].into(), std::time::Instant::now());
+    let word = "ab/$".repeat(20_000);
+    assert_eq!(told(&word, &known), word);
+    assert!(begun.elapsed().as_secs() < 5, "the window waits for it");
+}
+
+#[test]
 fn a_skill_stands_out_where_it_is_known_and_nothing_else_does() {
     let known: HashSet<String> = ["ship", "vercel:react-best-practices", "deep_dive"].map(String::from).into();
     let told = |text: &str| told(text, &known);

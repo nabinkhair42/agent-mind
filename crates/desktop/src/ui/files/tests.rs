@@ -29,6 +29,24 @@ fn only_pictures_on_the_disk_are_shown(cx: &mut TestAppContext) {
     }
     std::fs::remove_dir_all(root).unwrap();
 }
+
+#[gpui_kit::test]
+fn what_the_file_before_named_is_not_shown_in_the_next_one(cx: &mut TestAppContext) {
+    let root = std::env::temp_dir().join(format!("agentmind-within-{}", std::process::id()));
+    std::fs::create_dir_all(root.join("a")).unwrap();
+    image::RgbaImage::new(40, 20).save(root.join("a/cart.png")).unwrap();
+    let files = cx.update(|cx| cx.new(|_| Files::default()));
+    files.update(cx, |files, cx| {
+        files.within(Some(Root::Here(root.clone())), "a/README.md".into(), cx);
+        files.prepare("cart.png", cx);
+        files.look("cart.png".into(), cx);
+        files.within(Some(Root::Here(root.clone())), "b/README.md".into(), cx);
+    });
+    cx.run_until_parked();
+    files.read_with(cx, |files, _| assert!(files.pictures.is_empty() && files.there.is_empty()));
+    std::fs::remove_dir_all(root).unwrap();
+}
+
 #[gpui_kit::test]
 fn pictures_on_another_computer_are_asked_for_again_later(cx: &mut TestAppContext) {
     let data = std::env::temp_dir().join(format!("agentmind-asked-{}", std::process::id()));

@@ -180,9 +180,9 @@ impl Following {
                 answering: false,
                 ..was
             };
-        } else if new.rows.len() < was.rows.len() {
-            self.open.clear(); // These are others.
-            self.printed.clear();
+        } else if new.rows.len() < was.rows.len() || !self.open.is_empty() && !ids(&was.rows).is_subset(&ids(&new.rows))
+        {
+            self.close(); // These are others.
         }
         self.picture = new;
     }
@@ -201,7 +201,14 @@ impl Following {
     fn settled(&mut self) {
         if self.over.take().is_some() {
             self.picture = Picture { words: std::mem::take(&mut self.picture.words), ..Picture::default() };
+            self.close();
         }
+    }
+
+    /// The numbers of the steps begin anew with the next ones.
+    fn close(&mut self) {
+        self.open.clear();
+        self.printed.clear();
     }
 
     pub fn second(&mut self) -> bool {
@@ -322,6 +329,18 @@ impl Following {
             self.printed.insert(n, rows);
         }
     }
+}
+
+/// Of the steps that are over. Such a step stays until the next steps begin.
+fn ids(rows: &[Row]) -> HashSet<&str> {
+    let mut all = HashSet::new();
+    for done in rows.iter().filter_map(|row| row.done.as_ref()) {
+        if let What::Step(Shown { opens: Some(id), .. }) = &done.what {
+            all.insert(id.as_str());
+        }
+        all.extend(ids(&done.inner));
+    }
+    all
 }
 
 /// Whether a message holds these words, or an earlier piece of them: some agents write a message bit by bit.

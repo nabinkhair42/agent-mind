@@ -80,8 +80,9 @@ fn place(state: &TextViewState, source: &str, pointer: Point<Pixels>) -> Option<
 
 fn start(source: &str, at: usize) -> Option<usize> {
     let before = source.get(..at)?;
-    let named = before.rfind('[').filter(|open| !before[*open..].contains(']'));
-    Some(named.or_else(|| before.rfind(|c: char| c.is_whitespace() || "(<|".contains(c))).map_or(0, |open| open + 1))
+    let named = before.rfind('[').filter(|open| !before[*open..].contains(']')).map(|open| open + 1);
+    let mut signs = before.char_indices().filter(|(_, c)| c.is_whitespace() || "(<|".contains(*c));
+    Some(named.or_else(|| signs.next_back().map(|(at, c)| at + c.len_utf8())).unwrap_or(0))
 }
 
 struct Known {
@@ -379,6 +380,7 @@ mod tests {
         assert!(of("| [1](https://a.example) | <https://b.example> |", "b.ex").unwrap().starts_with("https://b"));
         assert_eq!(of("https://a.example", "a.ex").unwrap(), "https://a.example");
         assert_eq!(start("ä", 1), None);
+        assert!(of("見て\u{3000}https://a.example", "a.ex").unwrap().starts_with("https"));
     }
 
     #[gpui_kit::test]

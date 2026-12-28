@@ -343,4 +343,36 @@ mod tests {
         );
         assert_eq!([of(199., 2), of(160., 1)], [Named::None, Named::Open], "the open one decides");
     }
+
+    #[gpui_kit::test]
+    fn the_background_is_read_again_when_the_session_did_something(cx: &mut TestAppContext) {
+        use agentmind_desktop::graph::Session;
+        use std::{cell::Cell, rc::Rc, sync::Arc};
+        let data = std::env::temp_dir().join(format!("agentmind-behind-{}", std::process::id()));
+        let shared = crate::ui::Shared::made_up(data.clone(), cx);
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            theme::apply(cx);
+        });
+        let session = Session { id: "session:a".into(), ..Session::default() };
+        let mut view = None;
+        let (_, cx) = cx.add_window_view(|window, cx| {
+            let page = cx.new(|cx| SessionView::new(shared, Arc::new(session.clone()), window, cx));
+            view = Some(page.clone());
+            gpui_kit::component::Root::new(page, window, cx)
+        });
+        cx.run_until_parked();
+        let (view, told) = (view.unwrap(), Rc::new(Cell::new(false)));
+        let hears = told.clone();
+        let background = view.read_with(cx, |view, _| view.background.clone());
+        cx.update(|_, cx| cx.observe(&background, move |_, _| hears.set(true)).detach());
+        let mut after = |session: Session| {
+            cx.update(|window, cx| view.update(cx, |view, cx| view.update(&[Arc::new(session)], window, cx)));
+            cx.run_until_parked();
+            told.replace(false)
+        };
+        let more = Session { behind: vec!["Run all tests".into()], ..session.clone() };
+        assert_eq!([after(session), after(more)], [false, true]);
+        let _ = std::fs::remove_dir_all(data);
+    }
 }

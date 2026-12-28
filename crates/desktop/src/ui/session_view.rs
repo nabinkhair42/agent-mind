@@ -382,6 +382,7 @@ impl SessionView {
                 self.focus(window, cx);
             }
             self.transcript.update(cx, |t, cx| t.refresh(cx));
+            self.background.update(cx, |background, cx| background.show(&self.session.id, cx));
             if spoke {
                 self.marks.update(cx, |m, cx| m.refresh(cx));
             }

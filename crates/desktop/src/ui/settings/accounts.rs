@@ -2,7 +2,7 @@ use super::super::Shared;
 use super::super::parts;
 use super::super::popup::{Item, Opens, Row};
 use super::super::terminal::{Ended, Terminals};
-use super::{Note, line, say};
+use super::{Note, finish, line, say};
 use crate::theme;
 use agentmind_desktop::app::{App as Backend, Login, Reply, shown_path};
 use agentmind_desktop::graph::Agent;
@@ -109,11 +109,11 @@ impl Accounts {
         let own = [&login.who.name, &login.who.email].into_iter().find(|name| !name.is_empty());
         let own = own.map_or("Work".into(), |name| SharedString::from(name.clone()));
         let this = cx.weak_entity();
-        parts::ask_for_name("Rename account", RENAME, (now, own), window, cx, move |name, _, cx| {
+        parts::ask_for_name("Rename account", RENAME, (now, own), window, cx, move |name, window, cx| {
             let id = login.id.clone();
             let _ = this.update(cx, |this, cx| {
                 let agent = this.agent;
-                this.change(cx, move |backend| backend.rename_account(agent, id.as_deref(), &name))
+                this.change(window, cx, move |backend| backend.rename_account(agent, id.as_deref(), &name))
             });
         });
     }
@@ -130,7 +130,7 @@ impl Accounts {
         });
         cx.spawn_in(window, async move |this, cx| {
             let added = added.await;
-            let _ = this.update_in(cx, |this, window, cx| {
+            finish(&this, added.clone().err(), cx, |this, window, cx| {
                 this.adding = false;
                 match added {
                     Ok(id) => {
@@ -149,14 +149,19 @@ impl Accounts {
         }
     }
 
-    fn change(&mut self, cx: &mut Context<Self>, change: impl FnOnce(&Backend) -> Reply<()> + Send + 'static) {
+    fn change(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        change: impl FnOnce(&Backend) -> Reply<()> + Send + 'static,
+    ) {
         self.failed = None;
         cx.notify();
         let backend = self.shared.backend.clone();
-        cx.spawn(async move |this, cx| {
-            let done = cx.background_spawn(async move { change(&backend) }).await;
-            let _ = this.update(cx, |this, cx| {
-                this.failed = done.err();
+        cx.spawn_in(window, async move |this, cx| {
+            let failed = cx.background_spawn(async move { change(&backend) }).await.err();
+            finish(&this, failed.clone(), cx, |this, _, cx| {
+                this.failed = failed;
                 cx.notify();
             });
         })
@@ -164,26 +169,31 @@ impl Accounts {
     }
 
     fn remove(&mut self, id: String, name: String, window: &mut Window, cx: &mut Context<Self>) {
-        let folder = self.shared.backend.account_folder(self.agent, &id);
-        let folder = folder.map(|folder| shown_path(&folder.to_string_lossy())).unwrap_or_default();
-        let about = format!("AgentMind only forgets it. Its login and its sessions stay on this device, in {folder}");
-        let this = cx.weak_entity();
-        window.open_alert_dialog(cx, move |alert, _, cx| {
-            let (this, id) = (this.clone(), id.clone());
-            parts::asking_to_lose(alert, format!("Remove {name}?"), about.clone(), "Remove", cx).on_ok(
-                move |_, _, cx| {
-                    let id = id.clone();
-                    let _ = this.update(cx, |this, cx| {
-                        if this.signing.as_ref().is_some_and(|(signing, ..)| signing.as_ref() == Some(&id)) {
-                            this.close(cx);
-                        }
-                        this.signed.remove(&Some(id.clone()));
-                        this.change(cx, move |backend| backend.remove_account(&id));
-                    });
-                    true
-                },
-            )
-        });
+        let (backend, agent, asked) = (self.shared.backend.clone(), self.agent, id.clone());
+        let folder = cx.background_spawn(async move { backend.account_folder(agent, &asked) });
+        cx.spawn_in(window, async move |this, cx| {
+            let folder = folder.await.map(|folder| shown_path(&folder.to_string_lossy())).unwrap_or_default();
+            let about =
+                format!("AgentMind only forgets it. Its login and its sessions stay on this device, in {folder}");
+            let ask = move |alert, _: &mut Window, cx: &mut App| {
+                let (this, id) = (this.clone(), id.clone());
+                parts::asking_to_lose(alert, format!("Remove {name}?"), about.clone(), "Remove", cx).on_ok(
+                    move |_, window, cx| {
+                        let id = id.clone();
+                        let _ = this.update(cx, |this, cx| {
+                            if this.signing.as_ref().is_some_and(|(signing, ..)| signing.as_ref() == Some(&id)) {
+                                this.close(cx);
+                            }
+                            this.signed.remove(&Some(id.clone()));
+                            this.change(window, cx, move |backend| backend.remove_account(&id));
+                        });
+                        true
+                    },
+                )
+            };
+            let _ = cx.update(|window, cx| window.open_alert_dialog(cx, ask));
+        })
+        .detach();
     }
 
     fn account(&self, ix: usize, login: Login, same: Option<String>, cx: &mut Context<Self>) -> AnyElement {
@@ -277,5 +287,38 @@ impl Render for Accounts {
         let rows = rows.into_iter().zip(same).enumerate();
         let rows: Vec<_> = rows.map(|(ix, (login, same))| self.account(ix, login, same, cx)).collect();
         v_flex().children(add).children(rows)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use core::prelude::v1::test;
+    use gpui_kit::component::Root;
+
+    #[gpui_kit::test]
+    fn a_change_that_failed_is_told_also_when_its_page_was_left(cx: &mut TestAppContext) {
+        let data = std::env::temp_dir().join(format!("agentmind-left-{}", std::process::id()));
+        let shared = Shared::made_up(data.clone(), cx);
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            theme::apply(cx);
+        });
+        let (_, cx) = cx.add_window_view(|window, cx| {
+            let empty = cx.new(|_| Accounts::new(shared.clone(), Agent::Codex));
+            Root::new(empty, window, cx)
+        });
+        let mut told = |leaves: bool| {
+            let page = cx.update(|_, cx| cx.new(|_| Accounts::new(shared.clone(), Agent::Codex)));
+            cx.update(|window, cx| {
+                page.update(cx, |page, cx| page.change(window, cx, |_| Err("The disk is full.".into())))
+            });
+            let stays = (!leaves).then_some(page);
+            cx.run_until_parked();
+            let failed = stays.is_some_and(|page| page.read_with(cx, |page, _| page.failed.is_some()));
+            (failed, cx.update(|window, cx| window.notifications(cx).len()))
+        };
+        assert_eq!([told(false), told(true)], [(true, 0), (false, 1)]);
+        let _ = std::fs::remove_dir_all(data);
     }
 }

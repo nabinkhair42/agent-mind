@@ -1,7 +1,7 @@
 use super::super::parts::{self, Tone};
 use super::super::{Shared, icons::mark};
 use super::accounts::Accounts;
-use super::{Page, card, heading, row, still_loading};
+use super::{Page, card, finish, heading, row, still_loading};
 use crate::theme;
 use agentmind_desktop::app::AgentState;
 use agentmind_desktop::graph::{Agent, Session};
@@ -131,35 +131,35 @@ impl Agents {
         window.open_alert_dialog(cx, move |alert, _, cx| {
             let this = this.clone();
             let about = "Follow-ups then wait until a Claude Code session is closed. You can add it again.";
-            parts::asking_to_lose(alert, "Remove the add-on?", about, "Remove", cx).on_ok(move |_, _, cx| {
-                let _ = this.update(cx, |this, cx| this.change(AddOn::Remove, cx));
+            parts::asking_to_lose(alert, "Remove the add-on?", about, "Remove", cx).on_ok(move |_, window, cx| {
+                let _ = this.update(cx, |this, cx| this.change(AddOn::Remove, window, cx));
                 true
             })
         });
     }
 
-    fn change(&mut self, change: AddOn, cx: &mut Context<Self>) {
+    fn change(&mut self, change: AddOn, window: &mut Window, cx: &mut Context<Self>) {
         (self.changing, self.failed) = (true, None);
         cx.notify();
         let backend = self.shared.backend.clone();
-        cx.spawn(async move |this, cx| {
-            let done = cx.background_spawn(async move { change_add_on(&backend, change) }).await;
-            let _ = this.update(cx, |this, cx| {
-                (this.changing, this.failed) = (false, done.err());
+        cx.spawn_in(window, async move |this, cx| {
+            let failed = cx.background_spawn(async move { change_add_on(&backend, change) }).await.err();
+            finish(&this, failed.clone(), cx, |this, _, cx| {
+                (this.changing, this.failed) = (false, failed);
                 this.check(cx);
             });
         })
         .detach();
     }
 
-    fn ask_for_account(&mut self, cx: &mut Context<Self>) {
+    fn ask_for_account(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.any_account = false;
         cx.notify();
         let backend = self.shared.backend.clone();
-        cx.spawn(async move |this, cx| {
-            let done = cx.background_spawn(async move { backend.set_any_claude_account(false) }).await;
-            let _ = this.update(cx, |this, cx| {
-                this.failed = done.err();
+        cx.spawn_in(window, async move |this, cx| {
+            let failed = cx.background_spawn(async move { backend.set_any_claude_account(false) }).await.err();
+            finish(&this, failed.clone(), cx, |this, _, cx| {
+                this.failed = failed;
                 this.check(cx);
             });
         })
@@ -220,7 +220,11 @@ impl Agents {
             let button = parts::starts(parts::small(parts::normal("add-on", change.name())), icon, self.changing);
             button
                 .on_click(cx.listener(move |this, _, window, cx| {
-                    if change == AddOn::Remove { this.ask_to_remove(window, cx) } else { this.change(change, cx) }
+                    if change == AddOn::Remove {
+                        this.ask_to_remove(window, cx)
+                    } else {
+                        this.change(change, window, cx)
+                    }
                 }))
                 .flex_none()
         });
@@ -239,7 +243,7 @@ impl Agents {
             let switch = Switch::new("any-account")
                 .accessibility_label(ANY_ACCOUNT)
                 .checked(true)
-                .on_click(cx.listener(|this, _, _, cx| this.ask_for_account(cx)));
+                .on_click(cx.listener(|this, _, window, cx| this.ask_for_account(window, cx)));
             let note =
                 "Sessions of another Claude account go on with the one you are signed in with, without a question.";
             row("any-account-note", ANY_ACCOUNT, Ok(note.into()), switch, cx).into_any_element()

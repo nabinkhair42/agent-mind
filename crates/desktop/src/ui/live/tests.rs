@@ -100,3 +100,37 @@ fn words_keep_their_key_while_they_grow_and_others_go() {
     following.show(live(&["Two", "Two"]));
     assert_eq!(following.keys, [key(4), key(5)], "a message may still have the ones before");
 }
+
+#[test]
+fn what_is_open_does_not_go_over_to_the_next_steps() {
+    let ran = |id: &str| Now { step: Step { id: id.into(), ..Step::new(Kind::Ran, "make") }, runs: false };
+    let works = |ids: &[&str]| {
+        Picture::of(Live {
+            doing: Some(Doing::Works),
+            steps: ids.iter().map(|id| ran(id)).collect(),
+            ..Live::default()
+        })
+    };
+    let result = || vec![transcript::row(NOW, 3, 2, What::Note("ok".into()), Vec::new())];
+    let opened = || {
+        let mut live = Following::fixed(Live::default());
+        live.show(works(&["a"]));
+        assert!(live.unfold_step(2).is_some());
+        live.printed(2, result());
+        assert_eq!(live.steps(&[]).len(), 2);
+        live
+    };
+    let mut live = opened();
+    live.show(works(&["a", "b"]));
+    assert_eq!(live.steps(&[]).len(), 3, "one more step closes nothing");
+    // The agent said something in between, so its next step has the number of the first one.
+    let mut live = opened();
+    live.show(works(&["b"]));
+    assert_eq!(live.steps(&[]).len(), 1);
+    // The same in the next turn.
+    let mut live = opened();
+    live.show(Picture::default());
+    live.arrived();
+    live.show(works(&["b"]));
+    assert_eq!(live.steps(&[]).len(), 1);
+}

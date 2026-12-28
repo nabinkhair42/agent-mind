@@ -104,14 +104,10 @@ impl Commits {
         }
     }
 
-    fn when(&self, commit: &Commit) -> String {
-        words::clock(&commit.at, &self.today)
-    }
-
     fn row(&self, ix: usize, lit: Lit, cx: &mut Context<Self>) -> Option<AnyElement> {
         let commit = self.list.as_ref()?.get(ix)?;
         let message = first_line(commit);
-        let when = self.when(commit);
+        let when = words::clock(&commit.at, &self.today);
         let theme = cx.theme();
         let ringed = lit == Lit::Ringed;
         let (quiet, lit) = (theme.muted_foreground, lit != Lit::No && ix == self.selected);
@@ -165,7 +161,7 @@ impl Commits {
             .value(commit.hash.clone())
             .tooltip("Copy the whole ID")
             .accessibility_label(format!("Copy the ID {}", short(commit)));
-        let when = self.when(commit);
+        let when = words::clock(&commit.at, &self.today);
         let end = h_flex()
             .text_size(theme::SMALL)
             .text_color(cx.theme().muted_foreground)

@@ -129,6 +129,11 @@ impl Files {
         self.from = from;
     }
 
+    /// What a path in the text begins from. An answer counts only while this is the same.
+    fn here(&self) -> Option<(Root, String)> {
+        Some((self.at.clone()?, self.from.clone()))
+    }
+
     pub fn changed(&mut self, files: &[String]) {
         self.changed = files.to_vec();
     }
@@ -171,12 +176,12 @@ impl Files {
     }
 
     fn look(&mut self, path: String, cx: &mut Context<Self>) {
-        let (Some(at), from) = (self.at.clone(), self.from.clone()) else { return };
+        let Some(here) = self.here() else { return };
         cx.spawn(async move |this, cx| {
-            let (of, asked) = (at.clone(), path.clone());
-            let there = cx.background_spawn(async move { of.find(&from, &asked) }).await;
+            let ((at, from), asked) = (here.clone(), path.clone());
+            let there = cx.background_spawn(async move { at.find(&from, &asked) }).await;
             let _ = this.update(cx, |this, cx| {
-                if this.at == Some(at) && this.there.insert(path, there.clone()) != Some(there) {
+                if this.here() == Some(here) && this.there.insert(path, there.clone()) != Some(there) {
                     cx.notify();
                 }
             });
@@ -188,12 +193,12 @@ impl Files {
         if let Some(path) = self.changes_of(&path).cloned() {
             return cx.emit(ShowChanged(path, line));
         }
-        let (Some(at), from) = (self.at.clone(), self.from.clone()) else { return };
+        let Some(here) = self.here() else { return };
         cx.spawn(async move |this, cx| {
-            let (of, asked) = (at.clone(), path.clone());
-            let found = cx.background_spawn(async move { of.find(&from, &asked) }).await;
+            let ((at, from), asked) = (here.clone(), path.clone());
+            let found = cx.background_spawn(async move { at.find(&from, &asked) }).await;
             let _ = this.update(cx, |this, cx| {
-                if this.at != Some(at) {
+                if this.here() != Some(here) {
                     return;
                 }
                 this.there.insert(path.clone(), found.clone());
@@ -214,17 +219,16 @@ impl Files {
 
     fn read(&mut self, url: &str, cx: &mut Context<Self>) {
         let named = files::linked(url).filter(|named| named.kind == Kind::Picture);
-        let (Some(at), Some(named)) = (self.at.clone(), named) else { return };
-        let from = self.from.clone();
+        let (Some(here), Some(named)) = (self.here(), named) else { return };
         let (url, asked) = (url.to_string(), Instant::now());
         self.pictures.entry(url.clone()).or_default();
         self.failed.remove(&url);
         cx.spawn(async move |this, cx| {
-            let of = at.clone();
+            let (at, from) = here.clone();
             let image =
-                cx.background_spawn(async move { pictures::load(&of.picture(&from, &named.path).ok()?, ROOM) }).await;
+                cx.background_spawn(async move { pictures::load(&at.picture(&from, &named.path).ok()?, ROOM) }).await;
             let _ = this.update(cx, |this, cx| {
-                if this.at != Some(at) {
+                if this.here() != Some(here) {
                     return;
                 }
                 let Some(image) = image else {

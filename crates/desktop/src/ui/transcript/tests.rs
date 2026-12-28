@@ -4,9 +4,8 @@ use crate::ui::files::ShowChanged;
 use agentmind_desktop::app::{Output, Steps};
 use agentmind_desktop::graph::{Doing, Kind, Page, Step};
 use agentmind_desktop::live::{Live, Now};
-use gpui_kit::test::TestWindowExt as _;
-// The kit has a `test` of its own.
 use core::prelude::v1::test;
+use gpui_kit::test::TestWindowExt as _;
 
 #[test]
 fn the_question_in_view_is_known_from_where_the_rows_are() {
@@ -681,4 +680,32 @@ fn a_skill_that_a_person_named_is_a_chip_in_the_message(cx: &mut TestAppContext)
         view.settle(cx);
     });
     assert_eq!(chips(cx), ["Skill ship"], "an agent writes as it likes");
+}
+
+#[gpui_kit::test]
+fn a_long_text_above_the_view_has_its_height_once_it_was_read(cx: &mut TestAppContext) {
+    let (view, cx) = window("late", Live::default(), cx);
+    let long = "The cart counts in cents now.\n\n".repeat(200);
+    let said =
+        |key: i64| if key % 2 == 0 { message(key, "agent", &long) } else { message(key, "user", "And the coupon?") };
+    view.update(cx, |view, cx| {
+        view.add(Place::Latest, Rows { rows: page((1..=60).map(said).collect()), ..Rows::default() }, cx)
+    });
+    cx.run_until_parked();
+    // Far from what was near the view, and drawn before the texts there were read.
+    view.update(cx, |view, cx| view.jump(31, cx));
+    words_at(cx);
+    cx.run_until_parked();
+    for step in 0..80 {
+        let before = words_at(cx).1;
+        let delta = ScrollDelta::Pixels(point(px(0.), px(100.)));
+        cx.simulate_event(ScrollEvent { position: point(px(300.), px(100.)), delta, ..Default::default() });
+        let after = words_at(cx).1;
+        let stays = before
+            .iter()
+            .filter(|y| **y < px(400.))
+            .all(|y| after.iter().any(|at| (*at - *y - px(100.)).abs() < px(1.)));
+        assert!(stays, "step {step}: from {before:?} to {after:?}");
+        cx.run_until_parked();
+    }
 }
