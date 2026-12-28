@@ -197,6 +197,11 @@ mod tests {
         }
         assert_eq!((count("waiting"), count("failed: Its limit%")), (0, 1));
         assert_eq!((look(false).len(), count("%")), (0, TRIES + 1), "and that is all");
+        let answers = "INSERT INTO node(id, kind, label, body, at) VALUES ('message:1', 'message', 'assistant', 'Done', strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '+1 minute'));
+                       INSERT INTO edge(src, rel, dst, at) SELECT id, 'said_in', 'session:a', at FROM node WHERE id = 'message:1'";
+        store.conn.execute_batch(answers).unwrap();
+        crate::tell_silent(&store, true, |_| crate::Does::Rests).unwrap();
+        assert_eq!((count("failed%"), count("%")), (0, TRIES), "a late answer takes the row away");
         // An answer ends it, see `Turn::answers`.
         does("DELETE FROM follow_up WHERE status <> 'sent'");
         does("UPDATE turn SET why = NULL, until = NULL, paused = NULL");
