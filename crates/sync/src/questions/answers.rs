@@ -137,7 +137,7 @@ impl Team {
         let done = tokio::task::spawn_blocking(move || match &ask {
             Ask::NewTask { agent, folder, text, choice, .. } => {
                 let live = handler.live();
-                if !live.agents.contains(agent) || !live.folders.contains(folder) {
+                if !starts(&live, agent, handler.trusts(&peer)) || !live.folders.contains(folder) {
                     return Err("that agent or project folder is not available there".to_string());
                 }
                 handler.new_task(agent, folder, text, choice, &peer)
@@ -152,6 +152,11 @@ impl Team {
         self.db(move |s| Ok(s.end_request(&id, &request, reply.as_deref())?)).await?;
         Ok(done)
     }
+}
+
+/// Whether an agent can be asked for here: one with sessions, and for the person's own device also one that has none yet.
+fn starts(live: &Live, agent: &String, trusted: bool) -> bool {
+    live.agents.contains(agent) || trusted && live.starts.contains(agent)
 }
 
 /// Of which session and scope the diffs were asked last, and what was found.
@@ -212,14 +217,14 @@ fn look_up(
             );
             serde_json::to_value(news)
         }
-        Ask::Models { agent } if !handler.live().agents.contains(&agent) => {
+        Ask::Models { agent } if !starts(&handler.live(), &agent, handler.trusts(peer)) => {
             return Err("that agent is not available there".into());
         }
         Ask::Models { agent } => serde_json::to_value(handler.models(&agent)?),
         Ask::SessionModels { session } => serde_json::to_value(handler.session_models(&session)?),
         Ask::SessionModes { .. } | Ask::TaskModes { .. } if !handler.trusts(peer) => return Err(NOT_ACCEPTED.into()),
         Ask::SessionModes { session } => serde_json::to_value(handler.session_modes(&session)?),
-        Ask::TaskModes { agent } if !handler.live().agents.contains(&agent) => {
+        Ask::TaskModes { agent } if !starts(&handler.live(), &agent, true) => {
             return Err("that agent is not available there".into());
         }
         Ask::TaskModes { agent } => serde_json::to_value(handler.task_modes(&agent)?),

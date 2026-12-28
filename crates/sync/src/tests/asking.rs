@@ -126,6 +126,13 @@ async fn a_mode_goes_only_to_a_computer_that_calls_this_one_its_own() {
         Modes { now: known(Agent::Claude, "plan"), all: offered(Agent::Claude), ..Modes::default() }
     );
     assert_eq!(cat.task_modes(&ana.id(), "claude").await.unwrap().all, offered(Agent::Codex));
+    // Kiro is there and has no session yet. The person's own device begins the first one.
+    assert_eq!(cat.models(&ana.id(), "kiro").await.unwrap()[0].name, "Opus of kiro");
+    assert_eq!(cat.task_modes(&ana.id(), "kiro").await.unwrap().all, offered(Agent::Codex));
+    assert_eq!(cat.new_task(&ana.id(), "r0", "kiro", "/work/shop", "hi", &Choice::default()).await.unwrap(), "new");
+    assert!(dan.models(&ana.id(), "kiro").await.is_err());
+    assert!(dan.new_task(&ana.id(), "r0", "kiro", "/work/shop", "hi", &Choice::default()).await.is_err());
+    got.0.lock().unwrap().clear();
     assert!(cat.task_modes(&ana.id(), "codex").await.is_err() && dan.task_modes(&ana.id(), "claude").await.is_err());
     assert_eq!(cat.follow_up(&ana.id(), "r1", "s", "hi", &plan).await, Delivery::Done);
     cat.new_task(&ana.id(), "r2", "claude", "/work/shop", "hi", &plan).await.unwrap();
