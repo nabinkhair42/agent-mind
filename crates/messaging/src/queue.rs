@@ -209,12 +209,12 @@ const TOO_LATE: &str = "It is being sent or was sent already.";
 /// twice.
 pub fn send_now(store: &Store, session: &str, id: i64) -> Res<()> {
     store.conn.execute_batch(SCHEMA)?;
-    let sql = "SELECT text, status, sender IS NULL AND told IS NULL AND computer IS NULL, choice IS NOT NULL FROM follow_up WHERE id = ?1 AND session = ?2";
+    let sql = "SELECT text, status, sender IS NULL AND told IS NULL AND computer IS NULL, choice FROM follow_up WHERE id = ?1 AND session = ?2";
     let row = store
         .conn
         .query_row(sql, params![id, session], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))
         .optional()?;
-    let (text, status, mine, chosen): (String, String, bool, bool) = row.ok_or("It was removed.")?;
+    let (text, status, mine, chosen): (String, String, bool, Option<String>) = row.ok_or("It was removed.")?;
     if !mine {
         return Err("Only what you wrote for a session on this computer can be sent now.".into());
     }
@@ -224,7 +224,12 @@ pub fn send_now(store: &Store, session: &str, id: i64) -> Res<()> {
     if command(&text).is_some() {
         return Err("A command is a turn of its own, so it cannot go into the running one.".into());
     }
-    if chosen && status == "waiting" {
+    let choice = self::chosen(chosen);
+    let turns = || -> Res<bool> {
+        let agent = source(store, session)?.map(|(path, _)| Agent::of_source(&path));
+        Ok(choice.mode.is_none() && matches!(agent, Some(Agent::Claude | Agent::OpenCode)))
+    };
+    if status == "waiting" && choice != Choice::default() && !turns()? {
         return Err("The running turn keeps its model and its mode.".into());
     }
     change(store, session, |db| {

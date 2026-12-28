@@ -402,14 +402,17 @@ fn version_1_is_read_from_its_own_tables() {
     );
     assert_eq!(column(&store, "SELECT label FROM node WHERE kind = 'commit'"), ["1a2b3c4 Add coupons"]);
     let used = "SELECT body FROM node WHERE kind = 'session'";
-    assert_eq!(column(&store, used), ["gpt-6-sol\nhigh"]);
+    assert_eq!(column(&store, used), ["openai/gpt-6-sol\nhigh"]);
     // A graph from before it knew models looks for them once.
     store
         .conn
         .execute_batch("UPDATE node SET body = '' WHERE kind = 'session'; UPDATE source SET used = NULL")
         .unwrap();
     assert!(read(&mut ingester, &mut store, &db).unwrap());
-    assert_eq!(column(&store, used), ["gpt-6-sol\nhigh"]);
+    assert_eq!(column(&store, used), ["openai/gpt-6-sol\nhigh"]);
+    store.conn.execute_batch("UPDATE source SET used = 'gpt-6-sol', offset = 0, modified = 0").unwrap();
+    assert!(read(&mut ingester, &mut store, &db).unwrap());
+    assert!(column(&store, "SELECT model FROM model_change").is_empty(), "only its provider was not known before");
     assert!(!read(&mut ingester, &mut store, &db).unwrap());
     assert_eq!(column(&store, "SELECT body FROM node WHERE kind = 'subagent' ORDER BY id"), ["ended\nexplore", "0\n"]);
     // The end of an answer moves its session, or the board would keep the words that it had until then.
@@ -513,7 +516,10 @@ fn sessions_and_subagents_are_read_from_the_database_as_they_grow() {
         column(&store, "SELECT label FROM node WHERE kind = 'session' ORDER BY label"),
         ["Add coupons", "token=[secret removed: token] in the title"]
     );
-    assert_eq!(column(&store, "SELECT body FROM node WHERE kind = 'session' ORDER BY label"), ["claude-opus-5-5", ""]);
+    assert_eq!(
+        column(&store, "SELECT body FROM node WHERE kind = 'session' ORDER BY label"),
+        ["anthropic/claude-opus-5-5", ""]
+    );
     assert!(store.search("quokka", "").unwrap().contains("Nothing found"));
     let agents = "SELECT id || '|' || label || '|' || replace(body, char(10), '|') || (SELECT group_concat('|' || rel || ' ' || dst, '') FROM edge WHERE src = n.id AND rel <> 'edited') FROM node n WHERE kind = 'subagent' ORDER BY rowid";
     let lead = "subagent:ses_one/ses_two|Untitled sub-agent|";

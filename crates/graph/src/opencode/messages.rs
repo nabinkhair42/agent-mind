@@ -1,7 +1,7 @@
 use super::{Database, Res, all_parts, parts};
 use crate::ingest::{Agent, Ingester, Pass, Run, can_commit, iso, patched, said_in};
 use crate::live::{self, uses};
-use crate::models::Choice;
+use crate::models::{Choice, is_id};
 use crate::pictures;
 use crate::steps::{end_turn, put_model, put_thought, put_worked, thought};
 use crate::turns::Why;
@@ -81,10 +81,14 @@ impl Database {
         while let Some(row) = rows.next()? {
             let Ok(message) = Message::of(row) else { continue };
             let Message { kind, data, .. } = &message;
-            let before = reading.used.model.clone();
+            let id = data["model"]["id"].as_str().or(data["modelID"].as_str());
+            // An older AgentMind left the provider out, and that is no other model.
+            let before = reading.used.model.clone().filter(|before| id != Some(before));
             if kind == "assistant" {
                 // Version 1 has the names beside each other. What it calls a variant is the effort.
-                let model = data["model"]["id"].as_str().or(data["modelID"].as_str());
+                let provider = data["model"]["providerID"].as_str().or(data["providerID"].as_str());
+                let whole = provider.zip(id).map(|(provider, id)| format!("{provider}/{id}"));
+                let model = whole.as_deref().filter(|whole| is_id(whole)).or(id);
                 let now = Choice::new(model, data["model"]["variant"].as_str().or(data["variant"].as_str()));
                 if now.model.is_some() {
                     reading.used = now;

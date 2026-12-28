@@ -94,6 +94,14 @@ pub(crate) fn put_model(
     Ok(())
 }
 
+impl Store {
+    /// So that a change which another program made can be told from one that was made here.
+    pub fn chose_model(&self, session: &str) -> Result<()> {
+        let sql = "INSERT OR IGNORE INTO model_change VALUES ('session:' || ?1, strftime('%Y-%m-%dT%H:%M:%fZ'), '')";
+        self.conn.prepare_cached(sql)?.execute([session]).map(drop)
+    }
+}
+
 pub(crate) fn forget(tx: &Transaction, owner: &str) -> Result<()> {
     for table in ["thought", "turn_time", "worked", "model_change"] {
         tx.execute(&format!("DELETE FROM {table} WHERE owner = ?1"), [owner])?;

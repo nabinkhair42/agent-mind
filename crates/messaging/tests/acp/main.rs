@@ -320,6 +320,23 @@ fn sessions_run_over_the_protocol() {
         assert_eq!(status(session), "sent");
         fs::remove_dir_all(editors).unwrap();
         next();
+        if agent == Agent::Copilot {
+            // It can name a model that it does not use, and say yes without changing it.
+            let before = has(name, "set model big");
+            for text in ["another model", "the same model"] {
+                enqueue_with(&store, session, text, &choose("")).unwrap();
+                deliver(&store, &homes, agent).unwrap();
+                assert_eq!((status(session).as_str(), has(name, &format!("prompt {text}"))), ("sent", 1));
+                next();
+            }
+            assert_eq!(has(name, "set model big") - before, 2);
+            fs::write(root.join("keeps-its-model"), "").unwrap();
+            enqueue_with(&store, session, "on the wrong one", &Choice::new(Some("small"), None)).unwrap();
+            deliver(&store, &homes, agent).unwrap();
+            assert_eq!(status(session), "failed: GitHub Copilot did not change the model, so nothing was sent.");
+            assert_eq!(has(name, "prompt on the wrong one"), 0);
+            fs::remove_file(root.join("keeps-its-model")).unwrap();
+        }
 
         // Without checks after a yes of the person: only their words go there, also with a new program. Cursor has no
         // such mode.

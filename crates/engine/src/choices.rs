@@ -1,6 +1,7 @@
 //! What a person chose for the next message is the same on all of their devices. The device with the session holds it.
 //! The others tell it, and hear from it what is chosen (ADR 0031).
 
+use crate::agents::Folders;
 use crate::graph::{Agent, Session};
 use agentmind::models::{Choice, Pick, is_id, is_used};
 use agentmind::modes::{Modes, known};
@@ -26,6 +27,9 @@ struct Here {
     at: i64,
     /// Since when a message is on its way with it.
     left: Option<i64>,
+    /// The turn that runs got this model, or one before it, and its record does not show that yet.
+    #[serde(default)]
+    turned: bool,
     /// The device on which it was chosen. None for this one.
     from: Option<String>,
 }
@@ -77,6 +81,8 @@ impl All {
 #[derive(Default)]
 pub(crate) struct Choices {
     all: Mutex<All>,
+    /// Held while a session is given a choice, so that the last one counts.
+    turning: Mutex<()>,
     pub news: Notify,
 }
 
@@ -130,9 +136,10 @@ impl Choices {
             None => on,
         };
         if counts {
-            old.map(|ix| all.here.remove(ix));
+            let turned = old.is_some_and(|ix| all.here.remove(ix).turned);
             if on {
-                all.here.push(Here { session: session.into(), pick, at, left: None, from: from.map(String::from) });
+                let (session, from) = (session.into(), from.map(String::from));
+                all.here.push(Here { session, pick, at, left: None, turned, from });
             }
             all.changed();
         }
@@ -142,27 +149,51 @@ impl Choices {
         at
     }
 
-    /// A session that AgentMind runs takes a mode while it works, and then nothing waits for the next message. For the others
-    /// it stays chosen. In the background, because the agent can take long.
-    pub fn at_once(self: &Arc<Self>, session: &str, pick: Pick, on: bool) {
-        if on {
-            let (choices, session) = (self.clone(), session.to_string());
-            std::thread::spawn(move || {
-                choices.turn(&session, pick, |mode| messaging::turn_to(&session, mode));
-            });
+    /// Like `choose`. A turn that runs takes it too where its agent can do that. For the others it stays chosen for the
+    /// next message. That is in the background, because the agent can take long.
+    pub fn pick(
+        self: &Arc<Self>,
+        folders: &Folders,
+        session: &str,
+        pick: Pick,
+        on: bool,
+        ago: u64,
+        from: Option<&str>,
+    ) -> i64 {
+        let turned = held(&self.all).here.iter().any(|one| one.turned && one.session == session && one.pick.is(&pick));
+        let at = self.choose(session, pick.clone(), on, ago, from);
+        if on || turned {
+            let (choices, folders, session) = (self.clone(), folders.clone(), session.to_string());
+            std::thread::spawn(move || choices.turn(&session, &pick, on, |pick| turn_to(&folders, &session, pick)));
         }
+        at
     }
 
-    fn turn(&self, session: &str, pick: Pick, turn_to: impl FnOnce(&str) -> messaging::Res<bool>) {
-        let Pick::Mode(mode) = &pick else { return };
+    /// `turn_to` gets None for the model that the session had before.
+    fn turn(&self, session: &str, pick: &Pick, on: bool, turn_to: impl Fn(Option<&Pick>) -> messaging::Res<bool>) {
+        let _one = held(&self.turning);
+        let chosen = || {
+            let all = held(&self.all);
+            all.here.iter().find(|one| one.session == session && one.pick.is_like(pick)).map(|one| one.pick.clone())
+        };
         // One that another device chose before what is chosen here can come after it.
-        if !held(&self.all).here.iter().any(|one| one.session == session && one.pick.is(&pick)) {
+        if chosen().as_ref().is_some_and(|now| !on || !now.is(pick)) || on && chosen().is_none() {
             return;
         }
-        match turn_to(&mode.id) {
-            Ok(true) => drop(self.choose(session, pick, false, 0, None)),
-            Ok(false) => {}
-            Err(e) => eprintln!("agentmind: the mode comes with the next message: {e}"),
+        let mut done = turn_to(on.then_some(pick));
+        if on && matches!((&done, pick), (Ok(true), Pick::Model(..))) {
+            for one in held(&self.all).here.iter_mut().filter(|one| one.session == session && one.pick.is_like(pick)) {
+                one.turned = true;
+            }
+            // It was taken back meanwhile.
+            if chosen().is_none() {
+                done = turn_to(None);
+            }
+        }
+        match (done, pick) {
+            (Ok(true), Pick::Mode(_)) => drop(self.choose(session, pick.clone(), false, 0, None)),
+            (Ok(_), _) => {}
+            (Err(e), _) => eprintln!("agentmind: what was chosen comes with the next message: {e}"),
         }
     }
 
@@ -255,11 +286,10 @@ impl Choices {
         let before = all.here.len();
         all.here.retain_mut(|one| {
             let id = format!("session:{}", one.session);
-            let (Some(left), Some(session)) = (one.left, sessions.iter().find(|session| session.id == id)) else {
-                return true;
-            };
+            let Some(session) = sessions.iter().find(|session| session.id == id) else { return true };
             let shows = matches!(&one.pick, Pick::Model(model, effort)
                 if is_used(model, effort.as_deref(), session.model.as_deref(), session.effort.as_deref()));
+            let Some(left) = one.left else { return !(one.turned && shows) };
             if session.failed.is_some() && !shows {
                 one.left = None;
                 return true;
@@ -277,6 +307,15 @@ impl Choices {
         all.here.retain(|one| !sessions.contains(&one.session));
         all.changed();
     }
+}
+
+fn turn_to(folders: &Folders, session: &str, pick: Option<&Pick>) -> messaging::Res<bool> {
+    if let Some(Pick::Mode(mode)) = pick {
+        return messaging::turn_to(session, &mode.id);
+    }
+    let store = Store::open(&folders.graph())?;
+    let choice = pick.map_or_else(|| messaging::last_used(&store, session), |pick| Ok(pick.choice()))?;
+    messaging::turn_model(&store, &folders.homes(), session, &choice)
 }
 
 fn of(choices: sync::Choices, session: &str) -> impl Iterator<Item = Pick> {
@@ -338,15 +377,39 @@ mod tests {
         choices.choose("a", mode("plan"), true, 0, None);
         choices.choose("a", mode("acceptEdits"), true, 60_000, Some("ben"));
         let turned = |pick| {
-            let mut turned = false;
-            choices.turn("a", pick, |_| {
-                turned = true;
+            let turned = std::cell::Cell::new(false);
+            choices.turn("a", &pick, true, |_| {
+                turned.set(true);
                 Ok(true)
             });
-            turned
+            turned.get()
         };
         assert_eq!([turned(mode("acceptEdits")), turned(mode("plan"))], [false, true]);
         assert!(held(&choices.all).here.is_empty(), "nothing waits for the next message");
+    }
+
+    #[test]
+    fn a_running_turn_takes_a_model_and_gives_it_back() {
+        let choices = Choices::default();
+        let model = agentmind::models::Model { id: "far/glm-7".into(), name: "GLM 7".into(), ..Default::default() };
+        let pick = Pick::Model(model, None);
+        let session = |model: &str| Session { id: "session:a".into(), model: Some(model.into()), ..Session::default() };
+        let left = || held(&choices.all).here.len();
+        choices.choose("a", pick.clone(), true, 0, None);
+        choices.turn("a", &pick, true, |now| Ok(now == Some(&pick)));
+        choices.settle(&[session("GLM 6")]);
+        assert_eq!(left(), 1, "no step came after it, so the next message goes with it too");
+        choices.settle(&[session("GLM 7")]);
+        assert_eq!(left(), 0);
+        // Taken back while the agent still takes it.
+        choices.choose("a", pick.clone(), true, 0, None);
+        let given = Mutex::new(Vec::new());
+        choices.turn("a", &pick, true, |now| {
+            held(&given).push(now.cloned());
+            choices.choose("a", pick.clone(), false, 0, None);
+            Ok(true)
+        });
+        assert_eq!(*held(&given), [Some(pick.clone()), None]);
     }
 
     #[test]

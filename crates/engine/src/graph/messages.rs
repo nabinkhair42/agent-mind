@@ -270,7 +270,7 @@ fn with_work(conn: &Connection, session: &str, mut read: Vec<Timed>) -> Result<V
         message.worked |= message.who != "user" && message.after.is_some_and(|after| after >= 60);
     }
     let mut stmt = conn.prepare_cached(
-        "SELECT at, model FROM model_change WHERE owner = ?1 AND at > ?2
+        "SELECT at, model FROM model_change WHERE owner = ?1 AND model <> '' AND at > ?2
            AND at < coalesce((SELECT min(at) FROM edge WHERE dst = ?1 AND rel = 'said_in' AND at > ?3), '~') ORDER BY at",
     )?;
     let models: Vec<(String, String)> =
@@ -284,7 +284,8 @@ fn with_work(conn: &Connection, session: &str, mut read: Vec<Timed>) -> Result<V
             false => read[..next].iter_mut().rev().find(asks),
         };
         if let Some(to) = to {
-            to.message.model = Some(agentmind::models::name(&model));
+            let elsewhere = if elsewhere(conn, session, &to.said, &at)? { " (changed outside AgentMind)" } else { "" };
+            to.message.model = Some(agentmind::models::name(&model) + elsewhere);
         }
     }
     // Until something else was said, which may be on the next page.
@@ -304,6 +305,17 @@ fn with_work(conn: &Connection, session: &str, mut read: Vec<Timed>) -> Result<V
         }
     }
     Ok(read.into_iter().map(|one| one.message).collect())
+}
+
+/// Whether something else changed the model `at` this time, after the person had chosen one here. `asked` is the time of
+/// the question that it is for. A choice from the turn before can also be the reason, as long as nothing came of it.
+fn elsewhere(conn: &Connection, session: &str, asked: &str, at: &str) -> Result<bool> {
+    let sql = "WITH chosen AS (SELECT max(at) AS at FROM model_change WHERE owner = ?1 AND model = '' AND at <= ?3)
+               SELECT at < (SELECT coalesce(max(e.at), '') FROM edge e JOIN node n ON n.id = e.src
+                            WHERE e.dst = ?1 AND e.rel = 'said_in' AND n.label = 'user' AND e.at < ?2)
+                 OR EXISTS (SELECT 1 FROM model_change c WHERE c.owner = ?1 AND c.model <> '' AND c.at > chosen.at AND c.at < ?3)
+               FROM chosen WHERE at IS NOT NULL";
+    Ok(conn.prepare_cached(sql)?.query_row([session, asked, at], |r| r.get(0)).optional()?.unwrap_or_default())
 }
 
 /// A session or a sub-agent. Empty when the message is gone.

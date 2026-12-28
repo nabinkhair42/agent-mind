@@ -156,7 +156,9 @@ pub fn agent(name: &str, args: &[String]) {
                     continue;
                 }
                 let part = if params["configId"] == "mode" { &mut now.0 } else { &mut now.1 };
-                *part = params["value"].as_str().unwrap().into();
+                if params["configId"] != "model" || !root().join("keeps-its-model").exists() {
+                    *part = params["value"].as_str().unwrap().into();
+                }
                 answer(options(&now.0, &now.1));
             }
             method @ ("session/set_mode" | "session/set_model") => {

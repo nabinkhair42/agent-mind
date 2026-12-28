@@ -97,6 +97,10 @@ pub fn claude(args: &[String]) {
                 done(json!({ "commands": [command("compact", true), command("clear", true), command("ship", false)],
                     "pid": std::process::id(), "current_permission_mode": mode }));
             }
+            ("control_request", "set_model") if got["request"]["model"] == "slow" => {
+                std::thread::sleep(std::time::Duration::from_secs(11));
+                done(json!({}));
+            }
             ("control_request", "set_permission_mode") => {
                 mode = got["request"]["mode"].as_str().unwrap().into();
                 done(json!({ "mode": mode }));

@@ -249,6 +249,15 @@ fn switch(state: &Path, session: &str, choice: &Choice) -> Res<()> {
     change("model", json!({ "model": model(choice)? }))
 }
 
+/// Its server uses it from the next step of the turn that runs. False when none does.
+pub fn turn_model(state: &Path, session: &str, choice: &Choice) -> Res<bool> {
+    let Some(server) = server(state) else { return Ok(false) };
+    if server.get("/api/session/active").map_err(plain)?["data"][session].is_null() {
+        return Ok(false);
+    }
+    switch(state, session, choice).map(|()| true)
+}
+
 fn model(choice: &Choice) -> Res<Value> {
     let (provider, id) =
         choice.model.as_deref().and_then(|model| model.split_once('/')).ok_or("That is not the name of a model.")?;

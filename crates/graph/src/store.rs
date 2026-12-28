@@ -57,6 +57,7 @@ CREATE TABLE IF NOT EXISTS turn_time(
 -- That it used a tool, once between two messages is enough.
 CREATE TABLE IF NOT EXISTS worked(owner TEXT NOT NULL, at TEXT NOT NULL, PRIMARY KEY(owner, at)) WITHOUT ROWID;
 -- That it goes on with another model from then on. The one it began with is not here.
+-- An empty model says that the person chose one in AgentMind then.
 CREATE TABLE IF NOT EXISTS model_change(
   owner TEXT NOT NULL, at TEXT NOT NULL, model TEXT NOT NULL, PRIMARY KEY(owner, at)) WITHOUT ROWID;
 CREATE VIRTUAL TABLE IF NOT EXISTS node_fts USING fts5(

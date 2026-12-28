@@ -106,8 +106,7 @@ impl App {
     pub fn pick(&self, session: &str, pick: Pick, on: bool) {
         if from_computer(session).is_none() {
             let session = bare(session);
-            self.choices.choose(session, pick.clone(), on, 0, None);
-            self.choices.at_once(session, pick, on);
+            self.choices.pick(&self.folders, session, pick, on, 0, None);
         } else if let Some((computer, there)) = self.on(session)
             && self.team.one(&computer).is_some_and(|near| near.mine)
         {
