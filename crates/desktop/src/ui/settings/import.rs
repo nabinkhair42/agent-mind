@@ -1,12 +1,12 @@
 //! What was imported from the agents, and where AgentMind keeps it.
 
-use super::super::{Shared, folder, icons::mark, now, parts};
+use super::super::{Shared, folder, now, parts};
+use super::agents::named;
 use super::{Note, Page, card, heading, line, say, still_loading};
 use crate::theme;
 use agentmind_desktop::app::{App as Backend, shown_path};
 use agentmind_desktop::import::Import;
 use agentmind_desktop::settings::{folder_size, imported, look, room, unread};
-use agentmind_desktop::words;
 use agentmind_engine::Folders;
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{ActiveTheme as _, h_flex, v_flex};
@@ -117,17 +117,11 @@ impl Imports {
 
         let quiet = cx.theme().muted_foreground;
         let (here, others): (Vec<_>, Vec<_>) = import.agents.iter().partition(|agent| agent.sessions > 0);
-        let name = |agent| words::agent(Some(agent)).unwrap_or_default();
         let mut rows: Vec<AnyElement> = Vec::new();
         for agent in here {
             let about =
                 div().flex_none().text_color(quiet).font_features(theme::numbers()).child(imported(agent, now()));
-            let name = h_flex()
-                .flex_1()
-                .min_w(theme::SETTING)
-                .gap(theme::CLOSE)
-                .child(mark(Some(agent.agent), cx))
-                .child(name(agent.agent));
+            let name = named(agent.agent, cx).flex_1().min_w(theme::SETTING);
             rows.push(
                 h_flex()
                     .flex_wrap()
@@ -141,9 +135,7 @@ impl Imports {
             );
         }
         if !others.is_empty() {
-            let others = others
-                .iter()
-                .map(|agent| h_flex().gap(theme::CLOSE).child(mark(Some(agent.agent), cx)).child(name(agent.agent)));
+            let others = others.iter().map(|agent| named(agent.agent, cx));
             let line = h_flex().flex_wrap().gap_x(theme::APART).gap_y(theme::TIGHT).py(theme::NEAR).text_color(quiet);
             rows.push(line.child("No sessions on this device").children(others).into_any_element());
         }

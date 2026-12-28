@@ -40,17 +40,11 @@ mod tests {
     fn a_follow_up_goes_before_the_next_one_that_waits() {
         let row = |id, sending, failed: Option<&str>, to| Followup {
             id,
-            text: String::new(),
-            from: None,
             failed: failed.map(Into::into),
             sending,
-            given: None,
-            unsure: false,
-            hidden: false,
             editable: true,
             to,
-            at: None,
-            until: None,
+            ..Followup::default()
         };
         let queue = [
             row(1, true, None, None),

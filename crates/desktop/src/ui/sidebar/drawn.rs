@@ -283,13 +283,9 @@ impl Sidebar {
             .into_any_element()
     }
 
-    fn computer(&self) -> String {
-        here(&self.shared)
-    }
-
     /// This computer, by its name, because AgentMind has no accounts. Beside its menu stand Settings and new versions.
     pub(super) fn user(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let (name, quiet) = (self.computer(), theme::label(cx.theme()));
+        let (name, quiet) = (here(&self.shared), theme::label(cx.theme()));
         let laptop = move || Icon::new(assets::IconName::Laptop).with_size(theme::ICON).flex_none().text_color(quiet);
         let words = h_flex()
             .w_full()

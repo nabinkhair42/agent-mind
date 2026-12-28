@@ -12,11 +12,9 @@ use agentmind_desktop::graph::Agent;
 use agentmind_desktop::settings::{add_on_here, same_login};
 use agentmind_desktop::words;
 use gpui_kit::assets::IconName;
-use gpui_kit::component::input::{Input, InputState};
 use gpui_kit::component::{ActiveTheme as _, WindowExt as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use std::cell::Cell;
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
@@ -114,26 +112,13 @@ impl Accounts {
         let now = if login.given { login.name.clone() } else { String::new() };
         let own = [&login.who.name, &login.who.email].into_iter().find(|name| !name.is_empty());
         let own = own.map_or("Work".into(), |name| SharedString::from(name.clone()));
-        let name = cx.new(|cx| InputState::new(window, cx).placeholder(own).default_value(now));
-        let (this, first) = (cx.weak_entity(), Cell::new(true));
-        window.open_alert_dialog(cx, move |alert, window, cx| {
-            if first.replace(false) {
-                name.update(cx, |name, cx| {
-                    name.focus(window, cx);
-                    name.select_all(window, cx);
-                });
-            }
-            let (this, id, written) = (this.clone(), login.id.clone(), name.clone());
-            parts::asking(alert, "Rename account", RENAME, "Rename", cx)
-                .child(Input::new(&name).aria_label("Name"))
-                .on_ok(move |_, _, cx| {
-                    let (name, id) = (written.read(cx).value().to_string(), id.clone());
-                    let _ = this.update(cx, |this, cx| {
-                        let agent = this.agent;
-                        this.change(cx, move |backend| backend.rename_account(agent, id.as_deref(), &name))
-                    });
-                    true
-                })
+        let this = cx.weak_entity();
+        parts::ask_for_name("Rename account", RENAME, (now, own), window, cx, move |name, _, cx| {
+            let id = login.id.clone();
+            let _ = this.update(cx, |this, cx| {
+                let agent = this.agent;
+                this.change(cx, move |backend| backend.rename_account(agent, id.as_deref(), &name))
+            });
         });
     }
 

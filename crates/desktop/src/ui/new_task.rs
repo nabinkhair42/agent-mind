@@ -11,8 +11,8 @@ use super::{Shared, icons};
 use agentmind_desktop::app::{Computer, HERE, Reply};
 use agentmind_desktop::graph::{Agent, Folder, Session};
 use agentmind_desktop::task;
+use gpui_kit::component::IconName;
 use gpui_kit::component::input::{InputEvent, TextareaState};
-use gpui_kit::component::{Icon, IconName};
 use gpui_kit::*;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -96,16 +96,9 @@ impl NewTask {
         let computer = cx.new(|cx| Picker::new("Device", None, Vec::new(), None, window, cx));
         let project =
             cx.new(|cx| Picker::new("Project", Some("Find a project"), Vec::new(), None, window, cx).keeps(OPEN, cx));
-        let place = |id: &str, name: &'static str, icon| Choice {
-            id: id.into(),
-            name: name.into(),
-            note: None,
-            icon,
-            disabled: false,
-        };
         let places = vec![
-            place(FOLDER, "This folder", IconName::Folder.into()),
-            place(WORKTREE, "New worktree", Icon::new(assets::IconName::FolderGit2)),
+            Choice::new(FOLDER, "This folder", IconName::Folder),
+            Choice::new(WORKTREE, "New worktree", assets::IconName::FolderGit2),
         ];
         let place = cx.new(|cx| Picker::new("Work in", None, places, Some(FOLDER.into()), window, cx));
         let start = cx.new(|cx| Picker::new("Begin at branch", Some("Find a branch"), Vec::new(), None, window, cx));

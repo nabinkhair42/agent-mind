@@ -16,7 +16,7 @@ use super::new_task::NewTask;
 use super::session_menu::{Asked, What};
 use super::terminal::Terminals;
 use super::transcript::{Edited, OpenFile, ShowBackground, Transcript};
-use super::{OpenSession, Shared, buttons_at_right, folded, now, still};
+use super::{OpenSession, Shared, buttons_at_right, now, still};
 use crate::changes_view::{Arranged, Changes, Unchanged};
 use crate::files_view::FilesView;
 use crate::theme;
@@ -451,11 +451,7 @@ impl SessionView {
     }
 
     fn narrow(&self, window: &Window) -> bool {
-        self.page_width(window) < theme::NARROW
-    }
-
-    fn page_width(&self, window: &Window) -> Pixels {
-        window.viewport_size().width - if folded(&self.shared, window) { px(0.) } else { self.shared.sidebar() }
+        self.shared.page_width(window) < theme::NARROW
     }
 
     fn conversation(&self, window: &Window, cx: &App) -> Div {

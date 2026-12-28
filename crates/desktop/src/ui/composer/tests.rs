@@ -1,40 +1,15 @@
 use super::*;
 use crate::ui::icons;
-use crate::ui::updates::Updates;
-use agentmind_desktop::app::{App as Backend, Blocked};
+use agentmind_desktop::app::Blocked;
 use agentmind_desktop::graph::{Kind, State};
 use gpui_kit::test::TestWindowExt as _;
-use std::cell::Cell;
-use std::rc::Rc;
 // The kit has a `test` of its own.
 use core::prelude::v1::test;
 
 #[gpui_kit::test]
 fn an_empty_box_stops_the_turn_that_runs_and_one_with_text_sends(cx: &mut TestAppContext) {
     let data = std::env::temp_dir().join(format!("agentmind-stop-{}", std::process::id()));
-    std::fs::create_dir_all(&data).unwrap();
-    let backend =
-        Arc::new(Backend::open(agentmind_engine::Folders { data: data.clone(), ..Default::default() }).unwrap());
-    // `saving` keeps the drafts of this test out of the person's own folder.
-    let shared = Shared {
-        backend,
-        drafts: Default::default(),
-        said: Rc::default(),
-        saving: Rc::new(Cell::new(true)),
-        busy: Rc::default(),
-        layout: Rc::default(),
-        listed: Rc::default(),
-        starters: Rc::default(),
-        name: Rc::default(),
-        last: Rc::default(),
-        sessions: Rc::default(),
-        tabs: Rc::default(),
-        tab_row: Default::default(),
-        kept: Default::default(),
-        gone: Rc::default(),
-        terminals: Rc::default(),
-        updates: cx.new(|cx| Updates::new(Rc::default(), cx)),
-    };
+    let shared = Shared::made_up(data.clone(), cx);
     cx.update(gpui_kit::init);
     let session = Session {
         id: "session:a".into(),

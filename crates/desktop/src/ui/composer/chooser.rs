@@ -14,7 +14,7 @@ pub use pictures::{boxed, page, pasted, row as pictures_row};
 use super::looks;
 use crate::ui::Shared;
 use agentmind_desktop::app::{App as Backend, Command, HERE, Reply, hide};
-use agentmind_desktop::drafts::{Drafts, Handed, Mentioned, Named};
+use agentmind_desktop::drafts::{Drafts, Mentioned, Named};
 use agentmind_desktop::graph::{Found, Hit, Session};
 use agentmind_desktop::mention::{self, Asks, File, Files};
 use agentmind_desktop::pictures::shown;
@@ -277,6 +277,7 @@ impl Chooser {
         }
         let known: Vec<_> = {
             let sessions = self.shared.sessions.borrow();
+            // Once for each session: the filter is slow. Of two with one name the first counts.
             let titled = |name: &&str| sessions.iter().find(|s| hide(&mention::title(&s.title)) == **name).cloned();
             names.iter().filter_map(titled).collect()
         };
@@ -352,7 +353,7 @@ impl Chooser {
     /// Remembers the session that the next task goes on with, and reads all that its agent needs. Returns how the text names it.
     pub fn hand_over(&mut self, session: &Session, cx: &mut Context<Self>) -> String {
         let (name, id) = (self.name_session(session, cx), session.id.clone());
-        self.shared.drafts().handed = Some(Handed { name: name.clone(), id: id.clone(), about: None });
+        self.shared.drafts().handed = Some(Mentioned { name: name.clone(), id: id.clone(), about: None });
         let backend = self.shared.backend.clone();
         cx.spawn(async move |this, cx| {
             let asked = id.clone();

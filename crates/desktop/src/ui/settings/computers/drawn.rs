@@ -4,7 +4,7 @@ use super::{Act, CONNECTED, Computers, Doing, Invite};
 use crate::theme;
 use crate::ui::parts::{self, Tone};
 use crate::ui::popup::{Item, Opens, Row};
-use crate::ui::settings::{Page, card, heading, quiet_button, row};
+use crate::ui::settings::{Page, card, heading, row};
 use crate::ui::{Back, now};
 use agentmind_desktop::app::{Computer, Link, Reach, THIS_COMPUTER, only_nearby};
 use agentmind_desktop::settings::{beginning, status, time_left};
@@ -21,7 +21,7 @@ impl Computers {
             let done = h_flex()
                 .gap(theme::CLOSE)
                 .child(
-                    parts::small(quiet_button("cancel", "Cancel", cx))
+                    parts::small(parts::normal("cancel", "Cancel"))
                         .on_click(cx.listener(|this, _, window, cx| this.stop_renaming(window, cx))),
                 )
                 .child(
@@ -51,7 +51,7 @@ impl Computers {
                 shown(name, Ok(note.into()), Some(rename.into_any_element()))
             }
             Some(Err(why)) => {
-                let again = parts::small(quiet_button("again", "Try again", cx))
+                let again = parts::small(parts::normal("again", "Try again"))
                     .on_click(cx.listener(|this, _, _, cx| this.read_name(cx)));
                 shown(
                     THIS_COMPUTER,
@@ -83,7 +83,7 @@ impl Computers {
             };
             let reconnect = (link == Link::Disconnected).then(|| {
                 let (id, name) = (other.id.clone(), format!("Reconnect {}", other.name));
-                parts::small(quiet_button(("reconnect", ix), "Reconnect", cx))
+                parts::small(parts::normal(("reconnect", ix), "Reconnect"))
                     .accessibility_label(name)
                     .loading(busy == Some(Act::Reconnect))
                     .disabled(busy.is_some())
@@ -140,7 +140,7 @@ impl Computers {
             return card("This device", None, rows, None, cx);
         }
         let button = match self.connecting {
-            true => quiet_button("connect", "Done", cx),
+            true => parts::normal("connect", "Done"),
             false => parts::main("connect", "Connect a device").icon(assets::IconName::Plug),
         };
         let button = parts::small(button).on_click(cx.listener(|this, _, window, cx| {
@@ -165,12 +165,12 @@ impl Computers {
             Invite::Waiting { copied: true, .. } => ("Copied", IconName::Check),
             Invite::Waiting { .. } => ("Copy invite", IconName::Copy),
         };
-        let button = parts::starts(quiet_button("invite", label, cx), icon, matches!(self.invite, Invite::Making))
+        let button = parts::starts(parts::normal("invite", label), icon, matches!(self.invite, Invite::Making))
             .track_focus(&self.inviting)
             .w(theme::INVITE)
             .on_click(cx.listener(|this, _, window, cx| this.press_invite(window, cx)));
         let cancel = matches!(self.invite, Invite::Waiting { .. }).then(|| {
-            quiet_button("cancel-invite", "Cancel", cx)
+            parts::normal("cancel-invite", "Cancel")
                 .accessibility_label("Cancel the invite")
                 .on_click(cx.listener(|this, _, window, cx| this.cancel_invite(window, cx)))
         });
@@ -225,7 +225,7 @@ impl Computers {
             )
             .child(
                 parts::starts(
-                    quiet_button("join", if self.joining { "Joining" } else { "Join" }, cx),
+                    parts::normal("join", if self.joining { "Joining" } else { "Join" }),
                     assets::IconName::LogIn,
                     self.joining,
                 )

@@ -19,7 +19,6 @@ use crate::theme;
 use crate::ui::parts;
 use agentmind_desktop::app::{self, Compare, shown_path};
 use agentmind_desktop::layout::Layout;
-use gpui_kit::base::ElementExt as _;
 use gpui_kit::component::diff::{DiffEvent, DiffLinePosition, DiffMode, DiffSide, DiffState};
 use gpui_kit::component::list::ListState;
 use gpui_kit::component::{ActiveTheme as _, IconName, h_flex, v_flex};
@@ -375,18 +374,11 @@ impl Changes {
 
 impl Render for Changes {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let (view, width) = (cx.entity(), self.width);
-        let outside = v_flex().size_full().text_color(cx.theme().foreground).on_prepaint(move |bounds, window, _| {
-            if bounds.size.width != width {
-                window.on_next_frame(move |_, cx| {
-                    view.update(cx, |this, cx| {
-                        this.width = bounds.size.width;
-                        let mode = this.mode();
-                        this.diff.update(cx, |diff, cx| diff.set_mode(mode, cx));
-                        cx.notify();
-                    })
-                });
-            }
+        let outside = v_flex().size_full().text_color(cx.theme().foreground);
+        let outside = parts::measured(outside, self.width, cx, |this, width, cx| {
+            this.width = width;
+            let mode = this.mode();
+            this.diff.update(cx, |diff, cx| diff.set_mode(mode, cx));
         });
         let Some(source) = &self.source else { return outside };
         let focus = self.focus.clone();

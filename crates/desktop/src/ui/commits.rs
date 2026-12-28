@@ -220,14 +220,7 @@ impl Render for Commits {
                 .child(note(Some("No commits"), "This session has not committed anything.", cx))
                 .into_any_element();
         }
-        let ringed = self.focus.is_focused(window) && window.last_input_was_keyboard();
-        let lit = if ringed {
-            Lit::Ringed
-        } else if self.pointed {
-            Lit::Pointed
-        } else {
-            Lit::No
-        };
+        let lit = Lit::of(&self.focus, self.pointed, window);
         let rows = cx.processor(move |this, range: std::ops::Range<usize>, _, cx| {
             range.filter_map(|ix| this.row(ix, lit, cx)).collect::<Vec<_>>()
         });

@@ -6,7 +6,7 @@ use agentmind_desktop::app::{HERE, Reply};
 use agentmind_desktop::graph::{Folder, Session};
 use agentmind_desktop::task::{self, ALONE, NO_PROJECT};
 use agentmind_desktop::words;
-use gpui_kit::component::{Icon, IconName};
+use gpui_kit::component::IconName;
 use gpui_kit::*;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -46,24 +46,12 @@ impl NewTask {
         };
         let rows = found.iter().filter(|f| f.path != ALONE).map(|f| {
             let alone = found.iter().filter(|other| name(other) == name(f)).count() == 1;
-            Choice {
-                id: f.path.clone(),
-                name: name(f).into(),
-                note: (!alone).then(|| f.path.clone().into()),
-                icon: Icon::new(IconName::Folder),
-                disabled: false,
-            }
+            let note = (!alone).then(|| f.path.clone().into());
+            Choice { note, ..Choice::new(&f.path, name(f), IconName::Folder) }
         });
-        let row = |id: &str, name: &'static str, icon| Choice {
-            id: id.into(),
-            name: name.into(),
-            note: None,
-            icon,
-            disabled: false,
-        };
         let first = [
-            row(OPEN, "Open folder…", Icon::new(IconName::FolderOpen)),
-            row(ALONE, words::project(NO_PROJECT), Icon::new(assets::IconName::FolderX)),
+            Choice::new(OPEN, "Open folder…", IconName::FolderOpen),
+            Choice::new(ALONE, words::project(NO_PROJECT), assets::IconName::FolderX),
         ];
         let first = first.into_iter().filter(|_| computer == HERE && folders.is_ok());
         let rows = first.chain(rows).collect::<Vec<_>>();
@@ -143,11 +131,8 @@ impl NewTask {
                 let again = this.branches.as_ref().is_some_and(|read| read.folder == folder);
                 let kept = this.start.read(cx).chosen(cx).filter(|name| again && found.contains(name)).cloned();
                 let row = |(ix, name): (usize, &String)| Choice {
-                    id: name.clone(),
-                    name: words::branch(name).into(),
                     note: (ix == 0).then(|| "checked out".into()),
-                    icon: Icon::new(assets::IconName::GitBranch),
-                    disabled: false,
+                    ..Choice::new(name, words::branch(name), assets::IconName::GitBranch)
                 };
                 let (rows, chosen) =
                     (found.iter().enumerate().map(row).collect(), kept.or_else(|| found.first().cloned()));

@@ -233,7 +233,7 @@ impl SessionView {
                 });
             }
         });
-        let (buttons, most) = (theme::BUTTON * 3. + theme::APART + CROSS, self.page_width(window) * SHARE);
+        let (buttons, most) = (theme::BUTTON * 3. + theme::APART + CROSS, self.shared.page_width(window) * SHARE);
         let whole = wide.iter().fold(buttons, |sum, one| sum + *one);
         // Without room for all names, what the open one does not need is for the title.
         let first = wide.get(open).map_or(px(0.), |one| *one + bare * (wide.len() - 1) as f32);

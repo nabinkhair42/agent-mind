@@ -4,7 +4,7 @@ use super::{Add, Chooser, Line, Open, Row};
 use crate::theme;
 use crate::ui::command::Says;
 use crate::ui::composer::tipped;
-use crate::ui::{command, panel, parts};
+use crate::ui::{command, icons, panel, parts};
 use agentmind_desktop::mention::Asks;
 use agentmind_desktop::{mention, words};
 use gpui_kit::assets::IconName as Lucide;
@@ -100,7 +100,7 @@ impl Chooser {
                 let (place, ago) = command::about(session, &self.shared.kept());
                 let label = [&session.title, words::agent(session.agent).unwrap_or_default(), &place, &ago].join(", ");
                 Says {
-                    icon: command::agent(session, cx),
+                    icon: command::icon(icons::agent(session.agent), cx),
                     name: command::name(&session.title, mention::marks(&session.title, words), cx),
                     beside: Some((plain(place), ago)),
                     label,

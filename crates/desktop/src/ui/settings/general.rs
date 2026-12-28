@@ -13,7 +13,6 @@ use gpui_kit::component::switch::Switch;
 use gpui_kit::component::{ActiveTheme as _, v_flex};
 use gpui_kit::*;
 use std::rc::Rc;
-use std::time::{SystemTime, UNIX_EPOCH};
 
 const ACCENT: &str = "Accent color";
 const AWAKE: &str = "Keep this device awake";
@@ -72,7 +71,7 @@ fn sessions(shared: Shared, cx: &App) -> Div {
         .accessibility_label(AFTER_RESET)
         .checked(now.after_reset.is_some())
         .on_click(move |on, window, cx| {
-            let since = on.then(|| SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |now| now.as_secs() as i64));
+            let since = on.then(crate::ui::now);
             kept.keep_layout(|layout| layout.after_reset = since, cx);
             kept.backend.go_on_after_reset(since);
             window.refresh();

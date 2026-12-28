@@ -260,7 +260,7 @@ fn waiting() -> Standing {
     Standing { line: "Looking".into(), ..Standing::default() }
 }
 
-fn named(agent: Agent, cx: &App) -> Div {
+pub(super) fn named(agent: Agent, cx: &App) -> Div {
     h_flex().gap(theme::CLOSE).child(mark(Some(agent), cx)).child(words::agent(Some(agent)).unwrap_or_default())
 }
 

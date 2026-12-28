@@ -106,16 +106,11 @@ fn a_follow_up_for_another_computer_says_where_it_is_and_what_can_be_done() {
     let away = |way| Followup {
         id: 1,
         text: "hi".into(),
-        from: None,
-        failed: None,
         sending: way == Way::Leaving,
-        given: None,
-        unsure: false,
-        hidden: false,
         editable: way == Way::Here,
         to: Some(("Ben".into(), way)),
-        at: None,
         until: (way == Way::Here).then(|| "2026-01-31 14:05".into()),
+        ..Followup::default()
     };
     let session =
         |state| Session { state, agent: Some(Agent::Claude), ..crate::kept::tests::session("a", 0, State::Ready) };
@@ -167,20 +162,7 @@ fn a_follow_up_for_another_computer_says_where_it_is_and_what_can_be_done() {
 }
 
 fn waiting() -> Followup {
-    Followup {
-        id: 1,
-        text: "hi".into(),
-        from: None,
-        failed: None,
-        unsure: false,
-        sending: false,
-        given: None,
-        hidden: false,
-        editable: true,
-        to: None,
-        at: None,
-        until: None,
-    }
+    Followup { id: 1, text: "hi".into(), editable: true, ..Followup::default() }
 }
 
 #[test]

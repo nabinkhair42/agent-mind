@@ -204,6 +204,16 @@ pub fn names(text: &str) -> Vec<&str> {
 /// The address of a session in the Markdown of a message.
 pub const SESSION: &str = "session:";
 
+/// The sessions in the quotes below a sent text: the id of each, and its words in the sentence.
+pub fn quoted(text: &str) -> Vec<(&str, &str)> {
+    let session = |(at, _)| {
+        let start = text[..at].rfind("\n\n").unwrap_or(at);
+        let id = text[at + 1..].lines().find_map(|line| line.trim_start_matches(['>', ' ']).strip_prefix(SESSION))?;
+        Some((id.trim(), text.get(start + 2..at)?))
+    };
+    text.match_indices(&format!("\n{QUOTED}")).filter_map(session).collect()
+}
+
 /// A sent text without the quotes below it, which tell the agent about the sessions that it names.
 pub fn sentence(text: &str) -> &str {
     let end = text.find(&format!("\n{QUOTED}")).map(|at| text[..at].rfind("\n\n").unwrap_or(at));
@@ -212,21 +222,11 @@ pub fn sentence(text: &str) -> &str {
 
 /// The same in Markdown, as the window shows it: the files and sessions that it names stand out as in the box.
 pub fn told(text: &str) -> String {
-    let mut end = text.len();
-    let mut from = 0;
-    let mut sessions = Vec::new();
-    while let Some(at) = text[from..].find(&format!("\n{QUOTED}")).map(|ix| from + ix) {
-        let start = text[..at].rfind("\n\n").unwrap_or(at);
-        (end, from) = (end.min(start), at + 1);
-        let id = text[from..].lines().find_map(|line| line.trim_start_matches(['>', ' ']).strip_prefix(SESSION));
-        sessions.extend(
-            id.map(str::trim)
-                .zip(text.get(start + 2..at))
-                .filter(|(id, _)| !id.contains(|c: char| c.is_whitespace() || "<>".contains(c))),
-        );
-    }
-    let (mut out, mut fenced) = (String::with_capacity(end), false);
-    for (ix, line) in text[..end].split('\n').enumerate() {
+    let mut sessions = quoted(text);
+    sessions.retain(|(id, _)| !id.contains(|c: char| c.is_whitespace() || "<>".contains(c)));
+    let text = sentence(text);
+    let (mut out, mut fenced) = (String::with_capacity(text.len()), false);
+    for (ix, line) in text.split('\n').enumerate() {
         let fence = line.trim_start().starts_with("```");
         if ix > 0 {
             // A person expects their own line breaks to stay; Markdown would join the lines.

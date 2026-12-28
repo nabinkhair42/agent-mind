@@ -98,7 +98,7 @@ pub struct App {
     _lock: File,
 }
 
-#[derive(Clone, PartialEq, Debug)]
+#[derive(Clone, PartialEq, Debug, Default)]
 pub struct Followup {
     pub id: i64,
     /// As it may be shown. The agent gets it as it was written.

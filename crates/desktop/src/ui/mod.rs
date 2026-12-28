@@ -205,6 +205,37 @@ impl Shared {
         .detach();
     }
 
+    fn page_width(&self, window: &Window) -> Pixels {
+        window.viewport_size().width - if folded(self, window) { px(0.) } else { self.sidebar() }
+    }
+
+    /// For a test, with nothing but an empty folder at `data`.
+    #[cfg(test)]
+    pub fn made_up(data: std::path::PathBuf, cx: &mut TestAppContext) -> Self {
+        std::fs::create_dir_all(&data).unwrap();
+        let folders = agentmind_engine::Folders { data, ..Default::default() };
+        Self {
+            backend: Arc::new(Backend::open(folders).unwrap()),
+            drafts: Default::default(),
+            said: Rc::default(),
+            // Keeps the drafts of the test out of the person's own folder.
+            saving: Rc::new(Cell::new(true)),
+            busy: Rc::default(),
+            layout: Rc::default(),
+            listed: Rc::default(),
+            name: Rc::default(),
+            last: Rc::default(),
+            starters: Rc::default(),
+            sessions: Rc::default(),
+            tabs: Rc::default(),
+            tab_row: Default::default(),
+            kept: Default::default(),
+            gone: Rc::default(),
+            terminals: Rc::default(),
+            updates: cx.new(|cx| updates::Updates::new(Rc::default(), cx)),
+        }
+    }
+
     pub fn next_agent(&self, session: &Session) -> Option<Agent> {
         next_agent(session, &self.starters.borrow(), &self.last.borrow().agent)
     }
@@ -429,27 +460,7 @@ mod tests {
     #[gpui_kit::test]
     fn the_shells_of_a_new_task_go_on_in_its_session_or_end(cx: &mut TestAppContext) {
         let data = std::env::temp_dir().join(format!("agentmind-task-{}", std::process::id()));
-        std::fs::create_dir_all(&data).unwrap();
-        let folders = agentmind_engine::Folders { data: data.clone(), ..Default::default() };
-        let shared = Shared {
-            backend: Arc::new(Backend::open(folders).unwrap()),
-            drafts: Default::default(),
-            said: Rc::default(),
-            saving: Rc::new(Cell::new(true)),
-            busy: Rc::default(),
-            layout: Rc::default(),
-            listed: Rc::default(),
-            name: Rc::default(),
-            last: Rc::default(),
-            starters: Rc::default(),
-            sessions: Rc::default(),
-            tabs: Rc::default(),
-            tab_row: Default::default(),
-            kept: Default::default(),
-            gone: Rc::default(),
-            terminals: Rc::default(),
-            updates: cx.new(|cx| updates::Updates::new(Rc::default(), cx)),
-        };
+        let shared = Shared::made_up(data.clone(), cx);
         cx.update(|cx| {
             gpui_kit::init(cx);
             let of = |id: &str, folder: Option<&str>| Session {

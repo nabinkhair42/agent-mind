@@ -9,15 +9,16 @@ use agentmind_desktop::app::Tokens;
 use agentmind_desktop::board::Column;
 use agentmind_desktop::graph::{Session, State};
 use agentmind_desktop::words;
-use gpui_kit::base::ElementExt as _;
+use gpui_kit::base::ElementExt;
 use gpui_kit::component::button::{Button, ButtonVariant, ButtonVariants as _};
 use gpui_kit::component::dialog::{AlertDialog, DialogEntrance};
+use gpui_kit::component::input::{Input, InputState};
 use gpui_kit::component::kbd::Kbd;
 use gpui_kit::component::scroll::ScrollbarHandle;
 use gpui_kit::component::skeleton::Skeleton;
 use gpui_kit::component::spinner::Spinner;
 use gpui_kit::component::tooltip::Tooltip;
-use gpui_kit::component::{ActiveTheme as _, Icon, IconName, Sizable as _, Theme, h_flex, v_flex};
+use gpui_kit::component::{ActiveTheme as _, Icon, IconName, Sizable as _, Theme, WindowExt as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use std::cell::Cell;
@@ -314,6 +315,35 @@ pub fn asking(
         .bg(cx.theme().popover)
 }
 
+/// Asks for another name than `now`. `hint` stands there without one.
+pub fn ask_for_name(
+    title: &'static str,
+    about: &'static str,
+    (now, hint): (String, SharedString),
+    window: &mut Window,
+    cx: &mut App,
+    done: impl Fn(String, &mut Window, &mut App) + 'static,
+) {
+    let name = cx.new(|cx| InputState::new(window, cx).placeholder(hint).default_value(now));
+    let (first, done) = (Cell::new(true), Rc::new(done));
+    window.open_alert_dialog(cx, move |alert, window, cx| {
+        if first.replace(false) {
+            name.update(cx, |name, cx| {
+                name.focus(window, cx);
+                name.select_all(window, cx);
+            });
+        }
+        let (written, done) = (name.clone(), done.clone());
+        asking(alert, title, about, "Rename", cx).child(Input::new(&name).aria_label("Name")).on_ok(
+            move |_, window, cx| {
+                let name = written.read(cx).value().to_string();
+                done(name, window, cx);
+                true
+            },
+        )
+    });
+}
+
 /// The same before something is gone for good. Its button is red.
 pub fn asking_to_lose(
     alert: AlertDialog,
@@ -352,6 +382,47 @@ pub enum Lit {
     No,
     Pointed,
     Ringed,
+}
+
+impl Lit {
+    pub fn of(focus: &FocusHandle, pointed: bool, window: &Window) -> Self {
+        if focus.is_focused(window) && window.last_input_was_keyboard() {
+            Self::Ringed
+        } else if pointed {
+            Self::Pointed
+        } else {
+            Self::No
+        }
+    }
+}
+
+/// A line of a conversation that can be pressed. Its words stand where those of the other lines do.
+pub fn line_button(id: impl Into<ElementId>) -> Button {
+    Button::new(id).ghost().small().max_w_full().ml(-theme::CLOSE).px(theme::CLOSE)
+}
+
+pub fn chevron(open: bool) -> Icon {
+    Icon::new(if open { IconName::ChevronDown } else { IconName::ChevronRight }).with_size(theme::BODY).flex_none()
+}
+
+/// Tells the view how wide this is, when that is no longer `width`. The view is drawn again with the next frame.
+pub fn measured<E: ElementExt, V: 'static>(
+    page: E,
+    width: Pixels,
+    cx: &Context<V>,
+    tell: impl FnOnce(&mut V, Pixels, &mut Context<V>) + 'static,
+) -> E {
+    let view = cx.entity();
+    page.on_prepaint(move |bounds, window, _| {
+        if bounds.size.width != width {
+            window.on_next_frame(move |_, cx| {
+                view.update(cx, |this, cx| {
+                    tell(this, bounds.size.width, cx);
+                    cx.notify();
+                })
+            });
+        }
+    })
 }
 
 /// What a state means for the person. Each has one color, and that color means nothing else.

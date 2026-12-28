@@ -14,7 +14,6 @@ use agentmind_desktop::app::{GONE, is_full, shown_path};
 use agentmind_desktop::files::{Root, find};
 use agentmind_desktop::tree::Tree;
 use gpui_kit::assets::IconName as Lucide;
-use gpui_kit::base::ElementExt as _;
 use gpui_kit::component::diff::{Diff, DiffChangeIndicator, DiffGutterMarker};
 use gpui_kit::component::list::ListState;
 use gpui_kit::component::text::TextView;
@@ -397,18 +396,9 @@ impl FilesView {
 
 impl Render for FilesView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let (view, width) = (cx.entity(), self.width);
-        let page = v_flex().size_full().text_color(cx.theme().foreground).on_prepaint(move |bounds, window, _| {
-            if bounds.size.width != width {
-                window.on_next_frame(move |_, cx| {
-                    view.update(cx, |this, cx| {
-                        this.width = bounds.size.width;
-                        cx.notify();
-                    })
-                });
-            }
-        });
-        if width == px(0.) {
+        let page = v_flex().size_full().text_color(cx.theme().foreground);
+        let page = parts::measured(page, self.width, cx, |this, width, _| this.width = width);
+        if self.width == px(0.) {
             return page;
         }
         if self.in_place() {

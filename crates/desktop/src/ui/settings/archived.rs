@@ -256,12 +256,12 @@ pub fn offer<'a>(
         .collect::<BTreeSet<_>>()
         .into_iter()
         .map(|id| (id, says(id)))
-        .map(|(id, (name, icon))| Choice { id: id.into(), name, note: None, icon, disabled: false })
+        .map(|(id, (name, icon))| Choice::new(id, name, icon))
         .collect();
     choices.sort_by_key(|choice| (choice.id != HERE, choice.name.to_lowercase()));
     let chosen = picker.read(cx).chosen(cx).filter(|id| choices.iter().any(|choice| choice.id == **id)).cloned();
     let icon = says(ALL).1;
-    choices.insert(0, Choice { id: ALL.into(), name: all.into(), note: None, icon, disabled: false });
+    choices.insert(0, Choice::new(ALL, all, icon));
     picker.update(cx, |picker, cx| picker.offer(choices, Some(chosen.clone().unwrap_or_default()), cx));
     chosen
 }

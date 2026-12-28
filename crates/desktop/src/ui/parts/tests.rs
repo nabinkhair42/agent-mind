@@ -2,7 +2,6 @@ use super::toast::Toasts;
 use super::*;
 // The kit has a `test` of its own.
 use core::prelude::v1::test;
-use gpui_kit::component::WindowExt as _;
 
 struct Page;
 

@@ -20,24 +20,14 @@ use gpui_kit::*;
 
 /// The text of a row, which is ready near the view.
 pub(super) fn text_of(row: &Row, view: &Entity<Transcript>, cx: &App) -> TextView {
-    match view.read(cx).texts.get(&row.id()) {
-        Some(ready) => prose(
-            TextView::new(&ready.text),
-            Some((ready.text.clone(), ready.body.clone())),
-            view,
-            &view.read(cx).rich,
-            Some(row.key),
-            cx,
-        ),
-        None => prose(
-            TextView::markdown(ElementId::from(format!("text-{}-{}", row.id().0, row.id().1)), row.body.clone()),
-            None,
-            view,
-            &view.read(cx).rich,
-            Some(row.key),
-            cx,
-        ),
-    }
+    let (text, from) = match view.read(cx).texts.get(&row.id()) {
+        Some(ready) => (TextView::new(&ready.text), Some((ready.text.clone(), ready.body.clone()))),
+        None => {
+            let id = ElementId::from(format!("text-{}-{}", row.id().0, row.id().1));
+            (TextView::markdown(id, row.body.clone()), None)
+        }
+    };
+    prose(text, from, view, &view.read(cx).rich, Some(row.key), cx)
 }
 
 /// Markdown as the conversation shows it. `from` is the state and the source of a text that is ready, and `message` the one

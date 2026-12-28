@@ -9,7 +9,6 @@ use agentmind_desktop::agents::{Line, lines};
 use agentmind_desktop::app::{SubAgents, shown_path};
 use agentmind_desktop::graph::{Session, State, SubAgent, SubAgentState};
 use agentmind_desktop::words;
-use gpui_kit::base::ElementExt;
 use gpui_kit::component::scroll::Scrollbar;
 use gpui_kit::component::{ActiveTheme as _, Icon, IconName, Sizable as _, h_flex, tooltip::Tooltip, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
@@ -323,7 +322,7 @@ impl Agents {
             .text_size(theme::SMALL)
             .text_color(quiet)
             .child("The session leads this agent, so it takes no follow-ups.");
-        measured(v_flex(), self.width, cx)
+        parts::measured(v_flex(), self.width, cx, |this, width, _| this.width = width)
             .size_full()
             .relative()
             .track_focus(&self.focus)
@@ -349,20 +348,6 @@ impl Agents {
             .children(parts::ringed(&self.focus, window, cx))
             .into_any_element()
     }
-}
-
-fn measured<E: ElementExt>(page: E, width: Pixels, cx: &mut Context<Agents>) -> E {
-    let view = cx.entity();
-    page.on_prepaint(move |bounds, window, _| {
-        if bounds.size.width != width {
-            window.on_next_frame(move |_, cx| {
-                view.update(cx, |this, cx| {
-                    this.width = bounds.size.width;
-                    cx.notify();
-                })
-            });
-        }
-    })
 }
 
 /// Before the first answer. An incomplete one would show the tab for a moment in every session.
@@ -394,14 +379,7 @@ impl Render for Agents {
             // Never "none": the tab goes away when that is certain.
             return page.child(note(None, "The session's agents are being read.", cx)).into_any_element();
         }
-        let ringed = self.focus.is_focused(window) && window.last_input_was_keyboard();
-        let lit = if ringed {
-            Lit::Ringed
-        } else if self.pointed {
-            Lit::Pointed
-        } else {
-            Lit::No
-        };
+        let lit = Lit::of(&self.focus, self.pointed, window);
         let rows = cx.processor(move |this, range: std::ops::Range<usize>, _, cx| {
             range.filter_map(|ix| this.row(ix, lit, cx)).collect::<Vec<_>>()
         });
@@ -419,7 +397,7 @@ impl Render for Agents {
                 .text_color(cx.theme().muted_foreground);
             more.child("Older agents are still being read, so there may be more.")
         });
-        measured(page, self.width, cx)
+        parts::measured(page, self.width, cx, |this, width, _| this.width = width)
             .role(Role::List)
             .aria_label("Agents")
             .on_action(cx.listener(|this, _: &Up, _, cx| this.move_by(-1, cx)))

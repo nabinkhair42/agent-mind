@@ -19,6 +19,12 @@ pub struct Choice {
     pub disabled: bool,
 }
 
+impl Choice {
+    pub fn new(id: impl Into<String>, name: impl Into<SharedString>, icon: impl Into<Icon>) -> Self {
+        Self { id: id.into(), name: name.into(), note: None, icon: icon.into(), disabled: false }
+    }
+}
+
 struct Choices {
     all: Vec<Choice>,
     found: Vec<usize>,

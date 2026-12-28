@@ -2,7 +2,6 @@
 
 use super::*;
 use crate::ui::results::tests::session;
-use crate::ui::updates::Updates;
 use agentmind_desktop::graph::{Agent, State};
 use agentmind_desktop::layout::{LastTask, Layout};
 use gpui_kit::component::{Root, WindowExt as _};
@@ -15,30 +14,13 @@ use core::prelude::v1::test;
 /// temporary folder.
 fn window<'a>(name: &str, high: f32, cx: &'a mut TestAppContext) -> (Entity<Shell>, &'a mut VisualTestContext) {
     let root = std::env::temp_dir().join(format!("agentmind-keys-{name}-{}", std::process::id()));
-    std::fs::create_dir_all(&root).unwrap();
-    let backend = agentmind_desktop::app::App::open(agentmind_engine::Folders { data: root, ..Default::default() });
     let shared = Shared {
-        backend: Arc::new(backend.unwrap()),
-        drafts: Default::default(),
-        said: Rc::default(),
-        // Keeps the drafts of this test out of the person's own folder.
-        saving: Rc::new(Cell::new(true)),
-        busy: Rc::default(),
-        layout: Rc::default(),
-        listed: Rc::default(),
-        name: Rc::default(),
         // The New task page asks the agent of the last task for its models. For this one nothing is started: VS Code would
         // have to run.
         last: Rc::new(LastTask { agent: Agent::Copilot.name().into(), ..LastTask::default() }.into()),
         // All are known, so the window starts none to find out.
         starters: Rc::new(STARTS.to_vec().into()),
-        sessions: Rc::default(),
-        tabs: Rc::default(),
-        tab_row: Default::default(),
-        kept: Default::default(),
-        gone: Rc::default(),
-        terminals: Rc::default(),
-        updates: cx.new(|cx| Updates::new(Rc::default(), cx)),
+        ..Shared::made_up(root, cx)
     };
     cx.update(|cx| {
         gpui_kit::init(cx);

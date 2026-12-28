@@ -356,28 +356,7 @@ pub(super) fn window<'a>(
     cx: &'a mut TestAppContext,
 ) -> (Entity<Transcript>, &'a mut VisualTestContext) {
     let root = std::env::temp_dir().join(format!("agentmind-window-{name}-{}", std::process::id()));
-    std::fs::create_dir_all(&root).unwrap();
-    let folders = agentmind_engine::Folders { data: root, ..Default::default() };
-    let backend = std::sync::Arc::new(agentmind_desktop::app::App::open(folders).unwrap());
-    let shared = Shared {
-        backend,
-        drafts: Default::default(),
-        said: Rc::default(),
-        saving: Rc::default(),
-        busy: Rc::default(),
-        layout: Rc::default(),
-        listed: Rc::default(),
-        name: Rc::default(),
-        last: Rc::default(),
-        starters: Rc::default(),
-        sessions: Rc::default(),
-        tabs: Rc::default(),
-        tab_row: Default::default(),
-        kept: Default::default(),
-        gone: Rc::default(),
-        terminals: Rc::default(),
-        updates: cx.new(|cx| crate::ui::updates::Updates::new(Rc::default(), cx)),
-    };
+    let shared = Shared::made_up(root, cx);
     cx.update(gpui_kit::init);
     let (view, cx) = cx.add_window_view(|_, cx| Transcript::new(shared, Rich::new(cx), ListAlignment::Bottom, cx));
     cx.simulate_resize(size(px(800.), px(500.)));

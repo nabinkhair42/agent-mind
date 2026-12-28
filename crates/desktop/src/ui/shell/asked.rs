@@ -14,9 +14,7 @@ use agentmind_desktop::kept::project_pin;
 use agentmind_desktop::task::{Picked, Source};
 use agentmind_desktop::words;
 use gpui_kit::component::WindowExt as _;
-use gpui_kit::component::input::{Input, InputState};
 use gpui_kit::*;
-use std::cell::Cell;
 use std::sync::Arc;
 
 const WORKTREE: &str = "worktree";
@@ -112,11 +110,7 @@ impl Shell {
             self.drop_tabs(std::slice::from_ref(id), cx);
         }
         if gone && self.session.as_ref().is_some_and(|open| open.read(cx).session().id == *id) {
-            if self.writing {
-                self.leave(cx);
-            } else {
-                self.show_board(self.project.clone(), window, cx);
-            }
+            if self.writing { self.leave(cx) } else { self.show_board(self.project.clone(), window, cx) }
         }
         cx.notify();
     }
@@ -192,34 +186,15 @@ impl Shell {
     /// `session` has the title that its agent gave it.
     fn rename(&mut self, session: Arc<Session>, window: &mut Window, cx: &mut Context<Self>) {
         let now = self.sessions.iter().find(|s| s.id == session.id).map_or(String::new(), |s| s.title.clone());
-        let name = cx.new(|cx| InputState::new(window, cx).placeholder(session.title.clone()).default_value(now));
-        let (this, first) = (cx.weak_entity(), Cell::new(true));
-        window.open_alert_dialog(cx, move |alert, window, cx| {
-            if first.replace(false) {
-                name.update(cx, |name, cx| {
-                    name.focus(window, cx);
-                    name.select_all(window, cx);
-                });
-            }
-            let this = this.clone();
-            let session = session.clone();
-            let written = name.clone();
-            let alert = parts::asking(
-                alert,
-                "Rename session",
-                "Only on this device. Without a name, it has the title from its agent.",
-                "Rename",
-                cx,
-            );
-            alert.child(Input::new(&name).aria_label("Name")).on_ok(move |_, window, cx| {
-                let name = written.read(cx).value();
-                let _ = this.update(cx, |this, cx| {
-                    this.shared.kept().rename(&session, &name);
-                    this.sort(true, window, cx);
-                    cx.notify();
-                });
-                true
-            })
+        let this = cx.weak_entity();
+        let about = "Only on this device. Without a name, it has the title from its agent.";
+        let names = (now, session.title.clone().into());
+        parts::ask_for_name("Rename session", about, names, window, cx, move |name, window, cx| {
+            let _ = this.update(cx, |this, cx| {
+                this.shared.kept().rename(&session, &name);
+                this.sort(true, window, cx);
+                cx.notify();
+            });
         });
     }
 

@@ -12,7 +12,7 @@ use std::sync::Arc;
 /// For so many seconds a text stands in the conversation although nobody has taken it. Then it waits on the tray.
 const SOON: i64 = 10;
 
-#[derive(Clone)]
+#[derive(Clone, Default)]
 pub(super) struct Sent {
     nr: i64,
     /// None until it is in the queue.
@@ -158,7 +158,6 @@ impl Drafts {
         let shown = cleaned(&whole(&text, &named, |_| Err(String::new())).unwrap_or_else(|_| text.clone()));
         let sent = Sent {
             nr: self.count,
-            id: None,
             plain: plain(&shown),
             shown,
             text,
@@ -166,12 +165,8 @@ impl Drafts {
             now,
             choice,
             at,
-            after: None,
             near: now,
-            begins: false,
-            seen: false,
-            gone: None,
-            start: None,
+            ..Sent::default()
         };
         self.sent.entry(key.into()).or_default().push_mut(sent)
     }
@@ -321,18 +316,10 @@ impl Drafts {
                 nr: self.count,
                 id: Some(q.id),
                 text: q.text.clone(),
-                named: Vec::new(),
                 shown: q.text.clone(),
                 plain: words,
-                now: false,
-                choice: Choice::default(),
                 at,
-                after: None,
-                near: false,
-                begins: false,
-                seen: false,
-                gone: None,
-                start: None,
+                ..Sent::default()
             });
         }
         // What failed needs the person, and stands on the tray.
@@ -437,20 +424,7 @@ impl Drafts {
 
 /// The row of a text that the queue does not have.
 fn on_tray(sent: &Sent) -> Followup {
-    Followup {
-        id: -sent.nr,
-        text: sent.shown.clone(),
-        from: None,
-        failed: None,
-        unsure: false,
-        sending: true,
-        given: None,
-        hidden: false,
-        editable: false,
-        to: None,
-        at: None,
-        until: None,
-    }
+    Followup { id: -sent.nr, text: sent.shown.clone(), sending: true, ..Followup::default() }
 }
 
 fn free(session: &Session) -> bool {

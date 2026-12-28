@@ -145,7 +145,7 @@ pub(super) fn live(
     window: &Window,
     cx: &App,
 ) -> (AnyElement, Pixels) {
-    let (drawn, place) = (view.read(cx).drawn.clone(), view.read(cx).drawn.clone());
+    let drawn = view.read(cx).drawn.clone();
     let said = said(rows);
     let words: Vec<Row> =
         live.new_words(&said).map(|(key, body)| Row { key, body: body.clone(), ..Row::default() }).collect();
@@ -176,7 +176,6 @@ pub(super) fn live(
             .children(line)
             .children(steps)
             .child(below)
-            .on_prepaint(move |bounds, _, _| place.borrow_mut().live = Some(bounds.top()))
             .into_any_element(),
         space,
     )
