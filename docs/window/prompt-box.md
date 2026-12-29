@@ -50,7 +50,7 @@ One small button with the same words wherever something is only possible in the 
 
 ## Lists, chips and pictures
 
-- `@` opens files and folders, `#` other sessions, `/` the commands and skills that work from here. `+` opens the same lists. Two of our own stand there too and never go to the agent: `/wish` puts the words on the wish list, and `/btw` asks in the [Side chat](right-panel.md#side-chat).
+- `@` opens files and folders, `#` other sessions, `/` the commands and skills that work from here. `+` opens the same lists. Two of our own stand there too and never go to the agent: `/wish` puts the words on the [wish list](right-panel.md#wishes) of this session, and `/btw` asks in the [Side chat](right-panel.md#side-chat).
 - **A sign counts only when it was typed just now where a word begins.** `and/or`, `#123`, a color, `C#` and a pasted text open nothing. The list closes when nothing fits, and then Enter sends as always. Escape closes it.
 - What was chosen is a chip that counts as one letter. The agent gets plain text.
 - Markdown and code have their look while they are written, and the signs stay visible. Pasted code gets fences when it is surely code, and one undo takes them away.
@@ -61,7 +61,7 @@ One small button with the same words wherever something is only possible in the 
 - A page and not a dialog: "What needs doing?", the same box, and the device and the project above it.
 - "Default" is the first choice for the model and the mode, and leaves it to the agent. The last choice is kept for each agent.
 - **A project that nobody chose is never guessed.** "Open folder…" takes any folder of this computer, and "No project" makes a new one ([decision 0032](../adr/0032-tasks-without-a-project.md)).
-- "Add to wishes" stands beside Start. A wish opens here with its words, and new words go into it. It leaves the list once its session runs. A toast has Undo.
+- "Start as a new task" on a wish opens it here with its words, and new words go into it. It leaves its list once the new session runs. A new wish is written in a session, not here.
 - When sessions work in the chosen project, a quiet line says "2 sessions work in this project now". It forbids nothing.
 - With git, "This folder" is chosen at every start, and "New worktree" asks for the branch to begin at.
 - While the agent starts, nothing can be sent twice. When it fails, the text stays with the reason. Leaving the page keeps the text.

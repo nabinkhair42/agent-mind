@@ -1,5 +1,7 @@
 # Wishes are private rows that the person's own devices send each other
 
+**Replaced on 29 December 2026 by [decision 0041](0041-wishes-of-a-session.md):** a wish belongs to a session and runs by itself.
+
 New ideas come while agents work, and starting them at once makes the agents change the same files. The owner asked on 28 December 2026 for a wish list for each project, the same on all of their devices.
 
 A wish is a row of the private table `wish` in `graph.db` (`crates/graph/src/store/wishes.rs`). It is no node, so teammates do not get it and no search finds it. It belongs to a project by its name, and has no provider until it is started.

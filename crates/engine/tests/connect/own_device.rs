@@ -131,42 +131,51 @@ pub fn a_choice_is_the_same_on_both(root: &Path) {
     assert!(!kept.contains("bypassPermissions"), "{kept}");
 }
 
-/// Each writes and changes while the other is away.
+/// Each writes and changes while the other is away. The session is ben's, so only ben's device sends one.
 pub fn the_wish_list_is_the_same_on_both(root: &Path) {
     println!("The wish list:");
     let network = direct();
     let (ana, ben) = (open(root, "ana", &network), open(root, "ben", &network));
+    work(&ben.folders.claude, 2, 3);
     ben.app.join(&ana.app.invite().unwrap()).unwrap();
-    until("they are connected", 20, || [&ana, &ben].iter().all(|one| one.link() == Some(Link::Online)));
+    until("ben's session is there", 20, || ana.sees(2, 3) && ana.link() == Some(Link::Online));
+    let (here, there) = (format!("session:{}", session(2)), format!("session:@1/{}", session(2)));
     let mine = |one: &Computer| one.app.set_mine(&one.app.computers()[1].id.clone(), true).unwrap();
     let wishes = |one: &Computer| one.app.overview().unwrap().wishes;
     let list = |one: &Computer| wishes(one).all.into_iter().map(|wish| wish.text).collect::<Vec<_>>();
     let png = &b"\x89PNG\r\n\x1a\n"[..];
 
-    let picture = ana.app.keep_picture(png).unwrap().unwrap();
-    let (first, _) = ana.app.add_wish("local/shop", &pictures::with("Like this", &[picture])).unwrap();
-    let (second, _) = ana.app.add_wish("local/shop", "Sort by price").unwrap();
-    mine(&ana);
-    std::thread::sleep(Duration::from_secs(4));
-    assert!(list(&ben).is_empty(), "a teammate hears nothing");
+    assert!(ana.app.add_wish(&there, "for a teammate").is_err());
+    let picture = ben.app.keep_picture(png).unwrap().unwrap();
+    let (first, _) = ben.app.add_wish(&here, &pictures::with("Like this", &[picture])).unwrap();
+    let (second, _) = ben.app.add_wish(&here, "Sort by price").unwrap();
     mine(&ben);
-    until("ben has both, in the same order", 40, || list(&ben).len() == 2 && list(&ben)[1] == "Sort by price");
-    let copies = ben.app.copies(&list(&ben)[0]);
+    std::thread::sleep(Duration::from_secs(4));
+    assert!(list(&ana).is_empty(), "a teammate hears nothing");
+    mine(&ana);
+    until("ana has both, in the same order", 40, || list(&ana).len() == 2 && list(&ana)[1] == "Sort by price");
+    let copies = ana.app.copies(&list(&ana)[0]);
     assert_eq!(fs::read(copies[0].1.as_ref().unwrap()).unwrap(), png);
-    assert_eq!(wishes(&ana).at, wishes(&ben).at);
+    assert_eq!((wishes(&ana).at, &wishes(&ana).all[0].session), (wishes(&ben).at, &session(2)));
 
     drop(ben);
     until("ben is offline", 5, || ana.link() == Some(Link::Offline));
     ana.app.drop_wish(&first).unwrap();
-    ana.app.keep_wish(&second, "local/shop", "Sort by price and name").unwrap();
-    ana.app.add_wish("local/site", "from ana").unwrap();
+    ana.app.keep_wish(&second, &there, "", "Sort by price and name").unwrap();
+    ana.app.add_wish(&there, "from ana").unwrap();
+    ana.app.pause_wishes(std::slice::from_ref(&there), true).unwrap();
     drop(ana);
     let ben = open(root, "ben", &network);
-    ben.app.add_wish("local/shop", "from ben").unwrap();
+    ben.app.add_wish(&here, "from ben").unwrap();
     ben.app.move_wish(&second, None).unwrap();
     let ana = open(root, "ana", &network);
     let all = ["from ana", "from ben", "Sort by price and name"];
-    until("nothing is lost", 40, || list(&ana) == all && list(&ben) == all);
+    until("nothing is lost", 40, || list(&ana) == all && list(&ben) == all && wishes(&ben).paused == [session(2)]);
+
+    ana.app.start_wish(&there, &second).unwrap();
+    until("ben's device sends it", 40, || ben.queue(2, false).iter().any(|one| one.0 == "Sort by price and name"));
+    until("it is gone on both", 40, || [&ana, &ben].iter().all(|one| list(one) == all[..2]));
+    assert!(ana.queue(2, true).is_empty());
 }
 
 /// Ben's session has a command that failed and one that goes on. Ana sees both and ends the second one.

@@ -93,7 +93,7 @@ impl Place {
     }
 }
 
-pub const TABS: usize = 9;
+pub const TABS: usize = 10;
 
 /// Another version of AgentMind can have more or fewer of them.
 fn tabs<'de, D: Deserializer<'de>>(from: D) -> Result<[bool; TABS], D::Error> {
@@ -256,6 +256,10 @@ mod tests {
             let layout: Layout = serde_json::from_str(file).unwrap();
             assert_eq!((layout.look, layout.changes_width), (Look::System, width));
         }
+        // Version 0.8.7 had nine tabs, before Wishes.
+        let old: Layout =
+            serde_json::from_str(r#"{"tabs":[true,false,false,false,false,false,false,true,true]}"#).unwrap();
+        assert_eq!(old.tabs, [true, false, false, false, false, false, false, true, true, false]);
         for (name, accent) in Accent::ALL {
             let saved = serde_json::to_string(&Layout { accent, ..Layout::default() }).unwrap();
             assert!(saved.contains(&format!("\"accent\":\"{}\"", name.to_lowercase())), "{saved}");

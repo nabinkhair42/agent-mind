@@ -18,6 +18,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex, PoisonError};
 
 const FILE: &str = "drafts.json";
+/// Behind the id of a session: the key of the wish that is being written there.
+pub const WISH: &str = " wish";
 /// In seconds. So long the session's record may say nothing about another model with which a message left.
 const SHOWS: i64 = 120;
 
@@ -195,9 +197,10 @@ impl Drafts {
 
     pub fn drop_all(&mut self, ids: &[String]) {
         for id in ids {
-            // Also what an edit of one of its messages said.
+            // Also what an edit of one of its messages said, and a wish that was not saved.
             let of = |key: &str| {
-                key.strip_prefix(id.as_str()).is_some_and(|rest| rest.is_empty() || rest.starts_with(" edit "))
+                key.strip_prefix(id.as_str())
+                    .is_some_and(|rest| rest.is_empty() || rest == WISH || rest.starts_with(" edit "))
             };
             self.texts.retain(|key, _| !of(key));
             self.chosen.remove(id);

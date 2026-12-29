@@ -66,6 +66,10 @@ impl Store {
         Ok(!self.kept().archived.contains_key(session) && self.newest(session)? == session)
     }
 
+    pub(super) fn archived(&self) -> BTreeMap<String, i64> {
+        self.kept().archived
+    }
+
     pub(super) fn given(&self) -> BTreeMap<String, String> {
         self.kept().names.into_iter().map(|(session, name)| (session, line(&clean(&name), 120))).collect()
     }

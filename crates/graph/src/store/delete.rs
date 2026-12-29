@@ -2,6 +2,7 @@
 //! agent, so the graph remembers the id and the reader leaves that session out from then on.
 
 use super::Store;
+use super::wishes::drop_wishes_of;
 use crate::steps;
 use rusqlite::{Connection, Result, Transaction, TransactionBehavior};
 
@@ -48,6 +49,7 @@ impl Store {
             tx.execute("INSERT OR REPLACE INTO meta VALUES ('deleted:' || ?1, '1')", [id])?;
             take_out(&tx, id)?;
         }
+        drop_wishes_of(&tx, sessions)?;
         tx.commit()
     }
 }

@@ -72,9 +72,10 @@ pub struct Live {
     /// For the next messages, also of finished sessions. Only the person's own computers hear it. An older one: None.
     #[serde(default)]
     pub choices: Option<Choices>,
-    /// `Store::wishes_at`, for a computer of the same person. None also from an older AgentMind, which has no wishes.
+    /// `Store::wishes_at`, for a computer of the same person. None also from an older AgentMind. Version 0.8.7 says it as
+    /// `wishes`: its wishes belong to projects, so it would show ours wrongly. Without the name each keeps its own (ADR 0041).
     #[serde(default)]
-    pub wishes: Option<i64>,
+    pub wish_lists: Option<i64>,
     /// Its sessions that are a control room. Only the person's own computers hear it. None from an older AgentMind, which
     /// would only hang up when a control room wants something of a session there.
     #[serde(default)]
@@ -266,7 +267,7 @@ pub trait Handler: Send + Sync + 'static {
         Err(NOT_ACCEPTED.into())
     }
 
-    /// Returns `Live::wishes` after it. Only asked for a computer that this one `trusts`.
+    /// Returns `Live::wish_lists` after it. Only asked for a computer that this one `trusts`.
     fn wish(&self, _wish: &Wish, _sender: &Peer) -> Result<i64, String> {
         Err(NOT_ACCEPTED.into())
     }

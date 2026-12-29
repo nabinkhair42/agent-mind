@@ -65,8 +65,10 @@ impl Target {
         match self {
             Self::Session { id, .. } => {
                 // AgentMind takes this one itself.
-                let wish =
-                    Command { name: "wish".into(), about: "Add to the wish list. The agent does not get it.".into() };
+                let wish = Command {
+                    name: "wish".into(),
+                    about: "For later: it goes to this session once that is done.".into(),
+                };
                 let mut all = backend.commands(id)?;
                 all.retain(|command| command.name != wish.name);
                 all.push(wish);

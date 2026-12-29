@@ -46,15 +46,16 @@ impl Column {
 
     pub(super) fn drag(&mut self, y: Pixels, cx: &mut Context<Self>) {
         let Some(lift) = &mut self.lift else { return };
-        let (Some(first), Some(last)) = (self.places.first(), self.places.last()) else { return };
-        let Some(home) = self.places.get(lift.from) else { return };
+        // Those of the project stand below and keep their place.
+        let own = &self.places[..self.own.min(self.places.len())];
+        let (Some(first), Some(last)) = (own.first(), own.last()) else { return };
+        let Some(home) = own.get(lift.from) else { return };
         lift.by = (y - lift.grab).clamp(first.top(), (last.bottom() - lift.height).max(first.top())) - home.top();
         let middle = home.top() + lift.by + lift.height / 2.;
-        lift.to =
-            self.places.iter().enumerate().filter(|(ix, place)| *ix != lift.from && place.center().y < middle).count();
+        lift.to = own.iter().enumerate().filter(|(ix, place)| *ix != lift.from && place.center().y < middle).count();
         // The next one in that direction comes into view, so the way goes on in a long column.
         let ahead = if lift.to < lift.from { lift.to.saturating_sub(1) } else { lift.to + 1 };
-        self.scroll.scroll_to_item(ahead.min(self.places.len() - 1));
+        self.scroll.scroll_to_item(ahead.min(own.len() - 1));
         cx.notify();
     }
 
@@ -69,6 +70,9 @@ impl Column {
     pub(super) fn step(&mut self, down: bool, window: &mut Window, cx: &mut Context<Self>) {
         let Some(from) = self.selected.as_ref().and_then(|id| self.place_of(id, cx)) else { return };
         let count = self.listed(cx).len();
+        if from >= count {
+            return;
+        }
         let to = if down { Some(from + 1).filter(|to| *to < count) } else { from.checked_sub(1) };
         if let Some(to) = to.filter(|_| !self.shared.wishes.read(cx).moves) {
             self.put(from, to, window, cx);

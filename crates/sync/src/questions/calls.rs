@@ -156,7 +156,7 @@ impl Team {
         self.ask(computer, &Ask::Lead { session: session.into(), by: by.into(), act: act.clone() }).await
     }
 
-    /// Returns `Live::wishes` there.
+    /// Returns `Live::wish_lists` there.
     pub async fn wish(&self, computer: &str, wish: Wish) -> Res<i64> {
         self.ask(computer, &Ask::Wish { wish }).await
     }

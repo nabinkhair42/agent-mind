@@ -12,7 +12,6 @@ Every line here is built and has passing tests, unless it says "planned". Tests 
 
 ### Board and sidebar
 
-- [Wishes](adr/0037-wishes.md): ideas for later by project, in a column of their own, the same on all of the person's devices.
 - One card for each session, in the columns Needs you, Working, Ready and Finished (the last 7 days).
 - The board is there with the first picture of the window. The first start says how far the reading of old sessions is.
 - A sidebar on every page, with projects, pins, an archive, unread marks and a card on rest. A session can have a name of its own. All of that counts on this computer only.
@@ -70,7 +69,7 @@ The session page is for reading. It does not edit, stage or undo changes. Only "
 - Give a session work with `agentmind tell`, and hear by itself what came of it. It goes into the running turn where the agent can take it.
 - [The control room](adr/0038-the-control-room.md): one session leads the person's others, in every mode and on every own device. Only a click gives the role.
 - [An agent starts a session](adr/0039-an-agent-starts-a-session.md) with `agentmind start`, after the person saw the task and said yes.
-- An agent can add a wish with `agentmind wish`, and start none.
+- [A session works through its own wish list](adr/0041-wishes-of-a-session.md): when a turn ended well, the top wish goes to it by itself. The person can change, pause and reorder the list on all of their devices. An agent can add one with `agentmind wish`, which starts only after the person allowed it. *Tried with stand-ins only, never with a real session.*
 
 *All of this was tested with stand-ins and made-up devices, not between real sessions.*
 

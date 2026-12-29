@@ -274,7 +274,7 @@ impl Handler for Here {
             leads: Some(store.own_leads().unwrap_or_default()),
             coming: Some(coming),
             choices: Some(self.choices.of_here(|id| store.is_mine(id).unwrap_or(false))),
-            wishes: store.wishes_at().ok(),
+            wish_lists: store.wishes_at().ok(),
             takes_files: true,
             limits,
             version: crate::start::VERSION.into(),

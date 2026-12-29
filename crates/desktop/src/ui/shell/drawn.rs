@@ -44,15 +44,6 @@ impl Shell {
             mine.filter(|s| Column::of(s) != Column::Finished).count()
         });
         let quiet = cx.theme().muted_foreground;
-        // While there is none, its column would only take room.
-        let idle = matches!(&self.overview, Some(Ok(overview)) if !overview.sessions.is_empty())
-            && !self.board.read(cx).has_wishes(cx);
-        let wish = idle.then(|| {
-            let add = parts::quiet("first-wish", "Add a wish").icon(IconName::Plus).text_color(quiet);
-            in_bar(add.on_click(
-                cx.listener(|this, _, window, cx| this.board.update(cx, |board, cx| board.add_wish(window, cx))),
-            ))
-        });
         let content = h_flex()
             .flex_1()
             .min_w_0()
@@ -79,8 +70,7 @@ impl Shell {
                         .on_click(cx.listener(|this, _, window, cx| this.show_board(None, window, cx))),
                 )
             }))
-            .child(div().flex_1())
-            .children(wish);
+            .child(div().flex_1());
         header(content, &self.shared, window, cx).into_any_element()
     }
 
@@ -96,30 +86,28 @@ impl Shell {
             Some(Err(e)) => message("AgentMind cannot read its data", e.clone())
                 .content(EmptyContent::new().child(self.try_again("retry", cx)))
                 .into_any_element(),
-            Some(Ok(overview)) if overview.sessions.is_empty() && !self.board.read(cx).has_wishes(cx) => {
-                match &self.import {
-                    Some(import) => {
-                        let far = import
-                            .progress
-                            .filter(|(_, all)| *all > 0)
-                            .and_then(|_| look(import, false))
-                            .unwrap_or_default();
-                        div()
-                            .id("reading")
-                            .role(Role::Status)
-                            .size_full()
-                            .child(message("Reading your sessions", far))
-                            .into_any_element()
-                    }
-                    None => {
-                        let start = parts::main("first-task", "New task")
-                            .on_click(cx.listener(|this, _, window, cx| this.go(Go::NewTask, window, cx)));
-                        message("No sessions yet", "Start an agent in a project.".into())
-                            .content(EmptyContent::new().child(start))
-                            .into_any_element()
-                    }
+            Some(Ok(overview)) if overview.sessions.is_empty() => match &self.import {
+                Some(import) => {
+                    let far = import
+                        .progress
+                        .filter(|(_, all)| *all > 0)
+                        .and_then(|_| look(import, false))
+                        .unwrap_or_default();
+                    div()
+                        .id("reading")
+                        .role(Role::Status)
+                        .size_full()
+                        .child(message("Reading your sessions", far))
+                        .into_any_element()
                 }
-            }
+                None => {
+                    let start = parts::main("first-task", "New task")
+                        .on_click(cx.listener(|this, _, window, cx| this.go(Go::NewTask, window, cx)));
+                    message("No sessions yet", "Start an agent in a project.".into())
+                        .content(EmptyContent::new().child(start))
+                        .into_any_element()
+                }
+            },
             Some(Ok(_)) => self.board.clone().into_any_element(),
         }
     }
@@ -130,8 +118,7 @@ impl Shell {
             _ if self.writing => self.beside.clone().into_any_element(),
             (None, Some(session)) => session.clone().into_any_element(),
             (None, None) => {
-                let wished = self.board.read(cx).has_wishes(cx);
-                let empty = !matches!(&self.overview, Some(Ok(overview)) if wished || !overview.sessions.is_empty());
+                let empty = !matches!(&self.overview, Some(Ok(overview)) if !overview.sessions.is_empty());
                 // The shortcuts need a focus also while no board is drawn.
                 let focus = self.board.focus_handle(cx);
                 let body = div().flex_1().min_h_0().when(empty, |d| d.track_focus(&focus)).child(self.body(window, cx));

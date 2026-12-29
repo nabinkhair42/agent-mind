@@ -1,5 +1,5 @@
 use super::names::clean_names;
-use super::wishes::clean_wishes;
+use super::wishes::{clean_wishes, take_over};
 use super::{clean_body, triggers};
 use crate::ingest::{Agent, parent_session};
 use crate::store::LATEST_TIME;
@@ -92,6 +92,7 @@ pub(super) fn upgrade(conn: &mut Connection) -> Result<()> {
     }
     tx.execute_batch("DROP INDEX IF EXISTS node_session_scan")?; // It lacked the model.
     upgrade_follow_ups(&tx)?;
+    take_over(&tx)?;
     let ahead = format!("kind IN ('session', 'message', 'commit', 'project', 'file') AND at >= {LATEST_TIME}");
     if tx.query_row(&format!("SELECT EXISTS (SELECT 1 FROM node WHERE {ahead})"), [], |r| r.get(0))? {
         tx.execute_batch(&format!(
@@ -123,6 +124,7 @@ fn upgrade_follow_ups(tx: &Transaction) -> Result<()> {
         ("back", "INTEGER"),
         ("led", "INTEGER"),
         ("began", "INTEGER"),
+        ("wish", "INTEGER"),
     ] {
         if lacks(column)? {
             tx.execute_batch(&format!("ALTER TABLE follow_up ADD COLUMN {column} {kind}"))?;

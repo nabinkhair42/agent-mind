@@ -1,7 +1,7 @@
 //! The page with the words of a wish in it. The draft of a plain task waits meanwhile, and new words go into the wish.
 
 use super::{DRAFT, NewTask, Stage};
-use crate::ui::wishes::{Idea, change, refused};
+use crate::ui::wishes::{change, refused};
 use agentmind_desktop::app::Wish;
 use agentmind_desktop::drafts::whole;
 use gpui_kit::*;
@@ -60,7 +60,7 @@ impl NewTask {
         let (text, named) = (self.chooser.read(cx).whole(cx), self.chooser.read(cx).named(cx));
         let writes = self.stage == Stage::Writing && !text.trim().is_empty();
         let Some(wished) = self.wish.as_mut().filter(|wished| writes && text != wished.was) else { return };
-        let Wish { id, project, .. } = wished.wish.clone();
+        let Wish { id, session, project, .. } = wished.wish.clone();
         if self.shared.wishes.read(cx).get(&id).is_none() {
             // It went away meanwhile, but not what the person writes here now.
             self.wish = None;
@@ -74,7 +74,7 @@ impl NewTask {
             let now = id.clone();
             let ask = move |backend: &agentmind_desktop::app::App| {
                 let text = whole(&text, &named, |id| backend.mention(id, true))?;
-                Ok(((), backend.keep_wish(&now, &project, &text)?))
+                Ok(((), backend.keep_wish(&now, &session, &project, &text)?))
             };
             let Err(why) = change(&shared, ask, cx).await else { return };
             let _ = this.update(cx, |this, _| {
@@ -87,7 +87,7 @@ impl NewTask {
         .detach();
     }
 
-    /// It changed or went away on the board, in another program or on another device.
+    /// It changed or went away in its tab, went to its session, in another program or on another device.
     pub(super) fn follow_wish(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let text = self.chooser.read(cx).whole(cx);
         let Some(wished) = &mut self.wish else { return };
@@ -115,33 +115,5 @@ impl NewTask {
             self.wish = None;
             self.fill(window, cx);
         }
-    }
-
-    /// Whether this page can put its text on the list, and whether there is one to put.
-    pub(super) fn wishes(&self, cx: &App) -> Option<bool> {
-        let text = self.chooser.read(cx).whole(cx);
-        // What another agent goes on with is about now, and no wish for later.
-        let handed = self.shared.drafts().handed.as_ref().is_some_and(|handed| text.contains(&handed.name));
-        let ready = self.stage == Stage::Writing && !text.trim().is_empty() && !self.chooser.read(cx).adding();
-        (!self.forks() && self.wish.is_none() && !handed).then(|| ready && self.folder(cx).is_some())
-    }
-
-    /// `words` are the text without the command.
-    pub(super) fn wish_for(&mut self, words: String, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(project) = self.folder(cx).map(|folder| folder.project.clone()) else { return };
-        let (text, named) = (self.chooser.read(cx).whole(cx), self.chooser.read(cx).named(cx));
-        self.shared.drafts().write(DRAFT, String::new());
-        self.shared.save_drafts(cx);
-        self.fill(window, cx);
-        self.focus(window, cx);
-        let page = cx.weak_entity();
-        let show = move |window: &mut Window, cx: &mut App| {
-            let _ = page.update(cx, |page, cx| {
-                if page.stage == Stage::Writing && page.wish.is_none() {
-                    page.fill(window, cx);
-                }
-            });
-        };
-        self.shared.wish(Idea { project, words, named, from: (DRAFT.into(), text) }, show, window, cx);
     }
 }

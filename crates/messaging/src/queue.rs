@@ -9,7 +9,7 @@ use super::{
 use crate::exchange::{NUMBER, Told, arrives, runs_here};
 use crate::outgoing::LONGEST;
 use agentmind::models::Choice;
-use agentmind::store::{MOST_SAID, Store};
+use agentmind::store::{MOST_SAID, Store, take_wish};
 use agentmind::team::{self, NOT_TYPED, Peer};
 use agentmind::turns::Why;
 use agentmind::usage;
@@ -339,6 +339,50 @@ pub(super) fn insert(
     })
 }
 
+/// The wish leaves its list and stands in the queue in one step, so a crash neither loses it nor sends it twice. False when
+/// it went already or is gone. Only one that the person started ends a pause.
+pub fn run_wish(store: &Store, session: &str, id: &str, by_person: bool) -> Res<bool> {
+    check_session(session)?;
+    if source(store, session)?.is_some_and(|(path, _)| Agent::of_source(&path) == Agent::Cline) {
+        return Err(crate::cline::ELSEWHERE.into());
+    }
+    store.conn.execute_batch(SCHEMA)?;
+    change(store, session, |db| {
+        let Some(text) = take_wish(db, id)? else { return Ok(false) };
+        if by_person {
+            turns::speaks(db, session)?;
+        }
+        let sql = "INSERT INTO follow_up(session, text, at, wish) VALUES (?1, ?2, unixepoch(), iif(?3, NULL, 1))";
+        db.execute(sql, params![session, text, by_person])?;
+        Ok(true)
+    })
+}
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Standstill {
+    Empty,
+    /// The agent is taking one.
+    Leaving,
+    /// Something waits there, or failed and needs the person.
+    Waits,
+}
+
+pub fn standstill(store: &Store, session: &str) -> Res<Standstill> {
+    store.conn.execute_batch(SCHEMA)?;
+    let sql = format!(
+        "SELECT {} OR EXISTS (SELECT 1 FROM follow_up f WHERE session = ?1 AND computer IS NULL AND (status = 'waiting'
+             OR status LIKE 'failed%' AND NOT EXISTS (SELECT 1 FROM follow_up a WHERE a.again = f.id))),
+           EXISTS (SELECT 1 FROM follow_up WHERE session = ?1 AND computer IS NULL AND status IN ('sending', 'given'))",
+        crate::here::waits("?1")
+    );
+    let row = |r: &rusqlite::Row| Ok((r.get::<_, bool>(0)?, r.get::<_, bool>(1)?));
+    Ok(match store.conn.prepare_cached(&sql)?.query_row([session], row)? {
+        (_, true) => Standstill::Leaving,
+        (true, _) => Standstill::Waits,
+        _ => Standstill::Empty,
+    })
+}
+
 /// While the command that asked still waits for the answer, that does not go into the turn that runs it. For SQL.
 const HELD: &str = "(SELECT q.back FROM follow_up q WHERE q.thread = ?6 AND q.mark = ?6 AND q.mark LIKE 'ask:%' AND ?7 LIKE 'answers %' AND q.back > unixepoch())";
 /// Both can write at the same moment, so it is counted in the step that saves. For SQL.
@@ -508,4 +552,28 @@ pub(super) fn check_command(text: &str) -> Res<()> {
     let (name, rest) = command(text).ok_or("This is not a command.")?;
     // The rest is not looked at, and the name makes sure that there is something.
     check(&format!("{name} {rest}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::delivery::catch_up;
+    use agentmind::turns::Why;
+
+    #[test]
+    fn a_wish_ends_no_pause_unless_the_person_starts_it() {
+        let store = Store::open(Path::new(":memory:")).unwrap();
+        store.conn.execute_batch(SCHEMA).unwrap();
+        for (session, by_person) in [("a", false), ("b", true)] {
+            let id = store.add_wish(session, "Dark icons", "").unwrap();
+            assert!(run_wish(&store, session, &id, by_person).unwrap());
+            assert!(!run_wish(&store, session, &id, by_person).unwrap(), "once");
+            // The transcript shows only now that the turn before it was stopped.
+            turns::stops(&store.conn, session, Why::Stopped).unwrap();
+            store.conn.execute("UPDATE turn SET paused = '2026-01-02T03:04:05.000Z'", []).unwrap();
+            catch_up(&store, &mut None, session).unwrap();
+            assert_eq!(goes(&store.conn, session).unwrap(), by_person);
+            assert_eq!(queued(&store, session).unwrap().len(), 1);
+        }
+    }
 }

@@ -33,7 +33,7 @@ pub use pictured::Pictured;
 pub use subscriptions::{Allowance, Other, Span};
 pub use talk::{Answered, Talk};
 pub(crate) use talk::{no_steps, note_old_work};
-pub use wishes::{Wish, Wishes};
+pub use wishes::{Wish, Wishes, wisher};
 pub use work::{GONE, shown_path, whole};
 pub(crate) use work::{branches, changed_files, folder};
 

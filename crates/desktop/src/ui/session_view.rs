@@ -16,6 +16,7 @@ use super::session_menu::{Asked, What};
 use super::talks::{ShowTalk, Talks};
 use super::terminal::Terminals;
 use super::transcript::{Edited, OpenFile, ShowBackground, Transcript};
+use super::wishes::{self, OpenWish};
 use super::{OpenSession, Shared, buttons_at_right, now, still};
 use crate::changes_view::{Arranged, Changes, Unchanged};
 use crate::files_view::FilesView;
@@ -43,6 +44,7 @@ enum Tab {
     Background,
     Aside,
     Talks,
+    Wishes,
 }
 
 pub struct SessionView {
@@ -70,6 +72,7 @@ pub struct SessionView {
     background: Entity<Tasks>,
     aside: Entity<Aside>,
     talks: Entity<Talks>,
+    wishes: Entity<wishes::Column>,
     /// While its tab was opened for this session.
     terminals: Option<(Entity<Terminals>, Subscription)>,
     /// By the number of `Tab`.
@@ -95,6 +98,7 @@ pub struct SessionView {
 
 impl EventEmitter<Asked> for SessionView {}
 impl EventEmitter<OpenSession> for SessionView {}
+impl EventEmitter<OpenWish> for SessionView {}
 
 pub struct CloseTab;
 
@@ -116,6 +120,7 @@ impl SessionView {
         let background = cx.new(|_| Tasks::new(shared.clone()));
         let aside = cx.new(|cx| Aside::new(shared.clone(), transcript.clone(), rich.clone(), window, cx));
         let talks = cx.new(|cx| Talks::new(shared.clone(), transcript.clone(), rich.clone(), cx));
+        let wishes = cx.new(|cx| wishes::Column::new(shared.clone(), window, cx));
         transcript.update(cx, |transcript, _| transcript.talks = Some(talks.clone()));
         composer.update(cx, |composer, _| composer.inside = Some(in_context.clone()));
         let of_file = files.read(cx).rich.files.clone();
@@ -171,6 +176,9 @@ impl SessionView {
             cx.subscribe(&transcript, |_, _, open: &OpenSession, cx| cx.emit(open.clone())),
             cx.subscribe(&talks, |_, _, open: &OpenSession, cx| cx.emit(open.clone())),
             cx.observe(&talks, |_, _, cx| cx.notify()),
+            cx.subscribe(&wishes, |_, _, open: &OpenWish, cx| cx.emit(open.clone())),
+            // Their number stands on the tab.
+            cx.observe(&shared.wishes, |_, _, cx| cx.notify()),
             cx.subscribe_in(&transcript, window, |this, _, ShowTalk(key): &ShowTalk, window, cx| {
                 this.show_tab(Tab::Talks, window, cx);
                 this.talks.update(cx, |talks, cx| talks.open(key.clone(), cx));
@@ -228,6 +236,7 @@ impl SessionView {
             background,
             aside,
             talks,
+            wishes,
             terminals: None,
             panes: cx.new(|_| ResizableState::default()),
             on_changes: false,
@@ -288,6 +297,7 @@ impl SessionView {
         // A shell starts only when somebody asks for it.
         (self.open[Tab::Terminal as usize], self.terminals) = (false, None);
         self.look_in(window, cx);
+        self.list_wishes(window, cx);
         self.rich.card.update(cx, |card, cx| card.put_away(cx));
         self.agents.update(cx, |agents, cx| agents.show(&session, cx));
         self.background.update(cx, |background, cx| background.show(&session, cx));
@@ -305,7 +315,7 @@ impl SessionView {
         &self.composer
     }
 
-    pub fn watch(&mut self, seen: bool, cx: &mut Context<Self>) {
+    pub fn watch(&mut self, seen: bool, window: &mut Window, cx: &mut Context<Self>) {
         self.rich.card.update(cx, |card, cx| card.put_away(cx));
         self.composer.update(cx, |composer, _| composer.seen = seen);
         self.transcript.update(cx, |t, cx| t.watch(seen, cx));
@@ -316,6 +326,7 @@ impl SessionView {
             self.open = layout.tabs;
             self.open[Tab::Terminal as usize] = terminal;
             self.panes = cx.new(|_| ResizableState::default());
+            self.list_wishes(window, cx);
             self.changes.update(cx, |changes, cx| changes.take(layout, cx));
             if self.task.is_none() {
                 self.follow(cx);
@@ -400,6 +411,7 @@ impl SessionView {
             if moved {
                 self.look_in(window, cx);
             }
+            self.list_wishes(window, cx);
             let closed = !self.composer.read(cx).open();
             self.composer.update(cx, |c, cx| c.show(now, window, cx));
             // A session that just started takes text only a moment after its page opened.
@@ -428,6 +440,10 @@ impl SessionView {
         self.agents.update(cx, |agents, cx| agents.show(&self.session, cx));
         self.talks.update(cx, |talks, cx| talks.show(&self.session, cx));
         cx.notify();
+    }
+
+    fn list_wishes(&self, window: &mut Window, cx: &mut Context<Self>) {
+        self.wishes.update(cx, |wishes, cx| wishes.show(self.session.clone(), window, cx));
     }
 
     /// Its files are where it works, and a session can move into a worktree.
@@ -523,6 +539,7 @@ impl Render for SessionView {
                 self.agents.focus_handle(cx),
                 self.aside.focus_handle(cx),
                 self.talks.focus_handle(cx),
+                self.wishes.focus_handle(cx),
             ]
             .into_iter()
             .chain(self.terminals.as_ref().map(|(terminals, _)| terminals.focus_handle(cx)))

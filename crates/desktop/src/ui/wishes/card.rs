@@ -1,11 +1,12 @@
+use super::column::Writes;
 use super::moving::Lifted;
 use super::{Column, Entry, OpenWish};
 use crate::theme;
 use crate::ui::parts::{self, Tone, sign};
 use crate::ui::popup::{At, Item, Row};
 use crate::ui::{MoveEarlier, MoveLater, now, panel, secret};
-use agentmind_desktop::app::Wish;
-use agentmind_desktop::words;
+use agentmind_desktop::app::{App as Backend, Wish};
+use agentmind_desktop::{wishes, words};
 use gpui_kit::assets::IconName;
 use gpui_kit::base::motion::{Transition, transition};
 use gpui_kit::component::tooltip::Tooltip;
@@ -19,15 +20,17 @@ impl Column {
     pub(super) fn card(
         &self,
         ix: usize,
-        count: usize,
         entry: &Entry,
+        next: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> impl IntoElement + use<> {
+    ) -> AnyElement {
         let Entry { wish, pictures, words: said } = entry;
         let list = self.shared.wishes.read(cx);
-        let starts = list.starts.as_ref() == Some(&wish.id);
-        let can_move = count > 1 && !starts && !list.moves;
+        // Also on the way to its session on another device.
+        let starts = list.starts.as_ref() == Some(&wish.id) || wish.now;
+        let (own, count) = (ix < self.own, self.own);
+        let can_move = own && count > 1 && !starts && !list.moves;
         let lifted = self.lift.as_ref().is_some_and(|lift| lift.id == wish.id);
         let selected = self.selected.as_ref() == Some(&wish.id) && self.focus.is_focused(window);
         // Nothing moves in its place, so the card under the pointer stays the same.
@@ -44,20 +47,30 @@ impl Column {
         };
         let theme = cx.theme();
         let quiet = theme.muted_foreground;
-        let project = self.project.is_none().then(|| words::project(&wish.project).to_string());
+        let edited = matches!(&self.writes, Some(Writes::Old(now, _)) if now.id == wish.id);
+        // Its space below goes along, so that the others make room for both.
+        let placed = |card: AnyElement, cx: &Context<Self>| {
+            let this = cx.entity().downgrade();
+            let see = move |bounds, _: &mut Window, cx: &mut App| {
+                drop(this.update(cx, |this, _| this.places.get_mut(ix).map(|place| *place = bounds)))
+            };
+            div().w_full().flex_none().pb(theme::NEAR).child(card).on_prepaint(see).into_any_element()
+        };
+        if edited {
+            return placed(self.field(cx).into_any_element(), cx);
+        }
+        let state = match () {
+            _ if starts => "Starting",
+            _ if next => "Next",
+            _ => "",
+        };
+        let waits = own && !wish.may_run();
         let ago = words::ago(wish.at, now());
         let writer = (!wish.writer.is_empty()).then(|| format!("From {}", wish.writer));
         let pictures = (*pictures > 0).then(|| words::count(*pictures, "picture"));
-        let place = format!("{} of {count}", ix + 1);
-        let label = [
-            Some(said.to_string()),
-            pictures.clone(),
-            project.clone(),
-            Some(ago.clone()),
-            writer.clone(),
-            starts.then(|| "Starting".into()),
-            Some(place),
-        ];
+        let place = own.then(|| format!("{} of {count}", ix + 1));
+        let label =
+            [Some(said.to_string()), pictures.clone(), Some(state.into()), Some(ago.clone()), writer.clone(), place];
         let label = label.into_iter().flatten().filter(|part| !part.is_empty()).collect::<Vec<_>>().join(", ");
         let small = || {
             h_flex().px(theme::NEAR).gap(theme::CLOSE).text_size(theme::SMALL).line_height(px(16.)).text_color(quiet)
@@ -70,6 +83,38 @@ impl Column {
                 .child(Icon::new(IconName::Image).with_size(theme::SMALL_ICON).flex_none())
                 .child(pictures)
         });
+        let id = wish.id.clone();
+        let goes = (own && !waits && !starts && wishes::can_start(&self.session)).then(|| {
+            parts::icon(SharedString::from(format!("start-{id}")), IconName::ArrowUp, "Start now")
+                .size(theme::BADGE)
+                .rounded(theme::SMALL_RADIUS)
+                // Without it the header is as high as with it.
+                .my(px(-2.))
+                .mr(-theme::TIGHT)
+                .on_click(cx.listener({
+                    let id = id.clone();
+                    move |this, _, window, cx| {
+                        cx.stop_propagation();
+                        this.start(id.clone(), window, cx)
+                    }
+                }))
+        });
+        let act = (waits || !own).then(|| {
+            let (name, about) = if own { ("allow", "Allow") } else { ("take", "Add to this session") };
+            let (wish, at) = (wish.clone(), self.session.id.clone());
+            parts::small(parts::normal(SharedString::from(format!("{name}-{id}")), about)).on_click(cx.listener(
+                move |this, _, window, cx| {
+                    cx.stop_propagation();
+                    let (wish, at) = (wish.clone(), at.clone());
+                    let ask = move |backend: &Backend| match own {
+                        true => backend.allow_wish(&wish.id),
+                        false => backend.keep_wish(&wish.id, &at, "", &wish.text),
+                    };
+                    this.ask(ask, window, cx);
+                },
+            ))
+        });
+        let theme = cx.theme();
         let card = panel::tray(cx)
             .id(ElementId::Name(wish.id.clone().into()))
             .role(Role::Button)
@@ -87,8 +132,9 @@ impl Column {
                     .pt(px(5.))
                     .pb(px(7.))
                     .child(self.mark(starts, can_move, lifted, cx))
-                    .child(div().flex_1().min_w_0().truncate().children(project))
-                    .child(div().flex_none().font_features(theme::numbers()).child(ago)),
+                    .child(div().flex_1().min_w_0().truncate().child(state))
+                    .child(div().flex_none().font_features(theme::numbers()).child(ago))
+                    .children(goes),
             )
             .child(
                 panel::surface(cx)
@@ -99,12 +145,18 @@ impl Column {
                     .children(said)
                     .children(pictures),
             )
-            .children(writer.map(|writer| {
-                small()
-                    .pt(px(7.))
-                    .pb(theme::TIGHT)
-                    .child(div().flex_1().min_w_0().child(secret::line("writer", &writer, cx)))
-            }))
+            .when(writer.is_some() || act.is_some(), |d| {
+                d.child(
+                    small()
+                        .min_h(theme::QUEUE_ROW)
+                        .pt(theme::TIGHT)
+                        .when(act.is_some(), |d| d.pr(px(0.)))
+                        .child(
+                            div().flex_1().min_w_0().children(writer.map(|writer| secret::line("writer", &writer, cx))),
+                        )
+                        .children(act),
+                )
+            })
             .when(selected, |d| {
                 d.child(div().absolute().inset_0().rounded(theme::TRAY_RADIUS).border_2().border_color(theme.ring))
             });
@@ -117,27 +169,27 @@ impl Column {
                 })
             })
             .when(!starts, |d| {
-                let (id, wish) = (wish.id.clone(), wish.clone());
-                d.on_click(cx.listener(move |this, _, _, cx| {
-                    this.selected = Some(id.clone());
-                    cx.emit(OpenWish(wish.clone()));
-                }))
-                .on_mouse_down(MouseButton::Right, {
-                    let id = entry.wish.id.clone();
-                    cx.listener(move |this, event: &MouseDownEvent, window, cx| {
-                        // The column behind would take the keyboard back.
-                        window.prevent_default();
-                        cx.stop_propagation();
-                        this.menu_of(id.clone(), event.position, window, cx);
-                    })
-                })
+                let id = wish.id.clone();
+                d.on_click(cx.listener(move |this, _, window, cx| this.edit(&id, window, cx))).on_mouse_down(
+                    MouseButton::Right,
+                    {
+                        let id = entry.wish.id.clone();
+                        cx.listener(move |this, event: &MouseDownEvent, window, cx| {
+                            // The column behind would take the keyboard back.
+                            window.prevent_default();
+                            cx.stop_propagation();
+                            this.menu_of(id.clone(), event.position, window, cx);
+                        })
+                    },
+                )
             });
         let card = if lifted { deferred(card).into_any_element() } else { card.into_any_element() };
-        // Its space below goes along, so that the others make room for both.
-        div().w_full().flex_none().pb(theme::NEAR).child(card).on_prepaint({
-            let this = cx.entity().downgrade();
-            move |bounds, _, cx| drop(this.update(cx, |this, _| this.places.get_mut(ix).map(|place| *place = bounds)))
-        })
+        placed(card, cx)
+    }
+
+    fn start(&self, id: String, window: &mut Window, cx: &mut Context<Self>) {
+        let session = self.session.id.clone();
+        self.ask(move |backend| backend.start_wish(&session, &id), window, cx);
     }
 
     fn mark(&self, starts: bool, can_move: bool, lifted: bool, cx: &App) -> AnyElement {
@@ -190,35 +242,29 @@ impl Column {
 }
 
 fn rows(this: &Entity<Column>, wish: Wish, cx: &mut App) -> Vec<Row> {
-    let shared = this.read(cx).shared.clone();
-    let projects = this.read(cx).projects(cx).into_iter().filter(|project| *project != wish.project);
-    let beside = projects.map(|project| {
-        let (shared, wish) = (shared.clone(), wish.clone());
-        let name = words::project(&project).to_string();
-        Row::Item(Item::new(name, IconName::Folder, move |window, cx| {
-            shared.put_wish(wish.clone(), Some(project.clone()), window, cx)
+    let column = this.read(cx);
+    let (shared, session) = (column.shared.clone(), column.session.clone());
+    let (goes, id) = (wish.may_run() && wishes::can_start(&session), wish.id.clone());
+    let (open, begin, task) = (this.clone(), this.clone(), this.clone());
+    let (edited, started) = (id.clone(), id.clone());
+    let project = session.project.clone();
+    let mut rows = vec![Row::Item(Item {
+        letter: Some("E"),
+        ..Item::new("Edit", IconName::Pencil, move |window, cx| {
+            open.update(cx, |this, cx| this.edit(&edited, window, cx))
+        })
+    })];
+    rows.extend(goes.then(|| {
+        Row::Item(Item::new("Start now", IconName::ArrowUp, move |window, cx| {
+            begin.update(cx, |this, cx| this.start(started.clone(), window, cx))
         }))
-    });
-    let beside: Vec<_> = beside.collect();
-    let (open, edited, lost) = (this.clone(), wish.clone(), wish);
-    vec![
-        Row::Item(Item {
-            letter: Some("E"),
-            ..Item::new("Edit", IconName::Pencil, move |_, cx| {
-                open.update(cx, |_, cx| cx.emit(OpenWish(edited.clone())))
-            })
-        }),
-        Row::Item(Item {
-            name: "Move to".into(),
-            icon: Some(Box::new(IconName::Folder.into())),
-            off: beside.is_empty(),
-            beside,
-            find: Some("Find a project"),
-            ..Item::default()
-        }),
-        Row::Rule,
-        Row::Item(Item::new("Delete", IconName::Trash, move |window, cx| {
-            shared.put_wish(lost.clone(), None, window, cx)
+    }));
+    rows.extend([
+        Row::Item(Item::new("Start as a new task", IconName::Plus, move |_, cx| {
+            task.update(cx, |_, cx| cx.emit(OpenWish { id: id.clone(), project: project.clone() }))
         })),
-    ]
+        Row::Rule,
+        Row::Item(Item::new("Delete", IconName::Trash, move |window, cx| shared.delete_wish(wish.clone(), window, cx))),
+    ]);
+    rows
 }

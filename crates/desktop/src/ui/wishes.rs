@@ -1,16 +1,17 @@
-//! The wish list in memory, for every page that changes it, and its column on the board.
+//! The wish lists in memory, for every page that changes them, and the tab of a session with its own.
 
 mod card;
 mod column;
 mod moving;
 
-pub use column::{Column, Leave, OpenWish};
+pub use column::{Column, OpenWish};
 
 use super::Shared;
 use super::parts::{Toast, Tone};
 use agentmind_desktop::app::{App as Backend, Reply, Wish, Wishes};
 use agentmind_desktop::drafts::{Mentioned, whole};
-use agentmind_desktop::wishes::shown;
+use agentmind_desktop::graph::Session;
+use agentmind_desktop::wishes::{chat, shown};
 use agentmind_desktop::words;
 use gpui_kit::*;
 use std::rc::Rc;
@@ -28,6 +29,7 @@ pub struct Entry {
 pub struct List {
     at: i64,
     all: Vec<Rc<Entry>>,
+    paused: Vec<String>,
     /// The one whose session is about to start.
     pub starts: Option<String>,
     /// One is on its way to another place, and the next move has to wait.
@@ -42,7 +44,8 @@ impl List {
                 let (pictures, words) = shown(&wish.text);
                 Rc::new(Entry { wish, pictures, words: words.into() })
             };
-            (self.at, self.all) = (now.at, now.all.into_iter().map(entry).collect());
+            (self.at, self.paused) = (now.at, now.paused);
+            self.all = now.all.into_iter().map(entry).collect();
             cx.notify();
         }
     }
@@ -51,15 +54,26 @@ impl List {
         self.all.iter().map(|entry| &entry.wish).find(|wish| wish.id == id)
     }
 
-    /// None is all projects.
-    pub fn of(&self, project: Option<&str>) -> Vec<Rc<Entry>> {
-        self.all.iter().filter(|entry| project.is_none_or(|project| entry.wish.project == project)).cloned().collect()
+    /// With those of the earlier sessions of its chat.
+    pub fn of(&self, session: &Session) -> Vec<Rc<Entry>> {
+        self.all.iter().filter(|entry| chat(session).any(|id| id == entry.wish.session)).cloned().collect()
+    }
+
+    /// Those of version 0.8.7, which belong to no session.
+    fn of_project(&self, project: &str) -> Vec<Rc<Entry>> {
+        let fits = |wish: &Wish| wish.session.is_empty() && wish.project == project;
+        self.all.iter().filter(|entry| fits(&entry.wish)).cloned().collect()
+    }
+
+    fn is_paused(&self, session: &Session) -> bool {
+        chat(session).any(|id| self.paused.iter().any(|paused| paused == id))
     }
 }
 
 /// A text on its way to the list. It goes back to its draft when it was not saved, and with Undo.
 pub struct Idea {
-    pub project: String,
+    /// As the graph here knows it.
+    pub session: String,
     pub words: String,
     pub named: Vec<Mentioned>,
     /// The key of the draft, and all that stood in the box.
@@ -80,13 +94,13 @@ pub async fn change<T: Send + 'static>(
 
 async fn save(
     shared: &Shared,
-    project: String,
+    session: String,
     words: String,
     named: Vec<Mentioned>,
     cx: &mut AsyncWindowContext,
 ) -> Reply<String> {
     let add =
-        move |backend: &Backend| backend.add_wish(&project, &whole(&words, &named, |id| backend.mention(id, true))?);
+        move |backend: &Backend| backend.add_wish(&session, &whole(&words, &named, |id| backend.mention(id, true))?);
     change(shared, add, cx).await
 }
 
@@ -98,10 +112,10 @@ impl Shared {
     /// `show` draws the draft again, where it is on the screen.
     pub fn wish(&self, idea: Idea, show: impl Fn(&mut Window, &mut App) + 'static, window: &mut Window, cx: &mut App) {
         let shared = self.clone();
-        let Idea { project, words, named, from: (key, text) } = idea;
+        let Idea { session, words, named, from: (key, text) } = idea;
         window
             .spawn(cx, async move |cx| {
-                let added = save(&shared, project, words, named, cx).await;
+                let added = save(&shared, session, words, named, cx).await;
                 if added.is_err() {
                     shared.drafts().give_back(&key, &text);
                 }
@@ -142,27 +156,23 @@ impl Shared {
             .detach();
     }
 
-    /// Moves it to a project, or deletes it.
-    fn put_wish(&self, wish: Wish, to: Option<String>, window: &mut Window, cx: &mut App) {
-        let title = to.as_deref().map_or("Wish deleted".into(), |to| format!("Moved to {}", words::project(to)));
-        let (shared, now) = (self.clone(), wish.clone());
+    fn delete_wish(&self, wish: Wish, window: &mut Window, cx: &mut App) {
+        let shared = self.clone();
         window
             .spawn(cx, async move |cx| {
-                let ask = move |backend: &Backend| match to {
-                    Some(project) => Ok(((), backend.keep_wish(&now.id, &project, &now.text)?)),
-                    None => Ok(((), backend.drop_wish(&now.id)?)),
-                };
-                let done = change(&shared, ask, cx).await;
+                let id = wish.id.clone();
+                let done = change(&shared, move |backend| Ok(((), backend.drop_wish(&id)?)), cx).await;
                 let _ = cx.update(|window, cx| {
                     if let Err(why) = done {
-                        return refused("The wish was not changed", &why, window, cx);
+                        return refused("The wish was not deleted", &why, window, cx);
                     }
                     let undo = move |window: &mut Window, cx: &mut App| {
                         let was = wish.clone();
-                        let ask = move |backend: &Backend| backend.keep_wish(&was.id, &was.project, &was.text);
+                        let ask =
+                            move |backend: &Backend| backend.keep_wish(&was.id, &was.session, &was.project, &was.text);
                         shared.change_wishes(ask, window, cx);
                     };
-                    Toast::new(TOAST, Tone::Good, title).act("Undo", undo).show(window, cx);
+                    Toast::new(TOAST, Tone::Good, "Wish deleted").act("Undo", undo).show(window, cx);
                 });
             })
             .detach();

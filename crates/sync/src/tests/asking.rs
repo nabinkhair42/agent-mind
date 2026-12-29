@@ -34,7 +34,7 @@ async fn requests_reach_one_computer_once() {
             limits: Vec::new(),
             choices: None,
             leads: None,
-            wishes: None,
+            wish_lists: None,
             shows: Some(false),
             system: Some(String::new()),
             coming: None,
@@ -196,7 +196,10 @@ async fn a_mode_goes_only_to_a_computer_that_calls_this_one_its_own() {
     assert_eq!(leads.map(|leads| leads.is_some()), [true, false], "only for the person's own device");
     let act = agentmind::store::Act::Stop;
     assert!(dan.lead(&ana.id(), "done", "s", &act).await.is_err());
-    assert_eq!((cat.live(&ana.id()).await.unwrap().wishes, dan.live(&ana.id()).await.unwrap().wishes), (Some(9), None));
+    assert_eq!(
+        (cat.live(&ana.id()).await.unwrap().wish_lists, dan.live(&ana.id()).await.unwrap().wish_lists),
+        (Some(9), None)
+    );
 
     // What runs in the background: the outputs of those that are asked for, and never where they lie.
     let open = ["one".to_string()];

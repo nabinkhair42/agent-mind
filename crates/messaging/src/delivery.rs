@@ -308,7 +308,7 @@ pub(super) fn caught_up(store: &Store, own: &mut Option<Store>, session: &str) -
 fn spoke(store: &Store, session: &str) -> Res<()> {
     let sql = format!(
         "UPDATE turn SET go_on = said.at FROM (SELECT max(at) AS at FROM follow_up
-           WHERE session = ?1 AND status = 'waiting' AND computer IS NULL AND (NOT {THEIRS} AND told IS NULL OR again IS NOT NULL)) AS said
+           WHERE session = ?1 AND status = 'waiting' AND computer IS NULL AND wish IS NULL AND (NOT {THEIRS} AND told IS NULL OR again IS NOT NULL)) AS said
          WHERE session = ?1 AND coalesce(why, '') <> 'credit' AND said.at > max(unixepoch(paused), coalesce(go_on, 0))"
     );
     store.conn.prepare_cached(&sql)?.execute([session])?;

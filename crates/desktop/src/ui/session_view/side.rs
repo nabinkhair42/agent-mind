@@ -140,7 +140,7 @@ impl SessionView {
             Tab::Agents | Tab::Talks => true,
             Tab::Context => self.in_context.read(cx).holds(),
             Tab::Background => self.background.read(cx).holds(),
-            Tab::Terminal | Tab::Aside => false,
+            Tab::Terminal | Tab::Aside | Tab::Wishes => false,
         };
         match self.place(self.detail.as_ref().filter(|_| holds)?) {
             Place::Elsewhere { why, .. } => Some(shown_path(&why)),
@@ -344,6 +344,7 @@ impl SessionView {
             (Some(Tab::Background), _) => self.background.clone().into_any_element(),
             (Some(Tab::Aside), _) => still(&self.aside, window),
             (Some(Tab::Talks), _) => self.talks.clone().into_any_element(),
+            (Some(Tab::Wishes), _) => self.wishes.clone().into_any_element(),
         };
         // The page header ends with a line here too, where it goes over the panel.
         let below = bar.is_some() && (self.narrow(window) || buttons_at_right(window, cx));
@@ -368,7 +369,7 @@ impl SessionView {
     }
 
     pub fn write(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.watch(true, cx);
+        self.watch(true, window, cx);
         (self.on_changes, self.whole, self.unread) = (false, false, true);
         self.follow_task(window, cx);
         self.focus(window, cx);

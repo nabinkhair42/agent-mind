@@ -22,6 +22,7 @@ use agentmind::store::{Store, clip, held};
 use agentmind::turns;
 use agentmind::{pictures, secrets, steps};
 use agentmind_messaging as messaging;
+use agentmind_messaging::facts::GoesOn;
 #[cfg(test)]
 use agentmind_messaging::facts::Source;
 #[cfg(test)]
@@ -65,6 +66,8 @@ pub struct Agents {
     awake: AtomicBool,
     /// None when the person does not want that.
     after_reset: Mutex<Option<i64>>,
+    /// The wishes that a person edits now, or starts as a new task. The list waits for them meanwhile.
+    pub held_wishes: Mutex<HashSet<String>>,
     /// By the agent's own id, when each has credit again.
     resumes: Mutex<BTreeMap<String, i64>>,
 }
@@ -243,6 +246,28 @@ impl Agents {
                 }
             }
         }
+    }
+
+    /// Whether nobody can say now what a session does that no answer names as open.
+    pub fn unknown(&self, store: &Store, session: &str) -> bool {
+        self.does(store, session) == messaging::Does::Unknown
+    }
+
+    /// Whether a session of this device takes a message now, or begins again with one.
+    pub fn takes(&self, store: &Store, session: &str) -> Res<bool> {
+        let node = format!("session:{session}");
+        if let Some(open) = self.keeper.open(&node) {
+            return Ok(open.can_send);
+        }
+        let Some(path) = steps::transcript(&store.conn, &node)?.0 else { return Ok(false) };
+        let agent = Agent::of_source(&path);
+        if messaging::facts::takes_nothing(agent) || store.never_goes_on(&node)?.is_some() {
+            return Ok(false);
+        }
+        Ok(match messaging::facts::way_on(agent, messaging::runs_itself(store, session)?) {
+            GoesOn::Alone(_) => messaging::starts_again(store, session)?,
+            GoesOn::Together(_) => self.goes_on(agent) == Some(Ok(true)),
+        })
     }
 
     /// The sessions here whose follow-ups wait although the session is free. `live` is what `Keeper::live` returned.

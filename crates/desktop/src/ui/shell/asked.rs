@@ -145,7 +145,7 @@ impl Shell {
         let ids = with_earlier(sessions);
         self.drop_tabs(&ids, cx);
         if self.session.as_ref().is_some_and(|open| ids.contains(&open.read(cx).session().id)) {
-            if self.writing { self.leave(cx) } else { self.show_board(self.project.clone(), window, cx) }
+            if self.writing { self.leave(window, cx) } else { self.show_board(self.project.clone(), window, cx) }
         }
     }
 
@@ -331,7 +331,8 @@ impl Shell {
     }
 
     fn delete(&mut self, session: Arc<Session>, window: &mut Window, cx: &mut Context<Self>) {
-        let about = words::deleting(&session, self.shared.backend.computers().len() > 1);
+        let wishes = self.shared.wishes.read(cx).of(&session).len();
+        let about = words::deleting(&session, self.shared.backend.computers().len() > 1, wishes);
         let this = cx.weak_entity();
         window.open_alert_dialog(cx, move |alert, _, cx| {
             let (this, session) = (this.clone(), session.clone());
@@ -345,7 +346,9 @@ impl Shell {
     fn delete_all(&mut self, project: &str, window: &mut Window, cx: &mut Context<Self>) {
         let sessions = all_of(What::DeleteAll, project, &self.shared);
         let left = self.listed.iter().filter(|s| s.project == project).count().saturating_sub(sessions.len());
-        let about = words::deleting_all(project, left, self.shared.backend.computers().len() > 1);
+        let list = self.shared.wishes.read(cx);
+        let wishes = sessions.iter().map(|session| list.of(session).len()).sum();
+        let about = words::deleting_all(project, left, self.shared.backend.computers().len() > 1, wishes);
         let title = format!("Delete {}?", words::count(sessions.len(), "session"));
         let this = cx.weak_entity();
         window.open_alert_dialog(cx, move |alert, _, cx| {

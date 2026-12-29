@@ -1,6 +1,6 @@
 use super::{DRAFT, Ended, NewTask, PATIENCE, Stage};
 use crate::ui::now;
-use agentmind_desktop::app::{App as Backend, HERE, RUNNING, Reply};
+use agentmind_desktop::app::{App as Backend, HERE, RUNNING, Reply, Wish};
 use agentmind_desktop::drafts::whole;
 use agentmind_desktop::task::{self, ALONE, NO_PROJECT};
 use agentmind_desktop::{wishes, words};
@@ -17,12 +17,9 @@ impl NewTask {
         }
         let Some(agent) = self.with(cx) else { return };
         let text = self.chooser.read(cx).whole(cx);
-        if let Some(words) = wishes::asked(&text).filter(|_| self.wishes(cx).is_some()) {
-            if words.is_empty() {
-                self.told = Some(Err("Write the wish after /wish.".into()));
-                return cx.notify();
-            }
-            return self.wish_for(words.to_string(), window, cx);
+        if wishes::asked(&text).is_some() {
+            self.told = Some(Err("A wish belongs to a session. Start the task first, then write /wish there.".into()));
+            return cx.notify();
         }
         type Begin = Box<dyn FnOnce(&Backend, &str) -> Reply<String> + Send>;
         let (project, begin): (String, Begin) = match &self.from.now {
@@ -56,7 +53,7 @@ impl NewTask {
         let handed = shared.drafts().handed.as_ref().map(|handed| handed.id.clone());
         let wish = self.wish.as_mut().map(|wished| {
             (wished.was, wished.saving) = (text.clone(), Task::ready(()));
-            (wished.wish.id.clone(), wished.wish.project.clone())
+            wished.wish.clone()
         });
         let wished = wish.is_some();
         if !wished {
@@ -65,7 +62,7 @@ impl NewTask {
             shared.save_drafts(cx);
         }
         shared.wishes.update(cx, |list, cx| {
-            list.starts = wish.as_ref().map(|(id, _)| id.clone());
+            list.starts = wish.as_ref().map(|wish| wish.id.clone());
             cx.notify();
         });
         cx.spawn_in(window, async move |this, cx| {
@@ -84,9 +81,15 @@ impl NewTask {
                         Err(why) => return (Err(why), None),
                     };
                     // New words are safe also when the start fails, and the wish goes only once its session runs.
-                    let kept = wish.as_ref().and_then(|(id, project)| backend.keep_wish(id, project, &text).ok());
+                    let keep = |wish: &Wish| {
+                        backend.hold_wish(&wish.id, true);
+                        backend.keep_wish(&wish.id, &wish.session, &wish.project, &text).ok()
+                    };
+                    let kept = wish.as_ref().and_then(keep);
                     let started = begin(&backend, &text);
-                    let gone = wish.filter(|_| runs(&started)).and_then(|(id, _)| backend.drop_wish(&id).ok());
+                    let gone =
+                        wish.as_ref().filter(|_| runs(&started)).and_then(|wish| backend.drop_wish(&wish.id).ok());
+                    wish.iter().for_each(|wish| backend.hold_wish(&wish.id, false));
                     (started, gone.or(kept))
                 })
                 .await;

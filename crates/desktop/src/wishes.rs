@@ -1,11 +1,11 @@
 //! What the window decides about the wish list.
 
-use crate::graph::Session;
+use crate::app::{Wish, wisher};
+use crate::graph::{Paused, Session, State};
+use crate::mention;
 use crate::pictures::{noted, split};
 use crate::task::NO_PROJECT;
-use crate::words::{self, Notice};
-use crate::{app::Wish, mention};
-use std::collections::HashSet;
+use crate::words::{self, Notice, sending};
 use std::sync::Arc;
 
 /// More letters than a card has room for.
@@ -24,13 +24,53 @@ pub fn asked(text: &str) -> Option<&str> {
     (rest.is_empty() || rest.starts_with(char::is_whitespace)).then(|| rest.trim())
 }
 
-/// Every project that a wish can be for, the latest first.
-pub fn projects(sessions: &[Arc<Session>], wishes: &[&Wish]) -> Vec<String> {
-    let names = sessions.iter().map(|s| &s.project).chain(wishes.iter().map(|wish| &wish.project));
-    let mut seen = HashSet::from([NO_PROJECT]);
-    let mut all: Vec<String> = names.filter(|name| seen.insert(name)).cloned().collect();
-    all.push(NO_PROJECT.into());
-    all
+/// Not a session of a teammate, who never gets any.
+pub fn has_list(session: &Session) -> bool {
+    session.computer.is_none() || session.system.is_some()
+}
+
+/// The ids of a chat as `Wish::session` has them.
+pub fn chat(session: &Session) -> impl Iterator<Item = &str> {
+    std::iter::once(&session.id).chain(&session.earlier).map(|id| wisher(id))
+}
+
+/// Whether a wish can go now: the session rests, and takes a message.
+pub fn can_start(session: &Session) -> bool {
+    let rests = matches!(session.state, State::Ready | State::Closed | State::Limit | State::Failed);
+    rests && session.agents_working == 0 && sending(session).is_ok()
+}
+
+/// What the list does next, or what it waits for. None for an empty one.
+pub fn next(session: &Session, wishes: &[&Wish], paused: bool) -> Option<String> {
+    if wishes.is_empty() {
+        return None;
+    }
+    if let Err(why) = sending(session) {
+        return Some(why);
+    }
+    if session.state == State::Elsewhere {
+        return Some(format!(
+            "The next one starts when {} is online.",
+            words::computer(session).unwrap_or("its device")
+        ));
+    }
+    if let Some(why) = session.blocked.as_ref().filter(|_| !session.is_closed()) {
+        return Some(why.clone());
+    }
+    let says = match &session.paused {
+        _ if paused => "Paused. Nothing starts by itself.",
+        _ if !wishes.iter().any(|wish| wish.may_run()) => "Nothing starts before you allow it.",
+        _ if session.failed.is_some() => "Waits, because a message was not delivered.",
+        _ if session.state == State::NeedsYou => "Waits, because the session needs you.",
+        _ if session.works() => "The next one starts when this turn ends.",
+        Some(Paused::Stopped) => "Waits, because you stopped the session.",
+        Some(Paused::Error) => "Waits, because the session stopped with an error.",
+        Some(Paused::Credit { .. }) => "Waits, because the session is out of credit.",
+        None if session.agents_working > 0 => "The next one starts when its agents are done.",
+        None if session.queued > 0 => "The next one starts after the message that waits.",
+        None => "The next one starts after the next turn.",
+    };
+    Some(says.into())
 }
 
 /// Who works in this project now, for a person who is about to start one more there.
@@ -52,7 +92,7 @@ pub fn working(project: &str, sessions: &[Arc<Session>]) -> Option<Notice> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::graph::State;
+    use crate::graph::Agent;
 
     #[test]
     fn only_the_command_itself_is_a_wish() {
@@ -82,6 +122,29 @@ mod tests {
         assert_eq!((said.short.as_str(), said.whole.as_str()), ("2 sessions work in this project now", "Cart\nCoupon"));
         assert_eq!(working("blog", &all).unwrap().short, "1 session works in this project now");
         assert!(working("none", &all).is_none());
-        assert_eq!(projects(&all, &[]), ["shop", "blog", NO_PROJECT]);
+    }
+
+    #[test]
+    fn the_tab_says_what_comes_next_and_what_it_waits_for() {
+        let rests =
+            Session { id: "session:a".into(), agent: Some(Agent::Claude), state: State::Ready, ..Session::default() };
+        let mine = Wish { session: "a".into(), text: "Dark icons".into(), ..Wish::default() };
+        let theirs = Wish { writer: "Cart".into(), ..mine.clone() };
+        let says = |session: &Session| next(session, &[&theirs, &mine], false).unwrap();
+        assert_eq!(next(&rests, &[], true), None);
+        assert_eq!(says(&rests), "The next one starts after the next turn.");
+        assert_eq!(next(&rests, &[&mine], true).unwrap(), "Paused. Nothing starts by itself.");
+        assert_eq!(next(&rests, &[&theirs], false).unwrap(), "Nothing starts before you allow it.");
+        let works = Session { state: State::Working, ..rests.clone() };
+        assert_eq!(says(&works), "The next one starts when this turn ends.");
+        let stopped = Session { paused: Some(Paused::Stopped), ..rests.clone() };
+        assert!(says(&stopped).contains("you stopped") && can_start(&stopped));
+        assert!(says(&Session { failed: Some("made up".into()), ..rests.clone() }).contains("not delivered"));
+        // Nothing can be sent there, and the reason is the one of the prompt box.
+        let cline = Session { agent: Some(Agent::Cline), ..rests.clone() };
+        assert_eq!(says(&cline), sending(&cline).unwrap_err());
+        assert_eq!([can_start(&rests), can_start(&works), can_start(&cline)], [true, false, false]);
+        let there = Session { computer: Some("Ben".into()), ..rests };
+        assert!(!has_list(&there) && has_list(&Session { system: Some(String::new()), ..there }));
     }
 }

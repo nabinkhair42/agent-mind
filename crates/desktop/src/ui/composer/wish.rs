@@ -1,7 +1,8 @@
-//! `/wish` in the box puts its words on the wish list. The agent never gets them.
+//! `/wish` in the box puts its words on the wish list of the session. The agent never gets them.
 
 use super::Composer;
 use crate::ui::wishes::Idea;
+use agentmind_desktop::wishes;
 use gpui_kit::*;
 
 impl Composer {
@@ -18,7 +19,11 @@ impl Composer {
             self.shared.drafts().trouble(&id, "Write the wish after /wish.".into());
             return cx.notify();
         }
-        let Some(project) = self.session.as_ref().map(|session| session.project.clone()) else { return };
+        let Some(session) = self.session.clone() else { return };
+        if !wishes::has_list(&session) {
+            self.shared.drafts().trouble(&id, "Only the sessions of your own devices have a wish list.".into());
+            return cx.notify();
+        }
         let named = self.chooser.read(cx).named(cx);
         self.shared.drafts().forgive(&id);
         if self.edited().is_some() {
@@ -39,7 +44,7 @@ impl Composer {
                 }
             });
         };
-        self.shared.wish(Idea { project, words, named, from: (id, text) }, show, window, cx);
+        self.shared.wish(Idea { session: session.id.clone(), words, named, from: (id, text) }, show, window, cx);
     }
 }
 
@@ -82,9 +87,9 @@ mod tests {
             cx.run_until_parked();
         }
         composer.read_with(cx, |composer, cx| {
-            let all = composer.shared.wishes.read(cx).of(None);
-            let all: Vec<_> = all.iter().map(|entry| (&*entry.wish.project, &*entry.wish.text)).collect();
-            assert_eq!(all, [("shop", "Dark icons\nfor all")]);
+            let all = composer.shared.wishes.read(cx).of(composer.session.as_ref().unwrap());
+            let all: Vec<_> = all.iter().map(|entry| (&*entry.wish.session, &*entry.wish.text)).collect();
+            assert_eq!(all, [("a", "Dark icons\nfor all")]);
         });
         let _ = std::fs::remove_dir_all(data);
     }

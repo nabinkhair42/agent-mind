@@ -385,12 +385,12 @@ mod tests {
         };
         cx.update(gpui_kit::init);
         shared.drafts().write(DRAFT, "Fix the cart".into());
-        let (id, now) = shared.backend.add_wish("shop", "Dark icons").unwrap();
+        let (id, now) = shared.backend.add_wish("session:a", "Dark icons").unwrap();
         shared.wishes.update(cx, |list, cx| list.take(now, cx));
         let kept = shared.clone();
         let (task, cx) = cx.add_window_view(|window, cx| NewTask::new(shared, window, cx));
         let on_list = |cx: &mut VisualTestContext| {
-            kept.wishes.read_with(cx, |list, _| list.get(&id).map(|wish| (wish.project.clone(), wish.text.clone())))
+            kept.wishes.read_with(cx, |list, _| list.get(&id).map(|wish| (wish.session.clone(), wish.text.clone())))
         };
         task.update_in(cx, |task, window, cx| {
             task.begin_in("shop".into(), None, Some(id.clone()), window, cx);
@@ -421,7 +421,7 @@ mod tests {
             task.go_on_from(None, window, cx);
             assert_eq!(task.words(cx), "Fix the cart", "the draft waited");
         });
-        let was = Some(("shop".to_string(), "Dark icons for all".to_string()));
+        let was = Some(("a".to_string(), "Dark icons for all".to_string()));
         assert_eq!(on_list(cx), was, "it is still on the list, with the new words");
         // New words are saved a moment after the last letter, and one that is gone leaves the page.
         task.update_in(cx, |task, window, cx| {

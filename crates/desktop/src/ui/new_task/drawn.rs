@@ -173,17 +173,6 @@ impl Render for NewTask {
             wishes::working(project, &self.shared.sessions.borrow())
         };
         let said = known_words.as_ref().map(say).or_else(works).filter(|_| self.told.is_none());
-        let later = self.wishes(cx).map(|ready| {
-            let button = if self.narrow {
-                parts::icon("add-to-wishes", assets::IconName::Lightbulb, "Add to wishes").size(theme::CHIP)
-            } else {
-                parts::small(parts::quiet("add-to-wishes", "Add to wishes"))
-            };
-            button.disabled(!ready).on_click(cx.listener(|this, _, window, cx| {
-                let words = this.chooser.read(cx).whole(cx);
-                this.wish_for(words, window, cx)
-            }))
-        });
         let tip = known_words.map_or("Start the task".into(), SharedString::from);
         let line = h_flex()
             .w_full()
@@ -212,7 +201,6 @@ impl Render for NewTask {
             )
             .child(div().flex_1())
             .children(from.is_none().then(|| AgentMenu::draw_mode(&self.agent, self.narrow, busy, cx)).flatten())
-            .children(later.map(|later| div().flex_none().child(later)))
             .child(tipped(
                 tip,
                 send_button("Start the task", self.ready(cx), cx)

@@ -43,8 +43,8 @@ The first message that starts a new session on a chosen computer.
 _Avoid_: Job, ticket
 
 **Wish**:
-An idea for a project that a person or an agent put down for later. It starts nothing and has no agent until the person makes a task of it. All of them in their order are the wish list.
-_Avoid_: Backlog item, draft, to-do
+What a session does later, put down by its person or by its agent. When a turn of the session ended well, the top one goes to it by itself as its next message. One that an agent wrote needs the yes of the person first. All of a session in their order are its wish list.
+_Avoid_: Backlog item, draft, to-do, follow-up (that one was sent already)
 
 **Model**:
 The language model that an agent uses for a session, such as Claude Opus.

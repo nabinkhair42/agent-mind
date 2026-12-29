@@ -20,8 +20,8 @@ pub use leads::{Act, Lead};
 pub(crate) use names::put_names;
 pub use tells::{Done, KEPT, REFUSED, TELL};
 use upgrade::{clean_again, upgrade};
-pub use wishes::Wish;
 pub(crate) use wishes::moved;
+pub use wishes::{End, Wish, WishList, take_wish, wisher};
 
 use crate::models::Choice;
 use crate::{pictures, secrets, team, turns, usage};

@@ -223,7 +223,7 @@ fn look_up(
                     coming: live.coming.filter(|_| mine),
                     system: Some(if mine { std::env::consts::OS.into() } else { String::new() }),
                     leads: live.leads.filter(|_| mine),
-                    wishes: live.wishes.filter(|_| mine),
+                    wish_lists: live.wish_lists.filter(|_| mine),
                     joined: Some(joined),
                     ..live
                 },

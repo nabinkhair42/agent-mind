@@ -41,8 +41,8 @@ const HELP: &str = "agentmind: a shared knowledge graph for your coding agents
   agentmind mode <session> <mode>     the next three are for a control room, a role that only the person gives
   agentmind model <session> <model> [effort]
   agentmind stop <session>            stop the turn that it works on
-  agentmind wish <words>              put an idea on the wish list of this folder's project: it starts nothing
-  agentmind wishes [project]          the wish list, the next one first
+  agentmind wish <words>              put an idea on the wish list of your session: it starts after your person allowed it
+  agentmind wishes [project]          the wish list of your session, or of all sessions of a project, the next one first
   agentmind log [session]             what AgentMind did for your sessions, and what came of it
   agentmind mcp                       run as an MCP server for an agent
 
@@ -188,8 +188,8 @@ fn run() -> Res<()> {
             let words = args.get(2..).unwrap_or_default().join(" ");
             println!("{}", messaging::reply_with(&store, &folders.homes(), &caller, arg(1), &words)?)
         }
-        "wish" => println!("{}", store.wish_of_agent(&words, "", &std::env::current_dir()?)?),
-        "wishes" => println!("{}\n\n{}", mcp::QUOTES, store.read_wishes(&words)?),
+        "wish" => println!("{}", store.wish_of_agent(&words, me.as_deref().unwrap_or_default())?),
+        "wishes" => println!("{}\n\n{}", mcp::QUOTES, store.read_wishes(me.as_deref().unwrap_or_default(), &words)?),
         "log" => log(&store, &words)?,
         // The Claude Code plugin in crates/messaging/claude-mod calls these five, and the two above.
         "claude-next" => print!("{}", messaging::claude_next(&store, arg(1), arg(2) == "busy")?.unwrap_or_default()),

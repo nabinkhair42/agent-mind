@@ -16,7 +16,6 @@ use super::session_menu::Asked;
 use super::session_view::SessionView;
 use super::settings::{Page, Settings};
 use super::sidebar::{Go, Sidebar};
-use super::wishes::OpenWish;
 use super::{OpenSession, Shared, folded, notify, now};
 use crate::theme;
 use agentmind_desktop::app::Overview;
@@ -117,7 +116,7 @@ impl Shell {
         })
         .detach();
 
-        let board = cx.new(|cx| Board::new(shared.clone(), window, cx));
+        let board = cx.new(|cx| Board::new(shared.clone(), cx));
         let results = cx.new(|_| Results::new(shared.clone()));
         let search = cx.new(|cx| InputState::new(window, cx).placeholder(SEARCHES));
         let sidebar = cx.new(|cx| Sidebar::new(shared.clone(), cx));
@@ -127,9 +126,6 @@ impl Shell {
             cx.subscribe_in(&task, window, |this, _, _: &Ended, window, cx| this.ended(window, cx)),
             cx.subscribe_in(&board, window, |this, _, open: &OpenSession, window, cx| {
                 this.open(open.clone(), window, cx)
-            }),
-            cx.subscribe_in(&board, window, |this, _, OpenWish(wish): &OpenWish, window, cx| {
-                this.begin_in(&wish.project, Some(wish.id.clone()), window, cx)
             }),
             cx.subscribe_in(&results, window, |this, _, open: &OpenSession, window, cx| {
                 // First, because closing gives the focus back to where it was.

@@ -68,7 +68,9 @@ A "yes" means a session that AgentMind can reach: one that it runs, a finished o
 | The control room changes its model and mode | yes | yes | yes | yes | yes | yes | yes | yes | yes | no¹ |
 | Another agent starts a session with it | yes | yes | yes | yes | yes | yes | yes | yes | yes | no¹ |
 
-Wishes, the terminal and Run belong to a project or a folder, so they work with every provider. Only what Run printed cannot go to Cline.
+The terminal and Run belong to a project or a folder, so they work with every provider. Only what Run printed cannot go to Cline.
+
+The [wish list](../adr/0041-wishes-of-a-session.md) works wherever a follow-up works, so not with Cline. A session of Cursor, Antigravity, Kiro, Copilot or OpenCode gets the next wish only while it is open: these do not write down when a turn ends, and a closed one may have been cut off.
 
 ## Why not
 

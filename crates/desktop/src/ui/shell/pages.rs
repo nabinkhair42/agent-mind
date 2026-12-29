@@ -4,6 +4,7 @@ use crate::ui::session_menu::Asked;
 use crate::ui::session_view::{CloseTab, SessionView};
 use crate::ui::settings::Settings;
 use crate::ui::sidebar::Go;
+use crate::ui::wishes::OpenWish;
 use crate::ui::{OpenSession, folded};
 use agentmind_desktop::graph::Session;
 use gpui_kit::component::WindowExt as _;
@@ -39,7 +40,7 @@ impl Shell {
     pub(super) fn show_board(&mut self, project: Option<String>, window: &mut Window, cx: &mut Context<Self>) {
         let page = project.clone().map_or(Go::Board, Go::Project);
         self.close_settings();
-        self.leave(cx);
+        self.leave(window, cx);
         self.project = project;
         self.writing = false;
         self.sidebar.update(cx, |sidebar, cx| sidebar.turn_to(page, cx));
@@ -50,8 +51,8 @@ impl Shell {
     }
 
     /// It stops listening now: two pages of one session take its stream from each other.
-    pub(super) fn leave(&mut self, cx: &mut Context<Self>) {
-        self.session.take().inspect(|view| view.update(cx, |view, cx| view.watch(false, cx)));
+    pub(super) fn leave(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.session.take().inspect(|view| view.update(cx, |view, cx| view.watch(false, window, cx)));
     }
 
     pub(super) fn open(&mut self, open: OpenSession, window: &mut Window, cx: &mut Context<Self>) {
@@ -70,7 +71,7 @@ impl Shell {
         let id = session.id.clone();
         let known = self.tab_of(&id, cx).or_else(|| session.earlier.iter().find_map(|id| self.tab_of(id, cx)));
         if self.session != known {
-            self.leave(cx);
+            self.leave(window, cx);
         }
         let again = known.is_some() && open.hit.is_none();
         let view = match known {
@@ -81,6 +82,10 @@ impl Shell {
                     .detach();
                 cx.subscribe_in(&view, window, |this, _, open: &OpenSession, window, cx| {
                     this.open(open.clone(), window, cx)
+                })
+                .detach();
+                cx.subscribe_in(&view, window, |this, _, OpenWish { id, project }: &OpenWish, window, cx| {
+                    this.begin_in(project, Some(id.clone()), window, cx)
                 })
                 .detach();
                 cx.subscribe_in(&view, window, |this, _, _: &CloseTab, window, cx| this.close_tab(window, cx)).detach();
@@ -173,7 +178,7 @@ impl Shell {
             self.tell(Tone::Busy, "Starting the task", "", ("Show", Go::Task), window, cx);
         }
         let seen = !self.writing && self.settings.is_none();
-        self.session.iter().for_each(|view| view.update(cx, |view, cx| view.watch(seen, cx)));
+        self.session.iter().for_each(|view| view.update(cx, |view, cx| view.watch(seen, window, cx)));
     }
 
     fn seen(&self, id: &str, cx: &App) {

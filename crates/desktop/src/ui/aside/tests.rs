@@ -78,7 +78,7 @@ fn the_command_in_the_prompt_box_never_reaches_the_agent(cx: &mut TestAppContext
     let (_, cx) = cx.add_window_view(|window, cx| {
         let page = cx.new(|cx| SessionView::new(all, first.clone(), window, cx));
         page.update(cx, |page, cx| {
-            page.watch(true, cx);
+            page.watch(true, window, cx);
             page.open(first, None, window, cx);
         });
         view = Some(page.clone());

@@ -148,11 +148,9 @@ fn call(store: &Store, program: &str, name: &str, args: &Value, me: &str) -> Res
         FIND => store.find(text(args, "words", false)?, me, program),
         EXCHANGE => store.read_exchange(text(args, "exchange", true)?, me, program),
         WISH => {
-            let folder = std::env::current_dir().unwrap_or_default();
-            let added = store.wish_of_agent(text(args, "words", true)?, text(args, "project", false)?, &folder);
-            return added.map_err(|e| e.to_string());
+            return store.wish_of_agent(text(args, "words", true)?, me).map_err(|e| e.to_string());
         }
-        WISHES => store.read_wishes(text(args, "project", false)?),
+        WISHES => store.read_wishes(me, text(args, "project", false)?),
         "search_knowledge" => store.search(text(args, "query", true)?, text(args, "project", false)?),
         _ => {
             let messages = if args["limit"].is_null() { None } else { Some(number(args, "limit", 30, 200)?) };
@@ -298,16 +296,16 @@ fn tools() -> Value {
         },
         {
             "name": WISH,
-            "description": "Put an idea on the person's wish list, for later. It starts nothing. Use it when they say so, as in 'put that on the wish list', or for work that you found and that is not yours to do now.",
+            "description": "Put an idea on the wish list of your session, which it works through once it is done. Yours starts only after the person allowed it. Use it when they say so, as in 'put that on the wish list', or for work that you found and that is not yours to do now.",
             "inputSchema": {"type": "object", "properties": {
-                "words": {"type": "string", "description": "The whole idea, so that a new agent session could work from it."},
-                "project": {"type": "string", "description": "Part of a project name. Leave out for the project of this folder."}}, "required": ["words"]},
+                "words": {"type": "string", "description": "The whole idea, so that you can work from it later."}}, "required": ["words"]},
             "annotations": writes
         },
         {
             "name": WISHES,
-            "description": "The person's wish list: ideas for later, the next one first, with who wrote each. Only the person starts, changes or deletes them.",
-            "inputSchema": {"type": "object", "properties": {"project": project}},
+            "description": "The wish list of your session: what it does once it is done, the next one first, with who wrote each. Only the person starts, changes or deletes them.",
+            "inputSchema": {"type": "object", "properties": {
+                "project": {"type": "string", "description": "Part of a project name, for the lists of all its sessions. Leave out for your own."}}},
             "annotations": read_only
         }
     ]})

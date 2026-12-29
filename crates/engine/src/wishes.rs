@@ -1,10 +1,13 @@
-//! The wish list is the same on all devices of a person. Each tells the others what they do not have yet (ADR 0037).
+//! The wish lists are the same on all devices of a person. Each tells the others what they do not have yet (ADR 0041).
+
+mod runs;
 
 use crate::agents::PAUSE;
 use crate::team::{Others, give};
 use agentmind::pictures;
 use agentmind::store::{Store, Wish, held};
 use agentmind_sync::{self as sync, Delivery, Team};
+pub(crate) use runs::Runs;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -44,7 +47,7 @@ impl Others {
         loop {
             for near in self.near().iter().filter(|near| near.link.online()) {
                 // Without a number it has an older AgentMind, or does not call this device its own.
-                match near.live.wishes.filter(|_| near.mine) {
+                match near.live.wish_lists.filter(|_| near.mine) {
                     Some(at) if block_in_place(|| held(&store).wishes_at()).is_ok_and(|ours| ours != at) => {
                         if let Err(e) = self.tell_wishes(&team, &store, &data, &near.peer.id).await {
                             eprintln!("agentmind: the wish list was not shared: {e}");

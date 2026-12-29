@@ -74,6 +74,7 @@ gpui_kit::assets::icon_assets!(
         LogIn,
         Monitor,
         Paperclip,
+        Pause,
         Pencil,
         Pin,
         PinOff,

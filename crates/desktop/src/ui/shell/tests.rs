@@ -1,5 +1,6 @@
 use super::*;
 use crate::ui::results::tests::session;
+use agentmind::store::{Store, Wish};
 use agentmind_desktop::graph::{Agent, State};
 use agentmind_desktop::layout::{LastTask, Layout};
 use gpui_kit::component::{Root, WindowExt as _};
@@ -196,33 +197,103 @@ fn page_down_moves_settings_from_the_list_beside_them(cx: &mut TestAppContext) {
     assert!(did.get());
 }
 
+fn in_shop(id: &str) -> Arc<Session> {
+    Arc::new(Session { state: State::Ready, at: now(), project: "shop".into(), ..(*session(id, "Cart")).clone() })
+}
+
+/// The page of one of two sessions of a project, with only the tab Wishes open.
+fn open_wishes(shell: &Entity<Shell>, cx: &mut VisualTestContext) -> Shared {
+    let tabs = std::array::from_fn(|ix| ix == 9);
+    shell.update(cx, |shell, _| shell.shared.layout.set(Layout { panel_open: true, tabs, ..Layout::default() }));
+    let sessions = vec![in_shop("session:c"), in_shop("session:d")];
+    let overview = Overview { sessions, today: "2026-01-31".into(), ..Overview::default() };
+    cx.update(|window, cx| shell.update(cx, |shell, cx| shell.show(Ok(overview), window, cx)));
+    go(Go::Session("session:c".into()), shell, cx);
+    shell.read_with(cx, |shell, _| shell.shared.clone())
+}
+
+fn label(id: &str, cx: &mut VisualTestContext) -> Option<String> {
+    let id = SharedString::from(id.to_string());
+    cx.update(|window, _| window.find_all(id).first().and_then(|found| found.label().map(|label| label.to_string())))
+}
+
+fn click(id: &str, cx: &mut VisualTestContext) {
+    let id = SharedString::from(id.to_string());
+    cx.update(|window, cx| window.click(id, cx));
+    cx.run_until_parked();
+}
+
 #[gpui_kit::test]
-fn a_wish_is_put_down_on_the_board_and_opens_with_its_words(cx: &mut TestAppContext) {
-    let (shell, cx) = window("wish", 800., cx);
-    let shared = shell.read_with(cx, |shell, _| shell.shared.clone());
-    shared.drafts().write(crate::ui::new_task::DRAFT, "Fix the cart".into());
-    let there =
-        |what: &'static str, cx: &mut VisualTestContext| cx.update(|window, _| !window.find_all(what).is_empty());
-    assert!(!there("add-wish", cx), "without a wish there is no column");
-    for words in ["Dark icons", "Light icons"] {
-        tab_to(if there("add-wish", cx) { "add-wish" } else { "first-wish" }, cx);
-        press("enter", cx);
-        cx.simulate_input(words);
-        press("enter", cx);
-    }
-    let words = |cx: &mut VisualTestContext| {
-        let all = shared.wishes.read_with(cx, |list, _| list.of(None));
+fn the_tab_has_the_wishes_of_its_session_and_takes_new_ones(cx: &mut TestAppContext) {
+    let (shell, cx) = window("wish-tab", 800., cx);
+    let shared = open_wishes(&shell, cx);
+    shared.backend.add_wish("session:d", "Of the other").unwrap();
+    let words = |id: &str, cx: &mut VisualTestContext| {
+        let all = shared.wishes.read_with(cx, |list, _| list.of(&in_shop(id)));
         all.iter().map(|entry| entry.wish.text.clone()).collect::<Vec<_>>()
     };
-    assert_eq!(words(cx), ["Dark icons", "Light icons"]);
-    assert!(there("add-wish", cx) && !there("first-wish", cx));
-    // The last one has the keyboard. It goes up, and the arrows go to the other cards and back.
+    assert_eq!(label("Wishes", cx).as_deref(), Some("Wishes"), "without a number");
+    for text in ["Dark icons", "Light icons"] {
+        click("add-wish", cx);
+        cx.simulate_input(text);
+        press("enter", cx);
+    }
+    assert_eq!(words("session:c", cx), ["Dark icons", "Light icons"]);
+    assert_eq!(words("session:d", cx), ["Of the other"]);
+    assert_eq!(label("Wishes", cx).as_deref(), Some("Wishes, 2"));
+    // The last one has the keyboard: it goes up, and Enter opens it for new words.
     press("alt-up", cx);
-    assert_eq!(words(cx), ["Light icons", "Dark icons"]);
-    press("right left enter", cx);
-    let box_text = |cx: &mut VisualTestContext| shell.read_with(cx, |shell, cx| shell.task.read(cx).words(cx));
-    assert!(shell.read_with(cx, |shell, _| shell.writing));
-    assert_eq!(box_text(cx), "Light icons");
+    assert_eq!(words("session:c", cx), ["Light icons", "Dark icons"]);
+    press("enter", cx);
+    cx.simulate_input(" for all");
+    press("enter", cx);
+    assert_eq!(words("session:c", cx)[0], "Light icons for all");
+    press("enter", cx);
+    cx.simulate_input(" and more");
+    press("escape", cx);
+    assert_eq!(words("session:c", cx)[0], "Light icons for all", "Escape leaves it as it was");
+    // A half-written one waits for its own session.
+    click("add-wish", cx);
+    cx.simulate_input("Half");
+    go(Go::Session("session:d".into()), &shell, cx);
+    click("add-wish", cx);
+    cx.simulate_input("Whole");
+    go(Go::Session("session:c".into()), &shell, cx);
+    click("add-wish", cx);
+    cx.simulate_input(" done");
+    click("save-wish", cx);
+    assert_eq!(words("session:c", cx).last().unwrap(), "Half done");
+    assert_eq!(shared.drafts().text("session:d wish"), "Whole");
+    click("pause-wishes", cx);
+    assert_eq!(label("pause-wishes", cx).as_deref(), Some("Let the list go on"));
+    // On the page of a new task there is no such tab.
     go(Go::NewTask, &shell, cx);
-    assert_eq!(box_text(cx), "Fix the cart", "the draft waited");
+    assert_eq!(label("Wishes", cx), None);
+}
+
+#[gpui_kit::test]
+fn an_agents_wish_needs_a_yes_and_an_old_one_is_taken_in(cx: &mut TestAppContext) {
+    let (shell, cx) = window("wish-yes", 800., cx);
+    let shared = open_wishes(&shell, cx);
+    let wish = |id: &str, session: &str, writer: &str| Wish {
+        id: id.repeat(32),
+        session: session.into(),
+        project: if session.is_empty() { "shop".into() } else { String::new() },
+        text: format!("Wish {id}"),
+        writer: writer.into(),
+        changed: 1,
+        ..Wish::default()
+    };
+    let store = Store::open(&shared.backend.data().join("graph.db")).unwrap();
+    [wish("a", "c", "Cart"), wish("b", "", "")].iter().for_each(|wish| store.merge_wish(wish).unwrap());
+    let all = shared.backend.overview().unwrap().wishes;
+    shared.wishes.update(cx, |list, cx| list.take(all, cx));
+    cx.run_until_parked();
+    assert_eq!(label("Wishes", cx).as_deref(), Some("Wishes, 1"));
+    let (theirs, old) = ("a".repeat(32), "b".repeat(32));
+    click(&format!("allow-{theirs}"), cx);
+    click(&format!("take-{old}"), cx);
+    let all = shared.wishes.read_with(cx, |list, _| list.of(&in_shop("session:c")));
+    assert!(all.len() == 2 && all.iter().all(|entry| entry.wish.may_run()));
+    assert_eq!(label(&format!("allow-{theirs}"), cx), None);
 }

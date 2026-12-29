@@ -29,6 +29,16 @@ The exchanges of a session with other sessions, on the page of both ([decision 0
 
 A person asks something about the session, also while it works, and a copy of it answers. The session does not hear of it. One question runs at a time, and Stop ends it. "Add to message" puts the answer as a quote into the prompt box and sends nothing. The empty tab says once that each question costs credit. For an agent that cannot answer on the side, one line says so and what works.
 
+## Wishes
+
+What the session does next, by itself, once it is done ([decision 0041](../adr/0041-wishes-of-a-session.md)). It is on the page of every session of the person's own devices, not of a teammate's, and not on New task.
+
+- The top line says in one sentence what happens next, or what the list waits for. Beside it are a pause, which is remembered, and the plus. Where nothing can be sent, the line has the reason of the prompt box.
+- "Next" stands on the row that goes next. A click edits a row in its place, and Escape leaves it as it was. While the next one is edited, the list waits. Rows move by dragging, or with Alt and the arrows. A right click has "Start as a new task" and Delete, which has Undo and so is not red.
+- "Start now" is there only while the session rests.
+- **A row of an agent has "Allow".** Before that click it is passed over and never starts.
+- Below "From the project" stand wishes from version 0.8.7. They never start. "Add to this session" takes one in.
+
 ## Background and Context
 
 - **Background** has what the agent runs beside its work: "Running" with a button that ends a command, and "Finished" with what each printed. One that cannot be ended alone has no button, and says why. For an agent that does not tell, one sentence stands in place of the list. It is there for the person's own other device too, and not for a teammate's session.

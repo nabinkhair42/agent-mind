@@ -187,7 +187,7 @@ pub(crate) enum Ask {
         act: Act,
     },
     /// One wish of the person as it is on the device that tells it, also when it is gone. Only for a computer whose `Live`
-    /// has `wishes`.
+    /// has `wish_lists`.
     Wish {
         wish: Wish,
     },

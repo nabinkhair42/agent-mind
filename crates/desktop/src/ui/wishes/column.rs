@@ -1,44 +1,51 @@
 use super::moving::{Lift, Lifted};
-use super::{Entry, refused, save};
+use super::{Entry, change, refused, save};
+use crate::changes_view::note;
 use crate::theme;
-use crate::ui::picker::{Choice, Chosen, Picker};
 use crate::ui::popup::At;
-use crate::ui::{Down, MoveEarlier, MoveLater, Open, Right, Shared, StopEditing, Up, panel, parts};
-use agentmind_desktop::app::{HERE, Wish};
-use agentmind_desktop::task::NO_PROJECT;
-use agentmind_desktop::{wishes, words};
+use crate::ui::{Down, MoveEarlier, MoveLater, Open, Shared, StopEditing, Up, panel, parts};
+use agentmind_desktop::app::{App as Backend, Reply, Wish, Wishes};
+use agentmind_desktop::drafts::{Mentioned, WISH, whole};
+use agentmind_desktop::graph::Session;
+use agentmind_desktop::words::sending;
+use agentmind_desktop::{mention, pictures, wishes};
 use gpui_kit::component::input::{InputEvent, Textarea, TextareaState};
 use gpui_kit::component::live_region::LiveRegion;
 use gpui_kit::component::menu::ShowContextMenu;
 use gpui_kit::component::scroll::Scrollbar;
-use gpui_kit::component::{ActiveTheme as _, Disableable as _, Icon, IconName, Sizable as _, Size, h_flex, v_flex};
+use gpui_kit::component::{ActiveTheme as _, Disableable as _, IconName, Sizable as _, Size, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use std::rc::Rc;
-
-/// The key of a wish that is being written among the drafts. No session has it.
-const NEW: &str = "new-wish";
+use std::sync::Arc;
 
 /// Its words on the New task page.
-pub struct OpenWish(pub Wish);
+#[derive(Clone)]
+pub struct OpenWish {
+    pub id: String,
+    pub project: String,
+}
 
-/// The keyboard goes to the cards beside.
-pub struct Leave;
+/// In the field.
+pub(super) enum Writes {
+    New,
+    /// The wish as it was, and its words as the field showed them.
+    Old(Wish, String),
+}
 
 pub struct Column {
     pub(super) shared: Shared,
     pub(super) focus: FocusHandle,
-    /// That of the board. None for all.
-    pub(super) project: Option<String>,
+    pub(super) session: Arc<Session>,
     pub(super) selected: Option<String>,
-    adding: bool,
+    pub(super) writes: Option<Writes>,
     saving: bool,
     text: Entity<TextareaState>,
-    to: Entity<Picker>,
     pub(super) menu: Entity<At>,
     pub(super) scroll: ScrollHandle,
-    /// Where each card stands on the screen with the space below it.
+    /// Where each card stands on the screen with the space below it, and how many of them are the session's own.
     pub(super) places: Vec<Bounds<Pixels>>,
+    pub(super) own: usize,
     pub(super) lift: Option<Lift>,
     /// What a screen reader hears after a move.
     pub(super) said: SharedString,
@@ -46,84 +53,119 @@ pub struct Column {
 }
 
 impl EventEmitter<OpenWish> for Column {}
-impl EventEmitter<Leave> for Column {}
 
 impl Column {
     pub fn new(shared: Shared, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let text = cx.new(|cx| {
             TextareaState::new(window, cx).auto_grow(2, 8).placeholder("What comes later?").submit_on_enter(true)
         });
-        let to = cx.new(|cx| Picker::new("Project", Some("Find a project"), Vec::new(), None, window, cx));
         let watch = [
-            cx.observe(&shared.wishes, |_, _, cx| cx.notify()),
+            cx.observe(&shared.wishes, |this, _, cx| this.follow(cx)),
             cx.subscribe_in(&text, window, |this, text, event: &InputEvent, window, cx| match event {
                 InputEvent::Change => {
-                    this.shared.drafts().write(NEW, text.read(cx).value().to_string());
-                    this.shared.save_drafts(cx);
+                    if matches!(this.writes, Some(Writes::New)) {
+                        let text = text.read(cx).value().to_string();
+                        this.shared.drafts().write(&this.draft(), text);
+                        this.shared.save_drafts(cx);
+                    }
                     cx.notify();
                 }
                 InputEvent::PressEnter { shift: false, .. } => this.save(window, cx),
                 _ => {}
             }),
-            // Later, because the menu takes the keyboard first when it closes.
-            cx.subscribe_in(&to, window, |_, _, _: &Chosen, window, cx| {
-                cx.defer_in(window, |this, window, cx| this.text.update(cx, |text, cx| text.focus(window, cx)))
-            }),
+            cx.on_release(|this, _| this.let_go()),
         ];
         Self {
             shared,
             focus: cx.focus_handle().tab_stop(true),
-            project: None,
+            session: Arc::default(),
             selected: None,
-            adding: false,
+            writes: None,
             saving: false,
             text,
-            to,
             menu: cx.new(|_| At::default()),
             scroll: ScrollHandle::new(),
             places: Vec::new(),
+            own: 0,
             lift: None,
             said: SharedString::default(),
             _watch: watch,
         }
     }
 
-    pub fn turn_to(&mut self, project: Option<String>, cx: &mut Context<Self>) {
-        if self.project != project {
-            (self.project, self.lift) = (project, None);
-            self.scroll.set_offset(Point::default());
-            cx.notify();
+    pub fn show(&mut self, session: Arc<Session>, window: &mut Window, cx: &mut Context<Self>) {
+        self.session = session;
+        self.recall(window, cx);
+        cx.notify();
+    }
+
+    /// The same one for the whole chat.
+    fn draft(&self) -> String {
+        self.session.earlier.last().unwrap_or(&self.session.id).clone() + WISH
+    }
+
+    /// Another page can have changed the draft.
+    fn recall(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let draft = self.shared.drafts().text(&self.draft()).to_string();
+        if matches!(self.writes, Some(Writes::New)) && draft != *self.text.read(cx).value() {
+            self.fill(draft, window, cx);
         }
     }
 
-    /// Whether the board has this column now.
-    pub fn is_there(&self, cx: &App) -> bool {
-        self.adding || !self.listed(cx).is_empty()
+    /// With the cursor at its end.
+    fn fill(&self, words: String, window: &mut Window, cx: &mut Context<Self>) {
+        let end = words.len();
+        self.text.update(cx, |text, cx| {
+            text.set_value(words, window, cx);
+            text.set_selected_range(end..end, cx);
+        });
+    }
+
+    /// The one that is edited can go away meanwhile. New words stay in the field, as those of another wish.
+    fn follow(&mut self, cx: &mut Context<Self>) {
+        cx.notify();
+        let Some(Writes::Old(wish, was)) = &self.writes else { return };
+        if self.saving || self.shared.wishes.read(cx).get(&wish.id).is_some() {
+            return;
+        }
+        let text = self.text.read(cx).value().to_string();
+        let changed = text != *was;
+        self.let_go();
+        self.writes = changed.then_some(Writes::New);
+        if changed {
+            self.shared.drafts().give_back(&self.draft(), &text);
+            self.shared.save_drafts(cx);
+        }
+    }
+
+    /// The session gets no wish that is still being edited.
+    fn let_go(&self) {
+        if let Some(Writes::Old(wish, _)) = &self.writes {
+            self.shared.backend.hold_wish(&wish.id, false);
+        }
     }
 
     pub(super) fn listed(&self, cx: &App) -> Vec<Rc<Entry>> {
-        self.shared.wishes.read(cx).of(self.project.as_deref())
+        self.shared.wishes.read(cx).of(&self.session)
+    }
+
+    /// Its own ones, and below them those of its project.
+    fn rows(&self, cx: &App) -> Vec<Rc<Entry>> {
+        let list = self.shared.wishes.read(cx);
+        let mut all = list.of(&self.session);
+        all.extend(list.of_project(&self.session.project));
+        all
     }
 
     pub(super) fn place_of(&self, id: &str, cx: &App) -> Option<usize> {
-        self.listed(cx).iter().position(|entry| entry.wish.id == id)
-    }
-
-    pub(super) fn projects(&self, cx: &App) -> Vec<String> {
-        let all = self.shared.wishes.read(cx).of(None);
-        wishes::projects(&self.shared.sessions.borrow(), &all.iter().map(|entry| &entry.wish).collect::<Vec<_>>())
-    }
-
-    pub fn enter(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.focus.focus(window, cx);
-        let at = self.selected.as_ref().and_then(|id| self.place_of(id, cx)).unwrap_or(0);
-        self.select(at, cx);
+        self.rows(cx).iter().position(|entry| entry.wish.id == id)
     }
 
     fn select(&mut self, ix: usize, cx: &mut Context<Self>) {
-        if let Some(entry) = self.listed(cx).get(ix) {
+        if let Some(entry) = self.rows(cx).get(ix) {
             self.selected = Some(entry.wish.id.clone());
-            self.scroll.scroll_to_item(ix);
+            // The line above those of the project is a row too.
+            self.scroll.scroll_to_item(ix + usize::from(ix >= self.own));
             cx.notify();
         }
     }
@@ -135,16 +177,27 @@ impl Column {
         }
     }
 
-    pub fn add(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.adding {
-            self.adding = true;
-            let draft = self.shared.drafts().text(NEW).to_string();
-            self.text.update(cx, |text, cx| text.set_value(draft, window, cx));
-            let all = self.projects(cx);
-            let last = self.shared.last.borrow().folders.get(HERE).map(|(project, _)| project.clone());
-            let chosen = last.filter(|last| all.contains(last)).or(all.first().cloned());
-            let row = |name: &String| Choice::new(name, words::project(name).to_string(), IconName::Folder);
-            self.to.update(cx, |to, cx| to.offer(all.iter().map(row).collect(), chosen, cx));
+    fn add(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !matches!(self.writes, Some(Writes::New)) {
+            self.let_go();
+            self.writes = Some(Writes::New);
+            self.recall(window, cx);
+        }
+        self.text.update(cx, |text, cx| text.focus(window, cx));
+        cx.notify();
+    }
+
+    pub(super) fn edit(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let list = self.shared.wishes.read(cx);
+        let Some(wish) = list.get(id).filter(|wish| list.starts.as_ref() != Some(&wish.id)).cloned() else { return };
+        self.selected = Some(id.into());
+        if !matches!(&self.writes, Some(Writes::Old(now, _)) if now.id == id) {
+            self.let_go();
+            self.shared.backend.hold_wish(id, true);
+            // Its pictures and what stands below it for other sessions stay as they are.
+            let words = pictures::taken(mention::sentence(&wish.text)).0;
+            self.writes = Some(Writes::Old(wish, words.clone()));
+            self.fill(words, window, cx);
         }
         self.text.update(cx, |text, cx| text.focus(window, cx));
         cx.notify();
@@ -152,22 +205,30 @@ impl Column {
 
     fn save(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let words = self.text.read(cx).value().to_string();
-        if self.saving || words.trim().is_empty() {
+        let (shared, session, draft) = (self.shared.clone(), self.session.id.clone(), self.draft());
+        let old = match &self.writes {
+            Some(Writes::New) if !words.trim().is_empty() => None,
+            Some(Writes::Old(_, was)) if words == *was => return self.close(window, cx),
+            Some(Writes::Old(wish, _)) if !words.trim().is_empty() || !pictures::taken(&wish.text).1.is_empty() => {
+                Some(wish.clone())
+            }
+            _ => return,
+        };
+        if std::mem::replace(&mut self.saving, true) {
             return;
         }
-        self.saving = true;
         cx.notify();
-        let chosen = self.project.clone().or_else(|| self.to.read(cx).chosen(cx).cloned());
-        let (shared, project) = (self.shared.clone(), chosen.unwrap_or(NO_PROJECT.into()));
         cx.spawn_in(window, async move |this, cx| {
-            let added = save(&shared, project, words, Vec::new(), cx).await;
-            if added.is_ok() {
-                shared.drafts().write(NEW, String::new());
-            }
+            let saved = match old {
+                None => save(&shared, session, words, Vec::new(), cx).await.inspect(|_| {
+                    shared.drafts().write(&draft, String::new());
+                }),
+                Some(wish) => change(&shared, move |backend| reword(backend, &wish, &words), cx).await,
+            };
             let _ = this.update_in(cx, |this, window, cx| {
                 this.saving = false;
                 cx.notify();
-                match added {
+                match saved {
                     Ok(id) => {
                         this.shared.save_drafts(cx);
                         this.selected = Some(id);
@@ -180,122 +241,187 @@ impl Column {
         .detach();
     }
 
-    /// What was typed stays among the drafts, for the next time.
+    /// What was typed for a new one stays among the drafts, for the next time.
     fn close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.adding = false;
+        self.let_go();
+        self.writes = None;
         cx.notify();
-        if !self.is_there(cx) {
-            cx.emit(Leave);
-        } else if self.text.focus_handle(cx).is_focused(window) {
-            self.enter(window, cx);
+        if self.text.focus_handle(cx).is_focused(window) {
+            self.focus.focus(window, cx);
         }
     }
 
-    fn field(&self, cx: &mut Context<Self>) -> Div {
+    pub(super) fn field(&self, cx: &mut Context<Self>) -> Div {
         let empty = self.text.read(cx).value().trim().is_empty();
+        let (label, verb) = match &self.writes {
+            Some(Writes::Old(..)) => ("Edit the wish", "Save"),
+            _ => ("Add a wish", "Add"),
+        };
         let text = Textarea::new(&self.text)
             .appearance(false)
             .with_size(Size::XSmall)
             .text_size(theme::BODY)
-            .aria_label("Add a wish")
+            .aria_label(label)
             .disabled(self.saving);
-        let to = self
-            .project
-            .is_none()
-            .then(|| Picker::draw(&self.to, "Project", Icon::new(IconName::Folder), None, self.saving, cx));
         let cancel = parts::small(parts::normal("cancel-wish", "Cancel"))
             .disabled(self.saving)
             .on_click(cx.listener(|this, _, window, cx| this.close(window, cx)));
-        let add = parts::small(parts::main("save-wish", "Add"))
+        let done = parts::small(parts::main("save-wish", verb))
             .loading(self.saving)
             .disabled(empty)
             .on_click(cx.listener(|this, _, window, cx| this.save(window, cx)));
         div()
-            .flex_none()
-            .pb(theme::NEAR)
+            .w_full()
             .key_context("Editing")
             .on_action(cx.listener(|this, _: &StopEditing, window, cx| this.close(window, cx)))
             .child(
                 panel::tray(cx)
                     .child(panel::surface(cx).p(theme::CLOSE).child(text))
-                    .children(to.map(|to| h_flex().pt(theme::TIGHT).child(to)))
-                    .child(h_flex().pt(theme::TIGHT).gap(theme::TIGHT).justify_end().child(cancel).child(add)),
+                    .child(h_flex().pt(theme::TIGHT).gap(theme::TIGHT).justify_end().child(cancel).child(done)),
             )
     }
-}
 
-impl Render for Column {
-    // shortcut: every card is drawn, use a list as the other columns do when somebody keeps hundreds of wishes.
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let all = self.listed(cx);
-        self.places.resize(all.len(), Bounds::default());
-        if self.lift.as_ref().is_some_and(|lift| !cx.has_active_drag() || self.place_of(&lift.id, cx).is_none()) {
-            self.lift = None;
-        }
-        let cards: Vec<_> = all
-            .iter()
-            .enumerate()
-            .map(|(ix, entry)| self.card(ix, all.len(), entry, window, cx).into_any_element())
-            .collect();
-        let field = self.adding.then(|| self.field(cx));
-        let theme = cx.theme();
-        let header = h_flex()
+    /// One change of the list that needs no toast, because the row shows it.
+    pub(super) fn ask(
+        &self,
+        ask: impl FnOnce(&Backend) -> Reply<Wishes> + Send + 'static,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.shared.change_wishes(ask, window, cx);
+    }
+
+    fn pause(&self, on: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let chat: Vec<_> = std::iter::once(&self.session.id).chain(&self.session.earlier).cloned().collect();
+        self.ask(move |backend| backend.pause_wishes(&chat, on), window, cx);
+    }
+
+    fn header(&self, paused: bool, says: Option<String>, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let quiet = cx.theme().muted_foreground;
+        let (icon, name) = if paused {
+            (assets::IconName::Play, "Let the list go on")
+        } else {
+            (assets::IconName::Pause, "Pause the list")
+        };
+        let pause = parts::icon("pause-wishes", icon, name)
+            .size(theme::SMALL_BUTTON)
+            .on_click(cx.listener(move |this, _, window, cx| this.pause(!paused, window, cx)));
+        let says = says.map(|says| div().id("wishes-next").role(Role::Status).child(says));
+        h_flex()
             .flex_none()
-            .h(theme::COLUMN_HEADER)
-            .pt(theme::TIGHT)
-            .pl(theme::TIGHT)
-            .gap(theme::CLOSE)
-            .text_size(theme::BODY)
-            .child(div().font_weight(FontWeight::MEDIUM).child("Wishes"))
-            .child(
-                div()
-                    .text_color(theme.muted_foreground)
-                    .font_features(theme::numbers())
-                    .child(words::number(all.len())),
-            )
-            .child(div().flex_1())
+            .min_h(theme::COLUMN_HEADER)
+            .py(theme::TIGHT)
+            .pl(theme::APART)
+            .pr(theme::NEAR)
+            .gap(theme::TIGHT)
+            .text_size(theme::SMALL)
+            .text_color(quiet)
+            .child(div().flex_1().min_w_0().children(says))
+            .child(pause)
             .child(
                 parts::icon("add-wish", IconName::Plus, "Add a wish")
                     .size(theme::SMALL_BUTTON)
                     .on_click(cx.listener(|this, _, window, cx| this.add(window, cx))),
-            );
-        let list = v_flex()
-            .id("wish-cards")
-            .size_full()
-            .overflow_y_scroll()
-            .track_scroll(&self.scroll)
-            .children(cards)
-            .on_drag_move(
-                cx.listener(|this, event: &DragMoveEvent<Lifted>, _, cx| this.drag(event.event.position.y, cx)),
             )
-            .capture_any_mouse_up(cx.listener(|this, _, window, cx| this.drop_lifted(window, cx)))
-            .on_mouse_up_out(MouseButton::Left, cx.listener(|this, _, window, cx| this.drop_lifted(window, cx)));
-        let list = div()
-            .relative()
-            .flex_1()
-            .min_h_0()
-            .child(list)
-            .child(parts::fades(&self.scroll, theme.background, px(0.)))
-            .child(Scrollbar::vertical(&self.scroll));
+    }
+
+    fn empty(&self, cx: &mut Context<Self>) -> Div {
+        if let Err(why) = sending(&self.session) {
+            return note(Some("No wishes here"), why, cx);
+        }
+        let add = parts::normal("add-wish", "Add a wish")
+            .icon(IconName::Plus)
+            .on_click(cx.listener(|this, _, window, cx| this.add(window, cx)));
+        note(None, "What the session does next, once it is done.", cx).child(add.mt(theme::CLOSE))
+    }
+}
+
+/// Gives the id back, as adding one does.
+fn reword(backend: &Backend, wish: &Wish, words: &str) -> Reply<(String, Wishes)> {
+    let named = mention::quoted(&wish.text).into_iter().filter(|(_, name)| words.contains(name));
+    let named: Vec<_> = named.map(|(id, name)| Mentioned { name: name.into(), id: id.into(), about: None }).collect();
+    let text = pictures::with(words.trim(), &pictures::taken(mention::sentence(&wish.text)).1);
+    let text = whole(&text, &named, |id| backend.mention(id, true))?;
+    Ok((wish.id.clone(), backend.keep_wish(&wish.id, &wish.session, &wish.project, &text)?))
+}
+
+impl Focusable for Column {
+    fn focus_handle(&self, cx: &App) -> FocusHandle {
+        if self.writes.is_some() { self.text.focus_handle(cx) } else { self.focus.clone() }
+    }
+}
+
+impl Render for Column {
+    // shortcut: every card is drawn, use a list as the board does when somebody keeps hundreds of wishes.
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let all = self.rows(cx);
+        self.own = self.listed(cx).len();
+        self.places.resize(all.len(), Bounds::default());
+        if self.lift.as_ref().is_some_and(|lift| !cx.has_active_drag() || self.place_of(&lift.id, cx).is_none()) {
+            self.lift = None;
+        }
+        let paused = self.shared.wishes.read(cx).is_paused(&self.session);
+        let own: Vec<_> = all[..self.own].iter().map(|entry| &entry.wish).collect();
+        let says = wishes::next(&self.session, &own, paused);
+        let next = own.iter().find(|wish| wish.may_run()).filter(|_| !paused).map(|wish| wish.id.clone());
+        let mut cards: Vec<_> = all
+            .iter()
+            .enumerate()
+            .map(|(ix, entry)| self.card(ix, entry, next.as_ref() == Some(&entry.wish.id), window, cx))
+            .collect();
+        if all.len() > self.own {
+            let line = h_flex()
+                .h(theme::COLUMN_HEADER)
+                .flex_none()
+                .px(theme::TIGHT)
+                .text_size(theme::SMALL)
+                .text_color(cx.theme().muted_foreground)
+                .child("From the project");
+            cards.insert(self.own, line.into_any_element());
+        }
+        let writes_new = matches!(self.writes, Some(Writes::New));
+        let body = if all.is_empty() && !writes_new {
+            vec![self.empty(cx).into_any_element()]
+        } else {
+            let field = writes_new
+                .then(|| div().flex_none().px(theme::NEAR).pb(theme::NEAR).child(self.field(cx)).into_any_element());
+            let list = v_flex()
+                .id("wish-cards")
+                .size_full()
+                .px(theme::NEAR)
+                .overflow_y_scroll()
+                .track_scroll(&self.scroll)
+                .children(cards)
+                .on_drag_move(
+                    cx.listener(|this, event: &DragMoveEvent<Lifted>, _, cx| this.drag(event.event.position.y, cx)),
+                )
+                .capture_any_mouse_up(cx.listener(|this, _, window, cx| this.drop_lifted(window, cx)))
+                .on_mouse_up_out(MouseButton::Left, cx.listener(|this, _, window, cx| this.drop_lifted(window, cx)));
+            let list = div()
+                .relative()
+                .flex_1()
+                .min_h_0()
+                .child(list)
+                .child(parts::fades(&self.scroll, cx.theme().title_bar, px(0.)))
+                .child(Scrollbar::vertical(&self.scroll));
+            let header = self.header(paused, says, cx).into_any_element();
+            [Some(header), field, Some(list.into_any_element())].into_iter().flatten().collect()
+        };
         v_flex()
             .id("wishes")
             .role(Role::List)
-            .aria_label(format!("Wishes, {}", all.len()))
+            .aria_label(format!("Wishes, {}", self.own))
             .size_full()
             .track_focus(&self.focus)
-            // Only then, because Enter also presses the buttons in the column.
+            // Only then, because Enter also presses the buttons in the tab.
             .when(self.focus.is_focused(window), |d| d.key_context("Cards Wishes"))
             .on_action(cx.listener(|this, _: &Up, _, cx| this.along(-1, cx)))
             .on_action(cx.listener(|this, _: &Down, _, cx| this.along(1, cx)))
-            .on_action(cx.listener(|_, _: &Right, _, cx| cx.emit(Leave)))
-            .on_action(cx.listener(|_, _: &crate::ui::Left, _, _| {}))
             .on_action(cx.listener(|this, _: &MoveEarlier, window, cx| this.step(false, window, cx)))
             .on_action(cx.listener(|this, _: &MoveLater, window, cx| this.step(true, window, cx)))
-            .on_action(cx.listener(|this, _: &Open, _, cx| {
-                let list = this.shared.wishes.read(cx);
-                let wish = this.selected.as_ref().filter(|id| list.starts.as_ref() != Some(id));
-                if let Some(wish) = wish.and_then(|id| list.get(id)).cloned() {
-                    cx.emit(OpenWish(wish));
+            .on_action(cx.listener(|this, _: &Open, window, cx| {
+                if let Some(id) = this.selected.clone() {
+                    this.edit(&id, window, cx);
                 }
             }))
             .on_action(cx.listener(|this, _: &ShowContextMenu, window, cx| {
@@ -306,8 +432,6 @@ impl Render for Column {
             }))
             .child(self.menu.clone())
             .child(LiveRegion::new("wish-moved", self.said.clone()).absolute().size_0().overflow_hidden())
-            .child(header)
-            .children(field)
-            .child(list)
+            .children(body)
     }
 }

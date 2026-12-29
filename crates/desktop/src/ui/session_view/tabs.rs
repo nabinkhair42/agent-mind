@@ -2,7 +2,7 @@ use super::{SessionView, Tab};
 use crate::theme;
 use crate::ui::popup::{Item, Opens, Row};
 use crate::ui::{ShowChanges, ShowFiles, ToggleTerminal, in_bar, parts};
-use agentmind_desktop::words;
+use agentmind_desktop::{wishes, words};
 use gpui_kit::base::ElementExt as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::{ActiveTheme as _, Icon, IconName, Sizable as _, h_flex, v_flex};
@@ -57,7 +57,9 @@ impl SessionView {
                 Tab::Changes => parts::keys(&ShowChanges, cx),
                 Tab::Files => parts::keys(&ShowFiles, cx),
                 Tab::Terminal => parts::keys(&ToggleTerminal, cx),
-                Tab::Commits | Tab::Agents | Tab::Context | Tab::Background | Tab::Aside | Tab::Talks => None,
+                Tab::Commits | Tab::Agents | Tab::Context | Tab::Background | Tab::Aside | Tab::Talks | Tab::Wishes => {
+                    None
+                }
             };
             Head { tab, name, icon, count, more: false, keys }
         };
@@ -82,6 +84,10 @@ impl SessionView {
         );
         tabs.push(head(Tab::Context, "Context", Gauge, 0));
         tabs.push(head(Tab::Aside, "Side chat", MessagesSquare, 0));
+        tabs.extend(
+            wishes::has_list(session)
+                .then(|| head(Tab::Wishes, "Wishes", Lightbulb, self.shared.wishes.read(cx).of(session).len())),
+        );
         if self.task.is_some() {
             let of_folder = |tab| matches!(tab, Tab::Changes | Tab::Files | Tab::Terminal);
             tabs.retain(|head| session.folder.is_some() && of_folder(head.tab));
@@ -325,7 +331,7 @@ impl SessionView {
                 Tab::Files => self.files.update(cx, |files, cx| files.browse(window, cx)),
                 Tab::Agents => self.agents.update(cx, |agents, cx| agents.close(window, cx)),
                 Tab::Talks => self.talks.update(cx, |talks, cx| talks.close(window, cx)),
-                Tab::Changes | Tab::Terminal | Tab::Context | Tab::Background | Tab::Aside => {}
+                Tab::Changes | Tab::Terminal | Tab::Context | Tab::Background | Tab::Aside | Tab::Wishes => {}
             }
         }
         self.front(tab, cx);
@@ -341,6 +347,7 @@ impl SessionView {
             Tab::Agents => self.agents.focus_handle(cx).focus(window, cx),
             Tab::Aside => self.aside.focus_handle(cx).focus(window, cx),
             Tab::Talks => self.talks.focus_handle(cx).focus(window, cx),
+            Tab::Wishes => self.wishes.focus_handle(cx).focus(window, cx),
             Tab::Terminal => {
                 self.terminals.iter().for_each(|(terminals, _)| terminals.focus_handle(cx).focus(window, cx))
             }

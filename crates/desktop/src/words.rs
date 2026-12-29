@@ -202,18 +202,26 @@ pub fn earlier(session: &Session) -> String {
 }
 
 /// `team` says that others have it too.
-pub fn deleting(session: &Session, team: bool) -> String {
+fn with_wishes(wishes: usize) -> String {
+    match wishes {
+        0 => String::new(),
+        1 => " 1 wish on its list is lost.".into(),
+        n => format!(" {} wishes on its list are lost.", number(n)),
+    }
+}
+
+pub fn deleting(session: &Session, team: bool, wishes: usize) -> String {
     let from = if team { "It goes from AgentMind, here and for your team." } else { "It goes from AgentMind." };
     let kept = match agent(session.agent) {
         Some(name) if session.earlier.is_empty() => format!("{name} keeps its own copy."),
         _ => "The providers keep their own copies.".into(),
     };
     let tree = if session.worktree.as_ref().is_some_and(|tree| tree.ours) { " Its worktree stays." } else { "" };
-    format!("{from} {kept}{tree}")
+    format!("{from} {kept}{tree}{}", with_wishes(wishes))
 }
 
 /// `left` of them stay.
-pub fn deleting_all(name: &str, left: usize, team: bool) -> String {
+pub fn deleting_all(name: &str, left: usize, team: bool, wishes: usize) -> String {
     let from = if team { "They go from AgentMind, here and for your team." } else { "They go from AgentMind." };
     let stay = match left {
         0 => String::new(),
@@ -221,8 +229,9 @@ pub fn deleting_all(name: &str, left: usize, team: bool) -> String {
         n => format!(" {n} stay, because they work or are on another device."),
     };
     format!(
-        "Every session listed under {} on this device. {from} The providers keep their own copies.{stay}",
-        project(name)
+        "Every session listed under {} on this device. {from} The providers keep their own copies.{stay}{}",
+        project(name),
+        with_wishes(wishes)
     )
 }
 

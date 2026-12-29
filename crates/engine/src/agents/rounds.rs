@@ -4,6 +4,7 @@ use crate::error::Res;
 use crate::graph::Agent;
 use crate::keeper::{Fact, kept};
 use crate::live::wants;
+use crate::wishes::Runs;
 use agentmind::store::{Store, held};
 use agentmind_messaging as messaging;
 use agentmind_messaging::facts::Source;
@@ -119,6 +120,7 @@ pub(super) fn tend(
 ) -> Res<()> {
     let store = Store::open(&folders.graph())?;
     let mut looked: Option<Instant> = None;
+    let mut wishes = Runs::default();
     let (mut seen, mut theirs, mut queue) = ((0, 0), messaging::FromTeammates::default(), Vec::new());
     loop {
         messaging::tend(&store)?;
@@ -139,6 +141,9 @@ pub(super) fn tend(
             looked = Some(Instant::now());
             messaging::note_answers(&store, works)?;
             messaging::tell_silent(&store, since.is_some(), |session| agents.does(&store, session))?;
+        }
+        if agents.caught_up() {
+            wishes.look(&store, agents)?;
         }
         let before = std::mem::replace(&mut *held(&agents.resumes), resumes.clone());
         if before != resumes {

@@ -77,8 +77,9 @@ pub use outgoing::{
     standing, status_for, tried, unanswered,
 };
 pub use queue::{
-    all_queued, claude_ended, claude_window, command, commands, enqueue, enqueue_command, enqueue_from, enqueue_with,
-    finished_commands, forget, go_on, hold, move_from, move_to, queued, remove, reword, send_again, send_now, tend,
+    Standstill, all_queued, claude_ended, claude_window, command, commands, enqueue, enqueue_command, enqueue_from,
+    enqueue_with, finished_commands, forget, go_on, hold, move_from, move_to, queued, remove, reword, run_wish,
+    send_again, send_now, standstill, tend,
 };
 use queue::{check, check_session, offered, signed};
 pub use resets::go_on_after_reset;
@@ -275,7 +276,8 @@ CREATE TABLE IF NOT EXISTS follow_up(
   thread TEXT, -- the exchange of two agent sessions, `ask:<id>` or `tell:<id>` with the id of the row that began it, and `@<computer>` when that is on another one
   mark TEXT, -- what it is in there, see `team::Mark`
   began INTEGER, -- 1 when `session` began with it
-  led INTEGER); -- 1 when the control room of the session wrote it and showed who it is, see `runs`
+  led INTEGER, -- 1 when the control room of the session wrote it and showed who it is, see `runs`
+  wish INTEGER); -- 1 when it came from the wish list by itself, so it ends no pause as other words of the person do
 CREATE INDEX IF NOT EXISTS follow_up_session ON follow_up(session, id);
 CREATE INDEX IF NOT EXISTS follow_up_status ON follow_up(status);
 CREATE TRIGGER IF NOT EXISTS follow_up_sender_removed AFTER UPDATE OF removed ON computer WHEN new.removed BEGIN
