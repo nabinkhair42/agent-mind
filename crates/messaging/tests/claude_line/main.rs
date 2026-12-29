@@ -505,10 +505,10 @@ fn a_model_reaches_the_running_turn_and_the_next_program(lab: &mut Lab) {
     let next = enqueue_with(&lab.store, &id, "with another", &model("slow")).unwrap();
     send_now(&lab.store, &id, next).unwrap();
     assert_eq!(lab.deliver(), 1, "{}", lab.last(&id));
+    lab.until(&id, |_| lab.last(&id) == "sent");
     let got = lab.read("got");
     let at = |words: &str| got.rfind(words).unwrap();
     assert!(at(r#""model":"big""#) < at(r#""model":"slow""#) && at(r#""model":"slow""#) < at("with another"));
-    lab.until(&id, |_| lab.last(&id) == "sent");
     stop(&lab.store, &lab.homes, &id, &lab.turn(&id)).unwrap();
     enqueue_with(&lab.store, &id, "one", &model("big")).unwrap();
     assert_eq!(lab.deliver(), 1, "{}", lab.last(&id));

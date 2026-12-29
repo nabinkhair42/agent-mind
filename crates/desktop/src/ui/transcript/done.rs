@@ -185,8 +185,9 @@ fn step(place: Div, step: &Shown, rows: &[Row], ix: usize, done: &Done, view: &E
         _ if done.open.is_some() => unfolds(row, done, view, label).child(words).into_any_element(),
         Some(path) if step.kind == Kind::Read => {
             // The keyboard comes to what is around it, which has the click.
-            let button = unfolds(row, done, view, format!("Show {}", step.text)).tab_stop(false);
-            let named = div().id("read").min_w_0().rounded(theme::RADIUS).child(button.child(words));
+            // So has the shift to the left: inside, it would take that much from the end of the words.
+            let button = unfolds(row, done, view, format!("Show {}", step.text)).tab_stop(false).ml_0();
+            let named = div().id("read").min_w_0().ml(-theme::CLOSE).rounded(theme::RADIUS).child(button.child(words));
             leads(&view.read(cx).rich.files, path.clone(), None, named, cx).into_any_element()
         }
         Some(path) => {
