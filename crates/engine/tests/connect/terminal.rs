@@ -54,6 +54,8 @@ pub fn a_shell_on_the_other_device(root: &Path) {
     let (types, heard) = show(&ana, &there);
     until("the shell is there", 10, || says(&heard, std::env::consts::OS));
     let line = |line: &str| types(Typed::Bytes(format!("{line}\r").into()));
+    // The test has no programs in its `PATH`. Only on a Mac does a shell find them by itself, because it is a login shell.
+    line("PATH=/usr/bin:/bin");
     line("echo \"$(basename \"$PWD\") $((6*7)) $(basename \"$HOME\")\"");
     until("it runs in the folder of the session", 10, || prints(&heard, "shop 42 home"));
     types(Typed::Grid([50, 12, 8, 16]));
