@@ -169,6 +169,7 @@ fn a_session_is_read_and_goes_on_where_it_stopped() {
     write(&dir, ID, &said[..1]);
     ingest(&mut store, &dir);
     assert_eq!(column(&store, SAID), first[..1]);
+    drop(store); // Windows does not delete an open file.
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
@@ -214,6 +215,7 @@ fn each_command_and_file_of_one_call_is_a_step() {
             ("/none/shop/c.rs".into(), What::Parts(vec![("x".into(), "y".into())])),
         ]
     );
+    drop(store); // Windows does not delete an open file.
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
@@ -230,6 +232,7 @@ fn a_commit_is_found_in_what_a_command_printed() {
     );
     ingest(&mut store, &dir);
     assert_eq!(column(&store, "SELECT label FROM node WHERE kind = 'commit'"), ["1234567 Add coupons to the cart"]);
+    drop(store); // Windows does not delete an open file.
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
@@ -262,6 +265,7 @@ fn a_sub_agent_belongs_to_its_session() {
     assert_eq!(column(&store, last), ["03:04:04"]);
     assert_eq!(column(&store, "SELECT DISTINCT session FROM usage"), [format!("session:{ID}")]);
     assert_eq!(column(&store, SAID).len(), 2);
+    drop(store); // Windows does not delete an open file.
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
@@ -280,5 +284,6 @@ fn what_cline_imported_from_another_agent_is_not_read_twice() {
     mark(&write(&dir, ID, &[person(1, "Said in Codex"), person(70, "Said in Cline")]));
     ingest(&mut store, &dir);
     assert_eq!(column(&store, SAID), ["user 03:05:10 Said in Cline"]);
+    drop(store); // Windows does not delete an open file.
     std::fs::remove_dir_all(&dir).unwrap();
 }

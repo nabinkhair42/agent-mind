@@ -137,6 +137,7 @@ fn a_step_opens_to_what_its_transcript_says_came_back() {
     assert_eq!(says(&b, "b"), Some((String::new(), Some("7".into()))));
     assert_eq!(says(&b, "c"), Some(("rg cents".into(), Some("a.rs".into()))));
     assert_eq!(says(&c, "a"), Some(("ls".into(), Some("cart.rs".into()))));
+    drop(store); // Windows does not delete an open file.
     std::fs::remove_dir_all(dir).unwrap();
 }
 

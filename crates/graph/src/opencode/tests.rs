@@ -320,9 +320,15 @@ fn pictures_of_both_versions_are_found_again() {
     for db in [&db, &old] {
         read(&mut Ingester::new(), &mut store, db).unwrap();
     }
-    let mut said = store.conn.prepare("SELECT rowid, body FROM node WHERE kind = 'message' ORDER BY at").unwrap();
-    let said: Vec<(i64, String)> =
-        said.query_map([], |r| Ok((r.get(0)?, r.get(1)?))).unwrap().map(|r| r.unwrap()).collect();
+    let said = "SELECT rowid, body FROM node WHERE kind = 'message' ORDER BY at";
+    let said: Vec<(i64, String)> = store
+        .conn
+        .prepare(said)
+        .unwrap()
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+        .unwrap()
+        .map(|r| r.unwrap())
+        .collect();
     let found = said.into_iter().map(|(key, body)| {
         let read = pictures::place(&store.conn, key).unwrap().unwrap().read().unwrap();
         (
@@ -338,7 +344,7 @@ fn pictures_of_both_versions_are_found_again() {
         ("[Picture]\nAnd this?", vec![b"two".to_vec()]),
     ];
     assert_eq!(found.collect::<Vec<_>>(), expected.map(|(body, bytes)| (body.to_string(), bytes)));
-    drop((theirs, theirs_1));
+    drop((theirs, theirs_1, store));
     std::fs::remove_dir_all(dir).unwrap();
 }
 

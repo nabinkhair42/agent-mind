@@ -161,6 +161,7 @@ fn a_session_of_version_1_is_read() {
     std::fs::write(log.with_file_name("summary.json"), about.to_string()).unwrap();
     ingest(&mut store, &dir);
     assert_eq!(column(&store, SESSIONS), ["session:a Coupons grok-code\nhigh"]);
+    drop(store); // Windows does not delete an open file.
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
@@ -216,6 +217,7 @@ fn a_session_of_version_2_is_read() {
         ingest(&mut store, &dir);
     }
     assert_eq!(column(&store, USED).len(), 2);
+    drop(store); // Windows does not delete an open file.
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
@@ -236,6 +238,7 @@ fn a_damaged_session_does_not_stop_the_reader() {
     std::fs::write(log.with_file_name("summary.json"), "[]").unwrap();
     ingest(&mut store, &dir);
     assert_eq!(column(&store, "SELECT body FROM node WHERE kind = 'message'"), ["Hello"]);
+    drop(store); // Windows does not delete an open file.
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
@@ -251,6 +254,7 @@ fn a_long_answer_stays_one_message_however_often_it_is_read() {
     }
     let said = column(&store, "SELECT substr(body, 1, 7) FROM node WHERE kind = 'message' ORDER BY at, rowid");
     assert_eq!(said, ["Tell me", "part 2"]);
+    drop(store); // Windows does not delete an open file.
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
@@ -263,5 +267,6 @@ fn a_used_up_limit_pauses_the_session() {
     ingest(&mut store, &dir);
     let paused = crate::turns::paused(&store.conn).unwrap();
     assert_eq!(paused["a"].why, crate::turns::Why::Credit);
+    drop(store); // Windows does not delete an open file.
     std::fs::remove_dir_all(&dir).unwrap();
 }
