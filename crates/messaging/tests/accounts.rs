@@ -320,6 +320,8 @@ fn two_accounts_never_mix() {
     enqueue(&lab.store, &first, "And more").unwrap();
     assert_eq!(goes(&mut lab, &first).0, added);
 
+    // As it stands in the list of arguments, where Windows has `\\` between the folder and the file.
+    let at = |id: &str| json!(root.join("projects/shop").join(format!("{id}.jsonl"))).to_string();
     // The other account waits until every program let go of the session, whichever login that has.
     let moves = "88888888-0000-4000-8000-000000000002";
     let transcript = root.join("projects/shop").join(format!("{moves}.jsonl"));
@@ -339,7 +341,7 @@ fn two_accounts_never_mix() {
     assert_eq!((given(&lab), lab.last(moves).as_str()), (0, "waiting"));
     fs::remove_file(work.folder.join("rows")).unwrap();
     let (account, args) = goes(&mut lab, moves);
-    assert!(account == added && args.contains(&format!("projects/shop/{moves}.jsonl")), "{args}");
+    assert!(account == added && args.contains(&at(moves)), "{args}");
     assert!(coming(&lab.store).unwrap().is_empty());
 
     // A copy lies beside it and has the same account.
@@ -348,7 +350,7 @@ fn two_accounts_never_mix() {
     assert!(whose(lab.asked("claude")).contains(&usual), "no model is asked for the copy");
     lab.look(&root.clone(), &copy);
     let (account, args) = goes(&mut lab, &copy);
-    assert!(account == added && args.contains(&format!("projects/shop/{copy}.jsonl")), "{args}");
+    assert!(account == added && args.contains(&at(&copy)), "{args}");
 
     // The yes was for the organization that was signed in then.
     end_ours();

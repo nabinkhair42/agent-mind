@@ -174,7 +174,7 @@ fn a_copy_goes_on_from_one_message() {
 
     let copy = fork_at(&store, &homes, CLAUDE, &key(CLAUDE, "First."), "Go on").unwrap();
     let asked = read("claude-asked");
-    assert_eq!(asked["in"], json!(project.canonicalize().unwrap()));
+    assert_eq!(Path::new(asked["in"].as_str().unwrap()).canonicalize().unwrap(), project.canonicalize().unwrap());
     let wanted =
         ["--safe-mode", "-p", "--resume", CLAUDE, "--resume-session-at=row-2", "--fork-session", "--session-id", &copy];
     let rest = [
