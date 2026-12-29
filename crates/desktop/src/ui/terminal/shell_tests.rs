@@ -1,4 +1,5 @@
 use super::*;
+#[cfg(unix)]
 use alacritty_terminal::grid::Dimensions as _;
 
 const SIZE: Size = Size { columns: 60, lines: 10, cell: (8, 16) };
