@@ -162,6 +162,7 @@ mod tests {
         stops("back", "credit", Some(-90));
         go_on_after_reset(&store, now - 3600, |_| false).unwrap();
         assert_eq!(texts("back"), [CONTINUE]);
+        drop(store); // Windows does not delete an open file.
         std::fs::remove_dir_all(dir).unwrap();
     }
 
@@ -204,6 +205,7 @@ mod tests {
         does("UPDATE turn SET why = NULL, until = NULL, paused = NULL");
         look(false);
         assert_eq!(count("%"), TRIES);
+        drop(store); // Windows does not delete an open file.
         std::fs::remove_dir_all(dir).unwrap();
     }
 }

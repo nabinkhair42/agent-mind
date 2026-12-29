@@ -168,6 +168,7 @@ mod tests {
         assert!(known(Some("theirs")), "nobody sees whether it runs");
         let yes = std::fs::File::options().write(true).open(file(&dir, "a", "yes")).unwrap();
         yes.set_modified(std::time::SystemTime::now() - UNSEEN).unwrap();
+        drop(yes); // Windows can keep a file that is deleted until it is closed.
         tidy(&dir, |_| None);
         assert!(!known(Some("theirs")));
         drop(store);

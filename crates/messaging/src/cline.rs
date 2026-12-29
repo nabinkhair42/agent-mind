@@ -87,6 +87,7 @@ mod tests {
         assert_eq!(look("running", own, Some(-30)), 1, "a new turn began after that answer");
         assert_eq!(look("running", own, Some(30)), 0, "nothing was written after the last answer");
         assert_eq!(crate::enqueue(&store, "17_a", "And the docs").unwrap_err().to_string(), ELSEWHERE);
+        drop(store); // Windows does not delete an open file.
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }
