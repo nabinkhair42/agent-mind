@@ -2,7 +2,7 @@
 
 use super::find;
 use crate::local::wait;
-use crate::{Res, Tell};
+use crate::{Res, SILENCE, Tell};
 use agentmind::live::{Answer, AskedQuestion, Choice, Did, Permission, Said, Told, now, permission, seconds, uses};
 use agentmind::steps::Kind;
 use serde_json::{Value, json};
@@ -10,7 +10,8 @@ use std::collections::HashMap;
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash as _, Hasher as _};
 use std::path::Path;
-use std::time::Duration;
+use std::sync::atomic::Ordering;
+use std::time::{Duration, Instant};
 
 /// Only the page on screen may listen: for as long as somebody does, the host keeps the session loaded and warns whoever
 /// opens it in a terminal.
@@ -20,8 +21,10 @@ pub fn listen(user_data: &Path, session: &str, tell: &mut Tell) -> Res<bool> {
     let (mut new, mut text) = (told.joined(&host.state(&chat)?["activeTurn"]), Vec::new());
     loop {
         let on = if new.is_empty() { tell(None) } else { new.drain(..).all(|did| tell(Some(did))) };
-        // The host has nothing to say while the chat rests, so silence is no fault.
-        if !on || !wait(&mut host.stream, Duration::MAX, || tell(None))? {
+        // The host has nothing to say while the chat rests, so only silence in a turn is told.
+        let mut quiet =
+            || tell(told.silent().then(|| (Did::Word("Copilot has sent nothing for 10 minutes".into()), now())));
+        if !on || !wait(&mut host.stream, Duration::MAX, &mut quiet)? {
             let _ = host.write(
                 &json!({ "jsonrpc": "2.0", "method": "unsubscribe", "params": { "channel": chat } }).to_string(),
             );
@@ -43,6 +46,9 @@ struct Chat {
     asks: HashMap<String, String>,
     /// The host does not say when a part ends: the next thing it does ends it.
     writes: Option<String>,
+    /// The last sign of a model that is to answer. None as well once its silence was told.
+    sign: Option<Instant>,
+    silent: bool,
 }
 
 impl Chat {
@@ -56,6 +62,7 @@ impl Chat {
             let over: Vec<String> =
                 parts.iter().filter_map(|did| if let Did::Ends(id) = did { Some(id.clone()) } else { None }).collect();
             parts.retain(|did| !matches!(did, Did::Says { id, .. } | Did::Thinks { id, .. } if over.contains(id)));
+            self.sign = (!parts.iter().any(|did| matches!(did, Did::Wants(_)))).then(Instant::now);
             out.extend(at(parts, None));
         }
         out
@@ -65,8 +72,16 @@ impl Chat {
         let text = |name: &str| action[name].as_str().unwrap_or_default().to_string();
         let (id, ask) = (text("toolCallId"), format!("ask/{}", text("toolCallId")));
         let mut out = Vec::new();
+        if std::mem::take(&mut self.silent) {
+            out.push(Did::Word(String::new()));
+            self.sign = Some(Instant::now());
+        }
+        self.sign = self.sign.map(|_| Instant::now());
         match action["type"].as_str().unwrap_or_default() {
-            "chat/turnStarted" => return at(began(&action["turnId"]), action["startedAt"].as_str()),
+            "chat/turnStarted" => {
+                self.sign = Some(Instant::now());
+                return at(began(&action["turnId"]), action["startedAt"].as_str());
+            }
             "chat/responsePart" => self.part(&action["part"], &mut out),
             "chat/delta" => out.push(Did::Says { id: text("partId"), text: text("content"), more: true }),
             "chat/reasoning" => {
@@ -98,8 +113,14 @@ impl Chat {
                     if action["requiresResultConfirmation"] == true { Did::Asks(ask) } else { Did::Ends(ask) },
                 ]);
             }
-            "chat/inputRequested" => out.push(Did::Wants(input(&action["request"]))),
-            "chat/inputCompleted" => out.push(Did::Ends(text("requestId"))),
+            "chat/inputRequested" => {
+                self.sign = None;
+                out.push(Did::Wants(input(&action["request"])));
+            }
+            "chat/inputCompleted" => {
+                self.sign = Some(Instant::now());
+                out.push(Did::Ends(text("requestId")));
+            }
             kind @ ("chat/turnComplete" | "chat/turnCancelled" | "chat/error") => {
                 if kind == "chat/turnComplete" {
                     self.wrote(&mut out);
@@ -110,6 +131,15 @@ impl Chat {
             _ => {}
         }
         at(out, None)
+    }
+
+    /// True once, when a model that is to answer has said nothing for so long. A tool and the person may take their time.
+    fn silent(&mut self) -> bool {
+        let limit = Duration::from_secs(SILENCE.load(Ordering::Relaxed));
+        let waits = self.tools.is_empty() && self.sign.is_some_and(|sign| sign.elapsed() > limit);
+        self.silent |= waits;
+        self.sign = self.sign.filter(|_| !waits);
+        waits
     }
 
     fn part(&mut self, part: &Value, out: &mut Vec<Did>) {

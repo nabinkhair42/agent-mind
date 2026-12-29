@@ -56,6 +56,10 @@ pub fn go_on(
         {
             continue;
         }
+        // A turn that ended since the folder was listed took its file with it.
+        if !folder(data, agent).join(&session).exists() {
+            continue;
+        }
         if elsewhere(&session) {
             over(data, agent, &session);
             continue;
