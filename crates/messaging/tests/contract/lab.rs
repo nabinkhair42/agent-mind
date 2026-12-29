@@ -222,10 +222,16 @@ impl Lab {
     }
 
     pub fn hears(&self) -> Receiver<Did> {
-        let ((tell, told), homes, agent, session) = (channel(), self.homes.clone(), self.agent, self.session.clone());
+        let ((tell, told), (on, listens)) = (channel(), channel());
+        let (homes, agent, session) = (self.homes.clone(), self.agent, self.session.clone());
         std::thread::spawn(move || {
-            drop(listen(&homes, agent, &session, &mut |did| did.is_none_or(|(did, _)| tell.send(did).is_ok())))
+            drop(listen(&homes, agent, &session, &mut |did| {
+                let _ = on.send(());
+                did.is_none_or(|(did, _)| tell.send(did).is_ok())
+            }))
         });
+        // What a turn did is gone when it is over, and the stand-ins are faster than a slow computer opens a page.
+        let _ = listens.recv_timeout(Duration::from_secs(20));
         told
     }
 
