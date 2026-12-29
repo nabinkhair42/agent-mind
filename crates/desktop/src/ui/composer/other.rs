@@ -330,13 +330,9 @@ pub(super) fn rows(this: &Entity<Composer>, cx: &mut App) -> Vec<Row> {
         rows.push(Row::Rule)
     }
     let this = this.clone();
-    let list = |list: Option<&Reply<Vec<Model>>>, of: Option<Agent>, picked: &Picked, pick: model_menu::Pick| match list
-    {
+    let list = |list: Option<&Reply<Vec<Model>>>, picked: &Picked, pick: model_menu::Pick| match list {
         None => vec![Row::Soon("Looking for models".into())],
         Some(Err(why)) => vec![Row::Line(words::plainly(why).into())],
-        Some(Ok(all)) if all.is_empty() => {
-            vec![Row::Line(format!("{} decides which model it uses", words::speaker(of)).into())]
-        }
         Some(Ok(all)) => model_menu::models(all, picked, pick),
     };
     rows.extend(match other {
@@ -348,18 +344,17 @@ pub(super) fn rows(this: &Entity<Composer>, cx: &mut App) -> Vec<Row> {
                 }
                 _ => other.picked.clone(),
             };
-            let agent = other.agent;
             let pick = move |picked: Picked, cx: &mut App| {
                 let other = Another { picked, ..other.clone() };
                 this.update(cx, |this, cx| this.take_other(Some(other), cx))
             };
-            list(models, Some(agent), &now, Rc::new(pick))
+            list(models, &now, Rc::new(pick))
         }
         None => {
             let models = composer.models.as_ref();
             let now =
                 composer.picked().or_else(|| Some(works_with(&session, models?.as_ref().ok()?))).unwrap_or_default();
-            let (of, session) = (session.agent, session.clone());
+            let session = session.clone();
             let pick = move |picked: Picked, cx: &mut App| {
                 this.update(cx, |this, cx| {
                     this.shared.drafts().choose(&session, picked);
@@ -368,9 +363,11 @@ pub(super) fn rows(this: &Entity<Composer>, cx: &mut App) -> Vec<Row> {
                     cx.notify();
                 });
             };
-            list(models, of, &now, Rc::new(pick))
+            list(models, &now, Rc::new(pick))
         }
     });
+    // An agent that chooses its model itself has none to list.
+    rows.pop_if(|last| matches!(last, Row::Rule));
     rows
 }
 

@@ -56,11 +56,17 @@ fn a_chosen_model_goes_into_the_running_turn_only_where_the_agent_can_change_it(
     let holds = |agent, joins, ours| words::model_holds(&works(agent, joins), ours);
     assert_eq!(
         [holds(Agent::Claude, true, true), holds(Agent::OpenCode, true, false)],
-        ["Holds from the next step on"; 2]
+        [Some("Holds from the next step on"); 2]
     );
-    assert!(holds(Agent::Claude, true, false).ends_with("on, with your next message"));
-    let next = "Holds from your next message on";
+    assert!(holds(Agent::Claude, true, false).unwrap().ends_with("on, with your next message"));
+    let next = Some("Holds from your next message on");
     assert_eq!([holds(Agent::Claude, false, true), holds(Agent::Codex, true, false)], [next; 2]);
+    let rests = crate::kept::tests::session("a", 1, State::Ready);
+    assert_eq!(
+        (words::model_holds(&rests, true), words::mode_holds(&rests, true)),
+        (None, None),
+        "it is always the next"
+    );
     let plan = Choice { model: Some("opus".into()), mode: Some("plan".into()), ..Choice::default() };
     assert!(!joins(&works(Agent::Claude, true), &plan) && joins(&works(Agent::Codex, true), &Choice::default()));
 }

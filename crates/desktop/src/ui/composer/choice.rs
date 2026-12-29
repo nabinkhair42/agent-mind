@@ -87,7 +87,7 @@ pub(super) fn model_rows(this: &Entity<Composer>, cx: &mut App) -> Vec<Row> {
     let listed = matches!(&composer.models, Some(Ok(models)) if !models.is_empty());
     if let Some(session) = composer.session.as_ref().filter(|_| listed && composer.other().is_none()) {
         let ours = composer.modes.as_ref().is_some_and(|modes| modes.at_once);
-        rows.extend([Row::Rule, Row::Line(words::model_holds(session, ours).into())]);
+        rows.extend(last_line(words::model_holds(session, ours)));
     }
     if matches!(composer.models, Some(Err(_))) && composer.other().is_none() {
         rows.extend(come_row(this, cx));
@@ -95,12 +95,15 @@ pub(super) fn model_rows(this: &Entity<Composer>, cx: &mut App) -> Vec<Row> {
     rows
 }
 
+fn last_line(words: Option<&'static str>) -> impl Iterator<Item = Row> {
+    words.into_iter().flat_map(|words| [Row::Rule, Row::Line(words.into())])
+}
+
 /// In place of what only the program that has it open can do.
 fn come_row(this: &Entity<Composer>, cx: &App) -> Vec<Row> {
     let to = this.clone();
     let take = move |window: &mut Window, cx: &mut App| to.update(cx, |this, cx| this.come(None, window, cx));
-    let item =
-        Item { about: Some("With all models and modes".into()), ..Item::new("Continue here", IconName::LogIn, take) };
+    let item = Item::new("Continue here", IconName::LogIn, take);
     if this.read(cx).can_come() { vec![Row::Rule, Row::Item(item)] } else { Vec::new() }
 }
 
@@ -112,6 +115,7 @@ pub(super) fn mode_rows(this: &Entity<Composer>, cx: &mut App) -> Vec<Row> {
         composer.session.as_ref().and_then(|session| session.agent),
         from_computer(&id).is_none(),
     );
+    let holds = composer.session.as_ref().and_then(|session| words::mode_holds(session, modes.at_once));
     let come = come_row(this, cx);
     let this = this.clone();
     let pick = move |mode: Option<Mode>, cx: &mut App| {
@@ -126,10 +130,8 @@ pub(super) fn mode_rows(this: &Entity<Composer>, cx: &mut App) -> Vec<Row> {
     };
     let now = now.as_ref().map(|mode| mode.id.as_str());
     let mut rows = model_menu::modes(&modes.all, now, None, &risk, &modes.note, Rc::new(pick));
-    if modes.note.is_empty() {
-        rows.push(Row::Rule);
-    }
-    rows.push(Row::Line(words::mode_holds(modes.at_once).into()));
+    // The note stands behind a rule of its own.
+    rows.extend(last_line(holds).skip(usize::from(!modes.note.is_empty())));
     rows.extend(come);
     rows
 }

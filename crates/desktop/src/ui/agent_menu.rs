@@ -265,8 +265,7 @@ fn account_rows(this: &Entity<AgentMenu>, cx: &mut App) -> Vec<Row> {
         let (this, id) = (this.clone(), login.id.clone());
         let take = move |_: &mut Window, cx: &mut App| this.update(cx, |this, cx| this.pick_account(id.clone(), cx));
         Row::Item(Item {
-            name: login.title().to_string().into(),
-            about: login.email().map(|email| email.to_string().into()),
+            name: login.full().into(),
             now: login.id == now,
             take: Some(Rc::new(take)),
             ..Item::default()
@@ -288,7 +287,6 @@ fn rows(this: &Entity<AgentMenu>, cx: &mut App) -> Vec<Row> {
     let agent = menu.agent;
     let picked = menu.picked();
     let list = menu.list().cloned();
-    let speaker = words::speaker(Some(agent));
     let whose = menu.whose().map(|login| SharedString::from(words::whose(&login)));
     let agents = menu.agents().into_iter().map(|each| {
         let this = this.clone();
@@ -309,7 +307,7 @@ fn rows(this: &Entity<AgentMenu>, cx: &mut App) -> Vec<Row> {
     let below = match list {
         None => vec![Row::Soon("Looking for models".into())],
         Some(Err(why)) => vec![Row::Line(format!("The models cannot be listed. {why}").into())],
-        Some(Ok(all)) if all.is_empty() => vec![Row::Line(format!("{speaker} decides which model it uses").into())],
+        Some(Ok(all)) if all.is_empty() => Vec::new(),
         Some(Ok(all)) => {
             let any = {
                 let pick = pick.clone();
@@ -317,7 +315,6 @@ fn rows(this: &Entity<AgentMenu>, cx: &mut App) -> Vec<Row> {
             };
             let any = Item {
                 name: "Default".into(),
-                note: Some(format!("{speaker} decides").into()),
                 now: picked.model.is_none(),
                 take: Some(Rc::new(any)),
                 ..Item::default()
@@ -325,5 +322,6 @@ fn rows(this: &Entity<AgentMenu>, cx: &mut App) -> Vec<Row> {
             std::iter::once(Row::Item(any)).chain(model_menu::models(&all, &picked, pick)).collect()
         }
     };
-    agents.chain([Row::Rule]).chain(below).collect()
+    let rule = (!below.is_empty()).then_some(Row::Rule);
+    agents.chain(rule).chain(below).collect()
 }

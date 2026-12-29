@@ -303,19 +303,20 @@ pub fn before_next(
     (!short.is_empty()).then(|| Notice { short, whole: whole.chain(all).collect::<Vec<_>>().join(" "), step: None })
 }
 
-/// When a model holds that is chosen now, as the last line of its menu. `ours` is a session that AgentMind runs.
-pub fn model_holds(session: &Session, ours: bool) -> &'static str {
+/// When a model holds that is chosen now, as the last line of its menu. Only while a turn runs, because else it is always
+/// the next message. `ours` is a session that AgentMind runs.
+pub fn model_holds(session: &Session, ours: bool) -> Option<&'static str> {
     let chosen = Choice { model: Some(String::new()), ..Choice::default() };
-    match can(session).now.yes() && joins(session, &chosen) {
+    session.works().then(|| match can(session).now.yes() && joins(session, &chosen) {
         true if ours || session.agent == Some(Agent::OpenCode) => "Holds from the next step on",
         // The add-on gets it with a message.
         true => "Holds from the next step on, with your next message",
         false => NEXT,
-    }
+    })
 }
 
-pub fn mode_holds(at_once: bool) -> &'static str {
-    if at_once { "Holds at once" } else { NEXT }
+pub fn mode_holds(session: &Session, at_once: bool) -> Option<&'static str> {
+    session.works().then_some(if at_once { "Holds at once" } else { NEXT })
 }
 
 const NEXT: &str = "Holds from your next message on";
