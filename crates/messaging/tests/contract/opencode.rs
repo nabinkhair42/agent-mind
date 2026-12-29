@@ -70,7 +70,8 @@ fn serve(root: &Path, service: &Path) {
     let new = service.with_extension("new");
     fs::write(&new, json!({ "url": url, "password": "made-up" }).to_string()).unwrap();
     fs::rename(new, service).unwrap();
-    crate::servers::ends_with(root);
+    // Not with the whole folder of the check: on Windows this program holds the output of the one that would remove it.
+    crate::servers::ends_with(service.parent().unwrap());
     for stream in listener.incoming().flatten() {
         let server = server.clone();
         std::thread::spawn(move || {
