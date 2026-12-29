@@ -213,7 +213,8 @@ mod runs {
     #[test]
     fn a_shell_that_says_nothing_tells_only_what_came_before_the_next_command() {
         let real = Real::new("/bin/sh", &[]);
-        std::thread::sleep(Duration::from_millis(300));
+        // What comes before the prompt is shown twice.
+        real.until("the prompt", |_| real.shows().trim_end().ends_with(['$', '#']));
         real.shell.marks().begin(BLOCK, true);
         real.shell.write("echo a$((1+1))\r".as_bytes());
         real.until("its output", |_| real.shows().contains("a2"));
