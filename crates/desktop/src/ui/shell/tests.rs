@@ -1,6 +1,7 @@
 use super::*;
 use crate::ui::results::tests::session;
 use agentmind::store::{Store, Wish};
+use agentmind_desktop::app::{Approval, Plan};
 use agentmind_desktop::graph::{Agent, State};
 use agentmind_desktop::layout::{LastTask, Layout};
 use gpui_kit::component::{Root, WindowExt as _};
@@ -296,4 +297,65 @@ fn an_agents_wish_needs_a_yes_and_an_old_one_is_taken_in(cx: &mut TestAppContext
     let all = shared.wishes.read_with(cx, |list, _| list.of(&in_shop("session:c")));
     assert!(all.len() == 2 && all.iter().all(|entry| entry.wish.may_run()));
     assert_eq!(label(&format!("allow-{theirs}"), cx), None);
+}
+
+/// An agent wants something, and the window hears of it. `what` is a `Wants`.
+fn asks(id: i64, what: &str, shell: &Entity<Shell>, cx: &mut VisualTestContext) {
+    let approval = Approval {
+        id,
+        session: "a".into(),
+        what: serde_json::from_str(what).unwrap(),
+        plan: Some(Plan { task: "Draw a page".into(), ..Plan::default() }),
+        program: String::new(),
+        known: true,
+        waits: false,
+        at: String::new(),
+    };
+    cx.update(|window, cx| {
+        shell.update(cx, |shell, cx| {
+            let Some(Ok(overview)) = &mut shell.overview else { panic!("it was shown") };
+            overview.approvals = vec![approval];
+            shell.ask_approvals(window, cx)
+        })
+    });
+    wait(cx);
+}
+
+const LEADS: &str = r#"{"Lead":{"student":"Coupon"}}"#;
+
+fn asked(cx: &mut VisualTestContext) -> bool {
+    cx.run_until_parked();
+    cx.update(|window, cx| window.has_active_dialog(cx))
+}
+
+#[gpui_kit::test]
+fn a_question_that_comes_by_itself_takes_no_key_for_a_yes(cx: &mut TestAppContext) {
+    let (shell, cx) = window("asks", 800., cx);
+    asks(1, LEADS, &shell, cx);
+    press("enter space a enter", cx);
+    assert!(asked(cx), "nobody went to a button");
+    press("escape", cx);
+    wait(cx);
+    assert!(!asked(cx), "Escape is a no");
+    asks(2, LEADS, &shell, cx);
+    tab_to("yes", cx);
+    press("enter", cx);
+    wait(cx);
+    assert!(!asked(cx));
+
+    // Who writes goes on writing.
+    go(Go::NewTask, &shell, cx);
+    let field =
+        |cx: &mut VisualTestContext| cx.update(|window, cx| window.focused_input(cx).map(|on| on.focus_handle(cx)));
+    let before = field(cx).expect("the page begins in its field");
+    asks(3, LEADS, &shell, cx);
+    assert!(asked(cx));
+    assert_eq!(field(cx), Some(before.clone()));
+    press("enter", cx);
+    assert!(asked(cx));
+    tab_to("not-now", cx);
+    press("enter", cx);
+    wait(cx);
+    assert!(!asked(cx));
+    assert_eq!(field(cx), Some(before));
 }

@@ -5,6 +5,8 @@ use crate::ui::secret;
 use crate::ui::transcript::facts;
 use agentmind_desktop::app::{Answered, Approval, Plan, Wants, hide, unchecked};
 use agentmind_desktop::words;
+use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::dialog::DialogFooter;
 use gpui_kit::component::{ActiveTheme as _, WindowExt as _, h_flex, v_flex};
 use gpui_kit::*;
 
@@ -26,12 +28,15 @@ impl Shell {
         let id = format!("session:{}", approval.session);
         let title = self.sessions.iter().find(|s| s.is(&id)).map_or("A session".into(), |s| hide(&s.title));
         let this = cx.weak_entity();
+        // It comes by itself, so the keys that the person presses at this moment are meant for something else.
+        let (typing, rest) = (window.focused_input(cx), cx.focus_handle());
+        let still = rest.clone();
         window.open_alert_dialog(cx, move |alert, _, cx| {
             let answer = |said: Answered| {
                 let (this, approval) = (this.clone(), approval.clone());
                 move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
                     let _ = this.update(cx, |this, cx| this.answer_approval(approval.clone(), said, window, cx));
-                    true
+                    window.close_dialog(cx);
                 }
             };
             let (asks, about, verb) = match &approval.what {
@@ -40,22 +45,27 @@ impl Shell {
                 }
                 Wants::Start(_) => ("Start this session?", format!("“{title}” wants to begin it."), "Start"),
             };
-            let alert = parts::asking(alert, asks, about, verb, cx)
-                .cancel_text("Not now")
-                .on_ok(answer(Answered::Yes))
-                .on_cancel(answer(Answered::No));
-            let Some(plan) = &approval.plan else { return alert };
+            let not_now = answer(Answered::No);
+            let buttons = DialogFooter::new()
+                .child(Button::new("not-now").label("Not now").on_click(answer(Answered::No)))
+                .child(Button::new("yes").label(verb).primary().on_click(answer(Answered::Yes)));
+            // Enter says yes only on the button itself.
+            let alert = parts::asking(alert, asks, about, verb, cx).footer(buttons).on_ok(|_, _, _| false).on_cancel(
+                move |event, window, cx| {
+                    not_now(event, window, cx);
+                    false
+                },
+            );
+            let still = div().track_focus(&still);
+            let Some(plan) = &approval.plan else { return alert.child(still) };
             // Never for a mode without checks: that one is asked for each time.
             let free = plan.choice.mode.as_deref().is_some_and(unchecked);
             let always = (!free).then(|| {
-                let always = answer(Answered::Always);
-                parts::small(parts::normal("always", "Always for this session")).on_click(move |event, window, cx| {
-                    always(event, window, cx);
-                    window.close_dialog(cx);
-                })
+                parts::small(parts::normal("always", "Always for this session")).on_click(answer(Answered::Always))
             });
-            alert.child(drawn(plan, free, cx)).child(h_flex().pt(theme::NEAR).children(always))
+            alert.child(still.child(drawn(plan, free, cx))).child(h_flex().pt(theme::NEAR).children(always))
         });
+        typing.map_or(rest, |field| field.focus_handle(cx)).focus(window, cx);
     }
 
     fn answer_approval(&mut self, approval: Approval, said: Answered, window: &mut Window, cx: &mut Context<Self>) {

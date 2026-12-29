@@ -60,7 +60,7 @@ Only our mark moves. A ring turns only in a button or a toast, for a wait of sec
 
 **Menus.** Every menu, select and right-click menu is the same part, after Tallwatch: a raised card on a grey tray, and one light for the pointer and the arrows. A second quiet line only where the name does not say enough. A row that loses something for good is red. A long menu beside another one, with more than eight rows, has a field above them that takes the keyboard at once: typing leaves the rows that fit, and Enter takes the first. Two menus are the system's or the kit's: the menu bar on a Mac and on Windows.
 
-**Questions.** A dialog whose title is the question, one line that says what is lost, and a button with the verb. It comes before everything that is gone for good, before a mode without checks, and for what an agent wants and only the person can allow, such as a new session. What can be undone does not ask: Disconnect has Reconnect, Archive has Undo.
+**Questions.** A dialog whose title is the question, one line that says what is lost, and a button with the verb. It comes before everything that is gone for good, before a mode without checks, and for what an agent wants and only the person can allow, such as a new session. What can be undone does not ask: Disconnect has Reconnect, Archive has Undo. **One that comes by itself leaves the keyboard in the field where the person writes, and Enter answers it only on a button that they went to.**
 
 **Toasts** are for a result that the page does not show, and for nothing else. "Done" goes after five seconds, but waits under the pointer and while another app is in front. "Failed" stays until it is closed. The action is grey, because blue belongs to the page.
 
