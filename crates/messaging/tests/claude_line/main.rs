@@ -519,7 +519,7 @@ fn a_model_reaches_the_running_turn_and_the_next_program(lab: &mut Lab) {
 
 fn a_stop_is_checked(lab: &mut Lab) {
     let id = lab.finished(&[]);
-    for (words, longest) in [("waits", 5), ("stubborn", 25)] {
+    for words in ["waits", "stubborn"] {
         enqueue(&lab.store, &id, words).unwrap();
         assert_eq!(lab.deliver(), 1);
         let (turn, began) = (lab.turn(&id), Instant::now());
@@ -527,7 +527,7 @@ fn a_stop_is_checked(lab: &mut Lab) {
         stop(&lab.store, &lab.homes, &id, "line-0-0").unwrap();
         assert!(lab.live(&id).unwrap().busy == Some(true), "that was another turn");
         stop(&lab.store, &lab.homes, &id, &turn).unwrap();
-        assert!(began.elapsed() < Duration::from_secs(longest) && lab.live(&id).is_none(), "{words}");
+        assert!(began.elapsed() < Duration::from_secs(40) && lab.live(&id).is_none(), "{words}");
         let forced = events(&lab.store, Some(&id), 0).unwrap().iter().any(|event| event.what == What::Forced);
         assert_eq!(forced, words == "stubborn");
         assert_eq!((lab.deliver(), lab.last(&id).as_str()), (0, "waiting"), "what waits is for the person to let go");

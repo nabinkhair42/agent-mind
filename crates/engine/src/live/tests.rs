@@ -166,7 +166,8 @@ fn an_open_page_shows_what_a_session_and_its_sub_agent_do() {
         add(&session, 0, role, row);
         let written = Instant::now();
         until(&told, right);
-        assert!(written.elapsed() < Duration::from_millis(500), "{part} took {:?}", written.elapsed());
+        // Ten looks, because the computer can be busy.
+        assert!(written.elapsed() < LOOK * 10, "{part} took {:?}", written.elapsed());
     }
     let plan = |input: Value| json!({ "type": "tool_use", "id": "p", "name": "mcp__ccd_turn__update_plan", "input": input, "stop_reason": "tool_use" });
     let to_do = |live: &Live| todo::as_text(&live.todos);

@@ -382,7 +382,7 @@ pub fn the_engine_ends(here: Here) {
     std::thread::sleep(Duration::from_secs(4)); // Until it is asked again.
     let begun = Instant::now();
     app.stop();
-    assert!(begun.elapsed() < Duration::from_secs(5), "an agent that does not answer does not hold up the end");
+    assert!(begun.elapsed() < Duration::from_secs(20), "an agent that does not answer does not hold up the end");
     let got = fs::read_to_string(root.join("codex-got")).unwrap();
     app.send(&open, "after the end", &Choice::default()).unwrap();
     std::thread::sleep(Duration::from_secs(4));

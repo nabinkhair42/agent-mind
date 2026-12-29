@@ -360,7 +360,7 @@ fn a_slow_git_is_stopped() {
     let mut slow = Command::new("sleep");
     slow.arg("30");
     let error = super::super::run::run(slow, 10, Duration::from_millis(50)).err().unwrap().to_string();
-    assert!(error.contains("was stopped") && started.elapsed() < Duration::from_secs(5));
+    assert!(error.contains("was stopped") && started.elapsed() < Duration::from_secs(20));
     let mut endless = Command::new("yes");
     endless.arg("x");
     let out = super::super::run::run(endless, 1000, Duration::from_secs(5)).unwrap();

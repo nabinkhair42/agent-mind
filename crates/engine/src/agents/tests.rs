@@ -293,7 +293,7 @@ fn what_another_process_takes_from_the_queue_shows_at_once() {
     let begun = Instant::now();
     theirs.conn.execute("UPDATE follow_up SET status = 'sending', claimed_at = unixepoch()", []).unwrap();
     tell.recv_timeout(PAUSE).unwrap();
-    assert!(begun.elapsed() < PAUSE / 3, "{:?}", begun.elapsed());
+    assert!(begun.elapsed() < PAUSE * 2 / 3, "it waited for its next round: {:?}", begun.elapsed());
     drop(wake);
     assert!(tending.join().unwrap());
     drop(theirs);

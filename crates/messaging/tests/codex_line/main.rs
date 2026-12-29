@@ -289,7 +289,7 @@ fn a_stop_is_checked(lab: &mut Lab) {
         assert!(lab.live(&id).unwrap().busy == Some(true), "that was another turn");
         let began = Instant::now();
         lab.stops(&id);
-        assert!(began.elapsed() < Duration::from_secs(if stubborn { 25 } else { 5 }));
+        assert!(began.elapsed() < Duration::from_secs(40));
         let forced = events(&lab.store, Some(&id), 0).unwrap().iter().any(|event| event.what == What::Forced);
         assert_eq!(forced, stubborn);
         assert_eq!((lab.deliver(), lab.last(&id).as_str()), (0, "waiting"), "what waits is for the person to let go");

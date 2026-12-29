@@ -209,30 +209,42 @@ fn a_draft_knows_what_it_names_again() {
     );
 }
 
-/// Typing must not stutter in a large project. `cargo test --release` shows the real time; this also holds without.
+/// How many times as long `work` takes as `other`, which does something simple of about the same length. So it is the
+/// same on a slow computer, and on one that is busy with other tests, where the quickest tries count.
+fn times(mut work: impl FnMut(), mut other: impl FnMut()) -> f64 {
+    let time = |work: &mut dyn FnMut()| {
+        let begun = std::time::Instant::now();
+        work();
+        begun.elapsed().as_secs_f64()
+    };
+    let tries: Vec<_> = (0..7).map(|_| (time(&mut work), time(&mut other))).collect();
+    let quickest = |of: fn(&(f64, f64)) -> f64| tries.iter().map(of).fold(f64::MAX, f64::min);
+    let (work, other) = (quickest(|both| both.0), quickest(|both| both.1));
+    println!("{:.1} ms, and the other {:.1} ms", work * 1e3, other * 1e3);
+    work / other
+}
+
+/// Typing must not stutter in a large project. `cargo test --release` prints the real time.
 #[test]
 fn fifty_thousand_files_are_searched_at_once() {
-    let files =
-        Files::new((0..50_000).map(|n| format!("packages/part{}/src/components/view_{n}.rs", n % 500)).collect());
-    for query in ["", "v", "view_49999", "pcv9", "zzz"] {
-        // The best of three, because other tests can keep the computer busy.
-        let tries = (0..3).map(|_| {
-            let begun = std::time::Instant::now();
-            files.find(query);
-            begun.elapsed()
-        });
-        let quickest = tries.min().unwrap();
-        println!("{query:?}: {quickest:?}");
-        assert!(quickest.as_millis() < 1000);
-    }
+    let paths: Vec<_> = (0..50_000).map(|n| format!("packages/part{}/src/components/view_{n}.rs", n % 500)).collect();
+    let files = Files::new(paths.clone());
+    let search = || ["", "v", "view_49999", "pcv9", "zzz"].map(|query| files.find(query));
+    let look =
+        || (0..30).map(|_| paths.iter().filter(|path| path.to_lowercase().contains("zzz")).count()).sum::<usize>();
+    let times = times(|| drop(search()), || drop(std::hint::black_box(look())));
+    // It was 0.5 in December 2026.
+    assert!(times < 3., "{times:.1} times as long as looking at all paths thirty times");
 }
 
 #[test]
 fn a_long_word_full_of_signs_is_read_at_once() {
-    let (known, begun) = (["ship".into()].into(), std::time::Instant::now());
+    let known = ["ship".into()].into();
     let word = "ab/$".repeat(20_000);
     assert_eq!(told(&word, &known), word);
-    assert!(begun.elapsed().as_secs() < 5, "the window waits for it");
+    let part = "ab/$".repeat(2_000);
+    let times = times(|| drop(told(&word, &known)), || (0..10).for_each(|_| drop(told(&part, &known))));
+    assert!(times < 5., "the window waits for it: {times:.1} times as long as ten words of a tenth");
 }
 
 #[test]
@@ -268,8 +280,10 @@ fn a_skill_stands_out_where_it_is_known_and_nothing_else_does() {
     let found: Vec<_> = skills(text, &known).into_iter().map(|(range, name)| (&text[range], name)).collect();
     assert_eq!(found, [("/ship", "/ship"), ("$deep_dive", "$deep_dive")]);
     // One long word, such as a pasted picture as text.
-    let begun = std::time::Instant::now();
-    assert!(skills(&"a/".repeat(100_000), &known).is_empty() && begun.elapsed().as_millis() < 1000);
+    let (word, part) = ("a/".repeat(100_000), "a/".repeat(10_000));
+    assert!(skills(&word, &known).is_empty());
+    let times = times(|| drop(skills(&word, &known)), || (0..10).for_each(|_| drop(skills(&part, &known))));
+    assert!(times < 5., "{times:.1} times as long as ten words of a tenth");
 }
 
 #[test]
