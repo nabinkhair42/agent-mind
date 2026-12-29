@@ -36,7 +36,7 @@ pub(crate) struct Pass {
     /// Whose row it is now, in a transcript of Copilot: the id of a sub-agent, or empty for the session.
     pub(super) whose: String,
     pub(super) aside: HashMap<String, copilot::Aside>,
-    /// The person said no to what Copilot asked last.
+    /// The `abort` of this row came from a "no", see `rows::denied`.
     pub(super) denied: bool,
     /// The call that starts the sub-agent of this row, and the first words of each, which Copilot can write twice.
     pub(super) asked: Value,

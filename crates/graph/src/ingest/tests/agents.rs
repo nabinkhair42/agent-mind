@@ -102,6 +102,24 @@ fn a_transcript_says_why_the_next_follow_up_has_to_wait() {
     append(&copilot, format!("{no}\n").as_bytes());
     assert_eq!(read_copilot("assistant.message", json!({"content":"Then not"})), None);
     assert_eq!(read_copilot("abort", json!({"reason":"user_initiated"})), Some((Stopped, None)), "it went on after it");
+    assert_eq!(read_copilot("assistant.message", json!({"content":"Done"})), None);
+    // The reader can come between any two rows.
+    let answered = |kind: &str| json!({"result":{"kind":kind}});
+    let no = "denied-interactively-by-user";
+    assert_eq!(read_copilot("permission.completed", answered(no)), None);
+    assert_eq!(read_copilot("permission.completed", answered("cancelled")), None, "another question of the same turn");
+    let helper = json!({"type":"assistant.message","agentId":"h1","data":{"content":"I go on"}});
+    append(&copilot, format!("{helper}\n").as_bytes());
+    assert_eq!(read_copilot("abort", json!({"reason":"user_initiated"})), None, "nothing else went on after the no");
+    assert_eq!(read_copilot("abort", json!({"reason":"user_initiated"})), Some((Stopped, None)), "a no counts once");
+    assert_eq!(read_copilot("assistant.message", json!({"content":"Done"})), None);
+    assert_eq!(read_copilot("permission.completed", answered(no)), None);
+    assert_eq!(read_copilot("permission.completed", answered("approved")), None);
+    assert_eq!(
+        read_copilot("abort", json!({"reason":"user_initiated"})),
+        Some((Stopped, None)),
+        "the next was allowed"
+    );
 
     // A graph from before the turns were kept looks for the last one once, and stores no message again.
     let kept = "SELECT session || why || rights || started || ended FROM turn WHERE started <> ''";

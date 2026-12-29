@@ -58,7 +58,7 @@ Forks in VS Code:
 - Modes are Interactive and Plan. The option `allow_all` stays from an earlier run, so AgentMind switches it off before it sends anything, unless the person turned it on here.
 - [Report 5363](https://github.com/github/copilot-cli/issues/5363) describes a new session that names the wrong model. So AgentMind sets a chosen model also when it is the reported one.
 - A command in the background shows in the tab from the transcript, with what the agent read of it. Nobody hears of its end over the protocol, so the card says nothing, and the program is kept for 12 hours. **Only its agent can end one.**
-- A "no" to a question ends the turn with the same `abort` as a stop, right after `denied-interactively-by-user`. It is no stop.
+- A "no" to a question ends the turn with the same `abort` as a stop, after `denied-interactively-by-user`. It is no stop, unless the same agent said or was allowed something in between. The reader looks back for it in the transcript, because it can come between the two rows.
 - `/fork` works only inside the terminal.
 - Whose login it is comes from `auth.getStatus` of `copilot --headless --stdio` (source of the SDK and a stand-in only).
 

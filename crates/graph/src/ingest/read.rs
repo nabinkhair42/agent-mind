@@ -2,8 +2,8 @@ use super::commits::{Run, seconds};
 use super::files::{Agent, open, parent_session, session_id};
 use super::pass::{Pass, forget, iso, said_in};
 use super::rows::{
-    Event, antigravity_events, claude_events, codex_events, codex_turns, copilot_events, imported, last_used, named,
-    running, wanted,
+    Event, antigravity_events, claude_events, codex_events, codex_turns, copilot_events, denied, imported, last_used,
+    named, running, wanted,
 };
 use super::wrap_up::wrap_up;
 use super::{Ingester, Res, copilot_helper};
@@ -276,6 +276,8 @@ impl Ingester {
                 tail.drain(..tail.len() - TAIL);
             }
             if wanted(file.agent, &line) {
+                reading.pass.denied =
+                    file.agent == Agent::Copilot && line.windows(ABORT.len()).any(|part| part == ABORT) && denied(tail);
                 self.row(tx, file, start, &line, reading)?;
             }
         }
@@ -569,6 +571,9 @@ fn row_at(path: &Path, offset: u64) -> std::io::Result<Vec<u8>> {
 /// How much of the part already read is compared to see whether it is still the same.
 // shortcut: edits before the last megabyte go unnoticed, compare more if edits deep inside long transcripts matter.
 const TAIL: usize = 1 << 20;
+
+/// So that only such a row looks back.
+const ABORT: &[u8] = br#""type":"abort""#;
 
 fn fingerprint(tail: &[u8]) -> i64 {
     let mut hash = DefaultHasher::new();

@@ -245,12 +245,37 @@ pub(crate) fn running(agent: Agent, row: &Value, before: Option<u32>) -> Option<
     }
 }
 
+/// Whether the `abort` at the end of `read` came from a "no" of the person. It is looked for in what was read before,
+/// because the reader can come between the two rows. Whoever said or was allowed something since went on after the "no",
+/// and then it is a stop.
+pub(super) fn denied(read: &[u8]) -> bool {
+    let mut rows = read
+        .rsplit(|byte| *byte == b'\n')
+        .filter(|line| wanted(Agent::Copilot, line))
+        .map(|line| serde_json::from_slice::<Value>(line).unwrap_or_default());
+    if rows.next().is_none_or(|row| row["type"] != "abort") {
+        return false;
+    }
+    let mut went_on = Vec::new();
+    for row in rows {
+        let (who, result) = (copilot_helper(&row), row["data"]["result"]["kind"].as_str().unwrap_or_default());
+        match row["type"].as_str() {
+            Some("permission.completed") if result == "denied-interactively-by-user" && !went_on.contains(&who) => {
+                return true;
+            }
+            Some("permission.completed") if !result.starts_with("approved") => {}
+            Some("user.message" | "assistant.message" | "permission.completed") if who.is_some() => went_on.push(who),
+            Some("user.message" | "assistant.message" | "permission.completed" | "abort") => return false,
+            _ => {}
+        }
+    }
+    false
+}
+
 /// The same from the terminal and from VS Code.
 pub(super) fn copilot_events(row: &Value, pass: &mut Pass) -> Vec<Event> {
     let (mut out, d) = (Vec::new(), &row["data"]);
     let at = row["timestamp"].as_str().unwrap_or_default();
-    // It went on after the "no", so the next stop is one.
-    pass.denied &= !matches!(row["type"].as_str(), Some("user.message" | "assistant.message"));
     match row["type"].as_str() {
         Some("session.start" | "session.context_changed") if pass.src.cwd.is_empty() => {
             pass.src.cwd = d["context"]["cwd"].as_str().or(d["cwd"].as_str()).unwrap_or_default().to_string();
@@ -273,12 +298,11 @@ pub(super) fn copilot_events(row: &Value, pass: &mut Pass) -> Vec<Event> {
             let credit = matches!(kind, (Some("quota"), _) | (Some("rate_limit"), Some("user_weekly_rate_limited")));
             pass.last.fails(at, if credit { Why::Credit } else { Why::Error }, None, &d["message"]);
         }
-        Some("permission.completed") => pass.denied = d["result"]["kind"] == "denied-interactively-by-user",
         Some("abort") => {
             out.push(Event::Ended(None));
             match d["reason"].as_str() {
                 // In the terminal a "no" ends the turn too, and stops nothing that waits.
-                Some("user_initiated") if std::mem::take(&mut pass.denied) => {}
+                Some("user_initiated") if pass.denied => {}
                 Some("user_initiated" | "remote_command" | "user_abort") => pass.last.stops(at, Why::Stopped, None),
                 _ => pass.last.stops(at, Why::Error, None),
             }
