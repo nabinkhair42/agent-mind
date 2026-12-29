@@ -29,8 +29,8 @@ The most important page: people connect, name and remove their computers here.
 ## Usage
 
 - First what is left of each subscription: blue, amber from 75 %, red from 90 %. Numbers older than 15 minutes say so. A window that ended says "Began anew, not known yet", because nobody knows what was used since.
-- Then the tokens by time, type, agent and model, or what they would cost at API prices. One sentence says that these are API prices, and another how many tokens have no known price.
-- Agents that write down no tokens are named at the end, and never shown as zero.
+- Then the tokens by time, type, agent and model, or what they would cost at API prices. With the costs one line says that these are API prices, and another how many tokens have no known price.
+- Agents that write down no tokens are named at the end when the person has sessions of them, and never shown as zero.
 
 ## The other pages
 

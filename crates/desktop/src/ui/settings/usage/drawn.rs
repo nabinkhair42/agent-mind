@@ -112,9 +112,8 @@ impl Usage {
         let all = self.n(&sums.total);
         let sessions = words::count(sums.sessions, "session");
         let unpriced = sums.total.cost.unpriced;
-        let without = (unpriced > 0)
-            .then(|| format!("{} tokens are left out: they have no known price.", words::tokens(unpriced)));
-        let notes = ["At API prices. Your subscription is not billed by token.".into()].into_iter().chain(without);
+        let without = (unpriced > 0).then(|| format!("{} tokens have no known price.", words::tokens(unpriced)));
+        let notes = ["At API prices, not what a subscription costs.".into()].into_iter().chain(without);
         let below = v_flex()
             .text_color(quiet)
             .child(if cost { format!("in {sessions}") } else { format!("tokens in {sessions}") })
@@ -395,9 +394,7 @@ impl Render for Usage {
             return page
                 .children(self.failed.is_none().then(|| still_loading("usage", "Adding up the tokens", window, cx)));
         };
-        let missing = div()
-            .text_color(quiet)
-            .child("Antigravity, Kiro and Cursor write down no tokens, so they are missing here.");
+        let missing = words::no_tokens(&self.shared.sessions.borrow()).map(|why| div().text_color(quiet).child(why));
         let content = v_flex().gap(theme::WIDE * 1.5);
         if self.sums.total.tokens.total() == 0 {
             let filtered = self.filtered(cx);
@@ -414,7 +411,7 @@ impl Render for Usage {
                 .gap(theme::NEAR)
                 .child(div().id("usage-state").role(Role::Status).child(counting))
                 .children(clear);
-            return page.child(content.child(state).child(missing));
+            return page.child(content.child(state).children(missing));
         }
         page.child(
             content
@@ -422,7 +419,7 @@ impl Render for Usage {
                 .child(self.sums(window, cx))
                 .child(self.kinds(cx))
                 .child(self.table(used, cx))
-                .child(missing),
+                .children(missing),
         )
     }
 }

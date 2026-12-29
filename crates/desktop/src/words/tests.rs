@@ -4,6 +4,7 @@ use crate::app::{
     ADD_ON_MISSING, ADD_ON_OFF, ADD_ON_STARTING, Allowance, Blocked, Followup, Login, REFUSED, Span, Way, Who, Whose,
 };
 use crate::graph::{Coming, Ended, Removed, Rights};
+use std::sync::Arc;
 
 #[test]
 fn money_and_what_is_left_read_naturally() {
@@ -495,6 +496,21 @@ fn an_agent_says_how_long_it_took_or_when_it_was_last_heard() {
     assert_eq!(
         [SubAgentState::Working, SubAgentState::Finished, SubAgentState::Unknown].map(time),
         ["10 min", "5 min", "14:05"]
+    );
+}
+
+#[test]
+fn only_an_agent_with_sessions_is_said_to_write_no_tokens() {
+    let says = |agents: &[Agent]| {
+        let session = |agent: &Agent| Arc::new(Session { agent: Some(*agent), ..Session::default() });
+        no_tokens(&agents.iter().map(session).collect::<Vec<_>>())
+    };
+    assert_eq!(says(&[Agent::Claude]), None);
+    assert_eq!(says(&[Agent::Cursor]).unwrap(), "Cursor writes down no tokens, so it is missing here.");
+    let two = says(&[Agent::Cursor, Agent::Claude, Agent::Kiro, Agent::Cursor]).unwrap();
+    assert_eq!(two, "Kiro and Cursor write down no tokens, so they are missing here.");
+    assert!(
+        says(&[Agent::Cursor, Agent::Kiro, Agent::Antigravity]).unwrap().starts_with("Antigravity, Kiro and Cursor")
     );
 }
 

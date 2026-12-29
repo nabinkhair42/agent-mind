@@ -13,7 +13,7 @@ pub use queue::{
 };
 pub use steps::{Many, bare, doing, looked, said, step};
 pub use time::{ago, clock, ended, lasts, moment, thinking, time, time_short, took, worked};
-pub use usage::{left, money, money_short, span, told, used};
+pub use usage::{left, money, money_short, no_tokens, span, told, used};
 
 use crate::app::{Login, OUT, Part, Plan, Tokens, Who, Whose, Window, hide, no_answer, shown_path, unsure};
 use crate::board::Column;

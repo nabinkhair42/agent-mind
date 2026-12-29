@@ -1,9 +1,23 @@
 use super::{ago, count, number, time, tokens};
 use crate::app::{Allowance, Span};
+use crate::graph::{Agent, Session};
+use std::sync::Arc;
 
 /// How old the numbers of a subscription can be before they say so, in seconds.
 const FRESH: i64 = 15 * 60;
 const DAY: i64 = 86_400;
+
+/// Which of the agents of these sessions are missing on the page, so that nobody takes them for unused.
+pub fn no_tokens(sessions: &[Arc<Session>]) -> Option<String> {
+    let mut silent = vec![Agent::Antigravity, Agent::Kiro, Agent::Cursor];
+    silent.retain(|agent| sessions.iter().any(|session| session.agent == Some(*agent)));
+    let (last, others) = silent.split_last()?;
+    if others.is_empty() {
+        return Some(format!("{} writes down no tokens, so it is missing here.", last.title()));
+    }
+    let others = others.iter().map(|agent| agent.title()).collect::<Vec<_>>().join(", ");
+    Some(format!("{others} and {} write down no tokens, so they are missing here.", last.title()))
+}
 
 /// Millionths of a dollar as "$1,204.50", and "<$0.01" for what would round to nothing.
 pub fn money(n: i64) -> String {
