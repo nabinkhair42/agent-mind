@@ -77,8 +77,9 @@ pub(crate) fn carry(from: &Store, me: &str, to: &Store, other: &str) -> Vec<Stri
 fn a_late_answer_comes_by_itself_and_both_can_ask_back() {
     let store = device(Path::new(":memory:"), &["a", "b", "c"], "pc", &[]);
     let homes = Homes::default();
-    let ask =
-        |to: &str, patience: &Patience| ask_session(&store, &homes, Some("a"), to, "Which port?", patience).unwrap();
+    let ask = |to: &str, patience: &Patience| {
+        ask_session(&store, &homes, &Caller::plain(Some("a"), ""), to, "Which port?", patience).unwrap()
+    };
     let say = |me: &str, id: &str, words: &str| reply(&store, &homes, Some(me), id, words);
     // A closed one gets no question.
     open(&store, &[("a", "Working")]);
@@ -164,7 +165,7 @@ fn an_answer_in_time_is_what_the_command_prints_and_nothing_else_comes() {
         claude_next(&store, "a", true).unwrap()
     });
     let patience = Patience::new(Duration::from_secs(20), Duration::from_secs(20));
-    let said = ask_session(&store, &homes, Some("a"), "b", "Which port?", &patience).unwrap();
+    let said = ask_session(&store, &homes, &Caller::plain(Some("a"), ""), "b", "Which port?", &patience).unwrap();
     assert!(
         said.contains("session:b itself answers ask:1:") && said.contains("> 8080") && !said.contains("copy"),
         "{said}"
@@ -175,7 +176,7 @@ fn an_answer_in_time_is_what_the_command_prints_and_nothing_else_comes() {
 
     // A session without checks asks and answers, and hears nothing by itself.
     free::note(&folder, "a", true).unwrap();
-    let said = ask_session(&store, &homes, Some("a"), "b", "And the host?", &NOW).unwrap();
+    let said = ask_session(&store, &homes, &Caller::plain(Some("a"), ""), "b", "And the host?", &NOW).unwrap();
     assert!(said.contains("You work without checks") && said.contains("read ask:3"), "{said}");
     hears(&store, "b").unwrap();
     let sent = reply(&store, &homes, Some("b"), "ask:3", "Local").unwrap();
@@ -192,7 +193,11 @@ fn an_answer_in_time_is_what_the_command_prints_and_nothing_else_comes() {
     free::note(&folder, "b", true).unwrap();
     let refused = reply(&store, &homes, Some("a"), &format!("tell:{number}"), "Now").unwrap_err().to_string();
     assert!(refused.starts_with("Refused: "), "{refused}");
-    assert!(ask_session(&store, &homes, Some("a"), "b", "Really?", &NOW).unwrap().contains("did not answer"));
+    assert!(
+        ask_session(&store, &homes, &Caller::plain(Some("a"), ""), "b", "Really?", &NOW)
+            .unwrap()
+            .contains("did not answer")
+    );
     drop(store);
     std::fs::remove_dir_all(folder).unwrap();
 }
@@ -271,7 +276,7 @@ fn an_answer_waits_for_a_closed_session_and_a_question_that_was_removed_takes_no
     store.conn.execute("UPDATE source SET path = 'opencode.db#a' WHERE session = 'a'", []).unwrap();
     let homes = Homes { data: dir.clone(), codex: dir.clone(), opencode: dir.clone(), vscode: dir.clone() };
     open(&store, &[("a", "Working"), ("b", "Working")]);
-    ask_session(&store, &homes, Some("a"), "b", "Which port?", &NOW).unwrap();
+    ask_session(&store, &homes, &Caller::plain(Some("a"), ""), "b", "Which port?", &NOW).unwrap();
     assert!(store.awaits("a").unwrap(), "its program stays open for the answer");
     hears(&store, "b").unwrap();
     open(&store, &[("b", "Working")]);
@@ -282,7 +287,7 @@ fn an_answer_waits_for_a_closed_session_and_a_question_that_was_removed_takes_no
     assert_eq!(deliver_to(&store, &[live], |_, _| Ok(())).unwrap(), 1, "opened again");
 
     open(&store, &[("a", "Working"), ("b", "Needs you")]);
-    ask_session(&store, &homes, Some("a"), "b", "And the host?", &NOW).unwrap();
+    ask_session(&store, &homes, &Caller::plain(Some("a"), ""), "b", "And the host?", &NOW).unwrap();
     let id = queued(&store, "b").unwrap().iter().find(|one| one.status == "waiting" && !one.sending).unwrap().id;
     remove(&store, "b", id).unwrap();
     assert!(reply(&store, &homes, Some("a"), &format!("ask:{id}"), "Hello?").is_err());

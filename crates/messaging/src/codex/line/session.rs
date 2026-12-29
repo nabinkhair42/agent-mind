@@ -8,6 +8,7 @@ use crate::delivery::UNSURE;
 use crate::line::{Line, Timed};
 use crate::link::{Failed, Link, answer};
 use crate::pipe::Pipe;
+use crate::runs::{self, RUN};
 use crate::{ANSWERED, Agent, Command, LiveSession, Res, What, claude, cut_off, is_id, modes};
 use agentmind::live::{Answer, now};
 use agentmind::models::Choice;
@@ -41,6 +42,7 @@ pub struct Session {
     pub sender: Option<String>,
     link: Link,
     data: PathBuf,
+    key: String,
     cwd: String,
     started_at: i64,
     now: Mutex<Now>,
@@ -50,8 +52,9 @@ pub struct Session {
 impl Session {
     /// With the account in `home`. Can take a minute.
     pub fn open(data: &Path, home: &Path, folder: &Path, opens: Opens, sender: Option<&str>) -> Res<Arc<Self>> {
-        let mut errors = None;
+        let (mut errors, key) = (None, runs::fresh()?);
         let setup = |command: &mut std::process::Command| {
+            command.env(RUN, &key);
             command.arg("app-server").args(tools()).current_dir(folder).stderr(Stdio::piped());
             accounts::enter(command, Agent::Codex, accounts::codex(home));
             Ok(())
@@ -61,6 +64,7 @@ impl Session {
             sender: sender.map(String::from),
             link: Link::new(pipe, false),
             data: data.into(),
+            key,
             cwd: folder.to_string_lossy().into_owned(),
             started_at: now(),
             now: Mutex::new(Now::new()),
@@ -233,6 +237,10 @@ impl Line for Session {
         held(&self.now).thread.clone()
     }
 
+    fn run(&self) -> (&Path, &str) {
+        (&self.data, &self.key)
+    }
+
     fn live(&self) -> LiveSession {
         let now = held(&self.now);
         let needs_you = now.asks().map(|question| {
@@ -311,6 +319,8 @@ fn tools() -> Vec<String> {
     let set = |name: &str, value: Value| ["-c".into(), format!("mcp_servers.agentmind.{name}={value}")];
     let mut options = [set("command", json!(program)), set("args", json!(["mcp"]))].concat();
     options.extend(home.into_iter().flat_map(|home| set("env.AGENTMIND_HOME", json!(home))));
+    // By its name alone: everybody on this computer can read the arguments of a program.
+    options.extend(set("env_vars", json!([RUN])));
     options
 }
 

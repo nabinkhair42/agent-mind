@@ -150,6 +150,10 @@ pub struct Session {
     pub speaks: Option<Arc<Speaks>>,
     /// Its person made it a control room, on this device or on another one of theirs.
     pub lead: Option<Lead>,
+    /// The title of the session whose agent began this one.
+    pub started_by: Option<String>,
+    /// Its agent may start others without a question.
+    pub starts: bool,
 }
 
 /// The id of the other session.

@@ -5,6 +5,7 @@ use crate::exchange::{begin, frame, takes};
 use crate::free::{KEPT, is_free};
 use crate::lead::{HOW, NO_ROLE, leads_any, mode_id};
 use crate::queue::agents_first;
+use crate::runs::{Caller, is_known, may_lead};
 use crate::{Agent, Homes, Res, change, in_shell, signed, source};
 use agentmind::models::Choice;
 use agentmind::secrets;
@@ -24,34 +25,41 @@ pub fn tell(
     text: &str,
     back: bool,
 ) -> Res<(i64, String)> {
-    tell_with(store, homes, (teller, folder), to, text, back, &Choice::default())
+    tell_with(store, homes, &Caller::plain(teller, folder), to, text, back, &Choice::default())
 }
 
 /// From a control room, which also chooses the model and the mode with which the session does this work and goes on.
 pub fn tell_with(
     store: &Store,
     homes: &Homes,
-    (teller, folder): (Option<&str>, &str),
+    caller: &Caller,
     to: &str,
     text: &str,
     back: bool,
     choice: &Choice,
 ) -> Res<(i64, String)> {
+    let (teller, folder) = (caller.session, caller.folder);
     let node = store.meant(to, teller.unwrap_or_default())??;
     if let Some(why) = store.never_goes_on(&node)? {
         return Err(format!("It cannot take work: {why} Nothing was sent. Read it instead, or ask your person.").into());
     }
-    let led = teller.map_or(Ok(None), |me| store.lead_of(&format!("session:{me}"), &node))?.is_some();
-    if *choice != Choice::default() && !led {
+    let leads = teller.map_or(Ok(None), |me| store.lead_of(&format!("session:{me}"), &node))?.is_some();
+    if *choice != Choice::default() && !leads {
         return Err(NO_ROLE.into());
     }
     let mode = choice.mode.as_deref().map(|mode| mode_id(store, &node, mode)).transpose()?;
     let choice = Choice { mode, ..choice.clone() };
     choice.check()?;
-    if !takes(store, homes, &node, teller)? {
+    let free = !takes(store, homes, &node)?;
+    if free && !leads {
         return Err(format!("Refused: {KEPT} Nothing was sent. {HOW}").into());
     }
-    let (number, by) = begin(store, (teller, folder), &node, TELL, text, &choice)?;
+    // Of a session on another device nobody knows here whether it works without checks.
+    if leads && (free || choice != Choice::default() || store.owner(&node)?.is_some()) {
+        may_lead(store, caller, &node)?;
+    }
+    let led = leads && is_known(store, caller);
+    let (number, by) = begin(store, (teller, folder), &node, TELL, text, (&choice, led))?;
     hears(store, homes, &by, number, back).map(|()| (number, node))
 }
 

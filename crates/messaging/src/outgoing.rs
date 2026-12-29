@@ -23,14 +23,15 @@ pub(super) fn insert_to(store: &Store, session: &str, text: &str, choice: &Choic
     let saved = change(store, session, |db| {
         // Checked in the same step, because the computer can be removed at this very moment.
         let sql = format!(
-            "INSERT INTO follow_up(session, text, computer, choice, told, request, at, thread, mark)
-               SELECT ?1, ?2, ?3, ?4, ?5, lower(hex(randomblob(32))), unixepoch(), ?6, ?7
+            "INSERT INTO follow_up(session, text, computer, choice, told, request, at, thread, mark, led)
+               SELECT ?1, ?2, ?3, ?4, ?5, lower(hex(randomblob(32))), unixepoch(), ?6, ?7, ?8
                WHERE EXISTS (SELECT 1 FROM computer WHERE id = ?3 AND NOT removed) AND {} RETURNING id",
             room()
         );
         let (text, told) = numbered(db, text, told)?;
+        let led = told.as_ref().is_some_and(|told| told.led);
         let (by, thread, mark) = told.map_or((None, None, None), |told| (Some(told.by), told.thread, told.mark));
-        db.query_row(&sql, params![session, text, computer, choice, by, thread, mark], |r| r.get(0)).optional()
+        db.query_row(&sql, params![session, text, computer, choice, by, thread, mark, led], |r| r.get(0)).optional()
     })?;
     saved.ok_or_else(|| format!("{name} is no longer in the team.").into())
 }

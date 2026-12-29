@@ -4,7 +4,7 @@ use agentmind::store::{self, Act, Store};
 use agentmind::{accounts, mcp};
 use agentmind_engine::Folders;
 use agentmind_engine::app::{App, only_nearby};
-use agentmind_messaging as messaging;
+use agentmind_messaging::{self as messaging, Caller, Wanted};
 use std::path::Path;
 use std::time::Duration;
 
@@ -12,6 +12,8 @@ type Res<T> = Result<T, Box<dyn std::error::Error>>;
 
 /// For what a control room wants of a session: below the 60 seconds that Codex gives a tool.
 const LIMIT: Duration = Duration::from_secs(45);
+/// For a click of the person, as long as a tool may wait. A command waits twice as long.
+const ASKED: Duration = Duration::from_secs(45);
 
 const HELP: &str = "agentmind: a shared knowledge graph for your coding agents
 
@@ -33,6 +35,9 @@ const HELP: &str = "agentmind: a shared knowledge graph for your coding agents
                                       --effort, each with its value, before the session
   agentmind reply <ask:57> <text>     write in an exchange of your session: an answer, a question back, how far it is
   agentmind read <ask:57>             how far a question or work is, and what both said
+  agentmind start [options] <task>    begin a new session, after your person said yes. What is left out is what they chose
+                                      last: --provider, --account, --model, --effort, --mode, --folder or --project,
+                                      --worktree <name>, --device
   agentmind mode <session> <mode>     the next three are for a control room, a role that only the person gives
   agentmind model <session> <model> [effort]
   agentmind stop <session>            stop the turn that it works on
@@ -65,6 +70,7 @@ fn run() -> Res<()> {
         "ask",
         "tell",
         "reply",
+        "start",
         "mode",
         "model",
         "stop",
@@ -98,6 +104,11 @@ fn run() -> Res<()> {
         return Ok(messaging::wait_for_answer(&folders.data, arg(1), arg(2), arg(3).is_empty())?);
     }
     let mut store = Store::open(&folders.graph())?;
+    let (me, key) = (mcp::asker(), std::env::var(messaging::RUN).ok());
+    let folder =
+        std::env::current_dir().ok().and_then(|folder| Some(folder.file_name()?.to_string_lossy().into_owned()));
+    let folder = folder.unwrap_or_default();
+    let caller = Caller { session: me.as_deref(), folder: &folder, key: key.as_deref(), waits: 2 * ASKED };
 
     match command {
         "scan" => scan(&folders, &mut store)?,
@@ -116,9 +127,8 @@ fn run() -> Res<()> {
         "read" => read(&store, &args[1..])?,
         "ask" => {
             let question = args.get(2..).unwrap_or_default().join(" ");
-            let me = mcp::asker();
             let homes = folders.homes();
-            print!("{}", messaging::ask_session(&store, &homes, me.as_deref(), arg(1), &question, &messaging::COMMAND)?)
+            print!("{}", messaging::ask_session(&store, &homes, &caller, arg(1), &question, &messaging::COMMAND)?)
         }
         "tell" => {
             let (mut at, mut back, mut choice) = (1, true, Choice::default());
@@ -146,7 +156,17 @@ fn run() -> Res<()> {
                 };
             }
             let text = args.get(at + 1..).unwrap_or_default().join(" ");
-            println!("{}", tell(&store, &folders, mcp::asker().as_deref(), arg(at), &text, back, &choice)?)
+            println!("{}", tell(&store, &folders, &caller, arg(at), &text, back, &choice)?)
+        }
+        "start" => {
+            let (mut at, mut wanted) = (1, Wanted::default());
+            while let Some(option) = arg(at).strip_prefix("--") {
+                let place = wants(&mut wanted, option).ok_or(format!("start knows no option --{option}"))?;
+                *place = Some(arg(at + 1).to_string()).filter(|value| !value.is_empty());
+                at += 2;
+            }
+            wanted.task = args.get(at..).unwrap_or_default().join(" ");
+            println!("{}", messaging::start_session(&store, &caller, &wanted)?)
         }
         "mode" | "model" | "stop" => {
             let effort = Some(arg(3).to_string()).filter(|effort| !effort.is_empty());
@@ -158,11 +178,11 @@ fn run() -> Res<()> {
                 "mode" => Act::Mode(args[2..].join(" ")),
                 _ => Act::Model(arg(2).into(), effort),
             };
-            println!("{}", messaging::direct(&store, mcp::asker().as_deref(), arg(1), &act, LIMIT)?)
+            println!("{}", messaging::direct(&store, &caller, arg(1), &act, LIMIT)?)
         }
         "reply" => {
             let words = args.get(2..).unwrap_or_default().join(" ");
-            println!("{}", messaging::reply(&store, &folders.homes(), mcp::asker().as_deref(), arg(1), &words)?)
+            println!("{}", messaging::reply_with(&store, &folders.homes(), &caller, arg(1), &words)?)
         }
         "log" => log(&store, &words)?,
         // The Claude Code plugin in crates/messaging/claude-mod calls these five, and the two above.
@@ -179,8 +199,11 @@ fn run() -> Res<()> {
             agentmind::usage::claude_limits(&mut store.conn, folder.as_deref().map(Path::new), &args[1..])?
         }
         _ => {
+            // Nobody else knows this one, so a yes of the person is for this server alone.
+            let key = key.map_or_else(messaging::fresh, Ok)?;
             let act = |name: &str, args: &mcp::Value, me: Option<&str>| {
-                act(&folders, name, args, me).map_err(|e| e.to_string())
+                let caller = Caller { session: me, folder: &folder, key: Some(&key), waits: ASKED };
+                act(&folders, name, args, &caller).map_err(|e| e.to_string())
             };
             mcp::serve(&store, &messaging::in_shell(), &act, std::io::stdin().lock(), std::io::stdout())?
         }
@@ -283,31 +306,64 @@ fn read(store: &Store, args: &[String]) -> Res<()> {
 }
 
 /// The tools that write to a session. Each has the graph open for itself, because one can wait while others go on.
-fn act(folders: &Folders, name: &str, args: &mcp::Value, me: Option<&str>) -> Res<String> {
+fn act(folders: &Folders, name: &str, args: &mcp::Value, caller: &Caller) -> Res<String> {
     let store = Store::open(&folders.graph())?;
     let text = |key| mcp::text(args, key, true);
     Ok(match name {
-        mcp::ASK => {
-            messaging::ask_session(&store, &folders.homes(), me, text("session")?, text("question")?, &messaging::TOOL)?
-        }
+        mcp::ASK => messaging::ask_session(
+            &store,
+            &folders.homes(),
+            caller,
+            text("session")?,
+            text("question")?,
+            &messaging::TOOL,
+        )?,
         mcp::TELL => {
             let back = args["quiet"] != true;
-            tell(&store, folders, me, text("session")?, text("work")?, back, &chosen(args)?)?
+            tell(&store, folders, caller, text("session")?, text("work")?, back, &chosen(args)?)?
         }
-        mcp::STOP => messaging::direct(&store, me, text("session")?, &Act::Stop, LIMIT)?,
+        mcp::START => {
+            let mut wanted = Wanted { task: text("task")?.into(), ..Wanted::default() };
+            for option in OPTIONS {
+                let value = mcp::text(args, option, false)?;
+                if let Some(place) = wants(&mut wanted, option).filter(|_| !value.is_empty()) {
+                    *place = Some(value.into());
+                }
+            }
+            messaging::start_session(&store, caller, &wanted)?
+        }
+        mcp::STOP => messaging::direct(&store, caller, text("session")?, &Act::Stop, LIMIT)?,
         mcp::CHANGE => {
             let Choice { mode, model, effort } = chosen(args)?;
             let acts = mode.map(Act::Mode).into_iter().chain(model.map(|model| Act::Model(model, effort)));
             let to = text("session")?;
             let done: Vec<_> = acts
-                .map(|act| messaging::direct(&store, me, to, &act, LIMIT / 2).unwrap_or_else(|e| e.to_string()))
+                .map(|act| messaging::direct(&store, caller, to, &act, LIMIT / 2).unwrap_or_else(|e| e.to_string()))
                 .collect();
             if done.is_empty() {
                 return Err("Name a mode or a model.".into());
             }
             done.join("\n")
         }
-        _ => messaging::reply(&store, &folders.homes(), me, text("exchange")?, text("words")?)?,
+        _ => messaging::reply_with(&store, &folders.homes(), caller, text("exchange")?, text("words")?)?,
+    })
+}
+
+const OPTIONS: [&str; 9] =
+    ["provider", "account", "model", "effort", "mode", "folder", "project", "worktree", "device"];
+
+fn wants<'a>(wanted: &'a mut Wanted, option: &str) -> Option<&'a mut Option<String>> {
+    Some(match option {
+        "provider" => &mut wanted.provider,
+        "account" => &mut wanted.account,
+        "model" => &mut wanted.model,
+        "effort" => &mut wanted.effort,
+        "mode" => &mut wanted.mode,
+        "folder" => &mut wanted.folder,
+        "project" => &mut wanted.project,
+        "worktree" => &mut wanted.worktree,
+        "device" => &mut wanted.device,
+        _ => return None,
     })
 }
 
@@ -334,14 +390,13 @@ fn log(store: &Store, session: &str) -> Res<()> {
 fn tell(
     store: &Store,
     folders: &Folders,
-    me: Option<&str>,
+    caller: &Caller,
     session: &str,
     text: &str,
     back: bool,
     choice: &Choice,
 ) -> Res<String> {
-    let folder = std::env::current_dir()?.file_name().unwrap_or_default().to_string_lossy().into_owned();
-    let (number, node) = messaging::tell_with(store, &folders.homes(), (me, &folder), session, text, back, choice)?;
+    let (number, node) = messaging::tell_with(store, &folders.homes(), caller, session, text, back, choice)?;
     let title = store.about(&node)?.unwrap_or_default().1;
     Ok(format!(
         "{}\n\nTold {node}:\n{}{}",

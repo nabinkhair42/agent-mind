@@ -2,12 +2,13 @@
 
 use super::claude::Begins;
 use super::delivery::with_pictures;
-use super::modes::NOT_YOURS;
 use super::queue::{check, check_command, command, enqueue, enqueue_with, go_on, may_choose, named};
 use super::{
     Account, Agent, AgentState, Blocked, Command, Homes, Res, What, accounts, acp, agents, claude, codex, cut, free,
     is_id, note_of, opencode, runs_itself, source, vscode,
 };
+use crate::exchange::runs_here;
+use crate::started::began_here;
 use agentmind::models::{Choice, Model};
 use agentmind::modes::{self, Mode};
 use agentmind::store::Store;
@@ -248,15 +249,19 @@ pub fn start_from(
 ) -> Res<String> {
     may_choose(store, sender, choice)?;
     let (text, told) = named(store, "Task", sender, text)?;
-    if told && choice.mode.is_some() {
-        return Err(NOT_YOURS.into());
-    }
-    // What the person sent from another computer of theirs may read what one typed here may.
-    let sender = if store.is_mine(&sender.id)? && !told { None } else { Some(&*sender.id) };
+    // The person's own device sends the task of an agent only after their click, or for their control room (ADR 0039). So it
+    // starts like one that the person typed there.
+    let text = if told { runs_here(text) } else { text };
+    let own = store.is_mine(&sender.id)?;
     // A teammate gets the usual account, and never hears of another one.
-    let begins = Begins { sender, ..Begins::default() };
+    let begins = Begins { sender: (!own).then_some(&*sender.id), ..Begins::default() };
     let folder = known_project(store, cwd)?;
-    noted(store, agent, check(&text).and_then(|()| starts(homes, agent, &folder, begins, &text, choice)))
+    let started = check(&text).and_then(|()| starts(homes, agent, &folder, begins, &text, choice));
+    let started = noted(store, agent, started)?;
+    if told && let Err(e) = began_here(store, &started, sender, &text) {
+        eprintln!("agentmind: who began a session was not noted: {e}"); // It runs all the same.
+    }
+    Ok(started)
 }
 
 pub fn fork(store: &Store, homes: &Homes, agent: Agent, session: &str, text: &str) -> Res<String> {

@@ -41,7 +41,7 @@ pub fn enqueue_from(store: &Store, session: &str, sender: &Peer, text: &str, cho
     may_choose(store, sender, choice)?;
     let agent = arrives(store, session, sender, text)?;
     let (text, told) = named(store, "Follow-up", sender, text)?;
-    let by = agent.as_ref().map_or("", |agent| &agent.by);
+    let by = agent.as_ref().filter(|agent| agent.led).map_or("", |agent| &agent.by);
     if told && choice.mode.is_some() && store.lead_of(by, &format!("session:{session}"))?.is_none() {
         return Err(modes::NOT_YOURS.into());
     }
@@ -70,8 +70,8 @@ pub fn send_again(store: &Store, session: &str, id: i64) -> Res<i64> {
         if let Some(sent) = db.query_row(sql, params![id, session], |r| r.get(0)).optional()? {
             return Ok(Some(sent));
         }
-        let sql = "INSERT INTO follow_up(session, text, sender, key, computer, choice, told, thread, mark, back, request, at, again)
-                   SELECT session, text, sender, key, computer, choice, told, thread, mark, back, iif(computer IS NULL, NULL, lower(hex(randomblob(32)))), unixepoch(), id FROM follow_up f
+        let sql = "INSERT INTO follow_up(session, text, sender, key, computer, choice, told, thread, mark, led, back, request, at, again)
+                   SELECT session, text, sender, key, computer, choice, told, thread, mark, led, back, iif(computer IS NULL, NULL, lower(hex(randomblob(32)))), unixepoch(), id FROM follow_up f
                    WHERE id = ?1 AND session = ?2 AND status LIKE 'failed%' AND text <> ''
                      AND NOT EXISTS (SELECT 1 FROM computer c WHERE c.id IN (f.sender, f.computer) AND c.removed) RETURNING id";
         let id = db.query_row(sql, params![id, session], |r| r.get(0)).optional()?;
@@ -310,8 +310,8 @@ pub(super) fn insert(
     let saved = change(store, session, |db| {
         // Checked in the same step, because the sender can be removed at this very moment.
         let sql = format!(
-            "INSERT INTO follow_up(session, text, sender, choice, told, at, thread, mark, status, held)
-               SELECT ?1, ?2, ?3, ?4, ?5, unixepoch(), ?6, ?7, iif(?8, 'kept', 'waiting'), {HELD}
+            "INSERT INTO follow_up(session, text, sender, choice, told, at, thread, mark, status, held, led)
+               SELECT ?1, ?2, ?3, ?4, ?5, unixepoch(), ?6, ?7, iif(?8, 'kept', 'waiting'), {HELD}, ?9
                WHERE (?3 IS NULL OR EXISTS (SELECT 1 FROM computer WHERE id = ?3 AND NOT removed)) AND {} RETURNING id",
             room()
         );
@@ -320,10 +320,10 @@ pub(super) fn insert(
         }
         let (text, told) = numbered(db, text, told)?;
         let text = if told.is_some() { runs_here(text) } else { text };
-        let kept = told.as_ref().is_some_and(|told| told.kept);
+        let (kept, led) = told.as_ref().map_or((false, false), |told| (told.kept, told.led));
         let (by, thread, mark) = told.map_or((None, None, None), |told| (Some(told.by), told.thread, told.mark));
         let id = db
-            .query_row(&sql, params![session, text, sender, choice, by, thread, mark, kept], |r| r.get(0))
+            .query_row(&sql, params![session, text, sender, choice, by, thread, mark, kept, led], |r| r.get(0))
             .optional()?;
         if let Some(id) = id {
             agents_first(db, session, id)?;

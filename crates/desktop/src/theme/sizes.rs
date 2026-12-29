@@ -70,6 +70,8 @@ pub const CARD: Pixels = px(300.);
 pub const NOTE_WIDTH: Pixels = px(280.);
 pub const DIALOG_WIDTH: Pixels = px(520.);
 pub const QUESTION: Pixels = px(400.);
+/// The names beside what an agent wants to begin.
+pub const FACT: Pixels = px(72.);
 pub const SHORTCUTS: Pixels = px(380.);
 /// With the sizes of Tallwatch's command palette.
 pub const PALETTE: Pixels = px(576.);

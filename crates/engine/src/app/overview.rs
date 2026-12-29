@@ -10,7 +10,7 @@ use agentmind::pictures;
 use agentmind::store::{Store, Waiting, held};
 use agentmind::team::from_computer;
 use agentmind::turns::{self, Rights};
-use agentmind_messaging::{self as messaging, Blocked, facts::GoesOn};
+use agentmind_messaging::{self as messaging, Blocked, Wish, facts::GoesOn};
 use agentmind_sync::{Link, LiveSession, Near};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::PathBuf;
@@ -26,6 +26,8 @@ pub struct Overview {
     pub today: String,
     /// The numbers of the person's own other computers.
     pub own: Vec<i64>,
+    /// What agents want and only the person can allow, the oldest first.
+    pub wishes: Vec<Wish>,
 }
 
 impl Overview {
@@ -76,8 +78,17 @@ impl App {
         let homes = self.folders.homes();
         let trees = worktrees::removed(&store).map_err(text)?;
         let mut leads = store.leads().map_err(text)?;
+        let always = messaging::always(&store).map_err(text)?;
+        let starters: HashMap<_, _> = messaging::starters(&store).map_err(text)?.into_iter().collect();
+        let titles: HashMap<_, _> = if starters.is_empty() {
+            HashMap::new()
+        } else {
+            sessions.iter().map(|session| (session.id.clone(), session.title.clone())).collect()
+        };
         for session in &mut sessions {
             session.lead = leads.remove(&session.id);
+            session.started_by = starters.get(&session.id).and_then(|id| titles.get(id)).cloned();
+            session.starts = always.contains(session.id.trim_start_matches("session:"));
             if let Some(tree) = &mut session.worktree {
                 tree.ours = self.made(&tree.root);
             }
@@ -152,7 +163,8 @@ impl App {
             sessions.into_iter().map(Arc::new).partition(|s| from_computer(&s.id).is_some_and(|n| apart.contains(&n)));
         let called_own = |id: &String| near.iter().any(|near| near.mine && near.peer.id == *id);
         let own = computers.iter().filter(|(_, (id, _))| called_own(id)).map(|(n, _)| *n).collect();
-        let overview = Overview { sessions, apart, projects, today, own };
+        let wishes = messaging::wishes(&store).map_err(text)?;
+        let overview = Overview { sessions, apart, projects, today, own, wishes };
         *held(&self.seen) = Some(overview.clone());
         Ok(overview)
     }

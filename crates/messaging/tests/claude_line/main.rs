@@ -11,7 +11,7 @@ use agentmind::models::Choice;
 use agentmind::store::{States, Store};
 use agentmind::team::Peer;
 use agentmind_messaging::{
-    Agent, Command, Homes, LiveSession, SILENCE, What, any_claude_account, claude_next, coming, commands,
+    Agent, Caller, Command, Homes, LiveSession, SILENCE, What, any_claude_account, claude_next, coming, commands,
     continue_here, deliver, end_ours, enqueue, enqueue_command, enqueue_from, enqueue_with, events, finished_commands,
     go_on, let_go, listen, live_sessions, permit, queued, send_now, session_modes, set_any_claude_account, start_from,
     start_in, start_typed, stay, stop, task_commands, tell, tell_with, tend, turn_model, turn_to,
@@ -464,12 +464,15 @@ fn a_control_room_leads_one_without_checks(lab: &mut Lab) {
     enqueue_with(&lab.store, &id, "one", &mode("bypassPermissions")).unwrap();
     assert_eq!(lab.deliver(), 1, "{}", lab.last(&id));
     lab.rests(&id);
+    lab.says(&leads, "one");
+    let key = lab.read(&format!("run-{leads}"));
     let give = |lab: &Lab, choice: &Choice| {
-        tell_with(&lab.store, &lab.homes, (Some(&leads), "shop"), &id, "Build it", false, choice)
-            .map_err(|e| e.to_string())
+        let caller = Caller { key: Some(&key), ..Caller::plain(Some(&leads), "shop") };
+        tell_with(&lab.store, &lab.homes, &caller, &id, "Build it", false, choice).map_err(|e| e.to_string())
     };
     assert!(give(lab, &Choice::default()).unwrap_err().contains("control room"));
     lab.store.make_lead(&leads, true, false).unwrap();
+    assert!(tell(&lab.store, &lab.homes, Some(&leads), "shop", &id, "Harm", false).is_err(), "without the key");
     let starts = lab.starts();
     give(lab, &Choice::default()).unwrap();
     assert_eq!(lab.deliver(), 1, "{}", lab.last(&id));

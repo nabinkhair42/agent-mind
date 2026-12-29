@@ -15,7 +15,7 @@ pub use steps::{Many, bare, doing, looked, said, step};
 pub use time::{ago, clock, ended, lasts, moment, thinking, time, time_short, took, worked};
 pub use usage::{left, money, money_short, span, told, used};
 
-use crate::app::{Login, Part, Tokens, Window, no_answer, shown_path, unsure};
+use crate::app::{Login, Part, Plan, Tokens, Window, hide, no_answer, shown_path, unsure};
 use crate::board::Column;
 use crate::graph::{Agent, Commit, Paused, Session, State, SubAgent, SubAgentState};
 use crate::worktrees::Left;
@@ -106,6 +106,34 @@ pub fn worktree(session: &Session) -> Option<String> {
 
 pub const LEADS: &str = "Make this the control room";
 pub const LEADS_NO_MORE: &str = "Take back the control room";
+
+/// The program of `title` is none that AgentMind runs, so it cannot show that a command comes from there.
+pub fn wants_to_lead(title: &str, student: &str) -> String {
+    format!(
+        "“{title}” is your control room, and wants to lead “{student}”. It runs in a program that AgentMind did not start, \
+so AgentMind cannot tell whether this comes from there. Your yes counts until that program ends, or for an hour when AgentMind cannot see that."
+    )
+}
+
+/// What an agent wants to begin, each with its name. What the agent decides itself is said too.
+pub fn plan(plan: &Plan) -> Vec<(&'static str, String)> {
+    let itself = |value: &str| if value.is_empty() { "The provider decides".to_string() } else { hide(value) };
+    let provider = agent(Agent::named(&plan.agent)).unwrap_or("Unknown").to_string();
+    let effort = plan.choice.effort.as_ref().map_or(String::new(), |effort| format!(" · {effort}"));
+    let folder = format!("{} · {}", project(&plan.project), shown_path(&plan.folder));
+    let mut all = vec![("Provider", provider)];
+    all.extend(plan.account_name.as_ref().map(|name| ("Account", hide(name))));
+    all.push(("Model", itself(&plan.model) + &effort));
+    all.push(("Mode", itself(&plan.mode)));
+    all.push(("Folder", folder));
+    all.extend(plan.worktree.as_ref().map(|name| ("Worktree", hide(name))));
+    all.push(("Device", hide(&plan.device)));
+    all
+}
+
+pub fn started_by(session: &Session) -> Option<String> {
+    session.started_by.as_ref().map(|title| format!("Started by {}", hide(title)))
+}
 
 pub fn control_room(session: &Session) -> Option<&'static str> {
     Some(match session.lead.as_ref()?.project {

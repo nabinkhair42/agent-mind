@@ -1,11 +1,12 @@
 //! The contract of every program that AgentMind runs for one session (ADR 0030). A provider says here how its sessions are
 //! stopped, answered and followed. Nobody outside of its own module asks which provider that is.
 
-use crate::{Agent, Command, LiveSession, Res, Tell};
+use crate::{Agent, Command, LiveSession, Res, Tell, runs};
 use agentmind::live::{Answer, Did, now};
 use agentmind::store::{Store, held};
 use std::any::Any;
 use std::collections::BTreeMap;
+use std::path::Path;
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -16,6 +17,9 @@ pub trait Line: Any + Send + Sync {
     fn id(&self) -> String;
 
     fn live(&self) -> LiveSession;
+
+    /// The data folder, and the key that its program got in `runs::RUN`.
+    fn run(&self) -> (&Path, &str);
 
     /// Comes back when the turn is over, if need be with its program. False when it was over before. Can take fifteen
     /// seconds.
@@ -99,6 +103,10 @@ pub fn has(session: &str) -> bool {
 }
 
 pub fn keep(line: Arc<dyn Line>) {
+    let (data, key) = line.run();
+    if let Err(e) = runs::begins(data, &line.id(), key) {
+        eprintln!("agentmind: the key of a session was not noted, so it has to be asked for its role: {e}");
+    }
     held(&OURS).insert(line.id(), line);
 }
 
@@ -116,6 +124,7 @@ pub fn end(session: &str) {
     let open = held(&OURS).remove(session);
     if let Some(open) = open {
         open.close();
+        runs::ends(open.run().0, session);
     }
 }
 
@@ -123,6 +132,7 @@ pub fn end(session: &str) {
 pub fn end_all() {
     let all = std::mem::take(&mut *held(&OURS));
     std::thread::scope(|scope| all.values().for_each(|line| drop(scope.spawn(|| line.close()))));
+    all.iter().for_each(|(id, line)| runs::ends(line.run().0, id));
 }
 
 /// Also ends the programs that nobody needs any more.
@@ -144,6 +154,7 @@ pub fn sessions(store: &Store, agent: Agent) -> Res<Vec<LiveSession>> {
             let mut ours = held(&OURS);
             if ours.get(&id).is_some_and(|now| Arc::ptr_eq(now, &line)) {
                 ours.remove(&id);
+                runs::ends(line.run().0, &id);
             }
         } else {
             live.push(now);

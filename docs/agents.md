@@ -575,6 +575,8 @@ After 100 seconds the copy is ended together with all that it started, because C
 | Programs over the Agent Client Protocol that AgentMind runs | the file in `AGENTMIND_ASKER` |
 | OpenCode, Copilot in VS Code, the own windows of the others | nothing that is known |
 
+For the role of a control room the id is not enough ([decision 0038](adr/0038-the-control-room.md)). `AGENTMIND_RUN` has a key in every program that AgentMind runs. Codex starts an MCP server with few variables, so that one is named in `mcp_servers.agentmind.env_vars`, and by its own rules it keeps back names with KEY, TOKEN or SECRET from its commands. Whether each agent passes the variable on was tried with stand-ins only.
+
 **How far such work is** says `agentmind read tell:<number>` (`crates/graph/src/store/tells.rs`). Until its agent has it, that comes from the queue. After that the message with the number in its first line is looked for in the conversation, and these say how its turn ended, the first that is there:
 
 1. A stop, an error or used-up credit after it (`turn`). The engine notes that on the follow-up at once, because it is forgotten when the session goes on.

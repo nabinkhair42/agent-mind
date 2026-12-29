@@ -60,6 +60,11 @@ impl Shell {
             }
             What::Delete => return self.delete(session, window, cx),
             What::Lead => return self.lead(session, window, cx),
+            What::AskStarts => {
+                let id = session.id.clone();
+                let work = move |backend: &Backend| backend.ask_before_starts(&id);
+                return self.set_lead(work, "It asks you before it starts a session", window, cx);
+            }
             What::Happened => {
                 self.open_settings(Page::Diagnostics, window, cx);
                 let settings = self.settings.iter();

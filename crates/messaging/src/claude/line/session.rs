@@ -7,6 +7,7 @@ use crate::claude::{MODE, refused, wake};
 use crate::delivery::{Sent, UNSURE};
 use crate::line::{Line, Timed};
 use crate::pipe::Pipe;
+use crate::runs::{self, RUN};
 use crate::{Agent, Blocked, Command, Error, LiveSession, Res, What, cut_off, free, signal};
 use agentmind::live::{Answer, now};
 use agentmind::models::Choice;
@@ -57,6 +58,7 @@ pub struct Session {
     pub rights: Rights,
     pipe: Pipe,
     data: PathBuf,
+    key: String,
     cwd: String,
     started_at: i64,
     now: Mutex<Now>,
@@ -74,8 +76,9 @@ impl Session {
         rights: Rights,
         options: &[String],
     ) -> Res<Arc<Self>> {
-        let mut errors = None;
+        let (mut errors, key) = (None, runs::fresh()?);
         let setup = |command: &mut std::process::Command| {
+            command.env(RUN, &key);
             command.args(["-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose"]);
             command.args(["--include-partial-messages", "--replay-user-messages", "--permission-prompt-tool", "stdio"]);
             match opens {
@@ -98,6 +101,7 @@ impl Session {
             rights,
             pipe,
             data: data.into(),
+            key,
             cwd: folder.to_string_lossy().into_owned(),
             started_at,
             news: Condvar::new(),
@@ -331,6 +335,10 @@ impl Session {
 impl Line for Session {
     fn id(&self) -> String {
         self.id.clone()
+    }
+
+    fn run(&self) -> (&Path, &str) {
+        (&self.data, &self.key)
     }
 
     fn live(&self) -> LiveSession {

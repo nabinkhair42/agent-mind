@@ -8,6 +8,7 @@ use crate::line::{Line, Timed};
 use crate::link::{Failed, Link, answer};
 use crate::pipe::Pipe;
 use crate::queue::offered;
+use crate::runs::{self, RUN};
 use crate::{Agent, Command, LiveSession, Res, is_id, local};
 use agentmind::live::{Answer, now};
 use agentmind::mcp::{ASKER_FILE, ASKERS};
@@ -42,6 +43,8 @@ pub struct Session {
     cwd: String,
     /// Holds the id of the session for the commands of its agent, as long as the program runs.
     asker: PathBuf,
+    data: PathBuf,
+    key: String,
     started_at: i64,
     now: Mutex<Now>,
     news: Condvar,
@@ -50,14 +53,14 @@ pub struct Session {
 impl Session {
     /// `free` is for the mode without checks. Can take a minute.
     pub fn open(data: &Path, provider: &'static Provider, folder: &Path, what: Opens, free: bool) -> Res<Arc<Self>> {
-        let asker = notes(data).join("askers").join(local::uuid()?);
+        let (asker, key) = (notes(data).join("askers").join(local::uuid()?), runs::fresh()?);
         let setup = |command: &mut std::process::Command| {
             command.args(provider.args).args(if free { provider.freeing() } else { &[] }).current_dir(folder);
             // Those of another agent, in whose terminal AgentMind may have been started, would name the wrong session.
             for name in ASKERS {
                 command.env_remove(name);
             }
-            command.env(ASKER_FILE, &asker);
+            command.env(ASKER_FILE, &asker).env(RUN, &key);
             Ok(())
         };
         let (pipe, output) = Pipe::open(&provider.place(), &setup, |_| {})?;
@@ -68,6 +71,8 @@ impl Session {
             link,
             cwd,
             asker,
+            data: data.into(),
+            key,
             started_at: now(),
             now: Mutex::new(Now::new(provider, free)),
             news,
@@ -126,7 +131,9 @@ impl Session {
         };
         // So it finds other sessions as all agents do, and nothing in the person's settings changes.
         let home = std::env::var("AGENTMIND_HOME").ok().map(|home| json!({"name": "AGENTMIND_HOME", "value": home}));
-        let home = home.into_iter().chain([json!({"name": ASKER_FILE, "value": self.asker})]);
+        let home = home
+            .into_iter()
+            .chain([json!({"name": ASKER_FILE, "value": self.asker}), json!({"name": RUN, "value": self.key})]);
         let ours = crate::claude::server().map(
             |program| json!({"name": "agentmind", "command": program, "args": ["mcp"], "env": home.collect::<Vec<_>>()}),
         );
@@ -388,6 +395,10 @@ impl Session {
 impl Line for Session {
     fn id(&self) -> String {
         held(&self.now).id.clone()
+    }
+
+    fn run(&self) -> (&Path, &str) {
+        (&self.data, &self.key)
     }
 
     fn live(&self) -> LiveSession {

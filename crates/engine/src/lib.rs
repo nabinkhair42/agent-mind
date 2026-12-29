@@ -14,6 +14,7 @@ pub mod shell;
 pub mod start;
 mod states;
 mod team;
+mod wanted;
 pub mod worktrees;
 
 pub use agentmind::alone::PROJECT as NO_PROJECT;

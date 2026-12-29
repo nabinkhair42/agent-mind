@@ -64,6 +64,13 @@ impl Store {
         self.conn.prepare_cached(sql)?.query_row([node], |r| r.get(0)).optional()
     }
 
+    /// The id of the project in whose folder an agent worked last.
+    pub fn project_in(&self, folder: &str) -> Result<Option<String>> {
+        let sql = "SELECT e.dst FROM source s JOIN edge e ON e.src = 'session:' || s.session AND e.rel = 'in'
+                   WHERE s.cwd = ?1 ORDER BY s.modified DESC LIMIT 1";
+        self.conn.prepare_cached(sql)?.query_row([folder], |r| r.get(0)).optional()
+    }
+
     /// Only after a click of the person. It takes the place of the one before it, for the same project or for all.
     /// `session` is one of this device, without `session:`. False when it has no project and is not to lead in all.
     pub fn make_lead(&self, session: &str, all: bool, frees: bool) -> Result<bool> {

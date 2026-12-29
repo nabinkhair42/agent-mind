@@ -5,6 +5,7 @@ use crate::delivery::{Claimed, change};
 use crate::exchange::says;
 use crate::free::known_free;
 use crate::modes::NOT_YOURS;
+use crate::runs::{Caller, may_lead};
 use crate::{Res, SCHEMA, ask};
 use agentmind::live::now;
 use agentmind::models::Choice;
@@ -24,12 +25,13 @@ pub(crate) const HOW: &str =
 const STOP: &str = "led_stop:";
 
 /// The role with which the session `by` leads the one with the agent's own id `to`, and whether its words go to that one
-/// also when it works without checks. A control room that does hears the answers to what it began, but no teammate.
-pub(crate) fn role(store: &Store, by: &str, to: &str, mark: &str) -> Res<(Option<Lead>, bool)> {
+/// also when it works without checks. `led`: the command that wrote them showed that it comes from the control room, see
+/// `runs`. A control room without checks hears the answers to what it began, but no teammate.
+pub(crate) fn role(store: &Store, by: &str, to: &str, mark: &str, led: bool) -> Res<(Option<Lead>, bool)> {
     let answers = mark.starts_with("answers ") || mark.starts_with("end of ");
     let own = by.starts_with(TELL) || store.is_own(by)?;
     let hears = answers && own && store.own_leads()?.iter().any(|lead| lead.session == to);
-    let lead = store.lead_of(by, &format!("session:{to}"))?;
+    let lead = if led { store.lead_of(by, &format!("session:{to}"))? } else { None };
     Ok((lead.clone(), lead.is_some() || hears))
 }
 
@@ -83,7 +85,7 @@ pub fn note_stop(store: &Store, session: &str) -> Res<()> {
 /// Lets the sessions go on that a control room stopped, once it gave them something else to do. A stop of the person stays.
 pub(crate) fn go_on(store: &Store) -> Res<()> {
     let sql = "SELECT f.session, f.told FROM meta m JOIN follow_up f ON m.key = ?1 || f.session JOIN turn t ON t.session = f.session
-               WHERE m.key LIKE ?1 || '%' AND f.status = 'waiting' AND f.told LIKE 'session:%' AND f.computer IS NULL
+               WHERE m.key LIKE ?1 || '%' AND f.status = 'waiting' AND f.told LIKE 'session:%' AND f.computer IS NULL AND f.led = 1
                  AND t.why = 'stopped' AND abs(unixepoch(t.paused) - CAST(m.value AS INTEGER)) < 30 AND coalesce(t.go_on, 0) <= unixepoch(t.paused)";
     let waits: Vec<(String, String)> =
         store.conn.prepare_cached(sql)?.query_map([STOP], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<Result<_, _>>()?;
@@ -110,15 +112,16 @@ pub fn mode_id(store: &Store, node: &str, wanted: &str) -> Res<String> {
     Ok(all.iter().find(fits).map_or(wanted.trim(), |mode| &mode.id).into())
 }
 
-/// Asks the engine to do something with a session, here or on another device of the person. `me` is the agent's own id of the
-/// control room. Returns what came of it.
-pub fn direct(store: &Store, me: Option<&str>, to: &str, act: &Act, limit: Duration) -> Res<String> {
-    let me = me.ok_or(NO_ROLE)?;
+/// Asks the engine to do something with a session, here or on another device of the person. The caller is the control room.
+/// Returns what came of it.
+pub fn direct(store: &Store, caller: &Caller, to: &str, act: &Act, limit: Duration) -> Res<String> {
+    let me = caller.session.ok_or(NO_ROLE)?;
     store.conn.execute_batch(SCHEMA)?;
     let node = store.meant(to, me)??;
     if store.lead_of(&format!("session:{me}"), &node)?.is_none() {
         return Err(NO_ROLE.into());
     }
+    may_lead(store, caller, &node)?;
     let (computer, there) = match store.owner(&node)? {
         Some((computer, _, there)) => (computer, there),
         None => (String::new(), node.trim_start_matches("session:").into()),

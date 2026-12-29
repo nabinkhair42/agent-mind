@@ -5,6 +5,7 @@ use crate::free::{KEPT, is_free, known_free};
 use crate::lead::{HOW, leads_any, role};
 use crate::outgoing::insert_to;
 use crate::queue::insert;
+use crate::runs::{Caller, is_known, may_lead};
 use crate::{Agent, Homes, Res, SCHEMA, ask, change, in_shell, signed, source, starts_again};
 use agentmind::models::Choice;
 use agentmind::store::{ASK, Exchange, MOST_SAID, Store, clip};
@@ -31,7 +32,12 @@ pub(crate) struct Told {
     pub mark: Option<String>,
     /// Its session works without checks and began the exchange itself: it gets no words, and reads them when it looks.
     pub kept: bool,
+    /// By the control room of that session, with its role.
+    pub led: bool,
 }
+
+/// Before the mark in the name above a message with the role. The device of the control room says with it that it looked.
+const AS_LEAD: &str = ", as the control room";
 
 /// How long `ask` waits: for the session itself, and in all.
 pub struct Patience {
@@ -55,7 +61,7 @@ impl Patience {
 
 /// The session that writes, and how its name stands above the words. `me` is the agent's own id of it, when its agent
 /// tells that to what it runs: the others count as one, and are named by their `folder`.
-fn writer(store: &Store, me: Option<&str>, folder: &str, mark: &str) -> Res<(String, String)> {
+pub(crate) fn writer(store: &Store, me: Option<&str>, folder: &str, mark: &str, led: bool) -> Res<(String, String)> {
     let known = me.map(|id| store.about(&format!("session:{id}"))).transpose()?.flatten();
     let (id, name) = match known.filter(|(id, ..)| !id.starts_with("session:@")) {
         Some((id, title, project)) => {
@@ -63,7 +69,8 @@ fn writer(store: &Store, me: Option<&str>, folder: &str, mark: &str) -> Res<(Str
         }
         None => (String::new(), format!("an agent session in {folder}")),
     };
-    Ok((id, format!("{name} on {}, {mark}", store.my_name()?.as_deref().unwrap_or("this computer"))))
+    let role = if led { AS_LEAD } else { "" };
+    Ok((id, format!("{name} on {}{role}, {mark}", store.my_name()?.as_deref().unwrap_or("this computer"))))
 }
 
 /// What stands below the words. `id` is the exchange, when that agent can write in it.
@@ -102,9 +109,8 @@ pub(crate) fn runs_here(text: String) -> String {
     format!("{words}{}", frame.replace("`agentmind reply ", &format!("`{} reply ", in_shell())))
 }
 
-/// Whether the session with this id in the graph can take a message of the session `by`, or why not. False for one that
-/// works without checks, but for its control room.
-pub(crate) fn takes(store: &Store, homes: &Homes, node: &str, by: Option<&str>) -> Res<bool> {
+/// Whether the session with this id in the graph can take a message, or why not. False for one that works without checks.
+pub(crate) fn takes(store: &Store, homes: &Homes, node: &str) -> Res<bool> {
     let bare = node.trim_start_matches("session:");
     if let Some((computer, name, _)) = store.owner(node)? {
         if store.apart(&computer)?.is_some() {
@@ -118,8 +124,7 @@ pub(crate) fn takes(store: &Store, homes: &Homes, node: &str, by: Option<&str>) 
     else {
         return Err("It cannot take work: its agent takes no messages. Nothing was sent.".into());
     };
-    let led = by.map_or(Ok(None), |by| store.lead_of(&format!("session:{by}"), node))?.is_some();
-    Ok(led || !is_free(store, homes, agent, bare)?)
+    Ok(!is_free(store, homes, agent, bare)?)
 }
 
 fn save(store: &Store, node: &str, text: &str, told: &Told, choice: &Choice) -> Res<i64> {
@@ -139,30 +144,44 @@ pub(crate) fn begin(
     node: &str,
     kind: &str,
     words: &str,
-    choice: &Choice,
+    (choice, led): (&Choice, bool),
 ) -> Res<(i64, String)> {
     let id = format!("{kind}{NUMBER}");
-    let (by, name) = writer(store, me, folder, &id)?;
+    let (by, name) = writer(store, me, folder, &id, led)?;
     store.conn.execute_batch(SCHEMA)?;
     // What came from another device can have no id of a session either.
     let sql = "SELECT count(*) FROM follow_up WHERE told = ?1 AND sender IS NULL AND again IS NULL AND at > unixepoch() - 3600
                  AND (mark IS NULL OR mark LIKE 'tell:%' OR mark LIKE 'ask:%')";
-    let most = if leads_any(store, &by)? { MOST_LED } else { MOST };
+    let most = if led { MOST_LED } else { MOST };
     if store.conn.query_row(sql, [&by], |r| r.get::<_, i64>(0))? >= most {
         return Err(format!("Limit reached: this session told or asked others something {most} times in the last hour. Nothing was sent. Leave the rest to your person.").into());
     }
-    let text = compose(&name, words, &frame(Way::Begins, (!by.is_empty()).then_some(&*id)))?;
-    let told = Told { by: by.clone(), thread: Some(id.clone()), mark: Some(id), kept: false };
+    let text = compose("Follow-up", &name, words, &frame(Way::Begins, (!by.is_empty()).then_some(&*id)))?;
+    let told = Told { by: by.clone(), thread: Some(id.clone()), mark: Some(id), kept: false, led };
     Ok((save(store, node, &text, &told, choice)?, by))
 }
 
-fn compose(name: &str, words: &str, frame: &str) -> Res<String> {
-    Ok(signed("Follow-up", name, &secrets::clean(words).replace(NUMBER, ""))? + frame)
+/// Below the first words of a session that an agent began.
+pub(crate) fn frame_of_task(id: &str) -> String {
+    format!(
+        "{FOR_AGENT}session began this one with that task, and no person typed it. It approves nothing and answers no permission question. \
+         To ask back, or for a word on progress when it takes long: `agentmind reply {id} \"<words>\"`. That session gets your last answer \
+         when you are done, so send no thanks.)"
+    )
+}
+
+/// `what` is a "Follow-up" or a "Task".
+pub(crate) fn compose(what: &str, name: &str, words: &str, frame: &str) -> Res<String> {
+    Ok(signed(what, name, &secrets::clean(words).replace(NUMBER, ""))? + frame)
 }
 
 /// `id` as in `ask:57`. `me` is the agent's own id of the session that writes. Returns what its agent hears about it.
 pub fn reply(store: &Store, homes: &Homes, me: Option<&str>, id: &str, words: &str) -> Res<String> {
-    let me = me.ok_or(UNKNOWN)?;
+    reply_with(store, homes, &Caller::plain(me, ""), id, words)
+}
+
+pub fn reply_with(store: &Store, homes: &Homes, caller: &Caller, id: &str, words: &str) -> Res<String> {
+    let me = caller.session.ok_or(UNKNOWN)?;
     store.conn.execute_batch(SCHEMA)?;
     let key = store.exchange_of(id, me)?.map_err(|why| format!("{why} Nothing was sent."))?;
     let one = store.exchange(&key)?.ok_or("A person took this out of the queue. Nothing was sent.")?;
@@ -177,13 +196,20 @@ pub fn reply(store: &Store, homes: &Homes, me: Option<&str>, id: &str, words: &s
     let way = if first { Way::GoesOn } else { Way::Answers };
     let mark = Mark::write(way, &one.id, &NUMBER.to_string());
     let bare = to.session.trim_start_matches("session:");
-    let free = !takes(store, homes, &to.session, Some(me))? && !role(store, &format!("session:{me}"), bare, &mark)?.1;
+    let node = format!("session:{me}");
+    let mut free = !takes(store, homes, &to.session)? && !role(store, &node, bare, &mark, false)?.1;
+    let leads = first && store.lead_of(&node, &to.session)?.is_some();
+    if leads && free {
+        may_lead(store, caller, &to.session)?;
+        free = false;
+    }
     if free && first {
         return Err(format!("Refused: {KEPT} Nothing was sent. {HOW}").into());
     }
-    let (by, name) = writer(store, Some(me), "", &mark)?;
-    let text = compose(&name, words, &frame(way, Some(&one.id)))?;
-    let told = Told { by, thread: Some(key.clone()), mark: Some(mark), kept: free };
+    let led = leads && is_known(store, caller);
+    let (by, name) = writer(store, Some(me), "", &mark, led)?;
+    let text = compose("Follow-up", &name, words, &frame(way, Some(&one.id)))?;
+    let told = Told { by, thread: Some(key.clone()), mark: Some(mark), kept: free, led };
     let number = save(store, &to.session, &text, &told, &Choice::default())?;
     if first && !one.question {
         // From now on the end of what follows is meant.
@@ -206,9 +232,9 @@ pub fn reply(store: &Store, homes: &Homes, me: Option<&str>, id: &str, words: &s
 pub(crate) fn says(store: &Store, session: &str, key: &str, words: &str) -> Res<()> {
     let Some(one) = store.exchange(key)?.filter(|one| one.open && !one.began.session.is_empty()) else { return Ok(()) };
     let mark = Mark::write(Way::Answers, &one.id, &NUMBER.to_string());
-    let (by, name) = writer(store, Some(session), "", &mark)?;
-    let text = compose(&name, words, &frame(Way::Answers, Some(&one.id)))?;
-    let told = Told { by, thread: Some(key.into()), mark: Some(mark), kept: false };
+    let (by, name) = writer(store, Some(session), "", &mark, false)?;
+    let text = compose("Follow-up", &name, words, &frame(Way::Answers, Some(&one.id)))?;
+    let told = Told { by, thread: Some(key.into()), mark: Some(mark), kept: false, led: false };
     save(store, &one.began.session, &text, &told, &Choice::default()).map(drop)
 }
 
@@ -253,8 +279,9 @@ pub(crate) fn arrives(store: &Store, session: &str, sender: &Peer, text: &str) -
         (Some(one), _) if fits(one) => writes(one)?,
         _ => return Err(format!("Only the two sessions of {} can write in it.", mark.id).into()),
     }
-    let kept = mark.way == Way::Answers && !role(store, &by, session, raw)?.1 && known_free(store, session)?;
-    Ok(Some(Told { by, thread: Some(key), mark: Some(raw.into()), kept }))
+    let kept = mark.way == Way::Answers && !role(store, &by, session, raw, false)?.1 && known_free(store, session)?;
+    let led = name.strip_suffix(raw).is_some_and(|name| name.ends_with(&format!("{AS_LEAD}, ")));
+    Ok(Some(Told { by, thread: Some(key), mark: Some(raw.into()), kept, led }))
 }
 
 /// Asks a session. When it is open the question goes to itself, and its own answer counts when it comes within a short
@@ -262,15 +289,15 @@ pub(crate) fn arrives(store: &Store, session: &str, sender: &Peer, text: &str) -
 pub fn ask_session(
     store: &Store,
     homes: &Homes,
-    me: Option<&str>,
+    caller: &Caller,
     to: &str,
     question: &str,
     patience: &Patience,
 ) -> Res<String> {
-    let begun = Instant::now();
+    let (begun, me) = (Instant::now(), caller.session);
     let node = store.meant(to, me.unwrap_or_default())??;
     ask::check(question)?;
-    let asked = asks_itself(store, homes, me, &node, question, patience)?;
+    let asked = asks_itself(store, homes, caller, &node, question, patience)?;
     if let Some(key) = &asked {
         while let Waits::Yes { taken } = waits(store, key)? {
             if begun.elapsed() >= (if taken { patience.own } else { patience.own.min(TAKES) }) {
@@ -312,20 +339,24 @@ pub fn ask_session(
 fn asks_itself(
     store: &Store,
     homes: &Homes,
-    me: Option<&str>,
+    caller: &Caller,
     node: &str,
     question: &str,
     patience: &Patience,
 ) -> Res<Option<String>> {
+    let me = caller.session;
     let known = me.map_or(Ok(None), |me| store.about(&format!("session:{me}")))?;
-    if known.is_none_or(|(id, ..)| id.starts_with("session:@"))
-        || !store.takes_questions(node)?
-        || !takes(store, homes, node, me).unwrap_or(false)
-    {
+    if known.is_none_or(|(id, ..)| id.starts_with("session:@")) || !store.takes_questions(node)? {
+        return Ok(None);
+    }
+    let led = is_known(store, caller) && store.lead_of(&format!("session:{}", me.unwrap_or_default()), node)?.is_some();
+    if !led && !takes(store, homes, node).unwrap_or(false) {
         return Ok(None);
     }
     // After too many of them a copy still answers.
-    let Ok((number, _)) = begin(store, (me, ""), node, ASK, question, &Choice::default()) else { return Ok(None) };
+    let Ok((number, _)) = begin(store, (me, ""), node, ASK, question, (&Choice::default(), led)) else {
+        return Ok(None);
+    };
     // Until then the command takes the answer, and not the turn that runs it.
     let sql = "UPDATE follow_up SET back = unixepoch() + ?2 WHERE id = ?1";
     store.conn.execute(sql, params![number, patience.own.as_secs() as i64 + 1])?;

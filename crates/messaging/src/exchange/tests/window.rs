@@ -18,7 +18,7 @@ fn who_waits_for_whom_is_known_on_both_devices_until_it_is_over() {
     open(&pc, &[("c", "Working"), ("@1/a", "Working")]);
     let pair = |who: &str, whom: &str, read| (who.to_string(), whom.to_string(), read);
 
-    ask_session(&mac, &homes, Some("a"), "b", "Which port?", &NOW).unwrap();
+    ask_session(&mac, &homes, &Caller::plain(Some("a"), ""), "b", "Which port?", &NOW).unwrap();
     assert_eq!(waits(&mac), [pair("a", "b", false)]);
     hears(&mac, "b").unwrap();
     assert_eq!(waits(&mac), [pair("a", "b", true)], "it can end its turn without an answer");

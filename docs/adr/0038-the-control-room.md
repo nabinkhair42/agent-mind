@@ -24,7 +24,10 @@ A control room that works without checks itself hears the answers in the exchang
 ## Consequences
 
 - **Whoever leads has the rights of all that it leads.** A page or a file that misleads the control room can make a session without checks do harm. The question says that its work runs there too.
-- **AgentMind believes the name that a command brings.** An agent that may run any command could start `agentmind` with the id of the control room in a variable, or change AgentMind's files. It can do all that a program of the person can, and that is not prevented here. A sandbox without AgentMind's folder is.
+- **The id of the control room is not enough for its role** (`crates/messaging/src/runs.rs`). Every command can say an id. So each program that AgentMind runs gets a new random key at its start, in `AGENTMIND_RUN`, and the commands and the MCP server of its agent inherit it. AgentMind keeps only its hash, in a file that only the person can read. The device of the control room looks at the key and vouches for the message on the way to another device, which never gets the key.
+- **A control room in a program that AgentMind did not start has no key.** The first time that it uses the role, the window asks: "Allow the control room?" Nothing goes before that, and the yes ends with that program, or after an hour when AgentMind cannot see when it ends. It is for one MCP server, which makes a key of its own, or for all commands that name this session. After a yes for commands, another agent that says the same id gets through until the program ends. The tools of the MCP server are the safer way.
+- **This stops an agent that pretends, and no malware.** A program with the rights of the person can read the memory, the variables and the files of others, and can change AgentMind's files. Only a sandbox helps against that.
+- When an agent does not pass its variables on to its commands, a control room of ours is asked for as well.
 - The role belongs to one session. A chat that goes on in another session, as after `/clear` or with another provider, begins without it.
 - A device that is offline when the person takes the role back hears it when it is there again. Until then the control room cannot reach it either, but work that already waits there can still go.
 

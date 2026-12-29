@@ -200,6 +200,9 @@ impl SessionView {
                 .child(self.sessions(window, cx))
                 .children(account.map(|account| muted.child(account.name.clone())))
                 .children(icons::control_room(&self.session, cx))
+                .children(words::started_by(&self.session).map(|by| {
+                    div().min_w_0().max_w(theme::BRANCH).truncate().text_color(cx.theme().muted_foreground).child(by)
+                }))
                 .children(self.earlier(cx))
                 .children(self.worktree(cx))
         };

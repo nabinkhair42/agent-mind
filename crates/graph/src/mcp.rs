@@ -92,7 +92,8 @@ const REPLY: &str = "reply";
 const EXCHANGE: &str = "read_exchange";
 pub const CHANGE: &str = "change_session";
 pub const STOP: &str = "stop_session";
-const ACTS: [&str; 5] = [ASK, TELL, REPLY, CHANGE, STOP];
+pub const START: &str = "start_session";
+const ACTS: [&str; 6] = [ASK, TELL, REPLY, CHANGE, STOP, START];
 
 /// See `docs/agents.md`. Claude Code is last, because it can have started one of the others.
 pub const ASKERS: [&str; 4] =
@@ -252,6 +253,21 @@ fn tools() -> Value {
             "annotations": writes
         },
         {
+            "name": START,
+            "description": "Begin a new agent session with a task. Your person is asked first, but for a control room. What you leave out is what they chose last for a new task. You get the session and a number, and hear by yourself what came of it, so do not wait. Not for a small thing that a sub-agent of yours can do.",
+            "inputSchema": {"type": "object", "properties": {
+                "task": {"type": "string", "description": "It gets these words and nothing of your conversation: what it is about, the goal, the files, the limits and what to hand back."},
+                "provider": {"type": "string", "description": "Such as claude, codex, opencode, copilot, cursor, antigravity, kiro or grok."},
+                "account": {"type": "string", "description": "The name of one of the person's accounts of that provider."},
+                "model": {"type": "string"}, "effort": {"type": "string"},
+                "mode": {"type": "string", "description": "By its name, such as Plan or Auto."},
+                "folder": {"type": "string", "description": "The whole path. Or name a project."},
+                "project": {"type": "string", "description": "The name of a project in which agents have worked."},
+                "worktree": {"type": "string", "description": "Work in a new worktree. Its branch is named after this."},
+                "device": {"type": "string", "description": "The name of another device of the person."}}, "required": ["task"]},
+            "annotations": writes
+        },
+        {
             "name": STOP,
             "description": "Stop the turn that another session works on. Only for a control room.",
             "inputSchema": {"type": "object", "properties": {"session": session}, "required": ["session"]},
@@ -300,7 +316,7 @@ mod tests {
             String::from_utf8(out).unwrap().lines().map(|l| serde_json::from_str(l).unwrap()).collect();
         assert_eq!(replies.len(), 4);
         assert_eq!(replies[0]["result"]["protocolVersion"], "2025-06-18");
-        assert_eq!(replies[1]["result"]["tools"].as_array().unwrap().len(), 10);
+        assert_eq!(replies[1]["result"]["tools"].as_array().unwrap().len(), 11);
         assert_eq!(replies[2]["result"]["isError"], false, "{}", replies[2]);
         assert_eq!(replies[3]["error"]["code"], -32601);
     }

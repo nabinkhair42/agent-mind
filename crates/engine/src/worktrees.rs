@@ -1,6 +1,7 @@
 //! Tasks in a worktree of their own. All of it is asked for by the person at this computer: the team has no way to it, and
 //! `docs/adr/0008-worktrees.md` says what else it never does.
 
+use crate::agents::{Agents, Folders};
 use crate::app::{App, Reply, folder, shown_path, text, there};
 use crate::graph::{self, Agent, Removed, Worktree};
 use agentmind::ingest::main_of_removed;
@@ -10,22 +11,18 @@ use agentmind::store::Store;
 use agentmind::worktree;
 pub use agentmind_changes::worktrees::Left;
 use agentmind_changes::worktrees::{self as git, OURS};
-use agentmind_messaging::RUNNING;
+use agentmind_messaging::{Account, RUNNING};
 use std::path::{Path, PathBuf};
 
 /// Windows takes about 260 characters in a path, and the project's own files need most of them.
 const NAME: usize = 40;
 
 impl App {
-    fn own_worktrees(&self) -> PathBuf {
-        self.folders.data.join("worktrees")
-    }
-
     /// Whether AgentMind made it: only then it lies in AgentMind's own folder.
     pub(crate) fn made(&self, root: &Path) -> bool {
         let real = |path: &Path| path.canonicalize().ok();
         real(root)
-            .zip(real(&self.own_worktrees()))
+            .zip(real(&own_worktrees(&self.folders)))
             .is_some_and(|(root, own)| root.parent().and_then(Path::parent) == Some(&own))
     }
 
@@ -45,31 +42,9 @@ impl App {
         task: &str,
         choice: &Choice,
     ) -> Reply<String> {
-        there(project)?;
         let account = self.account(agent, account)?;
-        let store = Store::open(&self.folders.graph()).map_err(text)?;
-        let id: String = store.conn.query_row("SELECT lower(hex(randomblob(4)))", [], |r| r.get(0)).map_err(text)?;
-        let repository = Path::new(project)
-            .ancestors()
-            .find(|folder| folder.join(".git").exists())
-            .ok_or("This project has no git repository.")?;
-        let main = worktree::of(repository).and_then(|tree| tree.main).unwrap_or_else(|| repository.into());
-        let root = self.own_worktrees().join(&id).join(folder_name(&main));
-        let empty = || root.parent().map(std::fs::remove_dir);
-        let place = git::make(Path::new(project), start, &root, &branch_name(task, &id)).map_err(|e| {
-            let _ = empty();
-            text(e)
-        })?;
-        let started = self
-            .agents
-            .start_in(&self.folders, agent, account.as_ref(), &place, task, choice)
-            .map_err(|e| clean(&text(e)));
-        if started.as_ref().is_err_and(|why| !why.contains(RUNNING)) {
-            // When somebody has worked there after all, it stays.
-            let _ = git::undo(&main, &root);
-            let _ = empty();
-        }
-        started
+        let new = New { project: there(project)?, start, name: task };
+        self::start(&self.folders, &self.agents, agent, account.as_ref(), &new, task, choice)
     }
 
     fn worktree(&self, session: &str) -> Reply<(Worktree, PathBuf)> {
@@ -164,6 +139,46 @@ fn folder_name(main: &Path) -> String {
 }
 
 /// With nothing that git or a file system reads in its own way.
+pub(crate) struct New<'a> {
+    pub project: &'a Path,
+    pub start: &'a str,
+    /// Its branch gets its name from the first words of this.
+    pub name: &'a str,
+}
+
+pub(crate) fn start(
+    folders: &Folders,
+    agents: &Agents,
+    agent: Agent,
+    account: Option<&Account>,
+    New { project, start, name }: &New,
+    task: &str,
+    choice: &Choice,
+) -> Reply<String> {
+    let store = Store::open(&folders.graph()).map_err(text)?;
+    let id: String = store.conn.query_row("SELECT lower(hex(randomblob(4)))", [], |r| r.get(0)).map_err(text)?;
+    let repository =
+        project.ancestors().find(|folder| folder.join(".git").exists()).ok_or("This project has no git repository.")?;
+    let main = worktree::of(repository).and_then(|tree| tree.main).unwrap_or_else(|| repository.into());
+    let root = own_worktrees(folders).join(&id).join(folder_name(&main));
+    let empty = || root.parent().map(std::fs::remove_dir);
+    let place = git::make(project, start, &root, &branch_name(name, &id)).map_err(|e| {
+        let _ = empty();
+        text(e)
+    })?;
+    let started = agents.start_in(folders, agent, account, &place, task, choice).map_err(|e| clean(&text(e)));
+    if started.as_ref().is_err_and(|why| !why.contains(RUNNING)) {
+        // When somebody has worked there after all, it stays.
+        let _ = git::undo(&main, &root);
+        let _ = empty();
+    }
+    started
+}
+
+fn own_worktrees(folders: &Folders) -> PathBuf {
+    folders.data.join("worktrees")
+}
+
 fn branch_name(task: &str, id: &str) -> String {
     // A tagged session stands in the text as a quote.
     let first = task.lines().find(|line| !line.trim().is_empty() && !line.starts_with('>')).unwrap_or_default();

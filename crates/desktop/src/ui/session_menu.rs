@@ -38,6 +38,8 @@ pub enum What {
     Happened,
     /// Gives the session the role of the control room after a question, or takes it back.
     Lead,
+    /// Takes back that its agent may start others without a question.
+    AskStarts,
     /// Sends the last message again that got no answer. On its card only.
     SendAgain,
     Delete,
@@ -80,6 +82,7 @@ pub fn face(what: What, id: &str, shared: &Shared) -> (&'static str, Icon) {
         What::Restore => ("Restore worktree", IconName::FolderDown),
         What::Happened => ("What happened here", IconName::Activity),
         What::Lead => (words::LEADS, IconName::Network),
+        What::AskStarts => ("Ask before it starts sessions", IconName::ListChecks),
         What::SendAgain => ("Send again", IconName::RefreshCw),
         What::Delete => ("Delete", IconName::Trash),
         What::NewTask => ("New task here", IconName::Plus),
@@ -219,6 +222,7 @@ pub fn rows<T: EventEmitter<Asked>>(from: &Entity<T>, session: &Session, shared:
                 row => row,
             });
         }
+        rows.extend(session.starts.then(|| item(What::AskStarts, None, None)));
         rows.push(item(What::Happened, None, None));
         rows.extend([Row::Rule, item(What::Delete, None, busy(session).then_some("Stop it first"))]);
     }

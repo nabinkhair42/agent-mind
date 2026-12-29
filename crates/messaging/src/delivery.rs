@@ -501,7 +501,7 @@ fn claim_now(store: &Store, session: &str) -> Res<Option<Claimed>> {
 fn take(store: &Store, session: &str, next: &str, no_other: &str, now: &str) -> Res<Option<Claimed>> {
     let sql = format!(
         "UPDATE follow_up SET status = 'sending', now = {now}, claimed_at = unixepoch(), key = coalesce(key, lower(hex(randomblob(16))))
-         WHERE id = ({next}) AND NOT EXISTS (SELECT 1 FROM follow_up WHERE session = ?1 AND status IN ({no_other})) RETURNING id, text, iif({THEIRS}, sender, NULL), key, choice, told IS NOT NULL, coalesce(told, ''), coalesce(mark, '')"
+         WHERE id = ({next}) AND NOT EXISTS (SELECT 1 FROM follow_up WHERE session = ?1 AND status IN ({no_other})) RETURNING id, text, iif({THEIRS}, sender, NULL), key, choice, told IS NOT NULL, coalesce(told, ''), coalesce(mark, ''), led = 1"
     );
     let row = |r: &rusqlite::Row| {
         let claimed = Claimed {
@@ -516,11 +516,11 @@ fn take(store: &Store, session: &str, next: &str, no_other: &str, now: &str) -> 
             lead: None,
             pushed: false,
         };
-        Ok((claimed, r.get::<_, String>(7)?))
+        Ok((claimed, r.get::<_, String>(7)?, r.get::<_, Option<bool>>(8)? == Some(true)))
     };
     let mut taken = None;
-    if let Some((one, mark)) = store.conn.query_row(&sql, [session], row).optional()? {
-        let (lead, pushed) = if one.told { lead::role(store, &one.by, session, &mark)? } else { (None, false) };
+    if let Some((one, mark, led)) = store.conn.query_row(&sql, [session], row).optional()? {
+        let (lead, pushed) = if one.told { lead::role(store, &one.by, session, &mark, led)? } else { (None, false) };
         taken = Some(Claimed { lead, pushed, ..one });
     }
     if let Some(taken) = &taken {

@@ -30,7 +30,7 @@ pub use overview::Overview;
 use overview::{apart, own_id};
 pub use pictured::Pictured;
 pub use subscriptions::{Allowance, Other, Span};
-pub use talk::Talk;
+pub use talk::{Answered, Talk};
 pub(crate) use talk::{no_steps, note_old_work};
 pub use work::{GONE, shown_path, whole};
 pub(crate) use work::{branches, changed_files, folder};
@@ -64,8 +64,8 @@ pub use agentmind_changes::{is_full, visible};
 pub use agentmind_messaging::facts::is_elsewhere;
 pub use agentmind_messaging::{
     ADD_ON_MISSING, ADD_ON_OFF, ADD_ON_RELOAD, ADD_ON_STARTING, ANSWERS, AgentState, Blocked, CLAUDE_NEEDED,
-    CLAUDE_SILENT, COPY, Command, Event, FollowUps, Given, MAX_BYTES, REFUSED, RUNNING, VSCODE_OFF, What as Happened,
-    can_answer, loads_alone, no_answer, program, speaker, unsure,
+    CLAUDE_SILENT, COPY, Command, Event, FollowUps, Given, MAX_BYTES, Plan, REFUSED, RUNNING, VSCODE_OFF, Wants,
+    What as Happened, Wish, can_answer, loads_alone, no_answer, program, speaker, unsure,
 };
 use agentmind_sync::{self as sync, Near, Network};
 pub use agentmind_sync::{

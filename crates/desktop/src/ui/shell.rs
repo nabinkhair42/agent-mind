@@ -4,6 +4,7 @@ mod pages;
 #[cfg(test)]
 mod tests;
 mod window_buttons;
+mod wishes;
 
 use super::board::Board;
 use super::files::ShowFile;
@@ -84,6 +85,8 @@ pub struct Shell {
     changed: async_channel::Sender<()>,
     /// The version of a waiting update that the person was told about.
     told: Option<String>,
+    /// The wishes of agents for which the person was asked.
+    wished: Vec<i64>,
     /// Ends with the window, so it takes no message from the next one.
     _reading: Task<()>,
     placing: Task<()>,
@@ -175,6 +178,7 @@ impl Shell {
             search,
             changed,
             told: None,
+            wished: Vec::new(),
             _reading: reading,
             placing: Task::ready(()),
             widening: Task::ready(()),
@@ -206,6 +210,8 @@ impl Shell {
                 let shown = this.update_in(cx, |this, window, cx| {
                     this.import = import;
                     this.show(overview, window, cx);
+                    // Not in `show`, which also runs before the window can have a dialog.
+                    this.ask_wishes(window, cx);
                 });
                 if shown.is_err() {
                     return;

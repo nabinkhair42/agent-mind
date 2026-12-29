@@ -29,10 +29,13 @@ mod outgoing;
 mod pipe;
 mod queue;
 mod resets;
+mod runs;
 mod silent;
 mod sizes;
+mod started;
 mod tell;
 mod vscode;
+mod wish;
 
 pub use accounts::Account;
 pub use agents::{
@@ -59,7 +62,7 @@ use delivery::{
     Sent, Words, caught_up, change, claim, mod_is_new, mod_says, next_mode, plugin_alive, set_status, signal, source,
 };
 pub use error::{Error, Res};
-pub use exchange::{COMMAND, Patience, TOOL, ask_session, reply};
+pub use exchange::{COMMAND, Patience, TOOL, ask_session, reply, reply_with};
 pub use free::KEPT;
 pub use here::{coming, continue_here, let_go, open_in_app, stay};
 pub use lead::{NO_ROLE, NOT_FREED, direct, mode_id, note_mode, note_stop};
@@ -76,10 +79,13 @@ pub use queue::{
 };
 use queue::{check, check_session, offered, signed};
 pub use resets::go_on_after_reset;
+pub use runs::{Caller, RUN, allow, fresh, tidy};
 pub use silent::{Does, tell_silent};
 pub use sizes::note_sizes;
+pub use started::{Wanted, always, began, begins, room, set_always, start_session, starters, tell_begun};
 pub use tell::{tell, tell_with};
 pub use vscode::OFF as VSCODE_OFF;
+pub use wish::{Plan, What as Wants, Wish, answer_wish, plan_wish, wishes};
 
 use agentmind::live::{Answer, Did};
 use agentmind::models::{Choice, Model};
@@ -265,7 +271,9 @@ CREATE TABLE IF NOT EXISTS follow_up(
   noted TEXT, -- what the log has of it last, see `log::follow`
   back INTEGER, -- 1 while the session in `told` hears by itself what comes of it, see `Store::reports`, and 0 when it wants to hear nothing. Of a question: until when a command waits for the answer
   thread TEXT, -- the exchange of two agent sessions, `ask:<id>` or `tell:<id>` with the id of the row that began it, and `@<computer>` when that is on another one
-  mark TEXT); -- what it is in there, see `team::Mark`
+  mark TEXT, -- what it is in there, see `team::Mark`
+  began INTEGER, -- 1 when `session` began with it
+  led INTEGER); -- 1 when the control room of the session wrote it and showed who it is, see `runs`
 CREATE INDEX IF NOT EXISTS follow_up_session ON follow_up(session, id);
 CREATE INDEX IF NOT EXISTS follow_up_status ON follow_up(status);
 CREATE TRIGGER IF NOT EXISTS follow_up_sender_removed AFTER UPDATE OF removed ON computer WHEN new.removed BEGIN

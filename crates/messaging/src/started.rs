@@ -1,0 +1,154 @@
+//! An agent begins a new session (ADR 0039). The first words of that session are the first message of an exchange, so both
+//! can write in it, and the end of the work comes back as with `tell`.
+
+use crate::exchange::{NUMBER, compose, frame_of_task, runs_here, writer};
+use crate::runs::{Caller, is_known};
+use crate::wish::{What, wish};
+use crate::{Res, SCHEMA};
+use agentmind::store::{Store, TELL};
+use agentmind::team::{Mark, Peer, Way, sent_by, teller};
+use rusqlite::{OptionalExtension, params};
+use serde::{Deserialize, Serialize};
+use std::collections::HashSet;
+
+/// From one session in an hour, and how many of them may work at the same time. Each is a program that takes memory and
+/// credit, and somebody has to answer what it asks. So the number of those that work is what protects the person, and the
+/// one for an hour only ends a loop of short ones.
+const MOST: i64 = 10;
+const MOST_WORK: usize = 4;
+
+/// What an agent wants to begin, as it said it. The rest is what the person chose last for a new task.
+#[derive(Clone, PartialEq, Debug, Default, Serialize, Deserialize)]
+pub struct Wanted {
+    pub task: String,
+    pub provider: Option<String>,
+    pub account: Option<String>,
+    pub model: Option<String>,
+    pub effort: Option<String>,
+    pub mode: Option<String>,
+    pub folder: Option<String>,
+    pub project: Option<String>,
+    pub worktree: Option<String>,
+    pub device: Option<String>,
+}
+
+const NOT_YET: &str = "Your person is asked in the window of AgentMind whether this session may start, and has not answered yet. Nothing was \
+started. When they say yes it starts by itself, and you get a message with its number. Go on with your work, and do not ask again.";
+
+/// Leaves the wish for the engine, which starts the session at once or after a click of the person.
+pub fn start_session(store: &Store, caller: &Caller, wanted: &Wanted) -> Res<String> {
+    let me = caller.session.filter(|me| store.about(&format!("session:{me}")).is_ok_and(|known| known.is_some()));
+    let me =
+        me.ok_or("AgentMind cannot tell which session you are, so nothing was started. Your person can start one.")?;
+    store.conn.execute_batch(SCHEMA)?;
+    crate::queue::check(&wanted.task)?;
+    room(store, me)?;
+    let known = is_known(store, caller);
+    match wish(store, me, &What::Start(Box::new(wanted.clone())), caller, known)? {
+        Some(said) => Ok(said?),
+        None => Ok(NOT_YET.into()),
+    }
+}
+
+/// `session` is the agent's own id of the one that starts others.
+pub fn room(store: &Store, session: &str) -> Res<()> {
+    store.conn.execute_batch(SCHEMA)?;
+    let by = format!("session:{session}");
+    let sql =
+        "SELECT count(*) FROM follow_up WHERE told = ?1 AND began = 1 AND sender IS NULL AND at > unixepoch() - 3600";
+    if store.conn.query_row(sql, [&by], |r| r.get::<_, i64>(0))? >= MOST {
+        return Err(format!(
+            "Limit reached: this session started {MOST} others in the last hour. Nothing was started."
+        )
+        .into());
+    }
+    let mut stmt = store.conn.prepare_cached(
+        "SELECT session FROM follow_up WHERE told = ?1 AND began = 1 AND sender IS NULL AND at > unixepoch() - 7 * 86400",
+    )?;
+    let all = stmt.query_map([&by], |r| r.get::<_, String>(0))?.collect::<Result<Vec<_>, _>>()?;
+    let mut works = 0;
+    for one in all {
+        works += usize::from(one.is_empty() || store.works(&format!("session:{one}"))?);
+    }
+    if works >= MOST_WORK {
+        return Err(format!("{works} sessions that you started still work, and that is the most at the same time. Nothing was started. Wait until one is done, or give one of them the work with `tell`.").into());
+    }
+    Ok(())
+}
+
+/// Before the session begins: the number of the exchange, and the first words for the agent. `away` is another device.
+pub fn begins(store: &Store, session: &str, task: &str, away: bool) -> Res<(i64, String)> {
+    store.conn.execute_batch(SCHEMA)?;
+    let id = format!("{TELL}{NUMBER}");
+    let (by, name) = writer(store, Some(session), "", &id, false)?;
+    let text = compose("Task", &name, task, &frame_of_task(&id))?;
+    let tx = store.conn.unchecked_transaction()?;
+    let sql = "INSERT INTO follow_up(session, text, told, status, back, began, at) VALUES ('', '', ?1, 'sending', 1, 1, unixepoch()) RETURNING id";
+    let number: i64 = tx.query_row(sql, [&by], |r| r.get(0))?;
+    tx.execute("UPDATE follow_up SET thread = 'tell:' || id, mark = 'tell:' || id WHERE id = ?1", [number])?;
+    tx.commit()?;
+    let text = text.replace(NUMBER, &number.to_string());
+    Ok((number, if away { text } else { runs_here(text) }))
+}
+
+/// `node` is the new session as the graph here knows it, with `session:`. None when it did not begin.
+pub fn began(store: &Store, number: i64, node: Option<&str>) -> Res<()> {
+    let Some(node) = node else {
+        store.conn.execute("DELETE FROM follow_up WHERE id = ?1 AND session = ''", [number])?;
+        return Ok(());
+    };
+    let computer = store.owner(node)?.map(|(computer, ..)| computer);
+    let sql = "UPDATE follow_up SET session = ?2, computer = ?3, status = 'sent' WHERE id = ?1";
+    store.conn.execute(sql, params![number, node.trim_start_matches("session:"), computer])?;
+    Ok(())
+}
+
+/// The same on the device where it began, for a task that an agent on the person's own device `sender` gave.
+pub(crate) fn began_here(store: &Store, session: &str, sender: &Peer, text: &str) -> Res<()> {
+    let Some((name, _)) = sent_by("Task", text) else { return Ok(()) };
+    let (Some((_, Some(id))), Some((mark, Mark { way: Way::Begins, .. }))) = (teller(name), Mark::of(name)) else {
+        return Ok(());
+    };
+    store.conn.execute_batch(SCHEMA)?;
+    let sql = "INSERT INTO follow_up(session, text, sender, told, status, thread, mark, began, at)
+               VALUES (?1, '', ?2, ?3, 'sent', ?4 || '@' || ?2, ?4, 1, unixepoch())";
+    store.conn.execute(sql, params![session, sender.id, store.theirs(&sender.id, id)?, mark])?;
+    Ok(())
+}
+
+/// The sessions that others started, with `session:`, each with the one that did.
+pub fn starters(store: &Store) -> Res<Vec<(String, String)>> {
+    store.conn.execute_batch(SCHEMA)?;
+    let sql = "SELECT 'session:' || session, told FROM follow_up WHERE began = 1 AND session <> '' AND told <> ''";
+    let mut stmt = store.conn.prepare_cached(sql)?;
+    Ok(stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<Result<_, _>>()?)
+}
+
+/// The sessions for which the person said "Always": they start others without a question, but never without checks.
+pub fn always(store: &Store) -> Res<HashSet<String>> {
+    let mut stmt = store.conn.prepare_cached("SELECT substr(key, 8) FROM meta WHERE key LIKE 'starts:%'")?;
+    Ok(stmt.query_map([], |r| r.get(0))?.collect::<Result<_, _>>()?)
+}
+
+pub fn set_always(store: &Store, session: &str, on: bool) -> Res<()> {
+    let key = format!("starts:{session}");
+    if on {
+        store.set_meta(&key, "1")?;
+    } else {
+        store.conn.execute("DELETE FROM meta WHERE key = ?1", [key])?;
+    }
+    Ok(())
+}
+
+/// The agent that waited no more hears that its session began.
+pub fn tell_begun(store: &Store, number: i64) -> Res<()> {
+    let sql = "SELECT session FROM follow_up WHERE id = ?1";
+    let Some(session) = store.conn.query_row(sql, [number], |r| r.get::<_, String>(0)).optional()? else {
+        return Ok(());
+    };
+    let words = "Your person said yes. This session has begun with the task that you gave.";
+    crate::exchange::says(store, &session, &format!("{TELL}{number}"), words)
+}
+
+#[cfg(test)]
+mod tests;

@@ -2,10 +2,11 @@
 
 use super::{ASKS, Find, Here, OPEN, TASK, agents, credit, is_open, listed, said, until_true, wait_for, words};
 use agentmind::store::Store;
-use agentmind_engine::app::{App, Blocked, Choice, Compare, FileChange, GONE, HERE, Link, Way};
+use agentmind_engine::app::{Answered, App, Blocked, Choice, Compare, FileChange, GONE, HERE, Link, Way};
 use agentmind_engine::graph::{Agent, Page, Place, State, SubAgentState, Waits};
 use agentmind_engine::live::Doing;
 use agentmind_engine::{Folders, Network};
+use agentmind_messaging::{Caller, Wanted};
 use serde_json::{Value, json};
 use std::fs::{self, File};
 use std::path::PathBuf;
@@ -598,17 +599,62 @@ pub fn two_sessions_talk(here: &Here, ben: &Ben, other: &Arc<App>) {
     let leads = || its.lead_of(&its.theirs(&ana, OPEN).unwrap(), &format!("session:{THEIRS}")).unwrap().is_some();
     let stop = || {
         let act = agentmind::store::Act::Mode("No such mode".into());
-        agentmind_messaging::direct(&mine, Some(OPEN), &ben.there, &act, Duration::from_secs(30))
-            .unwrap_err()
-            .to_string()
+        let caller = agentmind_messaging::Caller::plain(Some(OPEN), "shop");
+        agentmind_messaging::direct(&mine, &caller, &ben.there, &act, Duration::from_secs(30)).unwrap_err().to_string()
     };
     assert!(!leads() && stop() == agentmind_messaging::NO_ROLE);
     app.make_lead(&format!("session:{OPEN}"), true, false).unwrap();
     assert!(app.make_lead(&ben.there, true, false).is_err(), "only on its own device");
     assert!(until_true(20, &leads));
+    // It runs in a program of somebody else, so the person is asked first, and once.
+    assert!(stop().contains("asks your person"));
+    let wish = app.overview().unwrap().wishes.remove(0);
+    assert_eq!(wish.session, OPEN);
+    app.answer_wish(&wish, Answered::No).unwrap();
+    assert!(stop().contains("not now"));
+    assert!(stop().contains("asks your person"));
+    app.answer_wish(&app.overview().unwrap().wishes[0], Answered::Yes).unwrap();
+    assert!(app.overview().unwrap().wishes.is_empty());
     assert!(stop().contains("It cannot take this mode."), "{}", stop());
+    // Now it begins sessions without a question, also on the other device.
+    let task = || fs::read_to_string(here.root.join("codex-task")).unwrap();
+    let begin = |wanted: &Wanted| {
+        let caller =
+            agentmind_messaging::Caller { waits: Duration::from_secs(20), ..Caller::plain(Some(OPEN), "shop") };
+        agentmind_messaging::start_session(&mine, &caller, wanted).map_err(|e| e.to_string())
+    };
+    let codex = |task: &str| Wanted { task: task.into(), provider: Some("Codex".into()), ..Wanted::default() };
+    let there = Wanted { device: Some("Ben".into()), project: Some("blog".into()), ..codex("Draw it there") };
+    let said = begin(&there).unwrap();
+    assert!(said.contains(&format!("session:@1/{TASK}")) && said.contains("This is tell:"), "{said}");
+    assert!(task().contains("Draw it there") && task().contains("Task from \""), "{}", task());
+    assert!(other.all_exchanges().unwrap().iter().any(|one| one.other.session.ends_with(TASK)));
+    let refused = begin(&Wanted { mode: Some("No such mode".into()), ..codex("x") }).unwrap_err();
+    assert!(refused.contains("no such mode"), "{refused}");
+
     app.end_lead(&format!("session:{OPEN}")).unwrap();
     assert!(until_true(20, &|| !leads()) && stop() == agentmind_messaging::NO_ROLE);
+    // Without the role the person sees all of it first.
+    let shop = here.shop.to_str().unwrap();
+    let wanted = Wanted { folder: Some(shop.into()), mode: Some("Read only".into()), ..codex("Draw it here") };
+    std::thread::scope(|scope| {
+        let asks = scope.spawn(|| {
+            let mine = Store::open(&folders.graph()).unwrap();
+            let caller = Caller { waits: Duration::from_secs(40), ..Caller::plain(Some(OPEN), "shop") };
+            agentmind_messaging::start_session(&mine, &caller, &wanted).unwrap()
+        });
+        assert!(until_true(20, &|| app.overview().unwrap().wishes.first().is_some_and(|wish| wish.plan.is_some())));
+        let wish = app.overview().unwrap().wishes.remove(0);
+        let plan = wish.plan.clone().unwrap();
+        assert_eq!(
+            (plan.agent.as_str(), plan.mode.as_str(), plan.task.as_str()),
+            ("codex", "Read only", "Draw it here")
+        );
+        assert!(!task().contains("Draw it here"), "nothing starts before the click");
+        app.answer_wish(&wish, Answered::Yes).unwrap();
+        assert!(asks.join().unwrap().contains(&format!("session:{TASK}")));
+    });
+    assert!(task().contains("Draw it here"));
     app.set_mine(&bens, false).unwrap();
     other.set_mine(&ana, false).unwrap();
     // What comes next needs an empty queue.

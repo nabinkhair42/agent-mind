@@ -120,6 +120,8 @@ fn upgrade_follow_ups(tx: &Transaction) -> Result<()> {
         ("told", "TEXT"),
         ("ended", "TEXT"),
         ("back", "INTEGER"),
+        ("led", "INTEGER"),
+        ("began", "INTEGER"),
     ] {
         if lacks(column)? {
             tx.execute_batch(&format!("ALTER TABLE follow_up ADD COLUMN {column} {kind}"))?;

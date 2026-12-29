@@ -15,6 +15,7 @@ use crate::import::{self, Reading};
 use crate::keeper::Fact;
 use crate::keeper::Keeper;
 use crate::team::Others;
+use crate::wanted::{Starts, look_for};
 use agentmind::live::Doing;
 use agentmind::models::Choice;
 use agentmind::store::{Store, clip, held};
@@ -83,6 +84,7 @@ enum Part {
     Read,
     Team,
     Awake,
+    Wishes,
 }
 
 impl Agents {
@@ -116,8 +118,10 @@ impl Agents {
         add(Part::Read, keep("reading sessions", move |woken| read(&f, &agents, &worked, &tell, woken)));
         let (f, agents, tell, others) = (folders.clone(), self.clone(), changed.clone(), team.clone());
         add(Part::Queue, keep("keeping the queue", move |woken| tend(&f, &agents, &tell, &|| others.tell(), woken)));
-        let (f, agents, team) = (folders.clone(), self.clone(), team.clone());
+        let (f, agents, others, team) = (folders.clone(), self.clone(), team.clone(), team.clone());
         add(Part::Team, keep("team sync", move |woken| team.run(&f, &agents, &changed, woken)));
+        let starts = Starts { folders: folders.clone(), agents: self.clone(), team: others };
+        add(Part::Wishes, keep("starting what agents want", move |woken| look_for(&starts, woken)));
         let agents = self.clone();
         add(Part::Awake, keep("keeping this computer awake", move |woken| awake::run(&agents, woken)));
     }

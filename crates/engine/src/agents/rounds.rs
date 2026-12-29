@@ -126,6 +126,10 @@ pub(super) fn tend(
         if before != queue {
             agents.read_now(); // What an agent took stands in its transcript soon.
         }
+        if agents.caught_up() {
+            let open = |session: &str| agents.keeper.open(&format!("session:{session}"));
+            messaging::tidy(&folders.data, |session| open(session).map(|open| open.started_at));
+        }
         // Before the first reading, one that went on meanwhile still looks stopped.
         let since = held(&agents.after_reset).filter(|_| agents.caught_up());
         let works = |session: &str| agents.keeper.open(&format!("session:{session}")).is_some_and(|open| open.works());

@@ -43,6 +43,8 @@ pub fn claude(args: &[String]) {
     let ours = env::var("AGENTMIND_LINE").is_ok();
     fs::write(root.join("started"), json!({ "in": folder, "args": args, "ours": ours }).to_string()).unwrap();
     note(root.join("starts"), &json!(session));
+    // What a command of the agent would have in its environment. One that goes on with another account is named by a path.
+    let _ = fs::write(root.join(format!("run-{session}")), env::var(agentmind_messaging::RUN).unwrap_or_default());
     let answer = fs::read_to_string(root.join("answer")).unwrap_or_default();
     if answer == "account" && !args.iter().any(|arg| arg == "--allow-account-switch") {
         eprintln!(

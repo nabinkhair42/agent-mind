@@ -2,13 +2,14 @@ use super::work::shown_path;
 use super::{App, Reply, Steps, text};
 use crate::agents::bare;
 use crate::graph::{self, Page, Place, Question};
+use crate::wanted::Starts;
 use agentmind::live::MOST_STEPS;
 use agentmind::pictures::Picture;
 use agentmind::store::{Exchange, Party, Store, held};
 use agentmind::team::from_computer;
 use agentmind::usage::{self, Breakdown};
 use agentmind::{attached, pictures, steps};
-use agentmind_messaging as messaging;
+use agentmind_messaging::{self as messaging, Wants, Wish};
 use agentmind_sync::{self as sync, Near};
 use std::sync::{Arc, Mutex};
 
@@ -22,6 +23,15 @@ pub struct Talk {
     pub today: String,
     /// The other device, when its AgentMind is too old for its session to reply.
     pub older: Option<String>,
+}
+
+/// The click of the person for a wish of an agent.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Answered {
+    No,
+    Yes,
+    /// Also what this session wants to start from now on, but never without checks.
+    Always,
 }
 
 impl App {
@@ -332,6 +342,43 @@ impl App {
         drop(store);
         self.agents.wake();
         Ok(())
+    }
+
+    /// What the person clicked for one of `Overview::wishes`. A start can take half a minute.
+    pub fn answer_wish(&self, wish: &Wish, said: Answered) -> Reply<()> {
+        let store = Store::open(&self.folders.graph()).map_err(text)?;
+        let allow = || {
+            let open = self.agents.keeper.open(&format!("session:{}", wish.session));
+            let since = open.and_then(|open| open.started_at);
+            messaging::allow(&self.folders.data, &wish.session, &wish.program, since).map_err(text)
+        };
+        let answer = match (&wish.what, &wish.plan) {
+            _ if said == Answered::No => {
+                Err("Your person said not now, so nothing was done. Do not ask again without a new reason.".into())
+            }
+            (Wants::Lead { .. }, _) => allow().map(|()| String::new()),
+            (Wants::Start(_), None) => return Ok(()),
+            (Wants::Start(_), Some(plan)) => {
+                if said == Answered::Always {
+                    messaging::set_always(&store, &wish.session, true).map_err(text)?;
+                    // It counts for this program until that ends, when AgentMind does not run it.
+                    if !wish.known {
+                        allow()?;
+                    }
+                }
+                return self.starter().start(wish, plan);
+            }
+        };
+        messaging::answer_wish(&store, wish.id, &answer).map_err(text)
+    }
+
+    fn starter(&self) -> Starts {
+        Starts { folders: self.folders.clone(), agents: self.agents.clone(), team: self.team.clone() }
+    }
+
+    /// Takes back an `Answered::Always`.
+    pub fn ask_before_starts(&self, session: &str) -> Reply<()> {
+        messaging::set_always(&self.graph()?.store(), bare(session), false).map_err(text)
     }
 
     pub fn questions(&self, session: &str, from: Option<i64>) -> Reply<Vec<Question>> {

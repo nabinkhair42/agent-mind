@@ -521,6 +521,13 @@ impl Store {
         Ok(matches!(state, Some("Ready" | "Working" | "Needs you")))
     }
 
+    /// Whether a turn of it runs, here or on another device, as far as that is known.
+    pub fn works(&self, node: &str) -> Result<bool> {
+        let states = self.states()?;
+        let state = states.as_ref().and_then(|states| states.open.get(node)).map(String::as_str);
+        Ok(matches!(state, Some("Working" | "Needs you" | "Stopping")))
+    }
+
     /// False only when the engine knows the open sessions and this one, of this computer, is none of them.
     pub(crate) fn may_be_open(&self, session: &str) -> Result<bool> {
         Ok(self.states()?.is_none_or(|states| states.open.contains_key(&format!("session:{session}"))))
