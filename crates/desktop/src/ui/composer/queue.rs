@@ -228,6 +228,7 @@ impl Composer {
                     .text_color(quiet)
                     .child(held.short)
                     .when(more, |d| outside(d, held.whole.into()))
+                    .test_support()
             });
             h_flex().flex_none().gap(theme::CLOSE).children(words).children(step)
         });
@@ -240,16 +241,17 @@ impl Composer {
                 .accessibility_label(words)
                 .tooltip(words)
         };
-        // Again it would fail for the same reason, also below.
+        // Again it goes only after the person has switched back.
         let named = followup.failed.as_deref().and_then(Blocked::named);
         let own = self.session.as_ref().and_then(|session| session.account.as_ref()).map(|own| own.id.clone());
         let quote = own.filter(|_| named == Some(Blocked::OtherThoughts)).map(|own| {
             small_button("quote", "New session with a quote", cx)
                 .on_click(cx.listener(move |_, _, _, cx| cx.emit(Did::OtherAccount(own.clone()))))
         });
+        // Again it would fail for the same reason.
         let elsewhere = self.can_come() && followup.failed.as_deref().is_some_and(is_elsewhere);
         let come = elsewhere.then(|| self.come_button("come-with-it", Some(id), cx));
-        let again = (followup.failed.is_some() && !elsewhere && quote.is_none()).then(|| {
+        let again = (followup.failed.is_some() && !elsewhere).then(|| {
             parts::starts(small_button("again", "Send again", cx), assets::IconName::RefreshCw, self.runs(id))
                 .disabled(self.is_busy() && !self.runs(id))
                 .on_click(cx.listener(move |this, _, window, cx| this.send_again(id, window, cx)))

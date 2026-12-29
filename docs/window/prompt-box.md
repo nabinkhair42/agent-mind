@@ -33,7 +33,7 @@ One small button with the same words wherever only the program that has the sess
 ## Queue
 
 - Follow-ups that wait or failed stand on a tray behind the box, each in one line with Edit and Remove.
-- A failed one says why, and has "Send again", or the button that helps where that would fail too. **"Not delivered" stands there only when that is certain**, else that it may have arrived.
+- A failed one says why, and has "Send again", or the button that helps. **"Not delivered" stands there only when that is certain**, else that it may have arrived.
 - The first one that waits says what keeps it, when that is more than a working agent and nothing else on the tray says it: "You stopped Codex", with "Continue".
 - Edit is dimmed when a teammate wrote it, when it holds a hidden secret, and once it may have left for another device.
 - Rows that surely wait here can change places, by dragging or with Alt and the arrows.

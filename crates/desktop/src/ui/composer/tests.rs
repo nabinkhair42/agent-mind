@@ -262,7 +262,8 @@ fn a_session_that_the_new_account_cannot_read_offers_a_quote(cx: &mut TestAppCon
             cx.notify();
         });
         cx.run_until_parked();
-        assert_eq!(cx.update(|window, _| window.find_all("quote").len()), offers, "{failed:?}");
+        let found = cx.update(|window, _| ["quote", "again"].map(|id| window.find_all(id).len()));
+        assert_eq!(found, [offers, usize::from(failed.is_some())], "{failed:?}");
     }
     let _ = std::fs::remove_dir_all(data);
 }
@@ -291,6 +292,20 @@ fn another_account_is_offered_only_until_somebody_goes_on(cx: &mut TestAppContex
         cx.update(|window, _| window.find_all("Continue with Ana Lee").len())
     };
     assert_eq!(offers(cx), 1);
+    // The row leaves the credit to the line, but not to a red one that stands in its place.
+    let words = |failed: &str, cx: &mut VisualTestContext| {
+        composer.update(cx, |composer, cx| {
+            composer.queue = vec![Followup { id: 1, text: "Go on".into(), ..Followup::default() }];
+            composer.shared.drafts().forgive("session:a");
+            if !failed.is_empty() {
+                composer.shared.drafts().trouble("session:a", failed.into());
+            }
+            cx.notify();
+        });
+        cx.run_until_parked();
+        cx.update(|window, _| window.find_all("held").len())
+    };
+    assert_eq!([words("", cx), words("It was not moved.", cx), words("", cx)], [0, 1, 0]);
     composer.update(cx, |composer, _| {
         let another = Another { agent: Agent::Claude, picked: Default::default(), account: Some(work.id), mode: None };
         composer.shared.drafts().leave_to("session:a", another, "Continue".into(), Vec::new(), 0);

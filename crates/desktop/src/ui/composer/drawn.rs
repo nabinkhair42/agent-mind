@@ -474,8 +474,9 @@ impl Render for Composer {
         }
         let empty = self.chooser.read(cx).whole(cx).trim().is_empty();
         let now = Now { session, other, waits, starting, mode, editing, open, empty, sentence, takes };
+        let calm = trouble.is_none();
         let told = self.told(&now, notice, trouble, cx);
-        let said = told.is_some();
+        let said = calm && told.is_some();
         // That line says already that the credit is used up.
         let credit = said && now.other.is_none() && matches!(now.session.paused, Some(Paused::Credit { .. }));
         let held = held.map(|held| if credit { Notice { short: String::new(), ..held } } else { held });
