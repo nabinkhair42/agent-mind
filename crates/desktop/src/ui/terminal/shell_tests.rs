@@ -214,17 +214,21 @@ mod runs {
     #[test]
     fn a_shell_that_says_nothing_tells_only_what_came_before_the_next_command() {
         let real = Real::new("/bin/sh", &[]);
-        // What comes before the prompt is shown twice.
+        // What comes before the prompt is shown twice. The prompt can have the name of the computer in it, such as `4149-b24e`,
+        // so the words are none that stand in such a name.
         real.until("the prompt", |_| real.shows().trim_end().ends_with(['$', '#']));
         real.shell.marks().begin(BLOCK, true);
-        real.shell.write("echo a$((1+1))\r".as_bytes());
-        real.until("its output", |_| real.shows().contains("a2"));
+        real.shell.write("echo one$((1+1))\r".as_bytes());
+        real.until("its output", |_| real.shows().contains("one2"));
         std::thread::sleep(Duration::from_millis(200));
         assert_eq!(real.shell.marks().now(), Some((true, false)));
-        real.types("echo b$((1+1))\r");
-        real.until("the next output", |_| real.shows().contains("b2"));
+        real.types("echo two$((1+1))\r");
+        real.until("the next output", |_| real.shows().contains("two2"));
         let output = real.shell.marks().take(BLOCK).unwrap();
-        assert!(output.text.starts_with("a2") && !output.text.contains("b2") && output.code.is_none(), "{output:?}");
+        assert!(
+            output.text.starts_with("one2") && !output.text.contains("two2") && output.code.is_none(),
+            "{output:?}"
+        );
         assert_eq!(real.shell.marks().take(BLOCK), None, "it goes only once");
     }
 }
