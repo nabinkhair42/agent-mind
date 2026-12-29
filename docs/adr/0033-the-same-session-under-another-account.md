@@ -20,7 +20,7 @@ So Claude Code now goes on with **the same session**: the same id and the same t
 - **Linking the transcript or the sessions folder into the folder of the account:** rejected. Both worked in the test, but Claude Code has a refusal for a transcript that is a link, links need special rights on Windows, and a linked folder would mix the sessions of two accounts.
 - **Copying new rows back into the original:** rejected. AgentMind reads transcripts and never writes them.
 - **Giving the token of the account to the usual folder:** rejected. AgentMind would have to handle logins.
-- **The same for Codex:** not now. It finds a session only in its own home, also when the path is named. With a link it wrote the same file, but its lock against a second writer holds only inside one home: two programs wrote into one session at once. Codex's encrypted reasoning is [reported to fail](https://github.com/openai/codex/issues/53713) after a switch. So Codex still begins a new task with a quote.
+- **The same for Codex:** not then, and since [decision 0034](0034-the-same-session-for-every-provider.md) with one lock for all homes. It finds a session only in its own home, also when the path is named. With a link it wrote the same file, but its lock against a second writer holds only inside one home: two programs wrote into one session at once. Codex's encrypted reasoning is [reported to fail](https://github.com/openai/codex/issues/53713) after a switch. So Codex still begins a new task with a quote.
 
 ## Consequences
 

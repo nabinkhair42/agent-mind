@@ -435,7 +435,7 @@ Two accounts of one agent are two folders ([ADR 0029](adr/0029-several-accounts.
 | Folder | `CLAUDE_CONFIG_DIR` ([several accounts](https://code.claude.com/docs/en/authentication#log-in-with-multiple-accounts)) | `CODEX_HOME`, which has to exist ([variables](https://learn.chatgpt.com/docs/config-file/environment-variables)) |
 | Sign in, and ask | `claude auth login`; `claude auth status --json` ends with 1 when nobody is signed in | `codex login`; `codex login status` (documentation only) |
 | What beats the folder | `CLAUDE_CODE_OAUTH_TOKEN`, `ANTHROPIC_AUTH_TOKEN`, `ANTHROPIC_API_KEY` | `CODEX_ACCESS_TOKEN`, `CODEX_API_KEY`, `OPENAI_API_KEY` (not tried) |
-| Goes on with another account in AgentMind | `--resume <full path of the transcript>`: [the same session in the same file](switching.md#one-claude-code-session-with-two-accounts), also with a folder where nothing ran before | A new task with a quote, [and why](switching.md#why-codex-starts-a-new-task) |
+| Goes on with another account in AgentMind | `--resume <full path of the transcript>`: [the same session in the same file](switching.md#one-claude-code-session-with-two-accounts), also with a folder where nothing ran before | `sqlite_home` of the first home and one folder of locks: [the same session in the same file](switching.md#one-codex-session-with-two-accounts) |
 
 - **Never set the variable for the usual account.** With the usual folder named, Claude Code looks for [another entry in the keychain](https://github.com/anthropics/claude-code/issues/92252) (a user's report).
 - **Personal instructions can differ by account.** Since [Claude Code 2.1.347](https://code.claude.com/docs/en/memory), setting `CLAUDE_CONFIG_DIR` can leave out the usual `~/.claude/CLAUDE.md` and `~/.claude/rules`. Project instructions are a separate scope. Importing or linking personal instructions would share them with another account.
@@ -445,6 +445,9 @@ Two accounts of one agent are two folders ([ADR 0029](adr/0029-several-accounts.
 - The add-on's program gets the variable from Claude Code. By that AgentMind knows whose limits it tells.
 - `.claude.json` with the folders that a person trusts is separate too. A yes in the usual account counts for the added ones: the person trusts a folder, not an account.
 - Asking for the login often can [end it](https://github.com/pingdotgg/t3code/issues/40466) (a user's report about T3 Code). AgentMind asks when the page opens, after a click, and before it starts something.
+- **Codex finds a session by its state, not by its files.** Another home finds one with `sqlite_home` of the first. When that state is empty, Codex fills it with the sessions of its own home, so the Codex of the first home is asked (`thread/read`) before. A branch needs the file of its beginning in `sessions` or `archived_sessions` of its own home; a hard link is enough.
+- **Copilot** has `COPILOT_HOME`, and without a login there it takes the one of `gh`; `authType` is `gh-cli` then. It loads a session that another program has open. **Grok Build** has `GROK_HOME`, and `GROK_AUTH_PATH` for the login file alone. `COPILOT_GITHUB_TOKEN`, `GH_TOKEN`, `GITHUB_TOKEN`, and `GROK_AUTH`, `XAI_API_KEY` beat the folder.
+- **Two homes of Kiro have one login.** It lies in `kiro-cli/data.sqlite3` of the person's application data, whatever `KIRO_HOME` says. Seen with 3.14.0.
 - Not tried: two real accounts, a refusal with 403 between them, and everything about Codex with a real login.
 
 Thinking is in the transcript with its time (`thinkingDurationMs`), but its text is empty unless the person switched on `showThinkingSummaries`. A turn's time is `durationMs` on a `system` row with the subtype `turn_duration`.

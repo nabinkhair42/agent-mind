@@ -8,7 +8,7 @@ The goal is one row of "yes" for every feature. "no" means not built yet, "impos
 | Follow an answer as it is written | yes | yes | yes | yes | yes | yes | yes | yes | yes | after each step¹⁷ |
 | Start a task | yes | yes | yes | yes⁴ | yes | yes | yes | yes | yes | no¹⁸ |
 | Another provider's chat goes on in it | yes | yes | yes | yes⁴ | yes | yes | yes | yes | yes | no¹⁸ |
-| Choose between saved accounts in AgentMind | yes¹⁹ | yes¹⁹ | no¹⁹ | no¹⁹ | no¹⁹ | no¹⁹ | no¹⁹ | no¹⁹ | no¹⁹ | no¹⁹ |
+| Choose between saved accounts in AgentMind | yes¹⁹ | yes¹⁹ | no¹⁹ | no¹⁹ | yes¹⁹ | no¹⁹ | no¹⁹ | no¹⁹ | yes¹⁹ | no¹⁹ |
 | Send a follow-up | yes | yes | yes | yes | yes | yes | yes | yes | yes | no¹⁸ |
 | Go on with a finished session from "My device" | yes | yes | yes | yes | yes | yes | yes | yes | yes | no¹⁸ |
 | Send now, into the running turn | yes | yes | yes | yes | yes | impossible¹ | yes | yes | yes¹ | no¹⁸ |
@@ -59,5 +59,5 @@ The notes in the table:
 - ¹⁶ In the Claude desktop app the plan is approved in the app, and only words go from here. Codex and OpenCode have no request for a plan: the next message goes on after it. The Agent Client Protocol names none either; what one of its five providers adds of its own was not looked into.
 - ¹⁷ Those of the command line, the desktop app and the new code of the extension, [from Cline's public source](agents.md#transcripts), never tried with a real one. Older tasks of the extension are in another format and are not read. Cline writes a session down after each step, so nothing shows in between.
 - ¹⁸ Cline has a server for the same protocol, but [important parts of it are broken](agents.md#why-nothing-is-sent-to-cline). Until they are repaired, its sessions are only shown, and another provider can go on with them.
-- ¹⁹ Claude Code and Codex have an account picker for new tasks and a separate action for continuing a session. OpenCode saves several logins but activates one per integration on its shared server. Copilot CLI and its SDK can choose saved logins. AgentMind uses ACP, which has no standard account selector. VS Code manages its own accounts. Kiro and Grok Build document separate homes. See the [account evidence for all providers](switching.md#accounts-and-conversation-history).
+- ¹⁹ Claude Code, Codex, Copilot in a terminal and Grok Build have an account picker for new tasks, and "Switch account" goes on in the same session. OpenCode saves several logins but activates one per integration on its shared server. VS Code manages its own accounts. Cursor, Antigravity and Kiro keep one login for the whole device, and Kiro also with a second home. AgentMind only reads Cline. See the [account evidence for all providers](switching.md#accounts-and-conversation-history).
 - ²⁰ A choice goes with the next follow-up, and in OpenCode and a Claude Code that AgentMind runs into the running turn too. In ACP the available efforts depend on the active model. [Known failures](switching.md#checks-before-sending) include a lost choice between two OpenCode integrations.
