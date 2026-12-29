@@ -57,7 +57,7 @@ const ELSE: &[(&str, &str, &str)] = &[
     (
         "Cursor",
         "open elsewhere",
-        "cannot: Only Cursor sessions that began in AgentMind go on here, with its cursor-agent command.",
+        "cannot: Only Cursor sessions that began in AgentMind go on here. Cursor opens those of its own window for nobody else. Go on there, or continue in another agent.",
     ),
     ("Cursor", "a command in the background", "cannot: Cursor does not tell what it runs in the background."),
     ("Antigravity", "open elsewhere", OPEN),

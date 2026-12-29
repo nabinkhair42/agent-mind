@@ -226,7 +226,7 @@ pub fn app_server(args: &[String], home: PathBuf) {
                 continue;
             }
             Some("initialize") => Ok(json!({})),
-            Some("model/list") => {
+            Some("model/list") if !codex.home.join("says").exists() => {
                 let model = |id: &str| json!({ "model": id, "hidden": false, "supportedReasoningEfforts": [{ "reasoningEffort": "high" }], "defaultReasoningEffort": "high" });
                 Ok(json!({ "data": [model("small"), model("big")] }))
             }
