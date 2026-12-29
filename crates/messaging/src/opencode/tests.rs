@@ -471,7 +471,7 @@ fn a_task_starts_with_what_its_folder_offers_and_leaves_no_empty_session() {
     let log = requests.clone();
     // The server needs a moment until it knows a folder.
     let asked = Mutex::new(0);
-    let dir = serve("start", move |line, body| {
+    let dir = serve("begin", move |line, body| {
         if !line.starts_with("GET") {
             log.lock().unwrap().push(format!("{} {body}", line.trim_end_matches(" HTTP/1.1")));
         }
