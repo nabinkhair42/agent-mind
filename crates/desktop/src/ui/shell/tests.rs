@@ -1,5 +1,6 @@
 use super::*;
 use crate::ui::results::tests::session;
+use crate::ui::shortcuts;
 use agentmind::store::{Store, Wish};
 use agentmind_desktop::app::{Approval, Plan};
 use agentmind_desktop::graph::{Agent, State};
@@ -531,4 +532,88 @@ fn a_look_for_updates_shows_its_answer_also_in_a_low_window(cx: &mut TestAppCont
     cx.update(|window, cx| window.dispatch_action(Box::new(menu::CheckForUpdates), cx));
     wait(cx);
     assert!(top(cx) < px(300.));
+}
+
+/// Presses the keys that the lists show, from the box where the person writes. A new row is in here by itself.
+#[gpui_kit::test]
+fn every_row_of_the_shortcuts_does_what_it_says(cx: &mut TestAppContext) {
+    let (shell, cx) = window("rows", 800., cx);
+    // Both work and take a message into their turn, or "Send now" would be nothing that a key can do.
+    let works =
+        |id: &str| Arc::new(Session { state: State::Working, joins: true, ..(*at(id, 1, State::Working)).clone() });
+    told(&[works("a"), works("b")], &shell, cx);
+    let did = Rc::new(std::cell::RefCell::new(Vec::new()));
+    let told = did.clone();
+    with_menu(&shell, cx);
+    let _watch = cx.update(|_, cx| {
+        // It is told only of what somebody has handled.
+        cx.observe_keystrokes(move |event, _, _| {
+            told.borrow_mut().extend(event.action.as_ref().map(|a| a.boxed_clone()))
+        })
+    });
+    let features = shortcuts::FEATURES.into_iter().flat_map(|(_, features)| features);
+    let rows = features.map(|one| (one.name, one.action, Some(one))).chain(menu::OTHERS.map(|(n, a)| (n, a, None)));
+    for (name, action, feature) in rows {
+        if let Some(feature) = feature.filter(|_| cx.update(|_, cx| parts::keys(action, cx).is_none())) {
+            let keys = Keystroke::parse("f7").unwrap();
+            cx.update(|_, cx| shortcuts::choose(feature, Some(&keys), cx)).unwrap();
+        }
+        // The lists show one of them, and the menus maybe another.
+        let all = cx.update(|_, cx| {
+            let bound = cx.key_bindings();
+            let bound = bound.borrow();
+            bound
+                .bindings_for_action(action)
+                .map(|one| one.keystrokes()[0].unparse(cx.platform_info().os))
+                .collect::<Vec<_>>()
+        });
+        for keys in &all {
+            let mut done = false;
+            // The first of the two has no session before it, and the second none after it.
+            for (id, other) in [("session:a", "session:b"), ("session:b", "session:a")] {
+                for id in [other, id] {
+                    go(Go::Session(id.into()), &shell, cx);
+                }
+                let before = shell.read_with(cx, |shell, _| shell.shared.layout.get().sidebar_open);
+                did.borrow_mut().clear();
+                press(keys, cx);
+                let handled = did.borrow_mut().pop();
+                if let Some(handled) = &handled {
+                    assert!(handled.partial_eq(action), "{keys} for “{name}” does {}", handled.name());
+                    done = true;
+                }
+                cx.update(|window, cx| {
+                    let dialog = window.has_active_dialog(cx);
+                    let full = window.is_fullscreen();
+                    shell.update(cx, |shell, cx| {
+                        let page = shell.on_screen(cx);
+                        let does = match name {
+                            "New task" => shell.writing,
+                            "Search" | "These shortcuts" => dialog,
+                            "Board" | "Back" => page.is_none() && shell.session.is_none(),
+                            "Settings" => shell.settings.is_some(),
+                            "Show or hide the sidebar" => shell.shared.layout.get().sidebar_open != before,
+                            "Previous session" | "Next session" => handled.is_none() || page.as_deref() == Some(other),
+                            "Previous tab" | "Next tab" | "Close the tab" => page.as_deref() == Some(other),
+                            "Show or hide the right panel" | "Maximize or restore the right panel" | "Changes" => {
+                                shell.with_panel().is_some_and(|page| page.read(cx).changes_seen(window))
+                            }
+                            "Full screen" => full,
+                            _ => true,
+                        };
+                        assert!(does, "“{name}” from {id}");
+                    });
+                    window.close_all_dialogs(cx);
+                    if full {
+                        window.toggle_fullscreen();
+                    }
+                    let mut layout = shell.read(cx).shared.layout.get();
+                    (layout.sidebar_open, layout.panel_open) = (true, false);
+                    shell.read(cx).shared.layout.set(layout);
+                });
+                wait(cx);
+            }
+            assert!(done, "nobody does “{name}” for {keys}");
+        }
+    }
 }

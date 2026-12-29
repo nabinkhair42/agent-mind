@@ -306,22 +306,24 @@ fn about(cx: &mut App) {
     });
 }
 
+/// Beside those that can be changed.
+pub const OTHERS: [(&str, &dyn Action); 9] = [
+    ("Back", &Back),
+    ("Previous question", &PreviousQuestion),
+    ("Next question", &NextQuestion),
+    ("Scroll a page up", &PageUp),
+    ("Scroll a page down", &PageDown),
+    ("Bring back what you wrote before", &MoveUp),
+    ("Send a follow-up now, or let it wait", &SendNow),
+    ("Full screen", &FullScreen),
+    ("These shortcuts", &Shortcuts),
+];
+
 pub fn shortcuts(window: &mut Window, cx: &mut App) {
     window.close_all_dialogs(cx);
     window.open_dialog(cx, |dialog, _, cx| {
         let main = FEATURES.into_iter().flat_map(|(_, features)| features).map(|one| (one.name, one.action));
-        let others: [(&str, &dyn Action); 9] = [
-            ("Back", &Back),
-            ("Previous question", &PreviousQuestion),
-            ("Next question", &NextQuestion),
-            ("Scroll a page up", &PageUp),
-            ("Scroll a page down", &PageDown),
-            ("Bring back what you wrote before", &MoveUp),
-            ("Let a follow-up wait, or send a waiting one now", &SendNow),
-            ("Full screen", &FullScreen),
-            ("These shortcuts", &Shortcuts),
-        ];
-        let rows = main.chain(others).filter_map(|(name, action)| {
+        let rows = main.chain(OTHERS).filter_map(|(name, action)| {
             let caps = parts::caps(&parts::keys(action, cx)?, cx);
             Some(h_flex().h(theme::NAV_ROW).justify_between().child(name).child(caps))
         });

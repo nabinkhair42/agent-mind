@@ -33,7 +33,7 @@ mod session_menu;
 mod session_view;
 mod settings;
 mod shell;
-mod shortcuts;
+pub mod shortcuts;
 pub mod sidebar;
 pub mod talks;
 pub mod terminal;
@@ -351,7 +351,11 @@ impl Shared {
         }
     }
 
+    /// Not in a test, which would write over what the person has.
     pub fn save_kept(&self, cx: &App) {
+        if cfg!(test) {
+            return;
+        }
         let kept = self.kept.clone();
         cx.background_spawn(async move { Kept::save(&kept) }).detach();
     }
@@ -359,7 +363,8 @@ impl Shared {
     pub fn keep_layout(&self, change: impl FnOnce(&mut Layout), cx: &App) {
         let mut layout = self.layout.get();
         change(&mut layout);
-        if self.layout.replace(layout) != layout {
+        // As in `save_kept`.
+        if self.layout.replace(layout) != layout && !cfg!(test) {
             let save = layout.save();
             cx.background_spawn(async move { save() }).detach();
         }

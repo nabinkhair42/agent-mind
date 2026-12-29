@@ -74,8 +74,7 @@ pub const DIALOG_WIDTH: Pixels = px(520.);
 pub const QUESTION: Pixels = px(400.);
 /// The names beside what an agent wants to begin.
 pub const FACT: Pixels = px(72.);
-pub const SHORTCUTS: Pixels = px(380.);
-/// With the sizes of Tallwatch's command palette.
+pub const SHORTCUTS: Pixels = px(400.);
 pub const PALETTE: Pixels = px(576.);
 pub const PALETTE_TOP: Pixels = px(80.);
 pub const PALETTE_FIELD: Pixels = px(40.);

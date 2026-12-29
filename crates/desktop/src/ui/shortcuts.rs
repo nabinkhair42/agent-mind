@@ -317,6 +317,29 @@ mod tests {
         });
     }
 
+    #[gpui_kit::test]
+    fn the_shell_in_the_terminal_keeps_its_keys(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            super::super::bind_keys(Shortcuts::default(), cx);
+            let places = ["Shell", "Terminal"].map(|place| KeyContext::parse(place).unwrap());
+            let does = |keys: &Keystroke, cx: &App| {
+                let (bound, _) = cx.key_bindings().borrow().bindings_for_input(std::slice::from_ref(keys), &places);
+                bound.first().map(|binding| binding.action().name())
+            };
+            let out = main_key("j");
+            assert_eq!(does(&out, cx), Some(ToggleTerminal.name()), "the way out of it");
+            let ctrl = ('a'..='z').chain(['[', ']', '\\', '/']).map(|key| format!("ctrl-{key}"));
+            let others =
+                ["escape", "tab", "shift-tab", "enter", "up", "pageup", "alt-b", "alt-f", "alt-."].map(String::from);
+            for keys in
+                ctrl.chain(others).map(|keys| Keystroke::parse(keys.leak()).unwrap()).filter(|keys| *keys != out)
+            {
+                assert_eq!(does(&keys, cx), None, "{}", Kbd::format(&keys));
+            }
+        });
+    }
+
     #[test]
     fn an_action_is_spelled_as_words() {
         assert_eq!(spelled("PreviousQuestion"), "Previous question");
