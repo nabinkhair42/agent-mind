@@ -161,7 +161,7 @@ fn an_empty_box_stops_the_turn_that_runs_and_one_with_text_sends(cx: &mut TestAp
         })
     };
     assert_eq!([way(None), way(Some(Blocked::UpdateCodex)), way(Some(Blocked::FolderGone))], [1, 1, 0]);
-    std::fs::remove_dir_all(data).unwrap();
+    let _ = std::fs::remove_dir_all(data); // Windows does not delete an open file.
 }
 
 /// Its session is not asked for anything, so no program of an agent starts.

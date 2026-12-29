@@ -47,7 +47,7 @@ fn with(name: &str, opened: Place, cx: &mut TestAppContext, act: impl FnOnce(Ent
     let view = cx.update(|window, cx| Gallery::open(shot, spot, which, window, cx));
     cx.run_until_parked();
     act(view, cx);
-    std::fs::remove_dir_all(data).unwrap();
+    let _ = std::fs::remove_dir_all(data); // Windows does not delete an open file.
 }
 
 fn now(view: &Entity<Gallery>, cx: &VisualTestContext) -> (String, String) {

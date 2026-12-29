@@ -140,7 +140,7 @@ fn a_picture_opens_also_beside_another_message_with_one(cx: &mut TestAppContext)
     cx.simulate_click(Point { x: px(10.), y: px(110.) }, Modifiers::default());
     cx.run_until_parked();
     assert!(cx.update(|window, cx| window.has_active_dialog(cx)));
-    std::fs::remove_dir_all(data).unwrap();
+    let _ = std::fs::remove_dir_all(data); // Windows does not delete an open file.
 }
 
 #[gpui_kit::test]

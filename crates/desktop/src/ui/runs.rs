@@ -233,6 +233,6 @@ mod tests {
         assert_eq!(step(false, ended(), cx), "ended", "it waits for \"Send output\"");
         assert_eq!(step(true, Became::Gone, cx), "none");
         cx.run_until_parked();
-        std::fs::remove_dir_all(data).unwrap();
+        let _ = std::fs::remove_dir_all(data); // Windows does not delete an open file.
     }
 }

@@ -528,7 +528,7 @@ mod tests {
                 assert_eq!(shared.terminals.borrow().len(), 1);
             }
         });
-        std::fs::remove_dir_all(data).unwrap();
+        let _ = std::fs::remove_dir_all(data); // Windows does not delete an open file.
     }
 
     #[gpui_kit::test]
