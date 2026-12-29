@@ -4,7 +4,7 @@ Your coding agents as one team, on all your computers.
 
 You lead several agents at once: Claude Code in a terminal, Codex in its app, one more on your other computer. Today you carry what one of them knows to the next by hand. AgentMind makes them a team. It shows every session in one window, sends the next instruction from there, and lets agents ask each other: the session that builds the website asks the one that wrote the API how sign-in works, and that one answers.
 
-![The board: sessions that need you, work, are ready or finished. All names and texts are made up.](docs/board.png)
+![The board, and at the left the sessions that one session leads. All names and texts are made up.](docs/board.png)
 
 - **Agents:** Claude Code, Codex, OpenCode, GitHub Copilot, Antigravity, Kiro, Cursor, Grok Build and Cline. [What works with which, and why not](docs/providers/README.md)
 - **Yours stay yours:** AgentMind runs no model and has no accounts. It works with the agents, logins and sessions that you have already.
