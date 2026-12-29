@@ -527,6 +527,16 @@ fn codex_goes_on(lab: &mut Lab, account: &Account, id: &str) {
     let (own, args, _) = goes(lab, "Back");
     assert!(own.is_none() && !args.to_string().contains("sqlite_home"), "{args}");
     end_ours();
+
+    // "Continue here" with the other account waits until the terminal lets go of it.
+    let open = terminal(&usual).unwrap();
+    continue_here(&lab.store, id, Some((Some(account), "Comes", &Choice::default()))).unwrap();
+    assert_eq!(deliver(&lab.store, &lab.homes, Agent::Codex).unwrap(), 0);
+    assert_eq!(lab.last(id), "waiting");
+    drop(open);
+    assert_eq!(goes(lab, "Comes").0.as_deref(), Some(&*account.folder));
+    assert!(coming(&lab.store).unwrap().is_empty());
+    end_ours();
 }
 
 /// The session of Copilot is in both folders, and that of Grok Build works in its first one with the other login.
