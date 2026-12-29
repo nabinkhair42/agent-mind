@@ -36,7 +36,9 @@ pub(crate) struct Pass {
     /// Whose row it is now, in a transcript of Copilot: the id of a sub-agent, or empty for the session.
     pub(super) whose: String,
     pub(super) aside: HashMap<String, copilot::Aside>,
-    /// The first is the call that starts the sub-agent of this row. Copilot can write the first words of each twice.
+    /// The person said no to what Copilot asked last.
+    pub(super) denied: bool,
+    /// The call that starts the sub-agent of this row, and the first words of each, which Copilot can write twice.
     pub(super) asked: Value,
     pub(super) prompts: HashMap<String, String>,
     pub(super) beside: Option<kiro::Beside>,
@@ -92,6 +94,7 @@ impl Pass {
             now_in: None,
             whose: String::new(),
             aside: HashMap::new(),
+            denied: false,
             asked: Value::Null,
             prompts: HashMap::new(),
             beside: None,

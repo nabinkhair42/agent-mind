@@ -5,6 +5,7 @@ mod acp;
 mod agents;
 mod ask;
 mod begin;
+mod behind;
 mod blocked;
 mod claude;
 mod cline;
@@ -50,10 +51,10 @@ pub use begin::{
     Again, REFUSED, again, can_start, copies, fork, go_on_as, has_transcript, refuses, start, start_from, start_in,
     start_modes, start_typed, stuck, task_commands, task_models, task_modes,
 };
+pub use behind::{behind, end_behind};
 pub use blocked::{ADD_ON_MISSING, ADD_ON_OFF, ADD_ON_RELOAD, ADD_ON_STARTING, Blocked, CLAUDE_SILENT};
 #[doc(hidden)]
 pub use claude::account::{any as any_claude_account, set_any as set_any_claude_account};
-pub use claude::line::SILENCE;
 pub use claude::note_made;
 pub use claude::{attach, end_task, follow as claude_follow, in_shell, job_turn as claude_turn, wait_for_answer};
 pub use cut::{edit, fork_at};
@@ -66,7 +67,7 @@ pub use exchange::{COMMAND, Patience, TOOL, ask_session, reply, reply_with};
 pub use free::KEPT;
 pub use here::{coming, continue_here, let_go, open_in_app, stay};
 pub use lead::{NO_ROLE, NOT_FREED, direct, mode_id, note_mode, note_stop};
-pub use line::end_all as end_ours;
+pub use line::{SILENCE, end_all as end_ours};
 pub use log::{Event, What, events, note, note_answers, note_of, report, speaker};
 pub use modes::session_modes;
 pub use outgoing::{

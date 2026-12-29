@@ -317,8 +317,16 @@ fn sessions_run_over_the_protocol() {
         permit(&store, &homes, session, &asked.id, &says(1)).unwrap();
         assert!(permit(&store, &homes, session, &asked.id, &says(0)).is_err());
         next();
-        assert_eq!(has(name, r#"form 8 {"action":"cancel"}"#), 1);
-        assert_eq!(has(name, r#"form 7 {"action":"accept","content":{"way":"safe"}}"#), 1);
+        let told = match agent {
+            Agent::Cursor | Agent::Grok => {
+                r#"{"outcome":{"outcome":"answered","answers":[{"questionId":"way","selectedOptionIds":["s"]}]}}"#
+            }
+            Agent::Kiro => r#"{"action":"answered","answer":"safe"}"#,
+            _ => r#"{"action":"accept","content":{"way":"safe"}}"#,
+        };
+        assert_eq!(has(name, &format!("form 7 {told}")), 1, "{:?}", got(name));
+        let standard = matches!(agent, Agent::Antigravity | Agent::Copilot);
+        assert_eq!(has(name, r#"form 8 {"action":"cancel"}"#), usize::from(standard));
 
         enqueue(&store, session, "wait").unwrap();
         deliver(&store, &homes, agent).unwrap();

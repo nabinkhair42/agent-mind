@@ -2,7 +2,6 @@ use super::{SessionView, Tab};
 use crate::theme;
 use crate::ui::popup::{Item, Opens, Row};
 use crate::ui::{ShowChanges, ShowFiles, ToggleTerminal, in_bar, parts};
-use agentmind_desktop::graph::Agent;
 use agentmind_desktop::words;
 use gpui_kit::base::ElementExt as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
@@ -75,11 +74,11 @@ impl SessionView {
         // Only for a session that has any, or may have some while older ones are still read.
         tabs.extend(agents.map(|count| head(Tab::Agents, "Agents", Bot, count)));
         tabs.extend(self.talks.read(cx).count().map(|count| head(Tab::Talks, "Talks", ArrowLeftRight, count)));
-        // Only Claude Code writes down what it runs there.
-        let writes = session.agent == Some(Agent::Claude) && (session.computer.is_none() || session.shows);
+        // For an agent that does not tell what it runs there, the tab says so.
+        let shows = session.agent.is_some() && (session.computer.is_none() || session.shows);
         let behind = session.behind.len();
         tabs.extend(
-            writes.then(|| Head { more: behind == MOST_BEHIND, ..head(Tab::Background, "Background", Layers, behind) }),
+            shows.then(|| Head { more: behind == MOST_BEHIND, ..head(Tab::Background, "Background", Layers, behind) }),
         );
         tabs.push(head(Tab::Context, "Context", Gauge, 0));
         tabs.push(head(Tab::Aside, "Side chat", MessagesSquare, 0));

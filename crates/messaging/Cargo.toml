@@ -50,3 +50,7 @@ harness = false
 [[test]]
 name = "codex_line"
 harness = false
+
+[[test]]
+name = "contract"
+harness = false

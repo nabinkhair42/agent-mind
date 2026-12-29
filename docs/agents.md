@@ -336,7 +336,7 @@ The queue of the session pauses, so that no follow-up is lost to the same error.
 | Claude Code | a row with `isApiErrorMessage` and the error `billing_error`, or `rate_limit` with `quotaLimits.status` `rejected`. `rate_limit` alone is a server that is busy for a moment | `quotaLimits.resetsAt` | a row that begins with `[Request interrupted`. The mod knows it earlier: `agentmind claude-ended` |
 | Codex | the turn's error is `usage_limit_exceeded` or ends with `_spend_limit_exceeded` | `resets_at` of the full limit in the last `token_count` | `turn_aborted` with the reason `interrupted` |
 | OpenCode, version 2 | an `idle` message with one of seven error types (`NO_CREDIT` in `crates/graph/src/opencode.rs`) | `retryAfterMs` | `idle` with the outcome `interrupted` |
-| Copilot | `session.error` of the type `quota`, or the code `user_weekly_rate_limited` | none | `abort` with the reason `user_initiated`, `remote_command` or `user_abort` |
+| Copilot | `session.error` of the type `quota`, or the code `user_weekly_rate_limited` | none | `abort` with the reason `user_initiated`, `remote_command` or `user_abort`. A "no" to a question ends the turn in the same way, right after `permission.completed` with `denied-interactively-by-user`, and is no stop |
 
 **The words of an error.** The reader keeps what OpenCode (`error.message` of the `idle` message) and Copilot (`message` of `session.error`) say about it, once, in the row of `turn`. When AgentMind gave that session its last words, "Continue" stands in its queue as failed, with these words and "Send again" (`tell_errors` in `crates/messaging/src/silent.rs`). A used-up limit has its own words and gets none.
 
@@ -371,9 +371,11 @@ Claude Code has no stream of its own for a session that is open in a terminal, b
 
 - **A turn that the agent begins by itself.** Copilot, Antigravity and Grok Build go on without a message when a command in the background or a helper has ended, and can ask for permission then (seen with the real programs on 28 December 2026). Such work counts as a turn: the session is Working, its question reaches the person, and it can be stopped. The protocol names no end for it, so it is over after 12 seconds without a sign, or after ten minutes while one of its tools still runs. What comes within a second after a turn belongs to that turn. Kiro does it only with a setting that AgentMind does not use.
 - **An error in the middle of a turn,** a program that ends there, and a turn that AgentMind cut off when it ended: "Continue" stands in the queue as failed, with the reason and "Send again". It does not go by itself as with Claude Code and Codex, because these agents take no id with a message, so words could arrive twice. Tried with stand-ins only.
+- **A failed turn that looks good.** Some errors of the model come as the last words of the agent, with `end_turn`: from Antigravity `⚠ agent executor error: …` (429 and `RESOURCE_EXHAUSTED` for a used-up limit), from Cursor `Error: [invalid_argument] …`, and from Copilot `Error: 400 …` or `402`. AgentMind takes such a turn for failed, so the queue waits. That Cursor says `[resource_exhausted]` for a used-up limit is inferred from the names of its error codes.
+- **Silence.** The protocol has no sign that a server still works on it. After ten minutes without a word, while no tool runs and nothing is asked, AgentMind ends the program and the turn has failed. A model that thinks for longer without a word is ended too. For VS Code, whose program is not ours, the page only says that nothing came for ten minutes.
 - **Not signed in** is the error `-32000`. Kiro uses that number also for a session that it does not find. AgentMind calls `authenticate` only for Grok Build: Cursor's opens a browser.
 - **The commands** come in `available_commands_update`. Those that change what the agent may do, such as `/yolo`, are left out.
-- **A permission** names its options with a `kind`. For a command, Grok Build adds `variant` and `is_background` to what the tool gets, and AgentMind leaves out the first, and the second when it is false. Kiro's does not repeat what the tool gets, so that comes from the `tool_call` before it. A question of Cursor's comes as a permission with several ways to allow it, and gets no buttons.
+- **A permission** names its options with a `kind`. For a command, Grok Build adds `variant` and `is_background` to what the tool gets, and AgentMind leaves out the first, and the second when it is false. Kiro's does not repeat what the tool gets, so that comes from the `tool_call` before it. A question with choices comes from Cursor and Grok Build as `cursor/ask_question` and from Kiro as `_kiro/userInput`, and the answer goes back in the form of each. Kiro's form is from its public source and was never seen from the real program. One that comes as a permission with several ways to allow it gets no buttons.
 - **`session/load`** tells the whole conversation again. That is no news and is left out.
 - **Models for a new task.** AgentMind keeps what the last session named for a week by agent in `~/.agentmind/acp`. Without that it opens an empty session there and asks the server to delete it. [ACP v1](https://agentclientprotocol.com/protocol/v1/session-config-options) also has `session/options` for agents advertising `sessionCapabilities.options`. AgentMind does not use that yet. Options can change after choosing a model. A stand-in returned the old model in a successful reply and still received the prompt.
 - **Cursor** does not end when its input does, so AgentMind ends the program. Inspection suggests that a model change can affect the whole process and the default for later sessions. Whether a loaded session restores the model is unverified. Cursor writes no transcript for these sessions, so AgentMind keeps one in `~/.agentmind/cursor`.
@@ -619,9 +621,22 @@ Over the Agent Client Protocol there is no word for them, so each agent tells it
 
 - **Grok Build** sends `_x.ai/task_backgrounded` and `_x.ai/task_completed`, and `turn_completed` in `_x.ai/session_notification` at the end of each turn, also of one that it began by itself (recorded with the real 2.0.25 on 28 December 2026).
 - **Antigravity** leaves the tool call of a daemon without an end when the turn ends. A stop ends all of them.
-- **Copilot** in a terminal says only that one began, by `mode: "async"`. Its program is kept for 12 hours then, and nothing is said on the card, because nobody hears of the end.
+- **Copilot** in a terminal says only that one began, by `mode: "async"`. Its program is kept for 12 hours then, and nothing is said on the card, because nobody hears of the end over the protocol.
 
-What the tab Background shows is for Claude Code only, so far (`crates/graph/src/background.rs`). All of it stands in the transcript:
+What the tab Background shows comes from whoever knows it (`crates/messaging/src/behind.rs`). What an agent only tells is there as long as its program or server runs, and only for a session that AgentMind runs itself, except in OpenCode and VS Code. Only Claude Code's part was tried with a real program; the others are from public source, types and recorded rows, and were run with stand-ins.
+
+| Agent | Which run | What one printed | To end one |
+|---|---|---|---|
+| Claude Code | the transcript, see below | its file | see below |
+| Codex | `item/started` without `item/completed` when the turn ends, and `thread/backgroundTerminals/list` during a turn. AgentMind keeps the program as long as one runs | `item/commandExecution/outputDelta` | `thread/backgroundTerminals/terminate` with the `processId` |
+| OpenCode | `GET /api/experimental/job` of its server, only those that run | `GET /api/shell/<id>/output` | `POST /api/experimental/job/<id>/cancel` |
+| Copilot in VS Code | `backgroundWork` of the chat. Those that are over are from the transcript | its terminal, by `subscribe` | `vscode/stopBackgroundWork`, where the entry has that in `_meta` |
+| Copilot in a terminal | the transcript: `tool.execution_start` with `mode: "async"`, and `system.notification` with `shell_completed` for the end | what the agent read of it | only its agent can |
+| Grok Build | `_x.ai/task/list` | the same | `_x.ai/task/kill` |
+| Antigravity | the tool call without an end | known when it is over | only a stop, which ends all of them |
+| Kiro, Cursor, Cline | Kiro ends a command with its turn; the other two do not tell | | |
+
+For Claude Code all of it stands in the transcript (`crates/graph/src/background.rs`):
 
 - The call has `run_in_background`, or Claude Code moves a running command there by itself. Either way its result has `toolUseResult.backgroundTaskId` and `backgroundOutputPath`, a file `tasks/<id>.output` in a temporary folder. A `Monitor` has `taskId`.
 - Its end is a `<task-notification>` with `task-id`, `status` (`completed`, `failed`, `killed` or `stopped`) and a `summary` that ends with the exit code: first in a row `queue-operation` with `enqueue`, and later in a `user` row whose origin is `task-notification`.

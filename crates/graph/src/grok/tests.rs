@@ -253,3 +253,15 @@ fn a_long_answer_stays_one_message_however_often_it_is_read() {
     assert_eq!(said, ["Tell me", "part 2"]);
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+#[test]
+fn a_used_up_limit_pauses_the_session() {
+    let (dir, mut store) = setup("limit");
+    let folder = dir.join("sessions").join("%2Fnone%2Fshop").join("a");
+    let over = json!({"sessionUpdate": "turn_completed", "prompt_id": "p1", "stop_reason": "rate_limit"});
+    write(&folder.join("updates.jsonl"), &[chunk(0, "user_message", "Go on", json!({})), row(1, over)]);
+    ingest(&mut store, &dir);
+    let paused = crate::turns::paused(&store.conn).unwrap();
+    assert_eq!(paused["a"].why, crate::turns::Why::Credit);
+    std::fs::remove_dir_all(&dir).unwrap();
+}

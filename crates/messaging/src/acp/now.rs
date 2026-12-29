@@ -2,14 +2,15 @@ mod offers;
 
 pub use offers::What;
 
-use super::form::{filled, form};
+use super::form::{declined, filled, form};
 use super::log::Log;
 use super::provider::{Provider, Steers, frees};
 use super::told::{answers, output, permission, tool, why};
 use crate::delivery::UNSURE;
 use crate::line::Heard;
-use crate::link::Failed;
+use crate::link::{Failed, USED_UP};
 use crate::{Agent, Command, What as Happened, cut_off};
+use agentmind::background::{State, Task};
 use agentmind::live::{Answer, Did, Permission, now};
 use agentmind::models::is_id;
 use agentmind::steps::Kind;
@@ -28,12 +29,17 @@ const AT_WORK: Duration = Duration::from_secs(10 * 60);
 /// Copilot tells of a command in the background only that it began, so its program is kept so long for it.
 const SERVES: Duration = Duration::from_secs(12 * 3600);
 
+/// Tried with a stop of its turn. The protocol has nothing for one alone.
+const ALL_AT_ONCE: &str = "Antigravity ends these only all together, with a stop while it works.";
+
 #[derive(Debug, PartialEq)]
 pub enum Note {
     Read(String),
     /// It did not take the one with this key after all, or nobody knows it, for this reason.
     Unread(String, String),
     Failed(String),
+    /// No provider says over the protocol when there is credit again.
+    UsedUp,
     Log(Happened, String),
     /// The used part and the size of its context window.
     Fills(i64, i64),
@@ -59,7 +65,7 @@ impl Asked {
     fn cancel(self) -> Given {
         let result = match self.what {
             Wants::Tool(_) => json!({"outcome": {"outcome": "cancelled"}}),
-            Wants::Form(..) => json!({"action": "cancel"}),
+            Wants::Form(_, params) => declined(&params),
         };
         Given { request: self.request, result }
     }
@@ -88,6 +94,8 @@ struct Piece {
     id: String,
     thought: bool,
     text: String,
+    /// Where its last part begins.
+    last: usize,
 }
 
 pub struct Now {
@@ -120,8 +128,8 @@ pub struct Now {
     /// What waits for the person, by our ids.
     asks: HashMap<String, Asked>,
     tools: HashMap<String, Value>,
-    /// The commands that go on in the background, by their ids, each in a few words.
-    pub behind: BTreeMap<String, String>,
+    /// The commands that went on in the background, by their ids.
+    pub behind: BTreeMap<String, Task>,
     /// When one began of which nobody hears the end.
     began_behind: Option<Instant>,
     /// The line under the turn says that the model does not answer.
@@ -205,12 +213,30 @@ impl Now {
         }
     }
 
+    fn works(&self) -> bool {
+        self.tools.values().any(|call| call["over"] != true)
+    }
+
     /// Ends a turn of its own that has gone quiet. A question to the person keeps it.
     pub fn quiets(&mut self) {
-        let works = self.tools.values().any(|call| call["over"] != true);
-        if self.own && self.asks.is_empty() && self.sign.elapsed() > if works { AT_WORK } else { QUIET } {
+        if self.own && self.asks.is_empty() && self.sign.elapsed() > if self.works() { AT_WORK } else { QUIET } {
             self.end();
         }
+    }
+
+    /// True when it waited longer than that for its server. A tool and the person may take their time.
+    pub fn gives_up(&mut self, limit: Duration) -> bool {
+        let silent =
+            self.turn.is_some() && !self.own && !self.works() && self.asks.is_empty() && self.sign.elapsed() > limit;
+        if silent {
+            let why = format!("{} sent nothing for 10 minutes.", self.provider.name);
+            let unread: Vec<_> = self.prompts.values_mut().filter_map(|prompt| prompt.waits.take()).collect();
+            self.notes.extend(unread.is_empty().then(|| Note::Failed(why.clone())));
+            self.notes.extend(unread.into_iter().map(|(key, _)| Note::Unread(key, why.clone())));
+            self.stops = true;
+            self.settled();
+        }
+        silent
     }
 
     fn turns(&mut self) {
@@ -334,14 +360,20 @@ impl Now {
             }
             None if method == "_x.ai/queue/changed" && params["runningPromptId"].is_string() => self.begins_own(),
             Some("task_backgrounded") => {
-                let about = text(&update["description"]).or_else(|| text(&update["command"]));
-                self.behind.extend(text(&update["task_id"]).zip(about));
+                let [about, command] = ["description", "command"].map(|key| update[key].as_str().unwrap_or_default());
+                self.behind.extend(text(&update["task_id"]).map(|id| {
+                    let task = Task::new(&id, about, command, now());
+                    (id, task)
+                }));
             }
             Some("task_completed") => {
-                self.behind.remove(update["task_snapshot"]["task_id"].as_str().unwrap_or_default());
+                let ended = &update["task_snapshot"];
+                if let Some(task) = self.behind.get_mut(ended["task_id"].as_str().unwrap_or_default()) {
+                    task.over(now(), ended["exit_code"].as_i64());
+                }
             }
             Some("retry_state") if update["type"] == "retrying" => {
-                self.retries = true;
+                (self.retries, self.sign) = (true, Instant::now());
                 let (attempt, most) = (&update["attempt"], &update["max_retries"]);
                 self.tell(Did::Word(format!("No answer from {}, try {attempt} of {most}", self.provider.name)));
             }
@@ -352,7 +384,8 @@ impl Now {
     }
 
     pub fn serves(&self) -> bool {
-        !self.behind.is_empty() || self.began_behind.is_some_and(|at| at.elapsed() < SERVES)
+        self.behind.values().any(|task| task.state == State::Runs)
+            || self.began_behind.is_some_and(|at| at.elapsed() < SERVES)
     }
 
     /// The agent has read the follow-up with this id. That can come before it names the id.
@@ -386,9 +419,11 @@ impl Now {
                 id: format!("piece-{}/{}", self.pieces, named.unwrap_or_default()),
                 thought,
                 text: String::new(),
+                last: 0,
             });
         }
         let Some(piece) = &mut self.piece else { return };
+        piece.last = piece.text.len();
         piece.text.push_str(text);
         let (id, text) = (piece.id.clone(), text.to_string());
         self.tell(if thought {
@@ -399,8 +434,8 @@ impl Now {
     }
 
     fn whole(&mut self) {
-        let Some(Piece { id, thought, text }) = self.piece.take() else { return };
-        if let Some(log) = self.log.as_ref().filter(|_| !thought) {
+        let Some(Piece { id, thought, text, .. }) = self.piece.take() else { return };
+        if let Some(log) = self.log.as_ref().filter(|_| !thought && !text.is_empty()) {
             log.agent(&text);
         }
         self.tell(Did::Ends(id));
@@ -429,7 +464,10 @@ impl Now {
         }
         let failed = call["status"] == "failed";
         if failed || call["status"] == "completed" {
-            self.behind.remove(&id);
+            if let Some(task) = self.behind.get_mut(&id).filter(|task| task.state == State::Runs) {
+                task.over(now(), if failed { None } else { Some(0) });
+                task.text = Some(output(&call));
+            }
             if !failed && self.provider.agent == Agent::Copilot && call["rawInput"]["mode"] == "async" {
                 self.began_behind = Some(Instant::now());
             }
@@ -478,6 +516,7 @@ impl Now {
     pub fn permitted(&mut self, id: &str, answer: &Answer) -> Option<Given> {
         let result = self.asks.get(id)?.answer(answer)?;
         let Asked { request, .. } = self.asks.remove(id)?;
+        self.sign = Instant::now();
         self.tell(Did::Ends(id.into()));
         Some(Given { request, result })
     }
@@ -488,25 +527,34 @@ impl Now {
         asks.into_values().map(Asked::cancel).collect()
     }
 
+    /// The words of an error are none of the agent's, so they leave its text.
+    fn failure(&mut self, end: &Value) -> Option<Failed> {
+        let piece = self.piece.as_mut().filter(|piece| !piece.thought)?;
+        let failed = self.provider.failure(&piece.text[piece.last..], end)?;
+        piece.text.truncate(piece.last);
+        Some(failed)
+    }
+
     /// The answer to a prompt is the only sure end of its turn.
     pub fn answered(&mut self, number: u64, how: Result<Value, Failed>) -> Vec<Given> {
         if !self.prompts.contains_key(&number) {
             return Vec::new(); // To a question that nobody waits for any more.
         }
-        match how {
+        match how.and_then(|end| self.failure(&end).map_or(Ok(end), Err)) {
             // What was meant for the turn that ran was not read. Nobody knows whether the agent keeps it.
             Ok(end) if end["stopReason"] == "cancelled" && self.prompts[&number].steers => {}
             Ok(_) => self.starts(number),
             Err(failed) => {
+                let used_up = matches!(failed, Failed::Refused(USED_UP, _));
+                self.notes.extend(used_up.then_some(Note::UsedUp));
                 match self.prompts.get(&number) {
-                    Some(Prompt { waits: Some(_), watched: true, .. }) => {}
+                    Some(Prompt { waits: Some(_), watched: true, .. }) => self.failed = Some((number, failed)),
                     Some(Prompt { waits: Some((key, _)), .. }) => {
-                        self.notes.push(Note::Unread(key.clone(), self.provider.why(failed.clone(), "take this")));
+                        self.notes.push(Note::Unread(key.clone(), self.provider.why(failed, "take this")));
                     }
-                    _ if self.stops => {}
-                    _ => self.notes.push(Note::Failed(self.provider.why(failed.clone(), "finish this"))),
+                    _ if self.stops || used_up => {}
+                    _ => self.notes.push(Note::Failed(self.provider.why(failed, "finish this"))),
                 }
-                self.failed = Some((number, failed));
             }
         }
         self.prompts.remove(&number);
@@ -547,11 +595,16 @@ impl Now {
         // Only for Antigravity such a command goes on, and there a stop ends all of them.
         if self.provider.agent == Agent::Antigravity {
             if self.stops {
-                self.behind.clear();
+                for task in self.behind.values_mut().filter(|task| task.state == State::Runs) {
+                    (task.state, task.ended) = (State::Stopped, Some(now()));
+                }
             } else {
                 let goes_on = open.iter().map(|(id, call)| (id.clone(), tool(call)));
-                self.behind
-                    .extend(goes_on.filter_map(|(id, (kind, about))| (kind == Kind::Ran).then_some((id, about))));
+                self.behind.extend(goes_on.filter(|(_, (kind, _))| *kind == Kind::Ran).map(|(id, (_, about))| {
+                    let mut task = Task::new(&id, "", &about, now());
+                    task.stays = ALL_AT_ONCE.into();
+                    (id, task)
+                }));
             }
         }
         let asks = self.withdraw();
@@ -659,7 +712,7 @@ mod tests {
             &mut now,
             json!({"sessionUpdate": "task_backgrounded", "task_id": "t", "command": "npm run dev", "description": "Dev server"}),
         );
-        assert_eq!((now.serves(), now.behind.values().next().map(String::as_str)), (true, Some("Dev server")));
+        assert_eq!((now.serves(), now.behind.values().next().map(|task| &*task.name)), (true, Some("Dev server")));
         told(
             &mut now,
             json!({"sessionUpdate": "task_completed", "task_snapshot": {"task_id": "t", "exit_code": 4}, "will_wake": true}),
@@ -688,9 +741,10 @@ mod tests {
             now.update(&uses("in_progress"));
             now.stops = stops;
             now.end();
-            assert_eq!(now.behind.values().collect::<Vec<_>>(), if stops { vec![] } else { vec!["npm run dev"] });
+            let runs = |now: &Now| now.behind.values().map(|task| (task.name.clone(), task.state)).collect::<Vec<_>>();
+            assert_eq!(runs(&now), if stops { vec![] } else { vec![("npm run dev".into(), State::Runs)] });
             now.update(&uses("completed"));
-            assert!(!now.serves());
+            assert!(!now.serves() && runs(&now).iter().all(|(_, state)| *state == State::Done));
         }
         let mut now = Now::new(provider(Agent::Copilot).unwrap(), false);
         now.begin();

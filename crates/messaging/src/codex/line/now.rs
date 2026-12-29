@@ -1,9 +1,10 @@
 //! What a row says to a page is in `told.rs`, the same as for Codex's shared server.
 
 use crate::What;
-use crate::codex::told::{Told, given};
+use crate::codex::told::{Told, command, given};
 use crate::line::Heard;
 use crate::link::Failed;
+use agentmind::background::{State, Task};
 use agentmind::live::{Answer, Did, Permission, now};
 use agentmind::secrets::clean;
 use agentmind::store::{BODY, clip};
@@ -30,6 +31,14 @@ pub enum Note {
 /// The number of the request that began a turn last, and what Codex said to it.
 type Begun = Option<(u64, Option<Result<(), Failed>>)>;
 
+pub struct Ran {
+    pub task: Task,
+    /// It goes on without its turn.
+    pub behind: bool,
+    /// The number with which Codex ends it.
+    pub process: Value,
+}
+
 pub struct Now {
     pub thread: String,
     pub turn: Option<String>,
@@ -42,6 +51,8 @@ pub struct Now {
     pub stops: bool,
     pub answered: bool,
     error: Value,
+    /// The commands that run, and those that ended in the background.
+    pub ran: BTreeMap<String, Ran>,
     pub notes: Vec<Note>,
     pub last: Instant,
     pub gone: bool,
@@ -61,6 +72,7 @@ impl Now {
             stops: false,
             answered: false,
             error: Value::Null,
+            ran: BTreeMap::new(),
             notes: vec![Note::Log(What::ProgramStarted, String::new())],
             last: Instant::now(),
             gone: false,
@@ -75,6 +87,38 @@ impl Now {
     /// True for a question that needs words.
     pub fn asks(&self) -> Option<bool> {
         (!self.asks.is_empty()).then(|| self.asks.values().any(|(_, asked)| asked.question || !asked.asks.is_empty()))
+    }
+
+    pub fn behind(&self) -> impl Iterator<Item = &Task> {
+        self.ran.values().filter(|ran| ran.behind).map(|ran| &ran.task)
+    }
+
+    /// Such a command ends with the program.
+    pub fn serves(&self) -> bool {
+        self.behind().any(|task| task.state == State::Runs)
+    }
+
+    fn runs(&mut self, method: &str, params: &Value) {
+        let item = &params["item"];
+        let id = item["id"].as_str().or(params["itemId"].as_str()).unwrap_or_default();
+        match method {
+            "item/started" if item["type"] == "commandExecution" => {
+                let task = Task::new(id, "", &command(item), now());
+                self.ran.insert(id.into(), Ran { task, behind: false, process: item["processId"].clone() });
+            }
+            "item/commandExecution/outputDelta" => {
+                if let Some(ran) = self.ran.get_mut(id) {
+                    ran.task.prints(params["delta"].as_str().unwrap_or_default());
+                }
+            }
+            "item/completed" if self.ran.get(id).is_some_and(|ran| !ran.behind) => drop(self.ran.remove(id)),
+            "item/completed" => {
+                if let Some(Ran { task, .. }) = self.ran.get_mut(id).filter(|ran| ran.task.state == State::Runs) {
+                    task.over(now(), item["exitCode"].as_i64());
+                }
+            }
+            _ => {}
+        }
     }
 
     /// For a request that nobody waits for at that place. The answer comes before the first row of the turn.
@@ -101,6 +145,10 @@ impl Now {
                 return None;
             }
             _ if !own => return None,
+            "item/commandExecution/outputDelta" => {
+                self.runs(method, params);
+                return None;
+            }
             "turn/started" => {
                 self.begin(turn["id"].as_str().unwrap_or_default());
                 return None;
@@ -114,6 +162,7 @@ impl Now {
             "error" if params["willRetry"] != true => self.error = params["error"].clone(),
             _ => {}
         }
+        self.runs(method, params);
         for (did, at) in self.told.message(message) {
             self.tell(did, at);
         }
@@ -161,6 +210,7 @@ impl Now {
     }
 
     fn over(&mut self) {
+        self.ran.values_mut().for_each(|ran| ran.behind = true);
         self.asks.clear();
         self.turn = None;
         self.heard.clear();

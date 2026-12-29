@@ -162,6 +162,11 @@ pub fn is_elsewhere(why: &str) -> bool {
     [&*open, CLAUDE_KEEPS, codex::ELSEWHERE].iter().any(|known| why.ends_with(known))
 }
 
+/// Why a message waits there for the end of the turn.
+pub fn waits_for_turn(agent: Agent) -> Option<&'static str> {
+    (agent == Agent::Cursor).then_some("Cursor takes nothing into a running turn")
+}
+
 pub fn takes_nothing(agent: Agent) -> bool {
     agent == Agent::Cline
 }

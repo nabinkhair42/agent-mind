@@ -2,16 +2,22 @@
 //! stopped, answered and followed. Nobody outside of its own module asks which provider that is.
 
 use crate::{Agent, Command, LiveSession, Res, Tell, runs};
+use agentmind::background::Task;
 use agentmind::live::{Answer, Did, now};
 use agentmind::store::{Store, held};
 use std::any::Any;
 use std::collections::BTreeMap;
 use std::path::Path;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 pub type Timed = (Did, i64);
+
+/// How long an agent may wait for its server without a word, in seconds. Only a test changes it.
+#[doc(hidden)]
+pub static SILENCE: AtomicU64 = AtomicU64::new(10 * 60);
 
 pub trait Line: Any + Send + Sync {
     fn id(&self) -> String;
@@ -32,6 +38,16 @@ pub trait Line: Any + Send + Sync {
         Vec::new()
     }
 
+    /// What runs beside its turns, and what of that is over since its program began.
+    fn tasks(&self) -> Res<Vec<Task>> {
+        Ok(Vec::new())
+    }
+
+    /// Only for one without a reason in `stays`. Comes back when it is over.
+    fn end_task(&self, _id: &str) -> Res<()> {
+        Err("This cannot be ended from here.".into())
+    }
+
     /// What the turn did so far, and then each new thing.
     fn join(&self) -> (Vec<Timed>, Receiver<Timed>);
 
@@ -41,6 +57,10 @@ pub trait Line: Any + Send + Sync {
 
     /// Whether nobody needs its program any more.
     fn rests(&self) -> bool;
+
+    /// Ends a turn in which nothing came for so long, although no tool runs and nothing is asked. It has failed then.
+    /// Codex tells itself that it waits.
+    fn gives_up(&self, _limit: Duration) {}
 
     fn gone(&self) -> bool;
 
@@ -140,10 +160,11 @@ pub fn sessions(store: &Store, agent: Agent) -> Res<Vec<LiveSession>> {
     let all: Vec<_> = held(&OURS).iter().map(|(id, line)| (id.clone(), line.clone())).collect();
     let mut live = Vec::new();
     for (id, line) in all {
-        let now = line.live();
-        if now.agent != agent {
+        if line.live().agent != agent {
             continue;
         }
+        line.gives_up(Duration::from_secs(SILENCE.load(Ordering::Relaxed)));
+        let now = line.live();
         // One that waits for the work of another session would be closed when that is done, and hear nothing.
         if line.rests() && !store.awaits(&id)? {
             line.close();

@@ -5,6 +5,13 @@ use agentmind::steps::Kind;
 use serde_json::{Value, json};
 use std::collections::HashMap;
 
+/// The command itself, without the shell that runs it.
+pub fn command(item: &Value) -> String {
+    let parts = item["commandActions"].as_array().into_iter().flatten().filter_map(|part| part["command"].as_str());
+    let parts: Vec<&str> = parts.collect();
+    if parts.is_empty() { item["command"].as_str().unwrap_or_default().into() } else { parts.join(" && ") }
+}
+
 #[derive(Default)]
 pub struct Told {
     /// When a follow-up joins, Codex cuts off what it writes and does not say so: the next thing ends it.
@@ -229,19 +236,7 @@ impl Told {
             }
             // Each part of the summary gets a text of its own. Before the first one there is nothing to show.
             "reasoning" => return thought(item).map_or_else(Vec::new, |(id, thinks)| self.writes(thinks, id)),
-            "commandExecution" => {
-                // The command itself, without the shell that runs it.
-                let parts: Vec<&str> = item["commandActions"]
-                    .as_array()
-                    .into_iter()
-                    .flatten()
-                    .filter_map(|part| part["command"].as_str())
-                    .collect();
-                Some((
-                    "exec_command".into(),
-                    json!({ "cmd": if parts.is_empty() { text("command").into() } else { parts.join(" && ") } }),
-                ))
-            }
+            "commandExecution" => Some(("exec_command".into(), json!({ "cmd": command(item) }))),
             "fileChange" => {
                 self.helper(item);
                 let changes = item["changes"].as_array().into_iter().flatten();

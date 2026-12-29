@@ -66,6 +66,7 @@ pub fn claude(args: &[String]) {
     if answer == "switched off" && mode == "bypassPermissions" {
         mode = "acceptEdits".into();
     }
+    let mut model = args.iter().find_map(|arg| arg.strip_prefix("--model=")).unwrap_or_default().to_string();
     let mut asked = None;
     let mut turn: Option<Value> = None;
     let over = |turn: &mut Option<Value>, result: Value| {
@@ -108,6 +109,10 @@ pub fn claude(args: &[String]) {
                 std::thread::sleep(std::time::Duration::from_secs(11));
                 done(json!({}));
             }
+            ("control_request", "set_model") => {
+                model = got["request"]["model"].as_str().unwrap_or_default().into();
+                done(json!({}));
+            }
             ("control_request", "set_permission_mode") => {
                 mode = got["request"]["mode"].as_str().unwrap().into();
                 done(json!({ "mode": mode }));
@@ -121,8 +126,19 @@ pub fn claude(args: &[String]) {
                     over(&mut turn, json!({ "is_error": true, "terminal_reason": "aborted_streaming" }));
                 }
             }
+            ("control_request", "stop_task") => {
+                let words = "<task-notification><task-id>b1</task-id><status>killed</status></task-notification>";
+                let row =
+                    json!({ "type": "queue-operation", "operation": "enqueue", "timestamp": time(), "content": words });
+                note(transcript.clone(), &row);
+                say(json!({ "type": "system", "subtype": "background_tasks_changed", "tasks": [] }));
+                done(json!({}));
+            }
             ("control_request", _) => done(json!({})),
             ("control_response", _) if asked.take().is_some() => {
+                let said = &got["response"]["response"];
+                let words = &said["updatedInput"]["answers"]["How?"];
+                note(root.join("decided"), if words.is_null() { &said["behavior"] } else { words });
                 state("running");
                 say(
                     json!({ "type": "user", "parent_tool_use_id": null, "message": { "content": [{ "type": "tool_result", "tool_use_id": "tool-1", "content": "" }] } }),
@@ -134,6 +150,7 @@ pub fn claude(args: &[String]) {
                 let content = &got["message"]["content"];
                 let text = content.as_str().or(content[0]["text"].as_str()).unwrap().to_string();
                 note(root.join("said"), &json!(text));
+                note(root.join("with"), &json!({ "text": text, "model": model, "mode": mode }));
                 let words = json!({ "type": "user", "message": got["message"], "uuid": got["uuid"], "isReplay": true });
                 if got["priority"] == "next" {
                     say(words);
@@ -147,7 +164,7 @@ pub fn claude(args: &[String]) {
                 turn = Some(json!(text));
                 // Claude Code writes them down and gives them back only with the first piece of an answer.
                 match text.as_str() {
-                    "silent" | "stubborn" => continue,
+                    "silent" | "stubborn" | "hush" => continue,
                     "die" => exit(1),
                     _ => say(words),
                 }
@@ -156,8 +173,51 @@ pub fn claude(args: &[String]) {
                     let mut file = fs::File::options().append(true).create(true).open(&transcript).unwrap();
                     file.write_all(row(&folder, &mode, &text).as_bytes()).unwrap();
                 }
+                let uses = |name: &str, input: Value| {
+                    let piece = |event: Value| {
+                        say(json!({ "type": "stream_event", "event": event, "parent_tool_use_id": null }))
+                    };
+                    let block = json!({ "type": "tool_use", "id": "tool-1", "name": name });
+                    piece(json!({ "type": "message_start", "message": {} }));
+                    piece(json!({ "type": "content_block_start", "index": 0, "content_block": block }));
+                    let json = json!({ "type": "input_json_delta", "partial_json": input.to_string() });
+                    piece(json!({ "type": "content_block_delta", "index": 0, "delta": json }));
+                    piece(json!({ "type": "content_block_stop", "index": 0 }));
+                    let part = json!([{ "type": "tool_use", "id": "tool-1", "name": name, "input": input }]);
+                    say(json!({ "type": "assistant", "parent_tool_use_id": null, "message": { "content": part } }));
+                };
                 match text.as_str() {
                     "waits" => {}
+                    "crash" => exit(1),
+                    "runs" => uses("Bash", json!({ "command": "npm test" })),
+                    "form" => {
+                        asked = Some(());
+                        state("requires_action");
+                        let options =
+                            json!([{ "label": "fast", "description": "" }, { "label": "safe", "description": "" }]);
+                        let input = json!({ "questions": [{ "question": "How?", "header": "Way", "options": options, "multiSelect": false }] });
+                        uses("AskUserQuestion", input.clone());
+                        say(json!({ "type": "control_request", "request_id": "question-2", "request": {
+                            "subtype": "can_use_tool", "tool_name": "AskUserQuestion", "input": input, "tool_use_id": "tool-1" } }));
+                    }
+                    "blocked" => {
+                        uses("Bash", json!({ "command": "git push" }));
+                        let part = json!([{ "type": "tool_result", "tool_use_id": "tool-1", "is_error": true, "content": "A rule does not allow this." }]);
+                        say(json!({ "type": "user", "parent_tool_use_id": null, "message": { "content": part } }));
+                        answers();
+                        over(&mut turn, json!({}));
+                    }
+                    "fails" | "limit" => {
+                        let limit = text == "limit";
+                        let mut row = json!({ "type": "assistant", "timestamp": time(), "isApiErrorMessage": true,
+                            "error": if limit { "rate_limit" } else { "invalid_request" }, "message": { "content": [{ "type": "text", "text": "API Error: made up" }] } });
+                        if limit {
+                            let later = std::time::UNIX_EPOCH.elapsed().unwrap().as_secs() + 3600;
+                            row["quotaLimits"] = json!({ "status": "rejected", "resetsAt": later });
+                        }
+                        note(transcript.clone(), &row);
+                        over(&mut turn, json!({ "is_error": true, "api_error_status": if limit { 429 } else { 400 } }));
+                    }
                     "ask" => {
                         asked = Some(());
                         state("requires_action");
@@ -180,6 +240,28 @@ pub fn claude(args: &[String]) {
                         answers();
                         let denied = json!({ "tool_name": "Bash", "tool_use_id": "tool-1", "tool_input": input });
                         over(&mut turn, json!({ "permission_denials": [denied] }));
+                    }
+                    "behind" => {
+                        let printed = root.join("tasks/b1.output");
+                        fs::create_dir_all(printed.parent().unwrap()).unwrap();
+                        fs::write(&printed, "It serves\n").unwrap();
+                        let input =
+                            json!({ "command": "npm run dev", "description": "Serve", "run_in_background": true });
+                        let part = json!([{ "type": "tool_use", "id": "tool-1", "name": "Bash", "input": input }]);
+                        note(
+                            transcript.clone(),
+                            &json!({ "type": "assistant", "timestamp": time(), "message": { "content": part } }),
+                        );
+                        let part = json!([{ "type": "tool_result", "tool_use_id": "tool-1", "content": "It runs" }]);
+                        let came = json!({ "backgroundTaskId": "b1", "backgroundOutputPath": printed });
+                        note(
+                            transcript.clone(),
+                            &json!({ "type": "user", "timestamp": time(), "message": { "content": part }, "toolUseResult": came }),
+                        );
+                        let task = json!({ "task_id": "b1", "task_type": "local_bash", "description": "Serve" });
+                        say(json!({ "type": "system", "subtype": "background_tasks_changed", "tasks": [task] }));
+                        answers();
+                        over(&mut turn, json!({}));
                     }
                     "refused" => over(&mut turn, json!({ "is_error": true, "api_error_status": 403 })),
                     _ => {

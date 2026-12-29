@@ -18,13 +18,15 @@ The goal is one row of "yes" for every feature. "no" means not built yet, "impos
 | [The mode without checks](modes.md#without-checks) | yes | yes | impossible⁹ | yes | yes | impossible⁹ | yes | yes | yes¹³ | no¹⁸ |
 | Allow or deny what it asks | yes | [in its shared server](agents.md#answering-a-question) | yes | yes | yes | yes | yes | yes | yes | no¹⁸ |
 | Allow it for the rest of the session | yes | in its shared server | impossible¹⁴ | yes | impossible¹⁴ | impossible¹⁴ | impossible¹⁴ | impossible¹⁴ | impossible¹⁴ | no¹⁸ |
-| Answer its question in words | yes | in its shared server | yes | yes | yes¹⁵ | yes¹⁵ | yes¹⁵ | yes¹⁵ | yes¹⁵ | no¹⁸ |
+| Answer its question | yes | in its shared server, or run by AgentMind | yes | yes | yes¹⁵ | yes¹⁵ | yes¹⁵ | yes¹⁵ | yes¹⁵ | no¹⁸ |
+| An error or a used-up limit holds the queue | yes | yes | yes | yes | yes²² | yes²² | yes²² | yes | yes | no¹⁸ |
 | Approve its plan | yes¹⁶ | impossible¹⁶ | impossible¹⁶ | yes | no¹⁶ | no¹⁶ | no¹⁶ | no¹⁶ | no¹⁶ | no¹⁸ |
 | Its own `/commands` | yes | yes⁷ | yes | yes | yes | yes | yes | yes | yes | no¹⁸ |
 | Pictures and files | yes | yes | yes | yes | yes | yes | yes | yes | yes | no¹⁸ |
 | Fork | yes | yes | yes | yes⁸ | impossible⁸ | impossible⁸ | yes⁸ | impossible⁸ | impossible⁸ | impossible⁸ |
 | Edit a message, branch at an answer | yes | yes | yes | yes⁸ | impossible⁸ | impossible⁸ | impossible⁸ | impossible⁸ | impossible⁸ | impossible⁸ |
 | Its steps open | yes | yes | yes | yes | yes | yes | yes² | yes² | version 1² | yes |
+| Its commands in the background, in a tab | yes | yes²¹ | yes | yes | yes²¹ | impossible²¹ | yes²¹ | impossible²¹ | yes²¹ | impossible²¹ |
 | Its sub-agents | yes | yes | yes | yes | yes | yes¹⁰ | no¹⁰ | yes¹⁰ | yes¹⁰ | yes |
 | Tokens | yes | yes | yes | yes | yes | impossible³ | no³ | impossible³ | yes | yes |
 | How full its context window is, in percent | yes | yes | yes⁵ | yes⁵ | yes⁵ | yes⁵ | yes⁵ | yes⁵ | yes⁵ | no⁵ |
@@ -38,6 +40,8 @@ Copilot in a terminal, Cursor, Antigravity, Kiro and Grok Build each have a serv
 - **Antigravity:** those of its command line `agy`.
 - **Kiro:** those of version 3.
 - **Grok Build:** all of version 1 that no terminal has open. Of version 2 those that began in AgentMind, because nothing known says whether another one is open.
+
+One test drives the same checks for every provider with stand-ins: `crates/messaging/tests/contract`. Its table `ELSE` has what does not work, with the reason that the window shows, and a change of it fails the test.
 
 The notes in the table:
 
@@ -55,9 +59,11 @@ The notes in the table:
 - ¹² The command line, versions 1 and 2. New chats of Grok Build's app are in another format and are not read; its older ones are those of [Cursor](agents.md#transcripts).
 - ¹³ Version 2. The server of version 1 names no modes, and its guide has the one without checks for a new session only. [More](modes.md#over-the-agent-client-protocol)
 - ¹⁴ OpenCode and Kiro save an "always", also for later sessions, and the others do not say how long theirs lasts. AgentMind never sends one of these. [More](agents.md#answering-a-question)
-- ¹⁵ Where the provider asks in a form of the protocol. Antigravity documents that it does. Of the others it is not known, and they ask in their text.
+- ¹⁵ Copilot and Antigravity by the form of the protocol, Cursor, Grok Build and Kiro by a request of their own. What they ask in their text is answered with a message.
 - ¹⁶ In the Claude desktop app the plan is approved in the app, and only words go from here. Codex and OpenCode have no request for a plan: the next message goes on after it. The Agent Client Protocol names none either; what one of its five providers adds of its own was not looked into.
 - ¹⁷ Those of the command line, the desktop app and the new code of the extension, [from Cline's public source](agents.md#transcripts), never tried with a real one. Older tasks of the extension are in another format and are not read. Cline writes a session down after each step, so nothing shows in between.
 - ¹⁸ Cline has a server for the same protocol, but [important parts of it are broken](agents.md#why-nothing-is-sent-to-cline). Until they are repaired, its sessions are only shown, and another provider can go on with them.
 - ¹⁹ Claude Code and Codex have an account picker for new tasks and a separate action for continuing a session. OpenCode saves several logins but activates one per integration on its shared server. Copilot CLI and its SDK can choose saved logins. AgentMind uses ACP, which has no standard account selector. VS Code manages its own accounts. Kiro and Grok Build document separate homes. See the [account evidence for all providers](switching.md#accounts-and-conversation-history).
 - ²⁰ A choice goes with the next follow-up, and in OpenCode and a Claude Code that AgentMind runs into the running turn too. In ACP the available efforts depend on the active model. [Known failures](switching.md#checks-before-sending) include a lost choice between two OpenCode integrations.
+- ²¹ Only in a session that AgentMind runs, except in Copilot. Copilot in a terminal and Antigravity end none of them alone. Kiro ends each command with its turn, and Cursor and Cline do not tell. [More](agents.md#commands-in-the-background)
+- ²² They tell it as an answer, which AgentMind [recognizes by its words](agents.md#over-the-agent-client-protocol).

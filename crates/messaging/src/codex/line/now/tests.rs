@@ -173,3 +173,24 @@ fn the_real_program_is_understood() {
     let live = turn.live(agentmind::live::now());
     assert_eq!((live.word.as_str(), live.doing), ("Reconnecting… waiting for network", Some(Doing::Works)));
 }
+
+#[test]
+fn a_command_goes_on_after_its_turn_and_keeps_the_program() {
+    let mut now = working();
+    let item = |id: &str, more: Value| {
+        let mut item = json!({ "type": "commandExecution", "id": id, "command": "npm run dev", "processId": "7" });
+        item.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+        json!({ "item": item })
+    };
+    now.hear(&row("item/started", item("short", json!({}))));
+    now.hear(&row("item/completed", item("short", json!({ "exitCode": 0 }))));
+    now.hear(&row("item/started", item("long", json!({}))));
+    assert!(!now.serves(), "the turn waits for it");
+    ends(&mut now, "completed", Value::Null);
+    now.hear(&row("item/commandExecution/outputDelta", json!({ "itemId": "long", "delta": "It serves" })));
+    assert!(now.serves());
+    now.hear(&row("item/completed", item("long", json!({ "exitCode": 2 }))));
+    assert!(!now.serves());
+    let all: Vec<_> = now.behind().map(|task| (&*task.id, task.state, task.code, task.text.as_deref())).collect();
+    assert_eq!(all, [("long", State::Failed, Some(2), Some("It serves"))]);
+}
