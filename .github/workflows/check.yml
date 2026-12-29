@@ -51,5 +51,7 @@ jobs:
       - name: Lint
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - name: Test
+        # One that hangs shows its list then, and not only at the end of the job.
+        timeout-minutes: 40
         # To the end, so that one run shows everything that fails.
         run: cargo test --workspace --locked --no-fail-fast
