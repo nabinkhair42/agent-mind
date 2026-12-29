@@ -114,7 +114,8 @@ impl Printed {
         let waits = held(&self.waits);
         let (from, end) = (at.saturating_sub(waits.before) as usize, waits.bytes.len());
         let piece: Vec<u8> = waits.bytes.range(from.min(end)..end.min(from + PIECE)).copied().collect();
-        let last = waits.over && from + piece.len() >= end;
+        // One that was taken away did not end by itself. The other computer asks again then, and hears why.
+        let last = waits.over && !waits.dropped && from + piece.len() >= end;
         (piece, last)
     }
 }

@@ -25,6 +25,8 @@ impl Program for Runs {
     fn end(&self) {
         self.0.ended.store(true, Ordering::SeqCst);
         self.0.out.over();
+        // So that this word would be there before the connection is closed.
+        std::thread::sleep(Duration::from_millis(100));
     }
 }
 
