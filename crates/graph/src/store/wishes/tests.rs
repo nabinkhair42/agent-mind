@@ -30,6 +30,27 @@ fn the_top_one_is_next_and_the_order_is_the_persons() {
 }
 
 #[test]
+fn a_wish_that_moves_waits_for_whoever_writes_at_that_moment() {
+    let file = std::env::temp_dir().join(format!("agentmind-moved-wishes-{}.db", std::process::id()));
+    let _ = std::fs::remove_file(&file);
+    let (store, mut other) = (Store::open(&file).unwrap(), Store::open(&file).unwrap());
+    let first = store.add_wish("a", "First", "").unwrap();
+    store.add_wish("a", "Second", "").unwrap();
+    let writes = other.conn.transaction_with_behavior(TransactionBehavior::Immediate).unwrap();
+    writes.execute("INSERT INTO meta VALUES ('made up', '1')", []).unwrap();
+    let moves = std::thread::spawn(move || {
+        store.move_wish(&first, None).unwrap();
+        words(&store)
+    });
+    // It has read the list by then, and wants to write.
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    writes.commit().unwrap();
+    assert_eq!(moves.join().unwrap(), ["Second", "First"]);
+    drop(other);
+    std::fs::remove_file(file).unwrap();
+}
+
+#[test]
 fn a_wish_survives_a_restart_and_comes_back_after_it_was_deleted() {
     let file = std::env::temp_dir().join(format!("agentmind-wishes-{}.db", std::process::id()));
     let _ = std::fs::remove_file(&file);

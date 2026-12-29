@@ -7,7 +7,7 @@ use crate::error::Res;
 use crate::live::seconds;
 use crate::models::is_id;
 use crate::{alone, attached, live, pictures};
-use rusqlite::{Connection, OptionalExtension, Result, Row, Transaction, params};
+use rusqlite::{Connection, OptionalExtension, Result, Row, Transaction, TransactionBehavior, params};
 use serde::{Deserialize, Serialize};
 use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -348,7 +348,8 @@ impl Store {
 
     /// None is the end.
     pub fn move_wish(&self, id: &str, before: Option<&str>) -> Res<()> {
-        let tx = self.conn.unchecked_transaction()?;
+        // It reads first. A transaction that only then begins to write is refused at once while another one writes.
+        let tx = Transaction::new_unchecked(&self.conn, TransactionBehavior::Immediate)?;
         let mut all: Vec<_> = self.wishes()?.into_iter().map(|wish| (wish.id, wish.place)).collect();
         let Some(from) = all.iter().position(|(one, _)| one == id) else { return Ok(()) };
         all.remove(from);
