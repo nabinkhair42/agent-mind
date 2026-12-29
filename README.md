@@ -1,39 +1,75 @@
 # AgentMind
 
-One board for all your coding agents, on any platform.
+Your coding agents as one team, on all your computers.
 
-AgentMind is a native app, written in Rust, that shows every coding agent session on your team's computers. Open one to read what the agent did and what it changed, and send the next instruction from your own computer. Agents can ask what other sessions already did.
+You lead several agents at once: Claude Code in a terminal, Codex in its app, one more on your other computer. Today you carry what one of them knows to the next by hand. AgentMind makes them a team. It shows every session in one window, sends the next instruction from there, and lets agents ask each other: the session that builds the website asks the one that wrote the API how sign-in works, and that one answers.
 
-- **Agents:** Claude Code, Codex, OpenCode, GitHub Copilot, Antigravity, Kiro, Cursor, Grok Build and Cline. [What works with which](docs/providers/README.md)
-- **Team:** computers connect directly and encrypted, with a six-digit code on the same network or an invite from far away. There is no account and no server of ours.
-- **Private:** everything stays on your team's computers, and secrets are taken out before anything is stored.
+![The board: sessions that need you, work, are ready or finished. All names and texts are made up.](docs/board.png)
 
-**This is an early version.** It runs on macOS and Windows and has mostly been tried with made-up sessions. It builds on Linux, where nobody has used it yet. The secret filter cannot recognize every secret, so connect only with people you trust. [What exists and what does not](docs/product.md)
+- **Agents:** Claude Code, Codex, OpenCode, GitHub Copilot, Antigravity, Kiro, Cursor, Grok Build and Cline. [What works with which, and why not](docs/providers/README.md)
+- **Yours stay yours:** AgentMind runs no model and has no accounts. It works with the agents, logins and sessions that you have already.
+- **Team:** computers connect directly and encrypted, with a six-digit code on the same network or an invite from far away. No server of ours is in between.
+- **Memory:** what was said, changed and committed goes into a knowledge graph on your computer, which agents can ask.
 
-## Build the app
+It is a native app in Rust, free, under the MIT license.
 
-You need [Rust](https://rustup.rs) and git.
+## Install
+
+Take the file for your system from [the newest release](https://github.com/nabinkhair42/agent-mind/releases/latest). `<version>` is its number, such as 0.9.0.
+
+| System | File |
+|---|---|
+| Mac with an Apple chip | `AgentMind-<version>-arm64.dmg` |
+| Windows 10 or 11, 64 bit | `AgentMind-<version>-x64-setup.exe` |
+| Debian 12, Ubuntu 22.04 or newer | `agentmind_<version>_amd64.deb`, for ARM `agentmind_<version>_arm64.deb` |
+| Fedora, openSUSE | `agentmind-<version>-1.x86_64.rpm`, for ARM `agentmind-<version>-1.aarch64.rpm` |
+| Other Linux with glibc 2.35 or newer | `agentmind-<version>-linux-x86_64.tar.gz`, for ARM `agentmind-<version>-linux-aarch64.tar.gz` |
+
+The other files there are for AgentMind itself, when it updates.
+
+- **Mac:** open the image and drag AgentMind onto Applications. The app has no certificate from Apple, so the Mac refuses it the first time. Then open System Settings > Privacy & Security, and choose **Open Anyway** at the bottom.
+- **Windows:** when it says "Windows protected your PC", choose More info > Run anyway. You need no administrator.
+- **Debian, Ubuntu:** `sudo apt install ./agentmind_<version>_amd64.deb`
+- **Fedora:** `sudo dnf install ./agentmind-<version>-1.x86_64.rpm`
+- **openSUSE:** `sudo zypper install --allow-unsigned-rpm ./agentmind-<version>-1.x86_64.rpm`
+- **Other Linux:** unpack the file and run `./install.sh` in its folder. It needs no root.
+
+On a Mac and on Windows, AgentMind then updates itself, and takes only what is signed with our key. On Linux it says when a new version is out.
+
+## What to expect
+
+**This is an early version.** One person uses it every day on a Mac and a Windows PC. Most of it was tested with made-up sessions and stand-in agents.
+
+- **Never tried by a person:** Linux on a real desktop, two computers in different houses, and most of what agents do with each other in real sessions. [The product page](docs/product.md) says so line by line.
+- **Everyone in a team sees everything the team shares.** Secrets are taken out before anything is stored, but no filter finds every secret. Connect only with people you trust.
+- **Not there:** a Mac with an Intel chip, Windows on ARM, phones.
+
+Something is wrong? [How to report it](CONTRIBUTING.md#report-a-fault)
+
+## Build it
+
+You need git and the current [Rust](https://rustup.rs). Ubuntu also needs `gcc g++ pkg-config libfontconfig-dev libxkbcommon-x11-dev`.
 
 ```bash
 cargo run --release -p agentmind-desktop
 ```
 
-## Try the command line
+The app keeps its data in `~/.agentmind`. `AGENTMIND_HOME` names another folder.
+
+There is a command too. `scan` reads your sessions into that folder, `recent` lists them, and `help` shows the rest:
 
 ```bash
 cargo run --release -p agentmind-cli -- scan
-cargo run --release -p agentmind-cli -- recent
 ```
 
-The first one reads your sessions into `~/.agentmind`. Nothing leaves your computer. `help` lists the other commands, and `AGENTMIND_HOME` keeps the graph somewhere else.
+[How the packages are made](packaging/README.md)
 
 ## Learn more
 
-- [Vision](docs/vision.md)
-- [Where to look for what](docs/README.md)
-- [Glossary](GLOSSARY.md)
-- [Why it is built this way](docs/adr/)
+- [Vision](docs/vision.md) and [what exists today](docs/product.md)
+- [How the parts fit together](docs/architecture.md), and [why it is built this way](docs/adr/)
+- [How to contribute](CONTRIBUTING.md) and [how to report a security problem](SECURITY.md)
 
 ## License
 
-[MIT](LICENSE)
+[MIT](LICENSE). The names and logos of the agents belong to their makers, who did not make or endorse AgentMind.

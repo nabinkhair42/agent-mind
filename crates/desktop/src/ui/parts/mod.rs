@@ -1,4 +1,4 @@
-//! Sizes and states are those of Tallwatch, on top of the kit's controls. What each color means stands in
+//! The parts of every page, on top of the controls of the kit. What each color means stands in
 //! docs/design.md.
 
 mod toast;

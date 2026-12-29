@@ -2,3 +2,5 @@
 .scratch/
 .local/
 .DS_Store
+# The private half of the key for updates: packaging/README.md.
+*.key

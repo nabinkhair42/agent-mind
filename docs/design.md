@@ -11,7 +11,7 @@ Rules for every part of the window. **What each part is for and does is in `docs
 | [Right panel](window/right-panel.md) | changes, commits, files, terminal, agents, talks, wishes, background, context, side chat |
 | [Settings](window/settings.md) | all pages, accounts, devices, usage, diagnostics |
 
-**Codex is the reference for the window as a whole**, and the owner's design system Tallwatch for the parts in it. Where the two differ, follow Codex. Tallwatch is made for the web, so rebuild its shapes in Rust and copy no code. Look there before you design something new.
+**Codex is the reference for the window as a whole**, and a design system for the web, which the owner has and which is not public, for the parts in it. Where the two differ, follow Codex.
 
 Sizes, greys and colors stand in `crates/desktop/src/theme/` and nowhere else. The greys of the dark look were measured in the owner's Codex screenshots.
 
@@ -58,7 +58,7 @@ Only our mark moves. A ring turns only in a button or a toast, for a wait of sec
 
 **Keys.** A shortcut is one small cap for each key, taken from the shortcut itself and never written twice, because a person can change it.
 
-**Menus.** Every menu, select and right-click menu is the same part, after Tallwatch: a raised card on a grey tray, and one light for the pointer and the arrows. A second quiet line only where the name does not say enough. A row that loses something for good is red. A long menu beside another one, with more than eight rows, has a field above them that takes the keyboard at once: typing leaves the rows that fit, and Enter takes the first. Two menus are the system's or the kit's: the menu bar on a Mac and on Windows.
+**Menus.** Every menu, select and right-click menu is the same part: a raised card on a grey tray, and one light for the pointer and the arrows. A second quiet line only where the name does not say enough. A row that loses something for good is red. A long menu beside another one, with more than eight rows, has a field above them that takes the keyboard at once: typing leaves the rows that fit, and Enter takes the first. Two menus are the system's or the kit's: the menu bar on a Mac and on Windows.
 
 **Questions.** A dialog whose title is the question, one line that says what is lost, and a button with the verb. It comes before everything that is gone for good, before a mode without checks, and for what an agent wants and only the person can allow, such as a new session. What can be undone does not ask: Disconnect has Reconnect, Archive has Undo. **One that comes by itself leaves the keyboard in the field where the person writes, and Enter answers it only on a button that they went to.**
 
@@ -74,6 +74,6 @@ Only our mark moves. A ring turns only in a button or a toast, for a wait of sec
 
 **Fonts.** Geist, and Paper Mono for code. Numbers that change or line up have equal widths. On a Mac the app switches off font smoothing for itself, because it draws light text on dark about a tenth thicker.
 
-## From Tallwatch to Rust
+## From the web to Rust
 
-GPUI names its styles much like Tailwind: `flex flex-col gap-1 p-1` is `div().flex().flex_col().gap_1().p_1()`. A React part becomes a Rust type that draws itself, and a child such as `PanelHeader` a method. **"Accent" means the grey behind a hovered item in shadcn and Tallwatch, and blue in AgentMind.**
+GPUI names its styles much like Tailwind: `flex flex-col gap-1 p-1` is `div().flex().flex_col().gap_1().p_1()`. A React part becomes a Rust type that draws itself, and a child such as `PanelHeader` a method. **"Accent" means the grey behind a hovered item in shadcn, and blue in AgentMind.**

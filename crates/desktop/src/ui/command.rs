@@ -1,4 +1,4 @@
-//! What Search and the list above the box have in common, after Tallwatch's command list.
+//! What Search and the list above the box have in common.
 
 use super::{now, parts, secret};
 use crate::theme;
