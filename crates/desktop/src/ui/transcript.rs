@@ -24,7 +24,7 @@ use super::talks::{ShowTalk, Talks};
 use super::{OpenSession, Shared, parts};
 use crate::{changes_view, theme};
 use agentmind_desktop::drafts::Pending;
-use agentmind_desktop::graph::{Permission, Place, Session, State};
+use agentmind_desktop::graph::{Blocked, Permission, Place, Session, State};
 use agentmind_desktop::marks::Seen;
 use agentmind_desktop::pictures::{noted, split};
 use agentmind_desktop::words;
@@ -421,6 +421,12 @@ impl Transcript {
 
     pub fn permission(&self) -> Option<Permission> {
         self.live.as_ref()?.picture.permission.clone()
+    }
+
+    /// Only once the turn is over: until then the agent looks for another way.
+    pub fn blocked(&self) -> Option<Blocked> {
+        let live = self.live.as_ref().filter(|live| live.turn().is_none())?;
+        live.picture.blocked.clone()
     }
 
     pub fn answering(&self) -> bool {

@@ -617,6 +617,36 @@ pub fn two_sessions_talk(here: &Here, ben: &Ben, other: &Arc<App>) {
     }
 }
 
+pub fn a_session_there_goes_on_in_agentmind(here: &Here, ben: &Ben, other: &Arc<App>) {
+    let Here { root, app, .. } = here;
+    let Ben { theirs, there, lock, .. } = ben;
+    let is = |right: &dyn Fn(&agentmind_engine::graph::Session) -> bool| {
+        here.until(40, &|find| find(theirs).is_some_and(|session| right(&session)))
+    };
+    is(&|session| !session.moves && session.coming.is_none());
+    assert!(app.continue_here(there, None).unwrap_err().contains("does not accept"), "only its own person may");
+    let (ana, its) = (other.computers()[1].id.clone(), app.computers()[1].id.clone());
+    app.set_mine(&its, true).unwrap();
+    other.set_mine(&ana, true).unwrap();
+    is(&|session| session.moves);
+    assert!(app.let_go(there, false).is_err(), "AgentMind does not run it there");
+    app.continue_here(there, None).unwrap();
+    is(&|session| session.comes() && !session.is_closed());
+    app.send(there, "Here from now on", &Choice::default()).unwrap();
+    let queue = || app.detail(there).unwrap().queue;
+    assert!(until_true(20, &|| matches!(queue()[0].to, Some((_, Way::There)))));
+    std::thread::sleep(Duration::from_secs(4)); // It is looked at every three seconds.
+    assert!(!here.got().contains("Here from now on"), "the program that has it open gets nothing");
+    lock.unlock().unwrap();
+    is(&|session| session.ours && session.coming.is_none());
+    is(&|session| session.queued == 0 && session.failed.is_none());
+    assert_eq!(fs::read_to_string(root.join("codex-task")).unwrap(), "Here from now on");
+    is(&|session| session.is_closed()); // Its stand-in ends after one turn.
+    lock.lock().unwrap();
+    app.set_mine(&its, false).unwrap();
+    other.set_mine(&ana, false).unwrap();
+}
+
 pub fn it_is_removed(here: &Here, ben: &Ben, other: Arc<App>, their_changes: &Receiver<()>) {
     let Here { app, changes, .. } = here;
     let Ben { theirs, there, .. } = ben;

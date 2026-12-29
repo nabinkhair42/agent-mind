@@ -305,6 +305,32 @@ test('a page hears the turn from the beginning of the present answer, and nothin
   expect(told()).toHaveLength(6)
 })
 
+test('what auto mode blocked is told to a page, also to one that opens after the turn, and nothing is changed', async ($, on) => {
+  const world = fakes(on)
+  const said = child(world)
+  on('classic.PermissionDenied', () => ({}))
+  const told = () => world.told.split('\n').filter(Boolean).map((line) => JSON.parse(line)).filter(({ kind }) => kind === 'blocked')
+  const denied = { tool_name: 'Bash', tool_input: { command: 'make' }, tool_use_id: 'b1', reason: 'It looks risky' }
+  await $.session.start(start)
+  said.say('beat\n')
+  await world.clock.advance(1)
+  await $.turn.start({ turnId: 't', text: 'x' })
+  expect(await $.classic.PermissionDenied(denied)).toEqual({})
+  await $.turn.complete({ turnId: 't', reason: 'answer', answer: '', durationMs: 0, isAborted: false })
+  expect(told()).toEqual([])
+  said.say('live\n')
+  await world.clock.advance(1)
+  expect(told()).toEqual([{ kind: 'blocked', id: 'b1', name: 'Bash', input: { command: 'make' }, reason: 'It looks risky' }])
+  await $.classic.PermissionDenied(denied)
+  await world.clock.advance(1)
+  expect(told()).toHaveLength(2)
+  await $.turn.start({ turnId: 'u', text: 'y' })
+  said.say('quiet\nlive\n')
+  await world.clock.advance(1)
+  expect(told()).toHaveLength(2)
+  expect(world.submitted).toEqual([])
+})
+
 test('a model that is chosen in AgentMind goes with each step, until the person changes it in Claude Code', async ($, on) => {
   const world = fakes(on)
   const said = child(world)

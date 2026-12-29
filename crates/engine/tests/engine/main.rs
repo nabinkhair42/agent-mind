@@ -62,6 +62,7 @@ fn sessions_here_and_on_another_computer_take_follow_ups() {
     together::it_follows_the_agents_of_a_session_here(&here, &other, &their_changes);
     together::another_agent_goes_on_for_an_own_device(&here, &other, &their_changes);
     together::two_sessions_talk(&here, &ben, &other);
+    together::a_session_there_goes_on_in_agentmind(&here, &ben, &other);
     together::it_is_removed(&here, &ben, other, &their_changes);
     together::a_broken_network_stops_only_the_team(&here, &ben);
 

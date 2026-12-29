@@ -203,6 +203,15 @@ pub(crate) enum Ask {
         id: String,
         answer: Answer,
     },
+    /// Only for a computer whose `Live` has `coming`, like the next one. `on` is false to take it back.
+    Come {
+        session: String,
+        on: bool,
+    },
+    LetGo {
+        session: String,
+        sure: bool,
+    },
     /// Opens a shell in the folder of a session, or shows one again that is open. Only for a computer whose `Live` has a
     /// `system`. After the answer both sides go on as `shells.rs` says.
     Shell(Wanted),
@@ -296,6 +305,8 @@ pub(crate) fn check(ask: &Ask) -> Res<()> {
         | Ask::Pictures { message: id }
         | Ask::Context { session: id }
         | Ask::SessionFiles { session: id }
+        | Ask::Come { session: id, .. }
+        | Ask::LetGo { session: id, .. }
         | Ask::Branches { session: id } => fits(&[id]),
         Ask::Work { id, from: other }
         | Ask::Output { id, step: other }

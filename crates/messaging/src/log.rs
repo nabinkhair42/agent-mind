@@ -43,9 +43,11 @@ pub enum What {
     ProgramEnded,
     /// Two sources said different things for a while. The better one counted.
     Differs,
+    ComesHere,
+    LetGo,
 }
 
-const ALL: [(What, &str, &str); 26] = [
+const ALL: [(What, &str, &str); 28] = [
     (What::Queued, "queued", "Message queued"),
     (What::Handed, "handed", "Message handed to {}"),
     (What::There, "there", "Message waits on the other device"),
@@ -72,6 +74,8 @@ const ALL: [(What, &str, &str); 26] = [
     (What::ProgramStarted, "program_started", "Program of {} started"),
     (What::ProgramEnded, "program_ended", "Program of {} ended"),
     (What::Differs, "differs", "Two answers about what {} does"),
+    (What::ComesHere, "comes_here", "Waits until it is closed in {}, to continue here"),
+    (What::LetGo, "let_go", "Let go, so it can be opened in {}"),
 ];
 
 impl What {

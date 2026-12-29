@@ -21,7 +21,7 @@ use crate::line::{Line as _, end, has, keep};
 use crate::queue::STARTS;
 use crate::{
     Agent, AgentState, Blocked, CLAUDE_KEEPS, Command, Error, FollowUps, Homes, LiveSession, Res, Tell, caught_up,
-    claim, cut_off, free, last_used, mod_is_new, next_mode, offered, plugin_alive, set_status, signal, source,
+    claim, cut_off, free, here, last_used, mod_is_new, next_mode, offered, plugin_alive, set_status, signal, source,
 };
 use agentmind::models::Choice;
 use agentmind::modes;
@@ -269,6 +269,29 @@ pub(crate) fn place(data: &Path, transcript: &Path, session: &str) -> Res<Option
     Ok(places.swap_remove(0))
 }
 
+/// What Claude Code keeps of a session that no program of it has open any more, by the lists of all accounts: `--resume`
+/// opens it from any of them. None while one has it, or when nobody knows. Can take ten seconds.
+pub(crate) fn left(data: &Path, session: &str) -> Res<Option<Option<Value>>> {
+    if plugin_alive(data, session) {
+        return Ok(None); // Its mod still says something, so no program has to be started for that question.
+    }
+    let mut kept = None;
+    for own in owns(data, Agent::Claude) {
+        let rows = match claude_rows(own.as_deref(), &["--all"]) {
+            Err(why @ (Error::Blocked(_) | Error::NoCommand(_))) => return Err(why),
+            Err(_) => return Ok(None),
+            Ok(rows) => rows,
+        };
+        for row in rows.into_iter().filter(|row| row["sessionId"] == session) {
+            if row["pid"].is_u64() {
+                return Ok(None);
+            }
+            kept = Some(row);
+        }
+    }
+    Ok(Some(kept))
+}
+
 fn deliver_ours(
     store: &Store,
     homes: &Homes,
@@ -295,7 +318,8 @@ fn quiet(store: &Store, data: &Path) -> Res<Vec<Quiet>> {
     let mut stmt = store.conn.prepare_cached(&format!(
         "SELECT s.session, s.path, s.cwd, max(f.id) FROM follow_up f JOIN source s ON s.session = f.session
          WHERE f.status = 'waiting' AND f.computer IS NULL AND {STARTS}
-           AND NOT EXISTS (SELECT 1 FROM turn t WHERE t.session = s.session AND {PAUSED}) GROUP BY s.path",
+           AND NOT {} AND NOT EXISTS (SELECT 1 FROM turn t WHERE t.session = s.session AND {PAUSED}) GROUP BY s.path",
+        here::waits("s.session")
     ))?;
     let rows = stmt.query_map([], |r| {
         let (path, folder): (String, String) = (r.get(1)?, r.get(2)?);
@@ -438,7 +462,13 @@ pub(crate) fn jobs(data: &Path) -> Vec<String> {
 
 /// `job` is what Claude Code keeps of one that ran in its background before. An error says that nothing was sent, or
 /// that nobody knows.
-fn go_on(store: &Store, data: &Path, live: &LiveSession, job: Option<&Value>, followup: &Claimed) -> Res<()> {
+pub(crate) fn go_on(
+    store: &Store,
+    data: &Path,
+    live: &LiveSession,
+    job: Option<&Value>,
+    followup: &Claimed,
+) -> Res<()> {
     let Claimed { text, sender, choice, .. } = followup;
     let (id, sender, folder) = (live.session.as_str(), sender.as_deref(), Path::new(&live.cwd));
     let mut runs = line::ours(id);
@@ -539,6 +569,9 @@ fn go_on(store: &Store, data: &Path, live: &LiveSession, job: Option<&Value>, fo
             session
         }
     };
+    if text.is_empty() && pictures.is_empty() {
+        return Ok(());
+    }
     // Not `text`: without its pictures it can begin with a name that is none.
     offered(&followup.text, || session.commands())?;
     session.say(&text, &pictures, &followup.key, false)

@@ -148,6 +148,9 @@ pub fn send(store: &Store, data: &Path, live: &LiveSession, followup: &Claimed, 
             session
         }
     };
+    if followup.text.is_empty() {
+        return session.settle(store); // It was only to be opened here.
+    }
     let (text, pictures) = if session.takes_pictures() {
         with_pictures(data, &followup.text, followup.sender.as_deref())?
     } else {

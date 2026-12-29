@@ -78,6 +78,9 @@ pub fn go_on(store: &Store, data: &Path, home: &Path, live: &LiveSession, follow
             session
         }
     };
+    if text.is_empty() {
+        return Ok(());
+    }
     let said = said(&live.session, text, || session.commands())?;
     session.choose(choice)?;
     match said {

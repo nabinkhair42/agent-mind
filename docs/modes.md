@@ -39,7 +39,7 @@ The agent does everything without asking. The mode stands last in the menu, in r
 
 ## Fewer modes than usual
 
-A session can offer fewer modes than its provider has. The menu then ends with one quiet line that says why, such as "Open in Claude Code. Change other modes there with Shift+Tab."
+A session can offer fewer modes than its provider has. The menu then ends with one quiet line that says why, such as "Open in Claude Code. Change other modes there with Shift+Tab." Below it stands [Continue here](adr/0034-continue-here.md). While the session waits for that, the menu has all modes, and the chosen one goes with the next message.
 
 ## Not offered
 

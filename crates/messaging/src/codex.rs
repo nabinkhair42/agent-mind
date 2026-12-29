@@ -6,7 +6,7 @@ mod told;
 pub use commands::{commands, skill, skills};
 pub use line::start;
 use server::switch;
-pub use server::{ELSEWHERE, join, listen, note_joins, permit, runs, stop};
+pub use server::{ELSEWHERE, is_apart, join, listen, note_joins, permit, runs, stop};
 
 use crate::accounts;
 use crate::agents::{self, older};
@@ -182,6 +182,9 @@ pub fn send(
 
 /// The session gets the text only after Codex accepted the `choice`.
 fn elsewhere(home: &Path, session: &LiveSession, text: &str, choice: &Choice) -> Res<()> {
+    if text.is_empty() {
+        return Err(Blocked::OpenElsewhere.into()); // It was only to be opened here.
+    }
     let Some(text) = commands::run(home, &session.session, text, choice)? else { return Ok(()) };
     if *choice != Choice::default() {
         switch(home, &session.session, choice)?;

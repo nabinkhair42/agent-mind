@@ -1,7 +1,7 @@
 use super::begin::starts_there;
 use super::work::shown_path;
-use super::{App, Followup, Reply, text};
-use crate::graph::{self, Agent, Paused, Session, State, Waits, Worktree};
+use super::{App, Followup, Reply, hide, text};
+use crate::graph::{self, Agent, Coming, Paused, Session, State, Waits, Worktree};
 use crate::keeper::{self, About, Asked};
 use crate::states::note_blocked;
 use crate::team::{last_open_on, system_of, worktrees_on};
@@ -61,6 +61,7 @@ impl App {
         let rights = turns::rights(&store.conn).map_err(text)?;
         let (paused, resumes) = (self.agents.paused(&store, &live).map_err(text)?, self.agents.resumes());
         let removed = store.removed().map_err(text)?;
+        let coming = messaging::coming(&store).map_err(text)?;
         let mut teammates = Teammates {
             store: &store,
             computers: &computers,
@@ -111,6 +112,8 @@ impl App {
                 asked = Asked::Away;
             }
             if session.computer.is_none() {
+                session.moves &= self.agents.moves(session.agent);
+                session.coming = coming.get(&bare).map(come);
                 if open.is_none() && asked == Asked::Yes {
                     session.removed = session.folder.as_deref().and_then(|folder| worktrees::left_of(&trees, folder));
                 }
@@ -132,6 +135,9 @@ impl App {
             session.closed = open.is_none();
             session.needs_you.take_if(|_| session.state != State::NeedsYou);
             show_queue(session, &queue);
+            // Those of some agents are only found to be open when a message goes.
+            let refused = session.failed.as_deref().is_some_and(messaging::facts::is_elsewhere);
+            session.moves |= refused && session.goes_on && teammates.moves(session);
         }
         self.choices.settle(&sessions);
         if let Err(e) = graph.note_shown(&store, || note_blocked(&store, &sessions)) {
@@ -209,6 +215,15 @@ fn show_queue(session: &mut Session, queue: &[Followup]) {
     session.followup = shown.map(|q| pictures::words(&pictures::noted(&q.text)).into());
 }
 
+/// None for a device that is not the person's own, and for one with an older AgentMind.
+fn coming_there(near: &Near) -> Option<&BTreeMap<String, Option<String>>> {
+    near.live.coming.as_ref().filter(|_| near.mine && near.link.online())
+}
+
+fn come(why: &Option<String>) -> Coming {
+    why.as_deref().map_or(Coming::Waits, |why| Coming::Failed(hide(why)))
+}
+
 struct Teammates<'a> {
     store: &'a Store,
     computers: &'a HashMap<i64, (String, String)>,
@@ -250,6 +265,9 @@ impl<'a> Teammates<'a> {
         if let Some(near) = near.filter(|near| near.mine && near.link.online()) {
             session.others = starts_there(near);
         }
+        session.coming = near.and_then(coming_there).and_then(|coming| coming.get(own_id(&session.id))).map(come);
+        let able = self.moves(session);
+        (session.moves, session.ours) = (session.moves && able, session.ours && able);
         session.shows = near.is_some_and(|near| near.mine || near.live.shows == Some(true));
         // It takes a mode from its own person's devices only. An older AgentMind lets everything wait.
         session.foreign = near.is_some_and(|near| near.live.joined.is_some() && !near.live.modes);
@@ -267,6 +285,12 @@ impl<'a> Teammates<'a> {
             .clone();
         session.computer = Some(name.clone());
         asked
+    }
+
+    /// Whether its device lets this one say where a session goes on.
+    fn moves(&self, session: &Session) -> bool {
+        let there = from_computer(&session.id).and_then(|n| self.computers.get(&n));
+        there.is_none_or(|(id, _)| self.near.iter().find(|near| near.peer.id == *id).and_then(coming_there).is_some())
     }
 
     fn out_of_reach(&mut self, own: &str, computer: &'a str, name: &str, link: Option<&Link>) -> Option<String> {

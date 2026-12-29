@@ -80,6 +80,38 @@ pub enum Answer {
     Says(Vec<Said>),
 }
 
+/// What the agent's own check stopped, without a question to the person. It counts until the next turn begins.
+#[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
+pub struct Blocked {
+    pub id: String,
+    pub kind: Kind,
+    /// The tool, as its agent calls it.
+    pub tool: String,
+    /// All that it would have done.
+    pub text: String,
+    pub reason: String,
+    /// The person can allow it once from here. Only for an agent that says how, and only where `text` is all of it.
+    pub open: bool,
+}
+
+impl Blocked {
+    /// Without secrets. What was changed or cut was not shown as a whole, so nobody can allow it.
+    pub fn checked(self) -> Self {
+        let text = clean_body(&self.text);
+        let open = self.open && is_id(&self.id) && text == self.text && !text.trim().is_empty();
+        Self { open, text, tool: line(&self.tool), reason: clean_body(&self.reason), ..self }
+    }
+
+    /// The follow-up with which a person allows it (<https://code.claude.com/docs/en/permission-modes#approvals-you-state-in-conversation>).
+    /// The check runs again, and can still say no.
+    pub fn allowed(&self) -> String {
+        match self.kind {
+            Kind::Ran => format!("You may run exactly this command once: {}", self.text),
+            _ => format!("You may use {} exactly like this once:\n{}", self.tool, self.text),
+        }
+    }
+}
+
 /// The longest rule that is offered. Nobody reads more before they allow it.
 const RULE: usize = 300;
 /// More than any agent asks at once.

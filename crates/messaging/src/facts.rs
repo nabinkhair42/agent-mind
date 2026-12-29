@@ -1,7 +1,10 @@
 //! Who says what the sessions of an agent do, and what of that can be changed from here (ADR 0030). The keeper of the engine
 //! weighs it. Whatever differs from one provider to the next for this is asked here, so nobody else asks for a provider.
 
-use crate::{Agent, Error, Homes, LiveSession, Res, claude, line, live_sessions, mod_is_new, mod_says, vscode};
+use crate::{
+    Agent, Blocked, CLAUDE_KEEPS, Error, Homes, LiveSession, Res, claude, codex, line, live_sessions, mod_is_new,
+    mod_says, vscode,
+};
 use agentmind::store::Store;
 use std::path::Path;
 
@@ -31,6 +34,8 @@ pub struct Fact {
     pub live: LiveSession,
     pub stops: bool,
     pub answers: bool,
+    /// Another program has it open, and says when it lets go. Then the session can go on here, see `continue_here`.
+    pub moves: bool,
     /// Each in a few words. Claude Code, Grok Build and Antigravity say it.
     pub behind: Vec<String>,
 }
@@ -76,7 +81,7 @@ pub use line::has as ours;
 
 pub(crate) fn own_fact(live: LiveSession) -> Fact {
     let behind = line::behind(&live.session);
-    Fact { from: Source::Own, live, stops: true, answers: true, behind }
+    Fact { from: Source::Own, live, stops: true, answers: true, moves: false, behind }
 }
 
 /// AgentMind itself asks for the account before anything runs.
@@ -94,7 +99,9 @@ pub(crate) fn fact(homes: &Homes, live: LiveSession) -> Fact {
             let stops = new || claude::job_turn(id).is_some();
             let from = if mod_says(&homes.data, id).is_some() { Source::Server } else { Source::List };
             let behind = crate::delivery::behind(&homes.data, id);
-            return Fact { from, stops, answers: live.can_send, behind, live };
+            // Nobody has a window of one in the background, and a follow-up reaches it.
+            let moves = claude::job_turn(id).is_none();
+            return Fact { from, stops, answers: live.can_send, moves, behind, live };
         }
         // Its open sessions are files with a lock, and only one that its server has loaded can be reached.
         Agent::Codex => (if live.joins { Source::Server } else { Source::List }, live.joins),
@@ -103,7 +110,9 @@ pub(crate) fn fact(homes: &Homes, live: LiveSession) -> Fact {
         Agent::Copilot => (Source::Server, live.joins),
         Agent::Antigravity | Agent::Kiro | Agent::Cursor | Agent::Grok | Agent::Cline => (Source::List, false),
     };
-    Fact { from, stops: reached, answers: reached, behind: Vec::new(), live }
+    // Codex's shared server is made for several programs, so nobody has to close anything there.
+    let moves = live.agent == Agent::Codex && codex::is_apart(id);
+    Fact { from, stops: reached, answers: reached, moves, behind: Vec::new(), live }
 }
 
 /// For a stop, when nobody else gave the turn a name: what a session in the background does.
@@ -129,10 +138,14 @@ pub fn stays_stopped(agent: &str) -> bool {
 pub fn keeps(agent: Agent, here: bool) -> Option<&'static str> {
     Some(match agent {
         Agent::Cursor if here => {
-            "Only Cursor sessions that began in AgentMind go on here, with its cursor-agent command."
+            "Only Cursor sessions that began in AgentMind go on here. Cursor opens those of its own window for nobody else. Go on there, or continue in another agent."
         }
-        Agent::Antigravity if here => "Only sessions of Antigravity's agy command go on here. Type it in Antigravity.",
-        Agent::Kiro if here => "Only sessions of Kiro 3 go on here, with its kiro-cli command. Type it in Kiro.",
+        Agent::Antigravity if here => {
+            "Only sessions of Antigravity's agy command go on here. Go on in Antigravity, or continue in another agent."
+        }
+        Agent::Kiro if here => {
+            "Only sessions of Kiro 3 go on here, with its kiro-cli command. Go on in Kiro, or continue in another agent."
+        }
         Agent::Grok if here => "Its grok command is not on this device, so this session cannot go on here.",
         Agent::Copilot if here => "Its copilot command is not on this device, so this session cannot go on here.",
         Agent::Copilot => {
@@ -140,6 +153,13 @@ pub fn keeps(agent: Agent, here: bool) -> Option<&'static str> {
         }
         _ => return None,
     })
+}
+
+/// An agent whose list has no open sessions finds one that is open elsewhere only when a message goes. These are the reasons
+/// of such a message, and of one with a model or a mode that the other program keeps. Of another device its name comes first.
+pub fn is_elsewhere(why: &str) -> bool {
+    let open = Blocked::OpenElsewhere.to_string();
+    [&*open, CLAUDE_KEEPS, codex::ELSEWHERE].iter().any(|known| why.ends_with(known))
 }
 
 pub fn takes_nothing(agent: Agent) -> bool {

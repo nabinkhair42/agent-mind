@@ -10,6 +10,7 @@ use crate::vscode::Host;
 use crate::{Agent, LiveSession, Res, Tell};
 use agentmind::live::{Answer, Did};
 use agentmind::models::Choice;
+use agentmind::store::held;
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::io::{ErrorKind, Read, Write};
@@ -67,11 +68,19 @@ impl Drop for Proxy {
     }
 }
 
+fn socket(home: &Path) -> PathBuf {
+    home.join("app-server-control").join("app-server-control.sock")
+}
+
+/// Not `exists`, because Windows cannot open a socket as a file.
+fn is_there(socket: &Path) -> bool {
+    socket.symlink_metadata().is_ok()
+}
+
 /// None where no such server runs.
 fn connect(home: &Path) -> Res<Option<Host>> {
-    let socket = home.join("app-server-control").join("app-server-control.sock");
-    // Not `exists`, because Windows cannot open a socket as a file.
-    if socket.symlink_metadata().is_err() {
+    let socket = socket(home);
+    if !is_there(&socket) {
         return Ok(None);
     }
     let mut child = launch("codex", &|command| {
@@ -127,25 +136,40 @@ pub fn chosen(choice: &Choice) -> Res<Value> {
     Ok(settings)
 }
 
+/// By the folder of the account: when its server was asked, which sessions are in there, and which open ones are not.
+type Asked = BTreeMap<PathBuf, (Option<Instant>, Vec<String>, Vec<String>)>;
+static LAST: Mutex<Asked> = Mutex::new(BTreeMap::new());
+
+/// Open in a program that shares it with nobody. False before the server was asked.
+pub fn is_apart(session: &str) -> bool {
+    held(&LAST).values().any(|(_, _, apart)| apart.iter().any(|id| id == session))
+}
+
 /// Only a session in this server takes words into a running turn.
 pub fn note_joins(home: &Path, live: &mut [LiveSession]) {
-    type Asked = BTreeMap<PathBuf, (Option<Instant>, Vec<String>)>;
-    static LAST: Mutex<Asked> = Mutex::new(BTreeMap::new());
-    let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
+    let mut last = held(&LAST);
     let last = last.entry(home.into()).or_default();
-    last.1.retain(|known| live.iter().any(|session| session.session == *known));
+    let open = |known: &String| live.iter().any(|session| session.session == *known);
+    last.1.retain(open);
+    last.2.retain(open);
     // A session stays where it was opened. Each question starts a program, so one that is elsewhere is not asked for all the time.
-    let new = live.iter().any(|session| session.busy == Some(true) && !last.1.contains(&session.session));
-    if new && last.0.is_none_or(|at| at.elapsed() > Duration::from_secs(30)) {
-        let listed = connect(home)
-            .ok()
-            .flatten()
-            .and_then(|mut host| host.call("thread/loaded/list", json!({})).ok())
-            .unwrap_or_default();
-        *last = (
-            Some(Instant::now()),
-            listed["data"].as_array().into_iter().flatten().filter_map(|id| Some(id.as_str()?.into())).collect(),
-        );
+    let new = live.iter().any(|LiveSession { session, busy, .. }| {
+        !last.1.contains(session) && (*busy == Some(true) || !last.2.contains(session))
+    });
+    let server = is_there(&socket(home));
+    if new && (!server || last.0.is_none_or(|at| at.elapsed() > Duration::from_secs(30))) {
+        // Without an answer nobody knows which are in there.
+        let listed = match connect(home) {
+            Ok(None) => Some(Value::Null),
+            Ok(Some(mut host)) => host.call("thread/loaded/list", json!({})).ok(),
+            Err(_) => None,
+        };
+        let known = listed.is_some();
+        let listed = listed.unwrap_or_default();
+        let there: Vec<String> =
+            listed["data"].as_array().into_iter().flatten().filter_map(|id| Some(id.as_str()?.into())).collect();
+        let apart = live.iter().map(|open| open.session.clone()).filter(|id| known && !there.contains(id)).collect();
+        *last = (server.then(Instant::now), there, apart);
     }
     live.iter_mut().for_each(|session| session.joins = last.1.contains(&session.session));
 }

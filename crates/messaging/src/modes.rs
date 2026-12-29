@@ -1,6 +1,6 @@
 //! Which mode a session of this computer is in, and which ones a follow-up can choose for it.
 
-use crate::{Agent, Homes, Res, acp, claude, codex, line, opencode, source, vscode};
+use crate::{Agent, Homes, Res, acp, claude, codex, here, line, opencode, source, vscode};
 use agentmind::ingest;
 use agentmind::modes::{self, Modes};
 use agentmind::store::Store;
@@ -15,6 +15,17 @@ const ELSEWHERE: &str = "Open in a program that keeps its mode. Change it there.
 
 /// Can take ten seconds. Whether a follow-up still can is looked at again when it goes.
 pub fn session_modes(store: &Store, homes: &Homes, session: &str) -> Res<Modes> {
+    let found = modes_now(store, homes, session)?;
+    if !here::is_waiting(store, session)? {
+        return Ok(found);
+    }
+    // The other program lets go of it before the next message goes, so that can choose any of them.
+    let agent = source(store, session)?.map(|(path, _)| Agent::of_source(&path));
+    let all = agent.map_or(Vec::new(), modes::offered);
+    Ok(Modes { all: if found.note.is_empty() { found.all } else { all }, note: String::new(), ..found })
+}
+
+fn modes_now(store: &Store, homes: &Homes, session: &str) -> Res<Modes> {
     let Some((path, _)) = source(store, session)? else { return Err("That session is not on this computer.".into()) };
     let (agent, path) = (Agent::of_source(&path), Path::new(&path));
     let modes = |now: Option<&str>, can: bool| Modes {

@@ -1,6 +1,7 @@
 use super::choice::{mode_rows, model_rows};
 use super::other::modes;
 use super::pieces::{field, outside, quiet_line, ring, send_button, small_button, tipped, writing};
+use super::send::COMES;
 use super::{Composer, Did, chooser};
 use crate::theme;
 use crate::ui::model_menu::{self, Shown};
@@ -30,6 +31,14 @@ impl Composer {
                 .disabled(self.is_busy() && !self.runs(0))
                 .on_click(cx.listener(|this, _, window, cx| this.go_on(window, cx)))
                 .into_any_element(),
+            Step::Come => self.come_button("come", None, cx),
+            Step::Stay => {
+                let name = if session.comes() { "Cancel" } else { "OK" };
+                parts::starts(small_button("stay", name, cx), IconName::Close, self.runs(COMES))
+                    .disabled(self.is_busy() && !self.runs(COMES))
+                    .on_click(cx.listener(|this, _, window, cx| this.stay(window, cx)))
+                    .into_any_element()
+            }
             Step::AddOn(change) => parts::starts(
                 small_button("add-on", change.name(), cx),
                 if change == AddOn::Remove { IconName::Close } else { IconName::Plus },
@@ -158,7 +167,8 @@ impl Composer {
             })
             .or_else(|| {
                 let why = now.sentence.clone().filter(|_| !now.takes && !now.editing)?;
-                let step = (!Self::is_gone(&now.session)).then_some(Step::OpenIn);
+                let step = if self.can_come() { Step::Come } else { Step::OpenIn };
+                let step = (!Self::is_gone(&now.session)).then_some(step);
                 Some(Notice { short: words::brief(&why), whole: why, step })
             })?;
         let step = notice.step.and_then(|step| self.step_button(step, &now.session, cx));
@@ -169,6 +179,7 @@ impl Composer {
         let some = matches!(&self.models, Some(Ok(models)) if now.open && !models.is_empty())
             || !self.others().is_empty()
             || !self.shared.other_accounts(&now.session).is_empty();
+        let some = some || self.can_come() && matches!(self.models, Some(Err(_)));
         if some && !now.editing && now.starting.is_none() {
             return Some(self.model(now, cx));
         }
@@ -407,6 +418,7 @@ impl Render for Composer {
         let told = self.told(&now, notice, held.is_some(), cx);
         // Why a picture or a file was not added is gone after a moment.
         let trouble = note.map(|note| note.to_string()).or(trouble);
+        let question = question.or_else(|| self.blocked_card(&now.session, cx));
         let tray = self.tray(question, held, told, trouble, window, cx);
         let add = chooser::add_button(&self.chooser, open, cx);
         let receiver = h_flex()

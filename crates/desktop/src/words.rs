@@ -8,8 +8,8 @@ mod usage;
 
 pub use events::{about_event, title_of};
 pub use queue::{
-    AddOn, Notice, Step, at_work, before_next, brief, fixed, held, lacks, may, mode_holds, model_holds, notice,
-    plainly, refusal, sending, still, stop_there, waits, wants,
+    AddOn, Notice, Step, about_blocked, at_work, before_next, blocked, brief, close_there, fixed, held, lacks, may,
+    mode_holds, model_holds, notice, plainly, refusal, sending, still, stop_there, waits, wants,
 };
 pub use steps::{Many, bare, doing, looked, said, step};
 pub use time::{ago, clock, ended, lasts, moment, thinking, time, time_short, took, worked};
@@ -176,6 +176,14 @@ pub fn deleting_all(name: &str, left: usize, team: bool) -> String {
     format!(
         "Every session listed under {} on this device. {from} The providers keep their own copies.{stay}",
         project(name)
+    )
+}
+
+/// Before AgentMind ends a program that still does something.
+pub fn letting_go(session: &Session) -> String {
+    let name = speaker(session.agent);
+    format!(
+        "{name} still works. Its turn ends, and so does all that it runs in the background. The session stays, and you can open it somewhere else. What waits here stays until you continue it."
     )
 }
 

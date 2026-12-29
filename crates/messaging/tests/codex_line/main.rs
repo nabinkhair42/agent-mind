@@ -12,9 +12,9 @@ use agentmind::store::{States, Store};
 use agentmind::team::Peer;
 use agentmind::turns;
 use agentmind_messaging::{
-    Agent, Homes, LiveSession, What, commands, deliver, end_ours, enqueue, enqueue_command, enqueue_from, enqueue_with,
-    events, listen, live_sessions, permit, queued, remove, send_now, session_models, session_modes, start_from,
-    start_in, start_typed, stop, tell, tend,
+    Agent, Homes, LiveSession, What, coming, commands, continue_here, deliver, end_ours, enqueue, enqueue_command,
+    enqueue_from, enqueue_with, events, facts, let_go, listen, live_sessions, permit, queued, remove, send_now,
+    session_models, session_modes, start_from, start_in, start_typed, stop, tell, tend,
 };
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
@@ -171,10 +171,39 @@ fn codex_runs_on_a_line_of_ours() {
     nobody_gets_more_rights(&mut lab);
     the_rights_from_before_an_edit_are_over(&mut lab);
     nobody_else_writes_in_it(&mut lab);
+    a_session_comes_here_once_its_lock_is_free(&mut lab);
 
     end_ours();
     drop(lab); // Windows does not delete an open file.
     fs::remove_dir_all(&root).unwrap();
+}
+
+fn a_session_comes_here_once_its_lock_is_free(lab: &mut Lab) {
+    end_ours();
+    let id = lab.finished("read-only");
+    let file = fs::File::create(lab.homes.codex.join(format!("thread-writer-locks/{id}.lock"))).unwrap();
+    file.try_lock().unwrap();
+    let _ = fs::remove_file(lab.root.join("queue"));
+    let moves = |lab: &Lab| {
+        let heard = facts::facts(&lab.store, &lab.homes, Agent::Codex).facts;
+        heard.into_iter().any(|fact| fact.live.session == id && fact.moves)
+    };
+    assert!(moves(lab), "it is open in a program that shares it with nobody");
+    let starts = lab.starts();
+    continue_here(&lab.store, &id, None).unwrap();
+    assert!(session_modes(&lab.store, &lab.homes, &id).unwrap().all.len() > 1);
+    enqueue(&lab.store, &id, "once it is here").unwrap();
+    assert_eq!((lab.deliver(), lab.starts(), lab.read("queue").as_str()), (0, starts, ""));
+    file.unlock().unwrap();
+    file.try_lock().unwrap(); // Opened again meanwhile.
+    assert_eq!((lab.deliver(), lab.starts()), (0, starts));
+    file.unlock().unwrap();
+    assert_eq!((lab.deliver(), lab.starts()), (1, starts + 1), "{}", lab.last(&id));
+    lab.rests(&id);
+    assert!(lab.said().ends_with(&["once it is here".into()]) && coming(&lab.store).unwrap().is_empty());
+    assert!(file.try_lock().is_err() && !moves(lab), "ours has it now");
+    let_go(&lab.store, &lab.homes, &id, false).unwrap();
+    assert!(file.try_lock().is_ok());
 }
 
 fn a_task_and_what_follows_it(lab: &mut Lab) {

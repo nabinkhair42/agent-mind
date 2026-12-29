@@ -109,6 +109,10 @@ pub struct Live {
     /// own, and None from an older AgentMind.
     #[serde(default)]
     pub system: Option<String>,
+    /// The sessions that wait there until another program lets go of them, to go on in AgentMind, and with a reason those
+    /// that could not. Only the person's own computers hear it. None from an older AgentMind, which cannot do that.
+    #[serde(default)]
+    pub coming: Option<BTreeMap<String, Option<String>>>,
     /// The version of its AgentMind. One from before 0.2 says none.
     #[serde(default)]
     pub version: String,
@@ -154,6 +158,13 @@ pub struct LiveSession {
     pub stops: bool,
     #[serde(default)]
     pub answers: bool,
+    /// AgentMind runs its program there, and can let it go. Like the next one only for the person's own computers. An older
+    /// AgentMind does not say.
+    #[serde(default)]
+    pub ours: bool,
+    /// Another program there has it open, and the session can go on in AgentMind once that lets go of it.
+    #[serde(default)]
+    pub moves: bool,
     /// The commands that go on in the background, each in a few words. An older AgentMind does not say.
     #[serde(default)]
     pub behind: Vec<String>,
@@ -257,6 +268,15 @@ pub trait Handler: Send + Sync + 'static {
     }
     /// Answers what a picture from `follow` said that the agent asks. Only asked for a computer that this one `trusts`.
     fn permit(&self, _session: &str, _id: &str, _answer: &Answer) -> Result<(), String> {
+        Err(NOT_ACCEPTED.into())
+    }
+    /// Goes on with a session here once another program lets go of it, or takes that back. Like the next one only asked for a
+    /// computer that this one `trusts`.
+    fn come(&self, _session: &str, _on: bool) -> Result<(), String> {
+        Err(NOT_ACCEPTED.into())
+    }
+    /// `sure` ends a turn too. Can take fifteen seconds.
+    fn let_go(&self, _session: &str, _sure: bool) -> Result<(), String> {
         Err(NOT_ACCEPTED.into())
     }
     /// Starts the person's shell in the folder of that session, which prints into `out`. Only asked for a computer that this

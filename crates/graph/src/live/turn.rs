@@ -1,4 +1,4 @@
-use super::{Did, Doing, Live, Now, Permission, line};
+use super::{Blocked, Did, Doing, Live, Now, Permission, line};
 use crate::models::is_id;
 use crate::secrets::{clean, unfinished};
 use crate::steps::{self, Kind, Step, titled};
@@ -46,6 +46,8 @@ pub struct Turn {
     steps: Vec<Taken>,
     /// What it asks. More than one when it uses tools side by side.
     asks: Vec<Permission>,
+    /// The next turn takes it away.
+    blocked: Option<Blocked>,
     /// It said something after `steps`. The next step begins a new list.
     told: bool,
     /// When the source began to tell, until it said something. What was done before stands in the agent's record only.
@@ -113,6 +115,7 @@ impl Turn {
                 self.asks.retain(|asked| asked.id != permission.id);
                 self.asks.push(permission.checked());
             }
+            Did::Blocked(blocked) => self.blocked = Some(blocked.checked()),
             Did::Fails { id, output } => {
                 self.take(Did::Ends(id.clone()), at);
                 for taken in self.steps.iter_mut().filter(|taken| taken.id == id) {
@@ -324,7 +327,7 @@ impl Turn {
             self.parts.iter().filter(|part| part.what == What::Words && part.done.is_none_or(|done| now - done < KEPT));
         let words = words.map(shown).filter(|text| !text.is_empty()).collect();
         if !self.runs {
-            return Live { words, ..Live::default() };
+            return Live { words, blocked: self.blocked.clone(), ..Live::default() };
         }
         let thought = self.parts.iter().rfind(|part| part.what == What::Thought).map(shown).unwrap_or_default();
         Live {
@@ -337,6 +340,7 @@ impl Turn {
             waited: self.waited,
             turn: self.name.clone(),
             permission: self.asks.first().cloned(),
+            blocked: self.blocked.clone(),
             word: self.word.clone(),
             ..Live::default()
         }

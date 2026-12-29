@@ -22,6 +22,8 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::Duration;
 
 const IDLE: Duration = Duration::from_secs(5 * 60);
+/// The same while the person can still allow what auto mode blocked: only the program knows it.
+const DECIDES: Duration = Duration::from_secs(60 * 60);
 /// After that the program is ended.
 const STOPS: Duration = Duration::from_secs(10);
 /// The reason can come after a program ended.
@@ -391,7 +393,12 @@ impl Line for Session {
     }
 
     fn join(&self) -> (Vec<Timed>, Receiver<Timed>) {
-        held(&self.now).heard.join()
+        let mut now = held(&self.now);
+        let (mut so_far, news) = now.heard.join();
+        if now.turn.is_none() {
+            so_far.extend(now.blocked.clone().map(|blocked| (blocked, self::now())));
+        }
+        (so_far, news)
     }
 
     fn commands(&self) -> Vec<Command> {
@@ -404,7 +411,7 @@ impl Line for Session {
 
     fn rests(&self) -> bool {
         let now = held(&self.now);
-        !now.busy() && !now.background && now.last.elapsed() > IDLE
+        !now.busy() && !now.background && now.last.elapsed() > if now.blocked.is_some() { DECIDES } else { IDLE }
     }
 
     fn gone(&self) -> bool {

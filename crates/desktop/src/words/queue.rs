@@ -4,7 +4,7 @@ use crate::app::{
     ADD_ON_MISSING, ADD_ON_OFF, ADD_ON_RELOAD, ADD_ON_STARTING, Blocked, CLAUDE_SILENT, Choice, Followup, Given,
     REFUSED, Way, no_answer, unsure,
 };
-use crate::graph::{Agent, Kind, Paused, Permission, Removed, Rights, Session, State};
+use crate::graph::{Agent, Coming, Kind, Paused, Permission, Removed, Rights, Session, State};
 use crate::keeper::{self, Able, Can, Turn, takes_nothing};
 use crate::task::joins;
 
@@ -27,7 +27,8 @@ impl AddOn {
 
 /// Only for an open session. Text is taken all the same, because it goes in when the session is closed.
 pub fn lacks(session: &Session) -> Option<(&'static str, Option<Step>)> {
-    let waits = !session.is_closed() && session.state != State::Elsewhere && can(session).send.yes();
+    let waits =
+        !session.is_closed() && !session.comes() && session.state != State::Elsewhere && can(session).send.yes();
     let why = session.blocked.as_deref().filter(|_| waits)?;
     Some(match why {
         ADD_ON_MISSING => ("until the add-on is there or the session is closed", Some(Step::AddOn(AddOn::Add))),
@@ -61,6 +62,34 @@ fn can(session: &Session) -> Can {
     keeper::can(session, Turn::Open)
 }
 
+/// While another program has it open and it can go on here once that lets go.
+fn come(session: &Session) -> Option<Step> {
+    can(session).come.yes().then_some(Step::Come)
+}
+
+/// Who has to be closed first.
+pub fn close_there(session: &Session) -> String {
+    format!("Close it in {}{} to go on here", speaker(session.agent), there(session))
+}
+
+fn comes(session: &Session) -> Notice {
+    let how = match session.agent {
+        Some(Agent::Claude) => {
+            " In a terminal, leave Claude Code. In Claude's app, quit the app if closing the session is not enough."
+        }
+        Some(Agent::Codex) => " In the Codex app, quit the app if closing the session is not enough.",
+        Some(Agent::Antigravity) => {
+            " Antigravity does not say whether an editor has it open too, so close it there as well."
+        }
+        _ => "",
+    };
+    let short = close_there(session);
+    let whole = format!(
+        "{short}. It stays the same session, with its model, its effort and its mode. What you write or choose waits.{how}"
+    );
+    Notice { short, whole, step: Some(Step::Stay) }
+}
+
 pub fn stop_there(session: &Session) -> String {
     format!("Stop it in {}{}", place(session), there(session))
 }
@@ -91,6 +120,32 @@ pub fn wants(asked: &Permission, session: &Session) -> String {
     }
 }
 
+/// Above what the agent's own check stopped.
+pub fn blocked(session: &Session) -> String {
+    let check = if session.agent == Some(Agent::Claude) {
+        "Auto mode".into()
+    } else {
+        format!("The review of {}", program(session))
+    };
+    format!("{check} blocked this{}", there(session))
+}
+
+/// Below it. `open` says that it can be allowed from here.
+pub fn about_blocked(session: &Session, open: bool) -> &'static str {
+    match session.agent {
+        Some(Agent::Claude) if open && !session.ours && session.state == State::NeedsYou => {
+            "Claude shows a card of its own now. Nobody knows yet whether a message arrives while it is open. With “Continue here” it does."
+        }
+        Some(Agent::Claude) if open => {
+            "This tells Claude so in a message. Auto mode checks it again and can still say no."
+        }
+        Some(Agent::Claude) => {
+            "It was not shown as a whole, or is not yours to allow. Claude asks again where the session runs."
+        }
+        _ => "Codex allows it once with /approve, only in its own terminal.",
+    }
+}
+
 pub fn sending(session: &Session) -> Result<Option<String>, String> {
     let who = who(session);
     match can(session).send {
@@ -103,9 +158,16 @@ pub fn sending(session: &Session) -> Result<Option<String>, String> {
                 there(session)
             ));
         }
-        Able::There => return Err(format!("Go on with this session in {}{}.", program(session), there(session))),
+        Able::There => {
+            return Err(format!(
+                "Go on with this session in {}{}, or continue in another agent.",
+                program(session),
+                there(session)
+            ));
+        }
     }
     Ok(Some(match (session.state, &session.blocked) {
+        _ if session.comes() => format!("{}. Your follow-up waits until then.", close_there(session)),
         _ if session.is_closed() && session.needs_app => {
             "It goes on in VS Code. Your follow-up waits until VS Code is open.".into()
         }
@@ -147,6 +209,10 @@ pub fn sending(session: &Session) -> Result<Option<String>, String> {
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Step {
     Continue,
+    /// Goes on in AgentMind once the program that has it open lets go of it.
+    Come,
+    /// Takes that back, or the reason why it did not.
+    Stay,
     AddOn(AddOn),
     OpenIn,
     OpenCode,
@@ -176,6 +242,18 @@ pub fn notice(session: &Session) -> Option<Notice> {
             step: Some(Step::Restore),
         });
     }
+    match &session.coming {
+        Some(Coming::Waits) => return Some(comes(session)),
+        Some(Coming::Failed(why)) => {
+            let whole = format!("It could not go on here. {why}");
+            return Some(Notice { short: "It could not go on here".into(), whole, step: Some(Step::Stay) });
+        }
+        None => {}
+    }
+    if session.still.is_some() && come(session).is_some() {
+        let whole = format!("{}, and stop it here from then on.", close_there(session));
+        return Some(Notice { short: "It can go on here instead".into(), whole, step: come(session) });
+    }
     let whole = sending(session).ok()??;
     let (short, step) = match session.state {
         _ if let Some((_, step)) = lacks(session) => {
@@ -188,7 +266,7 @@ pub fn notice(session: &Session) -> Option<Notice> {
             ("Waits for you".into(), Some(Step::Attach))
         }
         // What it asks stands beside the title.
-        State::NeedsYou => (format!("Answer it in {}{}", place(session), there(session)), None),
+        State::NeedsYou => (format!("Answer it in {}{}", place(session), there(session)), come(session)),
         _ => return None,
     };
     Some(Notice { short, whole, step })
@@ -262,6 +340,9 @@ const NEXT: &str = "Holds from your next message on";
 /// A failed one says itself what happened.
 pub fn held(session: &Session, queue: &[Followup], today: &str) -> Option<Notice> {
     queue.iter().find(|f| f.failed.is_none() && !f.sending)?;
+    if session.comes() {
+        return None; // `notice` says it.
+    }
     let say = |short: &str, whole: String, step| Some(Notice { short: short.into(), whole, step });
     if lacks(session).is_some() {
         let short = if session.blocked.as_deref() == Some(CLAUDE_SILENT) {
@@ -269,7 +350,7 @@ pub fn held(session: &Session, queue: &[Followup], today: &str) -> Option<Notice
         } else {
             "Waits for the add-on"
         };
-        return say(short, sending(session).ok()??, None);
+        return say(short, sending(session).ok()??, come(session));
     }
     if let Some(paused) = &session.paused
         // Nothing goes on there before the session is open again.
@@ -301,7 +382,7 @@ fn stopped(session: &Session, paused: &Paused, today: &str) -> Notice {
             return Notice {
                 short: "Write in the session once".into(),
                 whole,
-                step: session.folder.is_some().then_some(Step::OpenIn),
+                step: come(session).or(session.folder.is_some().then_some(Step::OpenIn)),
             };
         }
         Paused::Stopped => (format!("You stopped {who}"), go_on),
@@ -361,6 +442,7 @@ fn holds(session: &Session) -> String {
     let who = who(session);
     match session.state {
         _ if let Some((until, _)) = lacks(session) => format!("Waits {until}"),
+        _ if session.comes() => format!("Waits until you close it in {}{}", speaker(session.agent), there(session)),
         _ if session.is_closed() && session.needs_app => "Waits until VS Code is open".into(),
         _ if session.is_closed() && !session.goes_on => "Waits until the session is open again".into(),
         State::Looking => "Waits until AgentMind has found the session".into(),

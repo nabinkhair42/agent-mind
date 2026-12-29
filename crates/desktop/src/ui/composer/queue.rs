@@ -6,7 +6,7 @@ use moving::Lifted;
 use super::{Composer, hint, refused, shelf, small_button};
 use crate::theme;
 use crate::ui::{MoveEarlier, MoveLater, SendNow, parts, secret};
-use agentmind_desktop::app::{Followup, no_answer};
+use agentmind_desktop::app::{Followup, is_elsewhere, no_answer};
 use agentmind_desktop::graph::State;
 use agentmind_desktop::keeper::{self, Turn};
 use agentmind_desktop::words::Notice;
@@ -239,7 +239,10 @@ impl Composer {
                 .accessibility_label(words)
                 .tooltip(words)
         };
-        let again = followup.failed.is_some().then(|| {
+        // Again it would fail for the same reason.
+        let elsewhere = self.can_come() && followup.failed.as_deref().is_some_and(is_elsewhere);
+        let come = elsewhere.then(|| self.come_button("come-with-it", Some(id), cx));
+        let again = (followup.failed.is_some() && !elsewhere).then(|| {
             parts::starts(small_button("again", "Send again", cx), assets::IconName::RefreshCw, self.runs(id))
                 .disabled(self.is_busy() && !self.runs(id))
                 .on_click(cx.listener(move |this, _, window, cx| this.send_again(id, window, cx)))
@@ -273,6 +276,7 @@ impl Composer {
         });
         actions
             .children(held)
+            .children(come)
             .children(again)
             .children(self.join(followup, cx))
             .children(no_edit)

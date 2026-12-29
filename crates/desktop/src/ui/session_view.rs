@@ -355,9 +355,11 @@ impl SessionView {
         let (asked, turn) = (self.transcript.read(cx).asked(), self.transcript.read(cx).turn());
         let transcript = self.transcript.read(cx);
         let (permission, answering, ended) = (transcript.permission(), transcript.answering(), transcript.ended());
+        let blocked = transcript.blocked();
         self.composer.update(cx, |c, cx| {
             c.works(turn, ended, cx);
             c.asks(permission, answering, cx);
+            c.blocks(blocked, cx);
         });
         let pending = self.composer.update(cx, |c, cx| c.arrange(asked.as_deref(), cx));
         let working = self.shared.busy.borrow().line(&self.session, now());

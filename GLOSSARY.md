@@ -54,6 +54,14 @@ _Avoid_: Reasoning level, variant, thinking
 What an agent may do without a question, or how it goes about its work, by the agent's own name, such as Plan or Read only.
 _Avoid_: Permission, role, profile
 
+**Continue here**:
+To go on in AgentMind with a session that another program has open, once the person has closed it there.
+_Avoid_: Take over, move, import
+
+**Let go**:
+To end AgentMind's own program for a session, so that the person can open it somewhere else.
+_Avoid_: Release, detach, close
+
 **Follow-up**:
 A message for a session that already exists. It waits until the session is free, unless a person sends it now.
 _Avoid_: Reply, prompt, interrupt

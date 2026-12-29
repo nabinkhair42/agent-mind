@@ -10,6 +10,7 @@ let isRead = false // An answer came since AgentMind heard what is left of the s
 let left = '' // What it heard then.
 let page // The token of the child while a page of AgentMind follows this session.
 let turn = [] // What the running turn told since its present answer began, for a page that opens in the middle.
+let blocked = [] // The last thing that auto mode blocked, until the next turn begins.
 let shown = '' // What Claude Code's own line says while the turn runs.
 let passed = Promise.resolve() // One piece after the other.
 let ended = Promise.resolve() // AgentMind knows how the last turn ended.
@@ -78,7 +79,7 @@ async function follow($, program) {
         isReady = isFollowed = true
         if (line === 'live' || line === 'quiet') {
           page = line === 'live' ? token : undefined
-          if (page !== undefined) pass($, [{ kind: 'rested' }, ...turn])
+          if (page !== undefined) pass($, [{ kind: 'rested' }, ...turn, ...blocked])
           continue
         }
         // Not awaited: a prompt can take until the end of a turn, and the beat must go on.
@@ -289,6 +290,7 @@ export function register(on, options) {
     if (e.agentId === undefined) {
       turn = []
       behind = []
+      blocked = []
       isOver = new Promise((resolve) => { over = resolve })
       shown = ''
       // AgentMind offers a stop only for a turn whose name it knows.
@@ -357,6 +359,12 @@ export function register(on, options) {
     if (result?.decision || (await ours($))) return result
     const decision = await ask($, options.program, e).catch(() => undefined)
     return decision === undefined ? result : { ...result, decision }
+  })
+  // Claude Code tells its own window only. Nothing is changed or allowed here.
+  on('classic.PermissionDenied', ($, e, next) => {
+    blocked = [{ kind: 'blocked', id: e.tool_use_id, name: e.tool_name, input: e.tool_input, reason: e.reason }]
+    if (page !== undefined) pass($, blocked)
+    return next(e)
   })
   on('session.state', async ($, e, next) => {
     const session = await $.session.id()

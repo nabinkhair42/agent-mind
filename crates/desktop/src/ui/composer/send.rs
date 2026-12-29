@@ -1,11 +1,12 @@
-use super::{Composer, Did};
+use super::{Composer, Did, small_button};
 use crate::ui::{Shared, now, parts};
 use agentmind_desktop::app::{Choice, from_computer};
 use agentmind_desktop::drafts::{Edit, Mentioned, Next, whole};
 use agentmind_desktop::graph::Session;
 use agentmind_desktop::keeper::{self, Turn};
 use agentmind_desktop::{queue, task, words};
-use gpui_kit::component::WindowExt as _;
+use gpui_kit::assets::IconName;
+use gpui_kit::component::{Disableable as _, WindowExt as _};
 use gpui_kit::*;
 use std::sync::Arc;
 use std::time::Duration;
@@ -13,7 +14,55 @@ use std::time::Duration;
 /// How often a follow-up is held while somebody edits it. It ends by itself after 30 seconds.
 const HOLD: Duration = Duration::from_secs(10);
 
+/// Stands for "Continue here" and "Cancel" in `Composer::pressed`.
+pub(super) const COMES: i64 = i64::MIN;
+
 impl Composer {
+    pub(super) fn can_come(&self) -> bool {
+        self.session.as_ref().is_some_and(|session| keeper::can(session, Turn::Open).come.yes())
+    }
+
+    /// With the message that failed because the session is open somewhere else: it waits from then on.
+    pub(super) fn come_button(&self, name: &'static str, failed: Option<i64>, cx: &mut Context<Self>) -> AnyElement {
+        let runs = self.runs(failed.unwrap_or(COMES));
+        parts::starts(small_button(name, "Continue here", cx), IconName::LogIn, runs)
+            .disabled(self.is_busy() && !runs)
+            .on_click(cx.listener(move |this, _, window, cx| this.come(failed, window, cx)))
+            .into_any_element()
+    }
+
+    /// One with a negative number is from this window, and was for another account.
+    pub(super) fn come(&mut self, failed: Option<i64>, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(id) = self.id() else { return };
+        let agent = self.session.as_ref().and_then(|session| session.agent);
+        let ours = failed.filter(|nr| *nr < 0);
+        let account = ours.zip(agent).and_then(|(nr, agent)| self.shared.drafts().for_account(&id, nr, agent));
+        let ours = ours.filter(|_| account.is_some()); // One for another provider stays on the tray.
+        let (backend, to) = (self.shared.backend.clone(), id.clone());
+        let ask = move || {
+            let choice = account.as_ref().map(|(another, _)| another.choice()).unwrap_or_default();
+            let account =
+                account.as_ref().map(|(another, words)| (another.account.as_deref(), words.as_str(), &choice));
+            backend.continue_here(&to, account)?;
+            failed.filter(|nr| *nr > 0).map_or(Ok(()), |nr| backend.send_again(&to, nr))
+        };
+        let done = move |this: &mut Self, _: &mut Window, cx: &mut Context<Self>| {
+            if let Some(nr) = ours {
+                this.shared.drafts().take_failed(&id, nr);
+                this.shared.save_drafts(cx);
+            }
+        };
+        self.hand_over("It cannot go on here.", window, cx, ask, done, |_| {});
+        self.pressed = failed.unwrap_or(COMES);
+    }
+
+    pub(super) fn stay(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(id) = self.id() else { return };
+        let backend = self.shared.backend.clone();
+        self.hand_over("It still waits.", window, cx, move || backend.stay_there(&id), |_, _, _| {}, |_| {});
+        self.pressed = COMES;
+    }
+
     pub(super) fn edited(&self) -> Option<i64> {
         self.shared.drafts().edits.get(&self.session.as_ref()?.id).map(|edit| edit.followup)
     }
@@ -123,7 +172,7 @@ impl Composer {
         self.leave(id, Next { text, named, now, choice }, window, cx);
     }
 
-    fn leave(&mut self, id: String, next: Next, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn leave(&mut self, id: String, next: Next, window: &mut Window, cx: &mut Context<Self>) {
         let Next { text, named, now: at_once, choice } = next;
         self.shared.drafts().leave(&id, text, named, at_once, choice, now());
         self.fill(window, cx);

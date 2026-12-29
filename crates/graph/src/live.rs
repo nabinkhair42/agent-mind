@@ -9,11 +9,11 @@ use crate::models::is_id;
 use crate::steps::{self, Kind, Step};
 use crate::store::clean_body;
 use crate::todo::{self, Todo};
-pub use permission::{Answer, AskedQuestion, Choice, Permission, Said, Told};
+pub use permission::{Answer, AskedQuestion, Blocked, Choice, Permission, Said, Told};
 use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
 use std::time::{SystemTime, UNIX_EPOCH};
-pub use told::{permission, told, uses};
+pub use told::{blocked, permission, told, uses};
 pub use turn::Turn;
 
 /// One thing a source tells. An `id` is the source's own, and texts are as they come: `Turn` cleans them.
@@ -51,6 +51,7 @@ pub enum Did {
     },
     Asks(String),
     Wants(Permission),
+    Blocked(Blocked),
     Ends(String),
     Fails {
         id: String,
@@ -102,6 +103,8 @@ pub struct Live {
     pub permission: Option<Permission>,
     /// The person answered that, and the agent has not taken it yet.
     pub answering: bool,
+    /// The last thing that its own check stopped in this turn, or in the one that ended last.
+    pub blocked: Option<Blocked>,
     pub word: String,
     /// What it has to do in this turn, when it keeps a list. Empty for a computer with an older AgentMind.
     pub todos: Vec<Todo>,
@@ -132,6 +135,7 @@ impl Live {
             turn: self.turn.filter(|turn| is_id(turn)),
             permission: self.permission.map(Permission::checked),
             answering: self.answering,
+            blocked: self.blocked.map(Blocked::checked),
             word: line(&self.word),
             todos: todo::checked(&self.todos),
             note: String::new(),

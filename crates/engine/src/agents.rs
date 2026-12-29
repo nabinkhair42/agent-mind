@@ -282,6 +282,11 @@ impl Agents {
         silent.get(agent.name()).is_some_and(|last| last.as_ref().map_or(asks, |last| last.contains_key(session)))
     }
 
+    /// Whether a session that another program has open can go on here at all.
+    pub fn moves(&self, agent: Option<Agent>) -> bool {
+        agent.and_then(|agent| self.goes_on(agent)) == Some(Ok(true))
+    }
+
     /// None while nobody has asked the agent, which is no "no".
     pub fn goes_on(&self, agent: Agent) -> Option<Result<bool, messaging::Blocked>> {
         held(&self.goes_on).get(agent.name()).copied()

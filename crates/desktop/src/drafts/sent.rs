@@ -197,6 +197,13 @@ impl Drafts {
         self.back(key, |s| s.nr > -id);
     }
 
+    /// The words of one that did not start with another account of the same agent, and what was chosen for them.
+    pub fn for_account(&self, key: &str, id: i64, agent: Agent) -> Option<(Another, String)> {
+        let sent = self.sent.get(key)?.iter().find(|s| s.nr == -id && s.failed())?;
+        let (another, _) = sent.start.as_ref().filter(|(another, _)| another.agent == agent)?;
+        Some((another.clone(), sent.text.clone()))
+    }
+
     pub fn take_failed(&mut self, key: &str, id: i64) -> Option<(Another, String, Vec<Mentioned>)> {
         let sent = self.sent.get_mut(key)?.extract_if(.., |s| s.nr == -id && s.failed()).next()?;
         sent.start.map(|(another, _)| (another, sent.text, sent.named))

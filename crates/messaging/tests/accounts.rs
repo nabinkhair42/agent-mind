@@ -12,10 +12,11 @@ use agentmind::accounts::{add, remove};
 use agentmind::ingest::Ingester;
 use agentmind::models::Choice;
 use agentmind::store::Store;
+use agentmind::turns;
 use agentmind_messaging::accounts::{Who, environment, lacks_instructions, signed_in, token, usage, who};
 use agentmind_messaging::{
-    Agent, AgentState, Blocked, FollowUps, Homes, agent as state_of, attach, claude_next, deliver, end_ours, enqueue,
-    fork, go_on_as, live_sessions, models, queued, session_modes, start_in, stop,
+    Agent, AgentState, Blocked, FollowUps, Homes, agent as state_of, attach, claude_next, coming, continue_here,
+    deliver, end_ours, enqueue, fork, go_on_as, live_sessions, models, queued, session_modes, start_in, stop,
 };
 use serde_json::{Value, json};
 use std::io::{Read, Write};
@@ -309,6 +310,28 @@ fn two_accounts_never_mix() {
     fs::remove_file(root.join("rows")).unwrap();
     enqueue(&lab.store, &first, "And more").unwrap();
     assert_eq!(goes(&mut lab, &first).0, added);
+
+    // The other account waits until every program let go of the session, whichever login that has.
+    let moves = "88888888-0000-4000-8000-000000000002";
+    let transcript = root.join("projects/shop").join(format!("{moves}.jsonl"));
+    fs::write(transcript, stand_in::row(&project, "default", "Fix the cart")).unwrap();
+    lab.look(&root.clone(), moves);
+    let open = json!([{ "pid": 1, "sessionId": moves, "cwd": project, "kind": "interactive", "status": "idle" }]);
+    turns::stops(&lab.store.conn, moves, turns::Why::Credit).unwrap();
+    let given = |lab: &Lab| deliver(&lab.store, &lab.homes, Agent::Claude).unwrap();
+    fs::write(root.join("rows"), open.to_string()).unwrap();
+    let choice = Choice { model: Some("haiku".into()), ..Choice::default() };
+    continue_here(&lab.store, moves, Some((Some(&work), "Continue", &choice))).unwrap();
+    let sql = "SELECT choice FROM follow_up WHERE session = ?1 ORDER BY id DESC LIMIT 1";
+    let waits: String = lab.store.conn.query_row(sql, [moves], |row| row.get(0)).unwrap();
+    assert!(waits.contains("haiku"), "its model waits with it: {waits}");
+    assert_eq!((claude_next(&lab.store, moves, false).unwrap(), given(&lab)), (None, 0));
+    fs::rename(root.join("rows"), work.folder.join("rows")).unwrap();
+    assert_eq!((given(&lab), lab.last(moves).as_str()), (0, "waiting"));
+    fs::remove_file(work.folder.join("rows")).unwrap();
+    let (account, args) = goes(&mut lab, moves);
+    assert!(account == added && args.contains(&format!("projects/shop/{moves}.jsonl")), "{args}");
+    assert!(coming(&lab.store).unwrap().is_empty());
 
     // A copy lies beside it and has the same account.
     lab.look(&root.clone(), &first);

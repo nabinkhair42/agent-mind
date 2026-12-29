@@ -1,12 +1,13 @@
 use super::Composer;
 use super::other::rows;
 use crate::ui::model_menu;
-use crate::ui::popup::Row;
+use crate::ui::popup::{Item, Row};
 use agentmind_desktop::app::{Mode, from_computer};
 use agentmind_desktop::drafts::Another;
 use agentmind_desktop::keeper::{self, Turn};
 use agentmind_desktop::task::Picked;
 use agentmind_desktop::words::{self, Notice, Step};
+use gpui_kit::assets::IconName;
 use gpui_kit::*;
 use std::rc::Rc;
 
@@ -58,7 +59,10 @@ impl Composer {
         if let Some(other) = self.other() {
             return other.picked.unusable(self.models_of(&other)?);
         }
-        self.shared.drafts().unusable(&self.chooses()?, self.models.as_ref(), self.modes.as_ref())
+        // It waits with the message until the session is here.
+        let id = self.chooses().filter(|_| self.session.as_ref().is_some_and(|session| !session.comes()))?;
+        let notice = self.shared.drafts().unusable(&id, self.models.as_ref(), self.modes.as_ref())?;
+        Some(if self.can_come() { Notice { step: Some(Step::Come), ..notice } } else { notice })
     }
 
     pub(super) fn keep_own(&mut self, step: Step, cx: &mut Context<Self>) {
@@ -85,7 +89,19 @@ pub(super) fn model_rows(this: &Entity<Composer>, cx: &mut App) -> Vec<Row> {
         let ours = composer.modes.as_ref().is_some_and(|modes| modes.at_once);
         rows.extend([Row::Rule, Row::Line(words::model_holds(session, ours).into())]);
     }
+    if matches!(composer.models, Some(Err(_))) && composer.other().is_none() {
+        rows.extend(come_row(this, cx));
+    }
     rows
+}
+
+/// In place of what only the program that has it open can do.
+fn come_row(this: &Entity<Composer>, cx: &App) -> Vec<Row> {
+    let to = this.clone();
+    let take = move |window: &mut Window, cx: &mut App| to.update(cx, |this, cx| this.come(None, window, cx));
+    let item =
+        Item { about: Some("With all models and modes".into()), ..Item::new("Continue here", IconName::LogIn, take) };
+    if this.read(cx).can_come() { vec![Row::Rule, Row::Item(item)] } else { Vec::new() }
 }
 
 pub(super) fn mode_rows(this: &Entity<Composer>, cx: &mut App) -> Vec<Row> {
@@ -96,6 +112,7 @@ pub(super) fn mode_rows(this: &Entity<Composer>, cx: &mut App) -> Vec<Row> {
         composer.session.as_ref().and_then(|session| session.agent),
         from_computer(&id).is_none(),
     );
+    let come = come_row(this, cx);
     let this = this.clone();
     let pick = move |mode: Option<Mode>, cx: &mut App| {
         this.update(cx, |this, cx| {
@@ -113,5 +130,6 @@ pub(super) fn mode_rows(this: &Entity<Composer>, cx: &mut App) -> Vec<Row> {
         rows.push(Row::Rule);
     }
     rows.push(Row::Line(words::mode_holds(modes.at_once).into()));
+    rows.extend(come);
     rows
 }

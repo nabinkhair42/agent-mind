@@ -6,8 +6,8 @@ mod arrived;
 use super::begin::{REFUSED, may_start};
 use super::queue::{chosen, command, commands, offered};
 use super::{
-    Agent, Error, Homes, LiveSession, Res, SCHEMA, acp, claude, codex, cut_off, data_folder, free, lead, live_sessions,
-    log, opencode, runs_itself, unsure, vscode,
+    Agent, Error, Homes, LiveSession, Res, SCHEMA, acp, claude, codex, cut_off, data_folder, free, here, lead,
+    live_sessions, log, opencode, runs_itself, unsure, vscode,
 };
 use crate::line::has;
 use crate::queue::{STARTS, THEIRS};
@@ -32,6 +32,7 @@ pub fn deliver(store: &Store, homes: &Homes, agent: Agent) -> Res<usize> {
     confirm(store)?;
     // The graph, opened at most once a round: reading a session needs it open for writing, and opening is not cheap.
     let mut own = None;
+    here::look(store, homes, agent)?;
     let elsewhere = |session: &str| agent == Agent::Codex && codex::is_elsewhere(homes, session);
     cut_off::go_on(store, &mut own, &homes.data, agent, elsewhere)?;
     let (mut late, mut any, mut wanted) = (late(store)?, false, Vec::new());
@@ -167,6 +168,26 @@ fn hand_over(store: &Store, homes: &Homes, session: &LiveSession, followup: &Cla
         Agent::Claude | Agent::Antigravity | Agent::Kiro | Agent::Cursor | Agent::Grok | Agent::Cline => {
             Err("AgentMind cannot send follow-ups to this agent.".into())
         }
+    }
+}
+
+/// The program of a session that nobody has open, without a word to its agent. An error says that it did not start.
+pub(crate) fn open(store: &Store, homes: &Homes, live: &LiveSession, job: Option<&serde_json::Value>) -> Res<()> {
+    let nothing = Claimed {
+        id: 0,
+        text: String::new(),
+        sender: None,
+        told: false,
+        by: String::new(),
+        lead: None,
+        pushed: false,
+        key: String::new(),
+        now: false,
+        choice: Choice::default(),
+    };
+    match live.agent {
+        Agent::Claude => claude::go_on(store, &homes.data, live, job, &nothing),
+        _ => hand_over(store, homes, live, &nothing),
     }
 }
 
@@ -370,10 +391,10 @@ pub(super) fn given(store: &Store, session: &str, key: &str) -> Res<Option<i64>>
 }
 
 pub(super) fn next() -> String {
-    let paused = turns::PAUSED;
+    let (paused, comes) = (turns::PAUSED, here::waits("?1"));
     format!(
         "SELECT id FROM (SELECT id, held FROM follow_up WHERE session = ?1 AND status = 'waiting' ORDER BY now IS NULL, coalesce(place, id) LIMIT 1)
-         WHERE coalesce(held, 0) <= unixepoch() AND NOT EXISTS (SELECT 1 FROM turn t WHERE t.session = ?1 AND {paused})"
+         WHERE coalesce(held, 0) <= unixepoch() AND NOT {comes} AND NOT EXISTS (SELECT 1 FROM turn t WHERE t.session = ?1 AND {paused})"
     )
 }
 
@@ -386,9 +407,9 @@ pub(super) fn next_mode(store: &Store, session: &str) -> Res<Option<String>> {
 /// person did, here or there (ADR 0007). An agent ends no pause, and goes behind the person. One from
 /// another computer with a choice waits, because not every agent can change its model in a turn.
 pub(super) fn next_now() -> String {
-    let paused = turns::PAUSED;
+    let (paused, comes) = (turns::PAUSED, here::waits("?1"));
     format!(
-        "SELECT id FROM follow_up WHERE session = ?1 AND status = 'waiting'
+        "SELECT id FROM follow_up WHERE session = ?1 AND status = 'waiting' AND NOT {comes}
            AND (told IS NULL AND sender IS NULL AND now = 1 OR NOT {THEIRS} AND choice IS NULL AND (told IS NULL AND sender IS NOT NULL
              OR told IS NOT NULL AND coalesce(held, 0) <= unixepoch() AND NOT EXISTS (SELECT 1 FROM turn t WHERE t.session = ?1 AND {paused})))
          ORDER BY told IS NOT NULL, coalesce(place, id) LIMIT 1"

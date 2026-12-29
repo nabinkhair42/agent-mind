@@ -8,7 +8,7 @@ use crate::graph::{SubAgentState, agent_state};
 use crate::keeper::{self, Fact};
 use crate::team::Theirs;
 use agentmind::ingest::{Agent, copilot_helper};
-use agentmind::live::{Did, Turn, now, seconds, told};
+use agentmind::live::{Blocked, Did, Turn, now, seconds, told};
 pub use agentmind::live::{Doing, Live, Now};
 use agentmind::secrets::clean;
 use agentmind::steps::{Kind, inside, transcript};
@@ -125,6 +125,10 @@ struct Page {
     streamed: Option<Turn>,
     ask_again: Instant,
     asks: bool,
+    /// AgentMind runs its program.
+    ours: bool,
+    /// Also after the stream that told it ended, until a turn begins.
+    blocked: Option<Blocked>,
     runs: bool,
     said: u32,
     theirs: Option<Theirs>,
@@ -158,6 +162,8 @@ impl Page {
             streamed: None,
             ask_again: now,
             asks: false,
+            ours: false,
+            blocked: None,
             runs: false,
             said: 0,
             theirs: None,
@@ -192,6 +198,11 @@ impl Page {
     fn own(&mut self, agents: &Agents, folders: &Folders, store: &Mutex<Store>) -> (Live, Duration) {
         let open = agents.keeper.open(&self.lead);
         self.read(store);
+        // A program that has just begun has a stream at once, also while the one of the add-on is still waited for.
+        let ours = facts::ours(self.bare());
+        if !std::mem::replace(&mut self.ours, ours) && ours {
+            (self.stream, self.streamed, self.ask_again) = (None, None, Instant::now());
+        }
         self.listen(folders, open.is_some());
         let now = now();
         let asks = self.id == self.lead && open.as_ref().is_some_and(|open| open.needs_you.is_some());
@@ -228,6 +239,12 @@ impl Page {
             agents.read_now();
         }
         let mut live = stream.unwrap_or(&self.file).live(now);
+        match self.streamed.as_ref().and_then(|stream| stream.live(now).blocked).filter(|_| !self.helper()) {
+            Some(blocked) => self.blocked = Some(blocked),
+            None if runs => self.blocked = None,
+            None => {}
+        }
+        live.blocked = self.blocked.clone();
         let tells = self.source.as_ref().map(|source| source.tells);
         // One that does not say all of a running turn again to a page that opens lacks what came before.
         if let Some(stream) = stream.filter(|stream| stream.runs() && !tells.is_some_and(|tells| tells.again)) {
@@ -271,7 +288,7 @@ impl Page {
             };
             return (Live { todos, ..live }, pause);
         }
-        (Live { words: live.words, ..Live::default() }, pause)
+        (Live { words: live.words, blocked: live.blocked, ..Live::default() }, pause)
     }
 
     /// The list, when it is one of the turn that began then. Without a beginning no turn runs, also when the session still

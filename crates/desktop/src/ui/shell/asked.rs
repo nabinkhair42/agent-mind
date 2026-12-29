@@ -1,5 +1,6 @@
 use super::Shell;
 use crate::theme;
+use crate::ui::Shared;
 use crate::ui::aside;
 use crate::ui::composer::other::go_on;
 use crate::ui::parts::{self, Toast, Tone};
@@ -8,7 +9,7 @@ use crate::ui::settings::Page;
 use crate::ui::sidebar::Go;
 use crate::ui::{OpenSession, now};
 use agentmind_desktop::app::{App as Backend, Login, Reply, shown_path};
-use agentmind_desktop::graph::Session;
+use agentmind_desktop::graph::{Agent, Session};
 use agentmind_desktop::kept::project_pin;
 use agentmind_desktop::task::Source;
 use agentmind_desktop::words;
@@ -83,6 +84,8 @@ impl Shell {
                     })
                     .detach();
             }
+            What::Come => return self.come(session, window, cx),
+            What::LetGo => return self.let_go(session, window, cx),
             What::Fork => {
                 let Some(named) = self.sessions.iter().find(|s| s.id == *id).cloned() else { return };
                 self.task.update(cx, |task, _| task.go_on_from(Some(Source { session: named, at: at.clone() })));
@@ -127,6 +130,37 @@ impl Shell {
         if self.session.as_ref().is_some_and(|open| ids.contains(&open.read(cx).session().id)) {
             if self.writing { self.leave(cx) } else { self.show_board(self.project.clone(), window, cx) }
         }
+    }
+
+    fn come(&self, session: Arc<Session>, window: &mut Window, cx: &mut Context<Self>) {
+        let (backend, id, changed) = (self.shared.backend.clone(), session.id.clone(), self.changed.clone());
+        let asking = cx.background_spawn(async move { backend.continue_here(&id, None) });
+        let told = async move |cx: &mut AsyncWindowContext| {
+            let toast = match asking.await {
+                Ok(()) => Toast::new("come", Tone::Good, words::close_there(&session)),
+                Err(why) => Toast::new("come", Tone::Bad, "It cannot go on here").about(words::plainly(&why)),
+            };
+            let _ = changed.try_send(());
+            let _ = cx.update(|window, cx| toast.show(window, cx));
+        };
+        window.spawn(cx, told).detach();
+    }
+
+    /// Ends nothing that still works without a yes.
+    fn let_go(&self, session: Arc<Session>, window: &mut Window, cx: &mut Context<Self>) {
+        let (shared, changed) = (self.shared.clone(), self.changed.clone());
+        if !session.works() && session.agents_working == 0 && session.behind.is_empty() {
+            return let_go_now(&shared, session, false, changed, window, cx);
+        }
+        window.open_alert_dialog(cx, move |alert, _, cx| {
+            let (shared, session, changed) = (shared.clone(), session.clone(), changed.clone());
+            parts::asking(alert, "Let go of the session?", words::letting_go(&session), "Let go", cx).on_ok(
+                move |_, window, cx| {
+                    let_go_now(&shared, session.clone(), true, changed.clone(), window, cx);
+                    true
+                },
+            )
+        });
     }
 
     /// Another account gets the conversation, so the person says yes first.
@@ -423,6 +457,47 @@ impl Shell {
         })
         .detach();
     }
+}
+
+fn let_go_now(
+    shared: &Shared,
+    session: Arc<Session>,
+    sure: bool,
+    changed: async_channel::Sender<()>,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let (backend, id) = (shared.backend.clone(), session.id.clone());
+    let letting = cx.background_spawn(async move { backend.let_go(&id, sure) });
+    let backend = shared.backend.clone();
+    let told = async move |cx: &mut AsyncWindowContext| {
+        let done = letting.await;
+        let _ = changed.try_send(());
+        let _ = cx.update(|window, cx| {
+            if let Err(why) = done {
+                return Toast::new("let-go", Tone::Bad, "It was not let go")
+                    .about(words::plainly(&why))
+                    .show(window, cx);
+            }
+            let toast = Toast::new("let-go", Tone::Good, "Free to open elsewhere");
+            // Only that app has a documented way to open one session.
+            let app = session.agent == Some(Agent::Claude) && session.computer.is_none();
+            let open = move |window: &mut Window, cx: &mut App| open_in_claude(&backend, &session.id, window, cx);
+            if app { toast.act("Open in Claude", open) } else { toast }.show(window, cx);
+        });
+    };
+    window.spawn(cx, told).detach();
+}
+
+fn open_in_claude(backend: &Arc<Backend>, id: &str, window: &mut Window, cx: &mut App) {
+    let (backend, id) = (backend.clone(), id.to_string());
+    let opening = cx.background_spawn(async move { backend.open_in_app(&id) });
+    let told = async move |cx: &mut AsyncWindowContext| {
+        let Err(why) = opening.await else { return };
+        let toast = Toast::new("let-go", Tone::Bad, "Claude did not open it").about(words::plainly(&why));
+        let _ = cx.update(|window, cx| toast.show(window, cx));
+    };
+    window.spawn(cx, told).detach();
 }
 
 /// One toast says that it runs, and then how it ended. A word in `changed` has the sessions read again.

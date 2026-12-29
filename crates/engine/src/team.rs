@@ -12,7 +12,7 @@ use agentmind::store::{Store, held};
 use agentmind_messaging::{self as messaging, Outcome};
 use agentmind_sync::{self as sync, Delivery, Grid, Link, Near, Network, Reach, Shown, Team, Typed, random_id};
 use here::Here;
-pub(crate) use here::{permit, session_models, session_modes, stop};
+pub(crate) use here::{come, let_go, permit, session_models, session_modes, stop};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};

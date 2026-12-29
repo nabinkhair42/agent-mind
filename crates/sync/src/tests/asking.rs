@@ -35,6 +35,8 @@ async fn requests_reach_one_computer_once() {
             leads: None,
             shows: Some(false),
             system: Some(String::new()),
+            coming: None,
+            sessions: app.live().sessions.into_iter().map(|one| LiveSession { moves: false, ..one }).collect(),
             ..app.live()
         },
         "a teammate chooses nothing, and hears nothing about the subscription"
@@ -68,6 +70,9 @@ async fn requests_reach_one_computer_once() {
     assert!(!older.lists_and_moves && !older.hands_over && older.goes_on.is_empty() && older.refuses.is_empty());
     assert_eq!(older.system, None);
 
+    for refused in [cat.come(&id, "s", true).await, cat.let_session_go(&id, "s", true).await] {
+        assert!(refused.unwrap_err().to_string().contains("does not accept"), "only its own person may");
+    }
     stop(a, running).await;
     assert_eq!(cat.follow_up(&id, "r7", "s", "hi", &Choice::default()).await, Delivery::NotSent(Link::Offline));
 }
@@ -706,6 +711,10 @@ async fn a_teammate_follows_an_agent_and_hears_only_what_is_new() {
         ("make", false, None, vec![], 1),
         "a teammate sees it and cannot answer"
     );
+    let (command, why) = (serde_json::json!({ "command": "make" }), "It looks risky");
+    agent.send_modify(|live| live.blocked = Some(agentmind::live::blocked("b1", "Bash", &command, why)));
+    let blocked = next(MESSAGE_WAIT).await.unwrap().1.blocked.unwrap();
+    assert_eq!((blocked.text.as_str(), blocked.open), ("make", false), "nor allow what a check stopped");
     assert!(next(Duration::from_secs(1)).await.is_err(), "nothing changed");
     conn.close(0u32.into(), b"");
     eventually("nobody reads for one who left", async || agent.receiver_count() == 0).await;

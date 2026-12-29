@@ -281,6 +281,54 @@ impl App {
         Ok(())
     }
 
+    /// The session goes on here, or on its own device, once the program that has it open lets go of it (ADR 0034). `account`
+    /// has the words for it too: only for a session of this device, and after the person said yes to it. Can take ten
+    /// seconds.
+    pub fn continue_here(&self, session: &str, account: Option<(Option<&str>, &str, &Choice)>) -> Reply<()> {
+        if let Some((computer, there)) = self.elsewhere(session)? {
+            if account.is_some() {
+                return Err("Another account can only be chosen on the device with the session.".into());
+            }
+            self.team.ask(&computer, async |team| team.come(&computer, &there, true).await)?;
+        } else {
+            let to = account.map(|(id, ..)| self.account(Agent::Claude, id)).transpose()?;
+            let account = to.as_ref().zip(account).map(|(to, (_, words, choice))| (to.as_ref(), words, choice));
+            crate::team::come(&self.folders, bare(session), true, account)?;
+        }
+        self.agents.wake();
+        Ok(())
+    }
+
+    pub fn stay_there(&self, session: &str) -> Reply<()> {
+        match self.elsewhere(session)? {
+            Some((computer, there)) => {
+                self.team.ask(&computer, async |team| team.come(&computer, &there, false).await)?
+            }
+            None => crate::team::come(&self.folders, bare(session), false, None)?,
+        }
+        self.agents.wake();
+        Ok(())
+    }
+
+    /// Ends the program of AgentMind, so that the session can be opened somewhere else. Without `sure` one that works is
+    /// refused. Can take fifteen seconds.
+    pub fn let_go(&self, session: &str, sure: bool) -> Reply<()> {
+        match self.elsewhere(session)? {
+            Some((computer, there)) => {
+                self.team.ask(&computer, async |team| team.let_session_go(&computer, &there, sure).await)?
+            }
+            None => crate::team::let_go(&self.folders, bare(session), sure)?,
+        }
+        self.agents.wake();
+        Ok(())
+    }
+
+    /// Only for a session of Claude Code on this device. Can take ten seconds.
+    pub fn open_in_app(&self, session: &str) -> Reply<()> {
+        let store = Store::open(&self.folders.graph()).map_err(text)?;
+        messaging::open_in_app(&store, &self.folders.homes(), bare(session)).map_err(|e| hide(&text(e)))
+    }
+
     /// `id` is from `Live::permission`. On another computer only when that is the person's own. Can take three seconds.
     pub fn permit(&self, session: &str, id: &str, answer: &Answer) -> Reply<()> {
         let elsewhere = self.elsewhere(session)?;

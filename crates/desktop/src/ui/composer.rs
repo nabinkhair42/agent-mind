@@ -2,6 +2,7 @@
 
 mod aside;
 mod asking;
+mod blocked;
 mod choice;
 pub mod chooser;
 mod drawn;
@@ -25,7 +26,7 @@ use super::popup::Opener;
 use super::{Shared, now};
 use agentmind_desktop::app::{Allowance, Followup, Model, Modes, Reply, Usage};
 use agentmind_desktop::drafts::{Look, Pending};
-use agentmind_desktop::graph::{Agent, Paused, Permission, Session};
+use agentmind_desktop::graph::{Agent, Blocked, Paused, Permission, Session};
 use agentmind_desktop::keeper::{self, Turn};
 use agentmind_desktop::settings::change_add_on;
 use agentmind_desktop::words::{self, AddOn};
@@ -106,6 +107,9 @@ pub struct Composer {
     /// The page saw the turn end, also while the session still counts as working.
     ended: bool,
     permission: Option<Permission>,
+    /// What the agent's own check stopped, and the one that the person answered or left.
+    blocked: Option<Blocked>,
+    left_blocked: Option<String>,
     answering: Option<String>,
     /// The engine says that this answer is on its way.
     answered: bool,
@@ -182,6 +186,8 @@ impl Composer {
             stopping: None,
             ended: false,
             permission: None,
+            blocked: None,
+            left_blocked: None,
             answering: None,
             answered: false,
             asked: ScrollHandle::new(),
@@ -204,9 +210,11 @@ impl Composer {
                 s.is_closed() != session.is_closed()
                     || failed && (s.state != session.state || s.needs_app != session.needs_app)
                     || keeper::can(s, Turn::Open).choose != keeper::can(&session, Turn::Open).choose
+                    || s.comes() != session.comes()
             });
         // A person can change the mode where the session runs, and its transcript shows that with the next turn.
-        let moved = other || self.session.as_ref().is_some_and(|s| s.state != session.state);
+        let moved =
+            other || self.session.as_ref().is_some_and(|s| s.state != session.state || s.comes() != session.comes());
         self.chooser.update(cx, |chooser, cx| chooser.aim(Some(Target::session(&session)), window, cx));
         if self.session.as_ref().is_some_and(|s| s.computer != session.computer) {
             self.others.clear(); // An agent can offer other models there.

@@ -89,6 +89,9 @@ impl Team {
                 if let Some(permission) = live.permission.as_mut().filter(|_| !handler.trusts(&peer)) {
                     permission.close();
                 }
+                if let Some(blocked) = live.blocked.as_mut().filter(|_| !handler.trusts(&peer)) {
+                    blocked.open = false;
+                }
                 let next = clean(&Ok::<Next, String>((same, live.clone()))).map_err(|e| e.to_string())?;
                 if next.to_string().len() <= MAX_PICTURE / 2 {
                     return Ok(next);
@@ -198,7 +201,10 @@ fn look_up(
             let limits = if mine { live.limits } else { Vec::new() };
             let mut sessions = live.sessions;
             if !mine {
-                sessions.iter_mut().for_each(|session| session.helpers.clear());
+                for session in &mut sessions {
+                    session.helpers.clear();
+                    (session.ours, session.moves) = (false, false);
+                }
             }
             let news: News = (
                 Live {
@@ -214,6 +220,7 @@ fn look_up(
                     limits,
                     modes: mine && live.modes,
                     choices: live.choices.filter(|_| mine),
+                    coming: live.coming.filter(|_| mine),
                     system: Some(if mine { std::env::consts::OS.into() } else { String::new() }),
                     leads: live.leads.filter(|_| mine),
                     joined: Some(joined),
@@ -240,7 +247,11 @@ fn look_up(
         Ask::Lead { .. } if !handler.trusts(peer) => return Err(NOT_ACCEPTED.into()),
         Ask::Lead { session, by, act } => serde_json::to_value(handler.lead(&session, &by, &act, peer)?),
         Ask::Stop { session, turn } => serde_json::to_value(handler.stop(&session, &turn)?),
-        Ask::Permit { .. } | Ask::Answer { .. } if !handler.trusts(peer) => return Err(NOT_ACCEPTED.into()),
+        Ask::Permit { .. } | Ask::Answer { .. } | Ask::Come { .. } | Ask::LetGo { .. } if !handler.trusts(peer) => {
+            return Err(NOT_ACCEPTED.into());
+        }
+        Ask::Come { session, on } => serde_json::to_value(handler.come(&session, on)?),
+        Ask::LetGo { session, sure } => serde_json::to_value(handler.let_go(&session, sure)?),
         Ask::Permit { session, id, yes } => {
             let answer = if yes { Answer::Allow } else { Answer::Deny };
             serde_json::to_value(handler.permit(&session, &id, &answer)?)

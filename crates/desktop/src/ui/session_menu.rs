@@ -2,6 +2,7 @@ use super::popup::{At, Item, Row, Take};
 use super::{Shared, folder};
 use agentmind_desktop::app::{Other, hide, shown_path};
 use agentmind_desktop::graph::{Agent, Session, State};
+use agentmind_desktop::keeper::{self, Turn};
 use agentmind_desktop::kept::{project_pin, stays};
 use agentmind_desktop::task::forks;
 use agentmind_desktop::words;
@@ -20,6 +21,9 @@ pub enum What {
     Rename,
     Mark,
     Fork,
+    /// Goes on with it in AgentMind once the program that has it open lets go of it, and the way back.
+    Come,
+    LetGo,
     /// Goes on with its work in a new task of another agent.
     HandOver,
     /// Goes on with it as another account of the same agent. `Asked::at` has the id, or nothing for the usual one.
@@ -64,6 +68,8 @@ pub fn face(what: What, id: &str, shared: &Shared) -> (&'static str, Icon) {
         What::Mark => ("Mark as unread", IconName::Eye),
         // The kit's one points up.
         What::Fork => return ("Fork", Icon::new(IconName::Split).rotate(percentage(0.25))),
+        What::Come => ("Continue here", IconName::LogIn),
+        What::LetGo => ("Let go", IconName::Unplug),
         What::HandOver => ("Continue in another agent", IconName::Forward),
         What::OtherAccount => ("Continue with another account", IconName::User),
         What::SwitchAccount => ("Switch account", IconName::User),
@@ -142,6 +148,15 @@ pub fn rows<T: EventEmitter<Asked>>(from: &Entity<T>, session: &Session, shared:
         beside("Copy", IconName::Copy, copy.collect()),
     ];
     rows.extend([Row::Rule, item(What::Mark, Some("U"), stays(session))]);
+    let can = keeper::can(session, Turn::Open);
+    let own = [
+        (can.come.yes() || session.comes()).then(|| item(What::Come, None, session.comes().then_some("Waits"))),
+        can.let_go.yes().then(|| item(What::LetGo, None, None)),
+    ];
+    if own.iter().any(Option::is_some) {
+        rows.push(Row::Rule);
+        rows.extend(own.into_iter().flatten());
+    }
     match session.folder.as_ref().filter(|_| there) {
         // They stay in the menu, so nobody looks for them on the other computer.
         None => {

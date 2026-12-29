@@ -172,7 +172,7 @@ impl Provider {
                 Ok(())
             }
             Agent::Grok if !ours(data, self.agent, session).exists() => Err(
-                "Grok Build 2 does not say whether this session is open in a terminal, so only those that began in AgentMind go on here. Nothing was sent.".into(),
+                "Grok Build 2 does not say whether this session is open in a terminal, so only those that began in AgentMind go on here. Nothing was sent. Go on there, or continue in another agent.".into(),
             ),
             Agent::Antigravity => {
                 let listed = run(&self.place(), &["conversations", "list", "--limit", "0"], None, QUICK)?.checked()?;

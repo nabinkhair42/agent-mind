@@ -66,6 +66,21 @@ fn every_file_of_a_change_is_a_step() {
 }
 
 #[test]
+fn what_its_review_denied_is_shown_and_not_allowed_from_here() {
+    let review = |status: &str| {
+        let action = json!({ "type": "command", "command": "rm -r made-up", "cwd": "/shop", "source": "shell" });
+        let review = json!({ "status": status, "rationale": "It deletes files" });
+        event("item/autoApprovalReview/completed", json!({ "reviewId": "r1", "action": action, "review": review }))
+    };
+    let mut told = Told::default();
+    assert!(told.message(&review("approved")).is_empty());
+    let all = told.message(&review("denied"));
+    let [(Did::Blocked(blocked), _)] = &all[..] else { panic!("{all:?}") };
+    let shown = (blocked.text.as_str(), blocked.reason.as_str(), blocked.open);
+    assert_eq!(shown, ("rm -r made-up", "It deletes files", false));
+}
+
+#[test]
 fn a_question_waits_until_the_terminal_answered_it() {
     let (mut told, mut turn) = (Told::default(), Turn::default());
     let ask = |params: Value| json!({ "id": 0, "method": "item/commandExecution/requestApproval", "params": params, "emittedAtMs": 20_000 });

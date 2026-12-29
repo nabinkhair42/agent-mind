@@ -268,7 +268,7 @@ fn past(ago: u64) -> Instant {
 
 /// Under the graph's id, in the form that also travels between computers.
 pub fn fact(fact: messaging::facts::Fact) -> (String, Fact) {
-    let messaging::facts::Fact { from, live, stops, answers, behind } = fact;
+    let messaging::facts::Fact { from, live, stops, answers, moves, behind } = fact;
     let says = LiveSession {
         agent: live.agent.name().into(),
         blocked: live.blocked.map(|b| b.to_string()),
@@ -280,6 +280,9 @@ pub fn fact(fact: messaging::facts::Fact) -> (String, Fact) {
         session: live.session,
         stops,
         answers,
+        // Not one that only asks for the account: no program runs for it yet.
+        ours: from == Source::Own && stops,
+        moves,
         behind,
         ..LiveSession::default()
     };

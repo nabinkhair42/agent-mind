@@ -161,6 +161,14 @@ impl Team {
         self.ask(computer, &Ask::Stop { session: session.into(), turn: turn.into() }).await
     }
 
+    pub async fn come(&self, computer: &str, session: &str, on: bool) -> Res<()> {
+        self.ask(computer, &Ask::Come { session: session.into(), on }).await
+    }
+
+    pub async fn let_session_go(&self, computer: &str, session: &str, sure: bool) -> Res<()> {
+        self.ask(computer, &Ask::LetGo { session: session.into(), sure }).await
+    }
+
     pub async fn permit(&self, computer: &str, session: &str, id: &str, answer: &Answer) -> Res<()> {
         let (session, id) = (session.into(), id.into());
         let ask = match answer {

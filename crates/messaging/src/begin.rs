@@ -338,14 +338,18 @@ pub fn go_on_as(
             return Err(Blocked::TranscriptGone.into());
         }
         claude::switch(&homes.data, session, &known_project(store, &cwd)?, account)?;
-        // Claude Code forgets the effort at each start, but not the model.
-        let mut now = store.conn.prepare("SELECT body FROM node WHERE id = 'session:' || ?1")?;
-        let now = now.query_row([session], |r| r.get::<_, String>(0)).optional()?;
-        let effort = choice.effort.clone().or(now.and_then(|now| Choice::from_body(&now).effort));
-        enqueue_with(store, session, text, &Choice { effort, ..choice.clone() })?;
+        enqueue_with(store, session, text, &keeps_effort(store, session, choice)?)?;
         go_on(store, session)
     };
     went().inspect_err(|why| note_of(&store.conn, Some(Agent::Claude), session, What::NotStarted, &why.to_string()))
+}
+
+/// Claude Code forgets the effort at each start, but not the model.
+pub(super) fn keeps_effort(store: &Store, session: &str, choice: &Choice) -> Res<Choice> {
+    let mut now = store.conn.prepare("SELECT body FROM node WHERE id = 'session:' || ?1")?;
+    let now = now.query_row([session], |r| r.get::<_, String>(0)).optional()?;
+    let effort = choice.effort.clone().or(now.and_then(|now| Choice::from_body(&now).effort));
+    Ok(Choice { effort, ..choice.clone() })
 }
 
 pub fn copies(store: &Store, homes: &Homes, agent: Agent, session: &str, open: bool) -> Res<bool> {

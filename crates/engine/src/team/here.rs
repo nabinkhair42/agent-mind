@@ -154,6 +154,18 @@ impl Handler for Here {
         Ok(())
     }
 
+    fn come(&self, session: &str, on: bool) -> Reply<()> {
+        come(&self.folders, session, on, None)?;
+        self.agents.wake();
+        Ok(())
+    }
+
+    fn let_go(&self, session: &str, sure: bool) -> Reply<()> {
+        let_go(&self.folders, session, sure)?;
+        self.agents.wake();
+        Ok(())
+    }
+
     fn shell(&self, session: &str, mark: &str, grid: Grid, out: Arc<Printed>) -> Reply<Box<dyn Program>> {
         let session = own(session);
         let folder = app::folder(&self.store, &session)?;
@@ -169,12 +181,14 @@ impl Handler for Here {
         let mut works = self.works.of(&self.store, live.keys());
         let store = held(&self.store);
         let paused = self.agents.paused(&store, &live).unwrap_or_default();
+        let coming = messaging::coming(&store).unwrap_or_default();
         let pause =
             |id: &str| paused.get(id).map(|pause| sync::Paused { why: pause.why.name().into(), until: pause.until });
         let mut sessions: Vec<_> = live
             .into_iter()
             .map(|(id, session)| sync::LiveSession {
                 paused: pause(&id),
+                moves: session.moves && self.agents.moves(Agent::named(&session.agent)),
                 does: works.remove(&id).unwrap_or_default(),
                 helpers: self.agents.helpers(&session.session),
                 ..session
@@ -248,6 +262,7 @@ impl Handler for Here {
             switches: true,
             modes: true,
             leads: Some(store.own_leads().unwrap_or_default()),
+            coming: Some(coming),
             choices: Some(self.choices.of_here(|id| store.is_mine(id).unwrap_or(false))),
             takes_files: true,
             limits,
@@ -457,6 +472,26 @@ pub(crate) fn session_modes(folders: &Folders, session: &str) -> Reply<Modes> {
 pub(crate) fn stop(folders: &Folders, session: &str, turn: &str) -> Reply<()> {
     let store = Store::open(&folders.graph()).map_err(app::text)?;
     messaging::stop(&store, &folders.homes(), session, turn).map_err(|e| clean(&app::text(e)))
+}
+
+/// `account` is as in `messaging::continue_here`, and only for the person at this computer.
+pub(crate) fn come(
+    folders: &Folders,
+    session: &str,
+    on: bool,
+    account: Option<(Option<&messaging::Account>, &str, &Choice)>,
+) -> Reply<()> {
+    let store = Store::open(&folders.graph()).map_err(app::text)?;
+    let done = match on {
+        true => messaging::continue_here(&store, session, account),
+        false => messaging::stay(&store, session),
+    };
+    done.map_err(|e| clean(&app::text(e)))
+}
+
+pub(crate) fn let_go(folders: &Folders, session: &str, sure: bool) -> Reply<()> {
+    let store = Store::open(&folders.graph()).map_err(app::text)?;
+    messaging::let_go(&store, &folders.homes(), session, sure).map_err(|e| clean(&app::text(e)))
 }
 
 pub(crate) fn permit(folders: &Folders, session: &str, id: &str, answer: &Answer) -> Reply<()> {

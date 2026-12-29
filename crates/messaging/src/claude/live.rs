@@ -5,7 +5,7 @@
 use super::asked::wants;
 use crate::local::{LIMIT, Timed, Until, connect, wait};
 use crate::{Res, Tell, plugin_alive, signal};
-use agentmind::live::{Did, now, uses};
+use agentmind::live::{Did, blocked, now, uses};
 use agentmind::store::held;
 use rusqlite::Connection;
 use serde_json::Value;
@@ -236,6 +236,7 @@ impl Told {
                 out.extend(row["turn"].as_str().map(|turn| Did::Turn(turn.into())));
             }
             "asks" => out.push(Did::Wants(wants(&text("id"), row))),
+            "blocked" => out.push(Did::Blocked(blocked(&text("id"), &text("name"), &row["input"], &text("reason")))),
             "answered" => out.push(Did::Ends(text("id"))),
             "word" => out.push(Did::Word(text("text"))),
             "step" => {

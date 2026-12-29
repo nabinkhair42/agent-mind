@@ -17,6 +17,7 @@ mod exchange;
 pub mod facts;
 mod free;
 pub mod github;
+mod here;
 mod lead;
 mod line;
 mod link;
@@ -60,6 +61,7 @@ use delivery::{
 pub use error::{Error, Res};
 pub use exchange::{COMMAND, Patience, TOOL, ask_session, reply};
 pub use free::KEPT;
+pub use here::{coming, continue_here, let_go, open_in_app, stay};
 pub use lead::{NO_ROLE, NOT_FREED, direct, mode_id, note_mode, note_stop};
 pub use line::end_all as end_ours;
 pub use log::{Event, What, events, note, note_answers, note_of, report, speaker};
@@ -533,6 +535,10 @@ pub fn session_models(store: &Store, homes: &Homes, session: &str) -> Res<Vec<Mo
     let Some((path, _)) = source(store, session)? else { return Err("That session is not on this computer.".into()) };
     let own = accounts::own(&homes.data, Path::new(&path))?;
     match Agent::of_source(&path) {
+        // The other program lets go of it before the next message goes.
+        agent @ (Agent::Claude | Agent::Codex) if here::is_waiting(store, session)? => {
+            models(homes, agent, own.as_deref())
+        }
         Agent::Claude => claude::can_choose(&homes.data, session, Path::new(&path))
             .and_then(|()| models(homes, Agent::Claude, own.as_deref())),
         Agent::Codex => codex::can_choose(&homes.codex_of(&path)?, session)

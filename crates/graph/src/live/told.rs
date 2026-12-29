@@ -1,4 +1,4 @@
-use super::{Did, Permission};
+use super::{Blocked, Did, Permission};
 use crate::ingest::{Agent, Event, claude_running, copilot_helper, letter, said, texts};
 use crate::pictures;
 use crate::steps::{self, Kind, antigravity_call, thought, thought_id, tool};
@@ -49,6 +49,12 @@ pub fn permission(id: &str, name: &str, input: &Value) -> Permission {
         asks: Vec::new(),
         reads: Vec::new(),
     }
+}
+
+pub fn blocked(id: &str, name: &str, input: &Value, reason: &str) -> Blocked {
+    let Permission { kind, text, .. } = permission(id, name, input);
+    let (id, tool, reason) = (id.into(), name.into(), reason.into());
+    Blocked { id, kind, tool, text: text.trim().into(), reason, open: true }
 }
 
 /// `helper` is true for the transcript of a sub-agent.

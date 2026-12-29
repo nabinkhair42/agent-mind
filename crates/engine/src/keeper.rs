@@ -133,6 +133,9 @@ pub struct Can {
     /// Which ones there are, only the provider says.
     pub choose: Able,
     pub go_on: Able,
+    /// Once the program that has it open lets go of it (ADR 0034).
+    pub come: Able,
+    pub let_go: Able,
 }
 
 /// A stop reaches the turn only by its name.
@@ -174,6 +177,8 @@ pub fn can(session: &Session, turn: Turn) -> Can {
             _ if !here || session.waits_there && !session.is_closed() => Able::There,
             _ => Able::Yes,
         },
+        come: if session.moves && !session.comes() { Able::Yes } else { Able::nothing() },
+        let_go: if session.ours { Able::Yes } else { Able::nothing() },
     }
 }
 
@@ -185,6 +190,10 @@ fn send(session: &Session) -> Able {
     let here = session.computer.is_none();
     if takes_nothing(session) {
         return Able::There;
+    }
+    // Whatever the other program cannot take waits with it.
+    if session.comes() {
+        return Able::Yes;
     }
     if session.is_closed() {
         return match &session.blocked {

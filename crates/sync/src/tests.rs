@@ -75,7 +75,13 @@ impl Handler for App {
         Ok("new".into())
     }
     fn live(&self) -> Live {
-        let session = LiveSession { session: "s".into(), busy: Some(true), can_send: true, ..LiveSession::default() };
+        let session = LiveSession {
+            session: "s".into(),
+            busy: Some(true),
+            can_send: true,
+            moves: true,
+            ..LiveSession::default()
+        };
         Live {
             unknown: Vec::new(),
             sessions: vec![session],
@@ -108,6 +114,7 @@ impl Handler for App {
             shows: None,
             limits: vec![Limit { agent: "claude".into(), minutes: 300, used: 62., ..Limit::default() }],
             system: None,
+            coming: Some([("s".into(), None)].into()),
             version: "0.1.0".into(),
         }
     }

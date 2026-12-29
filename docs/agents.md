@@ -309,6 +309,14 @@ What another agent session of the same person writes goes the same way by itself
 | Copilot in VS Code | The same action. The host loads the old chat by itself, but only while VS Code runs. With VS Code closed the follow-up waits. `code agent host` is no way around that: it keeps other sessions and has no login |
 | Copilot in the terminal, Antigravity's `agy`, Kiro 3, Grok Build 1, and sessions of Cursor and Grok Build 2 that began in AgentMind | Their program [with the protocol](#over-the-agent-client-protocol). `workspace.yaml` beside Copilot's transcript tells one of the terminal from one of VS Code, whose `client_name` is `vscode-agent-host` |
 
+### Who has a session open
+
+[Continue here](adr/0034-continue-here.md) needs proof that no other program has it (`crates/messaging/src/here.rs`).
+
+- **Claude Code:** `claude agents --json --all` names a `pid` only for a session that runs. Each account has a list of its own, and `--resume <path>` opens a session under any of them, so all are asked.
+- **Codex:** a session in the shared server keeps its lock for as long as the server runs, so it can never be closed by the person. `thread/loaded/list` tells it from one in a program of its own, and only that one gets the button.
+- **Copilot in the terminal, Kiro 3, Antigravity and Grok Build 1:** AgentMind does not list those that are open elsewhere. It finds out when a message goes, and the button stands at that message.
+
 ### Why nothing is sent to Cline
 
 `cline --acp` is a server for the Agent Client Protocol, but by its source and open reports of December 2026 it cannot be relied on:
@@ -667,6 +675,18 @@ Claude Code raises `classic.PermissionRequest` for a mod when it asks for a perm
 - Tried with the server of OpenCode 2.6.7 and a made-up home: a form with its answer, a wrong one (400) and a second one (409).
 - Codex, VS Code and the Agent Client Protocol were built from these sources and tested with stand-ins only.
 - Codex has no request for a plan. Its turn ends with an item `plan`, and the next message goes on.
+
+**What an agent's own check blocked,** without a question to the person:
+
+| Agent | How it tells it | What the person can do from here |
+|---|---|---|
+| Claude Code, in auto mode | On its line `system` / `permission_denied` with `decision_reason_type: classifier` and the reason, and the call in `permission_denials` of the `result`. Elsewhere the hook `classic.PermissionDenied` of the add-on has all of it at once | A follow-up "You may run exactly this command once: …", as [the documentation says](https://code.claude.com/docs/en/permission-modes#approvals-you-state-in-conversation). The check runs again and can say no. Nothing is added to a rule |
+| Codex, in Approve for me | `item/autoApprovalReview/completed` with the status `denied`, the action and the rationale. Its schema calls this unstable | Only read it. [`/approve`](https://learn.chatgpt.com/docs/sandboxing/auto-review) allows one retry in its terminal. For programs there is only `thread/approveGuardianDeniedAction` in the schema, without a description, so AgentMind does not use it |
+| Copilot, Grok Build and the others | Nothing documented. Grok Build's auto-review asks the person instead, by its own guide | |
+
+- Tried with the real 2.1.358 in a made-up home and a stand-in that played the check: both ways tell the block, and the words of the follow-up reach the check as those of the person.
+- AgentMind knows it only from the program or the add-on, so it is gone when the program ends. A program of ours is kept for an hour then. The next turn takes it away.
+- Claude's own app shows a card of its own then. It never came in a test, so nobody knows whether a message arrives while it is open. The card in AgentMind says so and names "Continue here".
 
 **A yes for the rest of the session** ([decision 0026](adr/0026-more-answers.md)) is offered only where it ends with the session:
 

@@ -275,6 +275,7 @@ pub fn remove(store: &Store, session: &str, id: i64) -> Res<()> {
 pub fn forget(store: &Store, session: &str) -> Res<Vec<String>> {
     store.conn.execute_batch(SCHEMA)?;
     store.conn.execute("DELETE FROM event WHERE session = ?1", [session])?;
+    crate::here::forget(&store.conn, session)?;
     let mut stmt =
         store.conn.prepare("DELETE FROM follow_up WHERE session = ?1 AND computer IS NULL RETURNING text")?;
     Ok(stmt.query_map([session], |r| r.get(0))?.collect::<Result<_, _>>()?)

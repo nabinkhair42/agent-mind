@@ -5,7 +5,7 @@ mod sessions;
 mod sub_agents;
 mod work;
 
-pub use agentmind::live::{Answer, AskedQuestion, Choice, Doing, Permission, Said};
+pub use agentmind::live::{Answer, AskedQuestion, Blocked, Choice, Doing, Permission, Said};
 pub use agentmind::steps::{Kind, Step};
 use agentmind::store::{Store, held};
 pub use agentmind::turns::Rights;
@@ -19,8 +19,8 @@ pub(crate) use messages::{chain, with_pictures};
 use rusqlite::{ErrorCode, InterruptHandle, Result};
 pub use search::{Found, Hit};
 pub use sessions::{
-    Folder, Latest, LiveMap, Paused, Removed, Session, Speaks, State, Waits, folder, folders, projects, refusal,
-    sources, worktrees,
+    Coming, Folder, Latest, LiveMap, Paused, Removed, Session, Speaks, State, Waits, folder, folders, projects,
+    refusal, sources, worktrees,
 };
 use std::collections::HashMap;
 use std::path::Path;

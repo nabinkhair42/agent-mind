@@ -6,7 +6,7 @@ use crate::claude::asked::{decision, wants};
 use crate::claude::live::Told;
 use crate::line::Heard;
 use crate::{Command, What};
-use agentmind::live::{Answer, Did, now};
+use agentmind::live::{Answer, Did, blocked, now};
 use agentmind::models::is_id;
 use agentmind::modes::BYPASS;
 use serde_json::{Value, json};
@@ -50,6 +50,10 @@ pub struct Now {
     words: String,
     tells: bool,
     asks: BTreeMap<String, Value>,
+    /// Why auto mode blocked a call, by its id. The end of the turn says what it was.
+    denied: BTreeMap<String, String>,
+    /// For a page that opens after the turn.
+    pub blocked: Option<Did>,
     /// The tools that run, also those of sub-agents.
     tools: HashSet<String>,
     pub background: bool,
@@ -86,6 +90,8 @@ impl Now {
             words: String::new(),
             tells: false,
             asks: BTreeMap::new(),
+            denied: BTreeMap::new(),
+            blocked: None,
             tools: HashSet::new(),
             background: false,
             behind: Vec::new(),
@@ -177,6 +183,7 @@ impl Now {
                 self.piece(&row["event"]);
             }
             "result" => {
+                self.blocks(&row["permission_denials"]);
                 let refused = self.switched && row["api_error_status"] == 403;
                 // Seen with 2.1.358 after ten tries in three minutes.
                 let unreached = row["api_error"] == "connection_failed";
@@ -202,6 +209,11 @@ impl Now {
                 if row["state"] == "idle" { self.end() } else { self.begin() }
             }
             "init" => self.begin(),
+            // Another reason is a rule of the person or a hook, which words do not change.
+            "permission_denied" if row["decision_reason_type"] == "classifier" => {
+                let text = |name: &str| row[name].as_str().unwrap_or_default().to_string();
+                self.denied.insert(text("tool_use_id"), text("decision_reason"));
+            }
             "background_tasks_changed" => {
                 let tasks = row["tasks"].as_array().map(Vec::as_slice).unwrap_or_default();
                 (self.background, self.behind) = (!tasks.is_empty(), crate::claude::commands_behind(tasks));
@@ -220,6 +232,18 @@ impl Now {
         }
     }
 
+    fn blocks(&mut self, denials: &Value) {
+        let denied = std::mem::take(&mut self.denied);
+        let last = denials.as_array().into_iter().flatten().rev().find_map(|one| {
+            let id = one["tool_use_id"].as_str()?;
+            Some(blocked(id, one["tool_name"].as_str()?, &one["tool_input"], denied.get(id)?))
+        });
+        if let Some(last) = last.map(Did::Blocked) {
+            self.tell(last.clone());
+            self.blocked = Some(last);
+        }
+    }
+
     /// A turn can also begin by itself, when a command in the background has ended.
     fn begin(&mut self) {
         if self.turn.is_some() {
@@ -230,6 +254,8 @@ impl Now {
         self.turn = Some(name.clone());
         (self.stops, self.answered, self.step, self.told) = (false, false, 0, Told::default());
         self.words.clear();
+        self.denied.clear();
+        self.blocked = None;
         self.heard.clear();
         self.tell(Did::Began);
         self.tell(Did::Turn(name));

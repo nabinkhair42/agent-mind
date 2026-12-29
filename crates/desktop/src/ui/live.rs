@@ -5,7 +5,7 @@ use super::transcript::{self, Done, NOW, Row, Shown, Transcript, What};
 use super::{Shared, icons, now, parts, secret};
 use crate::theme;
 use agentmind_desktop::app::shown_path;
-use agentmind_desktop::graph::{Doing, Kind, Permission, Step};
+use agentmind_desktop::graph::{Blocked, Doing, Kind, Permission, Step};
 use agentmind_desktop::live::{Live, Now, Todo, todo};
 use agentmind_desktop::words;
 use gpui_kit::component::{ActiveTheme as _, Sizable as _, h_flex};
@@ -47,6 +47,7 @@ pub struct Picture {
     pub turn: Option<String>,
     pub permission: Option<Permission>,
     pub answering: bool,
+    pub blocked: Option<Blocked>,
     todos: Vec<Todo>,
 }
 
@@ -80,6 +81,7 @@ impl Picture {
             turn: live.turn,
             permission: live.permission,
             answering: live.answering,
+            blocked: live.blocked,
             todos: live.todos,
         }
     }
@@ -177,6 +179,7 @@ impl Following {
                 turn: None,
                 permission: None,
                 answering: false,
+                blocked: new.blocked,
                 ..was
             };
         } else if new.rows.len() < was.rows.len() || !self.open.is_empty() && !ids(&was.rows).is_subset(&ids(&new.rows))
@@ -198,7 +201,8 @@ impl Following {
 
     fn settled(&mut self) {
         if self.over.take().is_some() {
-            self.picture = Picture { words: std::mem::take(&mut self.picture.words), ..Picture::default() };
+            let Picture { words, blocked, .. } = std::mem::take(&mut self.picture);
+            self.picture = Picture { words, blocked, ..Picture::default() };
             self.close();
         }
     }

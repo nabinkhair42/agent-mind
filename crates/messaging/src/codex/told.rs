@@ -1,6 +1,6 @@
 //! For the shared app server and for a program of AgentMind.
 
-use agentmind::live::{self, Answer, AskedQuestion, Choice, Did, Permission, Said, now, permission, uses};
+use agentmind::live::{self, Answer, AskedQuestion, Blocked, Choice, Did, Permission, Said, now, permission, uses};
 use agentmind::steps::Kind;
 use serde_json::{Value, json};
 use std::collections::HashMap;
@@ -14,6 +14,28 @@ pub struct Told {
     asks: HashMap<String, String>,
     cwd: String,
     tries: bool,
+}
+
+/// Only to be read: Codex has a way to allow it once, `/approve`, in its own terminal, and documents none for programs. Codex
+/// calls this message unstable, so one of another form is left out.
+fn blocked(params: &Value) -> Option<Blocked> {
+    let action = &params["action"];
+    let text = |name: &str| action[name].as_str().map(String::from);
+    let all = |name: &str, with: &str| {
+        let parts = action[name].as_array()?.iter().filter_map(Value::as_str);
+        Some(parts.collect::<Vec<_>>().join(with))
+    };
+    let (kind, text) = match action["type"].as_str()? {
+        "command" => (Kind::Ran, text("command")?),
+        "execve" => (Kind::Ran, all("argv", " ")?),
+        "applyPatch" => (Kind::Changed, all("files", "\n")?),
+        "networkAccess" => (Kind::Used, text("target")?),
+        "mcpToolCall" => (Kind::Used, format!("{} {}", text("server")?, text("toolName")?)),
+        _ => return None,
+    };
+    let reason = params["review"]["rationale"].as_str().unwrap_or_default().into();
+    let (id, tool) = (params["reviewId"].as_str()?.into(), action["type"].as_str()?.into());
+    Some(Blocked { id, kind, tool, text, reason, open: false })
 }
 
 impl Told {
@@ -79,6 +101,9 @@ impl Told {
                 );
                 self.asks.insert(message["id"].to_string(), asked.id.clone());
                 vec![Did::Wants(asked)]
+            }
+            "item/autoApprovalReview/completed" if params["review"]["status"] == "denied" => {
+                blocked(params).map(Did::Blocked).into_iter().collect()
             }
             // Codex never gives up by itself while it has no connection.
             "error" if params["willRetry"] == true => {

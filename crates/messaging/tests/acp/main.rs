@@ -14,9 +14,10 @@ use agentmind::team::Peer;
 use agentmind::turns::{Why, paused};
 use agentmind::{steps, usage};
 use agentmind_messaging::{
-    Again, Agent, Homes, KEPT, What, again, can_start, commands, copies, deliver, end_ours, enqueue, enqueue_command,
-    enqueue_from, enqueue_with, events, fork, go_on, listen, live_sessions, models, permit, queued, send_again,
-    send_now, session_modes, start, start_from, stop, task_models, task_modes, tell, turn_to,
+    Again, Agent, Homes, KEPT, What, again, can_start, coming, commands, continue_here, copies, deliver, end_ours,
+    enqueue, enqueue_command, enqueue_from, enqueue_with, events, facts, fork, go_on, let_go, listen, live_sessions,
+    models, permit, queued, send_again, send_now, session_modes, start, start_from, stop, task_models, task_modes,
+    tell, turn_to,
 };
 use serde_json::json;
 use stand_in::{agent, root};
@@ -54,6 +55,75 @@ fn wait_for<T>(what: &str, mut look: impl FnMut() -> Option<T>) -> T {
         assert!(begun.elapsed() < Duration::from_secs(20), "{what}");
         std::thread::sleep(Duration::from_millis(20));
     }
+}
+
+/// Each of them says in its own way who has a session open.
+fn a_session_comes_here_once_its_own_program_ends(
+    store: &Store,
+    homes: &Homes,
+    agent: Agent,
+    session: &str,
+    runs: &dyn Fn() -> usize,
+) {
+    let home = homes.data.join("home");
+    let path = match agent {
+        // Its server does not know the sessions of its own window.
+        Agent::Cursor => {
+            assert!(continue_here(store, session, None).is_err());
+            return;
+        }
+        Agent::Antigravity => home.join("antigravity-cli/brain/a/logs/transcript.jsonl"),
+        Agent::Kiro => home.join(format!(".kiro/sessions/0a/{session}/messages.jsonl")),
+        Agent::Copilot => home.join(format!(".copilot/session-state/{session}/events.jsonl")),
+        // Version 2 has no list.
+        _ => {
+            assert!(continue_here(store, session, None).is_err());
+            home.join(format!(".grok/sessions/w/{session}/updates.jsonl"))
+        }
+    };
+    let me = std::process::id();
+    let (file, open, closed) = match agent {
+        Agent::Antigravity => {
+            let row = |state: &str| format!("ID STATUS TITLE\n{session} {state} Add coupons\n");
+            (homes.data.join("listed"), row("active"), Some(row("idle")))
+        }
+        Agent::Kiro => {
+            (home.join(format!(".kiro/session-leases/{session}.lease")), json!({ "pid": me }).to_string(), None)
+        }
+        Agent::Copilot => (path.with_file_name(format!("inuse.{me}.lock")), String::new(), None),
+        _ => {
+            let open = json!([{ "session_id": session, "pid": me }]).to_string();
+            (home.join(".grok/active_sessions.json"), open, Some("[]".into()))
+        }
+    };
+    for file in [&path, &file] {
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+    }
+    fs::write(&file, open).unwrap();
+    let sql = "UPDATE source SET path = ?2 WHERE session = ?1";
+    store.conn.execute(sql, [session, path.to_str().unwrap()]).unwrap();
+    let last = || queued(store, session).unwrap().pop().unwrap();
+    let deliver = || deliver(store, homes, agent).unwrap();
+    let before = runs();
+
+    enqueue(store, session, "come here").unwrap();
+    deliver();
+    let failed = last().status;
+    assert!(facts::is_elsewhere(failed.strip_prefix("failed: ").unwrap()), "{failed}");
+    continue_here(store, session, None).unwrap();
+    send_again(store, session, last().id).unwrap();
+    assert_eq!((deliver(), last().status.as_str(), runs()), (0, "waiting", before), "{agent:?}");
+    match closed {
+        Some(text) => fs::write(&file, text).unwrap(),
+        None => fs::remove_file(&file).unwrap(),
+    }
+    assert_eq!((deliver(), last().status.as_str(), runs()), (1, "sent", before + 1), "{agent:?}");
+    assert!(coming(store).unwrap().is_empty());
+    wait_for("it is free", || {
+        live_sessions(store, homes, agent).unwrap().into_iter().find(|s| s.busy == Some(false) && s.session == session)
+    });
+    let_go(store, homes, session, false).unwrap();
+    assert!(live_sessions(store, homes, agent).unwrap().iter().all(|live| live.session != session));
 }
 
 // One test in a program of its own, because it changes this process's environment.
@@ -492,6 +562,11 @@ fn sessions_run_over_the_protocol() {
         } else {
             assert!(copy.unwrap_err().contains("cannot copy a session") && has(name, "prompt another way") == 0);
         }
+    }
+
+    end_ours();
+    for (agent, name, session, ..) in &all {
+        a_session_comes_here_once_its_own_program_ends(&store, &homes, *agent, session, &|| runs(name));
     }
 
     // Cursor writes nothing down, so AgentMind does, and reads it like the others.

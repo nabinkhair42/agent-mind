@@ -3,7 +3,7 @@ use super::*;
 use crate::app::{
     ADD_ON_MISSING, ADD_ON_OFF, ADD_ON_STARTING, Allowance, Blocked, Followup, Login, REFUSED, Span, Way, Who,
 };
-use crate::graph::{Ended, Removed, Rights};
+use crate::graph::{Coming, Ended, Removed, Rights};
 
 #[test]
 fn money_and_what_is_left_read_naturally() {
@@ -230,6 +230,27 @@ fn without_the_add_on_a_follow_up_waits_and_the_box_has_the_button() {
 }
 
 #[test]
+fn what_only_another_program_can_do_offers_to_go_on_here() {
+    let open = Session { agent: Some(Agent::Claude), moves: true, ..crate::kept::tests::session("a", 0, State::Ready) };
+    let says = |session: &Session| notice(session).map(|notice| (notice.short, notice.step));
+    let come = Some(Step::Come);
+    assert_eq!(says(&open), None, "nothing is missing there");
+    let asks = Session { state: State::NeedsYou, needs_you: Some("Asks".into()), ..open.clone() };
+    assert_eq!(says(&asks), Some(("Answer it in Claude Code".into(), come)));
+    assert_eq!(says(&Session { still: Some(String::new()), ..open.clone() }).unwrap().1, come);
+    let blocked = Session { blocked: Some(ADD_ON_STARTING.into()), ..open.clone() };
+    assert_eq!(held(&blocked, &[waiting()], "").unwrap().step, come);
+
+    let waits_here = Session { coming: Some(Coming::Waits), computer: Some("Ben".into()), ..asks };
+    assert_eq!(says(&waits_here), Some(("Close it in Claude on Ben to go on here".into(), Some(Step::Stay))));
+    assert_eq!(held(&waits_here, &[waiting()], ""), None, "it is said once");
+    assert_eq!(waits(&waiting(), &waits_here, ""), "Waits until you close it in Claude on Ben");
+    let failed = Session { coming: Some(Coming::Failed("No.".into())), ..open };
+    let notice = notice(&failed).unwrap();
+    assert_eq!((notice.whole.as_str(), notice.step), ("It could not go on here. No.", Some(Step::Stay)));
+}
+
+#[test]
 fn the_box_says_only_what_changes_what_happens_to_a_message() {
     let session = |state| Session {
         state,
@@ -264,10 +285,13 @@ fn the_box_says_only_what_changes_what_happens_to_a_message() {
             .contains("only while the session is open in VS Code")
     );
     let cline = |state, computer| Session { agent: Some(Agent::Cline), computer, ..session(state) };
-    assert_eq!(sending(&cline(State::Working, None)).unwrap_err(), "Go on with this session in Cline.");
+    assert_eq!(
+        sending(&cline(State::Working, None)).unwrap_err(),
+        "Go on with this session in Cline, or continue in another agent."
+    );
     assert_eq!(
         sending(&cline(State::Closed, Some("Ben".into()))).unwrap_err(),
-        "Go on with this session in Cline on Ben."
+        "Go on with this session in Cline on Ben, or continue in another agent."
     );
     assert_eq!(
         sending(&session(State::Closed)).unwrap_err(),

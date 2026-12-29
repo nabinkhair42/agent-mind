@@ -119,6 +119,12 @@ pub struct Session {
     pub joins: bool,
     pub stops: bool,
     pub answers: bool,
+    /// Another program has it open, and says when it lets go: then it can go on here.
+    pub moves: bool,
+    /// It waits for that, or could not, for this reason.
+    pub coming: Option<Coming>,
+    /// AgentMind runs its program, on its device, and can let it go.
+    pub ours: bool,
     /// It is on a computer that does not call this one "My device", so what is sent there never goes into a running turn.
     pub foreign: bool,
     /// It is on another device of the person, so its page has what a teammate does not get.
@@ -153,6 +159,12 @@ pub enum Waits {
     By(String),
 }
 
+#[derive(Clone, PartialEq, Debug)]
+pub enum Coming {
+    Waits,
+    Failed(String),
+}
+
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Removed {
     /// Its branch, so the worktree can come back.
@@ -174,6 +186,11 @@ impl Session {
 
     pub fn is_open(&self) -> bool {
         !self.is_closed() && !matches!(self.state, State::Elsewhere | State::Looking | State::Unknown)
+    }
+
+    /// Until the program that has it open lets go of it, see `coming`.
+    pub fn comes(&self) -> bool {
+        self.coming == Some(Coming::Waits)
     }
 
     /// Whether a turn runs, also one that waits for the person or was asked to stop.
@@ -304,6 +321,8 @@ impl Graph {
                     joins: open.is_some_and(|o| o.joins && o.can_send),
                     stops: open.is_some_and(|o| o.stops),
                     answers: open.is_some_and(|o| o.answers),
+                    moves: open.is_some_and(|o| o.moves),
+                    ours: open.is_some_and(|o| o.ours),
                     attach: open
                         .filter(|open| open.needs_you.is_some())
                         .and_then(|open| agentmind_messaging::attach(&open.session)),

@@ -114,6 +114,14 @@ fn a_button_is_there_only_where_it_works() {
     assert_eq!(stops(&Session { stops: true, ..session(State::Stopping) }, Turn::Named), Able::No("Stopping".into()));
     assert_eq!(stops(&Session { stops: true, ..session(State::Ready) }, Turn::Open), Able::No(String::new()));
 
+    let come = |session: &Session| (can(session, Turn::Open).come.yes(), can(session, Turn::Open).send.yes());
+    let elsewhere = Session { moves: true, blocked: Some("No way in".into()), ..session(State::Ready) };
+    assert_eq!(come(&elsewhere), (true, false));
+    let waits = Session { coming: Some(crate::graph::Coming::Waits), ..elsewhere };
+    assert_eq!(come(&waits), (false, true), "what is written waits with it");
+    let ours = Session { ours: true, ..works.clone() };
+    assert!(can(&ours, Turn::Open).let_go.yes() && !can(&works, Turn::Open).let_go.yes());
+
     let asks = session(State::NeedsYou);
     let ours = Session { answers: true, ..asks.clone() };
     assert_eq!([can(&asks, Turn::Open).answer, can(&ours, Turn::Open).answer], [Able::There, Able::Yes]);
