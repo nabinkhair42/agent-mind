@@ -28,6 +28,7 @@ export CARGO_TARGET_X86_64_PC_WINDOWS_GNULLVM_RUSTFLAGS="-C target-feature=+crt-
 export CC_x86_64_pc_windows_gnullvm="$mingw/x86_64-w64-mingw32-clang"
 export CXX_x86_64_pc_windows_gnullvm="$mingw/x86_64-w64-mingw32-clang++"
 export AR_x86_64_pc_windows_gnullvm="$mingw/llvm-ar"
+export CFLAGS_x86_64_pc_windows_gnullvm="-ffile-prefix-map=$HOME=~" # The same for code in C, whose checks name their file.
 # The patch changes one entry of Cargo.lock, which goes back afterwards.
 cp Cargo.lock "$out/Cargo.lock"
 trap 'cp "$out/Cargo.lock" Cargo.lock' EXIT

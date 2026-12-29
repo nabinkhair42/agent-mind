@@ -37,6 +37,7 @@ grep -q "^const KEY: &str = \"$public\";" crates/desktop/src/update.rs || {
 for file in "$mac" "$windows" "$from/agentmind-$version-linux-x86_64.tar.gz" "$from/agentmind-$version-linux-aarch64.tar.gz"; do
     tar -xOzf "$file" | LC_ALL=C grep -aq "$public" || { echo "$file was built without this key." >&2; exit 1; }
     ! tar -xOzf "$file" | LC_ALL=C grep -aq AGENTMIND_TEST_KEY || { echo "$file was built for a test." >&2; exit 1; }
+    ! tar -xOzf "$file" | LC_ALL=C grep -aqF "$HOME/" || { echo "$file names the folder of who built it." >&2; exit 1; }
 done
 
 list=$(mktemp -d)
