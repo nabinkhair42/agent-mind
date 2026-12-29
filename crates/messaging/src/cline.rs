@@ -1,5 +1,5 @@
 //! Which sessions of Cline work, from the files that Cline writes itself. Nothing can be sent to them: its server is broken
-//! in ways that matter, see `docs/agents.md`.
+//! in ways that matter, see `docs/providers/cline.md`.
 
 use crate::acp::running;
 use crate::{Agent, LiveSession, Res};

@@ -31,6 +31,6 @@ An agent can begin a new session: `agentmind start "<task>"`, or the tool `start
 | OpenCode | yes | yes |
 | Copilot | yes. In VS Code while that runs, else in a terminal | yes |
 | Cursor, Antigravity, Kiro, Grok Build | yes, over the Agent Client Protocol | yes |
-| Cline | no: AgentMind starts no task with it ([why](../agents.md#why-nothing-is-sent-to-cline)) | no |
+| Cline | no: AgentMind starts no task with it ([why](../providers/cline.md#why-nothing-is-sent)) | no |
 
 Each has to be installed and signed in there, and Claude Code has to trust the folder. Otherwise the agent hears the reason.

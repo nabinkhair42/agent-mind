@@ -1,0 +1,48 @@
+# Session page
+
+[The rules](../design.md) hold here too. It has the shape that Codex and similar apps share, because people know it: one column in the middle, the person's words in blue bubbles on the right, the agent's words without a box.
+
+## Conversation
+
+- **Copy** stands below the last answer of a turn, and shows with the pointer or the keyboard. It copies the Markdown with hidden secrets still hidden. The time and length of the turn stand beside it, in space that is there anyway.
+- **What the agent did between two messages is one quiet line**, closed at first: "Worked for 4 min · 3 files · 1 commit". It opens to thoughts, steps, files and commits in their order. Files read and searches in a row are one step. A person's message never folds into it.
+- A failed step says "Failed" in red, with its last lines.
+- **Run** stands at a block of shell code. It runs the block in the terminal of the session, and the result goes to the agent as a follow-up of the person. "Send output" does that by hand ([decision 0023](../adr/0023-terminal.md#run-and-what-the-agent-hears-of-it)).
+- A step opens to the whole command and what came back, the last 200 lines at most. A changed file opens the right panel instead. **What was in a file that the agent read never opens**, unless it was a picture.
+- No step shows the raw name of a tool that we know. Tools of other programs keep their name.
+- What an agent does with other sessions reads as that: "Asked **Fix the cart**", "Gave work to", "Answered", "Looked at", "Looked for". A small sign with two arrows opens the exchange in the tab Talks. The name is a link when only one session has it. An id is never shown.
+- **A message from another agent session is no bubble**, because no person wrote it: one quiet line, "Message from **Fix the cart**: …", which opens.
+- What a teammate sent shows only its words, and "From" with the name. The note that the agent reads above them never shows.
+- A line goes through the conversation where another provider or another model goes on: "Opus 5.5 goes on from here". When something other than AgentMind changed the model, it says "(changed outside AgentMind)".
+- Another mode from the control room is one quiet line: "Mode: Auto, by Fix the cart".
+- The marks at the left edge stand for the person's messages, as in Codex. The arrows choose one and Enter goes there. Alt+Page Up and Alt+Page Down go to the question before and after.
+
+## While the agent works
+
+- One line says what goes on: our mark, a word and how long the turn has run. **Claude Code's own word is shown letter for letter**, and every other agent has "Working". AgentMind invents none.
+- Below it stand the steps since the last message, the last eight at first, and then the words that the agent writes at this moment. The finished message takes their place without a jump.
+- The agent's list of things to do stands above that line.
+- The page follows the end only for a reader who is there. For anybody else the line at the top of the screen stays.
+- The time does not count while the agent needs the person.
+- **Without a stream nothing pretends to be one.** When a teammate's computer cannot tell the steps, one sentence says why.
+- A command in the background of a resting session is a quiet line at the end.
+- A message is in one place at a time: on the tray until the agent takes it, then at the end of the conversation, a little paler, until the agent's own record shows it.
+
+## Edit and branch
+
+- **Edit** is a pencil below the person's own message. A box takes the place of the bubble and says: "The chat goes on from here in a new session. This one keeps its later messages." What was typed stays until Cancel. It is dimmed for a message with a hidden secret and for one that the graph has only in part. A teammate's words have none.
+- **Branch in new chat** stands in "…" below an answer, only for an agent whose sessions can be forked.
+- Fork, branch and "Continue in another agent" open New task and send nothing before the person does.
+
+## Links, files and tables
+
+- Resting on a link for 0.4 seconds opens a card. A pull request or an issue on GitHub shows its title, author, size and state. **Any other link shows its whole true address**, because an agent chose the words of the link.
+- A file in the text is a chip that opens the right panel at its line. One that can hold keys does not open, and the tab says why. Branches, commits and other code stay code.
+- Cells of a table wrap first, and only then the table scrolls sideways inside itself.
+
+## Pictures
+
+- **A picture from the network is never loaded.** It is a chip with its name.
+- Pictures of a person stand above the bubble, and those of a tool in the opened step. Each has its place while it is read.
+- The large view goes through all pictures of the conversation. It is dark in both looks, shows no picture larger than it is, and gives only numbers that are certain.
+- One that cannot be read says "Not shown", and one on a teammate's computer "Picture on Ana's Mac" until that computer gave it.

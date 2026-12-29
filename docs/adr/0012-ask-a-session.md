@@ -28,6 +28,7 @@ Such a piece of work has a number, as in `tell:42`, which the asking agent gets 
 - A notice whose session was closed before it went waits there, and never starts it alone.
 - The words below the message fit a running turn: go on with the present work, use news or an answer right away, and do new work after the present task or give it to a sub-agent.
 - A question belongs into `ask`. In `tell` it is answered late or never, and the help and the text behind a tagged session say so.
+
 **A person can ask in the same way** (29 December 2026), in the tab "Side chat" or with `/btw`, as in Claude Code and Codex. The copy, its limits and the way to another device are the same. The words around the question say that a person asks, and a question brings those that were answered before it in that tab, because each goes to a new copy. No command waits, so it may take five minutes. The graph does not answer in its place: that would look as if the agent had said it. Questions and answers pass the secret filter and stay in memory only. A stop ends the copy on this device. On another one, and at the server of OpenCode, the answer still comes and nobody gets it.
 
 ## Considered options

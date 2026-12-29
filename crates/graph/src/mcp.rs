@@ -97,7 +97,7 @@ const ACTS: [&str; 6] = [ASK, TELL, REPLY, CHANGE, STOP, START];
 const WISH: &str = "add_wish";
 const WISHES: &str = "wishes";
 
-/// See `docs/agents.md`. Claude Code is last, because it can have started one of the others.
+/// See `docs/between-sessions.md`. Claude Code is last, because it can have started one of the others.
 pub const ASKERS: [&str; 4] =
     ["CODEX_THREAD_ID", "OPENCODE_SESSION_ID", "CURSOR_CONVERSATION_ID", "CLAUDE_CODE_SESSION_ID"];
 /// The file with the id, for a program that AgentMind runs: a new session has its id only after its program began.

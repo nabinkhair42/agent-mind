@@ -1,5 +1,6 @@
 //! Version 2 has Cursor's transcripts in a folder of its own, so `crate::cursor` reads its rows. Version 1 writes down
-//! what it tells over the Agent Client Protocol. Neither was tried with a real Grok Build, see `docs/agents.md`.
+//! what it tells over the Agent Client Protocol. Neither was tried with a real Grok Build, see
+//! `docs/providers/grok-build.md`.
 
 use crate::cursor::{self, Tool};
 use crate::ingest::{Event, Pass, can_commit, edited, iso, open_alone, read_json, said};

@@ -12,7 +12,7 @@
 - **Grok Build.** The program keeps the home of the session (`GROK_HOME`) and gets the login file of the other account (`GROK_AUTH_PATH`).
 - **On Windows the links are junctions,** which need no special rights.
 - **When a server refuses what the model thought for another organization,** the follow-up fails and says that nothing is lost. The button beside it begins a new session with a quote, with the account that the session has now.
-- **OpenCode, Cursor, Antigravity, Kiro, Copilot in VS Code and Cline** have one account at a time. Settings > Providers and the menu of a session say so, and Settings says what works instead. [Why, for each](../switching.md#accounts-and-conversation-history).
+- **OpenCode, Cursor, Antigravity, Kiro, Copilot in VS Code and Cline** have one account at a time. Settings > Providers and the menu of a session say so, and Settings says what works instead. [Why, for each](../agents.md#another-agent-or-another-account).
 
 ## Considered options
 
@@ -27,5 +27,5 @@
 - Settings, skills and MCP servers are those of the account. With Grok Build they are those of the folder where the session began.
 - In a terminal a moved session of Codex is found with the usual login only.
 - Codex can still be refused by its server ([report 53713](https://github.com/openai/codex/issues/53713)). Whether that happens between two ChatGPT logins was not tried.
-- `thread-writer-locks` and `session-state` are not documented. When Codex locks in another way, two writers are possible again: a new version has to pass the check in [switching](../switching.md#one-codex-session-with-two-accounts).
+- `thread-writer-locks` and `session-state` are not documented. When Codex locks in another way, two writers are possible again: a new version has to pass the check in [the page of Codex](../providers/codex.md#accounts).
 - Tried with the real programs in made-up homes on macOS, without a login. Windows was only read.

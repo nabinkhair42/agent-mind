@@ -69,7 +69,7 @@ pub fn no_instructions(agent: Agent) -> String {
 /// Beside "Switch account", where `one_account` has the reason.
 pub const ONE_ACCOUNT: &str = "One account at a time";
 
-/// Why an agent has no second account here, and what works instead. `docs/switching.md` has the source of each.
+/// Why an agent has no second account here, and what works instead. `docs/providers/` has the source of each.
 pub fn one_account(agent: Agent) -> Option<String> {
     let name = agent.title();
     Some(match agent {

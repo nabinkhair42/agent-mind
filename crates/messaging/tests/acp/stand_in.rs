@@ -243,7 +243,7 @@ pub fn agent(name: &str, args: &[String]) {
                         says("Not allowed");
                         answer(json!({ "stopReason": "end_turn" }));
                     }
-                    // Each as `docs/agents.md` has it, "A failed turn that looks good".
+                    // Each as `docs/providers/acp.md` has it, "A failed turn can look good".
                     "fails" | "limit" => {
                         update(
                             json!({ "sessionUpdate": "agent_thought_chunk", "content": { "type": "text", "text": "Hm" } }),

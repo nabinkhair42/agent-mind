@@ -1,4 +1,4 @@
-//! What differs between the providers that speak the Agent Client Protocol. `docs/agents.md` has the sources.
+//! What differs between the providers that speak the Agent Client Protocol. `docs/providers/acp.md` has the sources.
 
 use crate::agents::{QUICK, SIGNED_OUT, run};
 use crate::link::{Failed, USED_UP};
@@ -165,7 +165,7 @@ impl Provider {
     }
 
     /// How a turn failed that ends like a good one. These three say it only in words of the agent, of which `last` is the
-    /// last piece (`docs/agents.md`, "A failed turn that looks good").
+    /// last piece (`docs/providers/acp.md`, "A failed turn can look good").
     pub fn failure(&self, last: &str, end: &Value) -> Option<Failed> {
         let (sign, used_up) = match self.agent {
             // An agent can write such words itself, but then the answer counts its tokens.

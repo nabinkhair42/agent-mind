@@ -222,7 +222,7 @@ impl Session {
             Some(method) if id.is_null() && method.starts_with("_x.ai/") && params["sessionId"] == *now.id => {
                 self.give(now.grok(method, params))
             }
-            // Without this answer the turn could hang (`docs/agents.md`, "Over the Agent Client Protocol").
+            // Without this answer the turn could hang (`docs/providers/acp.md`).
             Some("cursor/create_plan") => self.link.answer(id, json!({"outcome": {"outcome": "cancelled"}})),
             Some(_) if !id.is_null() => self.link.unknown(id),
             Some(_) => {}

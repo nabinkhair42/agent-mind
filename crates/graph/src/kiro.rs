@@ -1,4 +1,5 @@
-//! Neither of its two forms is documented, and the reader was never tried with a real Kiro, see `docs/agents.md`.
+//! Neither of its two forms is documented, and the reader was never tried with a real Kiro, see
+//! `docs/providers/kiro.md`.
 
 use crate::cursor::Tool;
 use crate::grok::End;

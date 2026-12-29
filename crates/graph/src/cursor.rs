@@ -1,4 +1,5 @@
-//! Nothing of its transcripts is documented, and the reader was never tried with a real Cursor, see `docs/agents.md`.
+//! Nothing of its transcripts is documented, and the reader was never tried with a real Cursor, see
+//! `docs/providers/cursor.md`.
 
 use crate::ingest::{Event, Pass, can_commit, edited, read_json, said, texts};
 use crate::kiro::{Beside, name};

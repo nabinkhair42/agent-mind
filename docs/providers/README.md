@@ -1,0 +1,94 @@
+# What works with which provider
+
+The goal is "yes" everywhere. A "no" has its reason below. The table goes by the code: `crates/messaging/src/facts.rs`, `behind.rs`, `here.rs`, `ask.rs`, the keeper, and [one test with 18 checks](../agents.md#one-test-for-all) for every provider.
+
+Read the page of a provider before you touch its code: [Claude Code](claude-code.md), [Codex](codex.md), [OpenCode](opencode.md), [GitHub Copilot](copilot.md), [Antigravity](antigravity.md), [Kiro](kiro.md), [Cursor](cursor.md), [Grok Build](grok-build.md), [Cline](cline.md). Copilot in the terminal and the four from Cursor to Grok Build also need [the Agent Client Protocol](acp.md). What was tried with a real program is there too.
+
+A "yes" means a session that AgentMind can reach: one that it runs, a finished one, Claude Code with the add-on, Codex in its shared server, OpenCode, and Copilot in VS Code. A Codex session in a program of its own can be read and gets follow-ups. One of Copilot, Cursor, Antigravity, Kiro or Grok Build in a window of its own can only be read, until it [goes on here](../adr/0034-continue-here.md).
+
+## Work
+
+| Feature | Claude Code | Codex | OpenCode | Copilot in VS Code | Copilot in a terminal | Cursor | Antigravity | Kiro | Grok Build | Cline |
+|---|---|---|---|---|---|---|---|---|---|---|
+| Show its sessions, on every device | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes |
+| Follow an answer as it is written | yes | yes | yes | yes | yes | yes | yes | yes | yes | after each step |
+| Start a task, here and on another device | yes | yes | yes | yes | yes | yes | yes | yes | yes | no¹ |
+| Send a follow-up | yes | yes | yes | yes | yes | yes | yes | yes | yes | no¹ |
+| Go on with a finished session | yes | yes | yes | while VS Code runs | yes | yes² | yes² | yes² | yes² | no¹ |
+| Send now, into the running turn | yes | yes | yes | yes | where it offers steering | no³ | yes | yes | yes | no¹ |
+| Stop | yes | yes | yes | yes | yes | yes | yes | yes | yes | no¹ |
+| Choose the model and the effort | yes | yes | yes | yes | yes | yes | yes | yes | yes | no¹ |
+| Choose the mode | yes | yes | yes | yes | yes | yes | yes | yes | version 2 | no¹ |
+| The mode without checks | yes | yes | no⁴ | yes | yes | no⁴ | yes | yes | version 2 | no¹ |
+| Allow or deny what it asks | yes | yes | yes | yes | yes | yes | yes | yes | yes | no¹ |
+| Allow it for the rest of the session | yes | yes | no⁵ | yes | no⁵ | no⁵ | no⁵ | no⁵ | no⁵ | no¹ |
+| Answer its questions | yes | yes | yes | yes | yes | yes | yes | yes | yes | no¹ |
+| Approve its plan | yes | no⁶ | no⁶ | yes | no⁶ | no⁶ | no⁶ | no⁶ | no⁶ | no¹ |
+| Allow once what its own check blocked | yes | only shown⁷ | no⁷ | no⁷ | no⁷ | no⁷ | no⁷ | no⁷ | no⁷ | no¹ |
+| Its own `/commands` | yes | skills, `/compact`, `/review` | yes | yes | yes | yes | yes | yes | yes | no¹ |
+| Pictures and files | yes | yes | yes | yes | yes | yes | yes | yes | yes | no¹ |
+| An error or a used-up limit holds the queue | yes | yes | yes | yes | yes | yes | yes | yes | yes | no¹ |
+| Goes on by itself when credit is back | yes | yes | yes | no⁸ | no⁸ | no⁸ | no⁸ | no⁸ | no⁸ | no¹ |
+
+## Go on elsewhere
+
+| Feature | Claude Code | Codex | OpenCode | Copilot in VS Code | Copilot in a terminal | Cursor | Antigravity | Kiro | Grok Build | Cline |
+|---|---|---|---|---|---|---|---|---|---|---|
+| Continue here, when it is open in another program | yes | yes | not needed⁹ | not needed⁹ | yes | no¹⁰ | yes | yes | version 1 | no¹ |
+| Several accounts, and the same session goes on | yes | yes | no¹¹ | no¹¹ | yes | no¹¹ | no¹¹ | no¹¹ | yes | no¹ |
+| Says whose login it has | yes | yes | yes | no¹¹ | yes | yes | only whether | yes | version 2 | no¹ |
+| Another provider goes on with its chat | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes |
+| It goes on with the chat of another provider | yes | yes | yes | yes | yes | yes | yes | yes | yes | no¹ |
+| Fork | yes | yes | while it is open | while it is open | no¹² | no¹² | yes | no¹² | no¹² | no¹ |
+| Edit a message, branch at an answer | yes | yes | yes | while it is open | no¹² | no¹² | no¹² | no¹² | no¹² | no¹ |
+
+## See
+
+| Feature | Claude Code | Codex | OpenCode | Copilot in VS Code | Copilot in a terminal | Cursor | Antigravity | Kiro | Grok Build | Cline |
+|---|---|---|---|---|---|---|---|---|---|---|
+| Its steps open | yes | yes | yes | yes | yes | yes¹³ | after the turn | after the turn | version 1¹³ | yes |
+| Its sub-agents | yes | yes | yes | yes | yes | yes | no¹⁴ | yes | yes | yes |
+| Its list of things to do | yes | yes | yes | yes | yes | yes | no¹⁴ | no¹⁴ | yes | no¹⁴ |
+| Its commands in the background | yes | yes² | yes | yes | yes | no¹⁵ | yes² | no¹⁵ | yes² | no¹⁵ |
+| End one of these commands | yes | yes | yes | yes | no¹⁶ | no¹⁵ | no¹⁶ | no¹⁵ | yes | no¹⁵ |
+| Tokens | yes | yes | yes | yes | yes | no¹⁷ | no¹⁷ | no¹⁷ | yes | yes |
+| How full its context window is | yes | yes | while it is open | while it is open | yes² | yes² | yes² | yes² | yes² | no¹⁷ |
+| What is left of the subscription | yes | yes | no¹⁸ | no¹⁸ | no¹⁸ | no¹⁸ | no¹⁸ | no¹⁸ | no¹⁸ | no¹⁸ |
+
+## Between sessions
+
+| Feature | Claude Code | Codex | OpenCode | Copilot in VS Code | Copilot in a terminal | Cursor | Antigravity | Kiro | Grok Build | Cline |
+|---|---|---|---|---|---|---|---|---|---|---|
+| Another session asks it and gives it work | yes | yes | yes | yes | yes | yes | yes | yes | yes | no¹ |
+| That goes into its running turn | yes | yes | yes | yes | where it offers steering | no³ | yes | yes | yes | no¹ |
+| It finds, reads, asks and answers others by itself | with the add-on | yes¹⁹ | no¹⁹ | no¹⁹ | yes¹⁹ | yes¹⁹ | yes¹⁹ | yes¹⁹ | yes¹⁹ | no¹ |
+| A copy answers: for another session, and in the Side chat | yes | yes | yes | no²⁰ | no²⁰ | no²⁰ | no²⁰ | no²⁰ | no²⁰ | no²⁰ |
+| It writes back in an exchange, and can lead as the control room | yes | yes | yes | no²¹ | yes | yes | yes | yes | yes | no¹ |
+| The control room changes its model and mode | yes | yes | yes | yes | yes | yes | yes | yes | yes | no¹ |
+| Another agent starts a session with it | yes | yes | yes | yes | yes | yes | yes | yes | yes | no¹ |
+
+Wishes, the terminal and Run belong to a project or a folder, so they work with every provider. Only what Run printed cannot go to Cline.
+
+## Why not
+
+- ¹ AgentMind only reads Cline: [its server cannot be relied on](cline.md#why-nothing-is-sent).
+- ² Only in sessions that AgentMind can run itself: those of Cursor and Grok Build 2 that began in AgentMind, those of Antigravity's `agy`, of Kiro 3 and of Grok Build 1. For Codex, a session that AgentMind runs.
+- ³ A second message ends Cursor's running turn. So it waits, and that of another session stands first.
+- ⁴ OpenCode has no such mode, because the person's own rules decide. Nothing public says how to set Cursor's for its server.
+- ⁵ OpenCode and Kiro save an "always" for later sessions, and the others do not say how long theirs lasts.
+- ⁶ Codex, OpenCode and the protocol have no request for a plan. The next message goes on after it. Cursor has one of its own, `cursor/create_plan`, which AgentMind declines at once so that the turn does not hang.
+- ⁷ Codex allows a retry only in its own terminal. The others document no such block.
+- ⁸ They name no time of new credit. The person clicks Continue.
+- ⁹ Their server is made for several programs, so nobody has to close anything. The same holds for Codex in its shared server.
+- ¹⁰ Cursor opens the sessions of its own window for no other program, and Grok Build 2 does not say whether one is open.
+- ¹¹ One account at a time: OpenCode has one login for its whole server, VS Code owns its login, and Cursor, Antigravity and Kiro keep one for the device. Sign in with another one there, and the sessions go on with it.
+- ¹² No public way from outside. Antigravity copies only whole sessions.
+- ¹³ Cursor's own transcripts leave out on purpose what came back, and so do those of Grok Build 2. In sessions that AgentMind runs with Cursor it is there.
+- ¹⁴ Nothing is known about how they write it down.
+- ¹⁵ Kiro ends each command with its turn. Cursor and Cline do not tell what they run.
+- ¹⁶ Only Copilot's own agent can end one. Antigravity ends them all together, with a stop.
+- ¹⁷ Cursor and Antigravity do not write tokens into their transcripts, and Kiro counts credits. Cline's files do not say how large the window is.
+- ¹⁸ Only Claude Code and Codex tell it.
+- ¹⁹ In sessions that AgentMind runs, through our MCP server. OpenCode, Copilot in VS Code and every session in a window of its own need the server set up by the person, or the text behind a `#`.
+- ²⁰ Such a copy must use no tool and leave nothing behind, and no public way offers that. For another session the knowledge graph answers instead, and the Side chat says that it cannot.
+- ²¹ VS Code tells neither a command nor our MCP server which session calls. The same holds for Copilot, Antigravity, Kiro and Grok Build in a window of their own. A session without a key of AgentMind is asked for [in the window](../between-sessions.md#which-session-calls) before it leads.

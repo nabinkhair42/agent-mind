@@ -1,0 +1,36 @@
+# Settings
+
+[The rules](../design.md) hold here too. Eight pages in three groups: General, Keyboard shortcuts and Usage; Devices and Providers; Import, Archived sessions and Diagnostics. The sidebar changes to their list, and Escape goes back.
+
+A page is one calm column of panels. A row says what it is, its state, and has one control. **Nothing in Settings deletes data. Show only what AgentMind really knows, and no page for something that does not work yet.**
+
+## Devices
+
+The most important page: people connect, name and remove their computers here.
+
+- One blue button connects another device. It first offers to look on this network, and below that the invite. The name that others will see stands there before the click.
+- **A found device has its name in quotes, because nothing has proved it.** After Connect the other one shows six digits, and they are typed here. Nothing that the other side wrote stands beside the code ([decision 0004](../adr/0004-direct-team-sync.md)).
+- Remove asks first. Disconnect does not, because Reconnect undoes it.
+- "My device" asks before it is on, because agents here then take what that device sends as typed here.
+- A device with an older AgentMind says so in its row. When nothing is found, the note names what is known to be in the way.
+
+## Providers and accounts
+
+- One panel for each agent that is installed or was used here: its version, what it needs with the next step, and whose login it has. It opens with what was known the last time and asks again behind it.
+- Claude Code, Codex, Copilot and Grok Build have "Add account" ([decision 0029](../adr/0029-several-accounts.md)). It asks for nothing and opens the provider's own sign-in in a small terminal. For the others the same place says why there is one account and what works instead.
+- With one account only its card and the menu on New task say whose it is. With two or more, the name stands on cards, titles and Usage.
+- **"Continue with Work" asks first**, because it sends "Continue" at once. The question also says when personal instructions do not go along. The tray offers the account with the most left, and never one that has nothing. When all are used up, it says which has credit again sooner.
+
+## Usage
+
+- First what is left of each subscription: blue, amber from 75 %, red from 90 %. Numbers older than 15 minutes say so. A window that ended says "Began anew, not known yet", because nobody knows what was used since.
+- Then the tokens by time, type, agent and model, or what they would cost at API prices. One sentence says that these are API prices, and another how many tokens have no known price.
+- Agents that write down no tokens are named at the end, and never shown as zero.
+
+## The other pages
+
+- **General:** looks, accent, notifications, updates, whether the agent hears what Run printed, and what goes on by itself. A new version is said once in a toast, never in a dialog, and is installed at a restart that the person chooses.
+- **Keyboard shortcuts:** a click on the keys records new ones. Keys that another feature has, that a text box needs or that belong to the system are refused.
+- **Import:** what came from each agent, which files could not be read and why, and where the data is.
+- **Archived sessions:** the latest first, with Unarchive.
+- **Diagnostics:** what AgentMind did for each session, the problems first. It holds no words of a conversation, a command or a file. "Copy report" leaves out titles, folders and names.

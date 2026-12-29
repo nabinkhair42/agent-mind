@@ -1,5 +1,5 @@
 //! What a Claude Code session that AgentMind runs is and does at this moment, from the rows of its program
-//! (`docs/agents.md`, "The direct line to Claude Code").
+//! (`docs/providers/claude-code.md`, "The direct line").
 
 use crate::agents::BUILT_IN;
 use crate::claude::asked::{decision, wants};

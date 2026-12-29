@@ -1,4 +1,4 @@
-//! As the agents write it down, never estimated. `docs/agents.md` says where, and what must not be counted twice.
+//! As the agents write it down, never estimated. `docs/providers/` says where, and what must not be counted twice.
 
 mod context;
 mod limits;

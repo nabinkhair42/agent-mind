@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
 /// Whose login lies in the folder that this variable names. The others have one for the whole device, also Kiro with a
-/// `KIRO_HOME` of its own: `docs/switching.md` says how that was tried.
+/// `KIRO_HOME` of its own: `docs/providers/kiro.md` says how that was tried.
 const SEVERAL: [(Agent, &str); 4] = [
     (Agent::Claude, "CLAUDE_CONFIG_DIR"),
     (Agent::Codex, "CODEX_HOME"),

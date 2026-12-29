@@ -1,13 +1,13 @@
 # An account of a provider is a folder of its own
 
-People can have a work login and a personal login with the same provider. AgentMind gives each added account a name and a folder. It selects that folder with `CLAUDE_CONFIG_DIR` for Claude Code and `CODEX_HOME` for Codex. [Provider settings](../switching.md#accounts-and-conversation-history) can override where credentials and state come from.
+People can have a work login and a personal login with the same provider. AgentMind gives each added account a name and a folder. It selects that folder with `CLAUDE_CONFIG_DIR` for Claude Code and `CODEX_HOME` for Codex. [Provider settings](../providers/README.md) can override where credentials and state come from.
 
 Changed on 29 December 2026: a Claude Code session goes on with another account as the same session, and AgentMind remembers its account ([decision 0033](0033-the-same-session-under-another-account.md)). On the same day Codex followed, and Copilot in a terminal and Grok Build got several accounts ([decision 0040](0040-the-same-session-for-every-provider.md)).
 
 ## How it behaves
 
 - **AgentMind knows an id, the agent, a name and the folder,** in `accounts.json` of its data folder. Never a login, a token or a password. It never opens a login file. The provider's own program signs in, in a terminal in Settings.
-- **It also knows whose login it is,** in `logins.json` beside it, since 27 December 2026: the owner had "Work", "Work 1" and "Work 2" and could not tell them apart. The address comes from the provider's program (`claude auth status --json`, `account/read` of `codex app-server`), and the person's name from `.claude.json`; Codex does not say one. Both are shown in this window only. Since 28 December 2026 the same is kept for [every other provider whose program says it](../switching.md#whose-login-it-is), which has one account here. A person can give an account another name, and the address stays beside it.
+- **It also knows whose login it is,** in `logins.json` beside it, since 27 December 2026: the owner had "Work", "Work 1" and "Work 2" and could not tell them apart. The address comes from the provider's program (`claude auth status --json`, `account/read` of `codex app-server`), and the person's name from `.claude.json`; Codex does not say one. Both are shown in this window only. Since 28 December 2026 the same is kept for [every other provider whose program says it](../agents.md#another-agent-or-another-account), which has one account here. A person can give an account another name, and the address stays beside it.
 - **The account that was there before has no folder.** For it AgentMind sets no variable: Claude Code looks for another entry in the keychain when the variable names its usual folder.
 - **The folder of its transcript says which account a session has.** AgentMind stores no separate account choice per session. Whoever starts, asks, stops or reads takes the folder from the transcript path.
 - **Environment credentials can override a login.** For an added account AgentMind removes the [token variables it knows](../../crates/messaging/src/accounts.rs). For the usual one Settings names the variable.
@@ -22,7 +22,7 @@ Changed on 29 December 2026: a Claude Code session goes on with another account 
 - **Tokens in AgentMind that it hands to the programs:** rejected. It would have to keep logins, and Anthropic does not allow other programs to.
 - **One folder in which only the login is another one, by links:** rejected. T3 Code does that for Codex, and Codex replaces the links with files.
 - **Going on by itself with the account that has credit left:** rejected. The conversation would go to another organization without a word, and no provider's terms clearly allow it.
-- **Several accounts of every provider:** deferred. Kiro and Grok Build have such a folder too. Copilot has saved accounts in its CLI and SDK. OpenCode activates one account per integration on its shared server. See the [evidence for each agent](../switching.md#accounts-and-conversation-history).
+- **Several accounts of every provider:** deferred. Kiro and Grok Build have such a folder too. Copilot has saved accounts in its CLI and SDK. OpenCode activates one account per integration on its shared server. See the [evidence for each agent](../providers/README.md).
 
 ## Consequences
 

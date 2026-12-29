@@ -1,6 +1,6 @@
 # AgentMind
 
-A native app, in Rust, that shows every coding agent session on a team's computers, sends follow-ups to them, and keeps a shared knowledge graph. Taking over? Start with `docs/continue.md`. For what exists and what does not, read `docs/product.md`.
+A native app, in Rust, that shows every coding agent session on a team's computers, sends follow-ups to them, and keeps a shared knowledge graph. Taking over? Start with `docs/continue.md`. **`docs/README.md` names the page to read for your task.** For what exists and what does not, read `docs/product.md`.
 
 ## Layout
 
@@ -15,7 +15,7 @@ A native app, in Rust, that shows every coding agent session on a team's compute
 | `crates/cli/` | The `agentmind` command |
 | `site/` | The website for early access, with Astro: no TypeScript |
 
-`docs/architecture.md` explains how they fit together. Read `docs/agents.md` before you touch the reader or follow-ups, and `docs/design.md` before you touch the window.
+`docs/architecture.md` explains how they fit together. Read `docs/agents.md` and the page of the provider in `docs/providers/` before you touch the reader or follow-ups, and `docs/design.md` and the page of the part in `docs/window/` before you touch the window.
 
 ## Commands
 
@@ -40,7 +40,7 @@ A native app, in Rust, that shows every coding agent session on a team's compute
 ## Before you finish
 
 - Update the status on the product page and in the issue you worked on.
-- Record a hard-to-reverse choice in `docs/adr/`, a new word in `GLOSSARY.md`, and a surprise about an agent in `docs/agents.md`.
+- Record a hard-to-reverse choice in `docs/adr/`, a new word in `GLOSSARY.md`, and a surprise about an agent on its page in `docs/providers/`. What works with a provider now, and why not, goes into the table in `docs/providers/README.md`. The rules for writing a page are at the end of `docs/README.md`.
 
 ## Agent skills
 

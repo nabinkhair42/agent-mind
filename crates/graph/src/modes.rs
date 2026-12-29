@@ -1,4 +1,4 @@
-//! `docs/modes.md` says where each of them comes from, and which agents take one from AgentMind.
+//! `docs/providers/` says where each of them comes from, and which agents take one from AgentMind.
 
 use crate::ingest::Agent::{self, Antigravity, Claude, Codex, Copilot, Cursor, Grok, Kiro};
 use crate::models::is_id;

@@ -1,4 +1,4 @@
-//! The format is read from Cline's public source, see `docs/agents.md`, and was never tried with a real Cline.
+//! The format is read from Cline's public source, see `docs/providers/cline.md`, and was never tried with a real Cline.
 //!
 //! A conversation is one JSON document that is written anew after every step. `open` gives it as rows of Claude Code.
 //! One that only grew begins with the same rows, so the reader goes on where it stopped.

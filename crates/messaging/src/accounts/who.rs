@@ -1,5 +1,5 @@
 //! Whose login an agent works with, in the words of its own program. No login file is opened, no model answers, and nothing
-//! that holds a token is asked for. `docs/switching.md` has the source of each answer.
+//! that holds a token is asked for. `docs/providers/` has the source of each answer.
 
 use super::{Own, Who, enter, status};
 use crate::agents::{Cut, QUICK, ask_codex, run_set, talk};

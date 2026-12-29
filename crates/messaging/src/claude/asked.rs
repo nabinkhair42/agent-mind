@@ -1,5 +1,6 @@
 //! What Claude Code asks the person, as the mod passes it on, and the decision that the mod gives back. Both are read from
-//! the same question, once where a page shows it and once beside the mod: `docs/agents.md` has the forms.
+//! the same question, once where a page shows it and once beside the mod. What surprised is in
+//! `docs/providers/claude-code.md`.
 
 use agentmind::live::{Answer, AskedQuestion, Choice, Permission, permission};
 use serde_json::{Value, json};

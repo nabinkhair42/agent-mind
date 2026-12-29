@@ -1,0 +1,35 @@
+# Right panel
+
+[The rules](../design.md) hold here too. It is closed when a session is first opened, and then remembers the person's choice, its width and its open tabs. At first only Changes is open. Closing a tab ends nothing, also not what runs in a terminal. No shell starts by itself. While the device of a session is offline, what a tab had read stays, with a line that says so. A number that is only the most that is listed has a plus, "500+". In a narrow panel the tabs show only their icons.
+
+## Changes
+
+- All files stand below each other in one scroll. From 680 px on, a list of the changed files stands beside them. It never shows other files of the project.
+- The menu chooses the session's files, everything uncommitted, or the whole branch. **"This session" shows the files it edited from the state before its first commit**, also when that work is already on the default branch. So others' later work in these files is part of it, and the menu says so.
+- **When git finds nothing, the panel never claims that a session changed nothing** if AgentMind knows of its edits. It takes them from the conversation and says so.
+- When the folder is gone, commits and changes are read from the main checkout, if that is known.
+- Long and generated files are closed at first and say so.
+- Keys: J and K for files, N and P for changes, T to find a file, X to close one, Shift X to close all, W to wrap, S for side by side.
+
+## Commits, agents and files
+
+- An open commit, agent or file has the same row on top: back, its title, and what is short and matters.
+- **Files** is the session's folder as a tree, to read only. It leaves out what git ignores. Markdown shows as in the conversation, but at a named line the source comes first. On a teammate's device files that can hold keys are not there.
+- **Agents** lists those that work on top, with what they do now. Finished ones are one row that opens. One without a recorded end is "unfinished", never "unknown". An agent's instructions stand in a grey box, "From the session", because no person wrote them. It takes no follow-ups.
+
+## Terminal
+
+The person's own shell and nothing else ([decision 0023](../adr/0023-terminal.md)). The 16 colors have a set for each look, all readable. Bold is brighter, not thicker. After the last `exit` the panel goes back to Changes. A shell that cannot start says so with "Try again". Run types into the terminal in front when its prompt is empty, and else opens one more. For a session on another device of the person a line says "On" with its name ([decision 0035](../adr/0035-a-terminal-on-my-other-device.md)).
+
+## Talks
+
+The exchanges of a session with other sessions, on the page of both ([decision 0036](../adr/0036-two-sessions-talk.md)). Only a session that has any has the tab. What goes on comes first. An open one shows all messages, those of this session at the right. **None is blue, because no person wrote them.** Finished work ends with the last answer, the commits and the files. A person writes nothing there. They can remove a message that waits, or end the exchange, and both ask first.
+
+## Side chat
+
+A person asks something about the session, also while it works, and a copy of it answers. The session does not hear of it. One question runs at a time, and Stop ends it. "Add to message" puts the answer as a quote into the prompt box and sends nothing. The empty tab says once that each question costs credit. For an agent that cannot answer on the side, one line says so and what works.
+
+## Background and Context
+
+- **Background** has what the agent runs beside its work: "Running" with a button that ends a command, and "Finished" with what each printed. One that cannot be ended alone has no button, and says why. For an agent that does not tell, one sentence stands in place of the list. It is there for the person's own other device too, and not for a teammate's session.
+- **Context** shows how full the window is, a map of its parts, and what each answer added. It is the one place with a color for each kind, because nine greys cannot be told apart. The colors are tested for people who do not see every color, a name stands with each, and red is not among them, because it means an error. One sentence says that the total is the agent's and the parts are worked out.

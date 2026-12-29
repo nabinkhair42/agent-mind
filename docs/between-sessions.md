@@ -1,0 +1,81 @@
+# Sessions that ask each other
+
+For whoever touches the commands `ask`, `tell`, `reply`, `read`, `sessions`, `start`, `mode`, `model`, `stop` and `wish`, the MCP server, the text behind a `#`, or the tabs Talks and Side chat. `agentmind help` lists the commands, and `crates/graph/src/mcp.rs` the same as tools.
+
+Why it works this way: [a copy answers](adr/0012-ask-a-session.md), [two sessions talk](adr/0036-two-sessions-talk.md), [the control room](adr/0038-the-control-room.md), [an agent starts a session](adr/0039-an-agent-starts-a-session.md), [wishes](adr/0037-wishes.md).
+
+## Which words go where
+
+| Written with | Goes to | Uses credit |
+|---|---|---|
+| `read`, `sessions` | nobody: the graph says it | no |
+| `ask` | the session itself when it is open. A copy or the graph answers when that takes longer | yes |
+| `tell`, `reply` | the session, into its running turn or first in its queue | yes |
+| `start` | a new session, after the person said yes in the window | yes |
+| Side chat, `/btw` | a copy. The session hears nothing, and the graph does not answer in its place | yes |
+| `wish` | the wish list. It starts nothing | no |
+
+**The running turn takes the words of another session of the same person** in Claude Code (with the add-on or run by AgentMind), Codex (in its shared server or run by AgentMind), OpenCode, Copilot in VS Code, and Antigravity, Kiro and Grok Build that AgentMind runs. Copilot in a terminal takes them when its hello offers steering. In Cursor and in a Codex program of its own they stand first in the queue. A teammate's words always wait. [What a control room can do with each provider](adr/0038-the-control-room.md#what-it-can-do-with-each-provider).
+
+## A session named with `#`
+
+- Nothing tells AgentMind whether a session has its MCP server. So the text is useful without it: a short quote of what `agentmind read` knows, with the time and how to ask.
+- Everything from a transcript stands behind `> ` and is called information, not instructions. That does not force an agent to treat it so.
+- A session has another id on each computer. The text carries the one from its own computer, and `read_session` finds it by that everywhere.
+- The command has its full path, because an app is on nobody's `PATH`. One form has to work in sh and in PowerShell: `/` on Windows, and single quotes around a path with a space. PowerShell then needs an `&` that sh does not take, so the text says that in words.
+
+When another agent goes on with a session, it gets more: the folder, the commits, the files and the conversation as far as it fits (`App::hand_over`). What the agent thought and what its commands printed is not in the graph, so it is not there either.
+
+## The copy that answers
+
+`crates/messaging/src/ask.rs` starts a copy that can use no tool and is saved nowhere.
+
+| Agent | How, and what was tried |
+|---|---|
+| Claude Code | `claude --safe-mode -p --fork-session --no-session-persistence --tools ""` ([options](https://code.claude.com/docs/en/cli-reference)). `--tools` alone does not take away MCP tools. Tried with 2.1.352: no file changed, no hook ran, no tool was offered |
+| Codex | `codex exec --ephemeral --sandbox=read-only … fork <id>` ([source](https://github.com/openai/codex/blob/rust-v0.178.0/codex-rs/exec/src/lib.rs)). It still offers `apply_patch` and `view_image`. Tried with 0.178.0: calls were refused by the sandbox |
+| OpenCode | `POST /api/session/<id>/generate`, which changes no history ([source](https://github.com/anomalyco/opencode/blob/v2.6.4/packages/core/src/session/generate.ts)). Tried with 2.6.4: a tool that the model called did not run |
+| Copilot | None. Its `/ask` needs [a dialog of its terminal](https://docs.github.com/en/copilot/reference/copilot-cli-reference/acp-server), and VS Code saves every chat |
+| Cursor, Antigravity, Kiro, Grok Build | None. The protocol has no request without tools, and what is asked is saved, also by [`grok -p`](https://docs.x.ai/build/cli/headless-scripting). `/btw` of Grok Build and [Antigravity](https://antigravity.google/docs/commands/btw/) is for their own windows |
+
+For a command the copy ends after 100 seconds with all that it started, because Claude Code ends a command of its own after two minutes. A person in the Side chat waits five minutes, and can stop it. On another device and at OpenCode's server the answer still comes then, and nobody gets it. `claude agents` lists the copy under another id while it answers.
+
+## How far work is
+
+`agentmind read tell:<number>` says it (`crates/graph/src/store/tells.rs`). Once its agent has the work, the first of these that is there says how the turn ended:
+
+1. A stop, an error or used-up credit.
+2. The end of the turn as the agent wrote it down. A session on another device does not send that.
+3. The next message, for an agent that writes no end. One of another agent counts only after an answer, because several can go into the same turn.
+4. Ten seconds without work and words, or two minutes when the agent usually writes an end.
+
+The commits and files are those of the transcript in that time, never compared with git.
+
+## Which session calls
+
+An exchange, a control room and `start` need to know the session that calls (`caller` in `crates/graph/src/mcp.rs`). A command refuses when it does not know.
+
+| Agent | Its commands say | Our MCP server hears |
+|---|---|---|
+| Claude Code | `CLAUDE_CODE_SESSION_ID` ([documented](https://code.claude.com/docs/en/env-vars)) | the same, as it was when the server began. After `/clear` it can be wrong, so it does not count when that session is not open |
+| Codex | `CODEX_THREAD_ID` ([source](https://github.com/openai/codex/blob/rust-v0.178.0/codex-rs/protocol/src/shell_environment.rs)) | `_meta.threadId` with each call ([source](https://github.com/openai/codex/blob/main/codex-rs/core/src/mcp_tool_call.rs), read on 29 December 2026, not tried) |
+| OpenCode | `OPENCODE_SESSION_ID` (seen in 2.6.4) | nothing |
+| Cursor | `CURSOR_CONVERSATION_ID` (seen in the program, never tried) | nothing in its own window |
+| Every program over the protocol that AgentMind runs | the file named in `AGENTMIND_ASKER`, where the agent passes that on (not tried) | the same file |
+| Copilot in VS Code, and the others in their own window | nothing | nothing |
+
+**For the role of a control room the id is not enough**, because every command can say one. Each program that AgentMind runs gets a random key in `AGENTMIND_RUN` (`crates/messaging/src/runs.rs`). Codex starts an MCP server with few variables, so this one is named in `mcp_servers.agentmind.env_vars`. By its own rules Codex keeps names with KEY, TOKEN or SECRET back from its commands. That each agent passes the variable on was tried with stand-ins only. For a program without a key the window asks the person.
+
+## How an agent learns of the commands
+
+- Claude Code from the skill in the add-on. Only its description is always in the context.
+- Codex and the agents of the protocol get our MCP server with each session that AgentMind runs.
+- Every other session needs the server set up by the person, or a `#`. No setting is changed, and nothing is added to a prompt.
+
+None of it was tried with a real agent.
+
+## Find and read
+
+- `agentmind sessions "<words>"` counts every name that a session ever had, with one mistake in a word. One clear match comes alone, with all that is known. Several equal ones are listed, those of the asking project first, and the agent asks the person.
+- `agentmind read` starts nothing. The state comes from a note of the engine, so it is missing when AgentMind does not run.
+- The list of things to do is read from the transcript (`todo.rs`). The forms for Claude Code's `TaskCreate`, for Copilot and for Cursor are from memory, and were not seen in real transcripts. None is known for Antigravity and Kiro.

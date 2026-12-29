@@ -1,0 +1,51 @@
+# Sidebar and window
+
+[The rules](../design.md) hold here too. A sidebar on the left and one page beside it. The board is the first page.
+
+## Sidebar
+
+From the top: New task, Search, Board, the pinned sessions, each project as a folder with its sessions, and at the bottom the user control.
+
+- A session shows its title, and a mark only when it works, needs the person, is unread or has failed. A session in a worktree has a folder with a branch beside it.
+- Open sessions and the one on screen always have a row. The latest finished ones fill a project up to five, and "Show more" lists the rest.
+- A click on a project opens its board and folds its sessions, and the next click brings them back. A folded project shows only the mark of the hidden session that matters most: needs the person, unread, working.
+- At least five projects are listed, and always those with an open session, a pin or the page on screen. Three or more others stand behind "14 more projects". No project changes its place when it is clicked.
+- The buttons of a row show only on the row under the pointer. The plus of a project begins a new task there.
+- Resting on a session opens a card: the whole title, the last message or what it needs, project, worktree, device and agent. What is not known has no line.
+- Closed, the sidebar is gone completely. Its button never moves, and has a blue dot when a session that the page does not show needs the person.
+- **The user control has the name of this computer**, because AgentMind has no accounts of its own. Beside it stand Settings and, only while there is one, the newer version.
+
+## What a person does with a session
+
+One menu, below its title, on a right click and by keyboard: Pin, Rename, Copy, Mark as unread, Fork, "Continue in another agent", "Switch account", "Make this the control room", Open in, Archive, and in red Delete. A session in a worktree also has "Bring work back" and "Remove worktree". One that is open elsewhere has [Continue here](prompt-box.md#continue-here), and one that AgentMind runs has "Let go", which asks only when something would end with it.
+
+- **Pinned** sessions stand above the projects, the newest pin last, and not a second time below their project. They stay when they finish.
+- **Archive** takes a session out of the sidebar, the board and every count, and deletes nothing. It comes back when something happens in it. Search still finds it. A session that works or needs the person cannot be archived.
+- **Unread** is a session of this computer that finished while the person looked elsewhere. A teammate's session gets the dot only by hand, or each of their answers would call this person.
+- **Rename** counts on this computer only. An empty name brings the agent's title back.
+- "Open in" marks the folder in the file manager and does not open it, because a folder on a Mac can be a program.
+- **"Switch account"** lists every other account and chooses it for the next message, as the menu of the prompt box does. It sends nothing. Where a provider has one account at a time, the row is dimmed and says so.
+- **The control room** ([decision 0038](../adr/0038-the-control-room.md)) asks first, with two switches that are off: all projects, and modes without checks. Then the row reads "Take back the control room" and asks nothing. A small network sign on the card and beside the title shows it.
+- The menu of a project has Archive all, which leaves out what works or needs the person and can be undone, and in red Delete all, for this device only.
+
+## Tabs
+
+- Every session that is opened gets a tab, in the order in which they were opened. Only those of one project stand there. Each keeps its page, the text in its box and its right panel.
+- A cross closes the tab, never the session. Cmd+W or Ctrl+W closes what is in front, and on the board the window.
+- At most twelve, and none after a restart.
+- The title of a session is a button with the session menu. Neither provider nor state stand beside it. One that an agent began says "Started by" and the title of that session. Only when an earlier session of the chat still wants something, a quiet button leads to it.
+
+## Search
+
+- Each session stands once: first those whose title matches, then project, device or agent, then those in which something was found, with at most three lines.
+- Enter opens the session at that message, commit or file.
+- New task, the pages of Settings and the looks are found too. "Look for devices" does not start from here, because it shows this computer to the network.
+- Cmd+P or Ctrl+P finds a file of the open session's folder.
+
+## Window
+
+- It opens where it was and as large as it was, and all of it can be seen.
+- When it gets narrow, the sidebar closes first and then opens over the page. In Settings the list of pages stays.
+- **Quit needs Cmd+Q or Ctrl+Q twice within three seconds**, because the agents that AgentMind runs end with it. Quit in a menu quits at once.
+- The menus are the menu bar on a Mac, a row beside the mark on Windows, and none on Linux, because each desktop does it in its own way. A name says what a click does: "Hide Sidebar" or "Show Sidebar".
+- On Linux the desktop says at which side the window's buttons stand. Where it draws a title bar of its own, the app draws none.
