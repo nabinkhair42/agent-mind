@@ -12,9 +12,17 @@ use alacritty_terminal::tty::{self, ChildEvent, EventedPty, EventedReadWrite, Op
 use polling::{Event, PollMode, Poller};
 use std::collections::HashMap;
 use std::ffi::OsString;
+#[cfg(unix)]
+use std::io::Write;
 use std::io::{self, Read};
 use std::path::Path;
 use std::sync::Arc;
+#[cfg(unix)]
+use std::sync::atomic::{AtomicBool, Ordering};
+#[cfg(unix)]
+use std::thread::{self, JoinHandle};
+#[cfg(unix)]
+use std::time::{Duration, Instant};
 use std::{env, fs};
 
 const PIECE: usize = 64 * 1024;
@@ -134,7 +142,12 @@ impl Start<'_> {
             escape_args: true,
             ..Options::default()
         };
-        let pty = Heard { pty: tty::new(&options, self.size.into(), 0)?, heard };
+        let pty = Heard {
+            pty: tty::new(&options, self.size.into(), 0)?,
+            #[cfg(unix)]
+            drain: Drain::default(),
+            heard,
+        };
         let work = EventLoop::new(screen, ear, pty, true, false)?;
         let shell = work.channel();
         // It ends with the shell, or by the message `Shutdown`.
@@ -234,7 +247,63 @@ impl Drop for Out {
 /// The library keeps what it reads to itself, so this stands between the two.
 struct Heard<F> {
     pty: tty::Pty,
+    /// After `pty`, so that it stops only once the shell is gone.
+    #[cfg(unix)]
+    drain: Drain,
     heard: F,
+}
+
+/// Sees the shell out, because the library waits for it on the thread that read what it printed. An exiting shell waits
+/// until that is read. And the bash 3.2 of a Mac only notes a hang-up that comes at the wrong moment, and goes on waiting
+/// for a key. Both kept it until AgentMind quit.
+#[cfg(unix)]
+#[derive(Default)]
+struct Drain(Option<(Arc<AtomicBool>, JoinHandle<()>)>);
+
+#[cfg(unix)]
+impl Drain {
+    fn start(&mut self, mut terminal: fs::File) {
+        let stop = Arc::new(AtomicBool::new(false));
+        let stopped = stop.clone();
+        let thread = thread::spawn(move || {
+            let mut lost = [0; PIECE];
+            let mut knocked = Instant::now();
+            // Asked before each piece, because a program that ignores the hang-up can print without end.
+            while !stopped.load(Ordering::Relaxed) {
+                // The key that bash waits for. A NUL runs nothing, also behind half a command.
+                if knocked.elapsed() > Duration::from_millis(50) {
+                    let _ = terminal.write(&[0]);
+                    knocked = Instant::now();
+                }
+                match terminal.read(&mut lost) {
+                    Ok(1..) => {}
+                    Err(e) if e.kind() == io::ErrorKind::WouldBlock => thread::sleep(Duration::from_millis(5)),
+                    _ => break,
+                }
+            }
+        });
+        self.0 = Some((stop, thread));
+    }
+}
+
+#[cfg(unix)]
+impl Drop for Drain {
+    fn drop(&mut self) {
+        if let Some((stop, thread)) = self.0.take() {
+            stop.store(true, Ordering::Relaxed);
+            let _ = thread.join();
+        }
+    }
+}
+
+#[cfg(unix)]
+impl<F> Drop for Heard<F> {
+    fn drop(&mut self) {
+        match self.pty.file().try_clone() {
+            Ok(terminal) => self.drain.start(terminal),
+            Err(e) => eprintln!("agentmind: a shell may run on until AgentMind quits: {e}"),
+        }
+    }
 }
 
 impl<F: FnMut(&[u8])> Read for Heard<F> {
@@ -310,5 +379,70 @@ mod tests {
         assert_eq!((args[0].as_str(), more[1].0.as_str()), ("--init-file", "AGENTMIND_LOGIN"));
         assert_eq!(of("/opt/PowerShell/pwsh", false).0[0], "-NoExit");
         fs::remove_dir_all(files).unwrap();
+    }
+
+    /// Real shells of the system, in a made-up home. Only programs that these started are ever signalled.
+    #[cfg(unix)]
+    #[test]
+    fn closing_a_terminal_ends_its_shell() {
+        use std::sync::mpsc;
+        use std::time::{Duration, Instant};
+        let runs = |pid: u32| {
+            let state = std::process::Command::new("ps").args(["-o", "stat=", "-p", &pid.to_string()]).output();
+            state.is_ok_and(|ps| ps.status.success() && !ps.stdout.starts_with(b"Z"))
+        };
+        let gone = |pid| {
+            let until = Instant::now() + Duration::from_secs(5);
+            while runs(pid) && Instant::now() < until {
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            !runs(pid)
+        };
+        for shell in ["/bin/bash", "/bin/zsh"].into_iter().filter(|shell| Path::new(shell).exists()) {
+            let home = env::temp_dir().join(format!("agentmind-end-{}{}", std::process::id(), shell.replace('/', "-")));
+            fs::create_dir_all(&home).unwrap();
+            let own = home.to_string_lossy().into_owned();
+            let names = ["HOME", "AGENTMIND_ZDOTDIR", "BASH_SILENCE_DEPRECATION_WARNING"];
+            let more = names.map(|name| (name.into(), own.clone()));
+            let size = Size { columns: 80, lines: 24, cell: (1, 1) };
+            let start = Start { folder: &home, more: more.to_vec(), size, data: &home, mark: "m" };
+            let screen = Arc::new(FairMutex::new(Term::new(Config::default(), &size, VoidListener)));
+            let (says, said) = mpsc::channel();
+            let to = start
+                .shell(Some(shell), screen, VoidListener, move |bytes| {
+                    let _ = says.send(bytes.to_vec());
+                })
+                .unwrap();
+            let line = "set +H\nsleep 60 & a=$!; nohup sleep 60 >/dev/null 2>&1 & b=$!; echo @$$,$a,$b@\n";
+            to.send(Msg::Input(line.as_bytes().into())).unwrap();
+            let (mut all, until) = (String::new(), Instant::now() + Duration::from_secs(20));
+            let pids: Vec<u32> = loop {
+                let found = all.split('@').find_map(|part| {
+                    let pids: Vec<u32> = part.split(',').filter_map(|pid| pid.parse().ok()).collect();
+                    (pids.len() == 3).then_some(pids)
+                });
+                if let Some(pids) = found {
+                    break pids;
+                }
+                let more = said
+                    .recv_timeout(until.saturating_duration_since(Instant::now()))
+                    .unwrap_or_else(|_| panic!("{shell}: {all:?}"));
+                all.push_str(&String::from_utf8_lossy(&more));
+            };
+            // Not before `nohup` has become `sleep`: until then a hang-up still ends it.
+            let comm = || std::process::Command::new("ps").args(["-o", "comm=", "-p", &pids[2].to_string()]).output();
+            while !comm().unwrap().stdout.ends_with(b"sleep\n") {
+                assert!(Instant::now() < until, "{shell}: nohup did not start");
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            to.send(Msg::Shutdown).unwrap();
+            let ended = [gone(pids[0]), gone(pids[1]), !runs(pids[2])];
+            for pid in pids.into_iter().filter(|pid| runs(*pid)) {
+                let _ = std::process::Command::new("kill").args(["-9", &pid.to_string()]).status();
+            }
+            fs::remove_dir_all(&home).unwrap();
+            // The shell and what it runs behind end, what the person set apart with nohup does not.
+            assert_eq!(ended, [true, true, false], "{shell}");
+        }
     }
 }
