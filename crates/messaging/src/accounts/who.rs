@@ -1,8 +1,8 @@
 //! Whose login an agent works with, in the words of its own program. No login file is opened, no model answers, and nothing
 //! that holds a token is asked for. `docs/switching.md` has the source of each answer.
 
-use super::{Own, Who, status};
-use crate::agents::{Cut, QUICK, ask_codex, run, talk};
+use super::{Own, Who, enter, status};
+use crate::agents::{Cut, QUICK, ask_codex, run_set, talk};
 use crate::{Agent, Homes, Res, acp, opencode};
 use agentmind::secrets::clean;
 use agentmind::store::clip;
@@ -17,18 +17,18 @@ pub fn who(homes: &Homes, agent: Agent, own: Own) -> Res<Option<Who>> {
         Agent::Cursor | Agent::Grok => {
             // Grok Build would look for a new version of itself first.
             let args: &[&str] = if agent == Agent::Grok { &["--no-auto-update", "whoami"] } else { &["status"] };
-            let said = asked(agent, &[args, &["--format", "json"]].concat())?;
+            let said = asked(agent, own, &[args, &["--format", "json"]].concat())?;
             // Version 1 of Grok Build does not know the command.
             let said = serde_json::from_str(&said.out).unwrap_or_default();
             account(&said).ok_or_else(|| silent(agent))
         }
         Agent::Kiro => {
-            let said = asked(agent, &["whoami"])?;
+            let said = asked(agent, None, &["whoami"])?;
             Ok(said.ok.then(|| written(&said.out)))
         }
         // It only says whether, not who.
-        Agent::Antigravity => Ok(asked(agent, &["login", "--status"])?.ok.then(Who::default)),
-        Agent::Copilot => github(),
+        Agent::Antigravity => Ok(asked(agent, None, &["login", "--status"])?.ok.then(Who::default)),
+        Agent::Copilot => github(own),
         Agent::Cline => Err(silent(agent)),
     }
 }
@@ -37,9 +37,13 @@ fn silent(agent: Agent) -> crate::Error {
     format!("{} does not say who is signed in.", acp::name(agent).unwrap_or("This agent")).into()
 }
 
-fn asked(agent: Agent, args: &[&str]) -> Res<crate::agents::Output> {
+fn asked(agent: Agent, own: Own, args: &[&str]) -> Res<crate::agents::Output> {
     let program = acp::place(agent).ok_or_else(|| silent(agent))?;
-    run(&program, args, Some(&std::env::temp_dir()), QUICK)
+    let set = |command: &mut std::process::Command| {
+        enter(command, agent, own);
+        command.current_dir(std::env::temp_dir());
+    };
+    run_set(&program, args, &set, QUICK)
 }
 
 fn with_folder(agent: Agent, own: Own) -> Res<Option<Who>> {
@@ -97,17 +101,22 @@ fn connected(integrations: &[Value]) -> Option<Who> {
 }
 
 /// Copilot in the terminal says it to programs that use its public SDK, not over the Agent Client Protocol.
-fn github() -> Res<Option<Who>> {
+fn github(own: Own) -> Res<Option<Who>> {
     let args = ["--headless", "--no-auto-update", "--stdio"];
     let row = |id: u8, method: &str| json!({ "jsonrpc": "2.0", "id": id, "method": method, "params": {} });
     let asks = [row(0, "connect"), row(1, "auth.getStatus")];
-    let mut said = talk((Agent::Copilot, None), &args, &asks, QUICK, Cut::Counted, |row| row["id"] == 1)?;
-    signed_in(&said["result"].take()).ok_or_else(|| silent(Agent::Copilot))
+    let mut said = talk((Agent::Copilot, own), &args, &asks, QUICK, Cut::Counted, |row| row["id"] == 1)?;
+    signed_in(&said["result"].take(), own.is_some()).ok_or_else(|| silent(Agent::Copilot))
 }
 
-fn signed_in(said: &Value) -> Option<Option<Who>> {
+/// Where nobody signed in Copilot takes the login of GitHub's own program, `gh`. That is the one of the usual account, so for
+/// an `added` one it is none.
+fn signed_in(said: &Value, added: bool) -> Option<Option<Who>> {
     let name = plain(said["login"].as_str().unwrap_or_default());
-    said["isAuthenticated"].as_bool().map(|signed_in| signed_in.then_some(Who { name, email: String::new() }))
+    let lent = added && said["authType"] == "gh-cli";
+    said["isAuthenticated"]
+        .as_bool()
+        .map(|signed_in| (signed_in && !lent).then_some(Who { name, email: String::new() }))
 }
 
 #[cfg(test)]
@@ -132,8 +141,9 @@ mod tests {
         let shop = "Logged in with IAM Identity Center (https://shop.test/start)\n";
         assert_eq!(Some(written(shop)), is("IAM Identity Center", ""));
 
-        assert_eq!(signed_in(&json!({ "isAuthenticated": true, "login": "ana-lee" })), Some(is("ana-lee", "")));
-        assert_eq!(signed_in(&json!({ "isAuthenticated": false })), Some(None));
+        let gh = json!({ "isAuthenticated": true, "authType": "gh-cli", "login": "ana-lee" });
+        assert_eq!([signed_in(&gh, false), signed_in(&gh, true)], [Some(is("ana-lee", "")), Some(None)]);
+        assert_eq!(signed_in(&json!({ "isAuthenticated": false }), false), Some(None));
     }
 
     #[test]

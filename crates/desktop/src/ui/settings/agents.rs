@@ -50,8 +50,8 @@ impl Agents {
                 this.accounts.iter().for_each(|(_, accounts)| accounts.update(cx, |accounts, cx| accounts.back(cx)));
             }
         });
-        let say = Agent::ALL.into_iter().filter(|agent| *agent != Agent::Cline);
-        let accounts = say.map(|agent| (agent, cx.new(|_| Accounts::new(shared.clone(), agent)))).collect();
+        let accounts =
+            Agent::ALL.into_iter().map(|agent| (agent, cx.new(|_| Accounts::new(shared.clone(), agent)))).collect();
         let mut this = Self {
             shared,
             sessions,
@@ -304,13 +304,5 @@ impl Render for Agents {
             .w_full()
             .child(heading(Page::Agents, cx))
             .child(v_flex().gap(theme::NEAR).children(here).children(last))
-            .child(
-                div()
-                    .pt(theme::NEAR)
-                    .px(theme::NEAR)
-                    .text_size(theme::SMALL)
-                    .text_color(cx.theme().muted_foreground)
-                    .child("Only Claude Code and Codex can have two accounts here at the same time."),
-            )
     }
 }

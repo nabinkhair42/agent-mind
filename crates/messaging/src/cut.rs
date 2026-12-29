@@ -2,7 +2,7 @@
 //! there, so the session itself stays whole (`docs/adr/0015-a-copy-goes-on.md`). The new words wait in the queue of the
 //! copy, so what holds there for rights, pictures and the model holds here too.
 
-use crate::accounts::{self, Own};
+use crate::accounts;
 use crate::agents::ask_codex;
 use crate::ask::run;
 use crate::delivery::with_pictures;
@@ -107,7 +107,6 @@ fn cut(store: &Store, homes: &Homes, message: &Message, text: &str, choice: &Cho
         .into());
     }
     let account = accounts::of(&homes.data, Path::new(&message.path))?;
-    let own = account.as_ref().map(|account| &*account.folder);
     let (copy, transcript) = match agent {
         Agent::Claude => {
             if !has_transcript(store, message.session)? {
@@ -120,7 +119,7 @@ fn cut(store: &Store, homes: &Homes, message: &Message, text: &str, choice: &Cho
                 None => return start_in(store, homes, agent, &folder, account.as_ref(), text, choice),
             }
         }
-        Agent::Codex => codex_copy(store, homes, message, own, ends)?,
+        Agent::Codex => codex_copy(store, homes, message, ends)?,
         Agent::OpenCode => {
             let (db, id) = message.path.rsplit_once('#').ok_or(GONE)?;
             let before = if ends == Ends::Before {
@@ -170,18 +169,25 @@ fn goes_on_in(
     Ok(copy)
 }
 
-/// Of a session of Claude Code, with all that was said.
+/// Of a session of Claude Code or Codex, with all that was said.
+#[expect(clippy::too_many_arguments, reason = "each says something else about the one copy")]
 pub(crate) fn whole(
     store: &Store,
     homes: &Homes,
+    agent: Agent,
     session: &str,
-    path: &Path,
+    path: &str,
     folder: &Path,
     text: &str,
     choice: &Choice,
 ) -> Res<String> {
-    let (copy, transcript) = claude_copied(homes, session, path, folder, None)?;
-    goes_on_in(store, Agent::Claude, copy, Some(transcript), text, choice)
+    let (copy, transcript) = if agent == Agent::Codex {
+        codex_copied(homes, session, path, Value::Null)?
+    } else {
+        let (copy, transcript) = claude_copied(homes, session, Path::new(path), folder, None)?;
+        (copy, Some(transcript))
+    };
+    goes_on_in(store, agent, copy, transcript, text, choice)
 }
 
 fn row(message: &Message, path: &Path) -> Res<(u64, Value)> {
@@ -286,7 +292,7 @@ fn claude_copied(
 }
 
 /// Codex cuts only between two turns.
-fn codex_copy(store: &Store, homes: &Homes, message: &Message, own: Own, ends: Ends) -> Res<(String, Option<PathBuf>)> {
+fn codex_copy(store: &Store, homes: &Homes, message: &Message, ends: Ends) -> Res<(String, Option<PathBuf>)> {
     let path = &steps::file(&message.path).ok_or(GONE)?;
     let start = row(message, path)?.0;
     let turn_of = |row: &Value| {
@@ -322,25 +328,37 @@ fn codex_copy(store: &Store, homes: &Homes, message: &Message, own: Own, ends: E
     let after = |turn: &String| first(path, start, "\"turn_id\"", |row| turn_of(row).filter(|next| next != turn));
     let (side, gone) =
         if ends == Ends::Before { ("beforeTurnId", Some(turn.clone())) } else { ("lastTurnId", after(&turn)?) };
-    let fork = json!({ "threadId": message.session, side: turn, "excludeTurns": true });
-    let answer = ask_codex(own, "thread/fork", Some(fork), LIMIT)?;
-    if let Some(why) = answer["error"]["message"].as_str() {
-        return Err(format!("Codex did not make a copy that ends there: {why}").into());
-    }
-    let thread = &answer["result"]["thread"];
-    let copy = id(&thread["id"])
-        .filter(|copy| copy != message.session)
-        .ok_or("Codex did not say which session the copy is.")?;
-    let transcript = thread["path"].as_str().map(PathBuf::from).filter(|path| path.is_file());
+    let (copy, transcript) = codex_copied(homes, message.session, &message.path, json!({ side: turn }))?;
     if let (Some(transcript), Some(gone)) = (&transcript, &gone)
         && first(transcript, 0, gone, |row| (turn_of(row).as_ref() == Some(gone)).then_some(()))?.is_some()
     {
         return Err("This Codex cannot make a copy that ends there. Update it, then try again.".into());
     }
+    Ok((copy, transcript))
+}
+
+/// `cut` says where it ends. The copy lies beside the first one and has its account. No model is asked, so the login of
+/// that folder sends nothing.
+fn codex_copied(homes: &Homes, session: &str, path: &str, cut: Value) -> Res<(String, Option<PathBuf>)> {
+    let mut fork = json!({ "threadId": session, "excludeTurns": true });
+    cut.as_object().into_iter().flatten().for_each(|(side, turn)| fork[side] = turn.clone());
+    let home = accounts::home(&homes.data, Path::new(path));
+    let answer = ask_codex(home.as_deref(), "thread/fork", Some(fork), LIMIT)?;
+    if let Some(why) = answer["error"]["message"].as_str() {
+        return Err(format!("Codex did not make a copy that ends there: {why}").into());
+    }
+    let thread = &answer["result"]["thread"];
+    let copy =
+        id(&thread["id"]).filter(|copy| copy != session).ok_or("Codex did not say which session the copy is.")?;
+    let transcript = thread["path"].as_str().map(PathBuf::from).filter(|path| path.is_file());
     // While its server ends, the copy counts as open, and Codex would keep the words in a queue that nobody reads.
     let begun = Instant::now();
-    while codex::is_open(own.unwrap_or(&homes.codex), &copy) && begun.elapsed() < LIMIT {
+    while codex::is_open(home.as_deref().unwrap_or(&homes.codex), &copy) && begun.elapsed() < LIMIT {
         std::thread::sleep(Duration::from_millis(50));
+    }
+    if accounts::went_on(&homes.data, Path::new(path)).is_some() {
+        let account = accounts::of(&homes.data, Path::new(path))?;
+        accounts::go_on_with(&homes.data, &copy, account.as_ref().map(|account| &*account.id), None)?;
     }
     Ok((copy, transcript))
 }

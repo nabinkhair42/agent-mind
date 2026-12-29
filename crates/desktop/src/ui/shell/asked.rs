@@ -121,26 +121,30 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        // Its own one again: that gets a quote of it, and has the conversation already.
+        if let Some(own) = session.account.clone().filter(|own| own.id == account) {
+            return self.go_on_as(&session, own, window, cx);
+        }
         let Some(login) =
             self.shared.other_accounts(&session).into_iter().map(|other| other.login).find(|login| login.id == account)
         else {
             return;
         };
-        let (backend, to) = (self.shared.backend.clone(), login.id.clone());
+        let (backend, to, id) = (self.shared.backend.clone(), login.id.clone(), session.id.clone());
         let usual = session.account.as_ref().is_some_and(|account| account.id.is_none());
         let agent = session.agent.filter(|_| usual);
-        let lacks =
-            cx.background_spawn(
-                async move { agent.is_some_and(|agent| backend.lacks_instructions(agent, to.as_deref())) },
-            );
+        let asked = cx.background_spawn(async move {
+            let lacks = agent.filter(|agent| backend.lacks_instructions(*agent, to.as_deref()));
+            (backend.goes_whole(&id), lacks)
+        });
         cx.spawn_in(window, async move |this, cx| {
-            let lacks = lacks.await;
+            let (whole, lacks) = asked.await;
             let _ = cx.update(|window, cx| {
                 window.open_alert_dialog(cx, move |alert, _, cx| {
                     let (this, session, login) = (this.clone(), session.clone(), login.clone());
-                    let mut about = words::other_account(&login.full(), session.agent);
-                    if lacks {
-                        about = format!("{about} {}", words::NO_INSTRUCTIONS);
+                    let mut about = words::other_account(&login.full(), whole);
+                    if let Some(agent) = lacks {
+                        about = format!("{about} {}", words::no_instructions(agent));
                     }
                     let asks = words::go_on_as(&login) + "?";
                     parts::asking(alert, asks, about, "Continue", cx).on_ok(move |_, window, cx| {

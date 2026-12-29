@@ -176,6 +176,12 @@ pub fn rows<T: EventEmitter<Asked>>(from: &Entity<T>, session: &Session, shared:
                     Item { name: name.into(), icon, beside: accounts, ..Item::default() }
                 })
             });
+            let one = session.agent.is_some_and(|agent| words::one_account(agent).is_some());
+            let accounts = accounts.or_else(|| {
+                let (name, icon) = ("Switch account".into(), Some(Box::new(IconName::User.into())));
+                let note = Some(words::ONE_ACCOUNT.into());
+                one.then(|| Row::Item(Item { name, icon, note, off: true, ..Item::default() }))
+            });
             let next = next.map(|_| item(What::HandOver, None, None));
             let on: Vec<Row> = fork.into_iter().chain(accounts).chain(next).collect();
             if !on.is_empty() {

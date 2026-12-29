@@ -233,6 +233,30 @@ fn a_model_that_cannot_be_used_keeps_the_text_until_the_person_decides(cx: &mut 
 }
 
 #[gpui_kit::test]
+fn a_session_that_the_new_account_cannot_read_offers_a_quote(cx: &mut TestAppContext) {
+    let data = std::env::temp_dir().join(format!("agentmind-sealed-{}", std::process::id()));
+    std::fs::create_dir_all(&data).unwrap();
+    let session = |failed: Option<Blocked>| Session {
+        agent: Some(Agent::Codex),
+        account: Some(Login { id: None, name: "Default".into(), given: false, who: Who::default(), empty: false }),
+        failed: failed.map(|why| why.to_string()),
+        id: "session:a".into(),
+        state: State::Ready,
+        ..Session::default()
+    };
+    let (composer, cx) = resting(&data, session(None), cx);
+    for (failed, offers) in [(Some(Blocked::OtherThoughts), 1), (Some(Blocked::OpenElsewhere), 0), (None, 0)] {
+        composer.update(cx, |composer, cx| {
+            composer.session = Some(Arc::new(session(failed)));
+            cx.notify();
+        });
+        cx.run_until_parked();
+        assert_eq!(cx.update(|window, _| window.find_all("New session with a quote").len()), offers, "{failed:?}");
+    }
+    let _ = std::fs::remove_dir_all(data);
+}
+
+#[gpui_kit::test]
 fn another_account_is_offered_only_until_somebody_goes_on(cx: &mut TestAppContext) {
     let data = std::env::temp_dir().join(format!("agentmind-credit-{}", std::process::id()));
     std::fs::create_dir_all(&data).unwrap();

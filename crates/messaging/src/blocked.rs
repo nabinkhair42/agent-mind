@@ -21,6 +21,8 @@ pub enum Blocked {
     BackgroundOff,
     /// It ran in the background before, and would lose what forbids it things.
     OtherRights,
+    /// Its account changed, and the server keeps what the model thought for the organization from before.
+    OtherThoughts,
 }
 
 /// What `Blocked` says where the mod is what is missing. A follow-up can be written all the same, and waits.
@@ -35,7 +37,7 @@ pub const CLAUDE_SILENT: &str = "Claude Code did not say whether it has the Agen
 impl std::error::Error for Blocked {}
 
 impl Blocked {
-    const ALL: [Self; 13] = [
+    const ALL: [Self; 14] = [
         Self::InstallPlugin,
         Self::UpdateClaude,
         Self::RestartSession,
@@ -49,6 +51,7 @@ impl Blocked {
         Self::OpenElsewhere,
         Self::BackgroundOff,
         Self::OtherRights,
+        Self::OtherThoughts,
     ];
 
     /// Also when it is the reason of a failed follow-up. Then the window can offer what helps.
@@ -72,6 +75,7 @@ impl std::fmt::Display for Blocked {
             Self::FolderNotTrusted => "Claude Code does not trust the folder of this session yet. Run claude there once and say yes, then send this again.",
             Self::OpenElsewhere => "This session is open somewhere else, so your message was not added to it. Write there, or close it and send this again.",
             Self::BackgroundOff => "Claude Code's list of sessions is switched off, so AgentMind cannot see whether this one is open. Go on with it in Claude Code.",
+            Self::OtherThoughts => "This account cannot read what the model thought under the one from before. Nothing is lost: switch back, or start a new session with a quote of this one.",
             Self::OtherRights => "Claude Code would give this session more rights than it had. Open it in Claude Code to go on.",
         })
     }

@@ -6,7 +6,7 @@ mod now;
 mod session;
 
 use super::commands::{Said, said};
-use super::{able, elsewhere, goes_on, is_open};
+use super::{Place, able, elsewhere, goes_on, is_open, share_locks};
 use crate::claude::Begins;
 use crate::delivery::{Claimed, given, set_status};
 use crate::line::{self, Line as _};
@@ -22,7 +22,7 @@ pub fn ids() -> Vec<String> {
     line::all::<Session>().iter().map(|session| session.id()).collect()
 }
 
-fn signed_in(home: &Path) -> Res<()> {
+pub(super) fn signed_in(home: &Path) -> Res<()> {
     let own = accounts::codex(home);
     if accounts::signed_in(Agent::Codex, own)? {
         return Ok(());
@@ -39,8 +39,9 @@ fn signed_in(home: &Path) -> Res<()> {
 pub fn start(homes: &Homes, folder: &Path, begins: Begins, text: &str, choice: &Choice) -> Res<String> {
     let home = begins.own.unwrap_or(&homes.codex);
     signed_in(home)?;
+    share_locks(homes, home)?;
     let opens = begins.from.map_or(Opens::New, Opens::Copy);
-    let session = Session::open(&homes.data, home, folder, opens, begins.sender)?;
+    let session = Session::open(&homes.data, &Place::of(home), folder, opens, begins.sender)?;
     line::keep(session.clone());
     let id = session.id();
     let key = crate::local::uuid()?;
@@ -52,7 +53,7 @@ pub fn start(homes: &Homes, folder: &Path, begins: Begins, text: &str, choice: &
 }
 
 /// An error says that nothing was sent, or that nobody knows.
-pub fn go_on(store: &Store, data: &Path, home: &Path, live: &LiveSession, followup: &Claimed) -> Res<()> {
+pub fn go_on(store: &Store, data: &Path, place: &Place, live: &LiveSession, followup: &Claimed) -> Res<()> {
     let Claimed { text, key, choice, .. } = followup;
     let mut runs = line::own::<Session>(&live.session);
     if let Some(session) = runs.as_ref().filter(|session| followup.now && session.busy()) {
@@ -72,11 +73,11 @@ pub fn go_on(store: &Store, data: &Path, home: &Path, live: &LiveSession, follow
         None => {
             let folder = Path::new(&live.cwd);
             able(goes_on(), folder)?;
-            signed_in(home)?;
-            let opened = Session::open(data, home, folder, Opens::Old(&live.session), followup.sender.as_deref());
+            signed_in(&place.login)?;
+            let opened = Session::open(data, place, folder, Opens::Old(&live.session), followup.sender.as_deref());
             // Somebody opened it at this moment, so Codex sees to it that nobody else writes in it.
-            if opened.is_err() && is_open(home, &live.session) {
-                return elsewhere(home, live, text, choice);
+            if opened.is_err() && is_open(&place.home, &live.session) {
+                return elsewhere(place, live, text, choice);
             }
             let session = opened?;
             line::keep(session.clone());

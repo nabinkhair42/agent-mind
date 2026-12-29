@@ -47,17 +47,36 @@ pub fn free_sooner(session: &Session, other: &Login, full: &str, today: &str) ->
 }
 
 /// What the person has to know before another account goes on with a session.
-pub fn other_account(name: &str, agent: Option<Agent>) -> String {
-    let how = match agent {
-        Some(Agent::Claude) => format!("{name} gets the whole conversation"),
-        // There is no way to give Codex a session of another folder.
-        _ => format!("{name} gets a summary of this conversation and its last messages"),
+/// `whole` is as `App::goes_whole` says.
+pub fn other_account(name: &str, whole: bool) -> String {
+    let how = if whole {
+        format!("{name} gets the whole conversation")
+    } else {
+        format!("{name} gets a summary of this conversation and its last messages in a new session")
     };
     format!("{how}, and its organization may be able to read it.")
 }
 
 /// Behind `other_account`, when `App::lacks_instructions` says so.
-pub const NO_INSTRUCTIONS: &str = "Your personal instructions from ~/.claude do not go along.";
+pub fn no_instructions(agent: Agent) -> String {
+    format!("Your personal instructions from ~/.{} do not go along.", agent.name())
+}
+
+/// Beside "Switch account", where `one_account` has the reason.
+pub const ONE_ACCOUNT: &str = "One account at a time";
+
+/// Why an agent has no second account here, and what works instead. `docs/switching.md` has the source of each.
+pub fn one_account(agent: Agent) -> Option<String> {
+    let name = agent.title();
+    Some(match agent {
+        Agent::Claude | Agent::Codex | Agent::Copilot | Agent::Grok => return None,
+        Agent::OpenCode => "OpenCode uses one login for all sessions. Switch it with /connect in OpenCode, and they go on with the new one.".into(),
+        Agent::Cursor | Agent::Antigravity | Agent::Kiro => {
+            format!("{name} keeps one login for this device. Sign in with another one in a terminal, and your sessions go on with it.")
+        }
+        Agent::Cline => "AgentMind only reads the sessions of Cline. Change its account in Cline.".into(),
+    })
+}
 
 /// What a mode without checks means, for the question before it is turned on. `here` is for this device.
 pub fn without_checks(agent: Option<Agent>, here: bool) -> String {

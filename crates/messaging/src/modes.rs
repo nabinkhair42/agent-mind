@@ -28,8 +28,8 @@ pub fn session_modes(store: &Store, homes: &Homes, session: &str) -> Res<Modes> 
             Ok(Modes { at_once, ..claude::choices(&homes.data, session, path) })
         }
         Agent::Codex => {
-            let home = homes.codex_of(&path.to_string_lossy())?;
-            let can = codex::can_choose(&home, session).map_err(|why| why.to_string());
+            let place = homes.codex_of(&path.to_string_lossy())?;
+            let can = codex::can_choose(&place, session).map_err(|why| why.to_string());
             let found = modes(codex::present(path), can.is_ok());
             let open = can.is_err_and(|why| why == codex::ELSEWHERE);
             Ok(if open {

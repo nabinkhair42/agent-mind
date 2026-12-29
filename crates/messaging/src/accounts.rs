@@ -13,18 +13,43 @@ use std::process::Command;
 use std::time::Duration;
 pub use who::who;
 
+/// Why a session does not get another account now.
+pub(crate) const WORKS: &str = "It is still working. Stop it first, or wait until it is done.";
+
 /// None is the account that the agent has anyway.
 pub type Own<'a> = Option<&'a Path>;
 
+/// The account that works on a session, and the one in whose folder it lies. They differ after the person let it go on
+/// with another one.
+#[derive(Clone, Copy, Default, PartialEq)]
+pub(crate) struct Whose<'a> {
+    pub own: Own<'a>,
+    pub home: Own<'a>,
+}
+
+impl<'a> Whose<'a> {
+    pub fn new(own: Own<'a>) -> Self {
+        Self { own, home: own }
+    }
+}
+
 /// Each of these beats the login of every folder. Claude Code: <https://code.claude.com/docs/en/authentication>, Codex:
-/// <https://learn.chatgpt.com/docs/config-file/environment-variables>.
+/// <https://learn.chatgpt.com/docs/config-file/environment-variables>, Copilot: `copilot help environment`, Grok Build: its
+/// guide in `docs/user-guide/02-authentication.md` of its folder.
 fn tokens(agent: Agent) -> &'static [&'static str] {
     match agent {
         Agent::Claude => &["CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_API_KEY"],
         Agent::Codex => &["CODEX_ACCESS_TOKEN", "CODEX_API_KEY", "OPENAI_API_KEY"],
+        Agent::Copilot => &["COPILOT_GITHUB_TOKEN", "GH_TOKEN", "GITHUB_TOKEN"],
+        Agent::Grok => {
+            &["GROK_AUTH", "XAI_API_KEY", "GROK_CODE_XAI_API_KEY", "CURSOR_AUTH_TOKEN", "CURSOR_API_KEY", GROK_LOGIN]
+        }
         _ => &[],
     }
 }
+
+/// The place of its login file alone.
+const GROK_LOGIN: &str = "GROK_AUTH_PATH";
 
 pub(crate) fn enter(command: &mut Command, agent: Agent, own: Own) {
     if let Some((folder, variable)) = own.zip(variable(agent)) {
@@ -35,10 +60,75 @@ pub(crate) fn enter(command: &mut Command, agent: Agent, own: Own) {
     }
 }
 
+/// For a session that began with another account than `whose` (ADR 0034). Codex has a way of its own.
+pub(crate) fn enter_for(command: &mut Command, agent: Agent, Whose { own, home }: Whose) {
+    enter(command, agent, own);
+    // The session stays in its folder, and only the login file is the one of the other account.
+    if agent == Agent::Grok
+        && own != home
+        && let Some(usual) = usual(agent)
+    {
+        command.env("GROK_HOME", home.unwrap_or(&usual));
+        if own.is_some() || std::env::var_os(GROK_LOGIN).is_none() {
+            command.env(GROK_LOGIN, own.unwrap_or(&usual).join("auth.json"));
+        }
+    }
+}
+
+/// Copilot finds a session by its folder, so that one is in both homes: the same files, with what Copilot notes there about
+/// who has it open.
+pub(crate) fn lend(agent: Agent, Whose { own, home }: Whose, session: &str) -> Res<()> {
+    let Some(usual) = usual(agent).filter(|_| agent == Agent::Copilot && own != home) else { return Ok(()) };
+    let [from, to] = [home, own].map(|folder| folder.unwrap_or(&usual).join("session-state").join(session));
+    if to.canonicalize().is_ok_and(|to| from.canonicalize().is_ok_and(|from| from == to)) {
+        return Ok(());
+    }
+    // What is there can only be a link to a folder that is gone: `create` fails for anything else.
+    let _ = std::fs::remove_file(&to).or_else(|_| std::fs::remove_dir(&to));
+    if let Some(folder) = to.parent() {
+        std::fs::create_dir_all(folder)?;
+    }
+    link(&from, &to)
+}
+
+/// A folder that is in two places. On Windows only a junction needs no rights of an administrator, and Rust cannot make
+/// one yet.
+pub(crate) fn link(to: &Path, at: &Path) -> Res<()> {
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(to, at)?;
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        use std::process::Stdio;
+        let mut make = Command::new("cmd");
+        make.raw_arg(format!("/d /c mklink /J \"{}\" \"{}\"", at.display(), to.display()));
+        make.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+        if !make.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).status()?.success() {
+            return Err("Windows could not link the folders of the two accounts.".into());
+        }
+    }
+    Ok(())
+}
+
+/// Whether another account can go on with the session of this transcript itself. Those of Copilot in VS Code belong to the
+/// editor and its login.
+pub fn same_session(transcript: &str) -> bool {
+    let agent = Agent::of_source(transcript);
+    variable(agent).is_some() && (matches!(agent, Agent::Claude | Agent::Codex) || acp::takes(transcript))
+}
+
+/// The folder that the agent has anyway.
+fn usual(agent: Agent) -> Option<PathBuf> {
+    let set = std::env::var_os(variable(agent)?).filter(|folder| !folder.is_empty()).map(PathBuf::from);
+    set.or_else(|| Some(std::env::home_dir()?.join(format!(".{}", agent.name()))))
+}
+
 /// For a terminal, whose shell can only be given more.
 pub fn environment(agent: Agent, folder: &Path) -> Vec<(String, String)> {
     let set = |name: &&&str| std::env::var_os(name).is_some();
-    let none = tokens(agent).iter().filter(set).map(|token| (token.to_string(), String::new()));
+    let login = folder.join("auth.json").to_string_lossy().into_owned();
+    let instead = |token: &str| if token == GROK_LOGIN { login.clone() } else { String::new() };
+    let none = tokens(agent).iter().filter(set).map(|token| (token.to_string(), instead(token)));
     variable(agent).map(|name| (name.into(), folder.to_string_lossy().into_owned())).into_iter().chain(none).collect()
 }
 
@@ -58,12 +148,20 @@ pub fn sign_in(agent: Agent) -> &'static str {
 
 /// Only when the person looks: asking often can end a login.
 pub fn signed_in(agent: Agent, own: Own) -> Res<bool> {
-    Ok(status(agent, own)?.ok)
+    match agent {
+        Agent::Claude | Agent::Codex => Ok(status(agent, own)?.ok),
+        _ => Ok(who(&Homes::default(), agent, own)?.is_some()),
+    }
 }
 
 fn status(agent: Agent, own: Own) -> Res<Output> {
     let args: &[&str] = if agent == Agent::Codex { &["login", "status"] } else { &["auth", "status", "--json"] };
     run_as(agent, own, args, QUICK)
+}
+
+/// The others say nowhere what is left of an account without a session.
+pub fn says_usage(agent: Agent) -> bool {
+    matches!(agent, Agent::Claude | Agent::Codex)
 }
 
 /// In the words of the agent's program, for `agentmind::usage::answered`. No model answers, so it costs nothing.
@@ -94,16 +192,23 @@ pub(crate) fn named<'a>(data: &Path, own: Own, transcript: &'a str, session: &'a
     if home(data, Path::new(transcript)).as_deref() == own { session } else { transcript }
 }
 
-/// Whether Claude Code reads instructions of the person in its `usual` folder, and has none in the one of this account.
-/// From this version on it looks only there (<https://code.claude.com/docs/en/memory>). Can take ten seconds.
-pub fn lacks_instructions(usual: &Path, own: &Path) -> bool {
+/// Whether an agent reads instructions of the person in its `usual` folder, and has none in the one of this account. Codex
+/// has them in the conversation, and Grok Build goes on in the folder of the session. From this version on Claude Code looks
+/// only there (<https://code.claude.com/docs/en/memory>). Can take ten seconds.
+pub fn lacks_instructions(agent: Agent, usual: &Path, own: &Path) -> bool {
+    let names = match agent {
+        Agent::Claude => ["CLAUDE.md", "rules"],
+        Agent::Copilot => ["copilot-instructions.md", "instructions"],
+        _ => return false,
+    };
     let has = |folder: &Path, name: &str| {
         let path = folder.join(name);
         let file = || path.metadata().is_ok_and(|file| file.len() > 0);
         std::fs::read_dir(&path).map_or_else(|_| file(), |mut rules| rules.next().is_some())
     };
-    ["CLAUDE.md", "rules"].iter().any(|name| has(usual, name) && !has(own, name))
-        && !matches!(state_of(Agent::Claude, false), AgentState::Found { version, .. } if older(&version, "2.1.347"))
+    let old =
+        || matches!(state_of(Agent::Claude, false), AgentState::Found { version, .. } if older(&version, "2.1.347"));
+    names.iter().any(|name| has(usual, name) && !has(own, name)) && (agent != Agent::Claude || !old())
 }
 
 /// None is the usual one.
@@ -114,18 +219,5 @@ pub fn chosen(data: &Path, agent: Agent, id: Option<&str>) -> Result<Option<Acco
 
 /// Codex is asked by its folder, which is only named to it where it would take another one.
 pub(crate) fn codex(home: &Path) -> Own<'_> {
-    let usual = std::env::var_os("CODEX_HOME").filter(|folder| !folder.is_empty()).map(PathBuf::from);
-    let usual = usual.or_else(|| Some(std::env::home_dir()?.join(".codex")));
-    (usual.as_deref() != Some(home)).then_some(home)
-}
-
-impl Homes {
-    pub(crate) fn codex_of(&self, transcript: &str) -> Res<PathBuf> {
-        Ok(own(&self.data, Path::new(transcript))?.unwrap_or_else(|| self.codex.clone()))
-    }
-
-    /// The usual one first.
-    pub(crate) fn codexes(&self) -> Vec<PathBuf> {
-        owns(&self.data, Agent::Codex).into_iter().map(|own| own.unwrap_or_else(|| self.codex.clone())).collect()
-    }
+    (usual(Agent::Codex).as_deref() != Some(home)).then_some(home)
 }

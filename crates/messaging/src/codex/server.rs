@@ -2,6 +2,7 @@
 //! app-server proxy` leads there on every system. AgentMind never starts this server, and asks only for sessions that
 //! are open in it.
 
+use super::Place;
 use super::told::{Told, given};
 use crate::accounts::{codex, enter};
 use crate::agents::{launch, read};
@@ -152,9 +153,13 @@ pub fn note_joins(home: &Path, live: &mut [LiveSession]) {
 
 /// The model reads the words after its present step. A command runs to its end, but what the model is writing it begins
 /// again. False means that nothing was sent, because no turn runs in this server or it takes none.
-pub fn join(home: &Path, session: &str, key: &str, text: &str) -> Res<bool> {
+pub fn join(place: &Place, session: &str, key: &str, text: &str) -> Res<bool> {
+    // This server has the login of that home.
+    if place.moved() {
+        return Ok(false);
+    }
     // Until the words leave, every fault means that they go the normal way.
-    let Ok(Some(mut host)) = with(home, session) else { return Ok(false) };
+    let Ok(Some(mut host)) = with(&place.home, session) else { return Ok(false) };
     let turn = last_turn(&mut host, session).unwrap_or_default();
     if turn["status"] != "inProgress" {
         return Ok(false);
@@ -249,8 +254,8 @@ pub fn permit(home: &Path, session: &str, id: &str, answer: &Answer) -> Res<()> 
 
 /// Only for the page on screen: for as long as somebody listens, the server keeps the session open, and no other
 /// program can go on with it.
-pub fn listen(home: &Path, session: &str, tell: &mut Tell) -> Res<bool> {
-    let Some(mut host) = with(home, session)? else { return Ok(false) };
+pub fn listen(place: &Place, session: &str, tell: &mut Tell) -> Res<bool> {
+    let Some(mut host) = with(&place.home, session)? else { return Ok(false) };
     let (mut told, last) = joins(&mut host, session)?;
     let (mut new, mut text) = (told.joined(&last), Vec::new());
     loop {

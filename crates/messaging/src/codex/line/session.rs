@@ -4,7 +4,7 @@
 use super::now::{Note, Now, named};
 use crate::accounts;
 use crate::agents::{QUICK, SLOW, client};
-use crate::codex::{commands, server, transcript};
+use crate::codex::{Place, commands, server, transcript};
 use crate::delivery::UNSURE;
 use crate::line::{Line, Timed};
 use crate::link::{Failed, Link, answer};
@@ -49,12 +49,13 @@ pub struct Session {
 }
 
 impl Session {
-    /// With the account in `home`. Can take a minute.
-    pub fn open(data: &Path, home: &Path, folder: &Path, opens: Opens, sender: Option<&str>) -> Res<Arc<Self>> {
+    /// Can take a minute.
+    pub fn open(data: &Path, place: &Place, folder: &Path, opens: Opens, sender: Option<&str>) -> Res<Arc<Self>> {
+        let lent = if let Opens::Old(id) = opens { place.lend(id)? } else { Vec::new() };
         let mut errors = None;
         let setup = |command: &mut std::process::Command| {
-            command.arg("app-server").args(tools()).current_dir(folder).stderr(Stdio::piped());
-            accounts::enter(command, Agent::Codex, accounts::codex(home));
+            command.arg("app-server").args(tools()).args(&lent).current_dir(folder).stderr(Stdio::piped());
+            accounts::enter(command, Agent::Codex, accounts::codex(&place.login));
             Ok(())
         };
         let (pipe, output) = Pipe::open("codex", &setup, |child| errors = child.stderr.take())?;
@@ -82,7 +83,7 @@ impl Session {
                 reader.news.notify_all();
             }
         });
-        session.begin(home, opens).inspect_err(|_| {
+        session.begin(&place.home, opens).inspect_err(|_| {
             session.close();
         })?;
         Ok(session)

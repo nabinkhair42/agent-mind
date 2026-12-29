@@ -137,7 +137,16 @@ impl Composer {
                 .into_any_element()
         });
         let say = |words: String| Notice { short: words.clone(), whole: words, step: None };
+        let sealed = now.session.failed.clone().filter(|_| now.starting.is_none() && now.session.account.is_some());
+        let sealed = sealed.filter(|why| Blocked::named(why) == Some(Blocked::OtherThoughts));
+        let quote = sealed.as_ref().and(now.session.account.as_ref()).map(|own| {
+            let own = own.id.clone();
+            small_button("New session with a quote", "New session with a quote", cx)
+                .on_click(cx.listener(move |_, _, _, cx| cx.emit(Did::OtherAccount(own.clone()))))
+                .into_any_element()
+        });
         let notice = notice
+            .or_else(|| sealed.map(|why| Notice { short: words::brief(&why), whole: why, step: None }))
             // The follow-up that waits says already that the credit is used up.
             .or_else(|| account.as_ref().filter(|_| held).map(|_| say("Another account can go on".into())))
             .or_else(|| account.as_ref().and_then(|_| words::out_of_credit(&now.session, &self.today)).map(say))
@@ -153,7 +162,7 @@ impl Composer {
                 Some(Notice { short: words::brief(&why), whole: why, step })
             })?;
         let step = notice.step.and_then(|step| self.step_button(step, &now.session, cx));
-        Some(quiet_line(notice, step.into_iter().chain(account).collect(), cx))
+        Some(quiet_line(notice, step.into_iter().chain(quote).chain(account).collect(), cx))
     }
 
     fn doer(&self, now: &Now, cx: &Context<Self>) -> Option<AnyElement> {

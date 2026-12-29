@@ -1,5 +1,5 @@
 //! A stand-in for `codex app-server`, as Codex 0.180.0 talks. What it gets stands in the folder `FAKE`, and a word in a
-//! message says what it does with it. `home` has the sessions.
+//! message says what it does with it. `home` has the login, and the sessions where `sqlite_home` names no other one.
 
 use serde_json::{Value, json};
 use std::fs::{self, File};
@@ -41,6 +41,8 @@ fn context(sandbox: &str) -> Value {
 struct Codex {
     root: PathBuf,
     home: PathBuf,
+    /// Of a session that lies in another home.
+    state: Option<PathBuf>,
     thread: String,
     /// Held for as long as the thread is open.
     lock: Option<File>,
@@ -49,9 +51,14 @@ struct Codex {
 }
 
 impl Codex {
+    fn file(&self, id: &str) -> PathBuf {
+        let lent = self.state.as_ref().map(|state| transcript(state, id)).filter(|file| file.exists());
+        lent.unwrap_or_else(|| transcript(&self.home, id))
+    }
+
     fn write(&self, kind: &str, mut payload: Value, more: &str) {
         payload["type"] = more.into();
-        note(transcript(&self.home, &self.thread), &json!({ "type": kind, "timestamp": time(), "payload": payload }));
+        note(self.file(&self.thread), &json!({ "type": kind, "timestamp": time(), "payload": payload }));
     }
 
     fn tell(&self, method: &str, mut params: Value) {
@@ -119,6 +126,10 @@ impl Codex {
                 let error = json!({ "message": "Reconnecting... waiting for network" });
                 self.tell("error", json!({ "error": error, "willRetry": true }));
             }
+            "sealed" => {
+                let why = json!({ "error": { "code": "invalid_encrypted_content", "message": "Made up" } }).to_string();
+                self.ends("failed", json!({ "message": why, "codexErrorInfo": "other" }));
+            }
             "fails" => self.ends("failed", json!({ "message": "Made-up reason", "codexErrorInfo": "other" })),
             "ask" => {
                 let asks = json!({ "threadId": self.thread, "itemId": "c", "command": "ls", "availableDecisions": ["accept", "cancel"] });
@@ -136,7 +147,8 @@ pub fn app_server(args: &[String], home: PathBuf) {
         eprintln!("Error loading config.toml: made up");
         exit(1);
     }
-    let mut codex = Codex { root, home, thread: String::new(), lock: None, turn: None, turns: 0 };
+    let state = args.iter().find_map(|arg| serde_json::from_str(arg.strip_prefix("sqlite_home=")?).ok());
+    let mut codex = Codex { root, home, state, thread: String::new(), lock: None, turn: None, turns: 0 };
     println!("not JSON");
     for line in std::io::stdin().lock().lines().map_while(Result::ok) {
         let got: Value = serde_json::from_str(&line).unwrap();
@@ -163,6 +175,10 @@ pub fn app_server(args: &[String], home: PathBuf) {
                 opened
             }
             Some("thread/resume") => codex.open(params["threadId"].as_str().unwrap()),
+            Some("thread/read") => {
+                let id = params["threadId"].as_str().unwrap();
+                Ok(json!({ "thread": { "id": id, "path": codex.file(id) } }))
+            }
             Some("thread/settings/update") if params["model"] == "refused" => Err("made up".into()),
             Some("skills/list") => Ok(json!({ "data": [{ "skills": [{ "name": "ship", "enabled": true }] }] })),
             Some("turn/start") => {
@@ -176,7 +192,10 @@ pub fn app_server(args: &[String], home: PathBuf) {
                 Err("no active turn to steer".into())
             }
             Some("turn/interrupt") if params["turnId"].as_str() != codex.turn.as_deref() => Err("another turn".into()),
-            Some(_) => Ok(json!({})),
+            // What a test wrote there.
+            Some(_) => {
+                Ok(fs::read(codex.home.join("says")).map_or(json!({}), |says| serde_json::from_slice(&says).unwrap()))
+            }
         };
         let fine = done.is_ok();
         match done {

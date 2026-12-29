@@ -12,7 +12,7 @@ mod open;
 mod settings;
 mod trust;
 
-use crate::accounts::{Account, Own, WentOn, go_on_with, home, named, own, owns, went_on};
+use crate::accounts::{Account, Own, WORKS, WentOn, go_on_with, home, named, own, owns, went_on};
 use crate::agents::{
     BUILT_IN, agent, claude_choice, claude_rows, claude_sessions as theirs, last_commands, signed_in, works,
 };
@@ -628,7 +628,7 @@ pub fn switch(data: &Path, session: &str, folder: &Path, account: Option<&Accoun
     let own = account.map(|account| &*account.folder);
     goes_on()?;
     if line::ours(session).is_some_and(|session| session.busy() || session.works_behind()) {
-        return Err("It is still working. Stop it first, or wait until it is done.".into());
+        return Err(WORKS.into());
     }
     let pid = line::ours(session).and_then(|session| session.pid());
     let is_open = |row: &Value| row["sessionId"] == session && row["pid"].is_u64() && row["pid"].as_u64() != pid;
