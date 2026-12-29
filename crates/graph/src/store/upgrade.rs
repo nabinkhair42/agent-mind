@@ -83,7 +83,8 @@ pub(super) fn upgrade(conn: &mut Connection) -> Result<()> {
     if tx.execute("INSERT OR IGNORE INTO meta VALUES ('relocated', '1')", [])? > 0 {
         reread_moved(&tx)?;
     }
-    if tx.execute("INSERT OR IGNORE INTO meta VALUES ('letters', '1')", [])? > 0 {
+    // Both have the transcripts of Claude Code read again: for what other sessions wrote, and without what its app wrote.
+    if tx.execute("INSERT OR IGNORE INTO meta VALUES ('letters', '1'), ('host_rows', '1')", [])? > 0 {
         tx.execute_batch("UPDATE source SET size = -1, hash = 0 WHERE path LIKE '%.jsonl' AND path NOT LIKE '%rollout-%' AND path NOT LIKE '%subagents%'")?;
     }
     if tx.execute("INSERT OR IGNORE INTO meta VALUES ('session_folders', '1')", [])? > 0 {

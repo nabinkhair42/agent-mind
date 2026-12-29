@@ -82,10 +82,16 @@ pub(super) fn named(row: &Value, pass: &mut Pass) {
     }
 }
 
+/// Claude's app wrote it by itself, such as the news that other sessions ended. Its `promptSource` is that of a person.
+fn by_host(row: &Value) -> bool {
+    row["hostSaysNotTyped"] == true || row["turnOrigin"] == "host_synthetic"
+}
+
 pub(crate) fn claude_events(row: &Value, pass: &mut Pass) -> Vec<Event> {
     let mut out = Vec::new();
     // Rows from before Claude Code recorded an origin have none. Our mod also hands over follow-ups of teammates.
     let human = |row: &Value| match row["origin"]["kind"].as_str() {
+        _ if by_host(row) => false,
         None | Some("human") => true,
         Some("plugin") => row["origin"]["asUser"] == true || row["origin"]["name"] == "agentmind",
         _ => false,
@@ -106,7 +112,7 @@ pub(crate) fn claude_events(row: &Value, pass: &mut Pass) -> Vec<Event> {
             let queued = &row["attachment"];
             out.extend(letter(queued).filter(|_| !pass.subagent));
             let prompt = queued["type"] == "queued_command" && queued["commandMode"] != "task-notification";
-            if prompt && (human(queued) || pass.subagent) && queued["isMeta"] != true {
+            if prompt && (human(queued) && !by_host(row) || pass.subagent) && queued["isMeta"] != true {
                 out.extend(texts(&queued["prompt"]).filter_map(|text| said("user", unframed(text), true)));
                 with_pictures(&mut out, Agent::Claude, row);
             }

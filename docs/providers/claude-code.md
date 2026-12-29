@@ -20,6 +20,7 @@ The recordings of the real program are in `crates/messaging/tests/real/claude-2.
 
 - Claude Code writes the rows of one answer together, when the answer is done. So without the add-on a long thought shows nothing until it is over.
 - Not every `user` row was typed: summaries, interruptions and tool output use the same type.
+- **Claude's app also writes prompts by itself**, such as `<side-sessions-event>` when other sessions ended. Its row has `hostSaysNotTyped` or `turnOrigin: "host_synthetic"`, but a `promptSource` like that of a person (seen on 29 December 2026). The reader leaves it out. No line stands in its place, because the form of its text is not known.
 - The text of a thought is empty unless the person switched on `showThinkingSummaries`.
 - Sessions in an editor and sub-agents write no `turn_duration`. AgentMind counts from the question to the last answer.
 - Transcripts are deleted after 30 days by default. So AgentMind looks for the file before a follow-up or a fork, and refuses without it.

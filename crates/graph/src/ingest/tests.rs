@@ -242,6 +242,56 @@ fn only_what_a_person_typed_is_theirs() {
 }
 
 #[test]
+fn what_the_app_of_claude_wrote_by_itself_is_nobodys_message() {
+    let (dir, mut store) = setup("host");
+    let at = now(&store);
+    let path = dir.join(format!("{A}.jsonl"));
+    let by_host = |field: &str, value: Value, text: &str| {
+        let mut row = user(&at, text);
+        (row["promptSource"], row[field]) = (json!("sdk"), value);
+        row
+    };
+    let mut queued = json!({"type":"attachment","timestamp":at,"attachment":{"type":"queued_command","commandMode":"prompt","prompt":"<side-sessions-event>while it works"}});
+    queued["attachment"]["hostSaysNotTyped"] = json!(true);
+    let mut beside = json!({"type":"attachment","timestamp":at,"attachment":{"type":"queued_command","commandMode":"prompt","prompt":"beside it"}});
+    beside["turnOrigin"] = json!("host_synthetic");
+    write(
+        &path,
+        &[
+            by_host("hostSaysNotTyped", json!(true), "<side-sessions-event>\nzebrafish ended"),
+            assistant(&at, json!({"type":"text","text":"Both are done."})),
+            by_host("turnOrigin", json!("host_synthetic"), "Go on without words of a person"),
+            queued,
+            beside,
+            by_host("hostSaysNotTyped", json!(false), "Round the cart"),
+        ],
+    );
+    let read = |store: &mut Store| Ingester::new().file(store, Agent::Claude, &path).unwrap();
+    let said = |store: &Store| column(store, "SELECT body FROM node WHERE kind = 'message' ORDER BY body");
+    let title = |store: &Store| column(store, "SELECT label FROM node WHERE kind = 'session'");
+    read(&mut store);
+    assert_eq!(said(&store), ["Both are done.", "Round the cart"]);
+    assert_eq!(title(&store), ["Round the cart"]);
+    assert!(store.search("zebrafish", "").unwrap().contains("Nothing found"));
+
+    // A graph from before has it as a message and as the title.
+    store.conn.execute_batch(&format!(
+        "DELETE FROM meta WHERE key = 'host_rows'; UPDATE source SET title = 'zebrafish ended'; UPDATE node SET label = 'zebrafish ended' WHERE kind = 'session';
+         INSERT INTO node(id, kind, label, body, at) VALUES ('message:{A}:0.0', 'message', 'user', 'zebrafish ended', '{at}');
+         INSERT INTO edge(src, rel, dst, at) VALUES ('message:{A}:0.0', 'said_in', 'session:{A}', '{at}');"
+    )).unwrap();
+    assert!(!store.search("zebrafish", "").unwrap().contains("Nothing found"));
+    drop(store);
+    let mut store = Store::open(&dir.join("t.db")).unwrap();
+    assert!(read(&mut store));
+    assert_eq!(said(&store), ["Both are done.", "Round the cart"]);
+    assert_eq!(title(&store), ["Round the cart"]);
+    assert!(store.search("zebrafish", "").unwrap().contains("Nothing found"));
+    drop(store);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 fn what_another_session_wrote_is_signed_with_its_name() {
     let (dir, mut store) = setup("letters");
     let at = now(&store);
