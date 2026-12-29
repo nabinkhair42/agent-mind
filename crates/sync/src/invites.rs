@@ -11,6 +11,7 @@ use data_encoding::BASE64URL_NOPAD;
 use iroh::endpoint::{ConnectError, Connection, VarInt};
 use iroh::{Endpoint, EndpointAddr, RelayMode, SecretKey, Watcher};
 use serde::{Deserialize, Serialize};
+use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant, SystemTime};
 use tokio::time::error::Elapsed;
 use tokio::time::{sleep, timeout};
@@ -217,10 +218,15 @@ impl Team {
                 _ if nearby => return Err("The connection dropped while joining. Press Connect again.".into()),
                 _ => return Err("The connection dropped while joining. Try again with the same invite.".into()),
             };
-            let inviter = id.clone();
+            let (inviter, joins) = (id.clone(), self.touch(&id, |t| t.joins.clone()));
             self.add_peer(id, name.clone(), addr).await?;
-            // It stored this one before it answered, so whatever it refuses from now on is a real removal.
-            self.db(move |s| Ok(s.note_refusal(&inviter, false)?)).await?;
+            // It stored this one before it answered, so whatever it refuses from now on is a real removal. What it refused
+            // before can still arrive, and `hung_up` knows it by the number.
+            self.db(move |s| {
+                joins.fetch_add(1, Ordering::Relaxed);
+                Ok(s.note_refusal(&inviter, false)?)
+            })
+            .await?;
             conn.close(VarInt::from_u32(0), b"");
             // Two that lost each other, because both moved while they were closed, find each other again this way.
             return match together && known {
@@ -281,7 +287,7 @@ impl Team {
         Ok(refused)
     }
 
-    async fn renew_key(&self) -> Res<()> {
+    pub(crate) async fn renew_key(&self) -> Res<()> {
         if let Some((endpoint, mut file)) = self.net.lock().await.take() {
             endpoint.close().await;
             self.db(|s| Ok(s.note_new_key()?)).await?;

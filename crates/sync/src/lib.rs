@@ -36,6 +36,7 @@ pub use name::{first_name, name, set_name};
 use std::collections::HashMap;
 use std::fs::File;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::AtomicUsize;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tokio::sync::{Notify, Semaphore, watch};
@@ -151,6 +152,8 @@ struct Touch {
     /// It called this computer, so it can be reached.
     called: Arc<Notify>,
     news: Arc<Notify>,
+    /// How often this computer joined it. Changes only while the store is locked, together with the note of a refusal.
+    joins: Arc<AtomicUsize>,
     /// A sync is worth it, whatever `told` says.
     due: bool,
     /// Kept in memory only, so each start begins with a sync.

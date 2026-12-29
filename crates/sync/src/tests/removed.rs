@@ -121,3 +121,46 @@ async fn a_removed_computer_that_struck_first_is_out_once_its_victim_is_back() {
     b.learn(&a.id(), hello(std::slice::from_ref(&gone), &[])).await.unwrap();
     assert!(!knows(&b, &gone).await && x.sync_with(&b.id()).await.is_err());
 }
+
+/// Holds up whoever calls, between the call and its first question.
+#[derive(Clone, Default)]
+struct Waits(Arc<tokio::sync::Mutex<()>>);
+
+impl Handler for Waits {
+    fn unanswered(&self, _: &str) -> Vec<String> {
+        drop(self.0.blocking_lock());
+        Vec::new()
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_refusal_from_before_a_new_invite_does_not_count_after_it() {
+    let net = Net::new();
+    let waits = Waits::default();
+    let ((ana, _ra), ben) = (net.start("ana").await, net.open("ben", waits.clone()).await);
+    ben.join(&invite(&ana)).await.unwrap();
+    ben.sync_with(&ana.id()).await.unwrap();
+    ana.remove(&ben.id()).await.unwrap();
+
+    // Its loop calls with the new key as soon as there is one, which can be before the invite arrives.
+    ben.renew_key().await.unwrap();
+    ben.endpoint().await.unwrap();
+    net.moved(&ben);
+    held(&ben.open).clear();
+    let hold = waits.0.lock().await;
+    let (team, id) = (ben.clone(), ana.id());
+    let late = tokio::spawn(async move { team.follow(&id, &tokio::sync::Notify::new()).await });
+    eventually("ana to refuse ben", async || {
+        held(&ben.open).iter().any(|(_, conn)| conn.upgrade().is_some_and(|conn| conn.close_reason().is_some()))
+    })
+    .await;
+    ben.join(&invite(&ana)).await.unwrap();
+    drop(hold);
+    let late = late.await.unwrap().map_err(drop);
+    assert!(!held(&ben.store).refused_by(&ana.id()).unwrap());
+    assert_eq!(late, Err(()), "it asks again instead");
+    ben.sync_with(&ana.id()).await.unwrap();
+
+    ana.remove(&ben.id()).await.unwrap();
+    assert!(matches!(ben.follow(&ana.id(), &tokio::sync::Notify::new()).await, Ok(Link::Removed)), "a new one counts");
+}

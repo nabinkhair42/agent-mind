@@ -14,6 +14,7 @@ use iroh::{Endpoint, EndpointAddr, EndpointId, RelayUrl};
 use serde::{Serialize, de::DeserializeOwned};
 use std::collections::HashSet;
 use std::sync::Arc;
+use std::sync::atomic::Ordering;
 use std::time::{Duration, SystemTime};
 use tokio::sync::{Notify, OwnedSemaphorePermit};
 use tokio::task::JoinSet;
@@ -139,7 +140,7 @@ impl Team {
         let (mut resets, mut pause) = (0, AGAIN);
         while !matches!(self.peer(id).await, Ok(None)) {
             let link = self.follow(id, &called).await;
-            // It hung up, and the packet that says why was lost. Asked again, it says so again.
+            // It hung up, and the packet that says why was lost, or is from before an invite. Asked again, it says so again.
             resets = if matches!(link, Err(Unclear)) { resets + 1 } else { 0 };
             let link = match link {
                 Ok(link) => link,
@@ -168,6 +169,7 @@ impl Team {
 
     pub(crate) async fn follow(&self, id: &str, called: &Notify) -> Result<Link, Unclear> {
         let new = matches!(self.peer(id).await, Ok(Some(peer)) if peer.synced_at.is_empty());
+        let joins = self.touch(id, |t| t.joins.load(Ordering::Relaxed));
         let first = async {
             let _place = if new { self.meeting.acquire().await.ok() } else { None };
             self.connect(id, ASK).await
@@ -201,7 +203,7 @@ impl Team {
             let (live, last, mut fates): News = match question(&conn, &peer, &ask).await {
                 Ok(answer) => answer,
                 Err(_) if matches!(conn.close_reason(), Some(ConnectionError::Reset)) => return Err(Unclear),
-                Err(_) if conn.close_reason().is_some() => return Ok(self.hung_up(&conn, &peer).await),
+                Err(_) if conn.close_reason().is_some() => return self.hung_up(&conn, &peer, joins).await,
                 // One slow answer says nothing about the computer.
                 Err(_) if !std::mem::replace(&mut failed, true) => continue,
                 Err(_) => {
@@ -258,14 +260,15 @@ impl Team {
                 continue; // The rest did not fit into this question.
             }
             tokio::select! {
-                _ = conn.closed() => return Ok(self.hung_up(&conn, &peer).await),
+                _ = conn.closed() => return self.hung_up(&conn, &peer, joins).await,
                 _ = called.notified() => {}
                 _ = sleep(LIVE) => {}
             }
         }
     }
 
-    async fn hung_up(&self, conn: &Connection, peer: &Peer) -> Link {
+    /// `joins` is from before the call. An invite since then ended what this one says of a refusal.
+    async fn hung_up(&self, conn: &Connection, peer: &Peer, joins: usize) -> Result<Link, Unclear> {
         if closed_with(conn, DISCONNECTED) || closed_with(conn, REFUSED) {
             let (id, apart) = (peer.id.clone(), closed_with(conn, DISCONNECTED));
             if let Err(e) = self.db(move |s| Ok(s.note_apart(&id, apart)?)).await {
@@ -273,18 +276,25 @@ impl Team {
             }
         }
         if closed_with(conn, REFUSED) {
-            let id = peer.id.clone();
+            let (id, now) = (peer.id.clone(), self.touch(&peer.id, |t| t.joins.clone()));
             let noted = self.db(move |s| {
+                if now.load(Ordering::Relaxed) != joins {
+                    return Ok(None);
+                }
                 s.note_unknown(&id)?;
-                Ok((s.former()?, s.refused_by(&id)?))
+                Ok(Some((s.former()?, s.refused_by(&id)?)))
             });
-            if let Ok((former, removed)) = noted.await {
+            let noted = noted.await;
+            if matches!(noted, Ok(None)) {
+                return Err(Unclear);
+            }
+            if let Ok(Some((former, removed))) = noted {
                 // It can have refused only now, long after somebody new joined.
                 self.hang_up(&former, REFUSED);
-                return if removed { Link::Removed } else { unheard(&peer.name) };
+                return Ok(if removed { Link::Removed } else { unheard(&peer.name) });
             }
         }
-        why_closed(conn, peer)
+        Ok(why_closed(conn, peer))
     }
 
     pub(crate) async fn may_call(&self, id: &str) -> Res<Peer> {

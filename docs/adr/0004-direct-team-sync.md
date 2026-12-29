@@ -50,6 +50,7 @@ A computer that has a team can invite only computers without one. Uniting two te
 - **Two of one team are recognized** when the one that invites knows the other, or the one that joins has met it. Two that know each other only through a third computer must wait until that one has told both.
 - **Not counted** are computers that no longer know this one, and those that it only heard of and that answered that they do not know it. Such a computer is not passed on either, or the old team of a removed computer would get into the next one.
 - **The former team gets nothing.** Once somebody new has joined a removed computer, that computer no longer answers or calls those that refused it, whatever they say later. It keeps them on its own list, and tells nobody that they are removed. An invite between the two ends this. So does a teammate that names them, but only after this computer has a new key.
+- **A refusal from before the invite does not count after it.** The new key can call before the invite arrives, and is rightly refused then. Counted after the join, that would shut out the computer that just took this one in.
 - **A computer that was removed, and has another team now, keeps its key and that team.** It needs a new key to come back, and its present team would not know it with that one.
 
 - **While a computer joins another one, it lets nobody in.** Otherwise it could bring two teams together, because each one saw it without a team. When the answer is lost, the other one has stored it already. So both sides count again at the next try.
