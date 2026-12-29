@@ -266,3 +266,86 @@ fn a_question_that_was_read_waits_only_while_that_session_works() {
     let mutual = waits(State::Working, vec![one("a", "b", false), one("b", "a", false)]);
     assert_eq!(mutual, [Some(Waits::For("b".into())), Some(Waits::For("a".into()))], "one line on each card");
 }
+
+#[test]
+fn only_what_the_person_wrote_comes_back() {
+    use agentmind::store::{QUOTED, put_edge, put_node};
+    use agentmind::team::signed;
+    use agentmind_messaging as messaging;
+    let data = std::env::temp_dir().join(format!("agentmind-own-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&data);
+    std::fs::create_dir_all(&data).unwrap();
+    let app = App::open(Folders { data: data.clone(), ..Default::default() }).unwrap();
+    let say = |session: &str, n: usize, text: &str| {
+        let mut store = app.graph().unwrap().store();
+        let tx = store.conn.transaction().unwrap();
+        let (id, at) = (format!("message:{session}:{n}"), format!("2026-03-01T10:{n:02}:00Z"));
+        put_node(&tx, &id, "message", "user", text, &at).unwrap();
+        put_edge(&tx, &id, "said_in", &format!("session:{session}"), &at).unwrap();
+        tx.commit().unwrap();
+    };
+    let from = |what: &str, name: &str, text: &str| signed(what, name, text).unwrap();
+    let texts = |all: Vec<graph::Own>| all.into_iter().map(|own| own.text).collect::<Vec<_>>();
+    let own = |session: &str| texts(app.own_messages(session).unwrap());
+
+    say("old", 1, "Add coupons");
+    say("old", 2, &from("Follow-up", "Ana", "And the tax?"));
+    say("old", 3, &from("Follow-up", "Cart (session:x)", "Look at it"));
+    say("old", 4, "[Picture]\nLike this");
+    say("old", 5, "Use password=zebrafish1");
+    say("old", 6, &"long ".repeat(3000));
+    let yes = graph::Blocked {
+        id: "b".into(),
+        kind: graph::Kind::Ran,
+        tool: "Bash".into(),
+        text: "cargo publish".into(),
+        reason: String::new(),
+        open: true,
+    };
+    say("old", 7, &yes.allowed());
+    say("old", 8, &graph::Blocked { kind: graph::Kind::Changed, ..yes }.allowed());
+    say("new", 10, &format!("Continue the work of @x \n\nGo on\n\n@x\n{QUOTED} About it:\n> session: session:old"));
+    say("new", 11, "Continue");
+    say("new", 12, "A wish that ran by itself");
+    say("new", 13, "Now the docs");
+    {
+        let store = app.graph().unwrap().store();
+        for text in ["It waits", "Use password=zebrafish1", messaging::CONTINUE, "A wish that waits"] {
+            messaging::enqueue(&store, "new", text).unwrap();
+        }
+        let does = |sql: &str| store.conn.execute(sql, []).unwrap();
+        does("UPDATE follow_up SET wish = 1 WHERE text = 'A wish that waits'");
+        does(
+            "INSERT INTO follow_up(session, text, status, wish, arrived) VALUES ('new', '', 'sent', 1, '2026-03-01T10:12:00Z')",
+        );
+    }
+    assert_eq!(own("session:new"), ["It waits", "Now the docs", "Go on", "Like this", "Add coupons"]);
+    let picture = app.own_messages("session:old").unwrap().remove(0).pictures.unwrap();
+    assert_eq!((picture.1, app.pictures_again(picture.0).unwrap()), (1, Vec::new()), "its transcript is gone");
+
+    // Ben is a teammate, and the Mac another device of this person.
+    {
+        let store = app.graph().unwrap().store();
+        store.set_my_name("Ana's \"PC\"").unwrap();
+        for id in ["ben", "mac"] {
+            store.conn.execute("INSERT INTO computer(id) VALUES (?1)", [id]).unwrap();
+        }
+        store.hint_name("mac", "Ana's Mac").unwrap();
+        store.set_mine("mac", true).unwrap();
+    }
+    say("@1/a", 1, "Words of Ben");
+    say("@1/a", 2, &from("Follow-up", "Ana's \"PC\"", "Mine from here"));
+    say("@1/a", 3, &from("Follow-up", "Ana's Mac", "Mine from the Mac"));
+    say("@1/a", 4, &from("Follow-up", "Ana's Mac", &from("Follow-up", "Cart (session:x)", "Of an agent")));
+    say("@2/a", 1, "Typed on the Mac");
+    say("@2/a", 2, &from("Follow-up", "Ben", "Words of Ben"));
+    assert_eq!(own("session:@1/a"), ["Mine from the Mac", "Mine from here"]);
+    assert_eq!(own("session:@2/a"), ["Typed on the Mac"]);
+
+    say("told", 1, &from("Task", "Cart (session:x)", "Work for an agent"));
+    say("told", 2, "Typed later");
+    let ids = ["new", "told", "@1/a", "@2/a"].map(|id| format!("session:{id}"));
+    assert_eq!(texts(app.own_tasks(&ids).unwrap()), ["Add coupons", "Typed on the Mac"]);
+    drop(app);
+    let _ = std::fs::remove_dir_all(data);
+}

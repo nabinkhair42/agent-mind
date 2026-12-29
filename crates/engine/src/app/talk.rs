@@ -1,12 +1,12 @@
 use super::work::shown_path;
 use super::{App, Reply, Steps, text};
 use crate::agents::bare;
-use crate::graph::{self, Page, Place, Question};
+use crate::graph::{self, Own, Page, Place, Question};
 use crate::wanted::Starts;
 use agentmind::live::MOST_STEPS;
 use agentmind::pictures::Picture;
 use agentmind::store::{Exchange, Party, Store, held};
-use agentmind::team::from_computer;
+use agentmind::team::{from_computer, signed, writer};
 use agentmind::usage::{self, Breakdown};
 use agentmind::{attached, pictures, steps};
 use agentmind_messaging::{self as messaging, Approval, Wants};
@@ -386,9 +386,75 @@ impl App {
         messaging::set_always(&self.graph()?.store(), bare(session), false).map_err(text)
     }
 
+    /// What the person wrote in a session and in those before it, also what waits or failed. Without what holds a hidden
+    /// secret, and without what is too long for the graph.
+    pub fn own_messages(&self, session: &str) -> Reply<Vec<Own>> {
+        let store = self.graph()?.store();
+        let mut all = Vec::new();
+        for id in graph::chain(&store.conn, session).map_err(text)? {
+            let ran = messaging::ran_wishes(&store, bare(&id)).map_err(text)?;
+            let queue = self.agents.queue(&store, &id).map_err(text)?;
+            let waits = queue.into_iter().rev().filter(|one| {
+                let ours = graph::is_ours(&one.text) || ran.iter().any(|(id, _)| *id == one.id);
+                one.from.is_none() && !one.hidden && !ours
+            });
+            all.extend(waits.map(|one| Own { at: one.at.unwrap_or(0), text: one.text, pictures: None }));
+            let read = graph::own(&store.conn, &id, own_names(&store, &id)?.as_deref(), false).map_err(text)?;
+            let by_itself = |time: &String| ran.iter().any(|(_, at)| at.as_ref() == Some(time));
+            all.extend(read.into_iter().filter(|(time, _)| !by_itself(time)).map(|(_, own)| own));
+        }
+        Ok(all)
+    }
+
+    /// With what the person began each of these sessions. Nothing of one that somebody else began.
+    pub fn own_tasks(&self, sessions: &[String]) -> Reply<Vec<Own>> {
+        let store = self.graph()?.store();
+        let mut all = Vec::new();
+        for session in sessions {
+            let Some(first) = graph::chain(&store.conn, session).map_err(text)?.pop() else { continue };
+            let read = graph::own(&store.conn, &first, own_names(&store, &first)?.as_deref(), true).map_err(text)?;
+            all.extend(read.into_iter().map(|(_, own)| own));
+        }
+        Ok(all)
+    }
+
+    /// The pictures of a message as copies that a new text can name. Without those that are gone.
+    pub fn pictures_again(&self, message: i64) -> Reply<Vec<String>> {
+        let copy = |one| match one {
+            Picture::Bytes(bytes) => self.keep_picture(&bytes[..]).ok()?,
+            Picture::File(path) => match pictures::copy(&self.folders.data, path.to_str()?) {
+                Some(copy) => copy.to_str().map(String::from),
+                None => self.keep_picture(std::fs::File::open(path).ok()?).ok()?,
+            },
+            Picture::Gone => None,
+        };
+        Ok(self.pictures(message)?.unwrap_or_default().into_iter().take(pictures::MOST).filter_map(copy).collect())
+    }
+
     pub fn questions(&self, session: &str, from: Option<i64>) -> Reply<Vec<Question>> {
         graph::questions(&self.graph()?.store().conn, session, from).map_err(text)
     }
+}
+
+/// For `graph::own`. An agent on the same device has another name.
+fn own_names(store: &Store, session: &str) -> Reply<Option<Vec<String>>> {
+    if from_computer(session).is_none() {
+        return Ok(None);
+    }
+    if let Some((computer, ..)) = store.owner(session).map_err(text)?
+        && store.is_mine(&computer).map_err(text)?
+    {
+        return Ok(None);
+    }
+    let mut names: Vec<String> = store.my_name().map_err(text)?.into_iter().collect();
+    for (id, name) in store.computers().map_err(text)?.into_values() {
+        if store.is_mine(&id).map_err(text)? {
+            names.push(name);
+        }
+    }
+    // As that device wrote them.
+    let there = |name: String| writer(&signed("Task", &name, "")?).0.map(String::from);
+    Ok(Some(names.into_iter().filter_map(there).collect()))
 }
 
 pub(crate) fn no_steps(near: &Near) -> Option<String> {

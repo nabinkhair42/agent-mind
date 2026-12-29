@@ -135,6 +135,7 @@ impl Composer {
         else {
             return;
         };
+        self.chooser.update(cx, |chooser, cx| chooser.settle(cx));
         if let Some(words) = wishes::asked(&text).map(String::from) {
             return self.wish(id, text, words, window, cx);
         }

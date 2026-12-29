@@ -17,6 +17,13 @@ use gpui_kit::*;
 use std::ops::Range;
 
 impl Chooser {
+    /// What `+` opens.
+    pub fn offer(&mut self, cx: &mut Context<Self>) {
+        self.open = Some(Open::Menu);
+        self.read(Asks::Command, cx);
+        self.fill(cx);
+    }
+
     fn line(&self, at: usize, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme();
         let quiet = theme.muted_foreground;
@@ -254,9 +261,7 @@ pub fn add_button(chooser: &Entity<Chooser>, enabled: bool, cx: &App) -> AnyElem
                 if open {
                     chooser.close(cx);
                 } else {
-                    chooser.open = Some(Open::Menu);
-                    chooser.read(Asks::Command, cx);
-                    chooser.fill(cx);
+                    chooser.offer(cx);
                 }
                 chooser.text.clone().update(cx, |text, cx| text.focus(window, cx));
             });

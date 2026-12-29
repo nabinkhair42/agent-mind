@@ -110,15 +110,15 @@ impl NewTask {
         let watch = vec![
             cx.subscribe_in(&text, window, |this, _, event: &InputEvent, window, cx| match event {
                 InputEvent::Change => {
-                    let text = this.chooser.read(cx).whole(cx);
-                    if !text.is_empty() {
+                    if !this.chooser.read(cx).whole(cx).is_empty() {
                         this.told = None;
                     }
+                    let typed = this.chooser.update(cx, |chooser, cx| chooser.typed(cx));
                     // A task that starts is no draft, also when a picture was read only now.
                     if this.stage == Stage::Writing {
                         if this.wish.is_some() {
                             this.save_wish_soon(window, cx);
-                        } else {
+                        } else if let Some(text) = typed {
                             this.shared.drafts().write(DRAFT, text);
                             this.shared.save_drafts(cx);
                         }
@@ -189,6 +189,15 @@ impl NewTask {
         self.chooser.read(cx).whole(cx)
     }
 
+    #[cfg(test)]
+    pub fn choose_made_up(&mut self, computer: &str, project: &str, path: &str, cx: &mut Context<Self>) {
+        self.reading = Task::ready(());
+        self.folders = Some(Ok(vec![Folder { project: project.into(), path: path.into() }]));
+        for (menu, id) in [(&self.computer, computer), (&self.project, path)] {
+            menu.update(cx, |menu, cx| menu.choose(id, cx));
+        }
+    }
+
     pub fn focus(&self, window: &mut Window, cx: &mut Context<Self>) {
         self.text.update(cx, |text, cx| text.focus(window, cx));
     }
@@ -218,6 +227,7 @@ impl NewTask {
         self.opened.push(Folder { project: session.project.clone(), path: path.clone() });
         self.turn_to(HERE, session.project.clone(), path, window, cx);
 
+        self.chooser.update(cx, |chooser, cx| chooser.settle(cx));
         let before = self.shared.drafts().handed.take().map(|handed| handed.name);
         let held = self.chooser.read(cx).whole(cx);
         let name = self.chooser.update(cx, |chooser, cx| chooser.hand_over(&session, cx));

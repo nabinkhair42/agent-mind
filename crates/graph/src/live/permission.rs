@@ -94,6 +94,10 @@ pub struct Blocked {
     pub open: bool,
 }
 
+const RUNS: &str = "You may run exactly this command once: ";
+const USES: &str = "You may use ";
+const ONCE: &str = " exactly like this once:\n";
+
 impl Blocked {
     /// Without secrets. What was changed or cut was not shown as a whole, so nobody can allow it.
     pub fn checked(self) -> Self {
@@ -106,9 +110,14 @@ impl Blocked {
     /// The check runs again, and can still say no.
     pub fn allowed(&self) -> String {
         match self.kind {
-            Kind::Ran => format!("You may run exactly this command once: {}", self.text),
-            _ => format!("You may use {} exactly like this once:\n{}", self.tool, self.text),
+            Kind::Ran => format!("{RUNS}{}", self.text),
+            _ => format!("{USES}{}{ONCE}{}", self.tool, self.text),
         }
+    }
+
+    /// Whether a message is one of `allowed`.
+    pub fn is_yes(message: &str) -> bool {
+        message.starts_with(RUNS) || message.starts_with(USES) && message.contains(ONCE)
     }
 }
 

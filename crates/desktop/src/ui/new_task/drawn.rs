@@ -1,12 +1,12 @@
 //! The header and the right panel are those of a session, see `SessionView::for_task`.
 
 use super::super::agent_menu::AgentMenu;
-use super::super::composer::chooser::{Target, add_button, boxed, page, pictures_row, with_list};
+use super::super::composer::chooser::{Before, Target, add_button, boxed, page, pictures_row, with_before, with_list};
 use super::super::composer::{field, known, quiet_line, refused, send_button, shelf, tipped, writing};
 use super::super::picker::Picker;
 use super::super::session_menu::{self, What};
 use super::super::{icons, parts, secret};
-use super::{NewTask, Stage};
+use super::{DRAFT, NewTask, Stage};
 use crate::theme;
 use agentmind_desktop::app::HERE;
 use agentmind_desktop::task::{self, ALONE};
@@ -212,6 +212,13 @@ impl Render for NewTask {
             .children(pictures_row(&self.chooser, !busy, window, cx))
             .child(writing(&self.text, &self.chooser, !busy).aria_label(label).disabled(busy))
             .child(line);
+        let project = match &self.from.now {
+            Some(task::Source { session, .. }) => Some(session.project.clone()),
+            None => self.folder(cx).map(|folder| folder.project.clone()),
+        };
+        // A wish has words of its own, which are saved in it.
+        let before = project.filter(|_| !busy && self.wish.is_none()).map(|of| (Before::Of(of), DRAFT.into()));
+        let field = with_before(&self.chooser, before, field);
 
         let heading =
             div().id("heading").role(Role::Heading).text_size(theme::HEADING).text_center().child("What needs doing?");

@@ -224,6 +224,12 @@ pub fn cleaned(text: &str) -> String {
     if clean == words { text.into() } else { with(&clean, &copies) }
 }
 
+/// Whether the filter would take something out of a text, or did already. The person cannot change such a text or send it
+/// once more, because they would lose the secret in it.
+pub fn hides(text: &str) -> bool {
+    crate::secrets::removed(text) || cleaned(text) != text
+}
+
 /// Leaves out where our copies are, wherever a text names one, such as the step that reads it.
 // shortcut: a home folder with a space stays up to the space, look for the data folder itself if that matters.
 pub(crate) fn unnamed(text: &str) -> Cow<'_, str> {

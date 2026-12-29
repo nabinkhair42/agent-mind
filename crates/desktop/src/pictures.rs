@@ -2,7 +2,7 @@
 
 pub use agentmind_engine::attached::shown;
 use agentmind_engine::pictures::{LARGEST, heic};
-pub use agentmind_engine::pictures::{MOST, Picture as Sent, cleaned, noted, split, taken, with, words};
+pub use agentmind_engine::pictures::{MOST, Picture as Sent, cleaned, hides, noted, split, taken, with, words};
 use gpui_kit::RenderImage;
 use image::codecs::jpeg::JpegEncoder;
 use image::metadata::Orientation;

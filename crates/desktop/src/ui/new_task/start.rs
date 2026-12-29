@@ -16,6 +16,7 @@ impl NewTask {
             return;
         }
         let Some(agent) = self.with(cx) else { return };
+        self.chooser.update(cx, |chooser, cx| chooser.settle(cx));
         let text = self.chooser.read(cx).whole(cx);
         if wishes::asked(&text).is_some() {
             self.told = Some(Err("A wish belongs to a session. Start the task first, then write /wish there.".into()));

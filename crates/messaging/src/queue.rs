@@ -358,6 +358,14 @@ pub fn run_wish(store: &Store, session: &str, id: &str, by_person: bool) -> Res<
     })
 }
 
+/// The wishes that went to a session by themselves: the id of each in the queue, and once the agent wrote it down, the
+/// time of that message.
+pub fn ran_wishes(store: &Store, session: &str) -> Res<Vec<(i64, Option<String>)>> {
+    store.conn.execute_batch(SCHEMA)?;
+    let mut stmt = store.conn.prepare_cached("SELECT id, arrived FROM follow_up WHERE session = ?1 AND wish = 1")?;
+    Ok(stmt.query_map([session], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<Result<_, _>>()?)
+}
+
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Standstill {
     Empty,

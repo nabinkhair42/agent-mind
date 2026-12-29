@@ -12,7 +12,7 @@ use crate::theme;
 use crate::ui::parts::{Toast, Tone};
 use gpui_kit::component::dialog::DialogEntrance;
 use gpui_kit::component::global_state::GlobalState;
-use gpui_kit::component::input::{Copy, Cut, Paste, Redo, SelectAll, Undo};
+use gpui_kit::component::input::{Copy, Cut, MoveUp, Paste, Redo, SelectAll, Undo};
 use gpui_kit::component::kbd::Kbd;
 use gpui_kit::component::{WindowExt as _, h_flex, v_flex};
 use gpui_kit::*;
@@ -299,12 +299,13 @@ pub fn shortcuts(window: &mut Window, cx: &mut App) {
     window.close_all_dialogs(cx);
     window.open_dialog(cx, |dialog, _, cx| {
         let main = FEATURES.into_iter().flat_map(|(_, features)| features).map(|one| (one.name, one.action));
-        let others: [(&str, &dyn Action); 8] = [
+        let others: [(&str, &dyn Action); 9] = [
             ("Back", &Back),
             ("Previous question", &PreviousQuestion),
             ("Next question", &NextQuestion),
             ("Scroll a page up", &PageUp),
             ("Scroll a page down", &PageDown),
+            ("Bring back what you wrote before", &MoveUp),
             ("Let a follow-up wait, or send a waiting one now", &SendNow),
             ("Full screen", &FullScreen),
             ("These shortcuts", &Shortcuts),

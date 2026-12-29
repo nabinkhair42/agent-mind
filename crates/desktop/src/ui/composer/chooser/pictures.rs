@@ -34,6 +34,8 @@ pub(super) struct Pictures {
     held: Vec<Held>,
     /// The box of each session that something is being copied for, and None for a new task.
     adding: Vec<Option<String>>,
+    /// Those of an earlier message that stands in the box.
+    pub(super) coming: Option<Task<()>>,
     /// So many times the text tells a change that nobody typed.
     pub(super) untyped: usize,
     note: Option<SharedString>,
@@ -55,6 +57,7 @@ impl Chooser {
     /// Returns the words for the field, and their length.
     pub fn show(&mut self, text: &str, cx: &mut Context<Self>) -> (InputContent, usize) {
         let (words, paths) = taken(text);
+        (self.walk, self.pictures.coming) = (None, None);
         let mut before = std::mem::take(&mut self.pictures.held);
         let known = |path: String| {
             before
@@ -88,7 +91,7 @@ impl Chooser {
 
     /// What is still being copied would be missing.
     pub fn adding(&self) -> bool {
-        self.pictures.adding.contains(&self.session())
+        self.pictures.coming.is_some() || self.pictures.adding.contains(&self.session())
     }
 
     pub fn note(&self) -> Option<SharedString> {
@@ -112,6 +115,15 @@ impl Chooser {
         self.pictures.untyped += 1;
         self.text.update(cx, |_, cx| cx.emit(InputEvent::Change));
         cx.notify();
+    }
+
+    pub(super) fn hold(&mut self, copies: Vec<String>, cx: &mut Context<Self>) {
+        self.pictures.held.extend(copies.into_iter().map(|path| Held { path, image: None }));
+        self.load(cx);
+    }
+
+    pub(super) fn came(&mut self, gone: bool, cx: &mut Context<Self>) {
+        if gone { self.tell("A picture is no longer here", cx) } else { self.changed(cx) }
     }
 
     /// A copy that is gone leaves the box.
@@ -141,7 +153,7 @@ impl Chooser {
                         }
                     }
                 }
-                if gone { this.tell("A picture is no longer here", cx) } else { this.changed(cx) }
+                this.came(gone, cx);
             });
         })
         .detach();

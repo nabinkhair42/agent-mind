@@ -78,13 +78,13 @@ pub use outgoing::{
 };
 pub use queue::{
     Standstill, all_queued, claude_ended, claude_window, command, commands, enqueue, enqueue_command, enqueue_from,
-    enqueue_with, finished_commands, forget, go_on, hold, move_from, move_to, queued, remove, reword, run_wish,
-    send_again, send_now, standstill, tend,
+    enqueue_with, finished_commands, forget, go_on, hold, move_from, move_to, queued, ran_wishes, remove, reword,
+    run_wish, send_again, send_now, standstill, tend,
 };
 use queue::{check, check_session, offered, signed};
 pub use resets::go_on_after_reset;
 pub use runs::{Caller, RUN, allow, fresh, tidy};
-pub use silent::{Does, tell_silent};
+pub use silent::{CONTINUE, Does, tell_silent};
 pub use sizes::note_sizes;
 pub use started::{Wanted, always, began, begins, room, set_always, start_session, starters, tell_begun};
 pub use tell::{tell, tell_with};

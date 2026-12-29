@@ -1,5 +1,6 @@
 //! The list above the box: files after `@`, sessions after `#`, commands after `/`, and what `+` offers.
 
+mod before;
 mod chips;
 mod drawn;
 mod find;
@@ -7,6 +8,7 @@ mod pictures;
 #[cfg(test)]
 mod tests;
 
+pub use before::{Before, with_before};
 use chips::token;
 pub use chips::with_chips;
 pub use drawn::{add_button, with_list};
@@ -204,6 +206,8 @@ pub struct Chooser {
     /// The box and its buttons, where a click does not close the list.
     around: Bounds<Pixels>,
     pictures: pictures::Pictures,
+    /// While an earlier message of the person stands in the box, or is being read.
+    walk: Option<before::Walk>,
     _watch: [Subscription; 3],
 }
 
@@ -253,6 +257,7 @@ impl Chooser {
             from: None,
             around: Bounds::default(),
             pictures: Default::default(),
+            walk: None,
             _watch: watch,
         }
     }
@@ -327,14 +332,19 @@ impl Chooser {
         for session in known {
             self.name_session(&session, cx);
         }
+        let names = names.into_iter().filter(|name| Path::new(name).is_relative()).map(String::from).collect();
+        self.name_there(names, window, cx);
+    }
+
+    /// The files among these names get their chips.
+    fn name_there(&mut self, names: Vec<String>, window: &mut Window, cx: &mut Context<Self>) {
         self.put_chips(window, cx);
         let folder = match &self.target {
             Some(Target::Session { folder: Some(folder), computer: None, .. }) => folder.clone(),
             Some(Target::Task { folder, computer, .. }) if computer == HERE => folder.clone(),
             _ => return,
         };
-        let names: Vec<String> = names.into_iter().filter(|name| !name.contains("..")).map(String::from).collect();
-        let there = move |name: &String| Path::new(name).is_relative() && Path::new(&folder).join(name).exists();
+        let there = move |name: &String| !name.contains("..") && Path::new(&folder).join(name).exists();
         let found = cx.background_spawn(async move { names.into_iter().filter(there).collect::<Vec<_>>() });
         cx.spawn_in(window, async move |this, cx| {
             let found = found.await;

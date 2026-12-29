@@ -19,10 +19,12 @@ pub(super) struct Sent {
     named: Vec<Mentioned>,
     /// As it may be shown.
     shown: String,
+    /// It left the box of this window.
+    pub(super) here: bool,
     plain: Arc<str>,
     now: bool,
     pub(super) choice: Choice,
-    at: i64,
+    pub(super) at: i64,
     /// The person's last message in the conversation before this one. `i64::MIN` before the first.
     after: Option<i64>,
     /// It stood in the conversation already, so it does not go back to the tray for a moment.
@@ -155,6 +157,7 @@ impl Drafts {
         choice: Choice,
         at: i64,
     ) -> &mut Sent {
+        self.sent_again(key, &text);
         self.count += 1;
         let shown = cleaned(&whole(&text, &named, |_| Err(String::new())).unwrap_or_else(|_| text.clone()));
         let sent = Sent {
@@ -167,6 +170,7 @@ impl Drafts {
             choice,
             at,
             near: now,
+            here: true,
             ..Sent::default()
         };
         self.sent.entry(key.into()).or_default().push_mut(sent)
@@ -219,6 +223,9 @@ impl Drafts {
         }
         if let Some(text) = self.texts.remove(from) {
             self.give_back(to, &text);
+        }
+        if let Some(aside) = self.aside.remove(from) {
+            self.aside.entry(to.into()).or_default().extend(aside);
         }
         let Some(list) = self.sent.get_mut(from) else { return };
         let mut its = false;

@@ -49,6 +49,11 @@ pub fn clean(text: &str) -> String {
     clean_secrets(&crate::pictures::unnamed(text))
 }
 
+/// Whether the filter took something out of it.
+pub fn removed(text: &str) -> bool {
+    text.contains(MARKER)
+}
+
 /// Leaves the paths of our own copies.
 pub(crate) fn clean_secrets(text: &str) -> String {
     let mut text = text.to_string();

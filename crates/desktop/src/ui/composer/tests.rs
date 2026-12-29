@@ -1,3 +1,5 @@
+mod before;
+
 use super::*;
 use crate::ui::icons;
 use agentmind_desktop::app::{Blocked, Login, Who};

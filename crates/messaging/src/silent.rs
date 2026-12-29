@@ -9,7 +9,8 @@ use agentmind::team::writer;
 use agentmind::turns;
 use rusqlite::params;
 
-pub(super) const CONTINUE: &str = "Continue";
+/// Our own word for an agent that should go on.
+pub const CONTINUE: &str = "Continue";
 /// An agent that is free and has not answered for so long will not, although it took the words. In seconds.
 pub(super) const QUIET: i64 = 300;
 

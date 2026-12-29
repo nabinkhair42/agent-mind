@@ -479,6 +479,9 @@ impl Render for Composer {
             .child(self.text(&now))
             .child(below)
             .on_prepaint(move |bounds, _, cx| Self::measure(&this, bounds, cx));
+        let id = &now.session.id;
+        let before = (open && !editing).then(|| (chooser::Before::In(id.clone()), id.clone()));
+        let field = chooser::with_before(&self.chooser, before, field);
         let both = v_flex()
             .key_context("Prompt")
             .when(keeper::can(&now.session, Turn::Open).now.yes() && !editing, |d| {

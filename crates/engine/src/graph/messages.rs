@@ -2,10 +2,11 @@ use super::Commit;
 use super::sessions::{lines, typed};
 use super::work::commit;
 use agentmind::ingest::Agent;
-use agentmind::steps;
-use agentmind::store::{self, clip};
+use agentmind::live::Blocked;
+use agentmind::store::{self, BODY, GOES_ON, clip};
 use agentmind::team::{teller, told_agent, writer};
-use agentmind_messaging::facts;
+use agentmind::{pictures, secrets, steps};
+use agentmind_messaging::{CONTINUE, facts};
 use rusqlite::{Connection, OptionalExtension, Result, params};
 
 pub(crate) const PAGE: usize = 60;
@@ -83,6 +84,54 @@ pub struct Question {
     pub ask: String,
     /// Empty until something is said.
     pub answer: String,
+}
+
+/// A message that the person wrote, for the prompt box.
+#[derive(Clone, PartialEq, Debug, Default)]
+pub struct Own {
+    /// In seconds since 1970, or 0.
+    pub at: i64,
+    /// With the quotes below it that say which sessions it names.
+    pub text: String,
+    /// Its key and how many pictures it had, for `App::pictures_again`. None when the text itself names them.
+    pub pictures: Option<(i64, usize)>,
+}
+
+/// The latest first, or only the very `first` message of the session when that is one, each with its time as the graph
+/// has it. `names` are those above the words of the person in a teammate's session, and None where their words have no
+/// name.
+pub fn own(conn: &Connection, session: &str, names: Option<&[String]>, first: bool) -> Result<Vec<(String, Own)>> {
+    let order = if first { "ASC" } else { "DESC" };
+    let mut stmt = conn.prepare_cached(&format!(
+        "SELECT n.rowid, e.at, coalesce(unixepoch(e.at), 0), n.body FROM edge e JOIN node n ON n.id = e.src
+         WHERE e.dst = ?1 AND e.rel = 'said_in' AND n.label = 'user' ORDER BY e.at {order}, n.rowid {order} LIMIT ?2"
+    ))?;
+    let read = stmt.query_map(params![session, if first { 1 } else { -1 }], |r| {
+        let (key, time, at, body): (i64, String, i64, String) = (r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?);
+        Ok(written(&body, names).map(|(count, words)| {
+            (time, Own { at, text: words.into(), pictures: (count > 0).then_some((key, count)) })
+        }))
+    })?;
+    read.filter_map(Result::transpose).collect()
+}
+
+/// How many pictures it had and its words, when the person wrote it and the graph has all of it.
+fn written<'a>(body: &'a str, names: Option<&[String]>) -> Option<(usize, &'a str)> {
+    let (by, words) = writer(body);
+    let own = match names {
+        None => by.is_none(),
+        Some(names) => names.iter().any(|name| Some(name.as_str()) == by),
+    };
+    let (count, words) = pictures::split(words);
+    let words = store::own_words(words);
+    let whole = body.chars().count() <= BODY && !secrets::removed(words);
+    (own && whole && !is_ours(words) && (count > 0 || !words.trim().is_empty())).then_some((count, words))
+}
+
+/// Words of AgentMind that go out as a message of the person.
+// shortcut: a person who typed exactly this one word loses it too, mark ours in the queue if that is missed.
+pub fn is_ours(words: &str) -> bool {
+    words.trim() == CONTINUE || words.trim_start().starts_with(GOES_ON) || Blocked::is_yes(words)
 }
 
 pub fn today(conn: &Connection) -> Result<String> {

@@ -1,6 +1,7 @@
 //! What a person wrote, until the agent's own record shows it. The texts that were not sent yet are kept on this
 //! computer over a restart, each through the secret filter.
 
+mod before;
 mod choices;
 mod sent;
 
@@ -10,6 +11,7 @@ use crate::kept;
 use crate::mention;
 use crate::pictures::{cleaned, noted, split};
 use agentmind_engine::Folders;
+pub use before::before;
 use choices::{Chosen, ChosenMode};
 use sent::Sent;
 pub use sent::{Another, Look, Next, Pending};
@@ -110,6 +112,9 @@ impl Edit {
 pub struct Drafts {
     /// By session, and a new task by a key of its own.
     texts: BTreeMap<String, String>,
+    /// What the person was writing when they went back to an earlier message and changed that, with its time. By the same
+    /// keys, the latest last.
+    aside: BTreeMap<String, Vec<(i64, String)>>,
     /// By their words in a sentence. A draft that comes back shows its files and sessions as before.
     pub named: BTreeMap<String, Named>,
     /// The next task goes on with it. The agent gets more about it than about one that is only named, because it never
@@ -156,7 +161,10 @@ impl Drafts {
             (key.clone(), cleaned(&joined(self.unsaved(key).map(|s| s.text.as_str()).chain([self.text(key)]))))
         };
         let texts: BTreeMap<_, _> = keys.map(text).filter(|(_, text)| !text.is_empty()).collect();
-        let named = self.named.iter().filter(|(name, _)| texts.values().any(|text| text.contains(name.as_str())));
+        let mut aside = self.aside.clone();
+        aside.values_mut().flatten().for_each(|(_, text)| *text = cleaned(text));
+        let written = || texts.values().chain(aside.values().flatten().map(|(_, text)| text));
+        let named = self.named.iter().filter(|(name, _)| written().any(|text| text.contains(name.as_str())));
         let handed = self.handed.clone().filter(|handed| texts.values().any(|text| text.contains(&handed.name)));
         // The one without checks holds only while the window that asked about it is there.
         let modes = self
@@ -176,6 +184,7 @@ impl Drafts {
             others: others.collect(),
             named: named.map(|(name, what)| (name.clone(), what.clone())).collect(),
             handed,
+            aside,
             texts,
             chosen: self.chosen.clone(),
             modes,
@@ -203,6 +212,7 @@ impl Drafts {
                     .is_some_and(|rest| rest.is_empty() || rest == WISH || rest.starts_with(" edit "))
             };
             self.texts.retain(|key, _| !of(key));
+            self.aside.remove(id);
             self.chosen.remove(id);
             self.modes.remove(id);
             self.others.remove(id);

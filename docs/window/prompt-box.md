@@ -56,6 +56,15 @@ One small button with the same words wherever something is only possible in the 
 - Markdown and code have their look while they are written, and the signs stay visible. Pasted code gets fences when it is surely code, and one undo takes them away.
 - At most ten pictures of 20 MB. A file for another device can have 50 MB, and a folder cannot go there. When something is not added, a few words say why. No path of a copy is ever shown.
 
+## Earlier messages
+
+- **Up before the first letter brings back what the person wrote before**, the latest first, and Down goes forward to what they were writing. Everywhere else, and while a list is open or an input method composes a word, the arrows do what they always do. Down also works from the end of an earlier message, as in Codex.
+- Only their own words count, in this session and those that it goes on with, also from another device or the provider's program. Not those of an agent, a teammate or AgentMind, such as "Continue" and "Allow once", nor a wish that ran by itself. Another device does not say which wishes did, so those of a session there come back too.
+- On New task they are the first messages of the latest 100 sessions of the chosen project.
+- **Nothing written is lost.** The draft waits while an earlier message stands in the box. Who changes that one or sends it finds the draft with Up, also after a restart.
+- Enter sends with what is chosen now, not with the model or the mode of then.
+- Files, sessions and pictures come back where they are still there. A message with a hidden secret is left out, as Edit is dimmed for it, and so is one of more than 8000 letters, of which the graph has only the beginning.
+
 ## New task
 
 - A page and not a dialog: "What needs doing?", the same box, and the device and the project above it.

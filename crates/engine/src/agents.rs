@@ -389,7 +389,7 @@ fn followup(q: messaging::Queued, names: &HashMap<i64, (String, String)>) -> Opt
     let (from, words) = q.from().map_or((None, q.text.as_str()), |(name, words)| (Some(sender(name)), words));
     // The lines of its pictures stay for the person who edits it, and the window shows none of them.
     let text = pictures::cleaned(words);
-    let (unsure, hidden) = (failed.as_deref().is_some_and(messaging::unsure), text != words);
+    let (unsure, hidden) = (failed.as_deref().is_some_and(messaging::unsure), pictures::hides(words));
     let editable = !q.theirs && !q.sending && !q.there && failed.is_none() && !hidden;
     let way = if q.there {
         Way::There
