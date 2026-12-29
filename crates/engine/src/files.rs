@@ -17,10 +17,10 @@ const LARGEST: u64 = 4 << 20;
 /// another computer, and looking connects to it.
 pub fn below(folder: &Path, path: &str) -> Option<PathBuf> {
     let path = Path::new(path);
-    let real = || folder.canonicalize().ok();
+    let real = || Some(plain(folder.canonicalize().ok()?));
     let inner = path.strip_prefix(folder).map(Path::to_path_buf).ok();
-    let inner = inner
-        .or_else(|| path.has_root().then(real)?.and_then(|real| Some(path.strip_prefix(real).ok()?.to_path_buf())));
+    let inner =
+        inner.or_else(|| Some(plain(path.into()).strip_prefix(path.has_root().then(real)??).ok()?.to_path_buf()));
     let inner = inner.unwrap_or_else(|| path.to_path_buf());
     let plain: PathBuf = inner.components().filter(|part| *part != Component::CurDir).collect();
     (plain.file_name().is_some() && plain.components().all(|part| matches!(part, Component::Normal(_))))
