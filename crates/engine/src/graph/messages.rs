@@ -316,10 +316,6 @@ fn with_work(conn: &Connection, session: &str, mut read: Vec<Timed>) -> Result<V
             message.worked = true;
         }
     }
-    // What was read before the graph noted this: nothing takes a minute without a step. A teammate's id has `:@` in it.
-    for Timed { message, .. } in read.iter_mut().filter(|_| !session.contains(":@")) {
-        message.worked |= message.who != "user" && message.after.is_some_and(|after| after >= 60);
-    }
     let mut stmt = conn.prepare_cached(
         "SELECT at, model FROM model_change WHERE owner = ?1 AND model <> '' AND at > ?2
            AND at < coalesce((SELECT min(at) FROM edge WHERE dst = ?1 AND rel = 'said_in' AND at > ?3), '~') ORDER BY at",
@@ -366,7 +362,31 @@ fn with_work(conn: &Connection, session: &str, mut read: Vec<Timed>) -> Result<V
             message.ended = Some(ended);
         }
     }
+    // The message before the first one stands on another page.
+    let sql = "SELECT EXISTS (SELECT 1 FROM turn_time WHERE owner = ?1 AND ended >= ?2 AND ended < ?3)";
+    let alone = !from.is_empty() && conn.prepare_cached(sql)?.query_row([session, &from, &first], |r| r.get(0))?;
+    rested(&mut read, alone);
+    // What was read before the graph noted this: nothing takes a minute without a step. A teammate's id has `:@` in it.
+    for Timed { message, .. } in read.iter_mut().filter(|_| !session.contains(":@")) {
+        message.worked |= message.who != "user" && message.after.is_some_and(|after| after >= 60);
+    }
     Ok(read.into_iter().map(|one| one.message).collect())
+}
+
+/// A turn that no message of a person began, but a program did: the time since the turn before it was no work. `alone`
+/// says that the first message comes after the end of a turn.
+fn rested(read: &mut [Timed], alone: bool) {
+    for ix in 0..read.len() {
+        let after_end = ix.checked_sub(1).map_or(alone, |before| read[before].message.ended.is_some());
+        if read[ix].message.who == "user" || !after_end {
+            continue;
+        }
+        let turn =
+            read[ix..].iter().take_while(|one| one.message.who != "user").find_map(|one| one.message.ended.clone());
+        let took = turn.and_then(|ended| ended.seconds);
+        let after = &mut read[ix].message.after;
+        *after = after.zip(took).map(|(after, took)| after.min(took));
+    }
 }
 
 /// Whether something else changed the model `at` this time, after the person had chosen one here. `asked` is the time of
@@ -476,4 +496,40 @@ fn read(conn: &Connection, session: &str, from: &str, key: Option<i64>) -> Resul
         messages.reverse();
     }
     Ok((messages, more))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_rest_before_a_turn_that_a_program_began_is_no_work() {
+        let one = |who: &str, after: i64, took: Option<i64>| Timed {
+            message: Message {
+                who: who.into(),
+                after: Some(after),
+                ended: took.map(|seconds| Ended { at: String::new(), seconds: Some(seconds) }),
+                ..Message::default()
+            },
+            said: String::new(),
+            before: String::new(),
+        };
+        let mut read = [
+            one("user", 9, None),
+            one("assistant", 60, Some(60)),
+            one("assistant", 1200, None),
+            one("assistant", 4, Some(10)),
+            one("user", 500, None),
+            one("assistant", 90, None),
+            one("assistant", 70, Some(160)),
+            one("assistant", 700, None),
+        ];
+        rested(&mut read, false);
+        let after: Vec<_> = read.iter().map(|one| one.message.after).collect();
+        assert_eq!(after[..4], [Some(9), Some(60), Some(10), Some(4)]);
+        assert_eq!(after[4..], [Some(500), Some(90), Some(70), None], "the last turn still runs");
+        let mut page = [one("assistant", 1200, Some(10))];
+        rested(&mut page, true);
+        assert_eq!(page[0].message.after, Some(10), "a page that begins with it");
+    }
 }
