@@ -254,6 +254,11 @@ fn the_box_says_only_what_changes_what_happens_to_a_message() {
         "Closed. Your follow-up starts it again in shop. It can only read files, as before. What needs more is refused."
     );
     assert_eq!(waits(&waiting, &on, ""), "Waits until Claude takes it");
+    let cursor = Session { agent: Some(Agent::Cursor), ..session(State::Working) };
+    assert_eq!(
+        waits(&waiting, &cursor, ""),
+        "Cursor takes nothing into a running turn, so it waits until Cursor is done"
+    );
     let app = Session { needs_app: true, ..on.clone() };
     assert_eq!(notice(&app).map(|n| (n.short, n.step)), Some(("Needs VS Code".into(), Some(Step::OpenCode))));
     let copilot = Session { agent: Some(Agent::Copilot), ..session(State::Closed) };

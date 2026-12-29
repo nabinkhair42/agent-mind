@@ -333,6 +333,12 @@ fn holds(session: &Session) -> String {
         State::Unknown => format!("Waits until {who} answers AgentMind"),
         State::NeedsYou => format!("Waits until you answer {who}"),
         _ if session.paused.is_some() => format!("Waits because {who} stopped"),
+        State::Working
+            if let Able::No(why) = can(session).now
+                && !why.is_empty() =>
+        {
+            format!("{why}, so it waits until {who} is done")
+        }
         State::Starting | State::Working | State::Stopping => format!("Waits until {who} is done"),
         _ if session.agents_working > 0 => format!("Waits until the agents of {who} are done"),
         _ => format!("Waits until {who} takes it"),

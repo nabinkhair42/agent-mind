@@ -147,6 +147,11 @@ pub fn keeps(agent: Agent, here: bool) -> Option<&'static str> {
     })
 }
 
+/// Why a message waits there for the end of the turn.
+pub fn waits_for_turn(agent: Agent) -> Option<&'static str> {
+    (agent == Agent::Cursor).then_some("Cursor takes nothing into a running turn")
+}
+
 pub fn takes_nothing(agent: Agent) -> bool {
     agent == Agent::Cline
 }

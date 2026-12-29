@@ -150,7 +150,11 @@ pub fn can(session: &Session, turn: Turn) -> Can {
     let asks = session.state == State::NeedsYou;
     Can {
         send: send(session),
-        now: if session.joins && session.state == State::Working { Able::Yes } else { Able::nothing() },
+        now: match session.agent.and_then(messaging::facts::waits_for_turn) {
+            _ if session.state != State::Working => Able::nothing(),
+            _ if session.joins => Able::Yes,
+            why => Able::No(why.unwrap_or_default().into()),
+        },
         stop: match () {
             _ if session.state == State::Stopping => Able::No("Stopping".into()),
             _ if !runs => Able::nothing(),
