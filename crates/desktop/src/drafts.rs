@@ -137,6 +137,9 @@ pub struct Drafts {
     brings: BTreeSet<String>,
     #[serde(skip)]
     problems: BTreeMap<String, String>,
+    /// The text in the box that a problem is about, for one that ends with that text.
+    #[serde(skip)]
+    about: BTreeMap<String, String>,
     #[serde(skip)]
     count: i64,
 }
@@ -218,7 +221,7 @@ impl Drafts {
             self.others.remove(id);
             self.edits.remove(id);
             self.sent.remove(id);
-            self.problems.remove(id);
+            self.forgive(id);
         }
     }
 
@@ -244,10 +247,24 @@ impl Drafts {
     }
 
     pub fn trouble(&mut self, key: &str, why: String) {
+        self.about.remove(key);
         self.problems.insert(key.into(), why);
     }
 
+    /// Only for as long as this `text` stands in the box. What failed after it was sent is for `trouble`.
+    pub fn remark(&mut self, key: &str, text: String, why: &str) {
+        self.trouble(key, why.into());
+        self.about.insert(key.into(), text);
+    }
+
+    pub fn reworded(&mut self, key: &str, now: &str) {
+        if self.about.get(key).is_some_and(|text| text != now) {
+            self.forgive(key);
+        }
+    }
+
     pub fn forgive(&mut self, key: &str) {
+        self.about.remove(key);
         self.problems.remove(key);
     }
 

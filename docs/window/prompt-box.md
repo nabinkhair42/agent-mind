@@ -6,7 +6,7 @@ The box in which a person writes a follow-up or a task. [The rules](../design.md
 
 - It floats over the end of the conversation. **Nothing stands in it but the text, the placeholder and what can be chosen**: no notice, no sentence, no Copy button.
 - What the person should know before they write is one line on the tray above it, a few words with the rest on hover and the button that helps: "Needs the add-on" with "Add it", "Out of credit until 14:05" with another account. It is there only for what the person can do something about.
-- Why something was not sent is one red line on the tray.
+- Why something was not sent is one red line on the tray. One about what stands in the box goes away when that text changes. One about something that failed stays.
 - **Enter always works and empties the box at once.** When the message could not be handed over, the text comes back.
 - Drafts are kept for each session, also after a restart, with secrets removed.
 - The box is closed only when an agent truly cannot take a message. While nobody knows yet, it stays open and the message waits on the tray.

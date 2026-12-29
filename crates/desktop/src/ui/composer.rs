@@ -138,6 +138,9 @@ impl Composer {
         let chooser = cx.new(|cx| Chooser::new(shared.clone(), &input, window, cx));
         let watch = cx.subscribe_in(&input, window, |this, _, event: &InputEvent, window, cx| match event {
             InputEvent::Change => {
+                if let Some(session) = &this.session {
+                    this.shared.drafts().reworded(&session.id, &this.chooser.read(cx).whole(cx));
+                }
                 let typed = this.chooser.update(cx, |chooser, cx| chooser.typed(cx));
                 if let Some((session, text)) = this.session.as_ref().zip(typed) {
                     let mut drafts = this.shared.drafts();

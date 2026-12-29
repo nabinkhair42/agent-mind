@@ -111,7 +111,7 @@ impl Chooser {
     }
 
     /// The page of the box saves the draft and draws itself anew, as after typing.
-    fn changed(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn changed(&mut self, cx: &mut Context<Self>) {
         self.pictures.untyped += 1;
         self.text.update(cx, |_, cx| cx.emit(InputEvent::Change));
         cx.notify();

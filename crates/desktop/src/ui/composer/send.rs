@@ -94,8 +94,9 @@ impl Composer {
         };
         {
             let mut drafts = self.shared.drafts();
-            if drafts.edits.get(&id).is_some_and(|edit| edit.changed()) {
-                drafts.trouble(&id, "Save or cancel your change first.".into());
+            if let Some(edit) = drafts.edits.get(&id).filter(|edit| edit.changed()) {
+                let now = edit.now.clone();
+                drafts.remark(&id, now, "Save or cancel your change first.");
                 return cx.notify();
             }
             let was = drafts.sentence(&text);

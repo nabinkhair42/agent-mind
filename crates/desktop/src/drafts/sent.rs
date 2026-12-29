@@ -130,13 +130,13 @@ impl Drafts {
 
     pub fn leave(&mut self, key: &str, text: String, named: Vec<Mentioned>, now: bool, choice: Choice, at: i64) {
         self.texts.remove(key);
-        self.problems.remove(key);
+        self.forgive(key);
         self.push(key, text, named, now, choice, at);
     }
 
     /// The text begins the session of somebody else. Returns the id for `runs` and `did_not_start`.
     pub fn leave_to(&mut self, key: &str, another: Another, text: String, named: Vec<Mentioned>, at: i64) -> i64 {
-        self.problems.remove(key);
+        self.forgive(key);
         let sent = self.push(key, text, named, false, Choice::default(), at);
         sent.start = Some((another, Start::Asked));
         -sent.nr

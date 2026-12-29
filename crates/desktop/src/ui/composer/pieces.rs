@@ -79,6 +79,7 @@ pub fn problem(why: String, cx: &App) -> impl IntoElement {
     let color = theme::danger(cx.theme());
     h_flex()
         .id("send-error")
+        .test_support()
         .role(Role::Alert)
         .h(theme::QUEUE_ROW)
         .px(theme::NEAR)

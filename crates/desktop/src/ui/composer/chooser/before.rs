@@ -154,7 +154,7 @@ impl Chooser {
         }
         // Later there can be more of them.
         self.walk = Some(walk).filter(|walk| walk.at > 0);
-        cx.notify();
+        self.changed(cx);
     }
 
     /// Without the quotes below it. A session that is gone stays as plain words, because nothing can be sent about it.

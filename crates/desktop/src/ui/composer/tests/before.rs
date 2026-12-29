@@ -2,7 +2,7 @@ use super::*;
 use crate::ui::new_task::{DRAFT, NewTask};
 use agentmind::store::{Store, put_edge, put_node};
 use agentmind_desktop::app::{HERE, QUOTED};
-use agentmind_desktop::drafts::Named;
+use agentmind_desktop::drafts::{Edit, Named};
 use agentmind_desktop::pictures::{noted, with};
 
 /// The keys that the kit gives to a text need the focus and a drawn window.
@@ -164,12 +164,7 @@ fn nothing_is_lost_when_an_earlier_message_goes_out_or_the_page_turns(cx: &mut T
     // A follow-up that is being changed is no place for others.
     shop.shared.drafts().edits.insert(
         "session:a".into(),
-        agentmind_desktop::drafts::Edit {
-            followup: 1,
-            whole: "Queued".into(),
-            was: "Queued".into(),
-            now: "Queued".into(),
-        },
+        Edit { followup: 1, whole: "Queued".into(), was: "Queued".into(), now: "Queued".into() },
     );
     composer.update_in(cx, |composer, window, cx| {
         composer.fill(window, cx);
@@ -259,4 +254,51 @@ fn a_new_task_brings_back_those_of_its_project(cx: &mut TestAppContext) {
     assert_eq!([press("up", cx), press("up", cx), press("up", cx)], ["Add coupons", "Fix the tax", "Fix the tax"]);
     assert_eq!(shop.shared.drafts().text(DRAFT), "Half");
     assert_eq!([press("down", cx), press("down", cx)], ["Add coupons", "Half"]);
+}
+
+#[gpui_kit::test]
+fn a_line_about_the_text_goes_with_it_and_one_about_a_failure_stays(cx: &mut TestAppContext) {
+    let shop = Shop::new("line", cx);
+    shop.say("a", 1, "Why?");
+    let (composer, cx) = shop.composer(cx);
+    let line = |cx: &mut VisualTestContext| {
+        cx.run_until_parked();
+        let drawn = cx.update(|window, _| window.find_all("send-error").len());
+        let said = shop.shared.drafts().problem("session:a").cloned();
+        assert_eq!(drawn, usize::from(said.is_some()));
+        said
+    };
+    let asked = Some("Write the wish after /wish.".to_string());
+    let wish = |cx: &mut VisualTestContext| {
+        put(&composer, "/wish", 0, cx);
+        composer.update_in(cx, |composer, window, cx| composer.send(false, window, cx));
+        assert_eq!(line(cx), asked);
+    };
+    wish(cx);
+    // A change that is none, such as a picture that was read.
+    composer.update(cx, |composer, cx| composer.input.update(cx, |_, cx| cx.emit(InputEvent::Change)));
+    assert_eq!(line(cx), asked);
+    cx.simulate_input("x");
+    assert_eq!(line(cx), None);
+    wish(cx);
+    assert_eq!(press(&composer, "up", cx), at("Why?"));
+    assert_eq!(line(cx), None, "Up changes it too");
+
+    let edit = |now: &str| Edit { followup: 1, whole: "Old".into(), was: "Old".into(), now: now.into() };
+    shop.shared.drafts().edits.insert("session:a".into(), edit("New"));
+    composer.update_in(cx, |composer, window, cx| {
+        composer.queue = [1, 2].map(|id| Followup { id, editable: true, ..Followup::default() }).to_vec();
+        composer.fill(window, cx);
+        composer.start_editing(2, window, cx);
+    });
+    assert_eq!(line(cx).as_deref(), Some("Save or cancel your change first."));
+    cx.simulate_input("er");
+    assert_eq!(line(cx), None);
+    shop.shared.drafts().edits.clear();
+
+    for failed in ["Your answer did not arrive.", "Your follow-up was not queued."] {
+        shop.shared.drafts().trouble("session:a", failed.into());
+        cx.simulate_input("More");
+        assert_eq!(line(cx).as_deref(), Some(failed));
+    }
 }

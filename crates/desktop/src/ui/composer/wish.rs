@@ -16,12 +16,12 @@ impl Composer {
         cx: &mut Context<Self>,
     ) {
         if words.is_empty() {
-            self.shared.drafts().trouble(&id, "Write the wish after /wish.".into());
+            self.shared.drafts().remark(&id, text, "Write the wish after /wish.");
             return cx.notify();
         }
         let Some(session) = self.session.clone() else { return };
         if !wishes::has_list(&session) {
-            self.shared.drafts().trouble(&id, "Only the sessions of your own devices have a wish list.".into());
+            self.shared.drafts().remark(&id, text, "Only the sessions of your own devices have a wish list.");
             return cx.notify();
         }
         let named = self.chooser.read(cx).named(cx);
