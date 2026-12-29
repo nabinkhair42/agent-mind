@@ -204,9 +204,9 @@ fn a_sign_of_the_mod_has_the_agents_asked_at_once() {
         asked.recv_timeout(LOOK).is_ok_and(|told: (Vec<Agent>, bool)| told == (vec![Agent::Claude], true))
     };
     assert!(!soon(), "nothing happened, and a sign that is only left behind says nothing");
-    std::fs::write(&sign, "").unwrap();
+    std::fs::write(&sign, "waiting").unwrap();
     assert!(soon(), "a session waits");
-    std::fs::write(&sign, "").unwrap();
+    std::fs::write(&sign, "busy").unwrap();
     assert!(soon(), "and goes on");
     std::fs::remove_file(&sign).unwrap();
     assert!(soon(), "and ends");

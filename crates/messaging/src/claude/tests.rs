@@ -127,6 +127,20 @@ fn the_mod_hears_at_once_when_the_queue_changes() {
 }
 
 #[test]
+fn the_engine_hears_every_sign_and_not_only_the_first() {
+    let data = std::env::temp_dir().join(format!("agentmind-wakes-{}", std::process::id()));
+    let mut seen = vec![crate::signs(&data)];
+    for _ in 0..3 {
+        std::thread::sleep(Duration::from_millis(20));
+        wake(&data, "s");
+        let now = crate::signs(&data);
+        assert!(!seen.contains(&now), "{seen:?}");
+        seen.push(now);
+    }
+    std::fs::remove_dir_all(data).unwrap();
+}
+
+#[test]
 fn a_stop_that_nobody_takes_is_gone() {
     let data = std::env::temp_dir().join(format!("agentmind-claude-stop-{}", std::process::id()));
     std::fs::create_dir_all(data.join("claude")).unwrap();
