@@ -28,7 +28,7 @@ A "yes" means a session that AgentMind can reach: one that it runs, a finished o
 | Its own `/commands` | yes | skills, `/compact`, `/review` | yes | yes | yes | yes | yes | yes | yes | no¹ |
 | Pictures and files | yes | yes | yes | yes | yes | yes | yes | yes | yes | no¹ |
 | An error or a used-up limit holds the queue | yes | yes | yes | yes | yes | yes | yes | yes | yes | no¹ |
-| Goes on or says so when its program ends in a turn | yes | yes | yes | not while something waits²³ | yes | yes | yes | yes | yes | no¹ |
+| Goes on or says so when its program ends in a turn | yes | yes | yes | yes | yes | yes | yes | yes | yes | no¹ |
 | Goes on by itself when credit is back | yes | yes | yes | no⁸ | no⁸ | no⁸ | no⁸ | no⁸ | no⁸ | no¹ |
 
 ## Go on elsewhere
@@ -97,5 +97,4 @@ The [wish list](../adr/0041-wishes-of-a-session.md) works wherever a follow-up w
 - ²⁰ Such a copy must use no tool and leave nothing behind, and no public way offers that. For another session the knowledge graph answers instead, and the Side chat says that it cannot.
 - ²¹ VS Code tells neither a command nor our MCP server which session calls. The same holds for Copilot, Antigravity, Kiro and Grok Build in a window of their own. A session without a key of AgentMind is asked for [in the window](../between-sessions.md#which-session-calls) before it leads.
 - ²² In the tab only. Nobody hears when one ends, so the card says nothing.
-- ²³ What waits stays there until VS Code runs again, but the session does not say that its turn was cut off.
 - ²⁴ Only Claude's app has cards of its own. For the others the card is the question of `agentmind start` or `start_session`, for ten minutes. A session in a window of its own needs our MCP server, or a command that says which session calls.

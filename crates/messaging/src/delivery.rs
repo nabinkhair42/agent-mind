@@ -22,6 +22,7 @@ use agentmind::turns::Why;
 use agentmind::{attached, pictures, steps, turns};
 pub(crate) use arrived::{confirm, fail_abandoned, give_up, late};
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
+use std::cell::LazyCell;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::Path;
 
@@ -34,10 +35,16 @@ pub fn deliver(store: &Store, homes: &Homes, agent: Agent) -> Res<usize> {
     let mut own = None;
     here::look(store, homes, agent)?;
     let elsewhere = |session: &str| agent == Agent::Codex && codex::is_elsewhere(homes, session);
-    // While OpenCode's server runs, it runs the turns too.
-    if agent != Agent::OpenCode || cut_off::any(&homes.data, agent) && opencode::is_off(&homes.opencode) {
-        cut_off::go_on(store, &mut own, &homes.data, agent, elsewhere)?;
-    }
+    // Asked once a round, and only when a turn ran there.
+    let runs = LazyCell::new(|| match agent {
+        Agent::OpenCode => !opencode::is_off(&homes.opencode),
+        _ => vscode::runs(&homes.vscode),
+    });
+    let server = |session: &str| {
+        let theirs = agent == Agent::OpenCode || agent == Agent::Copilot && !runs_itself(store, session)?;
+        Ok(theirs.then(|| *runs))
+    };
+    cut_off::go_on(store, &mut own, &homes.data, agent, elsewhere, server)?;
     let (mut late, mut any, mut wanted) = (late(store)?, false, Vec::new());
     // The mod in each open Claude Code session asks for its own, so nobody has to know what these do.
     let waiting = if agent == Agent::Claude { Default::default() } else { waiting(store)? };
@@ -158,21 +165,19 @@ fn hand_over(store: &Store, homes: &Homes, session: &LiveSession, followup: &Cla
             offered(text, || commands(homes, session.agent, &session.session))?;
             let (text, pictures) = with_pictures(&homes.data, text, followup.sender.as_deref())?;
             let words = Words { key, text: &text, now: *now, pictures: &pictures, choice };
-            match session.agent {
-                Agent::OpenCode => {
-                    let sent = opencode::send(&homes.opencode, &session.session, &words);
-                    if sent.as_ref().err().is_none_or(|why| unsure(&why.to_string())) {
-                        cut_off::works(store, &homes.data, session.agent, &session.session);
-                    }
-                    sent
-                }
+            let sent = match session.agent {
+                Agent::OpenCode => opencode::send(&homes.opencode, &session.session, &words),
                 _ => vscode::send(
                     &homes.vscode,
                     &session.session,
                     &words,
                     turns::went_on(&store.conn, &session.session)?,
                 ),
+            };
+            if sent.as_ref().err().is_none_or(|why| unsure(&why.to_string())) {
+                cut_off::works(store, &homes.data, session.agent, &session.session);
             }
+            sent
         }
         Agent::Claude | Agent::Antigravity | Agent::Kiro | Agent::Cursor | Agent::Grok | Agent::Cline => {
             Err("AgentMind cannot send follow-ups to this agent.".into())

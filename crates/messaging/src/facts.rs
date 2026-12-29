@@ -53,7 +53,9 @@ pub fn facts(store: &Store, homes: &Homes, agent: Agent) -> Heard {
         Agent::Claude => claude::facts(store, &homes.data),
         Agent::Copilot => {
             // The editor and the terminal know nothing of each other.
-            let mut heard = heard(homes, vscode::with_behind(&homes.vscode));
+            let said = vscode::with_behind(&homes.vscode);
+            notes_turns(store, homes, agent, &said);
+            let mut heard = heard(homes, said);
             match line::sessions(store, agent) {
                 Ok(own) => heard.facts.extend(own.into_iter().map(own_fact)),
                 Err(error) => heard.error = Some(error),
@@ -62,18 +64,27 @@ pub fn facts(store: &Store, homes: &Homes, agent: Agent) -> Heard {
         }
         Agent::OpenCode => {
             let said = opencode::with_behind(&homes.opencode);
-            for (live, _) in said.iter().flatten() {
-                match live.busy {
-                    Some(true) => cut_off::works(store, &homes.data, agent, &live.session),
-                    Some(false) => cut_off::over(&homes.data, agent, &live.session),
-                    None => {}
-                }
-            }
+            notes_turns(store, homes, agent, &said);
             heard(homes, said)
         }
         _ => {
             let said = live_sessions(store, homes, agent);
             heard(homes, said.map(|all| all.into_iter().map(|live| (live, Vec::new())).collect()))
+        }
+    }
+}
+
+/// For `cut_off`, when that server ends.
+fn notes_turns(store: &Store, homes: &Homes, agent: Agent, said: &Res<Vec<(LiveSession, Vec<String>)>>) {
+    let all = || said.iter().flatten().map(|(live, _)| live);
+    for live in all() {
+        match live.busy {
+            Some(true) => cut_off::works(store, &homes.data, agent, &live.session),
+            // Two editors can list the same session, and only one of them runs it.
+            Some(false) if all().all(|other| other.session != live.session || other.busy == Some(false)) => {
+                cut_off::over(&homes.data, agent, &live.session)
+            }
+            _ => {}
         }
     }
 }

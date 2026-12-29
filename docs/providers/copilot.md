@@ -35,7 +35,7 @@ VS Code's agent host speaks the [Agent Host Protocol](https://microsoft.github.i
 - A new task without `isolation: "folder"` gets a worktree of the host's own.
 - VS Code owns the login, so it is changed there. AgentMind does not know whose it is.
 - Commands in the background come from `backgroundWork` of the chat. One ends only where its entry names `vscode/stopBackgroundWork`. For the card a chat is read when it works, had one, or has a new `modifiedAt`, on the line that lists the sessions and for two seconds at most.
-- When VS Code ends in the middle of a turn, nobody says that the turn was cut off while something waits in the queue. What waits stays there until VS Code runs.
+- **When VS Code ends in the middle of a turn, the session says so, and its queue waits for the person**, also after VS Code runs again. AgentMind goes by its own note that the turn ran and by the transcript, which shows the last answer, a stop or an error. The note goes away when the session works again. Tried only with a stand-in.
 
 Forks in VS Code:
 
