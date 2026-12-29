@@ -76,7 +76,7 @@ impl Composer {
 
     /// Asks for the models of the one that is chosen. Each of them starts a program, so not of all.
     pub(super) fn ask_other(&mut self, cx: &mut Context<Self>) {
-        self.lacks = false;
+        (self.lacks, self.whole) = (false, true);
         let Some((other, id)) = self.other().zip(self.id()) else { return };
         let usual =
             self.session.as_ref().and_then(|session| session.account.as_ref()).is_some_and(|own| own.id.is_none());
@@ -84,6 +84,12 @@ impl Composer {
         let Another { agent, account, .. } = other;
         let backend = self.shared.backend.clone();
         self.asking_other = cx.spawn(async move |this, cx| {
+            let (first, session) = (backend.clone(), id.clone());
+            let whole = cx.background_spawn(async move { first.goes_whole(&session) }).await;
+            let _ = this.update(cx, |this, cx| {
+                this.whole = whole;
+                cx.notify();
+            });
             let of = account.clone();
             let ask = async move {
                 let lacks = asks && backend.lacks_instructions(agent, of.as_deref());
@@ -185,7 +191,7 @@ pub fn go_on(
                 }
                 let Another { agent, account, .. } = &another;
                 let (own, account, mut choice) = (session.agent == Some(*agent), account.as_deref(), another.choice());
-                if own && *agent == Agent::Claude {
+                if own && backend.goes_whole(&old) {
                     return backend.go_on_as(&old, account, &name, &text, &choice);
                 }
                 if own {

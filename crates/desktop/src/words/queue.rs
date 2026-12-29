@@ -279,12 +279,12 @@ pub fn at_work(session: &Session) -> Option<&'static str> {
 }
 
 /// What the person has to know before `next` goes on with a session: when it can, what it gets, and what happens to the
-/// follow-ups that are `waiting`. `account` is the name of another account of the same agent, with its address, and `lacks` is
-/// what `App::lacks_instructions` said.
+/// follow-ups that are `waiting`. `account` is the name of another account of the same agent, with its address, and whether it
+/// `App::goes_whole`. `lacks` is what `App::lacks_instructions` said.
 pub fn before_next(
     session: &Session,
     next: &str,
-    account: Option<&str>,
+    account: Option<(&str, bool)>,
     lacks: bool,
     waiting: usize,
 ) -> Option<Notice> {
@@ -297,15 +297,14 @@ pub fn before_next(
             step: can(session).stop.yes().then_some(Step::Stop),
         });
     }
-    let gets = account.map(|name| super::other_account(name, session.agent));
+    let gets = account.map(|(name, whole)| super::other_account(name, whole));
     let short = gets.as_ref().and_then(|gets| gets.split_once(", and its ")).map(|(first, _)| first.to_string());
-    let without = lacks.then(|| super::NO_INSTRUCTIONS.to_string());
+    let without = session.agent.filter(|_| lacks).map(super::no_instructions);
     let short = short.into_iter().chain(without.as_ref().map(|says| says.trim_end_matches('.').into()));
     let whole = gets.into_iter().chain(without);
     let waits = (waiting > 0).then(|| {
         let what = super::count(waiting, "follow-up");
-        // Only there it is the same session.
-        if account.is_some() && session.agent == Some(Agent::Claude) {
+        if account.is_some_and(|(_, whole)| whole) {
             return (format!("{what} {} along", if waiting == 1 { "goes" } else { "go" }), format!("What waits here goes to {next} before your message."));
         }
         let own = session.account.as_ref().filter(|_| account.is_some()).map_or(who(session), |login| &login.name);

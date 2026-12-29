@@ -460,7 +460,7 @@ mod tests {
             gpui_kit::init(cx);
             theme::apply(cx);
         });
-        let (board, cx) = cx.add_window_view(|_, cx| Board::new(shared, cx));
+        let (board, cx) = cx.add_window_view(|window, cx| Board::new(shared, window, cx));
         let opened = std::rc::Rc::new(std::cell::Cell::new(0));
         let count = opened.clone();
         cx.update(|_, cx| cx.subscribe(&board, move |_, _: &OpenSession, _| count.set(count.get() + 1)).detach());

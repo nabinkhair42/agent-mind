@@ -88,6 +88,8 @@ pub struct Composer {
     asking_other: Task<()>,
     /// The chosen account goes on without the person's own instructions.
     lacks: bool,
+    /// Another account goes on with the session itself, see `App::goes_whole`.
+    whole: bool,
     pub seen: bool,
     /// None until its agent has said it.
     modes: Option<Modes>,
@@ -173,6 +175,7 @@ impl Composer {
             others: Vec::new(),
             asking_other: Task::ready(()),
             lacks: false,
+            whole: true,
             seen: false,
             modes: None,
             asking_modes: Task::ready(()),

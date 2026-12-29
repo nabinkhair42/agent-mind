@@ -403,7 +403,13 @@ impl Render for Composer {
             Some(other) => {
                 let account = self.login(other).filter(|_| self.is_own(other)).map(|login| login.full());
                 let waiting = self.queue.iter().filter(|f| f.failed.is_none()).count();
-                words::before_next(&session, &self.name_of(other), account.as_deref(), self.lacks, waiting)
+                words::before_next(
+                    &session,
+                    &self.name_of(other),
+                    account.as_deref().map(|name| (name, self.whole)),
+                    self.lacks,
+                    waiting,
+                )
             }
             None => words::notice(&session)
                 .filter(|_| starting.is_none())
