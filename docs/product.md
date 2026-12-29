@@ -12,7 +12,7 @@ Every line here is built and has passing tests, unless it says "planned". Tests 
 
 ### Board and sidebar
 
-- [Wishes](adr/0037-wishes.md): ideas for later by project, in a column of their own, the same on all of the person's devices. *Not looked at in the window yet.*
+- [Wishes](adr/0037-wishes.md): ideas for later by project, in a column of their own, the same on all of the person's devices.
 - One card for each session, in the columns Needs you, Working, Ready and Finished (the last 7 days).
 - The board is there with the first picture of the window. The first start says how far the reading of old sessions is.
 - A sidebar on every page, with projects, pins, an archive, unread marks and a card on rest. A session can have a name of its own. All of that counts on this computer only.

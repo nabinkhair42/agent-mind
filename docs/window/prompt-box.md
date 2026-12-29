@@ -16,7 +16,7 @@ The box in which a person writes a follow-up or a task. [The rules](../design.md
 ## Model, mode and agent
 
 - The model and the effort are one quiet button at the left, "Opus 5.5 · High". The mode stands right before the send button. A choice is for what is sent next, and shows on all of the person's devices ([decision 0031](../adr/0031-one-choice-on-all-devices.md)).
-- The models have plain names, without "Claude". Older ones and all beyond six stand behind "More models". Only the efforts that the agent lists for a model are there.
+- The models have plain names, without "Claude". Older ones and all beyond six stand behind "More models", with a field to find one when they are many. Only the efforts that the agent lists for a model are there.
 - A mode has the agent's own name and a short line that says what it allows. The one without checks stands last, in red, asks first, and is never kept for the next task.
 - The menus end with when the choice holds: "Holds from your next message on", "Holds from the next step on" or "Holds at once".
 - **A choice that cannot be used any more stays, and so does the text.** The line on the tray says "Opus 5.5 is not offered now", with "Keep its model". Until then Enter sends nothing.

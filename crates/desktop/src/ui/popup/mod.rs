@@ -7,6 +7,7 @@ mod opens;
 use super::parts;
 pub use drawn::{floating, menu_row};
 use gpui_kit::component::Icon;
+use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::*;
 pub use opens::{At, Opener, Opens};
 use std::collections::VecDeque;
@@ -15,6 +16,9 @@ use std::time::Duration;
 
 /// How long the pointer may rest on another row while it is on its way to the menu beside.
 const REST: Duration = Duration::from_millis(250);
+
+/// A menu beside with more rows than this gets its field.
+const FEW: usize = 8;
 
 /// From the edge of a menu to its rows. It begins that far before its button, so their icons stand in one line.
 pub const INSET: Pixels = px(10.);
@@ -51,6 +55,8 @@ pub struct Item {
     pub stays: bool,
     pub take: Option<Take>,
     pub beside: Vec<Row>,
+    /// What the field above a long menu beside says.
+    pub find: Option<&'static str>,
 }
 
 impl Item {
@@ -83,6 +89,15 @@ impl Row {
     }
 }
 
+struct Field {
+    /// The lit rows that lead to its menu.
+    path: Vec<Option<usize>>,
+    input: Entity<InputState>,
+    /// The list keeps its height, so that the field stays where it is while rows go.
+    high: Pixels,
+    _watch: Subscription,
+}
+
 pub struct Menu {
     name: &'static str,
     rows: Vec<Row>,
@@ -97,7 +112,8 @@ pub struct Menu {
     focus: FocusHandle,
     trail: VecDeque<Point<Pixels>>,
     later: Task<()>,
-    _watch: Subscription,
+    field: Option<Field>,
+    _watch: [Subscription; 2],
 }
 
 impl EventEmitter<DismissEvent> for Menu {}
@@ -115,10 +131,13 @@ impl Menu {
         let all = rows(owner, cx);
         let menu = cx.new(|cx| {
             let first = all.iter().position(|row| row.item().is_some_and(|item| item.now && !item.beside.is_empty()));
-            let watch = cx.observe(owner, move |this: &mut Self, owner, cx| {
-                let all = rows(&owner, cx);
-                this.set(all, cx);
-            });
+            let watch = [
+                cx.observe(owner, move |this: &mut Self, owner, cx| {
+                    let all = rows(&owner, cx);
+                    this.set(all, cx);
+                }),
+                cx.observe_in(&cx.entity(), window, |this, _, window, cx| this.offer_field(window, cx)),
+            ];
             Self {
                 name,
                 rows: all,
@@ -130,6 +149,7 @@ impl Menu {
                 focus: cx.focus_handle(),
                 trail: VecDeque::new(),
                 later: Task::ready(()),
+                field: None,
                 _watch: watch,
             }
         });
@@ -145,6 +165,64 @@ impl Menu {
 
     fn item(&self, level: usize) -> Option<&Item> {
         self.level(level).get((*self.lit.get(level)?)?)?.item()
+    }
+
+    /// The menu with a field among the open ones, and what the field says.
+    fn finds(&self) -> Option<(usize, &'static str)> {
+        (1..self.lit.len()).find_map(|level| {
+            let item = self.item(level - 1).filter(|item| item.beside.len() > FEW)?;
+            Some((level, item.find?))
+        })
+    }
+
+    /// It has the keyboard as long as its menu is open.
+    fn offer_field(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let wanted = self.finds().map(|(level, says)| (self.lit[..level].to_vec(), says));
+        if wanted.as_ref().map(|(path, _)| path) == self.field.as_ref().map(|field| &field.path) {
+            return;
+        }
+        let had = self.field.take();
+        if let Some((path, says)) = wanted {
+            let input = cx.new(|cx| InputState::new(window, cx).placeholder(says));
+            let watch = cx.subscribe(&input, |this, _, event: &InputEvent, cx| {
+                if matches!(event, InputEvent::Change) {
+                    this.find(cx);
+                }
+            });
+            input.update(cx, |input, cx| input.focus(window, cx));
+            self.field = Some(Field { path, input, high: px(0.), _watch: watch });
+        } else if had.is_some_and(|field| field.input.focus_handle(cx).is_focused(window)) {
+            self.focus.focus(window, cx);
+        }
+        cx.notify();
+    }
+
+    fn typed(&self, level: usize, cx: &App) -> SharedString {
+        let field = self.field.as_ref().filter(|field| field.path[..] == self.lit[..level]);
+        field.map(|field| field.input.read(cx).value()).unwrap_or_default()
+    }
+
+    /// The rows of a menu that fit what was typed above it.
+    fn found(&self, level: usize, cx: &App) -> Vec<usize> {
+        let typed = self.typed(level, cx);
+        let fit = |row: &Row| {
+            typed.trim().is_empty()
+                || row.item().is_some_and(|item| {
+                    fits(&typed, &format!("{} {}", item.name, item.note.as_deref().unwrap_or_default()))
+                })
+        };
+        self.level(level).iter().enumerate().filter(|(_, row)| fit(row)).map(|(ix, _)| ix).collect()
+    }
+
+    fn find(&mut self, cx: &mut Context<Self>) {
+        let Some((level, _)) = self.finds() else { return };
+        let list = self.scrolls.get(level).cloned().unwrap_or_default();
+        list.set_offset(Point::default());
+        // Enter takes the first one that was found.
+        let first = self.found(level, cx).into_iter().find(|ix| self.level(level)[*ix].can());
+        let first = first.filter(|_| !self.typed(level, cx).trim().is_empty());
+        self.light(level, first, false, cx);
+        cx.notify();
     }
 
     fn set(&mut self, rows: Vec<Row>, cx: &mut Context<Self>) {
@@ -201,20 +279,21 @@ impl Menu {
             });
             return;
         }
-        // In the menu beside, the keyboard may have lit a row.
-        if self.lit.get(level) != Some(&to) || self.lit.get(level + 1) != Some(&None) {
+        // In the menu beside, the keyboard may have lit a row. What was typed there keeps its light.
+        let finds = self.lit.len() == level + 2 && self.finds().is_some_and(|(at, _)| at == level + 1);
+        if self.lit.get(level) != Some(&to) || (self.lit.get(level + 1) != Some(&None) && !finds) {
             self.light(level, to, true, cx);
         }
     }
 
     fn keyed(&self) -> usize {
-        self.lit.iter().rposition(Option::is_some).unwrap_or(0)
+        let lit = self.lit.iter().rposition(Option::is_some).unwrap_or(0);
+        lit.max(self.finds().map_or(0, |(level, _)| level))
     }
 
     fn step(&mut self, back: bool, cx: &mut Context<Self>) {
         let level = self.keyed();
-        let items: Vec<usize> =
-            self.level(level).iter().enumerate().filter(|(_, row)| row.can()).map(|(ix, _)| ix).collect();
+        let items: Vec<usize> = self.found(level, cx).into_iter().filter(|ix| self.level(level)[*ix].can()).collect();
         let at = self.lit[level].and_then(|lit| items.iter().position(|ix| *ix == lit));
         let next = match at {
             None | Some(0) if back => items.len().wrapping_sub(1),
@@ -262,6 +341,10 @@ impl Menu {
     }
 
     fn letter(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        // In the field it is a letter of a word.
+        if !self.focus.is_focused(window) {
+            return;
+        }
         let key = &event.keystroke;
         let item = self.rows.iter().filter_map(Row::item).find(|item| {
             !key.modifiers.modified() && item.letter.is_some_and(|letter| letter.eq_ignore_ascii_case(&key.key))
@@ -271,6 +354,12 @@ impl Menu {
             self.take(Some(item), window, cx);
         }
     }
+}
+
+/// Whether every typed word is in the row.
+pub fn fits(typed: &str, row: &str) -> bool {
+    let row = row.to_lowercase();
+    typed.to_lowercase().split_whitespace().all(|word| row.contains(word))
 }
 
 /// Whether the pointer moves to the menu beside: it is between its last place and the two near corners of that menu.

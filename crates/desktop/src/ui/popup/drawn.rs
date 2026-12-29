@@ -5,6 +5,7 @@ use gpui_kit::accesskit::Toggled;
 use gpui_kit::base::actions::{Cancel, Confirm, SelectDown, SelectLeft, SelectRight, SelectUp};
 use gpui_kit::base::motion::{Transition, transition};
 use gpui_kit::base::{POPUP_PRIORITY, layer_priority};
+use gpui_kit::component::input::{Input, MoveLeft, MoveRight};
 use gpui_kit::component::kbd::Kbd;
 use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::{ActiveTheme as _, ElementExt as _, Icon, IconName, Sizable as _, h_flex, v_flex};
@@ -177,41 +178,66 @@ impl Menu {
         let high = theme::MODELS_MENU.min(window.viewport_size().height * theme::MENU_SHARE);
         let (lamp, known) = self.lamp(level, &scroll, window, cx);
         let list = List { level, lamp: known };
-        let drawn: Vec<AnyElement> =
-            rows.iter().enumerate().map(|(ix, row)| self.row(list, ix, row, window, cx)).collect();
-        let [least, most] = if level == 0 { self.wide } else { [theme::STRENGTHS_MENU, theme::MENU] };
+        let found = self.found(level, cx);
+        // A row that does not fit leaves an empty one, so that every other keeps its number.
+        let draw = |(ix, row)| match found.binary_search(&ix) {
+            Ok(_) => self.row(list, ix, row, window, cx),
+            Err(_) => div().into_any_element(),
+        };
+        let drawn: Vec<AnyElement> = rows.iter().enumerate().map(draw).collect();
+        let field = self.field.as_ref().filter(|field| field.path[..] == self.lit[..level]);
+        let [least, most] = match (level, field) {
+            (0, _) => self.wide,
+            (_, Some(_)) => [theme::MENU; 2],
+            _ => [theme::STRENGTHS_MENU, theme::MENU],
+        };
+        let least_high = if level == 0 { self.high } else { field.map_or(px(0.), |field| field.high) };
+        let quiet = cx.theme().muted_foreground;
+        let none =
+            found.is_empty().then(|| div().px(theme::CLOSE).py(theme::ROW_SIDE).text_color(quiet).child("No matches"));
+        let field = field.map(|field| {
+            h_flex()
+                .h(theme::PALETTE_FIELD)
+                .px(theme::TIGHT + theme::CLOSE)
+                .gap(theme::CLOSE)
+                .border_b_1()
+                .border_color(cx.theme().border)
+                .child(Icon::new(IconName::Search).with_size(theme::ICON).flex_none().text_color(quiet))
+                .child(Input::new(&field.input).appearance(false).text_size(theme::BODY).flex_1().min_w_0().px_0())
+        });
         let this = cx.entity();
         let list = v_flex()
             .id(("choices", level))
             .p(theme::TIGHT)
             .max_h(high)
-            .when(level == 0, |d| d.min_h(self.high))
+            .min_h(least_high)
             .overflow_y_scroll()
             .track_scroll(&scroll)
             .child(lamp)
-            .children(drawn);
-        floating(
+            .children(drawn)
+            .children(none);
+        let list = v_flex().children(field).child(
             div()
                 .relative()
                 .child(list)
                 .child(parts::fades(&scroll, cx.theme().popover, theme::SURFACE_RADIUS))
                 .vertical_scrollbar(&scroll),
-            cx,
-        )
-        .text_size(theme::BODY)
-        .min_w(least)
-        .max_w(most)
-        .on_prepaint(move |bounds, _, cx| {
-            this.update(cx, |this, cx| {
-                // Now the light can move to where the row stands.
-                if this.panels.get(level) != Some(&bounds) {
-                    cx.notify();
-                }
-                this.panels.truncate(level);
-                this.panels.push(bounds);
-            });
-        })
-        .into_any_element()
+        );
+        floating(list, cx)
+            .text_size(theme::BODY)
+            .min_w(least)
+            .max_w(most)
+            .on_prepaint(move |bounds, _, cx| {
+                this.update(cx, |this, cx| {
+                    // Now the light can move to where the row stands.
+                    if this.panels.get(level) != Some(&bounds) {
+                        cx.notify();
+                    }
+                    this.panels.truncate(level);
+                    this.panels.push(bounds);
+                });
+            })
+            .into_any_element()
     }
 }
 
@@ -219,6 +245,10 @@ impl Render for Menu {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.scrolls.truncate(self.lit.len());
         self.scrolls.resize_with(self.lit.len(), ScrollHandle::new);
+        if let Some(field) = &mut self.field {
+            let drawn = self.scrolls.get(field.path.len()).map_or(px(0.), |list| list.bounds().size.height);
+            field.high = field.high.max(drawn);
+        }
         div()
             .id("choices")
             .role(Role::Menu)
@@ -233,6 +263,24 @@ impl Render for Menu {
             .on_action(
                 cx.listener(|this, _: &Confirm, window, cx| this.take(this.item(this.keyed()).cloned(), window, cx)),
             )
+            // The arrows belong to the words in the field, and to the menu where those end.
+            .capture_action(cx.listener(|this, _: &MoveLeft, _, cx| {
+                let Some((level, _)) = this.finds() else { return };
+                if this.keyed() > level || this.typed(level, cx).is_empty() {
+                    cx.stop_propagation();
+                    this.leave(cx);
+                }
+            }))
+            .capture_action(cx.listener(|this, _: &MoveRight, _, cx| {
+                let end = this.field.as_ref().is_some_and(|field| {
+                    let input = field.input.read(cx);
+                    input.cursor() == input.value().len()
+                });
+                if end {
+                    cx.stop_propagation();
+                    this.enter(cx);
+                }
+            }))
             .on_action(cx.listener(|_, _: &Cancel, _, cx| cx.emit(DismissEvent)))
             .on_key_down(cx.listener(Self::letter))
             .on_mouse_down_out(cx.listener(|this, event: &MouseDownEvent, _, cx| {

@@ -43,8 +43,9 @@ pub fn models(all: &[Model], now: &Picked, pick: Pick) -> Vec<Row> {
     let (main, more) = task::main_models(all);
     let more: Vec<Row> = more.into_iter().map(row).collect();
     let now = more.iter().any(|row| row.item().is_some_and(|item| item.now));
-    let last = (!more.is_empty())
-        .then(|| Row::Item(Item { name: "More models".into(), now, beside: more, ..Item::default() }));
+    let last = (!more.is_empty()).then(|| {
+        Row::Item(Item { name: "More models".into(), now, beside: more, find: Some("Find a model"), ..Item::default() })
+    });
     main.into_iter().map(row).chain(last).collect()
 }
 

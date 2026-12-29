@@ -1,5 +1,5 @@
 use super::parts;
-use super::popup::{INSET, Item, Opener, Opens, Row, floating, menu_row};
+use super::popup::{INSET, Item, Opener, Opens, Row, fits, floating, menu_row};
 use crate::theme;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::list::{List, ListDelegate, ListEvent, ListItem, ListState};
@@ -35,15 +35,12 @@ struct Choices {
 
 impl Choices {
     fn find(&mut self) {
-        let fits = |ix: &usize| {
-            if self.stays == Some(self.all[*ix].id.as_str()) {
-                return true;
-            }
-            let row =
-                format!("{} {}", self.all[*ix].name, self.all[*ix].note.as_deref().unwrap_or_default()).to_lowercase();
-            self.query.split_whitespace().all(|word| row.contains(word))
+        let fit = |ix: &usize| {
+            let choice = &self.all[*ix];
+            self.stays == Some(choice.id.as_str())
+                || fits(&self.query, &format!("{} {}", choice.name, choice.note.as_deref().unwrap_or_default()))
         };
-        self.found = (0..self.all.len()).filter(fits).collect();
+        self.found = (0..self.all.len()).filter(fit).collect();
     }
 
     fn at(&self, at: IndexPath) -> Option<&Choice> {
@@ -59,7 +56,7 @@ impl ListDelegate for Choices {
     type Item = ListItem;
 
     fn perform_search(&mut self, query: &str, window: &mut Window, cx: &mut Context<ListState<Self>>) -> Task<()> {
-        self.query = query.to_lowercase();
+        self.query = query.to_string();
         self.find();
         // Enter takes what was found, not the row that is always there. Later: the list lights its first row now.
         let found = self.found.iter().position(|ix| self.stays != Some(self.all[*ix].id.as_str())).filter(|at| *at > 0);

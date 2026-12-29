@@ -1,6 +1,7 @@
 use super::*;
 use core::prelude::v1::test;
 use gpui_kit::component::IconName;
+use gpui_kit::component::button::Button;
 use gpui_kit::{Bounds, point, px, size};
 use std::cell::RefCell;
 
@@ -165,4 +166,113 @@ fn a_move_over_a_menu_whose_rows_are_gone_does_nothing(cx: &mut TestAppContext) 
             assert_eq!(menu.lit, [None]);
         });
     });
+}
+
+#[gpui_kit::test]
+fn a_long_menu_beside_is_searched(cx: &mut TestAppContext) {
+    cx.update(|cx| {
+        gpui_kit::init(cx);
+        crate::theme::apply(cx);
+    });
+    let took = Rc::new(RefCell::new(Vec::new()));
+    let log = took.clone();
+    let rows = move |count: usize| {
+        let log = log.clone();
+        move |_: &Entity<()>, _: &mut App| {
+            let project = |ix| {
+                let (log, name) = (log.clone(), format!("team/app-{ix}"));
+                Row::Item(Item::new(name.clone(), IconName::Folder, move |_, _| log.borrow_mut().push(name.clone())))
+            };
+            let log = log.clone();
+            let edit = Item::new("Edit", IconName::Check, move |_, _| log.borrow_mut().push("Edit".into()));
+            let to = Item {
+                name: "Move to".into(),
+                beside: (0..count).map(project).collect(),
+                find: Some("Find a project"),
+                ..Item::default()
+            };
+            vec![Row::Item(Item { letter: Some("E"), ..edit }), Row::Item(to)]
+        }
+    };
+    let (at, cx) = cx.add_window_view(|_, _| At::default());
+    let show = |count: usize, cx: &mut VisualTestContext| {
+        cx.update(|window, cx| {
+            let owner = cx.new(|_| ());
+            At::show(&at, point(px(20.), px(20.)), "Wish", &owner, rows(count), window, cx);
+        });
+        cx.run_until_parked();
+    };
+    let state = |cx: &mut VisualTestContext| {
+        at.read_with(cx, |at, cx| {
+            let menu = at.0.as_ref()?.menu.read(cx);
+            Some((menu.lit.clone(), menu.field.is_some(), menu.found(menu.lit.len() - 1, cx).len()))
+        })
+    };
+    show(FEW, cx);
+    cx.simulate_keystrokes("down down right");
+    assert_eq!(state(cx), Some((vec![Some(1), Some(0)], false, FEW)), "a short one has no field");
+    cx.simulate_keystrokes("escape");
+
+    show(12, cx);
+    cx.simulate_keystrokes("down down right");
+    assert_eq!(state(cx), Some((vec![Some(1), Some(0)], true, 12)));
+    let panel =
+        |cx: &mut VisualTestContext| at.read_with(cx, |at, cx| at.0.as_ref().map(|open| open.menu.read(cx).panels[1]));
+    let whole = panel(cx);
+    cx.simulate_input("TEAM 1");
+    assert_eq!(panel(cx), whole, "the field stays where it is");
+    assert_eq!(state(cx), Some((vec![Some(1), Some(1)], true, 3)), "1, 10 and 11, in any case");
+    cx.simulate_keystrokes("down");
+    assert_eq!(state(cx), Some((vec![Some(1), Some(10)], true, 3)), "past the rows that do not fit");
+    cx.simulate_keystrokes("left");
+    assert_eq!(state(cx), Some((vec![Some(1), Some(10)], true, 3)), "within the words");
+    cx.simulate_keystrokes("enter");
+    assert_eq!((state(cx), took.borrow().join(" ")), (None, "team/app-10".into()));
+
+    show(12, cx);
+    cx.simulate_keystrokes("down down right");
+    cx.simulate_input("e none");
+    assert_eq!(state(cx), Some((vec![Some(1), None], true, 0)), "the letter of a row is a letter here");
+    cx.simulate_keystrokes("enter");
+    assert_eq!(took.borrow().len(), 1, "nothing was found, so nothing is taken");
+    cx.simulate_keystrokes("backspace backspace backspace backspace backspace backspace left");
+    assert_eq!(state(cx), Some((vec![Some(1)], false, 2)), "back in the first menu");
+    cx.simulate_keystrokes("e");
+    assert_eq!((state(cx), took.borrow().last().cloned()), (None, Some("Edit".into())), "which has the keyboard again");
+}
+
+#[gpui_kit::test]
+fn the_menu_of_a_button_is_searched_too_and_gives_the_keyboard_back(cx: &mut TestAppContext) {
+    cx.update(|cx| {
+        gpui_kit::init(cx);
+        crate::theme::apply(cx);
+    });
+    struct Page(Entity<Opener>, Rc<RefCell<Vec<usize>>>);
+    impl Render for Page {
+        fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            let took = self.1.clone();
+            let rows = move |_: &Entity<Self>, _: &mut App| {
+                let model = |ix: usize| {
+                    let took = took.clone();
+                    Row::Item(Item::new(format!("model {ix}"), IconName::Check, move |_, _| took.borrow_mut().push(ix)))
+                };
+                let beside = (0..30).map(model).collect();
+                let find = Some("Find a model");
+                vec![Row::Item(Item { name: "More models".into(), beside, find, ..Item::default() })]
+            };
+            let button = Button::new("models").label("Models");
+            div().size_full().child(Opens::new("menu", "Models", &cx.entity(), rows, button).opener(&self.0))
+        }
+    }
+    let took = Rc::new(RefCell::new(Vec::new()));
+    let (page, cx) = cx.add_window_view(|_, cx| Page(cx.new(Opener::new), took.clone()));
+    cx.run_until_parked();
+    cx.simulate_click(point(px(10.), px(10.)), Modifiers::default());
+    cx.run_until_parked();
+    cx.simulate_keystrokes("down right");
+    cx.simulate_input("27");
+    cx.simulate_keystrokes("enter");
+    assert_eq!(took.borrow().as_slice(), [27]);
+    let button = page.read_with(cx, |page, cx| (page.0.read(cx).is_open(), page.0.read(cx).button.clone()));
+    assert!(!button.0 && cx.update(|window, _| button.1.is_focused(window)));
 }

@@ -10,7 +10,7 @@ use std::rc::Rc;
 type Told = Rc<dyn Fn(bool, &mut Window, &mut App)>;
 
 pub struct Opener {
-    button: FocusHandle,
+    pub(super) button: FocusHandle,
     open: Option<(Entity<Menu>, Subscription)>,
 }
 
@@ -31,7 +31,7 @@ impl Opener {
             this.open = menu.map(|menu| {
                 let closes = cx.subscribe_in(&menu, window, move |this, menu, _: &DismissEvent, window, cx| {
                     this.open = None;
-                    if menu.read(cx).focus.is_focused(window) {
+                    if menu.read(cx).focus.contains_focused(window, cx) {
                         this.button.focus(window, cx);
                     }
                     if let Some(told) = &told {
@@ -171,7 +171,7 @@ impl At {
         this.update(cx, |this, cx| {
             let closes = cx.subscribe_in(&menu, window, |this, menu, _: &DismissEvent, window, cx| {
                 // A click that opened another menu gave it the keyboard already.
-                let had = menu.read(cx).focus.is_focused(window);
+                let had = menu.read(cx).focus.contains_focused(window, cx);
                 if let Some(back) = this.0.take().and_then(|open| open.back).filter(|_| had) {
                     back.focus(window, cx);
                 }

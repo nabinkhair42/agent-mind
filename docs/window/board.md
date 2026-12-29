@@ -10,7 +10,7 @@
 | Ready | its last message | files and lines changed |
 | Finished | one panel with a row for each session: its commits, or how many follow-ups wait | "Older sessions", beyond 7 days |
 
-- **Wishes** ([decision 0037](../adr/0037-wishes.md)) stand first, and only while there is one or one is being added. The top one is next. They can be moved, by dragging or with Alt and the arrows. The plus opens a field, and Enter adds. Without the column, a quiet "Add a wish" stands in the page header. A click opens New task. Delete has Undo, so it is not red.
+- **Wishes** ([decision 0037](../adr/0037-wishes.md)) stand first, and only while there is one or one is being added. The top one is next. They can be moved, by dragging or with Alt and the arrows. The plus opens a field, and Enter adds. Without the column, a quiet "Add a wish" stands in the page header. A click opens New task. A right click has Edit, "Move to" with every project and a field to find one, and Delete. Delete has Undo, so it is not red.
 - As soon as a session of another device is there, every card names its device, this one too.
 - **Out of credit** stands in the footer in quiet grey, with the time that the agent named, and the way out below it: "Continue with" another account that has something left, and "Continue in another agent".
 - **"Stopped with an error"** is red, and goes as soon as the session works again.

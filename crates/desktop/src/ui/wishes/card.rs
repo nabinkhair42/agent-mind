@@ -213,6 +213,7 @@ fn rows(this: &Entity<Column>, wish: Wish, cx: &mut App) -> Vec<Row> {
             icon: Some(Box::new(IconName::Folder.into())),
             off: beside.is_empty(),
             beside,
+            find: Some("Find a project"),
             ..Item::default()
         }),
         Row::Rule,
