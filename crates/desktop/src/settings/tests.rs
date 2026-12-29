@@ -227,12 +227,12 @@ fn an_agent_says_what_it_needs() {
             && !absent(Agent::Codex, &found(FollowUps::Ready), &[])
     );
     let line = |agent| standing(agent, &AgentState::NotFound, &[]).line;
-    assert_eq!(line(Agent::Cursor), "Its sessions are shown here. To write to them, install its cursor-agent command.");
-    assert_eq!(line(Agent::Grok), "Its sessions are shown here. To write to them, install its grok command.");
-    assert_eq!(line(Agent::Copilot), "Ready");
-    assert_eq!(line(Agent::Cline), "Its sessions are shown here. Go on with them in Cline.");
-    assert_eq!(says(found(FollowUps::Ready), &[]), ("", "Ready".into(), "".into()));
-    assert_eq!(says(found(FollowUps::Ready), &[free.clone(), free.clone()]), ("", "Ready".into(), "".into()));
+    assert_eq!(line(Agent::Cursor), "To write to its sessions, install the cursor-agent command.");
+    assert_eq!(line(Agent::Grok), "To write to its sessions, install the grok command.");
+    assert_eq!(line(Agent::Copilot), "");
+    assert_eq!(line(Agent::Cline), "Go on with its sessions in Cline.");
+    assert_eq!(says(found(FollowUps::Ready), &[]), ("", "".into(), "".into()));
+    assert_eq!(says(found(FollowUps::Ready), &[free.clone(), free.clone()]), ("", "".into(), "".into()));
     assert_eq!(
         says(found(FollowUps::Ready), &[free, stuck]),
         ("Restart needed", "Follow-ups reach 1 of 2 open sessions.".into(), "/reload-plugins".into())
@@ -251,7 +251,7 @@ fn an_agent_says_what_it_needs() {
     assert_eq!(one(&[session("a", true)]), (Some("Add-on not started"), None, waits.into()));
     assert_eq!(one(&[session("b", false), session("a", true)]), (None, None, waits.into()), "it works in another one");
     assert!(one(&[session("a", true), session("b", true)]).2.starts_with("\"Fix a\" and 1 more start"));
-    let old = "Follow-ups do not reach it, because version 2.1.0 is too old. They need version 2.1.333 or later.";
+    let old = "Follow-ups need version 2.1.333 or later.";
     assert_eq!(says(found(FollowUps::UpdateNeeded), &[]), ("Update needed", old.into(), "claude update".into()));
     let missing = says(AgentState::NotFound, &[]);
     assert_eq!((missing.0, missing.2.as_str()), ("Not found", "claude --version"));

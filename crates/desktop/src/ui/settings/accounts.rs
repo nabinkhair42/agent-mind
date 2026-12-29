@@ -2,26 +2,25 @@ use super::super::Shared;
 use super::super::parts;
 use super::super::popup::{Item, Opens, Row};
 use super::super::terminal::{At, Ended, Terminals};
-use super::{Note, finish, line, say};
+use super::{Note, finish, say};
 use crate::theme;
 use agentmind_desktop::app::{App as Backend, Login, OUT, Reply, Whose, shown_path};
 use agentmind_desktop::graph::Agent;
 use agentmind_desktop::settings::{add_on_here, same_login};
 use agentmind_desktop::words;
 use gpui_kit::assets::IconName;
-use gpui_kit::component::{ActiveTheme as _, WindowExt as _, h_flex, v_flex};
+use gpui_kit::component::tooltip::Tooltip;
+use gpui_kit::component::{ActiveTheme as _, Disableable as _, WindowExt as _, h_flex, v_flex};
+use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-const ABOUT: &str = "For work and your own. A new one starts without settings, skills and MCP servers.";
+const ADD: &str = "Add account";
+const ABOUT: &str = "It starts without your settings, skills and MCP servers.";
 
 /// Behind it for Copilot, whose sessions in the editor have the login of that.
-const IN_VSCODE: &str = "VS Code keeps a login of its own, which you change there.";
-
-/// Only OpenCode has services.
-const SIGNED_IN: &str = "Signed in. OpenCode does not say as whom.";
-const SIGN_IN: &str = "Sign in to start sessions with it";
+const IN_VSCODE: &str = "VS Code keeps a login of its own.";
 
 /// None is the usual account, as in `Login`.
 type Id = Option<String>;
@@ -106,6 +105,23 @@ impl Accounts {
         cx.notify();
     }
 
+    /// In the header of its provider. Where that works with one account it is dimmed and says why.
+    pub fn add_button(this: &Entity<Self>, cx: &App) -> AnyElement {
+        let (accounts, view) = (this.read(cx), this.clone());
+        let agent = accounts.agent;
+        let (name, one) = (words::agent(Some(agent)).unwrap_or_default(), words::one_account(agent));
+        let more = if agent == Agent::Copilot { format!("{ABOUT} {IN_VSCODE}") } else { ABOUT.into() };
+        let tip = one.clone().unwrap_or_else(|| format!("{ADD}. {more}"));
+        let button = parts::untold(("add-account", agent as u64), IconName::Plus, format!("{ADD} for {name}. {tip}"))
+            .size(theme::SMALL_BUTTON)
+            .loading(accounts.adding)
+            .disabled(one.is_some())
+            .on_click(move |_, window, cx| view.update(cx, |this, cx| this.add(window, cx)));
+        let tip = SharedString::from(tip);
+        let button = div().id(("why-account", agent as u64)).flex_none().child(button);
+        parts::above(button, move || Tooltip::new(tip.clone()).max_w(theme::DIALOG_WIDTH)).into_any_element()
+    }
+
     fn add(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         (self.adding, self.failed) = (true, None);
         cx.notify();
@@ -187,11 +203,9 @@ impl Accounts {
         let from_outside = Backend::login_from_outside(self.agent).filter(|_| login.id.is_none());
         let known = login.email();
         let note = match login.whose {
-            Whose::NotAsked => String::new(),
-            Whose::Nobody => known.map_or(SIGN_IN.into(), |email| format!("{email} · {OUT}")),
-            Whose::Unsaid => format!("{} does not say who is signed in", self.agent.title()),
+            Whose::Nobody if let Some(email) = known => format!("{email} · {OUT}"),
             Whose::Said if same => format!("{} · Same login as above", login.who.email),
-            Whose::Said => known.unwrap_or("Signed in").into(),
+            _ => known.unwrap_or_default().into(),
         };
         let note: Note = match self.signed.get(&login.id) {
             // It beats what the folder has, and nobody would see whose account pays.
@@ -210,7 +224,8 @@ impl Accounts {
                 },
             ))
         });
-        let title = SharedString::from(login.title().to_string());
+        let unsaid = login.whose == Whose::Unsaid;
+        let title = SharedString::from(if unsaid { words::UNSAID } else { login.title() }.to_string());
         // The usual one belongs to the provider's program.
         let menu = login.id.clone().map(|id| {
             let name = login.full();
@@ -241,39 +256,41 @@ impl Accounts {
             h_flex()
                 .min_h(theme::NAV_ROW + theme::CLOSE * 2.)
                 .gap(theme::NEAR)
-                .child(div().flex_none().max_w(relative(0.5)).truncate().child(title))
+                .child(
+                    div()
+                        .flex_none()
+                        .max_w(relative(0.5))
+                        .truncate()
+                        .when(unsaid, |d| d.text_color(cx.theme().muted_foreground))
+                        .child(title),
+                )
                 .child(say(("signed-in", ix), note, cx).flex_1().min_w_0().truncate())
         };
-        let line = || v_flex().border_t_1().border_color(cx.theme().sidebar_accent);
+        let line = |ix: usize| {
+            let line = v_flex().mx(-theme::NEAR).px(theme::NEAR);
+            line.when(ix > 0, |d| d.border_t_1().border_color(cx.theme().sidebar_accent))
+        };
         // They all work at the same time, so each has a line.
         if login.whose == Whose::Said && note.is_ok() && !login.who.services.is_empty() {
             let services = login.who.services.into_iter().enumerate().map(|(ix, (service, login))| {
-                let login = if login.is_empty() { SIGNED_IN.into() } else { login };
-                line().child(row(ix, service.into(), Ok(login.into())))
+                let login = if login.is_empty() { words::UNSAID.into() } else { login };
+                line(ix).child(row(ix, service.into(), Ok(login.into())))
             });
             return v_flex().children(services).into_any_element();
         }
-        line().child(row(ix, title, note).child(control)).children(terminal).into_any_element()
+        line(ix).child(row(ix, title, note).child(control)).children(terminal).into_any_element()
     }
 }
 
 impl Render for Accounts {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let rows = self.logins();
-        let add = if let Some(why) = words::one_account(self.agent) {
-            line("Accounts", say("about-accounts", Ok(why.into()), cx), div())
-        } else {
-            let add = parts::small(parts::normal("add-account", "Add account"));
-            let add = parts::starts(add, IconName::Plus, self.adding)
-                .on_click(cx.listener(|this, _, window, cx| this.add(window, cx)));
-            let about = if self.agent == Agent::Copilot { format!("{ABOUT} {IN_VSCODE}") } else { ABOUT.into() };
-            let about = self.failed.clone().map_or(Ok(about.into()), |why| Err(why.into()));
-            line("Accounts", say("about-accounts", about, cx), add)
-        };
+        let failed = self.failed.clone();
+        let failed = failed.map(|why| say("about-accounts", Err(why.into()), cx).pt(theme::NEAR));
         let same: Vec<_> = (0..rows.len()).map(|ix| same_login(&rows, ix)).collect();
         let rows = rows.into_iter().zip(same).enumerate();
         let rows: Vec<_> = rows.map(|(ix, (login, same))| self.account(ix, login, same, cx)).collect();
-        v_flex().child(add).children(rows)
+        v_flex().children(failed).children(rows)
     }
 }
 

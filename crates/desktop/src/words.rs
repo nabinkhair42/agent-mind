@@ -29,13 +29,15 @@ pub fn speaker(agent: Option<Agent>) -> &'static str {
     agent.map_or("Agent", crate::app::speaker)
 }
 
+pub const UNSAID: &str = "Does not say who is signed in";
+
 /// Below an agent in a menu, where a longer line is cut off: whose login the next message uses.
 pub fn whose(login: &Login) -> String {
     match login.whose {
         Whose::NotAsked | Whose::Said => login.full(),
         Whose::Nobody if login.who == Who::default() => format!("{OUT}, see Settings"),
         Whose::Nobody => format!("{OUT} · {}", login.full()),
-        Whose::Unsaid => "Does not say who is signed in".into(),
+        Whose::Unsaid => UNSAID.into(),
     }
 }
 
@@ -84,11 +86,11 @@ pub fn one_account(agent: Agent) -> Option<String> {
     let name = agent.title();
     Some(match agent {
         Agent::Claude | Agent::Codex | Agent::Copilot | Agent::Grok => return None,
-        Agent::OpenCode => "OpenCode uses one login of each service for all sessions. Switch it with /connect in OpenCode, and they go on with the new one.".into(),
+        Agent::OpenCode => "One login of each service at a time. Switch it with /connect in OpenCode.".into(),
         Agent::Cursor | Agent::Antigravity | Agent::Kiro => {
-            format!("{name} keeps one login for this device. Sign in with another one in a terminal, and your sessions go on with it.")
+            format!("{name} keeps one login for this device. Switch it in a terminal.")
         }
-        Agent::Cline => "AgentMind only reads the sessions of Cline. Change its account in Cline.".into(),
+        Agent::Cline => "AgentMind only reads the sessions of Cline. Switch its account there.".into(),
     })
 }
 

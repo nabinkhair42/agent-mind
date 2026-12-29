@@ -246,6 +246,7 @@ pub fn over(over: &Over) -> Result<String, String> {
 pub struct Standing {
     /// What needs the person, in a word or two. None while all is well.
     pub needs: Option<&'static str>,
+    /// Empty while all is well.
     pub line: String,
     pub step: Option<String>,
     pub command: Option<String>,
@@ -283,6 +284,8 @@ pub fn same_login(logins: &[Login], ix: usize) -> bool {
     !email.is_empty() && logins[..ix].iter().any(|other| other.who.email.eq_ignore_ascii_case(email))
 }
 
+const UNREACHED: &str = "Follow-ups do not reach its open sessions.";
+
 pub fn standing(agent: Agent, state: &AgentState, sessions: &[Arc<Session>]) -> Standing {
     let (name, program) = (words::agent(Some(agent)).unwrap_or_default(), program(agent));
     let open = || sessions_here(agent, sessions).filter(|s| s.is_open());
@@ -295,21 +298,19 @@ pub fn standing(agent: Agent, state: &AgentState, sessions: &[Arc<Session>]) -> 
         add_on: None,
     };
     if agent == Agent::Cline && !matches!(state, AgentState::Failed(_)) {
-        return Standing {
-            line: "Its sessions are shown here. Go on with them in Cline.".into(),
-            ..Standing::default()
-        };
+        let line = if *state == AgentState::NotFound { "Go on with its sessions in Cline." } else { "" };
+        return Standing { line: line.into(), ..Standing::default() };
     }
     let (version, follow_ups) = match state {
         // They also run in an editor or an app, without a command.
         AgentState::NotFound if agent == Agent::Copilot => ("", &FollowUps::Ready),
         AgentState::NotFound if matches!(agent, Agent::Antigravity | Agent::Kiro | Agent::Cursor | Agent::Grok) => {
-            let line = format!("Its sessions are shown here. To write to them, install its {program} command.");
+            let line = format!("To write to its sessions, install the {program} command.");
             return Standing { line, ..Standing::default() };
         }
         AgentState::NotFound => {
-            let line = format!("The {program} command was not found on this device.");
-            return step("Not found", &line, &install(name), Some(&format!("{program} --version")));
+            let command = Some(format!("{program} --version"));
+            return Standing { needs: Some("Not found"), line: install(name), command, ..Standing::default() };
         }
         AgentState::Failed(why) => {
             return Standing { needs: Some("Not working"), line: why.clone(), ..Standing::default() };
@@ -317,40 +318,24 @@ pub fn standing(agent: Agent, state: &AgentState, sessions: &[Arc<Session>]) -> 
         AgentState::Found { version, follow_ups } => (version.as_str(), follow_ups),
     };
     match follow_ups {
-        FollowUps::UpdateNeeded => {
-            let line = format!(
-                "Follow-ups do not reach it, because version {version} is too old. They need version {CLAUDE_NEEDED} or later."
-            );
-            step(
-                "Update needed",
-                &line,
-                "Run this command in a terminal to update it. Then restart its open sessions.",
-                Some("claude update"),
-            )
-        }
+        FollowUps::UpdateNeeded => step(
+            "Update needed",
+            &format!("Follow-ups need version {CLAUDE_NEEDED} or later."),
+            "Run this in a terminal. Then restart its open sessions.",
+            Some("claude update"),
+        ),
         FollowUps::ModMissing => {
-            let line = "Follow-ups do not reach its open sessions, because Claude Code has no AgentMind add-on yet.";
-            Standing {
-                add_on: Some(AddOn::Add),
-                ..step(
-                    "Add-on missing",
-                    line,
-                    "Adding it changes your Claude Code settings. You can remove it here again.",
-                    None,
-                )
-            }
+            let step = step("Add-on missing", UNREACHED, "Adding it changes your Claude Code settings.", None);
+            Standing { add_on: Some(AddOn::Add), ..step }
         }
         FollowUps::ModOff => {
-            let line = "Follow-ups do not reach its open sessions, because the AgentMind add-on is switched off in Claude Code.";
-            Standing {
-                add_on: Some(AddOn::SwitchOn),
-                ..step("Add-on off", line, "Switching it on changes your Claude Code settings.", None)
-            }
+            let step = step("Add-on off", UNREACHED, "Switching it on changes your Claude Code settings.", None);
+            Standing { add_on: Some(AddOn::SwitchOn), ..step }
         }
         // The sessions tell sooner than the agent's program when one was restarted.
         FollowUps::Ready | FollowUps::RestartNeeded => {
             let line = match (all, can) {
-                _ if all == can => "Ready".into(),
+                _ if all == can => String::new(),
                 (1, _) => "Follow-ups do not reach its open session.".into(),
                 (_, 0) => format!("Follow-ups do not reach its {all} open sessions."),
                 _ => format!("Follow-ups reach {can} of {all} open sessions."),
@@ -370,7 +355,7 @@ pub fn standing(agent: Agent, state: &AgentState, sessions: &[Arc<Session>]) -> 
                     ..step(
                         "Restart needed",
                         &line,
-                        "Type this in each session that was open before the add-on was there, or restart the session.",
+                        "Type this in the others, or restart them.",
                         Some("/reload-plugins"),
                     )
                 },

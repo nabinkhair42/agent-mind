@@ -1,4 +1,5 @@
 use super::super::parts::{self, Tone};
+use super::super::popup::{Item, Opens, Row};
 use super::super::{Shared, icons::mark};
 use super::accounts::Accounts;
 use super::{Page, card, finish, heading, row, still_loading};
@@ -130,7 +131,7 @@ impl Agents {
         let this = cx.weak_entity();
         window.open_alert_dialog(cx, move |alert, _, cx| {
             let this = this.clone();
-            let about = "Follow-ups then wait until a Claude Code session is closed. You can add it again.";
+            let about = "Follow-ups then wait until a Claude Code session is closed.";
             parts::asking_to_lose(alert, "Remove the add-on?", about, "Remove", cx).on_ok(move |_, window, cx| {
                 let _ = this.update(cx, |this, cx| this.change(AddOn::Remove, window, cx));
                 true
@@ -184,7 +185,7 @@ impl Agents {
         let version = div().text_color(cx.theme().muted_foreground).font_features(theme::numbers()).child(version);
         let name = named(agent, cx).child(version);
         let Standing { needs, line, step, command, add_on } =
-            self.found[ix].as_ref().map(|found| standing(agent, found, &self.sessions)).unwrap_or_else(waiting);
+            self.found[ix].as_ref().map(|found| standing(agent, found, &self.sessions)).unwrap_or_default();
         let broken = needs.is_some() && matches!(self.found[ix], Some(AgentState::NotFound | AgentState::Failed(_)));
         let theme = cx.theme();
         let needs = needs.map(|needs| parts::badge(Tone::You, needs, cx));
@@ -212,53 +213,69 @@ impl Agents {
                         .value(command),
                 )
         });
-        let state = h_flex().flex_none().gap(theme::NEAR).children(broken.then(|| self.again(ix, cx))).children(needs);
+        // Without its program nobody can sign in. It mostly is there, so the panel has its height from the start.
+        let found = matches!(self.found[ix], None | Some(AgentState::Found { .. }));
+        let accounts = self.accounts.iter().find(|(of, _)| *of == agent && found).map(|(_, accounts)| accounts.clone());
+        let add = accounts.as_ref().map(|accounts| Accounts::add_button(accounts, cx));
+        let more = (add_on == Some(AddOn::Remove)).then(|| {
+            let rows = |this: &Entity<Self>, _: &mut App| {
+                let this = this.clone();
+                let remove =
+                    move |window: &mut Window, cx: &mut App| this.update(cx, |this, cx| this.ask_to_remove(window, cx));
+                vec![Row::Item(Item {
+                    loses: true,
+                    ..Item::new(AddOn::Remove.name(), assets::IconName::Trash, remove)
+                })]
+            };
+            let button = parts::icon("add-on-more", assets::IconName::Ellipsis, "More for Claude Code");
+            let button = button.size(theme::SMALL_BUTTON).loading(self.changing);
+            Opens::new("add-on-more", "Claude Code", &cx.entity(), rows, button).anchor(Anchor::TopRight)
+        });
+        // In the middle above the larger ones of the rows.
+        let aside = (theme::BUTTON - theme::SMALL_BUTTON) / 2.;
+        let buttons = h_flex().mr(aside).gap(theme::TIGHT).children(add).children(more);
+        let state = h_flex()
+            .flex_none()
+            .gap(theme::NEAR)
+            .children(broken.then(|| self.again(ix, cx)))
+            .children(needs)
+            .child(buttons);
+        // Copilot can be in VS Code alone, and that login is not known.
+        let line = if line.is_empty() && accounts.is_none() { "Ready".into() } else { line };
+        let well = line.is_empty();
         let line = div().id(("agent", ix)).role(Role::Status).child(line);
         let step = step.map(|step| div().text_color(cx.theme().muted_foreground).child(step));
-        let add_on = add_on.map(|change| {
-            let icon = if change == AddOn::Remove { IconName::Close } else { IconName::Plus };
-            let button = parts::starts(parts::small(parts::normal("add-on", change.name())), icon, self.changing);
-            button
-                .on_click(cx.listener(move |this, _, window, cx| {
-                    if change == AddOn::Remove {
-                        this.ask_to_remove(window, cx)
-                    } else {
-                        this.change(change, window, cx)
-                    }
-                }))
+        let add_on = add_on.filter(|change| *change != AddOn::Remove).map(|change| {
+            let button = parts::small(parts::normal("add-on", change.name()));
+            parts::starts(button, IconName::Plus, self.changing)
+                .on_click(cx.listener(move |this, _, window, cx| this.change(change, window, cx)))
                 .flex_none()
         });
         let failed = self.failed.clone().filter(|_| agent == Agent::Claude);
         let failed = failed
             .map(|why| div().id("add-on-error").role(Role::Alert).text_color(theme::danger(cx.theme())).child(why));
         let text = v_flex().flex_1().min_w(theme::SETTING).gap(theme::CLOSE).child(line).children(step);
-        let said = v_flex()
-            .py(theme::NEAR)
-            .gap(theme::CLOSE)
-            .child(h_flex().flex_wrap().gap_x(theme::APART).gap_y(theme::NEAR).child(text).children(add_on))
-            .children(command)
-            .children(failed);
+        let said = (!well || failed.is_some()).then(|| {
+            v_flex()
+                .py(theme::NEAR)
+                .gap(theme::CLOSE)
+                .child(h_flex().flex_wrap().gap_x(theme::APART).gap_y(theme::NEAR).child(text).children(add_on))
+                .children(command)
+                .children(failed)
+        });
         // Only the question in a session switches it on.
         let any = (agent == Agent::Claude && self.any_account).then(|| {
             let switch = Switch::new("any-account")
                 .accessibility_label(ANY_ACCOUNT)
                 .checked(true)
                 .on_click(cx.listener(|this, _, window, cx| this.ask_for_account(window, cx)));
-            let note =
-                "Sessions of another Claude account go on with the one you are signed in with, without a question.";
+            let note = "Sessions of another Claude account go on without a question.";
             row("any-account-note", ANY_ACCOUNT, Ok(note.into()), switch, cx).into_any_element()
         });
-        // Without its program nobody can sign in. It mostly is there, so the panel has its height from the start.
-        let found = matches!(self.found[ix], None | Some(AgentState::Found { .. }));
-        let accounts = self.accounts.iter().find(|(of, _)| *of == agent && found);
-        let accounts = accounts.map(|(_, accounts)| accounts.clone().into_any_element());
-        let rows = std::iter::once(said.into_any_element()).chain(accounts).chain(any);
+        let accounts = accounts.map(|accounts| accounts.into_any_element());
+        let rows = said.map(|said| said.into_any_element()).into_iter().chain(accounts).chain(any);
         card(name, Some(state.into_any_element()), rows, None, cx)
     }
-}
-
-fn waiting() -> Standing {
-    Standing { line: "Looking".into(), ..Standing::default() }
 }
 
 pub(super) fn named(agent: Agent, cx: &App) -> Div {
@@ -289,13 +306,12 @@ impl Render for Agents {
                 cx,
             ))
         } else {
-            let foot = "An agent moves up once its command works in a terminal, or once it has a session here.";
             (!others.is_empty()).then(|| {
                 card(
                     "Not found on this device",
                     Some(self.again(Agent::ALL.len(), cx).into_any_element()),
                     others,
-                    Some(foot),
+                    None,
                     cx,
                 )
             })

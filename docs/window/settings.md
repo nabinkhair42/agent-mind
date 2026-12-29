@@ -4,6 +4,8 @@
 
 A page is one calm column of panels. A row says what it is, its state, and has one control. **Nothing in Settings deletes data. Show only what AgentMind really knows, and no page for something that does not work yet.**
 
+**A line of text stands only where a person would do something wrong without it**: something is sent, costs credit, gives somebody access or cannot be taken back. It stands where that happens, mostly in the question that asks. What works says nothing, and a fault says what is wrong and what to do. What is needed seldom is behind "..." or in a tooltip.
+
 ## Devices
 
 The most important page: people connect, name and remove their computers here.
@@ -16,8 +18,9 @@ The most important page: people connect, name and remove their computers here.
 
 ## Providers and accounts
 
-- One panel for each agent that is installed or was used here: its version, what it needs with the next step, and whose login it has. It opens with what was known the last time and asks again behind it.
-- Claude Code, Codex, Copilot and Grok Build have "Add account" ([decision 0029](../adr/0029-several-accounts.md)). It asks for nothing and opens the provider's own sign-in in a small terminal. For the others the same place says why there is one account and what works instead.
+- One panel for each agent that is installed or was used here: its version, its logins, and only when something is wrong what it needs with the next step. It opens with what was known the last time and asks again behind it.
+- The plus in the header of a panel is "Add account" ([decision 0029](../adr/0029-several-accounts.md)), for Claude Code, Codex, Copilot and Grok Build. It asks for nothing and opens the provider's own sign-in in a small terminal. For the others it is dimmed, and its tooltip says why there is one account and what works instead.
+- "Remove the add-on" is behind "..." in the header of Claude Code. "Add it" stands on the panel while it is missing.
 - **An account is called what its login is called**, and nobody can rename it. Where there is room stand the name and the address, and in one line the name, or the address when two accounts have one name. While nobody has answered it says "Looking", then "Not signed in" or that the provider does not say who. [What each provider says](../providers/README.md#whose-login-it-is).
 - With one account only its card, New task and the menu of the prompt box say whose it is. With two or more, the name stands on cards, titles and Usage.
 - OpenCode has a line for each service that it is signed in to, because they all work at the same time.
