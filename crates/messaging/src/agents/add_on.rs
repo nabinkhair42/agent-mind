@@ -6,6 +6,7 @@ use agentmind::accounts::Accounts;
 use agentmind::store::held;
 use serde_json::Value;
 use std::collections::BTreeMap;
+use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
@@ -55,7 +56,9 @@ pub fn loads_alone(version: &str) -> bool {
 /// program, which Claude Code keeps. Twice is harmless.
 pub fn add_mod(data: &Path, place: Option<(&Path, &Path)>) -> Res<()> {
     let _one = CHANGING.lock().unwrap_or_else(|e| e.into_inner());
-    let done = owns(data, Agent::Claude).iter().try_for_each(|own| add_to(own.as_deref(), place));
+    let done = owns(data, Agent::Claude)
+        .iter()
+        .try_for_each(|own| add_to(own.as_deref(), place).and_then(|()| no_move(data, own.as_deref())));
     forget();
     done
 }
@@ -90,14 +93,28 @@ pub fn move_mod(data: &Path, folder: &Path, program: &Path) -> Res<()> {
     done.into_iter().collect()
 }
 
+/// Says that a move took the add-on out and did not add it again yet. Between the two AgentMind can end, and then the next one
+/// goes on there. It must not outlive that, or the add-on comes back to a person who removed it.
+fn note_of_move(data: &Path, own: Own) -> PathBuf {
+    let account = own.and_then(Path::file_name).map(|id| format!("-{}", id.to_string_lossy())).unwrap_or_default();
+    data.join(format!("claude-mod-moves{account}"))
+}
+
+fn no_move(data: &Path, own: Own) -> Res<()> {
+    match std::fs::remove_file(note_of_move(data, own)) {
+        Err(e) if e.kind() != ErrorKind::NotFound => Err(e.into()),
+        _ => Ok(()),
+    }
+}
+
 fn move_in(own: Own, data: &Path, folder: &Path, program: &Path) -> Res<()> {
     let list = |args: &[&str]| claude(own, &[&["plugin"], args, &["list", "--json"]].concat(), QUICK)?.checked();
     let plugins: Vec<Value> = serde_json::from_str(&list(&[])?)?;
-    // Between taking it out and adding it again AgentMind can end, and then the next one goes on here.
-    let account = own.and_then(Path::file_name).map(|id| format!("-{}", id.to_string_lossy())).unwrap_or_default();
-    let moves = data.join(format!("claude-mod-moves{account}"));
-    if moves.exists() && !plugins.iter().any(|p| p["id"] == ADD_ON) {
-        let done = install(own, folder, program).and_then(|_| Ok(std::fs::remove_file(moves)?));
+    let moves = note_of_move(data, own);
+    if plugins.iter().any(|p| p["id"] == ADD_ON) {
+        no_move(data, own)?;
+    } else if moves.exists() {
+        let done = install(own, folder, program).and_then(|_| no_move(data, own));
         forget();
         return done;
     }
@@ -112,13 +129,17 @@ fn move_in(own: Own, data: &Path, folder: &Path, program: &Path) -> Res<()> {
     if same && !older(plugin["version"].as_str().unwrap_or_default(), env!("CARGO_PKG_VERSION")) {
         return Ok(());
     }
-    std::fs::write(&moves, "")?;
+    std::fs::write(moves, "")?;
     // An open session loads the new one only when it saw the old one go, also while it waits for an answer.
     let done = take_out(own).and_then(|_| {
         delivery::let_go(data);
         install(own, folder, program)?;
-        Ok(std::fs::remove_file(moves)?)
+        no_move(data, own)
     });
+    // Claude Code did not take it out, so nothing is left to go on with.
+    if done.is_err() && matches!(claude_mod(own), Ok(FollowUps::Ready | FollowUps::ModOff)) {
+        no_move(data, own)?;
+    }
     forget();
     done
 }
@@ -142,11 +163,12 @@ pub fn remove_mod(data: &Path) -> Res<()> {
         .iter()
         .filter_map(|login| {
             let own = login.id.as_deref().and_then(|id| accounts.account(id)).map(|account| account.folder.as_path());
-            // Without a list it may be there, so taking it out is tried.
-            if matches!(claude_mod(own), Ok(FollowUps::ModMissing)) {
-                return None;
-            }
-            let why = take_out(own).err()?;
+            let done = no_move(data, own).and_then(|()| match claude_mod(own) {
+                Ok(FollowUps::ModMissing) => Ok(()),
+                // Without a list it may be there, so taking it out is tried.
+                _ => take_out(own),
+            });
+            let why = done.err()?;
             Some(if logins.len() > 1 { format!("{}: {why}", login.name) } else { why.to_string() })
         })
         .collect();

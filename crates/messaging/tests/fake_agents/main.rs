@@ -148,6 +148,27 @@ fn fake_agents_receive_exactly_what_the_user_wrote() {
         read("changed").lines().count()
     };
     assert_eq!(gone(), 0, "the person has no add-on");
+    let installed = json!([{ "id": "agentmind@agentmind", "enabled": true, "version": now }]).to_string();
+    fs::write(root.join("markets"), json!([from(&app)]).to_string()).unwrap();
+    // A move that did not get far, or ended just after it was done. The add-on is there, and that is the end of it.
+    fs::write(&left, "").unwrap();
+    fs::write(root.join("plugins"), &installed).unwrap();
+    move_mod(&root, &app, &program).unwrap();
+    assert_eq!(gone(), 0, "the person removed it in Claude Code");
+    for list in [installed.as_str(), "[]"] {
+        fs::write(&left, "").unwrap();
+        fs::write(root.join("plugins"), list).unwrap();
+        remove_mod(&root).unwrap();
+        assert_eq!(gone(), 0, "the person removed it here, and it was {list}");
+    }
+    fs::write(root.join("plugins"), installed.replace(now, "0.1.0")).unwrap();
+    fs::write(root.join("broken"), "").unwrap();
+    assert!(move_mod(&root, &app, &program).is_err());
+    fs::remove_file(root.join("broken")).unwrap();
+    assert_eq!(gone(), 0, "the move failed, and then the person removed it in Claude Code");
+    fs::write(&left, "").unwrap();
+    add_mod(&root, Some((&app, &program))).unwrap();
+    assert_eq!(gone(), 0, "the person added it and then removed it in Claude Code");
     fs::write(&left, "").unwrap();
     assert_eq!((gone(), left.exists()), (1, false));
 
