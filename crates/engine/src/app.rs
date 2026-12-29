@@ -63,9 +63,9 @@ pub use agentmind_changes::{FileChange, Kind};
 pub use agentmind_changes::{is_full, visible};
 pub use agentmind_messaging::facts::is_elsewhere;
 pub use agentmind_messaging::{
-    ADD_ON_MISSING, ADD_ON_OFF, ADD_ON_RELOAD, ADD_ON_STARTING, ANSWERS, AgentState, Blocked, CLAUDE_NEEDED,
+    ADD_ON_MISSING, ADD_ON_OFF, ADD_ON_RELOAD, ADD_ON_STARTING, ANSWERS, AgentState, Approval, Blocked, CLAUDE_NEEDED,
     CLAUDE_SILENT, COPY, Command, Event, FollowUps, Given, MAX_BYTES, Plan, REFUSED, RUNNING, VSCODE_OFF, Wants,
-    What as Happened, Wish, can_answer, loads_alone, no_answer, program, speaker, unsure,
+    What as Happened, can_answer, loads_alone, no_answer, program, speaker, unsure,
 };
 use agentmind_sync::{self as sync, Near, Network};
 pub use agentmind_sync::{

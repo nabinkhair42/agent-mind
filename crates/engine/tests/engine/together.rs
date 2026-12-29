@@ -608,13 +608,13 @@ pub fn two_sessions_talk(here: &Here, ben: &Ben, other: &Arc<App>) {
     assert!(until_true(20, &leads));
     // It runs in a program of somebody else, so the person is asked first, and once.
     assert!(stop().contains("asks your person"));
-    let wish = app.overview().unwrap().wishes.remove(0);
-    assert_eq!(wish.session, OPEN);
-    app.answer_wish(&wish, Answered::No).unwrap();
+    let approval = app.overview().unwrap().approvals.remove(0);
+    assert_eq!(approval.session, OPEN);
+    app.answer_approval(&approval, Answered::No).unwrap();
     assert!(stop().contains("not now"));
     assert!(stop().contains("asks your person"));
-    app.answer_wish(&app.overview().unwrap().wishes[0], Answered::Yes).unwrap();
-    assert!(app.overview().unwrap().wishes.is_empty());
+    app.answer_approval(&app.overview().unwrap().approvals[0], Answered::Yes).unwrap();
+    assert!(app.overview().unwrap().approvals.is_empty());
     assert!(stop().contains("It cannot take this mode."), "{}", stop());
     // Now it begins sessions without a question, also on the other device.
     let task = || fs::read_to_string(here.root.join("codex-task")).unwrap();
@@ -643,15 +643,20 @@ pub fn two_sessions_talk(here: &Here, ben: &Ben, other: &Arc<App>) {
             let caller = Caller { waits: Duration::from_secs(40), ..Caller::plain(Some(OPEN), "shop") };
             agentmind_messaging::start_session(&mine, &caller, &wanted).unwrap()
         });
-        assert!(until_true(20, &|| app.overview().unwrap().wishes.first().is_some_and(|wish| wish.plan.is_some())));
-        let wish = app.overview().unwrap().wishes.remove(0);
-        let plan = wish.plan.clone().unwrap();
+        assert!(until_true(20, &|| app
+            .overview()
+            .unwrap()
+            .approvals
+            .first()
+            .is_some_and(|approval| approval.plan.is_some())));
+        let approval = app.overview().unwrap().approvals.remove(0);
+        let plan = approval.plan.clone().unwrap();
         assert_eq!(
             (plan.agent.as_str(), plan.mode.as_str(), plan.task.as_str()),
             ("codex", "Read only", "Draw it here")
         );
         assert!(!task().contains("Draw it here"), "nothing starts before the click");
-        app.answer_wish(&wish, Answered::Yes).unwrap();
+        app.answer_approval(&approval, Answered::Yes).unwrap();
         assert!(asks.join().unwrap().contains(&format!("session:{TASK}")));
     });
     assert!(task().contains("Draw it here"));

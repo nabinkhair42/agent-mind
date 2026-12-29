@@ -10,7 +10,7 @@ use agentmind::pictures;
 use agentmind::store::{Store, Waiting, held};
 use agentmind::team::from_computer;
 use agentmind::turns::{self, Rights};
-use agentmind_messaging::{self as messaging, Blocked, Wish, facts::GoesOn};
+use agentmind_messaging::{self as messaging, Approval, Blocked, facts::GoesOn};
 use agentmind_sync::{Link, LiveSession, Near};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::PathBuf;
@@ -27,7 +27,7 @@ pub struct Overview {
     /// The numbers of the person's own other computers.
     pub own: Vec<i64>,
     /// What agents want and only the person can allow, the oldest first.
-    pub wishes: Vec<Wish>,
+    pub approvals: Vec<Approval>,
 }
 
 impl Overview {
@@ -163,8 +163,8 @@ impl App {
             sessions.into_iter().map(Arc::new).partition(|s| from_computer(&s.id).is_some_and(|n| apart.contains(&n)));
         let called_own = |id: &String| near.iter().any(|near| near.mine && near.peer.id == *id);
         let own = computers.iter().filter(|(_, (id, _))| called_own(id)).map(|(n, _)| *n).collect();
-        let wishes = messaging::wishes(&store).map_err(text)?;
-        let overview = Overview { sessions, apart, projects, today, own, wishes };
+        let approvals = messaging::approvals(&store).map_err(text)?;
+        let overview = Overview { sessions, apart, projects, today, own, approvals };
         *held(&self.seen) = Some(overview.clone());
         Ok(overview)
     }

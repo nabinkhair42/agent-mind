@@ -215,9 +215,9 @@ _Avoid_: Thread, chat, conversation
 The session that the person lets lead their other sessions, of one project or of all. It gives them work in every mode and can change their mode and model. Only a click of the person makes one.
 _Avoid_: Master, lead, orchestrator
 
-**Wish**:
+**Approval**:
 What an agent wants and only the person can allow, with a click in the window: the first use of the control room by a program that AgentMind did not start, or a new session.
-_Avoid_: Request, approval, permission
+_Avoid_: Request, permission, wish
 
 **Tell**:
 What an agent does to give another session work, when its person wants that. It becomes a follow-up there, which names the session it is from, and has a number such as `tell:42`. Between sessions of one person it goes into the running turn, or first in the queue. It is Waiting, Taken, Working, or Needs its person, and at the end Answered, Stopped, Failed, Refused, or Removed when a person took it out of the queue. Then it stays so. The session that gave it hears once by itself what came of it, unless it did not want to.

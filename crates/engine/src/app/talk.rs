@@ -9,7 +9,7 @@ use agentmind::store::{Exchange, Party, Store, held};
 use agentmind::team::from_computer;
 use agentmind::usage::{self, Breakdown};
 use agentmind::{attached, pictures, steps};
-use agentmind_messaging::{self as messaging, Wants, Wish};
+use agentmind_messaging::{self as messaging, Approval, Wants};
 use agentmind_sync::{self as sync, Near};
 use std::sync::{Arc, Mutex};
 
@@ -25,7 +25,7 @@ pub struct Talk {
     pub older: Option<String>,
 }
 
-/// The click of the person for a wish of an agent.
+/// The click of the person for an approval that an agent wants.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Answered {
     No,
@@ -344,15 +344,15 @@ impl App {
         Ok(())
     }
 
-    /// What the person clicked for one of `Overview::wishes`. A start can take half a minute.
-    pub fn answer_wish(&self, wish: &Wish, said: Answered) -> Reply<()> {
+    /// What the person clicked for one of `Overview::approvals`. A start can take half a minute.
+    pub fn answer_approval(&self, approval: &Approval, said: Answered) -> Reply<()> {
         let store = Store::open(&self.folders.graph()).map_err(text)?;
         let allow = || {
-            let open = self.agents.keeper.open(&format!("session:{}", wish.session));
+            let open = self.agents.keeper.open(&format!("session:{}", approval.session));
             let since = open.and_then(|open| open.started_at);
-            messaging::allow(&self.folders.data, &wish.session, &wish.program, since).map_err(text)
+            messaging::allow(&self.folders.data, &approval.session, &approval.program, since).map_err(text)
         };
-        let answer = match (&wish.what, &wish.plan) {
+        let answer = match (&approval.what, &approval.plan) {
             _ if said == Answered::No => {
                 Err("Your person said not now, so nothing was done. Do not ask again without a new reason.".into())
             }
@@ -360,16 +360,16 @@ impl App {
             (Wants::Start(_), None) => return Ok(()),
             (Wants::Start(_), Some(plan)) => {
                 if said == Answered::Always {
-                    messaging::set_always(&store, &wish.session, true).map_err(text)?;
+                    messaging::set_always(&store, &approval.session, true).map_err(text)?;
                     // It counts for this program until that ends, when AgentMind does not run it.
-                    if !wish.known {
+                    if !approval.known {
                         allow()?;
                     }
                 }
-                return self.starter().start(wish, plan);
+                return self.starter().start(approval, plan);
             }
         };
-        messaging::answer_wish(&store, wish.id, &answer).map_err(text)
+        messaging::answer_approval(&store, approval.id, &answer).map_err(text)
     }
 
     fn starter(&self) -> Starts {

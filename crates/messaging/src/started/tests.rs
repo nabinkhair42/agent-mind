@@ -1,12 +1,12 @@
 use super::*;
 use crate::exchange::tests::device;
-use crate::{answer_wish, runs, wishes};
+use crate::{answer_approval, approvals, runs};
 use agentmind::store::States;
 use std::path::Path;
 use std::time::Duration;
 
 #[test]
-fn an_agent_leaves_a_wish_and_nothing_starts_before_the_answer() {
+fn an_agent_leaves_a_approval_and_nothing_starts_before_the_answer() {
     let dir = std::env::temp_dir().join(format!("agentmind-started-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let store = device(&dir.join("graph.db"), &["a"], "pc", &[]);
@@ -18,15 +18,15 @@ fn an_agent_leaves_a_wish_and_nothing_starts_before_the_answer() {
     let plain = Caller::plain(Some("a"), "shop");
     assert_eq!(start(&plain).unwrap(), NOT_YET);
     assert_eq!(start(&plain).unwrap(), NOT_YET);
-    let wish = wishes(&store).unwrap().remove(0);
-    let What::Start(left) = &wish.what else { panic!("{wish:?}") };
-    assert!(!wish.known && !left.task.contains("zebrafish1") && wishes(&store).unwrap().len() == 1);
-    answer_wish(&store, wish.id, &Err("Not now.".into())).unwrap();
+    let approval = approvals(&store).unwrap().remove(0);
+    let What::Start(left) = &approval.what else { panic!("{approval:?}") };
+    assert!(!approval.known && !left.task.contains("zebrafish1") && approvals(&store).unwrap().len() == 1);
+    answer_approval(&store, approval.id, &Err("Not now.".into())).unwrap();
     assert_eq!(start(&plain).unwrap_err().to_string(), "Not now.");
     // The program of the session itself shows who it is.
     runs::begins(&dir, "a", "k").unwrap();
     start(&Caller { key: Some("k"), waits: Duration::ZERO, ..plain }).unwrap();
-    assert!(wishes(&store).unwrap()[0].known);
+    assert!(approvals(&store).unwrap()[0].known);
     assert!(!always(&store).unwrap().contains("a"));
     set_always(&store, "a", true).unwrap();
     assert!(always(&store).unwrap().contains("a"));

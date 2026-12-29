@@ -3,6 +3,7 @@
 pub mod accounts;
 mod acp;
 mod agents;
+mod approval;
 mod ask;
 mod begin;
 mod behind;
@@ -36,13 +37,13 @@ mod sizes;
 mod started;
 mod tell;
 mod vscode;
-mod wish;
 
 pub use accounts::Account;
 pub use agents::{
     CLAUDE_NEEDED, RUNNING, add_mod, add_mod_to_new, agent_with_accounts as agent, loads_alone, models, move_mod,
     remove_mod,
 };
+pub use approval::{Approval, Plan, What as Wants, answer_approval, approvals, plan_approval};
 pub use ask::{
     ANSWER_TIME, ANSWERS, Asked, COPY, answer, answer_aside, answer_there, answered, can_answer, questions, told,
 };
@@ -87,7 +88,6 @@ pub use sizes::note_sizes;
 pub use started::{Wanted, always, began, begins, room, set_always, start_session, starters, tell_begun};
 pub use tell::{tell, tell_with};
 pub use vscode::OFF as VSCODE_OFF;
-pub use wish::{Plan, What as Wants, Wish, answer_wish, plan_wish, wishes};
 
 use agentmind::live::{Answer, Did};
 use agentmind::models::{Choice, Model};

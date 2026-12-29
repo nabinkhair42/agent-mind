@@ -1,4 +1,4 @@
-//! Sessions that agents begin (ADR 0039). An agent leaves a wish, here its names are looked up, and then it starts: at once
+//! Sessions that agents begin (ADR 0039). An agent asks for an approval, here its names are looked up, and then it starts: at once
 //! for a control room or after an "Always" of the person, and else after their click.
 
 use crate::agents::{Agents, Folders, PAUSE, wait};
@@ -12,7 +12,7 @@ use agentmind::models::{Choice, Model};
 use agentmind::modes::{self, offered, unchecked};
 use agentmind::secrets::clean;
 use agentmind::store::Store;
-use agentmind_messaging::{self as messaging, Plan, RUNNING, Wanted, Wants, Wish};
+use agentmind_messaging::{self as messaging, Approval, Plan, RUNNING, Wanted, Wants};
 use serde::Deserialize;
 use std::collections::{BTreeMap, HashSet};
 use std::path::Path;
@@ -51,16 +51,16 @@ pub(crate) fn look_for(starts: &Starts, woken: &Receiver<()>) -> Res<()> {
     let store = Store::open(&starts.folders.graph())?;
     let mut seen = HashSet::new();
     loop {
-        let all = messaging::wishes(&store)?;
-        seen.retain(|id| all.iter().any(|wish| wish.id == *id));
-        for wish in all {
-            if wish.plan.is_some() || matches!(wish.what, Wants::Lead { .. }) || !seen.insert(wish.id) {
+        let all = messaging::approvals(&store)?;
+        seen.retain(|id| all.iter().any(|approval| approval.id == *id));
+        for approval in all {
+            if approval.plan.is_some() || matches!(approval.what, Wants::Lead { .. }) || !seen.insert(approval.id) {
                 continue;
             }
             // On a thread of its own, because an agent can take half a minute to start.
             let starts = starts.clone();
             std::thread::spawn(move || {
-                if let Err(e) = starts.look(&wish) {
+                if let Err(e) = starts.look(&approval) {
                     eprintln!("agentmind: a session that an agent wanted did not start: {e}");
                 }
             });
@@ -80,21 +80,21 @@ impl Starts {
         Store::open(&self.folders.graph()).map_err(text)
     }
 
-    /// Looks at the wish that is new. Can take as long as a start.
-    pub fn look(&self, wish: &Wish) -> Reply<()> {
-        let Wants::Start(wanted) = &wish.what else { return Ok(()) };
+    /// Looks at the approval that is new. Can take as long as a start.
+    pub fn look(&self, approval: &Approval) -> Reply<()> {
+        let Wants::Start(wanted) = &approval.what else { return Ok(()) };
         let store = self.store()?;
-        let plan = match self.plan(&store, &wish.session, wanted) {
+        let plan = match self.plan(&store, &approval.session, wanted) {
             Ok(plan) => plan,
-            Err(why) => return messaging::answer_wish(&store, wish.id, &Err(why)).map_err(text),
+            Err(why) => return messaging::answer_approval(&store, approval.id, &Err(why)).map_err(text),
         };
-        if wish.known && self.needs_nobody(&store, &wish.session, &plan)? {
-            return self.start(wish, &plan);
+        if approval.known && self.needs_nobody(&store, &approval.session, &plan)? {
+            return self.start(approval, &plan);
         }
-        messaging::plan_wish(&store, wish.id, &plan).map_err(text)
+        messaging::plan_approval(&store, approval.id, &plan).map_err(text)
     }
 
-    /// The names of the wish become ids, and what it leaves out is what the person chose last. The error is a sentence for
+    /// The names of the approval become ids, and what it leaves out is what the person chose last. The error is a sentence for
     /// the agent, and then the person is not asked.
     fn plan(&self, store: &Store, session: &str, wanted: &Wanted) -> Reply<Plan> {
         let last = std::fs::read(self.folders.data.join("new-task.json")).unwrap_or_default();
@@ -243,10 +243,10 @@ impl Starts {
         Ok(leads || !free && messaging::always(store).map_err(text)?.contains(session))
     }
 
-    /// Can take half a minute. What comes of it is the answer to the wish.
-    pub fn start(&self, wish: &Wish, plan: &Plan) -> Reply<()> {
+    /// Can take half a minute. What comes of it is the answer to the approval.
+    pub fn start(&self, approval: &Approval, plan: &Plan) -> Reply<()> {
         let store = self.store()?;
-        let done = self.begin(&store, &wish.session, plan);
+        let done = self.begin(&store, &approval.session, plan);
         let answer = done.as_ref().map(|(node, number)| {
             let place = if plan.computer.is_empty() { String::new() } else { format!(" on {}", plan.device) };
             let name = Agent::named(&plan.agent).map_or("The agent", Agent::title);
@@ -254,8 +254,8 @@ impl Starts {
             format!("{name} began in {}{place}: {node}\n{more}", plan.project)
         });
         // Its command can have ended while the agent started.
-        let waits = messaging::wishes(&store).map_err(text)?.iter().any(|now| now.id == wish.id && now.waits);
-        messaging::answer_wish(&store, wish.id, &answer.map_err(Clone::clone)).map_err(text)?;
+        let waits = messaging::approvals(&store).map_err(text)?.iter().any(|now| now.id == approval.id && now.waits);
+        messaging::answer_approval(&store, approval.id, &answer.map_err(Clone::clone)).map_err(text)?;
         if let (Ok((_, number)), false) = (&done, waits) {
             messaging::tell_begun(&store, *number).map_err(text)?;
         }
@@ -264,7 +264,7 @@ impl Starts {
     }
 
     fn begin(&self, store: &Store, session: &str, plan: &Plan) -> Reply<(String, i64)> {
-        // Others can have begun since the wish.
+        // Others can have begun since the approval.
         messaging::room(store, session).map_err(text)?;
         let agent = Agent::named(&plan.agent).ok_or("That provider is not known here.")?;
         let away = !plan.computer.is_empty();

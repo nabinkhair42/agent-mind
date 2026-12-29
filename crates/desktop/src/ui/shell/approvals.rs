@@ -2,7 +2,7 @@ use super::Shell;
 use crate::theme;
 use crate::ui::parts::{self, Toast, Tone};
 use crate::ui::secret;
-use agentmind_desktop::app::{Answered, Plan, Wants, Wish, hide, unchecked};
+use agentmind_desktop::app::{Answered, Approval, Plan, Wants, hide, unchecked};
 use agentmind_desktop::words;
 use gpui_kit::component::{ActiveTheme as _, WindowExt as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
@@ -10,30 +10,31 @@ use gpui_kit::*;
 
 impl Shell {
     /// Asks the person for what an agent wants, one after the other. Nothing of it happens before their click.
-    pub(super) fn ask_wishes(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn ask_approvals(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(Ok(overview)) = &self.overview else { return };
-        self.wished.retain(|id| overview.wishes.iter().any(|wish| wish.id == *id));
+        self.asked_already.retain(|id| overview.approvals.iter().any(|approval| approval.id == *id));
         if window.has_active_dialog(cx) {
             return;
         }
         // The engine still looks up the names of a start without a plan.
-        let new = |wish: &&Wish| {
-            !self.wished.contains(&wish.id) && (matches!(wish.what, Wants::Lead { .. }) || wish.plan.is_some())
+        let new = |approval: &&Approval| {
+            !self.asked_already.contains(&approval.id)
+                && (matches!(approval.what, Wants::Lead { .. }) || approval.plan.is_some())
         };
-        let Some(wish) = overview.wishes.iter().find(new).cloned() else { return };
-        self.wished.push(wish.id);
-        let id = format!("session:{}", wish.session);
+        let Some(approval) = overview.approvals.iter().find(new).cloned() else { return };
+        self.asked_already.push(approval.id);
+        let id = format!("session:{}", approval.session);
         let title = self.sessions.iter().find(|s| s.is(&id)).map_or("A session".into(), |s| hide(&s.title));
         let this = cx.weak_entity();
         window.open_alert_dialog(cx, move |alert, _, cx| {
             let answer = |said: Answered| {
-                let (this, wish) = (this.clone(), wish.clone());
+                let (this, approval) = (this.clone(), approval.clone());
                 move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
-                    let _ = this.update(cx, |this, cx| this.answer_wish(wish.clone(), said, window, cx));
+                    let _ = this.update(cx, |this, cx| this.answer_approval(approval.clone(), said, window, cx));
                     true
                 }
             };
-            let (asks, about, verb) = match &wish.what {
+            let (asks, about, verb) = match &approval.what {
                 Wants::Lead { student } => {
                     ("Allow the control room?", words::wants_to_lead(&title, &hide(student)), "Allow for this run")
                 }
@@ -43,7 +44,7 @@ impl Shell {
                 .cancel_text("Not now")
                 .on_ok(answer(Answered::Yes))
                 .on_cancel(answer(Answered::No));
-            let Some(plan) = &wish.plan else { return alert };
+            let Some(plan) = &approval.plan else { return alert };
             // Never for a mode without checks: that one is asked for each time.
             let free = plan.choice.mode.as_deref().is_some_and(unchecked);
             let always = (!free).then(|| {
@@ -57,14 +58,14 @@ impl Shell {
         });
     }
 
-    fn answer_wish(&mut self, wish: Wish, said: Answered, window: &mut Window, cx: &mut Context<Self>) {
+    fn answer_approval(&mut self, approval: Approval, said: Answered, window: &mut Window, cx: &mut Context<Self>) {
         let backend = self.shared.backend.clone();
-        let answering = cx.background_spawn(async move { backend.answer_wish(&wish, said) });
+        let answering = cx.background_spawn(async move { backend.answer_approval(&approval, said) });
         cx.spawn_in(window, async move |this, cx| {
             let done = answering.await;
             let _ = this.update_in(cx, |this, window, cx| {
                 if let Err(why) = done {
-                    Toast::new("wish", Tone::Bad, "That did not work").about(words::plainly(&why)).show(window, cx);
+                    Toast::new("approval", Tone::Bad, "That did not work").about(words::plainly(&why)).show(window, cx);
                 }
                 this.refresh();
             });

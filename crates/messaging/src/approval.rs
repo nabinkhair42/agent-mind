@@ -1,5 +1,5 @@
 //! What an agent wants and only the person can allow, with a click in the window. A command is a program of its own, so it
-//! leaves its wish in the graph and waits for the answer.
+//! leaves its question in the graph and waits for the answer.
 
 use crate::Res;
 use crate::runs::{Caller, program};
@@ -13,7 +13,7 @@ use std::time::{Duration, Instant};
 
 /// Until then the person can still answer.
 const OPEN: i64 = 600;
-const WISHES: &str = "CREATE TABLE IF NOT EXISTS wish(
+const APPROVALS: &str = "CREATE TABLE IF NOT EXISTS approval(
   id INTEGER PRIMARY KEY AUTOINCREMENT, session TEXT NOT NULL, what TEXT NOT NULL, at INTEGER NOT NULL,
   heard INTEGER NOT NULL, -- when the command last looked for the answer
   program TEXT NOT NULL, known INTEGER NOT NULL, plan TEXT, answer TEXT, why TEXT)";
@@ -51,7 +51,7 @@ pub struct Plan {
 }
 
 #[derive(Clone, PartialEq, Debug)]
-pub struct Wish {
+pub struct Approval {
     pub id: i64,
     /// The agent's own id of the session whose agent wants it.
     pub session: String,
@@ -66,23 +66,23 @@ pub struct Wish {
     pub waits: bool,
 }
 
-/// The same wish of a program stands there once, and a command that comes later gets its answer. None without one in time.
-pub(crate) fn wish(
+/// The same approval of a program stands there once, and a command that comes later gets its answer. None without one in time.
+pub(crate) fn approval(
     store: &Store,
     session: &str,
     what: &What,
     caller: &Caller,
     known: bool,
 ) -> Res<Option<Result<String, String>>> {
-    store.conn.execute_batch(WISHES)?;
+    store.conn.execute_batch(APPROVALS)?;
     let (program, limit) = (program(caller), caller.waits);
     let what = secrets::clean(&serde_json::to_string(what)?);
-    store.conn.execute("DELETE FROM wish WHERE at < unixepoch() - ?1", [OPEN])?;
-    let same = "SELECT id FROM wish WHERE session = ?1 AND what = ?2 AND program = ?3 ORDER BY id LIMIT 1";
+    store.conn.execute("DELETE FROM approval WHERE at < unixepoch() - ?1", [OPEN])?;
+    let same = "SELECT id FROM approval WHERE session = ?1 AND what = ?2 AND program = ?3 ORDER BY id LIMIT 1";
     let id: i64 = match store.conn.query_row(same, [session, &what, &program], |r| r.get(0)).optional()? {
         Some(id) => id,
         None => store.conn.query_row(
-            "INSERT INTO wish(session, what, program, known, at, heard) VALUES (?1, ?2, ?3, ?4, unixepoch(), unixepoch()) RETURNING id",
+            "INSERT INTO approval(session, what, program, known, at, heard) VALUES (?1, ?2, ?3, ?4, unixepoch(), unixepoch()) RETURNING id",
             params![session, what, program, known],
             |r| r.get(0),
         )?,
@@ -90,46 +90,46 @@ pub(crate) fn wish(
     let begun = Instant::now();
     loop {
         let row = |r: &rusqlite::Row| Ok((r.get::<_, Option<String>>(0)?, r.get::<_, Option<String>>(1)?));
-        let said = store.conn.query_row("SELECT answer, why FROM wish WHERE id = ?1", [id], row).optional()?;
+        let said = store.conn.query_row("SELECT answer, why FROM approval WHERE id = ?1", [id], row).optional()?;
         let answer = match said {
             Some((Some(answer), _)) => Ok(answer),
             Some((_, Some(why))) => Err(why),
             Some(_) if begun.elapsed() < limit => {
                 store
                     .conn
-                    .execute("UPDATE wish SET heard = unixepoch() WHERE id = ?1 AND heard < unixepoch()", [id])?;
+                    .execute("UPDATE approval SET heard = unixepoch() WHERE id = ?1 AND heard < unixepoch()", [id])?;
                 std::thread::sleep(Duration::from_millis(200));
                 continue;
             }
             _ => return Ok(None),
         };
-        store.conn.execute("DELETE FROM wish WHERE id = ?1", [id])?;
+        store.conn.execute("DELETE FROM approval WHERE id = ?1", [id])?;
         return Ok(Some(answer));
     }
 }
 
 /// Those without an answer, the oldest first.
-pub fn wishes(store: &Store) -> Res<Vec<Wish>> {
-    store.conn.execute_batch(WISHES)?;
-    let sql = "SELECT id, session, what, heard >= unixepoch() - 3, plan, known, program FROM wish WHERE answer IS NULL AND why IS NULL AND at > unixepoch() - ?1 ORDER BY id";
+pub fn approvals(store: &Store) -> Res<Vec<Approval>> {
+    store.conn.execute_batch(APPROVALS)?;
+    let sql = "SELECT id, session, what, heard >= unixepoch() - 3, plan, known, program FROM approval WHERE answer IS NULL AND why IS NULL AND at > unixepoch() - ?1 ORDER BY id";
     let row = |r: &rusqlite::Row| {
         let Ok(what) = serde_json::from_str(&r.get::<_, String>(2)?) else { return Ok(None) };
         let plan = r.get::<_, Option<String>>(4)?.and_then(|plan| serde_json::from_str(&plan).ok());
         let (id, session, program) = (r.get(0)?, r.get(1)?, r.get(6)?);
-        Ok(Some(Wish { id, session, what, plan, program, known: r.get(5)?, waits: r.get(3)? }))
+        Ok(Some(Approval { id, session, what, plan, program, known: r.get(5)?, waits: r.get(3)? }))
     };
     let found = store.conn.prepare_cached(sql)?.query_map([OPEN], row)?.collect::<Result<Vec<_>, _>>()?;
     Ok(found.into_iter().flatten().collect())
 }
 
-pub fn plan_wish(store: &Store, id: i64, plan: &Plan) -> Res<()> {
-    store.conn.execute("UPDATE wish SET plan = ?2 WHERE id = ?1", params![id, serde_json::to_string(plan)?])?;
+pub fn plan_approval(store: &Store, id: i64, plan: &Plan) -> Res<()> {
+    store.conn.execute("UPDATE approval SET plan = ?2 WHERE id = ?1", params![id, serde_json::to_string(plan)?])?;
     Ok(())
 }
 
 /// The error is a sentence for the agent.
-pub fn answer_wish(store: &Store, id: i64, answer: &Result<String, String>) -> Res<()> {
+pub fn answer_approval(store: &Store, id: i64, answer: &Result<String, String>) -> Res<()> {
     let (answer, why) = (answer.as_ref().ok(), answer.as_ref().err());
-    store.conn.execute("UPDATE wish SET answer = ?2, why = ?3 WHERE id = ?1", params![id, answer, why])?;
+    store.conn.execute("UPDATE approval SET answer = ?2, why = ?3 WHERE id = ?1", params![id, answer, why])?;
     Ok(())
 }

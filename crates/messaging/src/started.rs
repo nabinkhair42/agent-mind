@@ -1,9 +1,9 @@
 //! An agent begins a new session (ADR 0039). The first words of that session are the first message of an exchange, so both
 //! can write in it, and the end of the work comes back as with `tell`.
 
+use crate::approval::{What, approval};
 use crate::exchange::{NUMBER, compose, frame_of_task, runs_here, writer};
 use crate::runs::{Caller, is_known};
-use crate::wish::{What, wish};
 use crate::{Res, SCHEMA};
 use agentmind::store::{Store, TELL};
 use agentmind::team::{Mark, Peer, Way, sent_by, teller};
@@ -35,7 +35,7 @@ pub struct Wanted {
 const NOT_YET: &str = "Your person is asked in the window of AgentMind whether this session may start, and has not answered yet. Nothing was \
 started. When they say yes it starts by itself, and you get a message with its number. Go on with your work, and do not ask again.";
 
-/// Leaves the wish for the engine, which starts the session at once or after a click of the person.
+/// Leaves the question to the engine, which starts the session at once or after a click of the person.
 pub fn start_session(store: &Store, caller: &Caller, wanted: &Wanted) -> Res<String> {
     let me = caller.session.filter(|me| store.about(&format!("session:{me}")).is_ok_and(|known| known.is_some()));
     let me =
@@ -44,7 +44,7 @@ pub fn start_session(store: &Store, caller: &Caller, wanted: &Wanted) -> Res<Str
     crate::queue::check(&wanted.task)?;
     room(store, me)?;
     let known = is_known(store, caller);
-    match wish(store, me, &What::Start(Box::new(wanted.clone())), caller, known)? {
+    match approval(store, me, &What::Start(Box::new(wanted.clone())), caller, known)? {
         Some(said) => Ok(said?),
         None => Ok(NOT_YET.into()),
     }

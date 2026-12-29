@@ -84,7 +84,7 @@ enum Part {
     Read,
     Team,
     Awake,
-    Wishes,
+    Approvals,
 }
 
 impl Agents {
@@ -121,7 +121,7 @@ impl Agents {
         let (f, agents, others, team) = (folders.clone(), self.clone(), team.clone(), team.clone());
         add(Part::Team, keep("team sync", move |woken| team.run(&f, &agents, &changed, woken)));
         let starts = Starts { folders: folders.clone(), agents: self.clone(), team: others };
-        add(Part::Wishes, keep("starting what agents want", move |woken| look_for(&starts, woken)));
+        add(Part::Approvals, keep("starting what agents want", move |woken| look_for(&starts, woken)));
         let agents = self.clone();
         add(Part::Awake, keep("keeping this computer awake", move |woken| awake::run(&agents, woken)));
     }

@@ -2,7 +2,8 @@ use super::*;
 use crate::delivery::deliver_to;
 use crate::exchange::tests::{carry, device, hears};
 use crate::{
-    Agent, Homes, KEPT, LiveSession, claude_done, claude_next, free, queued, reply, runs, tell, tell_with, tend, wishes,
+    Agent, Homes, KEPT, LiveSession, approvals, claude_done, claude_next, free, queued, reply, runs, tell, tell_with,
+    tend,
 };
 use agentmind::store::put_edge;
 use agentmind::turns::{self, Why};
@@ -83,7 +84,7 @@ fn a_control_room_gives_work_in_every_mode_until_the_person_takes_the_role_back(
         }
         assert!(queued(&store, to).unwrap().is_empty());
     }
-    assert_eq!(wishes(&store).unwrap().len(), 4, "once for each program and session that it wants to lead");
+    assert_eq!(approvals(&store).unwrap().len(), 4, "once for each program and session that it wants to lead");
     // As any agent it still tells, without the role.
     tell(&store, &homes, Some("a"), "shop", "c", "News", false).unwrap();
     assert!(!codex_gets(&store).unwrap().0.contains("control room"));

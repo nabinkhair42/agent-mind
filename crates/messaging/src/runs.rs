@@ -2,8 +2,8 @@
 //! enough for its role. A program that AgentMind runs has a key in its environment, and the commands of its agent bring it
 //! back. Only a hash of it lies in the data folder. For a program that somebody else started the person says yes once.
 
+use crate::approval::{What, approval};
 use crate::line::has;
-use crate::wish::{What, wish};
 use crate::{Res, data_folder, is_id, local};
 use agentmind::store::{Store, clip};
 use sha2::{Digest, Sha256};
@@ -91,7 +91,7 @@ pub(crate) fn may_lead(store: &Store, caller: &Caller, student: &str) -> Res<()>
         return Err(NOT_ASKED.into());
     };
     let student = store.about(student)?.map_or(String::new(), |(_, title, _)| clip(&title, 80));
-    match wish(store, session, &What::Lead { student }, caller, false)? {
+    match approval(store, session, &What::Lead { student }, caller, false)? {
         Some(Ok(_)) if is_known(store, caller) => Ok(()),
         Some(Err(why)) => Err(why.into()),
         _ => Err(NOT_ASKED.into()),
@@ -101,7 +101,7 @@ pub(crate) fn may_lead(store: &Store, caller: &Caller, student: &str) -> Res<()>
 const NOT_ASKED: &str = "AgentMind cannot tell that this command comes from the control room, so it asks your person in its window. They have not \
 said yes yet, and nothing was sent. Go on with something else, and try it again when they have.";
 
-/// The person said yes in the window to `Wish::program`. `started_at` is when the program of the session began, if known.
+/// The person said yes in the window to `Approval::program`. `started_at` is when the program of the session began, if known.
 pub fn allow(data: &Path, session: &str, program: &str, started_at: Option<i64>) -> Res<()> {
     put(&file(data, session, "yes"), &format!("{program}\n{}", since(started_at)))
 }
@@ -154,16 +154,16 @@ mod tests {
             may_lead(&store, &Caller { key: Some(key), ..Caller::plain(Some("a"), "") }, "session:b").unwrap_err()
         };
         assert!(ask("theirs").to_string().contains("nothing was sent"));
-        let wish = crate::wishes(&store).unwrap().remove(0);
+        let approval = crate::approvals(&store).unwrap().remove(0);
         ask("other"); // While the question to the person is open.
-        assert_eq!(crate::wishes(&store).unwrap().len(), 2, "that one needs a yes of its own");
-        allow(&dir, "a", &wish.program, Some(5)).unwrap();
+        assert_eq!(crate::approvals(&store).unwrap().len(), 2, "that one needs a yes of its own");
+        allow(&dir, "a", &approval.program, Some(5)).unwrap();
         assert!(known(Some("theirs")) && !known(Some("other")) && !known(None));
         tidy(&dir, |id| (id == "a").then_some(Some(5)));
         assert!(known(Some("theirs")));
         tidy(&dir, |_| Some(Some(6)));
         assert!(!known(Some("theirs")), "it was opened again");
-        allow(&dir, "a", &wish.program, None).unwrap();
+        allow(&dir, "a", &approval.program, None).unwrap();
         tidy(&dir, |_| None);
         assert!(known(Some("theirs")), "nobody sees whether it runs");
         let yes = std::fs::File::options().write(true).open(file(&dir, "a", "yes")).unwrap();
