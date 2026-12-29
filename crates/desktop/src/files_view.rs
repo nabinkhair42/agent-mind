@@ -324,7 +324,7 @@ impl FilesView {
                     Some((text, words)) if !self.source => {
                         let text = prose(
                             TextView::new(text).scrollable(true),
-                            Some((text.clone(), words.clone())),
+                            (words, Some(text.clone())),
                             &self.talk,
                             &self.rich,
                             None,

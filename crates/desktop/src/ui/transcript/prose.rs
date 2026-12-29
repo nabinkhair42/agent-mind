@@ -18,14 +18,14 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 pub(super) fn text_of(row: &Row, view: &Entity<Transcript>, cx: &App) -> TextView {
-    let (text, from) = match view.read(cx).texts.get(&row.id()) {
-        Some(ready) => (TextView::new(&ready.text), Some((ready.text.clone(), ready.body.clone()))),
+    let (text, state) = match view.read(cx).texts.get(&row.id()) {
+        Some(ready) => (TextView::new(&ready.text), Some(ready.text.clone())),
         None => {
             let id = ElementId::from(format!("text-{}-{}", row.id().0, row.id().1));
             (TextView::markdown(id, row.body.clone()), None)
         }
     };
-    let text = prose(text, from, view, &view.read(cx).rich, Some(row.key), cx);
+    let text = prose(text, (&row.body, state), view, &view.read(cx).rich, Some(row.key), cx);
     let Some(system) = view.read(cx).runs(row, cx) else { return text };
     let (key, body, view) = (row.key, row.body.clone(), view.clone());
     text.code_block_actions(move |block, window, cx| {
@@ -71,10 +71,23 @@ fn corner(block: &CodeBlock, sign: Option<(Div, bool)>, window: &Window, cx: &Ap
         .child(Clipboard::new("copy").value(block.code()).accessibility_label("Copy the code"))
 }
 
-/// `from` is the state and the source of a text that is ready, and `message` the one whose text it is.
+/// With so few columns the cells of a table always fit when they wrap.
+const WRAPS: usize = 4;
+
+/// Of the widest table in a text.
+fn columns(body: &str) -> usize {
+    let cells = |line: &str| {
+        let line = line.trim_matches([' ', '>', '|']);
+        let rules = line.contains('-') && line.chars().all(|c| "|-: ".contains(c));
+        if rules { line.split('|').count() } else { 0 }
+    };
+    body.lines().map(cells).max().unwrap_or_default()
+}
+
+/// `body` is the source of the text, with its state once that is ready, and `message` the one whose text it is.
 pub fn prose(
     text: TextView,
-    from: Option<(Entity<TextViewState>, SharedString)>,
+    (body, state): (&SharedString, Option<Entity<TextViewState>>),
     view: &Entity<Transcript>,
     rich: &Rich,
     message: Option<i64>,
@@ -82,8 +95,11 @@ pub fn prose(
 ) -> TextView {
     let theme = cx.theme();
     let mut wide = StyleRefinement::default();
-    // One that is too wide scrolls in itself, after its cells have wrapped.
-    wide.overflow.x = Some(Overflow::Scroll);
+    // Then the kit wraps a long cell only to half of its length, so two of them already leave the frame, and nothing shows
+    // that there is more at the side.
+    if columns(body) > WRAPS {
+        wide.overflow.x = Some(Overflow::Scroll);
+    }
     let text = text
         .plugin(InSession(view.clone()))
         .plugin(InSkill)
@@ -125,7 +141,7 @@ pub fn prose(
         .code_block_actions(|block, window, cx| corner(block, None, window, cx))
         // What an agent wrote must not make this computer fetch anything.
         .image_source(|_| ImageSource::Resource(Resource::Embedded("".into())));
-    rich.show(text, from, message.map(|message| view.read(cx).spot(message, cx)))
+    rich.show(text, state.map(|state| (state, body.clone())), message.map(|message| view.read(cx).spot(message, cx)))
 }
 
 #[derive(Clone)]
@@ -200,5 +216,19 @@ impl MarkdownPlugin for InSkill {
             .aria_label(format!("Skill {name}"))
             .child(div().min_w_0().truncate().text_color(cx.theme().foreground).child(name));
         in_line(at, chip.test_support())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use core::prelude::v1::test;
+
+    #[test]
+    fn the_columns_of_a_table_are_counted() {
+        assert_eq!(columns("| a | b | c |\n|---|:-:|--:|\n| a | b - c | d |"), 3);
+        assert_eq!(columns("> a | b\n> --- | ---\n"), 2);
+        assert_eq!(columns("|a|b|\n|-|-|\n\n|a|b|c|d|e|\n|-|-|-|-|-|"), 5);
+        assert_eq!(columns("Words\n\nand a | sign"), 0);
     }
 }

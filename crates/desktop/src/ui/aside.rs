@@ -273,10 +273,11 @@ impl Aside {
     }
 
     fn text(&self, id: (&'static str, usize), text: &str, cx: &App) -> Div {
-        let view = TextView::markdown(id, SharedString::from(secret::markdown(text)));
+        let body = SharedString::from(secret::markdown(text));
+        let view = TextView::markdown(id, body.clone());
         div().min_w_0().text_size(theme::BODY).line_height(relative(theme::READING_LINES)).child(prose(
             view,
-            None,
+            (&body, None),
             &self.transcript,
             &self.rich,
             None,

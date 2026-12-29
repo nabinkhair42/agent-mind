@@ -328,8 +328,9 @@ impl Talks {
     }
 
     fn text(&self, id: String, text: &str, cx: &App) -> Div {
-        let view = TextView::markdown(ElementId::from(id), SharedString::from(secret::markdown(text)));
-        let text = prose(view, None, &self.transcript, &self.rich, None, cx);
+        let body = SharedString::from(secret::markdown(text));
+        let view = TextView::markdown(ElementId::from(id), body.clone());
+        let text = prose(view, (&body, None), &self.transcript, &self.rich, None, cx);
         div().min_w_0().w_full().text_size(theme::BODY).line_height(relative(theme::READING_LINES)).child(text)
     }
 

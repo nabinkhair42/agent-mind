@@ -40,7 +40,7 @@
 
 - Resting on a link for 0.4 seconds opens a card. A pull request or an issue on GitHub shows its title, author, size and state. **Any other link shows its whole true address**, because an agent chose the words of the link.
 - A file in the text is a chip that opens the right panel at its line. One that can hold keys does not open, and the tab says why. Branches, commits and other code stay code.
-- Cells of a table wrap first, and only then the table scrolls sideways inside itself.
+- Cells of a table wrap, so nothing of it is out of sight. Only one with more than four columns scrolls sideways inside itself when it has no room.
 
 ## Pictures
 
