@@ -95,6 +95,13 @@ fn a_transcript_says_why_the_next_follow_up_has_to_wait() {
     assert_eq!(read_copilot("assistant.message", json!({"content":"Done"})), None);
     assert_eq!(read_copilot("session.error", json!({"errorType":"quota"})), Some((Credit, None)));
     assert_eq!(read_copilot("session.error", json!({"errorType":"query"})), Some((Error, None)));
+    assert_eq!(read_copilot("assistant.message", json!({"content":"Done"})), None);
+    let no = json!({"type":"permission.completed","data":{"result":{"kind":"denied-interactively-by-user"}}});
+    append(&copilot, format!("{no}\n").as_bytes());
+    assert_eq!(read_copilot("abort", json!({"reason":"user_initiated"})), None, "a no is not a stop");
+    append(&copilot, format!("{no}\n").as_bytes());
+    assert_eq!(read_copilot("assistant.message", json!({"content":"Then not"})), None);
+    assert_eq!(read_copilot("abort", json!({"reason":"user_initiated"})), Some((Stopped, None)), "it went on after it");
 
     // A graph from before the turns were kept looks for the last one once, and stores no message again.
     let kept = "SELECT session || why || rights || started || ended FROM turn WHERE started <> ''";

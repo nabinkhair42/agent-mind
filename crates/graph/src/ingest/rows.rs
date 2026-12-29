@@ -47,7 +47,7 @@ pub(super) fn wanted(agent: Agent, line: &[u8]) -> bool {
         bytes::Regex::new(r#""(?:response_item|session_meta|turn_context|(?:task|turn)_(?:started|complete)|turn_aborted|token_count|token_usage_record)"|"type":"Reasoning""#).expect("a valid pattern")
     });
     static COPILOT: LazyLock<bytes::Regex> = LazyLock::new(|| {
-        bytes::Regex::new(r#""type":"(?:session\.start|session\.context_changed|session\.resume|session\.model_change|user\.message|assistant\.message|tool\.execution_start|tool\.execution_complete|session\.error|session\.usage_record|session\.shutdown|abort|subagent\.(?:started|completed|failed))""#).expect("a valid pattern")
+        bytes::Regex::new(r#""type":"(?:session\.start|session\.context_changed|session\.resume|session\.model_change|user\.message|assistant\.message|tool\.execution_start|tool\.execution_complete|session\.error|session\.usage_record|session\.shutdown|permission\.completed|abort|subagent\.(?:started|completed|failed))""#).expect("a valid pattern")
     });
     match agent {
         Agent::Claude => CLAUDE.is_match(line),
@@ -250,6 +250,8 @@ pub(crate) fn running(agent: Agent, row: &Value, before: Option<u32>) -> Option<
 pub(super) fn copilot_events(row: &Value, pass: &mut Pass) -> Vec<Event> {
     let (mut out, d) = (Vec::new(), &row["data"]);
     let at = row["timestamp"].as_str().unwrap_or_default();
+    // It went on after the "no", so the next stop is one.
+    pass.denied &= !matches!(row["type"].as_str(), Some("user.message" | "assistant.message"));
     match row["type"].as_str() {
         Some("session.start" | "session.context_changed") if pass.src.cwd.is_empty() => {
             pass.src.cwd = d["context"]["cwd"].as_str().or(d["cwd"].as_str()).unwrap_or_default().to_string();
@@ -272,9 +274,12 @@ pub(super) fn copilot_events(row: &Value, pass: &mut Pass) -> Vec<Event> {
             let credit = matches!(kind, (Some("quota"), _) | (Some("rate_limit"), Some("user_weekly_rate_limited")));
             pass.last.fails(at, if credit { Why::Credit } else { Why::Error }, None, &d["message"]);
         }
+        Some("permission.completed") => pass.denied = d["result"]["kind"] == "denied-interactively-by-user",
         Some("abort") => {
             out.push(Event::Ended(None));
             match d["reason"].as_str() {
+                // In the terminal a "no" ends the turn too, and stops nothing that waits.
+                Some("user_initiated") if std::mem::take(&mut pass.denied) => {}
                 Some("user_initiated" | "remote_command" | "user_abort") => pass.last.stops(at, Why::Stopped, None),
                 _ => pass.last.stops(at, Why::Error, None),
             }
