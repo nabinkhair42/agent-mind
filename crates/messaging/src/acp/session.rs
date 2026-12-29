@@ -10,6 +10,7 @@ use crate::link::{Failed, Link, answer};
 use crate::pipe::Pipe;
 use crate::queue::offered;
 use crate::{Agent, Command, LiveSession, Res, is_id, local};
+use agentmind::background::{State, Task};
 use agentmind::live::{Answer, now};
 use agentmind::mcp::{ASKER_FILE, ASKERS};
 use agentmind::models::{Choice, Model};
@@ -360,6 +361,14 @@ impl Session {
         }
     }
 
+    fn not_told(&self, failed: Failed, what: &str) -> String {
+        let name = self.provider.name;
+        match failed {
+            Failed::Refused(..) => format!("This {name} cannot {what}. Update it, then try again."),
+            Failed::Silent | Failed::Gone => format!("{name} did not answer. Try again in a moment."),
+        }
+    }
+
     pub fn free(&self) -> bool {
         held(&self.now).free
     }
@@ -487,7 +496,32 @@ impl Line for Session {
     }
 
     fn behind(&self) -> Vec<String> {
-        held(&self.now).behind.values().take(20).map(|command| few_words(command)).collect()
+        let now = held(&self.now);
+        let running = now.behind.values().filter(|task| task.state == State::Runs);
+        running.take(20).map(|task| few_words(&task.name)).collect()
+    }
+
+    fn tasks(&self) -> Res<Vec<Task>> {
+        if self.provider.agent != Agent::Grok {
+            return Ok(held(&self.now).behind.values().cloned().collect());
+        }
+        let listed = self.link.call("_x.ai/task/list", json!({"sessionId": self.id()}), QUICK);
+        let listed = listed.map_err(|failed| self.not_told(failed, "say what it runs"))?;
+        Ok(listed["result"]["tasks"].as_array().into_iter().flatten().filter_map(of_grok).collect())
+    }
+
+    fn end_task(&self, id: &str) -> Res<()> {
+        let asked = json!({"sessionId": self.id(), "taskId": id});
+        self.link.call("_x.ai/task/kill", asked, QUICK).map_err(|failed| self.not_told(failed, "end this"))?;
+        let begun = Instant::now();
+        // It answers before the command is over.
+        while self.tasks()?.iter().any(|task| task.id == id && task.state == State::Runs) {
+            if begun.elapsed() > STOPS {
+                return Err(format!("{} did not end this. Ask it to.", self.provider.name).into());
+            }
+            std::thread::sleep(Duration::from_millis(200));
+        }
+        Ok(())
     }
 
     fn gone(&self) -> bool {
@@ -506,6 +540,22 @@ pub fn hand_over(session: &Session, text: &str, pictures: &[Sent], followup: &Cl
     }
     session.choose(choice)?;
     session.say(text, pictures, &followup.key)
+}
+
+/// As the real 2.0.25 names them.
+fn of_grok(row: &Value) -> Option<Task> {
+    let text = |name: &str| row[name].as_str().unwrap_or_default();
+    let time = |name: &str| row[name]["secs_since_epoch"].as_i64();
+    let id = row["task_id"].as_str()?;
+    let mut task = Task::new(id, text("description"), text("command"), time("start_time").unwrap_or_else(now));
+    task.text = Some(text("output").into());
+    if row["completed"] == true || row["end_time"].is_object() {
+        task.over(time("end_time").unwrap_or_else(now), row["exit_code"].as_i64());
+        if row["explicitly_killed"] == true {
+            (task.state, task.code) = (State::Stopped, None);
+        }
+    }
+    Some(task)
 }
 
 fn words(now: &Now, text: &str, pictures: &[Sent]) -> Value {

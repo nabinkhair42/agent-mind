@@ -199,7 +199,7 @@ impl Tasks {
             .child(words)
             .on_click(cx.listener(move |this, _, _, cx| this.press(id.clone(), cx)));
         let id = task.id.clone();
-        let ends = runs.then(|| {
+        let ends = (runs && task.stays.is_empty()).then(|| {
             parts::icon(SharedString::from(format!("end-{id}")), Icon::empty().path("stop.svg"), "Stop it")
                 .loading(self.ending.contains(&id))
                 .mr(theme::TIGHT)
@@ -216,6 +216,10 @@ impl Tasks {
 
     fn printed(&self, task: &Task, output: Option<&Reply<Output>>, cx: &App) -> Div {
         let theme = cx.theme();
+        let stays = (task.state == State::Runs && !task.stays.is_empty()).then(|| {
+            let words = div().text_size(theme::SMALL).font_family(theme.font_family.clone());
+            words.text_color(theme.muted_foreground).child(shown_path(&task.stays))
+        });
         let place = v_flex()
             .px(theme::NEAR)
             .pb(theme::NEAR)
@@ -231,6 +235,7 @@ impl Tasks {
         };
         let cut = (output.cut > 0).then(|| format!("… {} earlier", words::count(output.cut, "line")));
         let text = match output.text.as_deref() {
+            None if task.state == State::Runs => "What it prints is not known yet.",
             None => "What it printed is not there any more.",
             Some("") if task.state == State::Runs => "It has printed nothing yet.",
             Some("") => "It printed nothing.",
@@ -239,6 +244,7 @@ impl Tasks {
         let below = v_flex().pt(theme::CLOSE).border_t_1().border_color(theme.border).children(cut);
         let scrolls = div().child(secret::whole("printed", text, cx)).overflow_y_scrollbar();
         place
+            .children(stays)
             .child(div().text_color(theme.foreground).child(secret::whole("asked", &format!("$ {}", output.asked), cx)))
             .child(below.child(scrolls.id(SharedString::from(format!("printed-{}", task.id))).max_h(theme::PRINTED)))
     }
@@ -266,7 +272,7 @@ impl Render for Tasks {
             None => return note(None, "What runs in the background is being read.", cx).into_any_element(),
             // Another device says why in a whole sentence, such as that it has to be updated.
             Some(Err(why)) => {
-                let title = from_computer(&self.session).is_none().then_some("This cannot be read");
+                let title = from_computer(&self.session).is_none().then_some("This cannot be shown");
                 return note(title, shown_path(why), cx).into_any_element();
             }
             Some(Ok(all)) if all.is_empty() => {

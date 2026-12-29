@@ -14,6 +14,7 @@ pub use size::sizes;
 
 use crate::local::{LIMIT, Timed, coded, connect, gone};
 use crate::{Agent, Error, LiveSession, Res, Words};
+use agentmind::background::Task;
 use agentmind::live::{Answer, Told};
 use agentmind::models::{self, Choice, Model, is_id};
 use agentmind::modes::{Mode, Modes};
@@ -352,6 +353,55 @@ pub fn stop(state: &Path, session: &str, turn: &str) -> Res<bool> {
         200..=299 => Ok(answer["interrupted"] == true || runs(state, session, turn)?),
         _ => Err(refused("OpenCode did not stop", status, &answer)),
     }
+}
+
+/// Only those that run: it forgets one that has ended. Each has what it printed when its id is in `open`.
+pub fn behind(state: &Path, session: &str, open: &[String]) -> Res<Vec<Task>> {
+    let Some(server) = server(state) else { return Ok(Vec::new()) };
+    let (status, listed) = match server.request("GET", &of_session(session), None) {
+        Err(why) if gone(&why) => return Ok(Vec::new()),
+        listed => listed.map_err(plain)?,
+    };
+    if status != 200 {
+        return Err("This OpenCode does not say what it runs in the background. Update it, then try again.".into());
+    }
+    let mut folder = None;
+    let mut all = Vec::new();
+    for row in listed["data"].as_array().into_iter().flatten() {
+        let text = |name: &str| row[name].as_str().unwrap_or_default();
+        let runs = row["kind"] == "shell" && row["status"] == "running";
+        let Some(id) = row["id"].as_str().filter(|_| runs) else { continue };
+        let began = row["time"]["started"].as_f64().unwrap_or_default() / 1000.;
+        let mut task = Task::new(id, text("title"), text("command"), began as i64);
+        if open.iter().any(|open| open == id) {
+            if folder.is_none() {
+                folder = Some(server.get(&format!("/api/session/{session}")).map_err(plain)?);
+            }
+            let folder = folder.as_ref().and_then(|found| found["data"]["location"]["directory"].as_str());
+            let what = format!("shell/{}/output", coded(text("shellID"), "-_"));
+            let printed = server.get(&format!("{}&cursor=0", of_folder(&what, folder.unwrap_or_default())));
+            task.prints(printed.map_err(plain)?["output"].as_str().unwrap_or_default());
+        }
+        all.push(task);
+    }
+    Ok(all)
+}
+
+fn of_session(session: &str) -> String {
+    format!("/api/experimental/job?sessionID={session}&descendants=true")
+}
+
+pub fn end_task(state: &Path, session: &str, id: &str) -> Res<()> {
+    let runs = || -> Res<bool> { Ok(behind(state, session, &[])?.iter().any(|task| task.id == id)) };
+    if !runs()? {
+        return Ok(());
+    }
+    let path = format!("/api/experimental/job/{}/cancel?quiet=true", coded(id, "-_"));
+    let (status, answer) = server(state).ok_or(OFF)?.request("POST", &path, None).map_err(plain)?;
+    if !(200..=299).contains(&status) {
+        return Err(refused("OpenCode did not end this", status, &answer));
+    }
+    if runs()? { Err("OpenCode did not end this. Ask it to.".into()) } else { Ok(()) }
 }
 
 /// None runs without a server.

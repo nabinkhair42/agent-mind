@@ -10,6 +10,7 @@ use crate::line::{Line, Timed};
 use crate::link::{Failed, Link, answer};
 use crate::pipe::Pipe;
 use crate::{ANSWERED, Agent, Command, LiveSession, Res, What, claude, cut_off, is_id, modes};
+use agentmind::background::{State, Task};
 use agentmind::live::{Answer, now};
 use agentmind::models::Choice;
 use agentmind::secrets::clean;
@@ -280,6 +281,39 @@ impl Line for Session {
         held(&self.now).heard.join()
     }
 
+    fn behind(&self) -> Vec<String> {
+        let now = held(&self.now);
+        let running = now.behind().filter(|task| task.state == State::Runs);
+        running.take(20).map(|task| claude::few_words(&task.name)).collect()
+    }
+
+    /// During a turn only Codex knows which of its commands the model waits for no more.
+    fn tasks(&self) -> Res<Vec<Task>> {
+        let listed = self.link.call("thread/backgroundTerminals/list", json!({ "threadId": self.id() }), QUICK);
+        let mut now = held(&self.now);
+        // An older one does not know that request.
+        for row in listed.unwrap_or_default()["data"].as_array().into_iter().flatten() {
+            if let Some(ran) = row["itemId"].as_str().and_then(|id| now.ran.get_mut(id)) {
+                (ran.behind, ran.process) = (true, row["processId"].clone());
+            }
+        }
+        Ok(now.behind().cloned().collect())
+    }
+
+    fn end_task(&self, id: &str) -> Res<()> {
+        self.tasks()?;
+        let process = held(&self.now).ran.get(id).map(|ran| ran.process.clone());
+        let process = process.filter(|process| !process.is_null()).ok_or("Codex does not run this any more.")?;
+        let asked = json!({ "threadId": self.id(), "processId": process });
+        let ended = self.link.call("thread/backgroundTerminals/terminate", asked, QUICK);
+        ended.map_err(|failed| self.why(failed, "end this"))?;
+        if let Some(ran) = held(&self.now).ran.get_mut(id) {
+            (ran.task.state, ran.task.code) = (State::Stopped, None);
+            ran.task.ended = ran.task.ended.or(Some(now()));
+        }
+        Ok(())
+    }
+
     fn commands(&self) -> Vec<Command> {
         let listed = self.link.call("skills/list", json!({ "cwds": [self.cwd] }), QUICK);
         commands::with_own(commands::listed(&listed.unwrap_or_default()))
@@ -291,7 +325,7 @@ impl Line for Session {
 
     fn rests(&self) -> bool {
         let now = held(&self.now);
-        !now.busy() && now.last.elapsed() > IDLE
+        !now.busy() && !now.serves() && now.last.elapsed() > IDLE
     }
 
     fn gone(&self) -> bool {

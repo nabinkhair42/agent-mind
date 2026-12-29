@@ -308,7 +308,7 @@ impl Handler for Here {
     fn end_background(&self, session: &str, task: &str) -> Reply<()> {
         let session = own(session);
         row(&held(&self.store), &session, ["session", "session"])?;
-        app::end_behind(&self.agents, &self.folders, &session, task)
+        app::end_behind(&self.store, &self.agents, &self.folders, &session, task)
     }
 
     fn branches(&self, session: &str) -> Reply<(String, String)> {

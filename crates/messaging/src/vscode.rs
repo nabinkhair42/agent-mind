@@ -16,6 +16,7 @@ pub use size::sizes;
 
 use crate::local::{LIMIT, gone};
 use crate::{Agent, Error, LiveSession, Res, Sent, Words};
+use agentmind::background::Task;
 use agentmind::live::{Answer, now, seconds};
 use agentmind::models::{Choice, Model};
 use agentmind::modes::{self, Modes};
@@ -425,6 +426,68 @@ pub fn permit(user_data: &Path, session: &str, id: &str, answer: &Answer) -> Res
         }
     }
     Ok(last?)
+}
+
+const STOP_WORK: &str = "vscode.stopBackgroundWork";
+
+fn work(state: &Value) -> impl Iterator<Item = &Value> {
+    state["backgroundWork"].as_array().into_iter().flatten().filter(|work| work["kind"] == "shell")
+}
+
+/// Only those that run. Each has what it printed when its id is in `open`.
+pub fn behind(user_data: &Path, session: &str, open: &[String]) -> Res<Vec<Task>> {
+    let (wanted, open) = (session.to_string(), open.to_vec());
+    let look = move |host: Res<Host>| {
+        let mut host = host.ok()?;
+        let chat = host.chat(&wanted)?;
+        let state = host.state(&chat).ok()?;
+        let mut all = Vec::new();
+        for work in work(&state) {
+            let text = |name: &str| work[name].as_str().unwrap_or_default();
+            let began = work["startedAt"].as_str().and_then(seconds).unwrap_or_default();
+            let mut task = Task::new(text("id"), text("label"), text("command"), began);
+            if work["_meta"][STOP_WORK] != true {
+                task.stays = "VS Code cannot end this from outside. End it there.".into();
+            }
+            if let Some(terminal) = work["terminal"].as_str().filter(|_| open.contains(&task.id)) {
+                let seen = host.call("subscribe", json!({ "channel": terminal })).unwrap_or_default();
+                let parts = seen["snapshot"]["state"]["content"].as_array().into_iter().flatten();
+                parts.for_each(|part| {
+                    task.prints(part["output"].as_str().or(part["value"].as_str()).unwrap_or_default());
+                });
+            }
+            all.push(task);
+        }
+        Some(all)
+    };
+    // Two hosts can list the same session, and only one of them runs it.
+    let answers: Vec<_> = ask(user_data, Instant::now() + LIMIT, look).collect();
+    Ok(answers.into_iter().max_by_key(Vec::len).ok_or("VS Code does not answer for this session. Look there.")?)
+}
+
+pub fn end_task(user_data: &Path, session: &str, id: &str) -> Res<()> {
+    let (wanted, id) = (session.to_string(), id.to_string());
+    let end = move |host: Res<Host>| {
+        let mut host = host.ok()?;
+        let chat = host.chat(&wanted)?;
+        let mut end = || -> Res<bool> {
+            if !work(&host.state(&chat)?).any(|work| work["id"] == *id) {
+                return Ok(false);
+            }
+            host.call("vscode/stopBackgroundWork", json!({ "channel": chat, "chat": chat, "id": id }))?;
+            let runs = work(&host.state(&chat)?).any(|work| work["id"] == *id);
+            if runs { Err("VS Code did not end this. End it there.".into()) } else { Ok(true) }
+        };
+        Some(end().map_err(|e| e.to_string()))
+    };
+    let mut last = Err("VS Code does not answer for this session. End it there.".to_string());
+    for answer in ask(user_data, Instant::now() + LIMIT, end) {
+        last = answer;
+        if last == Ok(true) {
+            break;
+        }
+    }
+    Ok(last.map(drop)?)
 }
 
 /// It waits there, or is what the chat works on now.

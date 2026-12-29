@@ -66,3 +66,47 @@ fn a_command_in_the_background_is_followed_to_its_end() {
     assert_eq!(look(Some(start)).0[0], ("make two".into(), State::Stopped, Some(40), None));
     fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn a_shell_of_copilot_is_followed_to_its_exit_code() {
+    let path = std::env::temp_dir().join(format!("agentmind-shells-{}.jsonl", std::process::id()));
+    let row = |second: u32, kind: &str, data: Value| {
+        format!(
+            "{}\n",
+            json!({ "type": kind, "timestamp": format!("2026-01-02T12:00:{second:02}.000Z"), "data": data })
+        )
+    };
+    let starts = |second: u32, call: &str, tool: &str, input: Value| {
+        row(second, "tool.execution_start", json!({ "toolCallId": call, "toolName": tool, "arguments": input }))
+    };
+    let comes = |second: u32, call: &str, text: &str| {
+        row(
+            second,
+            "tool.execution_complete",
+            json!({ "toolCallId": call, "success": true, "result": { "content": text } }),
+        )
+    };
+    let rows = [
+        starts(
+            1,
+            "a",
+            "bash",
+            json!({ "command": "npm run dev", "description": "Serve", "mode": "async", "shellId": "dev" }),
+        ),
+        comes(2, "a", "<command started in background with shellId: dev>"),
+        starts(3, "b", "bash", json!({ "command": "ls", "mode": "sync" })),
+        comes(4, "b", "cart.rs"),
+        starts(5, "c", "bash", json!({ "command": "npm test", "mode": "async" })),
+        comes(6, "c", "<command started in background with shellId: 7>"),
+        starts(7, "d", "read_bash", json!({ "shellId": "7" })),
+        comes(8, "d", "2 failed"),
+        row(9, "system.notification", json!({ "kind": { "type": "shell_completed", "shellId": "7", "exitCode": 3 } })),
+    ];
+    fs::write(&path, rows.concat()).unwrap();
+    let all = Tasks::default().read(Agent::Copilot, &path, Some(0)).unwrap();
+    let told: Vec<_> = all.iter().map(|task| (task.name.as_str(), task.state, task.code)).collect();
+    assert_eq!(told, [("npm test", State::Failed, Some(3)), ("Serve", State::Runs, None)]);
+    assert_eq!((all[0].output().text.as_deref(), all[1].output().text), (Some("2 failed"), None));
+    assert!(!all[1].stays.is_empty(), "nothing ends it from here");
+    fs::remove_file(path).unwrap();
+}

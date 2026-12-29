@@ -2,6 +2,7 @@
 //! stopped, answered and followed. Nobody outside of its own module asks which provider that is.
 
 use crate::{Agent, Command, LiveSession, Res, Tell};
+use agentmind::background::Task;
 use agentmind::live::{Answer, Did, now};
 use agentmind::store::{Store, held};
 use std::any::Any;
@@ -31,6 +32,16 @@ pub trait Line: Any + Send + Sync {
 
     fn behind(&self) -> Vec<String> {
         Vec::new()
+    }
+
+    /// What runs beside its turns, and what of that is over since its program began.
+    fn tasks(&self) -> Res<Vec<Task>> {
+        Ok(Vec::new())
+    }
+
+    /// Only for one without a reason in `stays`. Comes back when it is over.
+    fn end_task(&self, _id: &str) -> Res<()> {
+        Err("This cannot be ended from here.".into())
     }
 
     /// What the turn did so far, and then each new thing.

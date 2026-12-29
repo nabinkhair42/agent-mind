@@ -10,6 +10,7 @@ use crate::delivery::UNSURE;
 use crate::line::Heard;
 use crate::link::{Failed, USED_UP};
 use crate::{Agent, Command, What as Happened, cut_off};
+use agentmind::background::{State, Task};
 use agentmind::live::{Answer, Did, Permission, now};
 use agentmind::models::is_id;
 use agentmind::steps::Kind;
@@ -27,6 +28,9 @@ const QUIET: Duration = Duration::from_secs(12);
 const AT_WORK: Duration = Duration::from_secs(10 * 60);
 /// Copilot tells of a command in the background only that it began, so its program is kept so long for it.
 const SERVES: Duration = Duration::from_secs(12 * 3600);
+
+/// Tried with a stop of its turn. The protocol has nothing for one alone.
+const ALL_AT_ONCE: &str = "Antigravity ends these only all together, with a stop while it works.";
 
 #[derive(Debug, PartialEq)]
 pub enum Note {
@@ -124,8 +128,8 @@ pub struct Now {
     /// What waits for the person, by our ids.
     asks: HashMap<String, Asked>,
     tools: HashMap<String, Value>,
-    /// The commands that go on in the background, by their ids, each in a few words.
-    pub behind: BTreeMap<String, String>,
+    /// The commands that went on in the background, by their ids.
+    pub behind: BTreeMap<String, Task>,
     /// When one began of which nobody hears the end.
     began_behind: Option<Instant>,
     /// The line under the turn says that the model does not answer.
@@ -356,11 +360,17 @@ impl Now {
             }
             None if method == "_x.ai/queue/changed" && params["runningPromptId"].is_string() => self.begins_own(),
             Some("task_backgrounded") => {
-                let about = text(&update["description"]).or_else(|| text(&update["command"]));
-                self.behind.extend(text(&update["task_id"]).zip(about));
+                let [about, command] = ["description", "command"].map(|key| update[key].as_str().unwrap_or_default());
+                self.behind.extend(text(&update["task_id"]).map(|id| {
+                    let task = Task::new(&id, about, command, now());
+                    (id, task)
+                }));
             }
             Some("task_completed") => {
-                self.behind.remove(update["task_snapshot"]["task_id"].as_str().unwrap_or_default());
+                let ended = &update["task_snapshot"];
+                if let Some(task) = self.behind.get_mut(ended["task_id"].as_str().unwrap_or_default()) {
+                    task.over(now(), ended["exit_code"].as_i64());
+                }
             }
             Some("retry_state") if update["type"] == "retrying" => {
                 (self.retries, self.sign) = (true, Instant::now());
@@ -374,7 +384,8 @@ impl Now {
     }
 
     pub fn serves(&self) -> bool {
-        !self.behind.is_empty() || self.began_behind.is_some_and(|at| at.elapsed() < SERVES)
+        self.behind.values().any(|task| task.state == State::Runs)
+            || self.began_behind.is_some_and(|at| at.elapsed() < SERVES)
     }
 
     /// The agent has read the follow-up with this id. That can come before it names the id.
@@ -453,7 +464,10 @@ impl Now {
         }
         let failed = call["status"] == "failed";
         if failed || call["status"] == "completed" {
-            self.behind.remove(&id);
+            if let Some(task) = self.behind.get_mut(&id).filter(|task| task.state == State::Runs) {
+                task.over(now(), if failed { None } else { Some(0) });
+                task.text = Some(output(&call));
+            }
             if !failed && self.provider.agent == Agent::Copilot && call["rawInput"]["mode"] == "async" {
                 self.began_behind = Some(Instant::now());
             }
@@ -581,11 +595,16 @@ impl Now {
         // Only for Antigravity such a command goes on, and there a stop ends all of them.
         if self.provider.agent == Agent::Antigravity {
             if self.stops {
-                self.behind.clear();
+                for task in self.behind.values_mut().filter(|task| task.state == State::Runs) {
+                    (task.state, task.ended) = (State::Stopped, Some(now()));
+                }
             } else {
                 let goes_on = open.iter().map(|(id, call)| (id.clone(), tool(call)));
-                self.behind
-                    .extend(goes_on.filter_map(|(id, (kind, about))| (kind == Kind::Ran).then_some((id, about))));
+                self.behind.extend(goes_on.filter(|(_, (kind, _))| *kind == Kind::Ran).map(|(id, (_, about))| {
+                    let mut task = Task::new(&id, "", &about, now());
+                    task.stays = ALL_AT_ONCE.into();
+                    (id, task)
+                }));
             }
         }
         let asks = self.withdraw();
@@ -693,7 +712,7 @@ mod tests {
             &mut now,
             json!({"sessionUpdate": "task_backgrounded", "task_id": "t", "command": "npm run dev", "description": "Dev server"}),
         );
-        assert_eq!((now.serves(), now.behind.values().next().map(String::as_str)), (true, Some("Dev server")));
+        assert_eq!((now.serves(), now.behind.values().next().map(|task| &*task.name)), (true, Some("Dev server")));
         told(
             &mut now,
             json!({"sessionUpdate": "task_completed", "task_snapshot": {"task_id": "t", "exit_code": 4}, "will_wake": true}),
@@ -722,9 +741,10 @@ mod tests {
             now.update(&uses("in_progress"));
             now.stops = stops;
             now.end();
-            assert_eq!(now.behind.values().collect::<Vec<_>>(), if stops { vec![] } else { vec!["npm run dev"] });
+            let runs = |now: &Now| now.behind.values().map(|task| (task.name.clone(), task.state)).collect::<Vec<_>>();
+            assert_eq!(runs(&now), if stops { vec![] } else { vec![("npm run dev".into(), State::Runs)] });
             now.update(&uses("completed"));
-            assert!(!now.serves());
+            assert!(!now.serves() && runs(&now).iter().all(|(_, state)| *state == State::Done));
         }
         let mut now = Now::new(provider(Agent::Copilot).unwrap(), false);
         now.begin();
