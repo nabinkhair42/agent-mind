@@ -53,7 +53,12 @@ What OpenCode does that our code cannot tell you. [Working with the agents](../a
 
 ## Accounts
 
-OpenCode saves [several logins](https://opencode.ai/docs/cli/providers/) for each integration, but activates one for the whole server. So it has one account at a time here. `/connect` or `opencode auth switch` changes it for all sessions (read, not run). Whose logins it has comes from `GET /api/integration`, or `opencode auth list --format json --standalone`. **Never call `GET /api/credential`**: it returns the secrets.
+OpenCode saves [several logins](https://opencode.ai/docs/cli/providers/) for each integration, but activates one for the whole server. So it has one account at a time here. `/connect` or `opencode auth switch` changes it for all sessions (read, not run). Whose logins it has comes from `GET /api/integration`, or without the server from `opencode auth list --format json --standalone`, which starts none that stays. **Never call `GET /api/credential`**: it returns the secrets.
+
+- The first of `connections` is the one that works.
+- **Its `label` mostly names nobody** ([source](https://github.com/anomalyco/opencode/blob/v2.6.7/packages/core/src/integration.ts)): a key without a name is called like its service ("Mistral", then "Mistral 2"), and one from version 1 "API key" or "OAuth".
+- **An account of OpenCode itself is called like its workspace**, and a new workspace is called ["Default"](https://github.com/anomalyco/opencode/blob/v1.4.0/packages/console/function/src/auth.ts#L215). OpenCode keeps the address beside the token and says it nowhere else, so AgentMind says only that somebody is signed in.
+- A provider with its key in `opencode.json` is not in the list (tried).
 
 ## Tokens
 

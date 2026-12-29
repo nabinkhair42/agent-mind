@@ -4,7 +4,7 @@ use super::super::popup::{Item, Opens, Row};
 use super::super::terminal::{At, Ended, Terminals};
 use super::{Note, finish, line, say};
 use crate::theme;
-use agentmind_desktop::app::{App as Backend, Login, Reply, shown_path};
+use agentmind_desktop::app::{App as Backend, Login, OUT, Reply, Whose, shown_path};
 use agentmind_desktop::graph::Agent;
 use agentmind_desktop::settings::{add_on_here, same_login};
 use agentmind_desktop::words;
@@ -19,8 +19,9 @@ const ABOUT: &str = "For work and your own. A new one starts without settings, s
 /// Behind it for Copilot, whose sessions in the editor have the login of that.
 const IN_VSCODE: &str = "VS Code keeps a login of its own, which you change there.";
 
-const OUT: &str = "Not signed in";
-const RENAME: &str = "Leave it empty for the name of the login. It stays on this device.";
+/// Only OpenCode has services.
+const SIGNED_IN: &str = "Signed in. OpenCode does not say as whom.";
+const SIGN_IN: &str = "Sign in to start sessions with it";
 
 /// None is the usual account, as in `Login`.
 type Id = Option<String>;
@@ -50,11 +51,7 @@ impl Accounts {
         }
     }
 
-    /// Cline says nowhere who is signed in.
     fn logins(&self) -> Vec<Login> {
-        if self.agent == Agent::Cline {
-            return Vec::new();
-        }
         self.shared.backend.accounts(self.agent)
     }
 
@@ -107,20 +104,6 @@ impl Accounts {
             terminals.update(cx, |terminals, cx| terminals.end(cx));
         }
         cx.notify();
-    }
-
-    fn name(&mut self, login: Login, window: &mut Window, cx: &mut Context<Self>) {
-        let now = if login.given { login.name.clone() } else { String::new() };
-        let own = [&login.who.name, &login.who.email].into_iter().find(|name| !name.is_empty());
-        let own = own.map_or("Work".into(), |name| SharedString::from(name.clone()));
-        let this = cx.weak_entity();
-        parts::ask_for_name("Rename account", RENAME, (now, own), window, cx, move |name, window, cx| {
-            let id = login.id.clone();
-            let _ = this.update(cx, |this, cx| {
-                let agent = this.agent;
-                this.change(window, cx, move |backend| backend.rename_account(agent, id.as_deref(), &name))
-            });
-        });
     }
 
     fn add(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -199,20 +182,25 @@ impl Accounts {
         .detach();
     }
 
-    fn account(&self, ix: usize, login: Login, same: Option<String>, cx: &mut Context<Self>) -> AnyElement {
+    fn account(&self, ix: usize, login: Login, same: bool, cx: &mut Context<Self>) -> AnyElement {
         let signing = self.signing.as_ref().is_some_and(|(id, ..)| *id == login.id);
         let from_outside = Backend::login_from_outside(self.agent).filter(|_| login.id.is_none());
+        let known = login.email();
+        let note = match login.whose {
+            Whose::NotAsked => String::new(),
+            Whose::Nobody => known.map_or(SIGN_IN.into(), |email| format!("{email} · {OUT}")),
+            Whose::Unsaid => format!("{} does not say who is signed in", self.agent.title()),
+            Whose::Said if same => format!("{} · Same login as above", login.who.email),
+            Whose::Said => known.unwrap_or("Signed in").into(),
+        };
         let note: Note = match self.signed.get(&login.id) {
             // It beats what the folder has, and nobody would see whose account pays.
             _ if let Some(variable) = from_outside => Err(format!("Uses the login in {variable}").into()),
-            // From the last time.
-            None => Ok(login.email().unwrap_or("Looking").to_string().into()),
-            Some(Ok(true)) if let Some(same) = same => Ok(format!("{} · Same email as {same}", login.who.email).into()),
-            Some(Ok(true)) => Ok(login.email().unwrap_or("Signed in").to_string().into()),
-            Some(Ok(false)) => Ok(login.email().map_or(OUT.into(), |email| format!("{email} · {OUT}")).into()),
             Some(Err(why)) => Err(words::plainly(why).into()),
+            // From the last time, until its program has answered.
+            _ => Ok(note.into()),
         };
-        let out = self.signed.get(&login.id) == Some(&Ok(false)) && from_outside.is_none();
+        let out = login.whose == Whose::Nobody && from_outside.is_none();
         let id = login.id.clone();
         let button = out.then(|| {
             let (name, icon) = if signing { ("Close", IconName::Close) } else { ("Sign in", IconName::LogIn) };
@@ -222,25 +210,16 @@ impl Accounts {
                 },
             ))
         });
-        let several = self.logins().len() > 1;
-        let title =
-            if several || login.known() { login.title().to_string().into() } else { SharedString::from("Account") };
-        let menu = several.then(|| {
-            let (id, name, about) = (login.id.clone(), login.full(), login.clone());
+        let title = SharedString::from(login.title().to_string());
+        // The usual one belongs to the provider's program.
+        let menu = login.id.clone().map(|id| {
+            let name = login.full();
             let rows = move |this: &Entity<Self>, _: &mut App| {
-                let (view, about) = (this.clone(), about.clone());
-                let rename = move |window: &mut Window, cx: &mut App| {
-                    view.update(cx, |this, cx| this.name(about.clone(), window, cx))
+                let (view, id, name) = (this.clone(), id.clone(), name.clone());
+                let remove = move |window: &mut Window, cx: &mut App| {
+                    view.update(cx, |this, cx| this.remove(id.clone(), name.clone(), window, cx))
                 };
-                let (view, name) = (this.clone(), name.clone());
-                // The usual one belongs to the provider's program.
-                let remove = id.clone().map(|id| {
-                    let remove = move |window: &mut Window, cx: &mut App| {
-                        view.update(cx, |this, cx| this.remove(id.clone(), name.clone(), window, cx))
-                    };
-                    Row::Item(Item { loses: true, ..Item::new("Remove", IconName::Trash, remove) })
-                });
-                std::iter::once(Row::Item(Item::new("Rename", IconName::Pencil, rename))).chain(remove).collect()
+                vec![Row::Item(Item { loses: true, ..Item::new("Remove", IconName::Trash, remove) })]
             };
             let button = parts::icon(("account-menu", ix), IconName::Ellipsis, format!("More for {title}"));
             Opens::new(("account-more", ix), "Account", &cx.entity(), rows, button).anchor(Anchor::TopRight)
@@ -258,13 +237,23 @@ impl Accounts {
                 .border_color(cx.theme().border)
                 .child(terminals.clone())
         });
-        let row = h_flex()
-            .min_h(theme::NAV_ROW + theme::CLOSE * 2.)
-            .gap(theme::NEAR)
-            .child(div().flex_none().max_w(relative(0.5)).truncate().child(title))
-            .child(say(("signed-in", ix), note, cx).flex_1().min_w_0().truncate())
-            .child(control);
-        v_flex().border_t_1().border_color(cx.theme().sidebar_accent).child(row).children(terminal).into_any_element()
+        let row = |ix: usize, title: SharedString, note: Note| {
+            h_flex()
+                .min_h(theme::NAV_ROW + theme::CLOSE * 2.)
+                .gap(theme::NEAR)
+                .child(div().flex_none().max_w(relative(0.5)).truncate().child(title))
+                .child(say(("signed-in", ix), note, cx).flex_1().min_w_0().truncate())
+        };
+        let line = || v_flex().border_t_1().border_color(cx.theme().sidebar_accent);
+        // They all work at the same time, so each has a line.
+        if login.whose == Whose::Said && note.is_ok() && !login.who.services.is_empty() {
+            let services = login.who.services.into_iter().enumerate().map(|(ix, (service, login))| {
+                let login = if login.is_empty() { SIGNED_IN.into() } else { login };
+                line().child(row(ix, service.into(), Ok(login.into())))
+            });
+            return v_flex().children(services).into_any_element();
+        }
+        line().child(row(ix, title, note).child(control)).children(terminal).into_any_element()
     }
 }
 
@@ -281,7 +270,7 @@ impl Render for Accounts {
             let about = self.failed.clone().map_or(Ok(about.into()), |why| Err(why.into()));
             line("Accounts", say("about-accounts", about, cx), add)
         };
-        let same: Vec<_> = (0..rows.len()).map(|ix| same_login(&rows, ix).map(str::to_string)).collect();
+        let same: Vec<_> = (0..rows.len()).map(|ix| same_login(&rows, ix)).collect();
         let rows = rows.into_iter().zip(same).enumerate();
         let rows: Vec<_> = rows.map(|(ix, (login, same))| self.account(ix, login, same, cx)).collect();
         v_flex().child(add).children(rows)

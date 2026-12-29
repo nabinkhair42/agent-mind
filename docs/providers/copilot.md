@@ -33,7 +33,7 @@ VS Code's agent host speaks the [Agent Host Protocol](https://microsoft.github.i
 - Modes are Interactive, Plan and Autopilot. "Allow all" is a setting of its own, `autoApprove`. Ask, Edit and Agent belong to the editor's own chats, which AgentMind does not see.
 - The host waits only 300 ms for its list of commands, so the first answer can be empty. Commands that switch a permission or a mode are left out (from the source).
 - A new task without `isolation: "folder"` gets a worktree of the host's own.
-- VS Code owns the login, so it is changed there. AgentMind does not know whose it is.
+- VS Code owns the login, so it is changed there. The request `getNetworkDiagnosticsInfo` has the GitHub user name in `account`, when the host knows it ([source of 1.151.1](https://github.com/microsoft/vscode/blob/1.151.1/src/vs/platform/agentHost/common/agentService.ts#L839), not tried, and not in the published protocol). **Its `proxyEnv` and `proxySettings` can hold passwords**, and it can ask GitHub. AgentMind does not use it yet.
 - Commands in the background come from `backgroundWork` of the chat. One ends only where its entry names `vscode/stopBackgroundWork`. For the card a chat is read when it works, had one, or has a new `modifiedAt`, on the line that lists the sessions and for two seconds at most.
 - **When VS Code ends in the middle of a turn, the session says so, and its queue waits for the person**, also after VS Code runs again. AgentMind goes by its own note that the turn ran and by the transcript, which shows the last answer, a stop or an error. The note goes away when the session works again. Tried only with a stand-in.
 

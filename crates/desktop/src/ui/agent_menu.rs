@@ -4,7 +4,7 @@ use super::model_menu::{self, Pick, PickMode, Shown};
 use super::picker::{self, Chosen, Looks};
 use super::popup::{Item, Opener, Opens, Row};
 use super::{Shared, icons};
-use agentmind_desktop::app::{Choice, HERE, Login, Mode, Model, Reply, unchecked};
+use agentmind_desktop::app::{Choice, HERE, Login, Mode, Model, Reply, Whose, unchecked};
 use agentmind_desktop::graph::Agent;
 use agentmind_desktop::task::{Picked, STARTS};
 use agentmind_desktop::words;
@@ -99,23 +99,21 @@ impl AgentMenu {
         if all.len() > 1 { all } else { Vec::new() }
     }
 
-    /// Only what is known here: its program is asked while the menu is open.
     fn whose(&self) -> Option<Login> {
-        let all = if self.computer == HERE { self.shared.backend.accounts(self.agent) } else { Vec::new() };
-        let account = self.account();
-        all.into_iter().find(|login| login.id == account)
+        self.shared.whose(self.agent, self.account().as_deref()).filter(|_| self.computer == HERE)
     }
 
-    /// An answer is good for some minutes.
     fn look(&self, cx: &mut Context<Self>) {
-        let (backend, agent) = (self.shared.backend.clone(), self.agent);
-        let Some(login) = self.whose() else { return };
-        let ask = cx.background_spawn(async move { backend.signed_in(agent, login.id.as_deref(), false) });
-        cx.spawn(async move |this, cx| {
-            let _ = ask.await; // The menu works without it.
-            let _ = this.update(cx, |_, cx| cx.notify());
-        })
-        .detach();
+        if self.computer == HERE {
+            self.shared.ask_whose(self.agent, self.account(), cx);
+        }
+    }
+
+    /// The others only once: asking often can end a login.
+    fn look_at_all(&self, cx: &mut Context<Self>) {
+        for login in self.logins().into_iter().filter(|login| login.whose == Whose::NotAsked) {
+            self.shared.ask_whose(self.agent, login.id, cx);
+        }
     }
 
     /// None is the usual one.
@@ -235,10 +233,16 @@ impl AgentMenu {
         let words = model_menu::label(name.clone(), None, cx);
         let button = picker::button("Account", IconName::User.into(), words, looks, cx)
             .accessibility_label(format!("Account: {name}"));
+        let view = this.clone();
         Some(
             Opens::new("account", "Account", this, account_rows, button)
                 .opener(&menu.accounts)
-                .anchor(Anchor::BottomLeft),
+                .anchor(Anchor::BottomLeft)
+                .on_open_change(move |open, _, cx| {
+                    if open {
+                        view.update(cx, |this, cx| this.look_at_all(cx));
+                    }
+                }),
         )
     }
 
@@ -285,7 +289,7 @@ fn rows(this: &Entity<AgentMenu>, cx: &mut App) -> Vec<Row> {
     let picked = menu.picked();
     let list = menu.list().cloned();
     let speaker = words::speaker(Some(agent));
-    let whose = menu.whose().filter(Login::known).map(|login| SharedString::from(login.full()));
+    let whose = menu.whose().map(|login| SharedString::from(words::whose(&login)));
     let agents = menu.agents().into_iter().map(|each| {
         let this = this.clone();
         let take = move |_: &mut Window, cx: &mut App| this.update(cx, |this, cx| this.change(each, cx));

@@ -15,7 +15,7 @@ pub use steps::{Many, bare, doing, looked, said, step};
 pub use time::{ago, clock, ended, lasts, moment, thinking, time, time_short, took, worked};
 pub use usage::{left, money, money_short, span, told, used};
 
-use crate::app::{Login, Part, Plan, Tokens, Window, hide, no_answer, shown_path, unsure};
+use crate::app::{Login, OUT, Part, Plan, Tokens, Who, Whose, Window, hide, no_answer, shown_path, unsure};
 use crate::board::Column;
 use crate::graph::{Agent, Commit, Paused, Session, State, SubAgent, SubAgentState};
 use crate::worktrees::Left;
@@ -29,7 +29,17 @@ pub fn speaker(agent: Option<Agent>) -> &'static str {
     agent.map_or("Agent", crate::app::speaker)
 }
 
-/// An agent with its account, when it has several: "Claude Code · Work (ana@shop.test)".
+/// Below an agent in a menu, where a longer line is cut off: whose login the next message uses.
+pub fn whose(login: &Login) -> String {
+    match login.whose {
+        Whose::NotAsked | Whose::Said => login.full(),
+        Whose::Nobody if login.who == Who::default() => format!("{OUT}, see Settings"),
+        Whose::Nobody => format!("{OUT} · {}", login.full()),
+        Whose::Unsaid => "Does not say who is signed in".into(),
+    }
+}
+
+/// An agent with its account, when it has several: "Claude Code · Ana Lee (ana@shop.test)".
 pub fn with_account(name: &str, account: Option<&Login>) -> String {
     account.map_or(name.into(), |account| format!("{name} · {}", account.full()))
 }
@@ -74,7 +84,7 @@ pub fn one_account(agent: Agent) -> Option<String> {
     let name = agent.title();
     Some(match agent {
         Agent::Claude | Agent::Codex | Agent::Copilot | Agent::Grok => return None,
-        Agent::OpenCode => "OpenCode uses one login for all sessions. Switch it with /connect in OpenCode, and they go on with the new one.".into(),
+        Agent::OpenCode => "OpenCode uses one login of each service for all sessions. Switch it with /connect in OpenCode, and they go on with the new one.".into(),
         Agent::Cursor | Agent::Antigravity | Agent::Kiro => {
             format!("{name} keeps one login for this device. Sign in with another one in a terminal, and your sessions go on with it.")
         }
@@ -135,13 +145,14 @@ so AgentMind cannot tell whether this comes from there. Your yes counts until th
 }
 
 /// What an agent wants to begin, each with its name. What the agent decides itself is said too.
-pub fn plan(plan: &Plan) -> Vec<(&'static str, String)> {
+/// `account` is as `App::account_of` says.
+pub fn plan(plan: &Plan, account: Option<&Login>) -> Vec<(&'static str, String)> {
     let itself = |value: &str| if value.is_empty() { "The provider decides".to_string() } else { hide(value) };
     let provider = agent(Agent::named(&plan.agent)).unwrap_or("Unknown").to_string();
     let effort = plan.choice.effort.as_ref().map_or(String::new(), |effort| format!(" · {effort}"));
     let folder = format!("{} · {}", project(&plan.project), shown_path(&plan.folder));
     let mut all = vec![("Provider", provider)];
-    all.extend(plan.account_name.as_ref().map(|name| ("Account", hide(name))));
+    all.extend(account.map(|login| ("Account", login.full())));
     all.push(("Model", itself(&plan.model) + &effort));
     all.push(("Mode", itself(&plan.mode)));
     all.push(("Folder", folder));
@@ -151,10 +162,10 @@ pub fn plan(plan: &Plan) -> Vec<(&'static str, String)> {
 }
 
 /// The same in one line, without what the person knows anyway.
-pub fn plan_short(plan: &Plan) -> String {
+pub fn plan_short(plan: &Plan, account: Option<&Login>) -> String {
     let provider = agent(Agent::named(&plan.agent)).unwrap_or("Unknown").to_string();
     let away = (!plan.computer.is_empty()).then(|| hide(&plan.device));
-    let all = [Some(provider), plan.account_name.as_ref().map(|name| hide(name)), Some(hide(&plan.model))];
+    let all = [Some(provider), account.map(|login| login.name.clone()), Some(hide(&plan.model))];
     let all = all.into_iter().chain([Some(hide(&plan.mode)), Some(project(&plan.project).into()), away]).flatten();
     all.filter(|part| !part.is_empty()).collect::<Vec<_>>().join(" · ")
 }

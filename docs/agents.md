@@ -125,7 +125,7 @@ A mode says what an agent may do without a question. AgentMind shows the agent's
 - AgentMind takes the credential variables that it knows out of the environment of an added account (`crates/messaging/src/accounts.rs`). Other settings of the provider can still beat a folder.
 - **No test used two real logins.** Sharing a transcript sends its history to another organization.
 
-**Whose login it is** (28 December 2026): AgentMind asks the provider's own program when Settings > Providers or its menu on New task is open. A yes is good for five minutes. Nothing here starts a turn or returns a token. No server of the protocol offers `auth/status`.
+**Whose login it is** ([what each one says](providers/README.md#whose-login-it-is)): AgentMind asks the provider's own program when Settings > Providers, its menu on New task or the one of the prompt box is open. A yes is good for five minutes. Nothing here starts a turn or returns a token. No server of the protocol offers `auth/status`.
 
 ## A session that is open elsewhere
 

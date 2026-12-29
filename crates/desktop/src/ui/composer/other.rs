@@ -6,7 +6,9 @@ use super::{Composer, Did};
 use crate::ui::parts::{Toast, Tone};
 use crate::ui::popup::{Item, Row};
 use crate::ui::{Shared, icons, model_menu, now};
-use agentmind_desktop::app::{Choice, Login, Mode, Model, Other, RUNNING, Reply, STILL_WORKS, from_computer, hide};
+use agentmind_desktop::app::{
+    Choice, Login, Mode, Model, Other, RUNNING, Reply, STILL_WORKS, Whose, from_computer, hide,
+};
 use agentmind_desktop::drafts::{Another, Mentioned, whole};
 use agentmind_desktop::graph::{Agent, Session};
 use agentmind_desktop::mention;
@@ -47,6 +49,19 @@ impl Composer {
         let all = self.shared.backend.accounts(other.agent);
         let several = all.len() > 1 && self.session.as_ref().is_some_and(|session| session.computer.is_none());
         all.into_iter().find(|login| several && login.id == other.account)
+    }
+
+    /// Whose login the next message uses, and whose those are that nobody asked yet.
+    pub(super) fn ask_whose(&self, cx: &mut Context<Self>) {
+        let Some(session) = self.session.as_ref().filter(|session| session.computer.is_none()) else { return };
+        let own = || Some((session.agent?, session.account.as_ref().and_then(|login| login.id.clone())));
+        let next = self.other().map(|other| (other.agent, other.account)).or_else(own);
+        let new = self.shared.other_accounts(session).into_iter().map(|other| other.login);
+        let new =
+            new.filter(|login| login.whose == Whose::NotAsked).filter_map(|login| Some((session.agent?, login.id)));
+        for (agent, account) in next.into_iter().chain(new) {
+            self.shared.ask_whose(agent, account, cx);
+        }
     }
 
     /// Whether only the account is another one.
@@ -279,10 +294,17 @@ pub(super) fn rows(this: &Entity<Composer>, cx: &mut App) -> Vec<Row> {
         };
         Item { now, stays: true, ..Item::new(name, icon, take) }
     };
-    let whose = |login: Option<&Login>| login.map(|login| SharedString::from(login.full()));
+    let whose = |agent: Agent, account: Option<&str>| {
+        let login = composer.shared.whose(agent, account).filter(|_| session.computer.is_none());
+        login.map(|login| SharedString::from(words::whose(&login)))
+    };
+    let own_account = session.account.as_ref().and_then(|login| login.id.as_deref());
+    let several = session.agent.is_some_and(|agent| composer.shared.backend.accounts(agent).len() > 1);
+    let removed = several && session.account.is_none();
     let own = words::agent(session.agent).unwrap_or("Its own agent");
     let own = Item {
-        about: whose(session.account.as_ref().filter(|_| !accounts.is_empty())),
+        // Of an account that was removed nobody knows whose it was.
+        about: session.agent.filter(|_| !removed).and_then(|agent| whose(agent, own_account)),
         ..row(other.is_none(), own.into(), icons::agent(session.agent), Box::new(|this, cx| this.take_other(None, cx)))
     };
     let accounts = accounts.into_iter().map(|Other { login, full }| {
@@ -298,7 +320,7 @@ pub(super) fn rows(this: &Entity<Composer>, cx: &mut App) -> Vec<Row> {
         let (agent, chosen) = (*agent, other.as_ref().filter(|other| other.agent == *agent));
         let name = words::agent(Some(agent)).unwrap_or_default().into();
         let turn = move |this: &mut Composer, cx: &mut Context<Composer>| this.switch_agent(agent, cx);
-        let about = whose(chosen.and_then(|other| composer.login(other)).as_ref());
+        let about = chosen.and_then(|other| whose(agent, other.account.as_deref()));
         Item { about, ..row(chosen.is_some(), name, icons::agent(Some(agent)), Box::new(turn)) }
     });
     let mut rows: Vec<Row> = std::iter::once(own).chain(accounts).chain(agents).map(Row::Item).collect();

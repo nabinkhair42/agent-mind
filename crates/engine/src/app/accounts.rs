@@ -5,6 +5,7 @@ use super::subscriptions::GOOD;
 use super::{App, Choice, HERE, Reply, hide, text};
 use crate::graph::Agent;
 use agentmind::store::{Store, held};
+use agentmind::suggested::Plan;
 use agentmind::usage;
 use agentmind_messaging as messaging;
 use agentmind_messaging::accounts;
@@ -13,7 +14,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::Instant;
 
-pub use agentmind::accounts::{Accounts, Login, Who};
+pub use agentmind::accounts::{Accounts, Login, OUT, Who, Whose};
 
 /// By the id of the account or the name of its agent.
 static SIGNED_IN: Mutex<BTreeMap<String, Instant>> = Mutex::new(BTreeMap::new());
@@ -37,14 +38,14 @@ impl App {
         accounts::variable(agent).is_some()
     }
 
-    /// The new account has no name until somebody signs in to it. `place` is as in `messaging::add_mod`: one of Claude
-    /// Code gets the add-on when the usual one has it. That can take a minute, and when it fails the account is there.
+    /// `place` is as in `messaging::add_mod`: one of Claude Code gets the add-on when the usual one has it. That can take a
+    /// minute, and when it fails the account is there.
     pub fn add_account(&self, agent: Agent, place: Option<(&Path, &Path)>) -> Reply<String> {
         // One in which nobody signed in is still free.
         if let Some(id) = self.accounts(agent).into_iter().find(|login| login.empty).and_then(|login| login.id) {
             return Ok(id);
         }
-        let account = accounts::add(&self.folders.data, agent, "").map_err(text)?;
+        let account = accounts::add(&self.folders.data, agent).map_err(text)?;
         self.changed_accounts();
         if agent == Agent::Claude
             && let Err(e) = messaging::add_mod_to_new(&account.folder, place)
@@ -60,11 +61,10 @@ impl App {
         Ok(account.id)
     }
 
-    /// An empty name leaves it to the login. None is the usual account.
-    pub fn rename_account(&self, agent: Agent, id: Option<&str>, name: &str) -> Reply<()> {
-        accounts::rename(&self.folders.data, agent, id, name).map_err(text)?;
-        self.changed_accounts();
-        Ok(())
+    /// Whose login a session begins with. None on another device, and when the agent has only one account.
+    pub fn account_of(&self, plan: &Plan) -> Option<Login> {
+        let agent = Agent::named(&plan.agent).filter(|_| plan.computer.is_empty())?;
+        held(&self.accounts).login(agent, plan.account.as_deref())
     }
 
     /// Its folder stays, with its login and its sessions.
@@ -83,8 +83,8 @@ impl App {
         accounts::chosen(&self.folders.data, agent, id).map_err(text)
     }
 
-    /// Keeps whose login it is. Can take ten seconds. Only when the person looks, because asking often can end a login:
-    /// a yes is good for some minutes, unless `again`.
+    /// Keeps whose login it is. True also where the program does not say it. Can take ten seconds. Only when the person
+    /// looks, because asking often can end a login: a yes is good for some minutes, unless `again`.
     pub fn signed_in(&self, agent: Agent, id: Option<&str>, again: bool) -> Reply<bool> {
         let key = id.unwrap_or(agent.name());
         if !again && held(&SIGNED_IN).get(key).is_some_and(|at| at.elapsed() < GOOD) {
@@ -92,18 +92,25 @@ impl App {
         }
         let account = self.account(agent, id)?;
         let own = account.as_ref().map(|account| &*account.folder);
-        let who = accounts::who(&self.folders.homes(), agent, own).map_err(|e| hide(&text(e)))?;
+        let who = match accounts::who(&self.folders.homes(), agent, own) {
+            Err(messaging::Error::Unsaid(_)) => Some(Who::default()),
+            who => who.map_err(|e| {
+                // Else it would say "Looking" until an answer comes.
+                self.note_unknown(agent, id);
+                hide(&text(e))
+            })?,
+        };
         let signed_in = who.is_some();
         if signed_in {
             held(&SIGNED_IN).insert(key.into(), Instant::now());
         } else {
             held(&SIGNED_IN).remove(key);
         }
-        // Where there is only one account, nobody needs to know whose it was.
-        if let Some(who) = who.or_else(|| (!Self::takes_accounts(agent)).then(Who::default))
-            && accounts::note_who(&self.folders.data, agent, id, &who).map_err(text)?
-        {
+        if accounts::note_who(&self.folders.data, agent, id, who.as_ref()).map_err(text)? {
             self.changed_accounts();
+            if !signed_in {
+                return Ok(false);
+            }
             // What is known of its limits can be of the login from before.
             usage::forget_limits(&self.graph()?.adder().conn, key).map_err(text)?;
             if accounts::says_usage(agent)
@@ -114,6 +121,14 @@ impl App {
             }
         }
         Ok(signed_in)
+    }
+
+    fn note_unknown(&self, agent: Agent, id: Option<&str>) {
+        let new = |login: &Login| login.id.as_deref() == id && login.whose == Whose::NotAsked;
+        if self.accounts(agent).iter().any(new) {
+            let noted = accounts::note_who(&self.folders.data, agent, id, Some(&Who::default()));
+            noted.map_or_else(|e| eprintln!("agentmind: an account was not noted: {e}"), |_| self.changed_accounts());
+        }
     }
 
     /// Empty for the usual account.
@@ -239,20 +254,33 @@ mod tests {
         assert_eq!(read(), (vec![None], vec![(None, Some(10))]));
         let work = app.add_account(Agent::Codex, None).unwrap();
         assert_eq!(app.add_account(Agent::Codex, None).as_ref(), Ok(&work), "nobody signed in to that one yet");
-        app.rename_account(Agent::Codex, Some(&work), "Zebra").unwrap();
+        let who = |name: &str| Who { name: name.into(), email: "zebra@shop.test".into(), ..Who::default() };
+        for (id, name) in [(None, "Ana Lee"), (Some(&*work), "Zebra")] {
+            accounts::note_who(&folders.data, Agent::Codex, id, Some(&who(name))).unwrap();
+        }
+        app.changed_accounts();
         write(&app.account_folder(Agent::Codex, &work).unwrap(), "11111111-0000-4000-8000-000000000002", 20);
-        let both = [name("Default"), name("Zebra")];
-        assert_eq!(read(), (both.to_vec(), vec![(name("Default"), Some(10)), (name("Zebra"), Some(20))]));
+        let both = [name("Ana Lee"), name("Zebra")];
+        assert_eq!(read(), (both.to_vec(), vec![(name("Ana Lee"), Some(10)), (name("Zebra"), Some(20))]));
         let used = app.usage(crate::app::Past::Days(2)).unwrap().0.sums(None, None);
         let agents: Vec<_> =
             used.agents.iter().map(|(agent, spent, _)| (agent.as_str(), spent.tokens.total())).collect();
-        assert_eq!(agents, [("codex/Zebra", 21), ("codex/Default", 11)]);
+        assert_eq!(agents, [("codex/Zebra", 21), ("codex/Ana Lee", 11)]);
         assert_eq!(used.models.len(), 1, "both have the same models");
         let terminal = app.terminal_of("session:11111111-0000-4000-8000-000000000002");
         assert_eq!(terminal[0].0, "CODEX_HOME");
         assert!(app.terminal_of("session:11111111-0000-4000-8000-000000000001").is_empty());
         let graph = fs::read(folders.graph()).unwrap();
-        assert!(!graph.windows(5).any(|part| part == b"Zebra"), "nothing that is shared has its name");
+        let has = |word: &str| graph.windows(word.len()).any(|part| part == word.as_bytes());
+        assert!(!has("Zebra") && !has("zebra@shop.test"), "nothing that is shared has its name");
+        let plan = |computer: &str| Plan {
+            agent: "codex".into(),
+            account: Some(work.clone()),
+            computer: computer.into(),
+            ..Plan::default()
+        };
+        assert_eq!(app.account_of(&plan("")).map(|login| login.full()), name("Zebra (zebra@shop.test)"));
+        assert_eq!(app.account_of(&plan("ben")), None, "that one is on another device");
 
         app.remove_account(&work).unwrap();
         assert_eq!(read(), (vec![None, None], vec![(None, Some(10))]), "its sessions stay");

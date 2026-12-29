@@ -1,13 +1,15 @@
 # An account of a provider is a folder of its own
 
-People can have a work login and a personal login with the same provider. AgentMind gives each added account a name and a folder. It selects that folder with `CLAUDE_CONFIG_DIR` for Claude Code and `CODEX_HOME` for Codex. [Provider settings](../providers/README.md) can override where credentials and state come from.
+People can have a work login and a personal login with the same provider. AgentMind gives each added account a folder of its own. It selects that folder with `CLAUDE_CONFIG_DIR` for Claude Code and `CODEX_HOME` for Codex. [Provider settings](../providers/README.md) can override where credentials and state come from.
 
 Changed on 29 December 2026: a Claude Code session goes on with another account as the same session, and AgentMind remembers its account ([decision 0033](0033-the-same-session-under-another-account.md)). On the same day Codex followed, and Copilot in a terminal and Grok Build got several accounts ([decision 0040](0040-the-same-session-for-every-provider.md)).
 
+Changed on 30 December 2026: an account has the name and the address of its login, also the one that was there before. The person gives it no name any more, because the owner wants the same name everywhere. A name from version 0.8.7 stays in the files and is never shown.
+
 ## How it behaves
 
-- **AgentMind knows an id, the agent, a name and the folder,** in `accounts.json` of its data folder. Never a login, a token or a password. It never opens a login file. The provider's own program signs in, in a terminal in Settings.
-- **It also knows whose login it is,** in `logins.json` beside it, since 27 December 2026: the owner had "Work", "Work 1" and "Work 2" and could not tell them apart. The address comes from the provider's program (`claude auth status --json`, `account/read` of `codex app-server`), and the person's name from `.claude.json`; Codex does not say one. Both are shown in this window only. Since 28 December 2026 the same is kept for [every other provider whose program says it](../agents.md#another-agent-or-another-account), which has one account here. A person can give an account another name, and the address stays beside it.
+- **AgentMind knows an id, the agent and the folder,** in `accounts.json` of its data folder. Never a login, a token or a password. It never opens a login file. The provider's own program signs in, in a terminal in Settings.
+- **It also knows whose login it is,** in `logins.json` beside it, since 27 December 2026: the owner had "Work", "Work 1" and "Work 2" and could not tell them apart. The address comes from the provider's program (`claude auth status --json`, `account/read` of `codex app-server`), and the person's name from `.claude.json`; Codex does not say one. Both are shown in this window only: an agent that names an account uses the name of the login or the id, and never hears an address. Since 28 December 2026 the same is kept for [every other provider whose program says it](../agents.md#another-agent-or-another-account), which has one account here.
 - **The account that was there before has no folder.** For it AgentMind sets no variable: Claude Code looks for another entry in the keychain when the variable names its usual folder.
 - **The folder of its transcript says which account a session has.** AgentMind stores no separate account choice per session. Whoever starts, asks, stops or reads takes the folder from the transcript path.
 - **Environment credentials can override a login.** For an added account AgentMind removes the [token variables it knows](../../crates/messaging/src/accounts.rs). For the usual one Settings names the variable.

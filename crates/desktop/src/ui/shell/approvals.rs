@@ -3,7 +3,7 @@ use crate::theme;
 use crate::ui::parts::{self, Toast, Tone};
 use crate::ui::secret;
 use crate::ui::transcript::facts;
-use agentmind_desktop::app::{Answered, Approval, Plan, Wants, hide, unchecked};
+use agentmind_desktop::app::{Answered, Approval, Login, Plan, Wants, hide, unchecked};
 use agentmind_desktop::words;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::dialog::DialogFooter;
@@ -64,12 +64,15 @@ impl Shell {
             );
             let still = div().track_focus(&still);
             let Some(plan) = &approval.plan else { return alert.child(still) };
+            let account = this.read_with(cx, |this, _| this.shared.backend.account_of(plan)).ok().flatten();
             // Never for a mode without checks: that one is asked for each time.
             let free = plan.choice.mode.as_deref().is_some_and(unchecked);
             let always = (!free).then(|| {
                 parts::small(parts::normal("always", "Always for this session")).on_click(answer(Answered::Always))
             });
-            alert.child(still.child(drawn(plan, free, cx))).child(h_flex().pt(theme::NEAR).children(always))
+            alert
+                .child(still.child(drawn(plan, account.as_ref(), free, cx)))
+                .child(h_flex().pt(theme::NEAR).children(always))
         });
         typing.map_or(rest, |field| field.focus_handle(cx)).focus(window, cx);
     }
@@ -91,7 +94,7 @@ impl Shell {
 }
 
 /// All that the person says yes to.
-fn drawn(plan: &Plan, free: bool, cx: &App) -> impl IntoElement + use<> {
+fn drawn(plan: &Plan, account: Option<&Login>, free: bool, cx: &App) -> impl IntoElement + use<> {
     let theme = cx.theme();
     let task = div()
         .id("task")
@@ -101,5 +104,5 @@ fn drawn(plan: &Plan, free: bool, cx: &App) -> impl IntoElement + use<> {
         .rounded(theme::ROW_RADIUS)
         .bg(theme.muted)
         .child(secret::whole("task", &hide(&plan.task), cx));
-    v_flex().w_full().gap(theme::NEAR).text_size(theme::BODY).child(task).child(facts(plan, free, cx))
+    v_flex().w_full().gap(theme::NEAR).text_size(theme::BODY).child(task).child(facts(plan, account, free, cx))
 }

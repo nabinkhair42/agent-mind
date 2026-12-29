@@ -198,7 +198,7 @@ mod tests {
             limits(&store.conn).unwrap()[0].used
         };
         assert_eq!([tell("48", &old), tell("8", &new)], [48., 8.], "with one account the last word counts");
-        accounts::add(&dir, Agent::Claude, "Work").unwrap();
+        accounts::add(&dir, Agent::Claude).unwrap();
         assert_eq!([tell("49", &old), tell("9", &new)], [8., 9.]);
         drop(store);
         std::fs::remove_dir_all(dir).unwrap();

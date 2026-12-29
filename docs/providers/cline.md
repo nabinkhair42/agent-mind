@@ -13,6 +13,7 @@ AgentMind only reads Cline's sessions. All of this is from the [public source](h
 - **Cline can [import sessions](https://github.com/cline/cline/blob/9989d14323e87ca176c90916100e9437751b9129/sdk/packages/core/src/services/session-import/service.ts) of Claude Code, Codex and OpenCode.** Of such a session only what was said after `importedAt` counts.
 - Nothing says that the person stopped a turn, or what runs in the background.
 - `inputTokens` includes the cache, and `metrics.cost` is Cline's own number and counts. The window size is missing.
+- No command and no request says who is signed in. Only its own screen `/account` shows it.
 - Not read: tasks of the extension's older code (`tasks/<id>/api_conversation_history.json`), searches of the model's maker, attached files, and folders given with `--data-dir` or `--config`.
 
 ## Why nothing is sent

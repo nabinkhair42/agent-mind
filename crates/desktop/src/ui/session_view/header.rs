@@ -189,8 +189,7 @@ impl SessionView {
     }
 
     pub(super) fn header(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        // The usual one goes without saying.
-        let account = self.session.account.as_ref().filter(|account| account.id.is_some());
+        let account = self.session.account.as_ref();
         let muted = div().min_w_0().max_w(theme::BRANCH).truncate().text_color(cx.theme().muted_foreground);
         let content = h_flex().flex_1().min_w_0().gap(px(10.)).text_size(theme::SMALL);
         let content = if self.task.is_some() {

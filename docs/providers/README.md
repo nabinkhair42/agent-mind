@@ -37,7 +37,7 @@ A "yes" means a session that AgentMind can reach: one that it runs, a finished o
 |---|---|---|---|---|---|---|---|---|---|---|
 | Continue here, when it is open in another program | yes | yes | not needed⁹ | not needed⁹ | yes | no¹⁰ | yes | yes | version 1 | no¹ |
 | Several accounts, and the same session goes on | yes | yes | no¹¹ | no¹¹ | yes | no¹¹ | no¹¹ | no¹¹ | yes | no¹ |
-| Says whose login it has | yes | yes | yes | no¹¹ | yes | yes | only whether | yes | version 2 | no¹ |
+| [Says whose login it has](#whose-login-it-is) | yes | the address | each service | no²⁵ | the user name | yes | only whether | the address | version 2 | no |
 | Another provider goes on with its chat | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes |
 | It goes on with the chat of another provider | yes | yes | yes | yes | yes | yes | yes | yes | yes | no¹ |
 | Fork | yes | yes | while it is open | while it is open | no¹² | no¹² | yes | no¹² | no¹² | no¹ |
@@ -73,6 +73,25 @@ The terminal and Run belong to a project or a folder, so they work with every pr
 
 The [wish list](../adr/0041-wishes-of-a-session.md) works wherever a follow-up works, so not with Cline. A session of Cursor, Antigravity, Kiro, Copilot or OpenCode gets the next wish only while it is open: these do not write down when a turn ends, and a closed one may have been cut off.
 
+## Whose login it is
+
+AgentMind asks the provider's own program and opens no login file. Without a name the address stands in its place, and without both it says so.
+
+| Provider | Name | Address | Asked with |
+|---|---|---|---|
+| Claude Code | yes, from `.claude.json` | yes | `claude auth status --json` |
+| Codex | no | yes | `account/read` of `codex app-server` |
+| OpenCode | the name of the login of each service | only where a service names its login so | [`GET /api/integration`, or `opencode auth list`](opencode.md#accounts) |
+| Copilot in a terminal | the GitHub user name | no | `auth.getStatus` of `copilot --headless` |
+| Copilot in VS Code | no²⁵ | no | nothing |
+| Cursor | yes | yes | `cursor-agent status --format json` |
+| Antigravity | no | no | `agy login --status` says only whether |
+| Kiro | no. Without an address the way of the login, such as "IAM Identity Center" | mostly | `kiro-cli whoami` |
+| Grok Build | version 2 | version 2 | `grok whoami --format json` |
+| Cline | no | no | [nothing](cline.md) |
+
+A login by a key is called "API key" in Claude Code, Codex and OpenCode.
+
 ## Why not
 
 - ¹ AgentMind only reads Cline: [its server cannot be relied on](cline.md#why-nothing-is-sent).
@@ -98,3 +117,4 @@ The [wish list](../adr/0041-wishes-of-a-session.md) works wherever a follow-up w
 - ²¹ VS Code tells neither a command nor our MCP server which session calls. The same holds for Copilot, Antigravity, Kiro and Grok Build in a window of their own. A session without a key of AgentMind is asked for [in the window](../between-sessions.md#which-session-calls) before it leads.
 - ²² In the tab only. Nobody hears when one ends, so the card says nothing.
 - ²⁴ Only Claude's app has cards of its own. For the others the card is the question of `agentmind start` or `start_session`, for ten minutes. A session in a window of its own needs our MCP server, or a command that says which session calls.
+- ²⁵ Its agent host says the GitHub user name in an answer that can also hold the password of a proxy. AgentMind [does not ask it yet](copilot.md#in-vs-code).

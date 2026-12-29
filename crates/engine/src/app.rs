@@ -20,7 +20,7 @@ mod wrote;
 
 use accounts::Accounts;
 pub(crate) use accounts::terminal_of;
-pub use accounts::{Login, Who};
+pub use accounts::{Login, OUT, Who, Whose};
 pub use background::{BackgroundTask, TaskState};
 pub(crate) use background::{behind, end_behind};
 pub use begin::STILL_WORKS;

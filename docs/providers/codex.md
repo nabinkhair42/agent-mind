@@ -89,7 +89,7 @@ The recordings of the real 0.180.0 are in `crates/messaging/tests/real/codex-0.1
 
 ## Accounts
 
-A second account is another folder in `CODEX_HOME`, which has to exist ([variables](https://learn.chatgpt.com/docs/config-file/environment-variables)). `CODEX_ACCESS_TOKEN`, `CODEX_API_KEY` and `OPENAI_API_KEY` beat its login, and `CODEX_SQLITE_HOME` or `sqlite_home` can move its state elsewhere (not tried).
+A second account is another folder in `CODEX_HOME`, which has to exist ([variables](https://learn.chatgpt.com/docs/config-file/environment-variables)). `CODEX_ACCESS_TOKEN`, `CODEX_API_KEY` and `OPENAI_API_KEY` beat its login, and `CODEX_SQLITE_HOME` or `sqlite_home` can move its state elsewhere (not tried). `account/read` says the address and no name, and for a key only `{"type": "apiKey"}` (tried with 0.180.0 and a made-up key).
 
 **Another account goes on with the same session** ([decision 0040](../adr/0040-the-same-session-for-every-provider.md)): `CODEX_HOME` of the other account, `sqlite_home` of the first, and one folder of locks for all homes. Tried on 29 December 2026 with 0.180.0 and two homes without a login:
 

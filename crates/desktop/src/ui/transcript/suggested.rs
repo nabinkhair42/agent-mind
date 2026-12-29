@@ -5,7 +5,7 @@ use super::rows::Row;
 use crate::theme;
 use crate::ui::parts::{self, Toast, Tone};
 use crate::ui::{OpenSession, icons, panel, secret};
-use agentmind_desktop::app::{InConversation, Plan, Stage, Suggested, unchecked};
+use agentmind_desktop::app::{InConversation, Login, Plan, Stage, Suggested, from_computer, unchecked};
 use agentmind_desktop::graph::Session;
 use agentmind_desktop::words;
 use gpui_kit::component::button::Button;
@@ -194,6 +194,9 @@ fn row(one: &Suggested, view: &Entity<Transcript>, cx: &App) -> AnyElement {
     let quiet = theme.muted_foreground;
     let Suggested { one: task, .. } = one;
     let name = |what: &str| ElementId::from(format!("{what}-{}", task.id));
+    // Another device never says with whose login it starts.
+    let account = task.plan.as_ref().filter(|_| from_computer(&one.session).is_none());
+    let account = account.and_then(|plan| this.shared.backend.account_of(plan));
     let busy = this.tasks.busy.contains(&task.id) || task.stage == Stage::Starting;
     let open = this.tasks.open.contains(&task.id);
     let began = match &task.stage {
@@ -261,10 +264,15 @@ fn row(one: &Suggested, view: &Entity<Transcript>, cx: &App) -> AnyElement {
         // An agent chose how that one starts, so it can be seen without a click.
         .children(task.plan.as_ref().filter(|_| !open && task.stage.starts()).map(|plan| {
             let color = if free(plan) { theme::danger(theme) } else { quiet };
-            div().pt(theme::TIGHT).text_size(theme::SMALL).text_color(color).truncate().child(words::plan_short(plan))
+            div()
+                .pt(theme::TIGHT)
+                .text_size(theme::SMALL)
+                .text_color(color)
+                .truncate()
+                .child(words::plan_short(plan, account.as_ref()))
         }))
         .children(failed.map(|why| div().pt(theme::TIGHT).text_color(theme::danger(theme)).child(why)))
-        .children((open && began.is_none()).then(|| brief(one, cx)));
+        .children((open && began.is_none()).then(|| brief(one, account.as_ref(), cx)));
     let Some(session) = began else { return whole.into_any_element() };
     let (view, to) = (view.clone(), OpenSession { id: session.id.clone(), hit: None });
     parts::reached(whole.id(name("began")), cx)
@@ -297,7 +305,7 @@ fn free(plan: &Plan) -> bool {
     plan.choice.mode.as_deref().is_some_and(unchecked)
 }
 
-fn brief(one: &Suggested, cx: &App) -> Div {
+fn brief(one: &Suggested, account: Option<&Login>, cx: &App) -> Div {
     let id = ElementId::from(format!("brief-text-{}", one.one.id));
     let text = div().p(theme::NEAR).child(secret::whole("brief", &one.one.brief, cx));
     // The conversation takes the wheel from a plain area that scrolls, but not from one of the kit.
@@ -308,13 +316,13 @@ fn brief(one: &Suggested, cx: &App) -> Div {
         .pr(theme::CLOSE)
         .gap(theme::NEAR)
         .child(div().rounded(theme::ROW_RADIUS).bg(cx.theme().muted).child(text))
-        .children(one.one.plan.as_ref().map(|plan| facts(plan, free(plan), cx)))
+        .children(one.one.plan.as_ref().map(|plan| facts(plan, account, free(plan), cx)))
 }
 
 /// How it starts: all that the person says yes to beside the task.
-pub fn facts(plan: &Plan, free: bool, cx: &App) -> Div {
+pub fn facts(plan: &Plan, account: Option<&Login>, free: bool, cx: &App) -> Div {
     let theme = cx.theme();
-    let facts = words::plan(plan).into_iter().map(|(name, value)| {
+    let facts = words::plan(plan, account).into_iter().map(|(name, value)| {
         let red = free && name == "Mode";
         h_flex()
             .items_start()

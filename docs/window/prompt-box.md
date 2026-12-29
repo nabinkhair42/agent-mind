@@ -20,7 +20,7 @@ The box in which a person writes a follow-up or a task. [The rules](../design.md
 - A mode has the agent's own name and a short line that says what it allows. The one without checks stands last, in red, asks first, and is never kept for the next task.
 - The menus end with when the choice holds: "Holds from your next message on", "Holds from the next step on" or "Holds at once".
 - **A choice that cannot be used any more stays, and so does the text.** The line on the tray says "Opus 5.5 is not offered now", with "Keep its model". Until then Enter sends nothing.
-- **Another agent or account** stands in the same menu, above the models: the agent of the session, its other accounts, then the other agents. Choosing sends nothing and stays over a restart, but never a mode without checks. Send then says "Go on with Codex" or "Go on with Work".
+- **Another agent or account** stands in the same menu, above the models: the agent of the session, its other accounts, then the other agents. Choosing sends nothing and stays over a restart, but never a mode without checks. Send then says "Go on with Codex" or "Go on with Ana Lee". Below the agent stands [whose login](settings.md#providers-and-accounts) the next message uses.
   - While the old agent works, the text stays in the box, and the tray says "Codex can start when Claude is done", with "Stop". It also says who gets the follow-ups that wait.
   - The message shows at once below "Codex goes on from here". When the agent does not start, the message goes to the tray with the reason.
   - Only installed agents are there. For a session on the person's own other device they are those of that device.

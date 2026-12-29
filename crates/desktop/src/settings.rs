@@ -278,9 +278,9 @@ fn not_started(first: &str, all: usize) -> String {
 }
 
 /// They mostly share one limit.
-pub fn same_login(logins: &[Login], ix: usize) -> Option<&str> {
-    let email = Some(&logins[ix].who.email).filter(|email| !email.is_empty())?;
-    logins[..ix].iter().find(|other| other.who.email.eq_ignore_ascii_case(email)).map(Login::title)
+pub fn same_login(logins: &[Login], ix: usize) -> bool {
+    let email = &logins[ix].who.email;
+    !email.is_empty() && logins[..ix].iter().any(|other| other.who.email.eq_ignore_ascii_case(email))
 }
 
 pub fn standing(agent: Agent, state: &AgentState, sessions: &[Arc<Session>]) -> Standing {

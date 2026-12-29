@@ -207,8 +207,8 @@ fn two_accounts_never_mix() {
     fs::write(root.join(".claude.json"), trusted.to_string()).unwrap();
     let mut lab = Lab { root: root.clone(), homes, store };
 
-    let work = add(&data, Agent::Claude, "Work").unwrap();
-    let codex = add(&data, Agent::Codex, "Work").unwrap();
+    let work = add(&data, Agent::Claude).unwrap();
+    let codex = add(&data, Agent::Codex).unwrap();
     for (folder, name) in
         [(&root, ".credentials.json"), (&work.folder, ".credentials.json"), (&codex.folder, "auth.json")]
     {
@@ -392,7 +392,7 @@ fn two_accounts_never_mix() {
 
     fs::write(work.folder.join("signed-out"), "").unwrap();
     assert!(signed_in(Agent::Claude, None).unwrap() && !signed_in(Agent::Claude, Some(&work.folder)).unwrap());
-    let is = |name: &str, email: &str| Some(Who { name: name.into(), email: email.into() });
+    let is = |name: &str, email: &str| Some(Who { name: name.into(), email: email.into(), ..Who::default() });
     assert_eq!(who(&lab.homes, Agent::Claude, Some(&work.folder)).unwrap(), None);
     assert_eq!(who(&lab.homes, Agent::Codex, Some(&codex.folder)).unwrap(), is("", "ana@shop.test"));
     lab.asked("claude");
@@ -415,11 +415,11 @@ fn two_accounts_never_mix() {
     assert_eq!(
         others(),
         [
-            is("OpenCode", none),
+            Some(Who { services: vec![("OpenCode".into(), String::new())], ..Who::default() }),
             is("ana-lee", none),
             is("Ana Lee", ana),
             is("Ana Lee", ana),
-            is("Builder ID", ana),
+            is(none, ana),
             is(none, none)
         ]
     );
@@ -547,7 +547,7 @@ fn copilot_and_grok_go_on(lab: &mut Lab, project: &Path) {
         (Agent::Copilot, "copilot", "made-copilot", "session-state/made-copilot/events.jsonl"),
         (Agent::Grok, "grok", "made-grok", "sessions/w/made-grok/updates.jsonl"),
     ] {
-        let account = add(&lab.homes.data, agent, "Work").unwrap();
+        let account = add(&lab.homes.data, agent).unwrap();
         let begin =
             |lab: &Lab, account| start_in(&lab.store, &lab.homes, agent, project, account, "Begin", &Choice::default());
         fs::write(account.folder.join("signed-out"), "").unwrap();

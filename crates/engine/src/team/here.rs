@@ -149,7 +149,10 @@ impl Handler for Here {
 
     fn suggestions(&self, session: &str, open: &[String]) -> Reply<InConversation> {
         row(&held(&self.store), &own(session), ["session", "session"])?;
-        self.starts.suggestions(session, open)
+        let mut told = self.starts.suggestions(session, open)?;
+        // Nothing of an account leaves this computer (ADR 0029).
+        told.tasks.iter_mut().filter_map(|one| one.plan.as_mut()).for_each(|plan| plan.account = None);
+        Ok(told)
     }
 
     fn suggested(&self, session: &str, id: &str, start: bool) -> Reply<()> {

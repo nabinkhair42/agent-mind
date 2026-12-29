@@ -259,19 +259,8 @@ fn an_agent_says_what_it_needs() {
 }
 
 #[test]
-fn an_account_says_that_it_is_another_one_again() {
-    let login = |id: &str, name: &str, email: &str| Login {
-        id: Some(id.into()),
-        name: name.into(),
-        given: true,
-        who: Who { name: "Ana Lee".into(), email: email.into() },
-        empty: false,
-    };
-    let all = [
-        login("1", "Home", "ana@home.test"),
-        login("2", "New", ""),
-        login("3", "Work", "Ana@home.test"),
-        login("4", "Other", ""),
-    ];
-    assert_eq!([0, 1, 2, 3].map(|ix| same_login(&all, ix)), [None, None, Some("Home"), None]);
+fn a_login_that_is_there_twice_says_so() {
+    let login = |email: &str| Login { who: Who { email: email.into(), ..Who::default() }, ..Login::default() };
+    let all = ["ana@home.test", "", "Ana@home.test", ""].map(login);
+    assert_eq!([0, 1, 2, 3].map(|ix| same_login(&all, ix)), [false, false, true, false]);
 }

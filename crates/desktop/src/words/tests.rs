@@ -1,7 +1,7 @@
 use super::queue::held_back;
 use super::*;
 use crate::app::{
-    ADD_ON_MISSING, ADD_ON_OFF, ADD_ON_STARTING, Allowance, Blocked, Followup, Login, REFUSED, Span, Way, Who,
+    ADD_ON_MISSING, ADD_ON_OFF, ADD_ON_STARTING, Allowance, Blocked, Followup, Login, REFUSED, Span, Way, Who, Whose,
 };
 use crate::graph::{Coming, Ended, Removed, Rights};
 
@@ -357,7 +357,7 @@ fn the_box_says_only_what_changes_what_happens_to_a_message() {
         out_of_credit(&Session { resumes: true, ..credit.clone() }, "2026-01-31").unwrap(),
         "Continues at 14:05"
     );
-    let other = Login { id: None, name: "Work".into(), given: true, who: Default::default(), empty: false };
+    let other = Login { name: "Work".into(), ..Login::default() };
     let sooner = |full| free_sooner(&credit, &other, full, "2026-01-31");
     assert_eq!(sooner("2026-01-31 12:30").unwrap(), "Work has credit again at 12:30");
     assert_eq!(sooner("2026-01-31 15:00"), None);
@@ -500,11 +500,18 @@ fn an_agent_says_how_long_it_took_or_when_it_was_last_heard() {
 
 #[test]
 fn another_account_is_named_and_the_person_hears_what_it_gets() {
-    let who = Who { name: "Ana Lee".into(), email: "ana@shop.test".into() };
-    let work = Login { id: Some("claude-2".into()), name: "Work".into(), given: true, who, empty: false };
+    let who = Who { name: "Ana Lee".into(), email: "ana@shop.test".into(), ..Who::default() };
+    let work = Login { name: "ana@shop.test".into(), who, whose: Whose::Said, ..Login::default() };
     assert_eq!(
         [with_account("Codex", Some(&work)), with_account("Codex", None)],
-        ["Codex · Work (ana@shop.test)", "Codex"]
+        ["Codex · Ana Lee (ana@shop.test)", "Codex"]
+    );
+    assert_eq!(whose(&work), "Ana Lee (ana@shop.test)");
+    assert_eq!(whose(&Login { whose: Whose::Nobody, ..work }), "Not signed in · Ana Lee (ana@shop.test)");
+    let of = |state| whose(&Login { name: "Looking".into(), whose: state, ..Login::default() });
+    assert_eq!(
+        [Whose::NotAsked, Whose::Nobody, Whose::Unsaid].map(of),
+        ["Looking", "Not signed in, see Settings", "Does not say who is signed in"]
     );
     let whole = "Work gets the whole conversation, and its organization may be able to read it.";
     assert_eq!(other_account("Work", true), whole);

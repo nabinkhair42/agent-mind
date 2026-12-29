@@ -35,8 +35,6 @@ pub struct Plan {
     pub agent: String,
     /// Its id. None: the usual one.
     pub account: Option<String>,
-    /// How the person calls it. None when there is only one.
-    pub account_name: Option<String>,
     /// Empty for this device.
     pub computer: String,
     pub device: String,

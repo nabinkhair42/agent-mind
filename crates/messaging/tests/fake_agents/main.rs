@@ -14,6 +14,7 @@ use agentmind::models::{Choice, Model};
 use agentmind::store::Store;
 use agentmind::team::Peer;
 use agentmind::turns;
+use agentmind_messaging::accounts::{Who, add, note_who};
 use agentmind_messaging::{
     ASKED, Agent, AgentState, Blocked, FollowUps, Given, Homes, KEPT, add_mod, agent as state_of, can_start,
     claude_next, deliver, end_ours, enqueue, enqueue_from, enqueue_with, fork, listen, live_sessions, models, move_mod,
@@ -682,7 +683,12 @@ fn fake_agents_receive_exactly_what_the_user_wrote() {
 
 fn removing_takes_the_add_on_out_of_every_account(root: &Path) {
     let data = root.join("two-accounts");
-    let work = agentmind_messaging::accounts::add(&data, Agent::Claude, "Work").unwrap().folder;
+    let work = add(&data, Agent::Claude).unwrap();
+    for (id, name) in [(None, "Ana Lee"), (Some(&*work.id), "Shop")] {
+        let who = Who { name: name.into(), ..Who::default() };
+        note_who(&data, Agent::Claude, id, Some(&who)).unwrap();
+    }
+    let work = work.folder;
     let has = |folder: &Path| fs::read_to_string(folder.join("plugins")).unwrap() != "[]";
     let set = |folder: &Path, installed: bool| {
         let list = if installed { r#"[{"id":"agentmind@agentmind","enabled":true}]"# } else { "[]" };
@@ -694,7 +700,7 @@ fn removing_takes_the_add_on_out_of_every_account(root: &Path) {
     remove_mod(&data).unwrap();
     assert!(!has(&work), "only the added account had it");
 
-    for (broken, sound, name) in [(root, work.as_path(), "Default: "), (&work, root, "Work: ")] {
+    for (broken, sound, name) in [(root, work.as_path(), "Ana Lee: "), (&work, root, "Shop: ")] {
         set(root, true);
         set(&work, true);
         fs::write(broken.join("broken"), "").unwrap();

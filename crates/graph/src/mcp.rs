@@ -264,7 +264,7 @@ fn tools() -> Value {
             "inputSchema": {"type": "object", "properties": {
                 "task": {"type": "string", "description": "It gets these words and nothing of your conversation: what it is about, the goal, the files, the limits and what to hand back."},
                 "provider": {"type": "string", "description": "Such as claude, codex, opencode, copilot, cursor, antigravity, kiro or grok."},
-                "account": {"type": "string", "description": "The name of one of the person's accounts of that provider."},
+                "account": {"type": "string", "description": "The name of the login of one of the person's accounts of that provider, never its address."},
                 "model": {"type": "string"}, "effort": {"type": "string"},
                 "mode": {"type": "string", "description": "By its name, such as Plan or Auto."},
                 "folder": {"type": "string", "description": "The whole path. Or name a project."},

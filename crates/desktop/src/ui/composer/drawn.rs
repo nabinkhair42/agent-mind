@@ -244,6 +244,7 @@ impl Composer {
         let looks = Looks { small: true, open: self.opener.read(cx).is_open(), ..Looks::default() };
         let button =
             picker::button("Model", icons::agent(agent.or(session.agent)), words, looks, cx).accessibility_label(label);
+        let view = cx.entity();
         div()
             .min_w_0()
             .flex_shrink(30.)
@@ -252,7 +253,12 @@ impl Composer {
                 Opens::new("model", "Model", &cx.entity(), model_rows, button)
                     .opener(&self.opener)
                     .anchor(Anchor::BottomLeft)
-                    .aside(),
+                    .aside()
+                    .on_open_change(move |open, _, cx| {
+                        if open {
+                            view.update(cx, |this, cx| this.ask_whose(cx));
+                        }
+                    }),
             )
             .into_any_element()
     }

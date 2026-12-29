@@ -43,10 +43,6 @@ pub fn program(agent: Agent) -> Option<&'static str> {
     provider(agent).map(|provider| provider.program)
 }
 
-pub fn name(agent: Agent) -> Option<&'static str> {
-    provider(agent).map(|provider| provider.name)
-}
-
 pub fn place(agent: Agent) -> Option<String> {
     provider(agent).map(provider::Provider::place)
 }

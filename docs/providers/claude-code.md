@@ -151,6 +151,7 @@ A second account is another folder in `CLAUDE_CONFIG_DIR` ([decision 0029](../ad
 
 - **Never set the variable for the usual account.** Claude Code then looks for [another entry in the keychain](https://github.com/anthropics/claude-code/issues/92252) (a user's report).
 - `CLAUDE_CODE_OAUTH_TOKEN`, `ANTHROPIC_AUTH_TOKEN` and `ANTHROPIC_API_KEY` beat the login of every folder. So do [Bedrock, Vertex and Foundry](https://code.claude.com/docs/en/authentication#authentication-precedence).
+- For a key `claude auth status --json` says `"authMethod": "api_key"` and no address, and for a token in a variable only `oauth_token` (tried with a made-up key).
 - Since [2.1.347](https://code.claude.com/docs/en/memory) an added account can miss the personal `CLAUDE.md` and rules of the usual one.
 - **Another account goes on with the same session** ([decision 0033](../adr/0033-the-same-session-under-another-account.md)): `CLAUDE_CONFIG_DIR=<its folder> claude -p --resume <path of the transcript>`. Tried with two made-up logins:
   - The original file is written, sub-agents beside it, and the first account finds every message. By the id alone the second account finds nothing.

@@ -240,7 +240,7 @@ fn a_session_that_the_new_account_cannot_read_offers_a_quote(cx: &mut TestAppCon
     std::fs::create_dir_all(&data).unwrap();
     let session = |failed: Option<Blocked>| Session {
         agent: Some(Agent::Codex),
-        account: Some(Login { id: None, name: "Default".into(), given: false, who: Who::default(), empty: false }),
+        account: Some(Login::default()),
         failed: failed.map(|why| why.to_string()),
         id: "session:a".into(),
         state: State::Ready,
@@ -258,16 +258,20 @@ fn a_session_that_the_new_account_cannot_read_offers_a_quote(cx: &mut TestAppCon
     let _ = std::fs::remove_dir_all(data);
 }
 
+fn is_of(data: &std::path::Path, agent: Agent, id: &str, name: &str) {
+    let who = Who { name: name.into(), ..Who::default() };
+    agentmind::accounts::note_who(data, agent, Some(id), Some(&who)).unwrap();
+}
+
 #[gpui_kit::test]
 fn another_account_is_offered_only_until_somebody_goes_on(cx: &mut TestAppContext) {
     let data = std::env::temp_dir().join(format!("agentmind-credit-{}", std::process::id()));
     std::fs::create_dir_all(&data).unwrap();
-    let work = agentmind::accounts::add(&data, Agent::Claude, "Work").unwrap();
-    let who = Who { name: "Ana Lee".into(), email: "ana@shop.test".into() };
-    agentmind::accounts::note_who(&data, Agent::Claude, Some(&work.id), &who).unwrap();
+    let work = agentmind::accounts::add(&data, Agent::Claude).unwrap();
+    is_of(&data, Agent::Claude, &work.id, "Ana Lee");
     let session = Session {
         agent: Some(Agent::Claude),
-        account: Some(Login { id: None, name: "Default".into(), given: false, who: Who::default(), empty: false }),
+        account: Some(Login::default()),
         paused: Some(Paused::Credit { until: None }),
         ..Session::default()
     };
@@ -275,7 +279,7 @@ fn another_account_is_offered_only_until_somebody_goes_on(cx: &mut TestAppContex
     let offers = |cx: &mut VisualTestContext| {
         composer.update(cx, |_, cx| cx.notify());
         cx.run_until_parked();
-        cx.update(|window, _| window.find_all("Continue with Work").len())
+        cx.update(|window, _| window.find_all("Continue with Ana Lee").len())
     };
     assert_eq!(offers(cx), 1);
     composer.update(cx, |composer, _| {
@@ -321,12 +325,14 @@ fn an_answer_goes_to_the_question_that_was_seen(cx: &mut TestAppContext) {
 fn the_next_message_goes_to_the_agent_and_the_account_that_were_chosen(cx: &mut TestAppContext) {
     let data = std::env::temp_dir().join(format!("agentmind-next-{}", std::process::id()));
     std::fs::create_dir_all(&data).unwrap();
-    let work = agentmind::accounts::add(&data, Agent::Claude, "Work").unwrap().id;
-    let team = agentmind::accounts::add(&data, Agent::Codex, "Team").unwrap().id;
+    let work = agentmind::accounts::add(&data, Agent::Claude).unwrap().id;
+    let team = agentmind::accounts::add(&data, Agent::Codex).unwrap().id;
+    is_of(&data, Agent::Claude, &work, "Work");
+    is_of(&data, Agent::Codex, &team, "Team");
     let session = Session {
         agent: Some(Agent::Claude),
         folder: Some("/none/shop".into()),
-        account: Some(Login { id: None, name: "Default".into(), given: false, who: Who::default(), empty: false }),
+        account: Some(Login::default()),
         ..Session::default()
     };
     let (composer, cx) = resting(&data, session, cx);

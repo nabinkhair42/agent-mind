@@ -1,4 +1,4 @@
-use super::accounts::Accounts;
+use super::accounts::{Accounts, Whose};
 use super::{App, Login, Reply, hide, text};
 use crate::graph::Agent;
 use agentmind::live;
@@ -59,12 +59,24 @@ impl App {
         by_room(logins.collect(), &held(&self.left), agent, live::now())
     }
 
-    /// Only for an agent with several accounts: one that nothing was sent to says it nowhere else. Only when the person
-    /// looks. Takes seconds, and returns whether somebody was asked.
+    /// Only for an agent with several accounts: one that nothing was sent to says it nowhere else. Asks also whose an account
+    /// is that nobody asked yet. Only when the person looks. Takes seconds, and returns whether somebody was asked.
     pub fn ask_limits(&self) -> bool {
         let several = |agent| Some((agent, self.accounts(agent))).filter(|(_, logins)| logins.len() > 1);
-        let all = Agent::ALL.into_iter().filter(|agent| accounts::says_usage(*agent)).filter_map(several);
+        let all = Agent::ALL.into_iter().filter_map(several);
         let all = all.flat_map(|(agent, logins)| logins.into_iter().map(move |login| (agent, login)));
+        let (new, all): (Vec<_>, Vec<_>) = all.partition(|(_, login)| login.whose == Whose::NotAsked);
+        std::thread::scope(|scope| {
+            for (agent, login) in &new {
+                scope.spawn(|| {
+                    if let Err(e) = self.signed_in(*agent, login.id.as_deref(), false) {
+                        eprintln!("agentmind: {} did not say who is signed in: {}", agent.name(), hide(&e));
+                    }
+                });
+            }
+        });
+        // `signed_in` asked for those of the new ones.
+        let all = all.into_iter().filter(|(agent, _)| accounts::says_usage(*agent));
         let due = |(agent, login): &(Agent, Login)| {
             let (key, mut asked) = (login.id.as_deref().unwrap_or(agent.name()), held(&ASKED));
             let due = !login.empty && asked.get(key).is_none_or(|last| last.elapsed() > GOOD);
@@ -74,6 +86,7 @@ impl App {
             due
         };
         let due: Vec<_> = all.filter(due).collect();
+        let asked = !due.is_empty() || !new.is_empty();
         std::thread::scope(|scope| {
             for (agent, login) in &due {
                 scope.spawn(|| {
@@ -83,13 +96,13 @@ impl App {
                 });
             }
         });
-        if !due.is_empty()
+        if asked
             && let Ok(graph) = self.graph()
             && let Ok(left) = self.subscriptions_on(&graph.adder().conn, None)
         {
             *held(&self.left) = left;
         }
-        !due.is_empty()
+        asked
     }
 
     pub(super) fn ask_limit(&self, agent: Agent, id: Option<&str>) -> Reply<()> {
@@ -175,12 +188,10 @@ fn read(conn: &Connection, limits: Vec<Limit>, known: Option<&Accounts>) -> Resu
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::app::Who;
 
     #[test]
     fn the_account_with_the_most_left_goes_on() {
-        let login =
-            |id: &str| Login { id: Some(id.into()), name: id.into(), given: true, who: Who::default(), empty: false };
+        let login = |id: &str| Login { id: Some(id.into()), name: id.into(), ..Login::default() };
         let has = |id: &str, windows: &[(i64, i64, i64)]| Allowance {
             agent: Agent::Claude,
             account: Some(login(id)),

@@ -8,7 +8,7 @@ use crate::error::Res;
 use crate::graph::{self, Agent};
 use crate::team::Others;
 use crate::worktrees;
-use agentmind::accounts::Accounts;
+use agentmind::accounts::{Accounts, Login};
 use agentmind::models::{Choice, Model};
 use agentmind::modes::{self, offered, unchecked};
 use agentmind::secrets::clean;
@@ -71,6 +71,24 @@ pub(crate) fn look_for(starts: &Starts, woken: &Receiver<()>) -> Res<()> {
         }
         if !wait(woken, PAUSE) {
             return Ok(());
+        }
+    }
+}
+
+/// An agent never hears an address, so it gets only the ids, and cannot find out one by asking for it.
+fn named(all: &[Login], wanted: &str) -> Reply<Option<String>> {
+    let id = |login: &Login| login.id.clone().unwrap_or("usual".into());
+    let ids = all.iter().map(id).collect::<Vec<_>>().join(", ");
+    if wanted.contains('@') {
+        return Err(format!("Name the account, not its address, or one of these: {ids}. Nothing was started."));
+    }
+    let found: Vec<_> = all.iter().filter(|login| is(wanted, &[&login.who.name, &id(login)])).collect();
+    match found[..] {
+        [one] => Ok(one.id.clone()),
+        [] => Err(format!("There is no such account. There is: {ids}. Nothing was started.")),
+        _ => {
+            let ids = found.into_iter().map(id).collect::<Vec<_>>().join(", ");
+            Err(format!("Several accounts have that name. Name one of these: {ids}. Nothing was started."))
         }
     }
 }
@@ -142,7 +160,7 @@ impl Starts {
         if agent == Agent::Cline {
             return Err("AgentMind cannot start a task with Cline. Nothing was started.".into());
         }
-        let (account, account_name) = if there.is_some() { (None, None) } else { self.account(agent, wanted, &last)? };
+        let account = if there.is_some() { None } else { self.account(agent, wanted, &last)? };
         let (project, folder) = match there {
             Some(near) => {
                 let key = last.folders.get(&near.peer.id);
@@ -191,7 +209,6 @@ impl Starts {
             task: clean(&wanted.task),
             agent: agent.name().into(),
             account,
-            account_name,
             computer: there.map_or(String::new(), |near| near.peer.id.clone()),
             device: there.map_or(THIS_COMPUTER.into(), |near| near.peer.name.clone()),
             folder,
@@ -203,20 +220,16 @@ impl Starts {
         })
     }
 
-    fn account(&self, agent: Agent, wanted: &Wanted, last: &Last) -> Reply<(Option<String>, Option<String>)> {
-        let all = Accounts::read(&self.folders.data).logins(agent);
-        let one = match wanted.account.as_deref() {
-            Some(name) => all
-                .iter()
-                .find(|login| is(name, &[&login.name, login.id.as_deref().unwrap_or("usual"), &login.who.email]))
-                .ok_or("There is no such account. Nothing was started.")?,
+    fn account(&self, agent: Agent, wanted: &Wanted, last: &Last) -> Reply<Option<String>> {
+        let mut all = Accounts::read(&self.folders.data).logins(agent);
+        all.retain(|login| login.id.is_none() || !login.empty);
+        match wanted.account.as_deref() {
+            Some(name) => named(&all, name),
             None => {
-                let id = last.accounts.get(agent.name());
-                let found = all.iter().find(|login| login.id.as_ref() == id && !login.empty);
-                found.or(all.first()).ok_or("There is no account for that provider. Nothing was started.")?
+                let id = last.accounts.get(agent.name()).cloned();
+                Ok(id.filter(|id| all.iter().any(|login| login.id.as_ref() == Some(id))))
             }
-        };
-        Ok((one.id.clone(), (all.len() > 1).then(|| one.name.clone())))
+        }
     }
 
     /// By its id or its name. One that is not in the list goes as it is, and the provider says whether it has it.
@@ -349,9 +362,7 @@ impl Starts {
         let path = transcript(&store.conn, &node).map_err(text)?.0.ok_or("That session is not on this device.")?;
         let agent = Agent::of_source(&path);
         let account = messaging::accounts::of(&self.folders.data, Path::new(&path)).map_err(text)?;
-        let logins = Accounts::read(&self.folders.data).logins(agent);
         let id = account.map(|account| account.id);
-        let login = logins.iter().find(|login| login.id == id).filter(|_| logins.len() > 1);
         let used: String =
             store.conn.query_row("SELECT body FROM node WHERE id = ?1", [&node], |r| r.get(0)).map_err(text)?;
         let used = Choice::from_body(&used);
@@ -374,8 +385,7 @@ impl Starts {
             // Its first line becomes the title of the session.
             task: format!("{}\n\n{}", known.title, known.brief),
             agent: agent.name().into(),
-            account: id.clone(),
-            account_name: login.map(|login| login.name.clone()),
+            account: id,
             computer: String::new(),
             device: THIS_COMPUTER.into(),
             folder,
@@ -480,6 +490,30 @@ fn folder_here(store: &Store, session: &str, wanted: &Wanted, last: &Last) -> Re
 #[cfg(test)]
 mod tests {
     use super::*;
+    use agentmind::accounts::Who;
+
+    #[test]
+    fn an_agent_names_an_account_and_never_hears_an_address() {
+        let login = |id: Option<&str>, name: &str, email: &str| Login {
+            id: id.map(Into::into),
+            name: email.into(),
+            who: Who { name: name.into(), email: email.into(), ..Who::default() },
+            ..Login::default()
+        };
+        let all = [
+            login(None, "Ana Lee", "ana@home.test"),
+            login(Some("claude-2"), "Ana Lee", "ana@shop.test"),
+            login(Some("claude-3"), "Shop", "all@shop.test"),
+            login(Some("claude-4"), "", "ben@shop.test"),
+        ];
+        let named = |wanted: &str| named(&all, wanted);
+        assert_eq!(named("shop"), Ok(Some("claude-3".into())));
+        assert_eq!([named("usual"), named("claude-4")], [Ok(None), Ok(Some("claude-4".into()))]);
+        let refused = ["Ana Lee", "Work", "ana@shop.test", "nobody@shop.test"].map(|wanted| named(wanted).unwrap_err());
+        assert!(refused[0].contains("Several") && refused[0].contains("these: usual, claude-2. "), "{refused:?}");
+        assert_eq!(refused[2], refused[3], "it does not say whether there is one with that address");
+        assert!(refused.iter().all(|why| !why.contains('@') && !why.contains("Lee")), "{refused:?}");
+    }
 
     #[test]
     fn a_suggested_task_never_gets_a_higher_mode() {

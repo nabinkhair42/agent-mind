@@ -254,6 +254,22 @@ impl Shared {
         self.backend.others(agent, own.id.as_deref())
     }
 
+    /// As far as it is known. `account` is as in `Login::id`.
+    pub fn whose(&self, agent: Agent, account: Option<&str>) -> Option<Login> {
+        self.backend.accounts(agent).into_iter().find(|login| login.id.as_deref() == account)
+    }
+
+    /// Asks the agent's program, only when the person looks. An answer is good for some minutes.
+    pub fn ask_whose<T: 'static>(&self, agent: Agent, account: Option<String>, cx: &mut Context<T>) {
+        let backend = self.backend.clone();
+        let ask = cx.background_spawn(async move { backend.signed_in(agent, account.as_deref(), false) });
+        cx.spawn(async move |this, cx| {
+            let _ = ask.await; // What is known stands there without it.
+            let _ = this.update(cx, |_, cx| cx.notify());
+        })
+        .detach();
+    }
+
     /// The added account that the person chose last for a new task. None for the usual one.
     pub fn last_account(&self, agent: Agent) -> Option<Login> {
         let last = self.last.borrow().accounts.get(agent.name()).cloned()?;

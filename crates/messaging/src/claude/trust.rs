@@ -2,7 +2,6 @@
 
 use crate::accounts::Own;
 use crate::{Blocked, Res};
-use agentmind::accounts::MAX_NAME;
 use agentmind::store::clip;
 use agentmind::worktree;
 use serde_json::{Map, Value, json};
@@ -50,6 +49,9 @@ fn known(own: Own) -> Value {
     let text = std::fs::read(own.map_or_else(usual, PathBuf::from).join(".claude.json")).ok();
     text.and_then(|text| serde_json::from_slice(&text).ok()).unwrap_or_default()
 }
+
+/// In characters.
+const MAX_NAME: usize = 30;
 
 /// Claude Code notes it when somebody signs in, and has no command that says it.
 pub fn person(own: Own, email: &str) -> String {
