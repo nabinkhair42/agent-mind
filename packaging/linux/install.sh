@@ -28,5 +28,10 @@ sed "s|^Exec=.*|Exec=\"$to/bin/agentmind-desktop\"|; s|^Icon=.*|Icon=$to/share/i
     share/applications/agentmind.desktop > "$apps/agentmind.desktop"
 
 missing=$(ldd "$to/bin/agentmind-desktop" 2> /dev/null | sed -n 's/^[[:space:]]*\([^ ]*\) => not found.*/\1/p')
+# Loaded while running, so ldd cannot see it.
+if known=$(PATH=$PATH:/sbin:/usr/sbin ldconfig -p 2> /dev/null) && ! echo "$known" | grep -q 'libvulkan\.so\.1'; then
+    missing="${missing:+$missing
+}libvulkan.so.1"
+fi
 [ -z "$missing" ] || printf 'Your system lacks these libraries, which AgentMind needs:\n%s\n' "$missing" >&2
 echo "AgentMind is in $to. Open it from your apps, or run $to/bin/agentmind-desktop"
