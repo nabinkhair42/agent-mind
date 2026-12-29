@@ -57,9 +57,8 @@ impl Ingester {
     /// None when the session began there.
     pub(super) fn moved_into(&mut self, cwd: &str, now: &str) -> Option<String> {
         let (from, to) = (self.root(&tidy(cwd))?, self.root(&tidy(now))?);
-        // Git writes the real path of the main checkout, and the session can have come through a link.
-        let real = |root: &str| Path::new(&main_folder(root)).canonicalize().ok();
-        (from != to && to != main_folder(&to) && real(&from) == real(&to)).then_some(to)
+        let main = |root: &str| real(&main_folder(root));
+        (from != to && to != main_folder(&to) && main(&from) == main(&to)).then_some(to)
     }
 
     /// Without a git remote the id belongs to this computer, so unrelated folders with one name stay apart.
@@ -95,8 +94,11 @@ impl Ingester {
                 project
             }
         };
-        // Before it had a repository or a remote, a folder had an id of its own, and no other folder ever has that one.
-        for folder in [&folder, &place] {
+        // Before it had a repository or a remote, a folder had an id of its own, and no other folder ever has that one. An older
+        // AgentMind also gave one to each way to write the folder of a repository.
+        let root = self.root(&folder);
+        let main = root.as_deref().map(main_folder);
+        for folder in [&folder, &place].into_iter().chain(&root).chain(&main) {
             let mut own =
                 tx.prepare_cached("SELECT 'project:' || value FROM meta WHERE key = 'folder:' || ?1 AND ?1 <> ''")?;
             if let Some(old) = own.query_row([folder], |r| r.get::<_, String>(0)).optional()? {
@@ -109,7 +111,8 @@ impl Ingester {
     fn place(&mut self, tx: &Transaction, folder: &str) -> Res<(Option<String>, String)> {
         if let Some(root) = self.root(folder) {
             let main = main_folder(&root);
-            if main != root {
+            let (worktree, main) = (main != root, real(&main));
+            if worktree {
                 let note = "INSERT INTO meta VALUES ('worktree:' || ?1, ?2) ON CONFLICT(key) DO UPDATE SET value = excluded.value WHERE value <> excluded.value";
                 tx.prepare_cached(note)?.execute([&root, &main])?;
             }
@@ -211,6 +214,17 @@ pub fn main_of_removed(conn: &Connection, folder: &str) -> Res<Option<String>> {
 
 pub(super) fn main_folder(root: &str) -> String {
     worktree::home(Path::new(root)).map_or(root.into(), |main| tidy(&main.to_string_lossy()))
+}
+
+/// Git writes the real path of the main checkout into a worktree, and a session can have come through a link, or on Windows
+/// by a short name such as `RUNNER~1` or in other capitals.
+fn real(folder: &str) -> String {
+    let Ok(real) = Path::new(folder).canonicalize() else { return folder.into() };
+    let real = real.to_string_lossy();
+    match (real.strip_prefix(r"\\?\UNC\"), real.strip_prefix(r"\\?\")) {
+        (Some(share), _) => tidy(&format!(r"\\{share}")),
+        (_, path) => tidy(path.unwrap_or(&real)),
+    }
 }
 
 /// One spelling for a path: `C:\app\.\src` and `c:/app/src` are the same place.

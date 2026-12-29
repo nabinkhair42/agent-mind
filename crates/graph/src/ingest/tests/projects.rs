@@ -350,6 +350,37 @@ fn a_session_that_moved_goes_on_from_its_new_folder() {
     std::fs::remove_dir_all(dir).unwrap();
 }
 
+#[cfg(unix)]
+#[test]
+fn a_repository_behind_a_link_is_one_project_with_its_worktrees() {
+    let (dir, mut store) = setup("behind a link");
+    let (shop, link) = (dir.join("shop"), dir.join("link"));
+    run_git(&shop, &["init", "-q", "-b", "main"]);
+    run_git(&shop, &["commit", "-q", "--allow-empty", "-m", "first"]);
+    run_git(&shop, &["worktree", "add", "-q", "-b", "cart", "../cart"]);
+    std::os::unix::fs::symlink(&shop, &link).unwrap();
+    // As version 0.8.7 kept a session that came through the link.
+    let old = format!(
+        "INSERT INTO meta VALUES ('folder:{0}', 'local/old'); INSERT INTO node(id, kind, label, body, at) VALUES ('project:local/old', 'project', 'local/link', '', ''), ('session:quiet', 'session', 'Quiet', '', ''); INSERT INTO edge(src, rel, dst, at) VALUES ('session:quiet', 'in', 'project:local/old', '')",
+        link.display()
+    );
+    store.conn.execute_batch(&old).unwrap();
+    let at = now(&store);
+    for (n, folder) in [(1, &link), (2, &dir.join("cart")), (3, &shop)] {
+        let path = dir.join(format!("{n}{}.jsonl", &A[1..]));
+        let mut row = user(&at, "Go on");
+        row["cwd"] = json!(folder);
+        write(&path, &[row]);
+        Ingester::new().file(&mut store, Agent::Claude, &path).unwrap();
+    }
+    let found = "SELECT count(*), count(DISTINCT dst) FROM edge WHERE rel = 'in'";
+    let found: (i64, i64) = store.conn.query_row(found, [], |r| Ok((r.get(0)?, r.get(1)?))).unwrap();
+    assert_eq!(column(&store, "SELECT label FROM node WHERE kind = 'project'"), ["local/shop"]);
+    assert_eq!(found, (4, 1));
+    drop(store);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
 #[test]
 fn a_session_in_a_worktree_belongs_to_the_repository() {
     let (dir, mut store) = setup("in worktrees");
