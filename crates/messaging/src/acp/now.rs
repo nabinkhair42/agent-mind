@@ -677,6 +677,33 @@ mod tests {
     }
 
     #[test]
+    fn a_model_without_a_category_is_found_only_when_nothing_else_can_be_meant() {
+        let all = json!([{"value": "small", "name": "Small"}, {"value": "big", "name": "Big"}]);
+        let option = |id: &str, more: Value| {
+            let mut option =
+                json!({"id": id, "name": "Model", "type": "select", "currentValue": "small", "options": all});
+            option.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+            option
+        };
+        let asked = |opened: Value| {
+            let mut now = Now::new(provider(Agent::Cursor).unwrap(), false);
+            now.named(&opened);
+            now.change(What::Model, "big").ok().flatten().map(|(method, asked)| (method, asked["configId"].clone()))
+        };
+        let none = || json!({});
+        let sets = |id: &str| Some(("session/set_config_option", json!(id)));
+        assert_eq!(asked(json!({"configOptions": [option("speed", none()), option("model", none())]})), sets("model"));
+        let named = option("llm", json!({"category": "model"}));
+        assert_eq!(asked(json!({"configOptions": [option("model", none()), named]})), sets("llm"), "that one says it");
+        for other in [option("model", json!({"category": "_theirs"})), option("helper_model", none())] {
+            assert_eq!(asked(json!({"configOptions": [other]})), None, "it can be another setting");
+        }
+        let older = json!({"currentModelId": "small", "availableModels": [{"modelId": "big", "name": "Big"}]});
+        let both = asked(json!({"configOptions": [option("model", none())], "models": older}));
+        assert_eq!(both.map(|(method, _)| method), Some("session/set_model"), "the older form says it for sure");
+    }
+
+    #[test]
     fn only_a_mode_without_checks_that_the_person_chose_is_kept() {
         let changes = |free| {
             let mut now = Now::new(provider(Agent::Antigravity).unwrap(), free);

@@ -38,7 +38,17 @@ impl Now {
     }
 
     fn option(&self, what: What) -> Option<&Value> {
-        self.options.iter().find(|option| option["category"] == what.names()[0] && option["type"] != "boolean")
+        let named = |option: &&Value| option["category"] == what.names()[0] && option["type"] != "boolean";
+        // The category can be missing, and the protocol gives an id no meaning. So only this very id counts, and only for
+        // the model: its values are what the person chooses from, so a wrong one shows. A mode decides what goes unasked.
+        let model = |option: &&Value| {
+            matches!(what, What::Model)
+                && self.older["models"].is_null()
+                && option["category"].is_null()
+                && option["id"] == "model"
+                && option["type"] == "select"
+        };
+        self.options.iter().find(named).or_else(|| self.options.iter().find(model))
     }
 
     /// Each value with its name, and the present value.

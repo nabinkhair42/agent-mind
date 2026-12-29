@@ -24,7 +24,7 @@ What holds for Copilot in the terminal, Cursor, Antigravity, Kiro and Grok Build
 - The server names its models, efforts and modes when a session opens. A new task and a finished session get what the last session named, for a week. Else AgentMind opens an empty session and deletes it.
 - **A server can answer with success and keep the old model** (seen with a stand-in). So after all changes the model, the effort and the mode that it reports must be the chosen ones, or nothing is sent.
 - The efforts can change with the model. A category is only a hint ([protocol](https://agentclientprotocol.com/protocol/v1/session-config-options)).
-- **Open fault:** an option for the model without a category is not found, and the message is held back.
+- The category can be missing, and the protocol gives the id of an option no meaning. So without a category only a list with the id `model` counts as the model, and only where the server does not name its models in the older form. Any other is not found, and a message with a chosen model is held back. A mode or an effort without a category is never guessed.
 - A mode counts at once, [also while a turn runs](https://agentclientprotocol.com/protocol/session-modes). Into and out of the mode without checks it comes with the next message. A mode whose name says that it asks nothing, such as "yolo", is left out.
 - A finished session does not say its mode. Without a choice it goes on as the server opens it.
 - `session/options` for agents with `sessionCapabilities.options` is not used yet.
