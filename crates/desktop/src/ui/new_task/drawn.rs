@@ -18,8 +18,8 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use std::path::PathBuf;
 
-const NEW: &str = "A new folder of its own in AgentMind, below your documents. It is made when the task starts.";
-const WHAT: &str = "A copy of the project with a branch of its own, so the agent does not work in your files. Your changes that are not committed come along when it begins at the branch you are on.";
+const NEW: &str = "A new folder of its own in AgentMind, below your documents.";
+const WHAT: &str = "A copy of the project with a branch of its own. What you did not commit comes along when it begins at the branch you are on.";
 
 impl NewTask {
     fn origin(&self, task::Source { session, at }: &task::Source, cx: &mut Context<Self>) -> Div {
@@ -52,10 +52,9 @@ impl Render for NewTask {
         let agent = self.with(cx);
         let target = |computer: String, folder: String| Target::Task { agent, computer, folder };
         let target = match &self.from.now {
-            Some(task::Source { session, .. }) => session
-                .folder
-                .as_ref()
-                .map(|folder| target(HERE.into(), folder.to_string_lossy().to_string())),
+            Some(task::Source { session, .. }) => {
+                session.folder.as_ref().map(|folder| target(HERE.into(), folder.to_string_lossy().to_string()))
+            }
             None => self
                 .computer
                 .read(cx)
@@ -84,14 +83,11 @@ impl Render for NewTask {
             .flex_wrap()
             .p(theme::TIGHT)
             .gap(theme::TIGHT)
-            .child(Picker::draw(
-                &self.computer,
-                "",
-                icons::computer(self.computer.read(cx).chosen(cx).is_none_or(|id| id == HERE)),
-                None,
-                busy,
-                cx,
-            ))
+            // With one device there is nothing to choose.
+            .when(self.computers.len() > 1, |d| {
+                let here = self.computer.read(cx).chosen(cx).is_none_or(|id| id == HERE);
+                d.child(Picker::draw(&self.computer, "", icons::computer(here), None, busy, cx))
+            })
             .child(Picker::draw(
                 &self.project,
                 empty,
@@ -164,11 +160,11 @@ impl Render for NewTask {
         });
         let say = |whole: &String| Notice { short: words::brief(whole), whole: whole.clone(), step: None };
         let works = || {
-            let project = &self.folder(cx).filter(|_| !busy && !copies)?.project;
+            // In a worktree nobody is in the way.
+            let project = &self.folder(cx).filter(|_| !busy && !copies && !self.apart(cx))?.project;
             wishes::working(project, &self.shared.sessions.borrow())
         };
         let said = known_words.as_ref().map(say).or_else(works).filter(|_| self.told.is_none());
-        let tip = known_words.map_or("Start the task".into(), SharedString::from);
         let line = h_flex()
             .w_full()
             .gap(theme::TIGHT)
@@ -197,7 +193,7 @@ impl Render for NewTask {
             .child(div().flex_1())
             .children(from.is_none().then(|| AgentMenu::draw_mode(&self.agent, self.narrow, busy, cx)).flatten())
             .child(tipped(
-                tip,
+                "Start the task",
                 send_button("Start the task", self.ready(cx), cx)
                     .loading(busy)
                     .on_click(cx.listener(|this, _, window, cx| this.start(window, cx))),
