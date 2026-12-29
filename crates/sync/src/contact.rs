@@ -174,18 +174,25 @@ impl Team {
             let _place = if new { self.meeting.acquire().await.ok() } else { None };
             self.connect(id, ASK).await
         };
-        tokio::pin!(first);
-        let conn = loop {
-            tokio::select! {
-                conn = &mut first => break conn,
-                // It is back, maybe at another address than the one being tried. What a member says about others also wakes
-                // this, and gets nobody past the places who did not call here.
-                _ = called.notified() => {
-                    if !new || held(&self.open).iter().any(|(other, _)| other == id) {
-                        break self.connect(id, ASK).await;
+        let conn = {
+            tokio::pin!(first);
+            loop {
+                tokio::select! {
+                    conn = &mut first => break Some(conn),
+                    // It is back, maybe at another address than the one being tried. What a member says about others also
+                    // wakes this, and gets nobody past the places who did not call here.
+                    _ = called.notified() => {
+                        if !new || held(&self.open).iter().any(|(other, _)| other == id) {
+                            break None;
+                        }
                     }
                 }
             }
+        };
+        // Only after the first try is dropped: it can hold the lock on the network, and nothing moves it on any more.
+        let conn = match conn {
+            Some(conn) => conn,
+            None => self.connect(id, ASK).await,
         };
         let (conn, peer) = match conn {
             Ok(conn) => conn,

@@ -322,3 +322,22 @@ async fn one_that_gets_a_team_between_two_tries_does_not_bring_it() {
     assert!(error.starts_with("Both devices already have a team"), "{error}");
     assert!(!knows(&ana, &ben.id()).await && !knows(&cy, &ben.id()).await);
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_call_from_there_while_the_network_opens_here_holds_up_nothing() {
+    let net = Net::new();
+    let ((ana, _), ben) = (net.start("ana").await, net.open("ben", ()).await);
+    ben.join(&invite(&ana)).await.unwrap();
+    ben.sync_with(&ana.id()).await.unwrap();
+    let id = ana.id();
+    let opening = ben.net.lock().await;
+    let called = Arc::new(tokio::sync::Notify::new());
+    let (team, there, calls) = (ben.clone(), id.clone(), called.clone());
+    tokio::spawn(async move { drop(team.follow(&there, &calls).await) });
+    // The first try waits for the network by then, and after that the second one too.
+    sleep(Duration::from_millis(300)).await;
+    called.notify_one();
+    sleep(Duration::from_millis(300)).await;
+    drop(opening);
+    eventually("ben to be online", async || link(&ben, &id).await == Some(Link::Online)).await;
+}
