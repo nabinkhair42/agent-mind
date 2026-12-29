@@ -24,6 +24,8 @@ const HELP: &str = "agentmind: a shared knowledge graph for your coding agents
   agentmind tell <session> <text>     give a session work, which waits in its queue and gets a number
   agentmind tell --notify <session> <text>  the same, and hear by itself what came of it
   agentmind read tell:<number>        how far that work is, and what came of it
+  agentmind wish <words>              put an idea on the wish list of this folder's project: it starts nothing
+  agentmind wishes [project]          the wish list, the next one first
   agentmind log [session]             what AgentMind did for your sessions, and what came of it
   agentmind mcp                       run as an MCP server for an agent
 
@@ -52,6 +54,8 @@ fn run() -> Res<()> {
         "read",
         "ask",
         "tell",
+        "wish",
+        "wishes",
         "log",
         "mcp",
         "claude-follow",
@@ -104,6 +108,8 @@ fn run() -> Res<()> {
             let to = 1 + usize::from(back);
             tell(&store, &folders, arg(to), &args.get(to + 1..).unwrap_or_default().join(" "), back)?
         }
+        "wish" => println!("{}", store.wish_of_agent(&words, "", &std::env::current_dir()?)?),
+        "wishes" => println!("{}\n\n{}", mcp::QUOTES, store.read_wishes(&words)?),
         "log" => log(&store, &words)?,
         // The Claude Code plugin in crates/messaging/claude-mod calls these five, and the two above.
         "claude-next" => print!("{}", messaging::claude_next(&store, arg(1), arg(2) == "busy")?.unwrap_or_default()),

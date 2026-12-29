@@ -6,6 +6,7 @@ mod names;
 mod shown;
 mod tells;
 mod upgrade;
+mod wishes;
 
 pub use delete::is_deleted;
 pub(crate) use delete::take_out;
@@ -15,6 +16,8 @@ pub use goes_on::{before, began_before, named_before, own_words};
 pub(crate) use names::put_names;
 pub use tells::{KEPT, REFUSED, TELL};
 use upgrade::{clean_again, upgrade};
+pub use wishes::Wish;
+pub(crate) use wishes::moved;
 
 use crate::models::Choice;
 use crate::{pictures, secrets, team, turns, usage};
@@ -148,6 +151,7 @@ impl Store {
         conn.execute_batch(turns::SCHEMA)?;
         conn.execute_batch(names::SCHEMA)?;
         conn.execute_batch(shown::SCHEMA)?;
+        conn.execute_batch(wishes::SCHEMA)?;
         usage::prepare(&conn)?;
         team::prepare(&mut conn)?;
         upgrade(&mut conn)?;
