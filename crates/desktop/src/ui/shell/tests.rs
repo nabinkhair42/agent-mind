@@ -121,12 +121,16 @@ fn the_page_gets_the_keyboard_when_what_had_it_goes_away(cx: &mut TestAppContext
     let pages = [Go::Board, Go::Session("session:a".into()), Go::Settings(Page::General)];
     for (page, shown) in pages.into_iter().zip([(false, false), (false, true), (true, true)]) {
         go(page, &shell, cx);
+        // On Windows the window has one of its own.
+        let closes = |cx: &mut VisualTestContext| cx.update(|window, _| window.find_all("close").len());
+        let before = closes(cx);
         cx.update(|window, cx| Toast::new("made-up", Tone::Bad, "It did not work").show(window, cx));
         wait(cx);
+        assert_eq!(closes(cx), before + 1);
         tab_to("close", cx);
         press("escape", cx);
         wait(cx);
-        assert!(cx.update(|window, _| window.find_all("close").is_empty()), "Escape closes it");
+        assert_eq!(closes(cx), before, "Escape closes it");
         let page = on(cx).expect("the page has it");
         assert_eq!(shell.read_with(cx, |shell, _| (shell.settings.is_some(), shell.session.is_some())), shown);
         press("secondary-k", cx);
