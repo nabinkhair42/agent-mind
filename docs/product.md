@@ -106,7 +106,7 @@ AgentMind [finds, downloads and installs new versions](adr/0009-updates.md) by i
 |---|---|
 | macOS | the owner uses it. The app is signed ad hoc, so a Mac warns |
 | Windows | the owner uses it. The installer was tried in Wine only |
-| Linux | everything builds and passes its tests on Ubuntu 24.04, and the window opens on X11 and Wayland on virtual screens. No real desktop has run it. The [packages](../packaging/README.md) `.rpm` and `.tar.gz` have not run yet |
+| Linux | everything builds and passes its tests on Ubuntu 24.04, and the window opens on X11 and Wayland on virtual screens. No real desktop has run it. The [packages](../packaging/README.md) install, start and go away again on Debian, Ubuntu, Fedora, openSUSE and Arch in containers. The window stays empty on X11 without a driver for the graphics card with an old Mesa, as in Debian 12 (22.3) and Ubuntu 22.04 (23.2); on Wayland it is fine there |
 | iPhone and Android | on hold |
 
 ## Limits we accept
