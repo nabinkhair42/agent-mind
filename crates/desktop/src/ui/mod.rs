@@ -39,6 +39,7 @@ pub mod transcript;
 #[cfg_attr(target_os = "linux", path = "tray_linux.rs")]
 pub mod tray;
 pub mod updates;
+mod wishes;
 
 pub use icons::Icons;
 pub use shell::Shell;
@@ -117,8 +118,8 @@ fn bind_others(cx: &mut App) {
         key("right", Box::new(Right), Some("Cards")),
         key("enter", Box::new(Open), Some("Cards")),
         key("escape", Box::new(StopEditing), Some("Editing")),
-        key("alt-up", Box::new(MoveEarlier), Some("Followup")),
-        key("alt-down", Box::new(MoveLater), Some("Followup")),
+        key("alt-up", Box::new(MoveEarlier), Some("Followup || Wishes")),
+        key("alt-down", Box::new(MoveLater), Some("Followup || Wishes")),
         // "secondary" is Cmd on a Mac and Ctrl elsewhere.
         key("secondary-shift-enter", Box::new(SendNow), Some("Prompt")),
         // Before Escape, because the menu shows the first one.
@@ -171,6 +172,7 @@ pub struct Shared {
     /// Pins, own names and the archive.
     pub kept: Arc<Mutex<Kept>>,
     pub gone: Rc<RefCell<HashSet<PathBuf>>>,
+    pub wishes: Entity<wishes::List>,
     pub updates: Entity<updates::Updates>,
     /// The shells that were opened, by session or by `new_task::DRAFT`. Outside the window, so they go on when it
     /// closes.
@@ -234,6 +236,7 @@ impl Shared {
             kept: Default::default(),
             gone: Rc::default(),
             terminals: Rc::default(),
+            wishes: cx.new(|_| Default::default()),
             updates: cx.new(|cx| updates::Updates::new(Rc::default(), cx)),
         }
     }

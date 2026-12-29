@@ -10,6 +10,7 @@ mod permission;
 mod pieces;
 mod queue;
 mod send;
+mod wish;
 
 use asking::Asking;
 pub use asking::Unsent;

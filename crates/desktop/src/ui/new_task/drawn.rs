@@ -10,6 +10,7 @@ use super::{NewTask, Stage};
 use crate::theme;
 use agentmind_desktop::app::HERE;
 use agentmind_desktop::task::{self, ALONE};
+use agentmind_desktop::wishes;
 use agentmind_desktop::words::{self, Notice};
 use gpui_kit::base::ElementExt as _;
 use gpui_kit::component::{ActiveTheme as _, Disableable as _, Icon, IconName, Sizable as _, h_flex, v_flex};
@@ -37,7 +38,7 @@ impl NewTask {
                 parts::icon("no-fork", IconName::Close, "Start a new task instead")
                     .disabled(self.stage != Stage::Writing)
                     .on_click(cx.listener(|this, _, window, cx| {
-                        this.go_on_from(None);
+                        this.go_on_from(None, window, cx);
                         this.focus(window, cx);
                         cx.notify();
                     })),
@@ -127,6 +128,28 @@ impl Render for NewTask {
                 )
             });
 
+        let menus = menus.when(self.wish.is_some(), |d| {
+            let quiet = theme.muted_foreground;
+            let icon = Icon::new(assets::IconName::Lightbulb).with_size(theme::SMALL_ICON).text_color(quiet);
+            let plain = parts::icon("no-wish", IconName::Close, "Start a new task instead")
+                .size(theme::CHIP)
+                .disabled(busy)
+                .on_click(cx.listener(|this, _, window, cx| {
+                    this.go_on_from(None, window, cx);
+                    this.focus(window, cx);
+                }));
+            d.child(
+                h_flex()
+                    .flex_none()
+                    .pl(theme::CLOSE)
+                    .gap(px(6.))
+                    .text_size(theme::BODY)
+                    .text_color(quiet)
+                    .child(icon)
+                    .child("Wish")
+                    .child(plain),
+            )
+        });
         let known_words = self.known(cx);
         let label = known_words.as_ref().map_or("Task".to_string(), |words| format!("Task. {words}"));
         let told = self.told.as_ref().map(|told| match told {
@@ -145,7 +168,22 @@ impl Render for NewTask {
             }
         });
         let say = |whole: &String| Notice { short: words::brief(whole), whole: whole.clone(), step: None };
-        let said = known_words.as_ref().filter(|_| self.told.is_none()).map(say);
+        let works = || {
+            let project = &self.folder(cx).filter(|_| !busy && !copies)?.project;
+            wishes::working(project, &self.shared.sessions.borrow())
+        };
+        let said = known_words.as_ref().map(say).or_else(works).filter(|_| self.told.is_none());
+        let later = self.wishes(cx).map(|ready| {
+            let button = if self.narrow {
+                parts::icon("add-to-wishes", assets::IconName::Lightbulb, "Add to wishes").size(theme::CHIP)
+            } else {
+                parts::small(parts::quiet("add-to-wishes", "Add to wishes"))
+            };
+            button.disabled(!ready).on_click(cx.listener(|this, _, window, cx| {
+                let words = this.chooser.read(cx).whole(cx);
+                this.wish_for(words, window, cx)
+            }))
+        });
         let tip = known_words.map_or("Start the task".into(), SharedString::from);
         let line = h_flex()
             .w_full()
@@ -174,6 +212,7 @@ impl Render for NewTask {
             )
             .child(div().flex_1())
             .children(from.is_none().then(|| AgentMenu::draw_mode(&self.agent, self.narrow, busy, cx)).flatten())
+            .children(later.map(|later| div().flex_none().child(later)))
             .child(tipped(
                 tip,
                 send_button("Start the task", self.ready(cx), cx)

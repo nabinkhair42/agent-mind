@@ -161,7 +161,7 @@ impl Chooser {
     fn offered(&self) -> impl Iterator<Item = &Command> {
         let (skill, codex) = (self.names_skill(), self.codex());
         let refused = self.copies && !codex && !self.inside();
-        let own = move |name: &str| name == "compact" || codex && name == "review";
+        let own = move |name: &str| name == "compact" || name == "wish" || codex && name == "review";
         self.commands.iter().flatten().flatten().filter(move |command| !refused && !(skill && own(&command.name)))
     }
 

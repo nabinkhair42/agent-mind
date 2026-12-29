@@ -3,8 +3,12 @@ use crate::ui::now;
 use agentmind_desktop::app::{App as Backend, HERE, RUNNING, Reply};
 use agentmind_desktop::drafts::whole;
 use agentmind_desktop::task::{self, ALONE, NO_PROJECT};
-use agentmind_desktop::words;
+use agentmind_desktop::{wishes, words};
 use gpui_kit::*;
+
+fn runs(started: &Reply<String>) -> bool {
+    started.as_ref().map_or_else(|e| e.contains(RUNNING), |_| true)
+}
 
 impl NewTask {
     pub(super) fn start(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -13,6 +17,13 @@ impl NewTask {
         }
         let Some(agent) = self.with(cx) else { return };
         let text = self.chooser.read(cx).whole(cx);
+        if let Some(words) = wishes::asked(&text).filter(|_| self.wishes(cx).is_some()) {
+            if words.is_empty() {
+                self.told = Some(Err("Write the wish after /wish.".into()));
+                return cx.notify();
+            }
+            return self.wish_for(words.to_string(), window, cx);
+        }
         type Begin = Box<dyn FnOnce(&Backend, &str) -> Reply<String> + Send>;
         let (project, begin): (String, Begin) = match &self.from.now {
             Some(task::Source { session, at }) => {
@@ -43,32 +54,56 @@ impl NewTask {
         let named = self.chooser.read(cx).named(cx);
         let here = !self.chooser.read(cx).away();
         let handed = shared.drafts().handed.as_ref().map(|handed| handed.id.clone());
-        // Not in the drafts while it starts, or a window that is closed and opened again would offer it a second time.
-        shared.drafts().write(DRAFT, String::new());
-        shared.save_drafts(cx);
+        let wish = self.wish.as_mut().map(|wished| {
+            (wished.was, wished.saving) = (text.clone(), Task::ready(()));
+            (wished.wish.id.clone(), wished.wish.project.clone())
+        });
+        let wished = wish.is_some();
+        if !wished {
+            // Not in the drafts while it starts, or a window that is closed and opened again would offer it a second time.
+            shared.drafts().write(DRAFT, String::new());
+            shared.save_drafts(cx);
+        }
+        shared.wishes.update(cx, |list, cx| {
+            list.starts = wish.as_ref().map(|(id, _)| id.clone());
+            cx.notify();
+        });
         cx.spawn_in(window, async move |this, cx| {
             let (backend, task, names) = (shared.backend.clone(), text.clone(), named.clone());
-            let started = cx
+            let (started, list) = cx
                 .background_spawn(async move {
-                    begin(
-                        &backend,
-                        &whole(&task, &names, |id| {
-                            if handed.as_deref() == Some(id) {
-                                backend.hand_over(id, task.len())
-                            } else {
-                                backend.mention(id, here)
-                            }
-                        })?,
-                    )
+                    let text = whole(&task, &names, |id| {
+                        if handed.as_deref() == Some(id) {
+                            backend.hand_over(id, task.len())
+                        } else {
+                            backend.mention(id, here)
+                        }
+                    });
+                    let text = match text {
+                        Ok(text) => text,
+                        Err(why) => return (Err(why), None),
+                    };
+                    // New words are safe also when the start fails, and the wish goes only once its session runs.
+                    let kept = wish.as_ref().and_then(|(id, project)| backend.keep_wish(id, project, &text).ok());
+                    let started = begin(&backend, &text);
+                    let gone = wish.filter(|_| runs(&started)).and_then(|(id, _)| backend.drop_wish(&id).ok());
+                    (started, gone.or(kept))
                 })
                 .await;
-            let runs = started.as_ref().map_or_else(|e| e.contains(RUNNING), |_| true);
+            let runs = runs(&started);
+            shared.wishes.update(cx, |all, cx| {
+                all.starts = None;
+                list.into_iter().for_each(|list| all.take(list, cx));
+                cx.notify();
+            });
             if runs {
                 let mut drafts = shared.drafts();
-                drafts.handed = None;
+                if !wished {
+                    drafts.handed = None;
+                }
                 // Its page shows it from the first moment.
                 started.iter().for_each(|id| drafts.began(id, text.clone(), named.clone(), now()));
-            } else {
+            } else if !wished {
                 shared.drafts().write(DRAFT, text);
                 let _ = cx.update(|_, cx| shared.save_drafts(cx));
             }
@@ -126,13 +161,13 @@ impl NewTask {
     pub fn finish(&mut self, told: Option<Reply<String>>, window: &mut Window, cx: &mut Context<Self>) {
         (self.stage, self.told) = (Stage::Writing, told);
         self.from.ended(true);
-        self.chooser.update(cx, |chooser, cx| chooser.show("", cx));
-        self.text.update(cx, |text, cx| text.set_value("", window, cx));
+        self.wish = None;
+        self.fill(window, cx);
         if let Some((session, agent)) = self.over.take() {
             self.hand_over(session, agent, window, cx);
         }
-        if let Some((project, on)) = self.within.take() {
-            self.begin_in(project, on, window, cx);
+        if let Some((project, on, wish)) = self.within.take() {
+            self.begin_in(project, on, wish, window, cx);
         }
         cx.notify();
     }

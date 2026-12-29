@@ -1,6 +1,7 @@
 mod drawn;
 mod place;
 mod start;
+mod wish;
 
 use super::agent_menu::AgentMenu;
 use super::composer::chooser::Chooser;
@@ -14,6 +15,7 @@ use gpui_kit::component::input::{InputEvent, TextareaState};
 use gpui_kit::*;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
+use wish::Wished;
 
 /// The key of an unsent task among the drafts and the terminals. No session has it.
 pub const DRAFT: &str = "new-task";
@@ -69,8 +71,10 @@ pub struct NewTask {
     from: task::Origin,
     /// Chosen while a task starts: the session that another agent goes on with after that.
     over: Option<(Arc<Session>, Agent)>,
-    /// The same for a project, and the name of the other computer it is on.
-    within: Option<(String, Option<String>)>,
+    /// The same for a project, the name of the other computer it is on, and the id of a wish.
+    within: Option<(String, Option<String>, Option<String>)>,
+    /// In the box instead of the draft.
+    wish: Option<Wished>,
     text: Entity<TextareaState>,
     chooser: Entity<Chooser>,
     stage: Stage,
@@ -112,8 +116,12 @@ impl NewTask {
                     }
                     // A task that starts is no draft, also when a picture was read only now.
                     if this.stage == Stage::Writing {
-                        this.shared.drafts().write(DRAFT, text);
-                        this.shared.save_drafts(cx);
+                        if this.wish.is_some() {
+                            this.save_wish_soon(window, cx);
+                        } else {
+                            this.shared.drafts().write(DRAFT, text);
+                            this.shared.save_drafts(cx);
+                        }
                     }
                     cx.notify();
                 }
@@ -145,6 +153,7 @@ impl NewTask {
                 }
             }),
             cx.observe(&agent, |_, _, cx| cx.notify()),
+            cx.observe_in(&shared.wishes, window, |this, _, window, cx| this.follow_wish(window, cx)),
         ];
         let reading = Task::ready(());
         Self {
@@ -164,6 +173,7 @@ impl NewTask {
             from: task::Origin::default(),
             over: None,
             within: None,
+            wish: None,
             text,
             chooser,
             stage: Stage::Writing,
@@ -174,11 +184,17 @@ impl NewTask {
         }
     }
 
+    #[cfg(test)]
+    pub fn words(&self, cx: &App) -> String {
+        self.chooser.read(cx).whole(cx)
+    }
+
     pub fn focus(&self, window: &mut Window, cx: &mut Context<Self>) {
         self.text.update(cx, |text, cx| text.focus(window, cx));
     }
 
-    pub fn go_on_from(&mut self, from: Option<task::Source>) {
+    pub fn go_on_from(&mut self, from: Option<task::Source>, window: &mut Window, cx: &mut Context<Self>) {
+        self.leave_wish(window, cx);
         (self.over, self.within) = (None, None);
         // What the start of a plain task had to say stays readable for whoever comes back to it.
         if self.from.choose(from, self.stage != Stage::Writing) {
@@ -188,7 +204,7 @@ impl NewTask {
 
     /// Fills the page for another agent, in the same folder. The person sends it.
     pub fn hand_over(&mut self, session: Arc<Session>, agent: Agent, window: &mut Window, cx: &mut Context<Self>) {
-        self.go_on_from(None);
+        self.go_on_from(None, window, cx);
         if self.starts() {
             self.over = Some((session, agent));
             return cx.notify();
@@ -217,11 +233,18 @@ impl NewTask {
         cx.notify();
     }
 
-    /// `on` is the name of the other computer that has it.
-    pub fn begin_in(&mut self, project: String, on: Option<String>, window: &mut Window, cx: &mut Context<Self>) {
-        self.go_on_from(None);
+    /// `on` is the name of the other computer that has it. `wish` is the id of the one whose words the box gets.
+    pub fn begin_in(
+        &mut self,
+        project: String,
+        on: Option<String>,
+        wish: Option<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.go_on_from(None, window, cx);
         if self.starts() {
-            self.within = Some((project, on));
+            self.within = Some((project, on, wish));
             return cx.notify();
         }
         self.told = None;
@@ -230,6 +253,10 @@ impl NewTask {
         let computer = there.map_or(HERE, |c| &c.id);
         self.computer.update(cx, |menu, cx| menu.choose(computer, cx));
         self.turn_to(computer, project, String::new(), window, cx);
+        self.wish = wish.and_then(|id| self.shared.wishes.read(cx).get(&id).cloned()).map(Wished::new);
+        if self.wish.is_some() {
+            self.fill(window, cx);
+        }
         cx.notify();
     }
 
@@ -310,6 +337,8 @@ impl NewTask {
         if new {
             self.read_folders(window, cx);
         }
+        // Others can have begun or ended their work in this project.
+        cx.notify();
     }
 
     fn at(&self, cx: &App) -> Option<&Computer> {
@@ -346,6 +375,69 @@ mod tests {
     use std::rc::Rc;
     // The kit has a `test` of its own.
     use core::prelude::v1::test;
+
+    #[gpui_kit::test]
+    fn a_wish_stays_when_its_start_fails_and_takes_new_words(cx: &mut TestAppContext) {
+        let data = std::env::temp_dir().join(format!("agentmind-wish-{}", std::process::id()));
+        let shared = Shared {
+            last: Rc::new(LastTask { agent: Agent::Copilot.name().into(), ..LastTask::default() }.into()),
+            ..Shared::made_up(data.clone(), cx)
+        };
+        cx.update(gpui_kit::init);
+        shared.drafts().write(DRAFT, "Fix the cart".into());
+        let (id, now) = shared.backend.add_wish("shop", "Dark icons").unwrap();
+        shared.wishes.update(cx, |list, cx| list.take(now, cx));
+        let kept = shared.clone();
+        let (task, cx) = cx.add_window_view(|window, cx| NewTask::new(shared, window, cx));
+        let on_list = |cx: &mut VisualTestContext| {
+            kept.wishes.read_with(cx, |list, _| list.get(&id).map(|wish| (wish.project.clone(), wish.text.clone())))
+        };
+        task.update_in(cx, |task, window, cx| {
+            task.begin_in("shop".into(), None, Some(id.clone()), window, cx);
+            assert_eq!(task.words(cx), "Dark icons");
+            task.text.update(cx, |text, cx| text.set_value("Dark icons for all", window, cx));
+            // A device that nobody knows, so no agent can start.
+            task.computers = vec![Computer {
+                id: "gone".into(),
+                name: "Gone".into(),
+                online: true,
+                synced_at: String::new(),
+                mine: true,
+            }];
+            task.reading = Task::ready(());
+            task.folders = Some(Ok(vec![Folder { project: "shop".into(), path: "/none/shop".into() }]));
+            for (menu, id) in [(&task.computer, "gone"), (&task.project, "/none/shop")] {
+                menu.update(cx, |menu, cx| menu.choose(id, cx));
+            }
+            assert!(task.ready(cx));
+            task.start(window, cx);
+            assert!(task.starts() && kept.wishes.read(cx).starts.as_ref() == Some(&id));
+        });
+        cx.run_until_parked();
+        task.update_in(cx, |task, window, cx| {
+            assert!(!task.starts() && matches!(task.told(), Some(Err(_))));
+            assert!(kept.wishes.read(cx).starts.is_none());
+            assert_eq!(task.words(cx), "Dark icons for all");
+            task.go_on_from(None, window, cx);
+            assert_eq!(task.words(cx), "Fix the cart", "the draft waited");
+        });
+        let was = Some(("shop".to_string(), "Dark icons for all".to_string()));
+        assert_eq!(on_list(cx), was, "it is still on the list, with the new words");
+        // New words are saved a moment after the last letter, and one that is gone leaves the page.
+        task.update_in(cx, |task, window, cx| {
+            task.begin_in("shop".into(), None, Some(id.clone()), window, cx);
+            task.text.update(cx, |text, cx| text.set_value("Light icons", window, cx));
+            task.save_wish_soon(window, cx);
+        });
+        cx.executor().advance_clock(Duration::from_secs(2));
+        cx.run_until_parked();
+        assert_eq!(on_list(cx).unwrap().1, "Light icons");
+        let gone = kept.backend.drop_wish(&id).unwrap();
+        kept.wishes.update(cx, |list, cx| list.take(gone, cx));
+        cx.run_until_parked();
+        task.read_with(cx, |task, cx| assert_eq!(task.words(cx), "Fix the cart"));
+        let _ = std::fs::remove_dir_all(data);
+    }
 
     #[gpui_kit::test]
     fn a_task_in_a_new_worktree_waits_until_git_has_answered(cx: &mut TestAppContext) {

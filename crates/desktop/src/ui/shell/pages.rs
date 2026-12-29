@@ -21,7 +21,7 @@ impl Shell {
         self.leave_sidebar(window, cx);
         match go {
             Go::NewTask => {
-                self.task.update(cx, |task, _| task.go_on_from(None));
+                self.task.update(cx, |task, cx| task.go_on_from(None, window, cx));
                 self.new_task(window, cx)
             }
             Go::Task => self.new_task(window, cx),

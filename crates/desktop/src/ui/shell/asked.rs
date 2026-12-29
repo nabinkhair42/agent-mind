@@ -18,15 +18,26 @@ use std::sync::Arc;
 const WORKTREE: &str = "worktree";
 
 impl Shell {
+    /// With the words of a wish, or the ones that the person left there.
+    pub(super) fn begin_in(
+        &mut self,
+        project: &str,
+        wish: Option<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        // Where its latest session is, but on this device if there is one.
+        let mut of = self.sessions.iter().filter(|s| s.project == project).map(|s| s.computer.clone());
+        let first = of.next().flatten();
+        let on = first.filter(|_| of.all(|computer| computer.is_some()));
+        self.task.update(cx, |task, cx| task.begin_in(project.into(), on, wish, window, cx));
+        self.go(Go::Task, window, cx);
+    }
+
     pub(super) fn asked(&mut self, Asked { id, what, at }: &Asked, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(project) = id.strip_prefix(&project_pin("")) {
             if *what == What::NewTask {
-                // Where its latest session is, but on this device if there is one.
-                let mut of = self.sessions.iter().filter(|s| s.project == project).map(|s| s.computer.clone());
-                let first = of.next().flatten();
-                let on = first.filter(|_| of.all(|computer| computer.is_some()));
-                self.task.update(cx, |task, cx| task.begin_in(project.into(), on, window, cx));
-                return self.go(Go::Task, window, cx);
+                return self.begin_in(project, None, window, cx);
             }
             match what {
                 What::ArchiveAll => return self.archive_all(project, window, cx),
@@ -80,7 +91,8 @@ impl Shell {
             }
             What::Fork => {
                 let Some(named) = self.sessions.iter().find(|s| s.id == *id).cloned() else { return };
-                self.task.update(cx, |task, _| task.go_on_from(Some(Source { session: named, at: at.clone() })));
+                let from = Some(Source { session: named, at: at.clone() });
+                self.task.update(cx, |task, cx| task.go_on_from(from, window, cx));
                 return self.new_task(window, cx);
             }
             What::HandOver => {
