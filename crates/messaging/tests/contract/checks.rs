@@ -266,6 +266,12 @@ fn a_command_behind(lab: &mut Lab) -> Is {
     let task =
         lab.until("nobody sees it", |lab, _| look(lab, &[]).ok()?.into_iter().find(|task| task.state == State::Runs))?;
     right(["Serve", "npm run dev"].contains(&&*task.name), &format!("it is called {}", task.name))?;
+    // Copilot in a terminal does not say when it ends, so its card says nothing.
+    if lab.program != "copilot" {
+        let said = facts::facts(&lab.store, &lab.homes, lab.agent).facts;
+        let card = said.into_iter().find(|fact| fact.live.session == lab.session).map(|fact| fact.behind);
+        right(card.as_ref() == Some(&vec![task.name.clone()]), &format!("the card says {card:?}"))?;
+    }
     if !task.stays.is_empty() {
         return Err(Not::Able(task.stays));
     }

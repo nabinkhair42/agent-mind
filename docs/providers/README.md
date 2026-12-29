@@ -49,7 +49,7 @@ A "yes" means a session that AgentMind can reach: one that it runs, a finished o
 | Its steps open | yes | yes | yes | yes | yes | yes¹³ | after the turn | after the turn | version 1¹³ | yes |
 | Its sub-agents | yes | yes | yes | yes | yes | yes | no¹⁴ | yes | yes | yes |
 | Its list of things to do | yes | yes | yes | yes | yes | yes | no¹⁴ | no¹⁴ | yes | no¹⁴ |
-| Its commands in the background | yes | yes² | yes | yes | yes | no¹⁵ | yes² | no¹⁵ | yes² | no¹⁵ |
+| Its commands in the background | yes | yes² | yes | yes | yes²² | no¹⁵ | yes² | no¹⁵ | yes² | no¹⁵ |
 | End one of these commands | yes | yes | yes | yes | no¹⁶ | no¹⁵ | no¹⁶ | no¹⁵ | yes | no¹⁵ |
 | Tokens | yes | yes | yes | yes | yes | no¹⁷ | no¹⁷ | no¹⁷ | yes | yes |
 | How full its context window is | yes | yes | while it is open | while it is open | yes² | yes² | yes² | yes² | yes² | no¹⁷ |
@@ -92,3 +92,4 @@ Wishes, the terminal and Run belong to a project or a folder, so they work with 
 - ¹⁹ In sessions that AgentMind runs, through our MCP server. OpenCode, Copilot in VS Code and every session in a window of its own need the server set up by the person, or the text behind a `#`.
 - ²⁰ Such a copy must use no tool and leave nothing behind, and no public way offers that. For another session the knowledge graph answers instead, and the Side chat says that it cannot.
 - ²¹ VS Code tells neither a command nor our MCP server which session calls. The same holds for Copilot, Antigravity, Kiro and Grok Build in a window of their own. A session without a key of AgentMind is asked for [in the window](../between-sessions.md#which-session-calls) before it leads.
+- ²² In the tab only. Nobody hears when one ends, so the card says nothing.

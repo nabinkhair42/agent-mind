@@ -35,7 +35,7 @@ What OpenCode does that our code cannot tell you. [Working with the agents](../a
 - A turn has no name. AgentMind names it by the `idle` message before it, and looks right before a stop whether that is still the last one. `resume=true` would go on with what waits.
 - A `reject` without a message ends the turn, so AgentMind sends one. What a sub-agent asks cannot be answered here.
 - `always` is [a saved rule for the project](https://opencode.ai/docs/permissions/), so "for this session" is not offered. There is no request for a plan.
-- Commands in the background come from `GET /api/experimental/job`, only those that run.
+- Commands in the background come from `GET /api/experimental/job`, only those that run. The card asks for a session that works, that had one, or whose `time.updated` is new, so a session that rests costs no request. That each turn moves `time.updated` is from its database, not from a promise.
 - A `/command` has a request of its own, without a message id. When its answer is lost, it may have arrived, and is not sent again.
 
 ## Tasks, models and modes

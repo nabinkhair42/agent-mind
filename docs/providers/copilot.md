@@ -34,7 +34,7 @@ VS Code's agent host speaks the [Agent Host Protocol](https://microsoft.github.i
 - The host waits only 300 ms for its list of commands, so the first answer can be empty. Commands that switch a permission or a mode are left out (from the source).
 - A new task without `isolation: "folder"` gets a worktree of the host's own.
 - VS Code owns the login, so it is changed there. AgentMind does not know whose it is.
-- Commands in the background come from `backgroundWork` of the chat. One ends only where its entry names `vscode/stopBackgroundWork`.
+- Commands in the background come from `backgroundWork` of the chat. One ends only where its entry names `vscode/stopBackgroundWork`. For the card a chat is read when it works, had one, or has a new `modifiedAt`, on the line that lists the sessions and for two seconds at most.
 
 Forks in VS Code:
 

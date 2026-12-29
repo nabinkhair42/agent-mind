@@ -11,6 +11,7 @@ pub use begin::{models_here, modes_here, start};
 pub use live::listen;
 pub use size::sizes;
 
+use crate::behind::names;
 use crate::local::{LIMIT, Timed, coded, connect, gone};
 use crate::{Agent, Error, LiveSession, Res, Words};
 use agentmind::background::Task;
@@ -65,13 +66,31 @@ fn server(state: &Path) -> Option<Server> {
 /// None as an answer of `busy` is unknown. Those in `finished`, with their folders, come too: without a server they do
 /// nothing, and `send` starts one.
 pub fn sessions(state: &Path, finished: &[(String, String)]) -> Res<Vec<LiveSession>> {
+    Ok(listed(state, finished)?.into_iter().map(|(live, _)| live).collect())
+}
+
+/// Each with the names of what it runs in the background.
+pub fn with_behind(state: &Path) -> Res<Vec<(LiveSession, Vec<String>)>> {
+    // An older server does not say it, and one that hangs would take the time for each session.
+    let mut says = true;
+    let mut named = |(live, changed): (LiveSession, Value)| {
+        let ask = || if says { behind(state, &live.session, &[]) } else { Err("It does not say it.".into()) };
+        let names = names(&live.session, &changed, live.busy == Some(false), ask);
+        says &= names.is_ok();
+        (live, names.unwrap_or_default())
+    };
+    Ok(listed(state, &[])?.into_iter().map(&mut named).collect())
+}
+
+/// With the time when each changed last.
+fn listed(state: &Path, finished: &[(String, String)]) -> Res<Vec<(LiveSession, Value)>> {
     let session = |id: &str, cwd: &str, busy, needs_you| LiveSession {
         busy,
         needs_you,
         joins: true,
         ..LiveSession::free(Agent::OpenCode, id, cwd)
     };
-    let idle = || Ok(finished.iter().map(|(id, cwd)| session(id, cwd, Some(false), None)).collect());
+    let idle = || Ok(finished.iter().map(|(id, cwd)| (session(id, cwd, Some(false), None), Value::Null)).collect());
     let Some(server) = server(state) else { return idle() };
     let mut listed = match server.get("/api/session?limit=50&archived=false") {
         Err(e) if gone(&e) => return idle(),
@@ -123,7 +142,8 @@ pub fn sessions(state: &Path, finished: &[(String, String)]) -> Res<Vec<LiveSess
             }
             // Without an answer it is unknown, and nothing is sent.
             let busy = (busy || running["data"].is_object() && !unsure.contains(id)).then_some(busy);
-            Some(session(id, s["location"]["directory"].as_str().unwrap_or_default(), busy, needs_you))
+            let live = session(id, s["location"]["directory"].as_str().unwrap_or_default(), busy, needs_you);
+            Some((live, s["time"]["updated"].clone()))
         })
         .collect();
     Ok(open)

@@ -3,7 +3,7 @@
 
 use crate::{
     Agent, Blocked, CLAUDE_KEEPS, Error, Homes, LiveSession, Res, claude, codex, line, live_sessions, mod_is_new,
-    mod_says, vscode,
+    mod_says, opencode, vscode,
 };
 use agentmind::store::Store;
 use std::path::Path;
@@ -36,7 +36,7 @@ pub struct Fact {
     pub answers: bool,
     /// Another program has it open, and says when it lets go. Then the session can go on here, see `continue_here`.
     pub moves: bool,
-    /// Each in a few words. Claude Code, Grok Build and Antigravity say it.
+    /// Each in a few words. Kiro, Cursor, Cline and Copilot in a terminal do not say it.
     pub behind: Vec<String>,
 }
 
@@ -53,20 +53,29 @@ pub fn facts(store: &Store, homes: &Homes, agent: Agent) -> Heard {
         Agent::Claude => claude::facts(store, &homes.data),
         Agent::Copilot => {
             // The editor and the terminal know nothing of each other.
-            let mut heard = heard(homes, vscode::sessions(&homes.vscode, &[]));
+            let mut heard = heard(homes, vscode::with_behind(&homes.vscode));
             match line::sessions(store, agent) {
                 Ok(own) => heard.facts.extend(own.into_iter().map(own_fact)),
                 Err(error) => heard.error = Some(error),
             }
             heard
         }
-        _ => heard(homes, live_sessions(store, homes, agent)),
+        Agent::OpenCode => heard(homes, opencode::with_behind(&homes.opencode)),
+        _ => {
+            let said = live_sessions(store, homes, agent);
+            heard(homes, said.map(|all| all.into_iter().map(|live| (live, Vec::new())).collect()))
+        }
     }
 }
 
-fn heard(homes: &Homes, said: Res<Vec<LiveSession>>) -> Heard {
+/// Each with what it runs in the background, where its provider says that apart from the program.
+fn heard(homes: &Homes, said: Res<Vec<(LiveSession, Vec<String>)>>) -> Heard {
+    let known = |(live, behind)| {
+        let fact = fact(homes, live);
+        if fact.from == Source::Own { fact } else { Fact { behind, ..fact } }
+    };
     match said {
-        Ok(all) => Heard { facts: all.into_iter().map(|live| fact(homes, live)).collect(), error: None },
+        Ok(all) => Heard { facts: all.into_iter().map(known).collect(), error: None },
         Err(error) => Heard { facts: Vec::new(), error: Some(error) },
     }
 }

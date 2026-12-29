@@ -146,6 +146,9 @@ pub fn host(name: &'static str, calls: Arc<Mutex<Vec<Value>>>) -> u16 {
                             );
                             continue;
                         }
+                        if name == "mute" && !request["params"]["view"].is_null() {
+                            continue;
+                        }
                         // The fifth has no answer yet.
                         let used = json!([{ "usage": { "_meta": { "vscode.modelCall": { "sdkSessionId": format!("{name}-{}", &chat[10..]) } } } }, {}]);
                         let mut state = json!({ "turns": if chat == "ahp-chat:/5" { json!([]) } else { used } });
@@ -173,6 +176,9 @@ pub fn host(name: &'static str, calls: Arc<Mutex<Vec<Value>>>) -> u16 {
                                 .iter()
                                 .rev()
                                 .find_map(|c| c["params"]["action"]["config"]["autoApprove"].as_str());
+                            if chat == "ahp-chat:/2" {
+                                state["backgroundWork"] = json!([{ "kind": "shell", "id": "w", "label": "Serve" }]);
+                            }
                             if name == "sdk" {
                                 state["config"] = json!({ "values": { "mode": changed.unwrap_or("interactive"), "autoApprove": level.unwrap_or("default") } });
                             }

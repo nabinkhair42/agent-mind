@@ -1,7 +1,8 @@
 //! The line to one editor that runs, and the questions it answers.
 
-use super::{ARCHIVED, EFFORT, Endpoint, IDS, IN_PROGRESS, LARGEST, VERSIONS, file_path, fork, held, took};
+use super::{ARCHIVED, EFFORT, Endpoint, IDS, IN_PROGRESS, LARGEST, VERSIONS, file_path, fork, held, task, took, work};
 use crate::Res;
+use crate::behind::names;
 use crate::local::{Limited, Timed, Until, connect};
 use agentmind::models::{self, Model, is_id};
 use serde_json::{Value, json};
@@ -92,6 +93,13 @@ impl Host {
         } else {
             Err("VS Code did not change the mode, so nothing was sent.".into())
         }
+    }
+
+    pub(super) fn behind(&mut self, Listed { item, chat, .. }: &Listed) -> Res<Vec<String>> {
+        let rests = item["status"].as_u64().unwrap_or(0) & IN_PROGRESS == 0;
+        // Another host can list the same chat.
+        let key = format!("{} {chat}", self.name);
+        names(&key, &item["modifiedAt"], rests, || Ok(work(&self.state(chat)?).map(task).collect()))
     }
 
     /// With its last turn.

@@ -332,6 +332,36 @@ fn hosts_that_hang_share_one_limit_and_hide_no_other() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
+#[test]
+fn a_chat_that_rests_is_asked_once_for_its_commands_and_a_host_that_does_not_say_them_still_counts() {
+    let dir = std::env::temp_dir().join(format!("agentmind-vscode-names-{}", std::process::id()));
+    let entries = dir.join("agent-host").join("local-endpoint").join("entries");
+    std::fs::create_dir_all(&entries).unwrap();
+    let opens = |port: u16| {
+        let endpoint = json!({ "type": "tcp", "host": "127.0.0.1", "port": port });
+        let entry = json!({ "schemaVersion": 2, "connectionToken": "quokka-77", "endpoint": endpoint });
+        std::fs::write(entries.join("a.json"), entry.to_string()).unwrap();
+    };
+    let calls = Arc::new(Mutex::new(Vec::new()));
+    opens(host("sdk", calls.clone()));
+    let round = || {
+        let mut said = with_behind(&dir).unwrap();
+        said.sort_by(|a, b| a.0.session.cmp(&b.0.session));
+        let calls = std::mem::take(&mut *calls.lock().unwrap());
+        let asked = calls.into_iter().filter(|call| !call["params"]["view"].is_null());
+        let asked: Vec<_> = asked.map(|call| call["params"]["channel"].as_str().unwrap().to_string()).collect();
+        (said.into_iter().map(|(_, names)| names).collect::<Vec<_>>(), asked)
+    };
+    let names = vec![vec![], vec!["Serve".to_string()]];
+    assert_eq!(round(), (names.clone(), vec!["ahp-chat:/1".into(), "ahp-chat:/2".into()]));
+    assert_eq!(round(), (names, vec!["ahp-chat:/2".into()]));
+    opens(host("mute", Arc::default()));
+    let began = Instant::now();
+    assert_eq!(with_behind(&dir).unwrap().into_iter().map(|(_, names)| names.len()).collect::<Vec<_>>(), [0, 0]);
+    assert!(began.elapsed() < LIMIT / 2);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
 impl Until for std::io::Cursor<Vec<u8>> {
     fn until(&mut self, _: Instant) {}
 }

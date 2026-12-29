@@ -150,6 +150,56 @@ fn sessions_come_from_the_server_and_follow_ups_are_queued_there() {
 }
 
 #[test]
+fn only_sessions_that_changed_or_had_a_command_are_asked_for_their_commands() {
+    // By session: when it changed last, whether it works, and the names of its commands. None is an older server.
+    type Rows = Vec<(&'static str, u64, bool, Option<Vec<&'static str>>)>;
+    let (rows, asked) = (Arc::new(Mutex::new(Rows::new())), Arc::new(Mutex::new(Vec::new())));
+    let (now_there, log) = (rows.clone(), asked.clone());
+    let dir = serve("jobs", move |line, _| {
+        let rows = now_there.lock().unwrap();
+        Some(match () {
+            _ if line.starts_with("GET /api/session?") => {
+                let row = |(id, at, ..): &(&str, u64, bool, _)| json!({ "id": id, "time": { "updated": at } });
+                (200, json!({ "data": rows.iter().map(row).collect::<Vec<_>>() }))
+            }
+            _ if line.contains("/active") => {
+                let busy = rows.iter().filter(|row| row.2).map(|row| (row.0.to_string(), json!({})));
+                (200, json!({ "data": busy.collect::<serde_json::Map<_, _>>() }))
+            }
+            _ if line.contains("/experimental/job?") => {
+                let row = rows.iter().find(|row| line.contains(&format!("sessionID={}&", row.0))).unwrap();
+                log.lock().unwrap().push(row.0);
+                let job = |name: &&str| json!({ "id": name, "kind": "shell", "status": "running", "title": name });
+                match &row.3 {
+                    Some(names) => (200, json!({ "data": names.iter().map(job).collect::<Vec<_>>() })),
+                    None => (404, json!({})),
+                }
+            }
+            _ => (200, json!({ "data": [] })),
+        })
+    });
+    let at = now();
+    let round = |new: Rows| {
+        *rows.lock().unwrap() = new;
+        let said: Vec<_> = with_behind(&dir).unwrap().into_iter().flat_map(|(_, names)| names).collect();
+        (said, std::mem::take(&mut *asked.lock().unwrap()))
+    };
+    let none = || Some(vec![]);
+    let two = |changed, busy, names| vec![("job_a", changed, busy, names), ("job_b", at, false, none())];
+    assert_eq!(round(two(at, false, none())), (vec![], vec!["job_a", "job_b"]));
+    assert_eq!(round(two(at, false, none())), (vec![], vec![]), "nothing changed");
+    assert_eq!(round(two(at, true, none())), (vec![], vec!["job_a"]), "it works");
+    let serves = || Some(vec!["Serve"]);
+    assert_eq!(round(two(at + 1, false, serves())), (vec!["Serve".into()], vec!["job_a"]));
+    assert_eq!(round(two(at + 1, false, serves())), (vec!["Serve".into()], vec!["job_a"]), "it can end by itself");
+    assert_eq!(round(two(at + 1, false, none())), (vec![], vec!["job_a"]));
+    assert_eq!(round(two(at + 1, false, none())), (vec![], vec![]));
+    let old = vec![("job_c", at, false, None), ("job_d", at, false, None)];
+    assert_eq!(round(old), (vec![], vec!["job_c"]), "a server that does not say it is not asked for each");
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
 fn a_command_runs_through_a_request_of_its_own() {
     let requests = Arc::new(Mutex::new(Vec::new()));
     let log = requests.clone();

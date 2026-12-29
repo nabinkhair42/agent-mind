@@ -14,7 +14,7 @@ pub use fork::{Keep, Said, fork};
 pub use live::listen;
 pub use size::sizes;
 
-use crate::local::{LIMIT, gone};
+use crate::local::{LIMIT, Until as _, gone};
 use crate::{Agent, Error, LiveSession, Res, Sent, Words};
 use agentmind::background::Task;
 use agentmind::live::{Answer, now, seconds};
@@ -28,8 +28,10 @@ use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::channel;
 use std::sync::{Arc, Mutex};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
+/// For what all sessions of one host run in the background.
+const NAMES: Duration = Duration::from_secs(2);
 /// A chat comes in one piece and can be long.
 const LARGEST: usize = 64 << 20;
 /// The most preferred first. The editor picks one or refuses.
@@ -99,15 +101,40 @@ pub fn runs(user_data: &Path) -> bool {
 /// listed last are still open, and nobody knows what they do. Those in `finished`, with their folders, come too when
 /// the editor still has them.
 pub fn sessions(user_data: &Path, finished: &[(String, String)]) -> Res<Vec<LiveSession>> {
+    Ok(listed(user_data, finished, false)?.into_iter().map(|(live, _)| live).collect())
+}
+
+/// Each with the names of what it runs in the background.
+pub fn with_behind(user_data: &Path) -> Res<Vec<(LiveSession, Vec<String>)>> {
+    let mut all = listed(user_data, &[], true)?;
+    // Two hosts can list the same session, and only one of them runs it.
+    let named: Vec<_> = all.iter().filter(|(_, names)| !names.is_empty()).cloned().collect();
+    for (live, names) in all.iter_mut().filter(|(_, names)| names.is_empty()) {
+        let there = named.iter().find(|(known, _)| known.session == live.session);
+        names.extend(there.into_iter().flat_map(|(_, names)| names.clone()));
+    }
+    Ok(all)
+}
+
+/// `named` asks for the names, which are empty without it.
+fn listed(user_data: &Path, finished: &[(String, String)], named: bool) -> Res<Vec<(LiveSession, Vec<String>)>> {
     let (hosts, finished) = (endpoints(user_data), finished.to_vec());
-    let all = finished.is_empty();
-    let answers: BTreeMap<String, Vec<LiveSession>> =
-        ask_each(user_data, Instant::now() + LIMIT, move |host| match host {
-            Ok(mut host) => host.sessions(&finished).ok(),
-            Err(e) => gone(&e).then(Vec::new),
-        })
-        .map(|(place, listed)| (place, listed.into_iter().map(live).collect()))
-        .collect();
+    let (all, ends) = (finished.is_empty(), Instant::now() + LIMIT);
+    let answers: BTreeMap<String, Vec<(LiveSession, Vec<String>)>> = ask_each(user_data, ends, move |host| {
+        let mut host = match host {
+            Err(e) => return gone(&e).then(Vec::new),
+            host => host.ok()?,
+        };
+        let listed = host.sessions(&finished).ok()?;
+        // A host that says what its sessions do, and then nothing more, still counts as one that answers.
+        host.stream.get_mut().until((Instant::now() + NAMES).min(ends - NAMES / 2));
+        let with = |one: Listed| {
+            let names = if named { host.behind(&one).unwrap_or_default() } else { Vec::new() };
+            (live(one), names)
+        };
+        Some(listed.into_iter().map(with).collect())
+    })
+    .collect();
     if answers.values().all(Vec::is_empty) && answers.len() < hosts.len() {
         return Err("VS Code does not answer.".into());
     }
@@ -116,12 +143,13 @@ pub fn sessions(user_data: &Path, finished: &[(String, String)]) -> Res<Vec<Live
     let silent: Vec<_> = silent.filter_map(|place| last.get(&place)).flatten().cloned().collect();
     if all {
         // Else some of them are finished.
-        last.extend(answers.clone());
+        let only = |all: &Vec<(LiveSession, _)>| all.iter().map(|(live, _)| live.clone()).collect();
+        last.extend(answers.iter().map(|(place, all)| (place.clone(), only(all))));
     }
     let mut found: Vec<_> = answers.into_values().flatten().collect();
     for session in silent {
-        if found.iter().all(|known| known.session != session.session) {
-            found.push(LiveSession { busy: None, joins: false, ..session });
+        if found.iter().all(|(known, _)| known.session != session.session) {
+            found.push((LiveSession { busy: None, joins: false, ..session }, Vec::new()));
         }
     }
     Ok(found)
@@ -434,6 +462,16 @@ fn work(state: &Value) -> impl Iterator<Item = &Value> {
     state["backgroundWork"].as_array().into_iter().flatten().filter(|work| work["kind"] == "shell")
 }
 
+fn task(work: &Value) -> Task {
+    let text = |name: &str| work[name].as_str().unwrap_or_default();
+    let began = work["startedAt"].as_str().and_then(seconds).unwrap_or_default();
+    let mut task = Task::new(text("id"), text("label"), text("command"), began);
+    if work["_meta"][STOP_WORK] != true {
+        task.stays = "VS Code cannot end this from outside. End it there.".into();
+    }
+    task
+}
+
 /// Only those that run. Each has what it printed when its id is in `open`.
 pub fn behind(user_data: &Path, session: &str, open: &[String]) -> Res<Vec<Task>> {
     let (wanted, open) = (session.to_string(), open.to_vec());
@@ -443,12 +481,7 @@ pub fn behind(user_data: &Path, session: &str, open: &[String]) -> Res<Vec<Task>
         let state = host.state(&chat).ok()?;
         let mut all = Vec::new();
         for work in work(&state) {
-            let text = |name: &str| work[name].as_str().unwrap_or_default();
-            let began = work["startedAt"].as_str().and_then(seconds).unwrap_or_default();
-            let mut task = Task::new(text("id"), text("label"), text("command"), began);
-            if work["_meta"][STOP_WORK] != true {
-                task.stays = "VS Code cannot end this from outside. End it there.".into();
-            }
+            let mut task = task(work);
             if let Some(terminal) = work["terminal"].as_str().filter(|_| open.contains(&task.id)) {
                 let seen = host.call("subscribe", json!({ "channel": terminal })).unwrap_or_default();
                 let parts = seen["snapshot"]["state"]["content"].as_array().into_iter().flatten();

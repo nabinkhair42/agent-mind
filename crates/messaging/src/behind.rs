@@ -4,6 +4,8 @@
 use crate::{Agent, Homes, Res, claude, line, opencode, tasks_ended, vscode};
 use agentmind::background::{State, Task, Tasks};
 use agentmind::store::held;
+use serde_json::Value;
+use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::Mutex;
 
@@ -60,6 +62,27 @@ pub fn behind(
     };
     all.sort_by_key(|task| std::cmp::Reverse(task.began));
     Ok(all)
+}
+
+/// For the card, in a few words each. A command begins only in a turn, and each turn changes the session. So one that
+/// rests and had none is not asked again before its provider names another time of its last change.
+pub(crate) fn names(
+    session: &str,
+    changed: &Value,
+    rests: bool,
+    ask: impl FnOnce() -> Res<Vec<Task>>,
+) -> Res<Vec<String>> {
+    static NONE: Mutex<BTreeMap<String, Value>> = Mutex::new(BTreeMap::new());
+    if rests && held(&NONE).get(session) == Some(changed) {
+        return Ok(Vec::new());
+    }
+    let all = ask()?;
+    if rests && all.is_empty() {
+        held(&NONE).insert(session.into(), changed.clone());
+    } else {
+        held(&NONE).remove(session);
+    }
+    Ok(all.iter().take(20).map(|task| claude::few_words(&task.name)).collect())
 }
 
 /// Comes back when it is over. Can take fifteen seconds.

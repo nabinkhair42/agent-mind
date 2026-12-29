@@ -118,6 +118,8 @@ A mode says what an agent may do without a question. AgentMind shows the agent's
 
 They end with the program, so AgentMind keeps it as long as one runs.
 
+The card names the same ones as the tab, except for Copilot in a terminal, where nobody hears of the end. A provider's server is asked for a session only when that session works, had one or changed (`names` in `behind.rs`).
+
 ## What an agent's own check blocked
 
 Claude Code in Auto and Codex in "Approve for me" can refuse a command without a question to the person. AgentMind knows it only from the program or the add-on, so it is gone when the program ends. One of ours is kept for an hour then, and the next turn takes the card away. What the person can do is on the pages of [Claude Code](providers/claude-code.md#questions-plans-and-commands) and [Codex](providers/codex.md#stop-and-questions). No other provider documents such a block, and Grok Build asks the person instead, by its own guide.
