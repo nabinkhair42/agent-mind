@@ -9,6 +9,8 @@ use std::{env, fs};
 pub fn agent(name: &str, args: &[String]) {
     let root = env::var("FAKE").unwrap();
     let file = |name: &str| Path::new(&root).join(name);
+    // Each account has its own list of plugins. That of the usual one is `FAKE` itself.
+    let plugins = || Path::new(&env::var("CLAUDE_CONFIG_DIR").unwrap()).join("plugins");
     let got = args.iter().map(|a| format!("{a}|")).collect::<String>();
     let here = env::current_dir().unwrap().canonicalize().unwrap().display().to_string();
     if env::current_exe().unwrap().parent().unwrap().canonicalize().unwrap() != file("bin").canonicalize().unwrap() {
@@ -20,7 +22,7 @@ pub fn agent(name: &str, args: &[String]) {
         ("claude", "plugin") if args[1..] == ["marketplace", "list", "--json"] => {
             print!("{}", fs::read_to_string(file("markets")).unwrap())
         }
-        ("claude", "plugin") if args[1] == "list" => print!("{}", fs::read_to_string(file("plugins")).unwrap()),
+        ("claude", "plugin") if args[1] == "list" => print!("{}", fs::read_to_string(plugins()).unwrap()),
         ("claude", "plugin") => {
             fs::File::options()
                 .append(true)
@@ -29,12 +31,18 @@ pub fn agent(name: &str, args: &[String]) {
                 .unwrap()
                 .write_all(format!("{got}\n").as_bytes())
                 .unwrap();
+            // As the real one, which cannot take out what is not there.
+            let gone = args[1] == "uninstall" && fs::read_to_string(plugins()).is_ok_and(|list| list == "[]");
+            if gone || plugins().with_file_name("broken").exists() {
+                eprintln!("the stand-in refuses");
+                exit(1);
+            }
             let now = match args[1].as_str() {
                 "uninstall" => "[]",
                 "marketplace" => return,
                 _ => r#"[{"id":"agentmind@agentmind","enabled":true}]"#,
             };
-            fs::write(file("plugins"), now).unwrap();
+            fs::write(plugins(), now).unwrap();
         }
         ("claude", "--version") => {
             fs::File::options().append(true).create(true).open(file("asked")).unwrap().write_all(b"x").unwrap();

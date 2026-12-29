@@ -77,6 +77,8 @@ fn fake_agents_receive_exactly_what_the_user_wrote() {
     let here = project.canonicalize().unwrap().display().to_string();
     let long = "long \" ".repeat(1500);
 
+    removing_takes_the_add_on_out_of_every_account(&root);
+
     fs::write(root.join("plugins"), r#"[{"id":"agentmind@agentmind","enabled":true}]"#).unwrap();
     fs::write(root.join("version"), "2.1.352").unwrap();
     let found = |version: &str, follow_ups| AgentState::Found { version: version.into(), follow_ups };
@@ -655,4 +657,30 @@ fn fake_agents_receive_exactly_what_the_user_wrote() {
     end_ours();
     drop((store, lock)); // Windows does not delete an open file.
     fs::remove_dir_all(&root).unwrap();
+}
+
+fn removing_takes_the_add_on_out_of_every_account(root: &Path) {
+    let data = root.join("two-accounts");
+    let work = agentmind_messaging::accounts::add(&data, Agent::Claude, "Work").unwrap().folder;
+    let has = |folder: &Path| fs::read_to_string(folder.join("plugins")).unwrap() != "[]";
+    let set = |folder: &Path, installed: bool| {
+        let list = if installed { r#"[{"id":"agentmind@agentmind","enabled":true}]"# } else { "[]" };
+        fs::write(folder.join("plugins"), list).unwrap();
+    };
+
+    set(root, false);
+    set(&work, true);
+    remove_mod(&data).unwrap();
+    assert!(!has(&work), "only the added account had it");
+
+    for (broken, sound, name) in [(root, work.as_path(), "Default: "), (&work, root, "Work: ")] {
+        set(root, true);
+        set(&work, true);
+        fs::write(broken.join("broken"), "").unwrap();
+        let why = remove_mod(&data).unwrap_err().to_string();
+        assert!(why.starts_with(name) && why.lines().count() == 1, "{why}");
+        assert!(has(broken) && !has(sound), "the other one is still cleaned");
+        fs::remove_file(broken.join("broken")).unwrap();
+    }
+    fs::remove_file(root.join("changed")).unwrap();
 }

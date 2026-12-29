@@ -2,6 +2,7 @@ use super::{KEPT, QUICK, STATES, ask_agent, claude, older};
 use crate::accounts::{Own, owns};
 use crate::delivery;
 use crate::{Agent, AgentState, Blocked, FollowUps, Res};
+use agentmind::accounts::Accounts;
 use agentmind::store::held;
 use serde_json::Value;
 use std::collections::BTreeMap;
@@ -132,14 +133,25 @@ fn take_out(own: Own) -> Res<()> {
     change(own, &["uninstall", ADD_ON]).and_then(|_| change(own, &["marketplace", "remove", "agentmind"]))
 }
 
+/// From every account that has it. One that fails keeps no other from it, and the person hears which one it was.
 pub fn remove_mod(data: &Path) -> Res<()> {
     let _one = CHANGING.lock().unwrap_or_else(|e| e.into_inner());
-    let has = |own: &PathBuf| !matches!(claude_mod(Some(own)), Ok(FollowUps::ModMissing));
-    let added = owns(data, Agent::Claude).into_iter().flatten().filter(has);
-    let done: Vec<_> = std::iter::once(take_out(None)).chain(added.map(|own| take_out(Some(&own)))).collect();
-    let done = done.into_iter().collect();
+    let accounts = Accounts::read(data);
+    let logins = accounts.logins(Agent::Claude);
+    let failed: Vec<String> = logins
+        .iter()
+        .filter_map(|login| {
+            let own = login.id.as_deref().and_then(|id| accounts.account(id)).map(|account| account.folder.as_path());
+            // Without a list it may be there, so taking it out is tried.
+            if matches!(claude_mod(own), Ok(FollowUps::ModMissing)) {
+                return None;
+            }
+            let why = take_out(own).err()?;
+            Some(if logins.len() > 1 { format!("{}: {why}", login.name) } else { why.to_string() })
+        })
+        .collect();
     forget();
-    done
+    if failed.is_empty() { Ok(()) } else { Err(failed.join("\n").into()) }
 }
 
 fn change(own: Own, args: &[&str]) -> Res<()> {
